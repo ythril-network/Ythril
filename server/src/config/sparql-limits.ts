@@ -41,6 +41,10 @@ export interface SparqlLimitsConfig {
      * 413 `sparql_too_much_read`. Default {@link INDEX_ROWS_PER_RECORD} times the `maxRecordsRead` in effect (a record states about that many).
      */
     maxIndexRowsRead?: number;
+    /** The most bytes of memory one space's in-memory copy of its triple index may hold (Q-961). Default 256 MiB. */
+    memoryPerSpaceBytes?: number;
+    /** The most bytes of memory the in-memory copies of every space may hold together (Q-961). Default 1 GiB. */
+    memoryTotalBytes?: number;
   };
 }
 
@@ -48,11 +52,19 @@ export interface SparqlLimitsConfig {
 export const INDEX_ROWS_PER_RECORD = 20;
 
 /** The limits in effect, every key set. */
-export interface SparqlLimits { timeoutMs: number; maxRecordsRead: number; maxResults: number; maxResultBytes: number; maxRecordsChanged: number; maxIndexRowsRead: number }
+export interface SparqlLimits {
+  timeoutMs: number; maxRecordsRead: number; maxResults: number; maxResultBytes: number; maxRecordsChanged: number; maxIndexRowsRead: number;
+  memoryPerSpaceBytes: number; memoryTotalBytes: number;
+}
 
 /** The defaults; `maxRecordsRead` is the measured one (the module's docblock gives the measurement). */
 const RECORDS_READ_DEFAULT = 200_000;
-export const SPARQL_LIMIT_DEFAULTS: Readonly<SparqlLimits> = Object.freeze({ timeoutMs: 30_000, maxRecordsRead: RECORDS_READ_DEFAULT, maxResults: 10_000, maxResultBytes: 64 * 1024 * 1024, maxRecordsChanged: 1_000, maxIndexRowsRead: INDEX_ROWS_PER_RECORD * RECORDS_READ_DEFAULT });
+const MIB = 1024 * 1024;
+const GIB = 1024 * MIB;
+/** The default memory of one space's in-memory index copy: a quarter of the default total. */
+const MEMORY_PER_SPACE_DEFAULT = GIB / 4;
+export const SPARQL_LIMIT_DEFAULTS: Readonly<SparqlLimits> = Object.freeze({ timeoutMs: 30_000, maxRecordsRead: RECORDS_READ_DEFAULT, maxResults: 10_000, maxResultBytes: 64 * MIB, maxRecordsChanged: 1_000, maxIndexRowsRead: INDEX_ROWS_PER_RECORD * RECORDS_READ_DEFAULT,
+  memoryPerSpaceBytes: MEMORY_PER_SPACE_DEFAULT, memoryTotalBytes: GIB });
 
 /** The bounds each key is held to, inclusive. */
 const TIMEOUT_MS_MIN = 1_000;
@@ -60,8 +72,11 @@ const TIMEOUT_MS_MAX = 300_000;
 const RECORDS_READ_MIN = 1_000;
 const RECORDS_READ_MAX = 10_000_000;
 const RESULTS_MAX = 1_000_000;
-const RESULT_BYTES_MIN = 1024 * 1024;
-const RESULT_BYTES_MAX = 1024 * 1024 * 1024;
+const RESULT_BYTES_MIN = MIB;
+const RESULT_BYTES_MAX = GIB;
+/** The memory bounds: at least 1 MiB, at most 64 GiB (a whole number of bytes either way). */
+const MEMORY_BYTES_MIN = MIB;
+const MEMORY_BYTES_MAX = 64 * GIB;
 /**
  * The most records one SPARQL Update may be allowed to change: a write group's own ceiling (`GROUP_MAX_RECORDS`, `brain/write-plan/write-group.ts`),
  * written out so this module stays a leaf; `a-sparql-update-lands-whole-or-is-refused-by-its-code-db` holds the two equal.
@@ -74,6 +89,8 @@ export const SPARQL_LIMIT_BOUNDS: Readonly<Record<keyof SparqlLimits, { min: num
   maxResultBytes: { min: RESULT_BYTES_MIN, max: RESULT_BYTES_MAX },
   maxRecordsChanged: { min: 1, max: RECORDS_CHANGED_MAX },
   maxIndexRowsRead: { min: RECORDS_READ_MIN, max: INDEX_ROWS_PER_RECORD * RECORDS_READ_MAX },
+  memoryPerSpaceBytes: { min: MEMORY_BYTES_MIN, max: MEMORY_BYTES_MAX },
+  memoryTotalBytes: { min: MEMORY_BYTES_MIN, max: MEMORY_BYTES_MAX },
 });
 
 const KEYS = Object.keys(SPARQL_LIMIT_BOUNDS) as (keyof SparqlLimits)[];
@@ -113,5 +130,7 @@ export function sparqlLimits(cfg: SparqlLimitsConfig): SparqlLimits {
     maxResults: s.maxResults ?? SPARQL_LIMIT_DEFAULTS.maxResults,
     maxResultBytes: s.maxResultBytes ?? SPARQL_LIMIT_DEFAULTS.maxResultBytes,
     maxRecordsChanged: s.maxRecordsChanged ?? SPARQL_LIMIT_DEFAULTS.maxRecordsChanged,
+    memoryPerSpaceBytes: s.memoryPerSpaceBytes ?? SPARQL_LIMIT_DEFAULTS.memoryPerSpaceBytes,
+    memoryTotalBytes: s.memoryTotalBytes ?? SPARQL_LIMIT_DEFAULTS.memoryTotalBytes,
   };
 }

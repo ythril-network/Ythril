@@ -153,6 +153,8 @@ never a short `200`.
 | `sparql.maxResults` | 10 000 | Rows (or statements) one answer may hold. |
 | `sparql.maxResultBytes` | 67 108 864 (64 MiB) | Bytes of values (every term of every row or statement) one answer may hold, from 1 MiB to 1 GiB. |
 | `sparql.maxIndexRowsRead` | 4 000 000 | Statements one query may read from its spaces' triple indexes, every pattern together; by default 20 times `sparql.maxRecordsRead`, from 1 000 to 200 000 000. |
+| `sparql.memoryPerSpaceBytes` | 268 435 456 (256 MiB) | Reserved; no query reads it yet. From 1 MiB to 64 GiB. |
+| `sparql.memoryTotalBytes` | 1 073 741 824 (1 GiB) | Reserved; no query reads it yet. From 1 MiB to 64 GiB. |
 
 An answer is read while the records change: it is not a point-in-time snapshot, so a record written while the query runs may or may not be in it.
 
