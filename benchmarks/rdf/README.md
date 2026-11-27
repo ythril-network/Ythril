@@ -264,10 +264,11 @@ data and queries it was not fitted to.
   query being a star the router plans with the features it claims.
 - **Measurement**: `lubm.mjs oxigraph --univ 1,10` loads each size into Oxigraph and times the 14 queries over HTTP (3 warm-up, 50
   measured). `star-measure.mjs` runs inside the test runner (a built server and a harness database): it writes each dataset straight
-  into a space's triple index, asks the router for each query's verdict, takes the engine's own Comunica over an in-memory store of the
-  same statements as the reference, compares the star evaluator's answer and the SPARQL door's answer (Comunica over the index) with it
-  row for row, and times all three in process. The door is judged, not trusted: on an index written this way it answered a join of two
-  patterns with no rows (2026-11-27). `lubm.mjs report` writes the tables of both arms as markdown. Results stay in the work folder,
+  into a space's triple index (`star-index.mjs`), asks the router for each query's verdict, takes the engine's own Comunica over an
+  in-memory store of the same statements as the reference, compares the star evaluator's answer and the SPARQL door's answer (Comunica
+  over the index) with it row for row, and times all three in process. The door is judged, not trusted. The loader also names every class
+  and property of the file in the space's schema: the door counts a pattern from what the space's form can state, so over an index whose
+  schema named none of them every join answered no rows while each pattern alone answered its rows (2026-11-27). `lubm.mjs report` writes the tables of both arms as markdown. Results stay in the work folder,
   never in the repository.
 
 ### Licences
@@ -311,7 +312,7 @@ docker run --rm -v <checkout>:/w:ro -w /w node:24 node --test testing/standalone
 | `embed-meaning.mjs` | Q-763: edge recall with and without the label's meaning in the embedding text (see [A label's meaning in the edge text](#a-labels-meaning-in-the-edge-text-q-763)) |
 | `env.mjs`, `oxigraph.mjs`, `ythril.mjs`, `unzip.mjs` | plumbing: booked docker, the two engines, a zip reader |
 | `comparability.mjs`, `query-shape.mjs`, `not-taken.mjs` | the per-query judge, what a query's text needs, and the predicates the import does not keep (counted) |
-| `lubm.mjs`, `star-queries.mjs`, `star-measure.mjs` | Q-961: the LUBM data, its queries and Oxigraph's times; the seeded star-query generator; the in-process star measurement (see [LUBM and generated star queries](#lubm-and-generated-star-queries-q-961)) |
+| `lubm.mjs`, `star-queries.mjs`, `star-index.mjs`, `star-measure.mjs` | Q-961: the LUBM data, its queries and Oxigraph's times; the seeded star-query generator; a file written as a space's triple index; the in-process star measurement (see [LUBM and generated star queries](#lubm-and-generated-star-queries-q-961)) |
 | `door-floor.mjs` | Q-976: each door family's total and per-phase time, read from `Server-Timing` (see [The door floor](#the-door-floor-q-976)) |
 | `sparql-limits.mjs`, `embed-wait.mjs` | the instance's SPARQL limits (read, raised within the server's ceilings) and the bounded wait for the embed queue |
 | `stats.mjs`, `params.mjs`, `queries.mjs`, `result-record.mjs`, `prepare.mjs`, `ythril-params.mjs`, `chunk.mjs`, `answer-rows.mjs`, `validity.mjs`, `typecap.mjs` | the pure parts, each with a test |
