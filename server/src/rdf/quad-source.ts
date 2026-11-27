@@ -62,7 +62,7 @@ import { timePhase } from '../http/phase-timer.js';
 import { ANY_LABEL, isBound, mergedFinds, quadCandidates, type CandidateFind, type PatternSlot, type PatternTerm, type QuadPattern } from './quad-candidates.js';
 import { toRdfJs } from './rdf-js-terms.js';
 import {
-  SPARQL_RETRY_AFTER_SECONDS, SPARQL_STORE_UNAVAILABLE, SPARQL_TOO_LARGE, SPARQL_TOO_MUCH_READ, SPARQL_UNAVAILABLE, SparqlRefusal, sparqlRefusalOf,
+  SPARQL_RETRY_AFTER_SECONDS, SPARQL_STORE_UNAVAILABLE, SPARQL_UNAVAILABLE, SparqlRefusal, sparqlRefusalOf, indexReadCapRefusal,
   timeoutRefusal, tooMuchReadRefusal,
 } from './sparql-refusal.js';
 import { IndexRead, indexVerdict, indexBuildOf, type IndexStamp } from './triple-index/read.js';
@@ -446,8 +446,7 @@ export function createQuadSource(scope: QuadScope, opts: QuadSourceOptions): Qua
   const indexRead = new IndexRead({
     cap: indexCap, deadline: opts.deadline,
     check: () => { checkCaller(); findMs(); },
-    tooMuch: () => new SparqlRefusal(SPARQL_TOO_LARGE, SPARQL_TOO_MUCH_READ,
-      `The query reads more than ${indexCap} statements of its spaces' indexes (sparql.maxIndexRowsRead), so nothing of it is answered: bind more of its patterns`),
+    tooMuch: () => indexReadCapRefusal(indexCap),
   });
   /** Where each member is read from, decided once per query (`triple-index/read.ts` gives the rule). */
   const verdicts = new Map<string, Promise<'index' | 'records'>>();

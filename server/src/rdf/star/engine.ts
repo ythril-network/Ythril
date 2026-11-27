@@ -1,0 +1,201 @@
+/**
+ * The star path (Q-961, slice S2): whether a SPARQL query is answered from a space's star snapshot (`snapshot.ts`, `evaluate.ts`) or by the
+ * existing engine, under the setting `sparql.starPath`, and how the snapshots are kept current with the index's writes.
+ *
+ * ## The question it answers
+ *
+ * "May this query be answered from memory now, exactly as the existing engine would answer it?" `sparql-answer.ts` asks it once per query
+ * ({@link readyStar}) when the setting is not `off`, and answers from the snapshot ({@link answerStar}) only on a yes.
+ *
+ * ## When a snapshot answers (contract rows 1, 3 and 7)
+ *
+ * All of: the router (`plan.ts`) accepts the query (one member, no CONSTRUCT view, a star form); the member's index verdict
+ * (`triple-index/read.ts` `indexVerdict`, one store command) says the index may be read now, which is the barrier: every write acknowledged
+ * before the query started is applied to the index; and the held snapshot was loaded from that build at that write counter. The index's
+ * counter rises in the same transaction as every apply, swap and stale mark (`store.ts`), so an equal counter means the snapshot holds what
+ * the index holds, and the barrier means the index holds every acknowledged write. The member's rights are the ones `rdfMembers` resolved
+ * for the caller: without the files right the snapshot's F layer is never read.
+ *
+ * ## How a snapshot is brought current
+ *
+ * By a reload, in the background, never inside a query: a query that finds no snapshot, or one behind the verdict's counter, is answered by
+ * the existing engine and starts a load of the whole snapshot (`limits.ts` `SnapshotCache.load`, which shares a running load and is held
+ * to the memory limits). A load is started at most once per build and counter: one refused by a memory limit is tried again only when the
+ * index changed. A load that the counter moved under is refused (`snapshot.ts`), and the next query starts the next. A swap, a stale mark
+ * and a batch that met another form drop the snapshot at once (`triple-index/index-replaced.ts`); a verdict that finds the index stale, of
+ * another form, unbuilt or gone drops it too, which covers a change this process did not make.
+ *
+ * ## The modes (`sparql.starPath`, row 4)
+ *
+ * - `off` (the default): nothing here is called.
+ * - `shadow`: the existing engine answers; the snapshot answers too, after it, and the two are compared ({@link shadowCompared}) when the
+ *   index is still at the counter the snapshot was used at (the verdict is asked again: a write between the two runs is no difference). A
+ *   difference is logged (the space and what differed, never the text) and counted in `ythril_sparql_shadow_differences_total`.
+ * - `on`: the snapshot answers when it may; otherwise the existing engine does.
+ *
+ * ## What it prevents
+ *
+ * - **A fast answer that misses an acknowledged write.** The counter check and the barrier above, in one place every caller goes through.
+ * - **A query that waits for a load.** Loads run in the background; a query never awaits one.
+ * - **A load per query.** At most one load runs per space, and one is started per build and counter.
+ */
+import { getConfig } from '../../config/loader.js';
+import { sparqlStarPath, type SparqlStarPath } from '../../config/sparql-limits.js';
+import { log, peerText } from '../../util/log.js';
+import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
+import { timePhase } from '../../http/phase-timer.js';
+import { sparqlShadowDifferences } from '../../metrics/sparql-shadow-metrics.js';
+import { sparqlRefusalOf } from '../sparql-refusal.js';
+import type { RdfMember } from '../rdf-members.js';
+import { indexVerdict, type IndexStamp, type IndexVerdict } from '../triple-index/read.js';
+import { onTripleIndexReplaced } from '../triple-index/index-replaced.js';
+import { starPlanOf, type StarPlan } from './plan.js';
+import { evaluateStar, StarUnsupported, type StarAnswer } from './evaluate.js';
+import { SnapshotCache } from './limits.js';
+import type { StarSnapshot } from './snapshot.js';
+
+/** The snapshots this process holds, under the configured memory limits. */
+const snapshots = new SnapshotCache();
+onTripleIndexReplaced(spaceId => snapshots.drop(spaceId));
+
+/** The verdicts that say the index the snapshot was loaded from is no longer the one to read: the snapshot is dropped. */
+const GONE: ReadonlySet<string> = new Set(['absent', 'unbuilt', 'stale', 'other-form']);
+
+/** The mode in effect, read live. */
+export const starPathMode = (): SparqlStarPath => sparqlStarPath(getConfig());
+
+/** The snapshot of `spaceId` held now, or `undefined`. */
+export const heldStarSnapshot = (spaceId: string): StarSnapshot | undefined => snapshots.get(spaceId);
+
+/** The load of `spaceId`'s snapshot running now, or `undefined`. */
+export const starSnapshotLoading = (spaceId: string): Promise<StarSnapshot> | undefined => snapshots.loadingOf(spaceId);
+
+/** What the path reads of a judged query. */
+export interface StarQuery {
+  /** The parsed query (`checkSparqlAlgebra`). */
+  algebra: unknown;
+  /** The members as `rdfMembers` resolved them for the caller. */
+  members: readonly RdfMember[];
+  /** The query reads a SPARQL view's CONSTRUCT. */
+  constructView: boolean;
+  /** Epoch milliseconds. */
+  deadline: number;
+}
+
+/** A query the snapshot may answer: its plan, the snapshot, the member, and the build and counter both stand at. */
+export interface StarReady { plan: StarPlan; snapshot: StarSnapshot; member: RdfMember; stamp: IndexStamp }
+
+/** Why the existing engine answers. */
+export type StarFallback = 'refused' | 'index' | 'none' | 'behind';
+
+/** Run `fn`, as the request's `phase` when `timed`. */
+const timed = <T>(on: boolean, phase: 'plan' | 'verdict', fn: () => T): T => (on ? timePhase(phase, fn) : fn());
+
+/**
+ * Whether `q` may be answered from a snapshot now (the module docblock gives the rule). `timedAs`: the request's `plan` and `verdict`
+ * phases are recorded (`on`; a shadow run records nothing). Starts a background load when the snapshot is missing or behind.
+ */
+export async function readyStar(q: StarQuery, timedAs: boolean): Promise<StarReady | { fallback: StarFallback }> {
+  // No member (a view whose members are all left out) is nothing to read from memory; more than one the router refuses.
+  if (q.members.length !== 1) return { fallback: 'refused' };
+  const decided = timed(timedAs, 'plan', () => starPlanOf(q.algebra, { members: q.members.length, constructView: q.constructView }));
+  if ('refused' in decided) return { fallback: 'refused' };
+  const member = q.members[0]!;
+  const verdict = await timed(timedAs, 'verdict', () => indexVerdict(member.space, member.meta, q.deadline));
+  if (verdict.read !== 'index') {
+    if (GONE.has(verdict.why)) snapshots.drop(member.space);
+    return { fallback: 'index' };
+  }
+  const snapshot = snapshots.get(member.space);
+  if (snapshot === undefined || snapshot.buildId !== verdict.buildId || snapshot.seq !== verdict.writes) {
+    bringCurrent(member.space, verdict);
+    return { fallback: snapshot === undefined ? 'none' : 'behind' };
+  }
+  return { plan: decided.plan, snapshot, member, stamp: { buildId: verdict.buildId, writes: verdict.writes } };
+}
+
+/** The build and counter a load of each space was last started at: one load per index state (the module docblock). */
+const started = new Map<string, string>();
+const loadFailed = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
+
+/** Start a load of `spaceId`'s snapshot in the background, unless one runs or one was started at this verdict's build and counter. */
+function bringCurrent(spaceId: string, verdict: Extract<IndexVerdict, { read: 'index' }>): void {
+  if (snapshots.loadingOf(spaceId) !== undefined) return;
+  const at = `${verdict.buildId}:${verdict.writes}`;
+  if (started.get(spaceId) === at) return;
+  started.set(spaceId, at);
+  snapshots.load(spaceId).then(
+    () => { started.delete(spaceId); },
+    (err: unknown) => loadFailed(spaceId, () => log.warn(`SPARQL: the in-memory copy of space '${peerText(spaceId)}' could not be loaded; `
+      + `its queries are answered from the index: ${peerText(String(err))}`)),
+  );
+}
+
+const evaluateFailed = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
+
+/**
+ * The snapshot's answer to a ready query within `deadline`, reading at most `cap` statements: `null` when the evaluator cannot answer it
+ * exactly (the existing engine answers). A refusal (the deadline, the cap) is thrown, as the existing engine's is; any other failure is
+ * logged once per space and window (its class, never its message) and answers `null`.
+ */
+export async function answerStar(r: StarReady, deadline: number, cap: number): Promise<StarAnswer | null> {
+  try {
+    return await evaluateStar(r.plan, r.snapshot, { files: r.member.files, deadline, cap });
+  } catch (err) {
+    if (sparqlRefusalOf(err)) throw err;
+    if (!(err instanceof StarUnsupported)) {
+      const name = err instanceof Error ? err.constructor.name : typeof err;
+      evaluateFailed(r.member.space, () => log.warn(`SPARQL: the in-memory path failed on a query over space '${peerText(r.member.space)}' `
+        + `(${peerText(name)}); the engine answered it`));
+    }
+    return null;
+  }
+}
+
+/** An answer as both paths hand it to the comparison: an ASK's boolean, or a SELECT's variables and rows (SPARQL results JSON terms). */
+export interface ComparedAnswer { boolean?: boolean; vars?: readonly string[]; rows?: ReadonlyArray<Readonly<Record<string, unknown>>> }
+
+/** What differed between two answers, or `null` (see {@link shadowCompared}). */
+export function answersDiffer(plan: StarPlan, ours: ComparedAnswer, theirs: ComparedAnswer): 'boolean' | 'variables' | 'rows' | 'order' | null {
+  if (ours.boolean !== undefined || theirs.boolean !== undefined) return ours.boolean === theirs.boolean ? null : 'boolean';
+  const vars = theirs.vars ?? [];
+  if (JSON.stringify(ours.vars ?? []) !== JSON.stringify(vars)) return 'variables';
+  const text = (row: Readonly<Record<string, unknown>>): string => JSON.stringify(vars.map(v => row[v] ?? null));
+  const a = (ours.rows ?? []).map(text);
+  const b = (theirs.rows ?? []).map(text);
+  if (a.length !== b.length) return 'rows';
+  const sliced = plan.limit !== null || plan.offset > 0;
+  // An ordered slice may take either of two rows that tie on the key: only the keys at each position are the answer's. Otherwise the rows
+  // are compared as bags, and an ordered answer's keys position by position too.
+  if (plan.order === null || !sliced) {
+    const sa = [...a].sort();
+    const sb = [...b].sort();
+    if (sa.some((x, i) => x !== sb[i])) return 'rows';
+  }
+  if (plan.order !== null) {
+    const keys = plan.order.keys.map(k => k.variable).filter((v): v is string => v !== null && vars.includes(v));
+    const keyOf = (row: Readonly<Record<string, unknown>>): string => JSON.stringify(keys.map(k => row[k] ?? null));
+    const ka = (ours.rows ?? []).map(keyOf);
+    const kb = (theirs.rows ?? []).map(keyOf);
+    if (ka.some((x, i) => x !== kb[i])) return 'order';
+  }
+  return null;
+}
+
+const shadowSaid = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
+
+/**
+ * Shadow mode's comparison of the snapshot's answer `ours` with the existing engine's `theirs`: counted and logged as a difference only when
+ * the index still stands at the build and counter the snapshot was used at (asked again now: a write between the two runs is no
+ * difference). Answers whether a difference was counted.
+ */
+export async function shadowCompared(r: StarReady, ours: ComparedAnswer, theirs: ComparedAnswer, deadline: number): Promise<boolean> {
+  const differs = answersDiffer(r.plan, ours, theirs);
+  if (differs === null) return false;
+  const after = await indexVerdict(r.member.space, r.member.meta, deadline);
+  if (after.read !== 'index' || after.buildId !== r.stamp.buildId || after.writes !== r.stamp.writes) return false;
+  sparqlShadowDifferences.inc();
+  shadowSaid(r.member.space, () => log.warn(`SPARQL shadow: the in-memory answer of a query over space '${peerText(r.member.space)}' differed from `
+    + `the engine's (${differs}); the engine's was answered`));
+  return true;
+}

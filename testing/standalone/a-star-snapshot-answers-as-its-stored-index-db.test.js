@@ -241,17 +241,22 @@ describe('a star snapshot answers as its stored index', { skip }, () => {
     const state = await d.col(`${S}_rdf_state`).findOne({ _id: 'state' });
     assert.match(state.buildId, /^[0-9a-f]{16}$/);
     assert.equal(snap.buildId, state.buildId, 'the build id it was loaded from');
-    assert.equal(state.seq, undefined, 'the base state carries no write counter');
-    assert.equal(snap.seq, null, 'no counter reads as null, never as a number');
+    // S2: the counter is the state row's `writes` (bundle-378, Q-976 S2), which every apply, swap and stale mark raises.
+    assert.equal(typeof state.writes, 'number', 'the state carries the write counter');
+    assert.equal(snap.seq, state.writes, 'the snapshot names the write counter it was loaded at');
     // A counter set to a value no load could make up.
-    await d.col(`${S}_rdf_state`).updateOne({ _id: 'state' }, { $set: { seq: 999_999 } });
+    await d.col(`${S}_rdf_state`).updateOne({ _id: 'state' }, { $set: { writes: 999_999 } });
     try {
       cache.drop(S);
       const again = await cache.load(S, { pageRows: 5_000 });
       assert.equal(again.seq, 999_999, 'the counter of the state it read');
       assert.equal(again.buildId, state.buildId);
+      // A state without a counter (written before bundle-378) reads as null, never as a number.
+      await d.col(`${S}_rdf_state`).updateOne({ _id: 'state' }, { $unset: { writes: '' } });
+      cache.drop(S);
+      assert.equal((await cache.load(S, { pageRows: 5_000 })).seq, null, 'no counter reads as null, never as a number');
     } finally {
-      await d.col(`${S}_rdf_state`).updateOne({ _id: 'state' }, { $unset: { seq: '' } });
+      await d.col(`${S}_rdf_state`).updateOne({ _id: 'state' }, { $set: { writes: state.writes } });
     }
   });
 });

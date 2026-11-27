@@ -45,7 +45,24 @@ export interface SparqlLimitsConfig {
     memoryPerSpaceBytes?: number;
     /** The most bytes of memory the in-memory copies of every space may hold together (Q-961). Default 1 GiB. */
     memoryTotalBytes?: number;
+    /** Which engine answers a query the in-memory copy can answer (Q-961 S2): {@link SPARQL_STAR_PATHS}. Default `off`. */
+    starPath?: SparqlStarPath;
   };
+}
+
+/**
+ * The modes of `sparql.starPath` (Q-961 S2, `rdf/star/engine.ts`): `off` never asks the in-memory copy; `shadow` answers from the existing
+ * engine and asks the copy too, counting a difference; `on` answers from the copy when it can, else from the existing engine.
+ */
+export const SPARQL_STAR_PATHS = Object.freeze(['off', 'shadow', 'on'] as const);
+export type SparqlStarPath = (typeof SPARQL_STAR_PATHS)[number];
+export const SPARQL_STAR_PATH_DEFAULT: SparqlStarPath = 'off';
+/** The block's one key that is no bound. */
+const STAR_PATH_KEY = 'starPath';
+
+/** `sparql.starPath` in effect, read live: the config's, else {@link SPARQL_STAR_PATH_DEFAULT}. */
+export function sparqlStarPath(cfg: SparqlLimitsConfig): SparqlStarPath {
+  return cfg.sparql?.starPath ?? SPARQL_STAR_PATH_DEFAULT;
 }
 
 /** How many index rows a query may read per record it may read: the default of `maxIndexRowsRead` (bundle-273, Q-764 S3). */
@@ -105,9 +122,12 @@ export function validateSparqlLimits(cfg: SparqlLimitsConfig): void {
   const values = block as Record<string, unknown>;
   // A key the block does not know (a typo, a bound of another version) would read as no limit set: it is refused, named.
   for (const key of Object.keys(values)) {
-    if (!(KEYS as string[]).includes(key)) {
-      throw new Error(`config.json: sparql has an unknown key ${JSON.stringify(key.slice(0, 64))}; its keys are ${KEYS.join(', ')}`);
+    if (!(KEYS as string[]).includes(key) && key !== STAR_PATH_KEY) {
+      throw new Error(`config.json: sparql has an unknown key ${JSON.stringify(key.slice(0, 64))}; its keys are ${[...KEYS, STAR_PATH_KEY].join(', ')}`);
     }
+  }
+  if (Object.hasOwn(values, STAR_PATH_KEY) && !(SPARQL_STAR_PATHS as readonly unknown[]).includes(values[STAR_PATH_KEY])) {
+    throw new Error(`config.json: sparql.${STAR_PATH_KEY} must be one of ${SPARQL_STAR_PATHS.join(', ')} (got ${JSON.stringify(values[STAR_PATH_KEY])?.slice(0, 64)})`);
   }
   for (const key of KEYS) {
     if (!Object.hasOwn(values, key)) continue;

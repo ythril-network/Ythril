@@ -82,6 +82,13 @@ export function busyRefusal(family: SlotFamilyName): { status: number; code: str
   };
 }
 
+/**
+ * The index read cap passed (`sparql.maxIndexRowsRead`): too large. One sentence for the stored index's reads (`quad-source.ts`) and the
+ * star path's (`star/evaluate.ts`, Q-961 S2), so a query refused on either path is refused with the same body.
+ */
+export const indexReadCapRefusal = (cap: number): SparqlRefusal => new SparqlRefusal(SPARQL_TOO_LARGE, SPARQL_TOO_MUCH_READ,
+  `The query reads more than ${cap} statements of its spaces' indexes (sparql.maxIndexRowsRead), so nothing of it is answered: bind more of its patterns`);
+
 /** The read cap passed: too large. */
 export const tooMuchReadRefusal = (cap: number): SparqlRefusal => new SparqlRefusal(SPARQL_TOO_LARGE, SPARQL_TOO_MUCH_READ,
   `The query reads more than ${cap} records (sparql.maxRecordsRead), so nothing of it is answered: bind more of its patterns`);

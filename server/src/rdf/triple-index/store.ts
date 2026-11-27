@@ -44,6 +44,7 @@ import { readStoredById } from '../../db/read-by-id.js';
 import type { RdfRecordKind } from '../record-triples.js';
 import { termIds, MAX_TERM_ID } from './terms.js';
 import { RAISE_WRITES } from './write-counter.js';
+import { tripleIndexReplaced } from './index-replaced.js';
 
 /** The space collections the index is: a backup leaves them out, since they are derived from the records and a restore drops them. */
 export const TRIPLE_INDEX_PARTS: readonly SpacePart[] = Object.freeze(['rdfTerms', 'rdfQuads', 'rdfRecords', 'rdfState', 'rdfDirty'] satisfies SpacePart[]);
@@ -298,7 +299,10 @@ export interface TripleIndexBatch {
  */
 export async function applyTripleIndexBatch(spaceId: string, batch: TripleIndexBatch): Promise<BatchOutcome> {
   try {
-    return await applyInTransaction(spaceId, batch);
+    const outcome = await applyInTransaction(spaceId, batch);
+    // Q-961 S2: a batch that found the index of another form marked it stale; a copy held in memory is dropped now.
+    if (outcome === 'stale') tripleIndexReplaced(spaceId);
+    return outcome;
   } catch (err) {
     if (err instanceof BuildRunning) return 'building';
     throw err;

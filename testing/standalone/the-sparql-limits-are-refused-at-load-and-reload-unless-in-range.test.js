@@ -91,6 +91,27 @@ describe('the SPARQL limits are whole numbers inside their bounds, at load and a
     });
   }
 
+  // Q-961 S2: the one key of the block that is no number: which engine answers a star query. A value no mode names would read as a mode
+  // nobody chose, so it is refused, naming the key; an absent key reads as off.
+  it('sparql.starPath is off, shadow or on, read live; absent it reads off; any other value is refused at load and at reload, naming it', async () => {
+    const { sparqlStarPath } = needModule(limits, ['sparqlStarPath'], 'the SPARQL limits');
+    for (const mode of ['off', 'shadow', 'on']) {
+      write({ ...GOOD, starPath: mode });
+      loader.loadConfig();
+      assert.equal(sparqlStarPath(loader.getConfig()), mode, `starPath ${mode} reads as itself`);
+    }
+    write(GOOD);
+    loader.loadConfig();
+    assert.equal(sparqlStarPath(loader.getConfig()), 'off', 'an absent starPath reads off');
+    for (const value of ['ON', 'fast', '', 1, true, null, ['on']]) {
+      write({ ...GOOD, starPath: value });
+      try {
+        assert.throws(() => loader.loadConfig(), (err) => err.message.includes('sparql.starPath'), `loadConfig() took sparql.starPath = ${JSON.stringify(value)}`);
+        assert.throws(() => loader.reloadConfig(), (err) => err.message.includes('sparql.starPath'), `reloadConfig() took sparql.starPath = ${JSON.stringify(value)}`);
+      } finally { write(GOOD); loader.loadConfig(); }
+    }
+  });
+
   for (const [key, values] of Object.entries(BAD)) {
     for (const [what, value] of Object.entries(values)) {
       it(`sparql.${key} as ${what} is refused at load, naming the key`, () => {
