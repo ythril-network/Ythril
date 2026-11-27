@@ -29,8 +29,10 @@ import { takeSlot } from '../util/slots.js';
 import { log, peerText, NAME_QUOTED, refusalOfParse } from '../util/log.js';
 import { MAX_SPACE_IDS } from '../util/request-bounds.js';
 import { preferredByAccept } from '../http/accept-weigh.js';
-import { checkSparqlAlgebra, runSparql, type SparqlAlgebra, type SparqlResult } from './sparql-engine.js';
+import { checkSparqlAlgebra, runSparql, type SparqlAlgebra, type SparqlProtocolDataset, type SparqlResult } from './sparql-engine.js';
 import { canonicalSourceAddresses } from './source-address-canonical.js';
+import { createHash } from 'node:crypto';
+import { LruMap } from '../util/lru-map.js';
 import {
   SPARQL_REFUSAL_CODES, SPARQL_BAD_REQUEST, SPARQL_TOO_LARGE, SPARQL_TOO_MANY_RESULTS, busyRefusal, sparqlRefusalOf,
 } from './sparql-refusal.js';
@@ -231,6 +233,54 @@ const PARAM_WORDS: Readonly<Record<string, string>> = {
   [SPARQL_BAD_DATASET]: 'default-graph-uri and named-graph-uri each take one or more IRIs as text',
 };
 
+/** The most parsed queries held (Q-961 S7), and the most bytes of query text they may stand for together. */
+const PARSED_HELD = 512;
+const PARSED_TEXT_BYTES = 1024 * 1024;
+/** The most nodes a parsed query may have to be held: a larger one is parsed each time. */
+const PARSED_NODES_MAX = 100_000;
+
+/** The parsed queries held, by a hash of the text and the protocol's dataset: what the parse is a function of. */
+const parsedQueries = new LruMap<string, { algebra: SparqlAlgebra; bytes: number }>(PARSED_HELD, undefined,
+  { weigh: v => v.bytes, maxWeight: PARSED_TEXT_BYTES });
+let parsedCount = 0;
+let reusedCount = 0;
+
+/** How many texts the door has parsed and how many asks it answered from a held parse, since the process started (for the specs). */
+export const sparqlParseCounts = (): { parsed: number; reused: number } => ({ parsed: parsedCount, reused: reusedCount });
+
+/**
+ * Freeze every object `root` reaches, so a reader that would change a held parse throws instead of changing the next query's; `false`
+ * (nothing frozen) past {@link PARSED_NODES_MAX} nodes. Iterative, each object once.
+ */
+function frozenWhole(root: unknown): boolean {
+  const seen = new Set<object>();
+  const todo: unknown[] = [root];
+  while (todo.length > 0) {
+    const v = todo.pop();
+    if (v === null || typeof v !== 'object' || seen.has(v)) continue;
+    seen.add(v);
+    if (seen.size > PARSED_NODES_MAX) return false;
+    for (const k of Object.keys(v)) todo.push((v as Record<string, unknown>)[k]);
+  }
+  for (const v of seen) Object.freeze(v);
+  return true;
+}
+
+/**
+ * `checkSparqlAlgebra(text, dataset)`, answered from a held parse when the same text with the same dataset was parsed before (Q-961 S7: the
+ * parse was about 0.8 to 1.1 ms of a 5 ms star query). The key is a SHA-256 of both, so a different text never meets another's parse;
+ * a refusal is not held (it is answered again by the parser); a held parse is frozen whole, so no run can change what the next one reads.
+ */
+async function parsedQuery(text: string, dataset: SparqlProtocolDataset): ReturnType<typeof checkSparqlAlgebra> {
+  const key = createHash('sha256').update(JSON.stringify([text, dataset.defaultGraphUri ?? [], dataset.namedGraphUri ?? []])).digest('base64');
+  const held = parsedQueries.get(key);
+  if (held !== undefined) { reusedCount++; return { algebra: held.algebra }; }
+  parsedCount++;
+  const checked = await checkSparqlAlgebra(text, dataset);
+  if ('algebra' in checked && frozenWhole(checked.algebra)) parsedQueries.set(key, { algebra: checked.algebra, bytes: Buffer.byteLength(text, 'utf8') });
+  return checked;
+}
+
 /**
  * Judge the parameters, parse and check the query, read the members and negotiate the answer; runs nothing. A refusal carries the audit
  * changes of the query it refused (lens-3 audit counts): its length and the members the guard accepted, nothing read, and its code as the
@@ -261,7 +311,7 @@ async function judgeSparql(input: SparqlQueryInput): Promise<PreparedSparql | Sp
   const bound = limit ?? maxResults;
   const defaults = parsed.data['default-graph-uri'] ?? [];
   const named = parsed.data['named-graph-uri'] ?? [];
-  const checked = await timePhase('parse', () => checkSparqlAlgebra(q, {
+  const checked = await timePhase('parse', () => parsedQuery(q, {
     ...(defaults.length > 0 ? { defaultGraphUri: defaults } : {}), ...(named.length > 0 ? { namedGraphUri: named } : {}),
   }));
   if ('refusal' in checked) {

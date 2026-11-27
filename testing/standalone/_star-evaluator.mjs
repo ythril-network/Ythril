@@ -92,10 +92,10 @@ function recordsOf(space) {
 /**
  * Open the doors, seed and index the space `space`, add the language-tagged texts, and answer what the specs read: the doors `d`, the
  * tokens `readKey` (knowledge) and `filesKey` (knowledge and files), the addresses `iri`, the subject addresses by record id `at`, and
- * `keyOf` over the dictionary.
+ * `keyOf` over the dictionary. `monitorCommands`: the doors count the store's commands (`d.door.commandsDuring`).
  */
-export async function openStarSpace(suite, space) {
-  const d = await openSparqlDoors({ suite, spaces: [{ id: space, meta: rdfMeta(space) }] });
+export async function openStarSpace(suite, space, { monitorCommands = false } = {}) {
+  const d = await openSparqlDoors({ suite, spaces: [{ id: space, meta: rdfMeta(space) }], monitorCommands });
   await (await import('../../server/dist/brain/links-conversion.js')).convertAndMarkSpaces([{ id: space }]);
   await landAll(d, space, recordsOf(space));
   await followUntilReady(d, space);
