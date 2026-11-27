@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict';
 import { serverTimingOf } from './_server-timing.mjs';
 import { waitForValue } from '../_shared/wait-for.mjs';
+import { RDFS_LABEL, RDF_TYPE } from './_star-evaluator.mjs';
 
 /** The star path's module. */
 export const starEngine = () => import('../../server/dist/rdf/star/engine.js');
@@ -52,6 +53,21 @@ export async function untilSnapshotCurrent(d, space, ask, ms = 120_000) {
     seen = `held at ${held?.seq ?? 'none'}, the index at ${writes}`;
     return held !== undefined && held.seq === writes ? held : undefined;
   }, ms, WAIT_STEP_MS, () => `the star snapshot of ${space} is not current: ${seen}`);
+}
+
+/**
+ * The three refusals the SPARQL door gives a query it takes (Q-961, contract row 6), each as the query that earns it, the request's
+ * options, the `sparql` settings that make it, and the status and code it is refused with: the row cap, the index read cap, the deadline.
+ * `iri` is the space's addresses (`openStarSpace`).
+ */
+export function refusalCases(iri) {
+  const crossed = `SELECT ?p WHERE { ?p <${iri.feature}> ?f1 . ?p <${iri.feature}> ?f2 . ?p <${iri.feature}> ?f3 . `
+    + `?p <${iri.feature}> ?f4 . ?p <${iri.feature}> ?f5 . ?p <${iri.feature}> ?f6 . FILTER (CONTAINS(STR(?f6), "no such text")) }`;
+  return [
+    { label: 'the row cap', text: `SELECT ?s ?l WHERE { ?s <${RDFS_LABEL}> ?l }`, opts: { params: { limit: 3 } }, sparql: {}, status: 413, code: 'sparql_too_many_results' },
+    { label: 'the index read cap', text: `SELECT ?s ?t WHERE { ?s <${RDF_TYPE}> ?t }`, opts: {}, sparql: { maxIndexRowsRead: 1_000 }, status: 413, code: 'sparql_too_much_read' },
+    { label: 'the deadline', text: crossed, opts: {}, sparql: { timeoutMs: 1_000, maxIndexRowsRead: 200_000_000 }, status: 503, code: 'sparql_timeout' },
+  ];
 }
 
 /** `POST` `text` as `key` on `space`, answered 200; the response. */

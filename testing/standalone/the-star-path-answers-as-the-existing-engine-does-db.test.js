@@ -30,7 +30,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openStarSpace, RDFS_LABEL, RDF_TYPE, termText, sameAnswer, unsliced, seeded, bsbmTemplates, bsbmDraw, bsbmFacts, BSBM_STAR_QUERIES } from './_star-evaluator.mjs';
-import { setStarPath, setSparql, phasesOf, answeredByStar, untilSnapshotCurrent, answered, rowsOf, starEngine } from './_star-path.mjs';
+import { setStarPath, setSparql, phasesOf, answeredByStar, untilSnapshotCurrent, answered, rowsOf, starEngine, refusalCases } from './_star-path.mjs';
 
 const requireServer = createRequire(new URL('../../server/package.json', import.meta.url));
 const { Binary } = requireServer('mongodb');
@@ -165,14 +165,7 @@ describe('the star path answers as the existing engine does', { skip }, () => {
   it('a row cap, the index read cap and the deadline refuse on the star path as off refuses', async () => {
     const typed = await sp.d.col(`${S}_rdf_terms`).findOne({ $or: [{ k: `I${RDF_TYPE}` }, { v: `I${RDF_TYPE}` }] });
     assert.ok(await sp.d.col(`${S}_rdf_quads`).countDocuments({ p: typed._id }) > 1_000, 'the space states rdf:type more than a thousand times');
-    const crossed = `SELECT ?p WHERE { ?p <${sp.iri.feature}> ?f1 . ?p <${sp.iri.feature}> ?f2 . ?p <${sp.iri.feature}> ?f3 . `
-      + `?p <${sp.iri.feature}> ?f4 . ?p <${sp.iri.feature}> ?f5 . ?p <${sp.iri.feature}> ?f6 . FILTER (CONTAINS(STR(?f6), "no such text")) }`;
-    const cases = [
-      { label: 'the row cap', text: `SELECT ?s ?l WHERE { ?s <${RDFS_LABEL}> ?l }`, opts: { params: { limit: 3 } }, sparql: {}, status: 413, code: 'sparql_too_many_results' },
-      { label: 'the index read cap', text: `SELECT ?s ?t WHERE { ?s <${RDF_TYPE}> ?t }`, opts: {}, sparql: { maxIndexRowsRead: 1_000 }, status: 413, code: 'sparql_too_much_read' },
-      { label: 'the deadline', text: crossed, opts: {}, sparql: { timeoutMs: 1_000, maxIndexRowsRead: 200_000_000 }, status: 503, code: 'sparql_timeout' },
-    ];
-    for (const c of cases) {
+    for (const c of refusalCases(sp.iri)) {
       const undo = Object.fromEntries(Object.keys(c.sparql).map(k => [k, undefined]));
       try {
         setStarPath(sp.d, 'on');
