@@ -30,10 +30,9 @@ const skip = await mongoSkipReason();
 const S = 'q961-eval-bounds';
 let sp, snap, iri;
 
-/** The space's own dictionary with every read counted: the ids each `termsOf` call asked for. */
-async function countedDictionary(deadline) {
-  const { spaceDictionary } = await evaluatorModule();
-  const real = spaceDictionary(S, deadline);
+/** The snapshot's own dictionary with every read counted: the ids each `termsOf` call asked for. */
+async function countedDictionary() {
+  const real = snap.dictionary;
   const decodes = [];
   return {
     decodes,
@@ -73,7 +72,7 @@ describe('the star evaluator stops early, decodes once, and holds its deadline a
     const text = `SELECT ?product ?label WHERE { ?product <${iri.label}> ?label . ?product <${iri.productType}> <${iri.types[0]}> . ?product <${iri.num2}> ?n .
       FILTER (?n > 100) } ORDER BY ?label LIMIT 4`;
     await evaluated(snap, text);
-    const { dictionary, decodes } = await countedDictionary(Date.now() + 60_000);
+    const { dictionary, decodes } = await countedDictionary();
     const ours = await evaluated(snap, text, { dictionary });
     assert.equal(ours.rows.length, 4, 'the answer has its four rows');
     assert.equal(decodes.length, 1, `one batched read of the dictionary, not ${decodes.length}`);
@@ -95,27 +94,19 @@ describe('the star evaluator stops early, decodes once, and holds its deadline a
     let ticking = true;
     const tick = () => { ticks++; if (ticking) setImmediate(tick); };
     setImmediate(tick);
-    const { evaluateStar, spaceDictionary } = await evaluatorModule();
+    const { evaluateStar } = await evaluatorModule();
     const { planOf } = await import('./_star-evaluator.mjs');
     const plan = await planOf(text);
     const deadline = Date.now() + 60_000;
-    const dictionary = spaceDictionary(S, deadline);
     // The evaluator's clock: real until it has been read 3 times, then past the deadline.
     let reads = 0;
     const now = () => (++reads > 3 ? deadline + 1 : Date.now());
-    const err = await refusalOf(evaluateStar(plan, snap, { files: false, cap: 1_000_000, deadline, dictionary, now }));
+    const err = await refusalOf(evaluateStar(plan, snap, { files: false, cap: 1_000_000, deadline, now }));
     assert.equal(err.code, 'sparql_timeout', `the refusal: ${err.code} ${err.message}`);
-    // The dictionary's answers held in memory after a first run, so no read of the store turns the event loop in the measured run.
-    const held = new Map();
-    const memo = (name, fn) => (arg) => {
-      const key = `${name}:${JSON.stringify([...arg])}`;
-      if (!held.has(key)) held.set(key, fn(arg));
-      return held.get(key);
-    };
-    const inMemory = { idsOf: memo('ids', (k) => dictionary.idsOf(k)), termsOf: memo('terms', (i) => dictionary.termsOf(i)) };
-    await evaluateStar(plan, snap, { files: false, cap: 1_000_000, deadline, dictionary: inMemory });
+    // The dictionary is the snapshot's own, in memory (S4b): no read of the store turns the event loop in the measured run.
+    await evaluateStar(plan, snap, { files: false, cap: 1_000_000, deadline });
     const before = ticks;
-    await evaluateStar(plan, snap, { files: false, cap: 1_000_000, deadline, dictionary: inMemory });
+    await evaluateStar(plan, snap, { files: false, cap: 1_000_000, deadline });
     ticking = false;
     assert.ok(ticks - before >= 2, `the event loop turned while the evaluator walked (${ticks - before} turns)`);
   });

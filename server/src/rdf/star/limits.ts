@@ -11,6 +11,8 @@
  * - **Estimate before loading.** The estimate is {@link SNAPSHOT_BASE_BYTES} plus the rows of `rdf_quads` times {@link BYTES_PER_ROW}. An
  *   estimate over the per-space limit (`sparql.memoryPerSpaceBytes`, default 256 MiB) is refused as `space-limit`, one over the total limit
  *   (`sparql.memoryTotalBytes`, default 1 GiB) as `total-limit`, before any row is read.
+ * - **The dictionary too** (S4b). Before the dictionary is read, the estimate grows by its stored size and its arrays per term
+ *   (`snapshot.ts`, `dictionary.ts`) and is held to both limits again; the snapshot's measured size counts the dictionary.
  * - **Least recently used gives way.** When the snapshots held and the estimate together pass the total limit, the snapshot read longest ago
  *   is dropped, then the next, until the estimate fits.
  * - **Measure after loading.** The snapshot's own measured size replaces the estimate; a snapshot whose measured size passes the per-space
@@ -110,7 +112,10 @@ export class SnapshotCache {
   }
 
   private async loadNow(spaceId: string, opts: SnapshotLoadOptions): Promise<StarSnapshot> {
-    const snap = await loadStarSnapshot(spaceId, rows => this.admit(spaceId, estimateSnapshotBytes(rows)), opts);
+    const snap = await loadStarSnapshot(spaceId, {
+      rows: rows => this.admit(spaceId, estimateSnapshotBytes(rows)),
+      dictionary: bytes => this.admitDictionary(spaceId, bytes),
+    }, opts);
     const { spaceBytes, totalBytes } = this.limits();
     this.reserved.delete(spaceId);
     if (snap.bytes > spaceBytes) throw new SnapshotRefused(spaceId, 'space-limit-measured', snap.bytes, spaceBytes);
@@ -128,6 +133,18 @@ export class SnapshotCache {
     // The space's own older snapshot is replaced by this one.
     this.held.delete(spaceId);
     this.evictUntil(totalBytes - estimate - this.reservedBytes());
+    this.reserved.set(spaceId, estimate);
+  }
+
+  /**
+   * The admission the loader asks before the dictionary's first row (S4b): the rows' estimate plus the dictionary's is held to both
+   * limits and becomes the reservation. It makes no room: the measured size after the load does.
+   */
+  private admitDictionary(spaceId: string, dictionaryBytes: number): void {
+    const { spaceBytes, totalBytes } = this.limits();
+    const estimate = (this.reserved.get(spaceId) ?? 0) + dictionaryBytes;
+    if (estimate > spaceBytes) throw new SnapshotRefused(spaceId, 'space-limit', estimate, spaceBytes);
+    if (estimate > totalBytes) throw new SnapshotRefused(spaceId, 'total-limit', estimate, totalBytes);
     this.reserved.set(spaceId, estimate);
   }
 

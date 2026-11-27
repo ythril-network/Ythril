@@ -21,7 +21,9 @@
  *   two: values written with a timezone, and values without one kept apart (their order against a zoned bound is not decided by their
  *   digits, `literal-values.ts`).
  * - **The literal table** (S4): every numeric and temporal literal of the dictionary by term id, its sort value and datatype, so the evaluator
- *   tests a numeric filter without reading the dictionary.
+ *   tests a numeric filter without decoding a term.
+ * - **The dictionary** (S4b, `dictionary.ts`): every term of `<space>_rdf_terms` in flat arrays, with each literal's language and datatype,
+ *   so a warm query reads nothing from the database. Its bytes are part of the snapshot's.
  * - **Built on first use** (S4): per reader and predicate, the subjects that have it and the single-valued column a leaf hop reads (a
  *   predicate with two objects for some subject has none, and the hop reads the forward list).
  *
@@ -29,13 +31,16 @@
  *
  * `rdf_quads` is read in pages of {@link PAGE_ROWS} rows by `_id` (each page one find bounded by its limit, never one unbounded find), with
  * a yield to the event loop between pages. Before the first page the caller's admission is asked with the row count (`limits.ts`, the
- * memory limit); after the last, the state row is read again and a load that a rebuild swapped under is refused. The snapshot records the
+ * memory limit). Then `<space>_rdf_terms` is read the same way, after the admission was asked again with the dictionary's estimated
+ * bytes; read after the statements, it holds every id they name (a term is written before the statements that use it). After the last
+ * page, the state row is read again and a load that a rebuild swapped under is refused. The snapshot records the
  * build id and the write counter (`seq`) of the state it read; a state without a counter records `null`.
  *
  * ## What it prevents
  *
  * - **A file statement read without the files right**: the layer split and the one `read(files)` door above.
- * - **A shared structure changed by a reader**: bitmaps handed out are frozen, forward lists are handed out as copies.
+ * - **A shared structure changed by a reader**: bitmaps handed out are frozen, forward lists are handed out as copies (`objects`); the
+ *   evaluator's view without the copy (`objectsView`, S4b) is shared and only read, as the single-valued columns are.
  * - **An unbounded read**: the paging above, and the admission before it.
  */
 import type { Document } from 'mongodb';
@@ -43,9 +48,10 @@ import { col, asFilter } from '../../db/mongo.js';
 import { yieldToEventLoop } from '../../util/yield-to-event-loop.js';
 import { spaceCollection } from '../../db/space-collection.js';
 import { readTripleIndexState } from '../triple-index/store.js';
-import { storedKeyOf, type TermRow } from '../triple-index/terms.js';
+import type { TermRow } from '../triple-index/terms.js';
 import { Bitmap } from './bitmap.js';
 import { COLUMN_DATATYPES, literalValueOf, type LiteralValue } from './literal-values.js';
+import { DictionaryBuilder, DICTIONARY_BYTES_PER_TERM, type TermDictionary } from './dictionary.js';
 
 /** Rows of `rdf_quads` one page reads. */
 export const PAGE_ROWS = 10_000;
@@ -75,7 +81,11 @@ export class NoTripleIndex extends Error {
 }
 
 /** A sorted (value, sid) column; {@link ValueColumn.between} answers the sids with a value in [lo, hi]. */
-export interface RangeColumn { between(lo: number, hi: number): Bitmap }
+export interface RangeColumn {
+  between(lo: number, hi: number): Bitmap;
+  /** How many entries have a value in [lo, hi]: two binary searches, no bitmap built. */
+  count(lo: number, hi: number): number;
+}
 
 /** The two halves of a temporal column: values with a timezone, and values without one. */
 export interface TemporalColumn { zoned: RangeColumn; unzoned: RangeColumn }
@@ -91,12 +101,29 @@ class ValueColumn implements RangeColumn {
 
   between(lo: number, hi: number): Bitmap {
     if (!(lo <= hi)) return new Bitmap();
+    const from = this.indexOf(lo, false);
+    const to = this.indexOf(hi, true);
+    // The sids of the range as a typed copy, sorted natively and made unique in place (a subject can hold two values in the range).
+    const sids = this.sids.slice(from, to).sort();
+    let n = 0;
+    for (let i = 0; i < sids.length; i++) if (n === 0 || sids[n - 1] !== sids[i]) sids[n++] = sids[i]!;
+    return Bitmap.fromSorted(sids.subarray(0, n));
+  }
+
+  count(lo: number, hi: number): number {
+    return lo <= hi ? this.indexOf(hi, true) - this.indexOf(lo, false) : 0;
+  }
+
+  /** The first index whose value is not below `x`, or with `past` the first whose value is above it: a binary search. */
+  private indexOf(x: number, past: boolean): number {
     let a = 0;
     let b = this.values.length;
-    while (a < b) { const m = (a + b) >>> 1; if (this.values[m]! < lo) a = m + 1; else b = m; }
-    const out: number[] = [];
-    for (let i = a; i < this.values.length && this.values[i]! <= hi; i++) out.push(this.sids[i]!);
-    return Bitmap.from(out);
+    while (a < b) {
+      const m = (a + b) >>> 1;
+      const v = this.values[m]!;
+      if (v < x || (past && v === x)) a = m + 1; else b = m;
+    }
+    return a;
   }
 
   bytes(): number { return this.values.byteLength + this.sids.byteLength; }
@@ -105,7 +132,7 @@ class ValueColumn implements RangeColumn {
 const unionColumn = (a: RangeColumn | null, b: RangeColumn | null): RangeColumn | null => {
   if (a === null) return b;
   if (b === null) return a;
-  return { between: (lo, hi) => a.between(lo, hi).or(b.between(lo, hi)) };
+  return { between: (lo, hi) => a.between(lo, hi).or(b.between(lo, hi)), count: (lo, hi) => a.count(lo, hi) + b.count(lo, hi) };
 };
 
 /** One predicate of one layer. */
@@ -120,12 +147,15 @@ class PredicateLists {
     readonly numeric: ValueColumn | null, readonly zoned: ValueColumn | null, readonly unzoned: ValueColumn | null,
   ) {}
 
-  objects(sid: number): Uint32Array {
+  objects(sid: number): Uint32Array { return this.view(sid).slice(); }
+
+  /** The objects of `sid` as a view of the shared list: never write into it. */
+  view(sid: number): Uint32Array {
     let a = 0;
     let b = this.fwdSids.length;
     while (a < b) { const m = (a + b) >>> 1; if (this.fwdSids[m]! < sid) a = m + 1; else b = m; }
-    if (a >= this.fwdSids.length || this.fwdSids[a] !== sid) return new Uint32Array(0);
-    return this.fwdObjects.slice(this.fwdOffsets[a]!, this.fwdOffsets[a + 1]!);
+    if (a >= this.fwdSids.length || this.fwdSids[a] !== sid) return NO_OBJECTS;
+    return this.fwdObjects.subarray(this.fwdOffsets[a]!, this.fwdOffsets[a + 1]!);
   }
 
   subjects(o: number): Bitmap | null {
@@ -156,6 +186,11 @@ export interface SnapshotRead {
   subjects(p: number, o: number): Bitmap;
   /** The object ids of (sid, p), ascending, each once: a copy. */
   objects(sid: number, p: number): Uint32Array;
+  /**
+   * The object ids of (sid, p) as {@link SnapshotRead.objects} gives them, without the copy where one layer holds them (S4b: the
+   * evaluator binds a row per object): shared, so never write into it.
+   */
+  objectsView(sid: number, p: number): Uint32Array;
   /** The numeric column of p, or `null` when p has no numeric literal object. */
   numeric(p: number): RangeColumn | null;
   /** The temporal column of p, or `null` when p has no temporal literal object. */
@@ -174,43 +209,62 @@ export interface SnapshotRead {
 /** A numeric or temporal literal of the dictionary, with its datatype: what a filter over it reads without the dictionary. */
 export type ColumnLiteral = LiteralValue & { datatype: string };
 
-/** The numeric and temporal literals of the dictionary by term id, as sorted parallel arrays. */
+/**
+ * The numeric and temporal literals of the dictionary by term id, as parallel arrays, with each term id's place in them (S4b: a filter
+ * reads a literal per row, so the lookup is one array read, not a search).
+ */
 class LiteralTable {
-  private constructor(private readonly ids: Uint32Array, private readonly values: Float64Array, private readonly datatypes: Uint8Array,
+  private constructor(private readonly at: Int32Array, private readonly values: Float64Array, private readonly datatypes: Uint8Array,
     private readonly kinds: Uint8Array) {}
 
-  static of(values: ReadonlyMap<number, ColumnLiteral>): LiteralTable {
+  /** The table of `values`, for term ids below `size`. */
+  static of(values: ReadonlyMap<number, ColumnLiteral>, size: number): LiteralTable {
     const ids = Uint32Array.from(values.keys()).sort();
+    const at = new Int32Array(size).fill(NO_LITERAL);
     const vs = new Float64Array(ids.length);
     const dts = new Uint8Array(ids.length);
     const kinds = new Uint8Array(ids.length);
     ids.forEach((id, i) => {
       const v = values.get(id)!;
+      at[id] = i;
       vs[i] = v.value;
       dts[i] = COLUMN_DATATYPES.indexOf(v.datatype);
       kinds[i] = v.kind === 'numeric' ? LITERAL_NUMERIC : v.zoned ? LITERAL_ZONED : LITERAL_UNZONED;
     });
-    return new LiteralTable(ids, vs, dts, kinds);
+    return new LiteralTable(at, vs, dts, kinds);
   }
 
   get(id: number): ColumnLiteral | null {
-    let a = 0;
-    let b = this.ids.length;
-    while (a < b) { const m = (a + b) >>> 1; if (this.ids[m]! < id) a = m + 1; else b = m; }
-    if (a >= this.ids.length || this.ids[a] !== id) return null;
+    const a = id >= 0 && id < this.at.length ? this.at[id]! : NO_LITERAL;
+    if (a === NO_LITERAL) return null;
     const datatype = COLUMN_DATATYPES[this.datatypes[a]!]!;
     const kind = this.kinds[a]!;
     return kind === LITERAL_NUMERIC ? { kind: 'numeric', value: this.values[a]!, datatype }
       : { kind: 'temporal', value: this.values[a]!, zoned: kind === LITERAL_ZONED, datatype };
   }
 
-  bytes(): number { return this.ids.byteLength + this.values.byteLength + this.datatypes.byteLength + this.kinds.byteLength; }
+  /** The value of numeric literal `id`, or `NaN` for any other term; nothing is allocated. */
+  numericValue(id: number): number {
+    const a = id >= 0 && id < this.at.length ? this.at[id]! : NO_LITERAL;
+    return a === NO_LITERAL || this.kinds[a] !== LITERAL_NUMERIC ? NaN : this.values[a]!;
+  }
+
+  /** The datatype of numeric or temporal literal `id`, or `null` for any other term. */
+  datatype(id: number): string | null {
+    const a = id >= 0 && id < this.at.length ? this.at[id]! : NO_LITERAL;
+    return a === NO_LITERAL ? null : COLUMN_DATATYPES[this.datatypes[a]!]!;
+  }
+
+  bytes(): number { return this.at.byteLength + this.values.byteLength + this.datatypes.byteLength + this.kinds.byteLength; }
 }
+const NO_LITERAL = -1;
 const LITERAL_NUMERIC = 0;
 const LITERAL_ZONED = 1;
 const LITERAL_UNZONED = 2;
 
-const EMPTY_COLUMN: RangeColumn = { between: () => new Bitmap() };
+/** No objects: shared, never written. */
+const NO_OBJECTS = new Uint32Array(0);
+const EMPTY_COLUMN: RangeColumn ={ between: () => new Bitmap(), count: () => 0 };
 const EMPTY = new Bitmap().freeze();
 
 /** The in-memory snapshot of one space's stored triple index (the module docblock gives the shape). */
@@ -231,8 +285,10 @@ export class StarSnapshot {
     private readonly f: Layer,
     private readonly counts: { k: number; f: number },
     private readonly literals: LiteralTable,
+    /** The space's term dictionary, in memory: constants, filter terms and names are read from it. */
+    readonly dictionary: TermDictionary,
   ) {
-    let n = sidOfTerm.byteLength + termOfSid.byteLength + literals.bytes();
+    let n = sidOfTerm.byteLength + termOfSid.byteLength + literals.bytes() + dictionary.memoryBytes;
     for (const layer of [k, f]) for (const lists of layer.values()) n += MAP_ENTRY_BYTES + lists.bytes();
     this.bytes = n;
   }
@@ -261,6 +317,12 @@ export class StarSnapshot {
   /** The numeric or temporal literal with term id `termId` (its sort value and datatype), or `null` for any other term. */
   literalOf(termId: number): ColumnLiteral | null { return this.literals.get(termId); }
 
+  /** The value of the numeric literal with term id `termId`, or `NaN` for any other term (no object is made: a filter reads it per row). */
+  numericValueOf(termId: number): number { return this.literals.numericValue(termId); }
+
+  /** The datatype of the numeric or temporal literal with term id `termId`, or `null` for any other term. */
+  columnDatatypeOf(termId: number): string | null { return this.literals.datatype(termId); }
+
   /** Columns built on first use (the single-valued columns, the subjects of a predicate), keyed by reader and predicate. */
   private readonly built = new Map<string, Uint32Array | Bitmap | null>();
 
@@ -282,6 +344,17 @@ export class StarSnapshot {
         const all = new Uint32Array(parts.reduce((n, a) => n + a.length, 0));
         let at = 0;
         for (const a of parts) { all.set(a, at); at += a.length; }
+        return all.sort();
+      },
+      objectsView: (sid, p) => {
+        const k = this.k.get(p)?.view(sid) ?? NO_OBJECTS;
+        if (!files) return k;
+        const f = this.f.get(p)?.view(sid) ?? NO_OBJECTS;
+        if (f.length === 0) return k;
+        if (k.length === 0) return f;
+        const all = new Uint32Array(k.length + f.length);
+        all.set(k);
+        all.set(f, k.length);
         return all.sort();
       },
       numeric: (p) => layers.map(layer => layer.get(p)?.numeric ?? null).reduce(unionColumn, null),
@@ -354,8 +427,13 @@ class U32 {
 
 interface QuadRow { _id: unknown; s: number; p: number; o: number; nK: number; nF: number }
 
-/** How a load asks its admission (`limits.ts`): with the row count of `rdf_quads`; a refusal throws. */
-export type SnapshotAdmission = (rows: number) => void;
+/** How a load asks its admission (`limits.ts`); a refusal throws. */
+export interface SnapshotAdmission {
+  /** Asked with the row count of `rdf_quads` before its first row is read. */
+  rows(rows: number): void;
+  /** Asked with the dictionary's estimated bytes before its first row is read. */
+  dictionary(bytes: number): void;
+}
 
 export interface SnapshotLoadOptions {
   /** Rows per page; {@link PAGE_ROWS} when absent. */
@@ -373,7 +451,7 @@ export async function loadStarSnapshot(spaceId: string, admit: SnapshotAdmission
   const state = await readTripleIndexState(spaceId);
   if (state === null) throw new NoTripleIndex(spaceId);
   const quads = spaceCollection(spaceId, 'rdfQuads');
-  admit(await col<QuadRow>(quads).estimatedDocumentCount());
+  admit.rows(await col<QuadRow>(quads).estimatedDocumentCount());
 
   // The rows, in `_id` order: subject, then predicate, then object, each ascending.
   const s = new U32();
@@ -389,11 +467,13 @@ export async function loadStarSnapshot(spaceId: string, admit: SnapshotAdmission
       s.push(row.s); p.push(row.p); o.push(row.o); layerOf.push(layer);
     }
   });
+  admit.dictionary(await dictionaryEstimate(spaceId));
+  const dictionary = await loadDictionary(spaceId, pageRows);
   const after = await readTripleIndexState(spaceId);
   if ((after?.buildId ?? null) !== (state.buildId ?? null)) throw new SnapshotMoved(spaceId);
 
-  const typeId = await termIdOf(spaceId, `I${RDF_TYPE}`);
-  const values = await literalValues(spaceId, pageRows);
+  const typeId = dictionary.idOf(`I${RDF_TYPE}`);
+  const values = literalValues(dictionary);
   const n = s.length;
 
   // Subjects in `_id` order, each with its rows [start, end): its characteristic set and first type.
@@ -434,7 +514,7 @@ export async function loadStarSnapshot(spaceId: string, admit: SnapshotAdmission
   // A state row without a write counter (one written before the counter existed) records null, never a number.
   const seq: unknown = (state as { seq?: unknown }).seq;
   return new StarSnapshot(spaceId, state.buildId ?? null, typeof seq === 'number' ? seq : null, rowsRead, Date.now() - started,
-    sidOfTerm, termOfSid, k, f, counts, LiteralTable.of(values));
+    sidOfTerm, termOfSid, k, f, counts, LiteralTable.of(values, dictionary.size), dictionary);
 
   /** The lists of every predicate of one layer. */
   async function buildLayer(layer: number): Promise<Layer> {
@@ -495,29 +575,31 @@ export async function loadStarSnapshot(spaceId: string, admit: SnapshotAdmission
   }
 }
 
-/** The id of the term with key `key` in `spaceId`'s dictionary, or -1 when it has none. */
-async function termIdOf(spaceId: string, key: string): Promise<number> {
-  const row = await col<TermRow>(spaceCollection(spaceId, 'rdfTerms')).findOne(asFilter<TermRow>({ k: storedKeyOf(key) }), { projection: { _id: 1 } });
-  return row?._id ?? -1;
+/** The estimated bytes of `spaceId`'s dictionary in memory: its stored size (every key, and more) and the arrays per term. */
+async function dictionaryEstimate(spaceId: string): Promise<number> {
+  const [stats] = await col<Document>(spaceCollection(spaceId, 'rdfTerms')).aggregate([{ $collStats: { storageStats: {} } }]).toArray();
+  const storage = (stats?.['storageStats'] ?? {}) as { size?: unknown; count?: unknown };
+  const size = typeof storage.size === 'number' ? storage.size : 0;
+  const count = typeof storage.count === 'number' ? storage.count : 0;
+  return size + count * DICTIONARY_BYTES_PER_TERM;
 }
 
-/** The literal key prefix of each column datatype: `L["value","<datatype>",""]` ends in it. */
-const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const COLUMN_KEY = new RegExp(`^L\\[.*,"(?:${COLUMN_DATATYPES.map(escapeRegExp).join('|')})",""\\]$`);
-
-/**
- * The sort value of every numeric and temporal literal of `spaceId`'s dictionary, by term id: read in pages by `_id`, the store filtering
- * by key shape. A key stored by its hash (longer than the inline limit) is no number or date.
- */
-async function literalValues(spaceId: string, pageRows: number): Promise<Map<number, ColumnLiteral>> {
-  const out = new Map<number, ColumnLiteral>();
-  await eachPageByRawId<TermRow>(spaceCollection(spaceId, 'rdfTerms'), { k: { $regex: COLUMN_KEY } }, { _id: 1, k: 1 }, pageRows, (page) => {
-    for (const row of page) {
-      const [value, datatype] = JSON.parse(row.k.slice(1)) as [string, string, string];
-      const v = literalValueOf(value, datatype);
-      if (v !== null) out.set(row._id, { ...v, datatype });
-    }
+/** The dictionary of `spaceId`: every row of `<space>_rdf_terms` but the counter, in pages by `_id`; a key stored by its hash is held whole. */
+async function loadDictionary(spaceId: string, pageRows: number): Promise<TermDictionary> {
+  const builder = new DictionaryBuilder();
+  await eachPageByRawId<TermRow>(spaceCollection(spaceId, 'rdfTerms'), { _id: { $gte: 0 } }, { _id: 1, k: 1, v: 1 }, pageRows, (page) => {
+    for (const row of page) builder.add(row._id, row.v ?? row.k);
   });
+  return builder.done();
+}
+
+/** The sort value of every numeric and temporal literal of the dictionary, by term id. */
+function literalValues(dictionary: TermDictionary): Map<number, ColumnLiteral> {
+  const out = new Map<number, ColumnLiteral>();
+  for (const [id, value, datatype] of dictionary.literalsOfType(new Set(COLUMN_DATATYPES))) {
+    const v = literalValueOf(value, datatype);
+    if (v !== null) out.set(id, { ...v, datatype });
+  }
   return out;
 }
 

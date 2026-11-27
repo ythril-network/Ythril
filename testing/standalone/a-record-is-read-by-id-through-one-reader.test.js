@@ -57,10 +57,6 @@ const READER = 'server/src/db/read-by-id.ts';
  * function that defines them.
  */
 const ALLOWED = new Map([
-  // Q-961 S4: the star evaluator's dictionary, read by term id.
-  ['server/src/rdf/star/dictionary.ts:spaceDictionary',
-    'the names of a star answer\'s returned rows and a rank column\'s objects, by their dictionary ids (`<space>_rdf_terms`, integer ids, a'
-    + ' thousand per find): a dictionary row is no record, and its key is turned into the term the stored-index path writes.'],
   // bundle-273 (Q-764 S3): the triple index's dictionary, read by term id.
   ['server/src/rdf/triple-index/read.ts:<module>',
     'the terms of a query\'s index rows, by their dictionary ids (`<space>_rdf_terms`, integer ids, a thousand per find, cached for the query):'

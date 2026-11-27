@@ -85,7 +85,7 @@ const contextNow = (): ActionContext => new ActionContext({
 });
 
 /** Whether `e` calls a function whose answer is not fixed by its arguments. */
-function unstable(e: unknown): boolean {
+export function unstable(e: unknown): boolean {
   if (!isObject(e)) return false;
   if (typeof e['operator'] === 'string' && UNSTABLE.has(e['operator'].toLowerCase())) return true;
   return Array.isArray(e['args']) && e['args'].some(unstable);
