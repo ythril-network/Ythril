@@ -26,8 +26,10 @@
  *
  * ## Its time alone
  *
- * Alone it takes 7 to 11 s (measured twice 2026-11-28). In a database job it runs beside the other files of its shard on one Mongo, and a
- * recorded run reads about six times that (60 s on main CI 46112179133): the time of the crowd, not of this file.
+ * Alone it takes 34 s (measured 2026-11-28). That is the whole file in the container runner on its own database, the slower of two runs
+ * (32.5 s and 33.4 s); its cases alone take 7 to 11 s, the rest is the harness starting. In a database job it runs beside the other files
+ * of its shard on one Mongo, and a recorded run reads about twice that (65.8 s, median of 5 CI runs to main 4ce3bdbe6): the time of the
+ * crowd, not of this file.
  *
  * Run: a Mongo the harness accepts, then `node --test testing/standalone/a-restore-resumes-after-a-crash-and-a-failure-stays-owed-db.test.js`
  * (a prior `npm run build` in server/).

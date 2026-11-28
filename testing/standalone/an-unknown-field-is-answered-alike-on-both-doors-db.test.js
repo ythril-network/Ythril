@@ -43,6 +43,13 @@
  * a comparison is of a stable value and not of two different moments. Each case starts on a space no earlier case wrote to,
  * and the documents are read in one round trip (`_unknown-field-doors.mjs`: `cleanSpace`, `snapshot`).
  *
+ * ## Its time alone
+ *
+ * Alone it takes 49 s (measured 2026-11-28). That is the whole file in the container runner on its own database, the slower of two runs
+ * (38.2 s and 48.8 s). In a database job it runs beside the other files of its shard on one Mongo, and a recorded run reads more (71 s,
+ * median of 5 CI runs to main 4ce3bdbe6): the time of the crowd, not of this file. Its sixteen cases each seed a fresh space on three
+ * doors; cutting it into shards would repeat that setup per shard and shorten no run.
+ *
  * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then
  *      node --test testing/standalone/an-unknown-field-is-answered-alike-on-both-doors-db.test.js
  * (requires a prior `npm run build` in server/)
