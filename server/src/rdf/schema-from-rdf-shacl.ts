@@ -30,7 +30,7 @@ import {
   OWL, RDF, RDFS, SH, XSD, YTHRIL, isIntegerDatatype, keyOf, literalValue, numberValue, plainText, wholeNumber, type Stmt,
 } from './schema-from-rdf-store.js';
 import {
-  draftOf, nameKey, readTerm, refuseWith, type PropDraft, type ReadContext, type TypeDraft,
+  draftOf, nameKey, readCarries, readTerm, refuseWith, type PropDraft, type ReadContext, type TypeDraft,
 } from './schema-from-rdf-drafts.js';
 
 type Subject = IriTerm | BlankTerm;
@@ -315,6 +315,7 @@ function readConstraints(ctx: ReadContext, shape: Subject, prop: PropDraft, kind
   const typed = typeOfShape(ctx, shape);
   const hasCount = store.of(shape, SH('minCount')).some(s => wholeNumber(s.quad.object) === 1);
   const hasFlags = store.of(shape, SH('flags')).length > 0;
+  readCarries(ctx, store.of(shape, YTHRIL('carries')), store.of(shape, YTHRIL('usualUnit')), [prop], 'shacl');
   for (const stmt of store.of(shape)) {
     if (ledger.isUsed(stmt)) continue;
     const p = stmt.quad.predicate.value;

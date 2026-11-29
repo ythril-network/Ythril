@@ -62,6 +62,8 @@ export const YTHRIL_TERMS: readonly YthrilTerm[] = Object.freeze([
   { name: 'recurrenceUntil', kind: 'property', comment: 'The date or time after which a chrono record no longer recurs.' },
   // What a space's schema says that no standard term carries (design r4 section 6); written by the schema export.
   { name: 'mergeFn', kind: 'property', comment: 'The function that merges two values of a property when two members change it at once.' },
+  { name: 'carries', kind: 'property', comment: 'What the value of a property carries besides itself: languages (text in several languages) or quantity (a number in a unit).' },
+  { name: 'usualUnit', kind: 'property', comment: 'The UCUM code of the unit the values of a quantity property are in when they state none.' },
   { name: 'namingPattern', kind: 'property', comment: 'A pattern every entity name of a type must match.' },
   { name: 'pattern', kind: 'property', comment: 'A pattern every text value of a property must match, as Ythril checks it: an ECMAScript regular expression, unanchored. It is also sh:pattern only where SPARQL regular expressions read it alike.' },
   { name: 'endpointFrom', kind: 'property', comment: 'A kind of record an edge type may start at.' },

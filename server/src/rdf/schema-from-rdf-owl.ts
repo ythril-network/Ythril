@@ -25,7 +25,7 @@ import {
   OWL, RDF, RDFS, XSD, YTHRIL, isIntegerDatatype, keyOf, literalValue, numberValue, plainText, type NotTakenWhy, type Stmt,
 } from './schema-from-rdf-store.js';
 import {
-  draftOf, nameKey, readTerm, refuseWith, type PropDraft, type ReadContext, type TypeDraft,
+  draftOf, nameKey, readCarries, readTerm, refuseWith, type PropDraft, type ReadContext, type TypeDraft,
 } from './schema-from-rdf-drafts.js';
 
 const CLASS_TYPES: readonly string[] = [OWL('Class'), RDFS('Class')];
@@ -272,6 +272,7 @@ function readDataProperty(ctx: ReadContext, iri: string): void {
     if (o.domain !== undefined) prop.structural('(owner)', o.domain, 'declared');
     return prop;
   });
+  readCarries(ctx, store.ofIri(iri, YTHRIL('carries')), store.ofIri(iri, YTHRIL('usualUnit')), props, 'declared');
   for (const stmt of store.ofIri(iri)) {
     if (ledger.isUsed(stmt)) continue;
     const predicate = stmt.quad.predicate.value;

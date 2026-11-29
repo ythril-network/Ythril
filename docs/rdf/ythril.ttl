@@ -32,6 +32,12 @@ ythril:Untyped
     rdfs:isDefinedBy <https://w3id.org/ythril/ns> ;
     rdfs:label "Untyped" .
 
+ythril:carries
+    a rdf:Property ;
+    rdfs:comment "What the value of a property carries besides itself: languages (text in several languages) or quantity (a number in a unit)." ;
+    rdfs:isDefinedBy <https://w3id.org/ythril/ns> ;
+    rdfs:label "carries" .
+
 ythril:complete
     a rdf:Property ;
     rdfs:comment "Whether this document is whole: false only on an export that could not finish. A page with more after it is whole and states ythril:nextAfter." ;
@@ -241,6 +247,12 @@ ythril:unresolvedRef
     rdfs:comment "A type refers to a schema library entry this export could not resolve." ;
     rdfs:isDefinedBy <https://w3id.org/ythril/ns> ;
     rdfs:label "unresolvedRef" .
+
+ythril:usualUnit
+    a rdf:Property ;
+    rdfs:comment "The UCUM code of the unit the values of a quantity property are in when they state none." ;
+    rdfs:isDefinedBy <https://w3id.org/ythril/ns> ;
+    rdfs:label "usualUnit" .
 
 ythril:validationMode
     a rdf:Property ;

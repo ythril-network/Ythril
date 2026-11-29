@@ -16,11 +16,11 @@
  * Pure.
  */
 import { isDeepStrictEqual } from 'node:util';
-import type { KnowledgeType } from '@ythril-network/schema';
+import { UCUM_CODE_MAX, readUcum, type KnowledgeType } from '@ythril-network/schema';
 import { isDeclarableTypeName, isObjectInternalKey } from '@ythril-network/schema/internal';
 import type { IriTerm, BlankTerm } from './literals.js';
 import { recordOfAddress, termOfIri, type AddressNames } from './term-reverse.js';
-import { stmtRef, type Ledger, type Place, type SchemaSource, type StatementRef, type Stmt, type Store } from './schema-from-rdf-store.js';
+import { plainText, stmtRef, type Ledger, type Place, type SchemaSource, type StatementRef, type Stmt, type Store } from './schema-from-rdf-store.js';
 
 /** One statement's claim on a field of a type or a property (`field` is a path: `minimum`, `retention.days`, `endpoints.from`, `rules.<name>`). */
 export interface Claim { field: string; value: unknown; stmt: Stmt; source: SchemaSource; order: number }
@@ -147,6 +147,30 @@ export function draftOf(ctx: ReadContext, termIri: string): TypeDraft {
 export function refuseWith(ctx: ReadContext, code: RefusalCode, message: string, statements: readonly Stmt[], extra: { where?: Place; field?: string } = {}): void {
   for (const s of statements) ctx.ledger.refuse(s);
   ctx.refusals.push({ code, message, statements: statements.map(stmtRef), ...extra });
+}
+
+/** What a mark stated half is named with: the statements a reader could not read one whole mark from. */
+const CARRIES_UNREADABLE = 'a mark is languages, or quantity with one usual unit the UCUM converter reads: a mark stated half is not read';
+
+/**
+ * The mark of a property (`carries`, Q-991) from the `ythril:carries` and `ythril:usualUnit` statements of one subject (a property term, or
+ * its shape), read by the OWL and the SHACL reader alike: claimed whole by each of the statements, or each statement named unreadable.
+ * What it prevents: a mark stored half. A quantity kept without its unit, or in a code the converter does not read, would leave every
+ * unit-less value stored under it meaning nothing; a unit with no kind, or beside languages, says something no mark holds.
+ */
+export function readCarries(ctx: ReadContext, kinds: readonly Stmt[], units: readonly Stmt[], props: readonly PropDraft[], source: SchemaSource): void {
+  const statements = [...kinds, ...units].filter(s => !ctx.ledger.isUsed(s));
+  if (statements.length === 0) return;
+  const kind = kinds.length === 1 && kinds[0] !== undefined ? plainText(kinds[0].quad.object) : null;
+  const unit = units.length === 1 && units[0] !== undefined ? plainText(units[0].quad.object) : null;
+  let mark: { kind: 'languages' } | { kind: 'quantity'; unit: string } | undefined;
+  if (kind === 'languages' && units.length === 0) mark = { kind };
+  else if (kind === 'quantity' && unit !== null && unit.length <= UCUM_CODE_MAX && !('refused' in readUcum(unit))) mark = { kind, unit };
+  if (mark === undefined) {
+    for (const s of statements) ctx.ledger.name(s, 'unreadable-value', CARRIES_UNREADABLE);
+    return;
+  }
+  for (const s of statements) for (const prop of props) prop.claim('carries', mark, s, source);
 }
 
 /** Can a schema hold a type of this name? */

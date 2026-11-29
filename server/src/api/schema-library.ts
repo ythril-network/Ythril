@@ -29,7 +29,7 @@
  *   GET    /api/schema-library/public/:name           — a single published entry
  */
 
-import { voteOnSchemaEditIfNetworked, type WriteCaller } from '../spaces/meta-update.js';
+import { carriesChangeRefusalOfEntry, voteOnSchemaEditIfNetworked, type WriteCaller } from '../spaces/meta-update.js';
 import { commitOwnMetaEdit } from '../spaces/effective-meta.js';
 import { Router } from 'express';
 import { isDeepStrictEqual } from 'node:util';
@@ -402,6 +402,14 @@ schemaLibraryRouter.post('/export-space', globalRateLimit, requireAdminMfa, (req
       // Inline schema (no $ref), as the library parses it.
       const inlineSchema = checked.schema;
 
+      // The entry this export would replace keeps what its marks mean, as its PUT does: a type that would change them is left out, saying why.
+      const replaced = library[existingIdx];
+      const marked = replaced === undefined ? undefined : carriesChangeRefusalOfEntry(typeName, replaced.schema, inlineSchema);
+      if (marked) {
+        skipped.push({ type: `${kt}:${peerText(typeName, { max: 200 })}`, reason: peerText(marked.body.error, { max: 300 }) });
+        continue;
+      }
+
       if (existingIdx === -1) {
         if (library.length >= MAX_LIBRARY_ENTRIES) {
           // Stop if limit reached — still return what was exported so far
@@ -622,6 +630,12 @@ schemaLibraryRouter.put('/:name', globalRateLimit, requireAdminMfa, (req, res) =
     res.status(409).json({ error: stranded });
     return;
   }
+  const replaced = library[existingIdx];
+  const marked = replaced === undefined ? undefined : carriesChangeRefusalOfEntry(typeName, replaced.schema, schema);
+  if (marked) {
+    res.status(marked.status).json(marked.body);
+    return;
+  }
 
   const now = new Date().toISOString();
   const isNew = existingIdx === -1;
@@ -771,6 +785,11 @@ schemaLibraryRouter.patch('/:name', globalRateLimit, requireAdminMfa, (req, res)
   const stranded = finalKind !== existing.knowledgeType ? kindChangeRefusal(name, finalKind) : undefined;
   if (stranded) {
     res.status(409).json({ error: stranded });
+    return;
+  }
+  const marked = carriesChangeRefusalOfEntry(patch.typeName ?? existing.typeName, existing.schema, nextSchema);
+  if (marked) {
+    res.status(marked.status).json(marked.body);
     return;
   }
 

@@ -36,7 +36,7 @@ import { replicatedMetaOf, effectiveMeta } from '../sync/replicated-meta.js';
 import { layersFor } from './network-layers.js';
 import { inlineResolvableRefs } from './schema-validation.js';
 import { conversionStepIssues, CONVERSION_STEPS_MAX, type ConvertRecords, type ConversionMeta } from '@ythril-network/schema/internal';
-import type { SpaceConfig, SpaceMeta, DocExtractionMode, NetworkConfig, Config } from '../config/types.js';
+import type { SpaceConfig, SpaceMeta, DocExtractionMode, NetworkConfig, Config, TypeSchema } from '../config/types.js';
 import { normalizeDocExtractionMode } from '../config/types.js';
 import { getConfig, saveConfig, getDocumentProcessingConfig } from '../config/loader.js';
 import { updateSpace, refuseRemovedDescription, unknownWriteFieldsMode } from './spaces.js';
@@ -419,6 +419,16 @@ export function carriesChangeRefusal(base: Partial<SpaceMeta>, merged: SpaceMeta
     }
   }
   return undefined;
+}
+
+/**
+ * {@link carriesChangeRefusal} of an edit of a schema-library entry: the entry is the type of every space that references it, so replacing
+ * its schema changes what their stored values mean as an inline save does, and is refused in the same words, the type named `typeName`.
+ * Asked by every door that replaces an entry's schema (its PUT and PATCH, and `export-space`), so none of them lets a usual unit change.
+ */
+export function carriesChangeRefusalOfEntry(typeName: string, was: TypeSchema, now: TypeSchema): MetaUpdateRefusal | undefined {
+  const as = (def: TypeSchema): SpaceMeta => ({ typeSchemas: { entity: { [typeName]: def } } }) as SpaceMeta;
+  return carriesChangeRefusal(as(was), as(now));
 }
 
 /**
