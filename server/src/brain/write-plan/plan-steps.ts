@@ -30,6 +30,7 @@ import type { DupeCheckOpts } from '../write-options.js';
 import type { SpaceMeta } from '../../config/types.js';
 import { RequestRefusal } from '../../util/errors.js';
 import { DELETABLE_FIELDS, reflectDeleteFields, refuseUndeletableFields } from '../delete-fields.js';
+import type { CompanionRule } from '../merge-fields.js';
 import type { ReadSet } from './read-set.js';
 import type { PlanKind } from './types.js';
 
@@ -87,6 +88,8 @@ export function foldRemovals(
   existing: object | null,
   stated: Record<string, unknown>,
   removal: Removals,
+  /** The type schema the record is left under (Q-994): a language companion's path removes every spelling of that language. */
+  companions: CompanionRule,
 ): FoldedRemovals {
   const paths = removal.deleteFields ?? [];
   refuseUndeletableFields(paths);
@@ -122,7 +125,7 @@ export function foldRemovals(
     left[f] = f === 'tags' ? (v ?? []) : f === 'properties' ? (v ?? {}) : v;
   }
   const unset: Record<string, unknown> = {};
-  reflectDeleteFields(left, paths, fields, data, unset);
+  reflectDeleteFields(left, paths, fields, data, unset, companions);
   for (const f of fields) if (left[f] === undefined) delete left[f];
   return { data, unset, left, removing: true };
 }

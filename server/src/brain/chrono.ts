@@ -118,7 +118,12 @@ export async function updateChrono(
   // and edge updates, and the retry-safety guarantee the integration guide states for all four record
   // types. The generic loop overhead has been REPLACING it — patch one key, lose the rest, no error.
   // Removing a key is `deleteFields`' job on the surfaces that offer it, never an absence here.
-  const mergedUpdateProps = mergePropertiesOrKeep(existing.properties, updates.properties);
+  // The meta and the schema stamp in ONE read (Q-736), BEFORE the merge (Q-994): the merge stores a language companion in canonical case
+  // under the type the entry is left with, and the check below judges with the same pair the write lands its stamp from.
+  const write = readMetaForWrite(spaceId);
+  const chronoType = updates.type !== undefined ? updates.type : existing.type;
+  const mergedUpdateProps = mergePropertiesOrKeep(existing.properties, updates.properties,
+    typeof chronoType === 'string' ? write.meta?.typeSchemas?.chrono?.[chronoType] : undefined);
   if (updates.properties !== undefined) $set['properties'] = mergedUpdateProps;
 
   /**
@@ -159,7 +164,8 @@ export async function updateChrono(
     // writer forgets is accepted at the edge and then does nothing, which is the silent no-op this feature exists to remove — chrono's
     // whole problem was that a property could not be removed and nothing said so. The REQUIRED fields (`title`, `startsAt`, `status`)
     // are refused by `validateDeleteFields` instead, so between the two lists every path a caller can send is either performed or reported.
-    reflectDeleteFields(merged, deleteFieldsPaths, DELETABLE_FIELDS.chrono, $set, $unset);
+    reflectDeleteFields(merged, deleteFieldsPaths, DELETABLE_FIELDS.chrono, $set, $unset,
+      typeof chronoType === 'string' ? write.meta?.typeSchemas?.chrono?.[chronoType] : undefined);
   }
 
   // There is no longer a "did an embedding-relevant field change?" branch here. It existed to decide whether
@@ -172,8 +178,6 @@ export async function updateChrono(
    * same ordering `updateEntityById` and `updateFact` need, and for the same reason: a patch that REMOVES a
    * required property has only broken the record once the deletion is applied.
    */
-  // The meta and the schema stamp in ONE read (Q-736): the stamp the write lands names the schema this check judged with.
-  const write = readMetaForWrite(spaceId);
   const check = classifyChronoUpsertAgainst(write.meta, existing, recordAfterPatch(existing, $set, $unset));
   if (check.blocked) throw new SchemaViolationError(check);
   takenBack.onValidation?.(check);

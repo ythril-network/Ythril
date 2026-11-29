@@ -95,7 +95,7 @@ describe('the writer handles EVERY optional field', () => {
     const at = SRC.indexOf('if (deleteFieldsPaths && deleteFieldsPaths.length > 0)');
     assert.ok(at > 0, 'the deleteFields block was not found — the scanner is wrong, not the code');
     const block = SRC.slice(at, SRC.indexOf('\n  //', at + 10));
-    assert.match(block, /reflectDeleteFields\(merged, deleteFieldsPaths, DELETABLE_FIELDS\.chrono, \$set, \$unset\)/,
+    assert.match(block, /reflectDeleteFields\(merged, deleteFieldsPaths, DELETABLE_FIELDS\.chrono, \$set, \$unset,/,
       'the writer reflects through the shared helper over the declared chrono list, not a list or a loop of its own');
 
     // The list is the one table the four writers and the four planners share (`delete-fields.ts`), its chrono row.

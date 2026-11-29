@@ -378,8 +378,8 @@ export function edgeRefusal(
     ...(input.tags !== undefined ? { tags: mergeTagsOrKeep(existing.tags, input.tags) } : {}),
     ...(input.description !== undefined ? { description: input.description } : {}),
     ...(input.weight !== undefined ? { weight: input.weight } : {}),
-    ...(properties !== undefined ? { properties: mergePropertiesOrKeep(existing.properties, withDefaults) } : {}),
-  } : {}, input);
+    ...(properties !== undefined ? { properties: mergePropertiesOrKeep(existing.properties, withDefaults, write.meta?.typeSchemas?.edge?.[label]) } : {}),
+  } : {}, input, write.meta?.typeSchemas?.edge?.[label]);
   // A removal is judged on the edge it leaves, as a PATCH is; every other write on the merge of what it states over what is stored.
   const check = folded.removing
     ? classifyEdgeUpsertAgainst(write.meta, existing,
@@ -418,7 +418,7 @@ export async function planEdge(spaceId: string, input: EdgeInput, view: ReadSet,
   const effectiveType = type ?? existing?.type;
   const effectiveTags = existing ? left.tags ?? [] : mergeTagsOrKeep(undefined, insertTags);
   // `withDefaults`, not `properties` — the defaults were validated above and must be the values STORED.
-  const effectiveProps = existing ? left.properties : mergePropertiesOrKeep(undefined, withDefaults);
+  const effectiveProps = existing ? left.properties : mergePropertiesOrKeep(undefined, withDefaults, write.meta?.typeSchemas?.edge?.[label]);
 
   // Suppression wins over `waitForEmbedding`, on the record the write LEAVES (`Q-194`). An edge keys its schema
   // on `label`, not `type`, which `schemaKeyFor` already encodes.
@@ -487,7 +487,8 @@ export async function planEdge(spaceId: string, input: EdgeInput, view: ReadSet,
     ...(type !== undefined ? { type } : {}),
     ...(weight !== undefined ? { weight } : {}),
     ...(description !== undefined ? { description } : {}),
-    ...(withDefaults !== undefined ? { properties: withDefaults } : {}),
+    // Through the merge rule (Q-994): the keys an insert stores are the canonical ones.
+    ...(effectiveProps !== undefined ? { properties: effectiveProps } : {}),
     author: authorRef(),
     createdAt: now, updatedAt: now, seq: 0,
     ...(functionalGuard !== undefined ? { [FUNCTIONAL_GUARD]: functionalGuard } : {}),

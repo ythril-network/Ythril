@@ -79,15 +79,17 @@ export async function planFact(spaceId: string, input: FactInput, view: ReadSet,
    */
   // The meta and the schema stamp in ONE read (Q-736): the stamp names the schema this check judged with, never a later one.
   const write = readMetaForWrite(spaceId, trusted?.planMeta);
+  // The type the record is left under: what the merge reads to store a language companion in canonical case (Q-994).
+  const factType = type ? write.meta?.typeSchemas?.fact?.[type] : undefined;
   const properties = existing
     ? input.properties
-    : applyPropertyDefaults(type ? write.meta?.typeSchemas?.fact?.[type] : undefined, input.properties);
+    : applyPropertyDefaults(factType, input.properties);
   // The removals, after the merge: what the record is LEFT with, and what the converge sets and unsets (`foldRemovals`).
   const folded = foldRemovals('fact', existing, existing ? {
     tags: mergeTags(existing.tags, tags),
     ...(description !== undefined ? { description } : {}),
-    ...(properties !== undefined ? { properties: mergeProperties(existing.properties, properties) } : {}),
-  } : {}, input);
+    ...(properties !== undefined ? { properties: mergeProperties(existing.properties, properties, factType) } : {}),
+  } : {}, input, factType);
   // A removal is judged on the record it leaves, as a PATCH is; every other write on the merge of what it states over what is stored.
   const check = folded.removing
     ? classifyFactUpsertAgainst(write.meta, existing, recordAfterPatch(existing!, { fact, ...(type !== undefined ? { type } : {}), ...folded.data }, folded.unset), input.instanceWrittenKeys)
@@ -164,7 +166,8 @@ export async function planFact(spaceId: string, input: FactInput, view: ReadSet,
   };
   if (type !== undefined) doc.type = type;
   if (description !== undefined) doc.description = description;
-  if (properties !== undefined) doc.properties = properties;
+  // An insert goes through the merge rule too (Q-994): the keys it stores are the canonical ones the check judged.
+  if (properties !== undefined) doc.properties = mergeProperties(null, properties, factType);
   stampExpiryOnCreate(spaceId, doc, ttlDays, { collection: 'fact', type: doc.type });
   const insert = finishInsert({ view, kind: 'fact', doc, opts, write, check });
   return {

@@ -158,7 +158,12 @@ export async function updateFact(
   // `tags` deliberately still REPLACE here, and that is not an oversight: `update_fact` documents them
   // as "New tags (replaces existing)" while `update_entity`/`update_edge` document a union. Both halves
   // are stated, so both are kept and pinned by a test rather than silently unified.
-  const mergedUpdateProps = mergePropertiesOrKeep(existing.properties, updates.properties);
+  // The meta and the schema stamp in ONE read (Q-736), BEFORE the merge (Q-994): the merge stores a language companion in canonical case
+  // under the type the fact is left with, and the check below judges with the same pair the write lands its stamp from.
+  const write = readMetaForWrite(spaceId);
+  const factType = updates.type !== undefined ? updates.type : existing.type;
+  const mergedUpdateProps = mergePropertiesOrKeep(existing.properties, updates.properties,
+    typeof factType === 'string' ? write.meta?.typeSchemas?.fact?.[factType] : undefined);
   if (updates.fact !== undefined) $set['fact'] = updates.fact;
   if (updates.tags !== undefined) $set['tags'] = updates.tags;
   if (updates.description !== undefined) $set['description'] = updates.description;
@@ -180,7 +185,8 @@ export async function updateFact(
       properties: mergedUpdateProps ?? {},
     };
     // Reflect deletions into $set/$unset: the one helper the other writers and the planners share.
-    reflectDeleteFields(merged, deleteFieldsPaths, DELETABLE_FIELDS.fact, $set, $unset);
+    reflectDeleteFields(merged, deleteFieldsPaths, DELETABLE_FIELDS.fact, $set, $unset,
+      typeof factType === 'string' ? write.meta?.typeSchemas?.fact?.[factType] : undefined);
   }
 
   /*
@@ -192,8 +198,6 @@ export async function updateFact(
    * is what "validate the merged record" means, and what neither door was doing for a fact before there was
    * a classifier for one.
    */
-  // The meta and the schema stamp in ONE read (Q-736): the stamp the write lands names the schema this check judged with.
-  const write = readMetaForWrite(spaceId);
   const check = classifyFactUpsertAgainst(write.meta, existing, recordAfterPatch(existing, $set, $unset));
   if (check.blocked) throw new SchemaViolationError(check);
   takenBack.onValidation?.(check);

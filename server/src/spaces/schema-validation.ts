@@ -587,6 +587,8 @@ export function applyPropertyDefaults(
   for (const [key, schema] of Object.entries(declared)) {
     if (schema.default === undefined) continue;
     if (withDefaults[key] !== undefined) continue;   // the caller said something; never override it
+    // A quantity's default is in its usual unit (Q-994): never filled beside a unit the caller wrote, where it would read as that unit.
+    if (schema.carries?.kind === 'quantity' && withDefaults[`${key}@unit`] !== undefined) continue;
     withDefaults[key] = schema.default;
     filled = true;
   }
@@ -618,7 +620,7 @@ function companionRows(typeSchema: TypeSchema, props: Readonly<Record<string, un
         { field: `properties.${other}`, value: ownValue(props, other) }));
     } else if (issue.code === 'language_tag_invalid') {
       const key = issue.keys[0] ?? '';
-      rows.push(schemaViolation('language_tag_invalid', { key, tag: key.slice(key.lastIndexOf('@') + 1) }, { field: `properties.${key}`, value: ownValue(props, key) }));
+      rows.push(schemaViolation('language_tag_invalid', { key, tag: key.slice(issue.property.length + 1) }, { field: `properties.${key}`, value: ownValue(props, key) }));
     } else {
       const key = issue.keys[0] ?? '';
       const carries = typeSchema.propertySchemas?.[issue.property]?.carries?.kind === 'quantity' ? 'quantity' : 'languages';

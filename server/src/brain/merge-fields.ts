@@ -30,8 +30,54 @@
  * different statement from an empty object and must not collapse into one.
  */
 
+import { companionOf, companionKey } from '@ythril-network/schema/companions';
+
 /** The value shape a brain record's `properties` map is allowed to hold. */
 export type RecordProperties = Record<string, string | number | boolean>;
+
+/** A record that has no type schema (a file): its keys are ordinary keys, never companions. */
+export const NO_TYPE = Symbol('no type schema');
+/**
+ * The type schema of the record as the write leaves it (Q-994), or {@link NO_TYPE}: what the merge reads to store a language companion of a
+ * marked property in canonical case. Required by every merge function, so no writer can leave it out and store `label@zh-hant`.
+ */
+export type CompanionRule = { readonly propertySchemas?: Readonly<Record<string, { readonly carries?: unknown } | undefined>> } | undefined | typeof NO_TYPE;
+
+/**
+ * The incoming bag with each language companion of a marked property in canonical case (`companionKey`), and the stored keys it replaces:
+ * a stored key of a language the write names under another spelling (`label@DE` when the write says `label@de`, `label@ar` when it says
+ * `label@ar--rtl`). A write that names one language twice is returned as sent and replaces nothing, so the validator refuses it
+ * (`language_repeated`) and nothing is guessed. Every other key is left as it is: an unmarked `note@DE`, `weight@unit`, a declared `a@b`, and
+ * a bad tag (the validator's to refuse).
+ */
+function canonicalIncoming(rule: CompanionRule, stored: RecordProperties, incoming: RecordProperties): { incoming: RecordProperties; replaced: string[] } {
+  if (rule === NO_TYPE || !rule?.propertySchemas) return { incoming, replaced: [] };
+  const type = rule as Parameters<typeof companionOf>[1];
+  const languageOf = (key: string): { property: string; language: string; tag: string } | null => {
+    const c = companionOf(key, type);
+    return c.kind === 'language' ? { property: c.property, language: c.tag.language, tag: c.tag.tag } : null;
+  };
+  const named = new Map<string, number>();
+  for (const key of Object.keys(incoming)) {
+    const l = languageOf(key);
+    if (l) named.set(`${l.property}\u0000${l.language}`, (named.get(`${l.property}\u0000${l.language}`) ?? 0) + 1);
+  }
+  if ([...named.values()].some(n => n > 1)) return { incoming, replaced: [] };
+  const out: RecordProperties = {};
+  const canonical = new Set<string>();
+  for (const [key, value] of Object.entries(incoming)) {
+    const l = languageOf(key);
+    const k = l ? companionKey(l.property, l.tag) : key;
+    out[k] = value;
+    canonical.add(k);
+  }
+  const replaced = Object.keys(stored).filter(key => {
+    if (canonical.has(key)) return false;
+    const l = languageOf(key);
+    return l !== null && named.has(`${l.property}\u0000${l.language}`);
+  });
+  return { incoming: out, replaced };
+}
 
 /** A record's mergeable fields — any of the five brain types, none of them named. */
 export interface MergeableFields {
@@ -60,10 +106,15 @@ function isPlainBag(value: unknown): value is RecordProperties {
  * A stored value that is not a plain object counts as ABSENT: spreading an array or a string into a map yields index keys, which no caller ever stored.
  */
 export function mergeProperties(
-  existing?: RecordProperties | null,
-  incoming?: RecordProperties,
+  existing: RecordProperties | null | undefined,
+  incoming: RecordProperties | undefined,
+  companions: CompanionRule,
 ): RecordProperties {
-  return { ...(isPlainBag(existing) ? existing : {}), ...(incoming ?? {}) };
+  const stored = isPlainBag(existing) ? existing : {};
+  const { incoming: canonical, replaced } = canonicalIncoming(companions, stored, incoming ?? {});
+  const merged: RecordProperties = { ...stored };
+  for (const key of replaced) delete merged[key];
+  return { ...merged, ...canonical };
 }
 
 /**
@@ -96,10 +147,11 @@ export function mergePropertiesStage(incoming: RecordProperties): Record<string,
 export function mergeTagsAndProperties(
   existing: MergeableFields | null | undefined,
   incoming: MergeableFields,
+  companions: CompanionRule,
 ): { tags: string[]; properties: RecordProperties } {
   return {
     tags: mergeTags(existing?.tags, incoming.tags),
-    properties: mergeProperties(existing?.properties, incoming.properties),
+    properties: mergeProperties(existing?.properties, incoming.properties, companions),
   };
 }
 
@@ -118,11 +170,12 @@ export function mergeTagsAndProperties(
  * map, which erases the stored properties of a record the caller said nothing about. The case is inside, so no writer can leave it out.
  */
 export function mergePropertiesOrKeep(
-  existing?: RecordProperties | null,
-  incoming?: RecordProperties,
+  existing: RecordProperties | null | undefined,
+  incoming: RecordProperties | undefined,
+  companions: CompanionRule,
 ): RecordProperties | undefined {
   if (incoming === undefined) return existing == null ? undefined : { ...existing };
-  return mergeProperties(existing, incoming);
+  return mergeProperties(existing, incoming, companions);
 }
 
 /** `mergeTags` for a PATCH: `undefined` incoming leaves the stored tags alone. */

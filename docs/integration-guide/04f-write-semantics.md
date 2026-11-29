@@ -725,7 +725,11 @@ rules. The list is `SCHEMA_VIOLATION_CODES` in
 | `link_target_removed` | `entityId` | Ythril: a warning, the linked entity was deleted meanwhile | `link_target_removed: the entity '…' was deleted while this record was written, …` |
 | `reference_not_found` | `refField`, `refKind`, `space`, `ids` | Ythril: with `strictLinkage`, an edge end names nothing | ``` `from` references 1 entity ID that does not exist in space 'qa': "…". … ``` |
 | `conversion_error` | `errorKind` | Ythril: only on an unconverted item | `TypeError` |
-| `unit_not_convertible` | `property`, `unit`, `usualUnit` | UCUM: listed by the [schema dry run](06g-languages-and-quantities.md) where a quantity's unit has no value in its usual unit | `weight@unit "m" does not convert to kg` |
+| `unit_not_convertible` | `property`, `unit`, `usualUnit` | UCUM: a quantity's unit is of another kind than its usual unit; refused in every mode ([companion keys](06g-languages-and-quantities.md)) | `m is a length and cannot be compared with kg. Use a weight unit such as g, kg or [lb_av].` |
+| `language_tag_invalid` | `key`, `tag` | RFC 5646: a language companion names no valid tag; refused in every mode | `"english" is not a language tag. Use a code such as en or en-GB.` |
+| `companion_kind_mismatch` | `key`, `property`, `carries` | product: a companion of the wrong kind for its marked property; refused in every mode | `"weight@g": weight is a quantity; its unit is written as weight@unit.` |
+| `language_repeated` | `property`, `language`, `keys` | RFC 5646 (case is not significant): two keys name one language; refused in every mode | `"label@DE" and "label@de" are both label in de; keep one.` |
+| `unit_unknown` | `unit`, `reason`, `suggestions` | UCUM: a quantity's unit is no code this instance reads; refused in every mode | `"kilo" is not a UCUM unit. Did you mean kg?` |
 
 `cause` is one of `engine_unavailable`, `type_mismatch`, `evaluation_error`, `not_boolean`; `bound` one of
 `characters`, `list`, `map`, `depth`; `end` is `from` or `to`; `comparison` is `>=` or `<=`. The row's place follows

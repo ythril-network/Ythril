@@ -80,11 +80,12 @@ export async function planEntity(spaceId: string, input: EntityInput, view: Read
   const write = readMetaForWrite(spaceId, trusted?.planMeta);
   const properties = (existing ? input.properties : applyPropertyDefaults(write.meta?.typeSchemas?.entity?.[type], input.properties))
     ?? input.properties ?? {};
-  const merged = mergeTagsAndProperties(existing, { tags, properties });
+  // The type the record is left under: what the merge reads to store a language companion in canonical case (Q-994).
+  const merged = mergeTagsAndProperties(existing, { tags, properties }, write.meta?.typeSchemas?.entity?.[type]);
   // The removals, after the merge: what the record is LEFT with, and what the converge sets and unsets (`foldRemovals`).
   const folded = foldRemovals('entity', existing, {
     tags: merged.tags, properties: merged.properties, ...(description !== undefined ? { description } : {}),
-  }, input);
+  }, input, write.meta?.typeSchemas?.entity?.[type]);
   // A removal is judged on the record it leaves, as a PATCH is; every other write on the merge of what it states over what is stored.
   const check = folded.removing
     ? classifyEntityUpsertAgainst(write.meta, existing, recordAfterPatch(existing!, { name, type, ...folded.data }, folded.unset), input.instanceWrittenKeys)
@@ -148,7 +149,7 @@ export async function planEntity(spaceId: string, input: EntityInput, view: Read
 
   // ID IS ID (owner ruling, 2026-08-12): the identity is ours to mint, always (a trusted minted id is the instance's own).
   const doc: EntityDoc = {
-    _id: insertIdentity(trusted), spaceId, name, type, tags, properties, author: authorRef(),
+    _id: insertIdentity(trusted), spaceId, name, type, tags, properties: merged.properties, author: authorRef(),
     createdAt: now, updatedAt: now, seq: 0, ...derived.set,
   };
   if (description !== undefined) doc.description = description;

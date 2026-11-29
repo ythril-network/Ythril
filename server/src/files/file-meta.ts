@@ -30,7 +30,7 @@ import { writeFilterFor } from '../brain/write-precondition.js';
 import { expiryForCreate } from '../brain/ttl.js';
 import { requeueEmbedWorkOfChangedRow } from './file-embed-work.js';
 import { embedArrivedFiles } from '../sync/embed-arrived-files.js';
-import { mergePropertiesOrKeep, mergePropertiesStage } from '../brain/merge-fields.js';
+import { mergePropertiesOrKeep, mergePropertiesStage, NO_TYPE } from '../brain/merge-fields.js';
 import { stampOfArrival, BYTES_ABSENT_SINCE, RETIRED_BY } from '../sync/local-only-fields.js';
 import { NEVER_RETURNED_PROJECTION } from '../brain/read-projection.js';
 import { peerFileKey } from './sandbox.js';
@@ -451,7 +451,8 @@ export async function updateFileMeta(
    *
    * **Callers who send the whole object are unaffected**, which until now was the only thing that worked.
    */
-  const mergedProps = mergePropertiesOrKeep(existing.properties, opts.properties);
+  // A file has no type schema: its keys are ordinary keys, never companions (Q-994).
+  const mergedProps = mergePropertiesOrKeep(existing.properties, opts.properties, NO_TYPE);
   if (opts.properties !== undefined) $set['properties'] = mergedProps;
 
   // A description written WITHOUT declaring a source is a person's own words — the API and the UI edit

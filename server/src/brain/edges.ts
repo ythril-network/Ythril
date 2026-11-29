@@ -170,8 +170,11 @@ export async function updateEdgeById(
   const newLabel = updates.label ?? existing.label;
   let newDesc = updates.description !== undefined ? updates.description : existing.description;
   let newTags = mergeTagsOrKeep(existing.tags, updates.tags);
+  // The meta and the schema stamp in ONE read (Q-736), BEFORE the merge (Q-994): the merge stores a language companion in canonical case
+  // under the label the edge is left with; the check, the relabel's guard and the stamp the write lands all come from the same pair.
+  const write = readMetaForWrite(spaceId);
   let newProps: Record<string, string | number | boolean> | undefined =
-    mergePropertiesOrKeep(existing.properties, updates.properties) ?? {};
+    mergePropertiesOrKeep(existing.properties, updates.properties, write.meta?.typeSchemas?.edge?.[newLabel]) ?? {};
   let newType = updates.type !== undefined ? updates.type : existing.type;
   let newWeight: number | undefined = updates.weight !== undefined ? updates.weight : existing.weight;
 
@@ -184,7 +187,7 @@ export async function updateEdgeById(
       weight: newWeight,
     };
     // Reflect deletions back: the one helper the other writers and the planners share.
-    reflectDeleteFields(merged, deleteFieldsPaths, DELETABLE_FIELDS.edge, $set, $unset);
+    reflectDeleteFields(merged, deleteFieldsPaths, DELETABLE_FIELDS.edge, $set, $unset, write.meta?.typeSchemas?.edge?.[newLabel]);
     newDesc = 'description' in merged ? merged['description'] as string | undefined : undefined;
     newTags = 'tags' in merged ? merged['tags'] as string[] : [];
     newProps = 'properties' in merged ? merged['properties'] as Record<string, string | number | boolean> : undefined;
@@ -212,8 +215,6 @@ export async function updateEdgeById(
    * prompted it named the upsert. A patch may CHANGE THE LABEL, which selects a different type schema
    * entirely, so an edge could be moved onto a label whose rules its stored properties break.
    */
-  // The meta and the schema stamp in ONE read (Q-736): the check, the relabel's guard and the stamp the write lands all come from it.
-  const write = readMetaForWrite(spaceId);
   /** The last classification: a relabel asked again (below) stamps by what it answered then. */
   let check!: UpdateValidation;
   // A closure, because a relabel the store refuses with a duplicate key asks it AGAIN against what the winner wrote (`writeRelabel`).
