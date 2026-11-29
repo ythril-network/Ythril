@@ -96,6 +96,8 @@ export interface ReportReason {
   fields?: string[];
   /** An {@link END_REFUSED} reason: the subject of the end that was refused in this import. */
   end?: string;
+  /** A `source-address-held-twice` reason (Q-967): the ids of the stored records that hold the subject's address. */
+  records?: string[];
 }
 
 export type RdfImportStatus = 'running' | 'completed' | 'refused' | 'failed' | 'dry-run';
@@ -207,6 +209,7 @@ export class ReportBuilder {
     this.add({
       code: r.code, outcome: r.outcome, message: r.message, statementCount: r.quads.length,
       statements: r.quads.slice(0, STATEMENTS_PER_REASON_MAX).map(statementOf),
+      ...(r.records ? { records: r.records.slice(0, STATEMENTS_PER_REASON_MAX) } : {}),
     });
   }
   /**

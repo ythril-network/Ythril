@@ -9,16 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 | Changes on upgrade | Action |
 |---|---|
+| RDF import keeps each record's source address as `owl:sameAs` | Upgrade every member |
 | A pub/sub subscriber's schema edit answers `200` and stays in its own definitions, not `202 vote_pending`; `targetNetwork` on it is `400` | Change the network's schema on the publisher; upgrade it: an older one passes a subscriber's round |
 | An RDF import with `schema` set builds the space's schema from the file's classes and shapes and writes it only when the data passes; it needs `schema: write` | None; without `schema` an import is unchanged |
-| A space import sent slower than 16 KiB/s or silent over a minute is refused `408`, then `429` with `Retry-After` for a minute | Send backups faster than 16 KiB/s, without pauses |
+| A space import sent slower than 16 KiB/s or silent over a minute is refused `408`, then `429` with `Retry-After` for a minute | Send backups faster, without pauses |
 | With `softDeleteFileMeta` off, a deleted, moved or re-keyed file leaves a feed marker (path, deletion time, position) for `fileChangeFeedWindowDays` (default 30) | None; set the key to change the window, 0 to purge at the next sweep |
 | A file deleted before this release has an old position: it is listed as deleted only to a feed read with no cursor | None |
-| An empty, non-JSON or unreadable `config.json` stops the start, naming the file, instead of opening first-run setup | Repair or restore the file; delete it only to set the instance up anew |
+| An empty, non-JSON or unreadable `config.json` stops the start, naming the file, instead of opening first-run setup | Repair or restore it; delete it only to set up anew |
 | Irreversible: records of files whose bytes this instance lost are removed here only, with no tombstone, once their window has passed and every peer we pull from completed a sync | Put lost bytes back before upgrading |
 | A joined club, closed or democratic member takes the network's schema per space at the join or its next cycle; under `validationMode: strict` it then refuses what that schema refuses | None |
-| `GET /api/sync/meta` now asks `schema: read` on the space (`knowledge: write` implies it); a peer token without it is answered `403 schema_rung` | Give peer tokens `schema: read` where a member reads the schema |
-| The per-type files `schemas/<space>_<kind>_<type>.json` are no longer written, and housekeeping removes the ones this instance wrote (an upload at such a path stays) | Read the schema from `GET /api/spaces/:id/meta` or MCP `space_meta` |
+| `GET /api/sync/meta` asks `schema: read` (`knowledge: write` implies it); a peer token without it gets `403 schema_rung` | Give peer tokens `schema: read` where a member reads the schema |
+| The per-type files `schemas/<space>_<kind>_<type>.json` are no longer written; housekeeping removes those this instance wrote (an upload there stays) | Read the schema from `GET /api/spaces/:id/meta` or MCP `space_meta` |
 | Members below 6.6.0 drop `schemaFingerprint` on arrival and forward records without it | None; a record is stamped again on its next write on a newer member |
 | A `merkle: true` network reports divergence while a member runs below 6.6.0 or was rolled back to 6.5: 6.5 hashes a stored `schemaFingerprint` | Upgrade or roll back every member together |
 | Records written before this release carry no `schemaFingerprint`; nothing backfills it | None; a record is stamped on its next write that conforms |

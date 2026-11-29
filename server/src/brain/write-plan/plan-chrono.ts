@@ -23,7 +23,7 @@ import type { ChronoEntry, ChronoType, ChronoStatus } from '../../config/types.j
 import { linkTargets, refuseLinks } from './plan-links.js';
 import type { ReadSet, ReadWant } from './read-set.js';
 import type { WritePlan } from './types.js';
-import { trustFor, mintedWant, mintedRecord, insertIdentity, type PlanTrust } from './trust.js';
+import { trustFor, mintedWant, mintedRecord, insertIdentity, sourceAddressesOnInsert, sourceAddressesOnConverge, type PlanTrust } from './trust.js';
 import { convergeResult, finishInsert, foldRemovals, neighbourAdvisories, vectorBeforeWrite } from './plan-steps.js';
 
 export interface ChronoFields {
@@ -149,7 +149,7 @@ export async function planChrono(spaceId: string, input: ChronoInput, view: Read
     // `folded.data` is the merged tags and every stated optional field (properties merged), with the removals applied.
     const $set: Record<string, unknown> = {
       title: fields.title, type: fields.type, startsAt: fields.startsAt, status,
-      ...folded.data, updatedAt: now, ...derived.set, ...stampSetOf(stamp),
+      ...folded.data, updatedAt: now, ...derived.set, ...stampSetOf(stamp), ...sourceAddressesOnConverge(trusted),
     };
     const $unset: Record<string, unknown> = { ...folded.unset, ...derived.unset, ...stampUnsetOf(stamp) };
     applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
@@ -175,7 +175,7 @@ export async function planChrono(spaceId: string, input: ChronoInput, view: Read
   // ID IS ID (owner ruling, 2026-08-12): the identity is ours to mint, always (a trusted minted id is the instance's own).
   const doc: ChronoEntry = {
     _id: insertIdentity(trusted), spaceId, title: fields.title, type: fields.type, startsAt: fields.startsAt, status, tags,
-    author: authorRef(), createdAt: now, updatedAt: now, seq: 0, ...derived.set,
+    author: authorRef(), createdAt: now, updatedAt: now, seq: 0, ...derived.set, ...sourceAddressesOnInsert(trusted),
   };
   if (fields.description !== undefined) doc.description = fields.description;
   if (fields.endsAt !== undefined) doc.endsAt = fields.endsAt;

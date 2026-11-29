@@ -38,6 +38,7 @@ import { stdIri, temporalKind, type BlankTerm, type IriTerm, type LiteralTerm, t
 import type { RecordKind, TermOwner } from './term-iri.js';
 import { recordOfAddress, termOfIri, type AddressNames } from './term-reverse.js';
 import { ythrilIri } from './ythril-vocabulary.js';
+import { MAX_SOURCE_ADDRESSES, storedSourceAddresses, unionOfAddresses } from './source-address-values.js';
 import { declaredTypeOf } from './literals.js';
 import { localPart } from './schema-from-rdf-drafts.js';
 
@@ -73,6 +74,11 @@ interface OpBase {
    * control character, so no default name was taken. The report names that cause (`address-gives-no-name`) for the required-field refusal.
    */
   addressGivesNoName?: true;
+  /**
+   * The record's source addresses as the operation leaves them (Q-967, `rdf/source-address.ts`): an insert's own foreign address and the
+   * `owl:sameAs` values it states; a converge's union of the stored ones with those. Absent: the write leaves the stored ones alone.
+   */
+  sourceAddresses?: string[];
 }
 export type RecordOp =
   | (OpBase & { kind: 'entity'; fields: EntityFields })
@@ -104,6 +110,18 @@ export interface QuadsToOpsContext {
    * predicate or a class of no term; a subject typed only by classes left out is left out whole. Absent: nothing is left out.
    */
   leaveOut?: ReadonlySet<string>;
+  /**
+   * The records that already hold a subject's address as a source address (Q-967), by correlation key (a subject address, or an object address an
+   * edge or a link ends at): the subject converges onto its holder, and an end lands on it. From `holdersOf` (`rdf/source-address.ts`).
+   */
+  held?: Pick<ReadonlyMap<string, MintedRecord>, 'get'>;
+  /** The subjects whose address cannot be resolved to one record (two holders, or a holder of another kind), by key: answered whole by the code. */
+  clashes?: ReadonlyMap<string, { code: 'source-address-held-twice' | 'contradicting-kind'; records: readonly string[] }>;
+  /**
+   * Why a source address is not kept (`sourceAddressRefusal` of `rdf/source-address.ts`), or null when it is. Absent: the translation keeps no
+   * source address and states no `owl:sameAs` (a caller that has not asked for them).
+   */
+  sourceAddressRefusal?: (address: string) => 'not-an-address' | 'names-a-space-record' | null;
 }
 
 /** The key of a (kind, type, predicate) pair in {@link QuadsToOpsContext.leaveOut}. */
@@ -117,7 +135,7 @@ export function leaveOutClassKey(iri: string): string {
 }
 
 /** A reason a quad could not be taken. `kept`: recorded, and the value went into the operation in its plain form. */
-export interface ReasonEntry { code: ImportReasonCode; message: string; outcome: 'refused' | 'recorded'; kept: boolean; quads: Quad[] }
+export interface ReasonEntry { code: ImportReasonCode; message: string; outcome: 'refused' | 'recorded'; kept: boolean; quads: Quad[]; records?: string[] }
 /** A quad left out on purpose. */
 export interface NotTakenEntry { quad: Quad; why: NotTakenCode; message: string }
 export interface QuadsToOpsResult { ops: RecordOp[]; reasons: ReasonEntry[]; notTaken: NotTakenEntry[]; taken: number }
@@ -142,6 +160,8 @@ export function groupSubjectOf(subject: IriTerm | BlankTerm, names: AddressNames
 }
 
 const RDF_TYPE = stdIri('rdf', 'type').value;
+/** A source address a subject states (Q-967): the record form's `owl:sameAs`, a field of every kind's operation (`sourceAddresses`). */
+const OWL_SAME_AS = stdIri('owl', 'sameAs').value;
 const RDF_REIFIES = stdIri('rdf', 'reifies').value;
 const RDF_SUBJECT = stdIri('rdf', 'subject').value;
 const RDF_PREDICATE = stdIri('rdf', 'predicate').value;
@@ -232,7 +252,7 @@ const FIELDS: Readonly<Record<OpKind, Readonly<Record<string, FieldSpec>>>> = Ob
 export function predicateRole(predicate: string, kind: OpKind): 'server-owned' | 'derived' | 'field' | 'statement' | 'type' | 'link' | 'other' {
   if (SERVER_OWNED.has(predicate)) return 'server-owned';
   if (DERIVED.has(predicate)) return 'derived';
-  if (Object.hasOwn(FIELDS[kind], predicate)) return 'field';
+  if (Object.hasOwn(FIELDS[kind], predicate) || predicate === OWL_SAME_AS) return 'field';
   if (predicate === RDF_TYPE) return 'type';
   if (STATEMENT_PARTS.has(predicate)) return 'statement';
   return predicate === REFERENCES ? 'link' : 'other';
@@ -357,18 +377,18 @@ class Ledger {
   take(q: Quad): void { this.place(q); this.taken++; }
   skip(q: Quad, why: NotTakenCode): void { this.place(q); this.notTaken.push({ quad: q, why, message: NOT_TAKEN[why] }); }
   /** Answers `quads` with a reason; `keepable`: the value can be kept in its plain form when the mode records the reason. Says whether it was kept. */
-  reason(code: ImportReasonCode, quads: readonly Quad[], keepable = false): boolean {
+  reason(code: ImportReasonCode, quads: readonly Quad[], keepable = false, records?: readonly string[]): boolean {
     const open = quads.filter(q => !this.placed.has(q));
     if (open.length === 0) return false;
     open.forEach(q => this.place(q));
     const outcome = reasonOutcome(code, this.mode);
     const kept = keepable && outcome === 'recorded';
-    this.reasons.push({ code, message: IMPORT_REASONS[code].message, outcome, kept, quads: open });
+    this.reasons.push({ code, message: IMPORT_REASONS[code].message, outcome, kept, quads: open, ...(records ? { records: [...records] } : {}) });
     return kept;
   }
   open(quads: readonly Quad[]): Quad[] { return quads.filter(q => !this.placed.has(q)); }
-  /** Every quad not yet placed, answered by one reason. */
-  rest(code: ImportReasonCode): void { this.reason(code, this.open(this.group)); }
+  /** Every quad not yet placed, answered by one reason; `records`: the stored records the reason names. */
+  rest(code: ImportReasonCode, records?: readonly string[]): void { this.reason(code, this.open(this.group), false, records); }
   skipRest(why: NotTakenCode): void { this.open(this.group).forEach(q => this.skip(q, why)); }
   result(ops: RecordOp[]): QuadsToOpsResult {
     const inReasons = this.reasons.reduce((n, r) => n + r.quads.length, 0);
@@ -397,7 +417,8 @@ function endOf(term: Term, ctx: QuadsToOpsContext): End {
   } else if (read.answer !== 'foreign') {
     return { code: 'edge-end-unknown' };
   }
-  const m = ctx.minted.get(term.value);
+  // A record an earlier file brought, by the source address it keeps (Q-967), before an id minted for a subject of this file.
+  const m = ctx.held?.get(term.value) ?? ctx.minted.get(term.value);
   return m && isRefKind(m.kind) ? { ref: { kind: m.kind, id: m.id } } : { code: 'edge-end-unknown' };
 }
 
@@ -506,7 +527,10 @@ function readValues(L: Ledger, quads: readonly Quad[], target: Target, multi: bo
 }
 
 /** The writable fields and properties the group's statements give a record of `kind` and `type`. */
-function readFields(L: Ledger, kind: OpKind, type: string | null | undefined, quads: readonly Quad[], ctx: QuadsToOpsContext): { fields: Record<string, unknown>; properties: Properties; tags: string[] } {
+function readFields(
+  L: Ledger, kind: OpKind, type: string | null | undefined, quads: readonly Quad[], ctx: QuadsToOpsContext,
+  sources: { stored: readonly string[]; room: number } = { stored: [], room: MAX_SOURCE_ADDRESSES },
+): { fields: Record<string, unknown>; properties: Properties; tags: string[]; sameAs: string[] } {
   const byPredicate = new Map<string, Quad[]>();
   for (const q of quads) {
     const list = byPredicate.get(q.predicate.value);
@@ -516,7 +540,23 @@ function readFields(L: Ledger, kind: OpKind, type: string | null | undefined, qu
   const properties: Properties = {};
   const tags: string[] = [];
   const recurrence: Recurrence = {};
+  const sameAs: string[] = [];
   for (const [p, qs] of byPredicate) {
+    // A source address the subject states (Q-967): an address, kept unless it names a record of a space here; the caller that asks for none
+    // (no `sourceAddressRefusal`) reads it as a predicate the record form writes and does not take here.
+    if (p === OWL_SAME_AS) {
+      for (const q of qs) {
+        if (q.object.kind !== 'iri') { L.reason('object-not-a-plain-value', [q]); continue; }
+        const refusal = ctx.sourceAddressRefusal ? ctx.sourceAddressRefusal(q.object.value) : 'not-asked';
+        if (refusal === 'names-a-space-record') { L.reason('source-address-names-a-space-record', [q]); continue; }
+        if (refusal === 'not-an-address' || refusal === 'not-asked') { L.reason(refusal === 'not-asked' ? 'field-not-of-this-kind' : 'object-not-a-plain-value', [q]); continue; }
+        const isNew = !sources.stored.includes(q.object.value) && !sameAs.includes(q.object.value);
+        if (isNew && sameAs.filter(a => !sources.stored.includes(a)).length >= sources.room) { L.reason('source-addresses-over-bound', [q]); continue; }
+        L.take(q);
+        sameAs.push(q.object.value);
+      }
+      continue;
+    }
     const role = predicateRole(p, kind);
     if (role === 'server-owned' || role === 'derived') { qs.forEach(q => L.skip(q, role)); continue; }
     const spec = role === 'field' ? FIELDS[kind][p] : undefined;
@@ -540,7 +580,37 @@ function readFields(L: Ledger, kind: OpKind, type: string | null | undefined, qu
     L.reason(t.answer === 'mapper-predicate' || t.answer === 'product' ? 'field-not-of-this-kind' : 'predicate-without-term', qs);
   }
   if (Object.keys(recurrence).length > 0) fields['recurrence'] = recurrence;
-  return { fields, properties, tags };
+  return { fields, properties, tags, sameAs };
+}
+
+/**
+ * The source addresses an operation leaves its record with (Q-967): the stored ones (a converge's), the subject's own address when it is a foreign
+ * one, and the `owl:sameAs` values the subject states; at most {@link MAX_SOURCE_ADDRESSES}, a further one recorded and not kept. `undefined`
+ * when the caller asks for none, or when the record holds none and gains none (no empty field is written onto a record that never had one).
+ */
+/** The source addresses a subject's record holds, and how many more its `owl:sameAs` statements may add (its own new address counted first). */
+function sourceRoom(kind: OpKind, subject: Subject, foreign: boolean, ctx: QuadsToOpsContext): { stored: string[]; room: number } {
+  const doc = subject.address?.of === 'space' ? ctx.stored.get(recordKey(kind, subject.address.id))?.doc : undefined;
+  const stored = storedSourceAddresses(doc);
+  const own = foreign && subject.term.kind === 'iri' && ctx.sourceAddressRefusal?.(subject.key) === null && !stored.includes(subject.key) ? 1 : 0;
+  return { stored, room: Math.max(0, MAX_SOURCE_ADDRESSES - stored.length - own) };
+}
+
+function sourceAddressesOf(op: RecordOp, subject: Subject, foreign: boolean, stated: readonly string[], ctx: QuadsToOpsContext): string[] | undefined {
+  if (ctx.sourceAddressRefusal === undefined) return undefined;
+  const storedDoc = op.op === 'converge' ? ctx.stored.get(recordKey(op.kind, op.id))?.doc : undefined;
+  const stored = storedSourceAddresses(storedDoc);
+  const own: string[] = [];
+  if (foreign && subject.term.kind === 'iri') {
+    // A subject under another space's base here (that space's own export) is that record's identity there: not kept, and no reason, for the
+    // file stated no source address. An `owl:sameAs` naming such an address is a statement, and is answered (`readFields`).
+    if (ctx.sourceAddressRefusal(subject.key) === null) own.push(subject.key);
+  }
+  // The stated values were held to the room by `readFields` (a further one is answered `source-addresses-over-bound`); the subject's own address
+  // takes a place only while one is free, as `sourceRoom` counted it.
+  const all = unionOfAddresses(stored, stored.length < MAX_SOURCE_ADDRESSES ? own : [], stated);
+  if (all.length === 0 && (storedDoc === undefined || storedDoc['sourceAddresses'] === undefined)) return undefined;
+  return all;
 }
 
 const sortedUnion = (...lists: readonly (readonly unknown[] | undefined)[]): string[] =>
@@ -645,9 +715,12 @@ function edgeOp(L: Ledger, subject: Subject, graph: string | null, classLabel: s
     return null;
   }
   [...settling, ...quads.filter(q => STATEMENT_PARTS.has(q.predicate.value))].forEach(q => L.take(q));
-  const read = readFields(L, 'edge', label, L.open(quads), ctx);
+  const foreign = subject.term.kind === 'iri' && (subject.address === null || subject.address.of === 'source');
+  const read = readFields(L, 'edge', label, L.open(quads), ctx, sourceRoom('edge', subject, foreign, ctx));
   read.fields = { ...read.fields, from: from.ref.id, fromKind: from.ref.kind, to: to.ref.id, toKind: to.ref.kind, label };
-  return finish('edge', subject, graph, read, {}, ctx);
+  const finished = finish('edge', subject, graph, read, {}, ctx);
+  const sources = sourceAddressesOf(finished, subject, foreign, read.sameAs, ctx);
+  return sources === undefined ? finished : { ...finished, sourceAddresses: sources };
 }
 
 /**
@@ -735,6 +808,14 @@ function translate(L: Ledger, group: readonly Quad[], key: string, graph: string
   if (at.read === 'refused') { L.rest(at.why); return []; }
   const { subject, own, statesStatement, types } = at;
   const first = own[0]!;
+  // A subject whose address the file gives and no record of this space is named by (Q-967): its source address, which a record may already hold.
+  const foreign = subject.term.kind === 'iri' && (subject.address === null || subject.address.of === 'source');
+  if (foreign) {
+    const clash = ctx.clashes?.get(key);
+    if (clash) { L.rest(clash.code, clash.records); return []; }
+    const holder = ctx.held?.get(key);
+    if (holder) subject.address = { of: 'space', kind: holder.kind, id: holder.id };
+  }
   const decided = decideKind(L, subject, types, statesStatement, ctx);
   if (decided === null) return [];
   const { kind, type, settling, leftOut } = decided;
@@ -755,7 +836,7 @@ function translate(L: Ledger, group: readonly Quad[], key: string, graph: string
     L.reason('no-kind', L.open(data));
     return relations(L, endOf(first.subject, ctx), null, graph, edgeQuads, linkQuads, ctx).ops;
   }
-  const read = readFields(L, kind, type, data, ctx);
+  const read = readFields(L, kind, type, data, ctx, sourceRoom(kind, subject, foreign, ctx));
   if (kind === 'entity' && type !== undefined) read.fields['type'] = type;
   else if (type !== undefined && type !== null) read.fields['type'] = type;
   const ownRef = (op: RecordOp): End => ({ ref: { kind, id: op.id } });
@@ -763,7 +844,9 @@ function translate(L: Ledger, group: readonly Quad[], key: string, graph: string
   const probe = finish(kind, subject, graph, { fields: {}, properties: {}, tags: [] }, {}, ctx);
   const nameless = probe.op === 'insert' && !nameByAddress(kind, subject, data, read.fields);
   const rel = relations(L, ownRef(probe), kind, graph, edgeQuads, linkQuads, ctx);
-  const op = finish(kind, subject, graph, read, rel.links, ctx);
+  const finished = finish(kind, subject, graph, read, rel.links, ctx);
+  const sources = sourceAddressesOf(finished, subject, foreign, read.sameAs, ctx);
+  const op: RecordOp = sources === undefined ? finished : { ...finished, sourceAddresses: sources };
   return [nameless ? { ...op, addressGivesNoName: true } : op, ...rel.ops];
 }
 

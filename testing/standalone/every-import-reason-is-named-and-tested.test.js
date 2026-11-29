@@ -32,6 +32,7 @@ const TYPE = `${RDF}type`;
 const LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
 const E = (id) => `${BASE}entity/${id}`;
 const X = 'http://ex.org/x';
+const OWL_SAME_AS = 'http://www.w3.org/2002/07/owl#sameAs';
 
 const SHARED_META = {
   ...META,
@@ -73,6 +74,15 @@ const CASES = {
   'property-of-another-type': { quads: [q(X, TYPE, `${V}entity/person`), q(X, `${V}entity/org#founded`, lit('1990'))], trigger: 1, minted: mintX },
   'link-has-no-class': { quads: [q(X, TYPE, `${Y}Entity`), q(X, 'http://purl.org/dc/terms/references', E('y'))], trigger: 1, minted: mintX, stored: storedY },
   'edge-without-statement': { quads: [q(`${BASE}edge/k9`, TYPE, `${V}edge/knows`), q(`${BASE}edge/k9`, `${Y}weight`, lit('1', `${XSD}decimal`))], trigger: 0 },
+  // Q-967: a subject whose address two records hold as a source address; an owl:sameAs naming a record of a space here; a ninth address.
+  'source-address-held-twice': {
+    quads: [q(X, TYPE, `${Y}Entity`), q(X, LABEL, lit('a name'))], trigger: 0, minted: mintX, sources: true,
+    clashes: () => new Map([[X, { code: 'source-address-held-twice', records: ['r-one', 'r-two'] }]]),
+  },
+  'source-address-names-a-space-record': { quads: [q(X, TYPE, `${Y}Entity`), q(X, OWL_SAME_AS, E('e9'))], trigger: 1, minted: mintX, sources: true },
+  'source-addresses-over-bound': {
+    quads: [q(X, TYPE, `${Y}Entity`), ...Array.from({ length: 8 }, (_, i) => q(X, OWL_SAME_AS, `http://ex.org/same/${i}`))], trigger: 8, minted: mintX, sources: true,
+  },
 };
 
 function run(code, mode) {
@@ -81,6 +91,9 @@ function run(code, mode) {
   const names = reverse.addressNames(meta);
   const ctx = contextFor({ meta, names, quads: c.quads, mode, minted: c.minted?.() ?? new Map(), stored: c.stored?.() ?? new Map() });
   if (c.noAsserted) ctx.asserted.clear();
+  // A case of the source addresses asks the translator for them, as the import does: an address under the space's base names a record here.
+  if (c.sources) ctx.sourceAddressRefusal = (a) => (a.startsWith(BASE) ? 'names-a-space-record' : null);
+  if (c.clashes) ctx.clashes = c.clashes();
   const out = fn('quadsToOps')(c.quads, ctx);
   assertAccounted(c.quads, out, `${code} in ${mode}`);
   return out;

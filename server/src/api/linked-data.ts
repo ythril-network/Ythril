@@ -10,6 +10,7 @@
  * | `/ld/:spaceId/file/*path` | knowledge read, and files read | the file's, likewise |
  * | `/ld/:spaceId/agent/:id` | knowledge read | the agent's statements |
  * | `/ld/:spaceId/` (the base root) | knowledge read | the graph's description as a whole export of the space writes it (`graphDescription`) |
+ * | `/ld/:spaceId/?sourceAddress=<iri>` | knowledge read | `303` to the record that keeps `<iri>` as a source address, `300` with `owl:sameAs` of each when two do (Q-967) |
  * | `/ld/:spaceId/schema` | schema read | the ontology's statements (the schema act, `term`) |
  * | `/ld/:spaceId/schema/shape/*path` | schema read | the shape and its property shapes (`#<prop>`), likewise |
  * | `/ld/:spaceId/schema/:fp` | schema read | that schema version as OWL and SHACL (`rdfSchemaExportAct` with the version) |
@@ -60,6 +61,9 @@ import { addressNames, recordOfAddress, shapeOfAddress } from '../rdf/term-rever
 import { exportReportIri, graphDescription } from '../rdf/export-act.js';
 import { rdfSchemaExportAct, type UsedType, type UsedProperties } from '../rdf/schema-export-act.js';
 import { renderGraph } from '../rdf/graph-render.js';
+import { holdersOf } from '../rdf/source-address.js';
+import { recordIri } from '../rdf/term-iri.js';
+import { iri } from '../rdf/literals.js';
 import { SPARQL_GRAPH_FORMATS } from '../rdf/sparql-answer.js';
 import { readStatements, typeInUse, usedPropertiesOf, spaceOfAddress, undeclaredTypeOf, untypedKindOf, type LdRefusal, type LdStatementsKind } from '../rdf/linked-data-act.js';
 import { SPARQL_BUSY, SPARQL_TOO_MANY_RESULTS, SPARQL_ANSWER_TOO_LARGE, SPARQL_TOO_MUCH_READ, SPARQL_TIMEOUT, SPARQL_STORE_UNAVAILABLE } from '../rdf/sparql-refusal.js';
@@ -237,6 +241,8 @@ async function answerGraph(req: Request, res: Response): Promise<void> {
   if (!choice.ok) { sendProblem(res, { status: choice.status, title: 'Not acceptable', detail: choice.error, code: choice.code, extra: { formats: choice.formats } }); return; }
   const member = memberOf(req, res, space);
   if (!member) return;
+  const asked = req.query['sourceAddress'];
+  if (asked !== undefined) { await answerSourceAddress(req, res, member, asked, choice.format); return; }
   const read = recordOfAddress(address, addressNames(member.meta));
   if (read.answer !== 'other' || read.what !== 'graph') { sendNotFound(res); return; }
   const report = exportReportIri([{ space: member.space, fingerprint: member.fingerprint }], undefined, undefined);
@@ -247,6 +253,29 @@ async function answerGraph(req: Request, res: Response): Promise<void> {
   res.status(EXPORT_OK).setHeader('Content-Type', rendered.contentType);
   res.end(rendered.body);
 }
+
+/**
+ * `GET /ld/:spaceId/?sourceAddress=<iri>` (Q-967, design Q6): the record of the space that keeps `<iri>` as a source address. One holder:
+ * `303 See Other` to the record's own address (Cool URIs for the Semantic Web §4.2; RFC 9110 §15.4.4). Two or more: `300 Multiple Choices`
+ * (RFC 9110 §15.4.1) with `<record> owl:sameAs <iri>` for each, in the chosen format. None, or a value that is no address: the one not-found
+ * body, as a caller with no rung gets it. The audit row counts the holders, never the address.
+ */
+async function answerSourceAddress(req: Request, res: Response, member: RdfMember, asked: unknown, format: Parameters<typeof renderGraph>[0]): Promise<void> {
+  if (typeof asked !== 'string' || asked === '') { sendNotFound(res); return; }
+  const holders = (await holdersOf(member.space, [asked])).get(asked) ?? [];
+  req.auditChangesExplicit = [{ field: 'kind', to: 'source-address' }, { field: 'holders', to: holders.length }];
+  if (holders.length === 0) { sendNotFound(res); return; }
+  const addresses = holders.map(h => recordIri(member.meta, h.kind, h.id));
+  if (addresses.length === 1) { res.status(SEE_OTHER).setHeader('Location', addresses[0]!); res.end(); return; }
+  const statements = addresses.map(a => ({ subject: iri(a), predicate: iri(OWL_SAME_AS), object: iri(asked) }));
+  const rendered = renderGraph(format, statements);
+  if ('code' in rendered) { sendProblem(res, { status: rendered.status, title: 'Not writable', detail: rendered.error, code: rendered.code }); return; }
+  res.status(MULTIPLE_CHOICES).setHeader('Content-Type', rendered.contentType);
+  res.end(rendered.body);
+}
+const OWL_SAME_AS = 'http://www.w3.org/2002/07/owl#sameAs';
+/** RFC 9110 §15.4.1: several records hold the address (one: `SEE_OTHER`, §15.4.4). */
+const MULTIPLE_CHOICES = 300;
 
 /**
  * A schema version (`schema/:fp`), the ontology (`schema`), a shape (`schema/shape/<kind>/<type>`) or a vocabulary term (`vocab/...`),

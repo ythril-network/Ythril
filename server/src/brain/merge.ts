@@ -11,6 +11,7 @@
 
 import type { ClientSession } from 'mongodb';
 import { col, asFilter, asUpdate, asBulk } from '../db/mongo.js';
+import { MAX_SOURCE_ADDRESSES } from '../util/request-bounds.js';
 import { versionsFor } from '../util/version-stamp.js';
 import { withLandingStamp, localRow } from '../sync/record-position-stream.js';
 import { writeInOneCommands } from '../db/one-command.js';
@@ -895,7 +896,9 @@ export async function executeMerge(
 
   const entityColl = col<EntityDoc>(spaceCollection(spaceId, 'entities'));
   // The survivor's update; `relinkAndAbsorb` folds the schema stamp into it, so the answer below carries what was stored.
-  const set: Record<string, unknown> = { properties: mergedProperties, tags: mergedTags, updatedAt: now, ...embeddingFields };
+  // The absorbed record is deleted: its source addresses (Q-967) go to the survivor, or a query, a link and a re-import by them find nothing.
+  const sources = [...new Set([...(survivor.sourceAddresses ?? []), ...(absorbed.sourceAddresses ?? [])])].sort().slice(0, MAX_SOURCE_ADDRESSES);
+  const set: Record<string, unknown> = { properties: mergedProperties, tags: mergedTags, updatedAt: now, ...embeddingFields, ...(sources.length > 0 ? { sourceAddresses: sources } : {}) };
   const unset: Record<string, ''> = { ...derived.unset };
   const written = await inHeldTransaction(spaceId, 'entity.merge',
     (session) => admitSpaceWrite(spaceId, undefined, () => relinkAndAbsorb(spaceId, survivor, absorbed, { now, session, set, unset, write, check })),

@@ -51,7 +51,8 @@ import { addressNames, recordOfAddress, type AddressNames } from './term-reverse
 import { recordIri, resolveTermIri, type RecordKind } from './term-iri.js';
 import { iri, type BlankTerm, type IriTerm, type Quad, type Term } from './literals.js';
 import type { ReadRecord } from './quad-source.js';
-import type { ImportMode } from './import-reasons.js';
+import { IMPORT_REASONS, type ImportMode } from './import-reasons.js';
+import { holdersOf, sourceAddressRefusal, storedSourceAddresses } from './source-address.js';
 
 // ── Terms ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -116,8 +117,39 @@ const text = (v: unknown): string => (typeof v === 'string' ? v : '');
 interface Item { item: DryItem; kind: PlanKind; id: string; address: string }
 
 function trustOf(spaceId: string, op: ChangedOp): PlanTrust {
-  return trustedPlan(spaceId, op.op === 'insert' && op.kind !== 'edge' ? { mintedId: op.id } : {});
+  // `sourceAddresses`: the record's addresses as the change set leaves them (Q-967), a trusted input no request body can send.
+  const sources = op.sourceAddresses !== undefined ? { sourceAddresses: op.sourceAddresses } : {};
+  return trustedPlan(spaceId, op.op === 'insert' && op.kind !== 'edge' ? { mintedId: op.id, ...sources } : sources);
 }
+
+/**
+ * The refusals of operations that would give a record a source address another record of the space already holds (Q-967): two holders of one
+ * address leave every reader unable to say which record it is. Only the addresses an operation adds are asked (`holdersOf`, one read).
+ */
+async function secondHoldersOf(
+  spaceId: string, ops: ReturnType<typeof subjectChanges>['ops'], stored: ReadonlyMap<string, StoredRecord>, inserted: readonly Quad[],
+): Promise<ReasonEntry[]> {
+  const adds = new Map<string, { kind: RecordKind; id: string }>();
+  for (const o of ops) {
+    if (o.op === 'delete' || o.sourceAddresses === undefined) continue;
+    const had = storedSourceAddresses(stored.get(recordKey(o.kind, o.id))?.doc);
+    for (const a of o.sourceAddresses) if (!had.includes(a)) adds.set(a, { kind: o.kind, id: o.id });
+  }
+  if (adds.size === 0) return [];
+  const out: ReasonEntry[] = [];
+  for (const [address, holders] of await holdersOf(spaceId, adds.keys())) {
+    const mine = adds.get(address)!;
+    const others = holders.filter(h => !(h.kind === mine.kind && h.id === mine.id));
+    if (others.length === 0) continue;
+    const quads = inserted.filter(q => q.predicate.value === OWL_SAME_AS && q.object.kind === 'iri' && q.object.value === address);
+    out.push({
+      code: 'source-address-held-twice', message: IMPORT_REASONS['source-address-held-twice'].message, outcome: 'refused', kept: false, quads,
+      records: others.map(h => h.id),
+    });
+  }
+  return out;
+}
+const OWL_SAME_AS = 'http://www.w3.org/2002/07/owl#sameAs';
 
 /** The planner call of one operation, with the removals the Update states (`deleteFields`, `replaceTags`). */
 function itemOf(spaceId: string, op: ChangedOp): DryItem {
@@ -275,9 +307,13 @@ export async function planChangeSet(
   }
 
   // The records are the ones the evaluation read (above), so a removal `subjectChanges` calls stale, one its record does not hold, is a no-op.
-  const out = subjectChanges({ names, meta, mode, stored, minted }, removed, inserted);
+  const out = subjectChanges({ names, meta, mode, stored, minted, sourceAddressRefusal }, removed, inserted);
   const refusing = out.reasons.filter(r => r.outcome === 'refused');
   if (refusing.length > 0) return { kind: 'refused', reasons: refusing, refusals: [] };
+  // A source address the change gives a record that another record already holds would make two holders (Q-967): refused, naming them. The
+  // import never meets this (its index pass resolves a held address to its holder); an Update's explicit `owl:sameAs` does.
+  const secondHolders = await secondHoldersOf(spaceId, out.ops, stored, inserted);
+  if (secondHolders.length > 0) return { kind: 'refused', reasons: secondHolders, refusals: [] };
 
   const deletes = out.ops.filter((o): o is RecordDelete => o.op === 'delete');
   const writes = out.ops.filter((o): o is ChangedOp => o.op !== 'delete');

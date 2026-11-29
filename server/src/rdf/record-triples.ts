@@ -70,7 +70,7 @@ export interface RecordTriplesResult {
   leftOut?: LeftOutRecord;
 }
 
-const SHARED_FIELDS = ['_id', 'tags', 'description', 'author', 'createdAt', 'updatedAt', SCHEMA_FINGERPRINT_FIELD, 'superseded', 'forkOf'] as const;
+const SHARED_FIELDS = ['_id', 'tags', 'description', 'author', 'createdAt', 'updatedAt', SCHEMA_FINGERPRINT_FIELD, 'superseded', 'forkOf', 'sourceAddresses'] as const;
 
 /**
  * The fields the mapper reads, per record kind, and nothing else. Also the export's cursor projection. Includes the marks that exclude a
@@ -111,6 +111,8 @@ export const RDF_MAPPER_PREDICATE_KINDS: Readonly<Record<string, readonly RdfRec
   [std('prov', 'wasAttributedTo')]: AUTHORED,
   [std('dcterms', 'conformsTo')]: AUTHORED,
   [ythrilIri('superseded')]: AUTHORED,
+  // The addresses an imported record's subject had in its files (Q-967, `rdf/source-address.ts`).
+  [std('owl', 'sameAs')]: AUTHORED,
   [std('schema', 'text')]: ['fact'],
   [std('time', 'hasBeginning')]: ['chrono'],
   [std('time', 'hasEnd')]: ['chrono'],
@@ -252,6 +254,11 @@ class Form {
       }
     }
     if (d['superseded'] === true) this.add(subject, iri(ythrilIri('superseded')), literalForBoolean(true));
+    // Each source address as `owl:sameAs`, sorted so two members write one form (Q-967). A value that is no text is no address.
+    const sources = d['sourceAddresses'];
+    if (Array.isArray(sources)) {
+      for (const a of [...new Set(sources.filter(isText))].sort()) this.add(subject, stdIri('owl', 'sameAs'), iri(a));
+    }
     const stamp = d[SCHEMA_FINGERPRINT_FIELD];
     if (isText(stamp)) this.add(subject, stdIri('dcterms', 'conformsTo'), iri(versionIri(this.meta, stamp)));
   }

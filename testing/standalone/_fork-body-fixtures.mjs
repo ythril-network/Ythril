@@ -39,16 +39,18 @@ export function base(family, over = {}) {
 export const MAIN_FIELD = Object.freeze({ facts: 'fact', entities: 'name', edges: 'description', chrono: 'title' });
 
 /** A value that is not the base's, for every body field a document can carry, per family. A field without a row fails the case that ranges over the fields. */
+/** A source address (Q-967) the base copies do not hold: a body field, replicated and hashed, so two copies that differ in it fork. */
+const SOURCES = ['http://source.example.org/other'];
 export const ALTERNATE = Object.freeze({
-  facts: { type: 'note', suppressEmbeddings: true, superseded: true, fact: 'the sky is grey', tags: ['b'], description: 'other', properties: { colour: 'grey' } },
-  entities: { suppressEmbeddings: true, superseded: true, name: 'South', type: 'host', tags: ['b'], description: 'other', properties: { port: 9090 } },
+  facts: { type: 'note', suppressEmbeddings: true, superseded: true, fact: 'the sky is grey', tags: ['b'], description: 'other', properties: { colour: 'grey' }, sourceAddresses: SOURCES },
+  entities: { suppressEmbeddings: true, superseded: true, name: 'South', type: 'host', tags: ['b'], description: 'other', properties: { port: 9090 }, sourceAddresses: SOURCES },
   edges: {
     suppressEmbeddings: true, superseded: true, from: 'a2', to: 'b2', fromKind: 'fact', toKind: 'fact', label: 'knows-of', type: 'social', weight: 2,
-    tags: ['b'], description: 'other', properties: { since: 2021 },
+    tags: ['b'], description: 'other', properties: { since: 2021 }, sourceAddresses: SOURCES,
   },
   chrono: {
     suppressEmbeddings: true, superseded: true, title: 'Landing', description: 'other', type: 'deadline', startsAt: T1, endsAt: T1, status: 'active',
-    confidence: 0.5, tags: ['b'], properties: { room: 'B' }, recurrence: { freq: 'weekly', interval: 2 },
+    confidence: 0.5, tags: ['b'], properties: { room: 'B' }, recurrence: { freq: 'weekly', interval: 2 }, sourceAddresses: SOURCES,
   },
 });
 

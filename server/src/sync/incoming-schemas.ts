@@ -22,7 +22,7 @@ import { REF_KINDS, type BrainCollection } from '../config/types-knowledge.js';
 import { MAX_SYNC_SEQ } from '../util/seq-ceiling.js';
 import { MACHINE_MADE_SOURCES } from '../files/machine-made-sources.js';
 import { CHRONO_STATUSES } from '../config/chrono-statuses.js';
-import { MAX_FACT_LENGTH, MAX_PEER_PATH_LENGTH, MAX_TAGS } from '../util/request-bounds.js';
+import { MAX_FACT_LENGTH, MAX_PEER_PATH_LENGTH, MAX_SOURCE_ADDRESSES, MAX_SOURCE_ADDRESS_LENGTH, MAX_TAGS } from '../util/request-bounds.js';
 
 // ── Incoming document schemas (Zod validation for peer-submitted docs) ─────
 
@@ -59,6 +59,14 @@ export function withoutMalformedStamp<T extends object>(doc: T): T {
  * `sync/authored-content.ts`).
  */
 const SchemaStampSchema = z.preprocess(stampOrAbsent, z.string().optional());
+
+/**
+ * The source addresses of a record (Q-967, `rdf/source-address.ts`): the addresses its subject had in the RDF files it was imported from.
+ * Replicated and hashed, so declared on the four record families (zod strips an undeclared key on push). Optional, and ABSENT IS NOT EMPTY: a
+ * member on the release before this one strips the key on arrival and sends its own edit on without it, so the arrival writer keeps the stored
+ * addresses when a copy lacks the key (`ABSENT_KEEPS_STORED`, `sync/arrivals.ts`), and only a stated list (`[]` included) replaces them.
+ */
+const SourceAddressesSchema = z.array(z.string().min(1).max(MAX_SOURCE_ADDRESS_LENGTH)).max(MAX_SOURCE_ADDRESSES).optional();
 
 export const AuthorRefSchema = z.object({
   instanceId: z.string().min(1),
@@ -99,6 +107,8 @@ export const IncomingFactDoc = z.object({
   forkOf: z.string().min(1).optional(),
   /** See `IncomingFactDoc`: the shared version at which the two copies diverged, the seq the fork id is derived from (`forkRowVerdict`). */
   forkAt: ForkAtSchema,
+  /** See `SourceAddressesSchema`. */
+  sourceAddresses: SourceAddressesSchema,
   /** See `SchemaStampSchema`: the schema its writer held this record to; a malformed one is read as absent. */
   [SCHEMA_FINGERPRINT_FIELD]: SchemaStampSchema,
 }).overwrite(withoutMalformedStamp);
@@ -192,6 +202,8 @@ export const IncomingEntityDoc = z.object({
   forkOf: z.string().min(1).optional(),
   /** See `IncomingFactDoc`: the shared version at which the two copies diverged, the seq the fork id is derived from (`forkRowVerdict`). */
   forkAt: ForkAtSchema,
+  /** See `SourceAddressesSchema`. */
+  sourceAddresses: SourceAddressesSchema,
   /** See `SchemaStampSchema`: the schema its writer held this record to; a malformed one is read as absent. */
   [SCHEMA_FINGERPRINT_FIELD]: SchemaStampSchema,
 }).overwrite(withoutMalformedStamp);
@@ -230,6 +242,8 @@ export const IncomingEdgeDoc = z.object({
   forkOf: z.string().min(1).optional(),
   /** See `IncomingFactDoc`: the shared version at which the two copies diverged, the seq the fork id is derived from (`forkRowVerdict`). */
   forkAt: ForkAtSchema,
+  /** See `SourceAddressesSchema`. */
+  sourceAddresses: SourceAddressesSchema,
   /** See `SchemaStampSchema`: the schema its writer held this record to; a malformed one is read as absent. */
   [SCHEMA_FINGERPRINT_FIELD]: SchemaStampSchema,
 }).overwrite(withoutMalformedStamp);
@@ -295,6 +309,8 @@ export const IncomingChronoDoc = z.object({
   forkOf: z.string().min(1).optional(),
   /** See `IncomingFactDoc`: the shared version at which the two copies diverged, the seq the fork id is derived from (`forkRowVerdict`). */
   forkAt: ForkAtSchema,
+  /** See `SourceAddressesSchema`. */
+  sourceAddresses: SourceAddressesSchema,
   /** See `SchemaStampSchema`: the schema its writer held this record to; a malformed one is read as absent. */
   [SCHEMA_FINGERPRINT_FIELD]: SchemaStampSchema,
 }).overwrite(withoutMalformedStamp);

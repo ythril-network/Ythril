@@ -57,7 +57,9 @@ const isSeedKind = (k: string): k is SeedKind => (SEED_KINDS as readonly string[
  */
 function trustOf(spaceId: string, op: RecordOp, planMeta: object): PlanTrust {
   // `planMeta`: the one schema the dry plan and every commit window of an import judge and stamp by (`planMetaFor`, read once under the hold).
-  return trustedPlan(spaceId, op.op === 'insert' && op.kind !== 'edge' ? { mintedId: op.id, planMeta } : { planMeta });
+  // `sourceAddresses`: the record's addresses as the operation leaves them (Q-967), a trusted input no request can send.
+  const sources = op.sourceAddresses !== undefined ? { sourceAddresses: op.sourceAddresses } : {};
+  return trustedPlan(spaceId, op.op === 'insert' && op.kind !== 'edge' ? { mintedId: op.id, planMeta, ...sources } : { planMeta, ...sources });
 }
 
 /** The id the read set is seeded with for an operation's record, when the import brings it: an insert of a kind that can be an end. */

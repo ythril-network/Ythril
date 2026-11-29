@@ -397,6 +397,15 @@ function guardCarry(doc: Doc, field: string): unknown {
  * restore passes the backup's own (`''` when it carried none): what it replaced is never what it keeps. The landing (the position
  * this arrival took and the version it is for) is the last: it describes THIS landing and is never the replaced copy's.
  */
+/**
+ * The REPLICATED fields an arriving copy that lacks the key does not take away (Q-967): absent is not empty. A member on the release before the
+ * field was added strips it on arrival (its `Incoming*` schema does not declare it) and sends its own edit on without it; replaced whole, that
+ * edit would erase the field on every upgraded member, which is worse than never keeping it. Carried like a local-only field, under the copy, so
+ * a copy that STATES the key (an empty list included) replaces it. A restore takes nothing from the stored copy. The precedent is the file
+ * metadata's (`Q-256`, `IncomingFileMetaDoc`: "a key the sender removed is a key its document lacks, and absence says nothing on its own").
+ */
+export const ABSENT_KEEPS_STORED: ReadonlySet<string> = new Set(['sourceAddresses']);
+
 function replacementFor(
   doc: Doc, defaults: Doc, carried: ReadonlySet<string>, deliveredBy: string, landing: ArrivalLanding, guarded: ReadonlySet<string> = new Set(),
   own: Record<string, unknown> = {},
@@ -586,7 +595,9 @@ export async function writeArrivals(
     const quiet = suppressed.has(d._id);
     const stamps = defaults.get(d._id) ?? ({} as Doc);
     if (family === 'files') return fileMetaUpdate(d, { defaults: stamps, restore, suppressed: quiet, deliveredBy: opts.deliveredBy ?? '', landing });
-    const carried = carriedFields({ restore, suppressed: quiet });
+    // A replicated field a copy from the release before it lacks keeps its stored value (absent is not empty, `ABSENT_KEEPS_STORED`); a restore
+    // replaces whole, as it always has.
+    const carried = restore ? carriedFields({ restore, suppressed: quiet }) : new Set([...carriedFields({ restore, suppressed: quiet }), ...ABSENT_KEEPS_STORED]);
     // A write guard (`_functionalGuard`, an edge's) crosses only while `from` and `label` are the stored ones: carry-if-unchanged.
     const guarded = new Set([...carried].filter(f => WRITE_GUARD_FIELDS.has(f)));
     return replacementFor(d, stamps, carried, stampOfArrival({ restore, doc: d, deliveredBy: deliveredByOf(d) }), landing, guarded,

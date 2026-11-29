@@ -43,6 +43,14 @@ Parameters, on both doors:
   refusal, so no answer says which other graphs exist.
 - **Edges in RDF 1.2 form:** an edge is `<from> <label> <to>`, and its details (weight, type, properties) are on its reifier,
   `?r rdf:reifies <<( <from> <label> <to> )>>`. The annotation syntax `<< <from> <label> <to> >> ythril:weight ?w` reads them.
+- **A record by the address it was imported under.** An imported record states `<record> owl:sameAs <source address>`, and a query may
+  name the source address wherever it names a node: as a pattern's subject or object, in `VALUES`, in a bare `BIND(<X> AS ?v)` and as an
+  operand of `=`, `!=`, `sameTerm`, `IN` and `NOT IN`. Before the query runs each such address a member's record holds is replaced by that
+  record's address, so `<X> rdfs:label ?l` and `FILTER (?p != <X>)` answer as the source file would, and an answer names the record's own
+  address. An address inside any other function stays as written (`STR(<X>)` is X's own text), and `?r owl:sameAs <X>` asks by the address.
+  An address two records hold stands for both (each is the same as it). A SPARQL Update meets the address the same way, and
+  `INSERT DATA { <record> owl:sameAs <X> }` / `DELETE DATA` add and remove one (an address another record holds is refused,
+  `source-address-held-twice`); `INSERT DATA` naming an address nobody holds is still `subject-not-an-address-here`.
 
 ### A SPARQL view
 

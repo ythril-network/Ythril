@@ -20,7 +20,7 @@ import type { FactDoc } from '../../config/types.js';
 import { linkTargets, refuseLinks } from './plan-links.js';
 import type { ReadSet, ReadWant } from './read-set.js';
 import type { WritePlan } from './types.js';
-import { trustFor, mintedWant, mintedRecord, insertIdentity, type PlanTrust } from './trust.js';
+import { trustFor, mintedWant, mintedRecord, insertIdentity, sourceAddressesOnInsert, sourceAddressesOnConverge, type PlanTrust } from './trust.js';
 import { convergeResult, finishInsert, foldRemovals, neighbourAdvisories, vectorBeforeWrite } from './plan-steps.js';
 
 export interface FactInput {
@@ -136,7 +136,7 @@ export async function planFact(spaceId: string, input: FactInput, view: ReadSet,
     const stamp = stampOp(write, check);
     // `folded.data` is the merged tags, a stated description and the merged properties (when stated), with the removals applied.
     const $set: Record<string, unknown> = {
-      fact, ...folded.data, updatedAt: now, ...derived.set, ...stampSetOf(stamp),
+      fact, ...folded.data, updatedAt: now, ...derived.set, ...stampSetOf(stamp), ...sourceAddressesOnConverge(trusted),
     };
     if (type !== undefined) $set['type'] = type;
     const $unset: Record<string, unknown> = { ...folded.unset, ...derived.unset, ...stampUnsetOf(stamp) };
@@ -163,7 +163,7 @@ export async function planFact(spaceId: string, input: FactInput, view: ReadSet,
   // ID IS ID (owner ruling, 2026-08-12): the identity is ours to mint, always (a trusted minted id is the instance's own).
   const doc: FactDoc = {
     _id: insertIdentity(trusted), spaceId, fact, tags, author: authorRef(),
-    createdAt: now, updatedAt: now, seq: 0,
+    createdAt: now, updatedAt: now, seq: 0, ...sourceAddressesOnInsert(trusted),
     ...(await derivedFieldsForWrite({ text: () => embedText, vector, suppressed, onto: 'insert' })).set,
   };
   if (type !== undefined) doc.type = type;

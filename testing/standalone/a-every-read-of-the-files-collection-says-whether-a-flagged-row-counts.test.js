@@ -184,6 +184,7 @@ const EXEMPT = {
   'server/src/rdf/triple-index/verify.ts:verifyTripleIndex':'the drift verify (Q-764 S4) recomputes a rolling sample of file rows by `_id` with the record form and compares each with its record row: a flagged row must be in the sample, since its expected statements (none) are compared too; a predicate would leave a flagged row the index still states unseen',
   'server/src/rdf/triple-index/verify.ts:rowsWithoutRecords':'the drift verify (Q-764 review finding F9) asks whether the record a record row names is stored at all, by `_id` and with no field read: a flagged file row is stored (its row states nothing, which the comparison of the other direction holds), so only a record row whose file row is gone is drift; a predicate would call the row of a file that is merely flagged a stray and rebuild the index for it at every verify',
   'server/src/rdf/triple-index/follow.ts:currentForms':'reads the current row of a record a tombstone names, with no predicate, for the same reason: a flagged row has no form and its statements are dropped',
+  'server/src/rdf/source-address.ts:holdersOf': 'reads only the four knowledge collections that hold source addresses (`SOURCE_HOLDER_KINDS`: entity, fact, chrono, edge), so the collection it computes is never the files one (Q-967)',
 };
 
 const INDEX = moduleIndex(SERVER_CODE_ROOTS);

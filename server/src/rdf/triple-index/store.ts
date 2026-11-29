@@ -95,7 +95,7 @@ const ROWS_PER_COMMAND = 1_000;
  * The version of the record form the index is built for: raised when `recordTriples` or the term key changes what it writes, so every
  * index built before reads as another form (`stale`) and is rebuilt.
  */
-export const RDF_FORM_VERSION = 1;
+export const RDF_FORM_VERSION = 2; // 2: a record's source addresses as `owl:sameAs` (Q-967).
 
 /**
  * The key of the form `meta` gives: equal metas, equal keys. It lives here, beside the state that stores it, so the follower that writes
