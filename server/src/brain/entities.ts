@@ -10,7 +10,7 @@ import { toMongoSort, LANDING_ORDER, type SortSpec } from './list-sort.js';
 import { NEVER_RETURNED_PROJECTION, withoutVector, eventEntryOf } from './read-projection.js';
 import { applyExpiryToUpdate } from './ttl.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp } from '../spaces/schema-stamp.js';
-import { convertedOpOfUpdate, foldConvertedOp } from './converted-values.js';
+import { convertedOpOfUpdate, foldConvertedOp, foldConvertedIfMoved, CONVERTED_READ } from './converted-values.js';
 import { classifyEntityUpsertAgainst, recordAfterPatch, resultingEntityType, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { writeFilterFor, writeOutcome } from './write-precondition.js';
 import { applyDeleteFields, reflectDeleteFields, setUnlessDeleted, DELETABLE_FIELDS } from './delete-fields.js';
@@ -274,7 +274,7 @@ export async function updateEntityById(
 
   applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
     { collection: 'entity', existing: existing as unknown as Record<string, unknown> }); // F10
-  // The converted quantities (Q-992) of the record the check validated, from the same pair, in the same write.
+  // The converted quantities (Q-992) of the record the check validated, from the same pair, in the same write; restated below when the write lands on a moved row.
   foldConvertedOp(convertedOpOfUpdate(write, 'entity', existing, $set, $unset), $set, $unset);
   // Lost-update detection, identical to `updateFact` and for the same reason: `returnDocument: "before"`
   // hands back the record as it was at WRITE time, so comparing its seq with the one read at the top of this
@@ -282,11 +282,14 @@ export async function updateEntityById(
   // previously succeeded is now rejected.
   let seq = 0;
   // ONE admitted and counted unit, from its own check (`admitSpaceWrite`).
-  const beforeWrite = await admitSpaceWrite(spaceId, 'entities', () => writeAtReadVersion<EntityDoc>(spaceId, 'entities', id, ifMatchSeq, (at) => {
+  const beforeWrite = await admitSpaceWrite(spaceId, 'entities', () => writeAtReadVersion<EntityDoc>(spaceId, 'entities', id, ifMatchSeq, async (at) => {
     seq = at.version;
     // The schema stamp rides `$set`/`$unset`, so the answer below carries it; only when the row it lands on is the one validated (DI-4).
     const stamp = stampOpIfUnmoved(at, existing.seq ?? null, write, check);
     foldStampOp(stamp, $set, $unset);
+    // The converted value, likewise, of the row this attempt lands on: a row that moved holds other properties than the ones read above.
+    if (!await foldConvertedIfMoved(at, existing, write, 'entity',
+      () => collection.findOne(asFilter<EntityDoc>(writeFilterFor(id, { readSeq: at.readSeq })), { projection: CONVERTED_READ }), $set, $unset)) return null;
     const updateOp: Record<string, unknown> = { $set: { ...$set, ...at.patch } };
     if (Object.keys($unset).length > 0) updateOp['$unset'] = $unset;
     return collection.findOneAndUpdate(

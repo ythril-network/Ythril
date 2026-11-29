@@ -18,7 +18,7 @@ import { datePassedPolicy, typesWhereDatePassedMeansNothing } from './chrono-dat
 import { applyExpiryToUpdate } from './ttl.js';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp } from '../spaces/schema-stamp.js';
-import { convertedOpOfUpdate, foldConvertedOp } from './converted-values.js';
+import { convertedOpOfUpdate, foldConvertedOp, foldConvertedIfMoved, CONVERTED_READ } from './converted-values.js';
 import { classifyChronoUpsertAgainst, recordAfterPatch, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { mergePropertiesOrKeep } from './merge-fields.js';
 import { reflectDeleteFields, DELETABLE_FIELDS } from './delete-fields.js';
@@ -180,7 +180,7 @@ export async function updateChrono(
 
   applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
     { collection: 'chrono', existing: existing as unknown as Record<string, unknown> }); // F10
-  // The converted quantities (Q-992) of the record the check validated, from the same pair, in the same write.
+  // The converted quantities (Q-992) of the record the check validated, from the same pair, in the same write; restated below when the write lands on a moved row.
   foldConvertedOp(convertedOpOfUpdate(write, 'chrono', existing, $set, $unset), $set, $unset);
   // Lost-update detection, identical to `updateFact` and for the same reason: `returnDocument: "before"`
   // hands back the record as it was at WRITE time, so comparing its seq with the one read at the top of this
@@ -188,11 +188,15 @@ export async function updateChrono(
   // previously succeeded is now rejected.
   // The store write is ONE admitted and counted unit, from its own check (`admitSpaceWrite`): an act registered while this update was being
   // prepared refuses it, and one registered after waits for it.
-  const beforeWrite = await admitSpaceWrite(spaceId, 'chrono', () => writeAtReadVersion<ChronoEntry>(spaceId, 'chrono', id, ifMatchSeq, (at) => {
+  const beforeWrite = await admitSpaceWrite(spaceId, 'chrono', () => writeAtReadVersion<ChronoEntry>(spaceId, 'chrono', id, ifMatchSeq, async (at) => {
     $set['seq'] = at.version;
     // The schema stamp rides `$set`/`$unset`, so the answer below carries it; only when the row it lands on is the one validated (DI-4).
     const stamp = stampOpIfUnmoved(at, existing.seq ?? null, write, check);
     foldStampOp(stamp, $set, $unset);
+    // The converted value, likewise, of the row this attempt lands on: a row that moved holds other properties than the ones read above.
+    if (!await foldConvertedIfMoved(at, existing, write, 'chrono',
+      () => col<ChronoEntry>(spaceCollection(spaceId, 'chrono')).findOne(asFilter<ChronoEntry>(writeFilterFor(id, { readSeq: at.readSeq })), { projection: CONVERTED_READ }),
+      $set, $unset)) return null;
     const updateOp: Record<string, unknown> = { $set: { ...$set, ...at.patch } };
     if (Object.keys($unset).length > 0) updateOp['$unset'] = $unset;
     return col<ChronoEntry>(spaceCollection(spaceId, 'chrono')).findOneAndUpdate(

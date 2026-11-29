@@ -15,7 +15,7 @@ import { parseLimit, parseSkip } from '../util/pagination.js';
 import { toMongoSort, LANDING_ORDER, type SortSpec } from './list-sort.js';
 import { applyExpiryToUpdate } from './ttl.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp } from '../spaces/schema-stamp.js';
-import { convertedOpOfUpdate, foldConvertedOp } from './converted-values.js';
+import { convertedOpOfUpdate, foldConvertedOp, foldConvertedIfMoved, CONVERTED_READ } from './converted-values.js';
 import { classifyFactUpsertAgainst, recordAfterPatch, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { applyDeleteFields, reflectDeleteFields, DELETABLE_FIELDS } from './delete-fields.js';
 import { mergePropertiesOrKeep } from './merge-fields.js';
@@ -206,7 +206,7 @@ export async function updateFact(
 
   applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
     { collection: 'fact', existing: existing as unknown as Record<string, unknown> }); // F10
-  // The converted quantities (Q-992) of the record the check validated, from the same pair, in the same write.
+  // The converted quantities (Q-992) of the record the check validated, from the same pair, in the same write; restated below when the write lands on a moved row.
   foldConvertedOp(convertedOpOfUpdate(write, 'fact', existing, $set, $unset), $set, $unset);
   // findOneAndUpdate, not updateOne, so the PRE-image comes back in the same round trip.
   //
@@ -220,11 +220,15 @@ export async function updateFact(
   // enforces it, because `seq` goes in this filter — see `write-precondition.ts` for why the check has to
   // live here rather than in a comparison made before the embed call above.
   // ONE admitted and counted unit, from its own check (`admitSpaceWrite`).
-  const before = await admitSpaceWrite(spaceId, 'facts', () => writeAtReadVersion<FactDoc>(spaceId, 'facts', memoryId, ifMatchSeq, (at) => {
+  const before = await admitSpaceWrite(spaceId, 'facts', () => writeAtReadVersion<FactDoc>(spaceId, 'facts', memoryId, ifMatchSeq, async (at) => {
     $set['seq'] = at.version;
     // The schema stamp rides `$set`/`$unset`, so the answer below carries it; only when the row it lands on is the one validated (DI-4).
     const stamp = stampOpIfUnmoved(at, existing.seq ?? null, write, check);
     foldStampOp(stamp, $set, $unset);
+    // The converted value, likewise, of the row this attempt lands on: a row that moved holds other properties than the ones read above.
+    if (!await foldConvertedIfMoved(at, existing, write, 'fact',
+      () => col<FactDoc>(spaceCollection(spaceId, 'facts')).findOne(asFilter<FactDoc>(writeFilterFor(memoryId, { readSeq: at.readSeq })), { projection: CONVERTED_READ }),
+      $set, $unset)) return null;
     // The stamp's own fields ride in the write, not in `$set`: `result` below is built from `$set` and must not carry a position.
     const updateOp: Record<string, unknown> = { $set: { ...$set, ...at.patch } };
     if (Object.keys($unset).length > 0) updateOp['$unset'] = $unset;
