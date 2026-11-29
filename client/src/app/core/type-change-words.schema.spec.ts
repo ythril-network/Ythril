@@ -79,6 +79,24 @@ describe('a property facet has words', () => {
     expect(changeValueWords({ type: 'string', carries: { kind: 'future' } }, 'propertySchemas.p', tag)).toBe('{"type":"string","carries":{"kind":"future"}}');
   });
 
+  // The drive of bundle 388: a mark added to a property the type already had arrives at the place `propertySchemas.<p>.carries`, not at the
+  // property, and its value fell through to JSON (`weight: carries | not declared | {"kind":"quantity","unit":"kg"}`).
+  it('a mark added to a property that exists is worded at its own place, the quantity with its unit', () => {
+    const place = 'propertySchemas.weight.carries';
+    expect(changeValueWords({ kind: 'quantity', unit: 'kg' }, place, tag)).toBe(`<${FACET}.carries value=<spaces.schema.history.carries.quantity unit=kg>>`);
+    expect(changeValueWords({ kind: 'languages' }, place, tag)).toBe(`<${FACET}.carries value=<spaces.schema.history.carries.languages>>`);
+    expect(changeValueWords(undefined, place, tag)).toBe('<propertiesEditor.notDeclared>');
+    expect(changeValueWords({ kind: 'future' }, place, tag)).toBe('{"kind":"future"}');
+    expect(changeValueWords({ kind: 'quantity', unit: 'kg' }, 'propertySchemas.weight.minimum', tag)).toBe('{"kind":"quantity","unit":"kg"}');
+  });
+
+  const EXPECTED_WORDS: Record<string, string> = { en: 'carries a quantity in kg', de: 'enthält eine Mengenangabe in kg', pl: 'zawiera ilość w jednostce kg' };
+  it.each(LOCALES)('%s: the row of a mark added to an existing property reads the words, not JSON', locale => {
+    const dict = dictionary(locale);
+    const real: Say = (key, params = {}) => (dict[key] ?? key).replace(/\{\{(\w+)\}\}/g, (_m, name: string) => params[name] ?? '');
+    expect(changeValueWords({ kind: 'quantity', unit: 'kg' }, 'propertySchemas.weight.carries', real)).toBe(EXPECTED_WORDS[locale]);
+  });
+
   it('a facet the client does not know prints as written, and a property place of an unknown facet too', () => {
     expect(changeValueWords({ type: 'string', unique: true, format: 'email' }, 'propertySchemas.p', tag)).toBe('string, unique, format email');
     expect(changePlaceWords('propertySchemas.p.format', tag)).toBe('p: format');
