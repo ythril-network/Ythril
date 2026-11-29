@@ -123,7 +123,7 @@ describe('an exemption that leans on the sweep or on a fork says what the code d
   });
 
   it('Review\'s keep-writer states the value of the body it chooses', () => {
-    assert.match(forksSource, /convertedOp\(readMetaForWrite\(spaceId\), kind, fork\)/, 'the orphan keep no longer states the converted value');
+    assert.match(forksSource, /convertedOpNow\(spaceId, kind, fork\)/, 'the orphan keep no longer states the converted value');
   });
 
   it('no exemption claims the sweep walks fork rows', () => {

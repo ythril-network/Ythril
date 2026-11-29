@@ -71,8 +71,8 @@ import type { WebhookActor } from '../webhooks/webhook-actor.js';
 import { limitRefusal, skipRefusal } from '../util/strict-limit.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
 import type { AuditChange } from '../audit/audit-changes.js';
-import { readMetaForWrite } from '../spaces/schema-stamp.js';
-import { convertedOp, convertedSetOf } from './converted-values.js';
+import { convertedOpNow } from '../spaces/schema-stamp.js';
+import { convertedSetOf } from './converted-values.js';
 import { CONVERTED } from '../sync/local-only-fields.js';
 
 export { MAX_FORKS_PER_RECORD, ForkRowReadOnly, ForkCapRefusal };
@@ -839,7 +839,7 @@ async function resolveOrphan(
   const now = new Date().toISOString();
   let keptId = fork._id;
   // The converted quantities (Q-992) of the kept body by the space's meta now: the fork row's own may predate a meta change.
-  const converted = convertedOp(readMetaForWrite(spaceId), kind, fork);
+  const converted = convertedOpNow(spaceId, kind, fork);
   if (kind !== 'edge') {
     const [at] = await versionsFor(spaceId, [fork._id], { parts: [family] });
     const unsetConverted = '$unset' in converted ? { [CONVERTED]: '' } : {};

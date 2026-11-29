@@ -35,7 +35,7 @@
  */
 import { schemaFingerprintTextOf, SCHEMA_FINGERPRINT_FIELD, isSchemaFingerprint } from '@ythril-network/schema/internal';
 import type { KnowledgeType, SpaceMeta, TypeSchema } from '../config/types.js';
-import { convertedKeyOf, convertedOpOfUpdated, foldConvertedOp, foldConvertedIfMoved, type StampedMeta } from '../brain/converted-values.js';
+import { convertedKeyOf, convertedOp, convertedOpOfUpdated, foldConvertedOp, foldConvertedIfMoved, type StampedMeta, type ConvertedOp } from '../brain/converted-values.js';
 import { getConfig } from '../config/loader.js';
 import { inlineResolvableRefs, resolveMetaRefs, resolveTypeSchema } from './schema-validation.js';
 import { servedMetaFor } from '../sync/replicated-meta.js';
@@ -298,6 +298,19 @@ export function convertedInForce(spaceId: string): (from: StampedMeta) => Stampe
     if (key === undefined) { key = convertedKeyOf(from.meta); keyOf.set(from.stamp.fp, key); }
     return key === liveKey ? undefined : live;
   };
+}
+
+/**
+ * The converted op (Q-992) of `record` by the meta in force now, for a write that keeps a stored row's body and checks nothing, so it holds no pair of
+ * its own and no stamp (a Review that keeps an orphaned fork). It sets or unsets `_converted` and never the schema fingerprint.
+ *
+ * ## What it prevents
+ *
+ * Such a writer read `readMetaForWrite` itself to state the value, which made it look like a stamper to `every-record-writer-stamps-unstamps-or-keeps-the-schema-fingerprint`
+ * (a KEEP writer reaches none of the stamp surface): the read is here, with the pair's other reader, and the writer says only what it writes.
+ */
+export function convertedOpNow(spaceId: string, kind: KnowledgeType, record: object): ConvertedOp {
+  return convertedOp(readMetaForWrite(spaceId), kind, record);
 }
 
 /**

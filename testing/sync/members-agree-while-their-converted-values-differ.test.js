@@ -29,6 +29,12 @@ const RUN = Date.now();
 let tokenA, tokenB, space, net;
 
 const boxIn = (unit) => ({ entity: { Box: { propertySchemas: { weight: { type: 'number', carries: { kind: 'quantity', unit } } } } } });
+/**
+ * Validation `warn`, not the strict default: a strict space refuses the companion key `weight@unit` ("Not declared on this type") until Q-993
+ * (bundle-389) exempts companions from the undeclared-property check. This test is about the converted value, not about that refusal; once Q-993
+ * has merged the spaces may go back to strict.
+ */
+const META = (unit) => ({ typeSchemas: boxIn(unit), validationMode: 'warn' });
 const rootOf = async (base, token) => (await get(base, token, `/api/sync/merkle?spaceId=${encodeURIComponent(space.id)}`)).body?.root;
 
 /** The stored `_converted` of one entity, read in the member's own database: no answer carries it, by design. */
@@ -44,9 +50,9 @@ describe('members agree on the space hash while their converted values differ', 
     tokenA = fs.readFileSync(path.join(CONFIGS, 'a', 'token.txt'), 'utf8').trim();
     tokenB = fs.readFileSync(path.join(CONFIGS, 'b', 'token.txt'), 'utf8').trim();
     space = await createTestSpace('converted', [[INSTANCES.a, tokenA], [INSTANCES.b, tokenB]]);
-    const a = await patch(INSTANCES.a, tokenA, `/api/spaces/${space.id}`, { meta: { typeSchemas: boxIn('kg') } });
+    const a = await patch(INSTANCES.a, tokenA, `/api/spaces/${space.id}`, { meta: META('kg') });
     assert.ok(a.status < 300, `own type on A: ${a.status} ${JSON.stringify(a.body)}`);
-    const b = await patch(INSTANCES.b, tokenB, `/api/spaces/${space.id}`, { meta: { typeSchemas: boxIn('g') } });
+    const b = await patch(INSTANCES.b, tokenB, `/api/spaces/${space.id}`, { meta: META('g') });
     assert.ok(b.status < 300, `own type on B: ${b.status} ${JSON.stringify(b.body)}`);
     net = await mirroredNetwork({ label: `converted-${RUN}`, spaces: [space.id], a: [INSTANCES.a, tokenA], b: [INSTANCES.b, tokenB], merkle: true });
   });

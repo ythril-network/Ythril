@@ -80,6 +80,9 @@ const LOCAL_VALUES = {
   bytesAbsentSince: '2026-10-01T00:00:00.000Z',
   // bundle-70 lens fix: why THIS instance retired a file row no person deleted. Only a retired row carries it; carried like the flag it sits on.
   retiredBy: 'bytes-lost',
+  // Q-992: each quantity of a typed record in THIS instance's usual unit. Not carried across an arrival, which computes its own from what arrived
+  // (these fixture records are untyped, so it computes none): a replace that changed the weight must not keep the old one (`CONVERTED`, below).
+  _converted: { weight: 0.3 },
 };
 
 /**
@@ -109,6 +112,8 @@ const RESTAMPED = new Set(['deliveredBy']);
  * is not written here, so the stored copy's `writtenHere` must be gone. Named so that "every local-only field survives" is not claimed of them.
  */
 let LANDED = () => false;
+/** The converted class (Q-992), read from the module in `before`: the arrival writes it from what arrived and never carries the stored copy's. */
+let CONVERTED = new Set();
 /** The instance the push door authenticates (`PEER_TOKEN`): the deliverer the stamp must name. */
 const DELIVERER = 'push-door-peer';
 
@@ -137,6 +142,7 @@ describe('a push keeps the receiver\'s own fields, space id and retention', { sk
     const localOnly = await import('../../server/dist/sync/local-only-fields.js');
     LOCAL_ONLY = localOnly.LOCAL_ONLY_FIELDS;
     LANDED = localOnly.isLandingStamped;
+    CONVERTED = localOnly.CONVERTED_FIELDS;
   });
   after(async () => { await door?.close(); });
   beforeEach(async () => { for (const s of [S, ALIAS_LOCAL, TTL]) await door.wipe(s); });
@@ -163,7 +169,7 @@ describe('a push keeps the receiver\'s own fields, space id and retention', { sk
           assert.equal(r.code, 200, JSON.stringify(r.body));
           const after = await door.coll(S, fam.coll).findOne({ _id: id });
           assert.equal(after.seq, 6, 'the newer copy did not land');
-          const lost = Object.keys(local).filter(f => !RESTAMPED.has(f) && !LANDED(f) && JSON.stringify(after[f]) !== JSON.stringify(local[f]));
+          const lost = Object.keys(local).filter(f => !RESTAMPED.has(f) && !LANDED(f) && !CONVERTED.has(f) && JSON.stringify(after[f]) !== JSON.stringify(local[f]));
           assert.deepEqual(lost, [],
             `${via} ${fam.key}: a peer's edit erased the receiver's own ${lost.join(', ')}. The retention stamps stop `
             + 'the record expiring here; the vector drops it out of search until it is re-embedded');
@@ -172,6 +178,8 @@ describe('a push keeps the receiver\'s own fields, space id and retention', { sk
           assert.ok(typeof after.pos === 'number' && after.pos > local.pos, `${via} ${fam.key}: the replacing copy took no fresh position (pos ${after.pos}, stored copy's ${local.pos})`);
           assert.equal(after.posAtSeq, 6, `${via} ${fam.key}: the position was not taken for the arriving version (posAtSeq ${after.posAtSeq})`);
           assert.ok(!('writtenHere' in after), `${via} ${fam.key}: a peer's copy was marked as written here`);
+          // The stored copy's converted value does not survive: the arrival computes its own from what arrived.
+          for (const f of CONVERTED) assert.notDeepEqual(after[f], local[f], `${via} ${fam.key}: the stored copy's ${f} survived the replace`);
           // What the arrival re-stamps is the deliverer of THIS version, not the stored copy's.
           assert.equal(after.deliveredBy, DELIVERER,
             `${via} ${fam.key}: the newer copy was delivered by '${DELIVERER}' and the stored deliveredBy is ${JSON.stringify(after.deliveredBy)}`);
