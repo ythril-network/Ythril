@@ -14,7 +14,8 @@ import { createHash } from 'crypto';
 import { sha256OfStream } from '../util/sha256-tap.js';
 import { getDataRoot } from '../config/loader.js';
 import { mkdirPrivate } from '../util/fs-modes.js';
-import { writeStored, readStored, statStored, pipeToStored, isMissingPath } from './stored-bytes.js';
+import { writeStored, readStored, statStored, stageStored, commitStaged, isMissingPath } from './stored-bytes.js';
+import type { StagedFile } from './files.js';
 import { eachSpace, eachUnit } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
 import { log } from '../util/log.js';
@@ -165,20 +166,49 @@ export async function assembleChunks(
   // (`admitSpaceWrite`): the staging's check was made a request earlier, and a deletion or wipe registered since then must meet this write
   // in its drain, not delete under it.
   return admitSpaceWrite(spaceId, 'files', async () => {
-    const dir = uploadDir(spaceId, uploadId(spaceId, filePath, total));
-    const sized = await tiledChunks(dir, filePath, total);
-
-    // Assemble sequentially: read each chunk, then stream it into the target through the tap. One chunk is
-    // held in memory at a time (chunk size is bounded by the upload body limit), and the target streams through
-    // the stored-bytes door, so a file of any size is encrypted at rest without ever being held whole (F-43).
-    const { sha256 } = await pipeToStored(targetPath, verifiedChunks(dir, filePath, sized), { expect: { sha256: expectedSha256, size: total } });
-
-    // Clean up chunk directory
-    await removeTree(dir);
-    openSessions.delete(sessionKey(spaceId, filePath));
-
-    return sha256;
+    const staged = await stageAssembledChunks(spaceId, filePath, total, targetPath, expectedSha256);
+    try {
+      await commitStaged(targetPath, staged.file);
+      return staged.file.sha256;
+    } finally {
+      await staged.file.discard();
+    }
   });
+}
+
+/**
+ * Assemble all chunks into a STAGED file outside the tree, for a door that records the file before its bytes reach the tree (`recordStoredFile`,
+ * `files/store-file.ts`, bundle-380, Q-979). The chunks are verified to tile `[0, total)` and, with `expectedSha256`, the assembly is checked in
+ * the tap's `flush` before anything is staged (a `StreamVerificationError`, the staged ranges left for the caller to discard), exactly as
+ * {@link assembleChunks} does; then the staged ranges are removed, so a retry starts from range 0.
+ *
+ * It holds no lock and admits no write: nothing in the tree is written here. The holder commits the staged file or discards it.
+ */
+export async function stageAssembledChunks(
+  spaceId: string,
+  filePath: string,
+  total: number,
+  targetPath: string,
+  expectedSha256?: string,
+): Promise<StagedFile> {
+  const dir = uploadDir(spaceId, uploadId(spaceId, filePath, total));
+  const sized = await tiledChunks(dir, filePath, total);
+
+  // Assemble sequentially: read each chunk, then stream it into the staged file through the tap. One chunk is
+  // held in memory at a time (chunk size is bounded by the upload body limit), and the file streams through
+  // the stored-bytes door, so a file of any size is encrypted at rest without ever being held whole (F-43).
+  const file = await stageStored(targetPath, verifiedChunks(dir, filePath, sized), { expect: { sha256: expectedSha256, size: total } });
+
+  // Clean up chunk directory
+  try {
+    await removeTree(dir);
+  } catch (err) {
+    await file.discard();
+    throw err;
+  }
+  openSessions.delete(sessionKey(spaceId, filePath));
+
+  return { abs: targetPath, file };
 }
 
 /**

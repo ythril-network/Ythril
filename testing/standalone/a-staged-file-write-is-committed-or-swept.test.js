@@ -15,7 +15,7 @@
  * 2. A crash residue (staged, never committed) is removed by the boot sweep `sweepStoredTmp`, and the tree is untouched.
  * 3. `RecordWriteRaceLost` has one sentence, "nothing was written", whatever it is constructed with, and no `withBytesStored`.
  * 4. Static: `files/store-file.ts` imports no writer that puts bytes into the tree (`writeFileBytes`, `writeStored`, `pipeToStored`),
- *    `recordStoredFile` takes a staged file and no bare size and hash, and every caller of it in `server/src` (derived from the tracked
+ *    `recordStoredFile` takes a staged file and no bare size and hash, and every caller of it in the server code (derived from the tracked
  *    sources) hands it a value one of the stage functions returned in that caller. This is the lint the defect buys: a door that wrote the bytes
  *    first and recorded them second cannot be written against this signature.
  *
@@ -33,7 +33,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { stripComments } from './_strip-comments.mjs';
-import { readTrackedSources, REPO_ROOT } from './_sources.mjs';
+import { readTrackedSources, REPO_ROOT, SERVER_CODE_ROOTS } from './_sources.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ythril-b380-'));
 process.env['DATA_ROOT'] = root;
@@ -100,10 +100,10 @@ describe('a staged file write is committed or swept', () => {
     const decl = files.match(new RegExp(`export (?:interface|type) ${typed[1]}\\b[^{]*\\{([^}]*)\\}`));
     assert.ok(decl && /\bStagedStoredFile\b/.test(decl[1]), `the staged file type ${typed[1]} does not carry a StagedStoredFile (files/files.ts)`);
 
-    const callers = readTrackedSources(['server/src'])
+    const callers = readTrackedSources(SERVER_CODE_ROOTS)
       .map(({ file, text }) => ({ file, text: stripComments(text) }))
       .filter(({ file, text }) => file !== 'server/src/files/store-file.ts' && /\brecordStoredFile\(/.test(text));
-    assert.ok(callers.length >= 1, 'no caller of recordStoredFile was found in server/src: the derivation is broken');
+    assert.ok(callers.length >= 1, 'no caller of recordStoredFile was found in the server code: the derivation is broken');
     for (const { file, text } of callers) {
       for (const call of text.matchAll(/\brecordStoredFile\(\s*([^,]+),\s*([^,]+),\s*([\w.]+)/g)) {
         const arg = call[3].split('.')[0];

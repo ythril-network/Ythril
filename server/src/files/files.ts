@@ -4,7 +4,11 @@ import { sha256Hex } from '../util/sha256-hex.js';
 import { resolveSafePathChecked, spaceRoot } from './sandbox.js';
 import { hardenPath, mkdirPrivate } from '../util/fs-modes.js';
 import { StringDecoder } from 'node:string_decoder';
-import { openStoredRead, writeStored, statStored, moveStoredIfFree, finishInterruptedLink, DestinationOccupied, lstatIfPresent, isMissingPath } from './stored-bytes.js';
+import { Readable } from 'node:stream';
+import {
+  openStoredRead, writeStored, stageStored, commitStaged, statStored, moveStoredIfFree, finishInterruptedLink, DestinationOccupied, lstatIfPresent, isMissingPath,
+  type StagedStoredFile,
+} from './stored-bytes.js';
 import { heldSpellingOf, storedAbsOf, storedDirOf } from './held-spelling.js';
 import { markdownWindow, type MarkdownWindow } from './markdown-window.js';
 import { admitSpaceWrite, assertSpaceTakesWrites, isSpaceNotWritable } from '../spaces/space-write-gate.js';
@@ -119,7 +123,7 @@ export async function writeFile(spaceId: string, filePath: string, content: stri
   return { sha256 };
 }
 
-/** Write a Buffer to a file */
+/** Write a Buffer to a file, replacing what is there at once: for bytes no row race touches (a conversion's extracted images). A door that records the file stages instead ({@link stageFileBytes}). */
 export async function writeFileBytes(
   spaceId: string,
   filePath: string,
@@ -128,6 +132,52 @@ export async function writeFileBytes(
   await admitSpaceWrite(spaceId, 'files', async () => writeStored(await resolveSafePathChecked(spaceId, filePath), data).catch(saysFileSystemFault(filePath)));   // see `writeFile` above
   const sha256 = sha256Hex(data);
   return { sha256 };
+}
+
+/**
+ * A file's new bytes STAGED for a write and not yet in the tree: where they go (`abs`, the path resolved and symlink-checked when they were
+ * staged) and the staged file itself, whose plaintext sha256 and size its holder records. What `recordStoredFile` (`files/store-file.ts`) takes.
+ */
+export interface StagedFile {
+  abs: string;
+  file: StagedStoredFile;
+}
+
+/**
+ * Stage a Buffer for a write at a space path: resolved inside the space, written (encrypted at rest with a master secret) to a temporary file
+ * OUTSIDE the tree, and nothing at the path touched. The holder commits it after the file's row write committed (`recordStoredFile`), or
+ * discards it.
+ *
+ * ## What it prevents
+ *
+ * `writeFileBytes` replaces the bytes at the path at once. A door that wrote them before its row write left, when that write lost its race or was
+ * refused, the new bytes under the old row and the old bytes gone (bundle-380, Q-979). Nothing is admitted here, because nothing in the tree is
+ * written; the commit is the counted write unit. A failure of the file system is said as {@link writeFileBytes} says it.
+ */
+export async function stageFileBytes(spaceId: string, filePath: string, data: Buffer): Promise<StagedFile> {
+  const abs = await resolveSafePathChecked(spaceId, filePath);
+  const file = await stageStored(abs, Readable.from([data])).catch(saysFileSystemFault(filePath));
+  return { abs, file };
+}
+
+/**
+ * Rename a {@link stageFileBytes} file into the tree, under the path lock, only while `stillValid` (asked under that lock) says so: one counted
+ * write unit of the space (`admitSpaceWrite`), and `false` with the staged file still its holder's when the re-check says no.
+ *
+ * A failure of the rename is said as {@link writeFileBytes} says it (`saysFileSystemFault`); a failure of `stillValid` itself is rethrown as it
+ * was, because it is not the file system's.
+ */
+export async function commitStagedFile(
+  spaceId: string, filePath: string, staged: StagedFile, stillValid: () => Promise<boolean>,
+): Promise<boolean> {
+  let recheckFailed = false;
+  const asked = async (): Promise<boolean> => {
+    try { return await stillValid(); } catch (err) { recheckFailed = true; throw err; }
+  };
+  return admitSpaceWrite(spaceId, 'files', () => commitStaged(staged.abs, staged.file, { stillValid: asked }).catch((err: unknown) => {
+    if (recheckFailed) throw err;
+    return saysFileSystemFault(filePath)(err);
+  }));
 }
 
 /** A listing entry whose size could not be read for a reason other than being gone: said once per window per errno code. */
