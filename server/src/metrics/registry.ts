@@ -12,6 +12,7 @@
 import { Registry, collectDefaultMetrics, Counter, Histogram, Gauge } from 'prom-client';
 import { COLLECTION_SUFFIX } from '../config/types-knowledge.js';
 import { declareSyncTombstoneMetrics } from './sync-tombstone-metrics.js';
+import { registerFreshWriteMetrics } from './recall-fresh-unembedded-metrics.js';
 import { POSTURE_LEVELS } from '../config/posture-levels.js';
 import { DEGRADED_REASONS } from '../brain/degraded-reasons.js';
 import { col, getMongo } from '../db/mongo.js';
@@ -2031,29 +2032,9 @@ conversionChunksUnembeddedTotal.inc(0);
  *
  * Zero is meaningful: it means the index is keeping up with writes on this instance.
  */
-export const recallFreshWritesFoundTotal = new Counter({
-  name: 'ythril_recall_fresh_writes_found_total',
-  help: 'Records returned by recall that the vector index had not yet ingested',
-  registers: [register],
-});
-recallFreshWritesFoundTotal.inc(0);
-
-/**
- * Fresh-write scans whose window held more records than the scan's cap, so the oldest of them were not compared.
- *
- * The scan is what makes a record written a moment ago findable before the index ingests it (see
- * `brain/fresh-writes.ts`), and it reads only the newest `DUPE_FRESH_SCAN_CAP`. Past that, a just-written record
- * can be missing from a search or a duplicate check. That was a log line only — rate-limited now, because a busy
- * space hit it on every recall — so this is where an operator sees how often.
- *
- * Zero is meaningful: the cap has never cut a window off on this instance.
- */
-export const recallFreshScanCappedTotal = new Counter({
-  name: 'ythril_recall_fresh_scan_capped_total',
-  help: 'Fresh-write scans whose window held more records than DUPE_FRESH_SCAN_CAP',
-  registers: [register],
-});
-recallFreshScanCappedTotal.inc(0);
+// It, `ythril_recall_fresh_scan_capped_total` and the two series of records saved without waiting (Q-980) are declared in
+// `./recall-fresh-unembedded-metrics.ts`, which imports no server module so the fresh-write scan can count without joining a cycle.
+registerFreshWriteMetrics(register);
 
 export const recallDegradedTotal = new Counter({
   name: 'ythril_recall_degraded_total',

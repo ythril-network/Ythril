@@ -127,7 +127,7 @@ export function waitForEmbeddingSchema(what: string, impliedByDuplicateCheck: bo
   return {
     type: 'boolean',
     default: false,
-    description: `Block until this ${what} is embedded, so it is searchable the moment this returns (default false). Normally the vector is computed moments later by the embedding queue and the write does not pay the model latency. Set true when you will immediately search for what you just wrote, or when a failure to embed should fail the write rather than be repaired in the background.`
+    description: `Block until this ${what}'s vector is stored (default false). Normally the vector is computed moments later by the embedding queue and the write does not pay the model latency; recall still finds the ${what} at once, by its text, embedding it during the recall. Set true when you will immediately call similar on what you just wrote, when a record you save next must be caught by its duplicate check, or when a failure to embed should fail the write rather than be repaired in the background.`
       + (impliedByDuplicateCheck ? ' Note: checkDuplicates (default true) already requires the vector up front, so it implies this.' : ''),
   } as const;
 }

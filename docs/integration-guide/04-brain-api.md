@@ -435,15 +435,26 @@ a hygiene check that silently turns itself off is worse than one that was never 
 
 #### When does a fact become searchable? (`waitForEmbedding`)
 
-**By default, a moment after the write returns.** The write stores the record and hands the embedding to a
-background queue, so the write does not pay the model's latency. A worker embeds it immediately afterwards, and a
-failure retries with backoff rather than being final.
+**By `recall`, at once.** The write stores the record and hands the embedding to a background queue, so the
+write does not pay the model's latency. A worker embeds it immediately afterwards, and a failure retries with
+backoff rather than being final.
 
-Until that lands, the record **is not returned by `recall`** — not ranked lower, absent. Both retrieval
-channels need the vector: the semantic one obviously, and the lexical one because it computes a real
-similarity for the records it introduces rather than inventing a score. The gap is normally milliseconds.
+A `recall` made before that lands still finds the record by its text and meaning: recall reads the records
+written in the last few minutes (`DUPE_FRESH_WINDOW_MS`, 180 s by default) straight from the collection, and a
+record that shares words with the query and is still waiting for its embedding is embedded during the recall, from
+the same text the queue will embed, and ranked by that real similarity. It comes back with the score it will have
+once the queue has run, so it sits where it will sit later, and the records that already hold vectors keep their
+scores and order. At most `RECALL_FRESH_EMBED_CAP` such records (8 by default) are embedded per space and recall,
+the ones sharing the most of the query's words first, and each text's vector is kept for the window, so recalling
+the same record again costs no model call. If the embedder fails during the recall, the record is left out of that
+answer (never given a made-up score) and the next recall tries again. A record that shares no word with the query
+is found once its embedding lands, normally milliseconds later.
 
-Send `"waitForEmbedding": true` when that gap matters:
+Two things still need the vector stored: `similar` (it starts from a record's own vector), and the duplicate check
+of a **later** save, which compares against stored vectors only. A record saved with `suppressEmbeddings` is never
+embedded, and recall keeps it out of the semantic ranking as before.
+
+Send `"waitForEmbedding": true` when one of those matters:
 
 ```json
 { "fact": "Kubernetes pods are ephemeral by design", "waitForEmbedding": true }
@@ -452,12 +463,14 @@ Send `"waitForEmbedding": true` when that gap matters:
 | | `waitForEmbedding: false` (default) | `waitForEmbedding: true` |
 |---|---|---|
 | write latency | does not include the model | includes the model |
-| searchable when the call returns | not yet | yes |
+| found by `recall` when the call returns | yes, by its text (embedded during the recall) | yes |
+| vector stored when the call returns (`similar`, a later save's duplicate check) | not yet | yes |
 | embedder unavailable | write **succeeds**; the queue retries | write **fails** |
 
-Use it when you will search for what you just wrote in the same flow, or when a record that cannot be embedded
-should be a visible error rather than a background repair. `checkDuplicates` and `checkContradictions` imply
-it — a duplicate check needs the vector before the insert so the new record cannot match itself.
+Use it when you will call `similar` on what you just wrote, when a sibling written next must be caught by its
+duplicate check, or when a record that cannot be embedded should be a visible error rather than a background
+repair. `checkDuplicates` and `checkContradictions` imply it — a duplicate check needs the vector before the
+insert so the new record cannot match itself.
 
 **A `PATCH` re-embeds through the same queue**, and always — you do not have to work out whether the fields
 you sent were the ones the vector is built from. The record keeps its previous vector until the worker

@@ -53,6 +53,9 @@ function dual(name: keyof typeof ENV_TO_CONFIG_PATH): NumericSetting {
   return { name, min: b.min, max: b.max, what: b.what };
 }
 
+/** The most records with no vector one recall may embed per space: the fresh-write scan's own cap (`DUPE_FRESH_SCAN_CAP` default). */
+const MAX_RECALL_FRESH_EMBEDS = 200;
+
 /**
  * Every numeric environment variable Ythril reads.
  *
@@ -93,6 +96,7 @@ export const NUMERIC_SETTINGS: readonly NumericSetting[] = [
   // is a slower way to fail than not checking at all.
   { name: 'DUPE_FRESH_WINDOW_MS', min: 0, max: 600_000, what: 'how far back the duplicate check reads the collection (0 = index only)' },
   { name: 'DUPE_FRESH_SCAN_CAP', min: 0, max: 5_000, what: 'the most records one duplicate check scores outside the index' },
+  { name: 'RECALL_FRESH_EMBED_CAP', min: 0, max: MAX_RECALL_FRESH_EMBEDS, what: 'the most records with no vector yet one recall embeds per space' },
   // A read spill (Q-92) is paid for by the token that caused it. The share bounds one token; the ceiling bounds
   // the instance, and it refuses rather than evicting somebody else's spill. Megabytes of RAW JSON, not gzip:
   // the cost a read pays is the decompressed size.

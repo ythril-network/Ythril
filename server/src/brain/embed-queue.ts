@@ -14,6 +14,9 @@
  * embedding to compute a real similarity and skips what it cannot score. So "stored but never embedded"
  * is silent data loss from the searcher's point of view, and nothing measured it.
  *
+ * Recall now closes the first minutes of that gap itself: a record in the fresh-write window that still holds its job is matched by
+ * its words and embedded during the recall (`fresh-writes.ts`, Q-980, reading {@link embedJobsOwed}).
+ *
  * This queue makes the gap **temporary and self-healing**: the write returns as soon as the record is
  * durable, a worker embeds it moments later, and a failure retries with backoff instead of being final.
  *
@@ -35,6 +38,7 @@
  */
 
 import { col, asFilter, asUpdate, asBulk } from '../db/mongo.js';
+import { readStoredById } from '../db/read-by-id.js';
 import { log, peerText } from '../util/log.js';
 import { inChunks } from '../util/chunks.js';
 import { withJitter } from '../util/backoff.js';
@@ -158,6 +162,21 @@ let claimCount = 0;
 /** Composite id, so a rewrite of the same record replaces its job rather than adding one. */
 export function embedJobId(recordType: BrainEmbedRecordType, recordId: string): string {
   return `${recordType}:${recordId}`;
+}
+
+/**
+ * Which of these records still have an embed job: the ones owed a vector the worker has not written yet.
+ *
+ * Asked by recall's fresh-write scan of the records with no vector (`fresh-writes.ts`, Q-980). A record with no vector and NO job
+ * is owed none: it is suppressed at some tier, an attributed claim, or a derived row whose vector comes from the media queue, and
+ * recall keeps it unrankable. Read by `embedJobId`, never a hand-spelled `${type}:${id}`, so the two spellings cannot drift. The ids
+ * are a page the caller already bounded (the scan's capped window), so this is one `_id ∈` read.
+ */
+export async function embedJobsOwed(spaceId: string, recordType: BrainEmbedRecordType, recordIds: readonly string[]): Promise<Set<string>> {
+  if (recordIds.length === 0) return new Set();
+  const byJob = new Map(recordIds.map(id => [embedJobId(recordType, id), id]));
+  const held = await readStoredById(spaceCollection(spaceId, 'embedJobs'), [...byJob.keys()], { _id: 1 });
+  return new Set([...held.keys()].map(k => byJob.get(k)).filter((id): id is string => id !== undefined));
 }
 
 /**

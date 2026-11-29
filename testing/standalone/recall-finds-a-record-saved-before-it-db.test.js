@@ -137,7 +137,7 @@ describe('recall finds a record saved before it (Q-980)', { skip }, () => {
     ({ atlasVectorScore: score, scoresAgree } = await import('../../server/dist/brain/vector-score.js'));
     ({ buildEmbedText, embedStoredRecord } = await import('../../server/dist/brain/embed-record.js'));
     fresh = await import('../../server/dist/brain/fresh-writes.js');
-    registry = await import('../../server/dist/metrics/registry.js');
+    registry = await import('../../server/dist/metrics/recall-fresh-unembedded-metrics.js');
     recallMod = await import('../../server/dist/brain/recall.js');
     const model = (await import('../../server/dist/config/loader.js')).getEmbeddingConfig().model;
 
@@ -305,7 +305,8 @@ describe('recall finds a record saved before it (Q-980)', { skip }, () => {
     const scan = await fresh.scanFreshWrites(`${S1}_facts`, qv, Date.now(), undefined, { query, spaceId: S1, type: 'fact' });
     assert.equal(scan.owed.filter(r => r._id.startsWith('q980-cap-')).length, 5, 'fixture check: all five are owed candidates');
     const before = documentEmbeds().length;
-    const out = await fresh.resolveFreshCandidates(S1, 'fact', `${S1}_facts`, scan, qv, { cap: 2, remainingMs: () => 10_000 });
+    // No budget given (a caller with none of its own): the embeds still run, unbounded by a clock.
+    const out = await fresh.resolveFreshCandidates(S1, 'fact', `${S1}_facts`, scan, qv, { cap: 2 });
     assert.equal(documentEmbeds().length - before, 2, 'the cap is two embeds');
     assert.deepEqual(out.matches.map(m => m._id).sort(), ['q980-cap-2', 'q980-cap-3']);
   });
@@ -351,12 +352,14 @@ describe('recall finds a record saved before it (Q-980)', { skip }, () => {
     const qv = stubVec(query);
     const scan = await fresh.scanFreshWrites(`${S1}_facts`, qv, Date.now(), undefined, { query, spaceId: S1, type: 'fact' });
     assert.deepEqual(scan.owed.map(r => r._id).filter(id => id === 'q980-race'), ['q980-race'], 'fixture check: owed at scan time');
-    // The worker finishes between the scan and the owed read: it writes the vector, then deletes the job.
+    // The worker finishes between the scan's read of the record and its read of the jobs: it writes the vector, then deletes the job,
+    // so the job read finds none and the candidate reaches the resolver as unowed.
     const stored = stubVec('juniper capstan entry');
     await door.coll(S1, 'facts').updateOne({ _id: 'q980-race' }, { $set: { embedding: stored } });
     await door.coll(S1, 'embed_jobs').deleteOne({ _id: 'fact:q980-race' });
+    const raced = scan.owed.filter(r => r._id === 'q980-race');
     const before = documentEmbeds().length;
-    const out = await fresh.resolveFreshCandidates(S1, 'fact', `${S1}_facts`, scan, qv, { remainingMs: () => 10_000 });
+    const out = await fresh.resolveFreshCandidates(S1, 'fact', `${S1}_facts`, { owed: [], unowed: raced }, qv, { remainingMs: () => 10_000 });
     const hits = out.matches.filter(m => m._id === 'q980-race');
     assert.equal(hits.length, 1, `returned ${hits.length} times`);
     assert.ok(Math.abs(hits[0].score - score(stored, qv, 'cosine')) < 1e-9, 'scored from the stored vector');
