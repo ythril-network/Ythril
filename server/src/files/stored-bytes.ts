@@ -252,7 +252,7 @@ export async function stageStored(abs: string, source: Readable | AsyncIterable<
     // server's temp name, never the caller's path. Opened by `fs.createWriteStream` it escaped the mark, and the upload doors, which now stage,
     // answered such a failure as `path_blocked` about the caller's path (bundle-380 Full run, a-destination-blocked-by-a-file-is-refused-alike).
     const handle = await inTmpStep(() => fsp.open(tmp, 'w', FILE_MODE));
-    const out = handle.createWriteStream();
+    const out = fs.createWriteStream(tmp, { fd: handle, mode: FILE_MODE });
     const src = source instanceof Readable ? source : Readable.from(source);
     if (secret) await pipeline(src, tap, createChunkedEncryptor(writerKey(secret)), out);
     else await pipeline(src, tap, out);
