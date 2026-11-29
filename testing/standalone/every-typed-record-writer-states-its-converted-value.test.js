@@ -62,7 +62,7 @@ const EXEMPT = {
   'server/src/spaces/lifecycle.ts:wipeSpaceUnqueued': 'delete: the space wipe',
   // In place, with neither properties nor type changed.
   'server/src/brain/relink-references.ts:relinkEdgesOfRecord': 'moves an edge\'s ends in place; its label and properties, all the value reads, are unchanged',
-  'server/src/brain/edge-rekey.ts:rekeyEdges': 'carries the caller\'s value: the relabel states its new one in `alsoSet` (updateEdgeById), and a move of the ends keeps the stored one under an unchanged label; `rekeyedRow` drops any other',
+  'server/src/brain/edge-rekey.ts:rekeyEdges': 'carries the caller\'s value: the relabel states its new one in `alsoSet` (updateEdgeById) from the pair its check used, and the re-key restates it from the meta in force when it lands (`convertedFrom`); a move of the ends keeps the stored one under an unchanged label; `rekeyedRow` drops any other',
   'server/src/brain/forks.ts:remintForks': 'a fork row under a new id, its body unchanged; a fork is an unchosen version with no value of its own: the sweep leaves fork rows out of both passes (CHOSEN_VERSION_ROWS) and Review\'s keep-writer states the value of a body when it is chosen',
   'server/src/brain/schema-convert-record.ts:stampQuietly': 'the schema stamp alone on a conforming record; a meta change restamps through the sweep',
   'server/src/brain/retyped-entity-edges.ts:unstampEdgesOfRetypedEntity': 'removes the schema stamp of edges whose end was re-typed; an edge\'s value reads its own label and properties only',

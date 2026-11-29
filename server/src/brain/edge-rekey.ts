@@ -54,10 +54,12 @@ import { removeWithTombstones, stampTombstones } from './tombstones.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { rekeyedRow, FUNCTIONAL_GUARD, CONVERTED } from '../sync/local-only-fields.js';
 import { admitSpaceWrite, assertSpaceTakesWrites } from '../spaces/space-write-gate.js';
+import { convertedInForce } from '../spaces/schema-stamp.js';
+import { convertedOp, convertedSetOf, type StampedMeta } from './converted-values.js';
 
 /**
  * The converted quantities (Q-992) a re-keyed edge carries: the caller's own value (a relabel states its new label's in `alsoSet`, from the
- * pair its check used), else the stored one while the label is unchanged (a move of the ends changes no type), else none — `rekeyedRow`
+ * pair its check used; restated below when that is no longer the meta in force), else the stored one while the label is unchanged (a move of the ends changes no type), else none — `rekeyedRow`
  * drops every other, so a moved row never keeps a value read by its old label.
  */
 function convertedCarried(existing: object, alsoSet: Readonly<Record<string, unknown>>, label: string): Record<string, unknown> {
@@ -143,6 +145,7 @@ export function edgeIdentityTakenAnswer(err: unknown): { status: 409; body: { er
  *                   that one function. `undefined`: the row carries no guard (the old one is dropped whatever the caller says).
  *                   A caller that passes one moves a single edge, by label.
  * @param atReadVersion see {@link rekeyEdges}: move only while the stored row still holds the version `existing` was read at.
+ * @param convertedFrom see {@link rekeyEdges}: the pair the converted value in `alsoSet` was stated from.
  * @returns `null` when the derived id is the one already stored — the caller does its ordinary update — and, with `atReadVersion`, when the
  *          stored row moved past the read: nothing was deleted or inserted, and the caller's ordinary update, filtered by the same version,
  *          answers it as moved.
@@ -155,9 +158,9 @@ export async function rekeyEdge(
   alsoUnset: readonly string[] = [],
   session?: ClientSession,
   functionalGuard?: string,
-  { atReadVersion = false }: { atReadVersion?: boolean } = {},
+  { atReadVersion = false, convertedFrom }: { atReadVersion?: boolean; convertedFrom?: StampedMeta } = {},
 ): Promise<EdgeRekey | null> {
-  const [moved] = await rekeyEdges(spaceId, [{ existing, next }], alsoSet, alsoUnset, session, functionalGuard, { atReadVersion });
+  const [moved] = await rekeyEdges(spaceId, [{ existing, next }], alsoSet, alsoUnset, session, functionalGuard, { atReadVersion, ...(convertedFrom ? { convertedFrom } : {}) });
   return moved ?? null;
 }
 
@@ -195,6 +198,10 @@ export interface EdgeMove {
  *          the filter of the delete itself, so a write that landed after the read is never deleted with the row and replaced by the stale read
  *          (a relabel with `If-Match`, the conversion run's relabel). When no row matches, nothing is written and every move answers `null`; when
  *          only some do, {@link EdgeMovedSinceRead} is thrown so the caller's transaction undoes the part deleted.
+ * @param convertedFrom the meta (the pair `readMetaForWrite` answered) the caller stated its converted value from, in `alsoSet` (a relabel). Asked under the
+ *          position the re-key holds (`convertedInForce`): when the converted key of the meta in force is not that pair's, each moved row states its value
+ *          from the meta in force, so a relabel that read an older meta and lands after the sweep does not keep the old value under the new marker.
+ *          Omitted by a move of the ends, which keeps the stored value of an unchanged label.
  * @returns one entry per move, in order: the re-key, or `null` where the edge stays under its id — the derived id
  *          is the one it already has, or a PEER authored it (see below). The caller writes those in place.
  */
@@ -205,7 +212,7 @@ export async function rekeyEdges(
   alsoUnset: readonly string[] = [],
   session?: ClientSession,
   functionalGuard?: string,
-  { moveForeign = false, atReadVersion = false }: { moveForeign?: boolean; atReadVersion?: boolean } = {},
+  { moveForeign = false, atReadVersion = false, convertedFrom }: { moveForeign?: boolean; atReadVersion?: boolean; convertedFrom?: StampedMeta } = {},
 ): Promise<Array<EdgeRekey | null>> {
   // Refused before the plan is read; the write below is admitted and counted again, at the instant it is made.
   assertSpaceTakesWrites(spaceId, 'edges');
@@ -299,6 +306,9 @@ export async function rekeyEdges(
     // `properties` describe the relationship, and the relationship did not change — only which entities it
     // connects, or what it is called. Rebuilding would reset an edge's provenance on every entity merge.
     return withLandingStamp(spaceId, insertVersions.map(v => localRow(v.version)), async (patches) => {
+      // Under the position just taken: when the meta the caller's value came from is not the one in force now, every moved row states its value from
+      // the one that is (the sweep ended before this landed, and nothing else would heal it).
+      const inForce = convertedFrom === undefined ? undefined : convertedInForce(spaceId)(convertedFrom);
       const stored = moving.map(({ existing, newId, from, to, label }, i) => {
         // `rekeyedRow`: a row under a NEW id is a record written here, so it is stamped as nobody's delivery — the
         // upstream that delivered the OLD row has no claim on what this instance made of it (`sync/local-only-fields.ts`) — and it carries
@@ -311,6 +321,11 @@ export async function rekeyEdges(
         // BEFORE the write, never on the copy that is returned. Removing them from the response alone is what made
         // a GET immediately contradict the 200 that created the row.
         for (const key of alsoUnset) delete (doc as unknown as Record<string, unknown>)[key];
+        // The value of the row as it is stored, from the meta in force, through the `convertedOp` every writer uses.
+        if (inForce !== undefined) {
+          delete (doc as unknown as Record<string, unknown>)[CONVERTED];
+          Object.assign(doc, convertedSetOf(convertedOp(inForce, 'edge', doc)));
+        }
         return doc;
       });
       for (const chunk of inChunks(stored, ROWS_PER_BULK_COMMAND)) {

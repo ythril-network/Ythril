@@ -296,7 +296,7 @@ export async function updateEdgeById(
         // The schema stamp rides the re-key: the moved row is `existing` with this patch, exactly what the last classification judged.
         const relabelStamp = stampOp(write, check);
         const rekeyed = await rekeyEdge(spaceId, existing, { label: newLabel }, { ...carried, ...stampSetOf(relabelStamp) },
-          [...Object.keys($unset), ...Object.keys(stampUnsetOf(relabelStamp))], session, functionalGuard, { atReadVersion: ifMatchSeq !== undefined });
+          [...Object.keys($unset), ...Object.keys(stampUnsetOf(relabelStamp))], session, functionalGuard, { atReadVersion: ifMatchSeq !== undefined, convertedFrom: write });
         // The subject's forks follow it onto the new id by a re-mint, in this transaction; their own label is authored body and stays (Q-624 §7).
         if (rekeyed) await remintForks(spaceId, 'edge', [{ oldSubject: existing._id, newSubject: rekeyed.edge._id }], { session, now });
         return rekeyed;
