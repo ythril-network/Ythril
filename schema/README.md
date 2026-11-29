@@ -262,8 +262,8 @@ import { ucumConvert, ucumComparable, readUcum } from '@ythril-network/schema';
 
 ucumConvert(600, 'g', 'kg');                 // 0.6: exact, then rounded once to the nearest double
 ucumConvert(100, 'Cel', '[degF]');           // 212
-ucumComparable('m', 'kg').sentence;          // 'm is a length and cannot be compared with kg. Use a mass unit such as g, kg or [lb_av].'
-readUcum('kilo').sentence;                   // '"kilo" is not a UCUM unit. Did you mean kg, km or kL?'
+ucumComparable('m', 'kg').sentence;          // 'm is a length and cannot be compared with kg. Use a weight unit such as g, kg or [lb_av].'
+readUcum('kilo').sentence;                   // '"kilo" is not a UCUM unit. Did you mean kg?'
 ```
 
 A unit is a case-sensitive UCUM code. The units come from the official UCUM table, `ucum/ucum-essence.xml`, shipped unmodified
