@@ -79,7 +79,6 @@ const DOORS = ['mcp', 'rest'];
 const filterIds = (r) => (r.body?.results ?? []).map(x => String(x._id));
 const recallIds = (r) => (r.body?.results ?? []).map(x => String(x.record?._id));
 
-
 async function save(space, name, type, properties) {
   const r = await door.call('save_entity', { space, name, type, properties });
   assert.ok(!r.result.isError, `save_entity refused: ${r.text.slice(0, 300)}`);

@@ -13,7 +13,7 @@ import { UUID_V4_RE, formatRecallSummary, toRecallRecord, uuidSchema, unitScoreS
 import { MAX_RECALL_TRAVERSE } from '../../brain/recall-seed-traversal.js';
 import { mapGraphNodes, graphNodeRecord } from '../../brain/recall-graph.js';
 import { stripRecordMeta, stripGraphRecordMeta } from '../../brain/recall-record-meta.js';
-import { normaliseProjection } from '../../brain/projection.js';
+import { applyProjection, normaliseProjection } from '../../brain/projection.js';
 import { quantityRecallFilters } from '../../brain/quantity-filter.js';
 import { LANG_SCHEMA, readLangAsk, inLanguage, chooseThenProject } from '../../brain/language-read.js';
 import { getSpaceMeta } from '../../spaces/schema-validation.js';
@@ -139,22 +139,38 @@ interface HitShape {
  */
 function hitRow(r: RecallResult, shape: HitShape, nodes?: Parameters<typeof mapGraphNodes>[0]): Record<string, unknown> {
   const meta = { includeRecordMeta: shape.includeRecordMeta };
-  const { lang } = shape;
-  const shapeNode = lang
-    ? (doc: Parameters<typeof graphNodeRecord>[0]) => {
-      const node = graphNodeRecord(doc);
-      return inLanguage(node, String((doc as { kind?: string }).kind ?? 'entity'), getSpaceMeta(String(node['spaceId'] ?? r.spaceId)), lang);
-    }
-    : graphNodeRecord;
-  const nested = nodes ? mapGraphNodes(nodes, shapeNode, shape.includeDiagnostics, shape.projection) : undefined;
+  if (shape.lang) return hitRowInLanguage(r, shape, shape.lang, nodes);
+  const nested = nodes ? mapGraphNodes(nodes, graphNodeRecord, shape.includeDiagnostics, shape.projection) : undefined;
   return {
     score: r.score,
     ...rankingFields(r as unknown as Record<string, unknown>),
     spaceId: r.spaceId,
     type: r.type,
-    record: stripRecordMeta(chooseThenProject(toRecallRecord(r, {
+    record: stripRecordMeta(applyProjection(toRecallRecord(r, {
       includeFileContent: shape.includeFileContent, includeDiagnostics: shape.includeDiagnostics,
-    }), r.type, lang ? getSpaceMeta(r.spaceId) : undefined, lang, shape.projection), meta),
+    }), shape.projection), meta),
+    ...(nested ? { _graph: stripGraphRecordMeta(nested, meta) } : {}),
+  };
+}
+
+/**
+ * {@link hitRow} for a `lang` ask (Q-998): the same row, each record (and each `_graph` node) answering in one language before the projection.
+ * Without an ask the row is `hitRow`'s own, so a reply without `lang` is byte for byte what it was.
+ */
+function hitRowInLanguage(r: RecallResult, shape: HitShape, lang: LanguageTag, nodes?: Parameters<typeof mapGraphNodes>[0]): Record<string, unknown> {
+  const meta = { includeRecordMeta: shape.includeRecordMeta };
+  const shapeNode = (doc: Parameters<typeof graphNodeRecord>[0]) => {
+    const node = graphNodeRecord(doc);
+    return inLanguage(node, String((doc as { kind?: string }).kind ?? 'entity'), getSpaceMeta(String(node['spaceId'] ?? r.spaceId)), lang);
+  };
+  const nested = nodes ? mapGraphNodes(nodes, shapeNode, shape.includeDiagnostics, shape.projection) : undefined;
+  const record = toRecallRecord(r, { includeFileContent: shape.includeFileContent, includeDiagnostics: shape.includeDiagnostics });
+  return {
+    score: r.score,
+    ...rankingFields(r as unknown as Record<string, unknown>),
+    spaceId: r.spaceId,
+    type: r.type,
+    record: stripRecordMeta(chooseThenProject(record, r.type, getSpaceMeta(r.spaceId), lang, shape.projection), meta),
     ...(nested ? { _graph: stripGraphRecordMeta(nested, meta) } : {}),
   };
 }

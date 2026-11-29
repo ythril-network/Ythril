@@ -142,9 +142,6 @@ export function projectionForLanguageRead(projection: Doc | undefined, kind: str
     if (!norm.include && keep.includes(k)) continue;
     read[k] = v;
   }
-  if (norm.include) {
-    read['properties'] = 1;
-    for (const k of keep) read[k] = 1;
-  }
-  return { read, finish };
+  // An inclusion reads the whole bag and the keys the choice needs; this is a store PROJECTION, never a write of the bag.
+  return { read: norm.include ? { ...read, ...Object.fromEntries(['properties', ...keep].map(k => [k, 1])) } : read, finish };
 }
