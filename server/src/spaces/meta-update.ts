@@ -36,7 +36,8 @@ import { replicatedMetaOf, effectiveMeta } from '../sync/replicated-meta.js';
 import { layersFor } from './network-layers.js';
 import { inlineResolvableRefs } from './schema-validation.js';
 import { conversionStepIssues, CONVERSION_STEPS_MAX, type ConvertRecords, type ConversionMeta } from '@ythril-network/schema/internal';
-import type { SpaceConfig, SpaceMeta, DocExtractionMode, NetworkConfig, Config, TypeSchema } from '../config/types.js';
+import type { SpaceConfig, SpaceMeta, DocExtractionMode, NetworkConfig, Config } from '../config/types.js';
+import { carriesChangeRefusal } from './carries-change.js';
 import { normalizeDocExtractionMode } from '../config/types.js';
 import { getConfig, saveConfig, getDocumentProcessingConfig } from '../config/loader.js';
 import { updateSpace, refuseRemovedDescription, unknownWriteFieldsMode } from './spaces.js';
@@ -384,51 +385,6 @@ export function termClashRefusalOfOwnTypeEdit(space: SpaceConfig, typeSchemas: S
   if (!minted.ok) return { status: META_PARSE_REFUSED_STATUS, body: { error: minted.message } };
   // The routes of named types ask this one function after their merge, so the mark refusal below is asked here too, as the planner asks it.
   return carriesChangeRefusal(base, minted.meta) ?? termClashRefusalAfterEdit(space, { base, incoming, mode, merged: minted.meta, targetNetwork: undefined });
-}
-
-/** The code of a save refused for changing what a stored value of a marked property means ({@link carriesChangeRefusal}). */
-export const CARRIES_FIXED_CODE = 'carries_fixed_until_conversion';
-
-/**
- * The refusal of a save that changes the usual unit of a quantity, or removes or changes the mark (`carries`, Q-991) of a property it keeps,
- * or undefined. Both would silently change what stored values mean: a unit-less weight stored under `kg` read in `g`, companion keys
- * `label@de` turned into undeclared keys. Until the conversion step exists (E1, `stampUnit`), the save is refused; E1 replaces this refusal
- * with its conversion, and `every-schema-door-takes-a-property-mark.test.js` is the test it turns round. Asked of the save's own before and
- * after (the base it is merged over, and the merged meta), since the body sees one meta. A type or property the save removes is not this
- * refusal; a first mark on a property is accepted.
- */
-export function carriesChangeRefusal(base: Partial<SpaceMeta>, merged: SpaceMeta): MetaUpdateRefusal | undefined {
-  for (const [kind, types] of Object.entries(base.typeSchemas ?? {})) {
-    for (const [type, def] of Object.entries(types ?? {})) {
-      const after = merged.typeSchemas?.[kind as keyof NonNullable<SpaceMeta['typeSchemas']>]?.[type];
-      for (const [property, was] of Object.entries(def?.propertySchemas ?? {})) {
-        const mark = was?.carries;
-        const now = after?.propertySchemas;
-        if (!mark || !now || !Object.hasOwn(now, property)) continue;
-        const kept = now[property]?.carries;
-        if (isDeepStrictEqual(kept, mark)) continue;
-        const where = `${peerText(type, { max: NAME_QUOTED })}.${peerText(property, { max: NAME_QUOTED })}`;
-        const unit = mark.kind === 'quantity' ? peerText(mark.unit, { max: NAME_QUOTED }) : '';
-        const error = mark.kind === 'quantity' && kept?.kind === 'quantity'
-          ? `the usual unit of ${where} cannot change yet: it is ${unit}, and the values stored without a unit are in it. `
-            + 'Keep the unit; a later release converts stored values when it changes.'
-          : `the mark on ${where} cannot be removed or changed yet: it is ${mark.kind === 'quantity' ? `a quantity in ${unit}` : 'text in several languages'}, `
-            + 'and the values stored under it would lose their meaning. Keep the mark; a later release converts stored values when it changes.';
-        return { status: BAD_BODY, body: { error, code: CARRIES_FIXED_CODE } };
-      }
-    }
-  }
-  return undefined;
-}
-
-/**
- * {@link carriesChangeRefusal} of an edit of a schema-library entry: the entry is the type of every space that references it, so replacing
- * its schema changes what their stored values mean as an inline save does, and is refused in the same words, the type named `typeName`.
- * Asked by every door that replaces an entry's schema (its PUT and PATCH, and `export-space`), so none of them lets a usual unit change.
- */
-export function carriesChangeRefusalOfEntry(typeName: string, was: TypeSchema, now: TypeSchema): MetaUpdateRefusal | undefined {
-  const as = (def: TypeSchema): SpaceMeta => ({ typeSchemas: { entity: { [typeName]: def } } }) as SpaceMeta;
-  return carriesChangeRefusal(as(was), as(now));
 }
 
 /**
