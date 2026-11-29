@@ -26,7 +26,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { loadCompose, environmentOf } from '../_shared/compose-file.mjs';
+import { loadCompose, environmentOf, hasCpuCeiling } from '../_shared/compose-file.mjs';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -108,7 +108,7 @@ describe('docker-compose.yml — untrusted-parser sidecar hardening', () => {
       });
 
       it('declares a CPU ceiling', () => {
-        assert.ok(services[name]?.cpus, `${name} must set cpus`);
+        assert.ok(hasCpuCeiling(services[name]), `${name} must set cpus to a positive default (0 is Docker's "no ceiling"), got ${JSON.stringify(services[name]?.cpus)}`);
       });
     });
   }

@@ -10,7 +10,9 @@
  *   - `cap_drop`:     lists `ALL`.
  *   - `read_only`:    is `true`.
  *   - `no-new-privileges`: `security_opt` lists `no-new-privileges:true`.
- *   - `limits`:       a memory ceiling (`mem_limit` or `deploy.resources.limits.memory`), `cpus` and `pids_limit` are declared.
+ *   - `limits`:       a memory ceiling (`mem_limit` or `deploy.resources.limits.memory`), a CPU ceiling and `pids_limit` are declared. A
+ *                     CPU ceiling is a `cpus` whose default is a positive number: `0` (or `${VAR:-0}`) is Docker's "no ceiling" and counts
+ *                     as none (Q-927: the truthy read passed it as a ceiling).
  *   - `network`:      an untrusted-input parser, every network it is on is declared `internal: true`.
  *
  * Who a parser is comes from the topology, not a list: the database is the service whose image names mongo; the app is every service sharing a
@@ -27,6 +29,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { REPO_ROOT } from '../../testing/standalone/_sources.mjs';
+import { hasCpuCeiling } from '../../testing/_shared/compose-values.mjs';
 import { holds, violated, CannotAnswer, answer, isMain } from './_verdict.mjs';
 import { allowFileFor, readAllow, applyAllow, today } from './_allow.mjs';
 import { composeReader, deploymentComposeFiles, modulesFlag, networksOf, rolesOf } from './_compose-probe.mjs';
@@ -62,7 +65,7 @@ export function findings(composes, dockerfileOf) {
       if (!(svc.cap_drop ?? []).map((c) => String(c).toUpperCase()).includes('ALL')) add('cap_drop', 'does not drop all capabilities (`cap_drop: [ALL]`)');
       if (svc.read_only !== true) add('read_only', 'has a writable root filesystem (`read_only: true`)');
       if (!(svc.security_opt ?? []).some((o) => /^no-new-privileges(:true)?$/.test(String(o)))) add('no-new-privileges', 'does not set `security_opt: [no-new-privileges:true]`');
-      const lacking = [memoryOf(svc) ? null : 'a memory ceiling', svc.cpus ? null : 'cpus', svc.pids_limit ? null : 'pids_limit'].filter(Boolean);
+      const lacking = [memoryOf(svc) ? null : 'a memory ceiling', hasCpuCeiling(svc) ? null : 'cpus', svc.pids_limit ? null : 'pids_limit'].filter(Boolean);
       if (lacking.length) add('limits', `lacks ${lacking.join(', ')}`);
       if (parsers.has(name)) {
         const open = networksOf(svc).filter((net) => doc.networks?.[net]?.internal !== true);
