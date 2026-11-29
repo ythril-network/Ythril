@@ -12,6 +12,9 @@
  *
  * The interleaving is made exact, with no sleep: the plan is made, the meta is replaced, the sweep is awaited to its end, and only then is the plan committed.
  *
+ * A relabel (an edge's re-key) is the same write: it states its value from the meta it read, and the re-key asks under its position whether that
+ * is still the meta in force.
+ *
  * Seen red on 1c28c99d5: the committed rows of all four kinds carried no value (the plan was made unmarked), and a plan made under the usual
  * unit kg kept `{ weight: 0.3 }` after the usual unit became g.
  *
@@ -35,12 +38,14 @@ const metaOf = (mark) => ({
     entity: { Box: { propertySchemas: { weight: mark } }, Thing: {} },
     fact: { Measure: { propertySchemas: { weight: mark } } },
     chrono: { event: { propertySchemas: { weight: mark } } },
-    edge: { lifts: { propertySchemas: { weight: mark } } },
+    // `endpoints` makes a write of the label read its ends (`resolveEdgeEndsForWrite`: a label that declares no rule costs no read), the one read a relabel
+    // makes between its read of the meta and the transaction it moves the edge in, which the relabel case below runs the change of the meta at.
+    edge: { lifts: { endpoints: { from: ['Thing'], to: ['Thing'] }, propertySchemas: { weight: mark } } },
   },
 });
 const GRAMS = { weight: 300, 'weight@unit': 'g' };
 
-let door, getConfig, sweep, ReadSet, commitPlans, planners, entities;
+let door, getConfig, sweep, ReadSet, commitPlans, planners, entities, edgesApi;
 const spaceEntry = () => getConfig().spaces.find(s => s.id === SPACE);
 
 /** Plan `input` now, against a fresh read, as `planAndCommitOne` does; commit it only when the caller says. */
@@ -66,6 +71,7 @@ describe('a write planned under an older schema', { skip }, () => {
     ({ ReadSet } = await import('../../server/dist/brain/write-plan/read-set.js'));
     ({ commitPlans } = await import('../../server/dist/brain/write-plan/commit.js'));
     entities = await import('../../server/dist/brain/entities.js');
+    edgesApi = await import('../../server/dist/brain/edges.js');
     const pe = await import('../../server/dist/brain/write-plan/plan-entity.js');
     const pf = await import('../../server/dist/brain/write-plan/plan-fact.js');
     const pc = await import('../../server/dist/brain/write-plan/plan-chrono.js');
@@ -127,6 +133,58 @@ describe('a write planned under an older schema', { skip }, () => {
       const [outcome] = await commitPlans(SPACE, [planned]);
       assert.ok(outcome.ok, `the plan did not land: ${JSON.stringify(outcome)}`);
       assert.deepEqual((await door.coll(SPACE, 'entities').findOne({ _id: planned.id }))[FIELD], { weight: 300 }, 'the plan kept the value in the old usual unit');
+    });
+  });
+
+  describe('a relabel that read the meta before the usual unit changed', () => {
+    /**
+     * Run `other` to its end at the first read of the entities (the ends' check) after the relabel read the meta and chose its value, which is before the
+     * re-key's transaction opens and holds anything: the usual unit changes and the sweep ends first, as a sweep cannot end inside a hold. Disarms itself.
+     */
+    function landAfterMetaRead(other) {
+      const collProto = Object.getPrototypeOf(door.coll(SPACE, 'entities'));
+      const cursorProto = Object.getPrototypeOf(door.coll(SPACE, 'entities').find({}));
+      const entitiesName = door.coll(SPACE, 'entities').collectionName;
+      const originalFindOne = collProto.findOne;
+      const originalToArray = cursorProto.toArray;
+      let armed = true;
+      const gate = (name, original) => function (...args) {
+        if (armed && name(this) === entitiesName) {
+          armed = false;
+          return other().then(() => original.apply(this, args));
+        }
+        return original.apply(this, args);
+      };
+      collProto.findOne = gate(c => c.collectionName, originalFindOne);
+      cursorProto.toArray = gate(c => c.namespace?.collection, originalToArray);
+      return { fired: () => !armed, restore: () => { collProto.findOne = originalFindOne; cursorProto.toArray = originalToArray; } };
+    }
+
+    it('states the value of the meta in force when it lands, not the one it read', async () => {
+      await changeMetaAndSweep(metaOf(quantity('kg')));
+      const a = (await entities.upsertEntity(SPACE, 'Pulley', 'Thing')).entity._id;
+      const b = (await entities.upsertEntity(SPACE, 'Anchor', 'Thing')).entity._id;
+      const edge = await edgesApi.upsertEdge(SPACE, a, b, 'holds', undefined, undefined, undefined, GRAMS);
+      const landing = landAfterMetaRead(() => changeMetaAndSweep(metaOf(quantity('g'))));
+      let moved;
+      try {
+        moved = await edgesApi.updateEdgeById(SPACE, edge._id, { label: 'lifts' });
+      } finally { landing.restore(); }
+      assert.equal(landing.fired(), true, 'the usual unit was never changed between the relabel\'s read of the meta and its re-key');
+      assert.ok(moved, 'the relabel did not land');
+      assert.equal(moved.label, 'lifts');
+      assert.equal(spaceEntry().convertedKey, sweep.convertedKeyOf(spaceEntry().meta), 'the usual unit did not change before the relabel landed');
+      const row = await door.coll(SPACE, 'edges').findOne({ _id: moved._id });
+      assert.deepEqual(row?.[FIELD], { weight: 300 }, 'the relabelled edge kept the value in the old usual unit (kg) under the marker of the new one');
+    });
+
+    it('states the value it read when the meta did not move (the control)', async () => {
+      await changeMetaAndSweep(metaOf(quantity('kg')));
+      const a = (await entities.upsertEntity(SPACE, 'Winch', 'Thing')).entity._id;
+      const b = (await entities.upsertEntity(SPACE, 'Beam', 'Thing')).entity._id;
+      const edge = await edgesApi.upsertEdge(SPACE, a, b, 'holds', undefined, undefined, undefined, GRAMS);
+      const moved = await edgesApi.updateEdgeById(SPACE, edge._id, { label: 'lifts' });
+      assert.deepEqual((await door.coll(SPACE, 'edges').findOne({ _id: moved._id }))?.[FIELD], { weight: 0.3 });
     });
   });
 
