@@ -1,6 +1,6 @@
 /**
- * `validationMode` is compared in one place (Q-995, plan D-92): `server/src/spaces/schema-validation.ts`, which holds the one verdict
- * (`applyValidation`), `judgesKeys` and `validationRefuses`.
+ * `validationMode` is compared in one place (Q-995, plan D-92): `server/src/spaces/validation-mode.ts`, the leaf that says what a mode
+ * means (`judgesKeys`, `validationRefuses`), from which `applyValidation` builds the one verdict.
  *
  * ## What it prevents
  *
@@ -22,7 +22,7 @@ import { dirname, resolve } from 'node:path';
 import { stripComments } from './_strip-comments.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const HOME = 'server/src/spaces/schema-validation.ts';
+const HOME = 'server/src/spaces/validation-mode.ts';
 const ALLOW = JSON.parse(readFileSync(new URL('./the-validation-mode-is-read-in-one-place.allow.json', import.meta.url), 'utf8')).entries;
 
 /** The comparisons of the mode in one file's text, comments stripped: `validationMode ===`, `!==`, either side, and a `switch` on it. */
@@ -38,7 +38,7 @@ describe('the validation mode is compared in one place', () => {
   it('no file but the validator and the allowlist compares it', () => {
     const allowed = new Set(ALLOW.map(e => e.file));
     const found = files.filter(f => f !== HOME && !allowed.has(f)).filter(f => comparisons(readFileSync(resolve(ROOT, f), 'utf8')).length > 0);
-    assert.deepEqual(found, [], 'decide through applyValidation, judgesKeys or validationRefuses (schema-validation.ts), never from the mode itself');
+    assert.deepEqual(found, [], 'decide through applyValidation, judgesKeys or validationRefuses (validation-mode.ts), never from the mode itself');
   });
 
   it('every allowlist entry has a reason, a review date not past, and still compares the mode (stale otherwise)', () => {

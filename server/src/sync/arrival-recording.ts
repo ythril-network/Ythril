@@ -19,8 +19,9 @@
  *    stored copy of every document that carries a violation and judges it by the same validator, and the verdict is the write classifier's
  *    (`classifyUpdateViolations`, P-6): a row is new when the replaced copy lacked it, or when the arrival changed the value it is about.
  *    A key already stored is never recorded again, however often a peer re-sends it.
- * 3. **`off` records nothing** (`judgesKeys`: only `warn` and `strict` judge a record). The validator ignored `validationMode` for a declared
- *    value, so an off space used to be told about every document that broke a property type.
+ * 3. **`off` records only the rows every mode refuses: a companion key of a marked property** (`surfacesOnArrival`; Q-993). The validator
+ *    ignored `validationMode` for a declared value, so an off space used to be told about every document that broke a property type; what a
+ *    mode surfaces is `applyValidation`'s, and in `off` that is the every-mode class alone, which its own doors refuse.
  * 4. **Names and counts, never values.** What these sinks say is the key or field NAME and how many documents carried it: one log line per
  *    (space, peer) per window ({@link sayRecorded}), the counter `ythril_schema_violations_recorded_total`, and the page summary the sync history
  *    stores. A value is the sender's data, and a log line or a history row is not where it goes. The push answer's per-document rows are
@@ -54,7 +55,7 @@ import { readStoredById } from '../db/read-by-id.js';
 import { classifyUpdateViolations, deltaBetween } from '../brain/write-validation.js';
 import { recordViewOf, viewSourceProjection, type RecordView } from '../brain/record-view.js';
 import {
-  getSpaceMeta, judgesKeys, violationsOfRecord, applyValidation, endsNotResolved, type EdgeEnds, type SchemaViolation,
+  getSpaceMeta, surfacesOnArrival, violationsOfRecord, applyValidation, endsNotResolved, type EdgeEnds, type SchemaViolation,
 } from '../spaces/schema-validation.js';
 import { resolveEdgeEndsOfPage } from '../brain/write-plan/plan-edge.js';
 import { schemaRecorderFailuresTotal, schemaViolationsRecordedTotal, type SCHEMA_RECORDING_SOURCES } from '../metrics/registry.js';
@@ -130,7 +131,7 @@ export async function watchArrivals(spaceId: string, collection: BrainCollection
   if (kind === undefined || docs.length === 0) return null;
   try {
     const meta = getSpaceMeta(spaceId);
-    if (!meta || !judgesKeys(meta)) return null;
+    if (!meta || !surfacesOnArrival(meta)) return null;
     const found = new Map<Doc, SchemaViolation[]>();
     let judged = 0;
     const endsOf = await endsOfArrivals(spaceId, kind, docs);

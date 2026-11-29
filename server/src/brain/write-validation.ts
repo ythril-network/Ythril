@@ -49,12 +49,12 @@ import type { SpaceMeta } from '../config/types.js';
 import { isDeepStrictEqual } from 'node:util';
 import { NAME_QUOTED, REFUSAL_NAMES_MAX, peerList, peerText } from '../util/log.js';
 import { ownValue } from '../util/plain-object.js';
-import { applyValidation, getSpaceMeta } from '../spaces/schema-validation.js';
+import { applyValidation, getSpaceMeta, validationRefuses } from '../spaces/schema-validation.js';
 import type { ResolvedEdgeEnds } from '../spaces/schema-validation.js';
 import { isRuleRow, ruleReadsChanged } from '../spaces/schema-rules.js';
 import { mergeTags, mergePropertiesOrKeep } from './merge-fields.js';
 import { ReferenceRefusal } from './entity-refs.js';
-import { schemaViolation, boundedViolationParams } from '../spaces/schema-violation-codes.js';
+import { schemaViolation, boundedViolationParams, refusedInEveryMode } from '../spaces/schema-violation-codes.js';
 import type { RefKind } from '../config/types-knowledge.js';
 import { WriteConflict } from './write-plan/types.js';
 import { RecordVersionAtCeiling } from './write-precondition.js';
@@ -79,6 +79,12 @@ export interface UpdateValidation {
   blocked: boolean;
   /** Violations this patch caused. */
   introduced: SchemaViolation[];
+  /**
+   * What a refusal names (Q-993): in `strict` every row the write introduced (`introduced`); in `warn` and `off` only the introduced rows
+   * of the every-mode class (a companion key that breaks the naming rule), so an `off` refusal for `label@english` does not also blame a
+   * wrong `type` the space deliberately does not judge. Empty when nothing refuses.
+   */
+  refusing: SchemaViolation[];
   /** Violations the record already had, which this patch neither caused nor fixed. */
   preExisting: SchemaViolation[];
   /** Everything, for the `violations` field of the response — warn mode reports without blocking. */
@@ -182,14 +188,17 @@ export function classifyUpdateViolations(
   // record that was already broken is still reported as broken on every write that touches it.
   const surfaced = applyValidation(meta, afterViolations);
   const blocking = applyValidation(meta, introduced);
+  // What the refusal names: strict refuses for every introduced row; warn and off only for the every-mode rows (Q-993, D2).
+  const refusing = !blocking.blocked ? [] : validationRefuses(meta) ? introduced : introduced.filter(v => refusedInEveryMode(v.code));
 
   return {
     blocked: blocking.blocked,
     warnings: surfaced.warnings,
     introduced,
+    refusing,
     preExisting,
     all: afterViolations,
-    message: describeUpdateViolations(introduced, preExisting),
+    message: describeUpdateViolations(blocking.blocked ? refusing : introduced, preExisting),
   };
 }
 
@@ -246,7 +255,9 @@ export class SchemaViolationError extends Error {
    * validator named it, and a value is bounded here.
    */
   toStructured(): Record<string, unknown> {
-    const { introduced, preExisting, all } = this.check;
+    const { preExisting, all } = this.check;
+    // A refusal names what REFUSES (Q-993): in strict every introduced row, in warn and off only the every-mode rows (`refusing`).
+    const introduced = this.check.blocked && Array.isArray(this.check.refusing) ? this.check.refusing : this.check.introduced;
     // HOW MANY rows were left out of `introduced` and `preExisting`, the two lists a reader reads (`violations` is their union, cut to the
     // same number): a count, because a caller that is told "some rows" cannot say how many to expect, and the client prints the number.
     const truncated = Math.max(0, introduced.length - MAX_ROWS) + Math.max(0, preExisting.length - MAX_ROWS);
@@ -366,7 +377,7 @@ export class EdgeSchemaViolation extends SchemaViolationError {
  */
 export function danglingReferenceCheck(spaceId: string, field: string, kind: RefKind, id: string): UpdateValidation {
   const violation = schemaViolation('reference_not_found', { refField: field, refKind: kind, space: spaceId, ids: [id] }, { field, value: id });
-  return { blocked: true, introduced: [violation], preExisting: [], all: [violation], warnings: [violation], message: violation.reason };
+  return { blocked: true, introduced: [violation], refusing: [violation], preExisting: [], all: [violation], warnings: [violation], message: violation.reason };
 }
 
 /**

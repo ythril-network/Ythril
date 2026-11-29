@@ -1,0 +1,31 @@
+/**
+ * What a space's `validationMode` means, said once (Q-995): whether it judges keys and rules (`judgesKeys`) and whether it refuses what it
+ * judges (`validationRefuses`). The verdict built from them is `applyValidation` (`schema-validation.ts`).
+ *
+ * ## What it prevents
+ *
+ * A site that compared the mode itself kept its own idea of what a mode means: the rules engine ran in `warn` and `strict` by its own test,
+ * and a door that did the same would store in `off` what every other door refuses once a companion row refuses in every mode (Q-993).
+ * `the-validation-mode-is-read-in-one-place.test.js` refuses a comparison of the mode anywhere else in `server/src`.
+ *
+ * A leaf: the validator and the rules engine both read it, and neither imports the other through it.
+ */
+import type { SpaceMeta } from '../config/types.js';
+
+/**
+ * Whether this space judges a record at all: `warn` and `strict` do, `off` (and a space that never said) evaluates nothing the
+ * undeclared-key rule or a rule asks (R6-1). The value rules run in every mode and the MODE decides what is surfaced (`applyValidation`); a
+ * rule that is new has no history to keep, so it is held to the stricter reading.
+ */
+export const judgesKeys = (meta: SpaceMeta | undefined): boolean => meta?.validationMode === 'warn' || meta?.validationMode === 'strict';
+
+/**
+ * Whether this space REFUSES a write that breaks its schema — `validationMode: 'strict'`, and nothing else.
+ *
+ * What `strict` means was spelled where it was needed, and the functional guard (`Q-439`) needs it at two more sites: the planner's stamp on
+ * an edge insert and the relabel's. A site that spelled it for itself drifts from `applyValidation` — a space flipped to `warn` that still
+ * refuses a second manager, or a strict one that stamps nothing. `applyValidation`, the planner and the relabel all ask this.
+ */
+export function validationRefuses(meta: SpaceMeta | undefined): boolean {
+  return meta?.validationMode === 'strict';
+}

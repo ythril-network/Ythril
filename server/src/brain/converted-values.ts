@@ -16,11 +16,11 @@
  * Cost per call: one type lookup, one `companionsOf` over the record's keys, and a UCUM comparison per marked property (the converter
  * memoises each unit it reads). No I/O, so a sync page of a few hundred records pays microseconds per record.
  */
-import { companionsOf, ucumConvert, UcumRefused, loadedUcumTable, declaredCompanionClashes } from '@ythril-network/schema';
+import { loadedUcumTable, declaredCompanionClashes } from '@ythril-network/schema';
+import { quantitiesInUsualUnit } from '../spaces/quantities-in-usual-unit.js';
 import type { KnowledgeType, SpaceMeta, TypeSchema } from '../config/types.js';
 import { COLLECTION_SUFFIX } from '../config/types-knowledge.js';
 import { CONVERTED } from '../sync/local-only-fields.js';
-import { schemaViolation, type SchemaViolation } from '../spaces/schema-violation-codes.js';
 import { resolveMetaRefs } from '../spaces/schema-validation.js';
 import { sha256Hex } from '../util/sha256-hex.js';
 
@@ -71,11 +71,7 @@ type ConvertibleFields = { readonly type?: unknown; readonly label?: unknown; re
 export type ConvertedOp = { readonly $set: { readonly [CONVERTED]: Readonly<Record<string, number>> } } | { readonly $unset: { readonly [CONVERTED]: '' } };
 
 /** A quantity whose unit does not convert to its usual unit: what the schema dry run lists. */
-export interface QuantityNotConverted {
-  readonly property: string;
-  readonly unit: unknown;
-  readonly usualUnit: string;
-}
+export type { QuantityNotConverted } from '../spaces/quantities-in-usual-unit.js';
 
 /** The type schema `record` is judged by: its label for an edge, its type otherwise; own keys only. */
 function typeSchemaOf(meta: SpaceMeta | undefined, kind: KnowledgeType, record: ConvertibleRecord): TypeSchema | undefined {
@@ -88,34 +84,8 @@ function typeSchemaOf(meta: SpaceMeta | undefined, kind: KnowledgeType, record: 
 
 /** Each quantity of `record`: its value in the usual unit, or why it has none. */
 function readQuantities(meta: SpaceMeta | undefined, kind: KnowledgeType, record: ConvertibleRecord) {
-  const converted: Record<string, number> = {};
-  const notConverted: QuantityNotConverted[] = [];
-  const type = typeSchemaOf(meta, kind, record);
-  const props = type?.propertySchemas;
-  const properties = (record as ConvertibleFields).properties;
-  if (!props || typeof properties !== 'object' || properties === null || Array.isArray(properties)) return { converted, notConverted };
-  const read = companionsOf(properties as Record<string, unknown>, type);
-  for (const [property, schema] of Object.entries(props)) {
-    const mark = schema?.carries;
-    if (mark?.kind !== 'quantity') continue;
-    const found = read.byProperty.get(property);
-    const value = found?.value;
-    if (typeof value !== 'number' || !Number.isFinite(value)) continue;
-    const unit = found?.unit?.value;
-    if (unit === undefined) { converted[property] = value; continue; }
-    if (typeof unit !== 'string') { notConverted.push({ property, unit, usualUnit: mark.unit }); continue; }
-    try {
-      const v = ucumConvert(value, unit, mark.unit);
-      if (Number.isFinite(v)) converted[property] = v;
-      else notConverted.push({ property, unit, usualUnit: mark.unit });
-    } catch (err) {
-      // Only the CODE's refusal is "no entry": a code the converter does not read, or a unit of another kind. Anything else (a table that cannot
-      // load, a fault) is the instance's and propagates, so a write is refused and a sweep unfinished, never a record with its value taken away.
-      if (!(err instanceof UcumRefused)) throw err;
-      notConverted.push({ property, unit, usualUnit: mark.unit });
-    }
-  }
-  return { converted, notConverted };
+  // The one conversion of a record's quantities (`quantities-in-usual-unit.ts`), which the validator's bounds and the rules read too.
+  return quantitiesInUsualUnit(typeSchemaOf(meta, kind, record), (record as ConvertibleFields).properties);
 }
 
 /**
@@ -127,12 +97,6 @@ export function convertedOf(meta: SpaceMeta | undefined, kind: KnowledgeType, re
   return Object.keys(converted).length > 0 ? converted : undefined;
 }
 
-/** The quantities of `record` whose unit does not convert to their usual unit: the schema dry run's rows (`unit_not_convertible`). */
-export function quantitiesNotConverted(meta: SpaceMeta | undefined, kind: KnowledgeType, record: ConvertibleRecord): SchemaViolation[] {
-  return readQuantities(meta, kind, record).notConverted.map(q => schemaViolation('unit_not_convertible',
-    { property: q.property, unit: typeof q.unit === 'string' ? q.unit : JSON.stringify(q.unit) ?? String(q.unit), usualUnit: q.usualUnit },
-    { field: `properties.${q.property}@unit`, value: q.unit }));
-}
 
 /**
  * The pair a validating write judged with, as far as this module reads it: the meta, and the stamp that says the pair came from `readMetaForWrite`

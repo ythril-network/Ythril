@@ -490,7 +490,9 @@ export class MergeSchemaViolation extends SchemaViolationError {
     // A refused merge names what the MERGE introduced and nothing else: the survivor's own stored undeclared keys are carried as its own
     // (`classifyMergedEntity`), so they are neither blamed in `introduced` nor listed as `preExisting`, and `violations` is the list the
     // merge broke — a caller reading the refusal is told what to change about the MERGE, never about records it left alone.
-    super({ ...check, preExisting: [], all: check.introduced, message: mergeRefusedMessage(survivorId, absorbedId, spaceId, check.introduced) });
+    // In warn and off only the every-mode rows refuse (Q-993), so only they are named (`refusing`).
+    const refusing = check.blocked ? check.refusing : check.introduced;
+    super({ ...check, introduced: refusing, refusing, preExisting: [], all: refusing, message: mergeRefusedMessage(survivorId, absorbedId, spaceId, refusing) });
     this.name = 'MergeSchemaViolation';
   }
 }

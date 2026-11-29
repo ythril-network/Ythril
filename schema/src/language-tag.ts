@@ -111,9 +111,14 @@ function registered(cls: SubtagClass, subtag: string): boolean {
   return cls.single.has(subtag) || cls.ranges.some(([a, b]) => subtag.length === a.length && subtag >= a && subtag <= b);
 }
 
-function refusal(input: unknown, reason: LanguageTagRefusalReason): LanguageTagRefusal {
+/** The one sentence a bad tag is refused with: the reader's and a schema violation's (`language_tag_invalid`), so the two cannot differ. */
+export function languageTagSentence(input: unknown): string {
   const quoted = peerText(typeof input === 'string' ? input : String(input), { max: LANGUAGE_TAG_MAX });
-  return { refused: true, code: 'language_tag_invalid', reason, sentence: `"${quoted}" is not a language tag. Use a code such as en or en-GB.` };
+  return `"${quoted}" is not a language tag. Use a code such as en or en-GB.`;
+}
+
+function refusal(input: unknown, reason: LanguageTagRefusalReason): LanguageTagRefusal {
+  return { refused: true, code: 'language_tag_invalid', reason, sentence: languageTagSentence(input) };
 }
 
 function answer(body: string, direction: 'ltr' | 'rtl' | undefined): LanguageTag {

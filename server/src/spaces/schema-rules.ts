@@ -35,6 +35,8 @@ import { getConfig } from '../config/loader.js';
 import { ALL_VIEW_FIELDS, VIEW_FIELDS, viewFieldValue, type RecordView, type ViewField, type ViewKind } from '../brain/record-view.js';
 import { schemaViolation, type SchemaViolation, type RuleInputBound, type RuleNotEvaluatedCause } from './schema-violation-codes.js';
 import { withLibraryDefinitions } from './library-ref-expansion.js';
+import { judgesKeys } from './validation-mode.js';
+import { quantitiesInUsualUnit } from './quantities-in-usual-unit.js';
 import { LruMap } from '../util/lru-map.js';
 import { warnOnce } from '../util/warn-once.js';
 import { sha256Hex } from '../util/sha256-hex.js';
@@ -65,9 +67,22 @@ export function ruleEngineAvailable(): boolean {
 }
 
 /** `self` for the engine: what the view carries, with the fields a rule may always read always present. */
-function engineSelf(kind: ViewKind, view: RecordView): Record<string, unknown> {
+function engineSelf(kind: ViewKind, view: RecordView, typeSchema?: TypeSchema): Record<string, unknown> {
   // The tags as a list of the engine's own: the view's is read-only.
-  return Object.fromEntries(VIEW_FIELDS[kind].map(f => [f, f === 'tags' ? [...view.tags] : viewFieldValue(view, f)]));
+  const self = Object.fromEntries(VIEW_FIELDS[kind].map(f => [f, f === 'tags' ? [...view.tags] : viewFieldValue(view, f)]));
+  // A marked quantity reads in its usual unit (Q-993): `self.properties.weight >= 0.5` means kilograms whatever unit the record wrote, and a
+  // quantity whose unit does not convert is absent to the rule (its unit's own row says why), never its number in a foreign unit.
+  const quantities = Object.entries(typeSchema?.propertySchemas ?? {}).filter(([, ps]) => ps?.carries?.kind === 'quantity').map(([p]) => p);
+  if (quantities.length > 0 && isPlainObject(self['properties'])) {
+    const { converted } = quantitiesInUsualUnit(typeSchema, self['properties']);
+    const properties: Record<string, unknown> = { ...(self['properties'] as Record<string, unknown>) };
+    for (const q of quantities) {
+      if (!Object.hasOwn(properties, q)) continue;
+      if (Object.hasOwn(converted, q)) properties[q] = converted[q]; else delete properties[q];
+    }
+    self['properties'] = properties;
+  }
+  return self;
 }
 
 // ── Write time: what the rules say about one record ─────────────────────────────────────────────────────────────────────────────────
@@ -234,7 +249,7 @@ function runCounted(program: Extract<Program, { ok: true }>, self: Record<string
 
 /** The rows the rules of `meta` give `view`, a `kind` record of type schema `typeSchema` (resolved). Nothing when validation is off. */
 export function evaluateRules(meta: SpaceMeta, kind: ViewKind, view: RecordView, typeSchema: TypeSchema | undefined): SchemaViolation[] {
-  if (meta?.validationMode !== 'warn' && meta?.validationMode !== 'strict') return [];
+  if (!judgesKeys(meta)) return [];
   const sources: { field: string; name: string; rule: StoredRule; level: 'type' | 'space'; declared: ReadonlySet<string> | null }[] = [];
   if (isPlainObject(typeSchema) && isPlainObject((typeSchema as Record<string, unknown>)['rules'])) {
     const declared = new Set(Object.keys(typeSchema.propertySchemas ?? {}));
@@ -246,7 +261,7 @@ export function evaluateRules(meta: SpaceMeta, kind: ViewKind, view: RecordView,
   if (sources.length === 0) return [];
 
   const rows: SchemaViolation[] = [];
-  const self = engineSelf(kind, view);
+  const self = engineSelf(kind, view, typeSchema);
   const own = boundPrograms.get(meta);
   for (const { field, name, rule, level, declared } of sources) {
     const named = { rule: name, message: rule.message, hash: ruleHash(rule.rule) };

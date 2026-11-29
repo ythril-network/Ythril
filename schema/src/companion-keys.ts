@@ -64,6 +64,21 @@ export interface RecordCompanions {
 
 const quote = (text: string): string => peerText(text, { max: NAME_QUOTED });
 
+/**
+ * The one sentence for a companion of the wrong kind (`weight@g` on a quantity, `label@unit` on text in several languages): the naming
+ * rule's and a schema violation's (`companion_kind_mismatch`), so the two cannot differ.
+ */
+export function companionKindSentence(key: string, property: string, carries: 'languages' | 'quantity'): string {
+  return carries === 'quantity'
+    ? `"${quote(key)}": ${quote(property)} is a quantity; its unit is written as ${quote(property)}@unit.`
+    : `"${quote(key)}": ${quote(property)} is text in several languages; a unit belongs on a quantity.`;
+}
+
+/** The one sentence for two keys of one language (`language_repeated`): the naming rule's and a schema violation's. */
+export function languageRepeatedSentence(property: string, language: string, kept: string, other: string): string {
+  return `"${quote(kept)}" and "${quote(other)}" are both ${quote(property)} in ${language}; keep one.`;
+}
+
 /** The mark of `property` on `type`, own keys only (a property named `toString` is not inherited from `Object.prototype`). */
 function markOf(type: CompanionTypeLike | undefined, property: string): CarriesMark | undefined {
   const props = type?.propertySchemas;
@@ -85,14 +100,12 @@ export function companionOf(key: string, type: CompanionTypeLike | undefined): C
   if (mark.kind === 'quantity') {
     if (suffix === 'unit') return { kind: 'unit', property };
     return {
-      kind: 'refused', property, key, code: 'companion_kind_mismatch',
-      sentence: `"${quote(key)}": ${quote(property)} is a quantity; its unit is written as ${quote(property)}@unit.`,
+      kind: 'refused', property, key, code: 'companion_kind_mismatch', sentence: companionKindSentence(key, property, 'quantity'),
     };
   }
   if (suffix === 'unit') {
     return {
-      kind: 'refused', property, key, code: 'companion_kind_mismatch',
-      sentence: `"${quote(key)}": ${quote(property)} is text in several languages; a unit belongs on a quantity.`,
+      kind: 'refused', property, key, code: 'companion_kind_mismatch', sentence: companionKindSentence(key, property, 'languages'),
     };
   }
   const tag = readLanguageTag(suffix);
@@ -151,8 +164,7 @@ export function companionsOf(properties: Readonly<Record<string, unknown>>, type
     const [kept = '', ...others] = keys.sort();
     for (const other of others) {
       issues.push({
-        code: 'language_repeated', property, keys: [kept, other],
-        sentence: `"${quote(kept)}" and "${quote(other)}" are both ${quote(property)} in ${language}; keep one.`,
+        code: 'language_repeated', property, keys: [kept, other], sentence: languageRepeatedSentence(property, language, kept, other),
       });
     }
   }
