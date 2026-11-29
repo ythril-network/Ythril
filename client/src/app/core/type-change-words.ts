@@ -25,13 +25,15 @@ const PROPERTY_PREFIX = 'propertySchemas.';
  */
 const PLACE_KEY = 'spaces.schema.history.place.';
 const FACET_KEY = 'spaces.schema.history.facet.';
+/** The words of the mark a property carries (`carries`, Q-991): `<prefix>languages` and `<prefix>quantity`. */
+const CARRIES_KEY = 'spaces.schema.history.carries.';
 
 /**
  * Every facet a property definition can carry (`PropertySchema` in `schema/src/vocabulary.ts`) and every place a type has above its
  * properties (`TypeSchema`, and the keys of its `retention` and `endpoints`). A name the schema gains and this list lacks prints raw,
  * as a newer server's facet must; `type-change-words.schema.spec.ts` fails until the name is here and has words.
  */
-const PROPERTY_FACETS: ReadonlySet<string> = new Set(['description', 'type', 'enum', 'minimum', 'maximum', 'pattern', 'mergeFn', 'required', 'default', 'iri']);
+const PROPERTY_FACETS: ReadonlySet<string> = new Set(['description', 'type', 'enum', 'minimum', 'maximum', 'pattern', 'mergeFn', 'required', 'default', 'iri', 'carries']);
 const TYPE_PLACES: ReadonlySet<string> = new Set([
   'description', 'namingPattern', 'retention', 'retention.days', 'retention.contentDays', 'suppressEmbeddings', 'whenDuePasses',
   'endpoints', 'endpoints.from', 'endpoints.to', 'functional', 'iri',
@@ -78,6 +80,12 @@ function facetWords(key: string, v: unknown, say: Say): string | null {
     return v ? word : say(`${FACET_KEY}not`, { facet: word });
   }
   if (VALUE_FACETS.has(key) && isPlain(v)) return say(`${FACET_KEY}${key}`, { value: plainWords(v, say) });
+  if (key === 'carries' && isPlainObject(v)) {
+    // The mark in words: text in several languages, or a quantity in its usual unit. A mark of a kind this client does not know stays JSON.
+    if (v['kind'] === 'languages') return say(`${FACET_KEY}carries`, { value: say(`${CARRIES_KEY}languages`) });
+    if (v['kind'] === 'quantity' && typeof v['unit'] === 'string') return say(`${FACET_KEY}carries`, { value: say(`${CARRIES_KEY}quantity`, { unit: v['unit'] }) });
+    return null;
+  }
   if (key === 'enum' && Array.isArray(v) && v.length > 0 && v.every(isPlain)) return say(`${FACET_KEY}enum`, { value: v.map(x => plainWords(x, say)).join(', ') });
   // A facet this client has no words for (a newer server's, or a known one with a value of another shape) is shown as it is written.
   if (typeof v === 'boolean') return v ? key : say(`${FACET_KEY}not`, { facet: key });
