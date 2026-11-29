@@ -33,10 +33,10 @@ A save is refused (`400`) for:
 | `quantity` on a property that is not `type: "number"` | `a quantity must be of type number` |
 | a unit that is no UCUM code | the converter's sentence, with a suggestion: `"kilo" is not a UCUM unit. Did you mean kg?` |
 | a property declared under a companion's name (`label@de` beside a marked `label`) | `property "label@de" cannot be declared beside "label", which carries languages: its name would be read as a language of label.` (for a quantity: `which is a quantity: its name would be read as a companion of weight.`) |
-| a changed usual unit, or a mark removed or changed on a property the save keeps | `code: "carries_fixed_until_conversion"`: `the usual unit of Product.weight cannot change yet: ...` or `the mark on Product.label cannot be removed or changed yet: ...` |
+| a changed usual unit, or a mark removed or changed, also by removing its property or its type | `code: "carries_fixed_until_conversion"`: `the usual unit of Product.weight cannot change yet: ...` or `the mark on Product.label cannot be removed or changed yet: ...` |
 
 The last refusal holds until a release converts stored values when a mark changes: changing `kg` to `g` would otherwise read every
-stored unit-less weight in grams. Marking a property for the first time, or removing the property itself, is accepted. An edit of a
+stored unit-less weight in grams. It is asked of the schema the space runs (a type that is a `$ref` to a library entry carries the entry's marks, and a network's layer outranks the space's own definitions), so a unit cannot be changed through a `$ref` or a layer, and a marked property or its type cannot be removed (`DELETE /api/spaces/:id/meta/typeSchemas/:knowledgeType/:typeName` included) and marked again in another unit; a conversion step of the same save that renames or splits the type, or renames the property, moves its values and is not a removal. Marking a property for the first time is accepted. A refused write answers `400` on the space routes and in MCP's text (`Error (400): ...`), and on `POST /api/schema_update` the door answers `422`, as it answers every refusal a tool returns as a result, with the `code` in `data`. An edit of a
 schema-library entry (`PUT` or `PATCH /api/schema-library/:name`) is refused the same way, since every space that references the entry
 holds values under its marks; `POST /api/schema-library/export-space` leaves such a type out and names it under `skipped`.
 
@@ -65,3 +65,5 @@ value in its usual unit as a row `unit_not_convertible` (`weight@unit "m" does n
 
 A member below 6.6.0 keeps a schema carrying `carries` without the mark and names it as a field it does not know. A schema write that
 sets it names those members in `warnings` (`members_may_refuse_new_keys`, key `typeSchemas.<kind>.<type>.propertySchemas.<p>.carries`).
+Such a member serves and proposes the schema without the mark, so a layer or a vote that reaches a member of 6.6.0 or later with a property stated
+without its mark does not unmark it: the mark the member already runs on stays, until a release converts stored values when a mark changes.

@@ -4,21 +4,21 @@
  *
  * ## Why the old reader is loaded, not described
  *
- * The receiver is `v6.5.6`'s own schema package, run as it shipped (`loadReleaseClosure`): its tolerant reader (`readPeerMeta`, R6-7) strips
+ * The receiver is `v6.5.7`'s own schema package (the newest published release, whose `schema/src` is identical to `v6.5.6`'s), run as it shipped (`loadReleaseClosure`): its tolerant reader (`readPeerMeta`, R6-7) strips
  * an unknown property field before its strict parse. That is the premise the design stands on (a previous-release member keeps syncing a
  * meta with the field), so it is measured here, as `the-meta-reader-tolerates-what-a-newer-build-sends.test.js` measures it for meta keys.
  * The writer's half (a warning naming the members that predate the field) is `the-since-table-names-every-key-new-since-the-previous-release`
  * and `membersBehindNewKeys`, held in `a-schema-write-names-members-behind-a-property-field.test.js`.
  *
  * Run: node --test testing/standalone/a-member-before-the-property-mark-keeps-the-schema-without-it.test.js
- * (requires a prior build of schema/ and the tag v6.5.6 in the checkout)
+ * (requires a prior build of schema/ and the tag v6.5.7 in the checkout)
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadReleaseClosure, releaseSkipReason } from './_previous-release.mjs';
 import { readPeerMeta } from '../../schema/dist/internal.js';
 
-const PUBLISHED = 'v6.5.6';
+const PUBLISHED = 'v6.5.7';
 const SPACE_META = 'schema/src/space-meta.ts';
 
 /** What a newer member sends: a type with a property in several languages and a quantity, beside an unmarked property. */
