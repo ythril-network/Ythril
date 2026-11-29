@@ -5,7 +5,18 @@ This product is the vocabulary of a Ythril space schema and the validator a Ythr
 that write schemas. It is licensed under the Apache License, Version 2.0 (see LICENSE), unlike the Ythril server, whose
 licence is the repository's.
 
-This package bundles no third-party code: its `dist` is compiled from its own `src` only.
+This package bundles no third-party code: its `dist` is compiled from its own `src` only. It does bundle third-party data:
+
+### IANA Language Subtag Registry (data)
+
+`dist/language-subtags.js` (from `src/language-subtags.ts`) is a list of language, extlang, script, region and variant subtags
+and grandfathered tags generated from the IANA Language Subtag Registry, File-Date 2026-11-18
+(https://www.iana.org/assignments/language-subtag-registry). The registry is dedicated to the public domain: IANA and IETF,
+joint statement of 10 November 2021 (https://www.iana.org/help/licensing-terms): "IANA and IETF intend that the Protocol
+Registries may be freely used by any party for any purpose", and "any applicable rights that they may have in the Protocol
+Registries are subject to the Creative Commons CC0 1.0 dedication".
+
+License: CC0 1.0 (no notice is required; this entry records the provenance)
 
 ---
 

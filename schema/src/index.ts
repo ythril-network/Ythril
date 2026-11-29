@@ -40,6 +40,13 @@ export { validateSpaceMeta, libraryRefRefusal, type ValidateSpaceMetaOptions } f
 // The body a schema save's `convertRecords` takes (Q-745): named, because a server or an app that accepts it must parse it with the one body. The
 // checks, the canonical text and what a step makes of a record are the server's (`./internal`).
 export { ConvertRecordsZ, type ConvertRecords } from './conversion-steps.js';
+// Q-989: the language-tag reader and the companion-key naming rule, also behind the browser-safe `./companions` entry.
+export {
+  LANGUAGE_TAG_MAX, LanguageTagRefused, readLanguageTag, canonicalLanguageTag, companionOf, companionKey, companionsOf,
+  declaredCompanionClashes, LANGUAGE_SUBTAGS,
+  type LanguageTag, type LanguageTagRefusal, type LanguageTagRefusalReason, type Companion, type CompanionCode, type CompanionIssue,
+  type PropertyCompanions, type RecordCompanions,
+} from './companions.js';
 export {
   typesOfSpaceMeta, UNTRANSLATED_REASONS, ENUM_LITERAL_MAX, type TypeScriptOptions, type TypeScriptSource, type Untranslated,
 } from './typescript.js';

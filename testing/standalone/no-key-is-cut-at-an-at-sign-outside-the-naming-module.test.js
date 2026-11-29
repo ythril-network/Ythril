@@ -70,6 +70,6 @@ describe('the pattern', () => {
 describe('no key is cut at an @ sign outside the naming module', () => {
   it('no tracked source but the naming module cuts at @', () => {
     const hits = sources().filter(s => s.file !== NAMING_MODULE).flatMap(cutsIn);
-    assert.deepEqual(hits, [], `cut a companion key with companionOf / companionsOf from @ythril-network/schema, never by hand:\n${hits.join('\n')}`);
+    assert.deepEqual(hits, [], `cut a companion key with companionOf / companionsOf from the schema package, never by hand:\n${hits.join('\n')}`);
   });
 });

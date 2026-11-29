@@ -25,6 +25,10 @@
       "types": "./dist/from-typescript.d.ts",
       "import": "./dist/from-typescript.js"
     },
+    "./companions": {
+      "types": "./dist/companions.d.ts",
+      "import": "./dist/companions.js"
+    },
     "./package.json": "./package.json"
   },
   "main": "./dist/index.js",

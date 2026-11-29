@@ -235,6 +235,26 @@ The reasons, the whole list (a reason added is a deliberate edit an app's switch
 - `compiler-failed`: the compiler threw on the source (a nesting deeper than it can follow, for one).
 - `server-refuses`: what was read is not a meta the server stores; `detail` is the server's own sentence.
 
+## Companion keys and language tags
+
+```ts
+import { companionOf, companionKey, readLanguageTag } from '@ythril-network/schema/companions';
+
+companionKey('label', 'zh-hant');            // 'label@zh-Hant': the tag in canonical spelling
+companionOf('label@ar--rtl', type);          // { kind: 'language', property: 'label', tag: { tag: 'ar--rtl', language: 'ar', direction: 'rtl' } }
+readLanguageTag('english').sentence;         // '"english" is not a language tag. Use a code such as en or en-GB.'
+```
+
+A property in several languages keeps each translation in a companion key, `label@de`; a quantity keeps its unit in
+`weight@unit`. A key that is itself a declared property is that property; otherwise it is cut at its last `@`, and the part
+before must be a property the type marks. A language tag is valid when it parses under RFC 5646 and its subtags are in the
+IANA Language Subtag Registry (the list in `LANGUAGE_SUBTAGS`, its version in `LANGUAGE_SUBTAGS.fileDate`); an RDF 1.2 base
+direction is written `--ltr` or `--rtl`. Write a key with `companionKey`, never by hand: it spells the tag canonically, so one
+language never lands under two keys.
+
+These names are in the main entry too. The `@ythril-network/schema/companions` entry carries only them and imports no Node
+module and no zod, so a browser app can use it.
+
 ## What else is exported
 
 | export | what it is |
@@ -256,6 +276,8 @@ The reasons, the whole list (a reason added is a deliberate edit an app's switch
 | `refusalOfParse`, `peerText`, `peerList`, `unrecognizedKeysIssue`, `ParseRefusal`, `ParseRefusalIssue`, `ParseRefusalOptions`, `ParseIssueLike` | how a refusal is worded, and its shape |
 | `IriZ`, `NamespaceIriZ`, `BaseIriZ`, `PrefixZ`, `RESERVED_PREFIXES`, `IRI_MAX`, `RDF_BASE_EPOCH_MAX`, `RDF_ADOPTED_EPOCH_MAX`, `iriSegment`, `iriFragment`, `RdfSetting`, `RdfBaseConflict` | RDF names: the address validators, the prefixes no namespace may take, their bounds, the one encoder of an address segment and the one of a fragment, a space's `rdf` setting and a base conflict |
 | `typesOfSpaceMeta`, `UNTRANSLATED_REASONS`, `ENUM_LITERAL_MAX`, `TypeScriptOptions`, `TypeScriptSource`, `Untranslated` | a space's type schemas as TypeScript, the reasons a part was not translated, the longest enum written as literals, and the call's options, answer and report entry |
+| `readLanguageTag`, `canonicalLanguageTag`, `LanguageTagRefused`, `LANGUAGE_TAG_MAX`, `LANGUAGE_SUBTAGS`, `LanguageTag`, `LanguageTagRefusal`, `LanguageTagRefusalReason` | language tags (also in `./companions`, see [Companion keys and language tags](#companion-keys-and-language-tags)): read a tag, or throw on a bad one, the error thrown, the longest tag read, the IANA subtag list with its `fileDate`, a tag, a refusal and its reasons |
+| `companionOf`, `companionKey`, `companionsOf`, `declaredCompanionClashes`, `Companion`, `CompanionCode`, `CompanionIssue`, `PropertyCompanions`, `RecordCompanions` | companion keys (also in `./companions`): what one key means, the one writer of a key, a record's companions and what breaks the rule, the declared properties a companion key would shadow, and their types |
 
 The entry's names are a fixed list, held by a test in the Ythril repository: a new export is a decision, not a side effect.
 This table names every one of them, and a second test holds the table to that list.

@@ -358,8 +358,8 @@ describe('the package is publishable', () => {
   });
 
   it('exports its built entry points with types, and ships only dist, the README and the licence', () => {
-    assert.deepEqual(Object.keys(manifest.exports).sort(), ['.', './from-typescript', './internal', './package.json']);
-    for (const entry of ['.', './internal', './from-typescript']) {
+    assert.deepEqual(Object.keys(manifest.exports).sort(), ['.', './companions', './from-typescript', './internal', './package.json']);
+    for (const entry of ['.', './internal', './from-typescript', './companions']) {
       for (const cond of ['types', 'import']) assert.match(manifest.exports[entry][cond], /^\.\/dist\//);
     }
     assert.deepEqual(manifest.files, ['dist', 'README.md', 'LICENSE', 'NOTICE']);
