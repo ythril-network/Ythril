@@ -11,7 +11,9 @@
  *
  * - A service with no `cpus` has no ceiling, which every host accepts.
  * - A service with `cpus` writes it as `${VAR:-default}`, so an operator sets one per service from `.env` without editing the file, and the
- *   default is either `0` (no ceiling) or a number from 0.01 to the smallest supported host's cores.
+ *   default is a number from 0.01 to the smallest supported host's cores. `0` is refused: Docker reads it as no ceiling (measured on the
+ *   engine: `--cpus 0` runs, and `compose config` drops the key), but the hardening check reads the written key as a ceiling, so a service
+ *   that wants none leaves the key out and carries a `limits` entry in the check's allow list, as the app and the database do.
  *
  * The decision is one function (`cpuDefaultProblem`) whose truth table is held below, so a wrong row fails this file and not only the shipped file.
  *
@@ -30,7 +32,7 @@ function cpuDefaultProblem(raw) {
   const text = resolveDefaults(raw).trim();
   const value = Number(text);
   if (text === '' || !Number.isFinite(value)) return `defaults to ${JSON.stringify(text)}, which is not a number`;
-  if (value === 0) return null;
+  if (value === 0) return 'defaults to 0, which Docker reads as no ceiling while the hardening check reads it as one: leave `cpus` out and give the service a `limits` entry in the check\'s allow list';
   if (value < 0.01) return `defaults to ${text}, below the 0.01 Docker accepts`;
   if (value > SMALLEST_HOST_CORES) return `defaults to ${text}, above the ${SMALLEST_HOST_CORES} cores of the smallest supported host (Docker refuses it there)`;
   return null;
@@ -60,7 +62,7 @@ describe('no service CPU default exceeds the smallest supported host', () => {
       ['${X_CPUS:-2.5}', true],
       ['${X_CPUS:-2.0}', false],
       ['${X_CPUS:-1.0}', false],
-      ['${X_CPUS:-0}', false],
+      ['${X_CPUS:-0}', true],
       ['${X_CPUS:-0.001}', true],
       ['${X_CPUS:-}', true],
       ['${X_CPUS:-many}', true],

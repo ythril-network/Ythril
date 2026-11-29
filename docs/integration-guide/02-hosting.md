@@ -287,6 +287,12 @@ documents are failing, that is the first thing to check. Conversation extraction
 `/api/about/health` reports as `doc-nlp`. The full list with defaults is in
 [`docs/dependencies.md`](../dependencies.md).
 
+Every CPU default (`OLLAMA_CPUS`, `WHISPER_CPUS`, `UNSTRUCTURED_CPUS`, `DOC_RENDER_CPUS`, `DOC_OFFICE_CPUS`, `DOC_NLP_CPUS`) is
+at most 2.0, so the stack starts on a 2-core host. Docker refuses a CPU ceiling above the host's cores
+(`range of CPUs is from 0.01 to 2.00`) and the stack then does not start: on a larger machine raise a ceiling in `.env` up
+to your core count (for example `OLLAMA_CPUS=8.0`), and on a host with fewer cores than a default, lower that variable. The app and the database carry
+no CPU ceiling.
+
 ### Security Posture Check
 
 At boot Ythril prints an aggregated **security posture** — one `✓`/`⚠`/`✗` line per check across transport
