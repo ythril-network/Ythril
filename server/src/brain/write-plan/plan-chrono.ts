@@ -14,6 +14,7 @@ import { applyPropertyDefaults, getAllowedChronoTypes } from '../../spaces/schem
 import { chronoTypeError } from '../record-checks.js';
 import { RequestRefusal } from '../../util/errors.js';
 import { readMetaForWrite, stampOp, stampSetOf, stampUnsetOf } from '../../spaces/schema-stamp.js';
+import { convertedOp, foldConvertedOp } from '../converted-values.js';
 import { classifyChronoUpsertAgainst, recordAfterPatch, SchemaViolationError, type UpdateValidation } from '../write-validation.js';
 import { mergeTags, mergeProperties } from '../merge-fields.js';
 import { type SimilarMatch } from '../recall.js';
@@ -153,6 +154,8 @@ export async function planChrono(spaceId: string, input: ChronoInput, view: Read
     const $unset: Record<string, unknown> = { ...folded.unset, ...derived.unset, ...stampUnsetOf(stamp) };
     applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
       { collection: 'chrono', existing: existing as unknown as Record<string, unknown> });
+    // The converted quantities (Q-992) of the entry this converge leaves, from the pair the stamp came from.
+    foldConvertedOp(convertedOp(write, 'chrono', convergeResult(existing, $set, $unset)), $set, $unset);
     const result = convergeResult(existing, $set, $unset);
     view.noteWritten('chrono', result as unknown as { _id: string }, false);
     return {

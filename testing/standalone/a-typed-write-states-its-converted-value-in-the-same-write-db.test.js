@@ -150,7 +150,7 @@ describe('a typed write states its converted value', { skip }, () => {
       const db = door.mongo.getDb();
       const name = `${SWEEP}_chrono`;
       await db.collection(`${name}_src`).insertOne(build.chrono(SWEEP, 'c1', 3, { type: 'Reading', properties: { temp: 20, 'temp@unit': 'Cel' } }));
-      spaceEntry(SWEEP).meta = { typeSchemas: { ...MARKED.typeSchemas, edge: undefined } };
+      spaceEntry(SWEEP).meta = { typeSchemas: { entity: MARKED.typeSchemas.entity, chrono: MARKED.typeSchemas.chrono } };
       await withCollectionAsView(db, name, `${name}_src`, async () => {
         const result = await fn('restampConvertedIfStale')(SWEEP);
         assert.equal(result.finished, false, 'a pass with a collection that refused its writes said it finished');

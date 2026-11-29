@@ -77,7 +77,6 @@ const EXEMPT = {
   'server/src/sync/positions-rollback.ts:rollBackPositions': 'the rollback tool removes local fields; no instance is up',
   'server/src/sync/positions-rollback.ts:rollBackForks': 'the rollback tool discards forks 5.6 cannot read; no instance is up',
   'server/src/sync/resolved-elsewhere.ts:writeResolvedElsewhere': 'the decision mark on a fork row (local-only)',
-  'server/src/brain/converted-sweep.ts:restampReadRows': 'the sweep itself: computes with `convertedOf` in its caller, `restampCollection`, and writes `_converted` alone',
   // Restore and boot migrations.
   'server/src/db/restore.ts:backupLoader': 'raw restore lands rows without `_converted`; the restore act clears the space\'s marker, so the sweep restamps',
   'server/src/db/rekey-memory-kind-to-fact.ts:rekeyMemoryKindToFact': 'boot migration before the sweep\'s boot pass',

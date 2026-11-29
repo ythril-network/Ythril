@@ -26,6 +26,7 @@ import { writeFilterFor } from './write-precondition.js';
 import { writeAtReadVersion } from './write-at-read-version.js';
 import { BODY_FIELDS_OF } from '../sync/authored-content.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, type MetaForWrite } from '../spaces/schema-stamp.js';
+import { convertedOpOfUpdate, foldConvertedOp, kindOfCollection } from './converted-values.js';
 import {
   classifyEntityUpsertAgainst, classifyEdgeUpsertAgainst, classifyFactUpsertAgainst, classifyChronoUpsertAgainst, recordAfterPatch,
   SchemaViolationError, type UpdateValidation,
@@ -89,6 +90,9 @@ export async function writeKeptBody(
   const write = readMetaForWrite(spaceId);
   const { check } = await classifyKeep(spaceId, family, parent, $set, $unset, write);
   if (check.blocked) throw new SchemaViolationError(check);
+  // The converted quantities (Q-992) of the body the keep leaves, from the pair it was judged with, in the same write.
+  const kind = kindOfCollection(family);
+  if (kind !== undefined) foldConvertedOp(convertedOpOfUpdate(write, kind, parent, $set, $unset), $set, $unset);
   const coll = col<Record<string, unknown> & { _id: string }>(spaceCollection(spaceId, family));
   const validatedSeq = readSeqOf(parent);
   return admitSpaceWrite(spaceId, family, () => writeAtReadVersion<StoredRow>(spaceId, family, parent._id, ifMatchSeq, (at) => {

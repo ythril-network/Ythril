@@ -59,13 +59,15 @@ const writeGuard = () => loaded.mod?.WRITE_GUARD_FIELDS ?? new Set();
  * restored from an export nor derived (a content change must not clear a position), and stamped afresh by every landing.
  */
 const positions = () => loaded.mod?.POSITION_FIELDS ?? new Set();
+/** The converted class (Q-992): `_converted`, a typed record's quantities in their usual units; its own class, neither restored nor derived. */
+const converted = () => loaded.mod?.CONVERTED_FIELDS ?? new Set();
 
 describe('every local-only field is classified on purpose', () => {
   it('names each as record tier (restored) or as derived with a reason — nothing is derived by being left out', () => {
     const { LOCAL_ONLY_FIELDS, RESTORED_LOCAL_FIELDS } = fields();
     assert.ok(LOCAL_ONLY_FIELDS.size >= 6, `only ${LOCAL_ONLY_FIELDS.size} local-only fields were read`);
     const guard = writeGuard();
-    const unclassified = [...LOCAL_ONLY_FIELDS].filter(f => !RESTORED_LOCAL_FIELDS.has(f) && !DERIVED_ON_PURPOSE.has(f) && !guard.has(f) && !positions().has(f));
+    const unclassified = [...LOCAL_ONLY_FIELDS].filter(f => !RESTORED_LOCAL_FIELDS.has(f) && !DERIVED_ON_PURPOSE.has(f) && !guard.has(f) && !positions().has(f) && !converted().has(f));
     assert.deepEqual(unclassified, [],
       `local-only field(s) ${unclassified.join(', ')} are in none of RESTORED_LOCAL_FIELDS, WRITE_GUARD_FIELDS, POSITION_FIELDS and DERIVED_ON_PURPOSE in this test — `
       + 'the module would call them derived by default, drop them on a restore and `$unset` them on every content change. '
@@ -151,10 +153,10 @@ describe('the write-guard class: local, never restored, never derived', () => {
     assert.deepEqual([...guard].filter(f => DERIVED_ON_PURPOSE.has(f)), []);
   });
 
-  it('restored, derived, write-guard and position together are exactly the local-only fields, each in one class', () => {
+  it('restored, derived, write-guard, position and converted together are exactly the local-only fields, each in one class', () => {
     const { LOCAL_ONLY_FIELDS, RESTORED_LOCAL_FIELDS, DERIVED_LOCAL_FIELDS } = fields();
     const guard = guardFields();
-    const all = [...RESTORED_LOCAL_FIELDS, ...DERIVED_LOCAL_FIELDS, ...guard, ...positions()];
+    const all = [...RESTORED_LOCAL_FIELDS, ...DERIVED_LOCAL_FIELDS, ...guard, ...positions(), ...converted()];
     assert.equal(new Set(all).size, all.length, 'a field is in two classes');
     assert.deepEqual([...new Set(all)].sort(), [...LOCAL_ONLY_FIELDS].sort());
   });

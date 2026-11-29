@@ -25,6 +25,7 @@ import { suppressedAfterWrite } from '../suppress-embeddings.js';
 import { applyRecordFlags, type RecordFlags } from '../record-flag.js';
 import { stampSkewOnCreate } from '../stamp-skew.js';
 import { stampOp, stampSetOf, type MetaForWrite, type SchemaCheckOutcome } from '../../spaces/schema-stamp.js';
+import { convertedOp, convertedSetOf } from '../converted-values.js';
 import type { DupeCheckOpts } from '../write-options.js';
 import type { SpaceMeta } from '../../config/types.js';
 import { RequestRefusal } from '../../util/errors.js';
@@ -211,6 +212,8 @@ export function finishInsert<D extends { _id: string; seq: number; createdAt: st
   // The schema stamp (Q-736): the field when the record conforms as written, nothing when it does not (an insert has no stamp to remove).
   const stamp = stampOp(write, args.check);
   Object.assign(doc, stampSetOf(stamp));
+  // The converted quantities (Q-992), from the same pair the stamp came from: the insert carries them, or no field when none converts.
+  Object.assign(doc, convertedSetOf(convertedOp(write, args.kind, doc)));
   const { seq: _seq, ...insert } = doc;
   args.view.noteWritten(args.kind, doc, true);
   return insert;

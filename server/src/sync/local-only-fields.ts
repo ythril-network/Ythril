@@ -42,6 +42,14 @@ export const BYTES_ABSENT_SINCE = 'bytesAbsentSince' as const;
 export const RETIRED_BY = 'retiredBy' as const;
 
 /**
+ * The name of a typed record's converted quantities (Q-992): `{ <property>: number }`, each quantity of the record in its type's usual
+ * unit, by THIS instance's UCUM table and THIS instance's effective meta (`brain/converted-values.ts`). Spelled once, so every writer that
+ * stamps it, the sweep that restamps it, the order a read may sort by and the strip of every answer cannot drift apart. Classified in
+ * {@link CONVERTED_FIELDS}.
+ */
+export const CONVERTED = '_converted' as const;
+
+/**
  * The fields a record holds that belong to THIS INSTANCE and must never be taken from a peer.
  *
  * ## Why they are one list with two consumers
@@ -68,8 +76,9 @@ export const RETIRED_BY = 'retiredBy' as const;
  * stamps that one afresh), of which {@link RESTORED_INSTANCE_FIELDS} is the half bound to the instance that wrote the backup; {@link WRITE_GUARD_FIELDS}
  * is the edge's functional guard; {@link POSITION_FIELDS} is the landing position (`pos`, `posAtSeq`); {@link TOMBSTONE_LOCAL_FIELDS} is
  * what a stored tombstone keeps for itself (`storedVia`, `issuedHere` and the position); {@link DECISION_OWED_FIELDS} is the decision a
- * fork row still owes here; and `ORDER_ONLY_FIELDS` (`brain/recall-shape.ts`) is `pos` as a field a read may order by and no answer returns.
- * What is in none of the restored, write-guard or position lists is {@link DERIVED_LOCAL_FIELDS}.
+ * fork row still owes here; {@link CONVERTED_FIELDS} is a typed record's quantities in their usual units; and `ORDER_ONLY_FIELDS`
+ * (`brain/recall-shape.ts`) is `pos` and the converted values as fields a read may order by and no answer returns.
+ * What is in none of the restored, write-guard, position or converted lists is {@link DERIVED_LOCAL_FIELDS}.
  *
  * ## What each one is, and what taking a peer's copy would do
  *
@@ -118,6 +127,9 @@ export const LOCAL_ONLY_FIELDS: ReadonlySet<string> = new Set([
   // Why THIS instance retired a file row when no person deleted it (Q-337, `files/feed-marker.ts`): a fact about this instance's own retirement.
   // A peer's would tell a delete there as bytes lost here.
   RETIRED_BY,
+  // Each quantity of a typed record in its type's usual unit (Q-992, `brain/converted-values.ts`): a value in THIS instance's usual unit by THIS
+  // instance's UCUM table. A peer's would be in its own usual unit, by its own table, and filtering on it here would compare the wrong numbers.
+  CONVERTED,
 ]);
 
 /**
@@ -203,6 +215,24 @@ export const DECISION_OWED_FIELDS: ReadonlySet<string> = new Set([RESOLVED_ELSEW
 export const POSITION_FIELDS: ReadonlySet<string> = new Set(['pos', 'posAtSeq']);
 
 /**
+ * The converted class of local-only field (Q-992): `_converted`, each quantity of a typed record in its usual unit, a pure function of the
+ * record's kind, type (an edge's label), properties, the space's effective meta and the UCUM table (`brain/converted-values.ts`).
+ *
+ * Its own class, because no other fits:
+ *  - **not derived.** The embed worker's write for a textless record clears every derived field (`UNSET_DERIVED`) and the embed decision
+ *    reads them (`holdsDerived`): an embed must never clear it, and a record holding only it is owed no embed.
+ *  - **not restored.** A backup's would be in its writer's table and meta: {@link NOT_CARRIED_BY_BACKUP} names it, so the export leaves it
+ *    out and an import drops it. A raw restore lands rows without it and the restore act clears the space's marker, so the sweep restamps.
+ *  - **never carried across an arrival.** The arrival writer computes its own from what arrived (`writeArrivals`), so `carriedFields` never
+ *    keeps the stored copy's: a replace that changed the weight would otherwise keep the old one.
+ *  - **dropped by a re-key** (`rekeyedRow`) unless the patch names it: a re-key that changes an edge's label changes its type.
+ * Order-only (`ORDER_ONLY_FIELDS`, `brain/recall-shape.ts`): a read may order by it, no answer carries it, and a predicate naming it is refused.
+ * Every writer that changes a typed record's properties or type states it beside its schema stamp:
+ * `every-typed-record-writer-states-its-converted-value` holds each one to it.
+ */
+export const CONVERTED_FIELDS: ReadonlySet<string> = new Set([CONVERTED]);
+
+/**
  * The local-only fields of a stored BRAIN TOMBSTONE, which `listTombstones` and every serving read leave off the wire: how it reached this
  * instance (`storedVia`, the upstream it is relayed for), whether this instance issued it (`issuedHere`, a mark the local tombstone writer
  * stamps and nothing a peer says can set: `TombstoneShape` strips an arriving one), and where it sits in this instance's stream
@@ -227,7 +257,7 @@ export const isLandingStamped = (field: string): boolean => LANDING_STAMPED.has(
  * guard or the position class by being named once, and one that is named in none is derived data by default.
  */
 export const DERIVED_LOCAL_FIELDS: ReadonlySet<string> =
-  new Set([...LOCAL_ONLY_FIELDS].filter(f => !RESTORED_LOCAL_FIELDS.has(f) && !WRITE_GUARD_FIELDS.has(f) && !POSITION_FIELDS.has(f)));
+  new Set([...LOCAL_ONLY_FIELDS].filter(f => !RESTORED_LOCAL_FIELDS.has(f) && !WRITE_GUARD_FIELDS.has(f) && !POSITION_FIELDS.has(f) && !CONVERTED_FIELDS.has(f)));
 
 /**
  * Everything a backup never carries and a restore never takes: what this instance derives with its own model, its write
@@ -240,7 +270,7 @@ export const DERIVED_LOCAL_FIELDS: ReadonlySet<string> =
  * `WRITE_GUARD_FIELDS` separately: a third class of local-only field would have been added to one of the two sites and not
  * the other, so a backup would carry a lock that a restore then dropped, or the reverse.
  */
-export const NOT_CARRIED_BY_BACKUP: ReadonlySet<string> = new Set([...DERIVED_LOCAL_FIELDS, ...WRITE_GUARD_FIELDS, ...POSITION_FIELDS]);
+export const NOT_CARRIED_BY_BACKUP: ReadonlySet<string> = new Set([...DERIVED_LOCAL_FIELDS, ...WRITE_GUARD_FIELDS, ...POSITION_FIELDS, ...CONVERTED_FIELDS]);
 
 for (const f of RESTORED_LOCAL_FIELDS) {
   // A restored field that is not local-only would be a field the hash covers and the restore treats as local.
@@ -254,6 +284,13 @@ for (const f of POSITION_FIELDS) {
   if (!LOCAL_ONLY_FIELDS.has(f)) throw new Error(`POSITION_FIELDS names '${f}', which is not a local-only field`);
   // Restored from a backup's export, a position would sit below peers' marks; derived, a content change would clear it.
   if (RESTORED_LOCAL_FIELDS.has(f) || WRITE_GUARD_FIELDS.has(f)) throw new Error(`POSITION_FIELDS names '${f}', which another class also claims`);
+}
+for (const f of CONVERTED_FIELDS) {
+  if (!LOCAL_ONLY_FIELDS.has(f)) throw new Error(`CONVERTED_FIELDS names '${f}', which is not a local-only field`);
+  // Restored, a backup's value in its writer's unit would come back; derived, an embed would clear it; a guard or a position, two classes claim it.
+  if (RESTORED_LOCAL_FIELDS.has(f) || DERIVED_LOCAL_FIELDS.has(f) || WRITE_GUARD_FIELDS.has(f) || POSITION_FIELDS.has(f)) {
+    throw new Error(`CONVERTED_FIELDS names '${f}', which another class also claims`);
+  }
 }
 for (const f of WRITE_GUARD_FIELDS) {
   if (!LOCAL_ONLY_FIELDS.has(f)) throw new Error(`WRITE_GUARD_FIELDS names '${f}', which is not a local-only field`);
@@ -295,9 +332,10 @@ for (const f of VECTOR_FIELDS) {
 const NOTHING: ReadonlySet<string> = new Set();
 /**
  * What an ordinary peer arrival keeps of the stored copy: every local-only field except what the landing stamps afresh (the position class
- * and the written-here bit, which describe THIS landing and not the copy it replaces).
+ * and the written-here bit, which describe THIS landing and not the copy it replaces), and the converted class, which the arrival writer
+ * computes from what arrived.
  */
-const KEPT_BY_ARRIVAL: ReadonlySet<string> = new Set([...LOCAL_ONLY_FIELDS].filter(f => !LANDING_STAMPED.has(f)));
+const KEPT_BY_ARRIVAL: ReadonlySet<string> = new Set([...LOCAL_ONLY_FIELDS].filter(f => !LANDING_STAMPED.has(f) && !CONVERTED_FIELDS.has(f)));
 /** What an arrival this instance suppresses keeps of the stored copy: the record tier, and the write guard (suppression is not a change of subject). */
 const KEPT_BY_SUPPRESSED: ReadonlySet<string> = new Set([...RESTORED_LOCAL_FIELDS, ...WRITE_GUARD_FIELDS].filter(f => !LANDING_STAMPED.has(f)));
 
@@ -422,6 +460,8 @@ export function rekeyedRow<T extends object, P extends object>(old: T, patch: P,
   // offered on; and the old row's provenance (`writtenHere`) says nothing of this write. The caller's `withLandingStamp` patch puts
   // fresh ones on. A field `patch` names is the caller's own and stays, whatever class it is in.
   for (const f of LANDING_STAMPED) if (!(f in patch)) delete out[f];
+  // The converted quantities read the type, and a re-key may change it (an edge's label): only the caller's own value stays.
+  for (const f of CONVERTED_FIELDS) if (!(f in patch)) delete out[f];
   return out;
 }
 

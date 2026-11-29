@@ -94,11 +94,12 @@ import { isUnsatisfiableWriteConcern } from '../db/store-condition.js';
 import { inOneCommandChunks, operationBytes } from '../db/one-command.js';
 import { log, logSafe, peerList, peerText } from '../util/log.js';
 import { BRAIN_COLLECTIONS } from '../config/types.js';
-import type { BrainCollection, BrainEmbedRecordType } from '../config/types.js';
+import type { BrainCollection, BrainEmbedRecordType, SpaceMeta } from '../config/types.js';
 import {
   RESTORED_LOCAL_FIELDS, RESTORED_DATE_FIELDS, RESTORED_INSTANCE_FIELDS, NOT_CARRIED_BY_BACKUP, WRITE_GUARD_FIELDS, WRITTEN_HERE, carriedFields, stampOfArrival,
-  backupRow, isDerivedFileRow, type RestoreOrigin,
+  backupRow, isDerivedFileRow, CONVERTED, type RestoreOrigin,
 } from './local-only-fields.js';
+import { convertedOf, kindOfCollection } from '../brain/converted-values.js';
 import { retentionStampOf } from '../brain/retention-stamp.js';
 import { retagToLocalSpace, seqGuard, divergesFrom, forkRowVerdict, isForkingFamily, CONVERGE_BLANKED } from './upsert-plan.js';
 import { isNewerCopy } from './held-tombstone-rules.js';
@@ -401,10 +402,22 @@ function replacementFor(
   own: Record<string, unknown> = {},
 ): unknown[] {
   // `guarded`: the carried fields that are write guards, kept only while the record's subject is unchanged.
-  // `own`: what THIS instance derived from the arriving content (a suppressed record's `matchedText`), merged after `doc` so neither
+  // `own`: what THIS instance derived from the arriving content (a suppressed record's `matchedText`, a typed record's `_converted`), merged after `doc` so neither
   // a default nor a carried field can override it.
   const kept = Object.fromEntries([...carried].map(f => [f, guarded.has(f) ? guardCarry(doc, f) : `$${f}`]));
   return [{ $replaceWith: { $mergeObjects: [{ $literal: defaults }, kept, { $literal: doc }, { $literal: own }, { $literal: { deliveredBy } }, { $literal: landing }] } }];
+}
+
+/** The converted quantities (`_converted`, Q-992) of each arriving typed record, by id, under this instance's meta: none for a record with none. */
+function convertedOfArrivals(meta: SpaceMeta | undefined, family: BrainCollection, docs: readonly Doc[]): Map<string, Record<string, unknown>> {
+  const out = new Map<string, Record<string, unknown>>();
+  const kind = kindOfCollection(family);
+  if (kind === undefined) return out;
+  for (const d of docs) {
+    const converted = convertedOf(meta, kind, d);
+    if (converted) out.set(d._id, { [CONVERTED]: converted });
+  }
+  return out;
 }
 
 /**
@@ -555,6 +568,9 @@ export async function writeArrivals(
   // nothing would write it later. A file's text depends on fields the arrival does not carry, so a file's is written after the merge
   // (`embedArrivedFiles`).
   const ownText = await suppressedTexts(spaceId, family, recordType, toWrite.filter(d => suppressed.has(d._id)));
+  // Each typed record's quantities in THIS instance's usual units, by its own table (Q-992): computed here from what arrived, never the sender's
+  // (`prepared()` dropped it) and never the stored copy's (`carriedFields` keeps none), so a replace that changed the weight is stored with its own.
+  const ownConverted = fillOnly ? new Map<string, Record<string, unknown>>() : convertedOfArrivals(meta, family, toWrite);
   // A restore tells the operator what it removes: read BEFORE the write, which replaces the rows. A count is a diagnostic, so a read
   // that fails leaves it unsaid and never fails the restore (the writes below fail, and say so, if the store is not answering).
   const removable = family === 'files' && restore
@@ -573,7 +589,8 @@ export async function writeArrivals(
     const carried = carriedFields({ restore, suppressed: quiet });
     // A write guard (`_functionalGuard`, an edge's) crosses only while `from` and `label` are the stored ones: carry-if-unchanged.
     const guarded = new Set([...carried].filter(f => WRITE_GUARD_FIELDS.has(f)));
-    return replacementFor(d, stamps, carried, stampOfArrival({ restore, doc: d, deliveredBy: deliveredByOf(d) }), landing, guarded, ownText.get(d._id));
+    return replacementFor(d, stamps, carried, stampOfArrival({ restore, doc: d, deliveredBy: deliveredByOf(d) }), landing, guarded,
+      { ...ownText.get(d._id), ...ownConverted.get(d._id) });
   };
   // The landing each document's update holds by reference: a stand-in while the page is measured, the chunk's own positions once its
   // `withLandingStamp` has taken them (set in place, below), so the memo below is still the only place an update is built.

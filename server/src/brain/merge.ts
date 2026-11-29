@@ -33,6 +33,7 @@ import { validateEdge } from '../spaces/schema-validation.js';
 import type { ResolvedEdgeEnds } from '../spaces/schema-validation.js';
 import { validateEntity, getSpaceMeta, applyValidation, type SchemaViolation } from '../spaces/schema-validation.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp, type MetaForWrite, type SchemaCheckOutcome } from '../spaces/schema-stamp.js';
+import { convertedOpOfUpdate, foldConvertedOp } from './converted-values.js';
 import { classifyMergedEntity, countSchemaRefusal, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { recordViewOf } from './record-view.js';
 import { emitWebhookEvent } from '../webhooks/dispatcher.js';
@@ -918,6 +919,8 @@ async function relinkAndAbsorb(
   // The schema stamp: only when the survivor this transaction read is the one `executeMerge` judged (DI-4), unstamped otherwise.
   const stamp = stampOpIfUnmoved(survivorVersion!, survivor.seq ?? null, write, check);
   foldStampOp(stamp, set, unset);
+  // The converted quantities (Q-992) of the merged survivor, from the pair the merge was judged with, in the same write.
+  foldConvertedOp(convertedOpOfUpdate(write, 'entity', survivor, set, unset), set, unset);
   const seq = await withLandingStamp(spaceId, [localRow(survivorVersion!.version)], async ([patch]) => {
     await entityColl.updateOne(asFilter<EntityDoc>({ _id: survivor._id }), asUpdate<EntityDoc>({ $set: { ...set, ...patch! }, ...(Object.keys(unset).length > 0 ? { $unset: unset } : {}) }), { session });
     return patch!.seq;

@@ -2879,6 +2879,7 @@
   "violation.code.reference_not_found.many": "verweist auf {{count}} Datensätze, die es im Space „{{space}}“ nicht gibt: {{ids}}",
   "violation.code.reference_not_found.other": "verweist auf {{count}} Datensätze, die es im Space „{{space}}“ nicht gibt: {{ids}}",
   "violation.code.conversion_error": "die Konvertierung ist fehlgeschlagen ({{errorKind}})",
+  "violation.code.unit_not_convertible": "die Einheit \"{{unit}}\" von {{property}} lässt sich nicht in {{usualUnit}} umrechnen",
   "violation.valueType.string": "ein Text",
   "violation.valueType.number": "eine Zahl",
   "violation.valueType.boolean": "wahr oder falsch",

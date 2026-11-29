@@ -236,6 +236,11 @@ export async function startConfiguredInstanceServices(): Promise<void> {
   const { sweepEverySpaceAtBoot } = await import('./brain/suppression-sweep.js');
   afterListening(() => { void sweepEverySpaceAtBoot().catch(err => log.warn('Boot suppression sweep stopped:', err)); });
 
+  // The converted quantities (Q-992) of every space whose marks or UCUM table changed while it was down: local state only, once the server listens,
+  // one space at a time; the sync cycle and the meta-update door run the same pass for a change that lands while it runs.
+  const { restampConvertedAtBoot } = await import('./brain/converted-sweep.js');
+  afterListening(() => { void restampConvertedAtBoot().catch(err => log.warn('Boot converted-value sweep stopped:', err)); });
+
   // Reindex runs this instance had when it stopped: here, beside the worker that rebuilds their records, because
   // every configured start runs this function — a first run included — where the database phase can be skipped.
   const { resumeReindexRuns } = await import('./brain/reindex.js');

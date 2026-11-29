@@ -36,6 +36,7 @@ import { storedEdgeKind, foldEdgeKinds, edgeEndpointKind, missingRefsRefusal } f
 import { resolveEdgeEndpointNames } from '../edge-endpoint-names.js';
 import type { EdgeDoc, SpaceMeta } from '../../config/types.js';
 import { readMetaForWrite, stampOp, stampSetOf, stampUnsetOf, type MetaForWrite } from '../../spaces/schema-stamp.js';
+import { convertedOp, foldConvertedOp } from '../converted-values.js';
 import type { RefKind } from '../../config/types-knowledge.js';
 import { yieldToEventLoop } from '../../util/yield-to-event-loop.js';
 import { ReadSet, type ForkRows, type ReadWant, type Triplet } from './read-set.js';
@@ -450,6 +451,8 @@ export async function planEdge(spaceId: string, input: EdgeInput, view: ReadSet,
     foldEdgeKinds({ fromKind: opts?.fromKind, toKind: opts?.toKind }, $set, $unset);
     applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
       { collection: 'edge', existing: existing as unknown as Record<string, unknown> }); // F10
+    // The converted quantities (Q-992) of the edge this converge leaves, from the pair the stamp came from.
+    foldConvertedOp(convertedOp(write, 'edge', convergeResult(existing, $set, $unset)), $set, $unset);
     const result = convergeResult(existing, $set, $unset);
     view.noteWritten('edge', result as unknown as { _id: string }, false);
     return {

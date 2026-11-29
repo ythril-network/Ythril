@@ -207,6 +207,13 @@ export function updateSpace(
    * awaited, and coalesced per space (`sweepAfterMetaWrite`).
    */
   if (updates.meta !== undefined) sweepAfterMetaWrite(spaceId, space.meta);
+  // A new usual unit or mark restamps the converted quantities (Q-992), here for the same reason: no meta write skips it. Not awaited; the pass
+  // never throws, and a space whose marks did not change costs a config read.
+  // Imported when first needed: the sweep reads the config and the walk helpers, which import back into this module (a runtime cycle).
+  if (updates.meta !== undefined) {
+    void import('../brain/converted-sweep.js').then(sweep => sweep.restampConvertedIfStale(spaceId),
+      (err: unknown) => log.error(`The converted-value sweep could not be loaded, so space '${peerText(spaceId)}' was not restamped: ${peerText(err)}`));
+  }
   return space;
 }
 

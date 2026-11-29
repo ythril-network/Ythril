@@ -10,6 +10,7 @@ import { refuseForkEdit, remintForks } from './forks.js';
 import { classifyEdgeUpsertAgainst, recordAfterPatch, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { applyExpiryToUpdate } from './ttl.js';
 import { readMetaForWrite, stampOp, stampOpIfUnmoved, stampSetOf, stampUnsetOf, foldStampOp, carryStamp } from '../spaces/schema-stamp.js';
+import { convertedOpOfUpdate, foldConvertedOp } from './converted-values.js';
 import { applyDeleteFields, reflectDeleteFields, setUnlessDeleted, DELETABLE_FIELDS } from './delete-fields.js';
 import { mergePropertiesOrKeep, mergeTagsOrKeep } from './merge-fields.js';
 import { enqueueEmbedJob, retireEmbedJob, EMBED_PRIORITY } from './embed-queue.js';
@@ -247,6 +248,9 @@ export async function updateEdgeById(
 
   applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
     { collection: 'edge', existing: existing as unknown as Record<string, unknown> }); // F10
+  // The converted quantities (Q-992) of the edge the check validated, under its final label, from the same pair: in `$set` for the in-place
+  // write and in what the re-key carries (`alsoSet`, which `rekeyEdges` writes onto the moved row), or in `$unset` (its `alsoUnset`).
+  foldConvertedOp(convertedOpOfUpdate(write, 'edge', existing, $set, $unset), $set, $unset);
 
   /*
    * A LABEL CHANGE IS AN IDENTITY CHANGE, so the edge moves onto the id its identity derives.

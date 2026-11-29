@@ -64,6 +64,7 @@ export const SCHEMA_VIOLATION_CODES = {
   link_target_removed: { params: ['entityId'], standard: 'product: a warning, not a refusal: the entity was deleted while the record was written, so the link to it was not kept' },
   reference_not_found: { params: ['refField', 'refKind', 'space', 'ids'], standard: 'product: with `strictLinkage`, an edge end names a record the space does not hold' },
   conversion_error: { params: ['errorKind'], standard: 'product: only on an unconverted item: the rewrite failed for a reason no other class names, by the error\'s kind and never its words' },
+  unit_not_convertible: { params: ['property', 'unit', 'usualUnit'], standard: 'UCUM (case-sensitive codes): the quantity\'s `<property>@unit` is no UCUM code this instance reads, or not of the usual unit\'s kind, so it has no value in `usualUnit`; listed by the schema dry run (Q-992)' },
 } as const;
 
 export type SchemaViolationCode = keyof typeof SCHEMA_VIOLATION_CODES;
@@ -95,6 +96,7 @@ export interface SchemaViolationParamsByCode {
   link_target_removed: { entityId: string };
   reference_not_found: { refField: string; refKind: RefKind; space: string; ids: string[] };
   conversion_error: { errorKind: string };
+  unit_not_convertible: { property: string; unit: string; usualUnit: string };
 }
 
 /** A params object as a row carries it on the wire: flat, plain values. */
@@ -207,6 +209,7 @@ const WORDS: { readonly [C in SchemaViolationCode]: (p: SchemaViolationParamsByC
   link_target_removed: (p) => `${LINK_TARGET_REMOVED}: the entity '${p.entityId}' was deleted while this record was written, so the link to it was not kept; the record itself is written.`,
   reference_not_found: (p) => missingReferencesText(p.refField, p.refKind, p.space, p.ids),
   conversion_error: (p) => p.errorKind,
+  unit_not_convertible: (p) => `${p.property}@unit "${p.unit}" does not convert to ${p.usualUnit}`,
 };
 
 /** Where a row points (`field`, and the `value` found there) and the marks only some rows carry. */

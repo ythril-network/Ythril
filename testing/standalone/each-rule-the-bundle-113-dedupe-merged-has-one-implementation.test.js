@@ -126,7 +126,7 @@ describe('the live config entry of a space is changed and saved in one place', (
   it('every write of a local-bookkeeping key of the entry is inside changeSpaceEntries, and no caller of it saves the config itself', () => {
     const callers = [...new Set(callersOf('changeSpaceEntries').map(f => f.file))];
     assert.ok(callers.length >= 2, `${callers.length} sources call changeSpaceEntries: the scan reads none`);
-    const BOOKKEEPING = /\.(?:deliveredByBackfilled|leakedRowScan)\s*=(?!=)/g;
+    const BOOKKEEPING = /\.(?:deliveredByBackfilled|leakedRowScan|convertedKey)\s*=(?!=)/g;
     for (const file of SOURCES.filter(f => f !== 'server/src/config/types.ts')) {
       const text = textOf(file);
       for (const m of text.matchAll(BOOKKEEPING)) {

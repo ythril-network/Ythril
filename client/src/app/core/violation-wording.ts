@@ -61,6 +61,7 @@ export const VIOLATION_PARAMS = {
   link_target_removed: { entityId: 'text' },
   reference_not_found: { refField: 'text', refKind: ['entity', 'fact', 'chrono', 'file'], space: 'text', ids: 'list' },
   conversion_error: { errorKind: 'text' },
+  unit_not_convertible: { property: 'text', unit: 'text', usualUnit: 'text' },
 } as const satisfies Record<string, Readonly<Record<string, ParamShape>>>;
 
 type Code = keyof typeof VIOLATION_PARAMS;
@@ -194,6 +195,7 @@ function sentenceOf(w: Wording, code: Code, p: Params): { key: string; text: str
       return { key: 'violation.code.reference_not_found', text: w.count('violation.code.reference_not_found', w.total(ids), { space: text(p, 'space'), ids: w.list(ids) }) };
     }
     case 'conversion_error': return { key: 'violation.code.conversion_error', text: w.say('violation.code.conversion_error', { errorKind: text(p, 'errorKind') }) };
+    case 'unit_not_convertible': return { key: 'violation.code.unit_not_convertible', text: w.say('violation.code.unit_not_convertible', { property: text(p, 'property'), unit: text(p, 'unit'), usualUnit: text(p, 'usualUnit') }) };
   }
 }
 

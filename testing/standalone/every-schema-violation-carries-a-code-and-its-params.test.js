@@ -39,6 +39,7 @@ const { REDOS_REFUSAL } = await import(`${DIST}util/redos.js`);
 const { peerText, NAME_QUOTED } = await import(`${DIST}util/log.js`);
 /** The table's module: absent before the change, and every case then fails on its first row without a code. */
 const codes = await import(`${DIST}spaces/schema-violation-codes.js`).catch(() => ({}));
+const convertedValues = await import(`${DIST}brain/converted-values.js`).catch(() => ({}));
 const TABLE = codes.SCHEMA_VIOLATION_CODES ?? {};
 const textOf = codes.schemaViolationText ?? (() => { throw new Error('schemaViolationText is not exported'); });
 
@@ -143,6 +144,13 @@ const CASES = [
       reason: '`from` references 1 entity ID that does not exist in space \'s1\': "id-1". Create the record first, then link it — the write was refused rather than stored with a dead link.' } },
   { name: 'a record a conversion could not rewrite', rows: () => (codes.schemaViolation ? [codes.schemaViolation('conversion_error', { errorKind: 'TypeError' }, { field: '', value: undefined })] : []),
     want: { field: '', code: 'conversion_error', params: { errorKind: 'TypeError' }, reason: 'TypeError' } },
+  { name: 'a quantity whose unit has no value in its usual unit (the schema dry run, Q-992)',
+    rows: () => {
+      const cv = convertedValues;
+      const meta = { typeSchemas: { entity: { Box: { propertySchemas: { weight: { type: 'number', carries: { kind: 'quantity', unit: 'kg' } } } } } } };
+      return !cv.quantitiesNotConverted ? [] : cv.quantitiesNotConverted(meta, 'entity', { type: 'Box', properties: { weight: 3, 'weight@unit': 'm' } });
+    },
+    want: { field: 'properties.weight@unit', code: 'unit_not_convertible', params: { property: 'weight', unit: 'm', usualUnit: 'kg' }, reason: 'weight@unit "m" does not convert to kg' } },
 ];
 
 const isPlain = (v) => ['string', 'number', 'boolean'].includes(typeof v) || (Array.isArray(v) && v.every(x => typeof x === 'string'));
