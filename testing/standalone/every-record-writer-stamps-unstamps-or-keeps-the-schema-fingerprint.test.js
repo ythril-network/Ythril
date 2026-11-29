@@ -131,6 +131,9 @@ const KEEP = {
   ...keep('a fork re-mint or an orphan resolve copies the stored row as it is, stamp or none', [
     'brain/forks.ts:remintForks', 'brain/forks.ts:resolveOrphan',
   ]),
+  ...keep('writes `_converted` alone (a local-only value, restamped when the meta or the unit table changes): the body and the stamp stay as they are', [
+    'brain/converted-sweep.ts:restampReadRows',
+  ]),
   ...keep('writes derived local fields (a vector, matchedText, embedding state): no schema reads them', [
     'brain/suppression-sweep.ts:sweepSuppressedVectors', 'files/derived-fields.ts:writeDerivedFields',
   ]),

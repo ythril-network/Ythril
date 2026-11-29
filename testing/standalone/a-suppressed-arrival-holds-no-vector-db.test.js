@@ -77,6 +77,9 @@ const LOCAL_VALUES = {
   // Q-624 (design rev 4 section 9a): a decision owed here, the fifth local-only class: who resolved this fork elsewhere behind a tombstone this
   // instance declined. A literal entry in the mark's own shape; the field SET is still the module's.
   _resolvedElsewhere: [{ by: 'instance-that-resolved-it', at: '2026-10-25T00:00:00.000Z', seq: 4, proven: true }],
+  // Q-992: each quantity of a typed record in THIS instance's usual unit. An arrival never carries the stored copy's: it computes its own from what
+  // arrived (these fixture records are untyped, so it computes none), so a stale value cannot outlive a replace that changed the quantity (`CONVERTED`).
+  _converted: { weight: 0.3 },
 };
 /**
  * The local-only fields that exist on ONE family only: a write guard is an edge's marker, and a fact or an entity has no
@@ -91,6 +94,8 @@ const GUARD_FIELD = '_functionalGuard';
 const BY_THE_ARRIVAL = new Set(['deliveredBy']);
 /** The ones a landing stamps afresh (`isLandingStamped`, read from the module in `before`): the position taken for the arriving version, and not written here. */
 let LANDED = () => false;
+/** The converted class (Q-992), read from the module in `before`: the arrival writes its own value, so the stored copy's is gone, not kept. */
+let CONVERTED = new Set();
 const KIND = { facts: 'fact', entities: 'entity', edges: 'edge', chrono: 'chrono', filemeta: 'filemeta' };
 
 let door, importMod, families, TYPE_FIELD, LOCAL_ONLY;
@@ -156,6 +161,7 @@ describe('a suppressed arrival holds no vector (Q-230)', { skip }, () => {
     const localOnly = await import('../../server/dist/sync/local-only-fields.js');
     LOCAL_ONLY = localOnly.LOCAL_ONLY_FIELDS;
     LANDED = localOnly.isLandingStamped;
+    CONVERTED = localOnly.CONVERTED_FIELDS;
   });
   after(async () => { await door?.close(); });
 
@@ -212,8 +218,10 @@ describe('a suppressed arrival holds no vector (Q-230)', { skip }, () => {
         await deliver(via, fam, OPEN, arriving(fam, OPEN, id, 6, 'none'));
         const after = await door.coll(OPEN, fam.collection).findOne({ _id: id });
         if (after?.seq !== 6) { wrong.push(`${fam.key}: fixture check — the arrival did not land`); continue; }
-        const lost = [...LOCAL_ONLY].filter(f => heldBy(fam, f) && !BY_THE_ARRIVAL.has(f) && !LANDED(f) && !isDeepStrictEqual(after[f], LOCAL_VALUES[f]));
+        const lost = [...LOCAL_ONLY].filter(f => heldBy(fam, f) && !BY_THE_ARRIVAL.has(f) && !LANDED(f) && !CONVERTED.has(f) && !isDeepStrictEqual(after[f], LOCAL_VALUES[f]));
         if (lost.length) wrong.push(`${fam.key}: lost ${lost.join(', ')}`);
+        // The converted value is not carried: the stored copy's must not survive the arrival.
+        for (const f of CONVERTED) if (isDeepStrictEqual(after[f], LOCAL_VALUES[f])) wrong.push(`${fam.key}: kept the stored copy's ${f}`);
         // What it landed instead: a position taken for the version that arrived, above the stored copy's, and no claim that this instance wrote it.
         if (!(typeof after.pos === 'number' && after.pos > LOCAL_VALUES.pos) || after.posAtSeq !== 6 || 'writtenHere' in after) {
           wrong.push(`${fam.key}: the arrival did not land afresh (pos ${after.pos}, posAtSeq ${after.posAtSeq}, writtenHere ${after.writtenHere})`);

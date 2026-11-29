@@ -67,6 +67,8 @@ const LOCAL_VALUE = {
   // Q-624 (design rev 4 section 9a): a decision owed here, the fifth local-only class: who resolved this fork elsewhere behind a tombstone this
   // instance declined. A literal entry in the mark's own shape; the field SET is still the module's.
   _resolvedElsewhere: [{ by: 'instance-that-resolved-it', at: '2026-10-25T00:00:00.000Z', seq: 4, proven: true }],
+  // Q-992: each quantity of a typed record in THIS instance's usual unit, by this instance's table (a peer's would be in its own): never sent.
+  _converted: { weight: 0.3 },
 };
 
 /** Store records as this instance's own writes would, so the engine's push cycle offers them. */
