@@ -36,8 +36,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Schema package:** reads companion keys (`label@de`) and language tags and converts UCUM units exactly (`./companions`, `./units`).
-- **Schema:** `carries` marks a property as multilingual text or a UCUM quantity, kept by the RDF schema export; quantities are kept locally in the usual unit.
 - **Operations:** `ythril_embed_jobs{lane,status}` and `ythril_embed_job_claim_age_seconds{lane}` show whether writes wait behind a reindex.
 - **Operations:** every answer carries `Server-Timing` per phase, one refused before routing (a body that is not JSON, one over the size limit) too; MCP tool results carry it in `_meta` under `ythril/server-timing`.
 - **Operations:** new metrics `ythril_cache_lookups_total{cache,result}` and `ythril_cache_entries{cache}` count the lookups and entries of the recall, SPARQL planning-count and RDF schema caches.
@@ -57,13 +55,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Schema:** `reason` on the unconverted list and its bulk dismissal takes one reason or a list of them (REST `reason=a,b` or repeated; MCP a string or an array); `expect` counts over all of them.
 - **Schema:** the unconverted list takes `status=all` (open and dismissed together, newest first, each row saying its `status`) and answers `counts.openBy`: the open items of the space by kind, type and reason, on REST and MCP.
 - **Schema:** metrics `ythril_schema_convert_records_total` and `ythril_schema_convert_runs_in_progress`; audit events `schema.convert.start`, `schema.convert.run`, `unconverted.list`, `unconverted.dismiss` and `unconverted.dismiss_shown`.
+- **Schema:** `carries` marks a property as multilingual text or a UCUM quantity, kept by the RDF schema export; the schema package reads companion keys (`label@de`) and tags and converts UCUM units exactly (`./companions`, `./units`).
 - **Import/export:** an admin space export carries `schemaSnapshots`, `{ fp, text, links }` for each schema version its records use and each one those link; one too large for an importer is left out, counted `schemaSnapshotsOmitted`.
 - **Import/export:** an import keeps each verified schema version, after its records, and skips one that is not, answering `schemaSnapshots: { landed, held, refused }`; its audit row counts them.
 - **Records:** a record carries `schemaFingerprint`, the schema it conformed to when written or arrived here: a conforming write stamps it; a non-conforming update, a redaction, a relink or an edge end's type change removes it. Recall hits omit it.
 - **Records:** `schemaVersion` on `POST /api/filter` and MCP `filter` finds records by version: `current`, a fingerprint, `unversioned`, or `older` with `schemaChanged`; `schemaVersion.members` counts matches whose version is not held or classifiable.
 - **Sync:** a record's `schemaFingerprint` travels with it on push, pull and import as its writer sent it; a value that is not a 64-character lowercase hex fingerprint is read as absent (stored without a stamp, never refused).
-- **Sync:** `GET /api/sync/schema-snapshot`: a member fetches a schema version it lacks from the member that sent the stamped record; one built from a network the asker is not in answers `409 not_shared`.
-- **Sync:** metric `ythril_schema_snapshot_total`, with outcomes `removed` (the sweep), `imported` and `import_refused` (an admin import) beside the fetch's; audit event `file.retired_schema_file.sweep`.
+- **Sync:** `GET /api/sync/schema-snapshot`: a member fetches a schema version it lacks from the member that sent the stamped record; one built from a network the asker is not in answers `409 not_shared`; metric `ythril_schema_snapshot_total`, with outcomes `removed` (the sweep), `imported` and `import_refused` (an admin import) beside the fetch's; audit event `file.retired_schema_file.sweep`.
 - **Sync:** a schema version every member that may hold it answered `unknown_fingerprint` for six rounds in a row is no longer asked for, said once in a warn line, until a record carrying it arrives from another member.
 - **Sync:** a schema vote carries its conversion steps, signed by the proposer, and shows them on the vote list before the cast; a member applies them only when the signature and the round agree, else it takes the schema and converts nothing.
 - **Sync:** a conversion a save or a vote started asks each peer it pulls from for one sync first; a copy another member already converted arrives converted and is not rewritten again.
