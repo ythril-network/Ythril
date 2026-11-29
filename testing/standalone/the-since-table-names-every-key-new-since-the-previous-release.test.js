@@ -11,6 +11,8 @@
  *
  *  - every top-level key this build's `SpaceMetaBody` accepts and `v5.6.10`'s did not is a row of `NEW_META_KEYS`, and the other way round;
  *  - every field this build's inline type schema accepts and the previous one did not is a row of `NEW_TYPE_FIELDS`;
+ *  - every field this build's property schema accepts and the previous one did not is a row of `NEW_PROPERTY_FIELDS` (Q-991: the property
+ *    `iri` of Q-748 had reached older members unlisted, as `carries` would have);
  *  - a row of either table names a key the previous release REFUSES (a row for a key it reads warns about nothing), and a `since` that
  *    parses as a version above the previous release and not above this build's next minor.
  *
@@ -44,12 +46,13 @@ function whatTheTableGetsWrong({ before, now, table }) {
 }
 
 describe(`the since-tables against the previous release (${PREDECESSOR_TAG})`, { skip }, () => {
-  let loaded, oldMetaKeys, newMetaKeys, oldTypeFields, newTypeFields, NEW_META_KEYS, NEW_TYPE_FIELDS, comparePeerVersions;
+  let loaded, oldMetaKeys, newMetaKeys, oldTypeFields, newTypeFields, oldPropertyFields, newPropertyFields;
+  let NEW_META_KEYS, NEW_TYPE_FIELDS, NEW_PROPERTY_FIELDS, comparePeerVersions;
   before(async () => {
     loaded = await loadRelease([BODY]);
     const oldBody = loaded.modules[BODY];
     const newBody = await import('../../server/dist/spaces/body-schemas.js');
-    ({ NEW_META_KEYS, NEW_TYPE_FIELDS } = await import('../../server/dist/sync/meta-skew.js'));
+    ({ NEW_META_KEYS, NEW_TYPE_FIELDS, NEW_PROPERTY_FIELDS } = await import('../../server/dist/sync/meta-skew.js'));
     ({ comparePeerVersions } = await import('../../server/dist/sync/peer-floor.js'));
     oldMetaKeys = Object.keys(oldBody.SpaceMetaBody.shape);
     newMetaKeys = Object.keys(newBody.SpaceMetaBody.shape);
@@ -58,12 +61,18 @@ describe(`the since-tables against the previous release (${PREDECESSOR_TAG})`, {
     assert.ok(oldInline, 'the previous release\'s inline type schema was not found among its TypeSchemaZ options');
     oldTypeFields = Object.keys(oldInline.shape);
     newTypeFields = Object.keys(newBody.InlineTypeSchemaZ.shape);
+    // A property schema is a refined strict object in both builds: its keys are read through the refinement when there is one.
+    const shapeOf = (zod) => zod?.shape ?? zod?.def?.schema?.shape ?? zod?.def?.in?.shape;
+    oldPropertyFields = Object.keys(shapeOf(oldBody.PropertySchemaZ) ?? {});
+    newPropertyFields = Object.keys(shapeOf(newBody.PropertySchemaZ) ?? {});
   });
   after(() => loaded?.cleanup());
 
   it('the premise: both bodies were read, and this build accepts at least what the previous one did', () => {
     assert.ok(oldMetaKeys.length >= 7 && newMetaKeys.length > oldMetaKeys.length, `old ${oldMetaKeys.length} keys, new ${newMetaKeys.length}`);
     assert.ok(oldTypeFields.length >= 7, `only ${oldTypeFields.length} type fields read at ${PREDECESSOR_TAG}`);
+    assert.ok(oldPropertyFields.length >= 9, `only ${oldPropertyFields.length} property fields read at ${PREDECESSOR_TAG}`);
+    assert.deepEqual(oldPropertyFields.filter(k => !newPropertyFields.includes(k)), [], 'a property field the previous release accepts is gone from this build');
     assert.deepEqual(oldMetaKeys.filter(k => !newMetaKeys.includes(k)), [], 'a meta key the previous release accepts is gone from this build');
   });
 
@@ -75,8 +84,13 @@ describe(`the since-tables against the previous release (${PREDECESSOR_TAG})`, {
     assert.deepEqual(whatTheTableGetsWrong({ before: oldTypeFields, now: newTypeFields, table: NEW_TYPE_FIELDS }), { missing: [], stale: [] });
   });
 
+  it('every property field new since the previous release is a row of NEW_PROPERTY_FIELDS, and no row is for a field it already read', () => {
+    assert.ok(NEW_PROPERTY_FIELDS, 'meta-skew.js exports no NEW_PROPERTY_FIELDS: a property field is never warned about');
+    assert.deepEqual(whatTheTableGetsWrong({ before: oldPropertyFields, now: newPropertyFields, table: NEW_PROPERTY_FIELDS }), { missing: [], stale: [] });
+  });
+
   it('every row names a release above the previous one: a row that says "already read" would warn about nothing', () => {
-    for (const [key, since] of [...Object.entries(NEW_META_KEYS), ...Object.entries(NEW_TYPE_FIELDS)]) {
+    for (const [key, since] of [...Object.entries(NEW_META_KEYS), ...Object.entries(NEW_TYPE_FIELDS), ...Object.entries(NEW_PROPERTY_FIELDS ?? {})]) {
       assert.ok(comparePeerVersions(since, PREDECESSOR_TAG.replace(/^v/, '')) > 0, `${key}: ${since} is not above ${PREDECESSOR_TAG}`);
     }
   });
