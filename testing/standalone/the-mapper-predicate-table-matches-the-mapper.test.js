@@ -35,7 +35,7 @@ const meta = rdfMeta(SPACE, {
   },
 });
 const AUTHOR = { instanceId: 'inst-1', instanceLabel: 'Instance one' };
-const COMMON = { createdAt: '2026-01-02T03:04:05.000Z', updatedAt: '2026-01-03T03:04:05.000Z', tags: ['a', 'b'], description: 'words', author: AUTHOR, superseded: true, schemaFingerprint: 'fp-1' };
+const COMMON = { createdAt: '2026-01-02T03:04:05.000Z', updatedAt: '2026-01-03T03:04:05.000Z', tags: ['a', 'b'], description: 'words', author: AUTHOR, superseded: true, schemaFingerprint: 'fp-1', sourceAddresses: ['http://source.example.org/record'] };
 
 const DOCS = {
   entity: [{ _id: 'e1', name: 'Ada', type: 'Person', properties: { age: 36 }, ...COMMON }, { _id: 'e2', name: 'Untyped one', ...COMMON }],

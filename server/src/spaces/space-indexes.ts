@@ -167,6 +167,16 @@ const TTL_INDEXES: readonly SpaceIndex[] = [
   ...STAMPED_COLLECTIONS.map((part): SpaceIndex => ({
     part, keys: { [stampTypeFieldOf(part)]: 1, _id: 1 }, options: { name: SCHEMA_CONVERT_INDEX }, policy: 'report', bootSafe: false, sweep: true,
   })),
+  /*
+   * The source addresses (Q-967, `rdf/source-address.ts` `holdersOf`): the import, the SPARQL doors and `/ld/?sourceAddress=` ask which records
+   * hold an address. Multikey, PARTIAL on the field's presence (only imported records carry it), NOT unique: two peers that each imported a file
+   * sync two holders, and a unique index would fail that arrival's write (the readers and writers say so instead). `report`: a space without it
+   * answers by a scan, slow and correct.
+   */
+  ...STAMPED_COLLECTIONS.map((part): SpaceIndex => ({
+    part, keys: { sourceAddresses: 1 }, options: { name: 'source_addresses', partialFilterExpression: { sourceAddresses: { $exists: true } } },
+    policy: 'report', bootSafe: false, sweep: true,
+  })),
 ];
 
 /** The `(pos, _id)` index of one collection the position stream covers: see the comment where {@link SPACE_INDEXES} spreads it. */

@@ -18,7 +18,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'url';
-import { INSTANCES, req, patch, get, createTestSpace, mirroredNetwork, syncUntil } from './helpers.js';
+import { INSTANCES, req, patch, get, createTestSpace, mirroredNetwork, syncUntil, readCollection } from './helpers.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CONFIGS = path.join(__dirname, 'configs');
@@ -28,8 +28,8 @@ const SOURCE = 'http://bsbm.example.org/instances/Product1';
 let tokenA, tokenB, space, network;
 
 const rootOn = async (base, token, id) => (await get(base, token, `/api/sync/merkle?spaceId=${encodeURIComponent(id)}`)).body?.root;
-const entitiesOn = async (base, token, id) => (await get(base, token, `/api/brain/spaces/${encodeURIComponent(id)}/entities?limit=50`)).body;
-const listOf = (body) => (Array.isArray(body) ? body : body?.entities ?? body?.items ?? body?.results ?? []);
+const entitiesOn = async (base, token, id) => (await readCollection(base, token, id, 'entities', { filter: { name: 'Alpha' }, limit: 5 })).results ?? [];
+const listOf = (rows) => rows;
 
 before(async () => {
   tokenA = fs.readFileSync(path.join(CONFIGS, 'a', 'token.txt'), 'utf8').trim();

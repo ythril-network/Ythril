@@ -38,9 +38,10 @@ describe('two records of one source address (real routes, real MongoDB)', { skip
   it('an import naming an address two records hold refuses that subject, naming both records', async () => {
     const v = `${baseOf(S)}vocab/`;
     const r = await d.importRest(writer.key, S, `<${P1}> a <${v}entity/product> ; <${RDFS}label> "Alpha again" .\n`);
-    assert.equal(r.status, 200, r.text.slice(0, 500));
-    const reason = (r.body.reasons ?? []).find(x => x.code === 'source-address-held-twice');
-    assert.ok(reason, `the subject is refused by its own code: ${JSON.stringify(r.body.reasons).slice(0, 500)}`);
+    const report = r.body?.report ?? r.body;
+    const reason = (report?.reasons ?? []).find(x => x.code === 'source-address-held-twice');
+    assert.ok(reason, `the subject is refused by its own code: ${r.status} ${JSON.stringify(report?.reasons).slice(0, 500)}`);
+    assert.equal(r.status, 409, 'a refused subject refuses the import whole');
     assert.equal(reason.outcome, 'refused');
     assert.deepEqual([...reason.records].sort(), ['5b0a3c1e-0000-4000-8000-000000000001', '5b0a3c1e-0000-4000-8000-000000000002'], 'the refusal names both holders');
     assert.equal(await d.col(d.spaceCollection(S, 'entities')).countDocuments({ name: 'Alpha again' }), 0, 'no third record');
@@ -50,7 +51,8 @@ describe('two records of one source address (real routes, real MongoDB)', { skip
     const both = await select(d, writer.key, S, `SELECT ?l WHERE { <${P1}> <${RDFS}label> ?l }`);
     assert.equal(both.status, 200, both.text.slice(0, 300));
     assert.deepEqual(valuesOf(both, 'l'), ['Alpha here', 'Alpha synced']);
-    const neither = await select(d, writer.key, S, `SELECT ?l WHERE { ?p <${RDFS}label> ?l . FILTER (?p != <${P1}>) }`);
+    // Typed as products, so the agent's own label (every record states its author) is not among the answers.
+    const neither = await select(d, writer.key, S, `SELECT ?l WHERE { ?p a <${baseOf(S)}vocab/entity/product> ; <${RDFS}label> ?l . FILTER (?p != <${P1}>) }`);
     assert.deepEqual(valuesOf(neither, 'l'), ['Beta'], '!= excludes both holders');
     const values = await select(d, writer.key, S, `SELECT ?l WHERE { VALUES ?p { <${P1}> } ?p <${RDFS}label> ?l }`);
     assert.deepEqual(valuesOf(values, 'l'), ['Alpha here', 'Alpha synced'], 'a VALUES row expands too');

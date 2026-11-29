@@ -20,7 +20,7 @@ import type { DupeCheckOpts } from '../write-options.js';
 import type { EntityDoc } from '../../config/types.js';
 import type { ReadSet, ReadWant } from './read-set.js';
 import type { WritePlan } from './types.js';
-import { trustFor, mintedWant, mintedRecord, insertIdentity, type PlanTrust } from './trust.js';
+import { trustFor, mintedWant, mintedRecord, insertIdentity, sourceAddressesOnInsert, sourceAddressesOnConverge, type PlanTrust } from './trust.js';
 import { convergeResult, finishInsert, foldRemovals, neighbourAdvisories, vectorBeforeWrite } from './plan-steps.js';
 
 export interface EntityInput {
@@ -117,7 +117,7 @@ export async function planEntity(spaceId: string, input: EntityInput, view: Read
     const stamp = stampOp(write, check);
     // `folded.data` is the merged tags and properties (and a stated description), with the removals applied; `folded.unset` the fields they took away.
     const $set: Record<string, unknown> = {
-      name, type, ...folded.data, updatedAt: now, ...derived.set, ...stampSetOf(stamp),
+      name, type, ...folded.data, updatedAt: now, ...derived.set, ...stampSetOf(stamp), ...sourceAddressesOnConverge(trusted),
     };
     const $unset: Record<string, unknown> = { ...folded.unset, ...derived.unset, ...stampUnsetOf(stamp) };
     applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
@@ -150,7 +150,7 @@ export async function planEntity(spaceId: string, input: EntityInput, view: Read
   // ID IS ID (owner ruling, 2026-08-12): the identity is ours to mint, always (a trusted minted id is the instance's own).
   const doc: EntityDoc = {
     _id: insertIdentity(trusted), spaceId, name, type, tags, properties: merged.properties, author: authorRef(),
-    createdAt: now, updatedAt: now, seq: 0, ...derived.set,
+    createdAt: now, updatedAt: now, seq: 0, ...derived.set, ...sourceAddressesOnInsert(trusted),
   };
   if (description !== undefined) doc.description = description;
   // `typed` is what makes the SCHEMA tier reachable for retention.

@@ -229,9 +229,12 @@ function mapperFinds(predicate: string, o: PatternSlot, row: readonly RdfRecordK
       // Facts and files carry a `tags` index; the other kinds walk.
       return row.map(kind => (kind === 'fact' || kind === 'file' ? find(kind, { tags: o.value }) : { kind, filter: {}, walk: true }));
     }
+    // `?r owl:sameAs <X>` (Q-967): the records holding X as a source address, an indexed find per kind; a literal is no address.
+    case OWL_SAME_AS: return o.termType === 'NamedNode' ? row.map(kind => find(kind, { sourceAddresses: o.value })) : [];
     default: return walk(row);
   }
 }
+const OWL_SAME_AS = 'http://www.w3.org/2002/07/owl#sameAs';
 
 function objectFinds(o: PatternTerm, n: Names): CandidateFind[] {
   if (o.termType === 'Literal') return walk(QUAD_KINDS);

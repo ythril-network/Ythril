@@ -29,6 +29,7 @@
 import { Readable } from 'node:stream';
 import type * as N3 from 'n3';
 import { graphIri } from './term-iri.js';
+import { canonicalSourceAddresses } from './source-address-canonical.js';
 import { rdfMembers } from './rdf-members.js';
 import { createQuadSource, type LostRace, type ReadRecord } from './quad-source.js';
 import { CHANGE_SET_MAX_BYTES, CHANGE_SET_MAX_QUADS, ChangeMeter, ChangeSetStore } from './change-set-store.js';
@@ -152,7 +153,10 @@ export async function evaluateSparqlUpdate(
     // An Update plans on the records and seqs it read (`readRecords`, `lostRace`), so it is evaluated over the records, never the index.
     { deadline: opts.deadline, index: false, ...(opts.signal ? { signal: opts.signal } : {}), ...(opts.maxRecordsRead !== undefined ? { maxRecordsRead: opts.maxRecordsRead } : {}) },
   );
-  const changes = await changeSetOf(checked.algebra, source as unknown as UpdateSource, ownGraph, opts);
+  // The second import door meets a source address as a query does (Q-967): a held address is its record's before the change set is made, so a
+  // removal by it removes the record's statements instead of handing the change set statements whose subject is stored nowhere.
+  const algebra = await canonicalSourceAddresses(checked.algebra, [member], { deadline: opts.deadline });
+  const changes = await changeSetOf(algebra, source as unknown as UpdateSource, ownGraph, opts);
   return {
     changes: {
       ...changes, reads: source.readRecords(), lostRace: source.lostRace(), recordsRead: source.recordsRead(), filesWithheld: source.filesWithheld().length > 0,

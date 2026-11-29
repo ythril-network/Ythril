@@ -293,6 +293,8 @@ describe('the translator holds no second address rule and reads no store', () =>
     const allowed = new Set([
       './term-reverse.js', './literals.js', './ythril-vocabulary.js', './import-reasons.js', './term-iri.js', './schema-from-rdf-drafts.js',
       SCHEMA_PACKAGE_NAME, '../config/types-knowledge.js',
+      // Q-967: the pure half of a record's source addresses (reading the stored list, joining lists, the bound); the store half is source-address.ts.
+      './source-address-values.js',
     ]);
     for (const s of specifiers) assert.ok(allowed.has(s), `quads-to-ops.ts imports ${s}: the translator is pure and asks nothing`);
   });

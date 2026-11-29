@@ -41,7 +41,7 @@ import type { RefKind } from '../../config/types-knowledge.js';
 import { yieldToEventLoop } from '../../util/yield-to-event-loop.js';
 import { ReadSet, type ForkRows, type ReadWant, type Triplet } from './read-set.js';
 import type { WritePlan } from './types.js';
-import { trustFor, type PlanTrust } from './trust.js';
+import { trustFor, sourceAddressesOnInsert, sourceAddressesOnConverge, type PlanTrust } from './trust.js';
 import { convergeResult, finishInsert, foldRemovals, vectorBeforeWrite, type FoldedRemovals } from './plan-steps.js';
 
 export interface EdgeInput {
@@ -444,7 +444,7 @@ export async function planEdge(spaceId: string, input: EdgeInput, view: ReadSet,
     const stamp = stampOp(write, check);
     // `folded.data` is every stated field (tags only when stated, properties merged), with the removals applied: a replacement or a pruned bag
     // is set, a field taken away whole is in `folded.unset`. A tag list nobody stated leaves the stored one unchanged.
-    const $set: Record<string, unknown> = { updatedAt: now, ...folded.data, ...derived.set, ...stampSetOf(stamp) };
+    const $set: Record<string, unknown> = { updatedAt: now, ...folded.data, ...derived.set, ...stampSetOf(stamp), ...sourceAddressesOnConverge(trusted) };
     if (type !== undefined) $set['type'] = type;
     const $unset: Record<string, unknown> = { ...folded.unset, ...derived.unset, ...stampUnsetOf(stamp) };
     // Correcting a kind back to `entity` must UNSET it (`foldEdgeKinds`).
@@ -490,7 +490,7 @@ export async function planEdge(spaceId: string, input: EdgeInput, view: ReadSet,
     // Through the merge rule (Q-994): the keys an insert stores are the canonical ones.
     ...(effectiveProps !== undefined ? { properties: effectiveProps } : {}),
     author: authorRef(),
-    createdAt: now, updatedAt: now, seq: 0,
+    createdAt: now, updatedAt: now, seq: 0, ...sourceAddressesOnInsert(trusted),
     ...(functionalGuard !== undefined ? { [FUNCTIONAL_GUARD]: functionalGuard } : {}),
     ...derived.set,
   };

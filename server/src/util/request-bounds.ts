@@ -165,6 +165,14 @@ export function extractionCountError(extraction: Record<string, unknown>): strin
   return sessionTurnsError(extraction['sessions'], 'the extraction\'s sessions');
 }
 
+/**
+ * How many source addresses one record keeps, and the longest one (Q-967): the addresses its subject had in the RDF files it was imported from
+ * (`rdf/source-address.ts`). Bounds of a replicated field, so the `Incoming*` schemas hold an arriving copy to them as the import holds what it
+ * writes.
+ */
+export const MAX_SOURCE_ADDRESSES = 8;
+export const MAX_SOURCE_ADDRESS_LENGTH = 4096;
+
 /** `tags` checked whole: an array of strings, at most `MAX_TAGS`. */
 export function tagsError(value: unknown, field = 'tags'): string | null {
   if (!Array.isArray(value) || value.some(t => typeof t !== 'string')) return `\`${field}\` must be an array of strings`;

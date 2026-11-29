@@ -8,8 +8,9 @@
  *
  * ## What this spec holds
  *
- * - A file whose subjects are another space's record addresses imports with `source-address-names-a-space-record` recorded and no value kept;
- *   so does an `owl:sameAs` the file states naming such an address.
+ * - A file whose subjects are another space's record addresses imports and keeps no value (that space's export: its addresses are identities
+ *   there, left out without a reason per record); an `owl:sameAs` the file states naming such an address is recorded,
+ *   `source-address-names-a-space-record`, and not kept.
  * - A query naming another space's record address never resolves it into a record that holds it (a value a peer synced in): the resolver drops
  *   every address under a base of this instance before it reads.
  *
@@ -44,9 +45,12 @@ describe('a source address never names a space record (real routes, real MongoDB
     ].join('\n');
     const r = await d.importRest(writer.key, S, turtle);
     assert.equal(r.status, 200, r.text.slice(0, 500));
+    // The owl:sameAs is a statement the file made, so it is answered; the subject under another space's base is that space's own export, whose
+    // addresses are left as identities there, silently (an import of one space's export into another names no reason per record).
     const codes = (r.body.reasons ?? []).filter(x => x.code === 'source-address-names-a-space-record');
-    assert.equal(codes.length, 2, `both are recorded: ${JSON.stringify(r.body.reasons).slice(0, 500)}`);
-    assert.ok(codes.every(x => x.outcome === 'recorded'), 'recorded, never refused');
+    assert.equal(codes.length, 1, `the stated owl:sameAs is recorded: ${JSON.stringify(r.body.reasons).slice(0, 500)}`);
+    assert.equal(codes[0].outcome, 'recorded', 'recorded, never refused');
+    assert.equal(codes[0].statements[0]?.predicate, OWL_SAME_AS, 'the reason names the owl:sameAs statement');
     const borrowed = await d.col(d.spaceCollection(S, 'entities')).findOne({ name: 'Borrowed' });
     assert.ok(borrowed, 'the subject was imported');
     assert.equal(borrowed.sourceAddresses, undefined, 'the other space\'s address is not kept');

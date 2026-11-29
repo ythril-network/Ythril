@@ -67,6 +67,9 @@ export const IMPORT_REASONS = Object.freeze({
   'property-of-another-type': row('property-of-another-type', STRICT, 'The predicate is a property of another type than the subject\'s.'),
   'link-has-no-class': row('link-has-no-class', STRICT, 'A record of this kind cannot link to a record of that kind.'),
   'edge-without-statement': row('edge-without-statement', ALL, 'The edge details state no complete triple of the edge they belong to.'),
+  'source-address-held-twice': row('source-address-held-twice', ALL, 'Two records of this space already hold the subject\'s address as a source address, so it cannot say which one it is; the records are named.'),
+  'source-address-names-a-space-record': row('source-address-names-a-space-record', STRICT, 'The address lies under the base of a space on this instance, so it names a record here and is not kept as a source address.'),
+  'source-addresses-over-bound': row('source-addresses-over-bound', STRICT, 'The record already keeps as many source addresses as it may; the further address is not kept.'),
   ...UPDATE_REASONS,
 } satisfies Record<string, ImportReasonRow>);
 

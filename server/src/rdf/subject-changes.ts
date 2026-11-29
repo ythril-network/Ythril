@@ -58,6 +58,8 @@ import { recordAddressable, recordIri } from './term-iri.js';
 import { recordOfAddress, type AddressNames } from './term-reverse.js';
 
 export interface SubjectChangesContext {
+  /** Why a source address is not kept (Q-967, `QuadsToOpsContext.sourceAddressRefusal`); absent, `owl:sameAs` is not writable. */
+  sourceAddressRefusal?: (address: string) => 'not-an-address' | 'names-a-space-record' | null;
   names: AddressNames;
   /** The space's RESOLVED meta. */
   meta: SpaceMeta;
@@ -95,6 +97,8 @@ const RDF_TYPE = stdIri('rdf', 'type').value;
 const REFERENCES = stdIri('dcterms', 'references').value;
 const RDFS_LABEL = stdIri('rdfs', 'label').value;
 const KEYWORDS = stdIri('schema', 'keywords').value;
+/** A record's source address (Q-967): writable by a change set, `INSERT DATA { <R> owl:sameAs <X> }` adds one and `DELETE DATA` removes it. */
+const OWL_SAME_AS = stdIri('owl', 'sameAs').value;
 const STATEMENT_PREDICATES = new Set(['reifies', 'subject', 'predicate', 'object'].map(l => stdIri('rdf', l).value));
 const XSD_STRING = stdIri('xsd', 'string').value;
 /** Fields the translator reads that are no field of the record a removal can name. */
@@ -275,6 +279,7 @@ class Run {
       const tctx: QuadsToOpsContext = {
         names: this.ctx.names, meta: this.ctx.meta, mode: this.ctx.mode, blankNodes: 'refuse', stored: this.work, minted,
         asserted: this.workAsserted, reified: this.workReified, ...(this.ctx.leaveOut !== undefined ? { leaveOut: this.ctx.leaveOut } : {}),
+        ...(this.ctx.sourceAddressRefusal !== undefined ? { sourceAddressRefusal: this.ctx.sourceAddressRefusal } : {}),
       };
       return quadsToOps(group, tctx);
     } finally {
@@ -414,10 +419,12 @@ class Run {
     const links: Quad[] = [];
     const tags: Quad[] = [];
     const data: Quad[] = [];
+    const sameAsRemoved: Quad[] = [];
     for (const r of removedHeld) {
       if (emptied && ofOwn(r) && ['server-owned', 'derived'].includes(predicateRole(r.predicate.value, g.kind))) this.noop(r);
       else if (g.kind === 'edge' && !ofOwn(r) && relation(r)) statements.push(r);
       else if (!ofOwn(r)) serverOwned.push(r);
+      else if (r.predicate.value === OWL_SAME_AS) sameAsRemoved.push(r);
       else if (r.predicate.value === RDF_TYPE) (settles(r) ? typeRemoved : serverOwned).push(r);
       else if (STATEMENT_PREDICATES.has(r.predicate.value)) statements.push(r);
       else if (r.predicate.value === REFERENCES) links.push(r);
@@ -515,9 +522,14 @@ class Run {
     this.take(links);
     this.take(statements);
     this.take(typeRemoved);
+    this.take(sameAsRemoved);
+    // The source addresses are the target's (the stored ones less the removed plus the stated, read by the translator); an empty list when
+    // every one goes, so the removal replicates. Named only when the change touches them.
+    const changesSources = sameAsRemoved.length > 0 || added.some(q => q.predicate.value === OWL_SAME_AS);
+    const sources = changesSources ? { sourceAddresses: record.sourceAddresses ?? [] } : {};
 
     // Whether the record itself is written: something removed, or something inserted that is no relation another record carries.
-    const written = data.length + tags.length + links.length + typeRemoved.length > 0 || taken.some(q => !relation(q));
+    const written = data.length + tags.length + links.length + typeRemoved.length + sameAsRemoved.length > 0 || taken.some(q => !relation(q));
     if (!written) return [...extra];
 
     const fields: Record<string, unknown> = {};
@@ -540,7 +552,7 @@ class Run {
     }
     const wanted = 'links' in record ? record.links : {};
     for (const [k, ids] of Object.entries(wanted)) if (isRefKind(k) && ids !== undefined) allLinks[k] = [...new Set([...(allLinks[k] ?? []), ...ids])].sort();
-    const base = { op: 'converge' as const, id: g.id, correlation: g.addressKey, graph: g.graph };
+    const base = { op: 'converge' as const, id: g.id, correlation: g.addressKey, graph: g.graph, ...sources };
     const fieldsOut = { ...fields, tags: replaceTags ?? tagsThen, properties: props };
     const extras = {
       ...(unique.length > 0 ? { deleteFields: unique } : {}),

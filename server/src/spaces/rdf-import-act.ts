@@ -100,6 +100,7 @@ import { EdgeReadSets } from '../rdf/import-edge-plan.js';
 import { windowBudgetOf, windowsOf } from '../rdf/import-window.js';
 import { TripletSets, assertRecordsWithinBound, type DigestSet } from '../rdf/import-count.js';
 import { counted } from '../rdf/import-upload.js';
+import { heldWithEnds, isUnresolvedForeign, newSourceResolution, noteForeignNode, resolveForeignSubjects, sourceAddressRefusal, type SourceResolution } from '../rdf/import-sources.js';
 import { defaultSourceBase, graphsWithoutBase, noteGraphs, type GraphsSeen } from '../rdf/import-default-source.js';
 import { validationModeOf } from './validation-mode.js';
 import {
@@ -285,14 +286,17 @@ interface Run {
  * Pass 1: every subject's kind, and an id minted for each new one under it (an address under this space's base whose record is stored keeps
  * its stored id); the triplets the file asserts and reifies.
  */
-async function indexPass(run: TranslateRun): Promise<{ index: ImportIndex; asserted: DigestSet; reified: DigestSet }> {
+async function indexPass(run: TranslateRun): Promise<{ index: ImportIndex; asserted: DigestSet; reified: DigestSet; sources: SourceResolution }> {
   const names = namesByGraph(run.meta, run.options);
   // One meter for the index, the sets and (through the index) the bare edges of pass 2: the room is asked now, when the act runs.
   const index = new ImportIndex({ memoryBytes: knobs.bounds?.memoryBytes });
   const triplets = new TripletSets(index.meter);
+  const sources = newSourceResolution();
   for await (const window of windowsOf(run.groups(), windowSize(), windowBudgetOf(index.meter.room))) {
     const candidates: Array<{ key: string; kind: RecordKind; id: string }> = [];
     const fresh: Array<{ key: string; kind: RecordKind }> = [];
+    // A foreign subject (Q-967) may already be held by a record as its source address (`rdf/import-sources.ts`).
+    const foreign: Array<{ key: string; kind: RecordKind }> = [];
     for (const group of window) {
       if (run.skip?.has(group.key)) continue;
       const n = names(group.graph?.value);
@@ -304,8 +308,9 @@ async function indexPass(run: TranslateRun): Promise<{ index: ImportIndex; asser
       const key = groupSubjectOf(head.subject, n);
       const address = spaceRecordOf(head.subject.kind === 'iri' ? { kind: 'iri', value: key } : head.subject, n);
       if (address && address.kind === kind) candidates.push({ key, kind, id: address.id });
-      else fresh.push({ key, kind });
+      else (isUnresolvedForeign(sources, key, head.subject.kind === 'iri', address) ? foreign : fresh).push({ key, kind });
     }
+    fresh.push(...await resolveForeignSubjects(run.spaceId, foreign, sources, r => index.set(r.key, { kind: r.kind, id: r.id, stored: true })));
     const stored = await loadStoredRecords(run.spaceId, candidates.map(c => ({ kind: c.kind, id: c.id })));
     for (const c of candidates) {
       if (stored.has(recordKey(c.kind, c.id))) index.set(c.key, { kind: c.kind, id: c.id, stored: true });
@@ -313,7 +318,7 @@ async function indexPass(run: TranslateRun): Promise<{ index: ImportIndex; asser
     }
     for (const f of fresh) if (!index.has(f.key)) index.set(f.key, { kind: f.kind, id: uuidv4(), stored: false });
   }
-  return { index, asserted: triplets.asserted, reified: triplets.reified };
+  return { index, asserted: triplets.asserted, reified: triplets.reified, sources };
 }
 
 /**
@@ -330,7 +335,7 @@ function nodesOf(q: Quad): Term[] {
 }
 
 /** Pass 2: every group translated into operations, spooled per kind; reasons and statements not taken counted. */
-async function translatePass(run: TranslateRun, index: ImportIndex, asserted: DigestSet, reified: DigestSet): Promise<void> {
+async function translatePass(run: TranslateRun, index: ImportIndex, asserted: DigestSet, reified: DigestSet, sources: SourceResolution): Promise<void> {
   const names = namesByGraph(run.meta, run.options);
   const minted = new MintedThroughIndex(index);
   await removeOperations(run.folder);
@@ -342,21 +347,25 @@ async function translatePass(run: TranslateRun, index: ImportIndex, asserted: Di
         if (run.skip?.has(g.key)) run.builder.notTaken(run.notAsked?.has(g.key) ? RDF_IMPORT_SCHEMA_NOT_ASKED : RDF_IMPORT_SCHEMA_NOT_TAKEN, g.quads.length);
       }
       const wants: Array<{ kind: RecordKind; id: string }> = [];
+      // The foreign objects of the window no subject of the file states (Q-967): an edge or a link may end at a record an earlier file brought.
+      const foreignEnds = new Set<string>();
       for (const group of window) {
         const n = names(group.graph?.value);
         for (const q of group.quads) {
           for (const term of nodesOf(q)) {
             const r = spaceRecordOf(term, n);
             if (r) wants.push(r);
+            else if (term.kind === 'iri') noteForeignNode(sources, term.value, term === q.subject || index.has(term.value), wants, foreignEnds);
           }
         }
       }
+      const held = await heldWithEnds(run.spaceId, sources, foreignEnds);
       const stored = await loadStoredRecords(run.spaceId, wants);
       await knobs.hooks?.duringTranslation?.();
       for (const group of window) {
         const ctx: QuadsToOpsContext = {
           names: names(group.graph?.value), meta: run.meta, mode: run.options.mode, blankNodes: run.options.blankNodes,
-          stored, minted, asserted, reified, ...(run.leaveOut ? { leaveOut: run.leaveOut } : {}),
+          stored, minted, asserted, reified, ...(run.leaveOut ? { leaveOut: run.leaveOut } : {}), held, clashes: sources.clashes, sourceAddressRefusal,
         };
         const out = quadsToOps(group.quads, ctx);
         for (const op of out.ops) await ops.append(op.kind, op);
@@ -376,8 +385,8 @@ async function translatePass(run: TranslateRun, index: ImportIndex, asserted: Di
  */
 async function translateStage(run: TranslateRun): Promise<void> {
   try {
-    const { index, asserted, reified } = await indexPass(run);
-    await translatePass(run, index, asserted, reified);
+    const { index, asserted, reified, sources } = await indexPass(run);
+    await translatePass(run, index, asserted, reified, sources);
     knobs.hooks?.memory?.({ used: index.meter.used });
   } catch (err) {
     if (!(err instanceof StoredRecordUnreadable)) throw err;

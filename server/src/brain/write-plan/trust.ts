@@ -28,6 +28,7 @@
  * probe holds the cycle's size to a ceiling). So the read set is named here by the two questions asked of it, and the plan schema by nothing.
  */
 import { v4 as uuidv4, validate as isUuid, version as uuidVersion } from 'uuid';
+import { MAX_SOURCE_ADDRESSES, MAX_SOURCE_ADDRESS_LENGTH } from '../../util/request-bounds.js';
 
 /** The UUID version a minted id has: random (v4), as every id the instance mints. */
 const MINTED_UUID_VERSION = 4;
@@ -40,11 +41,17 @@ export class PlanTrust {
   readonly mintedId: string | undefined;
   /** The pair (`planMetaFor`) the planner judges and stamps with in place of the stored meta, through `readMetaForWrite`. */
   readonly planMeta: object | undefined;
+  /**
+   * The record's source addresses as the plan leaves them (Q-967, `rdf/source-address.ts`): written by an RDF import or a SPARQL Update change
+   * set, never by a request body. Absent: the plan leaves the stored ones alone.
+   */
+  readonly sourceAddresses: readonly string[] | undefined;
 
-  constructor(token: typeof MINTED_HERE, readonly spaceId: string, mintedId: string | undefined, planMeta: object | undefined) {
+  constructor(token: typeof MINTED_HERE, readonly spaceId: string, mintedId: string | undefined, planMeta: object | undefined, sourceAddresses?: readonly string[]) {
     if (token !== MINTED_HERE) throw new Error('PlanTrust is built by trustedPlan(spaceId, ...) alone: a planner\'s trusted arguments never come from a request.');
     this.mintedId = mintedId;
     this.planMeta = planMeta;
+    this.sourceAddresses = sourceAddresses === undefined ? undefined : Object.freeze([...new Set(sourceAddresses)].sort());
     // Whatever an issued trust says is what a planner reads: nothing changes it after `trustedPlan` made it.
     Object.freeze(this);
   }
@@ -61,12 +68,15 @@ const ISSUED = new WeakSet<PlanTrust>();
 const isMintedId = (id: unknown): id is string => typeof id === 'string' && isUuid(id) && uuidVersion(id) === MINTED_UUID_VERSION;
 
 /** The trusted arguments for planning a write to `spaceId`. Throws on a minted id that is not a UUID v4. */
-export function trustedPlan(spaceId: string, args: { mintedId?: string; planMeta?: object }): PlanTrust {
-  const { mintedId, planMeta } = args;
+export function trustedPlan(spaceId: string, args: { mintedId?: string; planMeta?: object; sourceAddresses?: readonly string[] }): PlanTrust {
+  const { mintedId, planMeta, sourceAddresses } = args;
   if (mintedId !== undefined && !isMintedId(mintedId)) {
     throw new Error(`trustedPlan: a minted id is a UUID v4 the instance generated, not '${mintedId}'`);
   }
-  const trust = new PlanTrust(MINTED_HERE, spaceId, mintedId, planMeta);
+  if (sourceAddresses !== undefined && (sourceAddresses.length > MAX_SOURCE_ADDRESSES || sourceAddresses.some(a => typeof a !== 'string' || a === '' || a.length > MAX_SOURCE_ADDRESS_LENGTH))) {
+    throw new Error(`trustedPlan: a record keeps at most ${MAX_SOURCE_ADDRESSES} source addresses of at most ${MAX_SOURCE_ADDRESS_LENGTH} characters`);
+  }
+  const trust = new PlanTrust(MINTED_HERE, spaceId, mintedId, planMeta, sourceAddresses);
   ISSUED.add(trust);
   return trust;
 }
@@ -117,4 +127,20 @@ export function mintedRecord(view: MintedView, kind: MintedKind, trust: PlanTrus
  */
 export function insertIdentity(trust: PlanTrust | undefined): string {
   return trust?.mintedId !== undefined ? trust.mintedId : uuidv4();
+}
+
+/** What an insert stores of the plan's source addresses (Q-967): the list, or no field when the plan names none or an empty one. */
+export function sourceAddressesOnInsert(trust: PlanTrust | undefined): { sourceAddresses?: string[] } {
+  const a = trust?.sourceAddresses;
+  return a !== undefined && a.length > 0 ? { sourceAddresses: [...a] } : {};
+}
+
+/**
+ * What a converge sets of the plan's source addresses (Q-967): the list as the plan leaves it, an empty one too (a removal must replicate, and an
+ * arriving copy without the key keeps the stored list, `ABSENT_KEEPS_STORED`), or nothing when the plan names none: every other write leaves the
+ * stored addresses alone.
+ */
+export function sourceAddressesOnConverge(trust: PlanTrust | undefined): { sourceAddresses?: string[] } {
+  const a = trust?.sourceAddresses;
+  return a !== undefined ? { sourceAddresses: [...a] } : {};
 }

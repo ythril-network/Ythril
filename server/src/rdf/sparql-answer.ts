@@ -29,6 +29,7 @@ import { log, peerText, NAME_QUOTED, refusalOfParse } from '../util/log.js';
 import { MAX_SPACE_IDS } from '../util/request-bounds.js';
 import { preferredByAccept } from '../http/accept-weigh.js';
 import { checkSparqlAlgebra, runSparql, type SparqlAlgebra, type SparqlResult } from './sparql-engine.js';
+import { canonicalSourceAddresses } from './source-address-canonical.js';
 import {
   SPARQL_REFUSAL_CODES, SPARQL_BAD_REQUEST, SPARQL_TOO_LARGE, SPARQL_TOO_MANY_RESULTS, busyRefusal, sparqlRefusalOf,
 } from './sparql-refusal.js';
@@ -321,6 +322,7 @@ export async function answerSparql(input: SparqlQueryInput, p: PreparedSparql): 
   }
   let result: SparqlResult | null = null;
   let onAbort: (() => void) | null = null;
+  let canonical: Promise<SparqlAlgebra> | null = null;
   try {
     const { timeoutMs, maxResultBytes } = sparqlLimits(getConfig());
     const deadline = Date.now() + timeoutMs;
@@ -366,7 +368,10 @@ export async function answerSparql(input: SparqlQueryInput, p: PreparedSparql): 
     // A SPARQL view: its CONSTRUCT runs first, over the members as the caller reads them (`made`), and the query reads what it made.
     const over = input.construct === undefined ? made
       : constructSource(await constructStatements(input.construct, made, { deadline, maxBytes: maxResultBytes, ...(input.signal ? { signal: input.signal } : {}) }));
-    result = await timePhase('plan', () => runSparql(p.algebra, over, { deadline, ...(input.signal ? { signal: input.signal } : {}) }));
+    // A constant a member's record holds as a source address is that record's address (Q-967): resolved once per query, before the engine runs.
+    canonical ??= canonicalSourceAddresses(p.algebra, p.scope.members, { deadline });
+    const algebra = await canonical;
+    result = await timePhase('plan', () => runSparql(algebra, over, { deadline, ...(input.signal ? { signal: input.signal } : {}) }));
     // The run: from the engine's plan to the answer collected whole (ended by every return and throw of this function).
     const endRun = beginPhase('run');
     try {

@@ -203,6 +203,11 @@ export interface SchemaStamped {
 export interface ForkMarked {
   forkOf?: string;
   forkAt?: number;
+  /**
+   * The addresses this record's subject had in the RDF files it was imported from (Q-967, `rdf/source-address.ts`): replicated and hashed, on the
+   * same four families as the fork marks, written only through the planners' trusted input.
+   */
+  sourceAddresses?: string[];
 }
 
 export interface StampSkewable {
