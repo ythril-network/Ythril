@@ -26,6 +26,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { moduleIndex, walkFrom, callsIn } from './_call-graph.mjs';
 import { recordWrites } from './_record-writes.mjs';
 import { SERVER_CODE_ROOTS } from './_sources.mjs';
@@ -62,7 +63,7 @@ const EXEMPT = {
   // In place, with neither properties nor type changed.
   'server/src/brain/relink-references.ts:relinkEdgesOfRecord': 'moves an edge\'s ends in place; its label and properties, all the value reads, are unchanged',
   'server/src/brain/edge-rekey.ts:rekeyEdges': 'carries the caller\'s value: the relabel states its new one in `alsoSet` (updateEdgeById), and a move of the ends keeps the stored one under an unchanged label; `rekeyedRow` drops any other',
-  'server/src/brain/forks.ts:remintForks': 'a fork row under a new id, its body unchanged; the sweep\'s walk includes fork rows',
+  'server/src/brain/forks.ts:remintForks': 'a fork row under a new id, its body unchanged; a fork is an unchosen version with no value of its own: the sweep leaves fork rows out of both passes (CHOSEN_VERSION_ROWS) and Review\'s keep-writer states the value of a body when it is chosen',
   'server/src/brain/schema-convert-record.ts:stampQuietly': 'the schema stamp alone on a conforming record; a meta change restamps through the sweep',
   'server/src/brain/retyped-entity-edges.ts:unstampEdgesOfRetypedEntity': 'removes the schema stamp of edges whose end was re-typed; an edge\'s value reads its own label and properties only',
   'server/src/brain/chrono-redaction.ts:redactLapsedChronoContent': 'clears content text of a lapsed window; properties and type stay',
@@ -110,6 +111,28 @@ const statesIn = (index, key) => { const { seen } = walkFrom(index, [key]); retu
 const unclaimed = (index, exempt) => WRITERS.filter(k => !(k in exempt) && !statesIn(index, k));
 /** The exemptions that excuse nothing: the function writes no typed collection, or states the value itself. */
 const stale = (index, exempt) => Object.keys(exempt).filter(k => !WRITERS.includes(k) || statesIn(index, k));
+
+describe('an exemption that leans on the sweep or on a fork says what the code does', () => {
+  const sweepSource = readFileSync('server/src/brain/converted-sweep.ts', 'utf8');
+  const forksSource = readFileSync('server/src/brain/forks.ts', 'utf8');
+
+  it('the sweep leaves fork rows out of both its passes', () => {
+    assert.match(sweepSource, /const rows = \{ \.\.\.CHOSEN_VERSION_ROWS,/, 'the sweep no longer builds its row filter from CHOSEN_VERSION_ROWS');
+    assert.match(sweepSource, /eachIdPage<Row>\(\{ collection: spaceCollection\(spaceId, part\), filter: rows,/, 'the first pass does not read by that filter');
+    assert.match(sweepSource, /readAfterPosition<Row>\(spaceId, part, after, \{ limit: PAGE, extra: rows,/, 'the second pass does not read by that filter');
+  });
+
+  it('Review\'s keep-writer states the value of the body it chooses', () => {
+    assert.match(forksSource, /convertedOp\(readMetaForWrite\(spaceId\), kind, fork\)/, 'the orphan keep no longer states the converted value');
+  });
+
+  it('no exemption claims the sweep walks fork rows', () => {
+    for (const [k, why] of Object.entries(EXEMPT)) {
+      assert.doesNotMatch(why, /(sweep|walk)[^;]*\b(includes|walks|reads|restamps)\b[^;]*\bfork/i, `${k}: says the sweep reaches fork rows, which it leaves out`);
+    }
+    assert.match(EXEMPT['server/src/brain/forks.ts:remintForks'], /leaves fork rows out of both passes/);
+  });
+});
 
 describe('the derivation works', () => {
   it('found the four typed collections and enough sites', () => {
