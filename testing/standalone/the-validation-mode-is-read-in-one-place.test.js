@@ -16,7 +16,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { trackedSources } from './_sources.mjs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { stripComments } from './_strip-comments.mjs';
@@ -32,7 +32,7 @@ function comparisons(text) {
   return [...src.matchAll(re)].map(m => m[0]);
 }
 
-const files = execFileSync('git', ['ls-files', '--', 'server/src'], { cwd: ROOT, encoding: 'utf8' }).split('\n').filter(f => f.endsWith('.ts'));
+const files = trackedSources(['server/src'], { floor: 500, specs: false });
 
 describe('the validation mode is compared in one place', () => {
   it('no file but the validator and the allowlist compares it', () => {
