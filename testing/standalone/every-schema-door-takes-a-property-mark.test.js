@@ -11,6 +11,8 @@
  *   is stored: unit-less values stored under `kg` would silently be read in `g`, and companion keys would turn into undeclared keys. This
  *   is the refusal the conversion step (E1, `stampUnit`) TURNS ROUND: when E1 lands, the unit change converts the stored values instead, and
  *   these cases change from "refused" to "converted". Keeping the same mark, or marking a property for the first time, is accepted.
+ * - **A library entry's edit refuses the same changes in the same words** (its `PUT` and `PATCH`), and `export-space` leaves out a type
+ *   whose entry it would change so, naming why: an entry is the type of every space that references it.
  *
  * Run: node --test testing/standalone/every-schema-door-takes-a-property-mark.test.js   (requires a prior build of schema/ and server/)
  */
@@ -25,6 +27,14 @@ const LABEL = Object.freeze({ type: 'string', carries: { kind: 'languages' } });
 const WEIGHT = Object.freeze({ type: 'number', minimum: 0, carries: { kind: 'quantity', unit: 'kg' } });
 const MARKED = Object.freeze({ propertySchemas: { label: LABEL, weight: WEIGHT, sku: { type: 'string' } } });
 const metaWith = (product) => ({ typeSchemas: { entity: { Product: product } } });
+const AT = '2026-11-01T00:00:00.000Z';
+/** A library entry holding the marks: every space that references it stores values under them, as an inline type's do. */
+const MARKED_ENTRY = Object.freeze({ name: 'product-marked', knowledgeType: 'entity', typeName: 'Product', schema: MARKED, createdAt: AT, updatedAt: AT });
+/** The entry `export-space` from the space `marked` with the prefix `shop` would replace, holding the same type in another unit. */
+const EXPORTED_ENTRY = Object.freeze({
+  name: 'shop-entity-product', knowledgeType: 'entity', typeName: 'Product', createdAt: AT, updatedAt: AT,
+  schema: { propertySchemas: { ...MARKED.propertySchemas, weight: { ...WEIGHT, carries: { kind: 'quantity', unit: 'g' } } } },
+});
 
 describe('every schema door takes a property mark', () => {
   let inst;
@@ -34,6 +44,7 @@ describe('every schema door takes a property mark', () => {
         { id: 'general', label: 'General', builtIn: true, folders: [] },
         { id: 'marked', label: 'Marked', folders: [], meta: structuredClone(metaWith(MARKED)) },
       ],
+      library: [structuredClone(MARKED_ENTRY), structuredClone(EXPORTED_ENTRY)],
     });
   });
   beforeEach(() => inst.reset());
@@ -91,6 +102,36 @@ describe('every schema door takes a property mark', () => {
         });
       }
     }
+    // A library entry is the type of every space that references it: its edit changes what their stored values mean exactly as an inline
+    // save does, so each door that replaces an entry's schema refuses the same changes in the same words.
+    for (const [what, propertySchemas, words] of changes) {
+      it(`a library entry's PUT: ${what} is refused and the entry is unchanged`, async () => {
+        const answer = await inst.library.put('product-marked', { knowledgeType: 'entity', typeName: 'Product', schema: { propertySchemas: structuredClone(propertySchemas) } });
+        assert.equal(answer.refused, true, `the library PUT accepted an edit with ${what}`);
+        assert.equal(answer.status, 400);
+        assert.match(answer.text, words);
+        assert.equal(answer.body?.code, 'carries_fixed_until_conversion');
+        assert.deepEqual(inst.heldEntry('product-marked').schema, MARKED);
+      });
+    }
+    it('a library entry\'s PATCH that changes the usual unit is refused and the entry is unchanged', async () => {
+      const answer = await inst.library.patch('product-marked', { schema: { propertySchemas: { weight: { ...WEIGHT, carries: { kind: 'quantity', unit: 'g' } } } } });
+      assert.equal(answer.refused, true, 'the library PATCH accepted a changed usual unit');
+      assert.equal(answer.status, 400);
+      assert.match(answer.text, /the usual unit of Product\.weight cannot change yet: it is kg/);
+      assert.equal(answer.body?.code, 'carries_fixed_until_conversion');
+      assert.deepEqual(inst.heldEntry('product-marked').schema, MARKED);
+    });
+    it('export-space leaves out a type whose entry it would give another usual unit, naming why', async () => {
+      const answer = await inst.library.exportSpace({ spaceId: 'marked', groupName: 'shop', namePrefix: 'shop' });
+      assert.equal(answer.refused, false, answer.text.slice(0, 400));
+      assert.match(JSON.stringify(answer.body?.skipped ?? []), /the usual unit of Product\.weight cannot change yet: it is g/);
+      assert.deepEqual(inst.heldEntry('shop-entity-product').schema, EXPORTED_ENTRY.schema);
+    });
+    it('a library entry\'s PUT with the same marks is accepted', async () => {
+      const answer = await inst.library.put('product-marked', { knowledgeType: 'entity', typeName: 'Product', schema: structuredClone(MARKED) });
+      assert.equal(answer.refused, false, answer.text.slice(0, 400));
+    });
     it('the same marks sent again, and a property marked for the first time, are accepted', async () => {
       const answer = await inst.doors['space-patch']('marked', metaWith({ propertySchemas: { ...structuredClone(MARKED.propertySchemas), sku: { type: 'string', carries: { kind: 'languages' } } } }));
       assert.equal(answer.refused, false, answer.text.slice(0, 400));
