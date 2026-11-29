@@ -200,6 +200,39 @@ and `schema/NOTICE` record the provenance.
 
 ---
 
+## Vendored data: the UCUM unit table
+
+The schema package converts a value between units (`ucumConvert`, `ucumComparable`, `readUcum`) by reading the official table of
+the **Unified Code for Units of Measure** at load. It is data, not an npm dependency, so the coverage test above cannot see it.
+
+| data | where | licence | provenance |
+|---|---|---|---|
+| `ucum-essence.xml`, **version 2.2 of 2024-06-17**, sha256 `dfccea1b5dc284245ebae97edd1dc03c45864da4e87df55bc9851797b4fd0b61` | `schema/ucum/ucum-essence.xml` (shipped in the schema package and the image), its notice in `schema/ucum/UCUM-NOTICE.txt` | UCUM Copyright Notice and License, Version 1.1 (<https://ucum.org/license>) | the official file, byte for byte |
+
+**A named exception to the permissive-licence rule (owner's decision D-93).** Every other third-party work Ythril ships is under a
+permissive licence; this file is not, and the owner accepted it by name. The licence grants a revocable licence to reproduce and
+distribute the Work and to use it in software that communicates and interoperates with it, on these conditions: no modification of
+its content (section 3(a)(iv)); no derivative works (3(a)(v)); no use to develop or promulgate a different standard for units of
+measure, nor to dilute or change its meaning (3(a)(i) to (iii)); a copyright notice, a notice referring to the licence and to its
+disclaimer, and the licence's URL with every copy (3(b)); the licensee must indemnify the contributors (section 8); and the rights
+terminate automatically on a breach, reinstated if it is cured within 30 days (section 10). The Work is provided on an "AS IS"
+BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND (section 7).
+
+**Why Ythril keeps within it.** The file is shipped unmodified and its bytes are pinned: the package's table source constant holds the
+hash, the server refuses to load a file with another one, `.gitattributes` keeps a checkout from rewriting its line endings, and
+`testing/standalone/the-ucum-table-ships-verbatim-with-its-notice.test.js` fails on any change. It is read as it is at load and
+never turned into code: section 1.3 says software that "merely communicates with and/or interoperates with an unmodified instance
+of the Work is not a Derivative Work", and a generated table would be one. Where Ythril declines to convert a unit (one with an
+annotation, an arbitrary unit, a logarithmic unit other than to itself), every refusal says that is Ythril's comparison rule, not a
+change of UCUM's meaning. The file carries no notice of its own, so the notice ships beside it, and `schema/NOTICE` and `NOTICE`
+repeat it.
+
+**To refresh it:** download the new `ucum-essence.xml` from <https://ucum.org> over `schema/ucum/ucum-essence.xml`, unedited, and
+change the version, revision date and hash together in the table source constant of `schema/src/ucum.ts`, this section, `NOTICE`,
+`schema/NOTICE`, `schema/ucum/UCUM-NOTICE.txt` and the hash pinned by the test above.
+
+---
+
 ## mongodb/mongodb-atlas-local (Docker image)
 
 ### What it is and why it is used

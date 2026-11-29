@@ -255,6 +255,30 @@ language never lands under two keys.
 These names are in the main entry too. The `@ythril-network/schema/companions` entry carries only them and imports no Node
 module and no zod, so a browser app can use it.
 
+## Units (UCUM)
+
+```ts
+import { ucumConvert, ucumComparable, readUcum } from '@ythril-network/schema';
+
+ucumConvert(600, 'g', 'kg');                 // 0.6: exact, then rounded once to the nearest double
+ucumConvert(100, 'Cel', '[degF]');           // 212
+ucumComparable('m', 'kg').sentence;          // 'm is a length and cannot be compared with kg. Use a mass unit such as g, kg or [lb_av].'
+readUcum('kilo').sentence;                   // '"kilo" is not a UCUM unit. Did you mean kg, km or kL?'
+```
+
+A unit is a case-sensitive UCUM code. The units come from the official UCUM table, `ucum/ucum-essence.xml`, shipped unmodified
+under the UCUM Copyright Notice and License Version 1.1, not under this package's Apache License (see `ucum/UCUM-NOTICE.txt` and
+`NOTICE`). The main entry reads it on first use and checks its hash (`defaultUcumTable`); a table cut short or of another version
+refuses to load (`UcumTableRefused`). A conversion is exact and is rounded once, so a server and a browser get the same double.
+
+Ythril converts a unit with an annotation (`{EUR}`, `kg{total}`), an arbitrary unit (`[IU]`) and a logarithmic unit (`[pH]`)
+only to the identical code; that is Ythril's comparison rule, and every refusal says so. A code is at most `UCUM_CODE_MAX`
+characters. `ucumConvert` throws `UcumRefused` with the refusal; `ucumComparable` and `readUcum` answer it.
+
+The `@ythril-network/schema/units` entry carries the same names but `defaultUcumTable`, and imports no Node module and no zod, so
+a browser app can use it: it loads no table itself, so read the shipped file's text with `readUcumTable` and pass the table as the
+last argument of each call.
+
 ## What else is exported
 
 | export | what it is |
@@ -278,6 +302,9 @@ module and no zod, so a browser app can use it.
 | `typesOfSpaceMeta`, `UNTRANSLATED_REASONS`, `ENUM_LITERAL_MAX`, `TypeScriptOptions`, `TypeScriptSource`, `Untranslated` | a space's type schemas as TypeScript, the reasons a part was not translated, the longest enum written as literals, and the call's options, answer and report entry |
 | `readLanguageTag`, `canonicalLanguageTag`, `LanguageTagRefused`, `LANGUAGE_TAG_MAX`, `LANGUAGE_SUBTAGS`, `LanguageTag`, `LanguageTagRefusal`, `LanguageTagRefusalReason` | language tags (also in `./companions`, see [Companion keys and language tags](#companion-keys-and-language-tags)): read a tag, or throw on a bad one, the error thrown, the longest tag read, the IANA subtag list with its `fileDate`, a tag, a refusal and its reasons |
 | `companionOf`, `companionKey`, `companionsOf`, `declaredCompanionClashes`, `Companion`, `CompanionCode`, `CompanionIssue`, `PropertyCompanions`, `RecordCompanions` | companion keys (also in `./companions`): what one key means, the one writer of a key, a record's companions and what breaks the rule, the declared properties a companion key would shadow, and their types |
+| `ucumConvert`, `ucumComparable`, `readUcum`, `suggestUcum`, `ucumRefusalSentence`, `UcumRefused`, `UCUM_CODE_MAX` | units (also in `./units`, see [Units (UCUM)](#units-ucum)): a value in another unit, whether two units compare, one code read, at most three codes a mistyped unit may mean, the one wording of a refusal, the error thrown, the longest code read |
+| `readUcumTable`, `defaultUcumTable`, `UcumTableRefused`, `UCUM_TABLE_SOURCE`, `UCUM_TABLE_VERSION` | the UCUM table: read its text, the shipped one (main entry only), the error for a table cut short or of another version, the official file's version, date and sha256, and the version a table must have |
+| `UcumTable`, `UcumUnit`, `UcumKind`, `UcumRational`, `UcumRefusal`, `UcumRefusalReason` | their types: a loaded table, a unit read, how it compares, an exact magnitude, a refusal and its reasons |
 
 The entry's names are a fixed list, held by a test in the Ythril repository: a new export is a decision, not a side effect.
 This table names every one of them, and a second test holds the table to that list.

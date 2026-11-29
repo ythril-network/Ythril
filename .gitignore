@@ -79,6 +79,8 @@ npm-debug.log*
 !testing/**/_fixtures/**/*.txt
 # ...nor the IANA registry text a generated list is built from and tested against (Q-989): a clone without it fails that test.
 !scripts/data/*.txt
+# ...nor the notice the UCUM licence asks to ship beside its table (Q-990): a clone, a package or an image without it breaks the licence.
+!schema/ucum/UCUM-NOTICE.txt
 
 # TypeScript build info
 *.tsbuildinfo

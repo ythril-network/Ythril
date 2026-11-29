@@ -68,21 +68,24 @@ describe('the ucum table ships verbatim with its notice', () => {
 
   it('each notice names the file, the licence URL and the disclaimer', () => {
     for (const path of NOTICES) {
-      const text = readFileSync(path, 'utf8');
+      // Read with its line breaks folded, so a notice wrapped at any column reads the same.
+      const text = readFileSync(path, 'utf8').replace(/\s+/g, ' ');
       assert.ok(text.includes('ucum-essence.xml'), `${path} does not name ucum-essence.xml`);
       assert.ok(text.includes(LICENCE_URL), `${path} does not give ${LICENCE_URL}`);
       assert.match(text, /"?AS IS"? BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND/, `${path} does not refer to the disclaimer`);
       assert.match(text, /UCUM Copyright Notice and License,? Version 1\.1/, `${path} does not name the licence`);
     }
-    const notice = readFileSync('schema/ucum/UCUM-NOTICE.txt', 'utf8');
+    const notice = readFileSync('schema/ucum/UCUM-NOTICE.txt', 'utf8').replace(/\s+/g, ' ');
     assert.match(notice, /is copyright \(c\) 1999-2024, Regenstrief Institute, Inc\. All rights reserved\./);
-    assert.match(notice, /not under the Apache License/);
+    assert.match(notice, /not under the Apache License/i);
     assert.match(notice, /unmodified/);
   });
 
   it('schema/NOTICE names permissive licences only, but for the one named UCUM entry, and the docs state the exception', () => {
     const notice = readFileSync('schema/NOTICE', 'utf8');
-    const sections = notice.split(/^### /m).slice(1).map(s => ({ heading: s.split('\n')[0], licences: [...s.matchAll(/^License: (.+)$/gm)].map(m => m[1]) }));
+    // A Windows checkout writes CRLF: a heading and a licence are read without the line's end.
+    const sections = notice.split(/^### /m).slice(1)
+      .map(s => ({ heading: s.split(/\r?\n/)[0], licences: [...s.matchAll(/^License: ([^\r\n]+)/gm)].map(m => m[1]) }));
     const permissive = /^(MIT|Apache License 2\.0|Apache License 2\.0 AND BSD-3-Clause|BSD-3-Clause|ISC|CC0 1\.0\b.*)$/;
     assert.ok(sections.filter(s => s.licences.length).length >= 5, 'read too few licence entries from schema/NOTICE');
     const others = sections.filter(s => s.licences.some(l => !permissive.test(l)));

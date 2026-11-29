@@ -1,0 +1,20 @@
+UCUM unit table: ucum-essence.xml
+
+The Unified Code for Units of Measure (UCUM), also known as the "UCUM Specification," is copyright (c) 1999-2024, Regenstrief
+Institute, Inc. All rights reserved.
+
+The file ucum-essence.xml in this folder is the official UCUM essence table, version 2.2 of 2024-06-17, distributed unmodified
+(sha256 dfccea1b5dc284245ebae97edd1dc03c45864da4e87df55bc9851797b4fd0b61). It is licensed under the UCUM Copyright Notice and
+License, Version 1.1 (June 2024), and NOT under the Apache License, Version 2.0 that covers the rest of this package. The licence:
+
+  https://ucum.org/license (also published at https://unitsofmeasure.org/license)
+
+The Ythril schema package reads this file, unmodified, when it converts a value between units; it does not edit the file and
+generates no code or data from it. Where Ythril declines to convert a unit (one with an annotation, an arbitrary unit, or a
+logarithmic unit other than to itself), that is Ythril's comparison rule, not a change to the meaning UCUM gives the unit.
+
+Disclaimer of warranty (section 7 of the licence): Unless required by applicable law or agreed to in writing, Licensor provides the
+Work (and each Contributor provides its Contributions) on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
+express or implied, including, without limitation, any warranties or conditions of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or
+FITNESS FOR A PARTICULAR PURPOSE. You are solely responsible for determining the appropriateness of using or redistributing the
+Work and assume any risks associated with Your exercise of permissions under this License.
