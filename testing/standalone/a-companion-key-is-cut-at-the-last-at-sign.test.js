@@ -128,6 +128,19 @@ describe('companionsOf reads a record', () => {
     assert.equal(byProperty.get('label').languages.get('de').key, 'label@DE');
   });
 
+  it('keeps the same key and reports the same issues whatever order the record lists its keys in', () => {
+    const keys = ['label@De', 'label@de', 'label@DE'];
+    const read = order => companionsOf(Object.fromEntries(order.map(k => [k, k])), TYPE);
+    const want = read(keys);
+    assert.equal(want.byProperty.get('label').languages.get('de').key, 'label@DE');
+    assert.deepEqual(want.issues.map(i => i.keys), [['label@DE', 'label@De'], ['label@DE', 'label@de']]);
+    for (const order of [[...keys].reverse(), [keys[1], keys[2], keys[0]]]) {
+      const got = read(order);
+      assert.deepEqual(got.issues, want.issues);
+      assert.equal(got.byProperty.get('label').languages.get('de').key, 'label@DE');
+    }
+  });
+
   it('reports label@ar beside label@ar--rtl as language_repeated', () => {
     const { issues } = companionsOf({ 'label@ar--rtl': 'b', 'label@ar': 'a' }, TYPE);
     assert.deepEqual(issues.map(i => [i.code, i.keys]), [['language_repeated', ['label@ar', 'label@ar--rtl']]]);
