@@ -13,6 +13,8 @@ import { isObjectInternalKey } from '../util/object-internal-keys.js';
 import { RequestRefusal } from '../util/errors.js';
 import { SCHEMA_FINGERPRINT_FIELD } from '../spaces/schema-stamp.js';
 import type { KnowledgeType } from '../config/types-knowledge.js';
+import { companionOf } from '@ythril-network/schema/companions';
+import { NO_TYPE, type CompanionRule } from './merge-fields.js';
 
 const SYSTEM_FIELDS = new Set([
   'id', '_id', 'name', 'type', 'spaceId', 'createdAt', 'updatedAt',
@@ -110,6 +112,33 @@ export function applyDeleteFields(
 }
 
 /**
+ * `paths` with each `properties.<key>` that names a language companion of a marked property widened to every key of `merged.properties` in
+ * that property and language, whatever its spelling or direction (Q-994): `deleteFields: ['properties.label@de']` removes `label@DE` and
+ * `label@de--ltr` too, since RFC 5646 tags that differ in case are one tag. Every other path is kept as it is (`properties.weight@unit`
+ * removes the unit only).
+ */
+function languagePathsWhole(merged: Record<string, unknown>, paths: readonly string[], rule: CompanionRule): string[] {
+  const out = [...paths];
+  if (rule === NO_TYPE || !rule?.propertySchemas) return out;
+  const type = rule as Parameters<typeof companionOf>[1];
+  const bag = merged['properties'];
+  if (typeof bag !== 'object' || bag === null || Array.isArray(bag)) return out;
+  for (const path of paths) {
+    if (!path.startsWith('properties.')) continue;
+    const key = path.slice('properties.'.length);
+    const named = companionOf(key, type);
+    if (named.kind !== 'language') continue;
+    for (const stored of Object.keys(bag)) {
+      const c = companionOf(stored, type);
+      if (c.kind === 'language' && c.property === named.property && c.tag.language === named.tag.language && !out.includes(`properties.${stored}`)) {
+        out.push(`properties.${stored}`);
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * The top-level fields a `deleteFields` path may name on each record kind, in the order a removal is reflected. One table, for the four update
  * writers and the four planners: a path under a field that is not listed is accepted and does nothing, which is the failure this file exists to
  * remove, so a kind's list is the writer's whole answer for it. The chrono list is the one `updateChrono` has always had (its required fields
@@ -143,8 +172,10 @@ export function reflectDeleteFields(
   fields: readonly string[],
   $set: Record<string, unknown>,
   $unset: Record<string, unknown>,
+  /** The type schema the record is left under (Q-994): a language companion's path removes every spelling of that language. */
+  companions: CompanionRule,
 ): void {
-  applyDeleteFields(merged, [...paths]);
+  applyDeleteFields(merged, languagePathsWhole(merged, paths, companions));
   for (const field of fields) {
     if (!(field in merged)) {
       $unset[field] = '';

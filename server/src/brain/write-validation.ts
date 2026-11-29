@@ -45,14 +45,14 @@
  */
 import { validateEntity, validateEdge, validateChrono, validateFact, type SchemaViolation } from '../spaces/schema-validation.js';
 import { recordViewOf, type RecordView } from './record-view.js';
-import type { SpaceMeta } from '../config/types.js';
+import type { SpaceMeta, TypeSchema } from '../config/types.js';
 import { isDeepStrictEqual } from 'node:util';
 import { NAME_QUOTED, REFUSAL_NAMES_MAX, peerList, peerText } from '../util/log.js';
 import { ownValue } from '../util/plain-object.js';
 import { applyValidation, getSpaceMeta, validationRefuses } from '../spaces/schema-validation.js';
 import type { ResolvedEdgeEnds } from '../spaces/schema-validation.js';
 import { isRuleRow, ruleReadsChanged } from '../spaces/schema-rules.js';
-import { mergeTags, mergePropertiesOrKeep } from './merge-fields.js';
+import { mergeTags, mergePropertiesOrKeep, type CompanionRule } from './merge-fields.js';
 import { ReferenceRefusal } from './entity-refs.js';
 import { schemaViolation, boundedViolationParams, refusedInEveryMode } from '../spaces/schema-violation-codes.js';
 import type { RefKind } from '../config/types-knowledge.js';
@@ -556,7 +556,7 @@ interface StatedFields {
  * so a rule reading `self.description` blamed a write that never touched it, and a write that set a refused description was judged on
  * `''` and passed as the record's old break (`a-rule-reads-the-record-the-write-leaves`).
  */
-export function recordAfterUpsert(existing: object | null, incoming: object): Record<string, unknown> {
+export function recordAfterUpsert(existing: object | null, incoming: object, companions: CompanionRule): Record<string, unknown> {
   const stored = (existing ?? {}) as Record<string, unknown> & StatedFields;
   const stated = incoming as Record<string, unknown> & StatedFields;
   return {
@@ -564,7 +564,7 @@ export function recordAfterUpsert(existing: object | null, incoming: object): Re
     // A key the write does not state (`undefined`) leaves the stored value; one it states, `null` included, replaces it.
     ...Object.fromEntries(Object.entries(stated).filter(([, v]) => v !== undefined)),
     tags: mergeTags(stored.tags, stated.tags ?? undefined),
-    properties: mergePropertiesOrKeep(stored.properties, stated.properties) ?? {},
+    properties: mergePropertiesOrKeep(stored.properties, stated.properties, companions) ?? {},
   };
 }
 
@@ -588,9 +588,18 @@ export function recordAfterPatch(existing: object, $set: Record<string, unknown>
   return left as RecordLeft;
 }
 
-/** The after-view's record: a {@link RecordLeft} as it is, an upsert's stated fields merged over what it lands on. */
-function recordAfter(existing: object | null, incoming: object): Record<string, unknown> {
-  return RECORDS_LEFT.has(incoming) ? incoming as Record<string, unknown> : recordAfterUpsert(existing, incoming);
+/**
+ * The after-view's record: a {@link RecordLeft} as it is, an upsert's stated fields merged over what it lands on — under the type the record
+ * is left with, so the record judged is the record the writer stores (canonical companion keys, Q-994).
+ */
+function recordAfter(meta: SpaceMeta | undefined, kind: 'entity' | 'edge' | 'fact' | 'chrono', existing: object | null, incoming: object): Record<string, unknown> {
+  if (RECORDS_LEFT.has(incoming)) return incoming as Record<string, unknown>;
+  const stated = incoming as { type?: unknown; label?: unknown };
+  const stored = (existing ?? {}) as { type?: unknown; label?: unknown };
+  const name = kind === 'edge' ? stated.label ?? stored.label : stated.type ?? stored.type;
+  const types = meta?.typeSchemas?.[kind] as Record<string, TypeSchema> | undefined;
+  const type = typeof name === 'string' && types && Object.hasOwn(types, name) ? types[name] : undefined;
+  return recordAfterUpsert(existing, incoming, type);
 }
 
 /**
@@ -614,7 +623,7 @@ export function classifyEntityUpsertAgainst(
   return classifyViews(
     meta, view => validateEntity(meta ?? {}, view, instanceWrittenKeys),
     existing ? recordViewOf('entity', existing) : null,
-    recordViewOf('entity', recordAfter(existing, incoming)),
+    recordViewOf('entity', recordAfter(meta, 'entity', existing, incoming)),
   );
 }
 
@@ -681,7 +690,7 @@ export function classifyEdgeUpsertAgainst(
   return classifyViews(
     meta, view => validateEdge(meta ?? {}, view, resolved, instanceWrittenKeys),
     existing ? recordViewOf('edge', existing) : null,
-    recordViewOf('edge', recordAfter(existing, incoming)),
+    recordViewOf('edge', recordAfter(meta, 'edge', existing, incoming)),
   );
 }
 
@@ -707,7 +716,7 @@ export function classifyFactUpsertAgainst(
   return classifyViews(
     meta, view => validateFact(meta ?? {}, view, instanceWrittenKeys),
     existing ? recordViewOf('fact', existing) : null,
-    recordViewOf('fact', recordAfter(existing, incoming)),
+    recordViewOf('fact', recordAfter(meta, 'fact', existing, incoming)),
   );
 }
 
@@ -721,7 +730,7 @@ export function classifyChronoUpsertAgainst(
   return classifyViews(
     meta, view => validateChrono(meta ?? {}, view),
     existing ? recordViewOf('chrono', existing) : null,
-    recordViewOf('chrono', recordAfter(existing, incoming)),
+    recordViewOf('chrono', recordAfter(meta, 'chrono', existing, incoming)),
   );
 }
 

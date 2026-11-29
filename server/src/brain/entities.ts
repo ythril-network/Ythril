@@ -228,7 +228,10 @@ export async function updateEntityById(
   const newType = resultingEntityType(existing, updates);
   const newDesc = updates.description !== undefined ? updates.description : existing.description;
   let newTags = mergeTagsOrKeep(existing.tags, updates.tags);
-  let newProps = mergePropertiesOrKeep(existing.properties, updates.properties) ?? {};
+  // The meta and the schema stamp in ONE read (Q-736), taken BEFORE the merge (Q-994): the merge stores a language companion in canonical
+  // case under the type the record is left with, and the check below judges with the same pair the write lands its stamp from.
+  const write = readMetaForWrite(spaceId);
+  let newProps = mergePropertiesOrKeep(existing.properties, updates.properties, write.meta?.typeSchemas?.entity?.[newType]) ?? {};
 
   // Apply deleteFields after merge
   if (deleteFieldsPaths && deleteFieldsPaths.length > 0) {
@@ -238,7 +241,7 @@ export async function updateEntityById(
       properties: newProps,
     };
     // Reflect deletions back: the one helper the other writers and the planners share.
-    reflectDeleteFields(merged, deleteFieldsPaths, DELETABLE_FIELDS.entity, $set, $unset);
+    reflectDeleteFields(merged, deleteFieldsPaths, DELETABLE_FIELDS.entity, $set, $unset, write.meta?.typeSchemas?.entity?.[newType]);
     newTags = 'tags' in merged ? merged['tags'] as string[] : [];
     newProps = 'properties' in merged ? merged['properties'] as Record<string, string | number | boolean> : {};
   }
@@ -263,8 +266,6 @@ export async function updateEntityById(
    * reason — re-typing re-validates against the NEW type's schema, which is what #1047 fixed at the route and
    * this brings inside.
    */
-  // The meta and the schema stamp in ONE read (Q-736): the stamp the write lands names the schema this check judged with.
-  const write = readMetaForWrite(spaceId);
   const check = classifyEntityUpsertAgainst(write.meta, existing, recordAfterPatch(existing, $set, $unset));
   if (check.blocked) throw new SchemaViolationError(check);
   onValidation?.(check);

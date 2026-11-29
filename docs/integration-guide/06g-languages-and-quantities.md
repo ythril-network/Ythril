@@ -57,9 +57,30 @@ or the table change (at start, in each sync cycle, after a schema save, after a 
 never in a backup, never in the space hash, and no answer returns it; a filter that names it is refused. Two members whose usual units
 differ hold different values and agree on everything they sync.
 
-The stored-data schema check (MCP `schema_validate`, `POST /api/spaces/:id/validate-schema`) lists each quantity whose unit has no
-value in its usual unit as a row `unit_not_convertible` (`weight@unit "m" does not convert to kg`, params `property`, `unit`,
-`usualUnit`).
+## Writing companion keys
+
+Every write door (REST create, update and bulk, the MCP `save_*`, `update_*` and `save_bulk` tools, merges, the conversation extraction)
+judges the companions of a marked property alike, **in every validation mode**, `off` included:
+
+| code | params | refused when |
+|---|---|---|
+| `language_tag_invalid` | `key`, `tag` | `label@english`: the tag is not RFC 5646 (`"english" is not a language tag. Use a code such as en or en-GB.`) |
+| `companion_kind_mismatch` | `key`, `property`, `carries` | `weight@g` on a quantity, `label@unit` on text in several languages |
+| `language_repeated` | `property`, `language`, `keys` | one write names a language twice (`label@de` and `label@DE`) |
+| `unit_unknown` | `unit`, `reason`, `suggestions` | `weight@unit` is no UCUM code (`"kilo" is not a UCUM unit. Did you mean kg?`) |
+| `unit_not_convertible` | `property`, `unit`, `usualUnit` | `weight@unit` is of another kind (`m is a length and cannot be compared with kg. ...`) |
+
+The sentence is the schema package's, so the drawer and the server say the same. A valid companion is part of its property, never an
+undeclared key: a strict space accepts `label@de` and `weight@unit`. A stored row does not freeze a record: an edit that leaves the key
+alone is accepted, an edit of that key is refused. A peer's push is stored and the row recorded, never refused.
+
+A tag is stored in canonical case (`label@zh-hant` becomes `label@zh-Hant`), and a write of `label@de` replaces a stored `label@DE`;
+`deleteFields: ["properties.label@de"]` removes every spelling of that language, `properties.weight@unit` the unit alone. A quantity's
+`minimum`, `maximum` and a CEL rule read its value in the usual unit, and its `default` (in the usual unit) fills only a record that gives
+neither the value nor a unit. A merge compares a quantity in its usual unit (`300 g` and `0.3 kg` agree), takes a side's value with its
+unit, computes `fn:` in the usual unit, and refuses a resolution that names `weight@unit` (resolve `weight`).
+
+The stored-data schema check (MCP `schema_validate`, `POST /api/spaces/:id/validate-schema`) lists the same rows for stored records.
 
 ## Members on an older release
 

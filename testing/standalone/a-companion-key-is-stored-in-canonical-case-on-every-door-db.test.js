@@ -81,8 +81,7 @@ describe('deleteFields removes a language whole, and a unit alone', { skip }, ()
   const DOORS = {
     'REST update': (paths) => d.rest('PATCH', `/api/brain/spaces/${space}/entities/${IDS.entity}`, { deleteFields: paths }).then(a => ({ ok: a.status < 400, text: a.text })),
     'MCP update_entity': (paths) => d.mcp('update_entity', { space, id: IDS.entity, deleteFields: paths }).then(a => ({ ok: !a.isError, text: a.text })),
-    'REST bulk': (paths) => d.rest('POST', `/api/brain/spaces/${space}/bulk`, { entities: [{ id: IDS.entity, name: 'Seeded product', type: MARKED.entity, deleteFields: paths }] })
-      .then(a => ({ ok: a.status < 400 && (a.body?.errors ?? []).length === 0, text: a.text })),
+    // No bulk case: a bulk item takes no `deleteFields` (it answers `unknown_field`); the planners' removal path is reached by RDF Update.
   };
   for (const [name, del] of Object.entries(DOORS)) {
     it(`${name}: properties.label@de removes label@DE and keeps label@fr`, async () => {

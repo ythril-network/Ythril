@@ -106,9 +106,9 @@ export async function planChrono(spaceId: string, input: ChronoInput, view: Read
     ...(fields.endsAt !== undefined ? { endsAt: fields.endsAt } : {}),
     ...(fields.description !== undefined ? { description: fields.description } : {}),
     ...(fields.confidence !== undefined ? { confidence: fields.confidence } : {}),
-    ...(withDefaults !== undefined ? { properties: mergeProperties(existing.properties, withDefaults) } : {}),
+    ...(withDefaults !== undefined ? { properties: mergeProperties(existing.properties, withDefaults, write.meta?.typeSchemas?.chrono?.[fields.type]) } : {}),
     ...(fields.recurrence !== undefined ? { recurrence: fields.recurrence } : {}),
-  } : {}, input);
+  } : {}, input, write.meta?.typeSchemas?.chrono?.[fields.type]);
   // A removal is judged on the entry it leaves, as a PATCH is; every other write on the merge of what it states over what is stored.
   const check = folded.removing
     ? classifyChronoUpsertAgainst(write.meta, existing,
@@ -180,7 +180,8 @@ export async function planChrono(spaceId: string, input: ChronoInput, view: Read
   if (fields.description !== undefined) doc.description = fields.description;
   if (fields.endsAt !== undefined) doc.endsAt = fields.endsAt;
   if (fields.confidence !== undefined) doc.confidence = fields.confidence;
-  if (fields.properties !== undefined) doc.properties = fields.properties;
+  // An insert goes through the merge rule too (Q-994): the keys it stores are the canonical ones the check judged.
+  if (fields.properties !== undefined) doc.properties = mergeProperties(null, fields.properties, write.meta?.typeSchemas?.chrono?.[fields.type]);
   if (fields.recurrence !== undefined) doc.recurrence = fields.recurrence;
   // The collection+type is passed so the SCHEMA tier applies (record > schema > space).
   stampExpiryOnCreate(spaceId, doc, ttlDays, { collection: 'chrono', type: doc.type });
