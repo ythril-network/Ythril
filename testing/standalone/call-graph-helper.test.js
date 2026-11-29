@@ -81,6 +81,15 @@ describe('a call is seen wherever it is written', () => {
   it('a dotted call is still not a bare call', () => {
     assert.deepEqual(names(callsIn('{ x.f(1); x?.g(2); }')), []);
   });
+
+  it('a call written with a spread is a call, a member access still is not: ...fn(a), [...gen()], { ...build() }, x.fn()', () => {
+    // The pattern excluded a name preceded by a dot, and the last dot of a spread is one: spread calls over the
+    // server tree were invisible to every gate built on this module.
+    const body = '{ f(...fn(a)); const l = [...gen()]; const o = { ...build() }; x.fn(); y?.fn2(); g(...h.m(1)); }';
+    assert.deepEqual(names(callsIn(body)), ['build', 'f', 'fn', 'g', 'gen']);
+    assert.deepEqual(pairs(memberCallsIn(body)), ['h.m', 'x.fn', 'y.fn2']);
+    assert.deepEqual(callSitesIn(body).filter(s => s.name === 'fn').map(s => body.slice(s.at, s.at + 3)), ['fn(']);
+  });
 });
 
 describe('a positioned scan points at the name it found', () => {
