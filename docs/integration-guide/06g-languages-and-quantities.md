@@ -36,7 +36,16 @@ A save is refused (`400`) for:
 | a changed usual unit, or a mark removed or changed on a property the save keeps | `code: "carries_fixed_until_conversion"`: `the usual unit of Product.weight cannot change yet: ...` or `the mark on Product.label cannot be removed or changed yet: ...` |
 
 The last refusal holds until a release converts stored values when a mark changes: changing `kg` to `g` would otherwise read every
-stored unit-less weight in grams. Marking a property for the first time, or removing the property itself, is accepted.
+stored unit-less weight in grams. Marking a property for the first time, or removing the property itself, is accepted. An edit of a
+schema-library entry (`PUT` or `PATCH /api/schema-library/:name`) is refused the same way, since every space that references the entry
+holds values under its marks; `POST /api/schema-library/export-space` leaves such a type out and names it under `skipped`.
+
+## In the RDF schema export
+
+The OWL and SHACL schema export states the mark on the property term and on its shape: `ythril:carries` with `languages` or `quantity`,
+and for a quantity `ythril:usualUnit` with its UCUM code. A schema import reads both back, so a space exported and imported elsewhere
+keeps its marks. A quantity without its unit, or in a unit that is no UCUM code, is not read: the import names those statements as not
+taken (`unreadable-value`) and the property comes back unmarked.
 
 ## Members on an older release
 

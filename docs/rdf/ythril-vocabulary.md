@@ -23,6 +23,7 @@ This page and `ythril.ttl` are generated from one table in the server (`server/s
 
 | Term | Meaning |
 |---|---|
+| `ythril:carries` | What the value of a property carries besides itself: languages (text in several languages) or quantity (a number in a unit). |
 | `ythril:complete` | Whether this document is whole: false only on an export that could not finish. A page with more after it is whole and states ythril:nextAfter. |
 | `ythril:confidence` | A chrono record's confidence. |
 | `ythril:contentRedacted` | The record's content was removed by a retention schedule. |
@@ -58,6 +59,7 @@ This page and `ythril.ttl` are generated from one table in the server (`server/s
 | `ythril:superseded` | The record has been superseded by a later one. |
 | `ythril:suppressEmbeddings` | Records of a type are stored but not embedded for similarity search. |
 | `ythril:unresolvedRef` | A type refers to a schema library entry this export could not resolve. |
+| `ythril:usualUnit` | The UCUM code of the unit the values of a quantity property are in when they state none. |
 | `ythril:validationMode` | How strictly the space checks records against its schema. |
 | `ythril:weight` | An edge's weight, stated on its reifier. |
 | `ythril:whenDuePasses` | What happens to a chrono record of a type when its time has passed. |

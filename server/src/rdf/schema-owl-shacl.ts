@@ -118,6 +118,7 @@ export const SCHEMA_FIELD_EXPORT: Readonly<Record<SchemaFieldPath, Readonly<Reco
     required: { shacl: ['sh:minCount', 'sh:minLength'], annotation: ['ythril:requiredEdgeProperty'] },
     default: { shacl: ['sh:defaultValue'] },
     mergeFn: { annotation: ['ythril:mergeFn'] },
+    carries: { annotation: ['ythril:carries', 'ythril:usualUnit'] },
   }),
   type: Object.freeze({
     '(name)': { owl: ['rdfs:label'], shacl: ['sh:name'] },
@@ -300,6 +301,24 @@ interface PropertyFacts {
   pattern: string | undefined;
   required: boolean;
   mergeFn: string | undefined;
+  /** The mark (`carries`, Q-991): its kind, and a quantity's usual unit; `undefined` for a plain value, or a mark no kind reads. */
+  carries: { kind: 'languages' } | { kind: 'quantity'; unit: string } | undefined;
+}
+
+/** A property's mark as the export writes it: whole or not at all, so no file states a quantity without its unit. */
+function carriesOf(v: unknown): PropertyFacts['carries'] {
+  const mark = bagOf(v);
+  const kind = own(mark, 'kind');
+  if (kind === 'languages') return { kind };
+  const unit = textOf(own(mark, 'unit'));
+  return kind === 'quantity' && unit !== undefined ? { kind, unit } : undefined;
+}
+
+/** `ythril:carries` with the mark's kind and, for a quantity, `ythril:usualUnit` with its UCUM code: on the property term and on its shape alike. */
+function sayCarries(out: Out, subject: Subject, carries: PropertyFacts['carries']): void {
+  if (carries === undefined) return;
+  out.say(subject, YTHRIL('carries'), carries.kind);
+  if (carries.kind === 'quantity') out.say(subject, YTHRIL('usualUnit'), carries.unit);
 }
 
 function factsOf(out: Out, def: Bag, where: string): PropertyFacts {
@@ -329,6 +348,7 @@ function factsOf(out: Out, def: Bag, where: string): PropertyFacts {
     pattern: textOf(own(def, 'pattern')),
     required: own(def, 'required') === true,
     mergeFn: textOf(own(def, 'mergeFn')),
+    carries: carriesOf(own(def, 'carries')),
   };
 }
 
@@ -380,6 +400,7 @@ function propertyAxioms(out: Out, term: IriTerm, ontology: string, key: string, 
   const range = rangeOf(out, facts);
   if (range !== undefined) out.add(term, RDFS('range'), range);
   out.say(term, YTHRIL('mergeFn'), facts.mergeFn);
+  sayCarries(out, term, facts.carries);
 }
 
 /**
@@ -429,6 +450,7 @@ function propertyShape(out: Out, shape: IriTerm, path: IriTerm, key: string, def
   }
   if (facts.default !== undefined) out.add(shape, SH('defaultValue'), facts.default);
   out.say(shape, YTHRIL('mergeFn'), facts.mergeFn);
+  sayCarries(out, shape, facts.carries);
 }
 
 // -- types --------------------------------------------------------------------------------------------------------------------------------
