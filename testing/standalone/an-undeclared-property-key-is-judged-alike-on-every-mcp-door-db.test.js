@@ -31,6 +31,11 @@
  * `off` ignores the key, an OPEN type is silent, a key already stored on a record stays editable, and the link door never
  * refuses. Without them "refused" could be a door that refuses everything, and "silent" a door that says nothing at all.
  *
+ * ## Its time alone
+ *
+ * Alone it takes 12 s (measured 2026-11-29). In a database job it runs beside the other files of its shard on one Mongo, and a
+ * recorded run reads about 63 s: the time of the crowd, not of this file.
+ *
  * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then
  *      node --test testing/standalone/an-undeclared-property-key-is-judged-alike-on-every-mcp-door-db.test.js
  * (requires a prior `npm run build` in server/)

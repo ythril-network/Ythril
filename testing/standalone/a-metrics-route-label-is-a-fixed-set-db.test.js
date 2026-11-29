@@ -32,6 +32,11 @@
  * Random paths mint labels (`/api/brain/<random>` is its own label, rewritten only where the segment looks like a hex id), matched routes
  * under a sub-router read router-relative, and the error handler's requests read `req.route` as unset.
  *
+ * ## Its time alone
+ *
+ * Alone it takes 34 s (measured 2026-11-29). In a database job it runs beside the other files of its shard on one Mongo, and a
+ * recorded run reads about 83 s: the time of the crowd, not of this file.
+ *
  * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then
  *      node --test testing/standalone/a-metrics-route-label-is-a-fixed-set-db.test.js
  * (requires a prior `npm run build` in server/)
