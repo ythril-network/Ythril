@@ -76,8 +76,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Web:** Review has an "Unconverted" section: the records a conversion left, by reason, with Open the record, Dismiss, "Dismiss all N shown" and Convert again, and the open count on the Review tab.
 - **Web:** a vote that comes with a conversion shows its steps in words and this instance's record counts before a member votes.
 - **Web:** Settings → About has a "Third-party software" card, and Settings → Help shows the third-party notices inside the instance.
-- **Web:** the namespace field of the Schema Library says an address ends in `/`, no `#`.
-- **Web:** a SPARQL CONSTRUCT view says, in your language, that only the RDF doors read it.
+- **Web:** the namespace field of the Schema Library says an address ends in `/`, no `#`; a SPARQL CONSTRUCT view says, in your language, that only the RDF doors read it.
 - **RDF:** SPARQL queries of an RDF space, joins above all, are faster with the same answers; the speed-up is derived data, left out of backups and rebuilt after a restore or upgrade (queries read the records meanwhile).
 - **RDF:** that data is rebuilt in the background without slowing writes, a failing rebuild retried hourly at most; `space_rdf_rebuild` (knowledge `admin`, audited) rebuilds one space now, `space_rdf_index` reads its state (`unbuilt` until built).
 - **RDF:** config key `sparql.maxIndexRowsRead` (default 20 times `sparql.maxRecordsRead`) bounds the index statements one query reads (`413 sparql_too_much_read`).
@@ -135,8 +134,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Schema:** `schema_update` and `PATCH` say a named type is replaced whole: send the complete type as `space_meta` returned it. The MCP door has no `If-Match`; read `space_meta` after the write.
 - **Schema:** the bulk dismissal (`POST /api/spaces/:id/schema-convert/items/dismiss`, MCP `dismiss_unconverted_shown`) answers `400 unconverted_bad_status` to a `status` other than `open`: it dismisses open items only.
 - **Records:** a `schemaFingerprint` sent in a write body is ignored (not named as an unknown field, never stored); `deleteFields` refuses it by name.
-- **Sync:** the space hash (Merkle root) leaves out `schemaFingerprint`; copies that differ only in it count as equal (ADR 22).
-- **Sync:** `GET /api/sync/meta` asks `schema: read` on the space.
+- **Sync:** the space hash (Merkle root) leaves out `schemaFingerprint`; copies that differ only in it count as equal (ADR 22); `GET /api/sync/meta` asks `schema: read` on the space.
 - **Import/export:** an admin space import names the array keys of its body it does not read (`unknownKeys`, the first 10, `unknownKeysTotal`, one warn line), not skipping them unnamed.
 - **Files:** bytes that arrive from a peer move the file row's position, never its version: a reader paging by position hears of them, and the publisher's next edit still wins. Identical bytes again write nothing.
 - **Files:** a file deletion (own, folder, TTL, a peer's, a sidecar's) takes a position in the same write that flags or marks the row.
@@ -241,6 +239,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Sync:** a sync run queued behind a running one for a network that is deleted before it starts ends with one info line.
 - **Sync:** a peer's upload over a file that changed here lands beside it as a conflict copy, not over it.
 - **Import/export:** a client still sending an upload the server refused early reads the refusal, not a cut after five seconds.
+- **Install:** the stack starts on a 2-core host: `OLLAMA_CPUS`, `WHISPER_CPUS` and `UNSTRUCTURED_CPUS` default to 2.0, not 8.0 and 4.0, which Docker refused; raise one in `.env` to your core count at most.
 
 ### Security
 

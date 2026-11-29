@@ -240,7 +240,9 @@
     # (llava:13b and friends need noticeably more than moondream's 1.7 GB of weights).
     mem_limit: ${OLLAMA_MEM_LIMIT:-8g}
     pids_limit: ${OLLAMA_PIDS_LIMIT:-2048}
-    cpus: ${OLLAMA_CPUS:-8.0}
+    # The default must fit the smallest supported host (2 cores): Docker refuses a ceiling above the host's cores
+    # ("range of CPUs is from 0.01 to 2.00"), which stopped the whole stack at `up`. Raise it in .env up to your core count.
+    cpus: ${OLLAMA_CPUS:-2.0}
     # Auto-pull the default vision model on first start so the first upload
     # does not fail with "model not found". Subsequent restarts no-op.
     entrypoint: ["/bin/sh", "-c"]
@@ -289,7 +291,7 @@
     # Raise WHISPER_MEM_LIMIT if you point `mediaEmbedding.stt.model` at a large-v3 class model.
     mem_limit: ${WHISPER_MEM_LIMIT:-4g}
     pids_limit: ${WHISPER_PIDS_LIMIT:-1024}
-    cpus: ${WHISPER_CPUS:-4.0}
+    cpus: ${WHISPER_CPUS:-2.0}
     # NOTE: no WHISPER_MODEL here on purpose. Ythril sends the model with every request
     # (`mediaEmbedding.stt.model`, default `base`) and faster-whisper-server downloads it on first use,
     # so a compose-level default would be dead config — the image's own knob is WHISPER__MODEL
@@ -380,7 +382,7 @@
     # letting a malformed document take the host down with it.
     mem_limit: ${UNSTRUCTURED_MEM_LIMIT:-6g}
     pids_limit: ${UNSTRUCTURED_PIDS_LIMIT:-1024}
-    cpus: ${UNSTRUCTURED_CPUS:-4.0}
+    cpus: ${UNSTRUCTURED_CPUS:-2.0}
     healthcheck:
       # The image is a Python/uvicorn service; probe /healthcheck with the bundled
       # interpreter rather than assuming curl/wget is present.
