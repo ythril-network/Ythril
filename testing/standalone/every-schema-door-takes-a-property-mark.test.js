@@ -7,7 +7,7 @@
  * - **Each door accepts a marked schema and stores it as sent**: the space PATCH, MCP `schema_update`, a schema-library definition, and the
  *   dry-run checks (`POST .../validate-schema` and MCP `schema_validate`). They all parse through `PropertySchemaZ`, so a door that kept its
  *   own copy of the body would refuse the field here.
- * - **A changed usual unit, and a mark removed or changed on a property the save keeps, are refused** on every inline door, and nothing
+ * - **A changed usual unit, and a mark removed or changed (also by removing its property or its type), are refused** on every inline door, and nothing
  *   is stored: unit-less values stored under `kg` would silently be read in `g`, and companion keys would turn into undeclared keys. This
  *   is the refusal the conversion step (E1, `stampUnit`) TURNS ROUND: when E1 lands, the unit change converts the stored values instead, and
  *   these cases change from "refused" to "converted". Keeping the same mark, or marking a property for the first time, is accepted.
@@ -137,9 +137,10 @@ describe('every schema door takes a property mark', () => {
       assert.equal(answer.refused, false, answer.text.slice(0, 400));
       assert.deepEqual(inst.heldTypes('marked').entity.Product.propertySchemas.sku.carries, { kind: 'languages' });
     });
-    it('a marked property removed with its type, or on its own, is not this refusal', async () => {
+    it('a marked property removed on its own is refused: marked again in another unit it would read the stored values in it (the same words as removing the mark)', async () => {
       const answer = await inst.doors['space-patch']('marked', metaWith({ propertySchemas: { sku: { type: 'string' } } }));
-      assert.equal(answer.refused, false, answer.text.slice(0, 400));
+      assert.equal(answer.refused, true, 'the removal of a marked property was accepted');
+      assert.match(answer.text, /the mark on Product\.(label|weight) cannot be removed or changed yet/);
     });
   });
 });

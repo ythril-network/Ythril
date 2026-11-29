@@ -338,7 +338,7 @@ function acceptOfferedRdf(cfg: Config, spaceId: string, rdf: RdfSetting): SpaceC
  * - An edit to ONE network's layer (`targetNetwork`) replaces that layer and leaves the own definitions as they are.
  */
 function effectiveMetaAfterEdit(cfg: Config, space: SpaceConfig, edit: {
-  base: Partial<SpaceMeta>; incoming: Partial<SpaceMeta>; mode: 'merge' | 'replace'; merged: ParsedSpaceMeta; targetNetwork: string | undefined;
+  base: Partial<SpaceMeta>; incoming: Partial<SpaceMeta>; mode: 'merge' | 'replace'; merged: Partial<SpaceMeta>; targetNetwork: string | undefined;
 }): SpaceMeta {
   const layers = layersFor(cfg, space.id);
   if (edit.targetNetwork !== undefined) {
@@ -350,6 +350,37 @@ function effectiveMetaAfterEdit(cfg: Config, space: SpaceConfig, edit: {
   const networked = cfg.networks.some(n => n.spaces.includes(space.id));
   const own = networked && edit.mode === 'replace' ? mergeSpaceMeta(edit.base, edit.incoming, 'merge') : edit.merged;
   return effectiveMeta(own as SpaceMeta, layers);
+}
+
+/**
+ * The refusal of a schema edit that changes what a stored value of a marked property means ({@link carriesChangeRefusal}), asked of the schema the
+ * space RUNS: its own definitions laid under each network's layer, library `$ref`s resolved, before the edit and after it
+ * ({@link effectiveMetaAfterEdit}). Not of the own definitions as stored, which held no marks behind a `$ref` and none a layer gives, so a unit could be
+ * changed through either, and a removal then a first mark went through. `steps`: the save's declared rewrites, which move records out of a type or property.
+ */
+export function carriesRefusalAfterEdit(space: SpaceConfig, edit: {
+  base: Partial<SpaceMeta>; incoming: Partial<SpaceMeta>; mode: 'merge' | 'replace'; merged: Partial<SpaceMeta>; targetNetwork: string | undefined;
+}, steps: readonly ConversionStep[] = []): MetaUpdateRefusal | undefined {
+  // Both: the definitions the write changes (the own ones, or the targeted layer's), and what the space runs. An own unit under a layer that
+  // outranks it changes nothing the space runs now, and is what it runs on the day the space leaves that network.
+  const changed = carriesChangeRefusal(edit.base, edit.merged, steps);
+  // A space with no own definitions kept apart has no layer (`ownMeta` is made when the first arrives), so what it runs is what the write changes:
+  // the config is read only where a layer can be.
+  if (changed || (space.ownMeta === undefined && edit.targetNetwork === undefined)) return changed;
+  const cfg = getConfig();
+  const ran = effectiveMeta((space.ownMeta ?? space.meta) as SpaceMeta | undefined, layersFor(cfg, space.id));
+  return carriesChangeRefusal(ran, effectiveMetaAfterEdit(cfg, space, edit), steps);
+}
+
+/**
+ * {@link carriesRefusalAfterEdit} for a write of named types to this instance's own definitions, as {@link termClashRefusalOfOwnTypeEdit} is asked of
+ * it: the map replaces the stored one (`replace`: `PUT .../schema`, and the delete of one type) or the types it names are laid over it (`merge`). The
+ * merge is not parsed here: a delete asks only whether a mark would be lost, and the parse's own refusals are the writes' to make.
+ */
+export function carriesRefusalOfOwnTypeEdit(space: SpaceConfig, typeSchemas: SpaceMeta['typeSchemas'], mode: 'merge' | 'replace'): MetaUpdateRefusal | undefined {
+  const base: Partial<SpaceMeta> = metaWriteBase(space, undefined, []) ?? {};
+  const incoming: Partial<SpaceMeta> = { typeSchemas };
+  return carriesRefusalAfterEdit(space, { base, incoming, mode, merged: mergeSpaceMeta(base, incoming, mode), targetNetwork: undefined });
 }
 
 /**
@@ -384,7 +415,8 @@ export function termClashRefusalOfOwnTypeEdit(space: SpaceConfig, typeSchemas: S
   const minted = parseSpaceMeta(mergeSpaceMeta(base, incoming, mode), { against: base });
   if (!minted.ok) return { status: META_PARSE_REFUSED_STATUS, body: { error: minted.message } };
   // The routes of named types ask this one function after their merge, so the mark refusal below is asked here too, as the planner asks it.
-  return carriesChangeRefusal(base, minted.meta) ?? termClashRefusalAfterEdit(space, { base, incoming, mode, merged: minted.meta, targetNetwork: undefined });
+  const edit = { base, incoming, mode, merged: minted.meta, targetNetwork: undefined };
+  return carriesRefusalAfterEdit(space, edit) ?? termClashRefusalAfterEdit(space, edit);
 }
 
 /**
@@ -660,7 +692,9 @@ export function planSpaceMetaUpdate(input: {
     const minted = parseSpaceMeta(mergeSpaceMeta(base, parsed.data.meta, parsed.data.typeSchemasMode ?? 'merge'), { against: base });
     if (!minted.ok) return { ok: false, refusal: { status: 400, body: { error: minted.message } } };
     mergedMeta = minted.meta;
-    const carriesChanged = carriesChangeRefusal(base, mergedMeta);
+    const carriesChanged = carriesRefusalAfterEdit(space, {
+      base, incoming: parsed.data.meta as Partial<SpaceMeta>, mode: parsed.data.typeSchemasMode ?? 'merge', merged: mergedMeta, targetNetwork,
+    }, parsed.data.convertRecords?.steps ?? []);
     if (carriesChanged) return { ok: false, refusal: carriesChanged };
     const clash = termClashRefusalAfterEdit(space, {
       base, incoming: parsed.data.meta as Partial<SpaceMeta>, mode: parsed.data.typeSchemasMode ?? 'merge', merged: mergedMeta, targetNetwork,
