@@ -18,7 +18,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { trackedSources } from './_sources.mjs';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
@@ -59,7 +59,7 @@ describe('the merge rule under a marked type', () => {
 
 /** Strip `//` and block comments, keeping line count, so a comment that names the rule is not read as a use of it. */
 const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' ')).replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
-const tracked = (dir) => execFileSync('git', ['ls-files', '--', dir], { cwd: ROOT, encoding: 'utf8' }).split('\n').filter(f => f.endsWith('.ts'));
+const tracked = (dir) => trackedSources([dir], { floor: 500, specs: false });
 
 /** The lint over one file's text: what it breaks of the two rules. */
 function breaks(file, text) {
