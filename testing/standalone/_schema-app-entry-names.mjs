@@ -60,4 +60,6 @@ export const APP_TYPES = [
   'RecordCompanions',
   // Q-990.
   'UcumTable', 'UcumUnit', 'UcumKind', 'UcumRational', 'UcumRefusal', 'UcumRefusalReason',
+  // Q-991.
+  'PropertyCarries',
 ];

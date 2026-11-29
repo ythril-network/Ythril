@@ -23,12 +23,10 @@
  */
 import { canonicalLanguageTag, readLanguageTag, type LanguageTag } from './language-tag.js';
 import { NAME_QUOTED, peerText } from './text.js';
+import type { PropertyCarries } from './vocabulary.js';
 
-/**
- * The mark a property carries, as this module reads it. The vocabulary's `carries` field (Q-991) replaces this structural type with
- * no change of behaviour; a mark of any other kind is read as no mark.
- */
-type CarriesMark = { readonly kind: 'languages' } | { readonly kind: 'quantity'; readonly unit: string };
+/** The mark a property carries: the vocabulary's `carries` (Q-991). A mark of any other kind is read as no mark. */
+type CarriesMark = Readonly<PropertyCarries>;
 
 /** The part of a type schema the rule reads: its declared properties and their marks. */
 type CompanionTypeLike = { readonly propertySchemas?: Readonly<Record<string, { readonly carries?: CarriesMark } | undefined>> };

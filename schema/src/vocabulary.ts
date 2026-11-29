@@ -59,7 +59,24 @@ export interface PropertySchema {
    * schema, so changing it changes the schema fingerprint.
    */
   iri?: string;
+  /**
+   * What the property's value carries besides itself (Q-991). Absent: a plain value, and the schema reads (and fingerprints) exactly as
+   * before the field.
+   *
+   * - `{ kind: 'languages' }` — text in several languages. Each language is a companion key `<p>@<tag>` beside `<p>` (`label@de`,
+   *   `label@ar--rtl`), the tag a BCP 47 language tag. Only on a `string` or untyped property.
+   * - `{ kind: 'quantity', unit }` — a number in a usual UCUM unit (`kg`, `km/h`): a value written without a unit is in `unit`, one written
+   *   in another unit names it in the companion key `<p>@unit`. Only on a `number` property; `minimum`, `maximum` and `default` are in the
+   *   usual unit.
+   *
+   * Which key is a companion of which property is the naming module's one rule (`companionOf`); a declared property named like a
+   * companion of a marked one (`label@de` beside a marked `label`) is refused. Part of the schema, so it changes the fingerprint.
+   */
+  carries?: PropertyCarries;
 }
+
+/** What a marked property carries (`PropertySchema.carries`, Q-991): text in several languages, or a quantity with its usual UCUM unit. */
+export type PropertyCarries = { kind: 'languages' } | { kind: 'quantity'; unit: string };
 
 /** Schema definition for a single entity type, edge label, fact type, or chrono type. */
 export interface TypeSchema {

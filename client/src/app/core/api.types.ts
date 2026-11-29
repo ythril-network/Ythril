@@ -9,6 +9,7 @@ import type { RecallGraphReport } from './recall-graph-report';
 import type { ResultSpillLink, SpillReport } from './read-spill';
 import type { RecallHit } from './recall-hit';
 import type { ActEntryView, OwedSpaceAct } from './space-act-outcome';
+import type { PropertySchema } from './property-schema.types';
 
 // ── Shared types ─────────────────────────────────────────────────────────────
 
@@ -140,18 +141,7 @@ export type ValidationMode = 'off' | 'warn' | 'strict';
 
 export type KnowledgeType = typeof KNOWLEDGE_TYPES[number];
 
-export interface PropertySchema {
-  /** What this property MEANS, in the operator's own words. Free text, never parsed (`F-24`). */
-  description?: string;
-  type?: 'string' | 'number' | 'boolean' | 'date';
-  enum?: (string | number | boolean)[];
-  minimum?: number;
-  maximum?: number;
-  pattern?: string;
-  mergeFn?: 'avg' | 'min' | 'max' | 'sum' | 'and' | 'or' | 'xor';
-  required?: boolean;
-  default?: string | number | boolean;
-}
+export type { PropertySchema };
 
 /**
  * One CEL rule of a type (F-46): `rule` is the expression over the record (`self.properties.age >= 0`), `message` the sentence a

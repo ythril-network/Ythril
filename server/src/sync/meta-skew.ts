@@ -24,13 +24,14 @@
  *
  * ## The table is a fact about releases, and a gate holds it
  *
- * `NEW_META_KEYS` and `NEW_TYPE_FIELDS` say, per key, the first release that reads it. They are NOT derived from the body — the body at
- * run time cannot know what the previous release's accepted — so `the-since-table-names-every-key-new-since-the-previous-release` loads
- * the previous release's body and holds the two tables equal to the difference, in both directions: a key added to the body and not here
+ * `NEW_META_KEYS`, `NEW_TYPE_FIELDS` and `NEW_PROPERTY_FIELDS` say, per key, the first release that reads it. They are NOT derived from the
+ * body — the body at run time cannot know what the previous release's accepted — so `the-since-table-names-every-key-new-since-the-previous-release`
+ * loads the previous release's body and holds the three tables equal to the difference, in both directions: a key added to the body and not here
  * is a warning nobody gets, and a key here that the previous release already reads is a warning about nothing.
  */
 import type { NetworkConfig, NetworkMember, SpaceMeta } from '../config/types.js';
 import { boundedNames, eachTypeDefinition, PER_TYPE_META_FIELD } from '../spaces/meta-fields.js';
+import { isPlainObject } from '../util/plain-object.js';
 import { peerRunsAtLeast } from './peer-floor.js';
 
 /**
@@ -48,6 +49,16 @@ export const NEW_META_KEYS: Readonly<Record<string, string>> = Object.freeze({
 export const NEW_TYPE_FIELDS: Readonly<Record<string, string>> = Object.freeze({
   rules: '5.7.0',
   iri: '6.6.0',
+});
+
+/**
+ * The same for a property's own fields (`typeSchemas.<kind>.<type>.propertySchemas.<p>.<field>`, Q-991). A member before the release keeps
+ * the layer without such a field (its tolerant reader strips it), so what the writer is told is that those members lose the field's meaning.
+ * The property `iri` of Q-748 was unlisted until this table.
+ */
+export const NEW_PROPERTY_FIELDS: Readonly<Record<string, string>> = Object.freeze({
+  iri: '6.6.0',
+  carries: '6.6.0',
 });
 
 /** One group of new keys a write sets, and the members that may refuse them. */
@@ -78,6 +89,14 @@ function newKeysSet(proposal: SpaceMeta | undefined): Map<string, string[]> {
   for (const { kind, type, def } of eachTypeDefinition(proposal)) {
     for (const [field, value] of Object.entries(def)) {
       if (value !== undefined && Object.hasOwn(NEW_TYPE_FIELDS, field)) add(NEW_TYPE_FIELDS[field]!, `${PER_TYPE_META_FIELD}.${kind}.${type}.${field}`);
+    }
+    const props = def['propertySchemas'];
+    for (const [name, ps] of Object.entries(isPlainObject(props) ? props : {})) {
+      for (const [field, value] of Object.entries(isPlainObject(ps) ? ps : {})) {
+        if (value !== undefined && Object.hasOwn(NEW_PROPERTY_FIELDS, field)) {
+          add(NEW_PROPERTY_FIELDS[field]!, `${PER_TYPE_META_FIELD}.${kind}.${type}.propertySchemas.${name}.${field}`);
+        }
+      }
     }
   }
   return bySince;

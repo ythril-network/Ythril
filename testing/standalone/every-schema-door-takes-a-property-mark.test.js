@@ -85,7 +85,8 @@ describe('every schema door takes a property mark', () => {
           assert.equal(answer.refused, true, `${door} accepted a save with ${what}`);
           assert.equal(answer.status, 400);
           assert.match(answer.text, words);
-          assert.match(answer.text, /carries_fixed_until_conversion/);
+          // A REST answer carries the code; an MCP tool says the sentence, as it says every refusal.
+          if (!door.startsWith('mcp-')) assert.equal(answer.body?.code, 'carries_fixed_until_conversion');
           assert.deepEqual(inst.heldTypes('marked'), before, `${door} refused and still stored a change`);
         });
       }

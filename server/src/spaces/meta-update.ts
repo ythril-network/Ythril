@@ -382,7 +382,43 @@ export function termClashRefusalOfOwnTypeEdit(space: SpaceConfig, typeSchemas: S
   const incoming: Partial<SpaceMeta> = { typeSchemas };
   const minted = parseSpaceMeta(mergeSpaceMeta(base, incoming, mode), { against: base });
   if (!minted.ok) return { status: META_PARSE_REFUSED_STATUS, body: { error: minted.message } };
-  return termClashRefusalAfterEdit(space, { base, incoming, mode, merged: minted.meta, targetNetwork: undefined });
+  // The routes of named types ask this one function after their merge, so the mark refusal below is asked here too, as the planner asks it.
+  return carriesChangeRefusal(base, minted.meta) ?? termClashRefusalAfterEdit(space, { base, incoming, mode, merged: minted.meta, targetNetwork: undefined });
+}
+
+/** The code of a save refused for changing what a stored value of a marked property means ({@link carriesChangeRefusal}). */
+export const CARRIES_FIXED_CODE = 'carries_fixed_until_conversion';
+
+/**
+ * The refusal of a save that changes the usual unit of a quantity, or removes or changes the mark (`carries`, Q-991) of a property it keeps,
+ * or undefined. Both would silently change what stored values mean: a unit-less weight stored under `kg` read in `g`, companion keys
+ * `label@de` turned into undeclared keys. Until the conversion step exists (E1, `stampUnit`), the save is refused; E1 replaces this refusal
+ * with its conversion, and `every-schema-door-takes-a-property-mark.test.js` is the test it turns round. Asked of the save's own before and
+ * after (the base it is merged over, and the merged meta), since the body sees one meta. A type or property the save removes is not this
+ * refusal; a first mark on a property is accepted.
+ */
+export function carriesChangeRefusal(base: Partial<SpaceMeta>, merged: SpaceMeta): MetaUpdateRefusal | undefined {
+  for (const [kind, types] of Object.entries(base.typeSchemas ?? {})) {
+    for (const [type, def] of Object.entries(types ?? {})) {
+      const after = merged.typeSchemas?.[kind as keyof NonNullable<SpaceMeta['typeSchemas']>]?.[type];
+      for (const [property, was] of Object.entries(def?.propertySchemas ?? {})) {
+        const mark = was?.carries;
+        const now = after?.propertySchemas;
+        if (!mark || !now || !Object.hasOwn(now, property)) continue;
+        const kept = now[property]?.carries;
+        if (isDeepStrictEqual(kept, mark)) continue;
+        const where = `${peerText(type, { max: NAME_QUOTED })}.${peerText(property, { max: NAME_QUOTED })}`;
+        const unit = mark.kind === 'quantity' ? peerText(mark.unit, { max: NAME_QUOTED }) : '';
+        const error = mark.kind === 'quantity' && kept?.kind === 'quantity'
+          ? `the usual unit of ${where} cannot change yet: it is ${unit}, and the values stored without a unit are in it. `
+            + 'Keep the unit; a later release converts stored values when it changes.'
+          : `the mark on ${where} cannot be removed or changed yet: it is ${mark.kind === 'quantity' ? `a quantity in ${unit}` : 'text in several languages'}, `
+            + 'and the values stored under it would lose their meaning. Keep the mark; a later release converts stored values when it changes.';
+        return { status: BAD_BODY, body: { error, code: CARRIES_FIXED_CODE } };
+      }
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -658,6 +694,8 @@ export function planSpaceMetaUpdate(input: {
     const minted = parseSpaceMeta(mergeSpaceMeta(base, parsed.data.meta, parsed.data.typeSchemasMode ?? 'merge'), { against: base });
     if (!minted.ok) return { ok: false, refusal: { status: 400, body: { error: minted.message } } };
     mergedMeta = minted.meta;
+    const carriesChanged = carriesChangeRefusal(base, mergedMeta);
+    if (carriesChanged) return { ok: false, refusal: carriesChanged };
     const clash = termClashRefusalAfterEdit(space, {
       base, incoming: parsed.data.meta as Partial<SpaceMeta>, mode: parsed.data.typeSchemasMode ?? 'merge', merged: mergedMeta, targetNetwork,
     });

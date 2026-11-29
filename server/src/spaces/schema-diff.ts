@@ -55,6 +55,8 @@ export const SCHEMA_DIFF_CLASSES: Readonly<Record<string, Readonly<Record<string
   'type.propertySchemas.*': {
     description: 'wording', type: 'structural', enum: 'structural', minimum: 'structural', maximum: 'structural', pattern: 'structural',
     mergeFn: 'write', required: 'structural', default: 'write', iri: 'structural',
+    // Q-991: what a stored value and its companion keys mean (languages, or a quantity in its usual unit), so a change of shape.
+    carries: 'structural',
   },
   'type.retention': { days: 'lifecycle', contentDays: 'lifecycle' },
   'type.endpoints': { from: 'structural', to: 'structural' },

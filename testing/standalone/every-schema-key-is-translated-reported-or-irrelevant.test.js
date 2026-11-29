@@ -66,6 +66,8 @@ const PROPERTY_FIELDS = {
   default: { class: 'translated', sample: { type: 'string', default: 'DEFAULTMARK' }, doc: 'DEFAULTMARK' },
   // Q-748: the property's RDF address says nothing about its TypeScript type: no entry, and the member type is the declared one.
   iri: { class: 'irrelevant', sample: { type: 'string', iri: 'http://schema.org/email' } },
+  // Q-991: the mark leaves the member's own type as declared (a string, a number); its companion keys are other keys, for a later slice.
+  carries: { class: 'irrelevant', sample: { type: 'number', carries: { kind: 'quantity', unit: 'kg' } } },
 };
 
 /** The property type enum: each option and the member type it becomes (held by the property-types test). */

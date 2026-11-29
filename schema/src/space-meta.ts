@@ -32,6 +32,10 @@ import { isPlainObject, setOwn } from './plain-object.js';
 import { libraryEntryNameOf } from './library-ref-name.js';
 import { SCHEMA_FINGERPRINT_FIELD } from './schema-fingerprint.js';
 import { IriZ, BaseIriZ, NamespaceIriZ, RDF_BASE_EPOCH_MAX } from './iri.js';
+import { declaredCompanionClashes } from './companion-keys.js';
+import { readUcum, UCUM_CODE_MAX } from './ucum.js';
+// The shipped UCUM table is the default `readUcum` reads a mark's unit in, whichever entry loaded this module.
+import './ucum-default.js';
 import {
   TypeRuleZ, SpaceRuleZ, MAX_RULES_PER_TYPE, MAX_RULES_PER_SPACE, ruleMapIssues, typeRuleIssues, spaceRuleIssues, applicableRuleIssues,
   readingStoredRules, type RuleIssue,
@@ -75,7 +79,25 @@ export const PropertySchemaZ = z.object({
   default: z.union([z.string(), z.number(), z.boolean()]).optional(),
   // Q-748: the property's address in an RDF export; absent, the space's vocab names it.
   iri: IriZ.optional(),
-}).strict().refine(data => {
+  // Q-991: text in several languages, or a quantity in a usual UCUM unit; held to `type` and to the converter below, beside `mergeFn`.
+  carries: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('languages') }).strict(),
+    z.object({ kind: z.literal('quantity'), unit: z.string().min(1).max(UCUM_CODE_MAX) }).strict(),
+  ]).optional(),
+}).strict().superRefine((data, ctx) => {
+  const mark = data.carries;
+  if (mark === undefined) return;
+  if (mark.kind === 'languages') {
+    if (data.type !== undefined && data.type !== 'string') {
+      ctx.addIssue({ code: 'custom', path: ['carries'], message: 'a property that carries languages must be of type string' });
+    }
+    return;
+  }
+  if (data.type !== 'number') ctx.addIssue({ code: 'custom', path: ['carries'], message: 'a quantity must be of type number' });
+  // The converter's own reading and sentence (with its suggestion), never a second list of units here.
+  const unit = readUcum(mark.unit);
+  if ('refused' in unit) ctx.addIssue({ code: 'custom', path: ['carries', 'unit'], message: unit.sentence });
+}).refine(data => {
   if (!data.mergeFn) return true;
   const numericFns = new Set(['avg', 'min', 'max', 'sum']);
   const booleanFns = new Set(['and', 'or', 'xor']);
@@ -154,6 +176,24 @@ function rulesMapOf<R extends z.ZodType>(ruleZ: R, max: number) {
   })) as unknown as z.ZodType<Record<string, z.output<R>>>;
 }
 
+const quoteName = (name: string): string => peerText(name, { max: NAME_QUOTED });
+
+/**
+ * A type's properties, refused where one is declared under a name that reads as a companion of a marked property (`label@de` beside a
+ * `label` in several languages, `weight@unit` beside a quantity `weight`, Q-991): the schema would then say two things about one key.
+ * Which names those are is the naming module's one rule (`declaredCompanionClashes`), so the editor and every door say it alike and no
+ * second spelling of the cut at `@` lives here.
+ */
+function refuseDeclaredCompanions(props: Record<string, z.output<typeof PropertySchemaZ>>, ctx: z.RefinementCtx): void {
+  for (const { declared, marked } of declaredCompanionClashes({ propertySchemas: props })) {
+    const of = quoteName(marked);
+    const reason = props[marked]?.carries?.kind === 'quantity'
+      ? `which is a quantity: its name would be read as a companion of ${of}.`
+      : `which carries languages: its name would be read as a language of ${of}.`;
+    ctx.addIssue({ code: 'custom', path: [declared], message: `property "${quoteName(declared)}" cannot be declared beside "${of}", ${reason}` });
+  }
+}
+
 /*
  * EVERY write of a type schema parses through here — the space meta PATCH and `schema_update`, `PUT .../schema`, the
  * single-type PUT, space creation, the dry-run, a peer's replicated meta, a passed round, the library (`parseSpaceMeta`,
@@ -172,7 +212,7 @@ export const TypeSchemaZ = z.preprocess(takeBackLibraryDefinition, z.union([
   z.object({
     description: z.string().max(SCHEMA_DESCRIPTION_MAX).optional(),
     namingPattern: SchemaPatternZ.optional(),
-    propertySchemas: z.preprocess(refuseInternalKeys, z.record(z.string().min(1).max(200), PropertySchemaZ)).optional(),
+    propertySchemas: z.preprocess(refuseInternalKeys, z.record(z.string().min(1).max(200), PropertySchemaZ).superRefine(refuseDeclaredCompanions)).optional(),
     // The schema tier of record > schema > space. `.strict()` above means an unlisted key is REJECTED, so
     // without this the field would be stripped from every PATCH and the feature would silently not exist.
     retention: z.object({
