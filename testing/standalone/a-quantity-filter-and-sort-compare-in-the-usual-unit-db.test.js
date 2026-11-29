@@ -222,4 +222,3 @@ describe('a quantity filter and sort compare in the usual unit (Q-996, Q-997)', 
   });
 });
 
-

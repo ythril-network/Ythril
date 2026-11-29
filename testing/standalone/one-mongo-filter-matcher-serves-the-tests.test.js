@@ -131,7 +131,7 @@ describe('matchesFilter', () => {
 describe('what the matcher refuses rather than guesses', () => {
   const refused = [
     ['an operator it does not know', { a: { $regex: 'x' } }, /\$regex/],
-    ['a top-level operator it does not know', { $nor: [{ a: 1 }] }, /\$nor/],
+    ['a top-level operator it does not know', { $text: { $search: 'a' } }, /\$text/],
     ['$where', { $where: 'true' }, /\$where/],
     ['a $or that is not a list', { $or: { a: 1 } }, /\$or/],
     ['an empty $or', { $or: [] }, /\$or/],
