@@ -27,6 +27,7 @@
  */
 import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { matchesFilter } from '../_shared/filter-matcher.mjs';
 
 const kg = { type: 'number', carries: { kind: 'quantity', unit: 'kg' } };
 const g = { type: 'number', carries: { kind: 'quantity', unit: 'g' } };
@@ -44,36 +45,8 @@ const ROWS = [
 ];
 const BEAD = { _id: 'b600', type: 'Bead', properties: { weight: 600 }, _converted: { weight: 600 } };
 
-/** The value at a dotted path, or undefined. */
-const at = (doc, path) => path.split('.').reduce((v, k) => (v !== null && typeof v === 'object' ? v[k] : undefined), doc);
-
-/** A small matcher for the operators the rewrite emits, with MongoDB's semantics for a missing field (`$ne`, `$nin`, `$not` match it). */
-function matches(doc, filter) {
-  return Object.entries(filter).every(([key, cond]) => {
-    if (key === '$and') return cond.every(c => matches(doc, c));
-    if (key === '$or') return cond.some(c => matches(doc, c));
-    if (key === '$nor') return !cond.some(c => matches(doc, c));
-    return fieldMatches(at(doc, key), cond);
-  });
-}
-function fieldMatches(v, cond) {
-  if (cond === null || typeof cond !== 'object' || Array.isArray(cond)) return v === cond;
-  return Object.entries(cond).every(([op, x]) => {
-    switch (op) {
-      case '$eq': return v === x;
-      case '$ne': return v !== x;
-      case '$gt': return typeof v === typeof x && v > x;
-      case '$gte': return typeof v === typeof x && v >= x;
-      case '$lt': return typeof v === typeof x && v < x;
-      case '$lte': return typeof v === typeof x && v <= x;
-      case '$in': return x.includes(v);
-      case '$nin': return !x.includes(v);
-      case '$exists': return (v !== undefined) === x;
-      case '$not': return !fieldMatches(v, x);
-      default: throw new Error(`the matcher does not know ${op}: the rewrite emitted an operator no store-side test checks`);
-    }
-  });
-}
+/** The shared matcher (`testing/_shared/filter-matcher.mjs`): MongoDB's semantics for a missing field (`$ne`, `$nin`, `$not` match it). */
+const matches = matchesFilter;
 
 let q, filterMod, recallFilter, listSort, query, projection;
 /** A module this change adds, or a stand-in whose every export fails naming the missing module, so the other cases still run. */

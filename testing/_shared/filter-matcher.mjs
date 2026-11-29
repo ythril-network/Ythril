@@ -16,9 +16,9 @@
  * plain value (MongoDB would match an element of it; this matcher does not model that, and says so rather than
  * comparing by reference).
  *
- * Supported: equality (strict) on a dotted path, `$eq $ne $gt $gte $lt $lte $in $nin $exists` per field, `$type` by the
+ * Supported: equality (strict) on a dotted path, `$eq $ne $gt $gte $lt $lte $in $nin $exists $not` per field, `$type` by the
  * aliases `string bool null object array` (any other alias throws), and `$and`
- * `$or` at any level. A comparison (`$gt $gte $lt $lte`) against a missing or null value never matches, as in MongoDB:
+ * `$or` `$nor` at any level. A comparison (`$gt $gte $lt $lte`) against a missing or null value never matches, as in MongoDB:
  * JavaScript would read `null >= 0` as true.
  *
  * ## What it is not
@@ -74,6 +74,15 @@ const FIELD_OPERATORS = {
   $in: (v, x) => list('$in', x).includes(v),
   $nin: (v, x) => !list('$nin', x).includes(v),
   $exists: (v, x) => (v !== undefined) === Boolean(x),
+  // The negation of an operator object, matching a missing value as MongoDB does.
+  $not: (v, x) => {
+    if (x === null || typeof x !== 'object' || Array.isArray(x)) throw new UnsupportedFilterError('$not needs an operator object');
+    return !Object.entries(x).every(([op, operand]) => {
+      const test = Object.hasOwn(FIELD_OPERATORS, op) ? FIELD_OPERATORS[op] : null;
+      if (!test) throw new UnsupportedFilterError(`filter operator ${op} is not supported by the test matcher`);
+      return test(v, operand);
+    });
+  },
   $type: (v, x) => {
     const test = Object.hasOwn(BSON_TYPE_ALIASES, x) ? BSON_TYPE_ALIASES[x] : null;
     if (!test) throw new UnsupportedFilterError(`$type ${JSON.stringify(x)} is not modelled by the test matcher (only ${Object.keys(BSON_TYPE_ALIASES).join(', ')})`);
@@ -101,6 +110,10 @@ export function matchesFilter(doc, filter) {
     }
     if (key === '$or') {
       if (!branches(key, cond).some((f) => matchesFilter(doc, f))) return false;
+      continue;
+    }
+    if (key === '$nor') {
+      if (branches(key, cond).some((f) => matchesFilter(doc, f))) return false;
       continue;
     }
     if (key.startsWith('$')) throw new UnsupportedFilterError(`filter operator ${key} is not supported by the test matcher`);

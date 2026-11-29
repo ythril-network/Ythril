@@ -388,13 +388,13 @@ export async function queryBrain(
   const safeFilter = withoutFeedMarkersIfFiles(collectionName, filter as Record<string, never>) as Record<string, never>;
   const safeMaxTime = Math.min(maxTimeMS, 10_000);
   const collName = `${spaceId}_${collectionName}`;
-  const find = (predicate: Record<string, never>, order: Record<string, 1 | -1>, rowsToSkip: number, rowsToTake: number) => col(collName)
+  const find = (predicate: Record<string, never>, rowsToSkip: number, rowsToTake: number) => col(collName)
     // The deadline is an option of the read, not a call on its cursor: a scope's bound lowers only a `maxTimeMS` it can
     // see in the options, and the driver drops a chained one when it applies an injected `timeoutMS` (Q-358).
     .find(predicate, { maxTimeMS: safeMaxTime })
     // Deterministic landing order by default (`LANDING_ORDER`: what landed here most recently first), which keeps recent arrivals and writes visible
     // under the default limit even when historical datasets grow large. Every order ends in `_id`, so it is total and pageable.
-    .sort(order)
+    .sort(sort)
     // Skip BEFORE limit, which is the order the driver applies regardless of call order — spelled out here because
     // the reverse reading (limit the page, then drop rows from it) would silently return short pages.
     .skip(rowsToSkip)
@@ -417,23 +417,23 @@ export async function queryBrain(
    * MISSING LAST, on an ascending sort too (Q-997). The store sorts a missing field with `null`, below every value, so an ascending sort put the
    * records without the key FIRST while the merge across a view's members (`compareBySort`) puts them last in either direction: one member and
    * a view of two answered one question in two orders. So an ascending sort by anything but `_id` reads in two segments: the records holding
-   * the key in the requested order, then, only when that page comes back short, the records without it in the order of the remaining keys,
+   * the key in the requested order, then, only when that page comes back short, the records without it in the same order (the keys after it),
    * with what is left of the skip and the limit. The segments partition the predicate, so `countBrain` is unchanged. A descending sort
    * already puts the missing last, and the default `LANDING_ORDER` is descending, so its `(pos, _id)` index path is untouched.
    */
   const docs: AsyncIterable<Record<string, unknown>> = primary === '_id' || primaryDir !== 1
-    ? find(safeFilter, sort, rowsToSkip, rowsToTake)
+    ? find(safeFilter, rowsToSkip, rowsToTake)
     : (async function* missingLast() {
       const present = { $and: [safeFilter, { [primary]: { $ne: null } }] } as unknown as Record<string, never>;
       let taken = 0;
-      for await (const doc of find(present, sort, rowsToSkip, rowsToTake)) { taken++; yield doc; }
+      for await (const doc of find(present, rowsToSkip, rowsToTake)) { taken++; yield doc; }
       if (taken >= rowsToTake) return;
       // A page that began inside the first segment skips nothing of the second; one that began past it skips what is left after that segment.
       const left = taken > 0 || rowsToSkip === 0 ? 0
         : Math.max(0, rowsToSkip - await col(collName).countDocuments(present, { maxTimeMS: safeMaxTime }));
-      const rest = Object.fromEntries(Object.entries(sort).slice(1)) as Record<string, 1 | -1>;
+      // The same order: every row of this segment lacks the primary key, so it orders by the keys after it (`_id` at least).
       const absent = { $and: [safeFilter, { [primary]: null }] } as unknown as Record<string, never>;
-      yield* find(absent, Object.keys(rest).length > 0 ? rest : { _id: 1 }, left, rowsToTake - taken);
+      yield* find(absent, left, rowsToTake - taken);
     })();
   if (!read) {
     const all: Record<string, unknown>[] = [];
