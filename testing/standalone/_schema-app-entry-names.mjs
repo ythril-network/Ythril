@@ -30,6 +30,9 @@ export const APP_VALUES = [
   // Q-989: the language-tag reader and the companion-key naming rule (also the ./companions entry).
   'LANGUAGE_TAG_MAX', 'LanguageTagRefused', 'readLanguageTag', 'canonicalLanguageTag', 'companionOf', 'companionKey', 'companionsOf',
   'declaredCompanionClashes', 'LANGUAGE_SUBTAGS',
+  // Q-990: the UCUM converter (also the ./units entry, all but defaultUcumTable).
+  'UCUM_CODE_MAX', 'UCUM_TABLE_SOURCE', 'UCUM_TABLE_VERSION', 'UcumRefused', 'UcumTableRefused', 'readUcumTable', 'readUcum', 'ucumConvert',
+  'ucumComparable', 'suggestUcum', 'ucumRefusalSentence', 'defaultUcumTable',
 ];
 
 /**
@@ -55,4 +58,6 @@ export const APP_TYPES = [
   // Q-989.
   'LanguageTag', 'LanguageTagRefusal', 'LanguageTagRefusalReason', 'Companion', 'CompanionCode', 'CompanionIssue', 'PropertyCompanions',
   'RecordCompanions',
+  // Q-990.
+  'UcumTable', 'UcumUnit', 'UcumKind', 'UcumRational', 'UcumRefusal', 'UcumRefusalReason',
 ];
