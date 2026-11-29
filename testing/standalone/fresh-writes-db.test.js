@@ -149,6 +149,37 @@ describe('scoring the records the index has not ingested', { skip }, () => {
     assert.deepEqual(ids, ['embedded']);
   });
 
+  it('with query text, a record with no vector that is owed one comes back in the text branch, and one owed none does not (Q-980)', async () => {
+    // A record saved without waiting has no vector until its job runs; its job row is what says it is owed one. A suppressed
+    // record or an attributed claim has no job, and recall keeps it unrankable as before.
+    await mongo.col(COLL).insertOne({ _id: 'owed', spaceId: SPACE, name: 'owed', type: 'machine', seq: 1, pos: 1, posAtSeq: 1,
+      matchedText: 'heliotrope turbine owed', createdAt: agoIso(1000), updatedAt: agoIso(1000) });
+    await mongo.col(COLL).insertOne({ _id: 'not-owed', spaceId: SPACE, name: 'not-owed', type: 'machine', seq: 2, pos: 2, posAtSeq: 2,
+      matchedText: 'heliotrope turbine suppressed', createdAt: agoIso(1000), updatedAt: agoIso(1000) });
+    await mongo.col(`${SPACE}_embed_jobs`).insertOne({ _id: 'entity:owed', status: 'pending' });
+    try {
+      const scan = await fresh.scanFreshWrites(COLL, vec(999), NOW, undefined, { query: 'heliotrope turbine', spaceId: SPACE, type: 'entity' });
+      assert.deepEqual(scan.owed.map(r => r._id), ['owed'], 'the owed record is the text branch\'s candidate');
+      assert.ok(!scan.owed.some(r => r._id === 'not-owed'), 'a record with no job is owed no vector and is not a candidate');
+      assert.deepEqual(scan.matches, [], 'neither holds a vector, so the vector branch scores neither');
+      // Without query text the scan is the one the duplicate check runs: no text branch at all.
+      assert.deepEqual((await fresh.matchFreshWrites(COLL, vec(999), NOW)).map(r => r._id), []);
+    } finally {
+      await mongo.col(`${SPACE}_embed_jobs`).deleteMany({});
+    }
+  });
+
+  it('counts records with no vector toward the cap, so a window full of unembedded records raises the capped counter (Q-980)', async () => {
+    // The count sat after the vector guard, so a bulk save that had not been embedded yet never said the scan was cut off.
+    const { recallFreshScanCappedTotal } = await import('../../server/dist/metrics/registry.js');
+    const value = async () => (await recallFreshScanCappedTotal.get()).values[0]?.value ?? 0;
+    for (let i = 0; i < FRESH_SCAN_CAP + 1; i++) await put(`u-${i}`, i, null);
+    const before = await value();
+    await fresh.matchFreshWrites(COLL, vec(999), NOW);
+    assert.equal(await value(), before + 1,
+      `${FRESH_SCAN_CAP + 1} records with no vector filled the window and the capped counter did not move`);
+  });
+
   it('skips a record embedded at a different width', async () => {
     // A corpus mid-migration between embedding models holds both shapes. `$zip` truncates to the shorter
     // input, so without the guard the short vector would be scored against a PREFIX of the query and land

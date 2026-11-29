@@ -29,6 +29,14 @@
  * With no flag, the honest test is the guarantee itself, and it does not race: the scan reads the
  * collection, which always has the record.
  *
+ * ## A record saved without waiting for its embedding (Q-980)
+ *
+ * The cases above save with `waitForEmbedding: true`, so the vector is on the document and only the index lags. A save
+ * that does not wait stores the record with no vector until its job runs, and recall must still find it at once, by its
+ * real vector score. The live worker races these saves, so this file cannot force a missing vector; it says how many
+ * records still had a job when their recall answered. The forced proof is
+ * `testing/standalone/recall-finds-a-record-saved-before-it-db.test.js`.
+ *
  * Run: node --test testing/integration/recall-fresh-writes.test.js
  */
 
@@ -39,6 +47,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'url';
 import { INSTANCES, post } from '../sync/helpers.js';
 import { requireEmbedding } from '../_shared/embedding-required.mjs';
+import { openMcpSession } from '../sync/mcp-session.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CONFIGS = path.join(__dirname, '..', 'sync', 'configs');
@@ -136,6 +145,44 @@ describe('recall reaches past the vector index without being asked to', () => {
     assert.equal(nothing.status, 200, JSON.stringify(nothing.body));
     assert.ok(!(nothing.body.results ?? []).some(x => rec(x)._id === w.body._id),
       `the scan returned a record the filter excludes: ${JSON.stringify(nothing.body.results).slice(0, 300)}`);
+  });
+
+  it('twenty facts saved without waiting are each found by an immediate recall, on REST and on MCP', async (t) => {
+    if (!requireEmbedding(t, ready)) return;
+    const mcp = await openMcpSession(token());
+    const missed = { rest: [], mcp: [] };
+    const stillOwed = [];
+    for (let i = 0; i < 20; i++) {
+      const phrase = `unwaited heron ${i} gazebo ${RUN}`;
+      const w = await P(`/api/brain/spaces/${SPACE}/facts`, { fact: `The ${phrase} was logged.`, tags: [] });
+      assert.equal(w.status, 201, JSON.stringify(w.body));
+      const viaRest = await recall({ query: phrase, topK: 20, types: ['fact'] });
+      assert.equal(viaRest.status, 200, JSON.stringify(viaRest.body));
+      if (!(viaRest.body.results ?? []).some(x => rec(x)._id === w.body._id)) missed.rest.push(i);
+      const viaMcp = await mcp.callTool('recall', { space: SPACE, query: phrase, topK: 20, types: ['fact'] });
+      const body = viaMcp.structuredContent ?? JSON.parse(viaMcp.content?.[0]?.text ?? '{}');
+      if (!(body.results ?? []).some(x => rec(x)._id === w.body._id)) missed.mcp.push(i);
+      const jobs = await mcp.callTool('list_embed_jobs', { space: SPACE, limit: 200 });
+      if (JSON.stringify(jobs.structuredContent ?? jobs.content ?? '').includes(w.body._id)) stillOwed.push(i);
+    }
+    t.diagnostic(`${stillOwed.length} of 20 still had an embed job after their recall answered`);
+    assert.deepEqual(missed, { rest: [], mcp: [] },
+      'a fact saved without waiting must be found by the next recall at once, on both doors');
+  });
+
+  it('a hit saved without waiting is shaped exactly like an indexed one', async (t) => {
+    if (!requireEmbedding(t, ready)) return;
+    const phrase = `unwaited bassoon quarry ${RUN}`;
+    const w = await P(`/api/brain/spaces/${SPACE}/facts`, { fact: `A ${phrase} was recorded.`, tags: ['fresh-shape-unwaited'] });
+    assert.equal(w.status, 201, JSON.stringify(w.body));
+    const fresh = await recall({ query: phrase, topK: 20, types: ['fact'] });
+    const hit = (fresh.body.results ?? []).find(r => rec(r)._id === w.body._id);
+    assert.ok(hit, `the record must be found: ${JSON.stringify(fresh.body.results)}`);
+    assert.equal(typeof hit.score, 'number', 'carries a score');
+    assert.ok(hit.score > 0 && hit.score <= 1, `a measured score on the engine's scale, got ${hit.score}`);
+    assert.equal(hit.type, 'fact', 'carries its type');
+    assert.equal(typeof rec(hit).fact, 'string', 'carries its per-type content field');
+    assert.ok(Array.isArray(rec(hit).tags) && rec(hit).tags.includes('fresh-shape-unwaited'), 'carries its tags');
   });
 
   it('the old flag is REFUSED rather than ignored', async (t) => {
