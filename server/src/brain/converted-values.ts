@@ -16,11 +16,13 @@
  * Cost per call: one type lookup, one `companionsOf` over the record's keys, and a UCUM comparison per marked property (the converter
  * memoises each unit it reads). No I/O, so a sync page of a few hundred records pays microseconds per record.
  */
-import { companionsOf, ucumConvert, UcumRefused } from '@ythril-network/schema';
+import { companionsOf, ucumConvert, UcumRefused, loadedUcumTable, declaredCompanionClashes } from '@ythril-network/schema';
 import type { KnowledgeType, SpaceMeta, TypeSchema } from '../config/types.js';
 import { COLLECTION_SUFFIX } from '../config/types-knowledge.js';
 import { CONVERTED } from '../sync/local-only-fields.js';
 import { schemaViolation, type SchemaViolation } from '../spaces/schema-violation-codes.js';
+import { resolveMetaRefs } from '../spaces/schema-validation.js';
+import { sha256Hex } from '../util/sha256-hex.js';
 
 /** Each typed collection's kind, derived from the one kind-to-collection map, so a writer that holds a collection asks which type table to read. */
 const KIND_OF_COLLECTION: ReadonlyMap<string, KnowledgeType> =
@@ -28,6 +30,34 @@ const KIND_OF_COLLECTION: ReadonlyMap<string, KnowledgeType> =
 
 /** The knowledge kind whose records `part` holds (`entities` is `entity`), or `undefined` for a collection of no typed record. */
 export const kindOfCollection = (part: string): KnowledgeType | undefined => KIND_OF_COLLECTION.get(part);
+
+/**
+ * What a space's converted values are computed from, as one key: the checksum of the UCUM table this instance LOADED (its version when the
+ * loader gave none), every quantity mark of the effective meta (`$ref` types resolved) and every property declared under a companion key of
+ * a marked one (`weight@unit` beside the quantity `weight`, which `companionsOf` then reads as a value and not as the unit), each a sorted
+ * canonical list. Two metas with the same marks and no such declaration share a key whatever else differs.
+ *
+ * The sweep stamps its marker by this key (`converted-sweep.ts`), and a write asks it of the meta it read and of the meta in force when it
+ * lands (`convertedInForce`), so the sweep and the writers agree on what a change is. It lives here, not in the sweep, because the writers
+ * import it and the sweep imports the store and the walk helpers: a writer importing the sweep would put the sweep in the writers' import cycle.
+ *
+ * @throws what the table's loader throws: a key is never made from a table that cannot be read, so a pass over one is unfinished and no marker says the space is current.
+ */
+export function convertedKeyOf(meta: SpaceMeta | undefined): string {
+  const table = loadedUcumTable();
+  const marks: string[] = [];
+  const clashes: string[] = [];
+  const typeSchemas = meta ? resolveMetaRefs(meta).typeSchemas : undefined;
+  for (const kind of Object.keys(COLLECTION_SUFFIX) as KnowledgeType[]) {
+    for (const [type, schema] of Object.entries(typeSchemas?.[kind] ?? {})) {
+      for (const [property, p] of Object.entries(schema?.propertySchemas ?? {})) {
+        if (p?.carries?.kind === 'quantity') marks.push(JSON.stringify([kind, type, property, p.carries.unit]));
+      }
+      for (const { declared } of declaredCompanionClashes(schema)) clashes.push(JSON.stringify([kind, type, declared]));
+    }
+  }
+  return sha256Hex(JSON.stringify([table.sha256 ?? table.version, marks.sort(), clashes.sort()]));
+}
 
 /**
  * What the value is read from: a record's type (an edge's label) and its properties. Any stored or planned record object: the fields are
@@ -106,8 +136,8 @@ export function quantitiesNotConverted(meta: SpaceMeta | undefined, kind: Knowle
 
 /**
  * The pair a validating write judged with, as far as this module reads it: the meta, and the stamp that says the pair came from `readMetaForWrite`
- * (`spaces/schema-stamp.ts`, whose `MetaForWrite` has these fields and is assignable here). Declared here so that this module imports nothing from the
- * spaces layer: every typed-record writer is in one import cycle, and the stamp module would put this one in it (`check-i-architecture-dependency-direction`).
+ * (`spaces/schema-stamp.ts`, whose `MetaForWrite` has these fields and is assignable here). Declared here so that this module imports nothing of the
+ * spaces layer that is in that cycle (`schema-validation.ts`, which `convertedKeyOf` reads, is not): every typed-record writer is in one import cycle, and the stamp module would put this one in it (`check-i-architecture-dependency-direction`).
  */
 export interface StampedMeta {
   readonly meta: SpaceMeta | undefined;

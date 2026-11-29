@@ -50,7 +50,7 @@ import { log, peerText } from '../../util/log.js';
 import { bulkWriteFailures, phraseWriteFailure, onlyDuplicateKeys, DUPLICATE_KEY } from '../../db/write-errors.js';
 import { FUNCTIONAL_GUARD, UNSET_GUARD, CONVERTED } from '../../sync/local-only-fields.js';
 import { convertedOp, convertedSetOf, foldConvertedOp, type StampedMeta } from '../converted-values.js';
-import { convertedInForce } from '../converted-sweep.js';
+import { convertedInForce } from '../../spaces/schema-stamp.js';
 import { isWriteTimeout } from '../../db/write-timeout.js';
 import { writeFilterFor, RecordVersionAtCeiling, RECORD_VERSION_AT_CEILING } from '../write-precondition.js';
 import { linkIdFor } from '../link-id.js';
