@@ -154,7 +154,7 @@ describe('the schema components carry no hard-coded English (badges, summaries, 
 
   it('no template of them holds an English word the translation files do not own', () => {
     // The property TYPE names are identifiers of the wire format, derived from the PropertySchema.type union - not prose.
-    const typeNames = propertyLiterals(readClientSource('src/app/core/api.types.ts'), 'PropertySchema', 'type');
+    const typeNames = propertyLiterals(readClientSource('src/app/core/property-schema.types.ts'), 'PropertySchema', 'type');
     expect(typeNames.length, 'could not read the PropertySchema.type members').toBeGreaterThanOrEqual(3);
     const offenders = FILES().flatMap(f => literals(f).filter(l => !typeNames.includes(l)).map(l => `${f}: "${l}"`));
     expect(offenders, 'English literals in the Schema tab templates (Library, pat, ttl, enum, min:, max:, default:, any ...)').toEqual([]);

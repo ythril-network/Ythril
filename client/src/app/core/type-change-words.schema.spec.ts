@@ -43,7 +43,7 @@ const TYPE_PLACES = [...TYPE_KEYS, ...NESTED.retention.map(k => `retention.${k}`
 /** A value of the right shape for each facet; a facet the schema gains has none here, which the first test names. */
 const SAMPLES: Record<string, unknown> = {
   description: 'x', type: 'string', enum: ['a', 'b'], minimum: 3, maximum: 9, pattern: 'p', mergeFn: 'avg', required: true, default: 1,
-  iri: 'https://schema.org/email',
+  iri: 'https://schema.org/email', carries: { kind: 'languages' },
 };
 
 /** Echoes the key and its parameters, so what was asked is what is compared. */
@@ -71,6 +71,12 @@ describe('a property facet has words', () => {
 
   it.each(FACETS)('%s has words as the place of a change under a property', facet => {
     expect(changePlaceWords(`propertySchemas.p.${facet}`, tag)).toBe(`p: <${PLACE}.property.${facet}>`);
+  });
+
+  it('carries words a quantity with its usual unit, and keeps a mark of a kind it does not know whole as JSON', () => {
+    expect(changeValueWords({ type: 'number', carries: { kind: 'quantity', unit: 'kg' } }, 'propertySchemas.p', tag))
+      .toBe(`number, <${FACET}.carries value=<spaces.schema.history.carries.quantity unit=kg>>`);
+    expect(changeValueWords({ type: 'string', carries: { kind: 'future' } }, 'propertySchemas.p', tag)).toBe('{"type":"string","carries":{"kind":"future"}}');
   });
 
   it('a facet the client does not know prints as written, and a property place of an unknown facet too', () => {
