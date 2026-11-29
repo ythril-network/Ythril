@@ -54,6 +54,11 @@
  * kind in `SPACE_ACT_KINDS`); on cf3fedeb's tree without the restored row, 25 doors (POST /api/admin/data/restore and every door
  * that can start an act) were found writing `db/restore.ts:backupLoader` and reaching no validator.
  *
+ * ## Its time alone
+ *
+ * Alone it takes 31 s (measured 2026-11-29). In a pure job it runs beside the other files of its slot, and recorded runs read a
+ * median of 64 s: the time of the crowd, not of this file.
+ *
  * Run: node --test testing/standalone/every-door-that-stores-a-record-reaches-a-validator.test.js   (needs `npm run build` in server/)
  */
 import { describe, it } from 'node:test';
