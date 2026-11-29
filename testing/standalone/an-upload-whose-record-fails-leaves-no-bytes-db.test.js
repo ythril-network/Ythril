@@ -20,8 +20,8 @@
  *     `_pull-door.mjs` `failRecordWrite` does), after the bytes have landed
  *  2. the door answers an error (5xx), never a 2xx
  *  3. for a path that had NO row, no bytes are left on disk, the space's manifest does not list the path, and no row exists
- *  4. for a path that HAD a row (an overwrite), the bytes are KEPT and the row is as it was: removing them would leave a row with
- *     no bytes, and the next upload of the path rewrites the row
+ *  4. for a path that HAD a row (an overwrite), the OLD bytes are kept and the row is as it was: the new bytes wait outside the tree
+ *     until the row write commits, so a refused row write leaves the file as its row describes (bundle-380, Q-979)
  *
  * The controls: the same door without the fault stores the file and the manifest lists it (so the negative cannot pass because
  * the door stores nothing), and a neighbour path with another hash is recorded and kept in the same run.
@@ -29,7 +29,8 @@
  * ## Seen red
  *
  * On the base, 3 fails for every door: the bytes stay on disk, the manifest lists them, there is no row. 4 and the controls
- * are green on it: they hold what the fix must not break.
+ * are green on it: they hold what the fix must not break. On 071d2481c (bundle-380), 4 fails for every door: the overwrite's new bytes
+ * replaced the old ones before the refused row write, so the disk held bytes the row does not describe.
  *
  * Run: node --test testing/standalone/an-upload-whose-record-fails-leaves-no-bytes-db.test.js
  * (requires a prior `npm run build:server`)
@@ -123,7 +124,7 @@ describe('an upload whose record write fails leaves no bytes nothing names', { s
         assert.ok(await rowOf(neighbour));
       });
 
-      it('a path that had a row: the door answers an error, the bytes are kept and the row is as it was', async () => {
+      it('a path that had a row: the door answers an error, the old bytes are kept and the row is as it was', async () => {
         const held = `held-${tag}.txt`;
         const before = `the version ${upload.name} held before`;
         const after = `the version ${upload.name} tried to store`;
@@ -133,7 +134,7 @@ describe('an upload whose record write fails leaves no bytes nothing names', { s
         const r = await send(held, after);
         assert.ok(r.code >= 500, `the door answered ${r.code} ${JSON.stringify(r.body)} for a file whose record write failed`);
         assert.equal(onDisk(held), true, 'the bytes of an overwrite were removed: a row would name a file that is not there');
-        assert.equal(readLocal(held), after, 'fixture: the overwrite did not land before its record failed');
+        assert.equal(readLocal(held), before, 'a refused row write replaced the stored bytes: the disk holds bytes the row does not describe');
         const row = await rowOf(held);
         assert.equal(row?.sha256, sha(before), 'the row changed although its write was refused');
       });
@@ -159,13 +160,13 @@ describe('an upload whose record write fails leaves no bytes nothing names', { s
       assert.ok(!(await manifestPaths()).includes('store-new.txt'));
     });
 
-    it('a path that had a row: it throws, the bytes are kept and the row is as it was', async () => {
+    it('a path that had a row: it throws, the old bytes are kept and the row is as it was', async () => {
       const before = 'the version held before';
       const after = 'the version storeFile tried to store';
       await seedHeld('store-held.txt', before);
       await failRecordFor(after);
       await assert.rejects(() => storeFile(S, 'store-held.txt', Buffer.from(after), asPerson));
-      assert.equal(readLocal('store-held.txt'), after, 'the bytes of an overwrite were removed');
+      assert.equal(readLocal('store-held.txt'), before, 'a refused row write replaced the stored bytes: the disk holds bytes the row does not describe');
       assert.equal((await rowOf('store-held.txt'))?.sha256, sha(before));
     });
   });

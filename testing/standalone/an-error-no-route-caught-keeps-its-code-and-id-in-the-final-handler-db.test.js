@@ -57,7 +57,6 @@ describe('an error no route caught keeps its code and id in the final handler', 
       ForkRowReadOnly: { make: () => new E.ForkRowReadOnly('fact', 'f-1', 'f-0'), status: 409, code: 'fork_row_read_only' },
       ForkCapRefusal: { make: () => new E.ForkCapRefusal(12, 10), status: 409, code: 'fork_cap' },
       RecordWriteRaceLost: { make: () => new E.RecordWriteRaceLost('rec-1', 3), status: 409, code: 'write_race_lost', id: 'rec-1' },
-      RecordWriteRaceLostWithBytes: { make: () => new E.RecordWriteRaceLost('p.txt', 3).withBytesStored(), status: 409, code: 'write_race_lost', id: 'p.txt' },
       EndpointRemoved: { make: () => new E.EndpointRemoved('ent-1', 'to'), status: 409, code: 'endpoint_removed', id: 'ent-1' },
       LinkTargetRemoved: { make: () => new E.LinkTargetRemoved('ent-2'), status: 409, code: 'link_target_removed', id: 'ent-2' },
       SchemaIndexBuilding: { make: () => new E.SchemaIndexBuilding(S), status: 503, code: 'schema_index_building' },
@@ -101,11 +100,11 @@ describe('an error no route caught keeps its code and id in the final handler', 
       .filter(([, , body]) => /readonly code\b/.test(body) && /readonly status\b/.test(body))
       .map(([, name]) => name);
     assert.ok(classes.length >= 7, `only ${classes.length} typed class(es) with a code and a status derived: ${classes}`);
-    const held = new Set(Object.keys(thrown).map(k => k.replace(/WithBytes$/, '')));
+    const held = new Set(Object.keys(thrown));
     assert.deepEqual(classes.filter(c => !held.has(c)), [], 'a typed refusal class has no row in this test: the final handler is not held to keep its code');
   });
 
-  for (const name of ['ForkRowReadOnly', 'ForkCapRefusal', 'RecordWriteRaceLost', 'RecordWriteRaceLostWithBytes', 'EndpointRemoved', 'LinkTargetRemoved',
+  for (const name of ['ForkRowReadOnly', 'ForkCapRefusal', 'RecordWriteRaceLost', 'EndpointRemoved', 'LinkTargetRemoved',
     'SchemaIndexBuilding', 'SchemaVersionsBusy', 'WriteGroupTooLarge', 'SparqlRefusal503']) {
     it(`${name}: the final handler answers its status, its sentence, its code, and its id where the class answers one`, async () => {
       const row = thrown[name];
