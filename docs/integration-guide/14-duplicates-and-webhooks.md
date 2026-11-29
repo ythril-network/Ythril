@@ -398,6 +398,7 @@ bounds keep that off your latency budget, both settable if your write rate needs
 |---|---|---|
 | `DUPE_FRESH_WINDOW_MS` | `180000` | how far back it reads. `0` disables this half — index only, the pre-2.5 behaviour |
 | `DUPE_FRESH_SCAN_CAP` | `200` | the most records one check scores this way, whatever the window says |
+| `RECALL_FRESH_EMBED_CAP` | `8` | recall only: the most records saved without waiting for their embedding that one recall embeds per space to score them; the rest are found once their embedding is stored |
 
 The cost is proportional to how much the space is actually churning, not to how large it is: measured on
 20,000 records at 768 dimensions, **~9 ms** when nothing was written recently and **~52 ms** when the window
