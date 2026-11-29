@@ -160,6 +160,13 @@ describe('every typed record writer states its converted value', () => {
     }
   });
 
+  it('each planner names the pair its value came from in both its plans, so the commit can restate a plan whose meta moved', () => {
+    for (const p of PLANNERS.filter(name => !name.endsWith(':finishInsert'))) {
+      const named = INDEX.bodies.get(p).body.match(/\bconvertedFrom: write\b/g)?.length ?? 0;
+      assert.equal(named, 2, `${p} names \`convertedFrom: write\` in ${named} of its 2 plans (converge and insert): a plan without it keeps the meta it was planned under past a sweep`);
+    }
+  });
+
   it('every exemption still excuses something', () => {
     assert.deepEqual(stale(INDEX, EXEMPT), [], 'exemptions for functions that no longer write a typed collection, or that now state the value: delete them');
     for (const [k, why] of Object.entries(EXEMPT)) assert.ok(typeof why === 'string' && why.length > 10, `${k} has no reason`);

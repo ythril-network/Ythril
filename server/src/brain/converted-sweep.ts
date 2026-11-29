@@ -49,7 +49,8 @@ import { notFlaggedIfFile } from '../files/live-file-row.js';
 import { sha256Hex } from '../util/sha256-hex.js';
 import { log, peerText } from '../util/log.js';
 import { CONVERTED } from '../sync/local-only-fields.js';
-import { convertedOf } from './converted-values.js';
+import { convertedOf, convertedOpOfUpdated, foldConvertedOp, foldConvertedIfMoved, type StampedMeta } from './converted-values.js';
+import { readMetaForWrite } from '../spaces/schema-stamp.js';
 
 /** The walk step a failure is reported under. */
 const STEP = 'converted values';
@@ -84,6 +85,56 @@ export function convertedKeyOf(meta: SpaceMeta | undefined): string {
     }
   }
   return sha256Hex(JSON.stringify([table.sha256 ?? table.version, marks.sort(), clashes.sort()]));
+}
+
+/**
+ * Whether the meta a write computed its converted value from is still the one in force: asked per write, under the position the write holds,
+ * through the function this returns (one live read per call to `convertedInForce`, shared by every pair asked of it).
+ *
+ * Answers the pair in force (to state the value from, through `convertedOp`) when its key is not the key of `from`, else `undefined`: the same
+ * schema, or another one with the same marks, table and companion declarations, has the same values, and costs one fingerprint comparison. A pair
+ * is judged by `convertedKeyOf`, the key the sweep stamps its marker by, so a write and the sweep agree on what a change is.
+ *
+ * ## What it prevents
+ *
+ * The sweep restamps what is STORED when a key changes and waits only for writes that hold a position. A write that read the old meta but has not
+ * yet taken a position (a bulk plan made before its commit) lands after the sweep ended and keeps the old value, and nothing heals it. Asked
+ * under the position, a write that sees the new key restates itself; one that sees the old key holds a position the sweep waits for.
+ *
+ * @throws what `convertedKeyOf` throws: a table that cannot load refuses the write, as it refuses every other that states a value.
+ */
+export function convertedInForce(spaceId: string): (from: StampedMeta) => StampedMeta | undefined {
+  let live: StampedMeta | undefined;
+  let liveKey: string | undefined;
+  // Per call, never kept: the key depends on the table this instance loaded, which a later call may find changed.
+  const keyOf = new Map<string, string>();
+  return (from) => {
+    live ??= readMetaForWrite(spaceId);
+    if (live.stamp.fp === from.stamp.fp) return undefined;
+    liveKey ??= convertedKeyOf(live.meta);
+    let key = keyOf.get(from.stamp.fp);
+    if (key === undefined) { key = convertedKeyOf(from.meta); keyOf.set(from.stamp.fp, key); }
+    return key === liveKey ? undefined : live;
+  };
+}
+
+/**
+ * {@link foldConvertedIfMoved} for an update that also lands after the meta moved: the value of the row the attempt lands on (the row the check
+ * validated, or the one `readLanded` reads when it moved), stated from the meta in force when the attempt writes, whatever fields the update names.
+ * Every update path that lands through `writeAtReadVersion` calls this, inside the attempt, so its hold is the one the check is made under.
+ * Answers whether the attempt may write.
+ */
+export async function foldConvertedAtLanding(
+  spaceId: string, at: { readonly readSeq: number | null }, validated: object & { readonly seq?: number | null },
+  write: StampedMeta, kind: KnowledgeType, readLanded: () => Promise<object | null>,
+  $set: Record<string, unknown>, $unset: Record<string, unknown>,
+): Promise<boolean> {
+  const inForce = convertedInForce(spaceId)(write);
+  if (inForce === undefined) return foldConvertedIfMoved(at, validated, write, kind, readLanded, $set, $unset);
+  const landed = at.readSeq === (validated.seq ?? null) ? validated : await readLanded();
+  if (landed === null) return false;
+  foldConvertedOp(convertedOpOfUpdated(inForce, kind, landed, $set, $unset), $set, $unset);
+  return true;
 }
 
 /** Whether two stored converted values say the same: the same properties with the same numbers (absent is none). */

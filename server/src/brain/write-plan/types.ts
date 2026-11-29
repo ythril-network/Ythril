@@ -22,6 +22,7 @@ import type { KnowledgeType, RefKind } from '../../config/types-knowledge.js';
 import { COLLECTION_SUFFIX } from '../../config/types-knowledge.js';
 import type { AuthorRef } from '../../config/types.js';
 import type { DesiredLinks } from '../links.js';
+import type { StampedMeta } from '../converted-values.js';
 
 /** The record kinds a plan can be for — the knowledge types, derived. */
 export type PlanKind = KnowledgeType;
@@ -89,6 +90,12 @@ export interface WritePlan {
   readonly minted: boolean;
   /** Run the space's insert-time duplicate rules once the record lands (`dupeRulesOnInsert`). */
   readonly dupeRules: boolean;
+  /**
+   * The pair the plan's converted value (`_converted`, Q-992) was computed from: the one the planner judged and stamped with. The commit
+   * restates the value from the meta in force when it writes, when that meta's converted key is not this pair's (`convertedInForce`), so a plan
+   * decided before a mark changed and committed after the sweep ended does not keep the old meta's value. Absent: nothing was computed (a delete).
+   */
+  readonly convertedFrom?: StampedMeta;
   /**
    * Indexes of plans in the same commit this one needs written first — EVERY end of an edge that is a record of the same batch
    * (both, when both are `$ref`s), an inline edge's source. Any of them not written, and this plan is not written either.

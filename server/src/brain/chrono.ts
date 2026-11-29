@@ -18,7 +18,8 @@ import { datePassedPolicy, typesWhereDatePassedMeansNothing } from './chrono-dat
 import { applyExpiryToUpdate } from './ttl.js';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp } from '../spaces/schema-stamp.js';
-import { convertedOpOfUpdate, foldConvertedOp, foldConvertedIfMoved, CONVERTED_READ } from './converted-values.js';
+import { convertedOpOfUpdate, foldConvertedOp, CONVERTED_READ } from './converted-values.js';
+import { foldConvertedAtLanding } from './converted-sweep.js';
 import { classifyChronoUpsertAgainst, recordAfterPatch, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { mergePropertiesOrKeep } from './merge-fields.js';
 import { reflectDeleteFields, DELETABLE_FIELDS } from './delete-fields.js';
@@ -194,7 +195,7 @@ export async function updateChrono(
     const stamp = stampOpIfUnmoved(at, existing.seq ?? null, write, check);
     foldStampOp(stamp, $set, $unset);
     // The converted value, likewise, of the row this attempt lands on: a row that moved holds other properties than the ones read above.
-    if (!await foldConvertedIfMoved(at, existing, write, 'chrono',
+    if (!await foldConvertedAtLanding(spaceId, at, existing, write, 'chrono',
       () => col<ChronoEntry>(spaceCollection(spaceId, 'chrono')).findOne(asFilter<ChronoEntry>(writeFilterFor(id, { readSeq: at.readSeq })), { projection: CONVERTED_READ }),
       $set, $unset)) return null;
     const updateOp: Record<string, unknown> = { $set: { ...$set, ...at.patch } };
