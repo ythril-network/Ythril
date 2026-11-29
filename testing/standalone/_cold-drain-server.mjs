@@ -22,6 +22,7 @@
 import http from 'node:http';
 import { closeUnreadBody } from '../../server/dist/api/rdf-upload-refusal.js';
 import { elapse } from '../_shared/sleep.mjs';
+import { listenOnLoopback } from '../_shared/local-server.mjs';
 
 const BOUND_BYTES = 64 * 1024;
 /** How long the `late` mode waits before it refuses: long enough for the sender to fill the request's buffer and stop the socket. */
@@ -39,7 +40,7 @@ function refuse(req, res) {
   res.end(JSON.stringify({ error: 'The body is over the import body bound', code: 'rdf_import_body_too_large' }));
 }
 
-const server = http.createServer(async (req, res) => {
+const local = await listenOnLoopback(http.createServer(async (req, res) => {
   if (mode === 'late') {
     await elapse(LATENCY_MS, 'simulated latency: the door answers from an async check, the body piles up meanwhile');
     refuse(req, res);
@@ -58,5 +59,5 @@ const server = http.createServer(async (req, res) => {
     }
   };
   req.on('readable', onReadable);
-});
-server.listen(0, '127.0.0.1', () => say({ event: 'listening', port: server.address().port }));
+}));
+say({ event: 'listening', port: local.port });

@@ -54,6 +54,35 @@ export function setLingerBoundsForTest(b: Partial<LingerBounds> | null): void {
 
 const marked = new WeakSet<Socket>();
 
+/** The part of Node's stream handle the drain restarts: `reading` is net's own flag for "the handle was started and not stopped". */
+interface ReadHandle {
+  reading?: boolean;
+  readStart(): number;
+}
+
+/**
+ * Make sure `socket` reads from the network once the drain's `data` listener is on it, whatever state the HTTP server left it in (Q-958).
+ *
+ * Node's HTTP server stops the socket's handle whenever the request's buffer is full (`socket.pause()`, which its `onSocketPause` turns into
+ * `handle.readStop()`), and starts it again with `socket.resume()`, whose `resume` event `onSocketResume` turns into `handle.readStart()` a tick
+ * later (lib/_http_server.js). A refusal that comes while a body has piled up (the first request of a process, a handler that awaits before it
+ * answers) stops the handle first; `req.resume()` then asks for the restart, and the answer's flush runs {@link lingerThenDestroy} before that tick.
+ * Adding our `data` listener removes `onSocketPause` and `onSocketResume` (the parser lets go of the socket), so the `resume` event meets no
+ * listener and the handle stays stopped: the socket is `flowing` with `handle.reading` false, and the readable state's own `reading` flag, true
+ * since the parser consumed the handle, keeps `read(0)` and `resume()` from asking for a restart. The drain then read nothing more until its
+ * time bound cut the connection. A socket paused for good (`flowing` false) is not resumed by adding a `data` listener either.
+ *
+ * So the drain starts reading itself, the way `onSocketResume` does: the stream resumed, the handle started if it is stopped.
+ */
+function startReading(socket: Socket): void {
+  socket.resume();
+  const handle = (socket as unknown as { _handle?: ReadHandle | null })._handle;
+  if (handle && !handle.reading) {
+    handle.reading = true;
+    handle.readStart();
+  }
+}
+
 /** Half-close `socket` once its answer is flushed, read and drop what the sender still sends within the bounds, then destroy it. */
 function lingerThenDestroy(socket: Socket): void {
   const { maxBytes, maxMs } = bounds;
@@ -69,6 +98,7 @@ function lingerThenDestroy(socket: Socket): void {
   // parse a request pipelined behind the refused one and runs it, its answer lost on the ended socket.
   socket.on('data', onData);
   for (const listener of socket.listeners('data') as Array<(...args: unknown[]) => void>) if (listener !== onData) socket.removeListener('data', listener);
+  startReading(socket);
   socket.once('close', () => { clearTimeout(timer); socket.off('data', onData); });
   // The answer is flushed first, then the end of our side is sent; the sender's end of its body (or the bound) closes the rest.
   socket.end();
