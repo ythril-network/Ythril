@@ -70,7 +70,7 @@ const byId = (rows, pick) => Object.fromEntries(rows.map(r => [String(pick(r).na
 describe('lang answers one language on every read door (Q-998)', { skip }, () => {
   before(async () => {
     embedder = await startEmbedder();
-    door = await openToolDoor({ suite: 'q998lang', spaces: [{ id: S, label: S, folders: [], meta: META }] });
+    door = await openToolDoor({ suite: 'q998lang', spaces: [{ id: S, label: S, folders: [], meta: META, completeLinkage: true }] });
     const model = (await import('../../server/dist/config/loader.js')).getEmbeddingConfig().model;
     const now = new Date(Date.now() - 3_600_000).toISOString();
     await door.coll(S, 'entities').insertMany(RECORDS.map((r, i) => ({
@@ -95,7 +95,8 @@ describe('lang answers one language on every read door (Q-998)', { skip }, () =>
     filter: { args: { collection: 'entities', filter: { type: 'Thing' } }, rows: b => byId(b.results, r => r) },
     recall: { args: { query: 'thing', topK: 10, types: ['entity'] }, rows: b => byId(b.results, r => r.record) },
     similar: { args: { entryId: CHAIR, entryType: 'entity', topK: 10 }, rows: b => ({ chair: undefined, ...byId(b.results, r => r.record) }) },
-    graph_traverse: { args: { startId: CHAIR, maxDepth: 1 }, rows: b => byId(b.nodes ?? [], r => r) },
+    // A lean walk answers no bodies; the projection asks for them, so the read without `lang` has keys to compare.
+    graph_traverse: { args: { startId: CHAIR, maxDepth: 1, projection: { name: 1, properties: 1 } }, rows: b => byId(b.nodes ?? [], r => r) },
   };
 
   for (const transport of ['mcp', 'rest']) {
