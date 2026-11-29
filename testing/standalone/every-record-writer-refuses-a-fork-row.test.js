@@ -94,6 +94,9 @@ const EXEMPT = {
   ...reasoned('it writes derived local fields (a vector, `matchedText`, a retention stamp), never body', [
     'brain/suppression-sweep.ts:sweepSuppressedVectors', 'files/derived-fields.ts:writeDerivedFields',
   ]),
+  ...reasoned('the converted-quantity restamp (Q-992) filters fork rows out (`CHOSEN_VERSION_ROWS`) of its read and of its own write filter and sets only `_converted`, a local-only field, never body: an unchosen version is compared by nobody', [
+    'brain/converted-sweep.ts:restampReadRows',
+  ]),
   ...reasoned('it writes landing stamps or a provenance stamp: a position, or who delivered a row, never body', [
     'sync/positions-owed.ts:carryRows', 'sync/positions-owed.ts:repairRows', 'sync/delivered-by-backfill.ts:stampCollection',
   ]),

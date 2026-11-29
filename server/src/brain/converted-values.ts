@@ -20,7 +20,6 @@ import { companionsOf, ucumConvert } from '@ythril-network/schema';
 import type { KnowledgeType, SpaceMeta, TypeSchema } from '../config/types.js';
 import { COLLECTION_SUFFIX } from '../config/types-knowledge.js';
 import { CONVERTED } from '../sync/local-only-fields.js';
-import type { MetaForWrite } from '../spaces/schema-stamp.js';
 import { schemaViolation, type SchemaViolation } from '../spaces/schema-violation-codes.js';
 
 /** Each typed collection's kind, derived from the one kind-to-collection map, so a writer that holds a collection asks which type table to read. */
@@ -104,11 +103,21 @@ export function quantitiesNotConverted(meta: SpaceMeta | undefined, kind: Knowle
 }
 
 /**
+ * The pair a validating write judged with, as far as this module reads it: the meta, and the stamp that says the pair came from `readMetaForWrite`
+ * (`spaces/schema-stamp.ts`, whose `MetaForWrite` has these fields and is assignable here). Declared here so that this module imports nothing from the
+ * spaces layer: every typed-record writer is in one import cycle, and the stamp module would put this one in it (`check-i-architecture-dependency-direction`).
+ */
+export interface StampedMeta {
+  readonly meta: SpaceMeta | undefined;
+  readonly stamp: { readonly fp: string };
+}
+
+/**
  * The op a validating write spreads for `record` (the record the write leaves): computed from the pair the write's schema check used.
  *
  * @throws when `write` carries no stamp: a pair that did not come from `readMetaForWrite` is a meta read again, not the one the check judged with.
  */
-export function convertedOp(write: MetaForWrite, kind: KnowledgeType, record: ConvertibleRecord): ConvertedOp {
+export function convertedOp(write: StampedMeta, kind: KnowledgeType, record: ConvertibleRecord): ConvertedOp {
   if (!write?.stamp?.fp) {
     throw new Error('convertedOp: the meta it was handed carries no stamp. A write computes its converted values only from the pair '
       + 'readMetaForWrite(spaceId) answered, so they are read by the schema the record was checked against.');
@@ -126,7 +135,7 @@ const CONVERTED_INPUTS: readonly string[] = ['type', 'label', 'properties'];
  * moved keeps that writer's value.
  */
 export function convertedOpOfUpdate(
-  write: MetaForWrite, kind: KnowledgeType, stored: object, $set: Readonly<Record<string, unknown>>, $unset: Readonly<Record<string, unknown>>,
+  write: StampedMeta, kind: KnowledgeType, stored: object, $set: Readonly<Record<string, unknown>>, $unset: Readonly<Record<string, unknown>>,
 ): ConvertedOp | null {
   if (!CONVERTED_INPUTS.some(f => f in $set || f in $unset)) return null;
   const left: Record<string, unknown> = { ...(stored as Record<string, unknown>), ...$set };
