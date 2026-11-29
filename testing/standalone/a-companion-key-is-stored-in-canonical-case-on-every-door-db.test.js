@@ -1,0 +1,185 @@
+/**
+ * A language companion is stored in canonical case, one language is one key, and a merge combines quantities in one unit, on every write
+ * door (Q-994, plan D-92).
+ *
+ * ## The rule
+ *
+ * - Every door that stores a typed record's properties (REST create and update, the MCP save and update tools, REST bulk and `save_bulk`,
+ *   for each kind) stores `label@zh-hant` as `label@zh-Hant` (RFC 5646 canonical case), in every mode.
+ * - A write naming one language twice (`label@de` and `label@DE`) is refused with the package's `language_repeated` sentence, every mode.
+ * - A write of `label@de` onto a record holding `label@DE` (a peer's spelling) replaces it: one key per language is left.
+ * - `deleteFields: ['properties.label@de']` removes every spelling of German and nothing else; `properties.weight@unit` removes the unit only.
+ * - A quantity's default fills the plain value only when neither the value nor its unit is given, and never writes a unit.
+ * - A merge of `300 g` and `1 kg` with `fn:avg` stores `0.65` in kg and no unit; `300 g` and `0.3 kg` are no conflict; `absorbed` takes the
+ *   value and its unit together; a resolution naming `weight@unit` is refused.
+ * - A peer's push is stored as sent: the arrival never rewrites a key.
+ *
+ * Seen red on the base: companions were stored as typed, merged per raw key, and a default wrote a kg number under a gram unit.
+ *
+ * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then
+ *      node --test testing/standalone/a-companion-key-is-stored-in-canonical-case-on-every-door-db.test.js   (needs a build of schema/ and server/)
+ */
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import * as schema from '../../schema/dist/index.js';
+import { mongoSkipReason } from './_mongo-harness.mjs';
+import { build } from './_push-door.mjs';
+import { MODES, spaceOf, BUILDERS, MARKED, MARKED_TYPE, DEFAULTED, IDS, openCompanionKeyDoors } from './_companion-key-doors.mjs';
+
+const skip = await mongoSkipReason();
+const UPDATES = Object.entries(BUILDERS).filter(([, b]) => b.verb === 'update');
+
+let d;
+before(async () => { if (!skip) d = await openCompanionKeyDoors({ suite: 'cmpkeycanon' }); });
+after(async () => { await d?.close(); });
+beforeEach(async () => { if (!skip) for (const mode of MODES) await d.fresh(mode, { note: 'n', 'label@DE': 'alt', 'label@fr': 'chaise', weight: 2, 'weight@unit': 'g' }); });
+
+describe('every write door stores a tag in canonical case and one key per language', { skip }, () => {
+  const repeated = schema.companionsOf({ 'label@DE': 'a', 'label@de': 'b' }, MARKED_TYPE).issues[0];
+  for (const [name, door] of Object.entries(BUILDERS)) {
+    for (const mode of MODES) {
+      it(`${name} ${mode}: label@zh-hant is stored as label@zh-Hant`, async () => {
+        const marker = `${name}-${mode}-zh`;
+        const a = await door.send(d, mode, { 'label@zh-hant': '椅子' }, marker);
+        assert.equal(a.refused, false, a.text.slice(0, 300));
+        const rec = await door.landed(d, mode, marker);
+        assert.ok(rec, 'not written');
+        assert.equal(rec.properties['label@zh-Hant'], '椅子', JSON.stringify(rec.properties));
+        assert.equal(Object.hasOwn(rec.properties, 'label@zh-hant'), false, JSON.stringify(rec.properties));
+      });
+
+      it(`${name} ${mode}: two spellings of one language in one write are refused`, async () => {
+        const marker = `${name}-${mode}-twice`;
+        const a = await door.send(d, mode, { 'label@de': 'Stuhl', 'label@DE': 'Sessel' }, marker);
+        assert.equal(a.refused, true, a.text.slice(0, 300));
+        const row = a.rows.find(r => r.code === 'language_repeated');
+        assert.ok(row, JSON.stringify(a.rows).slice(0, 300));
+        assert.equal(row.reason, repeated.sentence);
+        assert.equal(await door.landed(d, mode, marker), null);
+      });
+    }
+  }
+  for (const [name, door] of UPDATES) {
+    for (const mode of MODES) {
+      it(`${name} ${mode}: a write of label@de replaces a stored label@DE`, async () => {
+        const marker = `${name}-${mode}-replace`;
+        const a = await door.send(d, mode, { 'label@de': 'Stuhl' }, marker);
+        assert.equal(a.refused, false, a.text.slice(0, 300));
+        const rec = await door.landed(d, mode, marker);
+        assert.equal(rec.properties['label@de'], 'Stuhl');
+        assert.equal(Object.hasOwn(rec.properties, 'label@DE'), false, JSON.stringify(rec.properties));
+        assert.equal(rec.properties['label@fr'], 'chaise');
+      });
+    }
+  }
+});
+
+describe('deleteFields removes a language whole, and a unit alone', { skip }, () => {
+  const mode = 'strict';
+  const space = spaceOf(mode);
+  const DOORS = {
+    'REST update': (paths) => d.rest('PATCH', `/api/brain/spaces/${space}/entities/${IDS.entity}`, { deleteFields: paths }).then(a => ({ ok: a.status < 400, text: a.text })),
+    'MCP update_entity': (paths) => d.mcp('update_entity', { space, id: IDS.entity, deleteFields: paths }).then(a => ({ ok: !a.isError, text: a.text })),
+    'REST bulk': (paths) => d.rest('POST', `/api/brain/spaces/${space}/bulk`, { entities: [{ id: IDS.entity, name: 'Seeded product', type: MARKED.entity, deleteFields: paths }] })
+      .then(a => ({ ok: a.status < 400 && (a.body?.errors ?? []).length === 0, text: a.text })),
+  };
+  for (const [name, del] of Object.entries(DOORS)) {
+    it(`${name}: properties.label@de removes label@DE and keeps label@fr`, async () => {
+      const a = await del(['properties.label@de']);
+      assert.equal(a.ok, true, a.text.slice(0, 300));
+      const rec = await d.stored(mode, 'entity');
+      assert.equal(Object.hasOwn(rec.properties, 'label@DE'), false, JSON.stringify(rec.properties));
+      assert.equal(rec.properties['label@fr'], 'chaise');
+    });
+    it(`${name}: properties.weight@unit removes the unit only`, async () => {
+      const a = await del(['properties.weight@unit']);
+      assert.equal(a.ok, true, a.text.slice(0, 300));
+      const rec = await d.stored(mode, 'entity');
+      assert.equal(Object.hasOwn(rec.properties, 'weight@unit'), false);
+      assert.equal(rec.properties.weight, 2);
+    });
+  }
+});
+
+describe('a quantity\'s default never writes a number under another unit', { skip }, () => {
+  for (const mode of MODES) {
+    it(`${mode}: a unit alone fills no value; nothing fills the value in the usual unit, with no unit`, async () => {
+      const space = spaceOf(mode);
+      const withUnit = await d.rest('POST', `/api/brain/spaces/${space}/entities`, { name: `crate-g-${mode}`, type: DEFAULTED, description: `crate-g-${mode}`, properties: { 'weight@unit': 'g' } });
+      assert.ok(withUnit.status < 400, withUnit.text);
+      const g = await d.door.coll(space, 'entities').findOne({ description: `crate-g-${mode}` });
+      assert.equal(Object.hasOwn(g.properties, 'weight'), false, JSON.stringify(g.properties));
+      const none = await d.rest('POST', `/api/brain/spaces/${space}/entities`, { name: `crate-0-${mode}`, type: DEFAULTED, description: `crate-0-${mode}`, properties: {} });
+      assert.ok(none.status < 400, none.text);
+      const z = await d.door.coll(space, 'entities').findOne({ description: `crate-0-${mode}` });
+      assert.deepEqual(z.properties, { weight: 1 });
+    });
+  }
+});
+
+describe('a merge combines a quantity in its usual unit', { skip }, () => {
+  // `warn`: the merge rule is the subject, and a warn space stores what it judges, so a base that merged per raw key is red for that reason.
+  const mode = 'warn';
+  const space = spaceOf(mode);
+  async function pair(survivorWeight, absorbedWeight) {
+    const s = randomUUID(), a = randomUUID();
+    await d.door.coll(space, 'entities').insertMany([
+      build.entity(space, s, 3, { name: `S ${s}`, type: MARKED.entity, properties: survivorWeight }),
+      build.entity(space, a, 3, { name: `A ${a}`, type: MARKED.entity, properties: absorbedWeight }),
+    ]);
+    return { s, a };
+  }
+  const DOORS = {
+    'REST merge': async ({ s, a }, resolutions) => {
+      const r = await d.rest('POST', `/api/brain/spaces/${space}/entities/${s}/merge/${a}`, { resolutions });
+      return { merged: r.status === 200, plan: r.body?.plan ?? r.body, text: r.text };
+    },
+    graph_merge: async ({ s, a }, resolutions) => {
+      const r = await d.mcp('graph_merge', { space, survivorId: s, absorbedId: a, resolutions });
+      return { merged: !r.isError, plan: r.body?.plan ?? r.body, text: r.text };
+    },
+  };
+  for (const [name, merge] of Object.entries(DOORS)) {
+    it(`${name}: fn:avg of 300 g and 1 kg stores 0.65 and no unit`, async () => {
+      const ids = await pair({ weight: 300, 'weight@unit': 'g' }, { weight: 1 });
+      const r = await merge(ids, [{ key: 'weight', resolution: 'fn:avg' }]);
+      assert.equal(r.merged, true, r.text.slice(0, 400));
+      const rec = await d.door.coll(space, 'entities').findOne({ _id: ids.s });
+      assert.equal(rec.properties.weight, 0.65);
+      assert.equal(Object.hasOwn(rec.properties, 'weight@unit'), false, JSON.stringify(rec.properties));
+    });
+    it(`${name}: 300 g and 0.3 kg are no conflict`, async () => {
+      const ids = await pair({ weight: 300, 'weight@unit': 'g' }, { weight: 0.3, 'weight@unit': 'kg' });
+      const r = await merge(ids, []);
+      assert.equal(r.merged, true, r.text.slice(0, 400));
+    });
+    it(`${name}: absorbed takes the value and its unit together`, async () => {
+      const ids = await pair({ weight: 300, 'weight@unit': 'g' }, { weight: 1, 'weight@unit': 'kg' });
+      const r = await merge(ids, [{ key: 'weight', resolution: 'absorbed' }]);
+      assert.equal(r.merged, true, r.text.slice(0, 400));
+      const rec = await d.door.coll(space, 'entities').findOne({ _id: ids.s });
+      assert.equal(rec.properties.weight, 1);
+      assert.equal(rec.properties['weight@unit'], 'kg');
+    });
+    it(`${name}: a resolution naming weight@unit is refused`, async () => {
+      const ids = await pair({ weight: 300, 'weight@unit': 'g' }, { weight: 1, 'weight@unit': 'kg' });
+      const r = await merge(ids, [{ key: 'weight', resolution: 'survivor' }, { key: 'weight@unit', resolution: 'absorbed' }]);
+      assert.equal(r.merged, false, r.text.slice(0, 400));
+      assert.match(r.text, /a unit is resolved with its quantity/);
+    });
+  }
+});
+
+describe('the arrival never rewrites a key', { skip }, () => {
+  for (const mode of MODES) {
+    it(`push ${mode}: label@zh-hant is stored as sent`, async () => {
+      const space = spaceOf(mode);
+      const id = `push-zh-${mode}`;
+      const r = await d.door.push('/entities', build.entity(space, id, 5, { type: MARKED.entity, properties: { 'label@zh-hant': '椅子' } }), { spaceId: space });
+      assert.equal(r.code, 200, JSON.stringify(r.body));
+      const rec = await d.door.coll(space, 'entities').findOne({ _id: id });
+      assert.deepEqual(rec.properties, { 'label@zh-hant': '椅子' });
+    });
+  }
+});
