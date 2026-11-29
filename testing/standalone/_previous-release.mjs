@@ -90,3 +90,28 @@ export async function loadRelease(paths, { tag = PREDECESSOR_TAG } = {}) {
     throw err;
   }
 }
+
+/** The repo-relative `.ts` sources `entries` reach at `tag` through relative imports and re-exports, the entries first. */
+export function sourceClosureAt(tag, entries) {
+  const seen = new Set();
+  const queue = [...entries];
+  while (queue.length > 0) {
+    const p = queue.shift();
+    if (seen.has(p)) continue;
+    const text = sourceAt(tag, p);
+    if (text === null) throw new Error(`${p} is not in ${tag}`);
+    seen.add(p);
+    for (const { fileName } of ts.preProcessFile(text, true, true).importedFiles) {
+      if (fileName.startsWith('.')) queue.push(posix.normalize(posix.join(posix.dirname(p), fileName)).replace(/\.js$/, '.ts'));
+    }
+  }
+  return [...seen];
+}
+
+/**
+ * Import `entries` and every module they reach by a relative import, all as they were at `tag`: for a package (the schema package) whose
+ * modules import each other and are not built into `server/dist`, so the old module runs with its own old siblings, never this build's.
+ */
+export function loadReleaseClosure(entries, { tag = PREDECESSOR_TAG } = {}) {
+  return loadRelease(sourceClosureAt(tag, entries), { tag });
+}
