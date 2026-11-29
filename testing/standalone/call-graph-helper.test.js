@@ -88,7 +88,9 @@ describe('a call is seen wherever it is written', () => {
     const body = '{ f(...fn(a)); const l = [...gen()]; const o = { ...build() }; x.fn(); y?.fn2(); g(...h.m(1)); }';
     assert.deepEqual(names(callsIn(body)), ['build', 'f', 'fn', 'g', 'gen']);
     assert.deepEqual(pairs(memberCallsIn(body)), ['h.m', 'x.fn', 'y.fn2']);
-    assert.deepEqual(callSitesIn(body).filter(s => s.name === 'fn').map(s => body.slice(s.at, s.at + 3)), ['fn(']);
+    const fnSites = callSitesIn(body).filter(s => s.name === 'fn');
+    assert.equal(fnSites.length, 1);
+    assert.ok(body.startsWith('fn(', fnSites[0].at), 'the spread call points at its own name');
   });
 });
 
