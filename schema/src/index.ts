@@ -50,6 +50,8 @@ export {
 // Q-990: the UCUM converter, also behind the browser-safe `./units` entry; here the shipped table is the default one.
 export * from './units.js';
 export { defaultUcumTable } from './ucum-default.js';
+// The table a conversion with none passed uses, or why it cannot load: what a stored converted value names its table by.
+export { loadedUcumTable } from './ucum.js';
 export {
   typesOfSpaceMeta, UNTRANSLATED_REASONS, ENUM_LITERAL_MAX, type TypeScriptOptions, type TypeScriptSource, type Untranslated,
 } from './typescript.js';

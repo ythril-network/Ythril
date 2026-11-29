@@ -16,7 +16,7 @@
  * Cost per call: one type lookup, one `companionsOf` over the record's keys, and a UCUM comparison per marked property (the converter
  * memoises each unit it reads). No I/O, so a sync page of a few hundred records pays microseconds per record.
  */
-import { companionsOf, ucumConvert } from '@ythril-network/schema';
+import { companionsOf, ucumConvert, UcumRefused } from '@ythril-network/schema';
 import type { KnowledgeType, SpaceMeta, TypeSchema } from '../config/types.js';
 import { COLLECTION_SUFFIX } from '../config/types-knowledge.js';
 import { CONVERTED } from '../sync/local-only-fields.js';
@@ -78,8 +78,10 @@ function readQuantities(meta: SpaceMeta | undefined, kind: KnowledgeType, record
       const v = ucumConvert(value, unit, mark.unit);
       if (Number.isFinite(v)) converted[property] = v;
       else notConverted.push({ property, unit, usualUnit: mark.unit });
-    } catch {
-      // A code the converter does not read, or a unit of another kind: the refusal is the dry run's row, and no entry is stored.
+    } catch (err) {
+      // Only the CODE's refusal is "no entry": a code the converter does not read, or a unit of another kind. Anything else (a table that cannot
+      // load, a fault) is the instance's and propagates, so a write is refused and a sweep unfinished, never a record with its value taken away.
+      if (!(err instanceof UcumRefused)) throw err;
       notConverted.push({ property, unit, usualUnit: mark.unit });
     }
   }
@@ -141,6 +143,34 @@ export function convertedOpOfUpdate(
   const left: Record<string, unknown> = { ...(stored as Record<string, unknown>), ...$set };
   for (const k of Object.keys($unset)) delete left[k];
   return convertedOp(write, kind, left);
+}
+
+/** What a writer reads of the stored row it lands on, for {@link foldConvertedIfMoved}: the fields the value reads. */
+export const CONVERTED_READ: Readonly<Record<string, 1>> = Object.freeze(Object.fromEntries(CONVERTED_INPUTS.map(field => [field, 1 as const])));
+
+/**
+ * Restate the converted value of an update from the row the write LANDS on (`at.readSeq`) when that is not the row the check validated: the
+ * schema stamp has `stampOpIfUnmoved` for the same reason. An update that names the type but not the properties computes its value from the
+ * properties the row holds, and when another writer moved the row between the read and the write, the retry lands on THEIR properties.
+ *
+ *  - the row is the one the check validated (`at.readSeq` is `validated.seq`): nothing to do, the value the writer folded from `validated`
+ *    (`convertedOpOfUpdate` + {@link foldConvertedOp}, before its write) is of this very row;
+ *  - the row moved: `readLanded` reads the row at `at.readSeq` (the filter the write is made with) and the value is of that row with the update
+ *    applied, replacing what an earlier attempt folded. When that row is gone too (it moved again) the write cannot land, and `false` makes
+ *    the caller's attempt a miss, which the loop retries.
+ *
+ * Answers whether the attempt may write.
+ */
+export async function foldConvertedIfMoved(
+  at: { readonly readSeq: number | null }, validated: { readonly seq?: number | null },
+  write: StampedMeta, kind: KnowledgeType, readLanded: () => Promise<object | null>,
+  $set: Record<string, unknown>, $unset: Record<string, unknown>,
+): Promise<boolean> {
+  if (at.readSeq === (validated.seq ?? null)) return true;
+  const landed = await readLanded();
+  if (landed === null) return false;
+  foldConvertedOp(convertedOpOfUpdate(write, kind, landed, $set, $unset), $set, $unset);
+  return true;
 }
 
 /**
