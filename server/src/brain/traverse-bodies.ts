@@ -24,7 +24,10 @@ import { readRowsById } from '../db/read-by-id.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { notFlaggedIfFile } from '../files/live-file-row.js';
 import { collectionForStoredKind } from './entity-refs.js';
-import { applyProjection, type NormalisedProjection } from './projection.js';
+import { type NormalisedProjection } from './projection.js';
+import { chooseThenProject } from './language-read.js';
+import { getSpaceMeta } from '../spaces/schema-validation.js';
+import type { LanguageTag } from '@ythril-network/schema';
 import { RECALL_RECORD_DIAGNOSTICS } from './recall-shape.js';
 import type { TraverseResult, TraverseNode } from './traverse-graph.js';
 import type { TraverseEdge } from './traverse-subgraph.js';
@@ -55,18 +58,22 @@ export function shapeTraverseBodies(
   edgeDocs: ReadonlyMap<string, Doc>,
   projection: NormalisedProjection | undefined,
   includeDiagnostics: boolean,
+  /** The language asked (`lang`, Q-998): each body answers in it, chosen before the projection. */
+  lang?: LanguageTag,
 ): TraverseResult {
-  if (!projection) return result;
+  if (!projection && !lang) return result;
+  const shaped = (doc: Doc, kind: string) =>
+    chooseThenProject(stripFields(doc, includeDiagnostics), kind, lang ? getSpaceMeta(String(doc['spaceId'])) : undefined, lang, projection);
   const nodes = result.nodes.map((n) => {
     const doc = nodeDocs.get(n._id);
     if (!doc) return n; // no stored body — the lean node is the truth
-    const body = applyProjection(stripFields(doc, includeDiagnostics), projection);
+    const body = shaped(doc, n.kind ?? 'entity');
     return { ...body, _id: n._id, depth: n.depth, ...(n.kind ? { kind: n.kind } : {}) } as unknown as TraverseNode;
   });
   const edges = result.edges.map((e) => {
     const doc = edgeDocs.get(e._id);
     if (!doc) return e; // a link-derived edge has no stored document
-    const body = applyProjection(stripFields(doc, includeDiagnostics), projection);
+    const body = shaped(doc, 'edge');
     return { ...body, _id: e._id, from: e.from, to: e.to, label: e.label } as unknown as TraverseEdge;
   });
   return { ...result, nodes, edges };
@@ -84,8 +91,9 @@ export async function withTraverseBodies(
   result: TraverseResult,
   projection: NormalisedProjection | undefined,
   includeDiagnostics: boolean,
+  lang?: LanguageTag,
 ): Promise<TraverseResult> {
-  if (!projection) return result;
+  if (!projection && !lang) return result;
 
   const byKind = new Map<RefKind, string[]>();
   for (const n of result.nodes) {
@@ -116,5 +124,5 @@ export async function withTraverseBodies(
     })(),
   ]));
 
-  return shapeTraverseBodies(result, nodeDocs, edgeDocs, projection, includeDiagnostics);
+  return shapeTraverseBodies(result, nodeDocs, edgeDocs, projection, includeDiagnostics, lang);
 }

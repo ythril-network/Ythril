@@ -22,8 +22,20 @@ export function propsEmbedText(
   if (!properties) return '';
   // Include BOTH the key and the value: the key ("role") makes the field name searchable,
   // and pairing it with the value keeps each value tied to its field.
+  //
+  // A unit companion is FOLDED into its quantity (Q-999): `weight 300` beside `weight@unit g` reads `weight 300 g`, and the unit key is
+  // not written alone. By KEYS alone, never the schema: the embed text stays a function of the record (the embed decision compares the
+  // stored text with this one, `embedOwed`), so a schema save never makes every record stale, and a record with no number beside a
+  // `<p>@unit` string embeds exactly the bytes it did. Language companions stay as stored (`label@de Stuhl`): the tag ties the text to its
+  // property, as the key does for every other property.
+  const unitOf = (key: string): string | undefined => {
+    const unit = properties[`${key}@unit`];
+    return typeof properties[key] === 'number' && Number.isFinite(properties[key]) && typeof unit === 'string' ? unit : undefined;
+  };
+  const folded = (key: string): boolean => key.endsWith('@unit') && unitOf(key.slice(0, -'@unit'.length)) !== undefined;
   return Object.entries(properties)
-    .map(([k, v]) => `${k} ${String(v)}`)
+    .filter(([k]) => !folded(k))
+    .map(([k, v]) => { const unit = unitOf(k); return unit === undefined ? `${k} ${String(v)}` : `${k} ${String(v)} ${unit}`; })
     .join(' ');
 }
 

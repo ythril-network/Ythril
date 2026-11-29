@@ -270,7 +270,8 @@ export function projectionForOrderedMerge(
   projection: Record<string, unknown> | undefined,
   orderKeys: readonly string[],
 ): { read: Record<string, 0 | 1> | undefined; strip: string[]; finish: <T extends object>(row: T) => T } {
-  const admitted = orderKeys.filter(k => ORDER_ONLY_FIELDS.includes(k));
+  // By FIRST SEGMENT: a sort by a quantity names `_converted.<q>` (Q-997), and the read must admit the order-only field that holds it.
+  const admitted = [...new Set(orderKeys.map(k => k.split('.')[0]!).filter(k => ORDER_ONLY_FIELDS.includes(k)))];
   const norm = normaliseProjection(projection);
   const finishing = (strip: readonly string[]) => <T extends object>(row: T): T => {
     const out = { ...row } as Record<string, unknown>;
@@ -298,7 +299,7 @@ export function projectionForOrderedMerge(
     if (norm.include && !named) { paths = [...paths, [k]]; strip.push(k); }
     if (!norm.include && named) { paths = paths.filter(p => !(p.length === 1 && p[0] === k)); strip.push(k); }
     // An exclusion returns an admitted key on its own: nothing was added to the read, but the merge must still strip it.
-    if (!norm.include && admitted.includes(k) && !strip.includes(k)) strip.push(k);
+    if (!norm.include && admitted.includes(k.split('.')[0]!) && !strip.includes(k)) strip.push(k);
   }
   return {
     read: toMongoProjection({ ...norm, paths, keepId, idExplicit: norm.idExplicit && keepId, ...(admitted.length > 0 ? { admitted } : {}) }),

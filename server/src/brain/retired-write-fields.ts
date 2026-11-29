@@ -104,7 +104,19 @@ export const RETIRED_SPACE_FIELDS: Readonly<Record<string, RetiredWriteField>> =
   },
 });
 
-const ALL_RETIRED: readonly Readonly<Record<string, RetiredWriteField>>[] = [RETIRED_WRITE_FIELDS, RETIRED_ADDRESSING_FIELDS, RETIRED_SPACE_FIELDS];
+/**
+ * Fields a REPLY carries and no write stores (Q-998): refused by name in every unknown-field mode, through the same two readers, so a
+ * read-modify-write that sends a `lang` reply back cannot store what the read reported.
+ */
+export const REPLY_ONLY_FIELDS: Readonly<Record<string, RetiredWriteField>> = Object.freeze({
+  languages: {
+    replacement: 'properties',
+    message: '`languages` is what a `lang` read reports and is never stored; write each language as a property key `<property>@<tag>` '
+      + 'under `properties`.',
+  },
+});
+
+const ALL_RETIRED: readonly Readonly<Record<string, RetiredWriteField>>[] = [RETIRED_WRITE_FIELDS, RETIRED_ADDRESSING_FIELDS, RETIRED_SPACE_FIELDS, REPLY_ONLY_FIELDS];
 
 /** Why a SPACE create body cannot be honoured because of a retired field, or `null` (`proxyFor`). */
 export function retiredSpaceFieldError(body: unknown): string | null {
@@ -131,6 +143,9 @@ export function retiredWriteFieldError(body: unknown): string | null {
   }
   for (const name of Object.keys(RETIRED_ADDRESSING_FIELDS)) {
     if (Object.hasOwn(bag, name)) return RETIRED_ADDRESSING_FIELDS[name]!.message;
+  }
+  for (const name of Object.keys(REPLY_ONLY_FIELDS)) {
+    if (Object.hasOwn(bag, name)) return REPLY_ONLY_FIELDS[name]!.message;
   }
   return null;
 }

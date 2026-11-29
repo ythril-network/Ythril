@@ -25,7 +25,7 @@ import { needsReindex } from '../spaces/_shared.js';
 import { mergeRecallResults, byIdAsc, byRankThenId, summariseRecall } from './recall-shape.js';
 import { vectorFilterFieldsFor, liveIndexName } from '../spaces/vector-index.js';
 import { toNativeVectorFilter, rawToNativeVectorFilter } from './filter.js';
-import { recallPredicate, andPredicates, isRawFilter, type RecallFilter } from './recall-filter.js';
+import { recallPredicate, andPredicates, isRawFilter, rawFilterFor, filterForSpace, type RecallFilter, type PerSpaceRecallFilter } from './recall-filter.js';
 import { predicateRecall, type PredicateIdMemo } from './predicate-recall.js';
 import type { DegradedReason } from './degraded-reasons.js';
 import { isMaxTimeExpired } from '../db/max-time.js';
@@ -912,7 +912,7 @@ async function recallByType(
      * which changes which records `topK` is filled from, the one failure this path must never have.
      */
     const nativeFilter = isRawFilter(filter)
-      ? ((tags && tags.length > 0) ? null : rawToNativeVectorFilter(filter.__raw, declared))
+      ? ((tags && tags.length > 0) ? null : rawToNativeVectorFilter(rawFilterFor(filter, knowledgeType), declared))
       : toNativeVectorFilter(tags, filter, declared);
     if (nativeFilter) {
       usedNativeFilter = true;
@@ -1104,7 +1104,8 @@ export async function recallGlobal(
   types: RecallKnowledgeType[] | undefined,
   minPerType: Partial<Record<RecallKnowledgeType, number>> | undefined,
   minScore: number | undefined,
-  filter: RecallFilter | undefined,
+  /** One filter for every space, or each space's own (a quantity filter is rewritten under each space's marks). */
+  filter: RecallFilter | PerSpaceRecallFilter | undefined,
   opts: {
     /**
      * The caller's token id (`null`: a caller with no identity), REQUIRED so no door can forget it: the query vector cache is keyed by it
@@ -1139,7 +1140,7 @@ export async function recallGlobal(
   const deferRerank = spaceIds.length > 1 && rerankConfigured() && opts?.rerank !== false;
   const lexicalOf: string[][][] = spaceIds.map(() => []);
   const results = await Promise.all(spaceIds.map(
-    (id, i) => recall(id, query, topK, tags, types, minPerType, minScore, filter,
+    (id, i) => recall(id, query, topK, tags, types, minPerType, minScore, filterForSpace(filter, id),
       { ...opts, embedded, deferRerank, observeLexical: l => lexicalOf[i]!.push(...l) }),
   ));
   /*

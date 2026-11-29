@@ -41,6 +41,10 @@ import { SCHEMA_VERSION_FILTER_SCHEMA, readSchemaVersionAsk } from '../../brain/
 import { schemaVersionResolver, schemaVersionEcho } from '../../brain/schema-version-filter.js';
 import { networkIdsSharedWithCaller } from '../../networks/network-spaces.js';
 import { andPredicates } from '../../db/and-predicates.js';
+import { readQuantityOperands, quantityPredicateFor, quantitySortables, marksQuantity, convertedValuesCurrent, unmarkedUnitRefusal } from '../../brain/quantity-filter.js';
+import { LANG_SCHEMA, readLangAsk, projectionForLanguageRead } from '../../brain/language-read.js';
+import { kindOfCollection } from '../../brain/converted-values.js';
+import { getSpaceMeta } from '../../spaces/schema-validation.js';
 
 export const queryTool: ToolHandler = {
   name: 'filter',
@@ -86,7 +90,7 @@ export const queryTool: ToolHandler = {
               type: 'object',
               // Built from the sets that ENFORCE it (Q-118): this said "only these operators are allowed" over a list
               // nothing enforced, while every query operator but the JavaScript ones was accepted.
-              description: `MongoDB filter document. Every MongoDB query operator is accepted except the ones that run JavaScript in the database, which are refused: ${[...REFUSED_OPERATORS].join(', ')}. A predicate that names a field no read returns (${WITHHELD_FROM_ANSWERS.join(', ')}) directly — as a field key, at the top level or inside $and/$or/$nor, or as a "$field" path inside $expr — is refused, naming the field, because matching on it would read it one row at a time; only {field: {$exists: true|false}} is accepted on one. Nesting is capped at depth 8. Every regex the filter would run — ${[...REGEX_OPERATORS].join(', ')}, the last three inside $expr — must be a literal string pattern (not a field path or an expression), length-limited, and is rejected if it risks catastrophic backtracking; $options is allowed only alongside $regex and only with flags i, m, s, x. Results are ordered by when each record most recently landed on this instance, newest first, unless 'sort' is passed (with 'dir', default desc); 'skip' pages through the order used.`,
+              description: `MongoDB filter document. Every MongoDB query operator is accepted except the ones that run JavaScript in the database, which are refused: ${[...REFUSED_OPERATORS].join(', ')}. A predicate that names a field no read returns (${WITHHELD_FROM_ANSWERS.join(', ')}) directly — as a field key, at the top level or inside $and/$or/$nor, or as a "$field" path inside $expr — is refused, naming the field, because matching on it would read it one row at a time; only {field: {$exists: true|false}} is accepted on one. Nesting is capped at depth 8. Every regex the filter would run — ${[...REGEX_OPERATORS].join(', ')}, the last three inside $expr — must be a literal string pattern (not a field path or an expression), length-limited, and is rejected if it risks catastrophic backtracking; $options is allowed only alongside $regex and only with flags i, m, s, x. Results are ordered by when each record most recently landed on this instance, newest first, unless 'sort' is passed (with 'dir', default desc); 'skip' pages through the order used. A numeric comparison on a property a type marks as a quantity compares its value in the usual unit; $unit beside the number names the number's UCUM unit ({"properties.weight": {"$gte": 500, "$unit": "g"}}), and costs a scan of the matching records.`,
             },
             projection: {
               type: 'object',
@@ -100,7 +104,7 @@ export const queryTool: ToolHandler = {
              */
             limit: { type: 'number', minimum: 1, default: DEFAULT_QUERY_LIMIT, description: `Max documents in this page. Default ${DEFAULT_QUERY_LIMIT}, and NOT capped — it was silently clamped to 100 until 5.0, so a caller asking for 200 got 100 with \`truncated\` making it read as a correct short page. What bounds an answer instead: the byte budget (\`maxChars\`/\`maxBytes\`) trims it and hands you \`nextSkip\`, \`maxTimeMS\` bounds the query's duration, and through a personal view \`skip + limit\` past the merge ceiling is an explicit 400 naming the limit. Compare \`count\` against \`total\` to know whether more rows satisfy the filter — a full page is not evidence that it is the last one.` },
             skip: { type: 'number', minimum: 0, description: 'Rows to discard before the page, for paging. The result order is total (`_id` breaks every tie), so no row can be seen twice or missed between pages. Through a personal view the page is computed over the MERGED set, not per member.' },
-            sort: { type: 'string', description: 'Field to order by. Allowed values depend on the collection (entities: createdAt, name, type; edges: createdAt, label, from, to, type, weight; facts: createdAt, type; chrono: createdAt, title, startsAt, endsAt, status, type; files: createdAt, updatedAt, path). An unknown field is refused and names the allowed ones. Omit for the order records landed on this instance in, most recent first.' },
+            sort: { type: 'string', description: 'Field to order by. Allowed values depend on the collection (entities: createdAt, name, type; edges: createdAt, label, from, to, type, weight; facts: createdAt, type; chrono: createdAt, title, startsAt, endsAt, status, type; files: createdAt, updatedAt, path), and properties.<q> for a property a type marks as a quantity, compared in its usual unit. An unknown field is refused and names the allowed ones. In either direction, records without the field come last. Omit for the order records landed on this instance in, most recent first.' },
             dir: { type: 'string', enum: ['asc', 'desc'], description: "Sort direction, default desc. Only meaningful with `sort`." },
             entityName: {
               type: 'string',
@@ -138,6 +142,8 @@ export const queryTool: ToolHandler = {
             // The schema-version arguments (Q-741), declared beside the module that resolves them per member: see
             // `brain/schema-version-filter.ts`.
             ...SCHEMA_VERSION_FILTER_SCHEMA,
+            // One language per marked property (Q-998), declared beside the module that chooses it: see `brain/language-read.ts`.
+            ...LANG_SCHEMA,
           },
           /*
            * `filter` is NOT required, since 5.0 and on both doors in the same change. A caller narrowing
@@ -171,15 +177,16 @@ export const queryTool: ToolHandler = {
     const resolved = resolvePredicate(collName, a, rawFilter, ctx.callSpaces[0] ?? '');
     if ('error' in resolved) throw new Error(resolved.error);
     const filter = resolved.predicate;
+    // A `$unit` is checked before any read: a string the converter reads, beside a numeric comparison, on a property key (Q-996).
+    const operands = readQuantityOperands(filter);
+    if ('error' in operands) throw new Error(operands.error);
+    const langAsk = readLangAsk(a);
+    if ('error' in langAsk) throw new Error(langAsk.error);
     // The same parser the REST door calls, so the two cannot disagree about a value neither can use.
     const paging = parseQueryPaging({ limit: a['limit'], skip: a['skip'] });
     if ('error' in paging) throw new Error(paging.error);
     const { limit, skip } = paging;
 
-    // The same parser, allowlist and error text the REST route and the list endpoints use.
-    const sortParse = parseSortParam(a['sort'], a['dir'], SORTABLE_FIELDS[collName as keyof typeof SORTABLE_FIELDS]);
-    if ('error' in sortParse) throw new Error(sortParse.error);
-    const order = sortParse.sort ? toMongoSort(sortParse.sort) : DEFAULT_QUERY_SORT;
     const projection =
       a['projection'] != null && typeof a['projection'] === 'object'
         ? (a['projection'] as Record<string, unknown>)
@@ -194,6 +201,25 @@ export const queryTool: ToolHandler = {
       ? readSpacesOfCallAcross(ctx, ctx.callSpaces)
       : reachable;
     const coll = collName as BrainCollection;
+
+    // The same parser, allowlist and error text the REST route and the list endpoints use; a quantity some member marks sorts by its value in
+    // the usual unit (Q-997).
+    const sortParse = parseSortParam(a['sort'], a['dir'], SORTABLE_FIELDS[collName as keyof typeof SORTABLE_FIELDS], quantitySortables(members, coll));
+    if ('error' in sortParse) throw new Error(sortParse.error);
+    const order = sortParse.sort ? toMongoSort(sortParse.sort) : DEFAULT_QUERY_SORT;
+    const sortQuantity = sortParse.sort?.quantity;
+    // Each member's predicate with its quantities rewritten under ITS marks (Q-996), resolved before any read so a refusal or the
+    // `converted_values_building` 503 comes first; a member a quantity sort reads by its converted values passes the same staleness gate.
+    const quantityOf = new Map<string, Record<string, unknown>>();
+    const unmarkedEverywhere = new Map<string, number>();
+    for (const mid of members) {
+      const q = await quantityPredicateFor(mid, coll, filter);
+      quantityOf.set(mid, q.predicate);
+      for (const p of q.unmarked) unmarkedEverywhere.set(p, (unmarkedEverywhere.get(p) ?? 0) + 1);
+      if (sortQuantity && marksQuantity(mid, coll, sortQuantity)) await convertedValuesCurrent(mid);
+    }
+    const unmarked = [...unmarkedEverywhere].filter(([, n]) => n === members.length).map(([p]) => p);
+    if (unmarked.length > 0) throw new Error(unmarkedUnitRefusal(unmarked));
 
     /*
      * THE NAME CONVENIENCES, and they are a JOIN rather than part of the predicate.
@@ -265,7 +291,7 @@ export const queryTool: ToolHandler = {
       if (fromName) clauses.push({ from: { $in: await resolveEntityIdsByName(mid, fromName) } });
       if (toName) clauses.push({ to: { $in: await resolveEntityIdsByName(mid, toName) } });
       if (versionOf) clauses.push((await versionOf(mid)).clause);
-      return andPredicates(filter, ...clauses) ?? {};
+      return andPredicates(quantityOf.get(mid) ?? filter, ...clauses) ?? {};
     };
 
     // Resolved before the read, so a bad `maxBytes` is an error rather than a query that ran first — and because the
@@ -280,9 +306,12 @@ export const queryTool: ToolHandler = {
       : undefined;
     // A merge across members orders the rows it READ, so it reads the order keys and `_id` whatever the projection says,
     // and takes them off again before anything else sees the page (`Q-446` R8). One member needs no merge and reads as asked.
+    // A `lang` reply reads `properties` whole and its type key, and projects after choosing (Q-998); without `lang` the read is as asked.
+    const langRead = langAsk.ask ? projectionForLanguageRead(projection, kindOfCollection(coll) ?? coll) : undefined;
+    const readProjection = langRead ? langRead.read : projection;
     const merge = members.length > 1
-      ? projectionForOrderedMerge(projection, Object.keys(order))
-      : { read: projection, finish: undefined };
+      ? projectionForOrderedMerge(readProjection, Object.keys(order))
+      : { read: readProjection, finish: undefined };
     const page = await pageAcrossMembers<Record<string, unknown>>({
       members,
       limit,
@@ -304,7 +333,8 @@ export const queryTool: ToolHandler = {
      * A NAMED space resolves to itself or to a personal view's members; an omitted one is every space this connection can reach,
      * which is the same list the page was read from.
      */
-    const decorated = await decoratePage(coll, ctx.callSpaces[0] ?? members[0] ?? '', page.rows,
+    const chosen = langRead ? page.rows.map(r => langRead.finish(r, getSpaceMeta(String(r['spaceId'])), langAsk.ask)) : page.rows;
+    const decorated = await decoratePage(coll, ctx.callSpaces[0] ?? members[0] ?? '', chosen,
       async read => (await Promise.all(members.map(read))).flat(),
       { deriveStatus: a['deriveStatus'] === true });
     // And the diagnostics projection, read from the tool argument rather than a query string.
@@ -387,7 +417,7 @@ export const queryTool: ToolHandler = {
         // is unchanged and still the whole match.
         count: rows.length, total, limit, skip,
         ...queryAccounting,
-        ...(sortParse.sort ? { sort: sortParse.sort.field, dir: sortParse.sort.dir === 1 ? 'asc' : 'desc' } : {}),
+        ...(sortParse.sort ? { sort: sortQuantity ? `properties.${sortQuantity}` : sortParse.sort.field, dir: sortParse.sort.dir === 1 ? 'asc' : 'desc' } : {}),
         // Only when `schemaVersion` was sent: each member's current version and its unclassified count.
         ...(versionEcho ? { schemaVersion: versionEcho } : {}),
       },

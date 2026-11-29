@@ -86,6 +86,34 @@ whatever the spelling: `label@DE` against `label@de` is none when the values are
 
 The stored-data schema check (MCP `schema_validate`, `POST /api/spaces/:id/validate-schema`) lists the same rows for stored records.
 
+## Filtering and sorting by a quantity
+
+A numeric comparison on a marked quantity compares the value in its type's usual unit, on `filter` and `recall`, REST and MCP alike:
+`{"properties.weight": {"$gte": 0.5}}` over a type whose usual unit is `kg` finds a parcel stored as `weight: 600`, `weight@unit: "g"`, and
+not one of 400 g. Say which unit the number is in with `$unit` beside it (`{"$gte": 500, "$unit": "g"}`; in the operator form
+`{"gte": 500, "unit": "g"}`); without it the number is in the usual unit. A record of a type that does not mark the property compares its
+stored number, and is left out when the comparison names a unit. Refused, with the reason: a unit-less number where two types of the call
+mark the property with different usual units, a unit of another kind (`m` against `kg`) or no UCUM code (with suggestions), a `$unit`
+anywhere but beside a number on a property key, a `$unit` on a property no space of the call marks, and a quantity inside `$expr`. A filtered
+recall that names a quantity takes the exhaustive path (`filterPath: "exhaustive"`).
+
+`filter` sorts by a quantity some space of the call marks: `sort: "properties.weight"`, in the usual unit, records without the value last
+in both directions. Every ascending sort now puts the records without the sorted field last, on one space as across a view's members.
+
+While a space's converted values are being rebuilt after a schema change, a filter or sort naming a quantity waits up to two seconds and
+then answers `503` with `code: "converted_values_building"` and `retryable: true`; a read naming no quantity is not held.
+
+## Reading one language
+
+`filter`, `recall`, `similar` and `graph_traverse` take `lang`, one BCP 47 tag. Each property marked `carries: { kind: "languages" }` is then
+answered under its plain key in one language: the stored language RFC 4647 lookup picks (`de-AT` falls back to `de`; `de` does not pick
+`de-CH`), else the plain value, else the first stored language in canonical order. Its other language keys are left out, and each record
+carries `languages`, the tag each marked property answered in (`{"label": "de"}`, with a direction as stored, `ar--rtl`), or `null` for the
+plain value; `{}` on a record of no marked property. A projection applies after the choice. Without `lang` every key is answered as stored.
+`lang: "*"` or a tag that does not parse is refused. `languages` is never stored: a write carrying it is refused by name.
+
+A recall finds a record by the text of any of its languages: every language key is part of the text a record is searched by.
+
 ## Members on an older release
 
 A member below 6.6.0 keeps a schema carrying `carries` without the mark and names it as a field it does not know. A schema write that
