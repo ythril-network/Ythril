@@ -1,0 +1,5 @@
+{
+  "entries": [
+    { "file": "server/src/mcp/schema-warnings.ts", "reason": "Wording only: the MCP answer says the rows of a warn write as warnings; the verdict was already applyValidation's and nothing is refused or stored here.", "reviewBy": "2027-05-29" }
+  ]
+}
