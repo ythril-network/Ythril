@@ -36,7 +36,8 @@
  * webhook (`if (actor) emitWebhookEvent`), and a file's arrival is the same kind of write. An operator's Files page shows a
  * pulled or pushed file at its next refresh, as it shows a synced record.
  *
- * It does not store bytes and does not take the stored-bytes lock: the caller wrote them (or found them) at `filePath`.
+ * It does not store bytes and does not take the stored-bytes lock: the caller wrote them (or found them) at `filePath`, or hands the step that
+ * places them (`placeBytes`, a peer's push), which runs after the row write.
  *
  * A pulled image is processed ONCE, by the media job the dispatcher queues for it. The sync engine used to queue a second one
  * for it (`sync/engine.ts`, gated on `reprocessSyncedImages`), which is gone: there is one path for a file's processing.
@@ -91,6 +92,12 @@ export interface ArrivedBytes {
   /** Raw `Content-Type` of an upload, when there is one: the format and the enqueue MIME type derive from it. */
   contentType?: string | undefined;
   inputFormat?: InputFormat | undefined;
+  /**
+   * Puts the bytes into the tree after the row write and before the dispatch, for a caller that STAGED them (a peer's push through
+   * `recordStoredFile`, `files/store-file.ts`); passed through to `recordAndDispatchFile`, whose docblock says why there. The pull passes none:
+   * its bytes are committed before they are recorded.
+   */
+  placeBytes?: (() => Promise<boolean>) | undefined;
 }
 
 /**
@@ -111,7 +118,7 @@ export async function recordArrivedBytes(spaceId: string, filePath: string, arri
     const dispatched = await recordAndDispatchFile(spaceId, key, {
       bytes: arrived.sizeBytes, inputFormat: arrived.inputFormat ?? 'auto', sha256: arrived.sha256, arrival: true,
       ...(arrived.contentType ? { contentType: arrived.contentType } : {}),
-    }, () => recordArrivedFile(spaceId, key, arrived.sizeBytes, arrived.sha256, arrived.from ?? authorRef()));
+    }, () => recordArrivedFile(spaceId, key, arrived.sizeBytes, arrived.sha256, arrived.from ?? authorRef()), arrived.placeBytes);
     countFileArrival(arrived.door, arrived.repair ? `repaired_${arrived.repair}` : 'recorded');
     return dispatched;
   } catch (err) {

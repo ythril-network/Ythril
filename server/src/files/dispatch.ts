@@ -279,14 +279,22 @@ export async function dispatchFileProcessing(
  *
  * `writeRow` is awaited between the read and the dispatch and its failure propagates, so a row that was not written is never
  * dispatched. `input.sha256` is required: an unknown hash means "process" and the skip never fires.
+ *
+ * `placeBytes`, when given, puts the bytes the row names into the tree AFTER the row write committed and BEFORE the dispatch, whose worker
+ * reads them back (`files/store-file.ts` builds it from a staged file, bundle-380, Q-979): placed before the row, a lost race left them under
+ * the old row; placed after the dispatch, the worker could read the old bytes under the new hash. It answers `false` when another write's row
+ * names the path by then: that write dispatches its own bytes, so this one dispatches nothing. A caller whose bytes are already in place (the
+ * manifest pull) passes none.
  */
 export async function recordAndDispatchFile(
   spaceId: string,
   filePath: string,
   input: Omit<DispatchInput, 'prior' | 'sha256'> & { sha256: string },
   writeRow: () => Promise<unknown>,
+  placeBytes?: () => Promise<boolean>,
 ): Promise<DispatchResult> {
   const prior = await readPriorProcessing(spaceId, filePath);
   await writeRow();
+  if (placeBytes && !await placeBytes()) return { resolvedFormat: resolveInputFormat(filePath, input.contentType, input.inputFormat ?? 'auto') };
   return await dispatchFileProcessing(spaceId, filePath, { ...input, sha256: input.sha256, prior });
 }

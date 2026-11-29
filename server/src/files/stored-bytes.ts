@@ -272,6 +272,10 @@ export async function stageStored(abs: string, source: Readable | AsyncIterable<
  * "still the write I decided on" means (as {@link encryptInPlace} re-checks inode, size and mtime before ITS rename) and this asks it
  * where no other writer can change the answer; a `false` is the caller's to act on (a pull writes the bytes as a conflict copy).
  * A `stillValid` that throws is a failure and nothing is renamed.
+ *
+ * Its callers: the manifest pull (`sync/file-sync.ts`, "the disk still holds what this pull decided on"), and every door that writes a file,
+ * through `recordStoredFile` (`files/store-file.ts`, "the live row still names these bytes"), which commits after the row write so a write
+ * that loses its race leaves the old bytes in place (bundle-380, Q-979).
  */
 export async function commitStaged(
   abs: string, staged: StagedStoredFile, opts: StoredWriteOptions & { stillValid?: () => Promise<boolean> } = {},

@@ -12,6 +12,10 @@
  * next pull of the same hash, so nothing ever records them rightly. This is the pull's removal, written once, so a door that
  * writes bytes cannot leave out the half that undoes them.
  *
+ * The upload doors and `storeFile` no longer reach it (bundle-380, Q-979): they stage the bytes outside the tree and rename them into place
+ * only after the row write committed (`recordStoredFile`), so a failed record leaves nothing of theirs in the tree to take back. The manifest
+ * pull, which commits its bytes before it records them, is the caller left.
+ *
  * ## The rule
  *
  * Called by a door in the `catch` of its record step, and by the pull's repair for bytes it finds held with no row:

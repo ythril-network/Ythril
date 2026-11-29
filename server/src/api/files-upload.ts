@@ -25,7 +25,7 @@ import { isInstanceLocalFile } from '../sync/file-conflict.js';
 import { existingEntryUnreadable, PATH_UNREADABLE_CODE } from '../files/unreadable-paths.js';
 import { countFileArrival } from '../files/bytes-arrived.js';
 import { decodeContent } from '../files/content-encoding.js';
-import { parseContentRange, storeChunk, assembleChunks, hashStagedChunks, discardStagedChunks } from '../files/chunks.js';
+import { parseContentRange, storeChunk, assembleChunks, stageAssembledChunks, hashStagedChunks, discardStagedChunks } from '../files/chunks.js';
 import { StreamVerificationError } from '../util/sha256-tap.js';
 import { assertDestinationReachable, isPathBlocked } from '../files/destination.js';
 import { checkQuota, QuotaError, REPEATED_CHECK_USAGE_WINDOW_MS } from '../quota/quota.js';
@@ -285,15 +285,17 @@ export function registerUploadRoute(router: Router): void {
               });
               if (answered) { await discardStagedChunks(targetSpace, filePath, range.total).catch(() => undefined); return; }
             }
-            // With a promised hash the assembly is verified BEFORE its rename (`assembleChunks`): bytes that are not the file that was
-            // promised store nothing here, and the staged chunks that made them are dropped (below), so the next try starts clean.
-            const sha256 = await assembleChunks(targetSpace, filePath, range.total, absTarget, expectedSha256);
-            // Metadata, the processing queue and the webhook — the same sequence as every other door
-            // (files/store-file.ts); the bytes are already assembled on disk, and a record that fails takes them back there
-            // (`removeUnrecordedBytes`: a path with no row is left with no bytes), so this door has nothing to undo.
+            // With a promised hash the assembly is verified BEFORE anything is staged (`stageAssembledChunks`): bytes that are not the file
+            // that was promised store nothing, and the staged chunks that made them are dropped (below), so the next try starts clean.
+            // Read before the stage: nothing that can throw stands between the stage and `recordStoredFile`, which discards it on every exit.
             const ttlDays = parseTtlDaysQuery(req);
+            const staged = await stageAssembledChunks(targetSpace, filePath, range.total, absTarget, expectedSha256);
+            const sha256 = staged.file.sha256;
+            // Metadata, the bytes into the tree, the processing queue and the webhook — the same sequence as every other door
+            // (files/store-file.ts): the assembled bytes wait outside the tree until the row write committed, and a lost race or a refused
+            // row write discards them, so the file stays as its row describes and this door has nothing to undo.
             const { resolvedFormat: resolvedFmt, embeddingStatus: chunkedEmbeddingStatus } = await recordStoredFile(
-              targetSpace, filePath, range.total, sha256, {
+              targetSpace, filePath, staged, {
                 meta: ttlDays !== undefined ? { ttlDays } : {},
                 ...(req.headers['content-type'] ? { contentType: req.headers['content-type'] } : {}),
                 ...uploadActor(req, arrivedFrom),
