@@ -21,7 +21,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readTrackedSources, isTestFile } from './_sources.mjs';
+import { readTrackedSources, isTestFile, SERVER_CODE_ROOTS } from './_sources.mjs';
 import { blankComments } from './_strip-comments.mjs';
 
 /** The one file that may cut a key at `@`: the naming rule itself. */
@@ -39,7 +39,7 @@ function cutsIn({ file, text }) {
   return hits;
 }
 
-const sources = () => readTrackedSources(['server/src', 'client/src', 'schema/src'], { ext: ['.ts', '.js', '.mjs'], floor: 1000 })
+const sources = () => readTrackedSources([...SERVER_CODE_ROOTS, 'client/src'], { ext: ['.ts', '.js', '.mjs'], floor: 1000 })
   .filter(s => !isTestFile(s.file));
 
 describe('the pattern', () => {

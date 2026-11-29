@@ -114,8 +114,8 @@ export function companionKey(property: string, of: 'unit' | string): string {
 
 /**
  * Every companion of a record, per marked property, and what breaks the rule: a bad tag, a companion of the wrong kind, two keys of
- * one language (by case, or one with a direction and one without). Keys are walked in sorted order, so the key kept for a repeated
- * language is the same on every member.
+ * one language (by case, or one with a direction and one without). The key kept for a repeated language is the least of them and
+ * the issues come sorted, whatever order the record lists its keys in, so every member reads the same.
  */
 export function companionsOf(properties: Readonly<Record<string, unknown>>, type: CompanionTypeLike | undefined): RecordCompanions {
   const byProperty = new Map<string, PropertyCompanions>();
@@ -125,7 +125,9 @@ export function companionsOf(properties: Readonly<Record<string, unknown>>, type
     if (!found) { found = { languages: new Map() }; byProperty.set(property, found); }
     return found;
   };
-  for (const key of Object.keys(properties).sort()) {
+  /** Every key of one language, kept apart until all are seen, so the key kept is the least whatever order the record lists them in. */
+  const repeated: Array<{ property: string; language: string; keys: string[] }> = [];
+  for (const key of Object.keys(properties)) {
     const value = properties[key];
     const companion = companionOf(key, type);
     if (companion.kind === 'value') {
@@ -137,16 +139,26 @@ export function companionsOf(properties: Readonly<Record<string, unknown>>, type
     } else {
       const languages = entry(companion.property).languages;
       const first = languages.get(companion.tag.language);
-      if (first) {
-        issues.push({
-          code: 'language_repeated', property: companion.property, keys: [first.key, key],
-          sentence: `"${quote(first.key)}" and "${quote(key)}" are both ${quote(companion.property)} in ${companion.tag.language}; keep one.`,
-        });
-      } else {
+      if (!first) {
         languages.set(companion.tag.language, { key, tag: companion.tag, value });
+      } else {
+        let group = repeated.find(r => r.property === companion.property && r.language === companion.tag.language);
+        if (!group) { group = { property: companion.property, language: companion.tag.language, keys: [first.key] }; repeated.push(group); }
+        group.keys.push(key);
+        if (key < first.key) languages.set(companion.tag.language, { key, tag: companion.tag, value });
       }
     }
   }
+  for (const { property, language, keys } of repeated) {
+    const [kept = '', ...others] = keys.sort();
+    for (const other of others) {
+      issues.push({
+        code: 'language_repeated', property, keys: [kept, other],
+        sentence: `"${quote(kept)}" and "${quote(other)}" are both ${quote(property)} in ${language}; keep one.`,
+      });
+    }
+  }
+  issues.sort((a, b) => (a.keys.join('\u0000') < b.keys.join('\u0000') ? -1 : a.keys.join('\u0000') > b.keys.join('\u0000') ? 1 : 0));
   return { byProperty, issues };
 }
 
@@ -155,11 +167,11 @@ export function declaredCompanionClashes(type: CompanionTypeLike | undefined): A
   const props = type?.propertySchemas;
   if (!props) return [];
   const clashes: Array<{ declared: string; marked: string }> = [];
-  for (const declared of Object.keys(props).sort()) {
+  for (const declared of Object.keys(props)) {
     const at = declared.lastIndexOf('@');
     if (at < 0) continue;
     const marked = declared.slice(0, at);
     if (markOf(type, marked)) clashes.push({ declared, marked });
   }
-  return clashes;
+  return clashes.sort((a, b) => (a.declared < b.declared ? -1 : a.declared > b.declared ? 1 : 0));
 }
