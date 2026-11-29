@@ -97,7 +97,6 @@ export function convertedOf(meta: SpaceMeta | undefined, kind: KnowledgeType, re
   return Object.keys(converted).length > 0 ? converted : undefined;
 }
 
-
 /**
  * The pair a validating write judged with, as far as this module reads it: the meta, and the stamp that says the pair came from `readMetaForWrite`
  * (`spaces/schema-stamp.ts`, whose `MetaForWrite` has these fields and is assignable here). Declared here so that this module imports nothing of the

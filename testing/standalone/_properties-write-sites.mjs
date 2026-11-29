@@ -60,6 +60,8 @@ export const PROPERTIES_WRITE_EXCEPTIONS = Object.freeze([
   // Response and input shapes: not a store write at all.
   { file: 'server/src/brain/recall-graph.ts', statement: "rec['properties'] = ent.properties", reviewed: REVIEWED, reason: 'builds a recall answer, writes no store' },
   { file: 'server/src/mcp/tools/shared.ts', statement: "common['properties'] = r.properties", reviewed: REVIEWED, reason: 'builds a tool answer, writes no store' },
+  { file: 'server/src/spaces/schema-rules.ts', statement: "self['properties'] = properties", reviewed: '2026-11-30', reason: 'builds the rule engine\'s `self` with each quantity in its usual unit (Q-993), writes no store' },
+  { file: 'server/src/brain/write-plan/plan-fact.ts', statement: '{ fact, type, description, tags, properties }', reviewed: '2026-11-30', reason: 'the stated record the classifier judges, writes no store: the classifier merges it over the stored fact (`recordAfterUpsert`)' },
   { file: 'server/src/mcp/tools/chrono.ts', statement: "updates['properties'] = a['properties']", reviewed: REVIEWED, reason: 'collects the tool\'s arguments; the store function it calls merges' },
   // The deleteFields path: the bag is re-read from the merged copy AFTER the merge, with the deleted keys already removed from it.
   { file: 'server/src/brain/entities.ts', statement: "newProps = 'properties' in merged", reviewed: REVIEWED, reason: 'deleteFields re-assignment: `merged` is the merge result with the deleted paths removed (the bag is `{}` when the whole field was removed, the `$unset` beside it)' },

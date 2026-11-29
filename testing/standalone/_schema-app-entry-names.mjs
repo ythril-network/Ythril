@@ -29,6 +29,8 @@ export const APP_VALUES = [
   'IriZ', 'NamespaceIriZ', 'BaseIriZ', 'PrefixZ', 'RESERVED_PREFIXES', 'IRI_MAX', 'RDF_BASE_EPOCH_MAX', 'RDF_ADOPTED_EPOCH_MAX', 'iriSegment', 'iriFragment',
   // Q-989: the language-tag reader and the companion-key naming rule (also the ./companions entry).
   'LANGUAGE_TAG_MAX', 'LanguageTagRefused', 'readLanguageTag', 'canonicalLanguageTag', 'companionOf', 'companionKey', 'companionsOf',
+  // Q-993: the one wording of each companion refusal, which a server row and the drawer both render.
+  'languageTagSentence', 'companionKindSentence', 'languageRepeatedSentence',
   'declaredCompanionClashes', 'LANGUAGE_SUBTAGS',
   // Q-990: the UCUM converter (also the ./units entry, all but defaultUcumTable).
   'UCUM_CODE_MAX', 'UCUM_TABLE_SOURCE', 'UCUM_TABLE_VERSION', 'UcumRefused', 'UcumTableRefused', 'readUcumTable', 'readUcum', 'ucumConvert',
