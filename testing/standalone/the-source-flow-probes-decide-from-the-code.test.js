@@ -142,6 +142,8 @@ describe('check-i-security-containers-hardened', () => {
       ['read_only', (s) => { delete s.read_only; }, /doc-render has a writable root filesystem/],
       ['no-new-privileges', (s) => { delete s.security_opt; }, /doc-render does not set `security_opt/],
       ['limits', (s) => { delete s.pids_limit; delete s.cpus; }, /doc-render lacks cpus, pids_limit/],
+      ['limits', (s) => { s.cpus = '${DOC_RENDER_CPUS:-0}'; }, /doc-render lacks cpus/],
+      ['limits', (s) => { s.cpus = 0; }, /doc-render lacks cpus/],
     ]) {
       const composes = realCompose();
       mutate(composes[0].doc.services['doc-render']);
