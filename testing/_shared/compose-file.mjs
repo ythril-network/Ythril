@@ -46,8 +46,9 @@ export function loadCompose(rel, root = REPO_ROOT) {
   return doc;
 }
 
-/** `${VAR:-default}` resolved to its default wherever it stands in the value — a port or option written with a variable means what its default says. */
-export const resolveDefaults = (value) => String(value).replace(/\$\{[A-Za-z0-9_]+:-([^}]*)\}/g, '$1');
+import { resolveDefaults, isOverridable, resolvedValue, hasCpuCeiling } from './compose-values.mjs';
+
+export { resolveDefaults, isOverridable, resolvedValue, hasCpuCeiling };
 
 /**
  * The host address a published port binds, or null for "every interface" (a port with no host address binds 0.0.0.0).
@@ -64,14 +65,6 @@ export function exposedPorts(service) {
   return (service.ports ?? []).filter((p) => boundAddress(p) !== '127.0.0.1').map((p) => JSON.stringify(p));
 }
 
-/** Is the whole value one `${VAR:-default}` — a ceiling a bigger runner can raise without editing the file? */
-export const isOverridable = (value) => /^\$\{[A-Z0-9_]+:-[^}]+\}$/.test(String(value).trim());
-
-/** A service key's value with its default resolved, as a trimmed string; null when the service does not declare it. */
-export function resolvedValue(service, key) {
-  const raw = service?.[key];
-  return raw === undefined || raw === null ? null : resolveDefaults(String(raw).trim());
-}
 
 /** A size like `1280m`, `3g`, `512k` (or one written with a `${VAR:-default}`) in MiB. Throws on one it cannot read. */
 export function memoryMiB(value) {
