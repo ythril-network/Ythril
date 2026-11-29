@@ -31,7 +31,7 @@ A save is refused (`400`) for:
 | --- | --- |
 | `languages` on a `number`, `boolean` or `date` property | `a property that carries languages must be of type string` |
 | `quantity` on a property that is not `type: "number"` | `a quantity must be of type number` |
-| a unit that is no UCUM code | the converter's sentence, with a suggestion: `"kilo" is not a UCUM unit. Did you mean kg, km or kL?` |
+| a unit that is no UCUM code | the converter's sentence, with a suggestion: `"kilo" is not a UCUM unit. Did you mean kg?` |
 | a property declared under a companion's name (`label@de` beside a marked `label`) | `property "label@de" cannot be declared beside "label", which carries languages: its name would be read as a language of label.` (for a quantity: `which is a quantity: its name would be read as a companion of weight.`) |
 | a changed usual unit, or a mark removed or changed on a property the save keeps | `code: "carries_fixed_until_conversion"`: `the usual unit of Product.weight cannot change yet: ...` or `the mark on Product.label cannot be removed or changed yet: ...` |
 

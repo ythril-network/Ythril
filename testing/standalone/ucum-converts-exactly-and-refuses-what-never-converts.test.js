@@ -40,9 +40,9 @@ const CASES = [
   [1, '{EUR}', '%', ['unit_not_convertible', '{EUR} and % are not converted: Ythril compares a unit with an annotation only with the same unit.']],
   [7, '[pH]', '[pH]', 7],
   [7, '[pH]', 'mol/L', ['unit_not_convertible', '[pH] and mol/L are not converted: Ythril compares [pH] only with [pH].']],
-  [1, 'm', 'kg', ['unit_not_convertible', 'm is a length and cannot be compared with kg. Use a mass unit such as g, kg or [lb_av].']],
+  [1, 'm', 'kg', ['unit_not_convertible', 'm is a length and cannot be compared with kg. Use a weight unit such as g, kg or [lb_av].']],
   [1, '[IU]', 'mg', ['unit_not_convertible', '[IU] and mg are not converted: Ythril compares an arbitrary unit only with itself.']],
-  [1, 'kilo', 'kg', ['unit_unknown', '"kilo" is not a UCUM unit. Did you mean kg, km or kL?']],
+  [1, 'kilo', 'kg', ['unit_unknown', '"kilo" is not a UCUM unit. Did you mean kg?']],
   [1, 'B[SPL]', 'B', ['unit_not_convertible', 'B[SPL] and B are not converted: Ythril compares B[SPL] only with B[SPL].']],
 ];
 

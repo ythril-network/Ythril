@@ -117,6 +117,13 @@ function orList(items: readonly string[]): string {
   return `${items.slice(0, -1).join(', ')} or ${items[items.length - 1]}`;
 }
 
+/**
+ * UCUM's own property names that have a plainer word in a sentence a person reads: UCUM calls what a scale shows `mass`, a person says weight.
+ * The refusal keeps UCUM's name in `fromProperty` and `toProperty` (a client words them itself); only the sentence says the plain one.
+ */
+const PLAIN_PROPERTY: ReadonlyMap<string, string> = new Map([['mass', 'weight']]);
+const plainProperty = (property: string): string => PLAIN_PROPERTY.get(property) ?? property;
+
 /** The sentence for a refusal: the one wording of every UCUM refusal Ythril gives. */
 export function ucumRefusalSentence(r: Omit<UcumRefusal, 'sentence' | 'refused'>): string {
   const from = quoted(r.from);
@@ -146,9 +153,11 @@ export function ucumRefusalSentence(r: Omit<UcumRefusal, 'sentence' | 'refused'>
     }
     case 'dimension': {
       if (!r.fromProperty) return `${from} and ${to} measure different quantities and are not converted.`;
-      const head = `${from} is ${article(r.fromProperty)} ${r.fromProperty} and cannot be compared with ${to}.`;
+      const fromWord = plainProperty(r.fromProperty);
+      const head = `${from} is ${article(fromWord)} ${fromWord} and cannot be compared with ${to}.`;
       if (!r.toProperty || !r.examples || r.examples.length === 0) return head;
-      return `${head} Use ${article(r.toProperty)} ${r.toProperty} unit such as ${orList(r.examples)}.`;
+      const toWord = plainProperty(r.toProperty);
+      return `${head} Use ${article(toWord)} ${toWord} unit such as ${orList(r.examples)}.`;
     }
   }
 }
@@ -594,12 +603,12 @@ function suggestIn(state: State, input: string): string[] {
     const rest = lower.slice(p.name.length);
     for (const atom of state.atoms.values()) if (atom.metric && atom.names.includes(rest)) offer(p.code + atom.code);
   }
-  // A bare prefix name: the gram, the metre and the litre with it.
-  for (const p of state.prefixes) if (p.name && lower === p.name) for (const unit of ['g', 'm', 'L']) offer(p.code + unit);
+  // A bare prefix name: the gram, first and alone (a person who types `kilo` means kilograms; the metre and the litre are a guess at a guess).
+  for (const p of state.prefixes) if (p.name && lower === p.name) offer(`${p.code}g`);
   return out;
 }
 
-/** At most three UCUM codes a mistyped unit may have meant (`kilo` gives kg, km and kL); none when nothing fits. */
+/** At most three UCUM codes a mistyped unit may have meant (`kilo` gives kg alone); none when nothing fits. */
 export function suggestUcum(input: string, table?: UcumTable): string[] {
   return suggestIn(stateOf(table), input);
 }
