@@ -405,7 +405,7 @@ schemaLibraryRouter.post('/export-space', globalRateLimit, requireAdminMfa, (req
 
       // The entry this export would replace keeps what its marks mean, as its PUT does: a type that would change them is left out, saying why.
       const marked = existingIdx === -1 ? undefined : carriesChangeRefusalOfEntry(typeName, library[existingIdx]!.schema, inlineSchema);
-      if (marked) { skipped.push({ type: `${kt}:${peerText(typeName, { max: 200 })}`, reason: peerText(marked.body.error, { max: 300 }) }); continue; }
+      if (marked) { skipped.push({ type: `${kt}:${peerText(typeName, { max: NAME_QUOTED })}`, reason: marked.body.error }); continue; }
 
       if (existingIdx === -1) {
         if (library.length >= MAX_LIBRARY_ENTRIES) {

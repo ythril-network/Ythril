@@ -7,13 +7,15 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { SpaceMeta, TypeSchema } from '../config/types.js';
 import { NAME_QUOTED, peerText } from '../util/log.js';
-import type { MetaUpdateRefusal } from './meta-update.js';
 
 /** The code of a save refused for changing what a stored value of a marked property means ({@link carriesChangeRefusal}). */
 export const CARRIES_FIXED_CODE = 'carries_fixed_until_conversion';
 
 /** The status of the refusal: the body is understood and says what may not be stored yet. */
 const BAD_BODY = 400 as const;
+
+/** The refusal, in the shape every schema door answers (`MetaUpdateRefusal` in `meta-update.ts`), declared here so the two modules form no cycle. */
+export interface CarriesRefusal { status: typeof BAD_BODY; body: { error: string; code: typeof CARRIES_FIXED_CODE } }
 
 /**
  * The refusal of a save that changes the usual unit of a quantity, or removes or changes the mark (`carries`, Q-991) of a property it keeps,
@@ -23,7 +25,7 @@ const BAD_BODY = 400 as const;
  * after (the base it is merged over, and the merged meta), since the body sees one meta. A type or property the save removes is not this
  * refusal; a first mark on a property is accepted.
  */
-export function carriesChangeRefusal(base: Partial<SpaceMeta>, merged: SpaceMeta): MetaUpdateRefusal | undefined {
+export function carriesChangeRefusal(base: Partial<SpaceMeta>, merged: SpaceMeta): CarriesRefusal | undefined {
   for (const [kind, types] of Object.entries(base.typeSchemas ?? {})) {
     for (const [type, def] of Object.entries(types ?? {})) {
       const after = merged.typeSchemas?.[kind as keyof NonNullable<SpaceMeta['typeSchemas']>]?.[type];
@@ -52,7 +54,7 @@ export function carriesChangeRefusal(base: Partial<SpaceMeta>, merged: SpaceMeta
  * its schema changes what their stored values mean as an inline save does, and is refused in the same words, the type named `typeName`.
  * Asked by every door that replaces an entry's schema (its PUT and PATCH, and `export-space`), so none of them lets a usual unit change.
  */
-export function carriesChangeRefusalOfEntry(typeName: string, was: TypeSchema, now: TypeSchema): MetaUpdateRefusal | undefined {
+export function carriesChangeRefusalOfEntry(typeName: string, was: TypeSchema, now: TypeSchema): CarriesRefusal | undefined {
   const as = (def: TypeSchema): SpaceMeta => ({ typeSchemas: { entity: { [typeName]: def } } }) as SpaceMeta;
   return carriesChangeRefusal(as(was), as(now));
 }
