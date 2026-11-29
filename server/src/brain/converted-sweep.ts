@@ -84,7 +84,7 @@ function sameConverted(a: unknown, b: Record<string, number> | undefined): boole
  * alone, filtered by `_id` and the `seq` read, so a row that moved since is left to the writer that moved it. Returns how many rows changed.
  */
 export async function restampReadRows(spaceId: string, kind: KnowledgeType, rows: readonly Row[], meta: SpaceMeta | undefined): Promise<number> {
-  const ops: unknown[] = [];
+  const ops: object[] = [];
   for (const row of rows) {
     const value = convertedOf(meta, kind, row);
     if (sameConverted(row[CONVERTED], value)) continue;
