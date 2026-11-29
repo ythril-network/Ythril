@@ -56,7 +56,7 @@ import {
   DeleteSpaceBody, RenameSpaceBody, ReorderSpacesBody, PutSchemaBody,
 } from '../spaces/body-schemas.js';
 import { requireSettingsFields, singleTypeEditBody } from '../auth/require-settings-fields.js';
-import { termClashRefusalOfOwnTypeEdit } from '../spaces/meta-update.js';
+import { termClashRefusalOfOwnTypeEdit, carriesRefusalOfOwnTypeEdit } from '../spaces/meta-update.js';
 import { writeSpaceMeta } from '../spaces/space-meta-write-act.js';
 import { describeFieldRequirement } from '../auth/space-field-rights.js';
 import { schemaRoomRefusal } from '../spaces/schema-room.js';
@@ -658,6 +658,14 @@ spacesRouter.delete('/:id/meta/typeSchemas/:knowledgeType/:typeName', globalRate
 
   if (!(typeName in existingKtMap)) {
     res.status(404).json({ error: `${notFoundSentence('Type', typeName)} in typeSchemas.${peerText(kt)}` });
+    return;
+  }
+
+  // A type that holds a marked property (`carries`, Q-991) is not deleted yet: its values stay stored, and a type put back with the same property
+  // in another unit would read them in it. The same refusal as removing the mark, asked of the schema the space runs.
+  const marked = carriesRefusalOfOwnTypeEdit(space, withoutType(existingMeta, kt, typeName).typeSchemas, 'replace');
+  if (marked) {
+    res.status(marked.status).json(marked.body);
     return;
   }
 
