@@ -34,7 +34,8 @@
  * and no import cycle forms.
  */
 import { schemaFingerprintTextOf, SCHEMA_FINGERPRINT_FIELD, isSchemaFingerprint } from '@ythril-network/schema/internal';
-import type { SpaceMeta, TypeSchema } from '../config/types.js';
+import type { KnowledgeType, SpaceMeta, TypeSchema } from '../config/types.js';
+import { convertedKeyOf, convertedOpOfUpdated, foldConvertedOp, foldConvertedIfMoved, type StampedMeta } from '../brain/converted-values.js';
 import { getConfig } from '../config/loader.js';
 import { inlineResolvableRefs, resolveMetaRefs, resolveTypeSchema } from './schema-validation.js';
 import { servedMetaFor } from '../sync/replicated-meta.js';
@@ -263,6 +264,59 @@ export function carryStamp<T extends object>(answer: T, $set: Readonly<Record<st
   if (SCHEMA_FINGERPRINT_FIELD in $set) out[SCHEMA_FINGERPRINT_FIELD] = $set[SCHEMA_FINGERPRINT_FIELD];
   else if (SCHEMA_FINGERPRINT_FIELD in $unset) delete out[SCHEMA_FINGERPRINT_FIELD];
   return answer;
+}
+
+// ── The meta in force when a write lands (the converted value, Q-992) ──────────────────────────────────────────────────────────────────────
+
+/**
+ * Whether the pair a write computed its converted value from is still the meta in force: asked per write, under the position the write holds,
+ * through the function this returns (one live read per call here, shared by every pair asked of it).
+ *
+ * Answers the pair in force (to state the value from, through `convertedOp`) when its converted key is not the key of `from`, else `undefined`:
+ * the same schema, or another with the same marks, table and companion declarations, has the same values, and costs one fingerprint comparison.
+ * Judged by `convertedKeyOf`, the key the sweep stamps its marker by, so a write and the sweep agree on what a change is.
+ *
+ * ## What it prevents
+ *
+ * The sweep (`converted-sweep.ts`) restamps what is STORED when a key changes and waits only for writes that hold a position. A write that read
+ * the old meta but has not yet taken a position (a bulk plan made before its commit) lands after the sweep ended and keeps the old value, and
+ * nothing heals it. Asked under the position, a write that sees the new key restates itself; one that sees the old key holds a position the
+ * sweep waits for. It lives here, with `readMetaForWrite`, because the writers import this module and the sweep's imports are not theirs.
+ *
+ * @throws what `convertedKeyOf` throws: a table that cannot load refuses the write, as it refuses every other that states a value.
+ */
+export function convertedInForce(spaceId: string): (from: StampedMeta) => StampedMeta | undefined {
+  let live: MetaForWrite | undefined;
+  let liveKey: string | undefined;
+  // Per call, never kept: the key depends on the table this instance loaded, which a later call may find changed.
+  const keyOf = new Map<string, string>();
+  return (from) => {
+    live ??= readMetaForWrite(spaceId);
+    if (live.stamp.fp === from.stamp.fp) return undefined;
+    liveKey ??= convertedKeyOf(live.meta);
+    let key = keyOf.get(from.stamp.fp);
+    if (key === undefined) { key = convertedKeyOf(from.meta); keyOf.set(from.stamp.fp, key); }
+    return key === liveKey ? undefined : live;
+  };
+}
+
+/**
+ * {@link foldConvertedIfMoved} for an update that also lands after the meta moved: the value of the row the attempt lands on (the row the check
+ * validated, or the one `readLanded` reads when it moved), stated from the meta in force when the attempt writes, whatever fields the update names.
+ * Every update path that lands through `writeAtReadVersion` calls this, inside the attempt, so its hold is the one the check is made under.
+ * Answers whether the attempt may write.
+ */
+export async function foldConvertedAtLanding(
+  spaceId: string, at: { readonly readSeq: number | null }, validated: object & { readonly seq?: number | null },
+  write: StampedMeta, kind: KnowledgeType, readLanded: () => Promise<object | null>,
+  $set: Record<string, unknown>, $unset: Record<string, unknown>,
+): Promise<boolean> {
+  const inForce = convertedInForce(spaceId)(write);
+  if (inForce === undefined) return foldConvertedIfMoved(at, validated, write, kind, readLanded, $set, $unset);
+  const landed = at.readSeq === (validated.seq ?? null) ? validated : await readLanded();
+  if (landed === null) return false;
+  foldConvertedOp(convertedOpOfUpdated(inForce, kind, landed, $set, $unset), $set, $unset);
+  return true;
 }
 
 // ── What the snapshot writer keeps for a space ──────────────────────────────────────────────────────────────────────────────────────────
