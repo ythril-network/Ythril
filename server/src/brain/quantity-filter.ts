@@ -187,7 +187,10 @@ export function quantityPredicate(meta: SpaceMeta | undefined, kind: KnowledgeTy
       return { _id: { $in: [] } };
     }
     const byUnit = new Map<string, string[]>();
-    for (const [type, unit] of byType) byUnit.set(unit, [...(byUnit.get(unit) ?? []), type]);
+    for (const [type, unit] of byType) {
+      const types = byUnit.get(unit);
+      if (types) types.push(type); else byUnit.set(unit, [type]);
+    }
     if (cmp.unit === undefined && byUnit.size > 1) {
       const which = [...byType].map(([type, unit]) => `${peerText(unit)} (${peerText(type)})`).join(' and in ');
       throw new QuantityRefusal(`${peerText(property)} is a quantity in ${which}; say which unit the number is in with `
