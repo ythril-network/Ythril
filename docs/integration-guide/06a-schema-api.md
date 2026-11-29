@@ -613,9 +613,8 @@ id involved at all, so **every** repeat `POST .../edges` merges. An upsert that 
 insert, and there the payload *is* the record: required properties must be present.
 
 *New in 2.2.* Previously an update was validated only when the request used `deleteFields`; every other
-patch could write a value the same space rejects at create time. *New in 2.3.* An upsert was validated
-against the incoming payload rather than the merged record, so a partial upsert onto a complete record was
-refused for properties that record already had.
+patch could write a value the same space rejects at create time. *New in 2.3.* An upsert was validated against the incoming payload
+rather than the merged record, so a partial upsert onto a complete record was refused for properties that record already had.
 
 **Schema structure — `typeSchemas`:**
 
@@ -656,13 +655,14 @@ interface PropertySchema {
   description?: string;  // what this property MEANS, in your own words. Free text, never parsed, max 2000
   type?: 'string' | 'number' | 'boolean' | 'date';
   enum?: (string | number | boolean)[];
-  minimum?: number;
+  minimum?: number;    // for a quantity, in its usual unit (as maximum and default)
   maximum?: number;
   pattern?: string;    // regex, ReDoS-protected
   mergeFn?: 'avg' | 'min' | 'max' | 'sum' | 'and' | 'or' | 'xor';  // entity merge hint
   required?: boolean;  // if true, property must be present on every write
   default?: string | number | boolean;  // value inserted when property is absent
   iri?: string;        // the property's RDF address; see RDF names in 06f-exports.md
+  carries?: { kind: 'languages' } | { kind: 'quantity'; unit: string };  // see 06g-languages-and-quantities.md
 }
 ```
 

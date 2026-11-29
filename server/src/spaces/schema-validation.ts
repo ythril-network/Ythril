@@ -501,6 +501,22 @@ export function buildSchemaSummary(meta: SpaceMeta): string {
   if (ts?.chrono && Object.keys(ts.chrono).length > 0) {
     parts.push(`Chrono types: ${Object.keys(ts.chrono).join(', ')}`);
   }
+  // Q-991: a marked property, as `Product.label (string, several languages)` or `Product.weight (number, quantity in kg)`, so an agent
+  // writes `label@de` and `weight@unit` knowing what they mean. Absent when nothing is marked: an unmarked schema reads as before.
+  const marked: string[] = [];
+  for (const types of Object.values(ts ?? {})) {
+    for (const [type, def] of Object.entries(types ?? {})) {
+      for (const [property, ps] of Object.entries(def?.propertySchemas ?? {})) {
+        const mark = ps?.carries;
+        if (!mark) continue;
+        const what = mark.kind === 'quantity' ? `quantity in ${mark.unit}` : 'several languages';
+        marked.push(`${type}.${property} (${ps.type ? `${ps.type}, ` : ''}${what})`);
+      }
+    }
+  }
+  if (marked.length > 0) {
+    parts.push(`Marked properties: ${marked.join(', ')}; write a language as <property>@<language tag>, a unit as <property>@unit.`);
+  }
   // `meta.tagSuggestions` used to be summarised here. Retired in #365 — one editable list applying to
   // every type in the space, so it steered what agents tagged with while being easy to set once and
   // forget — and REMOVED from every surface in 3.0.

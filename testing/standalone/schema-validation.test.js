@@ -307,4 +307,17 @@ describe('buildSchemaSummary', () => {
   it('says nothing about a space with no schema', () => {
     assert.equal(buildSchemaSummary({}), '');
   });
+
+  it('names a marked property with what it carries (Q-991), and says nothing of marks for an unmarked schema', () => {
+    const marked = { typeSchemas: { entity: { Product: { propertySchemas: {
+      label: { type: 'string', carries: { kind: 'languages' } },
+      weight: { type: 'number', carries: { kind: 'quantity', unit: 'kg' } },
+      sku: { type: 'string' },
+    } } } } };
+    const summary = buildSchemaSummary(marked);
+    assert.match(summary, /Product\.label \(string, several languages\)/);
+    assert.match(summary, /Product\.weight \(number, quantity in kg\)/);
+    assert.doesNotMatch(summary, /Product\.sku/);
+    assert.doesNotMatch(buildSchemaSummary(META), /Marked properties/);
+  });
 });
