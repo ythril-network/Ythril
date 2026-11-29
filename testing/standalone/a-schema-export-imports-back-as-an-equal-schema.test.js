@@ -19,6 +19,8 @@
  *   back has it not), and the forward mapping's own list of fields it does not export must equal the space-level part of it.
  * - **OWL alone** reads back what OWL carries (the own terms, their labels, comments, ranges, enumerations and restrictions), as a literal
  *   expected schema.
+ * - **A property's mark** (`carries`, Q-991) comes back whole or not at all: a quantity without its usual unit, or in a unit that is no
+ *   UCUM code, is named unreadable and the property comes back unmarked, never with half a mark.
  * - **The answer is type schemas only** (A7): no validation mode, strict linkage, purpose or space rule is an answer field; the ontology's
  *   statements about them are named as not taken.
  *
@@ -29,6 +31,7 @@ import assert from 'node:assert/strict';
 import { META, FP, read, exported, throughText, forward } from './_schema-from-rdf-doors.mjs';
 
 const schemaPackage = await import('../../schema/dist/index.js');
+const vocab = await import('../../server/dist/rdf/ythril-vocabulary.js').catch(() => ({}));
 
 const clone = (x) => structuredClone(x);
 
@@ -38,6 +41,9 @@ const FULL = (() => {
   meta.typeSchemas.entity.person.rules = { adult: { rule: 'self.age >= 18', message: 'must be an adult' }, named: { rule: 'size(self.name) > 0', message: 'a name is needed' } };
   meta.typeSchemas.entity.gadget = { suppressEmbeddings: true, retention: { days: 90 }, description: 'A thing that is not embedded' };
   meta.typeSchemas.fact.note.suppressEmbeddings = false;
+  // Q-991: both marks, so a space imported elsewhere keeps what its companion keys and unit-less values mean.
+  meta.typeSchemas.entity.person.propertySchemas.bio = { type: 'string', carries: { kind: 'languages' } };
+  meta.typeSchemas.entity.person.propertySchemas.mass = { type: 'number', carries: { kind: 'quantity', unit: 'kg' } };
   return meta;
 })();
 
@@ -98,6 +104,29 @@ describe('a schema this product exports reads back as an equal schema', () => {
   });
 });
 
+describe('a mark the file states half is named, never stored half', () => {
+  const usualUnit = `${vocab.YTHRIL_NS}usualUnit`;
+  const cases = [
+    ['a quantity without its usual unit', (quads) => quads.filter(q => q.predicate.value !== usualUnit)],
+    ['a quantity in a unit that is no UCUM code', (quads) => quads.map(q => (q.predicate.value === usualUnit ? { ...q, object: { ...q.object, value: 'kilo' } } : q))],
+  ];
+  for (const [what, plant] of cases) {
+    for (const from of [['shacl'], ['declared'], ['declared', 'shacl']]) {
+      it(`${what}, read from ${from.join(' and ')}: the property comes back without the mark, each ythril:carries named unreadable`, () => {
+        assert.equal(typeof vocab.YTHRIL_NS, 'string', 'the vocabulary module did not load');
+        const answer = read(plant(exported(FULL)), { from });
+        assert.deepEqual(answer.refusals, []);
+        const carries = answer.notTaken.filter(n => n.constraint === 'ythril:carries');
+        assert.ok(carries.length > 0 && carries.every(n => n.why === 'unreadable-value'), `ythril:carries is not named unreadable: ${JSON.stringify(carries)}`);
+        assert.ok(!answer.taken.some(t => t.field === 'carries' && t.where?.prop === 'mass'), 'the half mark was taken');
+        // What an unreadable mark leaves: the property itself, unmarked; the other mark of the file is still read.
+        assert.deepEqual(answer.typeSchemas.entity.person.propertySchemas.mass, { type: 'number' });
+        assert.deepEqual(answer.typeSchemas.entity.person.propertySchemas.bio, FULL.typeSchemas.entity.person.propertySchemas.bio);
+      });
+    }
+  }
+});
+
 describe('what the export does not carry', () => {
   for (const row of NOT_CARRIED_TYPE_LEVEL) {
     it(`${row.field}: stated by the schema, written as nothing, read back without it`, () => {
@@ -155,6 +184,8 @@ describe('OWL alone reads back what OWL carries', () => {
             score: { type: 'number', mergeFn: 'avg' },
             loose: {},
             code: {},
+            bio: { type: 'string', carries: { kind: 'languages' } },
+            mass: { type: 'number', carries: { kind: 'quantity', unit: 'kg' } },
           },
         },
         robot: {},

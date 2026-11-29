@@ -75,6 +75,7 @@ const PROPERTY_SAMPLES = {
   required: { type: 'string', required: true },
   default: { type: 'string', default: 'dflt' },
   iri: { type: 'string', iri: 'http://schema.org/email' },
+  carries: { type: 'number', carries: { kind: 'quantity', unit: 'kg' } },
 };
 const TYPE_SAMPLES = {
   description: { value: 'what this type is', kinds: KINDS },
