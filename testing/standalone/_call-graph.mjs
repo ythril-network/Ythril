@@ -397,7 +397,16 @@ function blanked(text) {
  * has already eaten the `(` that `g` needs as its prefix, so a call written as the first argument of another call
  * was invisible: `new Set(accessibleSpaces(req, 'write'))` read as a route enforced by nothing, and every walk
  * built here lost that edge without saying so (`Q-309`, pinned in `call-graph-helper.test.js`).
+ *
+ * A name reached through a dot is a member access and stays out — but the last dot of a SPREAD (`...fn(a)`,
+ * `[...gen()]`, `{ ...build() }`) is not one. The lookbehind `(?<![.\w$])` read it as one, so every call written
+ * with a spread was invisible to every gate built here. `NOT_A_MEMBER` is the one spelling of "not after a
+ * member dot": a dot not itself the third of three.
  */
+const NOT_A_MEMBER = String.raw`(?<![\w$])(?<!(?<!\.\.)\.)`;
+const CALL_PATTERN = new RegExp(String.raw`${NOT_A_MEMBER}([A-Za-z_$][\w$]*)\s*(?:<[^>(;]*>)?\s*\(`, 'g');
+const MEMBER_CALL_PATTERN = new RegExp(String.raw`(?<!\?)${NOT_A_MEMBER}([A-Za-z_$][\w$]*)\s*\??\.\s*([A-Za-z_$][\w$]*)\s*(?:<[^>(;]*>)?\s*\(`, 'g');
+const REFERENCE_PATTERN = new RegExp(String.raw`${NOT_A_MEMBER}([A-Za-z_$][\w$]*)(?![\w$])(?!\s*(?:\(|:(?!:)|<[^>(;]*>\s*\())`, 'g');
 
 /**
  * Every bare `name(` this body calls when it runs, as `{ name, at, paren }` in source order — `at` the offset of
@@ -406,7 +415,7 @@ function blanked(text) {
  */
 export function callSitesIn(body, { closures = false } = {}) {
   const sites = [];
-  for (const m of callableText(body, closures).matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)\s*(?:<[^>(;]*>)?\s*\(/g)) {
+  for (const m of callableText(body, closures).matchAll(CALL_PATTERN)) {
     if (!NOT_A_CALL.has(m[1])) sites.push({ name: m[1], at: m.index, paren: m.index + m[0].length - 1 });
   }
   return sites;
@@ -424,7 +433,7 @@ export function callsIn(body, opts = {}) {
  */
 export function memberCallSitesIn(body, { closures = false } = {}) {
   const sites = [];
-  for (const m of callableText(body, closures).matchAll(/(?<![.\w$?])([A-Za-z_$][\w$]*)\s*\??\.\s*([A-Za-z_$][\w$]*)\s*(?:<[^>(;]*>)?\s*\(/g)) {
+  for (const m of callableText(body, closures).matchAll(MEMBER_CALL_PATTERN)) {
     sites.push({ obj: m[1], prop: m[2], at: m.index, paren: m.index + m[0].length - 1 });
   }
   return sites;
@@ -445,7 +454,7 @@ export function memberCallsIn(body, opts = {}) {
  */
 export function referencesIn(body) {
   const names = new Set();
-  for (const m of callableText(body, true).matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)(?![\w$])(?!\s*(?:\(|:(?!:)|<[^>(;]*>\s*\())/g)) {
+  for (const m of callableText(body, true).matchAll(REFERENCE_PATTERN)) {
     if (!NOT_A_CALL.has(m[1])) names.add(m[1]);
   }
   return names;
