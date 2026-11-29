@@ -1750,6 +1750,18 @@ generated from is kept at `scripts/data/language-subtag-registry.txt` (not shipp
 used by any party for any purpose", and "any applicable rights that they may have in the Protocol Registries are subject to the
 Creative Commons CC0 1.0 dedication".
 
+### Vendored: UCUM unit table (data, version 2.2 of 2024-06-17; schema/ucum/ucum-essence.xml)
+
+License: UCUM Copyright Notice and License, Version 1.1 (https://ucum.org/license); NOT the Apache License 2.0 of the schema package
+Copyright (c) 1999-2024, Regenstrief Institute, Inc. All rights reserved.
+
+The Unified Code for Units of Measure (UCUM), also known as the "UCUM Specification," is copyright (c) 1999-2024, Regenstrief
+Institute, Inc. All rights reserved. The schema package ships the official `ucum-essence.xml` unmodified (sha256
+dfccea1b5dc284245ebae97edd1dc03c45864da4e87df55bc9851797b4fd0b61), in its npm package and in the server image, and reads it as it is
+to convert values between units; nothing is generated from it. Its notice and the licence's disclaimer ship beside it in
+`schema/ucum/UCUM-NOTICE.txt`: Licensor provides the Work on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
+express or implied (section 7 of the licence).
+
 ### @vladmandic/human
 
 License: MIT

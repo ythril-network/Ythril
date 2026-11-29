@@ -102,7 +102,7 @@ describe('ucum converts exactly and refuses what never converts', () => {
   });
 
   it('rounds once, correctly: 1 g to [lb_av] is the double nearest 1/453.59237, and so are results whose rational passes 2^53', () => {
-    assert.equal(schema.ucumConvert(1, 'g', '[lb_av]'), 100000000 / 45359237);
+    assert.equal(schema.ucumConvert(1, 'g', '[lb_av]'), 100000 / 45359237);
     // [lb_av] is 453.59237 g exactly: a cube or fifth power of it is a rational far above 2^53 on both sides.
     const cases = [
       [1, '[lb_av]3', 'g3', 45359237n ** 3n, 10n ** 15n],

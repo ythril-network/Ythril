@@ -324,11 +324,26 @@ describe('the package reads no instance', () => {
     assert.ok(sentenceProblems(old).length >= 2, 'the old statement passed: the tie does not bite');
   });
 
-  it('it reads no environment variable and no file', () => {
+  /**
+   * The one file the package reads, and the only module that reads it: its own shipped UCUM table (Q-990, decision D-93), at a path
+   * fixed relative to the module itself, never one an instance or a caller names. Reason: the UCUM licence forbids a table generated
+   * into code, so the file is read as it is. Review: when the table's version changes.
+   */
+  const READS_ITS_OWN_FILE = { file: 'schema/src/ucum-default.ts', url: "new URL('../ucum/ucum-essence.xml', import.meta.url)", reviewBy: '2027-06-30' };
+
+  it('it reads no environment variable and no file, but its own shipped UCUM table in the one module that reads it', () => {
     for (const file of tsFiles('schema/src')) {
       const src = stripComments(readFileSync(file, 'utf8'));
-      assert.doesNotMatch(src, /process\.env|readFileSync|from ['"]node:fs/, `${file} reads the environment or a file`);
+      assert.doesNotMatch(src, /process\.env/, `${file} reads the environment`);
+      if (file.replace(/\\/g, '/').endsWith(READS_ITS_OWN_FILE.file)) {
+        assert.ok(src.includes(READS_ITS_OWN_FILE.url), `${file} reads a file other than the package's own UCUM table`);
+        assert.equal(src.match(/readFileSync\(/g)?.length, 1, `${file} reads more than the one file`);
+        assert.match(src, /readFileSync\(SHIPPED\)/, `${file} reads a path other than its own table`);
+        continue;
+      }
+      assert.doesNotMatch(src, /readFileSync|from ['"]node:fs/, `${file} reads a file`);
     }
+    assert.ok(READS_ITS_OWN_FILE.reviewBy > new Date().toISOString().slice(0, 10), 'the exception for the UCUM table is past its review date');
   });
 });
 
@@ -357,12 +372,12 @@ describe('the package is publishable', () => {
     assert.ok(existsSync('schema/NOTICE'), 'schema/NOTICE is committed');
   });
 
-  it('exports its built entry points with types, and ships only dist, the README and the licence', () => {
-    assert.deepEqual(Object.keys(manifest.exports).sort(), ['.', './companions', './from-typescript', './internal', './package.json']);
-    for (const entry of ['.', './internal', './from-typescript', './companions']) {
+  it('exports its built entry points with types, and ships only dist, the UCUM table, the README and the licence', () => {
+    assert.deepEqual(Object.keys(manifest.exports).sort(), ['.', './companions', './from-typescript', './internal', './package.json', './units']);
+    for (const entry of ['.', './internal', './from-typescript', './companions', './units']) {
       for (const cond of ['types', 'import']) assert.match(manifest.exports[entry][cond], /^\.\/dist\//);
     }
-    assert.deepEqual(manifest.files, ['dist', 'README.md', 'LICENSE', 'NOTICE']);
+    assert.deepEqual(manifest.files, ['dist', 'ucum', 'README.md', 'LICENSE', 'NOTICE']);
     assert.ok(readFileSync('schema/README.md', 'utf8').includes('validateSpaceMeta'), 'the README says how an app validates a schema');
   });
 

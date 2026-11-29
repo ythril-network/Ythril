@@ -18,6 +18,20 @@ Registries are subject to the Creative Commons CC0 1.0 dedication".
 
 License: CC0 1.0 (no notice is required; this entry records the provenance)
 
+### UCUM unit table (data)
+
+`ucum/ucum-essence.xml` is the official table of the Unified Code for Units of Measure, version 2.2 of 2024-06-17, shipped
+unmodified (sha256 dfccea1b5dc284245ebae97edd1dc03c45864da4e87df55bc9851797b4fd0b61) and read as it is when the package converts a
+value between units; no code or data is generated from it. It is NOT under the Apache License 2.0 that covers the rest of this
+package: it is distributed under the UCUM Copyright Notice and License, Version 1.1 (https://ucum.org/license), whose notice and
+disclaimer ship beside it in `ucum/UCUM-NOTICE.txt`.
+
+The Unified Code for Units of Measure (UCUM), also known as the "UCUM Specification," is copyright (c) 1999-2024, Regenstrief
+Institute, Inc. All rights reserved. Licensor provides the Work on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+either express or implied (section 7 of the licence).
+
+License: UCUM Copyright Notice and License Version 1.1 (https://ucum.org/license)
+
 ---
 
 ## Runtime dependencies (installed by npm, not bundled)

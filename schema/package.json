@@ -29,12 +29,17 @@
       "types": "./dist/companions.d.ts",
       "import": "./dist/companions.js"
     },
+    "./units": {
+      "types": "./dist/units.d.ts",
+      "import": "./dist/units.js"
+    },
     "./package.json": "./package.json"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "files": [
     "dist",
+    "ucum",
     "README.md",
     "LICENSE",
     "NOTICE"

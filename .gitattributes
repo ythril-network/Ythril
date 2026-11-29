@@ -11,3 +11,7 @@
 # shell runs that working tree — a container bind-mounting it, or WSL. That is a narrow case and it is still
 # worth pinning, because it is invisible until it happens and the error names nothing useful.
 *.sh text eol=lf
+
+# The official UCUM table ships byte for byte (Q-990, owner's decision D-93): its licence forbids modifying it, and the package pins
+# its sha256. A CRLF checkout would change bytes the hash covers, on a developer's disk and in an image built from it.
+schema/ucum/ucum-essence.xml -text

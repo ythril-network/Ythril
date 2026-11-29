@@ -297,6 +297,8 @@ COPY schema/package.json ./schema/
 COPY --from=builder /build/schema/dist ./schema/dist
 # Its own licence and notices (Apache-2.0, unlike the server): the package travels with them, in the image as in its tarball.
 COPY schema/LICENSE schema/NOTICE ./schema/
+# The official UCUM table the converter reads at load, with its notice (Q-990; UCUM licence, not Apache-2.0): without it no unit converts.
+COPY schema/ucum ./schema/ucum
 
 # Copy compiled Angular SPA from client-builder
 COPY --from=client-builder /build/client/dist/browser ./client/dist/browser

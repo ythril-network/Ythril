@@ -47,6 +47,9 @@ export {
   type LanguageTag, type LanguageTagRefusal, type LanguageTagRefusalReason, type Companion, type CompanionCode, type CompanionIssue,
   type PropertyCompanions, type RecordCompanions,
 } from './companions.js';
+// Q-990: the UCUM converter, also behind the browser-safe `./units` entry; here the shipped table is the default one.
+export * from './units.js';
+export { defaultUcumTable } from './ucum-default.js';
 export {
   typesOfSpaceMeta, UNTRANSLATED_REASONS, ENUM_LITERAL_MAX, type TypeScriptOptions, type TypeScriptSource, type Untranslated,
 } from './typescript.js';
