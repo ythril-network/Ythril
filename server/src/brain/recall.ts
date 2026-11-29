@@ -390,8 +390,11 @@ async function recallSpace(
   // PER TYPE, because the predicate is now per type: one predicate for every active type would have applied the file
   // clause to facts (harmless) or, far worse, left it off the files scan — which reads straight from the collection and
   // is exactly where a flagged row with a vector would come back.
+  // The query text and the budget go too (Q-980): a record saved without waiting has no vector, and the scan finds it by its words and
+  // ranks it by a vector of its text made now, inside this phase's share of the budget.
   await timePhase('fresh', () => addFreshWrites(spaceId, activeTypes, embResult.vector, allResults,
-    t => KNOWLEDGE_COLLECTION[t], (s, hits) => timePhase('hydrate', () => hydrateFreshHits(s, hits)), t => recallPredicate(tags, filter, t)));
+    t => KNOWLEDGE_COLLECTION[t], (s, hits) => timePhase('hydrate', () => hydrateFreshHits(s, hits)), t => recallPredicate(tags, filter, t),
+    { query, remainingMs: () => effectiveBudgetMs - (Date.now() - startedAt), floorMs: MIN_SEARCH_DEADLINE_MS }));
 
   allResults.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || byIdAsc(a, b));
 
@@ -1035,8 +1038,9 @@ async function recallByType(
  * found a record — the moment they can, the flag stops being "search harder" and becomes a second result
  * type to handle.
  *
- * The score comes from `matchFreshWrites`, which computes it with `atlasVectorScore` — the same mapping the
- * engine reports, and one the duplicate path already cross-checks against the engine on every overlap.
+ * The score comes from the fresh-write scan, by `atlasVectorScore` — the same mapping the engine reports, and one
+ * the duplicate path already cross-checks against the engine on every overlap — from the stored vector, or, for a
+ * record saved without waiting, from a vector of the job's own text made at recall time (`unembedded-score.ts`).
  */
 async function hydrateFreshHits(
   spaceId: string,

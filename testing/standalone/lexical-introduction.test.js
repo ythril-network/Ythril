@@ -219,7 +219,8 @@ describe('the fresh-write scan cannot take the index half down with it', () => {
   });
 
   it('every exit from the scan is a value, never a throw', () => {
-    assert.match(freshSrc, /catch \(err\) \{[\s\S]*?return \[\];\s*\}/);
+    // The scan's catch answers its empty value (`none`, Q-980's shape with a text branch), never a rethrow.
+    assert.match(freshSrc, /catch \(err\) \{[\s\S]*?return none;\s*\}/);
   });
 });
 

@@ -171,7 +171,7 @@ describe('scoring the records the index has not ingested', { skip }, () => {
 
   it('counts records with no vector toward the cap, so a window full of unembedded records raises the capped counter (Q-980)', async () => {
     // The count sat after the vector guard, so a bulk save that had not been embedded yet never said the scan was cut off.
-    const { recallFreshScanCappedTotal } = await import('../../server/dist/metrics/registry.js');
+    const { recallFreshScanCappedTotal } = await import('../../server/dist/metrics/recall-fresh-unembedded-metrics.js');
     const value = async () => (await recallFreshScanCappedTotal.get()).values[0]?.value ?? 0;
     for (let i = 0; i < FRESH_SCAN_CAP + 1; i++) await put(`u-${i}`, i, null);
     const before = await value();

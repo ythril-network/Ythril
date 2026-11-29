@@ -87,7 +87,7 @@ const EXEMPT = [
     holds: (e) => (e.after === undefined || e.after.includes('limit(1)') ? null : `the chain after the sort is [${e.after.join(', ')}], with no limit(1): it is a read, not a maximum`),
   },
   {
-    file: 'server/src/brain/fresh-writes.ts', fn: 'matchFreshWrites', kind: 'ordering', by: 'slot',
+    file: 'server/src/brain/fresh-writes.ts', fn: 'scanFreshWrites', kind: 'ordering', by: 'slot',
     why: 'the newest-writes window: `$sort { pos: -1 }` then `$limit`, a bounded window, not a position, so there is no next page',
     holds: (e) => (e.after.includes('$limit') ? null : `the stages after the $sort are [${e.after.join(', ')}], with no $limit`),
   },
