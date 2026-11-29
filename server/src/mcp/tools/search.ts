@@ -13,7 +13,11 @@ import { UUID_V4_RE, formatRecallSummary, toRecallRecord, uuidSchema, unitScoreS
 import { MAX_RECALL_TRAVERSE } from '../../brain/recall-seed-traversal.js';
 import { mapGraphNodes, graphNodeRecord } from '../../brain/recall-graph.js';
 import { stripRecordMeta, stripGraphRecordMeta } from '../../brain/recall-record-meta.js';
-import { applyProjection, normaliseProjection } from '../../brain/projection.js';
+import { normaliseProjection } from '../../brain/projection.js';
+import { quantityRecallFilters } from '../../brain/quantity-filter.js';
+import { LANG_SCHEMA, readLangAsk, inLanguage, chooseThenProject } from '../../brain/language-read.js';
+import { getSpaceMeta } from '../../spaces/schema-validation.js';
+import type { LanguageTag } from '@ythril-network/schema';
 import {
   resolveBudget,
   resolvePaging,
@@ -122,6 +126,8 @@ interface HitShape {
   includeDiagnostics: boolean;
   includeRecordMeta: boolean;
   projection: ReturnType<typeof normaliseProjection>;
+  /** The language asked (`lang`, Q-998): each marked property answered in it, at every depth. Absent: every key as stored. */
+  lang?: LanguageTag;
 }
 
 /**
@@ -133,15 +139,22 @@ interface HitShape {
  */
 function hitRow(r: RecallResult, shape: HitShape, nodes?: Parameters<typeof mapGraphNodes>[0]): Record<string, unknown> {
   const meta = { includeRecordMeta: shape.includeRecordMeta };
-  const nested = nodes ? mapGraphNodes(nodes, graphNodeRecord, shape.includeDiagnostics, shape.projection) : undefined;
+  const { lang } = shape;
+  const shapeNode = lang
+    ? (doc: Parameters<typeof graphNodeRecord>[0]) => {
+      const node = graphNodeRecord(doc);
+      return inLanguage(node, String((doc as { kind?: string }).kind ?? 'entity'), getSpaceMeta(String(node['spaceId'] ?? r.spaceId)), lang);
+    }
+    : graphNodeRecord;
+  const nested = nodes ? mapGraphNodes(nodes, shapeNode, shape.includeDiagnostics, shape.projection) : undefined;
   return {
     score: r.score,
     ...rankingFields(r as unknown as Record<string, unknown>),
     spaceId: r.spaceId,
     type: r.type,
-    record: stripRecordMeta(applyProjection(toRecallRecord(r, {
+    record: stripRecordMeta(chooseThenProject(toRecallRecord(r, {
       includeFileContent: shape.includeFileContent, includeDiagnostics: shape.includeDiagnostics,
-    }), shape.projection), meta),
+    }), r.type, lang ? getSpaceMeta(r.spaceId) : undefined, lang, shape.projection), meta),
     ...(nested ? { _graph: stripGraphRecordMeta(nested, meta) } : {}),
   };
 }
@@ -226,6 +239,8 @@ export const recallTool: ToolHandler = {
                 + 'multiplied by topK and paid for in tokens, and passage bodies are by far the largest.',
             },
             includeRecordMeta: INCLUDE_RECORD_META_SCHEMA,
+            // One language per marked property (Q-998), declared beside the module that chooses it: see `brain/language-read.ts`.
+            ...LANG_SCHEMA,
             includeDiagnostics: {
               type: 'boolean',
               default: false,
@@ -299,7 +314,9 @@ export const recallTool: ToolHandler = {
     // Only an explicit `false` skips the reranker (Q-88): absent keeps the configured, reranked answer.
     const rerank = a['rerank'] === false ? false : undefined;
     const recallProjection = normaliseProjection(a['projection'] as Record<string, unknown> | undefined);
-    const shape: HitShape = { includeFileContent, includeDiagnostics, includeRecordMeta, projection: recallProjection };
+    const langAsk = readLangAsk(a);
+    if ('error' in langAsk) throw new Error(langAsk.error);
+    const shape: HitShape = { includeFileContent, includeDiagnostics, includeRecordMeta, projection: recallProjection, ...langAsk.ask ? { lang: langAsk.ask } : {} };
     const budget = resolveBudget(a as BudgetRequest, defaultBudgetChars(ctx.transport), carriagesFor(ctx.transport));
     if (!budget.ok) throw new Error(budget.error);
     const paging = resolvePaging(a as { skip?: unknown; remainderDump?: unknown });
@@ -387,7 +404,8 @@ export const recallTool: ToolHandler = {
        * members still sent thirteen rerank requests. `recallGlobal` also re-applies `maxPerType` to the merged
        * set, which this branch did by hand.
        */
-      seeds = await recallGlobal(memberIds, query, topK, tags, types, minPerType, minScore, filter,
+      // Each space reads a quantity filter under its own marks (Q-996), resolved before the query is embedded.
+      seeds = await recallGlobal(memberIds, query, topK, tags, types, minPerType, minScore, await quantityRecallFilters(filter, memberIds),
         { caller: ctx.actor?.tokenId ?? null, maxPerType, maxTimeMS: recallMaxTimeMS, degraded, observePath, rerank });
       traverseSpaces = memberIds;
     } else {
@@ -399,7 +417,7 @@ export const recallTool: ToolHandler = {
        * this tool's own first paragraph promotes, and the test that should have caught it drove REST,
        * where the space was in the path and this branch could not be reached.
        */
-      seeds = await recallGlobal(accessibleSpaceIds, query, topK, tags, types, minPerType, minScore, filter,
+      seeds = await recallGlobal(accessibleSpaceIds, query, topK, tags, types, minPerType, minScore, await quantityRecallFilters(filter, accessibleSpaceIds),
         { caller: ctx.actor?.tokenId ?? null, maxPerType, maxTimeMS: recallMaxTimeMS, degraded, observePath, rerank });
       traverseSpaces = accessibleSpaceIds;
     }
@@ -512,6 +530,8 @@ export const find_similarTool: ToolHandler = {
               description: 'Which knowledge types to search in. Omit to search all types.',
             },
             includeRecordMeta: INCLUDE_RECORD_META_SCHEMA,
+            // One language per marked property (Q-998), declared beside the module that chooses it: see `brain/language-read.ts`.
+            ...LANG_SCHEMA,
             includeDiagnostics: {
               type: 'boolean',
               default: false,
@@ -592,7 +612,9 @@ export const find_similarTool: ToolHandler = {
     const includeDiagnostics = a['includeDiagnostics'] === true;
     const includeRecordMeta = a['includeRecordMeta'] === true;
     const recallProjection = normaliseProjection(a['projection'] as Record<string, unknown> | undefined);
-    const shape: HitShape = { includeFileContent, includeDiagnostics, includeRecordMeta, projection: recallProjection };
+    const langAsk = readLangAsk(a);
+    if ('error' in langAsk) throw new Error(langAsk.error);
+    const shape: HitShape = { includeFileContent, includeDiagnostics, includeRecordMeta, projection: recallProjection, ...langAsk.ask ? { lang: langAsk.ask } : {} };
     const budget = resolveBudget(a as BudgetRequest, defaultBudgetChars(ctx.transport), carriagesFor(ctx.transport));
     if (!budget.ok) throw new Error(budget.error);
     const paging = resolvePaging(a as { skip?: unknown; remainderDump?: unknown });

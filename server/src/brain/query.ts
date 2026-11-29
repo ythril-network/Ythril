@@ -294,8 +294,9 @@ export function compareBySort(sort: Record<string, 1 | -1>): (a: unknown, b: unk
     const A = a as Record<string, unknown>;
     const B = b as Record<string, unknown>;
     for (const [key, dir] of keys) {
-      const av = A[key];
-      const bv = B[key];
+      // A dotted key (`_converted.weight`, Q-997) is read by path: a flat lookup found nothing and ordered by `_id` alone.
+      const av = key.includes('.') ? readDotted(A, key) : A[key];
+      const bv = key.includes('.') ? readDotted(B, key) : B[key];
       if (av === bv) continue;
       // A record missing the key sorts LAST in either direction: `undefined` must not win a descending sort, or a
       // partially projected document would lead a page it has no claim to.
@@ -305,6 +306,13 @@ export function compareBySort(sort: Record<string, 1 | -1>): (a: unknown, b: unk
     }
     return 0;
   };
+}
+
+/** The value at a dotted path of `row`, or `undefined`. */
+function readDotted(row: Record<string, unknown>, path: string): unknown {
+  let v: unknown = row;
+  for (const k of path.split('.')) v = v !== null && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined;
+  return v;
 }
 
 /** The default order, as a comparator. Kept as a named export because most callers want exactly this. */
@@ -380,16 +388,16 @@ export async function queryBrain(
   const safeFilter = withoutFeedMarkersIfFiles(collectionName, filter as Record<string, never>) as Record<string, never>;
   const safeMaxTime = Math.min(maxTimeMS, 10_000);
   const collName = `${spaceId}_${collectionName}`;
-  const cursor = col(collName)
+  const find = (predicate: Record<string, never>, order: Record<string, 1 | -1>, rowsToSkip: number, rowsToTake: number) => col(collName)
     // The deadline is an option of the read, not a call on its cursor: a scope's bound lowers only a `maxTimeMS` it can
     // see in the options, and the driver drops a chained one when it applies an injected `timeoutMS` (Q-358).
-    .find(safeFilter, { maxTimeMS: safeMaxTime })
+    .find(predicate, { maxTimeMS: safeMaxTime })
     // Deterministic landing order by default (`LANDING_ORDER`: what landed here most recently first), which keeps recent arrivals and writes visible
     // under the default limit even when historical datasets grow large. Every order ends in `_id`, so it is total and pageable.
-    .sort(sort)
+    .sort(order)
     // Skip BEFORE limit, which is the order the driver applies regardless of call order — spelled out here because
     // the reverse reading (limit the page, then drop rows from it) would silently return short pages.
-    .skip(Math.max(Math.floor(skip) || 0, 0))
+    .skip(rowsToSkip)
     // Clamped by the CALLERS (both routes cap the caller-facing page at 100) rather than here, because the view merge
     // legitimately needs a larger internal fetch: to return rows [skip, skip+limit) of a MERGED set it must read
     // skip+limit from each member. Clamping at 100 here is what made every page past row 100 come back EMPTY while
@@ -397,13 +405,42 @@ export async function queryBrain(
     // surface rather than by any test, because the tests tiled 12 and 25 rows entirely inside the window.
     //
     // A floor of 1 so a computed 0 cannot mean "no rows"; the ceiling is the callers' business and is documented there.
-    .limit(Math.max(1, Math.floor(limit)))
+    .limit(rowsToTake)
     // No withheld field is returned (`NEVER_RETURNED_FIELDS`: the vector, `deliveredBy`, the write guard). This is
     // MERGED with the caller's projection rather than applied as a second `.project()` — a second call replaces the
     // first in the MongoDB driver, which previously discarded the caller's projection entirely.
     .project(mergeEmbeddingExclusion(projection) as Record<string, never>);
-  if (!read) return cursor.toArray();
-  const { rows, cut } = await readWithinBound(cursor, read.bound);
+  const rowsToSkip = Math.max(Math.floor(skip) || 0, 0);
+  const rowsToTake = Math.max(1, Math.floor(limit));
+  const [primary, primaryDir] = Object.entries(sort)[0] ?? ['_id', -1];
+  /*
+   * MISSING LAST, on an ascending sort too (Q-997). The store sorts a missing field with `null`, below every value, so an ascending sort put the
+   * records without the key FIRST while the merge across a view's members (`compareBySort`) puts them last in either direction: one member and
+   * a view of two answered one question in two orders. So an ascending sort by anything but `_id` reads in two segments: the records holding
+   * the key in the requested order, then, only when that page comes back short, the records without it in the order of the remaining keys,
+   * with what is left of the skip and the limit. The segments partition the predicate, so `countBrain` is unchanged. A descending sort
+   * already puts the missing last, and the default `LANDING_ORDER` is descending, so its `(pos, _id)` index path is untouched.
+   */
+  const docs: AsyncIterable<Record<string, unknown>> = primary === '_id' || primaryDir !== 1
+    ? find(safeFilter, sort, rowsToSkip, rowsToTake)
+    : (async function* missingLast() {
+      const present = { $and: [safeFilter, { [primary]: { $ne: null } }] } as unknown as Record<string, never>;
+      let taken = 0;
+      for await (const doc of find(present, sort, rowsToSkip, rowsToTake)) { taken++; yield doc; }
+      if (taken >= rowsToTake) return;
+      // A page that began inside the first segment skips nothing of the second; one that began past it skips what is left after that segment.
+      const left = taken > 0 || rowsToSkip === 0 ? 0
+        : Math.max(0, rowsToSkip - await col(collName).countDocuments(present, { maxTimeMS: safeMaxTime }));
+      const rest = Object.fromEntries(Object.entries(sort).slice(1)) as Record<string, 1 | -1>;
+      const absent = { $and: [safeFilter, { [primary]: null }] } as unknown as Record<string, never>;
+      yield* find(absent, Object.keys(rest).length > 0 ? rest : { _id: 1 }, left, rowsToTake - taken);
+    })();
+  if (!read) {
+    const all: Record<string, unknown>[] = [];
+    for await (const doc of docs) all.push(doc);
+    return all;
+  }
+  const { rows, cut } = await readWithinBound(docs, read.bound);
   if (cut) read.onCut();
   return rows;
 }

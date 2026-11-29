@@ -41,7 +41,8 @@ import { validateFilterExpression, buildMongoFilter, type FilterExpression } fro
  * is the right answer to *"which spelling did the caller mean"*. Deriving from either would make a grammar
  * decision follow a performance decision.
  */
-const EXPRESSION_OPS = new Set(['eq', 'ne', 'in', 'exists', 'gt', 'gte', 'lt', 'lte']);
+// `unit` (Q-996) names the UCUM unit of a comparison's numbers; `buildMongoFilter` carries it as `$unit`, which `brain/quantity-filter.ts` consumes.
+const EXPRESSION_OPS = new Set(['eq', 'ne', 'in', 'exists', 'gt', 'gte', 'lt', 'lte', 'unit']);
 
 /** A value in the operator-object grammar: `{eq: 'x'}`, `{gt: 1, lte: 9}`. Not `'x'`, not `{$eq: 'x'}`. */
 function isOperatorObject(v: unknown): boolean {
@@ -183,7 +184,31 @@ export function resolveRecallFilter(raw: unknown): ResolvedRecallFilter {
  * anyway: there is ONE filter channel carrying two grammars, which is exactly what the feature is, rather than two channels
  * a reader has to know are mutually exclusive.
  */
-export interface RawMongoFilter { __raw: Record<string, unknown> }
+export interface RawMongoFilter {
+  __raw: Record<string, unknown>;
+  /**
+   * What each kind of record is compared by, when it differs from `__raw`: a quantity filter rewritten under one space's marks for that kind
+   * (`brain/quantity-filter.ts`). Read only through {@link rawFilterFor}.
+   */
+  __byKind?: Partial<Record<string, Record<string, unknown>>>;
+}
+
+/**
+ * The raw predicate a recall of `kind` applies: the kind's own rewrite when it has one, the caller's predicate otherwise. THE one reader of
+ * `__raw` and `__byKind` (`recall-filter-raw-is-read-in-one-place.test.js`): a channel that read `__raw` itself would compare stored numbers
+ * where every other channel compares the value in the usual unit.
+ */
+export function rawFilterFor(filter: RawMongoFilter, kind: string | undefined): Record<string, unknown> {
+  return (kind !== undefined ? filter.__byKind?.[kind] : undefined) ?? filter.__raw;
+}
+
+/** A recall filter per space (`brain/quantity-filter.ts`'s `quantityRecallFilters`): each space reads with its own marks. */
+export type PerSpaceRecallFilter = ReadonlyMap<string, RecallFilter | undefined>;
+
+/** The filter `spaceId` reads with: its own from a per-space map, or the one filter every space shares. */
+export function filterForSpace(filter: RecallFilter | PerSpaceRecallFilter | undefined, spaceId: string): RecallFilter | undefined {
+  return filter instanceof Map ? (filter as PerSpaceRecallFilter).get(spaceId) : (filter as RecallFilter | undefined);
+}
 
 /** Is this the raw grammar? The wrapper exists so this question has one answer instead of a convention. */
 export function isRawFilter(f: unknown): f is RawMongoFilter {
@@ -235,7 +260,7 @@ export function recallPredicate(
 ): Record<string, unknown> | undefined {
   return andPredicates(
     tags && tags.length > 0 ? { tags: { $all: tags } } : undefined,
-    filter == null ? undefined : isRawFilter(filter) ? filter.__raw : buildMongoFilter(filter as FilterExpression),
+    filter == null ? undefined : isRawFilter(filter) ? rawFilterFor(filter, knowledgeType) : buildMongoFilter(filter as FilterExpression),
     notFlaggedIfFile(knowledgeType),
   );
 }

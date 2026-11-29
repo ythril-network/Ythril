@@ -12,6 +12,8 @@
  * quiet fall-back to natural order.
  */
 
+import { CONVERTED } from '../sync/local-only-fields.js';
+
 /**
  * LANDING order: the default order of every Brain list, newest landing first (bundle-81, design rev 8 §6a, decision 20).
  *
@@ -33,6 +35,8 @@ export const LANDING_ORDER: Readonly<Record<'pos' | '_id', -1>> = Object.freeze(
 export interface SortSpec {
   field: string;
   dir: 1 | -1;
+  /** For a sort by a marked quantity (`properties.<q>`, Q-997): the property; `field` is then its converted value, `_converted.<q>`. */
+  quantity?: string;
 }
 
 /**
@@ -45,7 +49,9 @@ export interface SortSpec {
 // value to order by) and every LINK field (`linkEntities` and its siblings are instructions to write link
 // records, not stored values, and the 4.x array names they replaced are refused outright). Both were
 // considered and rejected; leaving that unwritten is how they get "fixed" into the list later by someone
-// reading it as a gap.
+// reading it as a gap. The ONE kind of property that is sortable is a marked QUANTITY (Q-997, `parseSortParam`'s `quantities`): it has
+// exactly one comparable number per record, its value in the usual unit (`_converted.<q>`), so "no single value to order by" does not hold
+// for it. Every other property stays out.
 export const SORTABLE_FIELDS = {
   entities: new Set<string>(['createdAt', 'name', 'type']),
   edges: new Set<string>(['createdAt', 'label', 'from', 'to', 'type', 'weight']),
@@ -97,6 +103,8 @@ export function parseSortParam(
    * sort instead of crashing on one.
    */
   allowed: ReadonlySet<string> | undefined,
+  /** The quantities the call can sort by (`quantitySortables`, `brain/quantity-filter.ts`): `properties.<q>` orders by `_converted.<q>`. */
+  quantities?: ReadonlySet<string>,
 ): SortParse {
   if (rawField === undefined || rawField === '') return { sort: undefined };
   if (!allowed) {
@@ -105,14 +113,17 @@ export function parseSortParam(
   if (typeof rawField !== 'string') {
     return { error: '`sort` must be a single field name' };
   }
-  if (!allowed.has(rawField)) {
-    return { error: `Cannot sort by '${rawField}'. Sortable fields: ${[...allowed].join(', ')}` };
+  const quantity = rawField.startsWith('properties.') && quantities?.has(rawField.slice('properties.'.length))
+    ? rawField.slice('properties.'.length) : undefined;
+  if (!allowed.has(rawField) && quantity === undefined) {
+    const sortable = [...allowed, ...[...(quantities ?? [])].map(q => `properties.${q}`)];
+    return { error: `Cannot sort by '${rawField}'. Sortable fields: ${sortable.join(', ')}` };
   }
   const dir = parseDir(rawDir);
   if (dir === null) {
     return { error: "`dir` must be 'asc' or 'desc'" };
   }
-  return { sort: { field: rawField, dir } };
+  return { sort: quantity !== undefined ? { field: `${CONVERTED}.${quantity}`, dir, quantity } : { field: rawField, dir } };
 }
 
 /**

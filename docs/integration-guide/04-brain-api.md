@@ -781,6 +781,10 @@ never a silent fall-back to the default order:
 | chrono | `createdAt`, `title`, `startsAt`, `endsAt`, `status`, `type` |
 | files | `createdAt`, `updatedAt`, `path` |
 
+Beside these, `properties.<q>` sorts by a property a type marks as a quantity in a space the call reads, compared in its usual unit
+([Filtering and sorting by a quantity](06g-languages-and-quantities.md#filtering-and-sorting-by-a-quantity)). In either direction, records
+without the sorted field come last.
+
 With no `sort`, results come in **landing order**: the record that most recently landed on THIS instance first, whoever wrote it and at whatever version, so a record a peer delivered an hour ago is at the top after a sync (a list ordered by version would bury it). It is the same default on every Brain list, on REST and MCP alike, and it is a total order, so `skip` pages through it without a row drifting between pages. The position it orders by is this instance's own: no answer carries it, and no `sort` can name it.
 
 ### Freetext search (`?search=`)

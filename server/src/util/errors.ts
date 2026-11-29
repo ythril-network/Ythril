@@ -196,14 +196,31 @@ export class SchemaVersionsBusy extends Error {
   }
 }
 
+/** The code a door answers a quantity filter or sort with while the space's converted values are being rebuilt. A constant, never a literal at a site. */
+export const CONVERTED_VALUES_BUILDING = 'converted_values_building';
+
 /**
- * The answer every door gives a schema-version read that cannot be answered now, {@link SchemaIndexBuilding} or {@link SchemaVersionsBusy}: its
- * status and `{ error, code, retryable: true }`, or `undefined` for any other error. The REST door (`sendCaughtFailure`) and the tool door
- * (`callTool`) both read it, so the two bodies cannot drift.
+ * A read that compares quantities in their usual unit (a quantity filter or sort, bundle-390) on a space whose converted values are stale after a
+ * schema change, and whose sweep did not finish within the bounded wait (`CONVERTED_WAIT_MS`, `brain/quantity-filter.ts`). It fails closed rather
+ * than answering from stale values: every door answers `503` with `code: 'converted_values_building'` and `retryable: true`.
  */
-export function schemaReadUnavailableAnswer(err: unknown):
-  { status: 503; body: { error: string; code: typeof SCHEMA_INDEX_BUILDING | typeof SCHEMA_VERSIONS_BUSY; retryable: true } } | undefined {
-  if (!(err instanceof SchemaIndexBuilding) && !(err instanceof SchemaVersionsBusy)) return undefined;
+export class ConvertedValuesBuilding extends Error {
+  override readonly name = 'ConvertedValuesBuilding';
+  readonly code = CONVERTED_VALUES_BUILDING;
+  readonly status = 503;
+  constructor(readonly spaceId: string) {
+    super(`The values of space '${spaceId}' are being converted to their usual units after a schema change; retry in a few seconds.`);
+  }
+}
+
+/**
+ * The answer every door gives a read that cannot be answered now, {@link SchemaIndexBuilding}, {@link SchemaVersionsBusy} or
+ * {@link ConvertedValuesBuilding}: its status and `{ error, code, retryable: true }`, or `undefined` for any other error. The REST door
+ * (`sendCaughtFailure`) and the tool door (`callTool`) both read it, so the two bodies cannot drift.
+ */
+export function readNotReadyAnswer(err: unknown):
+  { status: 503; body: { error: string; code: typeof SCHEMA_INDEX_BUILDING | typeof SCHEMA_VERSIONS_BUSY | typeof CONVERTED_VALUES_BUILDING; retryable: true } } | undefined {
+  if (!(err instanceof SchemaIndexBuilding) && !(err instanceof SchemaVersionsBusy) && !(err instanceof ConvertedValuesBuilding)) return undefined;
   return { status: err.status, body: { error: err.message, code: err.code, retryable: true } };
 }
 

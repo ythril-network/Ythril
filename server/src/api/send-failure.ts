@@ -32,7 +32,7 @@ import { answerFileActFailure } from '../files/act-failure-answer.js';
 import { spaceActAnswer } from '../spaces/space-act-answer.js';
 import { writeRefusalAnswer } from '../brain/write-validation.js';
 import { RecordVersionAtCeiling } from '../brain/write-precondition.js';
-import { PositionClockUnusable, PositionsSeedUnavailable, PositionsBuilding, EdgeIdentityBuilding, RecordWriteRaceLost, schemaReadUnavailableAnswer } from '../util/errors.js';
+import { PositionClockUnusable, PositionsSeedUnavailable, PositionsBuilding, EdgeIdentityBuilding, RecordWriteRaceLost, readNotReadyAnswer } from '../util/errors.js';
 
 /**
  * Put a store failure's answer on the wire: status, `Retry-After` when the answer is retryable, and the body —
@@ -120,7 +120,7 @@ export function sendCaughtFailure(res: express.Response, where: string, err: unk
   if (err instanceof EdgeIdentityBuilding) { sendEdgeIdentityBuilding(res, err); return; }
   // A read of schema versions over a collection that lists no stamp index yet, or a pass past its deadline: the 503 the tool door answers
   // too (`schema_index_building`, `schema_versions_busy`).
-  const building = schemaReadUnavailableAnswer(err);
+  const building = readNotReadyAnswer(err);
   if (building) { res.status(building.status).json(building.body); return; }
   const stamp = writeRefusalAnswer(err, 'update');
   // And an edit, a file's included (the upload doors and the file-meta PATCH), that missed the row's version on every attempt: the 409 `write_race_lost`

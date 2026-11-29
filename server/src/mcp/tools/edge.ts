@@ -18,6 +18,7 @@ import { resolveMetaRefs, getSpaceMeta } from '../../spaces/schema-validation.js
 import { parseRecordSuppression } from '../../brain/suppress-embeddings.js';
 import { parseRecordSuperseded } from '../../brain/record-flag.js';
 import { withTraverseBodies } from '../../brain/traverse-bodies.js';
+import { LANG_SCHEMA, readLangAsk } from '../../brain/language-read.js';
 import { normaliseProjection } from '../../brain/projection.js';
 import { pageTraversal } from '../../brain/traverse-page.js';
 import { defaultBudgetChars, carriagesFor } from '../../brain/result-budget.js';
@@ -358,6 +359,7 @@ export const graph_traverseTool: ToolHandler = {
               type: 'object',
               description: 'Return each reached record\'s BODY, projected — so one call reads a whole subgraph with its content instead of a walk plus a `filter` per collection over the ids it returned. The same grammar `filter` and `recall` take: fields to include (1) or exclude (0), dotted paths allowed, e.g. `{"description": 1, "properties": 1}`. Applied to every node AND every stored edge (an edge\'s `properties` carry its conditions). OMIT IT for the lean answer, which is unchanged. The walk\'s envelope always survives — `_id`, `depth`, `kind` on a node, `_id`, `from`, `to`, `label` on an edge — so `{"_id": 1}` is the lean answer; a field no read returns (the vector, `deliveredBy`, the write guard) never comes back, and `matchedText`/`embeddingModel`/`seq` only with `includeDiagnostics`. A link-derived edge has no stored document and is returned as it was.',
             },
+            ...LANG_SCHEMA,
             includeDiagnostics: { type: 'boolean', default: false, description: 'With `projection`: add back `matchedText`, `embeddingModel` and `seq` on each body. Never the vector. Has no effect without `projection`, because the lean answer carries none of them.' },
           },
           required: ['space', 'startId'],
@@ -384,8 +386,11 @@ export const graph_traverseTool: ToolHandler = {
     const result = await traverseGraph(memberIds, startId, direction, edgeLabels, maxDepth, limit,
       a['includeChrono'] !== false, a['includeMemories'] === true, a['includeFiles'] === true,
       a['includeEdges'] !== false);
+    // One language per marked property (Q-998): the bodies are read and chosen even without a projection.
+    const langAsk = readLangAsk(a);
+    if ('error' in langAsk) throw new Error(langAsk.error);
     const bodies = await withTraverseBodies(memberIds, result,
-      normaliseProjection(a['projection'] as Record<string, unknown> | undefined), a['includeDiagnostics'] === true);
+      normaliseProjection(a['projection'] as Record<string, unknown> | undefined), a['includeDiagnostics'] === true, langAsk.ask);
     // Q-132: whole nodes in hop order under the byte budget, the same function the REST route pages through.
     const paged = await pageTraversal(bodies, a, {
       budgetChars: defaultBudgetChars(ctx.transport),

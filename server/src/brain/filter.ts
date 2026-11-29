@@ -22,6 +22,8 @@ export interface FilterOperator {
   gte?: number;
   lt?: number;
   lte?: number;
+  /** The UCUM unit the numbers of this comparison are in, on a property a type marks as a quantity (Q-996); lowered to `$unit`. */
+  unit?: string;
 }
 
 /**
@@ -116,6 +118,8 @@ export function buildMongoFilter(filter: FilterExpression): Record<string, unkno
     if (op.gte !== undefined) mongoOp['$gte'] = op.gte;
     if (op.lt !== undefined) mongoOp['$lt'] = op.lt;
     if (op.lte !== undefined) mongoOp['$lte'] = op.lte;
+    // Carried, never dropped: a unit the translation lost would compare the raw number (`brain/quantity-filter.ts` consumes it).
+    if (op.unit !== undefined) mongoOp['$unit'] = op.unit;
     if (Object.keys(mongoOp).length > 0) {
       result[key] = mongoOp;
     }

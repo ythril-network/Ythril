@@ -52,7 +52,7 @@ import { edgeIdentityTakenAnswer } from '../brain/edge-rekey.js';
 import { answerFileActFailure } from '../files/act-failure-answer.js';
 import { answerForCaught } from '../util/answer-for-caught.js';
 import { spaceActAnswer } from '../spaces/space-act-answer.js';
-import { NotFoundError, ToolRefusal, schemaReadUnavailableAnswer } from '../util/errors.js';
+import { NotFoundError, ToolRefusal, readNotReadyAnswer } from '../util/errors.js';
 import { WriteConflict } from '../brain/write-plan/types.js';
 import { RecordVersionAtCeiling } from '../brain/write-precondition.js';
 import { PositionClockUnusable, PositionsSeedUnavailable, ForkRowReadOnly, ForkCapRefusal, EndpointRemoved, LinkTargetRemoved, RecordWriteRaceLost } from '../util/errors.js';
@@ -479,7 +479,7 @@ async function dispatchTool(req: ToolCallRequest, admitted: (() => void)[], fact
     }
     // A read of schema versions over a collection that lists no stamp index yet, or a pass past its deadline: the REST door's 503 and body
     // (`sendCaughtFailure`), the code in the text too.
-    const building = schemaReadUnavailableAnswer(err);
+    const building = readNotReadyAnswer(err);
     if (building) {
       return { result: { ...toolErrorResult(`${message} (${building.body.code})`), structuredContent: building.body }, status: building.status, callSpace };
     }
