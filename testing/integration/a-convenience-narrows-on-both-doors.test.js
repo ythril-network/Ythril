@@ -224,20 +224,35 @@ describe('the decorations arrive on both doors, against a real instance', () => 
      * route and an `additionalProperties` refusal on the tool. Admitting it without wiring the
      * projection would have been the worse half: a 200 with the flag doing nothing.
      */
-    const off = await viaRest({ space: SPACE, collection: 'facts' });
-    assert.equal(off.status, 200, JSON.stringify(off.body));
-    assert.ok(off.body.results.every(r => !('embeddingModel' in r)),
-      `a diagnostics field came back with the flag OFF: ${JSON.stringify(off.body.results[0])}`);
+    /*
+     * Asserted on `matchedText`, never on `embeddingModel`. The write stores `matchedText` with the record
+     * (server/src/brain/derived-text-on-write.ts, the insert branch), so every fact has it from the start.
+     * `embeddingModel` appears only once the embedder has run. The case once compared that field's presence
+     * between a route read and a later tool read, and the embedder landing between the two reads failed
+     * main's push run 46210033184 with both doors right (Q-1006). On a stack whose embedder had not run,
+     * the same comparison passed even with the tool dropping the flag.
+     */
+    const facts = { space: SPACE, collection: 'facts' };
+    const has = (rows, field) => (rows ?? []).length > 0 && rows.every(r => field in r);
+    const none = rows => (rows ?? []).every(r => !('matchedText' in r) && !('embeddingModel' in r));
 
-    const on = await viaRest({ space: SPACE, collection: 'facts', includeDiagnostics: true });
+    const off = await viaRest(facts);
+    assert.equal(off.status, 200, JSON.stringify(off.body));
+    assert.ok(none(off.body.results),
+      `the route sent a diagnostics field with the flag OFF: ${JSON.stringify(off.body.results[0])}`);
+    const mcpOff = await viaMcp(facts);
+    assert.ok(!mcpOff.isError, mcpOff.text);
+    assert.ok(none(mcpOff.body.results),
+      `the tool sent a diagnostics field with the flag OFF: ${JSON.stringify(mcpOff.body.results?.[0])}`);
+
+    const on = await viaRest({ ...facts, includeDiagnostics: true });
     assert.equal(on.status, 200, JSON.stringify(on.body));
-    const mcpOn = await viaMcp({ space: SPACE, collection: 'facts', includeDiagnostics: true });
+    assert.ok(has(on.body.results, 'matchedText'),
+      `the route did not restore matchedText with the flag ON: ${JSON.stringify(on.body.results)}`);
+    const mcpOn = await viaMcp({ ...facts, includeDiagnostics: true });
     assert.ok(!mcpOn.isError, `the tool refused a flag the route accepts: ${mcpOn.text}`);
-    // Asserted as agreement rather than presence: whether a record HAS `embeddingModel` depends on the
-    // embedder having run, and a case that needs it to have run is a case that fails on a slow stack.
-    const hasOnRest = on.body.results.some(r => 'embeddingModel' in r);
-    const hasOnMcp = (mcpOn.body.results ?? []).some(r => 'embeddingModel' in r);
-    assert.equal(hasOnMcp, hasOnRest, 'one door restored the diagnostics and the other did not');
+    assert.ok(has(mcpOn.body.results, 'matchedText'),
+      `the tool did not restore matchedText with the flag ON: ${JSON.stringify(mcpOn.body.results)}`);
   });
 });
 
