@@ -18,7 +18,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { trackedSources } from './_sources.mjs';
+import { trackedSources, SERVER_CODE_ROOTS } from './_sources.mjs';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
@@ -59,20 +59,20 @@ describe('the merge rule under a marked type', () => {
 
 /** Strip `//` and block comments, keeping line count, so a comment that names the rule is not read as a use of it. */
 const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' ')).replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
-const tracked = (dir) => trackedSources([dir], { floor: 500, specs: false });
+const tracked = () => trackedSources(SERVER_CODE_ROOTS, { floor: 500, specs: false });
 
 /** The lint over one file's text: what it breaks of the two rules. */
 function breaks(file, text) {
   const src = stripComments(text);
   const out = [];
   if (file.startsWith('server/src/sync/') && /from\s+['"][^'"]*merge-fields(\.js)?['"]/.test(src)) out.push(`${file} imports merge-fields`);
-  if (file !== 'server/src/brain/merge-fields.ts' && /(?<![\w$.])companionKey\s*\(/.test(src)) out.push(`${file} calls companionKey`);
+  if (file.startsWith('server/src/') && file !== 'server/src/brain/merge-fields.ts' && /(?<![\w$.])companionKey\s*\(/.test(src)) out.push(`${file} calls companionKey`);
   return out;
 }
 
 describe('the arrival never rewrites a key: the lint', () => {
   it('holds over server/src', () => {
-    const found = tracked('server/src').flatMap(f => breaks(f, readFileSync(resolve(ROOT, f), 'utf8')));
+    const found = tracked().flatMap(f => breaks(f, readFileSync(resolve(ROOT, f), 'utf8')));
     assert.deepEqual(found, []);
   });
   it('finds a planted sync import and a planted companionKey call, and not a comment naming them', () => {

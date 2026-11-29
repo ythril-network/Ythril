@@ -224,7 +224,7 @@ export async function computeMergePlan(
   for (const r of resolutions) {
     const base = unitOfKey(r.key);
     if (base !== undefined && quantities.has(base)) {
-      return { error: `Invalid resolution for property '${peerText(r.key, { max: NAME_QUOTED })}': a unit is resolved with its quantity: resolve '${peerText(base, { max: NAME_QUOTED })}'`, status: 400 };
+      return { error: `Invalid resolution for property '${peerText(r.key, { max: NAME_QUOTED })}': a unit is resolved with its quantity: resolve '${peerText(base, { max: NAME_QUOTED })}'`, status: INVALID_RESOLUTION };
     }
   }
 
@@ -247,7 +247,7 @@ export async function computeMergePlan(
       if (res?.resolution.startsWith('fn:') && (s === undefined || a === undefined)) {
         const side = s === undefined ? survivorProps : absorbedProps;
         const c = ucumComparable(String(side[`${key}@unit`]), usual);
-        return { error: `Invalid resolution for property '${peerText(key, { max: NAME_QUOTED })}': ${c === true ? `its unit does not convert to ${usual}` : c.sentence}`, status: 400 };
+        return { error: `Invalid resolution for property '${peerText(key, { max: NAME_QUOTED })}': ${c === true ? `its unit does not convert to ${usual}` : c.sentence}`, status: INVALID_RESOLUTION };
       }
       propertyConflicts.push({
         key, type: 'number', survivorValue: survivorProps[key], absorbedValue: absorbedProps[key],
@@ -442,6 +442,11 @@ async function detectDuplicateEdges(
 // ── Resolution application ─────────────────────────────────────────────────
 
 /** True when `key` is safe to assign as a plain data property (`util/object-internal-keys.ts` holds the keys). */
+/** A merge-function resolution's prefix (`fn:avg`). */
+const FN_PREFIX = 'fn:';
+/** The status a resolution the plan cannot apply is refused with, as every invalid resolution is (published: 400). */
+const INVALID_RESOLUTION = 400;
+
 /** The marked quantities of a type: property -> its usual unit. */
 function quantitiesOf(schemas?: Record<string, PropertySchema>): Map<string, string> {
   const out = new Map<string, string>();
@@ -509,11 +514,11 @@ export function applyResolutions(
       } else if (resolution === 'custom' && c.customValue !== undefined) {
         result[c.key] = c.customValue as number;
         delete result[unitKey];
-      } else if (resolution.startsWith('fn:') && NUMERIC_FNS[resolution.slice(3)]) {
+      } else if (resolution.startsWith(FN_PREFIX) && NUMERIC_FNS[resolution.slice(FN_PREFIX.length)]) {
         const s = inUsualUnit(survivorProps, c.key, usual);
         const a = inUsualUnit(_absorbedProps, c.key, usual);
         if (s !== undefined && a !== undefined) {
-          result[c.key] = NUMERIC_FNS[resolution.slice(3)]!(s, a);
+          result[c.key] = NUMERIC_FNS[resolution.slice(FN_PREFIX.length)]!(s, a);
           delete result[unitKey];
         }
       }

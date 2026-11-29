@@ -161,7 +161,9 @@ describe('the guard is stamped exactly when a strict space inserts an edge under
 
 describe('"strict" is ONE predicate, `validationRefuses`', () => {
   const read = (rel) => stripComments(readFileSync(path.join(REPO_ROOT, rel), 'utf8'));
+  // What a mode means lives in its leaf since Q-995 (`validation-mode.ts`); `schema-validation.ts` re-exports it.
   const SCHEMA = 'server/src/spaces/schema-validation.ts';
+  const MODE = 'server/src/spaces/validation-mode.ts';
 
   it('is exported, and answers true for strict only', () => {
     assert.equal(typeof schemaValidation.validationRefuses, 'function',
@@ -208,9 +210,9 @@ describe('"strict" is ONE predicate, `validationRefuses`', () => {
   });
 
   it('`validationMode === \'strict\'` is spelled in exactly one place, inside validationRefuses', () => {
-    const src = read(SCHEMA);
+    const src = read(MODE);
     const spellings = [...src.matchAll(/validationMode\s*[!=]==?\s*'strict'/g)];
-    assert.ok(spellings.length >= 1, 'no strict comparison found in schema-validation.ts: re-point this gate');
+    assert.ok(spellings.length >= 1, 'no strict comparison found in validation-mode.ts: re-point this gate');
     const body = bodyOf(src, 'validationRefuses', 'validationRefuses');
     for (const m of spellings) {
       assert.ok(body.includes(m[0]), `\`${m[0]}\` is spelled outside validationRefuses`);
