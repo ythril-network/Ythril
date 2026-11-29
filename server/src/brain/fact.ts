@@ -15,7 +15,8 @@ import { parseLimit, parseSkip } from '../util/pagination.js';
 import { toMongoSort, LANDING_ORDER, type SortSpec } from './list-sort.js';
 import { applyExpiryToUpdate } from './ttl.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp } from '../spaces/schema-stamp.js';
-import { convertedOpOfUpdate, foldConvertedOp, foldConvertedIfMoved, CONVERTED_READ } from './converted-values.js';
+import { convertedOpOfUpdate, foldConvertedOp, CONVERTED_READ } from './converted-values.js';
+import { foldConvertedAtLanding } from './converted-sweep.js';
 import { classifyFactUpsertAgainst, recordAfterPatch, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { applyDeleteFields, reflectDeleteFields, DELETABLE_FIELDS } from './delete-fields.js';
 import { mergePropertiesOrKeep } from './merge-fields.js';
@@ -226,7 +227,7 @@ export async function updateFact(
     const stamp = stampOpIfUnmoved(at, existing.seq ?? null, write, check);
     foldStampOp(stamp, $set, $unset);
     // The converted value, likewise, of the row this attempt lands on: a row that moved holds other properties than the ones read above.
-    if (!await foldConvertedIfMoved(at, existing, write, 'fact',
+    if (!await foldConvertedAtLanding(spaceId, at, existing, write, 'fact',
       () => col<FactDoc>(spaceCollection(spaceId, 'facts')).findOne(asFilter<FactDoc>(writeFilterFor(memoryId, { readSeq: at.readSeq })), { projection: CONVERTED_READ }),
       $set, $unset)) return null;
     // The stamp's own fields ride in the write, not in `$set`: `result` below is built from `$set` and must not carry a position.

@@ -140,6 +140,16 @@ export function convertedOpOfUpdate(
   write: StampedMeta, kind: KnowledgeType, stored: object, $set: Readonly<Record<string, unknown>>, $unset: Readonly<Record<string, unknown>>,
 ): ConvertedOp | null {
   if (!CONVERTED_INPUTS.some(f => f in $set || f in $unset)) return null;
+  return convertedOpOfUpdated(write, kind, stored, $set, $unset);
+}
+
+/**
+ * {@link convertedOp} of the record `stored` with `$set`/`$unset` applied, whether or not the update names a field the value reads: for a write
+ * whose pair is NOT the meta in force when it lands (`convertedInForce`), so a value an older meta stated is restated even by an update of the tags.
+ */
+export function convertedOpOfUpdated(
+  write: StampedMeta, kind: KnowledgeType, stored: object, $set: Readonly<Record<string, unknown>>, $unset: Readonly<Record<string, unknown>>,
+): ConvertedOp {
   const left: Record<string, unknown> = { ...(stored as Record<string, unknown>), ...$set };
   for (const k of Object.keys($unset)) delete left[k];
   return convertedOp(write, kind, left);

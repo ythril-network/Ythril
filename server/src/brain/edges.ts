@@ -10,7 +10,8 @@ import { refuseForkEdit, remintForks } from './forks.js';
 import { classifyEdgeUpsertAgainst, recordAfterPatch, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { applyExpiryToUpdate } from './ttl.js';
 import { readMetaForWrite, stampOp, stampOpIfUnmoved, stampSetOf, stampUnsetOf, foldStampOp, carryStamp } from '../spaces/schema-stamp.js';
-import { convertedOpOfUpdate, foldConvertedOp, foldConvertedIfMoved, CONVERTED_READ } from './converted-values.js';
+import { convertedOpOfUpdate, foldConvertedOp, CONVERTED_READ } from './converted-values.js';
+import { foldConvertedAtLanding } from './converted-sweep.js';
 import { applyDeleteFields, reflectDeleteFields, setUnlessDeleted, DELETABLE_FIELDS } from './delete-fields.js';
 import { mergePropertiesOrKeep, mergeTagsOrKeep } from './merge-fields.js';
 import { enqueueEmbedJob, retireEmbedJob, EMBED_PRIORITY } from './embed-queue.js';
@@ -345,7 +346,7 @@ export async function updateEdgeById(
     foldStampOp(stamp, $set, $unset);
     // The converted value, likewise, of the row this attempt lands on: a row that moved holds other properties than the ones read above. (A re-key
     // moves the row only while it still holds the version it was read at, so its value, folded above and carried in `alsoSet`, is of that row.)
-    if (!await foldConvertedIfMoved(at, existing, write, 'edge',
+    if (!await foldConvertedAtLanding(spaceId, at, existing, write, 'edge',
       () => collection.findOne(asFilter<EdgeDoc>(writeFilterFor(id, { readSeq: at.readSeq })), { projection: CONVERTED_READ }), $set, $unset)) return null;
     const updateOp: Record<string, unknown> = { $set: { ...$set, ...at.patch } };
     if (Object.keys($unset).length > 0) updateOp['$unset'] = $unset;

@@ -457,7 +457,7 @@ export async function planEdge(spaceId: string, input: EdgeInput, view: ReadSet,
     view.noteWritten('edge', result as unknown as { _id: string }, false);
     return {
       plan: {
-        kind: 'edge', spaceId, id: existing._id, op: 'converge', set: $set, unset: $unset,
+        kind: 'edge', spaceId, id: existing._id, op: 'converge', set: $set, unset: $unset, convertedFrom: write,
         expectSeq: existing.seq ?? null, result,
         enqueue: !vector && !suppressed,
         minted: false, dupeRules: false,
@@ -498,7 +498,7 @@ export async function planEdge(spaceId: string, input: EdgeInput, view: ReadSet,
   const insert = finishInsert({ view, kind: 'edge', doc, opts, write, check });
   return {
     plan: {
-      kind: 'edge', spaceId, id: doc._id, op: 'insert', doc: insert, result: insert,
+      kind: 'edge', spaceId, id: doc._id, op: 'insert', doc: insert, result: insert, convertedFrom: write,
       enqueue: !vector && !suppressed,
       minted: true, dupeRules: false,
     },

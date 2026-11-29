@@ -144,7 +144,7 @@ export async function planFact(spaceId: string, input: FactInput, view: ReadSet,
     view.noteWritten('fact', result as unknown as { _id: string }, false);
     return {
       plan: {
-        kind: 'fact', spaceId, id: existing._id, op: 'converge', set: $set, unset: $unset,
+        kind: 'fact', spaceId, id: existing._id, op: 'converge', set: $set, unset: $unset, convertedFrom: write,
         expectSeq: existing.seq ?? null, result,
         // Enqueued even when the content is the same — the queue is what makes a stale vector catch up — but
         // not when suppressed, which would store the vector the flag forbids a few seconds later.
@@ -169,7 +169,7 @@ export async function planFact(spaceId: string, input: FactInput, view: ReadSet,
   const insert = finishInsert({ view, kind: 'fact', doc, opts, write, check });
   return {
     plan: {
-      kind: 'fact', spaceId, id: doc._id, op: 'insert', doc: insert, result: insert,
+      kind: 'fact', spaceId, id: doc._id, op: 'insert', doc: insert, result: insert, convertedFrom: write,
       enqueue: !vector && !suppressed,
       links: { fromKind: 'fact', desired: { entity: linkEntities }, author: doc.author! },
       minted: true,

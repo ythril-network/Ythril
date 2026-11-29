@@ -10,7 +10,8 @@ import { toMongoSort, LANDING_ORDER, type SortSpec } from './list-sort.js';
 import { NEVER_RETURNED_PROJECTION, withoutVector, eventEntryOf } from './read-projection.js';
 import { applyExpiryToUpdate } from './ttl.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp } from '../spaces/schema-stamp.js';
-import { convertedOpOfUpdate, foldConvertedOp, foldConvertedIfMoved, CONVERTED_READ } from './converted-values.js';
+import { convertedOpOfUpdate, foldConvertedOp, CONVERTED_READ } from './converted-values.js';
+import { foldConvertedAtLanding } from './converted-sweep.js';
 import { classifyEntityUpsertAgainst, recordAfterPatch, resultingEntityType, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { writeFilterFor, writeOutcome } from './write-precondition.js';
 import { applyDeleteFields, reflectDeleteFields, setUnlessDeleted, DELETABLE_FIELDS } from './delete-fields.js';
@@ -288,7 +289,7 @@ export async function updateEntityById(
     const stamp = stampOpIfUnmoved(at, existing.seq ?? null, write, check);
     foldStampOp(stamp, $set, $unset);
     // The converted value, likewise, of the row this attempt lands on: a row that moved holds other properties than the ones read above.
-    if (!await foldConvertedIfMoved(at, existing, write, 'entity',
+    if (!await foldConvertedAtLanding(spaceId, at, existing, write, 'entity',
       () => collection.findOne(asFilter<EntityDoc>(writeFilterFor(id, { readSeq: at.readSeq })), { projection: CONVERTED_READ }), $set, $unset)) return null;
     const updateOp: Record<string, unknown> = { $set: { ...$set, ...at.patch } };
     if (Object.keys($unset).length > 0) updateOp['$unset'] = $unset;

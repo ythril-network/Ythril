@@ -160,7 +160,7 @@ export async function planChrono(spaceId: string, input: ChronoInput, view: Read
     view.noteWritten('chrono', result as unknown as { _id: string }, false);
     return {
       plan: {
-        kind: 'chrono', spaceId, id: existing._id, op: 'converge', set: $set, unset: $unset,
+        kind: 'chrono', spaceId, id: existing._id, op: 'converge', set: $set, unset: $unset, convertedFrom: write,
         expectSeq: existing.seq ?? null, result,
         // `Q-192`: the content just changed, so the stored vector is stale — the queue is what makes it catch up.
         enqueue: !vector && !suppressed,
@@ -187,7 +187,7 @@ export async function planChrono(spaceId: string, input: ChronoInput, view: Read
   const insert = finishInsert({ view, kind: 'chrono', doc, opts, write, check });
   return {
     plan: {
-      kind: 'chrono', spaceId, id: doc._id, op: 'insert', doc: insert, result: insert,
+      kind: 'chrono', spaceId, id: doc._id, op: 'insert', doc: insert, result: insert, convertedFrom: write,
       enqueue: !vector && !suppressed,
       // A chrono entry holds TWO classes, told apart by the to-kind — which is why one reconcile takes both.
       links: { fromKind: 'chrono', desired, author: doc.author! },

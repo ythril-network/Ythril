@@ -127,7 +127,7 @@ export async function planEntity(spaceId: string, input: EntityInput, view: Read
     view.noteWritten('entity', result as unknown as { _id: string }, false);
     return {
       plan: {
-        kind: 'entity', spaceId, id: existing._id, op: 'converge', set: $set, unset: $unset,
+        kind: 'entity', spaceId, id: existing._id, op: 'converge', set: $set, unset: $unset, convertedFrom: write,
         expectSeq: existing.seq ?? null, result,
         enqueue: !vector && !suppressed,
         minted: false, dupeRules: false,
@@ -157,7 +157,7 @@ export async function planEntity(spaceId: string, input: EntityInput, view: Read
   const insert = finishInsert({ view, kind: 'entity', doc, opts, write, check });
   return {
     plan: {
-      kind: 'entity', spaceId, id: doc._id, op: 'insert', doc: insert, result: insert,
+      kind: 'entity', spaceId, id: doc._id, op: 'insert', doc: insert, result: insert, convertedFrom: write,
       enqueue: !vector && !suppressed,
       minted: true,
       /*

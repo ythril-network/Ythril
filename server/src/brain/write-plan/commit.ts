@@ -48,7 +48,9 @@ import { inChunks } from '../../util/chunks.js';
 import { readStoredById, READ_CHUNK } from '../../db/read-by-id.js';
 import { log, peerText } from '../../util/log.js';
 import { bulkWriteFailures, phraseWriteFailure, onlyDuplicateKeys, DUPLICATE_KEY } from '../../db/write-errors.js';
-import { FUNCTIONAL_GUARD, UNSET_GUARD } from '../../sync/local-only-fields.js';
+import { FUNCTIONAL_GUARD, UNSET_GUARD, CONVERTED } from '../../sync/local-only-fields.js';
+import { convertedOp, convertedSetOf, foldConvertedOp, type StampedMeta } from '../converted-values.js';
+import { convertedInForce } from '../converted-sweep.js';
 import { isWriteTimeout } from '../../db/write-timeout.js';
 import { writeFilterFor, RecordVersionAtCeiling, RECORD_VERSION_AT_CEILING } from '../write-precondition.js';
 import { linkIdFor } from '../link-id.js';
@@ -170,9 +172,12 @@ export async function writeStage(
   let writeError: { error: unknown } | undefined;
   if (sent.length > 0) {
     await withLandingStamp(spaceId, stamps.map(s => localRow(s.version)), async (patches) => {
+      // Under the position just taken, and outside the write's own failure handling (a table that cannot load refuses the commit, as it refused the plan):
+      // each plan whose meta is not the one in force now states its converted value from the one that is.
+      const inForce = convertedInForce(spaceId);
+      const ops = sent.map((i, k) => opFor(restatedIfMoved(plans[i]!, inForce), stamps[k]!, patches[k]!));
       try {
-        const res = await timePhase('write', () => coll.bulkWrite(asBulk(sent.map((i, k) => opFor(plans[i]!, stamps[k]!, patches[k]!))),
-          { ordered: false, ...(session ? { session } : {}) }));
+        const res = await timePhase('write', () => coll.bulkWrite(asBulk(ops), { ordered: false, ...(session ? { session } : {}) }));
         matched = res.matchedCount;
         inserted = res.insertedCount;
       } catch (error) {
@@ -290,6 +295,26 @@ export async function clearStaleWriteGuard(
       return res.modifiedCount === 1;
     });
   } catch (err) { if (isSpaceNotWritable(err)) return false; throw err; }
+}
+
+/**
+ * `plan` with its converted value (`_converted`, Q-992) stated from the meta in force when it is written, when that is not the meta it was planned
+ * from (`convertedInForce`, asked under the position the write holds); `plan` itself when it is. The one restatement of a plan, through the `convertedOp`
+ * every writer uses: an insert's document and a converge's `$set`/`$unset` are copied, never changed, since a retried commit reuses the plan.
+ */
+function restatedIfMoved(plan: WritePlan, inForce: (from: StampedMeta) => StampedMeta | undefined): WritePlan {
+  const pair = plan.convertedFrom === undefined ? undefined : inForce(plan.convertedFrom);
+  if (pair === undefined) return plan;
+  const op = convertedOp(pair, plan.kind, plan.result);
+  if (plan.op === 'insert') {
+    const doc: Record<string, unknown> = { ...plan.doc };
+    delete doc[CONVERTED];
+    return { ...plan, doc: Object.assign(doc, convertedSetOf(op)) };
+  }
+  const set: Record<string, unknown> = { ...plan.set };
+  const unset: Record<string, unknown> = { ...plan.unset };
+  foldConvertedOp(op, set, unset);
+  return { ...plan, set, unset };
 }
 
 /** The driver operation for one plan, stamped with its landing (`seq`, `pos`, `posAtSeq`, `writtenHere`). */
