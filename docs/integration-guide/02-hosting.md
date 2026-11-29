@@ -146,6 +146,7 @@ All persistent data lives in named Docker volumes:
 | `ythril-data` | File storage (`/data/files/{spaceId}/`), upload chunks, media/face-model files |
 | `ythril-mongo-data` | Brain data: facts, entities, edges, tombstones |
 | `ythril-mongo-configdb` | MongoDB replica set keyfile |
+| `ythril-mongot-data` | The vector-search index files (`/data/mongot`), rebuilt from the database when the volume is empty, so a Docker wipe may delete it; the first start after an upgrade to a Compose file that has it rebuilds the index |
 | `ythril-mongo-logs` | The search process's log (`mongot.log`, beside the image's own `mongod.log`): where the cause of a database stop is read. Logs only, so a Docker wipe may delete it |
 
 **The data volume should support hard links.** A file move gives the file its new name by a hard

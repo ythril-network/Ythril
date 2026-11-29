@@ -127,6 +127,26 @@
     # sizes the cache from the ceiling instead, so this caps the cache too. The image also runs mongot, the
     # vector-search process, inside the same limit. Raise YTHRIL_MONGO_MEM_LIMIT for very large spaces.
     mem_limit: ${YTHRIL_MONGO_MEM_LIMIT:-4g}
+    # Confined like the app and the sidecars, each control booted against this image and a vector query run under it (Q-925),
+    # not assumed. The image already ends as mongod (uid 1000), so `user` names what it runs as anyway; no capability is in use
+    # (mongod and mongot both run non-root); no-new-privileges changed nothing in a boot. A bare read-only root is the one that
+    # fails: mongot stops with "unable to create directory at /data/mongot/trash" and the runner then stops mongod. Every path the
+    # two write is therefore a mount: /data/db, /data/configdb and /var/log/mongodb below, /tmp (mongod's socket and the JVM's perf
+    # file, a few kilobytes) and /data/mongot, mongot's index files, on a volume of its own. Those index files used to live in the
+    # container's own layer, so every recreate rebuilt them from the database; on the volume a restart and an upgrade keep them, and
+    # the first start after this change builds them once.
+    user: "1000:1000"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,uid=1000,gid=1000
+    # A ceiling on processes and threads (`pids_limit` counts both). Measured on a booted database: 272 at rest after a vector query,
+    # a peak of 530 with 120 client connections open (mongod takes a thread per connection, mongot a few hundred), so 1024 is about
+    # twice the peak of a busy instance. NO `cpus` default: Docker refuses one above the host's cores (see the `ythril` service).
+    pids_limit: ${YTHRIL_MONGO_PIDS_LIMIT:-1024}
     # "none": mongod's slow-operation lines carry command bodies, and json-file would keep them in host files outside
     # Ythril's retention. Why the database stopped is read from mongot.log on ythril-mongo-logs instead.
     logging:
@@ -161,6 +181,8 @@
       - ythril-mongo-data:/data/db
       - ythril-mongo-configdb:/data/configdb
       - ythril-mongo-logs:/var/log/mongodb
+      # mongot's index files, rebuilt from the database when the volume is empty (so disposable, see x-ythril below).
+      - ythril-mongot-data:/data/mongot
     healthcheck:
       # The image's own `runner healthcheck` FIRST, once, before either branch: the Atlas Local
       # image boots in three phases and restarts mongod a last time after the replica set already
@@ -172,7 +194,10 @@
       # mongosh does NOT pick the root credentials up from the environment, so pass them
       # explicitly — otherwise the healthcheck fails permanently once auth is enabled.
       # Falls back to an unauthenticated probe when no credentials are configured.
-      test: ["CMD", "sh", "-c", "/usr/local/bin/runner healthcheck && if [ -n \"$$MONGODB_INITDB_ROOT_USERNAME\" ]; then mongosh --quiet -u \"$$MONGODB_INITDB_ROOT_USERNAME\" -p \"$$MONGODB_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval 'db.adminCommand({replSetGetStatus:1}).myState===1 ? 1 : quit(1)'; else mongosh --quiet --eval 'db.adminCommand({replSetGetStatus:1}).myState===1 ? 1 : quit(1)'; fi"]
+      # mongosh writes a log file and its history under $HOME on every run, which on a writable root left one file per probe in the
+      # container's layer for as long as it lived (measured: one more every ten seconds). Each probe therefore runs with a home of
+      # its own, made under /tmp and removed afterwards, so it leaves nothing behind whether the root is writable or not.
+      test: ["CMD", "sh", "-c", "/usr/local/bin/runner healthcheck && h=$$(mktemp -d) && { if [ -n \"$$MONGODB_INITDB_ROOT_USERNAME\" ]; then HOME=\"$$h\" mongosh --quiet -u \"$$MONGODB_INITDB_ROOT_USERNAME\" -p \"$$MONGODB_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval 'db.adminCommand({replSetGetStatus:1}).myState===1 ? 1 : quit(1)'; else HOME=\"$$h\" mongosh --quiet --eval 'db.adminCommand({replSetGetStatus:1}).myState===1 ? 1 : quit(1)'; fi; rc=$$?; rm -rf \"$$h\"; exit $$rc; }"]
       interval: 10s
       timeout: 10s
       retries: 18
@@ -481,6 +506,7 @@ volumes:
   ythril-mongo-data:
   ythril-mongo-configdb:
   ythril-mongo-logs:
+  ythril-mongot-data:
   ythril-ollama-models:
   ythril-whisper-cache:
 
@@ -493,6 +519,7 @@ x-ythril:
     - ythril-ollama-models
     - ythril-whisper-cache
     - ythril-mongo-logs
+    - ythril-mongot-data
 
 networks:
   # SECURITY: the database and the media sidecars are deliberately on SEPARATE networks.

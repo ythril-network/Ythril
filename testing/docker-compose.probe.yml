@@ -36,6 +36,7 @@ x-mongo: &mongo
   tmpfs:
     - /data/db:uid=1000,gid=1000
     - /data/configdb:uid=1000,gid=1000
+    - /data/mongot:uid=1000,gid=1000
 
 services:
   ythril-a:
