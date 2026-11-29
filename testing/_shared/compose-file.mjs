@@ -65,7 +65,6 @@ export function exposedPorts(service) {
   return (service.ports ?? []).filter((p) => boundAddress(p) !== '127.0.0.1').map((p) => JSON.stringify(p));
 }
 
-
 /** A size like `1280m`, `3g`, `512k` (or one written with a `${VAR:-default}`) in MiB. Throws on one it cannot read. */
 export function memoryMiB(value) {
   const text = resolveDefaults(String(value).trim().replace(/^["']|["']$/g, ''));
