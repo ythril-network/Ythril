@@ -63,7 +63,6 @@ import {
 } from '../brain/result-budget.js';
 import { parseSpaceMeta, readStoredMeta, libraryRefRefusal, type TypeSchemasZ } from './body-schemas.js';
 import { violationsOfRecord, resolveMetaRefs, endsNotResolved, type SchemaViolation } from './schema-validation.js';
-import { quantitiesNotConverted } from '../brain/converted-values.js';
 import { validateStoredEdges, STORED_EDGE_PROJECTION, type StoredEdge, type StaleGuard } from './validate-stored-edges.js';
 import {
   VALIDATE_AGAINST, currentJudge, stampJudge, type RecordJudge, type ValidateAgainst, type ValidateSkipped,
@@ -305,7 +304,6 @@ export async function beginSchemaValidate(input: {
     // The caller's own record: its values are the caller's, so they stay in the rows whatever the caller may read.
     const rows = boundedRows([
       ...violationsOfRecord(resolved, sample.kind, sample.record, endsNotResolved('a sample is the record the caller wrote, judged without the store')),
-      ...quantitiesNotConverted(resolved, sample.kind, sample.record),
     ]);
     return {
       status: 200, mode: 'sample', meta,
@@ -393,10 +391,8 @@ async function walkStored(
               const rows = violationsOfRecord(meta, kind, doc);
               return rows.length > 0 ? { collection, _id: id, violations: rows } : undefined;
             })();
-          // A quantity whose unit has no value in its usual unit (Q-992): listed here, before the doors refuse it (B1).
-          const unconverted = meta === null ? [] : quantitiesNotConverted(meta, kind, doc);
-          const found: RecordViolations | undefined = unconverted.length === 0 ? judged
-            : { collection, _id: id, violations: [...(judged?.violations ?? []), ...unconverted] };
+          // A quantity whose unit has no value in its usual unit is the validator's own row since Q-993 (`unit_unknown`, `unit_not_convertible`).
+          const found: RecordViolations | undefined = judged;
           const guard = edgeGuards.get(id);
           // The one bounded renderer: at most `MAX_ROWS` rows a record, each name and string bounded, and no value for a caller who
           // may not read the stored data.

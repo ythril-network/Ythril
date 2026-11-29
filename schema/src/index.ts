@@ -43,7 +43,7 @@ export { ConvertRecordsZ, type ConvertRecords } from './conversion-steps.js';
 // Q-989: the language-tag reader and the companion-key naming rule, also behind the browser-safe `./companions` entry.
 export {
   LANGUAGE_TAG_MAX, LanguageTagRefused, readLanguageTag, canonicalLanguageTag, companionOf, companionKey, companionsOf,
-  declaredCompanionClashes, LANGUAGE_SUBTAGS,
+  declaredCompanionClashes, LANGUAGE_SUBTAGS, languageTagSentence, companionKindSentence, languageRepeatedSentence,
   type LanguageTag, type LanguageTagRefusal, type LanguageTagRefusalReason, type Companion, type CompanionCode, type CompanionIssue,
   type PropertyCompanions, type RecordCompanions,
 } from './companions.js';

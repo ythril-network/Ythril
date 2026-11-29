@@ -62,6 +62,10 @@ export const VIOLATION_PARAMS = {
   reference_not_found: { refField: 'text', refKind: ['entity', 'fact', 'chrono', 'file'], space: 'text', ids: 'list' },
   conversion_error: { errorKind: 'text' },
   unit_not_convertible: { property: 'text', unit: 'text', usualUnit: 'text' },
+  language_tag_invalid: { key: 'text', tag: 'text' },
+  companion_kind_mismatch: { key: 'text', property: 'text', carries: ['languages', 'quantity'] },
+  language_repeated: { property: 'text', language: 'text', keys: 'list' },
+  unit_unknown: { unit: 'text', reason: ['unknown', 'too_long', 'exponent', 'magnitude', 'depth', 'components', 'special_alone', 'not_text'], suggestions: 'list' },
 } as const satisfies Record<string, Readonly<Record<string, ParamShape>>>;
 
 type Code = keyof typeof VIOLATION_PARAMS;
@@ -196,6 +200,18 @@ function sentenceOf(w: Wording, code: Code, p: Params): { key: string; text: str
     }
     case 'conversion_error': return { key: 'violation.code.conversion_error', text: w.say('violation.code.conversion_error', { errorKind: text(p, 'errorKind') }) };
     case 'unit_not_convertible': return { key: 'violation.code.unit_not_convertible', text: w.say('violation.code.unit_not_convertible', { property: text(p, 'property'), unit: text(p, 'unit'), usualUnit: text(p, 'usualUnit') }) };
+    case 'language_tag_invalid': return { key: 'violation.code.language_tag_invalid', text: w.say('violation.code.language_tag_invalid', { tag: text(p, 'tag') }) };
+    case 'companion_kind_mismatch': {
+      const key = p['carries'] === 'quantity' ? 'violation.code.companion_kind_mismatch_quantity' : 'violation.code.companion_kind_mismatch_languages';
+      return { key, text: w.say(key, { key: text(p, 'key'), property: text(p, 'property') }) };
+    }
+    case 'language_repeated': return { key: 'violation.code.language_repeated', text: w.say('violation.code.language_repeated', { property: text(p, 'property'), language: text(p, 'language'), keys: w.list(list(p, 'keys')) }) };
+    case 'unit_unknown': {
+      const suggestions = list(p, 'suggestions');
+      return suggestions.length > 0
+        ? { key: 'violation.code.unit_unknown_suggest', text: w.say('violation.code.unit_unknown_suggest', { unit: text(p, 'unit'), suggestions: w.list(suggestions) }) }
+        : { key: 'violation.code.unit_unknown', text: w.say('violation.code.unit_unknown', { unit: text(p, 'unit') }) };
+    }
   }
 }
 

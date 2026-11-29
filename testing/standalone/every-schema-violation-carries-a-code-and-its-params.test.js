@@ -39,7 +39,6 @@ const { REDOS_REFUSAL } = await import(`${DIST}util/redos.js`);
 const { peerText, NAME_QUOTED } = await import(`${DIST}util/log.js`);
 /** The table's module: absent before the change, and every case then fails on its first row without a code. */
 const codes = await import(`${DIST}spaces/schema-violation-codes.js`).catch(() => ({}));
-const convertedValues = await import(`${DIST}brain/converted-values.js`).catch(() => ({}));
 const TABLE = codes.SCHEMA_VIOLATION_CODES ?? {};
 const textOf = codes.schemaViolationText ?? (() => { throw new Error('schemaViolationText is not exported'); });
 
@@ -63,6 +62,9 @@ const EMPLOYS = strict({ entity: { org: {}, person: {} }, edge: { employs: { end
 const edge = (resolved) => validation.validateEdge(EMPLOYS, recordViewOf('edge', { from: 'f', to: 't', label: 'employs', properties: {} }), resolved);
 const withRule = (rules, spaceRules) => strict({ entity: { person: { propertySchemas: PERSON.propertySchemas, ...(rules ? { rules } : {}) } } }, spaceRules ? { rules: spaceRules } : {});
 const ruled = (meta, properties) => validation.validateEntity(meta, recordViewOf('entity', { name: 'Ann', type: 'person', properties: { id: 'x', ...properties } }));
+/** A `Box` marking `label` (languages) and `weight` (a quantity in kg): the companion rows (Q-993). */
+const BOXES = strict({ entity: { Box: { propertySchemas: { label: { type: 'string', carries: { kind: 'languages' } }, weight: { type: 'number', carries: { kind: 'quantity', unit: 'kg' } } } } } });
+const boxed = (properties) => validation.validateEntity(BOXES, recordViewOf('entity', { name: 'B', type: 'Box', properties }));
 
 const BELOW = { rule: 'self.properties.b < 100.0', message: 'b must be below one hundred' };
 const COMPARED = { rule: 'self.properties.a < 100.0', message: 'a must be below one hundred' };
@@ -144,13 +146,17 @@ const CASES = [
       reason: '`from` references 1 entity ID that does not exist in space \'s1\': "id-1". Create the record first, then link it — the write was refused rather than stored with a dead link.' } },
   { name: 'a record a conversion could not rewrite', rows: () => (codes.schemaViolation ? [codes.schemaViolation('conversion_error', { errorKind: 'TypeError' }, { field: '', value: undefined })] : []),
     want: { field: '', code: 'conversion_error', params: { errorKind: 'TypeError' }, reason: 'TypeError' } },
-  { name: 'a quantity whose unit has no value in its usual unit (the schema dry run, Q-992)',
-    rows: () => {
-      const cv = convertedValues;
-      const meta = { typeSchemas: { entity: { Box: { propertySchemas: { weight: { type: 'number', carries: { kind: 'quantity', unit: 'kg' } } } } } } };
-      return !cv.quantitiesNotConverted ? [] : cv.quantitiesNotConverted(meta, 'entity', { type: 'Box', properties: { weight: 3, 'weight@unit': 'm' } });
-    },
-    want: { field: 'properties.weight@unit', code: 'unit_not_convertible', params: { property: 'weight', unit: 'm', usualUnit: 'kg' }, reason: 'weight@unit "m" does not convert to kg' } },
+  { name: 'a quantity whose unit is of another kind (Q-992, refused in every mode since Q-993)', rows: () => boxed({ weight: 3, 'weight@unit': 'm' }),
+    want: { field: 'properties.weight@unit', code: 'unit_not_convertible', params: { property: 'weight', unit: 'm', usualUnit: 'kg' },
+      reason: 'm is a length and cannot be compared with kg. Use a weight unit such as g, kg or [lb_av].' } },
+  { name: 'a quantity whose unit is no UCUM code (Q-993)', rows: () => boxed({ weight: 3, 'weight@unit': 'kilo' }),
+    want: { field: 'properties.weight@unit', code: 'unit_unknown', params: { unit: 'kilo', reason: 'unknown', suggestions: ['kg'] }, reason: '"kilo" is not a UCUM unit. Did you mean kg?' } },
+  { name: 'a language companion with a bad tag (Q-993)', rows: () => boxed({ 'label@english': 'Box' }),
+    want: { field: 'properties.label@english', code: 'language_tag_invalid', params: { key: 'label@english', tag: 'english' }, reason: '"english" is not a language tag. Use a code such as en or en-GB.' } },
+  { name: 'a companion of the wrong kind (Q-993)', rows: () => boxed({ 'weight@g': 3 }),
+    want: { field: 'properties.weight@g', code: 'companion_kind_mismatch', params: { key: 'weight@g', property: 'weight', carries: 'quantity' }, reason: '"weight@g": weight is a quantity; its unit is written as weight@unit.' } },
+  { name: 'two keys of one language (Q-993)', rows: () => boxed({ 'label@de': 'a', 'label@DE': 'b' }),
+    want: { field: 'properties.label@de', code: 'language_repeated', params: { property: 'label', language: 'de', keys: ['label@DE', 'label@de'] }, reason: '"label@DE" and "label@de" are both label in de; keep one.' } },
 ];
 
 const isPlain = (v) => ['string', 'number', 'boolean'].includes(typeof v) || (Array.isArray(v) && v.every(x => typeof x === 'string'));

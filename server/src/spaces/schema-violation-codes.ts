@@ -34,7 +34,9 @@
  * A leaf: it imports nothing of the app but the schema package and two constants, so the validator, the rules engine, the writers and
  * a client's contract spec (which reads this file as source text) may all read it.
  */
-import { REDOS_REFUSAL } from '@ythril-network/schema';
+import {
+  REDOS_REFUSAL, languageTagSentence, companionKindSentence, languageRepeatedSentence, ucumRefusalSentence, ucumComparable,
+} from '@ythril-network/schema';
 import { isPlainObject, peerList, peerText, boundedNames } from '@ythril-network/schema/internal';
 import { LINK_TARGET_REMOVED } from '../util/errors.js';
 import type { RefKind } from '../config/types-knowledge.js';
@@ -64,8 +66,21 @@ export const SCHEMA_VIOLATION_CODES = {
   link_target_removed: { params: ['entityId'], standard: 'product: a warning, not a refusal: the entity was deleted while the record was written, so the link to it was not kept' },
   reference_not_found: { params: ['refField', 'refKind', 'space', 'ids'], standard: 'product: with `strictLinkage`, an edge end names a record the space does not hold' },
   conversion_error: { params: ['errorKind'], standard: 'product: only on an unconverted item: the rewrite failed for a reason no other class names, by the error\'s kind and never its words' },
-  unit_not_convertible: { params: ['property', 'unit', 'usualUnit'], standard: 'UCUM (case-sensitive codes): the quantity\'s `<property>@unit` is no UCUM code this instance reads, or not of the usual unit\'s kind, so it has no value in `usualUnit`; listed by the schema dry run (Q-992)' },
+  unit_not_convertible: { params: ['property', 'unit', 'usualUnit'], standard: 'UCUM (case-sensitive codes): the quantity\'s `<property>@unit` is not of the usual unit\'s kind, so it has no value in `usualUnit` (Q-992); refused in every mode (Q-993)', refusedInEveryMode: true },
+  language_tag_invalid: { params: ['key', 'tag'], standard: 'RFC 5646 (grammar, and validity against the IANA subtag registry): the language companion `key` of a marked property names no valid tag; refused in every mode (Q-993)', refusedInEveryMode: true },
+  companion_kind_mismatch: { params: ['key', 'property', 'carries'], standard: 'product: a companion of the wrong kind for its marked property (`<quantity>@<tag>`, `<languages>@unit`); refused in every mode (Q-993)', refusedInEveryMode: true },
+  language_repeated: { params: ['property', 'language', 'keys'], standard: 'RFC 5646 section 2.1.1 (case is not significant): two keys of one record name one language of `property` (by case, or one with a direction); `keys` is the key kept, then the other; refused in every mode (Q-993)', refusedInEveryMode: true },
+  unit_unknown: { params: ['unit', 'reason', 'suggestions'], standard: 'UCUM (the case-sensitive `Code` column): the quantity\'s `<property>@unit` is no code this instance reads (`reason`: unknown, too_long, exponent, magnitude, depth, components, special_alone, not_text); refused in every mode (Q-993)', refusedInEveryMode: true },
 } as const;
+
+/**
+ * Whether a row of `code` is refused whatever the space's `validationMode` (Q-993): a companion key of a marked property that breaks the
+ * naming rule. Read from the table, the one list; `applyValidation` asks it, so no door decides the class for itself.
+ */
+export function refusedInEveryMode(code: SchemaViolationCode): boolean {
+  const row = SCHEMA_VIOLATION_CODES[code] as { refusedInEveryMode?: boolean } | undefined;
+  return row?.refusedInEveryMode === true;
+}
 
 export type SchemaViolationCode = keyof typeof SCHEMA_VIOLATION_CODES;
 
@@ -97,7 +112,14 @@ export interface SchemaViolationParamsByCode {
   reference_not_found: { refField: string; refKind: RefKind; space: string; ids: string[] };
   conversion_error: { errorKind: string };
   unit_not_convertible: { property: string; unit: string; usualUnit: string };
+  language_tag_invalid: { key: string; tag: string };
+  companion_kind_mismatch: { key: string; property: string; carries: 'languages' | 'quantity' };
+  language_repeated: { property: string; language: string; keys: string[] };
+  unit_unknown: { unit: string; reason: UnitUnknownReason; suggestions: string[] };
 }
+
+/** Why a unit is no code this instance reads: UCUM's own reasons, and `not_text` for a unit that is not a text at all. */
+export type UnitUnknownReason = 'unknown' | 'too_long' | 'exponent' | 'magnitude' | 'depth' | 'components' | 'special_alone' | 'not_text';
 
 /** A params object as a row carries it on the wire: flat, plain values. */
 export type ViolationParams = Readonly<Record<string, string | number | boolean | readonly string[]>>;
@@ -209,8 +231,26 @@ const WORDS: { readonly [C in SchemaViolationCode]: (p: SchemaViolationParamsByC
   link_target_removed: (p) => `${LINK_TARGET_REMOVED}: the entity '${p.entityId}' was deleted while this record was written, so the link to it was not kept; the record itself is written.`,
   reference_not_found: (p) => missingReferencesText(p.refField, p.refKind, p.space, p.ids),
   conversion_error: (p) => p.errorKind,
-  unit_not_convertible: (p) => `${p.property}@unit "${p.unit}" does not convert to ${p.usualUnit}`,
+  unit_not_convertible: (p) => unitNotConvertibleText(p),
+  language_tag_invalid: (p) => languageTagSentence(p.tag),
+  companion_kind_mismatch: (p) => companionKindSentence(p.key, p.property, p.carries),
+  language_repeated: (p) => languageRepeatedSentence(p.property, p.language, p.keys[0] ?? '', p.keys[1] ?? ''),
+  unit_unknown: (p) => (p.reason === 'not_text'
+    ? `${peerText(p.unit)} is not a UCUM unit: a unit is written as text, such as g, kg or m.`
+    : ucumRefusalSentence({ code: 'unit_unknown', reason: p.reason, from: p.unit, ...(p.suggestions.length > 0 ? { suggestions: p.suggestions } : {}) })),
 };
+
+/**
+ * The converter's own sentence for two units that do not compare (`ucumComparable`), so a refusal says what the drawer and the converter
+ * say; the Q-992 sentence when the converter has none to give (a table that cannot load, or units that compare after all).
+ */
+function unitNotConvertibleText(p: SchemaViolationParamsByCode['unit_not_convertible']): string {
+  try {
+    const c = ucumComparable(p.unit, p.usualUnit);
+    if (c !== true) return c.sentence;
+  } catch { /* the table could not load: the plain sentence below */ }
+  return `${p.property}@unit "${p.unit}" does not convert to ${p.usualUnit}`;
+}
 
 /** Where a row points (`field`, and the `value` found there) and the marks only some rows carry. */
 export interface ViolationAt {

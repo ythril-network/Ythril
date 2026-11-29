@@ -29,12 +29,8 @@ const RUN = Date.now();
 let tokenA, tokenB, space, net;
 
 const boxIn = (unit) => ({ entity: { Box: { propertySchemas: { weight: { type: 'number', carries: { kind: 'quantity', unit } } } } } });
-/**
- * Validation `warn`, not the strict default: a strict space refuses the companion key `weight@unit` ("Not declared on this type") until Q-993
- * (bundle-389) exempts companions from the undeclared-property check. This test is about the converted value, not about that refusal; once Q-993
- * has merged the spaces may go back to strict.
- */
-const META = (unit) => ({ typeSchemas: boxIn(unit), validationMode: 'warn' });
+/** Strict: a companion key of a marked property is part of its property, not an undeclared key (Q-993). */
+const META = (unit) => ({ typeSchemas: boxIn(unit), validationMode: 'strict' });
 const rootOf = async (base, token) => (await get(base, token, `/api/sync/merkle?spaceId=${encodeURIComponent(space.id)}`)).body?.root;
 
 /** The stored `_converted` of one entity, read in the member's own database: no answer carries it, by design. */

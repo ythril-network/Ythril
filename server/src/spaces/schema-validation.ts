@@ -8,8 +8,8 @@
  * suggestion list was retired in #365 — see the note further down.
  *
  * Validation is driven by `validationMode`:
- *   - "off"    → no validation (default)
- *   - "warn"   → validation runs, violations returned as warnings
+ *   - "off"    → nothing judged is surfaced (default), but for a companion key that breaks the naming rule (refused in every mode, Q-993)
+ *   - "warn"   → validation runs, violations returned as warnings (a companion row refused)
  *   - "strict" → validation runs, violations cause 400 rejection
  */
 
@@ -23,7 +23,13 @@ import { evaluateRules, LONGEST_CHECKED_STRING } from './schema-rules.js';
 import { boundedNames } from './meta-fields.js';
 import { ownValue } from '../util/plain-object.js';
 import { libraryEntryNameOf } from './library-ref-name.js';
-import { schemaViolation, type SchemaViolation } from './schema-violation-codes.js';
+import { schemaViolation, refusedInEveryMode, type SchemaViolation, type UnitUnknownReason } from './schema-violation-codes.js';
+import { companionOf, companionsOf, readUcum, suggestUcum, ucumComparable } from '@ythril-network/schema';
+import { quantitiesInUsualUnit } from './quantities-in-usual-unit.js';
+import { judgesKeys, validationRefuses } from './validation-mode.js';
+
+// What the mode means is said once, in the leaf (Q-995); re-exported for the readers that have always named it from here.
+export { judgesKeys, validationRefuses } from './validation-mode.js';
 
 // ── Violation type ─────────────────────────────────────────────────────────
 
@@ -590,11 +596,66 @@ export function applyPropertyDefaults(
 }
 
 /**
- * Whether this space judges a record at all: `warn` and `strict` do, `off` (and a space that never said) evaluates nothing the
- * undeclared-key rule asks (R6-1). The value rules run in every mode and the MODE decides what is surfaced (`applyValidation`); a rule
- * that is new has no history to keep, so it is held to the stricter reading.
+ * The companion rows of a record under its type (Q-993): every key that breaks the naming rule (a bad tag, a companion of the wrong kind,
+ * two keys of one language), every unit companion of a marked quantity that is no UCUM code (`unit_unknown`) or not of the usual unit's
+ * kind (`unit_not_convertible`), and a language companion's value judged by the plain property's `type` (its `enum` and `pattern` stay on
+ * the plain value). Also answers each marked quantity's value in its usual unit, which `minimum`/`maximum` compare.
+ *
+ * Every row here is of a code the table marks `refusedInEveryMode`, except a companion value's `type` row, which is mode-dependent exactly
+ * as the plain value's is. Each sentence is the schema package's own (the renderers the naming module and the converter call), so the row a
+ * door answers and the sentence the drawer shows cannot differ.
  */
-export const judgesKeys = (meta: SpaceMeta | undefined): boolean => meta?.validationMode === 'warn' || meta?.validationMode === 'strict';
+function companionRows(typeSchema: TypeSchema, props: Readonly<Record<string, unknown>>): { rows: SchemaViolation[]; usual: Map<string, number> } {
+  const rows: SchemaViolation[] = [];
+  const usual = new Map(Object.entries(quantitiesInUsualUnit(typeSchema, props).converted));
+  const read = companionsOf(props, typeSchema);
+  for (const issue of read.issues) {
+    if (issue.code === 'language_repeated') {
+      const [kept = '', other = ''] = issue.keys;
+      const language = companionOf(other, typeSchema);
+      rows.push(schemaViolation('language_repeated',
+        { property: issue.property, language: language.kind === 'language' ? language.tag.language : '', keys: [kept, other] },
+        { field: `properties.${other}`, value: ownValue(props, other) }));
+    } else if (issue.code === 'language_tag_invalid') {
+      const key = issue.keys[0] ?? '';
+      rows.push(schemaViolation('language_tag_invalid', { key, tag: key.slice(key.lastIndexOf('@') + 1) }, { field: `properties.${key}`, value: ownValue(props, key) }));
+    } else {
+      const key = issue.keys[0] ?? '';
+      const carries = typeSchema.propertySchemas?.[issue.property]?.carries?.kind === 'quantity' ? 'quantity' : 'languages';
+      rows.push(schemaViolation('companion_kind_mismatch', { key, property: issue.property, carries }, { field: `properties.${key}`, value: ownValue(props, key) }));
+    }
+  }
+  for (const [property, found] of read.byProperty) {
+    const schema = typeSchema.propertySchemas?.[property];
+    const mark = schema?.carries;
+    if (mark?.kind === 'languages') {
+      for (const { key, value } of found.languages.values()) {
+        if (value === undefined || value === null) continue;
+        if (schema?.type) rows.push(...validateValue(`properties.${key}`, value, { type: schema.type }));
+      }
+      continue;
+    }
+    if (mark?.kind !== 'quantity') continue;
+    const unit = found.unit;
+    if (unit === undefined || unit.value === undefined || unit.value === null) continue;
+    const field = `properties.${unit.key}`;
+    if (typeof unit.value !== 'string') {
+      rows.push(schemaViolation('unit_unknown', { unit: String(JSON.stringify(unit.value) ?? unit.value), reason: 'not_text', suggestions: [] }, { field, value: unit.value }));
+      continue;
+    }
+    const parsed = readUcum(unit.value);
+    if ('refused' in parsed) {
+      rows.push(schemaViolation('unit_unknown', {
+        unit: unit.value, reason: parsed.reason as UnitUnknownReason, suggestions: parsed.reason === 'unknown' ? suggestUcum(unit.value) : [],
+      }, { field, value: unit.value }));
+      continue;
+    }
+    if (ucumComparable(unit.value, mark.unit) !== true) {
+      rows.push(schemaViolation('unit_not_convertible', { property, unit: unit.value, usualUnit: mark.unit }, { field, value: unit.value }));
+    }
+  }
+  return { rows, usual };
+}
 
 function validatePropertiesAgainstSchema(
   meta: SpaceMeta | undefined,
@@ -605,6 +666,8 @@ function validatePropertiesAgainstSchema(
   if (!typeSchema?.propertySchemas) return [];
   const violations: SchemaViolation[] = [];
   const props = properties ?? {};
+  const marked = Object.values(typeSchema.propertySchemas).some(ps => ps?.carries !== undefined);
+  const companions = marked ? companionRows(typeSchema, props) : undefined;
 
   for (const [key, schema] of Object.entries(typeSchema.propertySchemas)) {
     // An own property's value (`ownValue`): a key named like something on `Object.prototype` is not on a record because the prototype has it.
@@ -620,8 +683,21 @@ function validatePropertiesAgainstSchema(
 
     if (val === undefined || val === null) continue; // not present, no further checks
 
+    if (schema.carries?.kind === 'quantity' && companions && (schema.minimum !== undefined || schema.maximum !== undefined)) {
+      // A quantity's bounds are in its usual unit (Q-993): compared with the value in that unit, the row keeping the stored number. No value
+      // in the usual unit (a unit that does not convert) is no comparison: that unit's own row is already there.
+      const { minimum, maximum, ...rest } = schema;
+      violations.push(...validateValue(`properties.${key}`, val, rest));
+      const inUsual = companions.usual.get(key);
+      if (inUsual !== undefined && typeof val === 'number') {
+        if (minimum !== undefined && inUsual < minimum) violations.push(schemaViolation('minimum', { comparison: '>=', limit: minimum }, { field: `properties.${key}`, value: val }));
+        if (maximum !== undefined && inUsual > maximum) violations.push(schemaViolation('maximum', { comparison: '<=', limit: maximum }, { field: `properties.${key}`, value: val }));
+      }
+      continue;
+    }
     violations.push(...validateValue(`properties.${key}`, val, schema));
   }
+  if (companions) violations.push(...companions.rows);
 
   /*
    * A key the type does not declare (`Q-93`). A type that declares AT LEAST ONE property is a closed list: until this rule the loop
@@ -642,6 +718,9 @@ function validatePropertiesAgainstSchema(
     let shown: string[] | undefined;
     for (const key of Object.keys(props)) {
       if (declaredSet.has(key) || exempt.has(key)) continue;
+      // A companion of a marked property is the naming rule's (Q-993): a valid one is part of its property, a broken one has its own row
+      // above. Never two rows for one key; an unmarked `label@de` is an ordinary key and stays judged here.
+      if (marked && companionOf(key, typeSchema).kind !== 'value') continue;
       const value = props[key];
       if (value === undefined || value === null) continue;
       // A key the caller chose is quoted through the one bounded renderer, as every other name a refusal says (R6-11).
@@ -753,37 +832,47 @@ export function getSpaceMeta(spaceId: string): SpaceMeta | undefined {
 }
 
 /**
- * Whether this space REFUSES a write that breaks its schema — `validationMode: 'strict'`, and nothing else.
+ * Apply schema validation to a write operation: the one verdict.
  *
- * ## What it prevents
+ * - `strict`: blocked when any row is there; every row is a warning.
+ * - `warn`: blocked only by a row of the every-mode class; every row is a warning.
+ * - `off` (or no mode, or no meta): blocked only by a row of the every-mode class; only those rows are warnings.
  *
- * What `strict` means was spelled where it was needed, and the functional guard (`Q-439`) needs it at two more sites:
- * the planner's stamp on an edge insert and the relabel's. A site that spelled it for itself drifts from
- * `applyValidation` — a space flipped to `warn` that still refuses a second manager, or a strict one that stamps nothing.
- * `applyValidation`, the planner and the relabel all ask this, and the comparison is written nowhere else.
- */
-export function validationRefuses(meta: SpaceMeta | undefined): boolean {
-  return meta?.validationMode === 'strict';
-}
-
-/**
- * Apply schema validation to a write operation.
- * Returns { blocked: true, violations } when strict mode rejects the write.
- * Returns { blocked: false, warnings } when warn mode lets the write through.
- * Returns { blocked: false, warnings: [] } when validation is off or no meta.
+ * The every-mode class (`refusedInEveryMode`, Q-993) is a companion key of a marked property that breaks the naming rule: a bad tag, a
+ * companion of the wrong kind, two keys of one language, a unit that is no code or does not convert. Such a key is refused on every door
+ * whatever the mode, or an `off` space would store at its doors what the drawer refuses and what a strict space refuses as nonsense; the
+ * arrival recorder reads only `warnings`, so an arrival is recorded and never refused.
  *
- * One definition, because the alternative is each write path deciding for itself what `strict` means.
+ * One definition, because the alternative is each write path deciding for itself what a mode means.
  */
 export function applyValidation(
   meta: SpaceMeta | undefined,
   violations: SchemaViolation[],
 ): { blocked: boolean; warnings: SchemaViolation[] } {
-  if (!meta || !meta.validationMode || meta.validationMode === 'off' || violations.length === 0) {
-    return { blocked: false, warnings: [] };
-  }
-  if (validationRefuses(meta)) {
-    return { blocked: true, warnings: violations };
-  }
-  // warn mode
-  return { blocked: false, warnings: violations };
+  if (violations.length === 0) return { blocked: false, warnings: [] };
+  if (validationRefuses(meta)) return { blocked: true, warnings: violations };
+  const everyMode = violations.filter(v => refusedInEveryMode(v.code));
+  if (judgesKeys(meta)) return { blocked: everyMode.length > 0, warnings: violations };
+  return { blocked: everyMode.length > 0, warnings: everyMode };
+}
+
+/** Whether any type of any kind of `meta` marks a property (`carries`). Memoised on the meta object. */
+const MARKS = new WeakMap<object, boolean>();
+function marksAnyProperty(meta: SpaceMeta): boolean {
+  const known = MARKS.get(meta);
+  if (known !== undefined) return known;
+  const marks = Object.values(meta.typeSchemas ?? {}).some(types => Object.values(types ?? {})
+    .some(t => Object.values((t as TypeSchema | undefined)?.propertySchemas ?? {}).some(ps => ps?.carries !== undefined)));
+  MARKS.set(meta, marks);
+  return marks;
+}
+
+/**
+ * Whether an arrival into a space of `meta` can have anything to record (Q-993, D3): a space that judges keys (`warn`, `strict`), or one
+ * that marks a property, where a companion row is recorded in every mode as its doors refuse it in every mode. The arrival recorder's
+ * guard: an `off` space without marks reads nothing, as before.
+ */
+export function surfacesOnArrival(meta: SpaceMeta | undefined): boolean {
+  if (!meta) return false;
+  return judgesKeys(meta) || marksAnyProperty(meta);
 }

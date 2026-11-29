@@ -7,11 +7,11 @@
  * read companion keys by the one rule.
  */
 export {
-  LANGUAGE_TAG_MAX, LanguageTagRefused, readLanguageTag, canonicalLanguageTag,
+  LANGUAGE_TAG_MAX, LanguageTagRefused, readLanguageTag, canonicalLanguageTag, languageTagSentence,
   type LanguageTag, type LanguageTagRefusal, type LanguageTagRefusalReason,
 } from './language-tag.js';
 export {
-  companionOf, companionKey, companionsOf, declaredCompanionClashes,
+  companionOf, companionKey, companionsOf, declaredCompanionClashes, companionKindSentence, languageRepeatedSentence,
   type Companion, type CompanionCode, type CompanionIssue, type PropertyCompanions, type RecordCompanions,
 } from './companion-keys.js';
 export { LANGUAGE_SUBTAGS } from './language-subtags.js';
