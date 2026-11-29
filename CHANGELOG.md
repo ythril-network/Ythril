@@ -36,20 +36,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Schema package:** `readLanguageTag`, `companionOf`, `companionKey` and `companionsOf` read and write companion keys (`label@de`, `weight@unit`) by one rule, checking tags against RFC 5646 and the IANA registry; the browser-safe entry `@ythril-network/schema/companions` carries them without Node modules or zod.
+- **Schema package:** reads companion keys (`label@de`) and language tags and converts UCUM units exactly (`./companions`, `./units`).
+- **Schema:** `carries` marks a property as multilingual text or a UCUM quantity, kept by the RDF schema export; quantities are kept locally in the usual unit.
 - **Operations:** `ythril_embed_jobs{lane,status}` and `ythril_embed_job_claim_age_seconds{lane}` show whether writes wait behind a reindex.
 - **Operations:** every answer carries `Server-Timing` per phase, one refused before routing (a body that is not JSON, one over the size limit) too; MCP tool results carry it in `_meta` under `ythril/server-timing`.
 - **Operations:** new metrics `ythril_cache_lookups_total{cache,result}` and `ythril_cache_entries{cache}` count the lookups and entries of the recall, SPARQL planning-count and RDF schema caches.
 - **Operations:** `ythril_write_group_aborts_total{reason}` counts SPARQL Update write groups that landed nothing; a delete still referenced is refused whole (`referenced`).
 - **Performance:** a recall repeated by the same token within ten minutes no longer calls the embedding model again; the saved query vector is private to that token, and no token can tell from its timing what another searched.
-- **Schema:** every schema violation row carries a stable `code` and its `params` beside its `reason` on every door, and the web app words it in your language; a bulk warning row gains `warning`. The guide lists the codes; an older unconverted item has none.
+- **Schema:** every schema violation row carries a stable `code` and its `params` beside its `reason` on every door, and the web app words it in your language; a bulk warning row gains `warning`; an older unconverted item has none.
 - **Schema:** `schemaFingerprint` on `GET /api/spaces/:id/meta` and MCP `space_meta`: the SHA-256 of the schema's canonical text, alike on every instance holding it; derived, stripped when the meta is sent back.
 - **Schema:** the schema versions a space uses are kept privately on this instance, named by their fingerprint, with what each was built from (own types, network layers). A database backup carries them.
 - **Schema:** a schema version is kept while a record here carries it, while it is current or a network's layer, or while a kept version links it; then housekeeping removes it no sooner than a day after it first found it unused.
 - **Schema:** `GET /api/spaces/:id/schema-versions` and MCP `space_schema_versions` list a space's schema versions with record counts, read one (`fp`), or say what changed per type between two (`fp`, `against`).
 - **Schema:** `against: stamp` on `POST /api/spaces/:id/validate-schema` and MCP `schema_validate` judges each stored record by the version it carries, counting the rest in `skipped` (`unversioned`, `notHeld`, `unread`); every answer echoes `against`.
 - **Schema:** a type's history on the schema versions door and tool (`kind`, `type`, `fps`), `sameAs:<fp>` on the filter, the History dialog, a clock mark on types with records on an older definition, and the Brain's chips and column.
-- **Schema:** `convertRecords` on `PATCH /api/spaces/:id` and MCP `schema_update` declares steps that convert stored records: rename a property, map an enum, rename or split a type, each checked against both schemas; a bad one refuses the save (`bad_conversion_step`).
+- **Schema:** `convertRecords` on `PATCH /api/spaces/:id` and MCP `schema_update` converts stored records: rename a property, map an enum, rename or split a type, checked against both schemas; a bad step refuses the save (`bad_conversion_step`).
 - **Schema:** after such a save each instance stamps the copies that fit the new schema in place (nothing replicated) and rewrites in the background the ones a step changes; a rewrite tops lists by change date and replicates.
 - **Schema:** `POST` and `GET /api/spaces/:id/schema-convert` and MCP `space_schema_convert` and `space_schema_conversion` start a conversion toward the current schema (`knowledge: admin` and the space's admin right) and read how it went.
 - **Schema:** `GET /api/spaces/:id/schema-convert/items`, its dismissals, and MCP `list_unconverted`, `dismiss_unconverted` and `dismiss_unconverted_shown` list and dismiss the records a conversion could not convert, naming fields, never values.
@@ -59,7 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Import/export:** an admin space export carries `schemaSnapshots`, `{ fp, text, links }` for each schema version its records use and each one those link; one too large for an importer is left out, counted `schemaSnapshotsOmitted`.
 - **Import/export:** an import keeps each verified schema version, after its records, and skips one that is not, answering `schemaSnapshots: { landed, held, refused }`; its audit row counts them.
 - **Records:** a record carries `schemaFingerprint`, the schema it conformed to when written or arrived here: a conforming write stamps it; a non-conforming update, a redaction, a relink or an edge end's type change removes it. Recall hits omit it.
-- **Records:** `schemaVersion` on `POST /api/filter` and MCP `filter` finds records by schema version: `current`, a fingerprint, `unversioned`, or `older` with `schemaChanged`; `schemaVersion.members` counts matches whose version is not held or not classifiable.
+- **Records:** `schemaVersion` on `POST /api/filter` and MCP `filter` finds records by version: `current`, a fingerprint, `unversioned`, or `older` with `schemaChanged`; `schemaVersion.members` counts matches whose version is not held or classifiable.
 - **Sync:** a record's `schemaFingerprint` travels with it on push, pull and import as its writer sent it; a value that is not a 64-character lowercase hex fingerprint is read as absent (stored without a stamp, never refused).
 - **Sync:** `GET /api/sync/schema-snapshot`: a member fetches a schema version it lacks from the member that sent the stamped record; one built from a network the asker is not in answers `409 not_shared`.
 - **Sync:** metric `ythril_schema_snapshot_total`, with outcomes `removed` (the sweep), `imported` and `import_refused` (an admin import) beside the fetch's; audit event `file.retired_schema_file.sweep`.
@@ -73,7 +74,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Files:** a cut text window of `read_file` and of `converted` on `GET /api/brain/spaces/:spaceId/files/extract` carries `budgetBoundBy`, naming `maxChars`, `maxTokens` or `maxBytes` to raise.
 - **Spaces:** `GET /api/spaces?counts=true` and MCP `list_spaces` name a space whose count failed in `countsIncomplete` beside `spaces` and give it no `counts`; MCP answers no zeros for it; the key is absent when all counts succeeded.
 - **Web:** the Schema tab converts records. A pencil renames a property (the row says "was" the old name); Save asks what to do with the records of a type you changed (convert now, or save only) and shows the steps, the counts and the run as it goes.
-- **Web:** each type has a "Convert records" button, locked without the space's admin right, and a note when records wait on an older schema version; in a networked space Save submits the conversion with the vote and the type says it is waiting for it.
+- **Web:** each type has a "Convert records" button, locked without the space's admin right, and notes records waiting on an older schema version; in a networked space Save submits the conversion with the vote.
 - **Web:** Review has an "Unconverted" section: the records a conversion left, by reason, with Open the record, Dismiss, "Dismiss all N shown" and Convert again, and the open count on the Review tab.
 - **Web:** a vote that comes with a conversion shows its steps in words and this instance's record counts before a member votes.
 - **Web:** Settings → About has a "Third-party software" card, and Settings → Help shows the third-party notices inside the instance.
@@ -141,17 +142,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Import/export:** an admin space import names the array keys of its body it does not read (`unknownKeys`, the first 10, `unknownKeysTotal`, one warn line), not skipping them unnamed.
 - **Files:** bytes that arrive from a peer move the file row's position, never its version: a reader paging by position hears of them, and the publisher's next edit still wins. Identical bytes again write nothing.
 - **Files:** a file deletion (own, folder, TTL, a peer's, a sidecar's) takes a position in the same write that flags or marks the row.
-- **Files:** a record whose bytes this instance lost is removed here only, with no tombstone: checked once a day per space, after 1 day (30 without a recorded hash or after a restore or import), once every peer completed a sync; mass losses are held.
+- **Files:** a record whose bytes this instance lost is removed here only, without a tombstone: checked daily per space, after 1 day (30 without a recorded hash or after a restore or import), once every peer synced; mass losses are held.
 - **Files:** the media worker no longer removes a record whose source file is gone; it drops the job.
 - **Embeddings:** the embed sweep and the suppression sweep read the three suppression tiers through one classification; no answer changes.
 - **Recall:** the collection, projection and parent-file steps of a recall result live in their own module; no answer changes.
 - **API:** a store failure on `POST /api/<tool>` and on MCP now reads `Error: ` before its sentence, as every other tool error does; the structured body's `error` and other routes' sentences are unchanged.
-- **Ingest:** each list of an `extraction` sent to `ingest` (REST and MCP) has a size limit (sessions 1000, entities 5000, existing entities 5000, dated events 5000, claims 20000, edges 20000); a request past one is a 400 naming the list and limit, and writes nothing.
+- **Ingest:** `ingest` (REST and MCP) limits each `extraction` list (sessions 1000, entities 5000, existing entities 5000, dated events 5000, claims 20000, edges 20000); past one is a 400 naming the list and limit, writing nothing.
 - **Metrics:** the sync tombstone metrics are declared in a module of their own; their names, labels and help texts are unchanged.
 - **Web:** the conflict badge in the top bar no longer asks for its count while the tab is hidden; it asks again at the next minute once it is shown.
 - **Web:** the graph page reads what a tap selects and hides edge labels through its helper modules; nothing on the page changes.
 - **Web:** the Files page's processing poll lives in a module of its own; nothing on the page changes.
-- **Deployment:** the app's and the database's containers drop all capabilities, forbid new privileges, have a read-only root and a process ceiling (`YTHRIL_PIDS_LIMIT`, `YTHRIL_MONGO_PIDS_LIMIT`). A model not bundled needs `MODEL_CACHE_DIR` under `/data`.
+- **Deployment:** the app and database containers drop all capabilities, forbid new privileges, run a read-only root and a process ceiling (`YTHRIL_PIDS_LIMIT`, `YTHRIL_MONGO_PIDS_LIMIT`). A model not bundled needs `MODEL_CACHE_DIR` under `/data`.
 - **Deployment:** the database's index files move to the volume `ythril-mongot-data`, rebuilt at the first start.
 - **Testing:** the size check fails a tracked file past its limit unless its allow file names the file, its decomposing ticket and a review date.
 - **Testing:** the tests that read metric declarations find every module that declares a metric; a test fails a scanner that reads only the registry.
@@ -186,7 +187,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Testing:** 17 more flow-check probes (`tools/flow-checks`) decide the docs, security, deployment, interface, architecture and licence lens checks from the code, instead of "cannot answer".
 - **Testing:** a flow-check probe can run against its own booked scratch stack (`tools/flow-checks/_stack.mjs`, never the owner's instance); the readiness check is the first, and nine deep checks now decide from the code.
 - **Testing:** a standalone test fails a tracked .js, .mjs or .ts file with two blank lines in a row outside a template literal; `node scripts/collapse-blank-lines.mjs` removes them.
-- **Testing:** `npm run test:down` leaves a test-stack container another session holds (hold files in `YTHRIL_TEST_STACK_HOLDS_DIR`), `test:up` refuses to start beside one, and `npm run test:down:all` ignores holds; `test:down:clean` no longer passes `--rmi local`.
+- **Testing:** `npm run test:down` leaves a test-stack container another session holds (hold files in `YTHRIL_TEST_STACK_HOLDS_DIR`), `test:up` refuses to start beside one, `test:down:all` ignores holds; `test:down:clean` drops `--rmi local`.
 - **Testing:** `node testing/_init/db-shard-stack.mjs own-up <label>` starts one test database of your own and prints its name and port; `own-list` lists them and `own-down <name>` removes one; a start refuses when 8 exist.
 - **Tooling:** `machine:free -Wipe` asks every refusal of the wipe (data guard, pending record, free space, registries) before it removes the test stack or prunes; the workstation guide names what the guard cannot see.
 - **Docs:** fixed: the integration guide's examples of the storage-limit and incomplete space-delete errors quote the messages the server sends.
@@ -205,7 +206,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Audit:** a request to a brain route of a space called `files`, `facts`, `entities`, `edges` or `chrono` was recorded under another route's operation.
 - **Brain:** a `$ref:` key in a bulk item's link field is refused saying a key is resolved only at an edge's `from` or `to`: save the record first and pass its id, or connect by an edge. The guides no longer say a link field takes a key.
 - **RDF:** `PUT /api/spaces/:id/meta/typeSchemas/:knowledgeType/:typeName` and `PUT /api/spaces/:id/schema` refuse a type that would give two terms of the space one RDF address (`422 rdf_term_clash`), as `PATCH /api/spaces/:id` and `schema_update` do.
-- **RDF:** the RDF import lands typed entities and chrono entries with no `rdfs:label`, named by their address's local name; a refused record is coded by its cause (`missing-required-field`, `end-refused`, `stored-link-dangling`, `address-gives-no-name`) with the planner's sentence.
+- **RDF:** the RDF import lands typed entities and chrono entries without `rdfs:label`, named by their address's local name; a refused record names its cause (`missing-required-field`, `end-refused`, `stored-link-dangling`, `address-gives-no-name`).
 - **RDF:** a peer can no longer push a space's base epoch to the maximum: an epoch above half of it is refused as an offer, as a shared space's first enable (no base adopted) and as a `space_rebase` round's epoch.
 - **RDF:** an RDF import no longer logs a query index rebuild each minute; the index rebuilds once it ends.
 - **Schema library:** a group named like a built-in object member (for example `constructor` or `__proto__`) behaves as any other, and a group's namespace goes with its last entry instead of staying hidden and holding its prefix.
@@ -213,7 +214,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Web:** a property is "Eigenschaft" in German and "właściwość" in Polish in the schema tab, not "Eigentum" and "nieruchomość"; Polish words written without accents are corrected.
 - **Web:** a document-processing setting an environment variable pins is shown locked on the Media processing page, and a save no longer sends it; one pinned setting used to fail every save silently.
 - **Web:** a screen reader reads the token hint on the login page, and the password hint and mismatch message on the setup page, with their fields.
-- **Records:** `entityName`, `fromName` and `toName` on `POST /api/filter` and MCP `filter` narrow the caller's `filter` instead of replacing its `_id`, `$or`, `from` or `to`; the web client's fact list by ids and an entity name now answers their intersection.
+- **Records:** `entityName`, `fromName` and `toName` on `POST /api/filter` and MCP `filter` narrow the caller's `filter` instead of replacing its `_id`, `$or`, `from` or `to`; the web fact list by ids and a name answers their intersection.
 - **Records:** an edge update that changes its label no longer deletes a write that landed after the edge was read: it answers `412`, as a moved version does elsewhere. Before, the newer write was lost with a `200`.
 - **Spaces:** a search-index readiness check stops within a second when its database connection closes, instead of asking the closed connection for up to a minute.
 - **Spaces:** MCP `space_stats` answers `embedQueue` (`pending`, `processing`, `failed`: records not searchable yet) as REST stats does; the doors that count a space's records read one function and answer one number.
@@ -254,7 +255,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Networks:** a join or removal round on a club or pub/sub network, and a space addition on a pub/sub one, is never adopted and never passes. A club round passes on its proposer's yes: any member's yes passes that member's own round.
 - **Networks:** a pub/sub publisher takes no cast on a round it did not open (`409 round_not_opened_here`); a round a subscriber opened on an older release ends at its deadline.
 - **Networks:** rounds that passed before this release stand. On a publisher, a `passed` outcome on `vote-outcomes` with `yes: 1`, `eligible` above 1 and another member as `subjectLabel` is one; an edit on the publisher puts its schema back.
-- **Security:** a not-found answer (a record id, an entry id, a file path, a backup or library name) quotes what the caller sent cut at 256 characters with the count of what was cut, on REST and MCP; a 100 000-character id is no longer echoed whole.
+- **Security:** a not-found answer (a record id, an entry id, a file path, a backup or library name) quotes what the caller sent cut at 256 characters with the count cut, on REST and MCP.
 
 ## [6.5.6] — 2026-11-20
 
