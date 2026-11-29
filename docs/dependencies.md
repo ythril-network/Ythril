@@ -424,6 +424,14 @@ capabilities dropped, a read-only root filesystem with two in-memory scratch mou
 and memory and process ceilings (`YTHRIL_MEM_LIMIT`, `YTHRIL_PIDS_LIMIT`). It has no default CPU ceiling in
 Compose, because Docker refuses one above the host's core count.
 
+The bundled database (`ythril-mongo`) is confined the same way, each control booted with a vector query run under it: it
+runs as uid 1000, with all capabilities dropped, no new privileges, a read-only root filesystem and a process ceiling
+(`YTHRIL_MONGO_PIDS_LIMIT`). Everything MongoDB and its vector-search process write is a mount: the `ythril-mongo-data`,
+`ythril-mongo-configdb`, `ythril-mongo-logs` and `ythril-mongot-data` volumes (`/data/db`, `/data/configdb`,
+`/var/log/mongodb`, `/data/mongot`) and an in-memory `/tmp`. Without a mount at `/data/mongot` the search process stops
+with `unable to create directory at /data/mongot/trash` and the runner stops the database; an override that replaces
+the database's `volumes` keeps all five paths writable.
+
 Every one of these sidecars exists to parse **untrusted user-supplied input** — uploaded images, audio,
 PDFs — which makes them the highest-risk processes in the deployment. They are therefore confined the
 same way in Compose and in Kubernetes:
@@ -478,6 +486,7 @@ scans, raise the relevant ceiling in `.env` rather than editing `docker-compose.
 YTHRIL_MEM_LIMIT=8g        # default 4g  — the app itself, and its embedding process (one ceiling for both)
 YTHRIL_PIDS_LIMIT=2048     # default 1024 — the app's ceiling on processes and threads
 YTHRIL_MONGO_MEM_LIMIT=8g  # default 4g  — MongoDB and vector search; the database cache is sized from it
+YTHRIL_MONGO_PIDS_LIMIT=1024  # default 1024 — the database's ceiling on processes and threads (120 client connections peaked at 530)
 YTHRIL_MONGOT_HEAP_PERCENT=25  # default 25 — the vector search heap, as a share of YTHRIL_MONGO_MEM_LIMIT (sensible range 1-90)
 OLLAMA_MEM_LIMIT=16g       # default 8g  / OLLAMA_PIDS_LIMIT 2048       / OLLAMA_CPUS 8.0
 WHISPER_MEM_LIMIT=8g       # default 4g  / WHISPER_PIDS_LIMIT 1024      / WHISPER_CPUS 4.0

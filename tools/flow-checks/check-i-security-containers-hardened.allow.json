@@ -10,28 +10,8 @@
     "reviewBy": "2027-02-18"
   },
   {
-    "id": "docker-compose.yml#ythril-mongo#user",
-    "reason": "third-party mongodb-atlas-local image whose user compose does not set; its mongod and mongot processes are not measured here",
-    "reviewBy": "2027-02-18"
-  },
-  {
-    "id": "docker-compose.yml#ythril-mongo#cap_drop",
-    "reason": "the database is exempt from the sidecar hardening test: it parses no user-controlled input and sits alone on the internal database network",
-    "reviewBy": "2027-02-18"
-  },
-  {
-    "id": "docker-compose.yml#ythril-mongo#read_only",
-    "reason": "the database writes its data, config and log volumes, and the atlas-local image has not been run with a read-only root",
-    "reviewBy": "2027-02-18"
-  },
-  {
-    "id": "docker-compose.yml#ythril-mongo#no-new-privileges",
-    "reason": "the database is exempt from the sidecar hardening test; the flag has not been run against the atlas-local image",
-    "reviewBy": "2027-02-18"
-  },
-  {
     "id": "docker-compose.yml#ythril-mongo#limits",
-    "reason": "the database has a memory ceiling (YTHRIL_MONGO_MEM_LIMIT) but no cpus or pids_limit; its mongot heap is sized from that ceiling",
+    "reason": "failing run (docker run --cpus 64 on the 16-core engine that boots this service): \"range of CPUs is from 0.01 to 16.00, as there are only 16 CPUs available\", so a default cpus would stop the stack on a smaller host or throttle a larger one; the database carries mem_limit and pids_limit",
     "reviewBy": "2027-02-18"
   },
   {

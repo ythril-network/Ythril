@@ -137,29 +137,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Records:** a `schemaFingerprint` sent in a write body is ignored (not named as an unknown field, never stored); `deleteFields` refuses it by name.
 - **Sync:** the space hash (Merkle root) leaves out `schemaFingerprint`; copies that differ only in it count as equal (ADR 22).
 - **Sync:** `GET /api/sync/meta` asks `schema: read` on the space.
-- **Import/export:** an admin space import names the array keys of its body it does not read (`unknownKeys`, the first 10, `unknownKeysTotal`, one warn line) instead of skipping them unnamed.
+- **Import/export:** an admin space import names the array keys of its body it does not read (`unknownKeys`, the first 10, `unknownKeysTotal`, one warn line), not skipping them unnamed.
 - **Files:** bytes that arrive from a peer move the file row's position, never its version: a reader paging by position hears of them, and the publisher's next edit still wins. Identical bytes again write nothing.
 - **Files:** a file deletion (own, folder, TTL, a peer's, a sidecar's) takes a position in the same write that flags or marks the row.
 - **Files:** a record whose bytes this instance lost is removed here only, with no tombstone: checked once a day per space, after 1 day (30 without a recorded hash or after a restore or import), once every peer completed a sync; mass losses are held.
 - **Files:** the media worker no longer removes a record whose source file is gone; it drops the job.
 - **Embeddings:** the embed sweep and the suppression sweep read the three suppression tiers through one classification; no answer changes.
 - **Recall:** the collection, projection and parent-file steps of a recall result live in their own module; no answer changes.
-- **API:** a store failure on `POST /api/<tool>` and on MCP now reads `Error: ` before its sentence, as every other tool error does; the structured body's `error` and the sentence on other routes are unchanged.
-- **Ingest:** each list of an `extraction` sent to `ingest` (REST and MCP) has a size limit (sessions 1000, entities 5000, existing entities 5000, dated events 5000, claims 20000, edges 20000); a request past one is a 400 naming the list and the limit, and nothing is written.
+- **API:** a store failure on `POST /api/<tool>` and on MCP now reads `Error: ` before its sentence, as every other tool error does; the structured body's `error` and other routes' sentences are unchanged.
+- **Ingest:** each list of an `extraction` sent to `ingest` (REST and MCP) has a size limit (sessions 1000, entities 5000, existing entities 5000, dated events 5000, claims 20000, edges 20000); a request past one is a 400 naming the list and limit, and writes nothing.
 - **Metrics:** the sync tombstone metrics are declared in a module of their own; their names, labels and help texts are unchanged.
-- **Web:** the conflict badge in the top bar no longer asks for its count while the browser tab is hidden; it asks again at its next minute once the tab is shown.
+- **Web:** the conflict badge in the top bar no longer asks for its count while the tab is hidden; it asks again at the next minute once it is shown.
 - **Web:** the graph page reads what a tap selects and hides edge labels through its helper modules; nothing on the page changes.
 - **Web:** the Files page's processing poll lives in a module of its own; nothing on the page changes.
-- **Deployment:** the app's container in `docker-compose.yml` drops all capabilities, forbids new privileges and has a read-only root and a process ceiling (`YTHRIL_PIDS_LIMIT`, default 1024). A model that is not bundled needs `MODEL_CACHE_DIR` under `/data`.
-- **Testing:** the size check fails a tracked file that grows past its limit unless an entry in its allow file names the file, its decomposing ticket and a review date.
+- **Deployment:** the app's and the database's containers drop all capabilities, forbid new privileges, have a read-only root and a process ceiling (`YTHRIL_PIDS_LIMIT`, `YTHRIL_MONGO_PIDS_LIMIT`). A model not bundled needs `MODEL_CACHE_DIR` under `/data`.
+- **Deployment:** the database's index files move to the volume `ythril-mongot-data`, rebuilt at the first start.
+- **Testing:** the size check fails a tracked file past its limit unless its allow file names the file, its decomposing ticket and a review date.
 - **Testing:** the tests that read metric declarations find every module that declares a metric; a test fails a scanner that reads only the registry.
-- **Testing:** the local preflight runs its source gates first, then the builds, then the test suites, and stops at the first failing stage, naming the stages it did not run.
-- **Testing:** within each of those, the preflight runs first the stage whose failure is cheapest to find, from the recorded stage times (`test-results/stage-costs.json`), never before a stage it reads; with no snapshot it keeps the listed order.
-- **Testing:** the local preflight runs several standalone batches at once, never more than 8 test files together, parses test files in parallel, and ends a batch that never exits at a time bound.
+- **Testing:** the local preflight runs its source gates, the builds, then the test suites, and stops at the first failing stage, naming the rest.
+- **Testing:** within each of those, the preflight runs the cheapest-to-find stage first, from the recorded stage times (`test-results/stage-costs.json`), never before a stage it reads; with no snapshot it keeps the listed order.
+- **Testing:** the local preflight runs several standalone batches at once, never over 8 test files together, parses test files in parallel and ends a batch that never exits at a time bound.
 - **Testing:** the static preflight and the release gate refuse a changelog entry that names a source path, an internal storage name, an algorithm term or an identifier no caller can meet.
 - **Testing:** the preflight diffs a release-line branch with its line, not main; `PREFLIGHT_CHANGELOG_BASE` sets it.
 - **Testing:** a client gate fails a refusal sentence no caller can show, and a page that stores a failed load without wording it in the reader's language.
-- **Testing:** a standalone gate refuses a public or protected member of a client component, service or directive that no template and no non-spec source reads; the dead ones were removed.
+- **Testing:** a standalone gate refuses a public or protected member of a client component, service or directive that no template or non-spec source reads; the dead ones were removed.
 - **Testing:** the schema-layers panel no longer throws NG0950 when an effects pass runs before its `spaceId` is bound, which failed the client suite at random under load.
 - **Testing:** the local preflight starts the pure test files that took 15 s or more in recent CI runs first, each alone (times in `test-results/file-times.json`).
 - **Testing:** every local preflight run records a `Preflight-Run` with each stage's time and outcome; `node scripts/test-times.mjs --preflight-trend` prints the stage times over runs.

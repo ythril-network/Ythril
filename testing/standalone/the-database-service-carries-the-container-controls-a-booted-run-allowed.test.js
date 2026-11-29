@@ -18,8 +18,8 @@
  * - The entry for `limits` stays (the cpus ceiling is refused by Docker on a smaller host than the default assumed), and it too names its run.
  * - The test stack's database services carry what production carries and what production's reasons did not excuse, and every tmpfs path
  *   production names, so a suite that runs against the test stack runs against the controlled database.
- * - The health check writes no file in the container's own layer: a read-only root would refuse it, and a writable one grows a log file
- *   per run. Neither health check redirects output to a path outside /dev.
+ * - The health check leaves no file behind: mongosh writes a log file per run under $HOME (measured: one more every ten seconds in the
+ *   container's own layer), so each call runs with a HOME of its own that the check removes afterwards.
  *
  * The scope is read from the compose files and the allow list, never a list of services here: a database service added tomorrow is held.
  *
@@ -85,7 +85,7 @@ describe('the database service of docker-compose.yml', () => {
     it(`${name}: a read-only root names every writable mount (the data, config and log volumes, and /tmp)`, () => {
       if (svc.read_only !== true) return;
       const mounts = [...(svc.volumes ?? []).map((v) => String(v).split(':')[1]), ...tmpfsPaths(svc)];
-      for (const path of ['/data/db', '/data/configdb', '/var/log/mongodb', '/tmp']) {
+      for (const path of ['/data/db', '/data/configdb', '/data/mongot', '/var/log/mongodb', '/tmp']) {
         assert.ok(mounts.includes(path), `${name} is read-only and mounts nothing at ${path}: mongod or mongot writes there (mounts: ${mounts})`);
       }
     });
@@ -109,6 +109,14 @@ describe('the test stack\'s database services, held to production', () => {
       });
     }
 
+    it(`${name}: a read-only root names every path mongod and mongot write (a failing run: "unable to create directory at /data/mongot/trash")`, () => {
+      if (svc.read_only !== true) return;
+      const mounts = [...(svc.volumes ?? []).map((v) => String(v).split(':')[1]), ...tmpfsPaths(svc)];
+      for (const path of ['/data/db', '/data/configdb', '/data/mongot', '/tmp']) {
+        assert.ok(mounts.includes(path), `${name} is read-only and mounts nothing at ${path} (mounts: ${mounts})`);
+      }
+    });
+
     it(`${name}: carries every tmpfs path production's database names`, () => {
       for (const [, prod] of production) {
         for (const path of tmpfsPaths(prod)) {
@@ -119,22 +127,36 @@ describe('the test stack\'s database services, held to production', () => {
   }
 });
 
-describe('the health check leaves no file in the container\'s layer', () => {
+describe('the health check leaves no file in the container, whether its root is writable or not', () => {
   const all = [...databases(PRODUCTION), ...databases(TEST)];
-  /** A redirect to a path that is not /dev/..., the shape that writes a file per run. */
-  const writesAFile = (text) => [...String(text).matchAll(/(?:^|[^<>\d&|])(?:\d?>>?|&>>?)\s*([^\s&|;)'"]+)/g)].map((m) => m[1]).filter((p) => !p.startsWith('/dev/') && !p.startsWith('&'));
+  /**
+   * What a health check leaves behind per run: mongosh writes a log file and its history under $HOME, so every call of it must run with
+   * a HOME of its own (`HOME=<dir> mongosh`) and the check must remove that directory (`rm -rf`). Returns what is wrong, empty when sound.
+   */
+  const leavesFiles = (text) => {
+    const t = String(text);
+    const calls = [...t.matchAll(/\bmongosh\b/g)].length;
+    const homed = [...t.matchAll(/\bHOME=\S+\s+mongosh\b/g)].length;
+    const problems = [];
+    if (calls === 0) problems.push('it never calls mongosh, so it does not check the replica set primary');
+    if (homed !== calls) problems.push(`${calls - homed} of ${calls} mongosh call(s) run with the shared HOME, which keeps a log file per run`);
+    if (calls > 0 && !/\brm -rf\b/.test(t)) problems.push('it never removes the home it made');
+    return problems;
+  };
 
   for (const [name, svc] of all) {
-    it(`${name}: the health check redirects output nowhere but /dev`, () => {
+    it(`${name}: every mongosh of the health check has a home of its own, removed afterwards`, () => {
       const test = [].concat(svc.healthcheck?.test ?? []).join(' ');
       assert.ok(test.length > 0, `${name} has no health check`);
-      assert.deepEqual(writesAFile(test), [], `${name}'s health check writes a file on each run`);
+      assert.deepEqual(leavesFiles(test), [], `${name}'s health check leaves a file in the container on each run`);
     });
   }
 
-  it('the matcher sees a redirect to a file and not one to /dev/null', () => {
-    assert.deepEqual(writesAFile('probe >/dev/null 2>&1'), []);
-    assert.deepEqual(writesAFile('probe > /tmp/hc.log'), ['/tmp/hc.log']);
-    assert.deepEqual(writesAFile('probe 2>>/var/log/x'), ['/var/log/x']);
+  it('the matcher flags a shared HOME and a home never removed, and passes the shipped shape', () => {
+    assert.equal(leavesFiles('runner healthcheck && mongosh --quiet --eval x').length, 2);
+    assert.equal(leavesFiles('h=$(mktemp -d); HOME=$h mongosh --eval x; mongosh --eval y; rm -rf $h').length, 1);
+    assert.equal(leavesFiles('h=$(mktemp -d); HOME=$h mongosh --eval x').length, 1);
+    assert.equal(leavesFiles('runner healthcheck').length, 1);
+    assert.deepEqual(leavesFiles('h=$$(mktemp -d) && { HOME="$$h" mongosh --eval x; rc=$$?; rm -rf "$$h"; exit $$rc; }'), []);
   });
 });
