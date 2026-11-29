@@ -38,9 +38,9 @@ const DRAIN_BYTES = 256 * 1024;
 const DRAIN_MS = 1_000;
 /** How late the server answers a refusal in the late case: longer than a sender writing on the clock takes to write 8 MiB (about 512 ms). */
 const LATE_ANSWER_MS = 700;
-/** How long a sender that follows the server waits for a socket that takes nothing, once it has read the refusal, before it reads the answer and stops. */
-const SENDER_STALL_MS = 1_000;
-/** The time bound of the drain in the cases that keep sending: longer than any case waits, so only the byte bound or the sender's own bound ends one. */
+/** The longest a sender that keeps sending may wait for its cut: seconds inside the drain's time bound, which a stalled drain would run to. */
+const NOT_LEFT_WAITING_MS = 5_000;
+/** The time bound of the drain in the cases that keep sending: longer than any case waits, so only the byte bound ends one. */
 const DRAIN_HOLD_MS = 30_000;
 /** The window the pipelining case keeps the drain open for: far longer than the case, so only the sender's end closes the socket. */
 const OPEN_WINDOW_MS = 20_000;
@@ -88,7 +88,9 @@ describe('the admin import reads out a body it refused, at full speed and within
    * The rule: a refused sender that keeps sending is cut by the server after at most the drain's byte bound, and reads its refusal first; it
    * neither waits for ever for the server nor is it left unanswered, whether the server answers at once, late, or has stopped reading
    * (Full run 45657134948: a sender that wrote only when its socket had taken the last piece got no answer in 30 s, because the server read
-   * nothing more and the socket never took the next piece; the sender now gives up writing after `stallMs` and reads the answer).
+   * nothing more and the socket never took the next piece. That was the drain stopping on a socket Node's HTTP server had stopped, never a
+   * server that chose to stop: the drain starts the socket itself now (Q-958, `startReading` in `lingering-close.ts`), and the sender carries
+   * no bound of its own for a server that reads nothing, so a drain that stalls fails the case at its time bound instead of being waited out.)
    *
    * A sender that keeps sending past the drain's byte bound, its refusal answered `answerDelayMs` after it was decided. The sender follows the server
    * (`followServer`): the pieces it has sent are what the server has read and the kernel holds, so a server that answers late, as on a loaded
@@ -114,12 +116,12 @@ describe('the admin import reads out a body it refused, at full speed and within
     try {
       const started = Date.now();
       const flood = floodedSender(url(), {
-        headers: headersOf(), first: '{"facts":[', totalBytes: 64 * MIB, everyMs: 4, readWhileSending: true, followServer: true, stallMs: SENDER_STALL_MS,
+        headers: headersOf(), first: '{"facts":[', totalBytes: 64 * MIB, everyMs: 4, readWhileSending: true, followServer: true,
       });
       const answer = await answeredWithin(flood, 30_000, 'the flooding upload past the drain\'s byte bound to end');
       flood.stop();
-      // Far inside the drain's time bound: the sender's own bound read the answer, not the server's cut.
-      if (stopReading) assert.ok(Date.now() - started < 5 * SENDER_STALL_MS, `the sender waited ${Date.now() - started} ms for a server that had stopped reading`);
+      // Far inside the drain's time bound: the byte bound cut the sender, a drain that stalled would be waited out to the time bound.
+      assert.ok(Date.now() - started < NOT_LEFT_WAITING_MS, `the sender waited ${Date.now() - started} ms for a server that had stopped reading`);
       assert.equal(answer.wroteAll, false, `the drain read all ${answer.sentBytes} bytes of a body past its bound of ${DRAIN_BYTES}`);
       // A server that closes at once cuts the sender too, and before the bound; and the answer it was sent must have been read first.
       assert.equal(answer.status, 413, `the refusal was not read before the cut: ${answer.status} (${answer.error})`);
