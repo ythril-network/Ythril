@@ -55,7 +55,10 @@ describe('every tool that takes lang chooses a language', () => {
   });
 
   it('a graph where the chooser is not reached names the tool', () => {
-    const stripped = { ...index, bodies: new Map([...index.bodies].filter(([k]) => !k.startsWith(`${CHOOSER}:`))) };
+    // Every call into the chooser module resolves to nothing, as if no handler called it.
+    const cut = (k) => (typeof k === 'string' && k.startsWith(`${CHOOSER}:`) ? undefined : k);
+    const stripped = { ...index, resolve: (f, n) => cut(index.resolve(f, n)), resolveMember: (f, o, p) => cut(index.resolveMember(f, o, p)) };
+    assert.deepEqual(unchosen(index, ['filter']), [], 'fixture check: filter reaches the chooser before the cut');
     assert.ok(unchosen(stripped, ['filter']).length === 1, 'the gate passed with the chooser removed');
   });
 });
