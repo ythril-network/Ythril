@@ -16,6 +16,7 @@ import type { ParsedSpaceMeta } from './body-schemas.js';
 import { META_VERSION_CAP } from './_shared.js';
 import { keepVariationSnapshots } from './schema-snapshot-store.js';
 import { sweepAfterMetaWrite } from '../brain/suppression-sweep.js';
+import { announceSpaceMetaStored } from './meta-stored-listeners.js';
 import { assertSchemaWritable } from './schema-write-gate.js';
 
 /**
@@ -207,13 +208,9 @@ export function updateSpace(
    * awaited, and coalesced per space (`sweepAfterMetaWrite`).
    */
   if (updates.meta !== undefined) sweepAfterMetaWrite(spaceId, space.meta);
-  // A new usual unit or mark restamps the converted quantities (Q-992), here for the same reason: no meta write skips it. Not awaited; the pass
-  // never throws, and a space whose marks did not change costs a config read.
-  // Imported when first needed: the sweep reads the config and the walk helpers, which import back into this module (a runtime cycle).
-  if (updates.meta !== undefined) {
-    void import('../brain/converted-sweep.js').then(sweep => sweep.restampConvertedIfStale(spaceId),
-      (err: unknown) => log.error(`The converted-value sweep could not be loaded, so space '${peerText(spaceId)}' was not restamped: ${peerText(err)}`));
-  }
+  // A new usual unit or mark restamps the converted quantities (Q-992), here for the same reason: no meta write skips it. Announced, not called:
+  // the sweep registers itself at the wiring (`bootstrap.ts`), so this writer imports none of what it reads and stays out of its import cycle.
+  if (updates.meta !== undefined) announceSpaceMetaStored(spaceId);
   return space;
 }
 

@@ -48,16 +48,43 @@ export interface SpaceBackfillResult {
   readonly stop: boolean;
 }
 
+/**
+ * The units of one pass, inside a walk callback of `p.spaceId`: each unit isolated, the marker recorded only when every unit finished.
+ * Answers whether the pass finished and how many rows it changed.
+ */
+async function runPass<U>(p: SpaceBackfill<U>): Promise<{ finished: boolean; changed: number }> {
+  let changed = 0;
+  const { failed } = await eachUnit(p.units, async (unit) => { changed += await p.unit(unit); }, p.label);
+  if (failed.length > 0) return { finished: false, changed };   // a unit is still owed: the marker waits, and the next attempt finishes it
+  if (!(await p.markDone())) return { finished: false, changed };
+  p.onFinished?.(changed);
+  return { finished: true, changed };
+}
+
 /** Run the pass of `p` on its space; never throws. */
 export async function backfillSpaceOnce<U>(p: SpaceBackfill<U>): Promise<SpaceBackfillResult> {
+  let done = { finished: false, changed: 0 };
+  const walk = await eachSpace(p.step, [p.spaceId], async () => { done = await runPass(p); }, p.when !== undefined ? { when: p.when } : undefined);
+  return { finished: done.finished, changed: done.changed, stop: walk.storeDown === true || walk.stalled === true };
+}
+
+/**
+ * The pass of each of `spaceIds`, as ONE walk over all of them: a space's failure is the space's, a store that stopped answering ends the walk
+ * (`stop`), and `planOf` answers what to do for a space or `undefined` for one that owes nothing. It is {@link backfillSpaceOnce} for a caller
+ * that has many spaces to look at (the boot, a restore's members), so that caller never writes the loop over the spaces by hand.
+ */
+export async function backfillSpacesOnce<U>(
+  step: string, spaceIds: readonly string[], planOf: (spaceId: string) => Omit<SpaceBackfill<U>, 'step' | 'spaceId'> | undefined,
+  opts?: { when?: string },
+): Promise<{ finished: number; changed: number; stop: boolean }> {
+  let finished = 0;
   let changed = 0;
-  let finished = false;
-  const walk = await eachSpace(p.step, [p.spaceId], async () => {
-    const { failed } = await eachUnit(p.units, async (unit) => { changed += await p.unit(unit); }, p.label);
-    if (failed.length > 0) return;   // a unit is still owed: the marker waits, and the next attempt finishes it
-    if (!(await p.markDone())) return;
-    finished = true;
-    p.onFinished?.(changed);
-  }, p.when !== undefined ? { when: p.when } : undefined);
+  const walk = await eachSpace(step, spaceIds, async (spaceId) => {
+    const plan = planOf(spaceId);
+    if (!plan) return;
+    const done = await runPass({ ...plan, step, spaceId });
+    changed += done.changed;
+    if (done.finished) finished++;
+  }, opts?.when !== undefined ? { when: opts.when } : undefined);
   return { finished, changed, stop: walk.storeDown === true || walk.stalled === true };
 }
