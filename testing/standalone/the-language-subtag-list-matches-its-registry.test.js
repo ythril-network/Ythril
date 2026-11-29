@@ -20,6 +20,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { trackedSources } from './_sources.mjs';
 
 const ROOT = process.cwd();
 const REGISTRY = join(ROOT, 'scripts/data/language-subtag-registry.txt');
@@ -27,8 +28,11 @@ const MODULE = join(ROOT, 'schema/src/language-subtags.ts');
 const lf = text => text.replace(/\r\n?/g, '\n');
 
 describe('the language subtag list matches its registry', () => {
-  it('the registry text is committed and is the IANA registry', () => {
-    assert.ok(existsSync(REGISTRY), 'scripts/data/language-subtag-registry.txt is missing');
+  it('the registry text is tracked by git, not only on disk, and is the IANA registry', () => {
+    // Asked of git, not the filesystem: `*.txt` is ignored by a catch-all rule, so a file left untracked passes an existsSync here
+    // and fails in every clone (the first build of this list did exactly that).
+    assert.ok(trackedSources(['scripts/data'], { ext: null, floor: 1, untracked: false }).includes('scripts/data/language-subtag-registry.txt'),
+      'scripts/data/language-subtag-registry.txt is not tracked by git');
     assert.match(readFileSync(REGISTRY, 'utf8'), /^File-Date: \d{4}-\d{2}-\d{2}\r?\n%%\r?\n/);
   });
 

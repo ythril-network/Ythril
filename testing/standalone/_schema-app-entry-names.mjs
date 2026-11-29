@@ -27,6 +27,9 @@ export const APP_VALUES = [
   'withSchemaLibrary',
   // Q-748 (bundle-269 slice A): the RDF names.
   'IriZ', 'NamespaceIriZ', 'BaseIriZ', 'PrefixZ', 'RESERVED_PREFIXES', 'IRI_MAX', 'RDF_BASE_EPOCH_MAX', 'RDF_ADOPTED_EPOCH_MAX', 'iriSegment', 'iriFragment',
+  // Q-989: the language-tag reader and the companion-key naming rule (also the ./companions entry).
+  'LANGUAGE_TAG_MAX', 'LanguageTagRefused', 'readLanguageTag', 'canonicalLanguageTag', 'companionOf', 'companionKey', 'companionsOf',
+  'declaredCompanionClashes', 'LANGUAGE_SUBTAGS',
 ];
 
 /**
@@ -49,4 +52,7 @@ export const APP_TYPES = [
   'ViewField', 'ViewKind', 'WrongKindLibraryRef',
   // Q-748 (bundle-269 slice A).
   'RdfSetting', 'RdfBaseConflict',
+  // Q-989.
+  'LanguageTag', 'LanguageTagRefusal', 'LanguageTagRefusalReason', 'Companion', 'CompanionCode', 'CompanionIssue', 'PropertyCompanions',
+  'RecordCompanions',
 ];

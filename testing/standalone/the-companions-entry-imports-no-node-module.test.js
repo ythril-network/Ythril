@@ -1,5 +1,5 @@
 /**
- * The schema package's `./companions` entry (`@ythril-network/schema/companions`: the language-tag reader, the companion-key rule and
+ * The schema package's `./companions` entry (the language-tag reader, the companion-key rule and
  * the subtag list) imports no Node built-in and no `zod`, through its whole import graph (Q-989).
  *
  * ## The defect this prevents

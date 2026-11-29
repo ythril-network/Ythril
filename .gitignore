@@ -77,6 +77,8 @@ npm-debug.log*
 !**/requirements.txt
 # ...nor a test fixture written as text (the skip-check logs): a fixture a clone lacks fails CI on ENOENT.
 !testing/**/_fixtures/**/*.txt
+# ...nor the IANA registry text a generated list is built from and tested against (Q-989): a clone without it fails that test.
+!scripts/data/*.txt
 
 # TypeScript build info
 *.tsbuildinfo

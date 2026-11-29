@@ -1739,6 +1739,17 @@ Reserved Font Name in the upstream licence, and the files are shipped unmodified
 License: MIT
 Copyright (c) 2021 Phosphor Icons contributors
 
+### Vendored: IANA Language Subtag Registry (data, File-Date 2026-11-18; the list in schema/src/language-subtags.ts)
+
+License: CC0 1.0 (public-domain dedication; no notice is required, this entry records the provenance)
+Source: https://www.iana.org/assignments/language-subtag-registry
+
+The schema package's language-tag reader checks a tag against a list generated from this registry; the registry text it is
+generated from is kept at `scripts/data/language-subtag-registry.txt` (not shipped). IANA and IETF, joint statement of
+10 November 2021 (https://www.iana.org/help/licensing-terms): "IANA and IETF intend that the Protocol Registries may be freely
+used by any party for any purpose", and "any applicable rights that they may have in the Protocol Registries are subject to the
+Creative Commons CC0 1.0 dedication".
+
 ### @vladmandic/human
 
 License: MIT
