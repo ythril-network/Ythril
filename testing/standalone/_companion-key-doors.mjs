@@ -26,6 +26,8 @@ export const COLLECTION = Object.freeze({ entity: 'entities', edge: 'edges', fac
 /** The marking type (or edge label) per kind, and an open entity type the edge ends use. */
 export const MARKED = Object.freeze({ entity: 'product', edge: 'ships', fact: 'spec', chrono: 'delivery' });
 const OPEN_ENTITY = 'thing';
+/** An entity type whose quantity `weight` has a default (1, in its usual unit kg). */
+export const DEFAULTED = 'crate';
 const T0 = '2026-10-01T00:00:00.000Z';
 
 /** The marked properties, and a declared `note` so a type is a closed list (keys are judged in warn and strict). */
@@ -42,7 +44,7 @@ const meta = (validationMode) => ({
   validationMode,
   suppressEmbeddings: true,
   typeSchemas: {
-    entity: { [MARKED.entity]: typeOf(), [OPEN_ENTITY]: {} },
+    entity: { [MARKED.entity]: typeOf(), [OPEN_ENTITY]: {}, [DEFAULTED]: { propertySchemas: { weight: { type: 'number', carries: { kind: 'quantity', unit: 'kg' }, default: 1 } } } },
     edge: { [MARKED.edge]: typeOf() },
     fact: { [MARKED.fact]: typeOf() },
     chrono: { [MARKED.chrono]: typeOf() },
