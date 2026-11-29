@@ -2879,6 +2879,7 @@
   "violation.code.reference_not_found.many": "wskazuje {{count}} rekordów, których nie ma w przestrzeni „{{space}}”: {{ids}}",
   "violation.code.reference_not_found.other": "wskazuje {{count}} rekordu, którego nie ma w przestrzeni „{{space}}”: {{ids}}",
   "violation.code.conversion_error": "konwersja nie powiodła się ({{errorKind}})",
+  "violation.code.unit_not_convertible": "jednostki \"{{unit}}\" właściwości {{property}} nie można przeliczyć na {{usualUnit}}",
   "violation.valueType.string": "tekstem",
   "violation.valueType.number": "liczbą",
   "violation.valueType.boolean": "wartością logiczną",

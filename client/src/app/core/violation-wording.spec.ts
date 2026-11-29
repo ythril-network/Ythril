@@ -48,6 +48,7 @@ const SAMPLES: Record<string, { params: Record<string, unknown>; reason: string 
   link_target_removed: { params: { entityId: 'e-1' }, reason: "link_target_removed: the entity 'e-1' was deleted while this record was written, so the link to it was not kept; the record itself is written." },
   reference_not_found: { params: { refField: 'to', refKind: 'entity', space: 'customers', ids: ['e-1', 'e-2'] }, reason: "`to` references 2 entity IDs that do not exist in space 'customers': \"e-1\", \"e-2\". Create the record first, then link it — the write was refused rather than stored with a dead link." },
   conversion_error: { params: { errorKind: 'TypeError' }, reason: 'TypeError' },
+  unit_not_convertible: { params: { property: 'weight', unit: 'm', usualUnit: 'kg' }, reason: 'weight@unit "m" does not convert to kg' },
 };
 
 const row = (code: string, over: Partial<{ params: unknown; reason: string }> = {}) =>

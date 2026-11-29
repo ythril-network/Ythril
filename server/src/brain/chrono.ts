@@ -18,6 +18,7 @@ import { datePassedPolicy, typesWhereDatePassedMeansNothing } from './chrono-dat
 import { applyExpiryToUpdate } from './ttl.js';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp } from '../spaces/schema-stamp.js';
+import { convertedOpOfUpdate, foldConvertedOp } from './converted-values.js';
 import { classifyChronoUpsertAgainst, recordAfterPatch, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { mergePropertiesOrKeep } from './merge-fields.js';
 import { reflectDeleteFields, DELETABLE_FIELDS } from './delete-fields.js';
@@ -179,6 +180,8 @@ export async function updateChrono(
 
   applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
     { collection: 'chrono', existing: existing as unknown as Record<string, unknown> }); // F10
+  // The converted quantities (Q-992) of the record the check validated, from the same pair, in the same write.
+  foldConvertedOp(convertedOpOfUpdate(write, 'chrono', existing, $set, $unset), $set, $unset);
   // Lost-update detection, identical to `updateFact` and for the same reason: `returnDocument: "before"`
   // hands back the record as it was at WRITE time, so comparing its seq with the one read at the top of this
   // function is exactly the test for another writer landing in the window. Observation only — no write that

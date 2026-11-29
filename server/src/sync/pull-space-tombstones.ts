@@ -18,6 +18,7 @@
  * (`no-new-god-files`), which is the other reason the sequence lives here.
  */
 import { stampDeliveriesOnce } from './delivered-by-backfill.js';
+import { restampConvertedIfStale } from '../brain/converted-sweep.js';
 import { pullTombstones } from './tombstone-transfer.js';
 import { rereadUpstreamTombstones } from './tombstone-reread.js';
 import type { NetworkMember } from '../config/types.js';
@@ -36,6 +37,8 @@ export async function pullSpaceTombstones(opts: {
 }): Promise<Awaited<ReturnType<typeof pullTombstones>>> {
   const { member, spaceId, remoteSpaceId, networkId, since, requestInit, turn } = opts;
   await stampDeliveriesOnce(spaceId);
+  // A layer that arrived by sync may have marked a quantity or changed its usual unit: restamp the space's converted values (Q-992), local only.
+  await restampConvertedIfStale(spaceId);
   const outcome = await pullTombstones({ member, spaceId, remoteSpaceId, networkId, since, requestInit, turn });
   await rereadUpstreamTombstones({ member, spaceId, remoteSpaceId, networkId, requestInit, ordinary: { since, outcome }, turn });
   return outcome;

@@ -725,6 +725,7 @@ rules. The list is `SCHEMA_VIOLATION_CODES` in
 | `link_target_removed` | `entityId` | Ythril: a warning, the linked entity was deleted meanwhile | `link_target_removed: the entity '…' was deleted while this record was written, …` |
 | `reference_not_found` | `refField`, `refKind`, `space`, `ids` | Ythril: with `strictLinkage`, an edge end names nothing | ``` `from` references 1 entity ID that does not exist in space 'qa': "…". … ``` |
 | `conversion_error` | `errorKind` | Ythril: only on an unconverted item | `TypeError` |
+| `unit_not_convertible` | `property`, `unit`, `usualUnit` | UCUM: listed by the [schema dry run](06g-languages-and-quantities.md) where a quantity's unit has no value in its usual unit | `weight@unit "m" does not convert to kg` |
 
 `cause` is one of `engine_unavailable`, `type_mismatch`, `evaluation_error`, `not_boolean`; `bound` one of
 `characters`, `list`, `map`, `depth`; `end` is `from` or `to`; `comparison` is `>=` or `<=`. The row's place follows

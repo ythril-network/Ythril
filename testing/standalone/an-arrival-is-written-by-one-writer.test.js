@@ -148,6 +148,9 @@ const EXEMPT = {
   'server/src/spaces/_shared.ts:repairStaleSpaceIdsReporting':
     'space creation reached from membership gossip repairs a stale spaceId on records already stored; it stores '
     + 'no arriving document',
+  'server/src/brain/converted-sweep.ts:restampReadRows':
+    'the converted-value sweep (Q-992), run by the sync cycle and a meta write: `_converted` alone, a local-only field on rows already held, '
+    + 'filtered by the seq read; it stores no arriving document',
   'server/src/sync/delivered-by-backfill.ts:stampCollection':
     'the one-time stamp of who delivered the rows stored before `deliveredBy` existed (bundle-51), run by the sync cycle: it '
     + 'writes a local-only field on rows already held and stores no arriving document',

@@ -54,6 +54,7 @@ import { initSpace } from '../spaces/lifecycle.js';
 import { assertUniqueIndexesStand } from '../spaces/space-indexes.js';
 import { reconcileSpaceSearchIndexes } from '../spaces/search-index-presence.js';
 import { restartLeakedRowScans } from '../files/leaked-rows-repair.js';
+import { forgetConvertedKeys } from '../brain/converted-sweep.js';
 import { restartAbsentBytesSweeps } from '../files/absent-bytes-sweep.js';
 import {
   defineSpaceActBody, defineSpaceActSetHooks, registerSpaceActSet, runSpaceAct, instanceWideActStanding, spaceActSetOf, spaceActKnob,
@@ -216,6 +217,8 @@ function onRestoreEnd(set: Readonly<SpaceActSet>): void {
   wholeBackupChecks.delete(set.id);
   reportDatabaseReplaced();
   restartLeakedRowScans(Object.keys(set.members));
+  // The raw load lands rows without their converted quantities (Q-992): the next pass of each space restamps them.
+  forgetConvertedKeys(Object.keys(set.members));
   // Every record now there waits the longest window for its bytes, and no stamp from before the restore ages it (Q-337).
   // No door answers here, so a store failure is said; the restore stands, and `filesRestoredAt` already holds every row to the longest window.
   restartAbsentBytesSweeps(Object.keys(set.members))

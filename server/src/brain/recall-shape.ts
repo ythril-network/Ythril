@@ -20,7 +20,7 @@
  * `recall.ts` re-exports every name, so no importer changed.
  */
 import type { RecallResult, RecallKnowledgeType } from './recall-types.js';
-import { WRITE_GUARD_FIELDS, POSITION_FIELDS, WRITTEN_HERE, BYTES_ABSENT_SINCE } from '../sync/local-only-fields.js';
+import { WRITE_GUARD_FIELDS, POSITION_FIELDS, WRITTEN_HERE, BYTES_ABSENT_SINCE, CONVERTED } from '../sync/local-only-fields.js';
 
 /**
  * The fields a recall result carries for the SYSTEM rather than for the caller.
@@ -105,7 +105,12 @@ export const RECALL_RANKING_DIAGNOSTICS = ['lexicalScore', 'fusedScore', 'vector
  *    so no caller can hand `pos` to an answer by forgetting a line.
  *  - **Disjoint from {@link NEVER_RETURNED_FIELDS}** (`an-order-only-field-orders-and-is-never-returned-db` holds it).
  */
-export const ORDER_ONLY_FIELDS: readonly string[] = ['pos'];
+export const ORDER_ONLY_FIELDS: readonly string[] = [
+  'pos',
+  // A typed record's quantities in their usual units (Q-992, `sync/local-only-fields.ts` CONVERTED_FIELDS): what a filter, a sort or a min/max
+  // rule compares, in THIS instance's unit by THIS instance's table, so no answer hands it to a caller who would read another member's number.
+  CONVERTED,
+];
 
 /**
  * Stripped always, restorable by nothing — deliberately NOT part of `RECALL_DIAGNOSTIC_FIELDS`.

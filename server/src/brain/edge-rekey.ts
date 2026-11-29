@@ -52,8 +52,19 @@ import { withoutVector } from './read-projection.js';
 import type { EdgeDoc } from '../config/types.js';
 import { removeWithTombstones, stampTombstones } from './tombstones.js';
 import { spaceCollection } from '../db/space-collection.js';
-import { rekeyedRow, FUNCTIONAL_GUARD } from '../sync/local-only-fields.js';
+import { rekeyedRow, FUNCTIONAL_GUARD, CONVERTED } from '../sync/local-only-fields.js';
 import { admitSpaceWrite, assertSpaceTakesWrites } from '../spaces/space-write-gate.js';
+
+/**
+ * The converted quantities (Q-992) a re-keyed edge carries: the caller's own value (a relabel states its new label's in `alsoSet`, from the
+ * pair its check used), else the stored one while the label is unchanged (a move of the ends changes no type), else none — `rekeyedRow`
+ * drops every other, so a moved row never keeps a value read by its old label.
+ */
+function convertedCarried(existing: object, alsoSet: Readonly<Record<string, unknown>>, label: string): Record<string, unknown> {
+  if (CONVERTED in alsoSet) return { [CONVERTED]: alsoSet[CONVERTED] };
+  const stored = existing as Readonly<Record<string, unknown>>;
+  return stored['label'] === label && CONVERTED in stored ? { [CONVERTED]: stored[CONVERTED] } : {};
+}
 
 /**
  * The result of a re-key. `null` where the identity did not change, so a caller can fall through to its
@@ -292,7 +303,7 @@ export async function rekeyEdges(
         // `rekeyedRow`: a row under a NEW id is a record written here, so it is stamped as nobody's delivery — the
         // upstream that delivered the OLD row has no claim on what this instance made of it (`sync/local-only-fields.ts`) — and it carries
         // none of the old row's position: the landing's own (`patches[i]`: version, position, written here) is the patch.
-        const doc = rekeyedRow({ ...existing, ...alsoSet }, { _id: newId, from, to, label, updatedAt: now, ...patches[i]! }) as unknown as EdgeDoc;
+        const doc = rekeyedRow({ ...existing, ...alsoSet }, { _id: newId, from, to, label, updatedAt: now, ...convertedCarried(existing, alsoSet, label), ...patches[i]! }) as unknown as EdgeDoc;
         // The write guard (`Q-439`), AFTER the drop `rekeyedRow` made: the OLD marker named the old `(from, label)` and is gone, and
         // a move onto a label that is functional in a strict space is stamped for its NEW one. Never through `alsoSet`, which the
         // drop would erase too. A merge passes no guard: it reports a functional breach and must never fail on the guard.

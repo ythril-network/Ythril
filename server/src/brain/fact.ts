@@ -15,6 +15,7 @@ import { parseLimit, parseSkip } from '../util/pagination.js';
 import { toMongoSort, LANDING_ORDER, type SortSpec } from './list-sort.js';
 import { applyExpiryToUpdate } from './ttl.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp } from '../spaces/schema-stamp.js';
+import { convertedOpOfUpdate, foldConvertedOp } from './converted-values.js';
 import { classifyFactUpsertAgainst, recordAfterPatch, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { applyDeleteFields, reflectDeleteFields, DELETABLE_FIELDS } from './delete-fields.js';
 import { mergePropertiesOrKeep } from './merge-fields.js';
@@ -205,6 +206,8 @@ export async function updateFact(
 
   applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
     { collection: 'fact', existing: existing as unknown as Record<string, unknown> }); // F10
+  // The converted quantities (Q-992) of the record the check validated, from the same pair, in the same write.
+  foldConvertedOp(convertedOpOfUpdate(write, 'fact', existing, $set, $unset), $set, $unset);
   // findOneAndUpdate, not updateOne, so the PRE-image comes back in the same round trip.
   //
   // The update itself is unchanged — same filter, same operators, same result — but the returned document is

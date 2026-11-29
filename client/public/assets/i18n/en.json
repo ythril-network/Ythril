@@ -2879,6 +2879,7 @@
   "violation.code.reference_not_found.many": "names {{count}} records that are not in space '{{space}}': {{ids}}",
   "violation.code.reference_not_found.other": "names {{count}} records that are not in space '{{space}}': {{ids}}",
   "violation.code.conversion_error": "the conversion failed ({{errorKind}})",
+  "violation.code.unit_not_convertible": "the unit \"{{unit}}\" of {{property}} cannot be converted to {{usualUnit}}",
   "violation.valueType.string": "text",
   "violation.valueType.number": "a number",
   "violation.valueType.boolean": "true or false",

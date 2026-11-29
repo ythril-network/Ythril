@@ -159,7 +159,8 @@ describe('the vector never leaves the database', () => {
     // instance's network, so no read returns it either. Written out, not derived — a derivation would assert the list equals itself.
     // And the write guard (`Q-439`): this instance's lock on an edge's subject, withheld from every answer.
     // bundle-70 (Q-337): `bytesAbsentSince`, the absent-bytes sweep's local stamp, is withheld from every answer too.
-    assert.deepEqual(NEVER_RETURNED_PROJECTION, { embedding: 0, deliveredBy: 0, _functionalGuard: 0, posAtSeq: 0, writtenHere: 0, bytesAbsentSince: 0, pos: 0 });
+    // Q-992: `_converted`, a typed record's quantities in this instance's usual units, is order-only like `pos`.
+    assert.deepEqual(NEVER_RETURNED_PROJECTION, { embedding: 0, deliveredBy: 0, _functionalGuard: 0, posAtSeq: 0, writtenHere: 0, bytesAbsentSince: 0, pos: 0, _converted: 0 });
   });
 
   it('an EXCLUSION projection, so a new record field is never silently absent from the API', () => {

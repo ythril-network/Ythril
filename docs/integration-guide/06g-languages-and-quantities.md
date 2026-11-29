@@ -47,6 +47,20 @@ and for a quantity `ythril:usualUnit` with its UCUM code. A schema import reads 
 keeps its marks. A quantity without its unit, or in a unit that is no UCUM code, is not read: the import names those statements as not
 taken (`unreadable-value`) and the property comes back unmarked.
 
+## Each quantity in its usual unit
+
+Each instance keeps every quantity of a typed record converted to its type's usual unit, by its own UCUM table, in a local field
+`_converted` (`{ "weight": 0.3 }` for `weight: 300` with `weight@unit: "g"` and usual unit `kg`). No unit means the value is in the usual
+unit already; a value that is not a number, or a unit that does not convert, gets no entry. Every write that changes a record's properties
+or type sets it in the same write, an arriving record gets this instance's own, and the instance restamps a space by itself when its marks
+or the table change (at start, in each sync cycle, after a schema save, after a restore). The field is local: it is never sent to a peer,
+never in a backup, never in the space hash, and no answer returns it; a filter that names it is refused. Two members whose usual units
+differ hold different values and agree on everything they sync.
+
+The stored-data schema check (MCP `schema_validate`, `POST /api/spaces/:id/validate-schema`) lists each quantity whose unit has no
+value in its usual unit as a row `unit_not_convertible` (`weight@unit "m" does not convert to kg`, params `property`, `unit`,
+`usualUnit`).
+
 ## Members on an older release
 
 A member below 6.6.0 keeps a schema carrying `carries` without the mark and names it as a field it does not know. A schema write that

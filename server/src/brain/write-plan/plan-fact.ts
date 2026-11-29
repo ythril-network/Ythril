@@ -11,6 +11,7 @@ import { derivedFieldsForWrite } from '../derived-text-on-write.js';
 import { stampExpiryOnCreate, applyExpiryToUpdate } from '../ttl.js';
 import { applyPropertyDefaults } from '../../spaces/schema-validation.js';
 import { readMetaForWrite, stampOp, stampSetOf, stampUnsetOf } from '../../spaces/schema-stamp.js';
+import { convertedOp, foldConvertedOp } from '../converted-values.js';
 import { classifyFactUpsertAgainst, recordAfterPatch, SchemaViolationError, type UpdateValidation } from '../write-validation.js';
 import { mergeTags, mergeProperties } from '../merge-fields.js';
 import { type SimilarMatch } from '../recall.js';
@@ -137,6 +138,8 @@ export async function planFact(spaceId: string, input: FactInput, view: ReadSet,
     const $unset: Record<string, unknown> = { ...folded.unset, ...derived.unset, ...stampUnsetOf(stamp) };
     applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
       { collection: 'fact', existing: existing as unknown as Record<string, unknown> });
+    // The converted quantities (Q-992) of the fact this converge leaves, from the pair the stamp came from.
+    foldConvertedOp(convertedOp(write, 'fact', convergeResult(existing, $set, $unset)), $set, $unset);
     const result = convergeResult(existing, $set, $unset);
     view.noteWritten('fact', result as unknown as { _id: string }, false);
     return {

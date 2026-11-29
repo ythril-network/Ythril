@@ -307,6 +307,12 @@ export interface SpaceConfig extends SpaceSchemaLayering {
    */
   deliveredByBackfilled?: boolean;
   /**
+   * The key this space's converted quantities (`_converted`, Q-992) were last restamped by (`brain/converted-sweep.ts`): the hash of the UCUM
+   * table's version and the space's quantity marks. Local bookkeeping about THIS disk like `deliveredByBackfilled`, never governed, synced or
+   * settable through the space API. Absent or different from the key now: the sweep is owed. A restore clears it (`forgetConvertedKeys`).
+   */
+  convertedKey?: string;
+  /**
    * Where the leaked-rows repair has got to in this space (`files/leaked-rows-repair.ts`, Q-465): its cursor while a scan is running and
    * the time the last scan finished, which a scan waits a day from. Local bookkeeping about THIS disk like `deliveredByBackfilled` — never
    * governed, synced, exported or restored, and it lives on the space's config entry and not on its meta (the meta replicates; this is
