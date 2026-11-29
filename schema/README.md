@@ -273,7 +273,8 @@ refuses to load (`UcumTableRefused`). A conversion is exact and is rounded once,
 
 Ythril converts a unit with an annotation (`{EUR}`, `kg{total}`), an arbitrary unit (`[IU]`) and a logarithmic unit (`[pH]`)
 only to the identical code; that is Ythril's comparison rule, and every refusal says so. A code is at most `UCUM_CODE_MAX`
-characters. `ucumConvert` throws `UcumRefused` with the refusal; `ucumComparable` and `readUcum` answer it.
+characters and its value at most 4096 bits in numerator and in denominator (a code beyond that is refused as `magnitude`), so no code stalls
+a write. `ucumConvert` throws `UcumRefused` with the refusal; `ucumComparable` and `readUcum` answer it.
 
 The `@ythril-network/schema/units` entry carries the same names but `defaultUcumTable`, and imports no Node module and no zod, so
 a browser app can use it: it loads no table itself, so read the shipped file's text with `readUcumTable` and pass the table as the
@@ -303,7 +304,7 @@ last argument of each call.
 | `readLanguageTag`, `canonicalLanguageTag`, `LanguageTagRefused`, `LANGUAGE_TAG_MAX`, `LANGUAGE_SUBTAGS`, `LanguageTag`, `LanguageTagRefusal`, `LanguageTagRefusalReason` | language tags (also in `./companions`, see [Companion keys and language tags](#companion-keys-and-language-tags)): read a tag, or throw on a bad one, the error thrown, the longest tag read, the IANA subtag list with its `fileDate`, a tag, a refusal and its reasons |
 | `companionOf`, `companionKey`, `companionsOf`, `declaredCompanionClashes`, `Companion`, `CompanionCode`, `CompanionIssue`, `PropertyCompanions`, `RecordCompanions` | companion keys (also in `./companions`): what one key means, the one writer of a key, a record's companions and what breaks the rule, the declared properties a companion key would shadow, and their types |
 | `ucumConvert`, `ucumComparable`, `readUcum`, `suggestUcum`, `ucumRefusalSentence`, `UcumRefused`, `UCUM_CODE_MAX` | units (also in `./units`, see [Units (UCUM)](#units-ucum)): a value in another unit, whether two units compare, one code read, at most three codes a mistyped unit may mean, the one wording of a refusal, the error thrown, the longest code read |
-| `readUcumTable`, `defaultUcumTable`, `UcumTableRefused`, `UCUM_TABLE_SOURCE`, `UCUM_TABLE_VERSION` | the UCUM table: read its text, the shipped one (main entry only), the error for a table cut short or of another version, the official file's version, date and sha256, and the version a table must have |
+| `readUcumTable`, `defaultUcumTable`, `loadedUcumTable`, `UcumTableRefused`, `UCUM_TABLE_SOURCE`, `UCUM_TABLE_VERSION` | the UCUM table: read its text (with the checksum it was read under, when known), the shipped one (main entry only), the table a call with none passed uses or the reason it cannot load (main entry only), the error for a table cut short or of another version, the official file's version, date and sha256, and the version a table must have |
 | `UcumTable`, `UcumUnit`, `UcumKind`, `UcumRational`, `UcumRefusal`, `UcumRefusalReason` | their types: a loaded table, a unit read, how it compares, an exact magnitude, a refusal and its reasons |
 
 The entry's names are a fixed list, held by a test in the Ythril repository: a new export is a decision, not a side effect.

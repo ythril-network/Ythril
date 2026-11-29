@@ -21,7 +21,9 @@
  *   logarithmic unit (`[pH]`, `B[SPL]`) compare only with the identical code, in `ucumConvert` and `ucumComparable` both. That is
  *   Ythril's comparison rule, not UCUM's meaning (UCUM reads an annotation as unity), and every sentence says so.
  * - **A code that stalls a write**: at most `UCUM_CODE_MAX` characters, an exponent of at most 24 (308 on `10*` and `10^`),
- *   parentheses at most 8 deep, at most 16 units in one code, all checked before any arithmetic. A parse is memoised per table.
+ *   parentheses at most 8 deep, at most 16 units in one code, and a magnitude of at most `MAGNITUDE_BITS_MAX` bits in numerator and in
+ *   denominator, each sized before the arithmetic it bounds (`[pi]24` nine times is 62 characters and seconds of BigInt work otherwise).
+ *   A parse is memoised per table.
  *
  * Every refusal's sentence comes from `ucumRefusalSentence`, the one renderer.
  */
@@ -43,6 +45,8 @@ const EXPONENT_MAX = 24;
 const POWER_OF_TEN_MAX = 308;
 const DEPTH_MAX = 8;
 const COMPONENTS_MAX = 16;
+/** The most bits the numerator or the denominator of a code's magnitude may hold (`10*308` is 1 024; a real unit is far below). */
+export const MAGNITUDE_BITS_MAX = 4096;
 const EXPONENT_DIGITS_MAX = 3;
 const MEMO_MAX = 1024;
 const SUGGESTIONS_MAX = 3;
@@ -64,12 +68,14 @@ export interface UcumUnit {
 /** A loaded table. Its contents are read through the functions of this module. */
 export interface UcumTable {
   readonly version: string;
+  /** The sha256 of the bytes the table was read from, when its loader checked them (the shipped table always does): what a stored value names the table by. */
+  readonly sha256?: string;
   readonly prefixCount: number;
   readonly baseUnits: readonly string[];
   readonly unitCount: number;
 }
 export type UcumRefusalReason =
-  | 'unknown' | 'too_long' | 'exponent' | 'depth' | 'components' | 'special_alone'
+  | 'unknown' | 'too_long' | 'exponent' | 'magnitude' | 'depth' | 'components' | 'special_alone'
   | 'annotated' | 'arbitrary' | 'logarithmic' | 'dimension';
 /** Why a code is not read, or two codes do not compare, with the facts its sentence is rendered from. */
 export interface UcumRefusal {
@@ -137,6 +143,8 @@ export function ucumRefusalSentence(r: Omit<UcumRefusal, 'sentence' | 'refused'>
       return `"${from}" is not read: a UCUM code is at most ${UCUM_CODE_MAX} characters, and this one has ${r.from.length}.`;
     case 'exponent':
       return `"${from}" is not read: Ythril reads an exponent of at most ${EXPONENT_MAX}, and a power of ten (10* or 10^) of at most ${POWER_OF_TEN_MAX}.`;
+    case 'magnitude':
+      return `"${from}" is not read: its value is too large or too fine for Ythril to compare (more than ${MAGNITUDE_BITS_MAX} bits).`;
     case 'depth':
       return `"${from}" is not read: Ythril reads parentheses nested at most ${DEPTH_MAX} deep.`;
     case 'components':
@@ -194,6 +202,26 @@ function pow(a: R, e: number): R {
   let n = 1n, d = 1n;
   for (let i = 0; i < Math.abs(e); i++) { n *= base.n; d *= base.d; }
   return rat(n, d);
+}
+/** A product is sized before it is computed against this many times the bound (the reduced result is checked against the bound itself). */
+const WORK_FACTOR = 2;
+/** {@link pow} of a magnitude, sized before it is computed: the result is `base^|e|`, so its bits are known from the base's. @throws ParseFail `magnitude` */
+function powBounded(a: R, e: number): R {
+  if (Math.max(bitLength(a.n), bitLength(a.d)) * Math.abs(e) > MAGNITUDE_BITS_MAX) throw new ParseFail('magnitude');
+  return pow(a, e);
+}
+/**
+ * A product or quotient of two magnitudes inside the bound: the work is sized first and the reduced result checked after, so no code makes
+ * the arithmetic run on numbers past it. A quotient by a magnitude of zero (`g/0.g`) is no unit. @throws ParseFail `magnitude`, `unknown`
+ */
+function bounded(op: 'mul' | 'div', a: R, b: R): R {
+  if (op === 'div' && b.n === 0n) throw new ParseFail('unknown');
+  const [bn, bd] = op === 'mul' ? [b.n, b.d] : [b.d, b.n];
+  const workMax = WORK_FACTOR * MAGNITUDE_BITS_MAX;
+  if (bitLength(a.n) + bitLength(bn) > workMax || bitLength(a.d) + bitLength(bd) > workMax) throw new ParseFail('magnitude');
+  const out = op === 'mul' ? mul(a, b) : div(a, b);
+  if (bitLength(out.n) > MAGNITUDE_BITS_MAX || bitLength(out.d) > MAGNITUDE_BITS_MAX) throw new ParseFail('magnitude');
+  return out;
 }
 /** A decimal or e-notation string (`'0.1'`, `'1e24'`, `'-1e-7'`) as the exact rational it writes. */
 function decimal(text: string): R {
@@ -299,7 +327,7 @@ const namesOf = (body: string): string[] => [...body.matchAll(/<name>([^<]*)<\/n
  * 300 units: a file cut short, or not the table at all) or of another version than `UCUM_TABLE_VERSION`; never answers an empty or
  * partial table.
  */
-export function readUcumTable(xml: string): UcumTable {
+export function readUcumTable(xml: string, sha256?: string): UcumTable {
   const text = typeof xml === 'string' ? xml : '';
   const prefixes: Prefix[] = [];
   for (const [, head = '', body = ''] of text.matchAll(/<prefix\s([^>]*)>([\s\S]*?)<\/prefix>/g)) {
@@ -342,7 +370,9 @@ export function readUcumTable(xml: string): UcumTable {
   }
   const atomByCODE = new Map<string, string>();
   for (const atom of atoms.values()) if (!atomByCODE.has(atom.CODE)) atomByCODE.set(atom.CODE, atom.code);
-  const table: UcumTable = Object.freeze({ version, prefixCount: prefixes.length, baseUnits: Object.freeze([...bases]), unitCount: units });
+  const table: UcumTable = Object.freeze({
+    version, ...(sha256 !== undefined ? { sha256 } : {}), prefixCount: prefixes.length, baseUnits: Object.freeze([...bases]), unitCount: units,
+  });
   STATE.set(table, {
     // Longest prefix first, so `da` is tried before `d`.
     prefixes: [...prefixes].sort((x, y) => y.code.length - x.code.length),
@@ -351,9 +381,19 @@ export function readUcumTable(xml: string): UcumTable {
   return table;
 }
 
-function stateOf(table: UcumTable | undefined): State {
-  const t = table ?? defaultLoader?.();
+/**
+ * The table a call with none gets: what the loader answers, or what it throws (a refusal of the table stays the table's). Asked by a caller
+ * that stores a value computed by it and must name the table (the converted-value key), so a table that cannot load is its failure and
+ * never an answer of "no value".
+ */
+export function loadedUcumTable(): UcumTable {
+  const t = defaultLoader?.();
   if (!t) throw new Error('No UCUM table is loaded: pass one read by readUcumTable, or import @ythril-network/schema, which reads the shipped one.');
+  return t;
+}
+
+function stateOf(table: UcumTable | undefined): State {
+  const t = table ?? loadedUcumTable();
   const state = STATE.get(t);
   if (!state) throw new Error('This UCUM table was not read by readUcumTable.');
   return state;
@@ -362,7 +402,7 @@ function stateOf(table: UcumTable | undefined): State {
 // ── The parser ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 class ParseFail extends Error {
-  constructor(readonly reason: 'unknown' | 'exponent' | 'special_alone') { super(reason); }
+  constructor(readonly reason: 'unknown' | 'exponent' | 'magnitude' | 'special_alone') { super(reason); }
 }
 const AFFINE: Readonly<Record<string, { toK: (x: R) => R; fromK: (k: R) => R }>> = {
   Cel: { toK: x => add(x, decimal('273.15')), fromK: k => sub(k, decimal('273.15')) },
@@ -458,7 +498,7 @@ function component(state: State, text: string, seen: ReadonlySet<string>): Value
   if (!found) throw new ParseFail('unknown');
   const v = found.value;
   if (v.special && e !== 1) throw new ParseFail('special_alone');
-  return { ...v, mag: pow(v.mag, e), dim: v.dim.map(x => x * e), annotated: annotated || v.annotated };
+  return { ...v, mag: powBounded(v.mag, e), dim: v.dim.map(x => x * e), annotated: annotated || v.annotated };
 }
 
 function parseExpression(state: State, code: string, seen: ReadonlySet<string>): Value {
@@ -475,7 +515,7 @@ function parseExpression(state: State, code: string, seen: ReadonlySet<string>):
     if (v.special) special = v.special;
     const sign = op === '/' ? -1 : 1;
     acc = {
-      mag: op === '/' ? div(acc.mag, v.mag) : mul(acc.mag, v.mag),
+      mag: bounded(op === '/' ? 'div' : 'mul', acc.mag, v.mag),
       dim: acc.dim.map((x, i) => x + sign * v.dim[i]!),
       annotated: acc.annotated || v.annotated,
       arbitrary: acc.arbitrary || v.arbitrary,
@@ -551,6 +591,8 @@ function parseCode(state: State, code: string): Parsed | UcumRefusal {
   else {
     try {
       const value = parseExpression(state, code, new Set());
+      // A unit worth nothing (`0.g`) is no unit to convert to: a conversion into it would divide by zero.
+      if (value.mag.n === 0n) throw new ParseFail('unknown');
       const single = splitTop(code).length === 1 ? state.atoms.get(code) ?? simple(state, code, new Set())?.atom : undefined;
       const property = single?.property ?? dimensionFacts(state, value.dim).property;
       const unit: UcumUnit = Object.freeze({

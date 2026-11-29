@@ -32,7 +32,7 @@ export const APP_VALUES = [
   'declaredCompanionClashes', 'LANGUAGE_SUBTAGS',
   // Q-990: the UCUM converter (also the ./units entry, all but defaultUcumTable).
   'UCUM_CODE_MAX', 'UCUM_TABLE_SOURCE', 'UCUM_TABLE_VERSION', 'UcumRefused', 'UcumTableRefused', 'readUcumTable', 'readUcum', 'ucumConvert',
-  'ucumComparable', 'suggestUcum', 'ucumRefusalSentence', 'defaultUcumTable',
+  'ucumComparable', 'suggestUcum', 'ucumRefusalSentence', 'defaultUcumTable', 'loadedUcumTable',
 ];
 
 /**
