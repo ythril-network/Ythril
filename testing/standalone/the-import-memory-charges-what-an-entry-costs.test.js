@@ -16,7 +16,7 @@
  *
  * Run: node --test testing/standalone/the-import-memory-charges-what-an-entry-costs.test.js (after the server build)
  */
-import { describe, it } from 'node:test';
+import { before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import v8 from 'node:v8';
@@ -38,8 +38,20 @@ const NEAR_FULL = POWER - 64;
  * covers an entry just after its Map doubled (a half-empty table) is about a third above what the same entry costs just before the next doubling.
  */
 const AT_LEAST = 0.65;
+/** Entries of each kind of id set once on a throwaway index before the first case, so what a first set creates once is in place. */
+const WARM_UP = 1024;
 
-const liveHeap = () => { gc(); gc(); return process.memoryUsage().heapUsed; };
+/**
+ * The live heap an entry's data takes: every heap space but the ones V8 compiles code into. A first set compiles the index's code once (about 170 KB,
+ * seen in `code_space` and `trusted_space`), which is no entry's cost; counted, it moved the dearest case 13 B an entry whenever the process held
+ * other modules (bundle-388: 146 on main, 159 with two more schema modules loaded, nothing calling them), so the charge was judged on the code
+ * the runner happened to compile, not on what an import holds.
+ */
+const CODE_SPACES = new Set(['code_space', 'code_large_object_space', 'trusted_space', 'trusted_large_object_space']);
+const liveHeap = () => {
+  gc(); gc();
+  return v8.getHeapSpaceStatistics().filter((s) => !CODE_SPACES.has(s.space_name)).reduce((sum, s) => sum + s.space_used_size, 0);
+};
 
 const IDS = {
   'a minted id': () => crypto.randomUUID(),
@@ -52,6 +64,17 @@ const IDS = {
 const keyOf = (i) => JSON.stringify([`http://www.example.org/instances/dataFromProducer${i % 997}/Product${i}`, '']);
 
 describe('an index entry is charged what it costs on the heap', { timeout: 120_000 }, () => {
+  // Whatever the first sets of each kind of id create once (a module's lazy state, the hash objects' first use) is created here, on an index
+  // dropped before any case reads its baseline, so the first case of the file is not charged it: it read 14 B an entry dearer than the same
+  // case run later, and that gap moved with the modules the server loads (bundle-388).
+  before(async () => {
+    const { ImportMemoryMeter } = await memory();
+    const { ImportIndex } = await indexModule();
+    for (const idOf of Object.values(IDS)) {
+      const warm = new ImportIndex({ meter: new ImportMemoryMeter(Number.MAX_SAFE_INTEGER) });
+      for (let i = 0; i < WARM_UP; i += 1) warm.set(keyOf(i), { kind: 'entity', id: idOf(i), stored: false });
+    }
+  });
   for (const [what, idOf] of Object.entries(IDS)) {
     for (const [at, count] of [['just past a power of two', JUST_PAST], ['near full', NEAR_FULL]]) {
       it(`${what}, ${count} entries (${at}): the heap per entry is within the charge and at least ${AT_LEAST} of it`, async () => {
