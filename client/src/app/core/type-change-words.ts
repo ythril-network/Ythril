@@ -46,6 +46,13 @@ const VALUE_FACETS: ReadonlySet<string> = new Set(['description', 'minimum', 'ma
 /** A place that is exactly one property: `propertySchemas.<name>`, nothing deeper. */
 const isPropertyPlace = (place: string): boolean => place.startsWith(PROPERTY_PREFIX) && place.length > PROPERTY_PREFIX.length && !place.slice(PROPERTY_PREFIX.length).includes('.');
 
+/** A place that is exactly the mark of one property: `propertySchemas.<name>.carries`. */
+const isCarriesPlace = (place: string): boolean => {
+  if (!place.startsWith(PROPERTY_PREFIX) || !place.endsWith('.carries')) return false;
+  const name = place.slice(PROPERTY_PREFIX.length, place.length - '.carries'.length);
+  return name.length > 0 && !name.includes('.');
+};
+
 /**
  * The label of a place: a place under `propertySchemas.` is the property's name, and `name: key` when a deeper key follows;
  * any other place as it is; the empty place (the whole type) the words for "The whole definition".
@@ -117,6 +124,11 @@ export function changeValueWords(v: unknown, place: string, say: Say): string {
   if (Array.isArray(v) && v.length > 0 && v.every(isPlain)) return v.map(x => plainWords(x, say)).join(', ');
   if (isPlainObject(v) && isPropertyPlace(place)) {
     const w = propertyWords(v, say);
+    if (w !== null) return w;
+  }
+  // A mark added to, or taken from, a property the type already had is one change at `propertySchemas.<name>.carries`, not at the property.
+  if (isPlainObject(v) && isCarriesPlace(place)) {
+    const w = facetWords('carries', v, say);
     if (w !== null) return w;
   }
   return JSON.stringify(v);
