@@ -48,6 +48,7 @@ import { TYPE_NAME_MAX } from '@ythril-network/schema/internal';
 import type { SchemaCatalog, KnowledgeType } from '../config/types.js';
 import { KNOWLEDGE_TYPES } from '../config/types.js';
 import { libraryUsages } from '../spaces/library-usages.js';
+import { announceSpaceMetaStored } from '../spaces/meta-stored-listeners.js';
 // A save changes what every space linking the entry validates against, so its fingerprint: each keeps its new version (Q-735).
 import { keepSnapshotsOfSpacesLinking } from '../spaces/schema-snapshot-store.js';
 import { mergeTypeDefinition } from '../spaces/meta-fields.js';
@@ -71,7 +72,11 @@ export const schemaLibraryRouter = Router();
 function afterLibraryEdit(names: readonly string[]): void {
   keepSnapshotsOfSpacesLinking(names);
   const usages = libraryUsages(getConfig().spaces);
-  void restartSchemaConvertInTurn(names.flatMap(n => (usages.get(n) ?? []).map(u => u.spaceId)));
+  const linking = [...new Set(names.flatMap(n => (usages.get(n) ?? []).map(u => u.spaceId)))];
+  void restartSchemaConvertInTurn(linking);
+  // The entry is the type of each space that links it, so the marks they run on changed with it: their followers (the restamp of converted values)
+  // are told as for a stored meta write, which this edit is not (`updateSpace` announces only its own).
+  for (const spaceId of linking) announceSpaceMetaStored(spaceId);
 }
 
 /**
