@@ -109,4 +109,34 @@ describe('the fresh-write scan keeps its guards', { skip }, () => {
       `got [${ids.join(', ')}]: the filter's embedding key replaced the {$type: 'array'} guard, the null vector `
       + 'reached $size, the aggregate failed, and the scan\'s catch dropped the valid record with it');
   });
+
+  it('a raw filter naming embedding cannot move a record with a vector into the text branch (Q-980)', async () => {
+    // The text branch takes records with NO vector; a filter that names `embedding` narrows it and never replaces that guard.
+    await mongo.col(COLL).insertOne(rec('has-vector', 5004, 80, 1000, { matchedText: 'gannet quill' }));
+    await mongo.col(COLL).insertOne(rec('no-vector', 5005, 80, 1000, { embedding: null, matchedText: 'gannet quill' }));
+    await mongo.col(`${SPACE}_embed_jobs`).insertMany([{ _id: 'entity:has-vector', status: 'pending' }, { _id: 'entity:no-vector', status: 'pending' }]);
+    try {
+      const scan = await fresh.scanFreshWrites(COLL, queryAxis(DIMS), Date.now(), raw({ embedding: { $exists: true } }),
+        { query: 'gannet quill', spaceId: SPACE, type: 'entity' });
+      assert.ok(!scan.owed.some(r => r._id === 'has-vector'),
+        'a record holding a vector reached the text branch: the filter\'s embedding key replaced the no-vector guard');
+      assert.deepEqual(scan.matches.map(m => m._id), ['has-vector'], 'the vector branch still scores the record with a vector');
+    } finally {
+      await mongo.col(`${SPACE}_embed_jobs`).deleteMany({});
+    }
+  });
+
+  it('a raw filter naming updatedAt cannot widen the text branch past the window (Q-980)', async () => {
+    await mongo.col(COLL).insertOne(rec('inside-text', 5006, 80, 1000, { embedding: null, matchedText: 'osprey lantern' }));
+    await mongo.col(COLL).insertOne(rec('outside-text', 5007, 80, 3_600_000, { embedding: null, matchedText: 'osprey lantern' }));
+    await mongo.col(`${SPACE}_embed_jobs`).insertMany([{ _id: 'entity:inside-text', status: 'pending' }, { _id: 'entity:outside-text', status: 'pending' }]);
+    try {
+      const scan = await fresh.scanFreshWrites(COLL, queryAxis(DIMS), Date.now(), raw({ updatedAt: { $exists: true } }),
+        { query: 'osprey lantern', spaceId: SPACE, type: 'entity' });
+      assert.deepEqual(scan.owed.map(r => r._id), ['inside-text'],
+        'an hour-old record reached the text branch: the filter\'s updatedAt key replaced the window instead of narrowing it');
+    } finally {
+      await mongo.col(`${SPACE}_embed_jobs`).deleteMany({});
+    }
+  });
 });

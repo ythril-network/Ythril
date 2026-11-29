@@ -52,6 +52,8 @@ process.env['EMBEDDING_DIMENSIONS'] = String(DIMS);
 // is now the only test positioned to catch.
 
 let server, local, mongo, entities, recall, vectorIndex;
+/** Every request the embedder saw, so a case can say the duplicate check sent none. */
+let embedCalls = 0;
 
 /**
  * A deterministic vector keyed by a tag in the text, so a record can be made near-identical to the query or
@@ -71,6 +73,7 @@ const vectorFor = (text) => {
 describe('the duplicate check sees a record written a moment ago', { skip }, () => {
   before(async () => {
     server = http.createServer((req, res) => {
+      embedCalls++;
       let body = '';
       req.on('data', c => { body += c; });
       req.on('end', () => {
@@ -168,5 +171,17 @@ describe('the duplicate check sees a record written a moment ago', { skip }, () 
     );
     const hits = await recall.checkDuplicates(SPACE, 'entity', vectorFor('NEAR'), 0.9, 10);
     assert.deepEqual(hits, [], 'an orthogonal record must not be flagged as a near-duplicate');
+  });
+
+  it('a sibling saved without waiting is still not flagged, and the check sends no embed (Q-980 leaves it unchanged)', async () => {
+    // Recall now embeds a fresh record with no vector at recall time; the duplicate check does not. It passes no query text, so
+    // the scan builds no text branch and no model call runs on the write path.
+    const sibling = await entities.upsertEntity(SPACE, 'node-NEAR-unwaited', 'machine', [], {}, 'NEAR the same thing');
+    const stored = await mongo.col(`${SPACE}_entities`).findOne({ _id: sibling.entity._id });
+    assert.ok(stored && !Array.isArray(stored.embedding), 'fixture check: the sibling was saved without a vector');
+    const before = embedCalls;
+    const hits = await recall.checkDuplicates(SPACE, 'entity', vectorFor('NEAR'), 0.9, 10);
+    assert.equal(hits.some(h => h._id === sibling.entity._id), false, 'a sibling with no vector cannot clear a similarity threshold');
+    assert.equal(embedCalls, before, 'the duplicate check sent a request to the embedder');
   });
 });
