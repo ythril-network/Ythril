@@ -9,7 +9,7 @@
  *   `several-values`, never one of them chosen.
  * - **A unit read wrong.** A quantity takes at most one `cdt:ucum` value (the stored value and its unit) and one number. The number beside a
  *   UCUM value is its echo in the usual unit: taken when it agrees, `quantity-echo-disagrees` (every mode) when it does not; alone it is the
- *   value in the usual unit, and a converge onto a stored unit states the usual unit ({@link usualUnitOverStoredUnit}).
+ *   value in the usual unit, and a converge onto a stored unit states the usual unit ({@link convergedProperties}).
  * - **An earlier file refused.** The form an earlier release exported (`label@de`, `weight@unit` as predicates of their own, the raw number)
  *   is read into the same slots.
  * - **A tag or a unit dropped on an unmarked property.** It is answered by the reason that names the mark and kept, where the mode records
