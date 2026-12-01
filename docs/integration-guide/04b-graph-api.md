@@ -640,6 +640,7 @@ POST /api/brain/spaces/:spaceId/traverse
 | `includeEdges` | — | `true` | Whether the response carries the `edges` list. **This does not change the walk** — edges are how the graph is traversed. A non-boolean is a `400` |
 | `projection` | — | none | Return each reached record's **body**, projected — see [Bodies in one call](#bodies-in-one-call-projection) below. Omitted, the answer is the lean one, unchanged. A non-object is a `400` |
 | `includeDiagnostics` | — | `false` | With `projection`: add back `matchedText`, `embeddingModel` and `seq` on each body. Never the vector. A non-boolean is a `400` |
+| `lang` | — | none | One BCP 47 tag: each reached node and edge body answers in that language under the plain key of each property marked as text in several languages, and says which in `languages`; the bodies are read even without `projection` ([Reading one language](06g-languages-and-quantities.md#reading-one-language)). A tag the reader cannot use (a list, `*`) is a `400` with `code: "bad_lang"`, answered before the walk |
 | `skip` | — | `0` | How many nodes to skip before filling the byte budget — send back `nextSkip` to read on (`Q-132`) |
 | `maxChars` | — | `50000` (MCP `25000`) | Ceiling on the answer in characters; whole nodes only |
 | `maxBytes` | — | none | Ceiling in real UTF-8 bytes; both apply when both are set |

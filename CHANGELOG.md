@@ -43,7 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Performance:** a recall repeated by the same token within ten minutes no longer calls the embedding model again; the saved query vector is private to that token, and no token can tell from its timing what another searched.
 - **Schema:** every schema violation row carries a stable `code` and its `params` beside its `reason` on every door, and the web app words it in your language; a bulk warning row gains `warning`; an older unconverted item has none.
 - **Schema:** `schemaFingerprint` on `GET /api/spaces/:id/meta` and MCP `space_meta`: the SHA-256 of the schema's canonical text, alike on every instance holding it; derived, stripped when the meta is sent back.
-- **Schema:** a space's schema versions are kept by fingerprint, with what each was built from, and backed up; one stays while a record, the schema, a layer or a kept version needs it; then housekeeping removes it no sooner than a day after it first found it unused.
+- **Schema:** schema versions are kept by fingerprint with their origin, and backed up; one stays while a record, the schema, a layer or a kept version needs it, then is removed a day after found unused.
 - **Schema:** `GET /api/spaces/:id/schema-versions` and MCP `space_schema_versions` list a space's schema versions with record counts, read one (`fp`), or say what changed per type between two (`fp`, `against`).
 - **Schema:** `against: stamp` on `POST /api/spaces/:id/validate-schema` and MCP `schema_validate` judges each stored record by the version it carries, counting the rest in `skipped` (`unversioned`, `notHeld`, `unread`); every answer echoes `against`.
 - **Schema:** a type's history on the schema versions door and tool (`kind`, `type`, `fps`), `sameAs:<fp>` on the filter, the History dialog, a clock mark on types with records on an older definition, and the Brain's chips and column.
@@ -58,6 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Schema:** a numeric filter on a quantity compares it in the usual unit (`$unit` names its unit); `filter` sorts by one (`properties.<q>`); ascending sorts put records lacking the field last; a stale space answers `503 converted_values_building`.
 - **Brain:** `lang` on the read tools answers multilingual properties in one language; `languages` says which.
 - **Schema:** a numeric filter on a quantity compares in the usual unit (`$unit` names its unit); `filter` sorts by one (`properties.<q>`); an ascending sort puts missing values last; a stale space answers `503 converted_values_building`.
+- **Schema:** a numeric filter on a quantity compares in the usual unit (`$unit` names it); a stale space answers `503`, `Retry-After` set; `filter` sorts by one (`properties.<q>`) where its types share a usual unit, missing last.
 - **Import/export:** an admin space export carries `schemaSnapshots`, `{ fp, text, links }` for each schema version its records use and each one those link; one too large for an importer is left out, counted `schemaSnapshotsOmitted`.
 - **Import/export:** an import keeps each verified schema version, after its records, and skips one that is not, answering `schemaSnapshots: { landed, held, refused }`; its audit row counts them.
 - **Records:** a record carries `schemaFingerprint`, the schema it conformed to when written or arrived here: a conforming write stamps it; a non-conforming update, a redaction, a relink or an edge end's type change removes it. Recall hits omit it.
@@ -78,7 +79,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Web:** Review has an "Unconverted" section: the records a conversion left, by reason, with Open the record, Dismiss, "Dismiss all N shown" and Convert again, and the open count on the Review tab.
 - **Web:** a vote that comes with a conversion shows its steps in words and this instance's record counts before a member votes.
 - **Web:** Settings → About has a "Third-party software" card, and Settings → Help shows the third-party notices inside the instance.
-- **Web:** the namespace field of the Schema Library says an address ends in `/`, no `#`; a SPARQL CONSTRUCT view says, in your language, that only the RDF doors read it.
+- **Web:** the Schema Library namespace field says an address ends in `/`, no `#`; a SPARQL CONSTRUCT view says in your language that only RDF doors read it.
 - **RDF:** SPARQL queries of an RDF space, joins above all, are faster with the same answers; the speed-up is derived data, left out of backups and rebuilt after a restore or upgrade (queries read the records meanwhile).
 - **RDF:** that data is rebuilt in the background without slowing writes, a failing rebuild retried hourly at most; `space_rdf_rebuild` (knowledge `admin`, audited) rebuilds one space now, `space_rdf_index` reads its state (`unbuilt` until built).
 - **RDF:** config key `sparql.maxIndexRowsRead` (default 20 times `sparql.maxRecordsRead`) bounds the index statements one query reads (`413 sparql_too_much_read`).
