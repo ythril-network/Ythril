@@ -22,7 +22,8 @@
 import { MERGE_FNS, type KnowledgeType } from '@ythril-network/schema';
 import type { Term } from './literals.js';
 import {
-  OWL, RDF, RDFS, XSD, YTHRIL, isIntegerDatatype, keyOf, literalValue, numberValue, plainText, type NotTakenWhy, type Stmt,
+  OWL, RDF, RDFS, XSD, YTHRIL, isIntegerDatatype, keyOf, literalValue, numberValue, plainText, renamedFromOf, RENAMED_FROM_UNREADABLE,
+  type NotTakenWhy, type Stmt,
 } from './schema-from-rdf-store.js';
 import {
   draftOf, nameKey, readCarries, readTerm, refuseWith, type PropDraft, type ReadContext, type TypeDraft,
@@ -292,6 +293,10 @@ function readDataProperty(ctx: ReadContext, iri: string): void {
       const text = plainText(stmt.quad.object);
       if (text !== null && (MERGE_FNS as readonly string[]).includes(text)) for (const p of props) p.claim('mergeFn', text, stmt, 'declared');
       else ledger.name(stmt, 'unreadable-value', 'a merge function is one of the names the schema knows');
+    } else if (predicate === YTHRIL('renamedFrom')) {
+      const names = renamedFromOf(stmt.quad.object);
+      if (names !== null) for (const p of props) p.claim('renamedFrom', names, stmt, 'declared');
+      else ledger.name(stmt, 'unreadable-value', RENAMED_FROM_UNREADABLE);
     }
   }
 }

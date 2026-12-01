@@ -56,6 +56,8 @@ const SAMPLES = {
   rules: { kind: 'entity', value: { titled: { rule: "self.title != ''", message: 'needs a title' } } },
   // Q-748: added with the key (TypeSchema.iri).
   iri: { kind: 'entity', value: 'http://schema.org/Thing' },
+  // Q-1009: added with the key (TypeSchema.renamedFrom).
+  renamedFrom: { kind: 'entity', value: ['oldName'] },
 };
 
 /** The members of `interface TypeSchema`, read from the source. */

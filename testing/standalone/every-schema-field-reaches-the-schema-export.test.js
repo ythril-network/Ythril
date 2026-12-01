@@ -76,6 +76,7 @@ const PROPERTY_SAMPLES = {
   default: { type: 'string', default: 'dflt' },
   iri: { type: 'string', iri: 'http://schema.org/email' },
   carries: { type: 'number', carries: { kind: 'quantity', unit: 'kg' } },
+  renamedFrom: { type: 'string', renamedFrom: ['oldName'] },
 };
 const TYPE_SAMPLES = {
   description: { value: 'what this type is', kinds: KINDS },
@@ -88,6 +89,7 @@ const TYPE_SAMPLES = {
   functional: { value: true, kinds: ['edge'] },
   rules: { value: { named: { rule: 'true', message: 'always' } }, kinds: KINDS },
   iri: { value: 'http://schema.org/Thing', kinds: KINDS },
+  renamedFrom: { value: ['oldName'], kinds: KINDS },
 };
 const SPACE_SAMPLES = {
   purpose: 'a purpose',

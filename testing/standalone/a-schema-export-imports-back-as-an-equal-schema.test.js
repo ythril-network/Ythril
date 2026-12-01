@@ -44,6 +44,9 @@ const FULL = (() => {
   // Q-991: both marks, so a space imported elsewhere keeps what its companion keys and unit-less values mean.
   meta.typeSchemas.entity.person.propertySchemas.bio = { type: 'string', carries: { kind: 'languages' } };
   meta.typeSchemas.entity.person.propertySchemas.mass = { type: 'number', carries: { kind: 'quantity', unit: 'kg' } };
+  // Q-1009: a type's and a property's earlier names come back in their order, newest first.
+  meta.typeSchemas.entity.gadget.renamedFrom = ['device', 'widget'];
+  meta.typeSchemas.entity.person.propertySchemas.score.renamedFrom = ['rating', 'grade'];
   return meta;
 })();
 
@@ -181,7 +184,8 @@ describe('OWL alone reads back what OWL carries', () => {
             level: { enum: [1, 2, 3] },
             born: {},
             active: { type: 'boolean' },
-            score: { type: 'number', mergeFn: 'avg' },
+            // Q-1009: a property's earlier names are an annotation of its term, as mergeFn is, so OWL alone carries them.
+            score: { type: 'number', mergeFn: 'avg', renamedFrom: ['rating', 'grade'] },
             loose: {},
             code: {},
             bio: { type: 'string', carries: { kind: 'languages' } },

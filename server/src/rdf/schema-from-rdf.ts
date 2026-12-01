@@ -178,7 +178,7 @@ const valueOf = (fields: Merged['fields'], field: string): unknown => fields.get
 /** The definition of a property from its believed fields. */
 function propertyDef(fields: Merged['fields']): Record<string, unknown> {
   const def: Record<string, unknown> = {};
-  for (const field of ['iri', 'description', 'type', 'enum', 'minimum', 'maximum', 'pattern', 'mergeFn', 'carries']) {
+  for (const field of ['iri', 'description', 'type', 'enum', 'minimum', 'maximum', 'pattern', 'mergeFn', 'carries', 'renamedFrom']) {
     const value = valueOf(fields, field);
     if (value !== undefined) def[field] = value;
   }
@@ -193,7 +193,7 @@ function typeDef(fields: Merged['fields'], props: Record<string, unknown>): Reco
   const def: Record<string, unknown> = {};
   const ref = valueOf(fields, '$ref');
   if (ref !== undefined) { def['$ref'] = ref; return def; }
-  for (const field of ['iri', 'description', 'namingPattern']) {
+  for (const field of ['iri', 'description', 'namingPattern', 'renamedFrom']) {
     const value = valueOf(fields, field);
     if (value !== undefined) def[field] = value;
   }

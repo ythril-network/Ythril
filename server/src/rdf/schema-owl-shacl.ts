@@ -119,6 +119,7 @@ export const SCHEMA_FIELD_EXPORT: Readonly<Record<SchemaFieldPath, Readonly<Reco
     default: { shacl: ['sh:defaultValue'] },
     mergeFn: { annotation: ['ythril:mergeFn'] },
     carries: { annotation: ['ythril:carries', 'ythril:usualUnit'] },
+    renamedFrom: { annotation: ['ythril:renamedFrom'] },
   }),
   type: Object.freeze({
     '(name)': { owl: ['rdfs:label'], shacl: ['sh:name'] },
@@ -133,6 +134,7 @@ export const SCHEMA_FIELD_EXPORT: Readonly<Record<SchemaFieldPath, Readonly<Reco
     suppressEmbeddings: { annotation: ['ythril:suppressEmbeddings'] },
     whenDuePasses: { annotation: ['ythril:whenDuePasses'] },
     rules: { annotation: ['ythril:rule', 'ythril:ruleName', 'ythril:ruleExpression', 'ythril:ruleMessage'] },
+    renamedFrom: { annotation: ['ythril:renamedFrom'] },
   }),
   space: Object.freeze({
     purpose: { owl: ['rdfs:comment'] },
@@ -303,6 +305,17 @@ interface PropertyFacts {
   mergeFn: string | undefined;
   /** The mark (`carries`, Q-991): its kind, and a quantity's usual unit; `undefined` for a plain value, or a mark no kind reads. */
   carries: { kind: 'languages' } | { kind: 'quantity'; unit: string } | undefined;
+  /** The earlier names (`renamedFrom`, Q-1009), as {@link renamedFromText} writes them; `undefined` when the property states none. */
+  renamedFrom: string | undefined;
+}
+
+/**
+ * `renamedFrom` (Q-1009) as one literal: the names as a JSON array, newest first. One literal and not one statement per name, because RDF
+ * keeps no order among the values of one predicate and the list's order says which name is the newest. `undefined` for a value that is not a
+ * list of names.
+ */
+export function renamedFromText(v: unknown): string | undefined {
+  return Array.isArray(v) && v.every(n => typeof n === 'string') ? JSON.stringify(v) : undefined;
 }
 
 /** A property's mark as the export writes it: whole or not at all, so no file states a quantity without its unit. */
@@ -349,6 +362,7 @@ function factsOf(out: Out, def: Bag, where: string): PropertyFacts {
     required: own(def, 'required') === true,
     mergeFn: textOf(own(def, 'mergeFn')),
     carries: carriesOf(own(def, 'carries')),
+    renamedFrom: renamedFromText(own(def, 'renamedFrom')),
   };
 }
 
@@ -401,6 +415,7 @@ function propertyAxioms(out: Out, term: IriTerm, ontology: string, key: string, 
   if (range !== undefined) out.add(term, RDFS('range'), range);
   out.say(term, YTHRIL('mergeFn'), facts.mergeFn);
   sayCarries(out, term, facts.carries);
+  out.say(term, YTHRIL('renamedFrom'), facts.renamedFrom);
 }
 
 /**
@@ -451,6 +466,7 @@ function propertyShape(out: Out, shape: IriTerm, path: IriTerm, key: string, def
   if (facts.default !== undefined) out.add(shape, SH('defaultValue'), facts.default);
   out.say(shape, YTHRIL('mergeFn'), facts.mergeFn);
   sayCarries(out, shape, facts.carries);
+  out.say(shape, YTHRIL('renamedFrom'), facts.renamedFrom);
 }
 
 // -- types --------------------------------------------------------------------------------------------------------------------------------
@@ -522,6 +538,7 @@ function reifierClass(out: Out, space: Space, cls: IriTerm, term: IriTerm, type:
 /** The annotations of a node shape that no standard term carries: naming pattern, retention, suppression, the due policy, rules. */
 function typeAnnotations(out: Out, node: IriTerm, def: Bag, where: string): void {
   out.say(node, YTHRIL('namingPattern'), own(def, 'namingPattern'));
+  out.say(node, YTHRIL('renamedFrom'), renamedFromText(own(def, 'renamedFrom')));
   const retention = bagAt(def, 'retention');
   for (const [field, term] of [['days', 'retentionDays'], ['contentDays', 'retentionContentDays']] as const) {
     const days = own(retention, field);

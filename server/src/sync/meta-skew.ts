@@ -49,6 +49,8 @@ export const NEW_META_KEYS: Readonly<Record<string, string>> = Object.freeze({
 export const NEW_TYPE_FIELDS: Readonly<Record<string, string>> = Object.freeze({
   rules: '5.7.0',
   iri: '6.6.0',
+  // Q-1009: a renamed type's earlier names, in the same unreleased minor.
+  renamedFrom: '6.6.0',
 });
 
 /**
@@ -59,6 +61,7 @@ export const NEW_TYPE_FIELDS: Readonly<Record<string, string>> = Object.freeze({
 export const NEW_PROPERTY_FIELDS: Readonly<Record<string, string>> = Object.freeze({
   iri: '6.6.0',
   carries: '6.6.0',
+  renamedFrom: '6.6.0',
 });
 
 /** One group of new keys a write sets, and the members that may refuse them. */

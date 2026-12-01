@@ -27,7 +27,7 @@ import type { BlankTerm, IriTerm, Term } from './literals.js';
 import { patternReadsAlike } from './portable-pattern.js';
 import { shapeOfAddress } from './term-reverse.js';
 import {
-  OWL, RDF, RDFS, SH, XSD, YTHRIL, isIntegerDatatype, keyOf, literalValue, numberValue, plainText, wholeNumber, type Stmt,
+  OWL, RDF, RDFS, SH, XSD, YTHRIL, isIntegerDatatype, keyOf, literalValue, numberValue, plainText, renamedFromOf, RENAMED_FROM_UNREADABLE, wholeNumber, type Stmt,
 } from './schema-from-rdf-store.js';
 import {
   draftOf, nameKey, readCarries, readTerm, refuseWith, type PropDraft, type ReadContext, type TypeDraft,
@@ -363,6 +363,10 @@ function readConstraints(ctx: ReadContext, shape: Subject, prop: PropDraft, kind
       const text = plainText(o);
       if (text !== null && (MERGE_FNS as readonly string[]).includes(text)) prop.claim('mergeFn', text, stmt, 'shacl');
       else ledger.name(stmt, 'unreadable-value', 'a merge function is one of the names the schema knows');
+    } else if (p === YTHRIL('renamedFrom')) {
+      const names = renamedFromOf(o);
+      if (names !== null) prop.claim('renamedFrom', names, stmt, 'shacl');
+      else ledger.name(stmt, 'unreadable-value', RENAMED_FROM_UNREADABLE);
     } else if (p === SH('defaultValue')) {
       const value = literalValue(o);
       if (value === null) ledger.name(stmt, 'unreadable-value', WAS_UNREADABLE);
@@ -487,6 +491,10 @@ function readAnnotation(ctx: ReadContext, draft: TypeDraft, stmt: Stmt, sides: S
     const text = plainText(o);
     if (text !== null && usablePattern(text)) draft.claim('namingPattern', text, stmt, 'shacl');
     else ledger.name(stmt, 'unreadable-value', 'a pattern the schema cannot run (too long, a quantified group holding a quantifier, or not an expression)');
+  } else if (p === YTHRIL('renamedFrom')) {
+    const names = renamedFromOf(o);
+    if (names !== null) draft.claim('renamedFrom', names, stmt, 'shacl');
+    else ledger.name(stmt, 'unreadable-value', RENAMED_FROM_UNREADABLE);
   } else if (p === YTHRIL('retentionDays')) days('retention.days');
   else if (p === YTHRIL('retentionContentDays')) days('retention.contentDays');
   else if (p === YTHRIL('suppressEmbeddings')) {

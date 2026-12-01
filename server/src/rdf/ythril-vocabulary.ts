@@ -65,6 +65,7 @@ export const YTHRIL_TERMS: readonly YthrilTerm[] = Object.freeze([
   { name: 'carries', kind: 'property', comment: 'What the value of a property carries besides itself: languages (text in several languages) or quantity (a number in a unit).' },
   { name: 'usualUnit', kind: 'property', comment: 'The UCUM code of the unit the values of a quantity property are in when they state none.' },
   { name: 'namingPattern', kind: 'property', comment: 'A pattern every entity name of a type must match.' },
+  { name: 'renamedFrom', kind: 'property', comment: 'The earlier names of a type or a property, newest first, as one JSON array of strings.' },
   { name: 'pattern', kind: 'property', comment: 'A pattern every text value of a property must match, as Ythril checks it: an ECMAScript regular expression, unanchored. It is also sh:pattern only where SPARQL regular expressions read it alike.' },
   { name: 'endpointFrom', kind: 'property', comment: 'A kind of record an edge type may start at.' },
   { name: 'endpointTo', kind: 'property', comment: 'A kind of record an edge type may end at.' },
