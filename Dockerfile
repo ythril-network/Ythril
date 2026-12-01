@@ -7,6 +7,9 @@ WORKDIR /build
 # Copy workspace manifests for layer caching
 COPY package.json package-lock.json* ./
 COPY client/package.json ./client/
+# The client imports the schema package's browser entries (`./companions`, `./units`, Q-1004): a workspace it builds before its own build.
+COPY tsconfig.base.json ./
+COPY schema/package.json ./schema/
 
 # Install client dependencies.
 #
@@ -21,7 +24,7 @@ COPY client/package.json ./client/
 # and needs its own image variant — nothing in the published image uses it, since the bundled embedder runs
 # on CPU.
 ENV ONNXRUNTIME_NODE_INSTALL_CUDA=skip
-RUN npm ci --workspace=client
+RUN npm ci --workspace=client --workspace=schema
 
 # Copy source and build.
 #
@@ -30,6 +33,10 @@ RUN npm ci --workspace=client
 # leaving the instance — which matters most exactly where it is hardest, on an air-gapped install with
 # no route to github.com. Without this COPY the asset glob resolves to nothing and Help ships empty.
 COPY client/ ./client/
+# The schema package's sources and its compile script: `prebuild:prod` builds it, and its `ucum/` folder (the UCUM table and its notice)
+# is copied byte for byte into the client's assets (`client/angular.json`).
+COPY schema/ ./schema/
+COPY scripts/tsc.mjs ./scripts/
 COPY docs/ ./docs/
 # The third-party notices are one of those documents (Help offers them, the About page links there), and they live
 # at the repository root, not under docs/. Without this COPY the page would link to a document the image lacks.

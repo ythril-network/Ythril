@@ -1,6 +1,6 @@
 {
   "entries": [
-    { "file": "client/src/app/core/companion-keys.ts", "reason": "The client's mirror of the naming rule: the client workspace does not depend on the schema package, and ci.yml's client job, the Dockerfile's client stage and the preflight's client stages install and build the client alone, so the schema package's browser-safe companions entry cannot be imported there yet. Replace the mirror by `companionOf` when that wiring is made, and delete this entry.", "reviewBy": "2027-05-29" },
+    { "file": "client/src/app/core/companion-keys.ts", "reason": "The client's mirror of the naming rule, asked only until the lazy rules module (core/companion-rules.ts, which imports `companionOf`, Q-1004) has loaded: the package's entries stay out of the Brain chunk (only-companion-rules-imports-the-schema-entries.test.js), so the properties editor's first paint has no other synchronous answer to \"is this key declared\". Delete with the mirror when the editor waits for the rules before it marks a key.", "reviewBy": "2027-05-29" },
     { "file": "server/src/brain/delete-fields.ts", "reason": "Not a cut: a root deleteFields path holding an `@` names no field of any record, whatever the type, so it is refused with the form that works; the check has no type to ask companionOf with (the validator is shared by the record doors and the schema-library door).", "reviewBy": "2027-05-29" }
   ]
 }

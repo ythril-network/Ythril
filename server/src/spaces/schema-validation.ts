@@ -23,8 +23,8 @@ import { evaluateRules, LONGEST_CHECKED_STRING } from './schema-rules.js';
 import { boundedNames } from './meta-fields.js';
 import { ownValue } from '../util/plain-object.js';
 import { libraryEntryNameOf } from './library-ref-name.js';
-import { schemaViolation, refusedInEveryMode, type SchemaViolation, type UnitUnknownReason } from './schema-violation-codes.js';
-import { companionOf, companionsOf, readUcum, suggestUcum, ucumComparable } from '@ythril-network/schema';
+import { schemaViolation, refusedInEveryMode, type SchemaViolation } from './schema-violation-codes.js';
+import { companionOf, companionsOf, companionViolations, type CompanionViolation } from '@ythril-network/schema';
 import { quantitiesInUsualUnit } from './quantities-in-usual-unit.js';
 import { judgesKeys, validationRefuses } from './validation-mode.js';
 
@@ -610,52 +610,29 @@ export function applyPropertyDefaults(
  * Only the rows: a quantity's value in its usual unit (`minimum`/`maximum`) is `quantitiesInUsualUnit`'s, asked where a bound needs it. A UCUM
  * table that cannot load is the instance's fault and propagates from a unit's own row (`readUcum`): a write is refused, never stored unjudged.
  */
-function companionRows(typeSchema: TypeSchema, props: Readonly<Record<string, unknown>>): SchemaViolation[] {
-  const rows: SchemaViolation[] = [];
-  const read = companionsOf(props, typeSchema);
-  for (const issue of read.issues) {
-    if (issue.code === 'language_repeated') {
-      const [kept = '', other = ''] = issue.keys;
-      const language = companionOf(other, typeSchema);
-      rows.push(schemaViolation('language_repeated',
-        { property: issue.property, language: language.kind === 'language' ? language.tag.language : '', keys: [kept, other] },
-        { field: `properties.${other}`, value: ownValue(props, other) }));
-    } else if (issue.code === 'language_tag_invalid') {
-      const key = issue.keys[0] ?? '';
-      rows.push(schemaViolation('language_tag_invalid', { key, tag: key.slice(issue.property.length + 1) }, { field: `properties.${key}`, value: ownValue(props, key) }));
-    } else {
-      const key = issue.keys[0] ?? '';
-      const carries = typeSchema.propertySchemas?.[issue.property]?.carries?.kind === 'quantity' ? 'quantity' : 'languages';
-      rows.push(schemaViolation('companion_kind_mismatch', { key, property: issue.property, carries }, { field: `properties.${key}`, value: ownValue(props, key) }));
-    }
+/** A package companion row as a violation row, per code so each code's params are checked against this table's. */
+function violationOfCompanionRow(r: CompanionViolation, value: unknown): SchemaViolation {
+  const at = { field: r.field, value };
+  switch (r.code) {
+    case 'language_tag_invalid': return schemaViolation(r.code, r.params, at);
+    case 'companion_kind_mismatch': return schemaViolation(r.code, r.params, at);
+    case 'language_repeated': return schemaViolation(r.code, r.params, at);
+    case 'unit_unknown': return schemaViolation(r.code, r.params, at);
+    case 'unit_not_convertible': return schemaViolation(r.code, r.params, at);
   }
-  for (const [property, found] of read.byProperty) {
+}
+
+function companionRows(typeSchema: TypeSchema, props: Readonly<Record<string, unknown>>): SchemaViolation[] {
+  // Which row goes on which key is the package's (`companionViolations`, Q-1004): the record drawer reads the same rows before Save. Each row
+  // is built again here by the one constructor, so its sentence is this table's and the value the row points at is the record's own.
+  const rows: SchemaViolation[] = companionViolations(props, typeSchema).map(r => violationOfCompanionRow(r, ownValue(props, r.key)));
+  // A language companion's value, judged by the plain property's `type` (its `enum` and `pattern` stay on the plain value): the value rule's.
+  for (const [property, found] of companionsOf(props, typeSchema).byProperty) {
     const schema = typeSchema.propertySchemas?.[property];
-    const mark = schema?.carries;
-    if (mark?.kind === 'languages') {
-      for (const { key, value } of found.languages.values()) {
-        if (value === undefined || value === null) continue;
-        if (schema?.type) rows.push(...validateValue(`properties.${key}`, value, { type: schema.type }));
-      }
-      continue;
-    }
-    if (mark?.kind !== 'quantity') continue;
-    const unit = found.unit;
-    if (unit === undefined || unit.value === undefined || unit.value === null) continue;
-    const field = `properties.${unit.key}`;
-    if (typeof unit.value !== 'string') {
-      rows.push(schemaViolation('unit_unknown', { unit: String(JSON.stringify(unit.value) ?? unit.value), reason: 'not_text', suggestions: [] }, { field, value: unit.value }));
-      continue;
-    }
-    const parsed = readUcum(unit.value);
-    if ('refused' in parsed) {
-      rows.push(schemaViolation('unit_unknown', {
-        unit: unit.value, reason: parsed.reason as UnitUnknownReason, suggestions: parsed.reason === 'unknown' ? suggestUcum(unit.value) : [],
-      }, { field, value: unit.value }));
-      continue;
-    }
-    if (ucumComparable(unit.value, mark.unit) !== true) {
-      rows.push(schemaViolation('unit_not_convertible', { property, unit: unit.value, usualUnit: mark.unit }, { field, value: unit.value }));
+    if (schema?.carries?.kind !== 'languages' || !schema.type) continue;
+    for (const { key, value } of found.languages.values()) {
+      if (value === undefined || value === null) continue;
+      rows.push(...validateValue(`properties.${key}`, value, { type: schema.type }));
     }
   }
   return rows;

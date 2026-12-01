@@ -4,10 +4,15 @@
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "scripts": {
+    "pretypecheck": "npm run build -w @ythril-network/schema",
     "typecheck": "node ../scripts/tsc.mjs --noEmit -p tsconfig.spec.json && ngc --noEmit -p tsconfig.app.json",
+    "prestart": "npm run build -w @ythril-network/schema",
     "start": "ng serve",
+    "prebuild": "npm run build -w @ythril-network/schema",
     "build": "ng build",
+    "prebuild:prod": "npm run build -w @ythril-network/schema",
     "build:prod": "ng build --configuration production",
+    "pretest": "npm run build -w @ythril-network/schema",
     "test": "vitest run",
     "test:watch": "vitest"
   },
@@ -21,6 +26,7 @@
     "@angular/platform-browser": "^21.0.0",
     "@angular/router": "^21.0.0",
     "@jsverse/transloco": "^8.3.0",
+    "@ythril-network/schema": "6.5.6",
     "cytoscape": "^3.33.2",
     "dompurify": "^3.4.12",
     "exceljs": "^4.4.0",

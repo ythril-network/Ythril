@@ -1758,7 +1758,8 @@ Copyright (c) 1999-2024, Regenstrief Institute, Inc. All rights reserved.
 The Unified Code for Units of Measure (UCUM), also known as the "UCUM Specification," is copyright (c) 1999-2024, Regenstrief
 Institute, Inc. All rights reserved. The schema package ships the official `ucum-essence.xml` unmodified (sha256
 dfccea1b5dc284245ebae97edd1dc03c45864da4e87df55bc9851797b4fd0b61), in its npm package and in the server image, and reads it as it is
-to convert values between units; nothing is generated from it. Its notice and the licence's disclaimer ship beside it in
+to convert values between units; nothing is generated from it. The web client serves the same file, unmodified, with its notice beside
+it (`assets/ucum/`), so the record and schema editors check units in the browser. Its notice and the licence's disclaimer ship beside it in
 `schema/ucum/UCUM-NOTICE.txt`: Licensor provides the Work on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
 express or implied (section 7 of the licence).
 

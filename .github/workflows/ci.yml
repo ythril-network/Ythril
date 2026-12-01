@@ -186,7 +186,8 @@ jobs:
       - name: Install dependencies
         # Every `npm ci` of this file goes through the retry script (Full run 44266883292: `npm error code ECONNRESET` in the
         # database shard 0 job's install, before any test ran): the registry not answering is run again, any other failure fails at once.
-        run: node scripts/retry-on-registry-failure.mjs -- npm ci --workspace=client --include-workspace-root
+        # `--workspace=schema`: the client imports the schema package's browser entries (Q-1004), which its pre-scripts build first.
+        run: node scripts/retry-on-registry-failure.mjs -- npm ci --workspace=client --workspace=schema --include-workspace-root
         env:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
