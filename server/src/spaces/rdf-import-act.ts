@@ -294,9 +294,8 @@ async function indexPass(run: TranslateRun): Promise<{ index: ImportIndex; asser
   const sources = newSourceResolution(index.meter);
   for await (const window of windowsOf(run.groups(), windowSize(), windowBudgetOf(index.meter.room))) {
     const candidates: Array<{ key: string; kind: RecordKind; id: string }> = [];
-    const fresh: Array<{ key: string; kind: RecordKind }> = [];
-    // A foreign subject (Q-967) may already be held by a record as its source address (`rdf/import-sources.ts`).
-    const foreign: Array<{ key: string; kind: RecordKind }> = [];
+    // `foreign`: a foreign subject (Q-967) may already be held by a record as its source address (`rdf/import-sources.ts`).
+    const fresh: Array<{ key: string; kind: RecordKind }> = [], foreign: typeof fresh = [];
     for (const group of window) {
       if (run.skip?.has(group.key)) continue;
       const n = names(group.graph?.value);
