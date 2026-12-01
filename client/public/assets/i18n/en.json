@@ -3248,7 +3248,7 @@
   "networks.refusal.space_being_migrated": "The instance is being copied to another database; try again once the migration has completed.",
   "networks.refusal.space_being_rdf_imported": "This space is being written to by an RDF import; try again once the import has completed.",
   "networks.refusal.space_being_imported": "This space is being restored from an import; try again once the import has completed.",
-  "networks.refusal.source-addresses-over-bound": "These two records together would hold {{count}} source addresses, and a record keeps at most {{bound}}. Nothing was merged. Remove source addresses from either record until the two hold at most {{bound}} between them, then merge again.",
+  "networks.refusal.source-addresses-over-bound": "Together these two records carry source addresses to a total of {{count}}, and a record keeps at most {{bound}}. Nothing was merged. Remove source addresses from either record until the two hold at most {{bound}} between them, then merge again.",
   "files.refusal.space_retired": "This id belonged to a proxy space that is now personal views. Ask the instance admin.",
   "conflicts.refusal.space_retired": "This id belonged to a proxy space that is now personal views. Ask the instance admin.",
   "spaces.create.idRetired": "The id {{id}} belonged to a proxy space that became personal views, and it stays reserved until an instance admin purges it. Choose another id.",
