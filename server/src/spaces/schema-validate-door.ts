@@ -385,14 +385,13 @@ async function walkStored(
         for (const doc of docs.rows) {
           const id = String(doc._id);
           const meta = judge.metaOf(mid, kind, doc);
-          const judged: RecordViolations | undefined = meta === null ? undefined : kind === 'edge'
+          // A quantity whose unit has no value in its usual unit is the validator's own row since Q-993 (`unit_unknown`, `unit_not_convertible`).
+          const found: RecordViolations | undefined = meta === null ? undefined : kind === 'edge'
             ? edgeRows.get(id)
             : (() => {
               const rows = violationsOfRecord(meta, kind, doc);
               return rows.length > 0 ? { collection, _id: id, violations: rows } : undefined;
             })();
-          // A quantity whose unit has no value in its usual unit is the validator's own row since Q-993 (`unit_unknown`, `unit_not_convertible`).
-          const found: RecordViolations | undefined = judged;
           const guard = edgeGuards.get(id);
           // The one bounded renderer: at most `MAX_ROWS` rows a record, each name and string bounded, and no value for a caller who
           // may not read the stored data.

@@ -13,6 +13,15 @@
 import type { SpaceMeta } from '../config/types.js';
 
 /**
+ * The mode a space says, and `fallback` (`off`) for a space that never said: the one place an unsaid mode is given a value. A site that
+ * handed the mode on (an import's options, the extraction's check) or counted spaces by it wrote the default as a literal beside its own
+ * read, and two literals can disagree about what a space that never said means. A site that must DECIDE asks `judgesKeys` or
+ * `validationRefuses`; this is for passing the mode on whole, to a reader that decides through them.
+ */
+export const validationModeOf = (meta: Pick<SpaceMeta, 'validationMode'> | undefined, fallback: NonNullable<SpaceMeta['validationMode']> = 'off'): NonNullable<SpaceMeta['validationMode']> =>
+  meta?.validationMode ?? fallback;
+
+/**
  * Whether this space judges a record at all: `warn` and `strict` do, `off` (and a space that never said) evaluates nothing the
  * undeclared-key rule or a rule asks (R6-1). The value rules run in every mode and the MODE decides what is surfaced (`applyValidation`); a
  * rule that is new has no history to keep, so it is held to the stricter reading.

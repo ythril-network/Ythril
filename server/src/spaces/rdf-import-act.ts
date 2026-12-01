@@ -101,6 +101,7 @@ import { windowBudgetOf, windowsOf } from '../rdf/import-window.js';
 import { TripletSets, assertRecordsWithinBound, type DigestSet } from '../rdf/import-count.js';
 import { counted } from '../rdf/import-upload.js';
 import { defaultSourceBase, graphsWithoutBase, noteGraphs, type GraphsSeen } from '../rdf/import-default-source.js';
+import { validationModeOf } from './validation-mode.js';
 import {
   groupSubjectOf, quadsToOps, recordKey, recordKindOfGroup, type MintedRecord, type QuadsToOpsContext, type RecordOp,
 } from '../rdf/quads-to-ops.js';
@@ -582,7 +583,7 @@ async function rdfImportBody({ entry }: { entry: Readonly<SpaceActEntry> }): Pro
       }
       // The meta, the mode and the type schemas are read once, now that the space is held, and kept: the translation, the dry plan and every commit
       // window judge by this one read. With a schema step they are the proposal's (stored form for the planners; resolved for the translation's names).
-      state.options = { ...state.options, mode: space.meta.validationMode ?? 'off' };
+      state.options = { ...state.options, mode: validationModeOf(space.meta) };
       const groups = reopenSortedGroups(folder, state.sortedFile);
       // The door's decisions are read from the step file (Q-755): the groups it skipped and the pairs it left out, never inferred again.
       const by = step ? await wired!.translationBy(step.merged, space.meta, groups, step.from, wired!.decidedOfStep(step)) : { planSchema: structuredClone(space.meta.typeSchemas ?? {}), meta: space.meta };
@@ -736,7 +737,7 @@ export async function rdfImportAct(input: RdfImportInput): Promise<RdfImportAnsw
     graphBases[graph] = base;
   }
   const options: ImportOptions = {
-    format, mode: state.meta.validationMode ?? 'off', blankNodes: p.blankNodes ?? 'refuse', graphBases,
+    format, mode: validationModeOf(state.meta), blankNodes: p.blankNodes ?? 'refuse', graphBases,
     ...(p.sourceBase !== undefined ? { source: { base: p.sourceBase, ...(p.sourceVocab !== undefined ? { vocab: p.sourceVocab } : {}) } } : {}),
   };
   try { namesByGraph(state.meta, options); } catch (err) {

@@ -36,7 +36,7 @@ import { ALL_VIEW_FIELDS, VIEW_FIELDS, viewFieldValue, type RecordView, type Vie
 import { schemaViolation, type SchemaViolation, type RuleInputBound, type RuleNotEvaluatedCause } from './schema-violation-codes.js';
 import { withLibraryDefinitions } from './library-ref-expansion.js';
 import { judgesKeys } from './validation-mode.js';
-import { quantitiesInUsualUnit } from './quantities-in-usual-unit.js';
+import { quantitiesInUsualUnit, quantityMarks } from './quantities-in-usual-unit.js';
 import { LruMap } from '../util/lru-map.js';
 import { warnOnce } from '../util/warn-once.js';
 import { sha256Hex } from '../util/sha256-hex.js';
@@ -72,7 +72,7 @@ function engineSelf(kind: ViewKind, view: RecordView, typeSchema?: TypeSchema): 
   const self = Object.fromEntries(VIEW_FIELDS[kind].map(f => [f, f === 'tags' ? [...view.tags] : viewFieldValue(view, f)]));
   // A marked quantity reads in its usual unit (Q-993): `self.properties.weight >= 0.5` means kilograms whatever unit the record wrote, and a
   // quantity whose unit does not convert is absent to the rule (its unit's own row says why), never its number in a foreign unit.
-  const quantities = Object.entries(typeSchema?.propertySchemas ?? {}).filter(([, ps]) => ps?.carries?.kind === 'quantity').map(([p]) => p);
+  const quantities = [...quantityMarks(typeSchema?.propertySchemas).keys()];
   if (quantities.length > 0 && isPlainObject(self['properties'])) {
     const { converted } = quantitiesInUsualUnit(typeSchema, self['properties']);
     const properties: Record<string, unknown> = { ...(self['properties'] as Record<string, unknown>) };

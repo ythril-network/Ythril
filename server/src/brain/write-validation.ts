@@ -87,8 +87,12 @@ export interface UpdateValidation {
   refusing: SchemaViolation[];
   /** Violations the record already had, which this patch neither caused nor fixed. */
   preExisting: SchemaViolation[];
+  /** `preExisting` as a REFUSAL lists it (Q-993): in `strict` all of it, in `warn` and `off` only the every-mode rows, the same cut as `refusing`. */
+  refusingPreExisting: SchemaViolation[];
   /** Everything, for the `violations` field of the response — warn mode reports without blocking. */
   all: SchemaViolation[];
+  /** `all` as a REFUSAL lists it (Q-993): in `strict` all of it, in `warn` and `off` only the every-mode rows. */
+  refusingAll: SchemaViolation[];
   /**
    * The violations to SURFACE, per the space's validation mode: the full list under `warn` or `strict`,
    * empty when validation is `off`. `all` is what the validator found; this is what the mode says to
@@ -189,7 +193,10 @@ export function classifyUpdateViolations(
   const surfaced = applyValidation(meta, afterViolations);
   const blocking = applyValidation(meta, introduced);
   // What the refusal names: strict refuses for every introduced row; warn and off only for the every-mode rows (Q-993, D2).
-  const refusing = !blocking.blocked ? [] : validationRefuses(meta) ? introduced : introduced.filter(v => refusedInEveryMode(v.code));
+  // The one cut: a refusal in `warn` or `off` names only the every-mode rows, in every list it carries, so no door can say another row refused.
+  const refusedRows = (rows: SchemaViolation[]): SchemaViolation[] => validationRefuses(meta) ? rows : rows.filter(v => refusedInEveryMode(v.code));
+  const refusing = !blocking.blocked ? [] : refusedRows(introduced);
+  const refusingPreExisting = refusedRows(preExisting);
 
   return {
     blocked: blocking.blocked,
@@ -197,8 +204,10 @@ export function classifyUpdateViolations(
     introduced,
     refusing,
     preExisting,
+    refusingPreExisting,
     all: afterViolations,
-    message: describeUpdateViolations(blocking.blocked ? refusing : introduced, preExisting),
+    refusingAll: refusedRows(afterViolations),
+    message: blocking.blocked ? describeUpdateViolations(refusing, refusingPreExisting) : describeUpdateViolations(introduced, preExisting),
   };
 }
 
@@ -255,9 +264,11 @@ export class SchemaViolationError extends Error {
    * validator named it, and a value is bounded here.
    */
   toStructured(): Record<string, unknown> {
-    const { preExisting, all } = this.check;
-    // A refusal names what REFUSES (Q-993): in strict every introduced row, in warn and off only the every-mode rows (`refusing`).
-    const introduced = this.check.blocked && Array.isArray(this.check.refusing) ? this.check.refusing : this.check.introduced;
+    // A refusal names what REFUSES (Q-993), in all three lists: in strict every row, in warn and off only the every-mode rows (`refusing*`).
+    const refuses = this.check.blocked && Array.isArray(this.check.refusing);
+    const introduced = refuses ? this.check.refusing : this.check.introduced;
+    const preExisting = refuses ? this.check.refusingPreExisting : this.check.preExisting;
+    const all = refuses ? this.check.refusingAll : this.check.all;
     // HOW MANY rows were left out of `introduced` and `preExisting`, the two lists a reader reads (`violations` is their union, cut to the
     // same number): a count, because a caller that is told "some rows" cannot say how many to expect, and the client prints the number.
     const truncated = Math.max(0, introduced.length - MAX_ROWS) + Math.max(0, preExisting.length - MAX_ROWS);
@@ -359,8 +370,11 @@ export class EdgeSchemaViolation extends SchemaViolationError {
     return new EdgeSchemaViolation({
       ...this.check,
       introduced: prefixed(this.check.introduced),
+      refusing: prefixed(this.check.refusing),
       preExisting: prefixed(this.check.preExisting),
+      refusingPreExisting: prefixed(this.check.refusingPreExisting),
       all: prefixed(this.check.all),
+      refusingAll: prefixed(this.check.refusingAll),
       warnings: prefixed(this.check.warnings),
       message: `${at}: ${this.check.message}`,
     }, at);
@@ -377,7 +391,7 @@ export class EdgeSchemaViolation extends SchemaViolationError {
  */
 export function danglingReferenceCheck(spaceId: string, field: string, kind: RefKind, id: string): UpdateValidation {
   const violation = schemaViolation('reference_not_found', { refField: field, refKind: kind, space: spaceId, ids: [id] }, { field, value: id });
-  return { blocked: true, introduced: [violation], refusing: [violation], preExisting: [], all: [violation], warnings: [violation], message: violation.reason };
+  return { blocked: true, introduced: [violation], refusing: [violation], preExisting: [], refusingPreExisting: [], all: [violation], refusingAll: [violation], warnings: [violation], message: violation.reason };
 }
 
 /**
@@ -392,11 +406,13 @@ export function schemaRefusalStatus(verb: 'create' | 'update'): 400 | 422 {
 
 /**
  * Count one schema refusal at the door that answered it (`ythril_schema_refusals_total`, R6-13), once per refusal and by what blocked
- * the write: the first violation it INTRODUCED. Called by every mapper that answers one — `connectionRefusalAnswer` (REST),
+ * the write: the first row that REFUSES it (`refusing`: in `warn` and `off` the first every-mode row, never a wrong type the space does not
+ * judge), else the first it introduced. Called by every mapper that answers one — `connectionRefusalAnswer` (REST),
  * `callTool` (MCP and `POST /api/<tool>`), `mergeRefusal` and the bulk row's reason — so a door cannot answer without it.
  */
 export function countSchemaRefusal(door: SchemaRefusalDoor, err: SchemaViolationError): void {
-  const first = err.check.introduced[0] ?? err.check.all[0];
+  const { blocked, refusing, introduced, all } = err.check;
+  const first = (blocked && Array.isArray(refusing) ? refusing[0] : undefined) ?? introduced[0] ?? all[0];
   tallySchemaRefusal(door, first ? refusalOutcomeOf(first) : 'property');
 }
 

@@ -601,15 +601,17 @@ export function applyPropertyDefaults(
  * The companion rows of a record under its type (Q-993): every key that breaks the naming rule (a bad tag, a companion of the wrong kind,
  * two keys of one language), every unit companion of a marked quantity that is no UCUM code (`unit_unknown`) or not of the usual unit's
  * kind (`unit_not_convertible`), and a language companion's value judged by the plain property's `type` (its `enum` and `pattern` stay on
- * the plain value). Also answers each marked quantity's value in its usual unit, which `minimum`/`maximum` compare.
+ * the plain value).
  *
  * Every row here is of a code the table marks `refusedInEveryMode`, except a companion value's `type` row, which is mode-dependent exactly
  * as the plain value's is. Each sentence is the schema package's own (the renderers the naming module and the converter call), so the row a
  * door answers and the sentence the drawer shows cannot differ.
+ *
+ * Only the rows: a quantity's value in its usual unit (`minimum`/`maximum`) is `quantitiesInUsualUnit`'s, asked where a bound needs it. A UCUM
+ * table that cannot load is the instance's fault and propagates from a unit's own row (`readUcum`): a write is refused, never stored unjudged.
  */
-function companionRows(typeSchema: TypeSchema, props: Readonly<Record<string, unknown>>): { rows: SchemaViolation[]; usual: Map<string, number> } {
+function companionRows(typeSchema: TypeSchema, props: Readonly<Record<string, unknown>>): SchemaViolation[] {
   const rows: SchemaViolation[] = [];
-  const usual = new Map(Object.entries(quantitiesInUsualUnit(typeSchema, props).converted));
   const read = companionsOf(props, typeSchema);
   for (const issue of read.issues) {
     if (issue.code === 'language_repeated') {
@@ -656,7 +658,7 @@ function companionRows(typeSchema: TypeSchema, props: Readonly<Record<string, un
       rows.push(schemaViolation('unit_not_convertible', { property, unit: unit.value, usualUnit: mark.unit }, { field, value: unit.value }));
     }
   }
-  return { rows, usual };
+  return rows;
 }
 
 function validatePropertiesAgainstSchema(
@@ -670,6 +672,9 @@ function validatePropertiesAgainstSchema(
   const props = properties ?? {};
   const marked = Object.values(typeSchema.propertySchemas).some(ps => ps?.carries !== undefined);
   const companions = marked ? companionRows(typeSchema, props) : undefined;
+  // The quantities in their usual unit, read once and only when a bound compares one.
+  let usual: Map<string, number> | undefined;
+  const usualUnitOf = (): Map<string, number> => (usual ??= new Map(Object.entries(quantitiesInUsualUnit(typeSchema, props).converted)));
 
   for (const [key, schema] of Object.entries(typeSchema.propertySchemas)) {
     // An own property's value (`ownValue`): a key named like something on `Object.prototype` is not on a record because the prototype has it.
@@ -690,7 +695,7 @@ function validatePropertiesAgainstSchema(
       // in the usual unit (a unit that does not convert) is no comparison: that unit's own row is already there.
       const { minimum, maximum, ...rest } = schema;
       violations.push(...validateValue(`properties.${key}`, val, rest));
-      const inUsual = companions.usual.get(key);
+      const inUsual = usualUnitOf().get(key);
       if (inUsual !== undefined && typeof val === 'number') {
         if (minimum !== undefined && inUsual < minimum) violations.push(schemaViolation('minimum', { comparison: '>=', limit: minimum }, { field: `properties.${key}`, value: val }));
         if (maximum !== undefined && inUsual > maximum) violations.push(schemaViolation('maximum', { comparison: '<=', limit: maximum }, { field: `properties.${key}`, value: val }));
@@ -699,7 +704,7 @@ function validatePropertiesAgainstSchema(
     }
     violations.push(...validateValue(`properties.${key}`, val, schema));
   }
-  if (companions) violations.push(...companions.rows);
+  if (companions) violations.push(...companions);
 
   /*
    * A key the type does not declare (`Q-93`). A type that declares AT LEAST ONE property is a closed list: until this rule the loop

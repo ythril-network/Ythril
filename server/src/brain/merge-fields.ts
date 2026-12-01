@@ -43,6 +43,21 @@ export const NO_TYPE = Symbol('no type schema');
  */
 export type CompanionRule = { readonly propertySchemas?: Readonly<Record<string, { readonly carries?: unknown } | undefined>> } | undefined | typeof NO_TYPE;
 
+/** One language of one marked property as a key reads it: its identity (the property and the language, whatever the tag's case or direction) and its canonical key. */
+export interface LanguageKey { readonly id: string; readonly key: string }
+
+/**
+ * The language a key names under `rule`: `{ id, key }`, or `undefined` for every key that is not a language companion of a marked property (a plain
+ * key, `weight@unit`, an unmarked `note@DE`, a declared `a@b`, a bad tag, no type). The one test of "the same language" every caller shares: two keys are
+ * one language when their `id`s are equal (`label@de`, `label@DE` and `label@de--ltr`), and the canonical `key` is what a write stores it under
+ * (`label@zh-hant` is `label@zh-Hant`). The only place that cuts a caller's key into a canonical companion key (`companionKey`).
+ */
+export function languageKeyOf(rule: CompanionRule, key: string): LanguageKey | undefined {
+  if (rule === NO_TYPE || !rule?.propertySchemas || !key.includes('@')) return undefined;
+  const c = companionOf(key, rule as Parameters<typeof companionOf>[1]);
+  return c.kind === 'language' ? { id: `${c.property}\u0000${c.tag.language}`, key: companionKey(c.property, c.tag.tag) } : undefined;
+}
+
 /**
  * The incoming bag with each language companion of a marked property in canonical case (`companionKey`), and the stored keys it replaces:
  * a stored key of a language the write names under another spelling (`label@DE` when the write says `label@de`, `label@ar` when it says
@@ -52,29 +67,25 @@ export type CompanionRule = { readonly propertySchemas?: Readonly<Record<string,
  */
 function canonicalIncoming(rule: CompanionRule, stored: RecordProperties, incoming: RecordProperties): { incoming: RecordProperties; replaced: string[] } {
   if (rule === NO_TYPE || !rule?.propertySchemas) return { incoming, replaced: [] };
-  const type = rule as Parameters<typeof companionOf>[1];
-  const languageOf = (key: string): { property: string; language: string; tag: string } | null => {
-    const c = companionOf(key, type);
-    return c.kind === 'language' ? { property: c.property, language: c.tag.language, tag: c.tag.tag } : null;
-  };
+  const languageOf = (key: string) => languageKeyOf(rule, key);
   const named = new Map<string, number>();
   for (const key of Object.keys(incoming)) {
     const l = languageOf(key);
-    if (l) named.set(`${l.property}\u0000${l.language}`, (named.get(`${l.property}\u0000${l.language}`) ?? 0) + 1);
+    if (l) named.set(l.id, (named.get(l.id) ?? 0) + 1);
   }
-  if ([...named.values()].some(n => n > 1)) return { incoming, replaced: [] };
+  // No language named: nothing is rewritten and no stored key is replaced, so the stored keys are never scanned (most writes name none).
+  if (named.size === 0 || [...named.values()].some(n => n > 1)) return { incoming, replaced: [] };
   const out: RecordProperties = {};
   const canonical = new Set<string>();
   for (const [key, value] of Object.entries(incoming)) {
-    const l = languageOf(key);
-    const k = l ? companionKey(l.property, l.tag) : key;
+    const k = languageOf(key)?.key ?? key;
     out[k] = value;
     canonical.add(k);
   }
   const replaced = Object.keys(stored).filter(key => {
     if (canonical.has(key)) return false;
     const l = languageOf(key);
-    return l !== null && named.has(`${l.property}\u0000${l.language}`);
+    return l !== undefined && named.has(l.id);
   });
   return { incoming: out, replaced };
 }

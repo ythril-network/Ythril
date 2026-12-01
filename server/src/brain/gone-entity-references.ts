@@ -258,7 +258,7 @@ export function takenBackLinkWarnings(onValidation: ((check: UpdateValidation) =
     onValidation: onValidation ? (check) => { last = check; onValidation(check); } : undefined,
     announce(entityIds) {
       if (!onValidation || entityIds.length === 0) return;
-      const base: UpdateValidation = last ?? { blocked: false, introduced: [], refusing: [], preExisting: [], all: [], warnings: [], message: '' };
+      const base: UpdateValidation = last ?? { blocked: false, introduced: [], refusing: [], preExisting: [], refusingPreExisting: [], all: [], refusingAll: [], warnings: [], message: '' };
       onValidation({ ...base, warnings: [...base.warnings, ...linkTargetRemovedWarnings(entityIds)] });
     },
   };

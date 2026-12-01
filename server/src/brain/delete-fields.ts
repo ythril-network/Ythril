@@ -13,8 +13,7 @@ import { isObjectInternalKey } from '../util/object-internal-keys.js';
 import { RequestRefusal } from '../util/errors.js';
 import { SCHEMA_FINGERPRINT_FIELD } from '../spaces/schema-stamp.js';
 import type { KnowledgeType } from '../config/types-knowledge.js';
-import { companionOf } from '@ythril-network/schema/companions';
-import { NO_TYPE, type CompanionRule } from './merge-fields.js';
+import { languageKeyOf, type CompanionRule } from './merge-fields.js';
 
 const SYSTEM_FIELDS = new Set([
   'id', '_id', 'name', 'type', 'spaceId', 'createdAt', 'updatedAt',
@@ -68,6 +67,11 @@ export function validateDeleteFields(
     }
     // The top-level segment is what matters for system field protection
     const topLevel = segments[0] ?? '';
+    // A language or unit companion key (`label@de`, `weight@unit`) is a key of `properties`, never of the record: a root path naming one reaches
+    // no field and removed nothing while the door answered 200. Refused with the form that works (drive D1).
+    if (topLevel.includes('@')) {
+      return { ok: false, error: `Invalid deleteFields path '${p}': a companion key (a language or a unit) is a property, so name it 'properties.${p}'` };
+    }
     if (SYSTEM_FIELDS.has(topLevel)) {
       return {
         ok: false,
@@ -119,20 +123,14 @@ export function applyDeleteFields(
  */
 function languagePathsWhole(merged: Record<string, unknown>, paths: readonly string[], rule: CompanionRule): string[] {
   const out = [...paths];
-  if (rule === NO_TYPE || !rule?.propertySchemas) return out;
-  const type = rule as Parameters<typeof companionOf>[1];
   const bag = merged['properties'];
   if (typeof bag !== 'object' || bag === null || Array.isArray(bag)) return out;
   for (const path of paths) {
     if (!path.startsWith('properties.')) continue;
-    const key = path.slice('properties.'.length);
-    const named = companionOf(key, type);
-    if (named.kind !== 'language') continue;
+    const named = languageKeyOf(rule, path.slice('properties.'.length));
+    if (named === undefined) continue;
     for (const stored of Object.keys(bag)) {
-      const c = companionOf(stored, type);
-      if (c.kind === 'language' && c.property === named.property && c.tag.language === named.tag.language && !out.includes(`properties.${stored}`)) {
-        out.push(`properties.${stored}`);
-      }
+      if (languageKeyOf(rule, stored)?.id === named.id && !out.includes(`properties.${stored}`)) out.push(`properties.${stored}`);
     }
   }
   return out;

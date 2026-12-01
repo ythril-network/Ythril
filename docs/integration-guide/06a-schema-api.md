@@ -533,7 +533,7 @@ Each space can define a schema in its `meta` block that governs what data is acc
 
 | Mode | Behaviour |
 |------|-----------|
-| `off` | No validation. All writes accepted: an undeclared property key is not judged and no [rule](#rules) is evaluated. This is what an **absent** `validationMode` resolves to. |
+| `off` | A property's value and an undeclared key are not judged, and no [rule](#rules) is evaluated; those writes are accepted. One class is refused in **every** mode, this one included: a companion key of a marked property that breaks the naming rule ([languages and quantities](06g-languages-and-quantities.md)). This is what an **absent** `validationMode` resolves to. |
 | `warn` | Violations are returned as `warnings` in the response but writes proceed. A key the type does not declare and a rule a record breaks are violations like any other. |
 | `strict` | Violations the write introduces refuse it with the body below — `400` on a REST create, `422` on a REST update. |
 
@@ -848,7 +848,7 @@ A document a peer sends (push or pull) or an import restores is **stored as it a
 schema — the sender validated against its own. What it carries against the *receiving* space's schema is **recorded**,
 at one site, with these properties: only a document that was *stored*; only a violation the copy it replaced did not
 already carry (the write classifier's verdict, so a key already stored is not recorded again and a changed bad value
-is); nothing in a space whose `validationMode` is `off`; names and counts, never a value; and a recorder that fails
+is); in a space whose `validationMode` is `off`, only a companion key that breaks the naming rule (what every mode refuses at a door); names and counts, never a value; and a recorder that fails
 never stops the write (it warns once and is counted in `ythril_schema_recorder_failures_total`).
 
 | Where it is said | What |
