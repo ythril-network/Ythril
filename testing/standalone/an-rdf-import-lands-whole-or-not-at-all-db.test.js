@@ -48,7 +48,7 @@ describe('an RDF import lands whole or not at all (real routes, real MongoDB)', 
     const r = await d.importRest(writer.key, STRICT, badTurtle(STRICT));
     assert.equal(r.status, 409, r.text.slice(0, 400));
     assert.equal(r.body?.code, 'rdf_import_refused');
-    assert.deepEqual(reasonCodes(r.body?.report), ['language-tagged-literal', 'predicate-without-term']);
+    assert.deepEqual(reasonCodes(r.body?.report), ['predicate-without-term', 'property-not-marked-for-languages']);
     for (const reason of r.body.report.reasons) {
       assert.equal(reason.outcome, 'refused');
       assert.ok(reason.statements.length > 0 && reason.statements.every(s => s.subject === 'http://people.example/carol'), JSON.stringify(reason));
@@ -83,7 +83,7 @@ describe('an RDF import lands whole or not at all (real routes, real MongoDB)', 
     const r = await d.importRest(writer.key, WARN, badTurtle(WARN));
     assert.equal(r.status, 200, r.text.slice(0, 400));
     assert.equal(r.body?.status, 'completed');
-    assert.deepEqual(reasonCodes(r.body), ['language-tagged-literal', 'predicate-without-term']);
+    assert.deepEqual(reasonCodes(r.body), ['predicate-without-term', 'property-not-marked-for-languages']);
     assert.ok(r.body.reasons.every(x => x.outcome === 'recorded'));
     const names = (await d.records(WARN, 'entities')).map(e => e.name).sort();
     assert.deepEqual(names, ['Alice', 'Bob', 'Carol']);

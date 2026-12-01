@@ -12,8 +12,11 @@
  *   and the stored properties with the stated ones over them. RDF states what is; absence is not a statement.
  * - **A supplied id made an identity.** An address under this space's base whose record is stored converges onto it; every other subject
  *   is an insert under the id the caller minted for it (`ctx.minted`), with the address as its correlation. Nothing here mints.
- * - **A tagged string read as a plain one.** The reader keeps a literal's language apart from its datatype; a language tag is refused in
- *   strict and kept as the plain text in warn and off only with its reason recorded, never silently.
+ * - **A tagged string read as a plain one.** The reader keeps a literal's language apart from its datatype. On a property marked as text in
+ *   several languages each language lands under its companion key (`label@de`), and a quantity's `cdt:ucum` value as the value and its
+ *   `@unit` with the plain number beside it checked as its echo (Q-1001, `readMarked`); on a property with no mark a tag or a unit is
+ *   answered by the reason that names the mark and kept under the key the naming rule gives where the mode records it (`readUnmarked`); on
+ *   a field a tag is refused in strict and kept as the plain text in warn and off only with its reason recorded, never silently.
  * - **A second name rule.** Addresses and terms are read by `term-reverse.ts` (`recordOfAddress`, `termOfIri`), which applies the forward
  *   rule: a property the Direct Mapping names for an undeclared key comes back through it, never through a decoder here.
  *
@@ -31,10 +34,10 @@
  * `_:<id>` for a blank node, {@link tripletKey} for an edge without details), and the triplets the file asserts and reifies
  * ({@link tripletsOfGroup} over every group). The module reads no store, makes no request and holds no state.
  */
-import type { SpaceMeta } from '@ythril-network/schema';
+import { companionOf, readLanguageTag, readUcum, ucumComparable, ucumConvert, UCUM_CODE_MAX, type SpaceMeta } from '@ythril-network/schema';
 import { isRefKind, type RefKind } from '../config/types-knowledge.js';
 import { IMPORT_REASONS, NOT_TAKEN, reasonOutcome, type ImportMode, type ImportReasonCode, type NotTakenCode } from './import-reasons.js';
-import { stdIri, temporalKind, type BlankTerm, type IriTerm, type LiteralTerm, type Quad, type Term } from './literals.js';
+import { CDT_UCUM, stdIri, temporalKind, type BlankTerm, type IriTerm, type LiteralTerm, type Quad, type Term } from './literals.js';
 import type { RecordKind, TermOwner } from './term-iri.js';
 import { recordOfAddress, termOfIri, type AddressNames } from './term-reverse.js';
 import { ythrilIri } from './ythril-vocabulary.js';
@@ -309,7 +312,7 @@ function numberOf(l: LiteralTerm, integer: boolean): number | null {
 }
 
 /** What a statement's object is to a property of no declared type: the plain value it reads to, a node, or `other` (a value none holds). */
-export type LiteralCategory = 'string' | 'number' | 'boolean' | 'date' | 'other' | 'node';
+export type LiteralCategory = 'string' | 'number' | 'boolean' | 'date' | 'quantity' | 'other' | 'node';
 
 /**
  * The category of an object as {@link readLiteral} reads it for a property of no declared type: a plain or language-tagged text is a `string`
@@ -320,6 +323,7 @@ export type LiteralCategory = 'string' | 'number' | 'boolean' | 'date' | 'other'
 export function literalCategory(object: Term): LiteralCategory {
   if (object.kind !== 'literal') return 'node';
   if (object.language !== undefined) return 'string';
+  if (object.datatype === CDT_UCUM) return 'quantity';
   if (temporalOf(object)) return 'date';
   if (isPlain(object)) return 'string';
   if (object.datatype === BOOLEAN_TYPE) {
@@ -516,6 +520,171 @@ function decideKind(L: Ledger, subject: Subject, types: readonly Quad[], statesS
   return { kind, type: first === undefined ? undefined : first.type, settling, leftOut };
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// Marked properties: languages and quantities (Q-1001)
+
+type Mark = { kind: 'languages' } | { kind: 'quantity'; unit: string };
+type MarkedTypeSchema = { propertySchemas?: Record<string, { carries?: Mark } | undefined> };
+
+/** The type schema of `type` of `kind` in the resolved meta, own keys only. */
+function typeSchemaOf(meta: SpaceMeta, kind: OpKind, type: string): MarkedTypeSchema | undefined {
+  const kinds = isBag(meta.typeSchemas) ? meta.typeSchemas as Record<string, unknown> : {};
+  const types = Object.hasOwn(kinds, kind) && isBag(kinds[kind]) ? kinds[kind] as Record<string, unknown> : undefined;
+  const def = types !== undefined && Object.hasOwn(types, type) ? types[type] : undefined;
+  return isBag(def) ? def as MarkedTypeSchema : undefined;
+}
+
+/** The mark `property` carries on `type`, own keys only. */
+function markOf(type: MarkedTypeSchema | undefined, property: string): Mark | undefined {
+  const props = type?.propertySchemas;
+  const mark = props && Object.hasOwn(props, property) ? props[property]?.carries : undefined;
+  return mark?.kind === 'languages' || mark?.kind === 'quantity' ? mark : undefined;
+}
+
+/** What a statement's object is to a marked property: plain text, tagged text, a `cdt:ucum` value, a number, or something else. */
+function shapeOfValue(object: Term): 'plain' | 'tagged' | 'ucum' | 'number' | 'other' {
+  if (object.kind !== 'literal') return 'other';
+  if (object.language !== undefined) return 'tagged';
+  if (object.datatype === CDT_UCUM) return 'ucum';
+  if (isPlain(object)) return 'plain';
+  return numberOf(object, false) === null ? 'other' : 'number';
+}
+
+/** The CDT `ucum` lexical space: a decimal, an optional exponent, at least one space, a unit code. Linear: no nested quantifier. */
+const UCUM_LEXICAL = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s+(\S+)\s*$/;
+
+/** The value and unit code of a `cdt:ucum` literal, or `null` when its lexical form is not one or its code is no UCUM unit. */
+function ucumValueOf(l: Term): { value: number; code: string } | null {
+  if (l.kind !== 'literal') return null;
+  const m = UCUM_LEXICAL.exec(l.value);
+  if (m === null || m[2]!.length > UCUM_CODE_MAX) return null;
+  const value = Number(m[1]);
+  if (!Number.isFinite(value) || 'refused' in readUcum(m[2]!)) return null;
+  return { value, code: m[2]! };
+}
+
+/**
+ * The companion key a statement names: `<property>@unit`, or `<property>@<tag>` with the tag as `readLanguageTag` spells it (canonical case).
+ * It is only what the file states: the write door's merge rule (`mergeProperties`, `brain/merge-fields.ts`) is the one writer of a stored
+ * key, and it is the one that calls `companionKey`.
+ */
+const statedKey = (property: string, suffix: 'unit' | { readonly tag: string }): string => property.concat('@', suffix === 'unit' ? 'unit' : suffix.tag);
+
+/** The literal value distinct statements of one slot agree on, or a `several-values` reason over the slot. */
+function oneValue(L: Ledger, quads: readonly Quad[]): string | null {
+  const values = new Set(quads.map(q => (q.object as LiteralTerm).value));
+  if (values.size > 1) { L.reason('several-values', quads); return null; }
+  return [...values][0] ?? null;
+}
+
+/**
+ * The statements of a marked property, grouped by what each states (design D2 item 1): a property in several languages takes at most one
+ * plain value and one value per language (`ar` and `ar--rtl` are one language, as `companionsOf` reads them), each under the key
+ * the naming rule spells (`statedKey`); a quantity takes at most one `cdt:ucum` value (its value and its unit) and one number, which is the usual-unit echo
+ * of the UCUM value (taken, and dropped) or, alone, the value in the usual unit. A file of the earlier form (`label@de`, `weight@unit` as
+ * predicates of their own, the raw number) is read into the same slots.
+ */
+function readMarked(L: Ledger, base: string, mark: Mark, entries: ReadonlyArray<{ key: string; quads: Quad[] }>, properties: Properties): void {
+  const slots = new Map<string, { key: string; quads: Quad[] }>();
+  const slot = (name: string, key: string, q: Quad): void => {
+    const s = slots.get(name);
+    if (s === undefined) slots.set(name, { key, quads: [q] });
+    else { s.quads.push(q); if (key < s.key) s.key = key; }
+  };
+  const unitKey = statedKey(base, 'unit');
+  for (const { key, quads } of entries) {
+    const own = key === base;
+    const tagOfKey = own || key === unitKey ? null : readLanguageTag(key.slice(key.lastIndexOf('@') + 1));
+    for (const q of quads) {
+      const shape = shapeOfValue(q.object);
+      if (mark.kind === 'languages') {
+        if (own && shape === 'plain') slot('plain', base, q);
+        else if (own && shape === 'tagged') {
+          const tag = readLanguageTag((q.object as LiteralTerm).language!);
+          if ('refused' in tag) L.reason('language-tag-invalid', [q]);
+          else slot(`lang:${tag.language}`, statedKey(base, tag), q);
+        } else if (!own && shape === 'plain' && tagOfKey !== null && !('refused' in tagOfKey)) slot(`lang:${tagOfKey.language}`, statedKey(base, tagOfKey), q);
+        else L.reason('datatype-refused', [q]);
+      } else if (own && (shape === 'ucum' || shape === 'number')) slot(shape, base, q);
+      else if (key === unitKey && shape === 'plain') slot('unit', unitKey, q);
+      else L.reason('datatype-refused', [q]);
+    }
+  }
+  if (mark.kind === 'languages') {
+    for (const { key, quads } of slots.values()) {
+      const value = oneValue(L, quads);
+      if (value === null) continue;
+      quads.forEach(q => L.take(q));
+      properties[key] = value;
+    }
+    return;
+  }
+  const ucum = slots.get('ucum');
+  const number = slots.get('number');
+  const unit = slots.get('unit');
+  const ucumText = ucum === undefined ? undefined : oneValue(L, ucum.quads);
+  const numberText = number === undefined ? undefined : oneValue(L, number.quads);
+  const unitText = unit === undefined ? undefined : oneValue(L, unit.quads);
+  if (ucumText === null || numberText === null || unitText === null) return;
+  const n = number === undefined ? undefined : numberOf(number.quads[0]!.object as LiteralTerm, false)!;
+  if (ucum !== undefined) {
+    const read = ucumValueOf(ucum.quads[0]!.object);
+    if (read === null) { L.reason('datatype-refused', ucum.quads); return; }
+    if (unit !== undefined && unitText !== read.code) { L.reason('several-values', [...ucum.quads, ...unit.quads]); return; }
+    if (number !== undefined && n !== undefined && ucumComparable(read.code, mark.unit) === true) {
+      const c = ucumConvert(read.value, read.code, mark.unit);
+      if (Math.abs(n - c) > ECHO_TOLERANCE * Math.max(Math.abs(n), Math.abs(c))) { L.reason('quantity-echo-disagrees', [...ucum.quads, ...number.quads]); return; }
+    }
+    // The echo agrees, or the code does not compare (the write door then refuses the unit with its own sentence in every mode).
+    [...ucum.quads, ...(number?.quads ?? []), ...(unit?.quads ?? [])].forEach(q => L.take(q));
+    properties[base] = read.value;
+    properties[unitKey] = read.code;
+    return;
+  }
+  if (number !== undefined && n !== undefined) { number.quads.forEach(q => L.take(q)); properties[base] = n; }
+  if (unit !== undefined && unitText !== undefined) { unit.quads.forEach(q => L.take(q)); properties[unitKey] = unitText; }
+}
+
+/** How far a plain number beside a `cdt:ucum` value may be from it in the usual unit and still be its echo: relative, exact at zero. */
+const ECHO_TOLERANCE = 1e-9;
+
+/**
+ * A property with no mark whose statements carry a tag or a unit (design Q2): each tagged value and the UCUM value are answered by the reason
+ * that names the mark, and kept, where the mode records it, under the key the naming rule would give (`label@de`; `weight` and `weight@unit`).
+ * A number beside a UCUM value is answered and not kept: no usual unit exists to check it against. The rest is read as any property is.
+ */
+function readUnmarked(L: Ledger, prop: string, quads: readonly Quad[], target: Target, properties: Properties): void {
+  const tagged = new Map<string, { key: string; quads: Quad[] }>();
+  const ucums: Quad[] = [];
+  const numbers: Quad[] = [];
+  const rest: Quad[] = [];
+  for (const q of quads) {
+    const shape = shapeOfValue(q.object);
+    if (shape === 'tagged') {
+      const tag = readLanguageTag((q.object as LiteralTerm).language!);
+      if ('refused' in tag) { L.reason('language-tag-invalid', [q]); continue; }
+      const s = tagged.get(tag.language);
+      if (s === undefined) tagged.set(tag.language, { key: statedKey(prop, tag), quads: [q] }); else s.quads.push(q);
+    } else if (shape === 'ucum') ucums.push(q);
+    else if (shape === 'number') numbers.push(q);
+    else rest.push(q);
+  }
+  for (const { key, quads: qs } of tagged.values()) {
+    if (new Set(qs.map(q => (q.object as LiteralTerm).value)).size > 1) { L.reason('several-values', qs); continue; }
+    if (L.reason('property-not-marked-for-languages', qs, true)) properties[key] = (qs[0]!.object as LiteralTerm).value;
+  }
+  if (ucums.length > 0) {
+    const read = ucums.length === 1 ? ucumValueOf(ucums[0]!.object) : null;
+    if (ucums.length > 1) L.reason('several-values', ucums);
+    else if (read === null) L.reason('datatype-refused', ucums);
+    else if (L.reason('property-not-marked-as-quantity', ucums, true)) { properties[prop] = read.value; properties[statedKey(prop, 'unit')] = read.code; }
+    if (numbers.length > 0) L.reason('property-not-marked-as-quantity', numbers);
+  } else rest.push(...numbers);
+  if (rest.length === 0) return;
+  const values = readValues(L, rest, target, false, true);
+  if (values[0] !== undefined && !(prop in properties)) properties[prop] = values[0];
+}
+
 /** The values a field or property takes from its quads, with the reasons the rest earn. */
 function readValues(L: Ledger, quads: readonly Quad[], target: Target, multi: boolean, keepable: boolean): PropertyValue[] {
   const distinct = new Set(quads.map(q => JSON.stringify(q.object)));
@@ -545,6 +714,11 @@ function readFields(
   const tags: string[] = [];
   const recurrence: Recurrence = {};
   const sameAs: string[] = [];
+  const typeSchema = typeof type === 'string' ? typeSchemaOf(ctx.meta, kind, type) : undefined;
+  /** The statements of each marked property (by its name), its own predicate's and its old-form companions' (Q-1001, design Q8). */
+  const marked = new Map<string, Array<{ key: string; quads: Quad[] }>>();
+  /** The statements of each property with no mark that carry a tag or a unit (design Q2), by property. */
+  const unmarked = new Map<string, Quad[]>();
   for (const [p, qs] of byPredicate) {
     if (p === OWL_SAME_AS) { sameAs.push(...readSourceAddresses(L, qs, ctx, sources)); continue; }
     const role = predicateRole(p, kind);
@@ -563,12 +737,22 @@ function readFields(
       const mine = t.owners.filter(w => w.prop !== undefined && w.kind === kind && type !== undefined && w.type === type);
       if (mine.length !== 1) { L.reason(t.owners.length > 1 ? 'shared-term-unsettled' : 'property-of-another-type', qs); continue; }
       const prop = mine[0]!.prop!;
+      const companion = typeSchema === undefined ? undefined : companionOf(prop, typeSchema);
+      const base = companion === undefined || companion.kind === 'refused' ? undefined : companion.property;
+      if (base !== undefined && markOf(typeSchema, base) !== undefined && (companion!.kind !== 'value' || base === prop)) {
+        const list = marked.get(base);
+        if (list === undefined) marked.set(base, [{ key: prop, quads: qs }]); else list.push({ key: prop, quads: qs });
+        continue;
+      }
+      if (qs.some(q => shapeOfValue(q.object) === 'tagged' || shapeOfValue(q.object) === 'ucum')) { unmarked.set(prop, qs); continue; }
       const values = readValues(L, qs, declaredTarget(ctx.meta, kind, type ?? null, prop), false, true);
       if (values[0] !== undefined) properties[prop] = values[0];
       continue;
     }
     L.reason(t.answer === 'mapper-predicate' || t.answer === 'product' ? 'field-not-of-this-kind' : 'predicate-without-term', qs);
   }
+  for (const [base, entries] of marked) readMarked(L, base, markOf(typeSchema, base)!, entries, properties);
+  for (const [prop, qs] of unmarked) readUnmarked(L, prop, qs, declaredTarget(ctx.meta, kind, type ?? null, prop), properties);
   if (Object.keys(recurrence).length > 0) fields['recurrence'] = recurrence;
   return { fields, properties, tags, sameAs };
 }
@@ -649,6 +833,14 @@ function finish(kind: OpKind, subject: Subject, graph: string | null, read: { fi
     if (kind === 'chrono' && isBag(doc['recurrence'])) fields['recurrence'] = { ...doc['recurrence'], ...(isBag(fields['recurrence']) ? fields['recurrence'] : {}) };
     tags = sortedUnion(Array.isArray(doc['tags']) ? doc['tags'] : [], read.tags);
     properties = { ...(isBag(doc['properties']) ? doc['properties'] as Properties : {}), ...read.properties };
+    // A quantity the file states as a number alone is in the usual unit: a stored unit kept beside it would read it in that unit (Q-1001, Q5).
+    const typeName = kind === 'edge' ? fields['label'] : fields['type'];
+    const typeSchema = typeof typeName === 'string' ? typeSchemaOf(ctx.meta, kind, typeName) : undefined;
+    for (const [p, def] of Object.entries(typeSchema?.propertySchemas ?? {})) {
+      const mark = def?.carries;
+      const unitKey = mark?.kind === 'quantity' ? statedKey(p, 'unit') : undefined;
+      if (mark?.kind === 'quantity' && unitKey !== undefined && p in read.properties && !(unitKey in read.properties) && unitKey in properties) properties[unitKey] = mark.unit;
+    }
     for (const [k, ids] of Object.entries(stored.links ?? {})) if (isRefKind(k) && ids && ids.length > 0) allLinks[k] = [...ids];
   } else {
     const minted = ctx.minted.get(subject.key);
