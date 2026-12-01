@@ -29,6 +29,7 @@ import { TranslocoService } from '@jsverse/transloco';
     .kv .k { color: var(--text-secondary); }
     .kv .v { color: var(--text-primary); word-break: break-word; }
     .mono { font-family: var(--font-mono, monospace); font-size: 0.9em; }
+    .ucum-notice { margin: 10px 0 0; font-size: 12px; line-height: 1.45; color: var(--text-secondary); overflow-wrap: anywhere; }
 
     .disk { margin-top: 14px; }
     .disk-fig {
@@ -154,6 +155,12 @@ import { TranslocoService } from '@jsverse/transloco';
                            [heading]="'about.card.notices' | transloco"
                            [purpose]="'about.card.noticesDesc' | transloco">
           <a class="btn btn-sm btn-secondary" routerLink="/settings/help" [queryParams]="{ doc: 'third-party-notices' }">{{ 'about.openNotices' | transloco }}</a>
+          <!-- The UCUM table ships to the browser too, byte for byte as assets/ucum/ucum-essence.xml with its notice beside it (Q-1004,
+               the licence's section 3(b)): named here with the licence's address, and the notice one click away. -->
+          <p class="ucum-notice">{{ 'about.ucumNotice' | transloco }}
+            <span class="mono">ucum-essence.xml</span> ·
+            <a href="https://ucum.org/license" target="_blank" rel="noopener">https://ucum.org/license</a> ·
+            <a href="assets/ucum/UCUM-NOTICE.txt" target="_blank" rel="noopener">{{ 'about.ucumNoticeFile' | transloco }}</a></p>
         </app-settings-card>
       </div>
     }

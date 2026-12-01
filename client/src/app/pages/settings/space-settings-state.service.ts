@@ -119,8 +119,12 @@ export interface TypeSchemaState {
    * `_stored` and `_was` are the editor's own bookkeeping, like `_enumInput`: they never reach the wire. A property that existed when the
    * schema was opened or last saved is `_stored`; one renamed since carries the name it was stored under as `_was` (see `trackRename`).
    * `_storedEnum` is a stored property's values as stored (`markStored`): a value removed since is shown struck until Save.
+   * `_storedCarries` is a stored property's mark as stored (Q-1005): the server refuses it removed or changed, so the editor holds it fixed.
    */
-  propertySchemas: { key: string; s: PropertySchema; _enumInput: string; _stored?: boolean; _was?: string; _storedEnum?: (string | number | boolean)[] }[];
+  propertySchemas: {
+    key: string; s: PropertySchema; _enumInput: string; _stored?: boolean; _was?: string; _storedEnum?: (string | number | boolean)[];
+    _storedCarries?: NonNullable<PropertySchema['carries']>;
+  }[];
   /**
    * The CEL rules of this type (F-46): an enforced constraint, so losing one on an unrelated save widens what the space accepts with no
    * message anywhere. Carried by every path that builds this state (the loader, a file, a library entry) and written by
@@ -317,6 +321,9 @@ export function typeSchemaFromState(
       if (s.pattern?.trim()) schema.pattern = s.pattern.trim();
       if (s.mergeFn)         schema.mergeFn = s.mergeFn;
       if (s.required)        schema.required = s.required;
+      // What a value carries (Q-1005): a copy, so the wire body never shares the draft's object; a quantity without a usual unit is sent as it
+      // is and refused by the save, which names it.
+      if (s.carries)         schema.carries = s.carries.kind === 'quantity' ? { kind: 'quantity', unit: s.carries.unit } : { kind: 'languages' };
       // COERCED to the type the property declares, and this is the un-skippable place for it.
       // `B-17`: the detail pane binds the default to a text input, so it is always a string — set one
       // and then change the type to `number` and the schema said `default: "5"` for a numeric

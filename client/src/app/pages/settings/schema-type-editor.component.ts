@@ -39,7 +39,7 @@
  * `addProp` in `type-schema-edits.ts` returns the key it added rather than a boolean: the caller expands the
  * row it just created.
  */
-import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { PhIconComponent } from '../../shared/ph-icon.component';
@@ -57,6 +57,16 @@ import { SCHEMA_MD_STYLES } from './schema-styles';
 import { CHIP_STYLES } from '../../shared/chip.styles';
 import { PROP_TABLE_STYLES } from '../../shared/prop-table.styles';
 import { mergeFnsFor, mergeFnAfterTypeChange } from '../../shared/merge-fns';
+import { CompanionRulesService } from '../../core/companion-rules.service';
+import { localRefusalRows } from '../../core/refusal-text';
+import {
+  carriesAfterTypeChange, carriesAllowed, carriesChoice, setCarries, typeAllowedByMark, type CarriesBlock, type CarriesChoice,
+} from './type-schema-edits';
+
+type PropEntry = TypeSchemaState['propertySchemas'][number];
+
+/** A type's declared properties by key, as the companion rules read a type. */
+const schemaMapOf = (state: TypeSchemaState): Record<string, PropertySchema> => Object.fromEntries(state.propertySchemas.map(e => [e.key, e.s]));
 
 /** A property whose definition a network layer supplies: the network that applies, and the networks holding another definition. */
 export interface LayerMark {
@@ -88,7 +98,15 @@ export interface LayerMark {
     // A removed value must stay readable (the user reads which one they took out): no fill and a dashed outline set it apart from a live chip,
     // the strike says removed, and the text is --text-secondary (6.85:1 on the field's --bg-surface), never dimmed. Its put-back sign keeps the
     // live remove sign's colour (.chip-rm, --text-muted, 5.09:1).
-    '.chip-gone { background:transparent; border:1px dashed var(--text-muted); color:var(--text-secondary); } .chip-gone s { color:var(--text-secondary); text-decoration-thickness:1px; }'],
+    '.chip-gone { background:transparent; border:1px dashed var(--text-muted); color:var(--text-secondary); } .chip-gone s { color:var(--text-secondary); text-decoration-thickness:1px; }',
+    // What a value carries (Q-1005): native radios styled as the mockup's segments; the mark's badge in the accent border.
+    '.carries { border:0; padding:0; margin:0 0 8px; min-width:0; } .carries legend { font-size:11px; color:var(--text-secondary); padding:0; margin-bottom:4px; }'
+      + ' .carries-segs { display:flex; flex-wrap:wrap; gap:4px; } .carries-seg { display:inline-flex; align-items:center; gap:4px; font-size:12px; padding:2px 8px; border:1px solid var(--border); border-radius:4px; cursor:pointer; }'
+      + ' .carries-seg.is-on { border-color:var(--accent); color:var(--text-primary); } .carries-seg.is-off { opacity:0.55; cursor:default; }'
+      + ' .carries-unit-field { margin:6px 0 0; } .carries-unit { font-family:var(--font-mono); max-width:160px; } .carries-unit[aria-invalid="true"] { border-color:var(--error); }'
+      + ' .carries-unit-said.is-invalid { color:var(--error); } .carries-clash { display:block; font-size:11px; color:var(--error); }'
+      + ' .badge-mark { border:1px solid var(--accent); background:transparent; color:var(--text-primary); } .badge-unit { font-family:var(--font-mono); }'
+      + ' @media (forced-colors: active) { .badge-mark { border-style:solid; } .carries-unit[aria-invalid="true"] { border-width:2px; } }'],
   template: `
 @if (libRef(); as libRef) {
   <!-- Linked library schema — editable only after unlinking; shown read-only meanwhile. -->
@@ -338,6 +356,9 @@ export interface LayerMark {
                 <app-schema-type-name class="prop-rename" nameClass="prop-name-key" [name]="p.key" [rename]="renamerFor(p.key)" [was]="p._was ?? null"
                   labelKey="spaces.schema.renamePropAria" [labelParams]="{ key: p.key }" titleKey="spaces.schema.renameProp"
                   errorKeyPrefix="spaces.schema.renamePropError." />
+                @if (clashOf(p.key); as marked) {
+                  <span class="carries-clash">{{ 'spaces.schema.carries.clash' | transloco: { declared: p.key, marked } }}</span>
+                }
                 @if (layerMarks()[p.key]; as mark) {
                   <!-- A network layer supplies this property's definition (a clash it wins): said by name, and the other networks can be
                        offered it as a proposal - a vote there, never a direct write. Siblings of each other, not nested in the row's
@@ -359,6 +380,13 @@ export interface LayerMark {
             </td>
             <td><span class="badge badge-gray">{{ p.s.type ?? 'any' }}</span></td>
             <td style="font-size:11px;color:var(--text-muted);">
+              @if (p.s.carries?.kind === 'languages') {
+                <span class="badge badge-mark" style="margin-inline-end:3px">{{ 'spaces.schema.summary.languages' | transloco }}</span>
+              } @else if (unitOf(p)) {
+                <span class="badge badge-mark badge-unit" style="margin-inline-end:3px"
+                  [attr.title]="'spaces.schema.summary.unitTitle' | transloco: { unit: unitOf(p) }"
+                  [attr.aria-label]="'spaces.schema.summary.unitTitle' | transloco: { unit: unitOf(p) }">{{ unitOf(p) }}</span>
+              }
               @if (p.s.enum?.length) { <span class="badge badge-gray" style="margin-inline-end:3px">{{ 'spaces.schema.summary.enum' | transloco: { count: p.s.enum!.length } }}</span> }
               @if (p.s.minimum!==undefined) { <span style="margin-inline-end:4px;">{{ 'spaces.schema.summary.min' | transloco: { value: p.s.minimum } }}</span> }
               @if (p.s.maximum!==undefined) { <span style="margin-inline-end:4px;">{{ 'spaces.schema.summary.max' | transloco: { value: p.s.maximum } }}</span> }
@@ -382,15 +410,42 @@ export interface LayerMark {
                     <input type="text" [(ngModel)]="p.s.description"
                       [placeholder]="'spaces.schema.propDetail.descriptionPlaceholder' | transloco" />
                   </div>
+                  <!-- WHAT A VALUE CARRIES (Q-1005): one of three, a native radio group; a choice the save would refuse is disabled with its
+                       reason said under the group. -->
+                  <fieldset class="carries" role="radiogroup" [attr.aria-describedby]="carriesDescribedBy(p)">
+                    <legend>{{ 'spaces.schema.carries.legend' | transloco }}</legend>
+                    <div class="carries-segs">
+                      @for (c of CARRIES; track c) {
+                        <label class="carries-seg" [class.is-on]="choiceOf(p) === c" [class.is-off]="allowedOf(p)[c] !== null">
+                          <input type="radio" [name]="carriesName(p)" [value]="c" [checked]="choiceOf(p) === c"
+                            [disabled]="allowedOf(p)[c] !== null" (change)="onCarries(p, c)" />
+                          {{ 'spaces.schema.carries.' + c | transloco }}
+                        </label>
+                      }
+                    </div>
+                    @for (r of carriesReasons(p); track r.id) { <div class="sch-hint carries-reason" [id]="r.id">{{ r.text }}</div> }
+                    @if (p.s.carries?.kind === 'quantity') {
+                      <div class="field carries-unit-field">
+                        <label [for]="carriesName(p) + '-unit'">{{ 'spaces.schema.carries.unitLabel' | transloco }}</label>
+                        <input type="text" class="carries-unit" [id]="carriesName(p) + '-unit'" [ngModel]="unitOf(p)" (ngModelChange)="setUnit(p, $event)"
+                          (change)="onUnitLeave(p)" [attr.aria-describedby]="carriesName(p) + '-said'"
+                          [attr.aria-invalid]="unitSaid(p).invalid ? 'true' : null" />
+                        @if (unitSaid(p); as said) {
+                          <div class="sch-hint carries-unit-said" [class.is-invalid]="said.invalid" [id]="carriesName(p) + '-said'"
+                            [attr.aria-live]="said.invalid ? 'polite' : null">{{ said.before }}@if (said.name) {<span lang="en">{{ said.name }}</span>}{{ said.after }}</div>
+                        }
+                      </div>
+                    }
+                  </fieldset>
                   <div class="pdet-fields">
                     <div class="field" style="margin:0;">
                       <label>{{ 'spaces.schema.propDetail.type' | transloco }}</label>
                       <select [(ngModel)]="p.s.type" (ngModelChange)="onTypeChange(p)">
-                        <option [ngValue]="undefined">{{ 'spaces.schema.summary.any' | transloco }}</option>
-                        <option value="string">string</option>
-                        <option value="number">number</option>
-                        <option value="boolean">boolean</option>
-                        <option value="date">date</option>
+                        <option [ngValue]="undefined" [disabled]="!typeAllowed(p, undefined)">{{ 'spaces.schema.summary.any' | transloco }}</option>
+                        <option value="string" [disabled]="!typeAllowed(p, 'string')">string</option>
+                        <option value="number" [disabled]="!typeAllowed(p, 'number')">number</option>
+                        <option value="boolean" [disabled]="!typeAllowed(p, 'boolean')">boolean</option>
+                        <option value="date" [disabled]="!typeAllowed(p, 'date')">date</option>
                       </select>
                     </div>
                     <div class="field" style="margin:0;">
@@ -660,8 +715,98 @@ export class SchemaTypeEditorComponent {
    * switching `number` to `date` leaves `min` behind, invisible, until the save is refused for a field the
    * operator was not editing.
    */
-  onTypeChange(p: { s: PropertySchema }): void {
+  onTypeChange(p: PropEntry): void {
     p.s.mergeFn = mergeFnAfterTypeChange(p.s.type, p.s.mergeFn);
+    carriesAfterTypeChange(p);
+  }
+
+  // ── What a value carries (Q-1005) ────────────────────────────────────────────────────────────────────────────────────────────────────
+  private readonly companions = inject(CompanionRulesService);
+  protected readonly CARRIES: readonly CarriesChoice[] = ['value', 'languages', 'quantity'];
+  /** The properties whose usual unit was left once: a code that is none is said from then on, never on the way to a valid one. */
+  private readonly unitLeft = new WeakSet<PropEntry>();
+  private readonly entryIds = new WeakMap<PropEntry, number>();
+  private entrySeq = 0;
+
+  constructor() {
+    // The rules (and, for a quantity, the table) load when the type marks a property; a choice of quantity asks for the table then.
+    effect(() => { void this.companions.ensure([schemaMapOf(this.draft())]); });
+  }
+
+  choiceOf(p: PropEntry): CarriesChoice { return carriesChoice(p.s); }
+  allowedOf(p: PropEntry): Record<CarriesChoice, CarriesBlock | null> { return carriesAllowed(p); }
+  typeAllowed(p: PropEntry, type: PropertySchema['type']): boolean { return typeAllowedByMark(p, type); }
+
+  /** A name and id prefix per property row, unique on the page: the radios of one property are one group. */
+  carriesName(p: PropEntry): string {
+    let n = this.entryIds.get(p);
+    if (n === undefined) { n = this.entrySeq++; this.entryIds.set(p, n); }
+    return `${this.suppressId}-carries-${n}`;
+  }
+
+  /** The reasons for the choices that cannot be made, each once, with the id the group is described by. */
+  carriesReasons(p: PropEntry): { id: string; text: string }[] {
+    const blocks = [...new Set(Object.values(carriesAllowed(p)).filter((b): b is CarriesBlock => b !== null))];
+    return blocks.map(b => ({
+      id: `${this.carriesName(p)}-${b}`,
+      text: this.transloco.translate(b === 'quantityNeedsNumber' && p.s.type === undefined ? 'spaces.schema.carries.quantityNeedsNumberAny' : `spaces.schema.carries.${b}`, { type: p.s.type ?? '' }),
+    }));
+  }
+
+  carriesDescribedBy(p: PropEntry): string | null {
+    return this.carriesReasons(p).map(r => r.id).join(' ') || null;
+  }
+
+  onCarries(p: PropEntry, choice: CarriesChoice): void {
+    setCarries(p, choice);
+    if (choice === 'quantity') void this.companions.ensure([{ [p.key]: p.s }]);
+  }
+
+  unitOf(p: PropEntry): string {
+    return p.s.carries?.kind === 'quantity' ? p.s.carries.unit : '';
+  }
+
+  setUnit(p: PropEntry, unit: string): void {
+    if (p.s.carries?.kind === 'quantity') p.s.carries = { kind: 'quantity', unit: String(unit ?? '').trim() };
+  }
+
+  onUnitLeave(p: PropEntry): void {
+    this.unitLeft.add(p);
+  }
+
+  /**
+   * The line under the usual unit: required when empty, the unit described from the table when it is one ("kilogram. Values in g or
+   * [lb_av] are converted for comparing.", the name split out to be marked `lang="en"`: UCUM's names are English data), the server's
+   * `unit_unknown` sentence once the field was left on a code that is none, or that the table did not load (Save checks it).
+   */
+  unitSaid(p: PropEntry): { before: string; name: string; after: string; invalid: boolean } {
+    const said = (text: string, invalid = false) => ({ before: text, name: '', after: '', invalid });
+    const unit = this.unitOf(p);
+    if (!unit) return said(this.transloco.translate('spaces.schema.carries.unitRequired'));
+    const rules = this.companions.rules();
+    const table = this.companions.table();
+    if (table === 'failed') return said(this.transloco.translate('propertiesEditor.unitTableFailed'));
+    if (!rules || !table) return said('');
+    const d = rules.describeUnit(unit, table);
+    if (!d.ok) {
+      if (!this.unitLeft.has(p)) return said('');
+      const [row] = localRefusalRows(this.transloco, '', [{ field: `properties.${rules.unitKey(p.key)}`, code: 'unit_unknown', params: d.params }]);
+      return said(row?.reason ?? '', true);
+    }
+    if (!d.comparesWithOthers) return said(this.transloco.translate('spaces.schema.carries.unitOnlyItself', { code: d.code }));
+    const lang = this.transloco.getActiveLang() || 'en';
+    const examples = new Intl.ListFormat(lang, { type: 'disjunction' }).format([...d.examples]);
+    if (!d.name) return said(this.transloco.translate('spaces.schema.carries.unitDescribedNoName', { code: d.code, property: d.property ?? '', examples }));
+    const MARK = '\u0000';
+    const [before = '', after = ''] = this.transloco.translate('spaces.schema.carries.unitDescribed', { name: MARK, examples }).split(MARK);
+    return { before, name: d.name, after, invalid: false };
+  }
+
+  /** The marked property a declared one would be read as a companion of: the save refuses that declaration. */
+  clashOf(key: string): string | null {
+    const rules = this.companions.rules();
+    if (!rules) return null;
+    return rules.clashes(schemaMapOf(this.draft())).find(c => c.declared === key)?.marked ?? null;
   }
 
   onAddEnum(key: string): void { addEnumVal(this.draft(), key); }
@@ -720,6 +865,9 @@ export class SchemaTypeEditorComponent {
    */
   propConstraintSummary(s: PropertySchema): string {
     const parts: string[] = [];
+    // The mark first, in the words of the row's badge (Q-1005).
+    if (s.carries?.kind === 'languages') parts.push(this.transloco.translate('spaces.schema.summary.languages'));
+    else if (s.carries?.kind === 'quantity' && s.carries.unit) parts.push(this.transloco.translate('spaces.schema.summary.unitTitle', { unit: s.carries.unit }));
     if (s.required) parts.push(this.transloco.translate('spaces.schema.propDetail.required'));
     if (s.enum?.length) parts.push(`${this.transloco.translate('spaces.schema.propDetail.enumValues')}: ${s.enum.join(', ')}`);
     if (s.minimum != null) parts.push(`${this.transloco.translate('spaces.schema.propDetail.min')} ${s.minimum}`);

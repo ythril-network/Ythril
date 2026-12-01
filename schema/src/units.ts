@@ -8,6 +8,6 @@
  */
 export {
   UCUM_CODE_MAX, UCUM_TABLE_SOURCE, UCUM_TABLE_VERSION, UcumRefused, UcumTableRefused, readUcumTable, readUcum, ucumConvert,
-  ucumComparable, suggestUcum, ucumRefusalSentence,
+  ucumComparable, suggestUcum, ucumRefusalSentence, describeUcum, type UcumDescription,
   type UcumTable, type UcumUnit, type UcumKind, type UcumRational, type UcumRefusal, type UcumRefusalReason,
 } from './ucum.js';
