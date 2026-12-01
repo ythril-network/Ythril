@@ -129,7 +129,7 @@ describe('storeConversionResults writes exactly what it writes today (real Mongo
     const rows = await files().find({ parentFileId: 'docs/report.txt' }).sort({ chunkIndex: 1 }).toArray();
     assert.deepEqual(rows.map(r => r._id), ['docs/report.txt#chunk0', 'docs/report.txt#chunk1']);
     for (const r of rows) {
-      assert.deepEqual(keysOf(r), [...CHUNK_KEYS, 'embedding', 'embeddingModel'].sort(), `${r._id}: the row's keys`);
+      assert.deepEqual(keysOf(r), [...CHUNK_KEYS, 'embedding', 'embeddingModel', 'embeddingConfiguration'].sort(), `${r._id}: the row's keys`);
       assert.equal(r.spaceId, OPEN);
       assert.equal(r.path, r._id);
       assert.deepEqual(r.tags, []);

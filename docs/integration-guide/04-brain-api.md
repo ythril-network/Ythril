@@ -480,9 +480,10 @@ previous vector is dropped rather than kept: it describes text the record no lon
 the record is found by its current words and not ranked by meaning. A job that could not reach the embedder keeps its
 attempts and waits, so `list_embed_jobs` shows it `pending` with `transientFailures` rising and `lastError` beginning
 `Could not reach embedding endpoint`; a job whose failure a retry cannot fix is shown `failed`.
-**A rebuild (a reindex's job) is the one exception to dropping the vector:** it keeps the stored vector while the text is unchanged and
-the job will be tried again, and drops it on the job's last try, at once when the embedder refuses the record as too large, and at
-once when the text changed; see the reindex paragraph of the Brain user guide.
+**A rebuild (a reindex's job) is the one exception to dropping the vector:** while the text is unchanged it keeps a stored vector made
+under the embedding settings in force (model, vector width, prefix scheme) however the job ends, and any other vector while the job will
+be tried again, dropping that one on the job's last try; it drops the vector at once when the embedder refuses the record as too large,
+and at once when the text changed; see the reindex paragraph of the Brain user guide.
 Its matched text is the current text on every path, embedded, suppressed or failed, so text you removed stops
 matching at once.
 

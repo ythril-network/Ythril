@@ -195,7 +195,7 @@ describe('every writer of a file row\'s derived fields stores exactly what it st
       assert.ok(after.matchedText.includes('revenue grew') && after.matchedText.includes('Results'), `chunk text: ${after.matchedText}`);
       assert.ok(!after.matchedText.includes('chunk0'), 'a chunk was embedded from its path, which gives every chunk of a file one vector');
       assert.ok(Array.isArray(after.embedding) && after.embedding.length === DIMS);
-      assert.deepEqual(without(after, ['embedding', 'embeddingModel', 'matchedText']), chunk);
+      assert.deepEqual(without(after, ['embedding', 'embeddingModel', 'embeddingConfiguration', 'matchedText']), chunk);
       assert.equal(await files().countDocuments({ _id: 'docs/a.pdf' }), 1, 'the parent row was touched or removed');
       assert.equal((await stored('docs/a.pdf')).embedding, undefined, 'embedding a chunk wrote a vector on its parent');
     });

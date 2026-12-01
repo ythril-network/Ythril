@@ -152,13 +152,17 @@ export async function backfillChronoExpiry(spaceId: string, space: RetentionSpac
   return backfillTypedExpiry(spaceId, space, 'chrono');
 }
 
+/** {@link REDACTED_CHRONO_FIELDS} as the read projection of the redaction pass. */
+const REDACTED_PROJECTION: Readonly<Record<string, 1>> = Object.fromEntries(REDACTED_CHRONO_FIELDS.map(f => [f, 1 as const]));
+
 /** Drop the content of records whose content window has lapsed, keeping the record. */
 export async function redactLapsedChronoContent(spaceId: string, now: Date): Promise<number> {
   let redacted = 0;
   const rows = await col<ChronoEntry>(spaceCollection(spaceId, 'chrono'))
     .find(
       asFilter<ChronoEntry>({ _contentExpireAt: { $lte: now }, contentRedacted: { $ne: true } }),
-      { projection: { _id: 1, description: 1, matchedText: 1, properties: 1, embedding: 1, embeddingModel: 1, contentRedacted: 1 } },
+      // The projection IS the list the redaction removes: it unsets only what it read, so a field the list gains (the vector's mark, Q-941) is read too.
+      { projection: { _id: 1, properties: 1, contentRedacted: 1, ...REDACTED_PROJECTION } },
     )
     .limit(BATCH)
     .toArray() as unknown as Array<Record<string, unknown> & { _id: string }>;

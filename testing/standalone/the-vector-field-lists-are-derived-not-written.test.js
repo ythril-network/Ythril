@@ -25,8 +25,15 @@ import { REPO_ROOT, trackedSources } from './_sources.mjs';
 import { stripComments, blankComments } from './_strip-comments.mjs';
 
 const OWNER = 'server/src/sync/local-only-fields.ts';
-/** The removals Q-941 found spelled by hand: each must be in the scan, so the scan cannot pass by not reading them. */
-const KNOWN_REMOVERS = ['server/src/files/derived-fields.ts', 'server/src/brain/redacted-chrono-fields.ts', 'server/src/brain/chrono-redaction.ts'];
+/**
+ * The removals Q-941 found spelled by hand, each with the derived list it must read: the vector's own (`UNSET_VECTOR`), or the chrono redaction
+ * list, which this gate holds to `UNSET_VECTOR` in its own file. Each must be in the scan, so the scan cannot pass by not reading them.
+ */
+const KNOWN_REMOVERS = {
+  'server/src/files/derived-fields.ts': 'UNSET_VECTOR',
+  'server/src/brain/redacted-chrono-fields.ts': 'UNSET_VECTOR',
+  'server/src/brain/chrono-redaction.ts': 'REDACTED_CHRONO_FIELDS',
+};
 
 /** A hand list of the vector's fields: the quoted name beside the quoted vector name, or a projection keying both to 1. */
 function handLists(src) {
@@ -51,10 +58,10 @@ const SOURCES = trackedSources(['server/src'], { ext: ['.ts'], specs: false, unt
 
 describe('the vector-field lists of a removal are derived from UNSET_VECTOR', () => {
   it('the files Q-941 found are read, and each takes the vector\'s fields from UNSET_VECTOR', () => {
-    for (const f of KNOWN_REMOVERS) {
+    for (const [f, list] of Object.entries(KNOWN_REMOVERS)) {
       assert.ok(SOURCES.includes(f), `${f} is not a tracked source any more: re-point this gate`);
       const src = stripComments(readFileSync(join(REPO_ROOT, f), 'utf8'));
-      assert.match(src, /\bUNSET_VECTOR\b/, `${f} does not read the vector's fields from UNSET_VECTOR`);
+      assert.match(src, new RegExp(`\\b${list}\\b`), `${f} does not read the vector's fields from ${list}`);
       assert.doesNotMatch(src, /'embeddingModel'|\bembeddingModel:\s*1\b/, `${f} still spells the model's name by hand`);
     }
   });

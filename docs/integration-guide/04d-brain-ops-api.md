@@ -205,7 +205,7 @@ Returns `409 { "error": "A reindex of 'general' is already running" }` while **t
 A personal view id (`@team`) answers as a missing space (`404 Space '@team' not found`), on both doors and before any work is
 queued: a view holds no index, so there is nothing to rebuild. Reindex each member space by its own id.
 
-**What a run does when the embedder is away.** A rebuild that fails because the embedder cannot be reached leaves the record exactly as it was and is retried; nothing is stripped. A record whose own text the embedder refuses fails like any other embed job and is counted in `reindexRun.failed`.
+**What a run does when the embedder is away or refuses.** A rebuild that fails because the embedder cannot be reached leaves the record exactly as it was and is retried; nothing is stripped. A rebuild that fails for another reason (a wrong key, a wrong model name) keeps the stored vector while the record's text is unchanged and the vector was made under the embedding settings in force (the same model, vector width and prefix scheme), however the job ends; any other vector is kept while the job is tried again and dropped on its last try. A record the embedder refuses as too large, or whose text changed, loses its vector at once. A failed rebuild is counted in `reindexRun.failed`. A vector stored before this release records no settings, so it is kept only until the job's last try; and new weights published under the same model name cannot be told apart from the old ones.
 
 > **Reindexing does NOT repair a missing or refusing search index.** It re-computes the embeddings *stored on*
 > your records. Recall queries those vectors through a separate `$vectorSearch` index, and that index

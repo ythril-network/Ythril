@@ -34,18 +34,13 @@
  * except an insert, which has none.
  */
 import { UNSET_VECTOR } from '../sync/local-only-fields.js';
-
-/** A vector computed before the write, in the fields a record stores it under. */
-export interface InlineVectorFields {
-  embedding: number[];
-  embeddingModel: string;
-}
+import type { StoredVectorFields } from './stored-vector-fields.js';
 
 export interface DerivedWriteInput {
   /** The text this record's builder gives for the content being written. Called at most once, and only if the answer needs it. */
   text: () => string | Promise<string>;
-  /** The vector computed before the write, or `null`. Never beside `suppressed`. */
-  vector: InlineVectorFields | null;
+  /** The vector computed before the write (`storedVectorFields`: the vector, its model and its mark), or `null`. Never beside `suppressed`. */
+  vector: StoredVectorFields | null;
   /** Whether the record this write LEAVES is suppressed (`suppressedAfterWrite`). */
   suppressed: boolean;
   /** `insert`: a new record, no vector can exist beside the text. `stored`: it may hold a pair, which stands until the job writes both. */
@@ -66,7 +61,8 @@ export async function derivedFieldsForWrite(input: DerivedWriteInput): Promise<D
     throw new Error('derivedFieldsForWrite: a vector was computed for a record the write leaves suppressed');
   }
   if (vector) {
-    return { set: { embedding: vector.embedding, embeddingModel: vector.embeddingModel, matchedText: await input.text() }, unset: {} };
+    // Spread whole: the vector's fields are what `storedVectorFields` made, its mark included, never picked one by one.
+    return { set: { ...vector, matchedText: await input.text() }, unset: {} };
   }
   if (suppressed) {
     return { set: { matchedText: await input.text() }, unset: onto === 'insert' ? {} : { ...UNSET_VECTOR } };

@@ -86,6 +86,8 @@ export const CONVERTED = '_converted' as const;
  *   against another's does not fail; it returns plausible results in the wrong order, which is the kind of
  *   wrong nobody reports. The owner's ruling, 2026-09-01: *"dont transfer embeddings... on transfer the
  *   receiver applies its rules."*
+ * - **`embeddingConfiguration`** — the mark of the configuration (model, width, prefix scheme) that made THIS
+ *   instance's vector. A peer's would vouch for a vector the receiver never made, and a rebuild would keep it.
  * - **`matchedText`** — the snippet a query matched. An artefact of a search, not content at all.
  * - **`_expireAt` / `_contentExpireAt`** — computed from this instance's retention policy, and
  *   `brain/ttl-sweep.ts` deletes every record whose `_expireAt` has passed, across every space, through
@@ -101,6 +103,9 @@ export const CONVERTED = '_converted' as const;
  */
 export const LOCAL_ONLY_FIELDS: ReadonlySet<string> = new Set([
   'embedding', 'embeddingModel', 'matchedText',
+  // The configuration (model, width, prefix scheme) that made THIS instance's vector (Q-941, `brain/embedding-configuration.ts`): what a failed
+  // rebuild reads to keep a vector that is still right. A peer's would vouch for a vector this instance never made.
+  'embeddingConfiguration',
   '_expireAt', '_contentExpireAt',
   // Per peer, the file hash this instance and that peer last both held (`sync/file-sync.ts`, Q-66): what THIS
   // instance agreed with whom, so it is served to no peer and hashed nowhere.
@@ -315,7 +320,8 @@ for (const f of RESTORED_DATE_FIELDS) {
 }
 
 /**
- * The VECTOR half of the derived fields: the vector and the model that made it, without `matchedText`.
+ * The VECTOR half of the derived fields: the vector, the model that made it and the configuration that made it (its mark, Q-941), without
+ * `matchedText`. Every list a removal unsets with a vector is derived from {@link UNSET_VECTOR}, so a field the vector gains goes with it.
  *
  * Two removals ask two different questions, and each had been spelled by hand at every site (four `$unset`s, one of
  * which — the suppression sweep's — named `embedding` alone and left the model behind):
@@ -324,7 +330,7 @@ for (const f of RESTORED_DATE_FIELDS) {
  *  - **only the decision to embed changed** (suppression turned on, an embed that failed): the vector goes and
  *    `matchedText` stays or is rewritten — the content did not change, and removing it is a content decision.
  */
-const VECTOR_FIELDS: ReadonlySet<string> = new Set(['embedding', 'embeddingModel']);
+const VECTOR_FIELDS: ReadonlySet<string> = new Set(['embedding', 'embeddingModel', 'embeddingConfiguration']);
 for (const f of VECTOR_FIELDS) {
   if (!DERIVED_LOCAL_FIELDS.has(f)) throw new Error(`VECTOR_FIELDS names '${f}', which is not a derived local field`);
 }

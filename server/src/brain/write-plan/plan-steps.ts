@@ -19,6 +19,7 @@
  *   write a placeholder `seq: 0` over the real one.
  */
 import { embed } from '../embedding.js';
+import { storedVectorFields, type StoredVectorFields } from '../stored-vector-fields.js';
 import { checkDuplicates, type SimilarMatch } from '../recall.js';
 import { findInsertContradictions, type ContradictionWarning } from '../insert-contradictions.js';
 import { suppressedAfterWrite } from '../suppress-embeddings.js';
@@ -130,11 +131,6 @@ export function foldRemovals(
   return { data, unset, left, removing: true };
 }
 
-/** A vector computed before the write, in the fields a record stores it under. */
-export interface InlineVector {
-  embedding: number[];
-  embeddingModel: string;
-}
 
 /**
  * Whether the record this write leaves is suppressed, and — only when it is not and the caller needs one now —
@@ -156,13 +152,12 @@ export async function vectorBeforeWrite(args: {
   /** The meta of the plan schema an import proposes, when the write has one: the type tier is read from it, not from the stored meta (F7). */
   planMeta?: SpaceMeta | undefined;
   text: () => string | Promise<string>;
-}): Promise<{ suppressed: boolean; vector: InlineVector | null }> {
+}): Promise<{ suppressed: boolean; vector: StoredVectorFields | null }> {
   const suppressed = suppressedAfterWrite(args.spaceId, args.kind,
     args.existing as Record<string, unknown> | null, args.schemaKey, args.stated, args.planMeta);
   if (suppressed || !args.wanted) return { suppressed, vector: null };
   // Unguarded on purpose: the caller asked for a record that is searchable when this returns.
-  const result = await embed(await args.text());
-  return { suppressed, vector: { embedding: result.vector, embeddingModel: result.model } };
+  return { suppressed, vector: storedVectorFields(await embed(await args.text())) };
 }
 
 /**
@@ -173,7 +168,7 @@ export async function vectorBeforeWrite(args: {
 export async function neighbourAdvisories(
   spaceId: string,
   kind: PlanKind,
-  vector: InlineVector | null,
+  vector: StoredVectorFields | null,
   opts: DupeCheckOpts | undefined,
   claims: { properties?: Record<string, unknown> } & Record<string, unknown>,
 ): Promise<{ similar?: SimilarMatch[]; contradicts?: ContradictionWarning[] }> {

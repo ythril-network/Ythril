@@ -1260,6 +1260,8 @@ export interface FactDoc extends StampSkewable, SchemaStamped, ForkMarked {
   updatedAt: string;
   seq: number;
   embeddingModel?: string;
+  /** The configuration (model, width, prefix scheme) that made the vector, local to this instance (`storedVectorFields`, Q-941). */
+  embeddingConfiguration?: string;
   /** Absolute expiry (F10). Set when a per-record `ttlDays` or the space's `recordTtlDays` applies;
    *  the TTL sweep deletes the record (through the normal delete path) once it passes. */
   _expireAt?: Date;
@@ -1317,6 +1319,8 @@ export interface EntityDoc extends StampSkewable, SchemaStamped, ForkMarked {
   seq: number;
   embedding?: number[];
   embeddingModel?: string;
+  /** The configuration (model, width, prefix scheme) that made the vector, local to this instance (`storedVectorFields`, Q-941). */
+  embeddingConfiguration?: string;
   /** Absolute expiry (F10) — see FactDoc._expireAt. */
   _expireAt?: Date;
 }
@@ -1398,6 +1402,8 @@ export interface EdgeDoc extends StampSkewable, SchemaStamped, ForkMarked {
   seq: number;
   embedding?: number[];
   embeddingModel?: string;
+  /** The configuration (model, width, prefix scheme) that made the vector, local to this instance (`storedVectorFields`, Q-941). */
+  embeddingConfiguration?: string;
   /** Absolute expiry (F10) — see FactDoc._expireAt. */
   _expireAt?: Date;
   /**
@@ -1535,6 +1541,8 @@ export interface ChronoEntry extends StampSkewable, SchemaStamped, ForkMarked {
   seq: number;
   embedding?: number[];
   embeddingModel?: string;
+  /** The configuration (model, width, prefix scheme) that made the vector, local to this instance (`storedVectorFields`, Q-941). */
+  embeddingConfiguration?: string;
   /** Absolute expiry (F10) — see FactDoc._expireAt. */
   _expireAt?: Date;
   /** When this entry's CONTENT should be dropped while the entry itself stays. Set from the type schema's
@@ -1697,6 +1705,8 @@ export interface FileMetaDoc {
   feedMarker?: true;
   embedding?: number[];
   embeddingModel?: string;
+  /** The configuration (model, width, prefix scheme) that made the vector, local to this instance (`storedVectorFields`, Q-941). */
+  embeddingConfiguration?: string;
   // ── Conversion pipeline fields ────────────────────────────────────────────
   /** For chunk records: ID of the parent file's filemeta record (_id = normalised path). */
   parentFileId?: string;

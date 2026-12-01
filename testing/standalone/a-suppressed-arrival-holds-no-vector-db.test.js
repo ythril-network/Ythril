@@ -50,12 +50,13 @@ const OPEN = 'sup-open';
 const QUIET = 'sup-quiet';
 const MUTED = 'muted';
 const TOKEN = Object.freeze({ rights: { perSpace: {}, spaceAdmin: { floor: true, spaces: [] } }, peerInstanceId: PEER });
-const DERIVED = ['embedding', 'embeddingModel', 'matchedText'];
+const DERIVED = ['embedding', 'embeddingModel', 'embeddingConfiguration', 'matchedText'];
 
 /** One value per local-only field the store may hold — a fixture; the field SET is the module's. */
 const LOCAL_VALUES = {
   embedding: [0.25, 0.5, 0.75],
   embeddingModel: 'receiver-model',
+  embeddingConfiguration: '["receiver-model",3,"none"]',
   matchedText: 'what this instance embedded from the PREVIOUS content',
   _expireAt: new Date('2099-01-01T00:00:00.000Z'),
   _contentExpireAt: new Date('2098-01-01T00:00:00.000Z'),
