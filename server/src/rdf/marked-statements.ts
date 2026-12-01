@@ -72,11 +72,11 @@ const UCUM_LEXICAL = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s+(\S+
 /** The value and unit code of a `cdt:ucum` literal, or `null` when its lexical form is not one or its code is no UCUM unit. */
 function ucumValueOf(l: Term): { value: number; code: string } | null {
   if (l.kind !== 'literal') return null;
-  const m = UCUM_LEXICAL.exec(l.value);
-  if (m === null || m[2]!.length > UCUM_CODE_MAX) return null;
-  const value = Number(m[1]);
-  if (!Number.isFinite(value) || 'refused' in readUcum(m[2]!)) return null;
-  return { value, code: m[2]! };
+  const [, lexical, code] = UCUM_LEXICAL.exec(l.value) ?? [];
+  if (lexical === undefined || code === undefined || code.length > UCUM_CODE_MAX) return null;
+  const value = Number(lexical);
+  if (!Number.isFinite(value) || 'refused' in readUcum(code)) return null;
+  return { value, code };
 }
 
 /**
