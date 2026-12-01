@@ -552,8 +552,7 @@ function readSourceAddresses(
     const isNew = !sources.stored.includes(address) && !taken.includes(address);
     if (isNew && taken.filter(a => !sources.stored.includes(a)).length >= sources.room) { L.reason('source-addresses-over-bound', [q]); continue; }
     // An address nobody holds yet is claimed for this record by the run: a second subject stating it is the second holder it would make.
-    const rival = isNew && sources.self !== undefined ? ctx.claims?.claim(address, sources.self) : undefined;
-    if (rival !== undefined) { L.reason('source-address-claimed-twice', [q], false, [rival, sources.self!]); continue; }
+    const rival = isNew && sources.self !== undefined ? ctx.claims?.claim(address, sources.self) : undefined; if (rival !== undefined) { L.reason('source-address-claimed-twice', [q], false, [rival, sources.self!]); continue; }
     L.take(q); taken.push(address);
   }
   return taken;
