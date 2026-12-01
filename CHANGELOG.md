@@ -55,8 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Schema:** the unconverted list takes `status=all` (open and dismissed together, newest first, each row saying its `status`) and answers `counts.openBy`: the open items of the space by kind, type and reason, on REST and MCP.
 - **Schema:** metrics `ythril_schema_convert_records_total` and `ythril_schema_convert_runs_in_progress`; audit events `schema.convert.start`, `schema.convert.run`, `unconverted.list`, `unconverted.dismiss` and `unconverted.dismiss_shown`.
 - **Schema:** a save that renames a type, edge label or property keeps the old names in the schema (`renamedFrom`, answered as `renamed`); version comparisons list `renames`; the Convert act takes them as steps after yours (`stepsFromVersion`).
-- **Schema:** `carries` marks a property multilingual or a UCUM quantity, kept in RDF; a bad companion key is refused in any mode, tags keep canonical case, quantities merge in the usual unit, `deleteFields` takes `properties.label@de`.
+- **Schema:** `carries` marks a property multilingual or a UCUM quantity; a bad companion key is refused in any mode, tags keep canonical case, quantities merge in the usual unit, `deleteFields` takes `properties.label@de`.
 - **Schema:** a quantity filter compares in the usual unit (`$unit` names it); `filter` sorts by one (`properties.<q>`), missing last, if its types share a unit; owed restamps answer `503` + `Retry-After`.
+- **Schema:** RDF export and SPARQL write a literal per language and a quantity's usual-unit decimal plus `cdt:ucum`; import reads both back.
 - **Brain:** `lang` on read tools gives multilingual text in one language (`_graph` too); writing `languages` is refused; numbers embed with unit.
 - **Import/export:** an admin space export carries `schemaSnapshots`, `{ fp, text, links }` for each schema version its records use and each one those link; one too large for an importer is left out, counted `schemaSnapshotsOmitted`.
 - **Import/export:** an import keeps each verified schema version, after its records, and skips one that is not, answering `schemaSnapshots: { landed, held, refused }`; its audit row counts them.
@@ -98,7 +99,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **RDF:** a base a network of a voted kind offers at a higher epoch is recorded beside that network and refused by the exports (`rdf_base_conflict`); the record follows its space when it leaves the network or is renamed.
 - **RDF:** the web app has RDF names (Settings), Export RDF (Schema tab) and an RDF export (space and view Overview).
 - **RDF:** a rebase proposal on a networked space answers a `members_may_not_read_round` warning naming the members below 6.6.0 (or unheard), who neither vote on nor apply it; a rebase round's vote row shows its base, vocabulary and epoch.
-- **RDF:** the server carries the reader the RDF import will use (Turtle, TriG, N-Quads, JSON-LD, plain or gzipped). It fetches nothing (a remote JSON-LD `@context` is refused) and refuses a malformed or oversized file, with line and column.
+- **RDF:** the RDF import reads Turtle, TriG, N-Quads, JSON-LD, plain or gzipped, fetches nothing (a remote `@context` is refused), refuses a malformed or oversized file with line and column.
 - **RDF:** `POST /api/brain/spaces/:spaceId/import/rdf` and MCP `import_rdf` import RDF all or nothing; a strict space refuses a statement it cannot hold. `dryRun` writes nothing. `knowledge: write`; peer tokens get `403` ([Exports](docs/integration-guide/06f-exports.md#rdf-import)).
 - **RDF:** an import keeps a new record's source address (`owl:sameAs`): a re-import converges; SPARQL and `GET /ld/<space>/?sourceAddress=<iri>` find it. Each space's index rebuilds once; upgrade every member, as 7.0.0 refuses 6.x peers.
 - **RDF:** while an import lands, its space takes no other write or sync (`409 space_being_rdf_imported`); it resumes after a restart. MCP `import_rdf_status` and `GET .../import/rdf/:importId` answer its report.
@@ -124,7 +125,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Import:** an upload to the space import, RDF import or schema-from-RDF door silent for a minute, or under 16 KiB/s over one, is refused `408`; its caller then gets `429` with `Retry-After` for a minute. Send uploads without pauses.
+- **Import:** an upload to the space import, RDF import or schema-from-RDF door silent for a minute, or under 16 KiB/s over one, is refused `408`; its caller then gets `429` with `Retry-After` for a minute.
 - **Brain:** a record over 10 MiB as JSON is refused `400` at the single-record doors (none checked its size before); `POST .../bulk` and `save_bulk` answer `507` `storage_exceeded` at the brain's hard storage limit, as the fact doors do.
 - **Licence:** releases from the next one on are under the Ythril License: passing on the source, changed versions or images is no longer licensed, and the free small-business tier is under 50 people. Releases already published keep their terms.
 - **Schema:** type rows in the schema tab show only the name: the property, rules, pattern, library and retention pills are gone; retention and the library link stay in the type's pane.

@@ -47,6 +47,24 @@ and for a quantity `ythril:usualUnit` with its UCUM code. A schema import reads 
 keeps its marks. A quantity without its unit, or in a unit that is no UCUM code, is not read: the import names those statements as not
 taken (`unreadable-value`) and the property comes back unmarked.
 
+## In RDF records: export, SPARQL and import
+
+The [records export](06f-exports.md) and SPARQL write a marked property on its own predicate, never a companion key as a predicate of its own:
+
+- **Text in several languages**: the plain value, and one language-tagged literal per language: `"Chair"`, `"Stuhl"@de`, `"kursi"@ar--rtl`. The tag keeps its canonical case; SPARQL compares tags without regard to case (`"Chair"@en-gb` finds `"Chair"@en-GB`), and `lang()` gives the language without its direction. A space with such a property exports Turtle, TriG and N-Quads in the classic edge form under `VERSION "1.2-basic"` (`; version=1.2-basic` on the Content-Type), since a direction is RDF 1.2 syntax; JSON-LD writes `@language` and `@direction`. A JSON-LD 1.1 processor that converts to RDF without `rdfDirection` may drop the direction.
+- **A quantity**: its value in the usual unit as a plain decimal, and, when a unit is stored, the stored value with its unit as a `cdt:ucum` literal (`"600 g"^^<https://w3id.org/cdt/ucum>`, prefix `cdt:`). Compare the decimal: `FILTER(?w >= 0.5)` finds 600 g against a usual unit of kg. A value whose unit does not convert is written as its `cdt:ucum` literal alone and named as left out (`unit-not-convertible`).
+- A record that breaks the naming rule keeps what the rule keeps; the rest is left out and named: `language-repeated`, `companion-refused`.
+
+The schema export's shape of such a property accepts this form: text in several languages is `sh:or` of `xsd:string`, `rdf:langString` and `rdf:dirLangString` with `sh:uniqueLang true` and at most one plain value (`sh:qualifiedValueShape`); a quantity is a number or a `cdt:ucum` value, at most two values. Its OWL range is `rdfs:Literal` and it is not `owl:FunctionalProperty`.
+
+The [RDF import](06f-exports.md#rdf-import) reads both forms back into companion keys, so an export imported into an empty space (with `schema: generate` from the data) gives the same records:
+
+- A tag lands as `label@<tag>` in canonical case; two values of one language (`"a"@de` and `"b"@DE`, or `@ar` and `@ar--rtl`) are `several-values`.
+- A `cdt:ucum` value lands as the number and its `@unit`. The plain number beside it must be that value in the usual unit; otherwise `quantity-echo-disagrees` refuses in every mode. A number alone is in the usual unit; converging it onto a record that stores another unit states `@unit` as the usual unit.
+- A file of an earlier release, with `label@de` and `weight@unit` as predicates of their own and the stored number, still imports to the same record.
+- On a property with no mark a tag is `property-not-marked-for-languages` and a unit `property-not-marked-as-quantity`: refused in strict; in warn and off the value is kept under the key the naming rule gives (`label@de`, `weight` and `weight@unit`) and the reason recorded. A tag no BCP 47 grammar reads is `language-tag-invalid`.
+- Inferring a schema from the data marks a column of tagged text as `languages` and a column of `cdt:ucum` values as a `quantity` in the first unit code the converter reads.
+
 ## Each quantity in its usual unit
 
 Each instance keeps every quantity of a typed record converted to its type's usual unit, by its own UCUM table, in a local field
