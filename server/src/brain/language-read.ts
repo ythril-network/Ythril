@@ -18,8 +18,10 @@
  * Keys of other properties, and a quantity's `<q>@unit`, are never touched. Cost: one `companionsOf` per record answered with an ask.
  */
 import { readLanguageTag, companionOf, companionsOf, LANGUAGE_TAG_MAX, type LanguageTag } from '@ythril-network/schema';
-import type { KnowledgeType, SpaceMeta, TypeSchema } from '../config/types.js';
+import type { KnowledgeType, SpaceMeta } from '../config/types.js';
 import { applyProjection, normaliseProjection, type NormalisedProjection } from './projection.js';
+import { typeSchemaOf } from './converted-values.js';
+import { toolRefusalOfAct, BAD_LANG } from '../util/errors.js';
 
 /** The `lang` parameter of every read tool that returns record bodies: spread into its input schema. */
 export const LANG_SCHEMA = {
@@ -43,6 +45,17 @@ export function readLangAsk(args: Readonly<Record<string, unknown>>): { ask?: La
 }
 
 /**
+ * The asked language, or `undefined` when none was asked; a `lang` the tag reader refuses is thrown as a `400` with `code: 'bad_lang'`, the same
+ * body on every door. The one reading a tool handler makes, before it reads anything, so none repeats the throw or answers it without the code.
+ * @throws ToolRefusal (400, {@link BAD_LANG})
+ */
+export function langOf(args: Readonly<Record<string, unknown>>): LanguageTag | undefined {
+  const read = readLangAsk(args);
+  if ('error' in read) throw toolRefusalOfAct(400, read.error, { error: read.error, code: BAD_LANG });
+  return read.ask;
+}
+
+/**
  * RFC 4647 section 3.4 lookup of `range` over `available` (each a canonical language tag without direction): the range progressively
  * truncated from the end, a singleton dropped with the subtag after it, until a tag matches. Canonical spelling makes the case-insensitive
  * match an equality. Never widens: `de` does not pick `de-CH`.
@@ -62,13 +75,6 @@ export function lookupLanguage(range: LanguageTag, available: Iterable<string>):
 type Doc = Record<string, unknown>;
 const isPlain = (v: unknown): v is Doc => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-/** The type schema a record answers by: its label for an edge, its type otherwise; own keys only. */
-function typeOf(meta: SpaceMeta | undefined, kind: string, record: Doc): TypeSchema | undefined {
-  const name = kind === 'edge' ? record['label'] : record['type'];
-  const types = meta?.typeSchemas?.[kind as KnowledgeType] as Readonly<Record<string, TypeSchema>> | undefined;
-  return typeof name === 'string' && types && Object.hasOwn(types, name) ? types[name] : undefined;
-}
-
 /**
  * `record` answering in `ask`: each marked property's chosen text under its plain key, its language companions removed, and `languages`
  * added. `kind` is the record's knowledge kind (`entity`, `edge`, ...). The record itself when `ask` is undefined.
@@ -77,7 +83,7 @@ export function inLanguage<T extends object>(record: T, kind: string, meta: Spac
   if (!ask) return record;
   const rec = record as unknown as Doc;
   const languages: Record<string, string | null> = {};
-  const type = typeOf(meta, kind, rec);
+  const type = typeSchemaOf(meta, kind as KnowledgeType, rec);
   const props = rec['properties'];
   const marked = Object.entries(type?.propertySchemas ?? {}).filter(([, p]) => p?.carries?.kind === 'languages').map(([name]) => name);
   if (!type || !isPlain(props) || marked.length === 0) return { ...rec, languages } as unknown as T;

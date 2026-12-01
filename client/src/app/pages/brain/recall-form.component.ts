@@ -253,7 +253,8 @@ export interface RecallTypeOpt {
           <span class="rf-hint" [attr.title]="'brain.query.lang.tooltip' | transloco"><ph-icon name="info" [size]="11"/></span>
         </label>
         <input type="text" [(ngModel)]="form().lang" name="recallLang"
-          [placeholder]="'brain.query.lang.placeholder' | transloco" />
+          [placeholder]="'brain.query.lang.placeholder' | transloco"
+          [attr.aria-label]="'brain.query.lang' | transloco" />
       </div>
       <div class="rf-field">
         <label>{{ 'brain.query.filterByType' | transloco }}</label>

@@ -21,7 +21,7 @@ import { writeRefusalAnswer } from '../brain/write-validation.js';
 import { ConnectionsNotWritten } from '../brain/connections-not-written.js';
 import { storeFailureAnswer } from '../brain/store-failure.js';
 import { spaceActAnswer } from '../spaces/space-act-answer.js';
-import { sendStoreFailure, sendConnectionsNotWritten, sendEdgeIdentityBuilding } from './send-failure.js';
+import { sendStoreFailure, sendConnectionsNotWritten, sendEdgeIdentityBuilding, sendRetryAfter } from './send-failure.js';
 import { EdgeIdentityBuilding, PositionsBuilding, readNotReadyAnswer } from '../util/errors.js';
 import { log } from '../util/log.js';
 import { routeLabel } from '../http/route-map.js';
@@ -70,6 +70,7 @@ export function finalErrorHandler(err: unknown, req: express.Request, res: expre
   // A read of schema versions over a collection that lists no stamp index yet, or a pass past its deadline (`schema_index_building`, `schema_versions_busy`).
   const schemaRead = readNotReadyAnswer(err);
   if (schemaRead) {
+    sendRetryAfter(res, schemaRead.retryAfterSeconds);
     res.status(schemaRead.status).json(schemaRead.body);
     return;
   }

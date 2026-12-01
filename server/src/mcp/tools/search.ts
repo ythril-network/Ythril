@@ -13,9 +13,9 @@ import { UUID_V4_RE, formatRecallSummary, toRecallRecord, uuidSchema, unitScoreS
 import { MAX_RECALL_TRAVERSE } from '../../brain/recall-seed-traversal.js';
 import { mapGraphNodes, graphNodeRecord } from '../../brain/recall-graph.js';
 import { stripRecordMeta, stripGraphRecordMeta } from '../../brain/recall-record-meta.js';
-import { applyProjection, normaliseProjection } from '../../brain/projection.js';
+import { normaliseProjection } from '../../brain/projection.js';
 import { quantityRecallFilters } from '../../brain/quantity-filter.js';
-import { LANG_SCHEMA, readLangAsk, inLanguage, chooseThenProject } from '../../brain/language-read.js';
+import { LANG_SCHEMA, langOf, inLanguage, chooseThenProject } from '../../brain/language-read.js';
 import { getSpaceMeta } from '../../spaces/schema-validation.js';
 import type { LanguageTag } from '@ythril-network/schema';
 import {
@@ -139,38 +139,23 @@ interface HitShape {
  */
 function hitRow(r: RecallResult, shape: HitShape, nodes?: Parameters<typeof mapGraphNodes>[0]): Record<string, unknown> {
   const meta = { includeRecordMeta: shape.includeRecordMeta };
-  if (shape.lang) return hitRowInLanguage(r, shape, shape.lang, nodes);
-  const nested = nodes ? mapGraphNodes(nodes, graphNodeRecord, shape.includeDiagnostics, shape.projection) : undefined;
-  return {
-    score: r.score,
-    ...rankingFields(r as unknown as Record<string, unknown>),
-    spaceId: r.spaceId,
-    type: r.type,
-    record: stripRecordMeta(applyProjection(toRecallRecord(r, {
-      includeFileContent: shape.includeFileContent, includeDiagnostics: shape.includeDiagnostics,
-    }), shape.projection), meta),
-    ...(nested ? { _graph: stripGraphRecordMeta(nested, meta) } : {}),
-  };
-}
-
-/**
- * {@link hitRow} for a `lang` ask (Q-998): the same row, each record (and each `_graph` node) answering in one language before the projection.
- * Without an ask the row is `hitRow`'s own, so a reply without `lang` is byte for byte what it was.
- */
-function hitRowInLanguage(r: RecallResult, shape: HitShape, lang: LanguageTag, nodes?: Parameters<typeof mapGraphNodes>[0]): Record<string, unknown> {
-  const meta = { includeRecordMeta: shape.includeRecordMeta };
+  const { lang } = shape;
+  // A `lang` ask (Q-998): the match, each `_graph` node and each `_graph` edge answer in one language before the projection. Without an ask each
+  // of these is the record itself (`inLanguage`, `chooseThenProject`), so a reply without `lang` is byte for byte what it was.
+  const metaOf = (spaceId: unknown) => (lang ? getSpaceMeta(String(spaceId ?? r.spaceId)) : undefined);
   const shapeNode = (doc: Parameters<typeof graphNodeRecord>[0]) => {
     const node = graphNodeRecord(doc);
-    return inLanguage(node, String((doc as { kind?: string }).kind ?? 'entity'), getSpaceMeta(String(node['spaceId'] ?? r.spaceId)), lang);
+    return inLanguage(node, String((doc as { kind?: string }).kind ?? 'entity'), metaOf(node['spaceId']), lang);
   };
-  const nested = nodes ? mapGraphNodes(nodes, shapeNode, shape.includeDiagnostics, shape.projection) : undefined;
+  const shapeEdge = (edge: { spaceId?: string }) => inLanguage(edge, 'edge', metaOf(edge.spaceId), lang);
+  const nested = nodes ? mapGraphNodes(nodes, shapeNode, shape.includeDiagnostics, shape.projection, shapeEdge) : undefined;
   const record = toRecallRecord(r, { includeFileContent: shape.includeFileContent, includeDiagnostics: shape.includeDiagnostics });
   return {
     score: r.score,
     ...rankingFields(r as unknown as Record<string, unknown>),
     spaceId: r.spaceId,
     type: r.type,
-    record: stripRecordMeta(chooseThenProject(record, r.type, getSpaceMeta(r.spaceId), lang, shape.projection), meta),
+    record: stripRecordMeta(chooseThenProject(record, r.type, metaOf(r.spaceId), lang, shape.projection), meta),
     ...(nested ? { _graph: stripGraphRecordMeta(nested, meta) } : {}),
   };
 }
@@ -277,7 +262,7 @@ export const recallTool: ToolHandler = {
             },
             filter: {
               type: 'object',
-              description: 'Optional property filter, in EITHER of two grammars. RAW MONGODB is accepted — the same operators `filter` takes (`$or`, `$and`, `$not`, `$nor`, `$in`, `$regex`, `$elemMatch`, comparisons) nested to depth 8 — and so is the older one-operator-object-per-key form (`{"properties.status": {"eq": "x"}}`), which is ANDed across keys; its operators are eq, ne, in (array), exists (boolean), gt, gte, lt, lte. A filter MIXING both is refused rather than resolved. Any key is accepted but a field no read returns (`embedding`, `deliveredBy`, `_functionalGuard`): a predicate naming one directly — as a field key, or as a `$field` path inside `$expr` — is refused in either grammar, naming the field, and only an existence test (`$exists` / `exists`) is accepted on it. **`topK` is filled from every record that satisfies the filter, whatever its vector rank** — a filtered recall cannot silently miss a matching record, and an answer that could not be completed says so in `degraded` (`filter_window`, or `index_not_ready` when the vector index serves nothing over older records). What differs is the cost. `tags`, `type`, `name`, `status`, `label` and schema-DECLARED `properties.<key>` (a flat conjunction, in either grammar) are applied by the vector index itself and cost what an unfiltered recall costs. Any other filter costs a pass over the matching records in the space, so declare a heavily filtered property in the space schema to keep it fast. `filterPath` in the response says which one this answer took. Combined with `tags`, both apply. Example: { "properties.status": { "eq": "accepted" }, "properties.count": { "gt": 10 } }. Records not matching ALL filter conditions are excluded.',
+              description: 'Optional property filter, in EITHER of two grammars. RAW MONGODB is accepted — the same operators `filter` takes (`$or`, `$and`, `$not`, `$nor`, `$in`, `$regex`, `$elemMatch`, comparisons) nested to depth 8 — and so is the older one-operator-object-per-key form (`{"properties.status": {"eq": "x"}}`), which is ANDed across keys; its operators are eq, ne, in (array), exists (boolean), gt, gte, lt, lte. A filter MIXING both is refused rather than resolved. Any key is accepted but a field no read returns (`embedding`, `deliveredBy`, `_functionalGuard`): a predicate naming one directly — as a field key, or as a `$field` path inside `$expr` — is refused in either grammar, naming the field, and only an existence test (`$exists` / `exists`) is accepted on it. **`topK` is filled from every record that satisfies the filter, whatever its vector rank** — a filtered recall cannot silently miss a matching record, and an answer that could not be completed says so in `degraded` (`filter_window`, or `index_not_ready` when the vector index serves nothing over older records). What differs is the cost. `tags`, `type`, `name`, `status`, `label` and schema-DECLARED `properties.<key>` (a flat conjunction, in either grammar) are applied by the vector index itself and cost what an unfiltered recall costs. Any other filter costs a pass over the matching records in the space, so declare a heavily filtered property in the space schema to keep it fast. `filterPath` in the response says which one this answer took. Combined with `tags`, both apply. Example: { "properties.status": { "eq": "accepted" }, "properties.count": { "gt": 10 } }. Records not matching ALL filter conditions are excluded. A numeric comparison on a property a type marks as a quantity compares its value in the usual unit, whatever unit each record was written in: `$unit` (`unit` in the operator form) names the unit of the number, as in {"properties.weight": {"$gte": 500, "$unit": "g"}}; where the types mark the property in different usual units the unit is required. A `null` test beside the number stays; a space whose converted values are being rebuilt answers `converted_values_building`.',
               /*
                * NO STRUCTURAL CONSTRAINT HERE, and that is the fix rather than an omission.
                *
@@ -330,9 +315,8 @@ export const recallTool: ToolHandler = {
     // Only an explicit `false` skips the reranker (Q-88): absent keeps the configured, reranked answer.
     const rerank = a['rerank'] === false ? false : undefined;
     const recallProjection = normaliseProjection(a['projection'] as Record<string, unknown> | undefined);
-    const langAsk = readLangAsk(a);
-    if ('error' in langAsk) throw new Error(langAsk.error);
-    const shape: HitShape = { includeFileContent, includeDiagnostics, includeRecordMeta, projection: recallProjection, ...langAsk.ask ? { lang: langAsk.ask } : {} };
+    const lang = langOf(a);
+    const shape: HitShape = { includeFileContent, includeDiagnostics, includeRecordMeta, projection: recallProjection, ...lang ? { lang } : {} };
     const budget = resolveBudget(a as BudgetRequest, defaultBudgetChars(ctx.transport), carriagesFor(ctx.transport));
     if (!budget.ok) throw new Error(budget.error);
     const paging = resolvePaging(a as { skip?: unknown; remainderDump?: unknown });
@@ -628,9 +612,8 @@ export const find_similarTool: ToolHandler = {
     const includeDiagnostics = a['includeDiagnostics'] === true;
     const includeRecordMeta = a['includeRecordMeta'] === true;
     const recallProjection = normaliseProjection(a['projection'] as Record<string, unknown> | undefined);
-    const langAsk = readLangAsk(a);
-    if ('error' in langAsk) throw new Error(langAsk.error);
-    const shape: HitShape = { includeFileContent, includeDiagnostics, includeRecordMeta, projection: recallProjection, ...langAsk.ask ? { lang: langAsk.ask } : {} };
+    const lang = langOf(a);
+    const shape: HitShape = { includeFileContent, includeDiagnostics, includeRecordMeta, projection: recallProjection, ...lang ? { lang } : {} };
     const budget = resolveBudget(a as BudgetRequest, defaultBudgetChars(ctx.transport), carriagesFor(ctx.transport));
     if (!budget.ok) throw new Error(budget.error);
     const paging = resolvePaging(a as { skip?: unknown; remainderDump?: unknown });

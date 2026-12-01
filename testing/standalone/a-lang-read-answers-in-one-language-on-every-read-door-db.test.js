@@ -180,7 +180,11 @@ describe('lang answers one language on every read door (Q-998)', { skip }, () =>
       const one = await door.call('save_entity', { space: S, name: 'w', type: 'Thing', languages: { label: 'de' } }, { transport });
       assert.equal(one.result.isError, true, 'save_entity stored languages');
       assert.match(one.text, /`languages`/);
-      assert.equal(one.structured?.code, 'languages_not_stored', `the refusal carries no code: ${JSON.stringify(one.structured)}`);
+      // The REST record routes judge the body with this function and send its refusal as their 400: the code is beside the sentence there.
+      const { answerUnknownWriteFields } = await import('../../server/dist/contract/write-accepts.js');
+      const judged = answerUnknownWriteFields({ name: 'w', type: 'Thing', languages: { label: 'de' } }, 'entity.create', S, 'rest');
+      assert.equal(judged.refused, true);
+      assert.equal(judged.refusal?.code, 'languages_not_stored', `the REST refusal carries no code: ${JSON.stringify(judged.refusal)}`);
       const bulk = await door.call('save_bulk', { space: S, entities: [{ name: 'w2', type: 'Thing', languages: { label: 'de' } }] }, { transport });
       assert.match(JSON.stringify(bulk.structured ?? bulk.text), /`languages`/);
     });

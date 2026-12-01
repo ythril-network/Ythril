@@ -196,6 +196,12 @@ export class SchemaVersionsBusy extends Error {
   }
 }
 
+/** The code a read tool refuses a `lang` it cannot read with (a list, `*`, a malformed tag). A constant, never a literal at a site. */
+export const BAD_LANG = 'bad_lang';
+
+/** The code a write that carries a top-level `languages` (a field a `lang` read reports and no write stores) is refused with. A constant, never a literal at a site. */
+export const LANGUAGES_NOT_STORED = 'languages_not_stored';
+
 /** The code a door answers a quantity filter or sort with while the space's converted values are being rebuilt. A constant, never a literal at a site. */
 export const CONVERTED_VALUES_BUILDING = 'converted_values_building';
 
@@ -208,6 +214,8 @@ export class ConvertedValuesBuilding extends Error {
   override readonly name = 'ConvertedValuesBuilding';
   readonly code = CONVERTED_VALUES_BUILDING;
   readonly status = 503;
+  /** Seconds a caller waits before asking again: the REST door's `Retry-After` (`readNotReadyAnswer`), a little over the bounded wait of a read. */
+  readonly retryAfterSeconds = 3;
   constructor(readonly spaceId: string) {
     super(`The values of space '${spaceId}' are being converted to their usual units after a schema change; retry in a few seconds.`);
   }
@@ -219,9 +227,12 @@ export class ConvertedValuesBuilding extends Error {
  * (`sendCaughtFailure`) and the tool door (`callTool`) both read it, so the two bodies cannot drift.
  */
 export function readNotReadyAnswer(err: unknown):
-  { status: 503; body: { error: string; code: typeof SCHEMA_INDEX_BUILDING | typeof SCHEMA_VERSIONS_BUSY | typeof CONVERTED_VALUES_BUILDING; retryable: true } } | undefined {
+  { status: 503; body: { error: string; code: typeof SCHEMA_INDEX_BUILDING | typeof SCHEMA_VERSIONS_BUSY | typeof CONVERTED_VALUES_BUILDING; retryable: true };
+    /** The wait the answer names, for the door to put in `Retry-After` (`sendRetryAfter`); absent where the answer names none. */
+    retryAfterSeconds?: number } | undefined {
   if (!(err instanceof SchemaIndexBuilding) && !(err instanceof SchemaVersionsBusy) && !(err instanceof ConvertedValuesBuilding)) return undefined;
-  return { status: err.status, body: { error: err.message, code: err.code, retryable: true } };
+  return { status: err.status, body: { error: err.message, code: err.code, retryable: true },
+    ...(err instanceof ConvertedValuesBuilding ? { retryAfterSeconds: err.retryAfterSeconds } : {}) };
 }
 
 /**

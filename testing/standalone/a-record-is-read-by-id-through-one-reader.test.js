@@ -105,6 +105,10 @@ const ALLOWED = new Map([
   ['server/src/spaces/lifecycle.ts:byIds',
     'the DELETE filter of one wipe batch (bundle-106, X6): the space-act runner read the batch\'s ids and the wipe body deletes exactly '
     + 'those; it never reads a stored copy.'],
+  // bundle-390 (Q-996): the predicate that matches no record, for a `$unit` on a property no type of the kind marks.
+  ['server/src/brain/quantity-filter.ts:quantityPredicate',
+    'a filter BUILDER: for a `$unit` on a property no type marks it returns the predicate that matches nothing (`_id` in the empty list), which the doors AND'
+    + ' into the caller\'s query; it reads no record by id itself.'],
   ['server/src/brain/entity-name-scope.ts:attachedToEntityNamed',
     'a filter BUILDER: it returns a predicate the filter tool ANDs into a caller\'s query, never reads by id itself.'],
 ]);

@@ -106,6 +106,16 @@ describe('matchesFilter', () => {
     });
   }
 
+  it('a missing field equals null in $eq, $ne, $in and $nin, as in MongoDB', async () => {
+    const { matchesFilter } = await load();
+    assert.equal(matchesFilter({}, { a: { $eq: null } }), true);
+    assert.equal(matchesFilter({}, { a: { $ne: null } }), false, '{$ne: null} is "the field holds a value"');
+    assert.equal(matchesFilter({ a: 1 }, { a: { $ne: null } }), true);
+    assert.equal(matchesFilter({}, { a: { $in: [1, null] } }), true);
+    assert.equal(matchesFilter({}, { a: { $nin: [1, null] } }), false);
+    assert.equal(matchesFilter({}, { a: { $ne: 1 } }), true, 'a missing field is still not 1');
+  });
+
   it('does not change the document it was handed', async () => {
     const { matchesFilter } = await load();
     const doc = { a: { b: [1, 2] }, c: null };
