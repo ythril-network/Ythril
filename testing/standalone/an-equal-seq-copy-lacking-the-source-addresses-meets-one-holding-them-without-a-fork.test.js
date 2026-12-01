@@ -12,7 +12,7 @@
  *
  * ## What this spec holds, for every family that forks
  *
- * - `divergesFrom` is false whichever side lacks the key; `planArrivals` skips the arriving copy and plans no fork and no swap, both ways.
+ * - `divergesFrom` is false whichever side lacks the key; `planArrivals` plans no fork either way, skips a copy lacking the key, and fills the absent field of a stored copy lacking it from one holding it (the swap with no loser fork).
  * - The control: a copy that STATES the key (an empty list too) against one stating another list does diverge; a copy lacking the key that differs
  *   in another field diverges; and the two hashes the tie orders a pair by are the same two whichever side is asked first.
  *
@@ -31,7 +31,7 @@ before(async () => {
   leaf = await import('../../server/dist/sync/authored-content.js');
 });
 
-const held = (family, doc) => ({ seq: doc.seq, bodyHash: leaf.authoredContentHash(family, doc) });
+const held = (family, doc) => ({ seq: doc.seq, bodyHash: leaf.authoredContentHash(family, doc), row: { ...doc } });
 const without = (doc) => { const { sourceAddresses, ...rest } = doc; return rest; };
 const planOne = (family, arriving, stored) => plan.planArrivals([arriving], {
   kind: family, door: 'push', stored: new Map([[stored._id, held(family, stored)]]), tombstones: new Map(), deliveredBy: undefined,
@@ -42,16 +42,17 @@ describe('an equal-seq copy lacking sourceAddresses meets one holding them (ever
     assert.ok(plan.FORKING_FAMILIES.length >= 4, `forking families: ${plan.FORKING_FAMILIES}`);
   });
 
-  it('divergesFrom is false both ways, and the planner skips the arriving copy: no fork, no swap', () => {
+  it('divergesFrom is false both ways, and the planner forks neither way: a copy lacking the key is skipped, a copy holding it fills', () => {
     for (const family of plan.FORKING_FAMILIES) {
       const holding = base(family, { sourceAddresses: [P1] });
       const lacking = without(holding);
       assert.equal(plan.divergesFrom(family, lacking, held(family, holding)), false, `${family}: a copy lacking the key diverges from the one holding it`);
       assert.equal(plan.divergesFrom(family, holding, held(family, lacking)), false, `${family}: a copy holding the key diverges from the one lacking it`);
-      for (const [arriving, stored, way] of [[lacking, holding, 'lacking meets holding'], [holding, lacking, 'holding meets lacking']]) {
-        const p = planOne(family, arriving, stored);
-        assert.deepEqual([p.verdicts[0], p.forks.length, p.swaps?.length ?? 0], ['skipped', 0, 0], `${family}, ${way}: ${JSON.stringify(p.verdicts)} forks ${p.forks.length}`);
-      }
+      // A copy lacking the key over one holding it is skipped; the other way is a fill of the absent field, never a fork (`an-equal-seq-copy-holding-the-source-addresses-fills-the-one-lacking-them`).
+      const p = planOne(family, lacking, holding);
+      assert.deepEqual([p.verdicts[0], p.forks.length, p.swaps?.length ?? 0], ['skipped', 0, 0], `${family}, lacking meets holding: ${JSON.stringify(p.verdicts)} forks ${p.forks.length}`);
+      const filled = planOne(family, holding, lacking);
+      assert.deepEqual([filled.forks.length, filled.swaps.every(s => s.loserForkId === undefined)], [0, true], `${family}, holding meets lacking: ${JSON.stringify(filled.verdicts)} forks ${filled.forks.length}`);
     }
   });
 
