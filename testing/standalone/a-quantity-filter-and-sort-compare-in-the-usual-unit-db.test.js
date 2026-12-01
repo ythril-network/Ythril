@@ -117,8 +117,10 @@ describe('a quantity filter and sort compare in the usual unit (Q-996, Q-997)', 
     await save(B, 'b600', 'Bead', { weight: 600 });
     await save(B, 'bp07kg', 'Parcel', { weight: 0.7 });
     await save(C, 'c450g', 'Parcel', { weight: 450, 'weight@unit': 'g' });
-    // The boot and the meta-save listener make a space current in production; a read never starts the restamp (a-read-never-starts-the-converted-restamp).
-    for (const s of [A, B, C]) assert.equal((await sweep.restampConvertedIfStale(s)).finished, true);
+    // The boot makes a configured space current in production (a created one is born current: a-space-owed-a-restamp-always-has-one-running-or-scheduled);
+    // a read never starts the restamp (a-read-never-starts-the-converted-restamp). The fixture goes through the boot door, not a pass per space.
+    await sweep.restampConvertedAtBoot();
+    for (const s of [A, B, C]) assert.ok(getConfig().spaces.find(e => e.id === s).convertedKey, `fixture check: the boot left ${s} current`);
     const stored = await door.coll(A, 'entities').findOne({ name: 'p600g' });
     assert.deepEqual(stored._converted, { weight: 0.6 }, 'fixture check: the writer stamps the converted value');
   });

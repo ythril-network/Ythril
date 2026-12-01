@@ -43,6 +43,15 @@ const schemas = {
 const schemaOf = (name) => ALL_TOOLS.find(t => t.name === name).inputSchema(schemas);
 const toolNamed = (name) => ALL_TOOLS.find(t => t.name === name);
 const validator = makeArgsValidator(schemas, ['general']);
+/**
+ * Whether the node `hitRow` nests is the node `graphNodeRecord` builds from the stored document: `mapGraphNodes` takes `graphNodeRecord` itself, or
+ * a `shapeNode` whose body calls `graphNodeRecord(doc)` before it answers in the asked language. A `shapeNode` that nests `doc` as it is passes the
+ * regex on the `mapGraphNodes` call and leaks every stored field of a neighbour, so its body is read too.
+ */
+function nestsNodesThroughGraphNodeRecord(row) {
+  if (/mapGraphNodes\(nodes, graphNodeRecord,/.test(row)) return true;
+  return /const shapeNode = \([^)]*\)[^{]*\{\s*const node = graphNodeRecord\(doc\);/.test(row);
+}
 const UUID = '3b241101-e2bb-4255-8caf-4136c566a962';
 const FILE_HIT = { _id: 'c1', type: 'file', score: 0.9, spaceId: 'general', path: 'doc.md', parentFileId: 'f1',
   chunkIndex: 2, headingText: 'Intro', content: 'the passage' };
@@ -140,6 +149,14 @@ describe('recall exposes includeFileContent on both surfaces', () => {
     // `shapeNode` is `graphNodeRecord` answered in the asked language (Q-998), and the record itself without `lang`.
     assert.match(row, /mapGraphNodes\(nodes, (?:graphNodeRecord|shapeNode), shape\.includeDiagnostics, shape\.projection(?:, shapeEdge)?\)/,
       'a traverse response must nest through mapGraphNodes and pass the diagnostics flag down');
+    assert.equal(nestsNodesThroughGraphNodeRecord(row), true,
+      'a nested node must be built by graphNodeRecord(doc): the raw stored node carries every stored field');
+  });
+
+  it('the node gate fails on a hitRow whose shapeNode nests the stored document as it is', () => {
+    const planted = bodyOf(mcp, 'hitRow').replace('const node = graphNodeRecord(doc);', 'const node = doc as unknown as Record<string, unknown>;');
+    assert.notEqual(planted, bodyOf(mcp, 'hitRow'), 'the plant did not apply: re-anchor this case');
+    assert.equal(nestsNodesThroughGraphNodeRecord(planted), false, 'a planted leak of the raw node passed the gate');
   });
 
   it('does not mutate the results it was given', () => {
