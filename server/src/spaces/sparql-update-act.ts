@@ -59,7 +59,7 @@ import { evaluateSparqlUpdate, type SparqlUpdateChanges } from '../rdf/sparql-up
 import { SPARQL_QUERY_MAX_BYTES, type SparqlUpdateDataset } from '../rdf/sparql-engine.js';
 import { busyRefusal, sparqlRefusalOf, SPARQL_BAD_REQUEST, SPARQL_QUERY_TOO_LARGE, SPARQL_TOO_LARGE, SPARQL_UNAVAILABLE } from '../rdf/sparql-refusal.js';
 import { SPARQL_TOO_MANY_CHANGES } from '../rdf/change-set-store.js';
-import { enterSourceAddressSection } from '../rdf/source-address-section.js';
+import { inSourceAddressSection } from '../rdf/source-address-section.js';
 import { planChangeSet, type PlanRefusal, type PlannedChangeSet, type PlannedStatements } from '../rdf/sparql-update-plan.js';
 import type { NotTakenEntry, ReasonEntry } from '../rdf/quads-to-ops.js';
 import type { Quad, Term } from '../rdf/literals.js';
@@ -386,31 +386,34 @@ export async function sparqlUpdateAct(input: SparqlUpdateInput): Promise<SparqlU
       await knobs.beforeCommit?.();
       // An Update that adds a source address commits inside the space's source-address section, after reading the holders again: the plan's read could not
       // see an Update planned at the same time, whose address is stored by now (`source-address-section.ts`).
-      const leaveSection = planned.recheckHolders ? await enterSourceAddressSection(input.spaceId) : undefined;
-      let committed: GroupCommitted;
-      try {
-        if (planned.recheckHolders) {
-          let again: Awaited<ReturnType<NonNullable<typeof planned.recheckHolders>>>;
+      const recheck = planned.recheckHolders;
+      const commit = async (): Promise<{ answer: ReturnType<typeof refuse> } | { committed: GroupCommitted }> => {
+        if (recheck) {
+          let again: Awaited<ReturnType<typeof recheck>>;
           try {
-            again = await planned.recheckHolders();
+            again = await recheck();
           } catch (err) {
             const r = sparqlRefusalOf(err);
-            if (r) return refuse(r.status, r.code, r.message, {}, r.retryAfterSeconds);
+            if (r) return { answer: refuse(r.status, r.code, r.message, {}, r.retryAfterSeconds) };
             throw err;
           }
           if (again.length > 0) {
             const refused = refusedAnswer({ kind: 'refused', reasons: again, refusals: [] });
-            return refuse(REFUSED_STATUS, SPARQL_UPDATE_REFUSED, refused.error, refused.body);
+            return { answer: refuse(REFUSED_STATUS, SPARQL_UPDATE_REFUSED, refused.error, refused.body) };
           }
         }
-        committed = await commitWriteGroup(input.spaceId, plans, { ...(input.actor ? { actor: input.actor } : {}) });
+        return { committed: await commitWriteGroup(input.spaceId, plans, { ...(input.actor ? { actor: input.actor } : {}) }) };
+      };
+      let committed: GroupCommitted;
+      try {
+        const done = recheck ? await inSourceAddressSection(input.spaceId, commit) : await commit();
+        if ('answer' in done) return done.answer;
+        committed = done.committed;
       } catch (err) {
         const failure = groupFailure(err);
         if (failure === null) throw err;
         if ('lost' in failure) { lost = failure.lost; lastAttemptMs = Date.now() - began; continue; }
         return refuse(failure.status, failure.code, failure.error, failure.body, failure.retryAfterSeconds);
-      } finally {
-        leaveSection?.();
       }
       const landed = landedOf(plans, attempts, planned);
       announce(input.spaceId, landed, input.actor);

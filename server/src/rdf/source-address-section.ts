@@ -11,24 +11,16 @@
  *
  * ## What it is, and is not
  *
- * A queue per space inside this process (the server is one process per database), entered by `enterSourceAddressSection`; leaving is the returned function,
- * safe to call twice. It does not serialise the Updates that add no address (they never enter it), and it does not hold an RDF import, whose own index pass
+ * A queue per space inside this process (the server is one process per database), entered by `inSourceAddressSection`. It does not serialise the Updates that add no address (they never enter it), and it does not hold an RDF import, whose own index pass
  * resolved its addresses before it wrote: an import that lands between the re-read and the commit of an Update is not seen by it.
  */
 
-/** The tail of each space's queue: what the next Updates wait behind. */
-const tails = new Map<string, Promise<void>>();
+import { keyedLock } from '../util/keyed-lock.js';
 
-/** Wait for the Updates ahead in `spaceId`'s section, then hold it; the returned function leaves it (idempotent). */
-export async function enterSourceAddressSection(spaceId: string): Promise<() => void> {
-  const before = tails.get(spaceId) ?? Promise.resolve();
-  let leave!: () => void;
-  const mine = new Promise<void>(resolve => { leave = resolve; });
-  const tail = before.then(() => mine);
-  tails.set(spaceId, tail);
-  await before;
-  return () => {
-    leave();
-    if (tails.get(spaceId) === tail) tails.delete(spaceId);
-  };
+/** One queue per space (the lock of `util/keyed-lock.ts`, never a chain written by hand). */
+const section = keyedLock();
+
+/** Run `fn` once the Updates ahead in `spaceId`'s section have finished, and hold the section until `fn` ends, whichever way. */
+export function inSourceAddressSection<T>(spaceId: string, fn: () => Promise<T>): Promise<T> {
+  return section.run(spaceId, fn);
 }
