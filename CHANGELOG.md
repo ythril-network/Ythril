@@ -9,7 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 | Changes on upgrade | Action |
 |---|---|
-| RDF import keeps source addresses; each space's index rebuilds once | Upgrade every member; 7.0.0 refuses 6.x peers |
 | A pub/sub subscriber's schema edit answers `200` and stays in its own definitions, not `202 vote_pending`; `targetNetwork` on it is `400` | Change the schema on the publisher; upgrade it (an older one passes a subscriber's round) |
 | An RDF import with `schema` set builds the space's schema from the file's classes and shapes and writes it only when the data passes; it needs `schema: write` | None; without `schema` an import is unchanged |
 | A space import sent slower than 16 KiB/s or silent over a minute is refused `408`, then `429` with `Retry-After` for a minute | Send backups faster, without pauses |
@@ -99,7 +98,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **RDF:** a rebase proposal on a networked space answers a `members_may_not_read_round` warning naming the members below 6.6.0 (or unheard), who neither vote on nor apply it; a rebase round's vote row shows its base, vocabulary and epoch.
 - **RDF:** the server carries the reader the RDF import will use (Turtle, TriG, N-Quads, JSON-LD, plain or gzipped). It fetches nothing (a remote JSON-LD `@context` is refused) and refuses a malformed or oversized file, with line and column.
 - **RDF:** `POST /api/brain/spaces/:spaceId/import/rdf` and MCP `import_rdf` import RDF all or nothing; a strict space refuses a statement it cannot hold. `dryRun` writes nothing. `knowledge: write`; peer tokens get `403` ([Exports](docs/integration-guide/06f-exports.md#rdf-import)).
-- **RDF:** an import keeps a new record's source address (`owl:sameAs`): a re-import converges; SPARQL and `GET /ld/<space>/?sourceAddress=<iri>` find it.
+- **RDF:** an import keeps a new record's source address (`owl:sameAs`): a re-import converges; SPARQL and `GET /ld/<space>/?sourceAddress=<iri>` find it. Each space's index rebuilds once; upgrade every member, as 7.0.0 refuses 6.x peers.
 - **RDF:** while an import lands, its space takes no other write or sync (`409 space_being_rdf_imported`); it resumes after a restart. MCP `import_rdf_status` and `GET .../import/rdf/:importId` answer its report.
 - **RDF:** an import's records are bounded by memory, not a count: a file past it is `413 rdf_bound_exceeded` (`bound: RDF_IMPORT_MAX_MEMORY`, `limit`, `need`) ([Exports](docs/integration-guide/06f-exports.md#rdf-import)).
 - **RDF:** `POST /api/spaces/:id/schema-rdf` and MCP `import_schema_rdf` build type schemas from an OWL, RDFS or SHACL file, without data; only types the file adds or changes are written, and a networked space is `409 schema_rdf_networked`.

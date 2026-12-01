@@ -540,25 +540,21 @@ function readSourceAddresses(
 ): string[] {
   const taken: string[] = [];
   for (const q of qs) {
-    if (q.object.kind !== 'iri') { L.reason('object-not-a-plain-value', [q]); continue; }
+    if (q.object.kind !== 'iri' || ctx.sourceAddressRefusal === undefined) { L.reason(q.object.kind !== 'iri' ? 'object-not-a-plain-value' : 'field-not-of-this-kind', [q]); continue; }
     const address = q.object.value;
-    if (ctx.sourceAddressRefusal === undefined) { L.reason('field-not-of-this-kind', [q]); continue; }
     const refusal = ctx.sourceAddressRefusal(address);
-    if (refusal === 'names-a-space-record') { L.reason('source-address-names-a-space-record', [q]); continue; }
-    if (refusal === 'not-an-address') { L.reason('object-not-a-plain-value', [q]); continue; }
+    if (refusal !== null) { L.reason(refusal === 'names-a-space-record' ? 'source-address-names-a-space-record' : 'object-not-a-plain-value', [q]); continue; }
     // An address another record already holds, or another subject of this file is, would make this record a second holder: the address is not kept, and
     // the reason says which case it is (the Update's guard, `sparql-update-plan.ts`, asks the same of a change set). A record restating its own address is no second holder.
-    const clash = ctx.clashes?.get(address);
+    const clash = ctx.clashes?.get(address); const other = ctx.held?.get(address) ?? ctx.minted.get(address);
     if (clash !== undefined) { L.reason(clash.records.length > 1 ? 'source-address-held-twice' : 'source-address-held-by-another', [q], false, clash.records); continue; }
-    const other = ctx.held?.get(address) ?? ctx.minted.get(address);
     if (other !== undefined && other.id !== sources.self) { L.reason('source-address-held-by-another', [q], false, [other.id]); continue; }
     const isNew = !sources.stored.includes(address) && !taken.includes(address);
     if (isNew && taken.filter(a => !sources.stored.includes(a)).length >= sources.room) { L.reason('source-addresses-over-bound', [q]); continue; }
     // An address nobody holds yet is claimed for this record by the run: a second subject stating it is the second holder it would make.
     const rival = isNew && sources.self !== undefined ? ctx.claims?.claim(address, sources.self) : undefined;
     if (rival !== undefined) { L.reason('source-address-claimed-twice', [q], false, [rival, sources.self!]); continue; }
-    L.take(q);
-    taken.push(address);
+    L.take(q); taken.push(address);
   }
   return taken;
 }
