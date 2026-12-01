@@ -51,18 +51,25 @@ describe('an RDF import never gives two subjects one fresh source address (real 
   const reasonOf = (r) => ((r.body?.report ?? r.body)?.reasons ?? []).find(x => x.code === 'source-address-held-twice');
   const twoClaims = () => `<${A}> a ${product()} ; <${RDFS_LABEL}> "a" ; <${OWL_SAME_AS}> <${Z}> .\n<${B}> a ${product()} ; <${RDFS_LABEL}> "b" ; <${OWL_SAME_AS}> <${Z}> .\n`;
 
-  for (const [title, knobs] of [['in one window', {}], ['split across two import windows', { window: 1 }]]) {
-    it(`two subjects stating one fresh address ${title} are refused, naming both records, and nothing is written`, async () => {
-      act.setRdfImportKnobsForTest(knobs);
-      const r = await d.importRest(writer.key, S, twoClaims());
-      const reason = reasonOf(r);
-      assert.ok(reason, `no source-address-held-twice: ${r.status} ${r.text.slice(0, 500)}`);
-      assert.equal(r.status, 409);
-      assert.equal(new Set(reason.records).size, 2, `the refusal names ${JSON.stringify(reason.records)}`);
-      assert.equal(await entities().countDocuments({ name: { $in: ['a', 'b'] } }), 0, 'a record was written');
-      assert.deepEqual(await holdersOf(Z), [], 'the address is held');
-    });
-  }
+  /** Import the two-claim file and hold the refusal: both records named, nothing written, the address held by none. */
+  const refusedWhole = async (where) => {
+    const r = await d.importRest(writer.key, S, twoClaims());
+    const reason = reasonOf(r);
+    assert.ok(reason, `${where}: no source-address-held-twice: ${r.status} ${r.text.slice(0, 500)}`);
+    assert.equal(r.status, 409);
+    assert.equal(new Set(reason.records).size, 2, `${where}: the refusal names ${JSON.stringify(reason.records)}`);
+    assert.equal(await entities().countDocuments({ name: { $in: ['a', 'b'] } }), 0, `${where}: a record was written`);
+    assert.deepEqual(await holdersOf(Z), [], `${where}: the address is held`);
+  };
+
+  it('two subjects stating one fresh address in one window are refused, naming both records, and nothing is written', async () => {
+    await refusedWhole('one window');
+  });
+
+  it('two subjects stating one fresh address split across two import windows are refused, naming both records, and nothing is written', async () => {
+    act.setRdfImportKnobsForTest({ window: 1 });
+    await refusedWhole('two windows');
+  });
 
   it('control: two subjects stating different fresh addresses are kept', async () => {
     const file = `<${A}> a ${product()} ; <${RDFS_LABEL}> "a" ; <${OWL_SAME_AS}> <${Z}> .\n<${B}> a ${product()} ; <${RDFS_LABEL}> "b" ; <${OWL_SAME_AS}> <${W}> .\n`;

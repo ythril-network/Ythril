@@ -8,6 +8,8 @@
  * - **A record minted twice.** A subject whose address one record holds, of the subject's kind, resolves to that record (`held`).
  * - **A guess between two records.** An address two records hold, or a holder of another kind, is a clash the translation answers whole
  *   (`source-address-held-twice`, `contradicting-kind`), naming the records.
+ * - **Two records one fresh address.** An address no record holds, stated by two subjects of one file (`owl:sameAs`), is claimed by the first
+ *   in the run and refused to the second (`source-address-held-twice`, naming both); the claims persist across the run's windows ({@link SourceResolution.claim}).
  * - **An uncharged hold.** The maps grow with every subject of the file that a record already holds (a re-import holds one entry per subject), so
  *   each entry is charged to the import's one meter when it is made ({@link holdAddress}, {@link clashAddress}), beside the index entry of the same
  *   subject; a file whose holds the room cannot take is refused as every other holder of the import is.
@@ -23,12 +25,13 @@ export interface HeldRecord { kind: RecordKind; id: string }
 export interface SourceClash { code: 'source-address-held-twice' | 'contradicting-kind'; records: string[] }
 
 /**
- * What the index pass found of the file's foreign subjects. The maps are private and written through {@link hold} and {@link clash} alone, which
+ * What the index pass found of the file's foreign subjects. The maps are private and written through {@link hold}, {@link clash} and {@link claim} alone, which
  * charge the import's meter first (a refusal at the room leaves nothing kept), so no caller can add an entry the room does not know of.
  */
 export class SourceResolution {
   readonly #held = new Map<string, HeldRecord>();
   readonly #clashes = new Map<string, SourceClash>();
+  readonly #claims = new Map<string, string>();
   constructor(readonly meter: ImportMemoryMeter) {}
 
   /** The record a subject or an end was resolved to, if any. */
@@ -42,6 +45,21 @@ export class SourceResolution {
   hold(address: string, record: HeldRecord): void {
     if (!this.#held.has(address)) this.meter.charge(SOURCE_ENTRY_BYTES + textBytes(address) + textBytes(record.id));
     this.#held.set(address, record);
+  }
+
+  /**
+   * The run's claim on a source address no record holds yet: the first record to state it keeps it, a second one is told who has it. One entry per
+   * address kept, charged to the import's meter like a held one, and kept across the windows of the run (this object is the run's), so two subjects
+   * of one file that state one fresh address are refused whichever windows they fall in.
+   *
+   * @returns the id of the OTHER record that claimed `address` first, or undefined when `record` holds the claim (made now, or restated)
+   */
+  claim(address: string, record: string): string | undefined {
+    const first = this.#claims.get(address);
+    if (first !== undefined) return first === record ? undefined : first;
+    this.meter.charge(SOURCE_ENTRY_BYTES + textBytes(address) + textBytes(record));
+    this.#claims.set(address, record);
+    return undefined;
   }
 
   /** Keep `address` as one the translation answers whole, charging the entry and the records it names to the import's meter. */

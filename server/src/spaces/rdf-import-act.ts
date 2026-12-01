@@ -365,7 +365,7 @@ async function translatePass(run: TranslateRun, index: ImportIndex, asserted: Di
       for (const group of window) {
         const ctx: QuadsToOpsContext = {
           names: names(group.graph?.value), meta: run.meta, mode: run.options.mode, blankNodes: run.options.blankNodes,
-          stored, minted, asserted, reified, ...(run.leaveOut ? { leaveOut: run.leaveOut } : {}), held, clashes: sources.clashes, sourceAddressRefusal,
+          stored, minted, asserted, reified, ...(run.leaveOut ? { leaveOut: run.leaveOut } : {}), held, clashes: sources.clashes, claims: sources, sourceAddressRefusal,
         };
         const out = quadsToOps(group.quads, ctx);
         for (const op of out.ops) await ops.append(op.kind, op);

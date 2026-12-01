@@ -20,7 +20,9 @@
  *  4. The text is the canonical JSON of what is left, and the hash is its SHA-256.
  *  5. A copy that LACKS a field of `ABSENT_KEEPS_STORED` (`sourceAddresses`, Q-967) is compared with another by the body without that field
  *     (`withoutKept`), in `bodiesDiffer` and `tieHashes` alike: the arrival writer keeps the stored value for a copy without the key, so the two copies
- *     say the same, and reading the absent key as a different body forked members over a field nobody edited.
+ *     say the same, and reading the absent key as a different body forked members over a field nobody edited. The other half is `fillsAbsentKeptKey`: a
+ *     copy STATING the key lands on a stored copy of the same version that lacks it (a write at the same seq, planned in `sync/upsert-plan.ts`), so the two
+ *     members end with one body and one hash.
  *
  * **No hash is ever undefined.** An unparseable copy compared against itself must be equal, so the comparison of two copies uses the normalised hash
  * when BOTH parse and the raw one of both when either does (`bodiesDiffer`). A stored copy at an equal seq whose body was never read is a programming
@@ -134,6 +136,18 @@ function hashed(family: string, doc: Record<string, unknown>, blank: readonly st
     lacksKeptKey: keptWhenAbsent.some(k => doc[k] === undefined),
     withoutKept: () => (without ??= hashedCore(family, doc, blank, keptWhenAbsent)),
   };
+}
+
+/**
+ * Does the arriving copy STATE a field of `ABSENT_KEEPS_STORED` that the stored row of the same version LACKS? The other half of rule 5: a copy lacking
+ * the key keeps the stored value (so it is no divergence and no write), and a copy stating it lands on a stored copy lacking it (a fill), so two members
+ * that differ only in that one holds the addresses and the other lacks them end with one body and one hash instead of differing until somebody edits the
+ * record. A stated `[]` is stated, not absent: it fills a stored copy lacking the key, and a stored `[]` is never filled. The one question; the planner
+ * (`sync/upsert-plan.ts`) asks it and nothing else decides a fill.
+ */
+export function fillsAbsentKeptKey(family: string, arriving: Readonly<Record<string, unknown>>, storedRow: Readonly<Record<string, unknown>>): boolean {
+  return [...ABSENT_KEEPS_STORED].some(k => bodyFieldsOf(family).includes(k)
+    && arriving[k] !== undefined && storedRow[k] === undefined);
 }
 
 /** The pair of hashes two copies are compared by: the full body, or the body without the fields an absent key does not state when either copy lacks one. */
