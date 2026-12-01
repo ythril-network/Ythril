@@ -116,7 +116,8 @@ describe('violationWording: every variant of a code is its own sentence in every
     });
 
     it(`${locale}: each unit_unknown reason reads a sentence of its own, none the plain "not a unit this instance reads"`, () => {
-      const unit = (name: string) => violationWording(t, locale, { field: 'f', reason: VARIANTS[name]!.reason, code: 'unit_unknown', params: VARIANTS[name]!.params }).text;
+      // The same unit text for every reason, so a sentence that differs differs by its cause and not by the code it quotes.
+      const unit = (name: string) => violationWording(t, locale, { field: 'f', reason: VARIANTS[name]!.reason, code: 'unit_unknown', params: { ...VARIANTS[name]!.params, unit: 'u' } }).text;
       const plain = unit('unit_unknown, no suggestion');
       const others = Object.keys(VARIANTS).filter(n => n.startsWith('unit_unknown,') && n !== 'unit_unknown, no suggestion').map(unit);
       expect(new Set([plain, ...others]).size).toBe(others.length + 1);
