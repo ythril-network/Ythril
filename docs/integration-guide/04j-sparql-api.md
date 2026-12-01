@@ -43,6 +43,10 @@ Parameters, on both doors:
   refusal, so no answer says which other graphs exist.
 - **Edges in RDF 1.2 form:** an edge is `<from> <label> <to>`, and its details (weight, type, properties) are on its reifier,
   `?r rdf:reifies <<( <from> <label> <to> )>>`. The annotation syntax `<< <from> <label> <to> >> ythril:weight ?w` reads them.
+- **Languages and quantities** ([how they are written](06g-languages-and-quantities.md#in-rdf-records-export-sparql-and-import)): a
+  property in several languages is one tagged literal per language; tags compare without regard to case (`"Chair"@en-gb` finds
+  `"Chair"@en-GB`) and `lang()` gives the language without its direction. A quantity is its decimal in the usual unit beside a `cdt:ucum`
+  literal of the stored value: compare the decimal (`FILTER(?w >= 0.5)`); the `cdt:ucum` value is no number to SPARQL.
 - **A record by the address it was imported under.** An imported record states `<record> owl:sameAs <source address>`, and a query may
   name the source address wherever it names a node: as a pattern's subject or object, in `VALUES`, in a bare `BIND(<X> AS ?v)` and as an
   operand of `=`, `!=`, `sameTerm`, `IN` and `NOT IN`. Before the query runs each such address a member's record holds is replaced by that
