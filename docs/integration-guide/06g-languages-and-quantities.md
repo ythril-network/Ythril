@@ -97,11 +97,19 @@ mark the property with different usual units, a unit of another kind (`m` agains
 anywhere but beside a number on a property key, a `$unit` on a property no space of the call marks, and a quantity inside `$expr`. A filtered
 recall that names a quantity takes the exhaustive path (`filterPath: "exhaustive"`).
 
-`filter` sorts by a quantity some space of the call marks: `sort: "properties.weight"`, in the usual unit, records without the value last
-in both directions. Every ascending sort now puts the records without the sorted field last, on one space as across a view's members.
+A `null` test beside a number (`$in: [0.5, null]`, `$nin: [0.5, null]`, `$ne: null`) keeps its meaning on the stored property: a record whose
+unit does not convert holds a value, so `$ne: null` and `$nin` include it and `$in` with a `null` does not.
 
-While a space's converted values are being rebuilt after a schema change, a filter or sort naming a quantity waits up to two seconds and
-then answers `503` with `code: "converted_values_building"` and `retryable: true`; a read naming no quantity is not held.
+`filter` sorts by a quantity some space of the call marks: `sort: "properties.weight"`, in the usual unit, records without the value last
+in both directions. Every ascending sort now puts the records without the sorted field last, on one space as across a view's members. Where
+the marking types of the call differ in their usual unit the sort is refused, unless the filter names the type (`type`, `$eq`, `$in`, alone
+or inside `$and`) and the types it names agree. A member of a view that does not mark the quantity holds no value in a usual unit: its
+records sort as missing, after every record of a member that marks it, whatever number they store.
+
+While a space's converted values are being rebuilt after a schema change, a filter or sort naming a quantity waits up to two seconds for the
+rebuild when one is running, and answers `503` with `code: "converted_values_building"` and `retryable: true` at once when none is, or it
+does not finish in time; every such `503` carries `Retry-After: 3` on REST. A failed rebuild is retried by the server (30 seconds, then
+doubling to 15 minutes); a read never starts it. A read naming no quantity is not held.
 
 ## Reading one language
 
