@@ -3248,6 +3248,7 @@
   "networks.refusal.space_being_migrated": "Die Instanz wird in eine andere Datenbank kopiert; versuchen Sie es nach Abschluss der Migration erneut.",
   "networks.refusal.space_being_rdf_imported": "In diesen Space wird gerade ein RDF-Import geschrieben; versuchen Sie es nach Abschluss des Imports erneut.",
   "networks.refusal.space_being_imported": "Dieser Space wird gerade aus einem Import wiederhergestellt; versuchen Sie es nach Abschluss des Imports erneut.",
+  "networks.refusal.source-addresses-over-bound": "Diese beiden Datensätze würden zusammen {{count}} Quelladressen tragen, und ein Datensatz behält höchstens {{bound}}. Es wurde nichts zusammengeführt. Entfernen Sie Quelladressen von einem der beiden Datensätze, bis beide zusammen höchstens {{bound}} tragen, und führen Sie sie dann erneut zusammen.",
   "files.refusal.space_retired": "Diese ID gehörte zu einem Proxy-Space, der nun aus persönlichen Sichten besteht. Fragen Sie den Instanzadmin.",
   "conflicts.refusal.space_retired": "Diese ID gehörte zu einem Proxy-Space, der nun aus persönlichen Sichten besteht. Fragen Sie den Instanzadmin.",
   "spaces.create.idRetired": "Die ID {{id}} gehörte zu einem Proxy-Space, der zu persönlichen Sichten wurde, und bleibt reserviert, bis ein Instanzadmin sie freigibt. Wählen Sie eine andere ID.",

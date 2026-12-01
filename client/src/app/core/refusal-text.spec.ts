@@ -18,6 +18,19 @@ describe('refusalText', () => {
     expect(refusalText(transloco, err, 'join.error.generic')).toBe('Two spaces would land in one.');
   });
 
+  it('offers the answer\'s count and bound to the words of a merge over the source-address cap, in every language the client ships', () => {
+    const t = { translate: (key: string, p?: { count?: unknown; bound?: unknown }) => (known[key] ?? key).replace('{{count}}', String(p?.count)).replace('{{bound}}', String(p?.bound)) } as Parameters<typeof refusalText>[0];
+    known['networks.refusal.source-addresses-over-bound'] = 'Would hold {{count}}, at most {{bound}}.';
+    const err = { error: { code: 'source-addresses-over-bound', count: 10, bound: 8, error: 'server sentence' } };
+    expect(refusalText(t, err, 'join.error.generic')).toBe('Would hold 10, at most 8.');
+    for (const lang of ['en', 'de', 'pl']) {
+      const words = JSON.parse(readFileSync(`public/assets/i18n/${lang}.json`, 'utf8')) as Record<string, string>;
+      const sentence = words['networks.refusal.source-addresses-over-bound'];
+      expect(sentence, lang).toMatch(/\{\{count\}\}/);
+      expect(sentence, lang).toMatch(/\{\{bound\}\}/);
+    }
+  });
+
   it("falls back to the server's sentence for a code the client has no words for", () => {
     const err = { error: { code: 'some_future_code', error: 'The server says why.' } };
     expect(refusalText(transloco, err, 'join.error.generic')).toBe('The server says why.');
