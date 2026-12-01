@@ -61,6 +61,8 @@ describe('an error no route caught keeps its code and id in the final handler', 
       LinkTargetRemoved: { make: () => new E.LinkTargetRemoved('ent-2'), status: 409, code: 'link_target_removed', id: 'ent-2' },
       SchemaIndexBuilding: { make: () => new E.SchemaIndexBuilding(S), status: 503, code: 'schema_index_building' },
       SchemaVersionsBusy: { make: () => new E.SchemaVersionsBusy(S), status: 503, code: 'schema_versions_busy' },
+      // The quantity read's 503 (bundle-390) also names its wait: the final handler puts it in `Retry-After`.
+      ConvertedValuesBuilding: { make: () => new E.ConvertedValuesBuilding(S), status: 503, code: 'converted_values_building', retryAfter: '3' },
       // A 4xx that is not one of the errors.ts classes but carries its own code: kept.
       WriteGroupTooLarge: { make: () => new WriteGroupTooLarge('bytes', 10, 20), status: 413, code: 'write_group_too_large' },
       // A 5xx refusal that names its own code says its sentence and its code.
@@ -91,7 +93,7 @@ describe('an error no route caught keeps its code and id in the final handler', 
     });
     const text = await res.text();
     let json; try { json = JSON.parse(text); } catch { json = null; }
-    return { status: res.status, body: json, text };
+    return { status: res.status, body: json, text, retryAfter: res.headers.get('retry-after') };
   };
 
   it('the typed classes are DERIVED from util/errors.ts, and every one that carries a code and a status has a row', () => {
@@ -105,7 +107,7 @@ describe('an error no route caught keeps its code and id in the final handler', 
   });
 
   for (const name of ['ForkRowReadOnly', 'ForkCapRefusal', 'RecordWriteRaceLost', 'EndpointRemoved', 'LinkTargetRemoved',
-    'SchemaIndexBuilding', 'SchemaVersionsBusy', 'WriteGroupTooLarge', 'SparqlRefusal503']) {
+    'SchemaIndexBuilding', 'SchemaVersionsBusy', 'ConvertedValuesBuilding', 'WriteGroupTooLarge', 'SparqlRefusal503']) {
     it(`${name}: the final handler answers its status, its sentence, its code, and its id where the class answers one`, async () => {
       const row = thrown[name];
       const out = await ask('GET', `/__throws/${name}`);
@@ -113,6 +115,7 @@ describe('an error no route caught keeps its code and id in the final handler', 
       assert.equal(out.body?.code, row.code, `${name} lost its code: ${out.text}`);
       assert.equal(out.body?.error, row.make().message, `${name} answered another sentence: ${out.text}`);
       if (row.id) assert.equal(out.body?.id, row.id, `${name} lost its id: ${out.text}`);
+      if (row.retryAfter) assert.equal(out.retryAfter, row.retryAfter, `${name} lost its Retry-After: ${out.text}`);
     });
   }
 
