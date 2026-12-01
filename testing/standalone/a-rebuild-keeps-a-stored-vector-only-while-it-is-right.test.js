@@ -15,10 +15,10 @@
  *
  *  1. the verdict `ends` (the embedder refuses the record as too large, or it is over the ceiling): the vector is unset, as today;
  *  2. otherwise, and the text to embed is not the stored text: unset now (text that was removed must stop matching);
- *  3. otherwise, the text is the same, and the vector was made by the current model under the configuration in force now: kept, however the
- *     job ends;
- *  4. otherwise (the text is the same, and the vector is of another model or of a configuration that cannot be told): kept while the job
- *     will be tried again, unset on its last try.
+ *  3. otherwise, the text is the same, and the vector's mark (`embeddingConfiguration`, Q-941) names the configuration in force now: kept,
+ *     however the job ends;
+ *  4. otherwise (the text is the same, and the vector is of another model, carries no mark, or the mark of another configuration): kept
+ *     while the job will be tried again, unset on its last try.
  *
  * "Its last try" is `embedVerdictEndsJob`, the function `failEmbedJob` decides by: an outage is never a last try, a third lost inference process
  * is, and a `record` failure is when the budget is spent.

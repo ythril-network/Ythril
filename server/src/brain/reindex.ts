@@ -55,7 +55,6 @@
  * refuses a second one; any other space starts.
  */
 import { col, asFilter, asUpdate } from '../db/mongo.js';
-import { getEmbeddingConfig } from '../config/loader.js';
 import { needsReindex, clearReindexFlag, setReindexNeeded } from '../spaces/_shared.js';
 import { configuredSpaces } from '../spaces/space-lookup.js';
 import { reindexInProgress } from '../metrics/registry.js';
@@ -63,7 +62,7 @@ import { log, peerText } from '../util/log.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { queueEmbedSweep, countUnswept, type SweepCursor } from './queue-embed-sweep.js';
 import { EMBED_PRIORITY, getEmbedJobCounts } from './embed-queue.js';
-import { resolvePrefixScheme } from './embedding.js';
+import { configurationInForce, sameConfiguration, type EmbeddingTarget } from './embedding-configuration.js';
 import { backoffDelayMs } from '../util/backoff.js';
 import { eachSpace, type WalkResult } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
@@ -88,11 +87,7 @@ export type ReindexDecision =
   | { ok: true; plan: ReindexPlan };
 
 /** What a run is rebuilding FOR. A resume under a different target starts the sweep again. */
-interface ReindexTarget {
-  model: string;
-  dimensions: number;
-  prefixScheme: string | null;
-}
+type ReindexTarget = EmbeddingTarget;
 
 /**
  * The run document. Local to this instance: it never syncs, and it is not hashed (`reindexRun` is in no list of the replicated
@@ -150,19 +145,11 @@ const WHEN = 'next tick';
 const runs = (spaceId: string) => col<ReindexRunDoc>(spaceCollection(spaceId, 'reindexRun'));
 
 /**
- * What the vectors are made by now. The prefix scheme is the EFFECTIVE one (`resolvePrefixScheme`): under `auto` a
- * change of endpoint changes the scheme, and naming `nomic` where `auto` already meant it changes nothing. Similarity
- * is not here — it shapes the search index, not a vector.
+ * What the vectors are made by now, and whether a run's target is it: the configuration leaf's one question
+ * (`embedding-configuration.ts`), which the rebuild asks of a stored vector's mark too, so the two cannot disagree.
  */
-function currentTarget(): ReindexTarget {
-  const cfg = getEmbeddingConfig();
-  return { model: cfg.model, dimensions: cfg.dimensions, prefixScheme: resolvePrefixScheme(cfg) };
-}
-
-function sameTarget(a: ReindexTarget | undefined, b: ReindexTarget): boolean {
-  return !!a && a.model === b.model && Number(a.dimensions) === Number(b.dimensions)
-    && (a.prefixScheme ?? null) === (b.prefixScheme ?? null);
-}
+const currentTarget = configurationInForce;
+const sameTarget = sameConfiguration;
 
 async function activeRun(spaceId: string): Promise<ReindexRunDoc | null> {
   const doc = await runs(spaceId).findOne(asFilter<ReindexRunDoc>({ _id: RUN_ID })) as ReindexRunDoc | null;

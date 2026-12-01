@@ -23,19 +23,17 @@
  * lexical channel searches) and is never a reason to skip the call to `fieldsFor`.
  */
 import { embed } from '../brain/embedding.js';
+import { storedVectorFields, type StoredVectorFields } from '../brain/stored-vector-fields.js';
 import { storedFileEmbeddingSuppressed } from '../brain/suppress-embeddings.js';
-
-/** What a chunk row takes from the embedder: both fields, or neither. */
-export interface ChunkVectorFields {
-  embedding?: number[];
-  embeddingModel?: string;
-}
 
 export interface ChunkVectors {
   /** Whether the file holds no vectors (for the caller's text-side choices only). */
   readonly suppressed: boolean;
-  /** The vector fields of one passage's text: `{}` when the file is suppressed, without calling the embedder. */
-  fieldsFor(text: string): Promise<ChunkVectorFields>;
+  /**
+   * The vector fields of one passage's text (`storedVectorFields`: the vector, its model and its mark, all or none): `{}` when the file is
+   * suppressed, without calling the embedder.
+   */
+  fieldsFor(text: string): Promise<StoredVectorFields | Record<string, never>>;
 }
 
 /** Resolve the file's suppression ONCE and hand back the producer of its passages' vector fields. */
@@ -43,10 +41,9 @@ export async function chunkVectorsFor(spaceId: string, fileId: string): Promise<
   const suppressed = await storedFileEmbeddingSuppressed(spaceId, fileId);
   return {
     suppressed,
-    async fieldsFor(text: string): Promise<ChunkVectorFields> {
+    async fieldsFor(text: string): Promise<StoredVectorFields | Record<string, never>> {
       if (suppressed) return {};
-      const result = await embed(text);
-      return { embedding: result.vector, embeddingModel: result.model };
+      return storedVectorFields(await embed(text));
     },
   };
 }

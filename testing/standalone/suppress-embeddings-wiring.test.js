@@ -90,7 +90,7 @@ describe('suppression removes a stale vector', () => {
     // builds the operator. The constant is the removal either way, and its fields are pinned below.
     assert.match(unset, /unset:\s*UNSET_VECTOR\b/);
     const { UNSET_VECTOR } = await import('../../server/dist/sync/local-only-fields.js');
-    assert.deepEqual(Object.keys(UNSET_VECTOR).sort(), ['embedding', 'embeddingModel']);
+    assert.deepEqual(Object.keys(UNSET_VECTOR).sort(), ['embedding', 'embeddingConfiguration', 'embeddingModel']);
   });
 
   it('returns a distinct outcome rather than reporting success', () => {

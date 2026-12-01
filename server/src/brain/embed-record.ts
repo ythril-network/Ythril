@@ -20,6 +20,8 @@ import { notFlaggedIfFile } from '../files/live-file-row.js';
 import { writeDerivedFields, type FileRowTier } from '../files/derived-fields.js';
 import type { SpacePart } from '../db/space-collection.js';
 import { embed } from './embedding.js';
+import { isMarkOfConfigurationInForce } from './embedding-configuration.js';
+import { storedVectorFields } from './stored-vector-fields.js';
 import {
   factEmbedText, entityEmbedText, edgeEmbedText, chronoEmbedText, fileEmbedText, chunkEmbedText, boundedEmbedText, embedTextFor, embedInputCeiling,
 } from './embed-text.js';
@@ -363,19 +365,6 @@ export function failureLeavesStoredVectorRight(i: FailedRebuild): boolean {
 }
 
 /**
- * Was the stored vector made under the embedding configuration (vector width, prefix scheme) in force NOW? It cannot be told, so this is
- * false and every rebuild takes the fourth row of {@link failureLeavesStoredVectorRight}.
- *
- * Nothing records what a space's vectors were built with: the reindex run's `target` is what the run rebuilds FOR (written when it starts, and
- * rewritten when the configuration changes under it), and `needsReindex` is a flag set from one sampled record's model name at boot. A reindex is
- * also started by a change of the width or the prefix scheme with the model's name unchanged, and then no stamp differs. Until a space keeps a
- * record of the configuration its vectors were built with, keeping a vector "however the job ends" would serve an old configuration's vectors.
- */
-function storedVectorsAreOfCurrentConfiguration(): boolean {
-  return false;
-}
-
-/**
  * ## Why an UPDATE enqueues this instead of embedding inline
  *
  * Until 2026-08-07 all four update functions computed the vector themselves, from the record as they had
@@ -546,7 +535,8 @@ export async function embedStoredRecord(
     if (opts.rebuild && failureLeavesStoredVectorRight({
       verdict,
       textUnchanged: owedReason === 'rebuild' || owedReason === 'model',
-      madeUnderCurrentConfiguration: owedReason === 'rebuild' && storedVectorsAreOfCurrentConfiguration(),
+      // The mark is read against the configuration in force NOW, at this try: the job's last try decides by what is in force when it ends.
+      madeUnderCurrentConfiguration: owedReason === 'rebuild' && isMarkOfConfigurationInForce(doc['embeddingConfiguration']),
       lastTry: embedVerdictEndsJob(verdict, opts.job ?? FIRST_TRY),
     })) throw err;
     // The failed path, and the one retries and a dead letter end on (`Q-94`). The current text is written so the
@@ -561,6 +551,6 @@ export async function embedStoredRecord(
   // `seq` is deliberately NOT advanced. An embedding is a DERIVED field — `merkle.ts` excludes it from
   // replication precisely because each peer computes its own — so bumping `seq` here would broadcast a
   // no-op change to every peer in every network the space belongs to, on every embedding, forever.
-  const outcome = await write({ set: { embedding: result.vector, embeddingModel: result.model, matchedText: toEmbed } });
+  const outcome = await write({ set: { ...storedVectorFields(result), matchedText: toEmbed } });
   return outcome === 'written' ? 'embedded' : outcome === 'gone' ? 'gone' : 'superseded';
 }

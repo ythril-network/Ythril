@@ -184,7 +184,7 @@ const runVideo = async (space, id, bytes = Buffer.from('mp4-bytes'), mime = 'vid
   videoMod.embedVideo(space, id, handleOf(bytes, mime, 'video'), mime, vision, stt, keyframes, overlapMs, intervalS, { ...opts, claim: await seedClaim(space, id, { sha256: SOURCE }) });
 
 /** The keys a chunk row of each kind carries, exactly: a key added or dropped by a move into another writer is a finding. */
-const VECTOR = ['embedding', 'embeddingModel'];
+const VECTOR = ['embedding', 'embeddingModel', 'embeddingConfiguration'];
 const IMAGE_KEYS = ['_id', 'spaceId', 'path', 'tags', 'createdAt', 'updatedAt', 'sizeBytes', 'author', 'parentFileId', 'chunkIndex', 'content', 'matchedText', 'sourceSha256'];
 const AUDIO_KEYS = [...IMAGE_KEYS, 'chunkOffsetMs', 'chunkDurationMs'];
 const keysOf = (doc) => Object.keys(doc).sort();

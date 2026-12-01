@@ -1,7 +1,7 @@
 /**
  * Fields removed when a chrono's content window lapses.
  *
- * `embedding` and `embeddingModel` go with the text: leaving the vector behind would keep the record winning
+ * The vector's fields (`UNSET_VECTOR`: the vector, its model and its mark) go with the text: leaving the vector behind would keep the record winning
  * semantic searches for content that is no longer there, which is the failure this exists to fix. `title`,
  * `type`, `startsAt`, `tags` and the id links stay — that is the "it happened" half.
  *
@@ -21,6 +21,9 @@
  * So the tier now means exactly what its name says: the record stops competing semantically and stays
  * *queryable*. An operator who genuinely wants the structured data gone has `days` — the record itself.
  */
-export const REDACTED_CHRONO_FIELDS = [
-  'description', 'matchedText', 'embedding', 'embeddingModel',
-] as const;
+import { UNSET_VECTOR } from '../sync/local-only-fields.js';
+
+export const REDACTED_CHRONO_FIELDS: readonly string[] = Object.freeze([
+  // The vector's fields are the module's (`UNSET_VECTOR`), never spelled here: its mark (Q-941) goes with it, and so would any field it gains.
+  'description', 'matchedText', ...Object.keys(UNSET_VECTOR),
+]);

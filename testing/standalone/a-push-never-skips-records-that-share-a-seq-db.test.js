@@ -51,7 +51,7 @@ let door, LOCAL_ONLY_FIELDS, ME;
 
 /** A value for each local-only field, so a record carries every one of them as a stored record does. */
 const LOCAL_VALUE = {
-  embedding: [0.1, 0.2, 0.3], embeddingModel: 'local-model', matchedText: 'the text a search matched',
+  embedding: [0.1, 0.2, 0.3], embeddingModel: 'local-model', embeddingConfiguration: '["local-model",3,"none"]', matchedText: 'the text a search matched',
   _expireAt: new Date('2030-01-01T00:00:00.000Z'), _contentExpireAt: new Date('2030-01-01T00:00:00.000Z'),
   syncBase: { somePeer: 'abc' },
   // bundle-51: who delivered the stored version — names a peer, so it never goes out.

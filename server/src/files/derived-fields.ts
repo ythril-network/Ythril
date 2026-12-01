@@ -62,6 +62,8 @@ import { col, asFilter, asUpdate, asDoc } from '../db/mongo.js';
 import { spaceCollection, type SpacePart } from '../db/space-collection.js';
 import { FILE_HASH_PROJECTION } from '../brain/merkle.js';
 import { RETAGGED_FIELDS } from '../sync/retagged-fields.js';
+// The vector's fields (the vector, its model and its mark) are the module's, never spelled here: a field the vector gains goes with it (Q-941).
+import { UNSET_VECTOR } from '../sync/local-only-fields.js';
 import { MACHINE_MADE_SOURCES, type MachineMadeSource } from './machine-made-sources.js';
 import { NOT_A_FLAGGED_ROW } from './live-file-row.js';
 import { versionsFor, type VersionAllocation } from '../util/version-stamp.js';
@@ -106,7 +108,7 @@ const PROCESSING_KEYS: Readonly<Record<keyof FileProcessingState, true>> = {
 const FILE_META_KEYS: Readonly<Record<keyof FileMetaDoc, true>> = {
   _id: true, spaceId: true, path: true, description: true, descriptionSource: true, excerpt: true, tags: true,
   properties: true, matchedText: true, createdAt: true, updatedAt: true, sizeBytes: true, sha256: true, author: true,
-  seq: true, deletedAt: true, embedding: true, embeddingModel: true, parentFileId: true, chunkIndex: true,
+  seq: true, deletedAt: true, embedding: true, embeddingModel: true, embeddingConfiguration: true, parentFileId: true, chunkIndex: true,
   headingText: true, content: true, convertedFileId: true, chunkCount: true, conversionError: true, mediaType: true,
   embeddingStatus: true, chunkOffsetMs: true, chunkDurationMs: true, mediaJobError: true, faceEmbedding: true,
   faceEntityId: true, faceBbox: true, faceScore: true, wholeDocument: true, sourceSha256: true, feedMarker: true, bytesAbsentSince: true,
@@ -151,7 +153,7 @@ export type DerivedWriteOutcome = 'written' | 'superseded' | 'gone';
 export { MACHINE_MADE_SOURCES, isMachineMadeSource, type MachineMadeSource } from './machine-made-sources.js';
 
 /** The fields a deleted file's row loses outright: what the bytes made, and the fingerprint of bytes that are gone. */
-const STRIPPED = ['embedding', 'embeddingModel', 'matchedText', 'excerpt', 'sha256', 'embeddingStatus'];
+const STRIPPED = [...Object.keys(UNSET_VECTOR), 'matchedText', 'excerpt', 'sha256', 'embeddingStatus'];
 
 /**
  * REMOVE everything a file's bytes made from a row — the stages, so the flag write and the one-off repair below cannot
@@ -174,7 +176,7 @@ export function stripDerivedStages(): object[] {
 }
 
 /** The local fields a file's own row loses when its bytes are replaced: what the old bytes made it match by. */
-const REPLACED = ['embedding', 'embeddingModel', 'matchedText', 'excerpt'];
+const REPLACED = [...Object.keys(UNSET_VECTOR), 'matchedText', 'excerpt'];
 
 /**
  * Who is writing the new bytes, which decides whether the machine-made description goes with the local fields.

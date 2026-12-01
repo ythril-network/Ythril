@@ -58,6 +58,7 @@ const docOf = (familyKey, space, key, seq) => (familyKey === 'links' ? derivedLi
 const LOCAL_VALUES = {
   embedding: [0.25, 0.5, 0.75],
   embeddingModel: 'receiver-model',
+  embeddingConfiguration: '["receiver-model",3,"none"]',
   matchedText: 'what this instance embedded',
   _expireAt: new Date('2099-01-01T00:00:00.000Z'),
   _contentExpireAt: new Date('2098-01-01T00:00:00.000Z'),

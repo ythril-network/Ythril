@@ -20,6 +20,7 @@ import { writeInOneCommands } from '../db/one-command.js';
 import { inHeldTransaction } from './held-transaction.js';
 import { NUMERIC_MERGE_FNS, BOOLEAN_MERGE_FNS } from '../config/types-knowledge.js';
 import { embed } from './embedding.js';
+import { storedVectorFields, type StoredVectorFields } from './stored-vector-fields.js';
 import { entityEmbedText } from './embed-text.js';
 import { getEntityById } from './entities.js';
 import { log, peerList, peerText, NAME_QUOTED, REFUSAL_NAMES_MAX } from '../util/log.js';
@@ -889,13 +890,12 @@ export async function executeMerge(
   // survivor's PREVIOUS text. With the embedder down the survivor keeps its old pair and is queued after the commit; a suppressed
   // survivor gets its searchable text and loses the vector it held.
   const mergedText = entityEmbedText(survivor.name, survivor.type, mergedTags, survivor.description, mergedProperties);
-  let vector: { embedding: number[]; embeddingModel: string } | null = null;
+  let vector: StoredVectorFields | null = null;
   /** The survivor was not embedded inline (the embedder was down), so it is queued once the transaction has committed. */
   let survivorOwesJob = false;
   if (!suppressed) {
     try {
-      const embResult = await embed(mergedText);
-      vector = { embedding: embResult.vector, embeddingModel: embResult.model };
+      vector = storedVectorFields(await embed(mergedText));
     } catch { survivorOwesJob = true; }
   }
   const derived = await derivedFieldsForWrite({ text: () => mergedText, vector, suppressed, onto: 'stored' });

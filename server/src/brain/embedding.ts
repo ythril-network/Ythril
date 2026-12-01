@@ -13,15 +13,34 @@ import { boundedPrefix, utf8Bytes } from '../util/bounded-text.js';
 import { EmbedUnreachableError, EmbeddingHttpError, BUSY_EMBED_STATUSES } from './embed-errors.js';
 import { isConnectionFailure, isTimeoutFailure } from '../util/socket-failure.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../util/warn-once.js';
+import { configurationMark, resolvePrefixScheme, type PrefixScheme } from './embedding-configuration.js';
+
+// The prefix scheme's type and its resolution live in the configuration leaf (`embedding-configuration.ts`), which the mark is built from;
+// re-exported here, where every reader of the embedder has always found them.
+export { resolvePrefixScheme, type PrefixScheme };
 
 export interface EmbeddingResult {
   vector: number[];
   model: string;
   dimensions: number;
+  /**
+   * The mark of the configuration THIS call ran under (`configurationMark`): the model that made the vector, its measured width and the
+   * effective prefix scheme of the configuration the call read once. Stored beside the vector as `embeddingConfiguration`
+   * (`storedVectorFields`), and what a failed rebuild compares with the configuration in force.
+   */
+  configuration: string;
+}
+
+/**
+ * The mark of one call's configuration, from what the call itself read and measured — never the configuration read again after it, which may
+ * have changed while the call was queued or in flight, and would then vouch for a vector of the configuration before. Both return sites of
+ * {@link embed} build it here, so neither can build it another way.
+ */
+function configurationOfCall(cfg: { baseUrl?: string; prefixScheme?: PrefixScheme }, model: string, vector: readonly number[]): string {
+  return configurationMark({ model, dimensions: vector.length, prefixScheme: resolvePrefixScheme(cfg) });
 }
 
 export type EmbeddingTask = 'document' | 'query';
-export type PrefixScheme = 'auto' | 'none' | 'nomic' | 'qwen';
 
 /**
  * Task prefixes, per model family.
@@ -38,21 +57,6 @@ const TASK_PREFIX: Record<Exclude<PrefixScheme, 'auto'>, Record<EmbeddingTask, s
   nomic: { document: 'search_document: ', query: 'search_query: ' },
   qwen:  { document: '', query: 'Instruct: Given a search query, retrieve relevant passages that answer the query\nQuery: ' },
 };
-
-/**
- * Resolve `auto` to the scheme this instance used BEFORE the setting existed.
- *
- * The bundled local model is nomic, and the local path always prefixed. The HTTP path never did — that
- * was the bug, but it is also the behaviour every existing external corpus was embedded under, so `auto`
- * must keep reproducing it or upgrading would silently invalidate those vectors. An operator running
- * nomic behind Ollama has to opt in to `nomic` and re-index; the UI warns exactly as it does for a model
- * change.
- */
-export function resolvePrefixScheme(cfg: { baseUrl?: string; prefixScheme?: PrefixScheme }): Exclude<PrefixScheme, 'auto'> {
-  const scheme = cfg.prefixScheme ?? 'auto';
-  if (scheme !== 'auto') return scheme;
-  return cfg.baseUrl ? 'none' : 'nomic';
-}
 
 /**
  * The exact string that gets embedded.
@@ -237,7 +241,7 @@ async function embedViaHttp(
   }
   // The endpoint answered with a vector: the next failure to reach it is news again.
   for (const kind of UNREACHABLE_KINDS) unreachableWarnedOnce.forget(unreachableKey(peerText(cfg.baseUrl), kind));
-  return { vector, model: cfg.model, dimensions: vector.length };
+  return { vector, model: cfg.model, dimensions: vector.length, configuration: configurationOfCall(cfg, cfg.model, vector) };
 }
 
 /**
@@ -318,7 +322,7 @@ export async function embed(
         `Update embedding.dimensions in config.json.`,
       );
     }
-    return { vector, model: result.modelId, dimensions: vector.length };
+    return { vector, model: result.modelId, dimensions: vector.length, configuration: configurationOfCall(cfg, result.modelId, vector) };
   } finally {
     embeddingQueueDepth.dec();
   }

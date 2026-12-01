@@ -130,6 +130,8 @@ export const ORDER_ONLY_FIELDS: readonly string[] = [
  */
 export const NEVER_RETURNED_FIELDS: readonly string[] = [
   'embedding', 'deliveredBy', ...WRITE_GUARD_FIELDS,
+  // The configuration that made this instance's vector (Q-941): local state a rebuild reads, which no caller can use and no door answers.
+  'embeddingConfiguration',
   // The version a position was taken for, and whether this instance wrote the record (bundle-81, design rev 8 §2): local state nobody reads
   // back. `writtenHere` for an author-less row is exactly "not delivered by a peer", the bit the filter sanitizer exists to withhold.
   // `pos` is NOT here: it is the order-only class below, because a field named here never reaches a cross-space merge.
