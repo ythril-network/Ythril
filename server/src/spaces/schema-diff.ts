@@ -51,12 +51,16 @@ export const SCHEMA_DIFF_CLASSES: Readonly<Record<string, Readonly<Record<string
     whenDuePasses: 'lifecycle', endpoints: 'nested', functional: 'structural', rules: 'nested',
     // Q-748: the type's RDF address; changing it renames the term in every export, so it is shown as a change of shape.
     iri: 'structural',
+    // Q-1009: the type's earlier names. History, not shape: the rename it records is named in `renames`, and the type added and removed are structural.
+    renamedFrom: 'wording',
   },
   'type.propertySchemas.*': {
     description: 'wording', type: 'structural', enum: 'structural', minimum: 'structural', maximum: 'structural', pattern: 'structural',
     mergeFn: 'write', required: 'structural', default: 'write', iri: 'structural',
     // Q-991: what a stored value and its companion keys mean (languages, or a quantity in its usual unit), so a change of shape.
     carries: 'structural',
+    // Q-1009: the property's earlier names, as the type's.
+    renamedFrom: 'wording',
   },
   'type.retention': { days: 'lifecycle', contentDays: 'lifecycle' },
   'type.endpoints': { from: 'structural', to: 'structural' },
@@ -88,7 +92,16 @@ export interface SchemaVersionDiff {
   readonly allowlists: { kind: string; from: boolean; to: boolean }[];
   /** Every place either side's read dropped: the pair cannot be classified there. */
   readonly unread: string[];
+  /**
+   * Q-1009: every type (no `property`) or property one side declares and the other does not, paired with its other name where either side's
+   * `renamedFrom` names it, so a chain of renames over any number of versions is named in either direction. `type` is the name on the `to`
+   * side. The type or property added and removed are still in `types`, as structural changes: a record under the old name does differ.
+   */
+  readonly renames: SchemaRename[];
 }
+
+/** One rename the diff names ({@link SchemaVersionDiff.renames}). */
+export interface SchemaRename { readonly kind: string; readonly type: string; readonly property?: string; readonly from: string; readonly to: string }
 
 type Obj = Record<string, unknown>;
 const objOf = (v: unknown): Obj => (isPlainObject(v) ? v : {});
@@ -134,6 +147,41 @@ function typeChanges(from: unknown, to: unknown): SchemaChange[] {
 
 const ruleKinds = (r: unknown): string[] => (isPlainObject(r) ? spaceRuleKinds(r as unknown as StoredRule) : []);
 
+/** The earlier names a type or property declares (`renamedFrom`, Q-1009), or none. */
+const earlierNames = (def: unknown): readonly unknown[] => (isPlainObject(def) && Array.isArray(def['renamedFrom']) ? def['renamedFrom'] : []);
+
+/**
+ * The names of `x` (one side's map) and `y` (the other's) that only one side declares, paired where either definition's earlier names hold the
+ * other's name; each name in at most one pair, in `y`'s order.
+ */
+function pairsOf(x: Obj, y: Obj): [from: string, to: string][] {
+  const onlyFrom = Object.keys(x).filter(n => !Object.hasOwn(y, n));
+  const pairs: [string, string][] = [];
+  for (const to of Object.keys(y).filter(n => !Object.hasOwn(x, n))) {
+    const i = onlyFrom.findIndex(from => earlierNames(y[to]).includes(from) || earlierNames(x[from]).includes(to));
+    if (i >= 0) pairs.push([onlyFrom.splice(i, 1)[0]!, to]);
+  }
+  return pairs;
+}
+
+/** {@link SchemaVersionDiff.renames} of two read schemas: per kind its type renames, then the property renames of each type on the `b` side. */
+function renamesOf(a: VersionSchema, b: VersionSchema): SchemaRename[] {
+  const out: SchemaRename[] = [];
+  for (const kind of new Set([...Object.keys(a.typeSchemas), ...Object.keys(b.typeSchemas)])) {
+    const x = objOf(a.typeSchemas[kind]), y = objOf(b.typeSchemas[kind]);
+    const typePairs = pairsOf(x, y);
+    for (const [from, to] of typePairs) out.push({ kind, type: to, from, to });
+    for (const type of Object.keys(y)) {
+      const was = typePairs.find(([, to]) => to === type)?.[0] ?? (Object.hasOwn(x, type) ? type : undefined);
+      if (was === undefined) continue;
+      for (const [from, to] of pairsOf(objOf(objOf(x[was])['propertySchemas']), objOf(objOf(y[type])['propertySchemas']))) {
+        out.push({ kind, type, property: to, from, to });
+      }
+    }
+  }
+  return out;
+}
+
 /** The diff of two read schemas, with the places either read dropped. */
 function diffOf(a: VersionSchema, b: VersionSchema, unread: string[]): SchemaVersionDiff {
   const types: SchemaVersionDiff['types'] = [];
@@ -158,7 +206,7 @@ function diffOf(a: VersionSchema, b: VersionSchema, unread: string[]): SchemaVer
     const from = kindHasAllowlist(a.typeSchemas, kind), to = kindHasAllowlist(b.typeSchemas, kind);
     if (from !== to) allowlists.push({ kind, from, to });
   }
-  return { types, spaceRules, allowlists, unread };
+  return { types, spaceRules, allowlists, unread, renames: renamesOf(a, b) };
 }
 
 /**
@@ -189,7 +237,7 @@ function readPair(from: VersionInput, to: VersionInput): { a: VersionSchema; b: 
 
 /** What changed from `from` to `to` (texts, or texts read once), per type, per space rule and per kind's allowlist, in the four classes. */
 export function schemaVersionDiff(from: VersionInput, to: VersionInput): SchemaVersionDiff {
-  if (textOf(from) === textOf(to)) return { types: [], spaceRules: [], allowlists: [], unread: [] };
+  if (textOf(from) === textOf(to)) return { types: [], spaceRules: [], allowlists: [], unread: [], renames: [] };
   const { a, b, unread } = readPair(from, to);
   return diffOf(a, b, unread);
 }
@@ -207,13 +255,16 @@ export const allowlistReaches = (allowlist: SchemaVersionDiff['allowlists'][numb
 /**
  * The comparison a type's history shows: `diff` cut to what reaches one (kind, type), in the same shape. `types` holds only that type's
  * entry, `spaceRules` only the rules that reach the kind ({@link ruleReaches}), `allowlists` only the kind's ({@link allowlistReaches}),
- * `unread` as it was. It counts a change exactly when the classification names the type or marks its kind `all` (the reach law, T7).
+ * `renames` only the type's own, its properties' and one away from it, `unread` as it was. It counts a change exactly when the
+ * classification names the type or marks its kind `all` (the reach law, T7).
  */
 export function narrowedDiff(diff: SchemaVersionDiff, kind: string, type: string): SchemaVersionDiff {
   return {
     types: diff.types.filter(t => t.kind === kind && t.type === type),
     spaceRules: diff.spaceRules.filter(r => ruleReaches(r, kind)),
     allowlists: diff.allowlists.filter(a => allowlistReaches(a, kind)),
+    // A rename of the type, from it, or of one of its properties: the type's history names where its records came from.
+    renames: diff.renames.filter(r => r.kind === kind && (r.type === type || r.from === type)),
     unread: diff.unread,
   };
 }

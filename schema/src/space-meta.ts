@@ -61,6 +61,15 @@ import {
  */
 const SchemaPatternZ = z.string().max(500).refine(p => !hasReDoSRisk(p), { message: REDOS_REFUSAL });
 
+/** The most earlier names one type or property keeps in `renamedFrom` (Q-1009): a further rename keeps the newest and drops the oldest. */
+export const RENAMED_FROM_MAX = 20;
+/**
+ * Q-1009: the earlier names of a type or a property, newest first. The server writes it from a schema write's rename steps (`renamed-from.ts`),
+ * so a version text says a name was renamed and a diff of two versions names the rename instead of a removal and an addition. Each name is
+ * bounded as a type name is (`TYPE_NAME_MAX`, declared below; a literal here because a module constant below is not yet set when this runs).
+ */
+const RenamedFromZ = z.array(z.string().min(1).max(200)).max(RENAMED_FROM_MAX);
+
 export const PropertySchemaZ = z.object({
   /*
    * `F-24` step one. Free text, never parsed, bounded so a note cannot become a payload: 2000 for a
@@ -79,6 +88,8 @@ export const PropertySchemaZ = z.object({
   default: z.union([z.string(), z.number(), z.boolean()]).optional(),
   // Q-748: the property's address in an RDF export; absent, the space's vocab names it.
   iri: IriZ.optional(),
+  // Q-1009: the property's earlier names, newest first (RenamedFromZ).
+  renamedFrom: RenamedFromZ.optional(),
   // Q-991: text in several languages, or a quantity in a usual UCUM unit; held to `type` and to the converter below, beside `mergeFn`.
   carries: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('languages') }).strict(),
@@ -262,6 +273,8 @@ export const TypeSchemaZ = z.preprocess(takeBackLibraryDefinition, z.union([
     rules: rulesMapOf(TypeRuleZ, MAX_RULES_PER_TYPE).optional(),
     // Q-748: the type's address in an RDF export (a class, or an edge label's property); absent, the space's vocab names it.
     iri: IriZ.optional(),
+    // Q-1009: the type's earlier names (for an edge, its earlier labels), newest first (RenamedFromZ).
+    renamedFrom: RenamedFromZ.optional(),
   }).strict(),
 ]));
 

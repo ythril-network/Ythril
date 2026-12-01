@@ -75,6 +75,11 @@ export function metaUpdateNoticeText(notice: Record<string, unknown>): string {
   for (const w of Array.isArray(notice['warnings']) ? notice['warnings'] as Array<{ message?: string }> : []) {
     if (typeof w.message === 'string') lines.push(`Warning: ${w.message}`);
   }
+  // Q-1009: the renames the save kept in the schema (`renamedFrom`), so a later diff of two versions names them.
+  const renamed = Array.isArray(notice['renamed']) ? notice['renamed'] as Array<{ kind: string; type: string; property?: string; from: string; to: string }> : [];
+  if (renamed.length > 0) {
+    lines.push('Renames recorded in the schema: ' + renamed.map(r => `${r.kind}:${r.property === undefined ? '' : `${r.type}.`}${r.from} -> ${r.to}`).join(', ') + '.');
+  }
   const convert = notice['convert'] as { state?: string; types?: { kind: string; type: string }[]; error?: string } | undefined;
   if (convert?.state !== undefined) {
     const types = (convert.types ?? []).map(t => `${t.kind}:${t.type}`).join(', ');

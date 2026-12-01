@@ -33,10 +33,10 @@ const CARRIES_KEY = 'spaces.schema.history.carries.';
  * properties (`TypeSchema`, and the keys of its `retention` and `endpoints`). A name the schema gains and this list lacks prints raw,
  * as a newer server's facet must; `type-change-words.schema.spec.ts` fails until the name is here and has words.
  */
-const PROPERTY_FACETS: ReadonlySet<string> = new Set(['description', 'type', 'enum', 'minimum', 'maximum', 'pattern', 'mergeFn', 'required', 'default', 'iri', 'carries']);
+const PROPERTY_FACETS: ReadonlySet<string> = new Set(['description', 'type', 'enum', 'minimum', 'maximum', 'pattern', 'mergeFn', 'required', 'default', 'iri', 'carries', 'renamedFrom']);
 const TYPE_PLACES: ReadonlySet<string> = new Set([
   'description', 'namingPattern', 'retention', 'retention.days', 'retention.contentDays', 'suppressEmbeddings', 'whenDuePasses',
-  'endpoints', 'endpoints.from', 'endpoints.to', 'functional', 'iri',
+  'endpoints', 'endpoints.from', 'endpoints.to', 'functional', 'iri', 'renamedFrom',
 ]);
 /** A type's rule is a place of its own per name: `rules.<name>`, and its `rule` or `message` (a name is `[a-z][a-zA-Z0-9_-]*`, never a dot). */
 const RULE_PLACE = /^rules\.([^.]+)(?:\.(rule|message))?$/;
@@ -93,6 +93,8 @@ function facetWords(key: string, v: unknown, say: Say): string | null {
     if (v['kind'] === 'quantity' && typeof v['unit'] === 'string') return say(`${FACET_KEY}carries`, { value: say(`${CARRIES_KEY}quantity`, { unit: v['unit'] }) });
     return null;
   }
+  // Q-1009: the earlier names of a renamed property, newest first.
+  if (key === 'renamedFrom' && Array.isArray(v) && v.every(n => typeof n === 'string')) return say(`${FACET_KEY}renamedFrom`, { value: v.join(', ') });
   if (key === 'enum' && Array.isArray(v) && v.length > 0 && v.every(isPlain)) return say(`${FACET_KEY}enum`, { value: v.map(x => plainWords(x, say)).join(', ') });
   // A facet this client has no words for (a newer server's, or a known one with a value of another shape) is shown as it is written.
   if (typeof v === 'boolean') return v ? key : say(`${FACET_KEY}not`, { facet: key });
