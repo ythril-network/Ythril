@@ -66,6 +66,21 @@ describe('the ucum table ships verbatim with its notice', () => {
     assert.match(runtime, /^COPY\s+schema\/ucum\s+\.\/schema\/ucum\/?\s*$/m, 'the runtime stage does not copy schema/ucum');
   });
 
+  it('the client ships the file and its notice verbatim as assets, its image stage holds them, and the About page names them (Q-1004)', () => {
+    const angular = JSON.parse(readFileSync('client/angular.json', 'utf8'));
+    const assets = Object.values(angular.projects)[0].architect.build.options.assets;
+    const entry = assets.find(a => typeof a === 'object' && a.input === '../schema/ucum');
+    assert.ok(entry, 'client/angular.json copies nothing from ../schema/ucum');
+    assert.equal(entry.output, 'assets/ucum');
+    assert.equal(entry.glob, '{ucum-essence.xml,UCUM-NOTICE.txt}', 'the assets entry does not copy exactly the file and its notice');
+    const dockerfile = readFileSync('Dockerfile', 'utf8');
+    const stages = [...dockerfile.matchAll(/^FROM\s/gm)];
+    const client = dockerfile.slice(stages[0].index, stages[1]?.index);
+    assert.match(client, /^COPY\s+schema\/(?:ucum\/?)?\s+\.\/schema\/(?:ucum\/?)?\s*$/m, 'the client stage does not copy schema/ucum');
+    const about = readFileSync('client/src/app/pages/settings/about.component.ts', 'utf8');
+    for (const want of ['ucum-essence.xml', LICENCE_URL, 'assets/ucum/UCUM-NOTICE.txt']) assert.ok(about.includes(want), `the About page does not name ${want}`);
+  });
+
   it('each notice names the file, the licence URL and the disclaimer', () => {
     for (const path of NOTICES) {
       // Read with its line breaks folded, so a notice wrapped at any column reads the same.
