@@ -75,6 +75,8 @@ const NO_CONTROL = {
   // Q-748 (bundle-269 slice A): written by typeSchemaFromState so a UI save keeps it, and set through the API and MCP only until a
   // control for a type's RDF address is built beside the library-namespace screen.
   iri: 'the RDF address of a type is carried through every save and set through PATCH /api/spaces/:id or schema_update; no control yet',
+  // Q-1009: history, not a setting. The server writes it from a save's rename steps and keeps it when a save (the editor's) leaves it out.
+  renamedFrom: 'the earlier names of a type are written by the server from a rename and kept by every save that leaves them out; nobody edits them',
 };
 
 /** The keys of the inline (non-$ref) branch of `TypeSchemaZ` in the spaces API. */

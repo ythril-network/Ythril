@@ -164,6 +164,12 @@ ythril:recurrenceUntil
     rdfs:isDefinedBy <https://w3id.org/ythril/ns> ;
     rdfs:label "recurrenceUntil" .
 
+ythril:renamedFrom
+    a rdf:Property ;
+    rdfs:comment "The earlier names of a type or a property, newest first, as one JSON array of strings." ;
+    rdfs:isDefinedBy <https://w3id.org/ythril/ns> ;
+    rdfs:label "renamedFrom" .
+
 ythril:requiredEdgeProperty
     a rdf:Property ;
     rdfs:comment "A property every edge of a type must carry." ;

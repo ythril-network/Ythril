@@ -45,6 +45,7 @@ This page and `ythril.ttl` are generated from one table in the server (`server/s
 | `ythril:recurrenceFreq` | How often a chrono record recurs: daily, weekly, monthly or yearly. |
 | `ythril:recurrenceInterval` | Every how many periods of its frequency a chrono record recurs. |
 | `ythril:recurrenceUntil` | The date or time after which a chrono record no longer recurs. |
+| `ythril:renamedFrom` | The earlier names of a type or a property, newest first, as one JSON array of strings. |
 | `ythril:requiredEdgeProperty` | A property every edge of a type must carry. |
 | `ythril:retentionContentDays` | How many days the content of a record of a type is kept before it is removed and the record stays. |
 | `ythril:retentionDays` | How many days a record of a type is kept before it is deleted. |

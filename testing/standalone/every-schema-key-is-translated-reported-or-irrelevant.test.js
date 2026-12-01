@@ -51,6 +51,8 @@ const TYPE_FIELDS = {
   // Q-748: the type's RDF address. TypeScript has no place for it, so the converter reports it as it reports every type field it does not
   // carry (design r4 §4.3 said "irrelevant"; the converter classifies type fields by the shape, and reporting is what it promises).
   iri: { class: 'reported', sample: 'http://schema.org/Thing' },
+  // Q-1009: a type's earlier names. TypeScript names a type only as it is now, so the converter reports it.
+  renamedFrom: { class: 'reported', sample: ['oldName'] },
 };
 
 /** A property's fields, each with the property it sits on. All are translated: as the member type, or as documentation. */
@@ -68,6 +70,8 @@ const PROPERTY_FIELDS = {
   iri: { class: 'irrelevant', sample: { type: 'string', iri: 'http://schema.org/email' } },
   // Q-991: the mark leaves the member's own type as declared (a string, a number); its companion keys are other keys, for a later slice.
   carries: { class: 'irrelevant', sample: { type: 'number', carries: { kind: 'quantity', unit: 'kg' } } },
+  // Q-1009: a property's earlier names leave its member type as declared: no entry.
+  renamedFrom: { class: 'irrelevant', sample: { type: 'string', renamedFrom: ['oldName'] } },
 };
 
 /** The property type enum: each option and the member type it becomes (held by the property-types test). */

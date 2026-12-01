@@ -17,6 +17,7 @@
  * Pure: no store, no file, no network.
  */
 import type { KnowledgeType } from '@ythril-network/schema';
+import { RENAMED_FROM_MAX, TYPE_NAME_MAX } from '@ythril-network/schema/internal';
 import { decimalLexical, temporalKind, type BlankTerm, type IriTerm, type Quad, type Term } from './literals.js';
 import { STANDARD_PREFIXES, YTHRIL_NS } from './ythril-vocabulary.js';
 
@@ -279,6 +280,23 @@ export const isIntegerDatatype = (address: string): boolean => address.startsWit
 /** The text of a plain literal (no language, no datatype or `xsd:string`), else `null`. */
 export function plainText(term: Term): string | null {
   return term.kind === 'literal' && term.language === undefined && (term.datatype === undefined || term.datatype === XSD('string')) ? term.value : null;
+}
+
+/**
+ * `ythril:renamedFrom` read back (Q-1009): the earlier names, newest first, from the one plain literal the export writes them in (a JSON array of
+ * names), else `null`. A list the schema would refuse (not names, more than `RENAMED_FROM_MAX`, a name longer than a type name) is `null`, so the
+ * caller names it as an unreadable value and never stores half of it.
+ */
+/** What the ledger says of a `ythril:renamedFrom` {@link renamedFromOf} could not read, on every reader alike. */
+export const RENAMED_FROM_UNREADABLE = 'earlier names are one plain text holding a JSON array of at most 20 names';
+
+export function renamedFromOf(term: Term): string[] | null {
+  const text = plainText(term);
+  if (text === null) return null;
+  let list: unknown;
+  try { list = JSON.parse(text); } catch { return null; }
+  return Array.isArray(list) && list.length <= RENAMED_FROM_MAX && list.every(n => typeof n === 'string' && n.length > 0 && n.length <= TYPE_NAME_MAX)
+    ? list as string[] : null;
 }
 
 /** A decimal's lexical form with no sign `+`, no leading or trailing zero: the form {@link decimalLexical} prints. */
