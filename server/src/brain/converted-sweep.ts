@@ -18,6 +18,10 @@
  *    stopping the others.
  *  - **A write in flight, missed.** A pass first waits until every position held when it began is released (`waitForHeldWrites`), so the
  *    second pass's read below the settled cap reaches the rows those writes land.
+ *  - **A pass nobody can see, or one nobody retries.** This module owns every pass: the meta save, the sync cycle, the boot and a restore all run
+ *    through {@link restampConvertedIfStale}, which registers it (`convertedStateOf`) so a reader waits for it and a second call joins it, and a pass
+ *    that does not finish schedules its own retry, 30 s doubling to 15 min, cleared when a pass finishes. No caller can start one unregistered, and
+ *    a standalone space whose pass failed is never left owed until the next restart. A read never starts a pass (`a-read-never-writes-a-space`).
  *  - **One pass per space.** A call for a key that has a pass in flight joins it; a collection is restamped under a per-space lock and only
  *    while the space's key is still the pass's own, so an older pass never writes over a newer one's values or leaves its marker over them.
  *  - **A table that cannot load is not "no value".** The key is made from the loaded table (`convertedKeyOf`), the converter's refusal of the
@@ -43,7 +47,8 @@ import { admitSpaceWrite } from '../spaces/space-write-gate.js';
 import { eachIdPage } from '../db/id-keyset-page.js';
 import { resolveMetaRefs } from '../spaces/schema-validation.js';
 import { readAfterPosition, type PositionStart } from '../util/position-keyset.js';
-import { backfillSpaceOnce, backfillSpacesOnce, type SpaceBackfill, type SpaceBackfillResult } from '../util/space-backfill-pass.js';
+import { backfillSpaceOnce, type SpaceBackfill, type SpaceBackfillResult } from '../util/space-backfill-pass.js';
+import { nominalBackoffMs } from '../util/backoff.js';
 import { CHOSEN_VERSION_ROWS } from './chosen-versions.js';
 import { notFlaggedIfFile } from '../files/live-file-row.js';
 import { log, peerText } from '../util/log.js';
@@ -218,21 +223,55 @@ function planOf(spaceId: string, meta: SpaceMeta | undefined, key: string): Omit
 /** The pass a space has in flight, by its key: a call for the same key joins it, so one meta save, sync cycle and boot never run it twice at once. */
 const inFlight = new Map<string, { readonly key: string; readonly pass: Promise<SpaceBackfillResult> }>();
 
+/** The wait before the first retry of a pass that did not finish; it doubles per failure up to {@link RETRY_CAP_MS}. */
+export const RETRY_FIRST_MS = 30_000;
+/** The longest wait between two retries of a space whose pass keeps failing. */
+export const RETRY_CAP_MS = 15 * 60_000;
+
+/** A space's pending retry: the failure it is on (the back-off step) and its timer while one is armed. */
+const retries = new Map<string, { attempt: number; timer: NodeJS.Timeout | undefined }>();
+
+/** A pass finished (or nothing is owed any more, or the space is gone): the back-off starts over and no retry is armed. */
+function forgetRetry(spaceId: string): void {
+  const state = retries.get(spaceId);
+  if (state?.timer) clearTimeout(state.timer);
+  retries.delete(spaceId);
+}
+
 /**
- * Restamp `spaceId`'s converted values when its key differs from its marker, then set the marker. Never throws: a failure is reported by
- * the walk and the space is tried again at the next call (the next sync cycle, the next meta save, the next boot). A space with a pass in
- * flight for the same key answers that pass; a newer key starts its own, whose writes wait for the older pass's page in hand.
+ * Arm the retry of a space whose pass did not finish, unless one is armed: a retry is a call of {@link restampConvertedIfStale}, so it joins a
+ * pass that runs, does nothing for a space that is current or gone (and forgets it), and arms the next, longer one when it fails again. The timer
+ * never keeps the process alive.
+ */
+function scheduleRetry(spaceId: string): void {
+  const state = retries.get(spaceId) ?? { attempt: 0, timer: undefined };
+  retries.set(spaceId, state);
+  if (state.timer) return;
+  const wait = nominalBackoffMs(state.attempt++, RETRY_FIRST_MS, RETRY_CAP_MS);
+  state.timer = setTimeout(() => { state.timer = undefined; void restampConvertedIfStale(spaceId); }, wait);
+  state.timer.unref?.();
+}
+
+/**
+ * Restamp `spaceId`'s converted values when its key differs from its marker, then set the marker: the ONE door every pass runs through (meta save,
+ * sync cycle, boot, restore, rename, the retry). Never throws: a failure is reported by the walk and the pass is retried on its back-off. A space with
+ * a pass in flight for the same key answers that pass; a newer key starts its own, whose writes wait for the older pass's page in hand.
  */
 export function restampConvertedIfStale(spaceId: string): Promise<SpaceBackfillResult> {
   const entry = getConfig().spaces.find(s => s.id === spaceId);
-  if (!entry) return Promise.resolve({ finished: false, changed: 0, stop: false });
+  if (!entry) { forgetRetry(spaceId); return Promise.resolve({ finished: false, changed: 0, stop: false }); }
   const owed = owedPass(entry);
-  if (!owed) return Promise.resolve({ finished: true, changed: 0, stop: false });
+  if (!owed) { forgetRetry(spaceId); return Promise.resolve({ finished: true, changed: 0, stop: false }); }
   const running = inFlight.get(spaceId);
   if (running && running.key === owed.key) return running.pass;
-  const pass: Promise<SpaceBackfillResult> = backfillSpaceOnce({ step: STEP, spaceId, ...owed.plan }).finally(() => {
-    if (inFlight.get(spaceId)?.pass === pass) inFlight.delete(spaceId);
-  });
+  const pass: Promise<SpaceBackfillResult> = backfillSpaceOnce({ step: STEP, spaceId, ...owed.plan })
+    .then((result) => {
+      if (result.finished) forgetRetry(spaceId); else scheduleRetry(spaceId);
+      return result;
+    })
+    .finally(() => {
+      if (inFlight.get(spaceId)?.pass === pass) inFlight.delete(spaceId);
+    });
   inFlight.set(spaceId, { key: owed.key, pass });
   return pass;
 }
@@ -255,15 +294,28 @@ export function convertedStateOf(spaceId: string): ConvertedState {
   return running && running.key === key ? { current: false, running: running.pass } : { current: false };
 }
 
-/** {@link owedPass}'s plan of the space as the config holds it when the walk reaches it (a space removed meanwhile owes nothing). */
-function owedPassOf(spaceId: string): Omit<SpaceBackfill<KnowledgeType>, 'step' | 'spaceId'> | undefined {
-  const entry = getConfig().spaces.find(s => s.id === spaceId);
-  return entry ? owedPass(entry)?.plan : undefined;
+/**
+ * The passes of `spaceIds` that are owed, one space at a time, each through {@link restampConvertedIfStale} so each is registered while it runs.
+ * Only the spaces that owe a pass are walked (decided before any await, so the first one is registered when this returns). A store that is not
+ * answering ends the walk, and the spaces it did not reach are scheduled for their retry.
+ */
+async function restampOwedInTurn(spaceIds: readonly string[]): Promise<void> {
+  const owing = spaceIds.filter((id) => {
+    const entry = getConfig().spaces.find(s => s.id === id);
+    return entry !== undefined && owedPass(entry) !== undefined;
+  });
+  for (let i = 0; i < owing.length; i++) {
+    const result = await restampConvertedIfStale(owing[i]!);
+    if (result.stop) {
+      for (const id of owing.slice(i + 1)) scheduleRetry(id);
+      return;
+    }
+  }
 }
 
 /**
- * Forget the markers of `spaceIds` and restamp them in the background, in one walk: what a restore does, whose raw load lands rows without
- * their converted values (`db/restore.ts`). Forgotten first, so a pass that cannot run now is owed to the next sync cycle, meta save or boot.
+ * Forget the markers of `spaceIds` and restamp them in the background, one space at a time: what a restore does, whose raw load lands rows without
+ * their converted values (`db/restore.ts`). Forgotten first, so a pass that cannot finish is retried on its back-off.
  */
 export function forgetConvertedKeys(spaceIds: readonly string[]): void {
   changeSpaceEntries(spaceIds, entry => {
@@ -271,16 +323,16 @@ export function forgetConvertedKeys(spaceIds: readonly string[]): void {
     delete entry.convertedKey;
     return true;
   });
-  void backfillSpacesOnce(STEP, spaceIds, owedPassOf);
+  void restampOwedInTurn(spaceIds);
 }
 
 /**
- * Every configured space, in one walk, after the boot: what changed while this instance was down (a new table, a new release). The walk
- * bounds and isolates each space's pass, and a store that is not answering ends it.
+ * Every configured space, one at a time, after the boot: what changed while this instance was down (a new table, a new release). Each pass is
+ * bounded and isolated by its walk, and a store that is not answering ends the boot's walk (the rest are retried on their back-off).
  */
 export async function restampConvertedAtBoot(): Promise<void> {
   // The table is read once, here, before any space: a table that cannot load stops the boot pass with its own refusal (the boot says so once),
   // and every later write, sync arrival and pass meets the same refusal instead of a record with no value.
   loadedUcumTable();
-  await backfillSpacesOnce(STEP, getConfig().spaces.map(s => s.id), owedPassOf);
+  await restampOwedInTurn(getConfig().spaces.map(s => s.id));
 }

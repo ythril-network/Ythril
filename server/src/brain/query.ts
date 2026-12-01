@@ -408,6 +408,11 @@ export async function queryBrain(
    * read stopped early. A view merge must NOT pass it: a member cut short would drop rows the merged order needs.
    */
   read?: { bound: { chars: number; bytes: number | null }; onCut: () => void },
+  /**
+   * When the CALL began (`Date.now()` taken once by the caller): every read of a call over the members of a view, and the counts, take what is
+   * left of one `maxTimeMS` from it, so N members cost the bound and not N times it. Absent: this read starts the clock itself.
+   */
+  startedAt: number = Date.now(),
 ) {
   if (!ALLOWED_COLLECTIONS.has(collectionName)) {
     throw new Error(`Unknown collection '${collectionName}'`);
@@ -417,8 +422,7 @@ export async function queryBrain(
   // A feed marker is no record of a file, so this door never serves one (`withoutFeedMarkersIfFiles`); the audit rows soft delete keeps it still serves.
   const safeFilter = withoutFeedMarkersIfFiles(collectionName, filter as Record<string, never>) as Record<string, never>;
   const safeMaxTime = Math.min(maxTimeMS, 10_000);
-  // One deadline for every read of the call (the first segment, the count of it, the second segment): each takes what is left of it.
-  const startedAt = Date.now();
+  // One deadline for every read of the call (the first segment, the count of it, the second segment, and every member's): each takes what is left of it.
   const timeLeft = () => remainingMs(startedAt, safeMaxTime);
   const collName = `${spaceId}_${collectionName}`;
   const find = (predicate: Record<string, never>, rowsToSkip: number, rowsToTake: number) => col(collName)
@@ -493,6 +497,8 @@ export async function countBrain(
   collectionName: BrainCollection,
   filter: CallerCheckedFilter,
   maxTimeMS = 5000,
+  /** When the call began: the count takes what is left of the bound (see {@link queryBrain}'s `startedAt`). */
+  startedAt: number = Date.now(),
 ): Promise<number> {
   if (!ALLOWED_COLLECTIONS.has(collectionName)) {
     throw new Error(`Unknown collection '${collectionName}'`);
@@ -500,7 +506,7 @@ export async function countBrain(
   return await col(`${spaceId}_${collectionName}`).countDocuments(
     // The same rows the read serves: never a feed marker.
     withoutFeedMarkersIfFiles(collectionName, filter as Record<string, never>) as Record<string, never>,
-    { maxTimeMS: Math.min(maxTimeMS, 10_000) },
+    { maxTimeMS: remainingMs(startedAt, Math.min(maxTimeMS, 10_000)) },
   );
 }
 

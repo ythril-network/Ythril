@@ -34,6 +34,7 @@ import { refusalText, isStoreSide } from '../brain/store-failure.js';
 import { SPACE_ACT_KINDS, isInstanceWide } from '../config/types-space-acts.js';
 import { SpaceNotWritableError, spaceWriteClosedAnswer, type SpaceWriteClosedCode } from './space-write-gate.js';
 import { moveTree } from '../files/remove-tree.js';
+import { announceSpaceMetaStored } from './meta-stored-listeners.js';
 import { settleSearchIndexDropsOf, SpaceStillBeingRemoved, SPACE_STILL_BEING_REMOVED, SPACE_STILL_BEING_REMOVED_RETRY_AFTER_S } from './search-index-drops-in-flight.js';
 
 /**
@@ -749,5 +750,7 @@ async function commitRename(oldId: string, newId: string): Promise<SpaceConfig> 
     return committed;
   }
   log.info(`Renamed space '${peerText(oldId)}' → '${peerText(newId)}'`);
+  // A restamp that was owed (or running, under the old id, whose marker write finds no such space) is owed to the new id: the sweep looks again.
+  announceSpaceMetaStored(newId);
   return renamed;
 }

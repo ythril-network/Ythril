@@ -59,6 +59,8 @@ import { builtInRefusal } from './built-in-space.js';
 import { logInternalAudit } from '../audit/audit.js';
 import { CREATOR_GRANT_OPERATION } from '../audit/middleware.js';
 import { raiseFileFeedFloorToHead, dropFileFeedFloor } from '../files/file-feed-floor.js';
+import { convertedKeyOf } from '../brain/converted-values.js';
+import { announceSpaceMetaStored } from './meta-stored-listeners.js';
 
 /**
  * Create a space's collections and indexes, and check what a boot checks of it. Runs for EVERY space at EVERY boot, before the
@@ -534,6 +536,15 @@ export interface CreateSpaceOptions {
   faceDescriptorDims?: number;
 }
 
+/**
+ * The converted-values marker a space is BORN with: its own key, because a new space holds no record to convert, so it is current. Without it the
+ * sweep's marker is absent, the space reads as owed, and every quantity read answers `503 converted_values_building` until a restart (no meta
+ * write ran for it). A table that cannot load leaves the marker off: the space is owed, as the sweep treats any space it cannot key.
+ */
+function bornConverted(meta: ParsedSpaceMeta): Pick<SpaceConfig, 'convertedKey'> {
+  try { return { convertedKey: convertedKeyOf(meta) }; } catch { return {}; }
+}
+
 /** The create after its checks, run holding the claim on its id. */
 async function createClaimedSpace(opts: CreateSpaceOptions, creator: SpaceCreator): Promise<SpaceConfig> {
   const space: SpaceConfig = {
@@ -556,7 +567,7 @@ async function createClaimedSpace(opts: CreateSpaceOptions, creator: SpaceCreato
     // Omitted rather than defaulted when absent, so an existing space and a new one at the built-in width
     // are the same shape on disk — a stored `128` would read as a deliberate choice nobody made.
     ...(opts.faceDescriptorDims ? { faceDescriptorDims: opts.faceDescriptorDims } : {}),
-    ...(opts.meta ? { meta: opts.meta } : {}),
+    ...(opts.meta ? { meta: opts.meta, ...bornConverted(opts.meta) } : {}),
   };
   // Initialize MongoDB collections/indexes before committing to config so the space
   // always has a backing DB (prevents the old "in config but no collections" race).
@@ -1224,6 +1235,8 @@ async function resumePendingSpaceOp(): Promise<ResumeResult> {
         if (live) applySpaceRenameToConfig(fresh, live, fromId, toId);
         delete fresh.pendingSpaceOp;
       });
+      // The id the space now carries owes the sweep what the old one did (a pass that ran under the old id writes nothing under the new).
+      announceSpaceMetaStored(toId);
       log.info(`Completed interrupted rename ${peerText(target)}`);
       return { completed: true };
     } else if (op.type === 'delete') {

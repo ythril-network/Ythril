@@ -481,7 +481,11 @@ async function dispatchTool(req: ToolCallRequest, admitted: (() => void)[], fact
     // (`sendCaughtFailure`), the code in the text too.
     const building = readNotReadyAnswer(err);
     if (building) {
-      return { result: { ...toolErrorResult(`${message} (${building.body.code})`), structuredContent: building.body }, status: building.status, callSpace };
+      return {
+        result: { ...toolErrorResult(`${message} (${building.body.code})`), structuredContent: building.body }, status: building.status, callSpace,
+        // The wait the answer names: the REST door's `Retry-After` (`sendToolAnswer`); MCP has no place for it and says `retryable`.
+        ...(building.retryAfterSeconds !== undefined ? { retryAfterSeconds: building.retryAfterSeconds } : {}),
+      };
     }
     // A relabel onto an identity another edge holds: the REST route's 409 and body (`edgeIdentityTakenAnswer`).
     const identityTaken = edgeIdentityTakenAnswer(err);
