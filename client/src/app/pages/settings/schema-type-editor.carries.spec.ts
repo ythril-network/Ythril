@@ -98,7 +98,8 @@ describe('what a value carries', () => {
     expect(said()).toBe('A quantity needs its usual unit.');
     type(unit, 'kg');
     m.fixture.detectChanges();
-    expect(said()).toBe('kilogram. Values in g or [lb_av] are converted for comparing.');
+    // "compared in this unit", not the mockup's "converted for comparing": "convert" is the product's word for rewriting records (Q-747).
+    expect(said()).toBe('kilogram. Values in g or [lb_av] are compared in this unit.');
     expect(unit.getAttribute('aria-invalid')).toBeNull();
   });
 
@@ -110,8 +111,9 @@ describe('what a value carries', () => {
     m.fixture.detectChanges();
     expect(unit.getAttribute('aria-invalid')).toBe('true');
     const said = m.el.ownerDocument.getElementById(unit.getAttribute('aria-describedby') ?? '')?.textContent?.trim();
-    const server = describeRefusal(TestBed.inject(TranslocoService), 'en', { status: 422, error: { error: 'schema_violation', introduced: [
-      { field: 'properties.weight@unit', code: 'unit_unknown', params: { unit: 'kilo', reason: 'unknown', suggestions: ['kg'] } }] } }).rows[0]!.reason;
+    const body = { error: 'schema_violation', introduced: [
+      { field: 'properties.weight@unit', code: 'unit_unknown', params: { unit: 'kilo', reason: 'unknown', suggestions: ['kg'] } }] };
+    const server = describeRefusal(TestBed.inject(TranslocoService), 'en', { status: 422, error: body }).rows[0]!.reason;
     expect(said).toBe(server);
     expect(said).toContain('kilo');
   });

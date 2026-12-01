@@ -366,6 +366,29 @@ combinations under the lists, because a pair of lists side by side reads like pa
 **no type at all** is a choice in both lists, not the absence of one: an entity may genuinely carry no type,
 and permitting that is a decision you can make.
 
+### What a value carries
+
+A property's details open with **What a value carries**, one of three:
+
+- **Just the value** — an ordinary property.
+- **Text in several languages** — the record keeps a text per language beside the plain one (`label@de`, `label@fr`); the record
+  editor shows one line per language. It needs the type *string* (or no type).
+- **A quantity with a unit** — the record keeps a number and, when it is not in the usual unit, its unit (`weight@unit`); values in
+  other units are converted for comparing, so a minimum of 0.5 kg refuses 300 g. It needs the type *number*.
+
+A choice the type cannot hold is greyed out, and the line under the group says why. With a quantity chosen, **Usual unit (UCUM
+code)** takes a UCUM code (`kg`, `m`, `Cel`) and says what it is while you type (*kilogram. Values in g or [lb_av] are compared in
+this unit.*); a code that is no unit is named, with the units it may have meant, once you leave the field. The row of the property
+shows the mark in its constraints: *several languages*, or the unit code.
+
+**A mark that is saved cannot be removed or changed yet.** The records already hold values that mean what the mark says (a weight
+stored as `300` with `weight@unit: g`), so dropping the mark, or giving a quantity another usual unit, would change what they say:
+the other choices are greyed out with that reason, and the type list offers only the types the mark can be held by. A change of the
+usual unit that you try anyway is refused when you save, with the server's sentence.
+
+A declared property whose name reads as a language or unit of a marked one (`label@de` beside a marked `label`) is named in its row
+(*label@de would be read as a companion of label*), because the save refuses it.
+
 ## Schema Library
 
 The Schema Library is an instance-wide store of reusable data definitions. Instead of copying the same schema into every space, define it once here and reference it from any space.

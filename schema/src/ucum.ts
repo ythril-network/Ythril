@@ -618,6 +618,49 @@ export function readUcum(code: string, table?: UcumTable): UcumUnit | UcumRefusa
   return isRefusal(parsed) ? parsed : parsed.unit;
 }
 
+/** What a unit code is, for a person choosing a usual unit: the table's name, UCUM's property, how it compares, units of its kind. */
+export interface UcumDescription {
+  readonly code: string;
+  /** The table's own name (English data), for a code that is one atom, with or without a prefix (`kilo` + `gram`); absent for a compound. */
+  readonly name?: string;
+  readonly property?: string;
+  readonly kind: UcumKind;
+  /** Units of the same kind a value in this one is converted from, without the code itself; none for a unit compared only with itself. */
+  readonly examples: readonly string[];
+}
+
+/** The table's name of a code that is one atom, or a prefix on a metric atom; undefined for anything else. */
+function nameOf(state: State, code: string): string | undefined {
+  if (splitTop(code).length !== 1 || ANNOTATION.test(code)) return undefined;
+  const atom = state.atoms.get(code);
+  if (atom) return atom.names[0];
+  for (const p of state.prefixes) {
+    if (!code.startsWith(p.code)) continue;
+    const rest = state.atoms.get(code.slice(p.code.length));
+    if (!rest?.metric) continue;
+    return p.name && rest.names[0] ? `${p.name}${rest.names[0]}` : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Describe a UCUM code (Q-1005): its name, UCUM's property and units of its kind, or the refusal `readUcum` gives. What the schema editor
+ * says while a usual unit is typed ("kilogram. Values in g or [lb_av] are converted for comparing."), read from the one table, so no client
+ * reads the XML itself.
+ */
+export function describeUcum(code: string, table?: UcumTable): UcumDescription | UcumRefusal {
+  const state = stateOf(table);
+  const parsed = parseCode(state, code);
+  if (isRefusal(parsed)) return parsed;
+  const { unit, value } = parsed;
+  const name = nameOf(state, code);
+  const converts = unit.kind === 'ordinary' || unit.kind === 'affine';
+  const examples = converts ? dimensionFacts(state, value.dim).examples.filter(e => e !== code) : [];
+  return Object.freeze({
+    code, ...(name ? { name } : {}), ...(unit.property ? { property: unit.property } : {}), kind: unit.kind, examples: Object.freeze(examples),
+  });
+}
+
 // ── Suggestions ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 function suggestIn(state: State, input: string): string[] {

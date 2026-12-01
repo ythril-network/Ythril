@@ -123,6 +123,9 @@ export function markStored(state: TypeSchemaState): void {
     // The values as stored, so the editor can show a stored value removed in this sitting struck until Save (drawing 1c, 2b); never on the wire.
     if (Array.isArray(entry.s.enum)) entry._storedEnum = [...entry.s.enum];
     else delete entry._storedEnum;
+    // The mark as stored (Q-1005): the editor holds it fixed until the server takes a change of it; never on the wire.
+    if (entry.s.carries) entry._storedCarries = { ...entry.s.carries };
+    else delete entry._storedCarries;
   }
 }
 
@@ -328,4 +331,58 @@ export function endpointPairs(state: TypeSchemaState): string[] {
   const left = from.length ? from : ['*'];
   const right = to.length ? to : ['*'];
   return left.flatMap(f => right.map(t => `${f} \u2192 ${t}`));
+}
+
+// \u2500\u2500 What a value carries (Q-1005) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+//
+// A property marked for several languages takes companions `label@de`; a quantity takes `weight@unit` and compares in its usual unit. The
+// save's own rule decides which type can hold which mark (`PropertySchemaZ`: languages on `string` or no type, a quantity on `number`), and
+// the server refuses a stored mark removed or changed until a conversion keeps stored values meaning what they meant. The editor offers
+// only what the save takes: these say what can be chosen, and why not.
+
+/** The three choices of the control. */
+export type CarriesChoice = 'value' | 'languages' | 'quantity';
+/** Why a choice cannot be made: the type cannot hold it, or a stored mark is fixed. */
+export type CarriesBlock = 'languagesNeedsString' | 'quantityNeedsNumber' | 'fixed';
+
+type PropEntry = TypeSchemaState['propertySchemas'][number];
+
+/** The choice a property's mark is. */
+export function carriesChoice(s: PropertySchema): CarriesChoice {
+  return s.carries?.kind ?? 'value';
+}
+
+/** Set the mark: none, languages, or a quantity keeping a unit already drafted (empty until one is typed). */
+export function setCarries(entry: PropEntry, choice: CarriesChoice): void {
+  if (choice === 'value') { delete entry.s.carries; return; }
+  if (choice === 'languages') { entry.s.carries = { kind: 'languages' }; return; }
+  const unit = entry.s.carries?.kind === 'quantity' ? entry.s.carries.unit : '';
+  entry.s.carries = { kind: 'quantity', unit };
+}
+
+/** Whether a type can hold a mark of `kind`: the save's rule. */
+const typeHolds = (kind: 'languages' | 'quantity', type: PropertySchema['type']): boolean =>
+  kind === 'languages' ? type === undefined || type === 'string' : type === 'number';
+
+/** Per choice: null when it can be chosen, else why not. A stored mark fixes the other two; else the type decides. */
+export function carriesAllowed(entry: PropEntry): Record<CarriesChoice, CarriesBlock | null> {
+  const stored = entry._storedCarries?.kind;
+  if (stored) return { value: 'fixed', languages: stored === 'languages' ? null : 'fixed', quantity: stored === 'quantity' ? null : 'fixed' };
+  return {
+    value: null,
+    languages: typeHolds('languages', entry.s.type) ? null : 'languagesNeedsString',
+    quantity: typeHolds('quantity', entry.s.type) ? null : 'quantityNeedsNumber',
+  };
+}
+
+/** Whether the type select may offer `type` to a property: on a stored mark, only the types that mark can be held by. */
+export function typeAllowedByMark(entry: PropEntry, type: PropertySchema['type']): boolean {
+  const stored = entry._storedCarries?.kind;
+  return !stored || typeHolds(stored, type);
+}
+
+/** After a type change: a drafted mark the new type cannot hold is cleared, as a merge function the type cannot hold is. */
+export function carriesAfterTypeChange(entry: PropEntry): void {
+  const kind = entry.s.carries?.kind;
+  if (kind && !typeHolds(kind, entry.s.type)) delete entry.s.carries;
 }

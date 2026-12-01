@@ -138,7 +138,7 @@ member. Your own definitions are not changed. It needs the Networks right at wri
     pickable choice in both lists, for entities carrying no type. Breaking a rule is reported or refused
     according to the space's **Validation mode**, like every other rule here — see the Files & Schemas guide
     for what happens to links that already exist.
-  - **Property schemas** — rules for each property field (type, allowed values, min/max, pattern, required, default). A property row opens as a disclosure (*Details of property …*), reachable and operable from the keyboard.
+  - **Property schemas** — rules for each property field (type, allowed values, min/max, pattern, required, default). A property row opens as a disclosure (*Details of property …*), reachable and operable from the keyboard. Its details begin with [what a value carries](03-files-and-schemas.md#what-a-value-carries): just the value, text in several languages, or a quantity with its usual unit.
   - **Rules** — expressions a record of this type must satisfy, each with the message a record that breaks it is told
     (*Rules: N* on the type in the list, *N of M rules* in the section). **Add rule** takes a name (a lowercase letter, then
     letters, digits, `-` and `_`, at most 64 characters, not a reserved word) and gives it two boxes: **Rule (an expression
