@@ -26,6 +26,8 @@ export interface RecallFormState {
   /** A JSON object, like `filter`, and for the same reason: the API takes an object and a field list is less. */
   projection: string;
   tags: string;
+  /** One BCP 47 tag, like `de` or `pt-BR`. Empty means every language as stored, and is not sent. */
+  lang: string;
   type: string;
   maxPerType: number;
   includeFileContent: boolean;
@@ -245,6 +247,13 @@ export interface RecallTypeOpt {
         <label>{{ 'brain.query.tags' | transloco }}</label>
         <input type="text" [(ngModel)]="form().tags" name="recallTags"
           [placeholder]="'brain.query.tags.placeholder' | transloco" />
+      </div>
+      <div class="rf-field">
+        <label>{{ 'brain.query.lang' | transloco }}
+          <span class="rf-hint" [attr.title]="'brain.query.lang.tooltip' | transloco"><ph-icon name="info" [size]="11"/></span>
+        </label>
+        <input type="text" [(ngModel)]="form().lang" name="recallLang"
+          [placeholder]="'brain.query.lang.placeholder' | transloco" />
       </div>
       <div class="rf-field">
         <label>{{ 'brain.query.filterByType' | transloco }}</label>

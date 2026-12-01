@@ -77,6 +77,9 @@ export function recallRequestFrom(form: RecallFormState, typeOpts: readonly Reca
   }
 
   const tags = commaList(form.tags);
+  // One BCP 47 tag, trimmed. An empty control is ABSENT, never `lang: ""`: the server refuses an empty string as
+  // a bad tag, and absent is what means "every language as stored".
+  const lang = form.lang.trim();
   const edgeLabels = commaList(form.edgeLabels);
 
   /*
@@ -106,6 +109,7 @@ export function recallRequestFrom(form: RecallFormState, typeOpts: readonly Reca
       ...(types ? { types } : {}),
       ...(Object.keys(minPerType).length ? { minPerType } : {}),
       ...(tags.length ? { tags } : {}),
+      ...(lang ? { lang } : {}),
       ...(filter ? { filter } : {}),
       ...(form.maxPerType > 0 ? { maxPerType: form.maxPerType } : {}),
       ...(form.includeFileContent ? {} : { includeFileContent: false }),

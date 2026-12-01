@@ -46,6 +46,11 @@ export interface RecallRequestBody {
       filter?: Record<string, unknown>;
       /** Restrict to records carrying these tags. */
       tags?: string[];
+      /**
+       * One BCP 47 tag: each property marked as languages answers in that language under its plain key, and each
+       * record says which in `languages`. Absent reads every language as stored; an empty string is refused.
+       */
+      lang?: string;
       /** Guarantee at least N hits per knowledge type, e.g. { entity: 2 }. */
       minPerType?: Partial<Record<RecallKnowledgeType, number>>;
       /** Cap hits per knowledge type, so one noisy type cannot fill the whole result set. */
@@ -599,6 +604,8 @@ export class BrainApi {
     edgeLabels?: string[];
     maxDepth?: number;
     limit?: number;
+    /** One BCP 47 tag: languages-marked properties answer in it, as for recall. Absent means as stored. */
+    lang?: string;
     includeChrono?: boolean;
     includeMemories?: boolean;
     includeFiles?: boolean;
