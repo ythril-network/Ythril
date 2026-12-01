@@ -3585,6 +3585,7 @@
   "conversion.stepRefusal.type_name_too_long": "a type name is longer than allowed; shorten it",
   "conversion.stepRefusal.condition_too_long": "a condition is longer than allowed; shorten it",
   "conversion.stepRefusal.replaced": "a later step on the same source took its place",
+  "conversion.stepRefusal.no_longer_recorded": "the schema no longer records this rename",
   "conversion.stepRefusal.unknown": "this instance refused it ({{code}})",
   "brain.review.unconverted.tab": "Unconverted",
   "brain.review.unconverted.intro": "Converting updates records to follow a changed schema. These records could not be updated, so they are unchanged. Open a record to fix it by hand, dismiss it to stop listing it, or use Convert again after you fix the cause.",

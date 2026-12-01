@@ -50,7 +50,7 @@
  */
 import { z } from 'zod';
 import {
-  conversionStepIssues,
+  conversionStepIssues, recordedRenameSteps,
   type ConversionStep, type ConversionMeta, type ConversionIssueCode,
 } from '@ythril-network/schema/internal';
 import type { TokenRights } from '../config/rights-shape.js';
@@ -196,10 +196,24 @@ export async function schemaConvertStartAct(spaceId: string, input: unknown, cal
     const priced = schemaConvertPrice(spaceId, caller);
     return priced ? { ok: false as const, status: priced.status, code: String(priced.body['code']), error: String(priced.body['error']) } : null;
   };
-  const started = await startSchemaConvertRun({ spaceId, types: body.data.types, steps, source: { kind: 'act' }, admit });
+  // Q-1011: the renames the schema records are steps too, after the caller's (a stated step on the same source wins), and the records of each
+  // earlier name of a type the caller named are reached, within the bound a start takes.
+  const fromVersion = recordedRenameSteps(readMetaForWrite(spaceId).meta, steps);
+  const reached = [...body.data.types];
+  for (const s of fromVersion) {
+    if (s.op !== 'renameType' || reached.length >= SCHEMA_CONVERT_TYPES_MAX) continue;
+    const named = body.data.types.some(t => t.kind === s.kind && (t.type === s.to || t.type === '*'));
+    if (named && !reached.some(t => t.kind === s.kind && (t.type === s.from || t.type === '*'))) reached.push({ kind: s.kind, type: s.from });
+  }
+  const started = await startSchemaConvertRun({
+    spaceId, types: reached, steps: [...steps, ...fromVersion], ...(fromVersion.length ? { stepsFromVersion: fromVersion } : {}), source: { kind: 'act' }, admit,
+  });
   if (!started.ok) return refusal(started.status, started.error, started.code);
   const types = body.data.types.map(t => ({ kind: t.kind, type: t.type }));
-  return { status: ACCEPTED, body: { state: 'started', toFp: started.run?.toFp ?? readMetaForWrite(spaceId).stamp.fp, types, steps: steps.length } };
+  return { status: ACCEPTED, body: {
+    state: 'started', toFp: started.run?.toFp ?? readMetaForWrite(spaceId).stamp.fp, types, steps: steps.length,
+    ...(fromVersion.length ? { stepsFromVersion: fromVersion.length } : {}),
+  } };
 }
 
 /**

@@ -97,7 +97,8 @@ export function stepSentence(transloco: KeyTranslator, step: ConversionStep): st
 
 /**
  * Every reason a run records for a step it does not apply: the codes of `ConversionIssueCode` (`schema/src/conversion-steps.ts`), the three a
- * round's check adds (`RoundConvertRefusal`, `sync/governance.ts`), and `replaced` (a later step on the same source took its place).
+ * round's check adds (`RoundConvertRefusal`, `sync/governance.ts`), `replaced` (a later step on the same source took its place) and
+ * `no_longer_recorded` (a step taken from the schema's recorded renames that the schema no longer bears out, Q-1011).
  * `testing/conversion-contract.spec.ts` compares this list with the server's, so a code added there fails here with its name.
  */
 export const STEP_REFUSAL_CODES = [
@@ -107,7 +108,7 @@ export const STEP_REFUSAL_CODES = [
   'enum_not_declared_before', 'enum_key_not_in_before', 'enum_not_declared_after', 'enum_value_not_in_after', 'value_equals_key',
   'type_not_declared_before', 'type_not_declared_after', 'condition_refused', 'conditions_over_budget',
   'steps_not_signed', 'step_target_not_in_round', 'property_still_declared_here',
-  'replaced',
+  'replaced', 'no_longer_recorded',
 ] as const;
 
 /** The words of a refusal reason: a key and its parameters. A code off the list is the generic sentence, `{{code}}` the code as given. */

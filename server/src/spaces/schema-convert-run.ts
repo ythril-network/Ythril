@@ -26,7 +26,7 @@
  * and {@link schemaConvertStatus}.
  */
 import {
-  conversionStepIssues, spaceRuleKinds, rulesIn,
+  conversionStepIssues, spaceRuleKinds, rulesIn, sameStepSource,
   type ConversionStep, type ConversionMeta, type ConversionIssueCode,
 } from '@ythril-network/schema/internal';
 import { isDeepStrictEqual } from 'node:util';
@@ -107,6 +107,8 @@ export interface SchemaConvertRunDoc {
   toFp: string;
   types: (SchemaConvertType & { done: boolean })[];
   steps: ConversionStep[];
+  /** Q-1011: the steps of `steps` the act took from the schema's `renamedFrom` lists (`recordedRenameSteps`); absent when none. */
+  stepsFromVersion?: ConversionStep[];
   splitDeclared: Record<string, string[]>;
   stepsRefused: SchemaConvertRefusedStep[];
   sources: SchemaConvertSource[];
@@ -136,6 +138,8 @@ export interface SchemaConvertStart {
   spaceId: string;
   types: readonly SchemaConvertType[];
   steps?: readonly ConversionStep[];
+  /** Q-1011: the steps of `steps` taken from the schema's `renamedFrom` lists, kept on the run so its status names them. */
+  stepsFromVersion?: readonly ConversionStep[];
   stepsRefused?: readonly SchemaConvertRefusedStep[];
   source: { kind: SchemaConvertSource['kind']; roundId?: string };
   before?: ConversionMeta;
@@ -170,6 +174,8 @@ export interface SchemaConvertStatus {
   toFp: string;
   types: SchemaConvertRunDoc['types'];
   steps: ConversionStep[];
+  /** Q-1011: the steps the run took from the schema's `renamedFrom` lists; absent when none. */
+  stepsFromVersion?: ConversionStep[];
   stepsRefused: SchemaConvertRefusedStep[];
   sources: SchemaConvertSource[];
   owed: boolean;
@@ -233,13 +239,25 @@ const BEFORE_CODES: ReadonlySet<ConversionIssueCode> = new Set<ConversionIssueCo
   'property_not_declared_before', 'enum_not_declared_before', 'enum_key_not_in_before', 'type_not_declared_before', 'condition_refused', 'conditions_over_budget',
 ]);
 
-/** Two steps act on one source: one type step per type, one rename per property, one map per property. A later one replaces an earlier. */
-function sameSource(a: ConversionStep, b: ConversionStep): boolean {
-  if (a.kind !== b.kind) return false;
-  const typeStep = (s: ConversionStep): s is Extract<ConversionStep, { op: 'renameType' | 'splitType' }> => s.op === 'renameType' || s.op === 'splitType';
-  if (typeStep(a) && typeStep(b)) return a.from === b.from;
-  if (a.op === 'renameProperty' && b.op === 'renameProperty') return a.type === b.type && a.from === b.from;
-  if (a.op === 'mapEnum' && b.op === 'mapEnum') return a.type === b.type && a.property === b.property;
+/** Two steps act on one source (the schema package's one rule, `sameStepSource`): a later one replaces an earlier. */
+const sameSource = sameStepSource;
+
+/** Is `s` one of `list`, by value? Recorded steps are compared as written: a step of the run is a plain object, never a reference kept. */
+const holdsStep = (list: readonly ConversionStep[], s: ConversionStep): boolean => list.some(x => isDeepStrictEqual(x, s));
+
+/**
+ * Q-1011: does a step recorded from the schema (`recordedRenameSteps`) still hold under `after`? Its source no longer declared and its target
+ * declared. Recorded steps are not held to `conversionStepIssues`: two earlier names of one property are two renames into it, which a caller's
+ * steps may not hold, and the converter answers `both_set` for a record holding both.
+ */
+function recordedStepHolds(s: ConversionStep, after: ConversionMeta | undefined): boolean {
+  const kinds = (after?.typeSchemas ?? {}) as Record<string, Record<string, { propertySchemas?: Record<string, unknown> } | undefined> | undefined>;
+  const types = kinds[s.kind] ?? {};
+  if (s.op === 'renameType') return !Object.hasOwn(types, s.from) && Object.hasOwn(types, s.to);
+  if (s.op === 'renameProperty') {
+    const props = (Object.hasOwn(types, s.type) ? types[s.type]?.propertySchemas : undefined) ?? {};
+    return !Object.hasOwn(props, s.from) && Object.hasOwn(props, s.to);
+  }
   return false;
 }
 
@@ -278,21 +296,31 @@ export function restartedSchemaConvertRun(run: SchemaConvertRunDoc, opts: {
     if (newSteps.some(n => sameSource(old, n))) stepsRefused.push({ step: old, reason: 'replaced' });
     else kept.push(old);
   }
+  // Q-1011: the steps recorded from the schema are held by their own rule (`recordedStepHolds`), the caller's by the step check.
+  const fromVersion = run.stepsFromVersion ?? [];
+  const stated = kept.filter(s => !holdsStep(fromVersion, s));
   const broken = new Map<number, ConversionIssueCode>();
-  for (const issue of conversionStepIssues(kept, opts.after, opts.after)) {
+  for (const issue of conversionStepIssues(stated, opts.after, opts.after)) {
     if (!BEFORE_CODES.has(issue.code) && !broken.has(issue.step)) broken.set(issue.step, issue.code);
   }
-  const holding = kept.filter((s, i) => {
+  const holdingStated = stated.filter((s, i) => {
     const code = broken.get(i);
     if (code !== undefined) stepsRefused.push({ step: s, reason: code });
     return code === undefined;
   });
+  const holdingRecorded = kept.filter(s => holdsStep(fromVersion, s)).filter(s => {
+    const holds = recordedStepHolds(s, opts.after);
+    if (!holds) stepsRefused.push({ step: s, reason: 'no_longer_recorded' });
+    return holds;
+  });
+  const holding = kept.filter(s => holdingStated.includes(s) || holdingRecorded.includes(s));
   const sources = [...run.sources, ...(start ? [{ kind: start.source.kind, ...(start.source.roundId ? { roundId: start.source.roundId } : {}), at: opts.at }] : [])];
   const next: SchemaConvertRunDoc = {
     ...run,
     toFp: opts.toFp,
     types: [...types.values()].map(t => ({ ...t, done: false })),
     steps: [...holding, ...newSteps],
+    ...(holdingRecorded.length > 0 ? { stepsFromVersion: holdingRecorded } : {}),
     stepsRefused: [...stepsRefused, ...(start?.stepsRefused ?? [])],
     splitDeclared: { ...run.splitDeclared, ...(start?.splitDeclared ?? {}) },
     sources,
@@ -366,6 +394,8 @@ async function startOnce(start: SchemaConvertStart, deps: SchemaConvertDeps): Pr
     const source: SchemaConvertSource = { kind: start.source.kind, ...(start.source.roundId ? { roundId: start.source.roundId } : {}), at };
     doc = {
       _id: RUN_ID, toFp: now.stamp.fp, types: start.types.map(t => ({ kind: t.kind, type: t.type, done: false })), steps, splitDeclared,
+      // Q-1011: only an act takes recorded steps, and an act never joins an unfinished run (it is refused), so only a new run holds them.
+      ...(start.stepsFromVersion?.length ? { stepsFromVersion: [...start.stepsFromVersion] } : {}),
       stepsRefused: [...(start.stepsRefused ?? [])], sources: [source], owed: source.kind === 'round',
       // An act syncs with nobody: its step 0 is over before it starts.
       ...(source.kind === 'act' ? { syncedFirst: { asked: 0, answered: 0 } } : {}),
@@ -684,7 +714,9 @@ export async function schemaConvertStatus(spaceId: string, opts: SchemaConvertSt
     }
   }
   return {
-    state: run.state, toFp: run.toFp, types: run.types, steps: run.steps, stepsRefused: run.stepsRefused, sources: run.sources, owed: run.owed,
+    state: run.state, toFp: run.toFp, types: run.types, steps: run.steps,
+    ...(run.stepsFromVersion?.length ? { stepsFromVersion: run.stepsFromVersion } : {}),
+    stepsRefused: run.stepsRefused, sources: run.sources, owed: run.owed,
     ...(run.syncedFirst ? { syncedFirst: run.syncedFirst } : {}), startedAt: run.startedAt, ...(run.finishedAt ? { finishedAt: run.finishedAt } : {}),
     counts: run.counts, ...(run.unconvertedNotListed ? { unconvertedNotListed: run.unconvertedNotListed } : {}), left, failures: run.failures ?? 0,
     ...(run.error ? { error: run.error } : {}),

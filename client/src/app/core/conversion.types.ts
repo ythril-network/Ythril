@@ -52,6 +52,8 @@ export interface ConvertStatus {
   state: ConvertRunState;
   types: ConvertRunType[];
   steps: ConversionStep[];
+  /** Q-1011: the steps of `steps` the run took from the schema's recorded renames (`renamedFrom`); absent when none. */
+  stepsFromVersion?: ConversionStep[];
   stepsRefused: ConvertRefusedStep[];
   sources: ConvertSource[];
   startedAt: string;

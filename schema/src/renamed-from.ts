@@ -102,3 +102,50 @@ export function recordRenames<M extends RenameMeta>(args: {
   }
   return { meta: { ...merged, typeSchemas: types } as M, recorded };
 }
+
+/**
+ * Do two steps act on one source? One type step per type, one rename per property, one enum map per property: a later step on the same source
+ * replaces an earlier one. The one rule for a run that merges steps (`schema-convert-run.ts`) and for recorded steps a stated one wins over.
+ */
+export function sameStepSource(a: ConversionStep, b: ConversionStep): boolean {
+  if (a.kind !== b.kind) return false;
+  const typeStep = (s: ConversionStep): s is Extract<ConversionStep, { op: 'renameType' | 'splitType' }> => s.op === 'renameType' || s.op === 'splitType';
+  if (typeStep(a) && typeStep(b)) return a.from === b.from;
+  if (a.op === 'renameProperty' && b.op === 'renameProperty') return a.type === b.type && a.from === b.from;
+  if (a.op === 'mapEnum' && b.op === 'mapEnum') return a.type === b.type && a.property === b.property;
+  return false;
+}
+const sameSource = sameStepSource;
+
+/**
+ * Q-1011: the conversion steps the `renamedFrom` lists of `meta` (the schema a run converts toward) stand for, so a Convert run converts records
+ * written under any older version without its caller restating the renames. Each earlier name of a type is a `renameType` to its current name
+ * (for an edge, its label), each earlier name of a property a `renameProperty` to it, in schema order; a chain resolves in one step from any
+ * older name because the list holds every earlier name. An earlier name the schema declares again (a type of that kind, a property of that type)
+ * is no source: records under it are current. A step of `stated` on the same source wins, and none is made for it.
+ *
+ * Two earlier names of one property give two steps into one property, which a caller's steps may not hold (`duplicate_property_rename`): the
+ * converter answers `both_set` for a record holding both, so neither value is written over the other.
+ */
+export function recordedRenameSteps(meta: RenameMeta | undefined, stated: readonly ConversionStep[] = []): ConversionStep[] {
+  const out: ConversionStep[] = [];
+  const take = (s: ConversionStep): void => { if (!stated.some(x => sameSource(x, s)) && !out.some(x => sameSource(x, s))) out.push(s); };
+  const kinds = isPlainObject(meta?.typeSchemas) ? meta.typeSchemas : {};
+  for (const kind of Object.keys(kinds)) {
+    const declared = objAt(kinds, kind) ?? {};
+    for (const type of Object.keys(declared)) {
+      const def = objAt(declared, type);
+      if (!def) continue;
+      for (const from of namesOf(def) ?? []) {
+        if (from !== type && !Object.hasOwn(declared, from)) take({ op: 'renameType', kind: kind as ConversionStep['kind'], from, to: type });
+      }
+      const props = objAt(def, 'propertySchemas') ?? {};
+      for (const property of Object.keys(props)) {
+        for (const from of namesOf(objAt(props, property)) ?? []) {
+          if (from !== property && !Object.hasOwn(props, from)) take({ op: 'renameProperty', kind: kind as ConversionStep['kind'], type, from, to: property });
+        }
+      }
+    }
+  }
+  return out;
+}

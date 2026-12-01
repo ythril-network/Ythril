@@ -3585,6 +3585,7 @@
   "conversion.stepRefusal.type_name_too_long": "nazwa typu jest dłuższa, niż dozwolono; skróć ją",
   "conversion.stepRefusal.condition_too_long": "warunek jest dłuższy, niż dozwolono; skróć go",
   "conversion.stepRefusal.replaced": "późniejszy krok dla tego samego źródła zajął jego miejsce",
+  "conversion.stepRefusal.no_longer_recorded": "schemat nie odnotowuje już tej zmiany nazwy",
   "conversion.stepRefusal.unknown": "ta instancja go odrzuciła ({{code}})",
   "brain.review.unconverted.tab": "Nieskonwertowane",
   "brain.review.unconverted.intro": "Konwersja aktualizuje rekordy, aby były zgodne ze zmienionym schematem. Tych rekordów nie udało się zaktualizować, więc pozostały bez zmian. Otwórz rekord, aby poprawić go ręcznie, odrzuć go, aby przestał być wymieniany, albo użyj „Konwertuj ponownie” po usunięciu przyczyny.",
