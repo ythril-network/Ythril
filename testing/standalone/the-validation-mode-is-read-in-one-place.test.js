@@ -8,6 +8,9 @@
  * itself (`meta.validationMode === 'strict'`) keeps its own idea of what a mode means: an `off` space that stores at one door what every
  * other door refuses. The rules engine did (`schema-rules.ts`, `!== 'warn' && !== 'strict'`): it now asks `judgesKeys`.
  *
+ * A mode reader (`validationModeOf`, `sparqlUpdateModeOf`) is never handed a fallback argument and takes none: one reader is one meaning with its one
+ * default, and a meaning that differs is a reader of its own name in the leaf (bundle-389 review of the fix round, R2-3).
+ *
  * A comparison anywhere else in `server/src` fails, unless its file is in `the-validation-mode-is-read-in-one-place.allow.json` with a
  * reason and a review date (wording, never a verdict). Comments are stripped first, so the sentence that explains a rule is not read as it.
  *

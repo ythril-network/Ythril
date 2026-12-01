@@ -426,7 +426,9 @@ function sendPartWayFailure(res: express.Response, err: unknown, written: Writte
 
 /** The refused link, as a note: the label it carried and the rules that refused it, in the validator's words. */
 export function linkRefusedNote(err: EdgeSchemaViolation): ContradictionResolveNote {
-  const rules = [...new Set(err.check.introduced.concat(err.check.all).map(v => v.field))];
+  // The rows the refusal names, in the verdict's own cut (`refusing`, `refusingPreExisting`: in `warn` and `off` only the every-mode rows), the lists
+  // `check.message` is built from: never `introduced` and `all`, which name rows this space does not refuse.
+  const rules = [...new Set(err.check.refusing.concat(err.check.refusingPreExisting).map(v => v.field))];
   return {
     code: 'linkRefused', label: SUPERSEDES_LABEL, rule: rules.join(', '),
     detail: `no edge drawn: the space's edge schema refused '${SUPERSEDES_LABEL}' (${err.check.message}); the decision was kept and the record marked`,

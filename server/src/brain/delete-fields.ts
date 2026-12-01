@@ -41,6 +41,11 @@ const SYSTEM_FIELDS = new Set([
  */
 export function validateDeleteFields(
   deleteFields: unknown,
+  /**
+   * The key the door's paths hold a companion key under, for the sentence that names the form that works: `properties` on a record (the
+   * default), `propertySchemas` on a schema-library entry (whose paths start with a key of the schema, so `properties.*` is refused there).
+   */
+  { keysUnder = 'properties' }: { keysUnder?: string } = {},
 ): { ok: true } | { ok: false; error: string } {
   if (deleteFields === undefined || deleteFields === null) return { ok: true };
 
@@ -70,7 +75,7 @@ export function validateDeleteFields(
     // A language or unit companion key (`label@de`, `weight@unit`) is a key of `properties`, never of the record: a root path naming one reaches
     // no field and removed nothing while the door answered 200. Refused with the form that works (drive D1).
     if (topLevel.includes('@')) {
-      return { ok: false, error: `Invalid deleteFields path '${p}': a companion key (a language or a unit) is a property, so name it 'properties.${p}'` };
+      return { ok: false, error: `Invalid deleteFields path '${p}': a companion key (a language or a unit) is a property, so name it '${keysUnder}.${p}'` };
     }
     if (SYSTEM_FIELDS.has(topLevel)) {
       return {

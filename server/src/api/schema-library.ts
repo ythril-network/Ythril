@@ -746,7 +746,7 @@ schemaLibraryRouter.patch('/:name', globalRateLimit, requireAdminMfa, (req, res)
   // the order mattering to the caller. Any path inside the schema is deletable, by the one deleter the record routes use; a path that
   // names nothing a schema has is refused naming it, not ignored — a typo'd path that is silently dropped leaves the caller believing
   // a property was removed when it is still validating records.
-  const deletable = validateDeleteFields(patch.deleteFields);
+  const deletable = validateDeleteFields(patch.deleteFields, { keysUnder: 'propertySchemas' });
   if (!deletable.ok) {
     res.status(400).json({ error: deletable.error });
     return;

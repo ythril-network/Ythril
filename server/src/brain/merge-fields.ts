@@ -53,9 +53,31 @@ export interface LanguageKey { readonly id: string; readonly key: string }
  * (`label@zh-hant` is `label@zh-Hant`). The only place that cuts a caller's key into a canonical companion key (`companionKey`).
  */
 export function languageKeyOf(rule: CompanionRule, key: string): LanguageKey | undefined {
-  if (rule === NO_TYPE || !rule?.propertySchemas || !key.includes('@')) return undefined;
+  if (rule === NO_TYPE || !rule?.propertySchemas) return undefined;
   const c = companionOf(key, rule as Parameters<typeof companionOf>[1]);
   return c.kind === 'language' ? { id: `${c.property}\u0000${c.tag.language}`, key: companionKey(c.property, c.tag.tag) } : undefined;
+}
+
+/** One language of a bag: the key a READ returns it by, and every spelling the bag holds of it. */
+export interface BagLanguage { readonly key: string; readonly spellings: readonly string[] }
+
+/**
+ * The languages a bag of properties names under `rule`, by {@link LanguageKey.id}: each with its spellings sorted, and `key`, the least of
+ * them. The least is the key `companionsOf` keeps for a repeated language (a read of the record returns its value), so the merge plan, which
+ * compares a language by this key, and a read of the same record cannot name two different values. The one place the choice of a spelling is made.
+ */
+export function languagesOf(rule: CompanionRule, props: Readonly<Record<string, unknown>>): Map<string, BagLanguage> {
+  const found = new Map<string, string[]>();
+  for (const key of Object.keys(props)) {
+    const language = languageKeyOf(rule, key);
+    if (language === undefined) continue;
+    const spellings = found.get(language.id);
+    if (spellings) spellings.push(key); else found.set(language.id, [key]);
+  }
+  return new Map([...found].map(([id, spellings]) => {
+    const sorted = spellings.sort();
+    return [id, { key: sorted[0]!, spellings: sorted }];
+  }));
 }
 
 /**
