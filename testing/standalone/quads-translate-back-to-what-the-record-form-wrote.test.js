@@ -295,6 +295,8 @@ describe('the translator holds no second address rule and reads no store', () =>
       SCHEMA_PACKAGE_NAME, '../config/types-knowledge.js',
       // Q-967: the pure half of a record's source addresses (reading the stored list, joining lists, the bound); the store half is source-address.ts.
       './source-address-values.js',
+      // Q-967: which `owl:sameAs` statements a record keeps as source addresses, and the reason for each other one; pure, and imports no translator.
+      './source-address-statements.js',
     ]);
     for (const s of specifiers) assert.ok(allowed.has(s), `quads-to-ops.ts imports ${s}: the translator is pure and asks nothing`);
   });
