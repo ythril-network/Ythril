@@ -148,6 +148,77 @@ describe('a filter on a marked quantity compares the value in the usual unit (Q-
   });
 });
 
+describe('a comparison beside a null test converts the comparison and keeps the test (R2)', () => {
+  const PNONE = { _id: 'pnone', type: 'Parcel', properties: { colour: 'red' } };
+  const rows = [...ROWS, PNONE];
+  it('$gte beside $ne null: 400 g is not found, the null test stays', () => {
+    assert.deepEqual(idsMatching(META, { 'properties.weight': { $gte: 0.5, $ne: null } }, rows), ['p600g', 'p05kg', 'note600', 'untyped07']);
+    assert.deepEqual(idsMatching(META, { 'properties.weight': { $gte: 500, $unit: 'g', $ne: null } }, rows), ['p600g', 'p05kg']);
+  });
+  it('$in with a null member: the numbers convert, a record without the property still matches the null', () => {
+    assert.deepEqual(idsMatching(META, { type: 'Parcel', 'properties.weight': { $in: [0.5, null] } }, rows), ['p05kg', 'pnone']);
+    assert.deepEqual(idsMatching(META, { type: 'Parcel', 'properties.weight': { $in: [500, null], $unit: 'g' } }, rows), ['p05kg', 'pnone']);
+  });
+  it('$eq null beside a comparison, and $nin with a null member', () => {
+    assert.deepEqual(idsMatching(META, { type: 'Parcel', 'properties.weight': { $lt: 0.45, $eq: null } }, rows), []);
+    assert.deepEqual(idsMatching(META, { type: 'Parcel', 'properties.weight': { $nin: [0.5, null] } }, rows), ['p600g', 'p400g']);
+  });
+  it('a null test alone is no numeric comparison and stays raw, whole', () => {
+    for (const f of [{ 'properties.weight': { $ne: null } }, { 'properties.weight': { $eq: null } }, { 'properties.weight': { $in: [null] } }]) {
+      assert.equal(q.quantityPredicate(META, 'entity', f).predicate, f, JSON.stringify(f));
+    }
+  });
+  it('a sibling that is neither a number nor a null test is refused on a marked property, and compared raw on an unmarked one', () => {
+    for (const f of [{ 'properties.weight': { $gte: 0.5, $regex: '^1' } }, { 'properties.weight': { $in: [0.5, 'x'] } }, { 'properties.weight': { $gte: 0.5, $ne: 'x' } }]) {
+      const r = q.quantityPredicate(META, 'entity', f);
+      assert.ok('error' in r, `${JSON.stringify(f)} compared stored numbers beside a sibling it could not convert`);
+      assert.match(r.error, /weight/);
+    }
+    const unmarked = { 'properties.height': { $gte: 0.5, $regex: '^1' } };
+    assert.equal(q.quantityPredicate(META, 'entity', unmarked).predicate, unmarked);
+  });
+});
+
+describe('a $unit is refused wherever it stands but beside a number (security)', () => {
+  it('as a KEY of a top-level clause or of a clause inside $and, $or and $nor', () => {
+    for (const f of [{ $unit: 'g' }, { $and: [{ $unit: 'g' }] }, { $or: [{ name: 'a' }, { $unit: 'g' }] }, { $nor: [{ $unit: 'g' }] }]) {
+      const r = q.readQuantityOperands(f);
+      assert.ok('error' in r, `${JSON.stringify(f)} reached the store`);
+      assert.match(r.error, /\$unit/);
+    }
+  });
+});
+
+describe('a quantity sorts only where its marks agree on the usual unit (R1)', () => {
+  const OTHER_KG = { typeSchemas: { entity: { Crate: { propertySchemas: { weight: kg } } } } };
+  it('one meta whose types mark it in kg and g is refused, in the filter\'s sentence naming both units and types', () => {
+    const r = q.sortableQuantitiesOf([TWO_UNITS], 'entity');
+    assert.match(r.get('weight') ?? '', /kg \(Parcel\)/);
+    assert.match(r.get('weight') ?? '', /g \(Bead\)/);
+  });
+  it('members that disagree are refused although each meta alone agrees; members that agree sort', () => {
+    const A = { typeSchemas: { entity: { Bead: { propertySchemas: { weight: g } } } } };
+    assert.match(q.sortableQuantitiesOf([META, A], 'entity').get('weight') ?? '', /kg \(Parcel\)/);
+    assert.equal(q.sortableQuantitiesOf([META, OTHER_KG], 'entity').get('weight'), null, 'two members marking kg were refused');
+    assert.equal(q.sortableQuantitiesOf([META, undefined], 'entity').get('weight'), null, 'a member that marks nothing was refused');
+  });
+  it('parseSortParam answers the refusal as its error', () => {
+    const r = listSort.parseSortParam('properties.weight', 'asc', listSort.SORTABLE_FIELDS.entities, q.sortableQuantitiesOf([TWO_UNITS], 'entity'));
+    assert.ok('error' in r, 'a sort that mixes usual units was parsed');
+    assert.match(r.error, /kg \(Parcel\)/);
+  });
+});
+
+describe('the refusals of a read that cannot be answered now say when to retry (integration)', () => {
+  it('converted_values_building is a 503 with a retry wait the REST door puts in Retry-After', async () => {
+    const errors = await import('../../server/dist/util/errors.js');
+    const answer = errors.readNotReadyAnswer(new errors.ConvertedValuesBuilding('s'));
+    assert.equal(answer.status, 503);
+    assert.equal(answer.body.code, 'converted_values_building');
+    assert.ok(answer.retryAfterSeconds > 0, 'the answer names no wait, so no door can send Retry-After');
+  });
+});
+
 describe('a malformed unit ask is refused before any read', () => {
   it('a code that is no UCUM unit is refused with the suggestion sentence', () => {
     const r = q.readQuantityOperands({ 'properties.weight': { $gte: 1, $unit: 'kgg' } });
@@ -181,9 +252,9 @@ describe('the operator form takes `unit` and lowers it to the same `$unit`', () 
 describe('a list sorts by a quantity in its usual unit, missing last (Q-997)', () => {
   it('parseSortParam admits properties.<q> for a sortable quantity and keeps refusing every other property, naming the quantities', () => {
     const allowed = listSort.SORTABLE_FIELDS.entities;
-    const ok = listSort.parseSortParam('properties.weight', 'asc', allowed, new Set(['weight']));
+    const ok = listSort.parseSortParam('properties.weight', 'asc', allowed, new Map([['weight', null]]));
     assert.deepEqual(ok, { sort: { field: '_converted.weight', dir: 1, quantity: 'weight' } });
-    const no = listSort.parseSortParam('properties.label', 'asc', allowed, new Set(['weight']));
+    const no = listSort.parseSortParam('properties.label', 'asc', allowed, new Map([['weight', null]]));
     assert.ok('error' in no);
     assert.match(no.error, /properties\.weight/);
     assert.ok('error' in listSort.parseSortParam('properties.weight', 'asc', allowed), 'a property no member marks was sortable');

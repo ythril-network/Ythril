@@ -32,7 +32,13 @@ for (const k of ['SKIP_GLOBAL_RATE_LIMIT', 'SKIP_AUTH_RATE_LIMIT']) process.env[
 delete process.env['YTHRIL_HYBRID_SEARCH'];
 
 const S = 'q998lang';
-const META = { validationMode: 'warn', typeSchemas: { entity: { Thing: { propertySchemas: { label: { type: 'string', carries: { kind: 'languages' } } } } } } };
+const META = {
+  validationMode: 'warn',
+  typeSchemas: {
+    entity: { Thing: { propertySchemas: { label: { type: 'string', carries: { kind: 'languages' } } } } },
+    edge: { near: { propertySchemas: { note: { type: 'string', carries: { kind: 'languages' } } } } },
+  },
+};
 const AXIS = Array.from({ length: DIMS }, (_, i) => (i === 0 ? 1 : 0));
 
 /** A constant vector: every record and query is equally near, so each answer holds every fixture record. */
@@ -70,14 +76,14 @@ const byId = (rows, pick) => Object.fromEntries(rows.map(r => [String(pick(r).na
 describe('lang answers one language on every read door (Q-998)', { skip }, () => {
   before(async () => {
     embedder = await startEmbedder();
-    door = await openToolDoor({ suite: 'q998lang', spaces: [{ id: S, label: S, folders: [], meta: META, completeLinkage: true }] });
+    door = await openToolDoor({ suite: 'q998lang', monitorCommands: true, spaces: [{ id: S, label: S, folders: [], meta: META, completeLinkage: true }] });
     const model = (await import('../../server/dist/config/loader.js')).getEmbeddingConfig().model;
     const now = new Date(Date.now() - 3_600_000).toISOString();
     await door.coll(S, 'entities').insertMany(RECORDS.map((r, i) => ({
       ...r, spaceId: S, type: 'Thing', tags: [], matchedText: r.name, embedding: AXIS, embeddingModel: model,
       seq: i + 1, pos: i + 1, posAtSeq: i + 1, createdAt: now, updatedAt: now,
     })));
-    const e = await door.call('save_edge', { space: S, from: CHAIR, to: TABLE, label: 'near' });
+    const e = await door.call('save_edge', { space: S, from: CHAIR, to: TABLE, label: 'near', properties: { note: 'Note', 'note@de': 'Notiz', 'note@fr': 'Remarque' } });
     assert.ok(!e.result.isError, e.text);
     const presence = await import('../../server/dist/spaces/search-index-presence.js');
     await presence.reconcileSpaceSearchIndexes(S, { waitForReady: true });
@@ -134,18 +140,47 @@ describe('lang answers one language on every read door (Q-998)', { skip }, () =>
       assert.equal(chair.properties.label, 'Stuhl');
     });
 
-    it(`* and an invalid tag are refused with the tag reader's sentence (${transport})`, async () => {
+    it(`a recall's _graph edges answer in the asked language too, and say which (${transport})`, async () => {
+      const t = await ask(transport, 'recall', { query: 'thing', topK: 10, types: ['entity'], traverse: 1, lang: 'de' });
+      assert.equal(t.failed, false, t.error);
+      const under = (hops) => (hops ?? []).flatMap(h => [h, ...under(h._graph)]);
+      const edges = t.body.results.flatMap(r => under(r._graph)).flatMap(h => h.edges ?? []);
+      assert.ok(edges.length > 0, `no edge in any _graph: ${JSON.stringify(t.body).slice(0, 300)}`);
+      for (const edge of edges) {
+        assert.equal(edge.properties.note, 'Notiz');
+        assert.equal('note@de' in edge.properties, false, 'an edge kept the German key beside the chosen text');
+        assert.equal('note@fr' in edge.properties, false, 'an edge kept a language the caller did not ask for');
+        assert.deepEqual(edge.languages, { note: 'de' });
+      }
+      const plain = await ask(transport, 'recall', { query: 'thing', topK: 10, types: ['entity'], traverse: 1 });
+      const kept = plain.body.results.flatMap(r => under(r._graph)).flatMap(h => h.edges ?? []);
+      assert.equal(kept[0].properties['note@fr'], 'Remarque', 'a recall without lang changed the stored edge keys');
+      assert.equal('languages' in kept[0], false);
+    });
+
+    it(`* and an invalid tag are refused with the tag reader's sentence and a code (${transport})`, async () => {
       for (const lang of ['*', 'xx-invalid-tag-!!']) {
         const r = await ask(transport, 'filter', { collection: 'entities', lang });
         assert.equal(r.failed, true, `${lang} was read`);
         assert.match(r.error, /language tag/i);
+        assert.equal(r.body.code, 'bad_lang', `the refusal of ${lang} carries no code: ${JSON.stringify(r.body)}`);
       }
+    });
+
+    it(`graph_traverse refuses a bad lang before it walks (${transport})`, async () => {
+      let r;
+      const commands = await door.commandsDuring(async () => { r = await ask(transport, 'graph_traverse', { startId: CHAIR, maxDepth: 2, lang: '*' }); });
+      assert.equal(r.failed, true, '* was read');
+      assert.match(r.error, /language tag/i);
+      const walked = commands.filter(c => new RegExp(`^(find|aggregate) ${S}_`).test(c));
+      assert.deepEqual(walked, [], 'the walk read the space and then refused the language');
     });
 
     it(`a write with a top-level languages is refused by name (${transport})`, async () => {
       const one = await door.call('save_entity', { space: S, name: 'w', type: 'Thing', languages: { label: 'de' } }, { transport });
       assert.equal(one.result.isError, true, 'save_entity stored languages');
       assert.match(one.text, /`languages`/);
+      assert.equal(one.structured?.code, 'languages_not_stored', `the refusal carries no code: ${JSON.stringify(one.structured)}`);
       const bulk = await door.call('save_bulk', { space: S, entities: [{ name: 'w2', type: 'Thing', languages: { label: 'de' } }] }, { transport });
       assert.match(JSON.stringify(bulk.structured ?? bulk.text), /`languages`/);
     });

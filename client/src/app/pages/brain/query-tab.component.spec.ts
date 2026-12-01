@@ -45,6 +45,13 @@ describe('QueryTabComponent', () => {
     expect(panel, 'the query panel should render').toBeTruthy();
   });
 
+  it('the Language input has an accessible name, as the search and filter inputs have', () => {
+    const fixture = create();
+    const lang = fixture.nativeElement.querySelector('input[name="recallLang"]');
+    expect(lang, 'the Language input should render in the recall form').toBeTruthy();
+    expect(lang.getAttribute('aria-label')).toBe('brain.query.lang');
+  });
+
   it('a traversed neighbour is NOT a result — the ranked list holds what the server ranked', () => {
     /*
      * Reported by the owner: *"the graph entries seem to be included in rank and handed as main result
