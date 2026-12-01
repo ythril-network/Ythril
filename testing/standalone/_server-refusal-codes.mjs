@@ -36,7 +36,8 @@ export const CODE_FLOOR = 30;
 export function serverRefusalCodes(sources) {
   const found = new Set();
   for (const text of sources) {
-    for (const m of stripComments(text).matchAll(/['"`]([A-Za-z][A-Za-z0-9_]*)['"`]/g)) found.add(m[1]);
+    // A code may be hyphenated (`source-addresses-over-bound`, the import's own reason codes, which a merge refuses by too).
+    for (const m of stripComments(text).matchAll(/['"`]([A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*)['"`]/g)) found.add(m[1]);
   }
   if (found.size < CODE_FLOOR) {
     throw new Error(`the server source holds only ${found.size} identifier literals (fewer than ${CODE_FLOOR}): the sources were not read, and a check over them would call every refusal sentence dead`);

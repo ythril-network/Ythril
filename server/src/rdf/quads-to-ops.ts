@@ -39,6 +39,7 @@ import type { RecordKind, TermOwner } from './term-iri.js';
 import { recordOfAddress, termOfIri, type AddressNames } from './term-reverse.js';
 import { ythrilIri } from './ythril-vocabulary.js';
 import { MAX_SOURCE_ADDRESSES, OWL_SAME_AS, storedSourceAddresses, unionOfAddresses } from './source-address-values.js';
+import { readSourceAddresses } from './source-address-statements.js';
 import { declaredTypeOf } from './literals.js';
 import { localPart } from './schema-from-rdf-drafts.js';
 
@@ -527,35 +528,6 @@ function readValues(L: Ledger, quads: readonly Quad[], target: Target, multi: bo
     if (kept && read.lexical !== undefined) values.push(read.lexical);
   }
   return multi ? values : values.slice(0, 1);
-}
-
-/**
- * The source addresses a subject's `owl:sameAs` statements give its record (Q-967): an address, kept unless it names a record of a space here, is more than
- * the record may keep, or would make this record a second holder; the others are answered by a reason each and left out, so no mode makes a second holder
- * (a strict import refuses on the reason, warn and off go on without the address). A caller that asks for none (no `sourceAddressRefusal`) reads the
- * predicate as one the record form writes and does not take here. Returns the addresses taken, in statement order.
- */
-function readSourceAddresses(
-  L: Ledger, qs: readonly Quad[], ctx: QuadsToOpsContext, sources: { stored: readonly string[]; room: number; self?: string | undefined },
-): string[] {
-  const taken: string[] = [];
-  for (const q of qs) {
-    if (q.object.kind !== 'iri' || ctx.sourceAddressRefusal === undefined) { L.reason(q.object.kind !== 'iri' ? 'object-not-a-plain-value' : 'field-not-of-this-kind', [q]); continue; }
-    const address = q.object.value;
-    const refusal = ctx.sourceAddressRefusal(address);
-    if (refusal !== null) { L.reason(refusal === 'names-a-space-record' ? 'source-address-names-a-space-record' : 'object-not-a-plain-value', [q]); continue; }
-    // An address another record already holds, or another subject of this file is, would make this record a second holder: the address is not kept, and
-    // the reason says which case it is (the Update's guard, `sparql-update-plan.ts`, asks the same of a change set). A record restating its own address is no second holder.
-    const clash = ctx.clashes?.get(address); const other = ctx.held?.get(address) ?? ctx.minted.get(address);
-    if (clash !== undefined) { L.reason(clash.records.length > 1 ? 'source-address-held-twice' : 'source-address-held-by-another', [q], false, clash.records); continue; }
-    if (other !== undefined && other.id !== sources.self) { L.reason('source-address-held-by-another', [q], false, [other.id]); continue; }
-    const isNew = !sources.stored.includes(address) && !taken.includes(address);
-    if (isNew && taken.filter(a => !sources.stored.includes(a)).length >= sources.room) { L.reason('source-addresses-over-bound', [q]); continue; }
-    // An address nobody holds yet is claimed for this record by the run: a second subject stating it is the second holder it would make.
-    const rival = isNew && sources.self !== undefined ? ctx.claims?.claim(address, sources.self) : undefined; if (rival !== undefined) { L.reason('source-address-claimed-twice', [q], false, [rival, sources.self!]); continue; }
-    L.take(q); taken.push(address);
-  }
-  return taken;
 }
 
 /** The writable fields and properties the group's statements give a record of `kind` and `type`. */
