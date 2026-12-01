@@ -35,7 +35,7 @@ import { localToRemote } from '../sync/space-map.js';
 import { replicatedMetaOf, effectiveMeta } from '../sync/replicated-meta.js';
 import { layersFor } from './network-layers.js';
 import { inlineResolvableRefs } from './schema-validation.js';
-import { conversionStepIssues, CONVERSION_STEPS_MAX, type ConvertRecords, type ConversionMeta } from '@ythril-network/schema/internal';
+import { conversionStepIssues, CONVERSION_STEPS_MAX, recordRenames, type ConvertRecords, type ConversionMeta, type RecordedRename } from '@ythril-network/schema/internal';
 import type { SpaceConfig, SpaceMeta, DocExtractionMode, NetworkConfig, Config } from '../config/types.js';
 import { carriesChangeRefusal } from './carries-change.js';
 import { normalizeDocExtractionMode } from '../config/types.js';
@@ -512,6 +512,8 @@ export type MetaUpdatePlan = {
    * and the outcome hands it on ({@link ConvertCarried}).
    */
   convertRecords?: ConvertRecords;
+  /** Q-1009: the renames this write keeps in the schema (`renamedFrom`, `recordRenames`); absent when it keeps none. Both doors name them (`renamed`). */
+  renamesRecorded?: RecordedRename[];
   /** Q-748: a networked space's rebase, opened as a `space_rebase` round on every network carrying the space; nothing else is in the write. */
   rebaseProposal?: RebaseProposal;
   /** Q-748: a voted network's offered base, accepted here alone at its epoch (no round); clears the space's recorded conflicts. */
@@ -688,10 +690,14 @@ export function planSpaceMetaUpdate(input: {
   // body and every other part is, by construction, what the store already holds. The planner's own body parse above is for the
   // request's shape; this is the value a store accepts.
   let mergedMeta: ParsedSpaceMeta | undefined;
+  let renamesRecorded: RecordedRename[] = [];
   if (parsed.data.meta !== undefined) {
     const minted = parseSpaceMeta(mergeSpaceMeta(base, parsed.data.meta, parsed.data.typeSchemasMode ?? 'merge'), { against: base });
     if (!minted.ok) return { ok: false, refusal: { status: 400, body: { error: minted.message } } };
-    mergedMeta = minted.meta;
+    // Q-1009: the write's renames kept in the schema it leads to (`renamedFrom`), and the history of each type and property the body names.
+    const renamed = recordRenames({ base, incoming: parsed.data.meta as Partial<SpaceMeta>, merged: minted.meta, steps: parsed.data.convertRecords?.steps ?? [] });
+    mergedMeta = renamed.meta;
+    renamesRecorded = renamed.recorded;
     const carriesChanged = carriesRefusalAfterEdit(space, {
       base, incoming: parsed.data.meta as Partial<SpaceMeta>, mode: parsed.data.typeSchemasMode ?? 'merge', merged: mergedMeta, targetNetwork,
     }, parsed.data.convertRecords?.steps ?? []);
@@ -766,6 +772,7 @@ export function planSpaceMetaUpdate(input: {
       droppedTypes: typesAReplaceWouldDrop(base, parsed.data.meta as Partial<SpaceMeta> | undefined, parsed.data.typeSchemasMode ?? 'merge'),
       changedTypes,
       ...(convertRecords !== undefined ? { convertRecords } : {}),
+      ...(renamesRecorded.length > 0 ? { renamesRecorded } : {}),
       ...(rebaseProposal !== undefined ? { rebaseProposal } : {}),
       ...(acceptRdf !== undefined ? { acceptRdf } : {}),
     },

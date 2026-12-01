@@ -1,0 +1,104 @@
+/**
+ * A schema write's renames, kept in the schema it leads to (Q-1009, bundle-397).
+ *
+ * ## The question it answers
+ *
+ * {@link recordRenames}: *"what does the merged schema say about the names this write renamed?"* Each `renameType` step (for an edge, its
+ * label) writes `renamedFrom` on the new type, and each `renameProperty` step writes it on the new property: the old name first, then the
+ * old name's own earlier names, at most {@link RENAMED_FROM_MAX}. The list is part of the type, so it is in the version text, its
+ * fingerprint and every copy of the schema, and a diff of any two versions can name a rename (`spaces/schema-diff.ts`, `renames`).
+ *
+ * ## What it prevents
+ *
+ * - **A rename read as a removal plus an addition.** Without it a version text holds only the new name; nothing tells a later reader that
+ *   records under the old one are the same thing.
+ * - **History lost by the next edit.** A schema write that names a type replaces it whole, so a client that sends the type back without
+ *   `renamedFrom` would erase it. A type or property the body names without the key keeps the base's list (for a renamed type, the list of
+ *   the type it was renamed from); a body that states the key, even `[]`, sets it.
+ * - **A merge recorded as a rename.** A step whose new name the base already declared joins two names; the target keeps its own history,
+ *   and nothing is recorded for it.
+ */
+import { RENAMED_FROM_MAX } from './space-meta.js';
+import { isPlainObject, ownValue, setOwn } from './plain-object.js';
+import type { ConversionStep } from './conversion-steps.js';
+
+export { RENAMED_FROM_MAX };
+
+/** One rename this write recorded: a type's (no `property`) or a property's of `type`, the type named as it is after the write. */
+export interface RecordedRename {
+  readonly kind: string;
+  readonly type: string;
+  readonly property?: string;
+  readonly from: string;
+  readonly to: string;
+}
+
+/** The schema parts {@link recordRenames} reads: only `typeSchemas`. */
+export interface RenameMeta { readonly typeSchemas?: unknown }
+
+type Obj = Record<string, unknown>;
+const objAt = (o: unknown, ...keys: string[]): Obj | undefined => {
+  let v: unknown = o;
+  for (const k of keys) v = ownValue(v, k);
+  return isPlainObject(v) && typeof v['$ref'] !== 'string' ? v : undefined;
+};
+const namesOf = (def: Obj | undefined): string[] | undefined =>
+  (Array.isArray(def?.['renamedFrom']) ? (def['renamedFrom'] as unknown[]).filter((n): n is string => typeof n === 'string') : undefined);
+const stated = (def: Obj | undefined): boolean => def !== undefined && Object.hasOwn(def, 'renamedFrom');
+/** `first` before `rest`, each name once, `except` left out, at most {@link RENAMED_FROM_MAX}. */
+const listOf = (first: string, rest: readonly string[], except: string): string[] =>
+  [...new Set([first, ...rest])].filter(n => n !== except).slice(0, RENAMED_FROM_MAX);
+
+/**
+ * `merged` with `renamedFrom` written from `steps` and kept from `base` (see the module docblock), and what was recorded, in step order.
+ * `incoming` is the body as the caller sent it (which types and properties it names, and whether it stated `renamedFrom`). Never changes
+ * its arguments; a library `$ref` type is left as it is.
+ */
+export function recordRenames<M extends RenameMeta>(args: {
+  base: RenameMeta | undefined; incoming: RenameMeta | undefined; merged: M; steps: readonly ConversionStep[];
+}): { meta: M; recorded: RecordedRename[] } {
+  const { base, incoming, merged, steps } = args;
+  if (!isPlainObject(merged.typeSchemas)) return { meta: merged, recorded: [] };
+  const types = structuredClone(merged.typeSchemas) as Obj;
+  const before = base?.typeSchemas;
+  const sent = incoming?.typeSchemas;
+  /** The name a type had in `base`: the `from` of the rename step that made it, else its own. */
+  const beforeNameOf = (kind: string, type: string): string =>
+    steps.find((s): s is Extract<ConversionStep, { op: 'renameType' }> => s.op === 'renameType' && s.kind === kind && s.to === type)?.from ?? type;
+
+  // Kept: every type and property the body names without `renamedFrom` takes the list its before-name held in the base.
+  for (const kind of Object.keys(isPlainObject(sent) ? sent : {})) {
+    for (const type of Object.keys(objAt(sent, kind) ?? {})) {
+      const def = objAt(types, kind, type);
+      if (!def) continue;
+      const was = beforeNameOf(kind, type);
+      const held = namesOf(objAt(before, kind, was));
+      if (!stated(objAt(sent, kind, type)) && held) setOwn(def, 'renamedFrom', held);
+      for (const property of Object.keys(objAt(sent, kind, type, 'propertySchemas') ?? {})) {
+        const p = objAt(def, 'propertySchemas', property);
+        const heldP = namesOf(objAt(before, kind, was, 'propertySchemas', property));
+        if (p && !stated(objAt(sent, kind, type, 'propertySchemas', property)) && heldP) setOwn(p, 'renamedFrom', heldP);
+      }
+    }
+  }
+
+  const recorded: RecordedRename[] = [];
+  for (const s of steps) {
+    if (s.op === 'renameType') {
+      const target = objAt(types, s.kind, s.to);
+      if (!target || objAt(before, s.kind, s.to) || Object.hasOwn(objAt(before, s.kind) ?? {}, s.to) || !objAt(before, s.kind, s.from)) continue;
+      const rest = (stated(objAt(sent, s.kind, s.to)) ? namesOf(target) : namesOf(objAt(before, s.kind, s.from))) ?? [];
+      setOwn(target, 'renamedFrom', listOf(s.from, rest, s.to));
+      recorded.push({ kind: s.kind, type: s.to, from: s.from, to: s.to });
+    } else if (s.op === 'renameProperty') {
+      const was = beforeNameOf(s.kind, s.type);
+      const props = objAt(before, s.kind, was, 'propertySchemas') ?? {};
+      const target = objAt(types, s.kind, s.type, 'propertySchemas', s.to);
+      if (!target || Object.hasOwn(props, s.to) || !Object.hasOwn(props, s.from)) continue;
+      const rest = (stated(objAt(sent, s.kind, s.type, 'propertySchemas', s.to)) ? namesOf(target) : namesOf(objAt(props, s.from))) ?? [];
+      setOwn(target, 'renamedFrom', listOf(s.from, rest, s.to));
+      recorded.push({ kind: s.kind, type: s.type, property: s.to, from: s.from, to: s.to });
+    }
+  }
+  return { meta: { ...merged, typeSchemas: types } as M, recorded };
+}

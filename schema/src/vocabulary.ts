@@ -73,6 +73,12 @@ export interface PropertySchema {
    * companion of a marked one (`label@de` beside a marked `label`) is refused. Part of the schema, so it changes the fingerprint.
    */
   carries?: PropertyCarries;
+  /**
+   * The property's earlier names, newest first, at most 20 (Q-1009). Written by the server when a schema write renames the property
+   * (a `renameProperty` step), so a later reader of two schema versions sees a rename instead of a removal and an addition. A later edit
+   * that leaves it out keeps it; one that states it (even `[]`) sets it. Part of the schema, so it changes the fingerprint.
+   */
+  renamedFrom?: string[];
 }
 
 /** What a marked property carries (`PropertySchema.carries`, Q-991): text in several languages, or a quantity with its usual UCUM unit. */
@@ -93,6 +99,11 @@ export interface TypeSchema {
    * the space's vocab names it. Part of the schema, so changing it changes the schema fingerprint.
    */
   iri?: string;
+  /**
+   * The type's earlier names (for an edge label, its earlier labels), newest first, at most 20 (Q-1009). Written by the server when a
+   * schema write renames the type (a `renameType` step); kept by a later edit that leaves it out. Part of the schema.
+   */
+  renamedFrom?: string[];
   /**
    * Reference to an instance-level schema library entry.
    * Format: `"library:<name>"` (e.g. `"library:service-v1"`).

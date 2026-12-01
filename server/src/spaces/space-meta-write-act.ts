@@ -148,6 +148,7 @@ export async function writeSpaceMeta(input: SpaceMetaWriteInput): Promise<SpaceM
   if (outcome.outcome === 'not_found') return { kind: 'lost' };
   return {
     kind: 'written', outcome, audit: plan.audit,
-    notice: { ...networkWriteNotice(outcome, caller.record), ...convertNotice(outcome) },
+    // Q-1009: the renames the write kept in the schema, named on both doors (`renamed`).
+    notice: { ...networkWriteNotice(outcome, caller.record), ...convertNotice(outcome), ...(plan.renamesRecorded ? { renamed: plan.renamesRecorded } : {}) },
   };
 }
