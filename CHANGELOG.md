@@ -9,25 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 | Changes on upgrade | Action |
 |---|---|
-| RDF import keeps each record's source address as `owl:sameAs` | Upgrade every member |
-| A pub/sub subscriber's schema edit answers `200` and stays in its own definitions, not `202 vote_pending`; `targetNetwork` on it is `400` | Change the network's schema on the publisher; upgrade it: an older one passes a subscriber's round |
+| RDF import keeps source addresses; each space's index rebuilds once | Upgrade every member; 7.0.0 refuses 6.x peers |
+| A pub/sub subscriber's schema edit answers `200` and stays in its own definitions, not `202 vote_pending`; `targetNetwork` on it is `400` | Change the schema on the publisher; upgrade it (an older one passes a subscriber's round) |
 | An RDF import with `schema` set builds the space's schema from the file's classes and shapes and writes it only when the data passes; it needs `schema: write` | None; without `schema` an import is unchanged |
 | A space import sent slower than 16 KiB/s or silent over a minute is refused `408`, then `429` with `Retry-After` for a minute | Send backups faster, without pauses |
-| With `softDeleteFileMeta` off, a deleted, moved or re-keyed file leaves a feed marker (path, deletion time, position) for `fileChangeFeedWindowDays` (default 30) | None; set the key to change the window, 0 to purge at the next sweep |
+| With `softDeleteFileMeta` off, a deleted, moved or re-keyed file leaves a feed marker for `fileChangeFeedWindowDays` (default 30) | None; the key sets the window, 0 purges at the next sweep |
 | A file deleted before this release has an old position: it is listed as deleted only to a feed read with no cursor | None |
 | An empty, non-JSON or unreadable `config.json` stops the start, naming the file, not opening first-run setup | Repair or restore it; delete it only to set up anew |
-| Irreversible: records of files whose bytes this instance lost are removed here only, with no tombstone, once their window has passed and every peer we pull from completed a sync | Put lost bytes back before upgrading |
-| A joined club, closed or democratic member takes the network's schema per space at the join or its next cycle; under `validationMode: strict` it then refuses what that schema refuses | None |
+| Irreversible: records of files whose bytes this instance lost are removed here only, with no tombstone, once their window has passed and every peer we pull from synced | Put lost bytes back before upgrading |
+| A joined club, closed or democratic member takes the network's schema per space at the join or next cycle; under `validationMode: strict` it then refuses what that schema refuses | None |
 | `GET /api/sync/meta` asks `schema: read` (`knowledge: write` implies it); a peer token without it gets `403 schema_rung` | Give peer tokens `schema: read` where a member reads the schema |
 | The per-type files `schemas/<space>_<kind>_<type>.json` are no longer written; housekeeping removes those this instance wrote (an upload there stays) | Read it from `GET /api/spaces/:id/meta` or MCP `space_meta` |
 | Members below 6.6.0 drop `schemaFingerprint` on arrival and forward records without it | None; a record is stamped again on its next write on a newer member |
 | A `merkle: true` network reports divergence while a member runs below 6.6.0 or was rolled back to 6.5: 6.5 hashes a stored `schemaFingerprint` | Upgrade or roll back every member together |
 | Records written before this release carry no `schemaFingerprint`; nothing backfills it | None; a record is stamped on its next write that conforms |
-| An embedder that cannot be reached no longer ends embed jobs `failed`: they wait (`pending`, `transientFailures` rising) | None; alert on `ythril_embed_jobs_handed_back_total` as well as on failed jobs |
-| A file whose run finds the embedder unavailable reads `processing`, not `failed`; a failed-media-jobs alert stays quiet in an outage | None; alert on `ythril_media_embedder_probes_total{outcome="unavailable"}` as well |
-| An importer below 6.6.0 skips the `schemaSnapshots` of a 6.6 export: the records land without their schema versions, fetched from members later or left unheld | Import a 6.6 export into 6.6.0 or later to keep the versions |
-| A member below 6.6.0 keeps a schema vote's conversion steps, takes the schema and converts nothing | After it upgrades, run `POST /api/spaces/:id/schema-convert` on the types the change reached |
-| No 200-type limit per kind: a schema that grows at the storage hard limit is refused `507`, one over 10 MiB `413`; a single-type write over the rule limits `400` | Keep a schema within storage and the rule limits |
+| An embedder that cannot be reached no longer ends embed jobs `failed`: they wait (`pending`, `transientFailures` rising) | None; also alert on `ythril_embed_jobs_handed_back_total` |
+| A file whose run finds the embedder unavailable reads `processing`, not `failed`; a failed-media-jobs alert stays quiet in an outage | None; also alert on `ythril_media_embedder_probes_total{outcome="unavailable"}` |
+| An importer below 6.6.0 skips a 6.6 export's `schemaSnapshots`: records land without their schema versions | Import a 6.6 export into 6.6.0 or later |
+| A member below 6.6.0 keeps a schema vote's conversion steps, takes the schema and converts nothing | After it upgrades, run `POST /api/spaces/:id/schema-convert` on the changed types |
+| No 200-type limit per kind: a schema that grows at the storage hard limit is refused `507`, one over 10 MiB `413`; a single-type write over the rule limits `400` | Keep a schema within the limits |
 | The audit row of a call a guard refused names the token it refused; it was empty | None; read `tokenId` on `403` and `429` rows |
 | An edit other writes outran three times answers `409 write_race_lost`, not `404`; so does an upload (it was `500`), the file unchanged | Retry it |
 | `POST /api/brain/spaces/:spaceId/reindex` with a PAT and MFA on asks `X-TOTP-Code` (`403 MFA_REQUIRED`); MCP `space_reindex` and `space_reembed` refuse that PAT `403` | Send the code from scripts; MCP cannot send it |
@@ -99,6 +99,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **RDF:** a rebase proposal on a networked space answers a `members_may_not_read_round` warning naming the members below 6.6.0 (or unheard), who neither vote on nor apply it; a rebase round's vote row shows its base, vocabulary and epoch.
 - **RDF:** the server carries the reader the RDF import will use (Turtle, TriG, N-Quads, JSON-LD, plain or gzipped). It fetches nothing (a remote JSON-LD `@context` is refused) and refuses a malformed or oversized file, with line and column.
 - **RDF:** `POST /api/brain/spaces/:spaceId/import/rdf` and MCP `import_rdf` import RDF all or nothing; a strict space refuses a statement it cannot hold. `dryRun` writes nothing. `knowledge: write`; peer tokens get `403` ([Exports](docs/integration-guide/06f-exports.md#rdf-import)).
+- **RDF:** an import keeps a new record's source address (`owl:sameAs`): a re-import converges; SPARQL and `GET /ld/<space>/?sourceAddress=<iri>` find it.
 - **RDF:** while an import lands, its space takes no other write or sync (`409 space_being_rdf_imported`); it resumes after a restart. MCP `import_rdf_status` and `GET .../import/rdf/:importId` answer its report.
 - **RDF:** an import's records are bounded by memory, not a count: a file past it is `413 rdf_bound_exceeded` (`bound: RDF_IMPORT_MAX_MEMORY`, `limit`, `need`) ([Exports](docs/integration-guide/06f-exports.md#rdf-import)).
 - **RDF:** `POST /api/spaces/:id/schema-rdf` and MCP `import_schema_rdf` build type schemas from an OWL, RDFS or SHACL file, without data; only types the file adds or changes are written, and a networked space is `409 schema_rdf_networked`.

@@ -366,6 +366,8 @@ export function describeRefusal(
       path: nonEmpty(body?.['path']), heldBy: nonEmpty(body?.['heldBy']), id: nonEmpty(body?.['id']), members: formatList(names('members'), lang),
       // Q-748: a library RDF refusal names the spaces it would rename, or the space, both terms and the address of a clash.
       spaces: formatList(names('spaces'), lang), space: nonEmpty(body?.['space']), terms: formatList(names('terms'), lang), iri: nonEmpty(body?.['iri']),
+      // A merge over the source-address cap (`source-addresses-over-bound`) says how many addresses it would leave and how many a record keeps.
+      count: typeof body?.['count'] === 'number' ? body['count'] : '', bound: typeof body?.['bound'] === 'number' ? body['bound'] : '',
     });
     if (sentence) return plain(withRequestId(sentence, err));
   }

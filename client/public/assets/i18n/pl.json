@@ -3248,6 +3248,7 @@
   "networks.refusal.space_being_migrated": "Instancja jest kopiowana do innej bazy danych; spróbuj ponownie po zakończeniu migracji.",
   "networks.refusal.space_being_rdf_imported": "Do tej przestrzeni jest właśnie zapisywany import RDF; spróbuj ponownie po zakończeniu importu.",
   "networks.refusal.space_being_imported": "Ta przestrzeń jest właśnie przywracana z importu; spróbuj ponownie po zakończeniu importu.",
+  "networks.refusal.source-addresses-over-bound": "Te dwa rekordy razem miałyby {{count}} adresów źródłowych, a rekord zachowuje najwyżej {{bound}}. Nic nie zostało scalone. Usuń adresy źródłowe z jednego z rekordów, aż oba razem będą miały najwyżej {{bound}}, a potem scal je ponownie.",
   "files.refusal.space_retired": "Ten identyfikator należał do przestrzeni proxy, która jest teraz widokami osobistymi. Zapytaj administratora instancji.",
   "conflicts.refusal.space_retired": "Ten identyfikator należał do przestrzeni proxy, która jest teraz widokami osobistymi. Zapytaj administratora instancji.",
   "spaces.create.idRetired": "Identyfikator {{id}} należał do przestrzeni proxy, która stała się widokami osobistymi, i pozostaje zarezerwowany, dopóki administrator instancji go nie zwolni. Wybierz inny identyfikator.",
