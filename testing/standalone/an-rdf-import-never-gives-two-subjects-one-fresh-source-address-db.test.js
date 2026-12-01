@@ -37,7 +37,7 @@ describe('an RDF import never gives two subjects one fresh source address (real 
   const product = () => `<${baseOf(S)}vocab/entity/product>`;
   const holdersOf = async (address) => (await entities().find({ sourceAddresses: address }).toArray()).map(e => e._id).sort();
   before(async () => {
-    d = await openRdfImportDoors({ suite: 'src_addr_claim', spaces: [{ id: S, meta: shopMeta(S) }] });
+    d = await openRdfImportDoors({ suite: 'src_addr_claim', spaces: [{ id: S, meta: shopMeta(S, { validationMode: 'strict' }) }] });
     writer = await d.mint('src-addr-claim-writer', { [S]: d.row({ knowledge: 'write', schema: 'read' }) });
     act = await import('../../server/dist/spaces/rdf-import-act.js');
   });
@@ -48,14 +48,14 @@ describe('an RDF import never gives two subjects one fresh source address (real 
     await holdToRecords(d, S);
   });
 
-  const reasonOf = (r) => ((r.body?.report ?? r.body)?.reasons ?? []).find(x => x.code === 'source-address-held-twice');
+  const reasonOf = (r) => ((r.body?.report ?? r.body)?.reasons ?? []).find(x => x.code === 'source-address-claimed-twice');
   const twoClaims = () => `<${A}> a ${product()} ; <${RDFS_LABEL}> "a" ; <${OWL_SAME_AS}> <${Z}> .\n<${B}> a ${product()} ; <${RDFS_LABEL}> "b" ; <${OWL_SAME_AS}> <${Z}> .\n`;
 
   /** Import the two-claim file and hold the refusal: both records named, nothing written, the address held by none. */
   const refusedWhole = async (where) => {
     const r = await d.importRest(writer.key, S, twoClaims());
     const reason = reasonOf(r);
-    assert.ok(reason, `${where}: no source-address-held-twice: ${r.status} ${r.text.slice(0, 500)}`);
+    assert.ok(reason, `${where}: no source-address-claimed-twice: ${r.status} ${r.text.slice(0, 500)}`);
     assert.equal(r.status, 409);
     assert.equal(new Set(reason.records).size, 2, `${where}: the refusal names ${JSON.stringify(reason.records)}`);
     assert.equal(await entities().countDocuments({ name: { $in: ['a', 'b'] } }), 0, `${where}: a record was written`);

@@ -39,7 +39,7 @@ describe('one SPARQL Update never gives two records one new source address (real
     const [a, b] = [recordAddress(S, 'entity', A), recordAddress(S, 'entity', B)];
     const r = await update(d, writer.key, S, `INSERT DATA { <${a}> <${OWL_SAME_AS}> <${Z}> . <${b}> <${OWL_SAME_AS}> <${Z}> }`);
     assert.notEqual(r.status, 200, r.text.slice(0, 400));
-    assert.match(r.text, /source-address-held-twice/);
+    assert.match(r.text, /source-address-claimed-twice/);
     assert.deepEqual((await stored(A)).sourceAddresses, [P1], 'the first record took the address');
     assert.deepEqual((await stored(B)).sourceAddresses, [P2], 'the second record took the address');
   });

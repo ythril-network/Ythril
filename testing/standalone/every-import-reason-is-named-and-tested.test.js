@@ -79,6 +79,15 @@ const CASES = {
     quads: [q(X, TYPE, `${Y}Entity`), q(X, LABEL, lit('a name'))], trigger: 0, minted: mintX, sources: true,
     clashes: () => new Map([[X, { code: 'source-address-held-twice', records: ['r-one', 'r-two'] }]]),
   },
+  // The subject states an address one stored record holds, and one another subject of the run claimed first.
+  'source-address-held-by-another': {
+    quads: [q(X, TYPE, `${Y}Entity`), q(X, OWL_SAME_AS, 'http://ex.org/same/held')], trigger: 1, minted: mintX, sources: true,
+    held: () => new Map([['http://ex.org/same/held', { kind: 'entity', id: 'r-other' }]]),
+  },
+  'source-address-claimed-twice': {
+    quads: [q(X, TYPE, `${Y}Entity`), q(X, OWL_SAME_AS, 'http://ex.org/same/fresh')], trigger: 1, minted: mintX, sources: true,
+    claims: () => ({ claim: () => 'r-first' }),
+  },
   'source-address-names-a-space-record': { quads: [q(X, TYPE, `${Y}Entity`), q(X, OWL_SAME_AS, E('e9'))], trigger: 1, minted: mintX, sources: true },
   'source-addresses-over-bound': {
     quads: [q(X, TYPE, `${Y}Entity`), ...Array.from({ length: 8 }, (_, i) => q(X, OWL_SAME_AS, `http://ex.org/same/${i}`))], trigger: 8, minted: mintX, sources: true,
@@ -94,6 +103,8 @@ function run(code, mode) {
   // A case of the source addresses asks the translator for them, as the import does: an address under the space's base names a record here.
   if (c.sources) ctx.sourceAddressRefusal = (a) => (a.startsWith(BASE) ? 'names-a-space-record' : null);
   if (c.clashes) ctx.clashes = c.clashes();
+  if (c.held) ctx.held = c.held();
+  if (c.claims) ctx.claims = c.claims();
   const out = fn('quadsToOps')(c.quads, ctx);
   assertAccounted(c.quads, out, `${code} in ${mode}`);
   return out;

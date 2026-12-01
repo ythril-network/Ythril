@@ -46,6 +46,8 @@ describe('the held source addresses are charged to the import meter (real routes
     assert.equal(second.body?.status, 'completed', second.text.slice(0, 400));
     assert.equal(second.body.kinds.entity.converged, N, 'the second import did not meet its records through their addresses');
     assert.equal(used.length, 2, `the act reported ${used.length} memory figures`);
-    assert.ok(used[1] > used[0], `the held entries cost the meter nothing: first ${used[0]}, second ${used[1]}`);
+    // Each held entry is charged the entry's own bytes and its address and id: the second import costs at least N entries more than the first, never "a little more".
+    const { SOURCE_ENTRY_BYTES } = await import('../../server/dist/rdf/import-memory.js');
+    assert.ok(used[1] - used[0] >= N * SOURCE_ENTRY_BYTES, `the held entries are not charged as ${N} entries of ${SOURCE_ENTRY_BYTES} bytes: first ${used[0]}, second ${used[1]}`);
   });
 });

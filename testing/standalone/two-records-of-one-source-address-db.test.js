@@ -24,7 +24,7 @@ const OWL_SAME_AS = 'http://www.w3.org/2002/07/owl#sameAs';
 describe('two records of one source address (real routes, real MongoDB)', { skip, timeout: 120_000 }, () => {
   let d, writer;
   before(async () => {
-    d = await openRdfImportDoors({ suite: 'src_addr_two', spaces: [{ id: S, meta: shopMeta(S) }] });
+    d = await openRdfImportDoors({ suite: 'src_addr_two', spaces: [{ id: S, meta: shopMeta(S, { validationMode: 'strict' }) }] });
     writer = await d.mint('src-addr-two-writer', { [S]: d.row({ knowledge: 'write', schema: 'read' }) });
     await d.seed(S, 'entity', [
       { _id: '5b0a3c1e-0000-4000-8000-000000000001', name: 'Alpha here', type: 'product', sourceAddresses: [P1], seq: 1 },
