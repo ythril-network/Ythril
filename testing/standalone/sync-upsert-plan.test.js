@@ -470,15 +470,17 @@ describe('an equal-seq copy that says something different forks, for every forki
       assert.deepEqual(unknown, [], `${kind}: body field(s) the cases here know no alternate value for: add one, or the field escapes the divergence test`);
       for (const field of fields.filter(f => f in ALTERNATE[kind])) {
         const arriving = base(kind, { [field]: ALTERNATE[kind][field] });
-        const p = against(kind, base(kind), arriving);
+        // A copy that lacks `sourceAddresses` is the copy that holds them (Q-967, `ABSENT_KEEPS_STORED`), so the stored copy states another list.
+        const stored = field === 'sourceAddresses' ? base(kind, { sourceAddresses: ['http://source.example.org/held'] }) : base(kind);
+        const p = against(kind, stored, arriving);
         assert.deepEqual(p.verdicts, ['forked'], `${kind}.${field}: a different value at an equal seq does not fork`);
         assert.equal(p.forks.length, 1);
         assert.equal(p.forks[0].doc.forkOf, 'p');
         assert.equal(p.forks[0].doc.seq, 5, 'the planned fork carries the shared seq of the copy, which the writer then stamps locally');
         assert.equal(p.forks[0].doc.forkAt, 5, 'the fork records the shared version its id is derived from');
         // Q-324: the LOWER-hash copy is the parent. The fork is the arriving copy when it loses, and the stored copy when it wins (and the arriving copy swaps in).
-        const forked = wins(kind, arriving, base(kind)) ? base(kind) : arriving;
-        assert.equal(p.swaps.length, wins(kind, arriving, base(kind)) ? 1 : 0, `${kind}.${field}: the parent swap is not what the tie says`);
+        const forked = wins(kind, arriving, stored) ? stored : arriving;
+        assert.equal(p.swaps.length, wins(kind, arriving, stored) ? 1 : 0, `${kind}.${field}: the parent swap is not what the tie says`);
         assert.equal(p.forks[0].doc._id, P.forkIdFor('p', 5, H.authoredContentHash(kind, forked).text), `${kind}.${field}: the fork id is not derived from the body of the copy that lost the tie`);
         assert.equal(p.forkIds[0], p.forks[0].doc._id);
       }

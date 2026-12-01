@@ -61,10 +61,25 @@ export function withoutMalformedStamp<T extends object>(doc: T): T {
 const SchemaStampSchema = z.preprocess(stampOrAbsent, z.string().optional());
 
 /**
+ * The REPLICATED fields an arriving copy that lacks the key does not take away (Q-967): absent is not empty. A member on the release before the
+ * field was added strips it on arrival (its `Incoming*` schema does not declare it) and sends its own edit on without it; replaced whole, that
+ * edit would erase the field on every upgraded member, which is worse than never keeping it. Carried like a local-only field, under the copy, so
+ * a copy that STATES the key (an empty list included) replaces it. A restore takes nothing from the stored copy. The precedent is the file
+ * metadata's (`Q-256`, `IncomingFileMetaDoc`: "a key the sender removed is a key its document lacks, and absence says nothing on its own").
+ *
+ * One list for every reader of the question: the arrival writer carries these fields (`sync/arrivals.ts`), the body comparison reads a copy lacking
+ * one as equal to a copy holding it (`bodiesDiffer`, `sync/authored-content.ts`), and the fork keep never removes one because the kept side lacks it
+ * (`brain/fork-keep.ts`), so the writer and the fork rule cannot say different things about a copy without the key.
+ */
+export const ABSENT_KEEPS_STORED: ReadonlySet<string> = new Set(['sourceAddresses']);
+
+/**
  * The source addresses of a record (Q-967, `rdf/source-address.ts`): the addresses its subject had in the RDF files it was imported from.
  * Replicated and hashed, so declared on the four record families (zod strips an undeclared key on push). Optional, and ABSENT IS NOT EMPTY: a
  * member on the release before this one strips the key on arrival and sends its own edit on without it, so the arrival writer keeps the stored
- * addresses when a copy lacks the key (`ABSENT_KEEPS_STORED`, `sync/arrivals.ts`), and only a stated list (`[]` included) replaces them.
+ * addresses when a copy lacks the key ({@link ABSENT_KEEPS_STORED}), and only a stated list (`[]` included) replaces them. Any text within the
+ * bound is accepted: a value this member's export cannot write is stored as it came (dropping it here would fork the members over a hashed
+ * field) and the export leaves it out and names it (`rdf/record-triples.ts`).
  */
 const SourceAddressesSchema = z.array(z.string().min(1).max(MAX_SOURCE_ADDRESS_LENGTH)).max(MAX_SOURCE_ADDRESSES).optional();
 

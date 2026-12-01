@@ -24,7 +24,7 @@ import { col } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { MAX_SOURCE_ADDRESSES, MAX_SOURCE_ADDRESS_LENGTH } from '../util/request-bounds.js';
 import { rdfKindCollection } from './rdf-members.js';
-import { SOURCE_ADDRESSES_FIELD, storedSourceAddresses, unionOfAddresses } from './source-address-values.js';
+import { SOURCE_ADDRESSES_FIELD, storedSourceAddresses, unionOfAddresses, writableSourceAddress } from './source-address-values.js';
 
 /** The kinds that hold source addresses. */
 export type SourceHolderKind = 'entity' | 'fact' | 'chrono' | 'edge';
@@ -51,9 +51,12 @@ export function underAnInstanceBase(address: string): boolean {
   return false;
 }
 
-/** Why an address is not kept, or null when it is: not an absolute address within the bound, or one under a base of this instance. */
+/**
+ * Why an address is not kept, or null when it is: not an absolute address within the bound that every writer can spell (`writableSourceAddress`, the
+ * one predicate the export leaves a value out by too), or one under a base of this instance.
+ */
 export function sourceAddressRefusal(address: string): 'not-an-address' | 'names-a-space-record' | null {
-  if (typeof address !== 'string' || address.length > MAX_SOURCE_ADDRESS_LENGTH || !ABSOLUTE.test(address)) return 'not-an-address';
+  if (typeof address !== 'string' || address.length > MAX_SOURCE_ADDRESS_LENGTH || !ABSOLUTE.test(address) || !writableSourceAddress(address)) return 'not-an-address';
   return underAnInstanceBase(address) ? 'names-a-space-record' : null;
 }
 

@@ -626,7 +626,7 @@ export const MERGE_MAX_RELINKS = 2_500;
  * The `code` a refused merge answers with — the one list, so a description that names one and a gate that checks
  * a description against real names read the same words.
  */
-export const MERGE_REFUSAL_CODES = ['merge_too_large'] as const;
+export const MERGE_REFUSAL_CODES = ['merge_too_large', 'source-addresses-over-bound'] as const;
 
 /** What a merge relinks, by kind — the bound counts their sum (`relinkTally`). */
 export interface RelinkTally { edges: number; links: number; faces: number }
@@ -679,6 +679,53 @@ export class MergeTooLarge extends Error {
   }
 }
 
+/** What an over-the-cap refusal is built from: both entities, the space, the survivor's would-be count and the cap. */
+export interface MergeSourceAddressesFacts {
+  survivor: Pick<EntityDoc, '_id' | 'name'>;
+  absorbed: Pick<EntityDoc, '_id' | 'name'>;
+  spaceId: string;
+  count: number;
+  bound: number;
+}
+
+/**
+ * A merge refused because the survivor would hold more source addresses than a record keeps (Q-967): the two records' addresses are joined, and a
+ * join over the cap used to be sliced to it, so the addresses past the cap were lost without a word and a query, a link and a re-import by them found
+ * nothing. Refused before anything is written, with the code the import's own reason has, beside the count and the cap.
+ */
+export class MergeSourceAddressesOverBound extends Error {
+  readonly code = MERGE_REFUSAL_CODES[1];
+  readonly survivorId: string;
+  readonly absorbedId: string;
+  readonly spaceId: string;
+  readonly count: number;
+  readonly bound: number;
+  constructor(facts: MergeSourceAddressesFacts) {
+    const { survivor, absorbed, spaceId, count, bound } = facts;
+    super(
+      `source-addresses-over-bound: merging ${nameOf(absorbed)} [${peerText(absorbed._id)}] into ${nameOf(survivor)} [${peerText(survivor._id)}]`
+      + ` in space '${peerText(spaceId)}' would leave the survivor with ${count} source addresses, and a record keeps at most ${bound}. Nothing was written.`
+      + ` Remove source addresses from either record (a SPARQL Update, DELETE DATA { <record> owl:sameAs <address> }) until the two hold at most ${bound} between them, then merge again.`,
+    );
+    this.name = 'MergeSourceAddressesOverBound';
+    this.survivorId = survivor._id;
+    this.absorbedId = absorbed._id;
+    this.spaceId = spaceId;
+    this.count = count;
+    this.bound = bound;
+  }
+
+  /** What a door carries beside the message: the code, the count and the cap. */
+  toStructured(): Record<string, unknown> {
+    return { code: this.code, count: this.count, bound: this.bound };
+  }
+}
+
+/** The addresses a merge leaves its survivor: both records' own, joined, each once (an address compares as its exact string). */
+function joinedSourceAddresses(survivor: EntityDoc, absorbed: EntityDoc): string[] {
+  return [...new Set([...(survivor.sourceAddresses ?? []), ...(absorbed.sourceAddresses ?? [])])].sort();
+}
+
 /** An entity's name as the refusal quotes it: bounded, and on one line (automerge logs the refusal as one line). */
 const nameOf = (e: Pick<EntityDoc, '_id' | 'name'>): string => `'${peerText(e.name, { max: 120 })}'`;
 
@@ -720,13 +767,14 @@ function mergeTooLargeMessage({ survivor, absorbed, spaceId, tally, bound, rever
  * global handler as a 500 while the tool answered 400).
  *
  *  - `MergeTooLarge` -> 422 `merge_too_large`, with the count and the bound: well-formed, refused.
+ *  - `MergeSourceAddressesOverBound` -> 422 `source-addresses-over-bound`, with the count and the cap: the two records hold more addresses than one may.
  *  - `MergeSchemaViolation` -> 400: the space's strict schema refuses the merged survivor, the caller's to fix.
  *
  * A store failure is not a merge refusal and is not answered here: every door already classifies one through
  * `brain/store-failure.ts` (503, retryable), and a second mapping of it is what `R1` refuses.
  */
 export function mergeRefusal(err: unknown): MergeRefusal | null {
-  if (err instanceof MergeTooLarge) return { status: 422, refusal: err, body: { error: err.message, ...err.toStructured() } };
+  if (err instanceof MergeTooLarge || err instanceof MergeSourceAddressesOverBound) return { status: 422, refusal: err, body: { error: err.message, ...err.toStructured() } };
   // The standard schema-refusal body, with the status a merge has always answered it with (never the family's 422/400 verb split).
   if (err instanceof MergeSchemaViolation) {
     countSchemaRefusal('merge', err);
@@ -738,7 +786,7 @@ export function mergeRefusal(err: unknown): MergeRefusal | null {
 /** A refused merge as a door answers it: the status, the refusal (its message and `toStructured()`), the REST body. */
 export interface MergeRefusal {
   status: 400 | 422;
-  refusal: MergeTooLarge | MergeSchemaViolation;
+  refusal: MergeTooLarge | MergeSourceAddressesOverBound | MergeSchemaViolation;
   body: Record<string, unknown>;
 }
 
@@ -819,6 +867,10 @@ export async function executeMerge(
   refuseForkEdit('entity', survivor);
   refuseForkEdit('entity', absorbed);
   await assertForksFitTogether(spaceId, 'entity', survivor._id, absorbed._id);
+  // The absorbed record is deleted: its source addresses (Q-967) go to the survivor, or a query, a link and a re-import by them find nothing. More than
+  // a record keeps is refused, never trimmed (checked before anything is written).
+  const sources = joinedSourceAddresses(survivor, absorbed);
+  if (sources.length > MAX_SOURCE_ADDRESSES) throw new MergeSourceAddressesOverBound({ survivor, absorbed, spaceId, count: sources.length, bound: MAX_SOURCE_ADDRESSES });
   const now = new Date().toISOString();
   const mergedTags = mergeTags(survivor.tags, absorbed.tags);
 
@@ -896,8 +948,6 @@ export async function executeMerge(
 
   const entityColl = col<EntityDoc>(spaceCollection(spaceId, 'entities'));
   // The survivor's update; `relinkAndAbsorb` folds the schema stamp into it, so the answer below carries what was stored.
-  // The absorbed record is deleted: its source addresses (Q-967) go to the survivor, or a query, a link and a re-import by them find nothing.
-  const sources = [...new Set([...(survivor.sourceAddresses ?? []), ...(absorbed.sourceAddresses ?? [])])].sort().slice(0, MAX_SOURCE_ADDRESSES);
   const set: Record<string, unknown> = { properties: mergedProperties, tags: mergedTags, updatedAt: now, ...embeddingFields, ...(sources.length > 0 ? { sourceAddresses: sources } : {}) };
   const unset: Record<string, ''> = { ...derived.unset };
   const written = await inHeldTransaction(spaceId, 'entity.merge',

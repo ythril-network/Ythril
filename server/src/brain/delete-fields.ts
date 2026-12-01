@@ -29,6 +29,9 @@ const SYSTEM_FIELDS = new Set([
   // The schema stamp (Q-736): the server's own claim that the record conforms as stored, set and removed only by the write that checked it.
   // Refused by name rather than ignored: a caller who asks to remove it is told it cannot, and no write `$unset`s and `$set`s one path.
   SCHEMA_FINGERPRINT_FIELD,
+  // The record's source addresses (Q-967): written only by an RDF import's and an Update's trusted change set, never by a request body, so a request that
+  // names them is refused by name and not accepted and ignored (`DELETABLE_FIELDS` does not list them).
+  'sourceAddresses',
 ]);
 
 // ── Public API ──────────────────────────────────────────────────────────────

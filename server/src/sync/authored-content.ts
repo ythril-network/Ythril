@@ -18,6 +18,9 @@
  *     steps 1, 3 and 4), and says so (`normalised: false`).
  *  3. The version metadata (and `blank`) is removed at the TOP LEVEL only: a `properties` key spelled `author`, `seq` or `pos` is content.
  *  4. The text is the canonical JSON of what is left, and the hash is its SHA-256.
+ *  5. A copy that LACKS a field of `ABSENT_KEEPS_STORED` (`sourceAddresses`, Q-967) is compared with another by the body without that field
+ *     (`withoutKept`), in `bodiesDiffer` and `tieHashes` alike: the arrival writer keeps the stored value for a copy without the key, so the two copies
+ *     say the same, and reading the absent key as a different body forked members over a field nobody edited.
  *
  * **No hash is ever undefined.** An unparseable copy compared against itself must be equal, so the comparison of two copies uses the normalised hash
  * when BOTH parse and the raw one of both when either does (`bodiesDiffer`). A stored copy at an equal seq whose body was never read is a programming
@@ -31,7 +34,7 @@
  * a cycle would do.
  */
 import { SCHEMA_FINGERPRINT_FIELD } from '@ythril-network/schema/internal';
-import { INCOMING_SCHEMA_OF } from './incoming-schemas.js';
+import { INCOMING_SCHEMA_OF, ABSENT_KEEPS_STORED } from './incoming-schemas.js';
 import { canonicalJson } from '../util/canonical-json.js';
 import { sha256Hex } from '../util/sha256-hex.js';
 import { REDACTED_CHRONO_FIELDS } from '../brain/redacted-chrono-fields.js';
@@ -55,8 +58,8 @@ export const BODY_FIELDS_OF: Readonly<Record<string, readonly string[]>> = Objec
     .map(([family, entry]) => [family, Object.freeze(Object.keys(entry!.schema.shape).filter(k => !(VERSION_META as readonly string[]).includes(k)))]),
 ));
 
-/** What the hash of a copy answers: the text, its hash, and what it takes to compare it with another copy's. */
-export interface AuthoredContent {
+/** The text of a body, its hash, whether the schema parsed it, and the hash of its raw projection. */
+export interface HashedBody {
   /** The canonical text of the body: what a fork id is derived from. */
   readonly text: string;
   /** The hash of `text`. */
@@ -65,6 +68,17 @@ export interface AuthoredContent {
   readonly normalised: boolean;
   /** The hash of the RAW projection, always: what two copies are compared by when either fails its schema. */
   readonly rawHash: string;
+}
+
+/** What the hash of a copy answers: the text, its hash, and what it takes to compare it with another copy's. */
+export interface AuthoredContent extends HashedBody {
+  /**
+   * True when the copy lacks a field an absent key does not state (`ABSENT_KEEPS_STORED`: `sourceAddresses`). Such a copy is compared with another by
+   * the body {@link withoutKept} reads, never by the full one: the writer keeps the stored value for a copy that lacks the key, so the two say the same.
+   */
+  readonly lacksKeptKey: boolean;
+  /** The body hashed without the fields of `ABSENT_KEEPS_STORED`, read only when a pair is compared and either copy lacks one. */
+  readonly withoutKept: () => HashedBody;
   /** True for a chrono entry carrying `contentRedacted`: a lapsed retention window took its detail, which says how it was lapsed and not what it says. */
   readonly carriesRedaction: boolean;
   /** For chrono: the same body with the redaction's fields and marks blanked, which is what a redacted copy is compared by. Absent for the other families. */
@@ -98,9 +112,9 @@ function withoutTopLevel(doc: Record<string, unknown>, fields: readonly string[]
   return Object.fromEntries(Object.entries(doc).filter(([k]) => !fields.includes(k)));
 }
 
-/** Steps 1 to 4, for one set of blanked fields. */
-function hashed(family: string, doc: Record<string, unknown>, blank: readonly string[]): Omit<AuthoredContent, 'carriesRedaction' | 'redacted'> {
-  const keys = [...bodyFieldsOf(family), ...VERSION_META];
+/** Steps 1 to 4, for one set of blanked fields and one set of fields left out of the projection before the schema reads it. */
+function hashedCore(family: string, doc: Record<string, unknown>, blank: readonly string[], leftOut: readonly string[]): HashedBody {
+  const keys = [...bodyFieldsOf(family), ...VERSION_META].filter(k => !leftOut.includes(k));
   const projection = Object.fromEntries(Object.entries(doc).filter(([k]) => keys.includes(k)));
   const strip = [...VERSION_META, ...blank];
   const rawText = canonicalJson(withoutTopLevel(projection, strip)) as string;
@@ -109,6 +123,22 @@ function hashed(family: string, doc: Record<string, unknown>, blank: readonly st
   if (!parsed.success) return { text: rawText, hash: rawHash, normalised: false, rawHash };
   const text = canonicalJson(withoutTopLevel(parsed.data as Record<string, unknown>, strip)) as string;
   return { text, hash: sha256Hex(text), normalised: true, rawHash };
+}
+
+/** The hash of a copy, and the same hash taken without the fields an absent key does not state (`ABSENT_KEEPS_STORED`), read only when a copy lacks one. */
+function hashed(family: string, doc: Record<string, unknown>, blank: readonly string[]): Omit<AuthoredContent, 'carriesRedaction' | 'redacted'> {
+  const keptWhenAbsent = [...ABSENT_KEEPS_STORED].filter(k => bodyFieldsOf(family).includes(k));
+  let without: HashedBody | undefined;
+  return {
+    ...hashedCore(family, doc, blank, []),
+    lacksKeptKey: keptWhenAbsent.some(k => doc[k] === undefined),
+    withoutKept: () => (without ??= hashedCore(family, doc, blank, keptWhenAbsent)),
+  };
+}
+
+/** The pair of hashes two copies are compared by: the full body, or the body without the fields an absent key does not state when either copy lacks one. */
+function comparedBodies(a: AuthoredContent, b: AuthoredContent): [HashedBody, HashedBody] {
+  return a.lacksKeptKey || b.lacksKeptKey ? [a.withoutKept(), b.withoutKept()] : [a, b];
 }
 
 /**
@@ -129,7 +159,8 @@ export function authoredContentHash(family: string, doc: Readonly<Record<string,
  */
 export function bodiesDiffer(a: AuthoredContent, b: AuthoredContent): boolean {
   if ((a.carriesRedaction || b.carriesRedaction) && a.redacted && b.redacted) return bodiesDiffer(a.redacted, b.redacted);
-  return a.normalised && b.normalised ? a.hash !== b.hash : a.rawHash !== b.rawHash;
+  const [x, y] = comparedBodies(a, b);
+  return x.normalised && y.normalised ? x.hash !== y.hash : x.rawHash !== y.rawHash;
 }
 
 /**
@@ -142,5 +173,6 @@ export function bodiesDiffer(a: AuthoredContent, b: AuthoredContent): boolean {
  */
 export function tieHashes(a: AuthoredContent, b: AuthoredContent): [string, string] {
   if ((a.carriesRedaction || b.carriesRedaction) && a.redacted && b.redacted) return tieHashes(a.redacted, b.redacted);
-  return a.normalised && b.normalised ? [a.hash, b.hash] : [a.rawHash, b.rawHash];
+  const [x, y] = comparedBodies(a, b);
+  return x.normalised && y.normalised ? [x.hash, y.hash] : [x.rawHash, y.rawHash];
 }

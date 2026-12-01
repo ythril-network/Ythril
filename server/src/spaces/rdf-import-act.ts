@@ -291,7 +291,7 @@ async function indexPass(run: TranslateRun): Promise<{ index: ImportIndex; asser
   // One meter for the index, the sets and (through the index) the bare edges of pass 2: the room is asked now, when the act runs.
   const index = new ImportIndex({ memoryBytes: knobs.bounds?.memoryBytes });
   const triplets = new TripletSets(index.meter);
-  const sources = newSourceResolution();
+  const sources = newSourceResolution(index.meter);
   for await (const window of windowsOf(run.groups(), windowSize(), windowBudgetOf(index.meter.room))) {
     const candidates: Array<{ key: string; kind: RecordKind; id: string }> = [];
     const fresh: Array<{ key: string; kind: RecordKind }> = [];
