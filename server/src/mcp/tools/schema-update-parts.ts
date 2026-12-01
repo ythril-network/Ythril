@@ -78,7 +78,9 @@ export function metaUpdateNoticeText(notice: Record<string, unknown>): string {
   // Q-1009: the renames the save kept in the schema (`renamedFrom`), so a later diff of two versions names them.
   const renamed = Array.isArray(notice['renamed']) ? notice['renamed'] as Array<{ kind: string; type: string; property?: string; from: string; to: string }> : [];
   if (renamed.length > 0) {
-    lines.push('Renames recorded in the schema: ' + renamed.map(r => `${r.kind}:${r.property === undefined ? '' : `${r.type}.`}${r.from} -> ${r.to}`).join(', ') + '.');
+    // Said of the save, not of the schema: on a space in a network the renames land when the vote passes (review of bundle-397).
+    lines.push('Renames this save writes into the schema (where a vote is open, once it passes): '
+      + renamed.map(r => `${r.kind}:${r.property === undefined ? '' : `${r.type}.`}${r.from} -> ${r.to}`).join(', ') + '.');
   }
   const convert = notice['convert'] as { state?: string; types?: { kind: string; type: string }[]; error?: string } | undefined;
   if (convert?.state !== undefined) {

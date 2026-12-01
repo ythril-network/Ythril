@@ -26,8 +26,8 @@
  * and {@link schemaConvertStatus}.
  */
 import {
-  conversionStepIssues, spaceRuleKinds, rulesIn, sameStepSource,
-  type ConversionStep, type ConversionMeta, type ConversionIssueCode,
+  conversionStepIssues, spaceRuleKinds, rulesIn, sameStepSource, recordedRenameSteps,
+  type ConversionStep, type RenameMeta, type ConversionMeta, type ConversionIssueCode,
 } from '@ythril-network/schema/internal';
 import { isDeepStrictEqual } from 'node:util';
 import { col, asFilter, asUpdate } from '../db/mongo.js';
@@ -308,19 +308,23 @@ export function restartedSchemaConvertRun(run: SchemaConvertRunDoc, opts: {
     if (code !== undefined) stepsRefused.push({ step: s, reason: code });
     return code === undefined;
   });
-  const holdingRecorded = kept.filter(s => holdsStep(fromVersion, s)).filter(s => {
-    const holds = recordedStepHolds(s, opts.after);
-    if (!holds) stepsRefused.push({ step: s, reason: 'no_longer_recorded' });
-    return holds;
-  });
-  const holding = kept.filter(s => holdingStated.includes(s) || holdingRecorded.includes(s));
+  // Review of bundle-397, finding 5: a run that took recorded steps takes the ones the schema it restarts toward records, derived again, so a
+  // rename made while it ran (B to C, C.renamedFrom ["B","A"]) still reaches the records of A; a recorded step that schema no longer bears out
+  // is refused, and a run left with none keeps no list.
+  const rederived = run.stepsFromVersion === undefined ? []
+    : recordedRenameSteps(opts.after as RenameMeta | undefined, [...holdingStated, ...newSteps]);
+  for (const s of kept) {
+    if (holdsStep(fromVersion, s) && !(recordedStepHolds(s, opts.after) && holdsStep(rederived, s))) stepsRefused.push({ step: s, reason: 'no_longer_recorded' });
+  }
+  for (const s of rederived) if (s.op === 'renameType') types.set(typeKey({ kind: s.kind, type: s.from }), { kind: s.kind, type: s.from });
+  const holding = kept.filter(s => holdingStated.includes(s));
   const sources = [...run.sources, ...(start ? [{ kind: start.source.kind, ...(start.source.roundId ? { roundId: start.source.roundId } : {}), at: opts.at }] : [])];
   const next: SchemaConvertRunDoc = {
     ...run,
     toFp: opts.toFp,
     types: [...types.values()].map(t => ({ ...t, done: false })),
-    steps: [...holding, ...newSteps],
-    ...(holdingRecorded.length > 0 ? { stepsFromVersion: holdingRecorded } : {}),
+    steps: [...holding, ...newSteps, ...rederived],
+    ...(rederived.length > 0 ? { stepsFromVersion: rederived } : {}),
     stepsRefused: [...stepsRefused, ...(start?.stepsRefused ?? [])],
     splitDeclared: { ...run.splitDeclared, ...(start?.splitDeclared ?? {}) },
     sources,
@@ -330,6 +334,7 @@ export function restartedSchemaConvertRun(run: SchemaConvertRunDoc, opts: {
     generation: (run.generation ?? 0) + 1,
   };
   delete next.finishedAt;
+  if (rederived.length === 0) delete next.stepsFromVersion;
   return next;
 }
 

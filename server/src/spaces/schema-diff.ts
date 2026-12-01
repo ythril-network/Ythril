@@ -158,8 +158,11 @@ function pairsOf(x: Obj, y: Obj): [from: string, to: string][] {
   const onlyFrom = Object.keys(x).filter(n => !Object.hasOwn(y, n));
   const pairs: [string, string][] = [];
   for (const to of Object.keys(y).filter(n => !Object.hasOwn(x, n))) {
-    const i = onlyFrom.findIndex(from => earlierNames(y[to]).includes(from) || earlierNames(x[from]).includes(to));
-    if (i >= 0) pairs.push([onlyFrom.splice(i, 1)[0]!, to]);
+    // The newest earlier name of `to` that `x` alone declares wins (review of bundle-397, finding 6): key order is no reason to pick A over C
+    // when `to` was C last. Only when `to` lists none does the backward reading (`x`'s own list naming `to`) pair it.
+    const forward = earlierNames(y[to]).find(n => typeof n === 'string' && onlyFrom.includes(n));
+    const from = forward !== undefined ? forward as string : onlyFrom.find(n => earlierNames(x[n]).includes(to));
+    if (from !== undefined) { pairs.push([from, to]); onlyFrom.splice(onlyFrom.indexOf(from), 1); }
   }
   return pairs;
 }
@@ -264,7 +267,8 @@ export function narrowedDiff(diff: SchemaVersionDiff, kind: string, type: string
     spaceRules: diff.spaceRules.filter(r => ruleReaches(r, kind)),
     allowlists: diff.allowlists.filter(a => allowlistReaches(a, kind)),
     // A rename of the type, from it, or of one of its properties: the type's history names where its records came from.
-    renames: diff.renames.filter(r => r.kind === kind && (r.type === type || r.from === type)),
+    // A property rename belongs to its own type only (review of bundle-397, finding 6): `from` names a type only when no property is named.
+    renames: diff.renames.filter(r => r.kind === kind && (r.type === type || (r.property === undefined && r.from === type))),
     unread: diff.unread,
   };
 }

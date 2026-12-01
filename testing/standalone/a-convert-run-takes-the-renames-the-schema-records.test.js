@@ -69,6 +69,49 @@ describe('the steps a schema records', () => {
     assert.ok(got.some(s => s.from === 'creature') && got.some(s => s.from === 'fullName'), 'the names not reused are still sources');
     assert.deepEqual(steps({ typeSchemas: { entity: { person: { propertySchemas: { label: { type: 'string' } } } } } }), []);
   });
+
+  // Review of bundle-397, finding 1 (the chain variant): two types listing one earlier name cannot both have its records; neither takes them.
+  it('an earlier name two types list is no source for either', () => {
+    const got = steps({ typeSchemas: { entity: { B: { renamedFrom: ['A'] }, D: { renamedFrom: ['A'] } } } });
+    assert.deepEqual(got, []);
+  });
+
+  // Finding 4: recorded steps are bounded as a caller's are, the stated ones counted first.
+  it('the recorded steps stop at the bound a conversion holds, after the stated ones', () => {
+    const props = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`p${i}`, { type: 'string', renamedFrom: Array.from({ length: 20 }, (_, j) => `o${i}x${j}`) }]));
+    const stated = [{ op: 'renameType', kind: 'entity', from: 'z', to: 'T' }];
+    const got = steps({ typeSchemas: { entity: { T: { propertySchemas: props } } } }, stated);
+    assert.equal(got.length + stated.length, internal.CONVERSION_STEPS_MAX);
+  });
+});
+
+// Review of bundle-397, finding 5: a restart takes the recorded steps of the schema it restarts toward, and leaves no stale list behind.
+describe('a run restarted toward a newer schema', () => {
+  const RUN = Object.freeze({
+    _id: 'run', toFp: 'a'.repeat(64), state: 'running', types: [{ kind: 'entity', type: 'B', done: false }],
+    steps: [{ op: 'renameType', kind: 'entity', from: 'A', to: 'B' }], stepsFromVersion: [{ op: 'renameType', kind: 'entity', from: 'A', to: 'B' }],
+    stepsRefused: [], splitDeclared: {}, sources: [{ kind: 'act', at: '2026-12-01T00:00:00.000Z' }], owed: false,
+    startedAt: '2026-12-01T00:00:00.000Z', cursor: null, counts: { stamped: 0, rewritten: 0, unconverted: 0, moved: 0, edgesRestamped: 0 }, failures: 0,
+  });
+  const restart = async (after) => {
+    const mod = await import('../../server/dist/spaces/schema-convert-run.js');
+    return mod.restartedSchemaConvertRun(structuredClone(RUN), { toFp: 'b'.repeat(64), at: '2026-12-01T01:00:00.000Z', after });
+  };
+
+  it('B renamed to C: the recorded steps become the newer schema\'s, the old one is refused as no longer recorded', async () => {
+    const next = await restart({ typeSchemas: { entity: { C: { renamedFrom: ['B', 'A'] } } } });
+    assert.deepEqual(next.stepsFromVersion, [
+      { op: 'renameType', kind: 'entity', from: 'B', to: 'C' },
+      { op: 'renameType', kind: 'entity', from: 'A', to: 'C' },
+    ]);
+    assert.deepEqual(next.steps, next.stepsFromVersion, 'the run steps are the newer recorded ones');
+    assert.deepEqual(next.stepsRefused.map(r => `${r.step.from}>${r.step.to}:${r.reason}`), ['A>B:no_longer_recorded']);
+  });
+
+  it('a schema that records no rename leaves no stepsFromVersion on the run', async () => {
+    const next = await restart({ typeSchemas: { entity: { A: {}, B: {} } } });
+    assert.equal(Object.hasOwn(next, 'stepsFromVersion'), false, 'a stale stepsFromVersion was left on the run');
+  });
 });
 
 describe('a record written under an older version, converted by them', () => {

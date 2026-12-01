@@ -297,10 +297,13 @@ export function termClashes(meta: SpaceMeta, namespaces: readonly { iri: string 
   return out;
 }
 
-/** What a property definition says, apart from its words (a description may differ between the types that share a property). */
+/**
+ * What a property definition says, apart from its words (a description may differ between the types that share a property) and its earlier
+ * names (`renamedFrom`, Q-1009: one type's copy renamed is the same property; review of bundle-397, which found a rename refused as a clash).
+ */
 const definitionOf = (def: unknown): unknown => {
   if (!def || typeof def !== 'object') return def;
-  const { description: _description, ...rest } = def as Record<string, unknown>;
+  const { description: _description, renamedFrom: _renamedFrom, ...rest } = def as Record<string, unknown>;
   return rest;
 };
 
