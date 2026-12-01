@@ -190,16 +190,21 @@ export function mapGraphNodes<T>(
    * they are usually the bulk of what a projection is being asked to remove.
    */
   projection?: NormalisedProjection,
+  /**
+   * What each edge document goes through before the diagnostics are stripped and the projection applied, as `shapeNode` is for a node: a `lang`
+   * read chooses one language of an edge's text here (`inLanguage`), so an edge answers as its endpoints do. Absent: the edge as stored.
+   */
+  shapeEdge?: (edge: TraverseHopEdge) => object,
 ): { edges: GraphHopEdge[]; node: T; paths: string[][]; _graph?: unknown[] }[] | undefined {
   if (!nodes) return undefined;
   return nodes.map(n => {
-    const children = mapGraphNodes(n._graph, shapeNode, includeDiagnostics, projection);
+    const children = mapGraphNodes(n._graph, shapeNode, includeDiagnostics, projection, shapeEdge);
     const nodeId = (n.node as { _id?: string })._id;
     return {
       // Oriented BEFORE the projection, so `direction` is an ordinary field a caller can include or exclude
       // like any other rather than an envelope key that survives everything.
       edges: n.edges.map(e => {
-        const stripped = orient(stripDiag(e, includeDiagnostics) as unknown as Record<string, unknown>, nodeId);
+        const stripped = orient(stripDiag(shapeEdge ? shapeEdge(e) : e, includeDiagnostics) as unknown as Record<string, unknown>, nodeId);
         return applyProjection(stripped, projection) as unknown as GraphHopEdge;
       }),
       // The node goes through the caller's shaping FIRST and is stripped after, so this holds whether the

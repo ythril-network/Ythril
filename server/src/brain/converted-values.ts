@@ -68,8 +68,8 @@ type ConvertibleFields = { readonly type?: unknown; readonly label?: unknown; re
 /** The op a write spreads: `$set` of the converted map, or `$unset` of the field when no quantity of the record converts. */
 export type ConvertedOp = { readonly $set: { readonly [CONVERTED]: Readonly<Record<string, number>> } } | { readonly $unset: { readonly [CONVERTED]: '' } };
 
-/** The type schema `record` is judged by: its label for an edge, its type otherwise; own keys only. */
-function typeSchemaOf(meta: SpaceMeta | undefined, kind: KnowledgeType, record: ConvertibleRecord): TypeSchema | undefined {
+/** The type schema `record` is judged by: its label for an edge, its type otherwise; own keys only. One reading, shared with `inLanguage` (`language-read.ts`). */
+export function typeSchemaOf(meta: SpaceMeta | undefined, kind: KnowledgeType, record: ConvertibleRecord): TypeSchema | undefined {
   const fields = record as ConvertibleFields;
   const name = kind === 'edge' ? fields.label : fields.type;
   const types = meta?.typeSchemas?.[kind] as Readonly<Record<string, TypeSchema>> | undefined;

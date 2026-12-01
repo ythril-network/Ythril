@@ -237,6 +237,24 @@ export function restampConvertedIfStale(spaceId: string): Promise<SpaceBackfillR
   return pass;
 }
 
+/** What a reader finds of a space's converted values: current, or owed, with the restamp for the space's current key already running when there is one. */
+export type ConvertedState = { readonly current: true } | { readonly current: false; readonly running?: Promise<SpaceBackfillResult> };
+
+/**
+ * Whether `spaceId`'s converted values are current, and when they are not, the restamp that is running for them. **It starts nothing**: the
+ * read doors (`recall`, `filter`) ask here and never reach a write (`a-read-never-writes-a-space`). A restamp is started by what makes the values
+ * stale (a meta save, `restampConvertedIfStale`; the sync cycle; a restore; the boot), so a space owed a pass with none running is answered as
+ * building and waits for the next of those. A space that is gone, or whose table cannot be read, is owed with nothing running.
+ */
+export function convertedStateOf(spaceId: string): ConvertedState {
+  const entry = getConfig().spaces.find(s => s.id === spaceId);
+  const key = liveKeyOf(entry);
+  if (key === undefined) return { current: false };
+  if (entry?.convertedKey === key) return { current: true };
+  const running = inFlight.get(spaceId);
+  return running && running.key === key ? { current: false, running: running.pass } : { current: false };
+}
+
 /** {@link owedPass}'s plan of the space as the config holds it when the walk reaches it (a space removed meanwhile owes nothing). */
 function owedPassOf(spaceId: string): Omit<SpaceBackfill<KnowledgeType>, 'step' | 'spaceId'> | undefined {
   const entry = getConfig().spaces.find(s => s.id === spaceId);

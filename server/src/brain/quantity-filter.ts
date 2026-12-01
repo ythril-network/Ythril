@@ -14,9 +14,14 @@
  *  - **A `$unit` reaching the store.** The sanitizer accepts unknown `$` operators by design; a `$unit` the rewrite does not consume would be
  *    the store's unknown-operator error. {@link readQuantityOperands} refuses a misplaced or malformed one before any read, and the rewrite
  *    consumes every one it accepts (a space where nothing marks the property contributes a clause that matches nothing).
- *  - **An answer from stale converted values.** {@link quantityPredicateFor} and {@link convertedValuesCurrent} join the space's sweep for at most
- *    {@link CONVERTED_WAIT_MS} and refuse with `503 converted_values_building` when it has not finished; a predicate naming no marked quantity
- *    never asks, so a stale marker costs nothing to the rest of the reads.
+ *  - **An answer from stale converted values.** {@link quantityPredicatesFor}, {@link quantityRecallFilters} and {@link convertedValuesCurrent} wait,
+ *    under ONE deadline of {@link CONVERTED_WAIT_MS} for every member of the call, for a restamp already running, and refuse with
+ *    `503 converted_values_building` when none runs or it has not finished: a read never starts the restamp, which writes into the space (a token
+ *    holding only `read` would cause a write). A predicate naming no marked quantity never asks, so a stale marker costs nothing to the rest of the reads.
+ *  - **A sort that mixes usual units.** {@link sortableQuantitiesOf} refuses `properties.<q>` where the marking types, or the members of a call,
+ *    disagree on the usual unit, in the filter's own words.
+ *  - **A stored number compared beside a `null` test.** A comparison with a `null` sibling converts the number and keeps the test; a sibling that is
+ *    neither is refused on a marked property.
  *
  * Runs AFTER the caller's filter was checked (`checkCallerFilter`, `resolveRecallFilter`): a caller's own `_converted` predicate is refused
  * there, by the order-only rule, while the composition here is the server's (`composedByServer`).
@@ -25,7 +30,8 @@ import { readUcum, ucumConvert, UcumRefused } from '@ythril-network/schema';
 import type { KnowledgeType, SpaceMeta } from '../config/types.js';
 import { CONVERTED } from '../sync/local-only-fields.js';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
-import { restampConvertedIfStale } from './converted-sweep.js';
+import { convertedStateOf } from './converted-sweep.js';
+import type { SpaceBackfillResult } from '../util/space-backfill-pass.js';
 import { kindOfCollection } from './converted-values.js';
 import { ConvertedValuesBuilding } from '../util/errors.js';
 import { peerText } from '../util/log.js';
@@ -56,24 +62,42 @@ function isNumericComparison(v: unknown): v is Doc {
   return isPlain(v) && Object.keys(v).length > 0 && Object.entries(v).every(([op, x]) => NUMERIC_OPS.has(op) && numericOperand(op, x));
 }
 
+/** A `null` test an operator makes beside a number: `$eq`/`$ne` with `null`, or `$in`/`$nin` over numbers and at least one `null`. */
+function nullTest(op: string, v: unknown): boolean {
+  if (op === '$eq' || op === '$ne') return v === null;
+  return (op === '$in' || op === '$nin') && Array.isArray(v) && v.includes(null) && v.every(x => x === null || isNumber(x));
+}
+
+/** A comparison on a quantity as read: the numeric part (a `null` test beside a number rides in it), the pass-through part and the unit. */
+type Comparison = { numeric: Doc; pass: Doc; unit: string | undefined };
+
 /**
- * The value of a `properties.<q>` key read as a numeric comparison: the numeric part, the pass-through part and the unit; or `undefined`
- * when it is not one (a string, a regex, `null`, a sub-document), which leaves it whole on the raw path.
+ * The value of a `properties.<q>` key read as a numeric comparison; `'mixed'` when it holds a number beside an operator that is neither a number, a
+ * `null` test nor pass-through (a stored number would be compared where the usual unit is meant); or `undefined` when it holds no number (a string,
+ * a regex, `null` alone, a sub-document), which leaves it whole on the raw path.
  */
-function readComparison(v: unknown): { numeric: Doc; pass: Doc; unit: string | undefined } | undefined {
+function readComparison(v: unknown): Comparison | 'mixed' | undefined {
   if (isNumber(v)) return { numeric: { $eq: v }, pass: {}, unit: undefined };
   if (!isPlain(v)) return undefined;
   const numeric: Doc = {};
   const pass: Doc = {};
   let unit: string | undefined;
+  let hasNumber = false;
+  let other = false;
   for (const [op, x] of Object.entries(v)) {
     if (op === UNIT && typeof x === 'string') unit = x;
-    else if (NUMERIC_OPS.has(op) && numericOperand(op, x)) numeric[op] = x;
-    else if (op === '$not' && isNumericComparison(x)) numeric[op] = x;
+    else if (NUMERIC_OPS.has(op) && numericOperand(op, x)) { numeric[op] = x; hasNumber = true; }
+    else if (NUMERIC_OPS.has(op) && nullTest(op, x)) { numeric[op] = x; hasNumber ||= Array.isArray(x) && x.some(isNumber); }
+    else if (op === '$not' && isNumericComparison(x)) { numeric[op] = x; hasNumber = true; }
     else if (PASS_THROUGH_OPS.has(op)) pass[op] = x;
-    else return undefined;
+    else {
+      // A list that holds a number beside something else ($in: [0.5, 'x']) is a number compared with a sibling that cannot be converted.
+      if (NUMERIC_OPS.has(op) && Array.isArray(x) && x.some(isNumber)) hasNumber = true;
+      other = true;
+    }
   }
-  return Object.keys(numeric).length > 0 ? { numeric, pass, unit } : undefined;
+  if (!hasNumber) return undefined;
+  return other ? 'mixed' : { numeric, pass, unit };
 }
 
 /** The refusal a misplaced `$unit` gets, with the form that works. */
@@ -108,6 +132,8 @@ export function readQuantityOperands(predicate: Doc): { ok: true } | { error: st
   const walk = (doc: unknown): string | undefined => {
     if (!isPlain(doc)) return undefined;
     for (const [key, val] of Object.entries(doc)) {
+      // A `$unit` as the KEY of a clause qualifies no number: it would reach the store as an unknown operator.
+      if (key === UNIT) return MISPLACED_UNIT;
       if (key === '$and' || key === '$or' || key === '$nor') {
         if (Array.isArray(val)) for (const clause of val) { const e = walk(clause); if (e) return e; }
         continue;
@@ -115,10 +141,12 @@ export function readQuantityOperands(predicate: Doc): { ok: true } | { error: st
       if (key.startsWith(PROPERTIES) && isPlain(val) && UNIT in val) {
         const bad = unitCodeRefusal(val[UNIT]);
         if (bad) return bad;
-        if (!readComparison(val)) {
+        const cmp = readComparison(val);
+        if (cmp === undefined) {
           return `\`$unit\` qualifies a number: '${peerText(key)}' carries it beside no numeric comparison ($eq, $ne, $gt, $gte, $lt, $lte, $in, $nin, `
             + 'or $not over one of those). ' + MISPLACED_UNIT;
         }
+        if (cmp === 'mixed') return `\`$unit\` qualifies a number: '${peerText(key)}' holds a number beside an operator that is no numeric comparison or null test. ` + MISPLACED_UNIT;
         const nested = refuseNestedUnit(Object.fromEntries(Object.entries(val).filter(([k]) => k !== UNIT)));
         if (nested) return nested;
         continue;
@@ -150,17 +178,23 @@ function marksOf(meta: SpaceMeta | undefined, kind: KnowledgeType | undefined): 
 /** The operand converted from `unit` to `to`, through the one converter (`ucumConvert`); throws `UcumRefused` for units that do not compare. */
 function convertOps(numeric: Doc, unit: string | undefined, to: string): Doc {
   if (unit === undefined) return numeric;
-  const one = (x: number) => ucumConvert(x, unit, to);
+  // A `null` (a null test beside a number) has no unit and is kept as it is.
+  const one = (x: number | null) => (x === null ? null : ucumConvert(x, unit, to));
   const out: Doc = {};
   for (const [op, x] of Object.entries(numeric)) {
     if (op === '$not') out[op] = convertOps(x as Doc, unit, to);
-    else out[op] = Array.isArray(x) ? (x as number[]).map(one) : one(x as number);
+    else out[op] = Array.isArray(x) ? (x as (number | null)[]).map(one) : one(x as number | null);
   }
   return out;
 }
 
-/** Thrown inside the walk and answered as the caller's refusal. */
-class QuantityRefusal extends Error {}
+/** A caller's quantity ask refused: thrown inside the walk and by the composers, answered by the doors as the caller's error. */
+export class QuantityRefusal extends Error {}
+
+/** `weight is a quantity in kg (Parcel) and in g (Bead)`: the types' usual units, in the words the filter and the sort refuse with. */
+function quantityInUnits(property: string, pairs: Iterable<readonly [type: string, unit: string]>): string {
+  return `${peerText(property)} is a quantity in ${[...pairs].map(([type, unit]) => `${peerText(unit)} (${peerText(type)})`).join(' and in ')}`;
+}
 
 /** What a predicate means once its quantities are rewritten: the predicate, and the properties a `$unit` named that no type of the kind marks. */
 export type QuantityPredicate = { predicate: Doc; unmarked: string[] } | { error: string };
@@ -181,6 +215,12 @@ export function quantityPredicate(meta: SpaceMeta | undefined, kind: KnowledgeTy
     const cmp = readComparison(val);
     if (!cmp) return undefined;
     const byType = marks.get(property);
+    if (cmp === 'mixed') {
+      if (!byType || byType.size === 0) return undefined;
+      throw new QuantityRefusal(`${peerText(property)} is a quantity: its comparison holds a number beside an operator that is neither a numeric `
+        + 'comparison nor a null test, and a stored number would be compared where its usual unit is meant. Compare it with $eq, $ne, $gt, $gte, $lt, $lte, '
+        + '$in, $nin or $not over those, with a null test beside them ($ne: null, $in: [0.5, null]), and $exists or $type.');
+    }
     if (!byType || byType.size === 0) {
       if (cmp.unit === undefined) return undefined;
       unmarked.add(property);
@@ -192,8 +232,7 @@ export function quantityPredicate(meta: SpaceMeta | undefined, kind: KnowledgeTy
       if (types) types.push(type); else byUnit.set(unit, [type]);
     }
     if (cmp.unit === undefined && byUnit.size > 1) {
-      const which = [...byType].map(([type, unit]) => `${peerText(unit)} (${peerText(type)})`).join(' and in ');
-      throw new QuantityRefusal(`${peerText(property)} is a quantity in ${which}; say which unit the number is in with `
+      throw new QuantityRefusal(`${quantityInUnits(property, byType)}; say which unit the number is in with `
         + '`$unit` (Mongo form) or `unit` (operator form).');
     }
     const passOf = (): Doc => (Object.keys(cmp.pass).length > 0 ? { [key]: cmp.pass } : {});
@@ -253,30 +292,30 @@ export function quantityPredicate(meta: SpaceMeta | undefined, kind: KnowledgeTy
 }
 
 /**
- * Wait until `spaceId`'s converted values are current: start or join its single-flight sweep and wait at most {@link CONVERTED_WAIT_MS}.
- * @throws ConvertedValuesBuilding when the sweep has not finished in time, or could not: a read never answers from stale values.
+ * Wait until the converted values of `spaceIds` are current, one deadline over all of them: a space owed a restamp that is RUNNING is waited for
+ * (the passes run side by side, so the call waits once, at most {@link CONVERTED_WAIT_MS}); a space owed one with none running is answered at once.
+ * **It never starts a restamp** (`convertedStateOf`): a read that could would let a token holding only `read` cause a write into the space.
+ * @throws ConvertedValuesBuilding when a space has no restamp running, or one has not finished in time: a read never answers from stale values.
  */
-export async function convertedValuesCurrent(spaceId: string): Promise<void> {
+export async function convertedValuesCurrent(spaceIds: Iterable<string>): Promise<void> {
+  const owed = new Map<string, Promise<SpaceBackfillResult>>();
+  for (const id of spaceIds) {
+    const state = convertedStateOf(id);
+    if (state.current) continue;
+    if (!state.running) throw new ConvertedValuesBuilding(id);
+    owed.set(id, state.running);
+  }
+  if (owed.size === 0) return;
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), CONVERTED_WAIT_MS); });
   try {
-    const done = await Promise.race([restampConvertedIfStale(spaceId), late]);
-    if (!done?.finished) throw new ConvertedValuesBuilding(spaceId);
+    const done = await Promise.race([Promise.all(owed.values()), late]);
+    const ids = [...owed.keys()];
+    const unfinished = done === undefined ? ids[0] : ids.find((_, i) => !done[i]!.finished);
+    if (unfinished !== undefined) throw new ConvertedValuesBuilding(unfinished);
   } finally {
     clearTimeout(timer);
   }
-}
-
-/**
- * The predicate one member of a call reads with, for the records of `collection` (a brain collection part: `entities`, `edges`, ...): the
- * rewrite under that member's own marks, after the staleness gate when the predicate names a marked quantity there. The forgettable part
- * (the gate) is inside, so no door can compose a rewritten predicate without it.
- */
-export async function quantityPredicateFor(spaceId: string, collection: string, predicate: Doc): Promise<{ predicate: Doc; unmarked: string[] }> {
-  const r = quantityPredicate(getSpaceMeta(spaceId), kindOfCollection(collection), predicate);
-  if ('error' in r) throw new QuantityRefusalError(r.error);
-  if (r.predicate !== predicate && containsConverted(r.predicate)) await convertedValuesCurrent(spaceId);
-  return r;
 }
 
 /** Whether a rewritten predicate reads `_converted` anywhere (an all-unmarked rewrite matches nothing and needs no gate). */
@@ -286,25 +325,71 @@ function containsConverted(doc: unknown): boolean {
   return Object.entries(doc).some(([k, v]) => k.startsWith(`${CONVERTED}.`) || containsConverted(v));
 }
 
-/** A caller's quantity ask refused: the door answers it as the caller's error. */
-export class QuantityRefusalError extends Error {}
-
 /** The sentence for a `$unit` on a property no member of the call marks: a typo is a refusal, not an empty page. */
-export function unmarkedUnitRefusal(properties: Iterable<string>): string {
+function unmarkedUnitRefusal(properties: Iterable<string>): string {
   const names = [...new Set(properties)].map(p => peerText(p));
   return `${names.join(', ')} ${names.length === 1 ? 'is' : 'are'} not a quantity in any space this call reads; \`$unit\` applies to a property `
     + 'a type marks as a quantity.';
 }
 
+/** Refuse the properties a `$unit` named that none of `total` members' kinds marks (`unmarkedIn`: property → how many members' kinds did not). */
+function refuseUnmarkedEverywhere(unmarkedIn: ReadonlyMap<string, number>, total: number): void {
+  const unmarked = [...unmarkedIn].filter(([, n]) => n === total).map(([p]) => p);
+  if (unmarked.length > 0) throw new QuantityRefusal(unmarkedUnitRefusal(unmarked));
+}
+
 /**
- * The quantities `collection`'s records can be sorted by in the spaces of a call: every property some type of its kind marks in some member.
- * A member that does not mark it contributes records without the key, which sort last.
+ * The predicate each member of a call reads with, for the records of `collection` (a brain collection part: `entities`, `edges`, ...): the
+ * rewrite under that member's own marks, then ONE staleness gate over every member the answer reads converted values of (a predicate that names a
+ * marked quantity there, or a sort by `sortQuantity` where it is marked). The forgettable parts (the gate and the refusal of a `$unit` no member
+ * marks) are inside, so no door can compose a rewritten predicate without them.
  */
-export function quantitySortables(spaceIds: readonly string[], collection: string): Set<string> {
+export async function quantityPredicatesFor(spaceIds: readonly string[], collection: string, predicate: Doc, sortQuantity?: string):
+  Promise<ReadonlyMap<string, Doc>> {
   const kind = kindOfCollection(collection);
-  const out = new Set<string>();
-  for (const id of spaceIds) for (const property of marksOf(getSpaceMeta(id), kind).keys()) out.add(property);
+  const out = new Map<string, Doc>();
+  const unmarkedIn = new Map<string, number>();
+  const gated: string[] = [];
+  for (const id of spaceIds) {
+    const meta = getSpaceMeta(id);
+    const r = quantityPredicate(meta, kind, predicate);
+    if ('error' in r) throw new QuantityRefusal(r.error);
+    out.set(id, r.predicate);
+    for (const p of r.unmarked) unmarkedIn.set(p, (unmarkedIn.get(p) ?? 0) + 1);
+    if ((r.predicate !== predicate && containsConverted(r.predicate)) || (sortQuantity !== undefined && marksOf(meta, kind).has(sortQuantity))) gated.push(id);
+  }
+  refuseUnmarkedEverywhere(unmarkedIn, spaceIds.length);
+  await convertedValuesCurrent(gated);
   return out;
+}
+
+/**
+ * The quantities of `kind` that can be sorted by across `metas` (one per member of a call), each mapped to `null`, or to the refusal sentence
+ * when the marking types disagree on the usual unit, across the types of one space or across the members: `_converted` holds each record's value
+ * in ITS type's usual unit, so 0.7 kg and 600 g would be ordered as 0.7 and 600. The filter refuses the same ambiguity in the same words.
+ */
+export function sortableQuantitiesOf(metas: Iterable<SpaceMeta | undefined>, kind: KnowledgeType | undefined): ReadonlyMap<string, string | null> {
+  const seen = new Map<string, Map<string, readonly [type: string, unit: string]>>();
+  for (const meta of metas) {
+    for (const [property, byType] of marksOf(meta, kind)) {
+      let pairs = seen.get(property);
+      if (!pairs) { pairs = new Map(); seen.set(property, pairs); }
+      for (const [type, unit] of byType) pairs.set(`${unit}\u0000${type}`, [type, unit]);
+    }
+  }
+  const out = new Map<string, string | null>();
+  for (const [property, pairs] of seen) {
+    const disagree = new Set([...pairs.values()].map(([, unit]) => unit)).size > 1;
+    out.set(property, disagree
+      ? `${quantityInUnits(property, pairs.values())}, so its values do not order together; sort by a property every type marks in one usual unit.`
+      : null);
+  }
+  return out;
+}
+
+/** {@link sortableQuantitiesOf} for the spaces of a call and a brain collection part: what `parseSortParam` admits as `properties.<q>`. */
+export function quantitySortables(spaceIds: readonly string[], collection: string): ReadonlyMap<string, string | null> {
+  return sortableQuantitiesOf(spaceIds.map(id => getSpaceMeta(id)), kindOfCollection(collection));
 }
 
 /**
@@ -317,9 +402,10 @@ export async function quantityRecallFilters(filter: FilterExpression | RawMongoF
   if (!filter) return filter;
   const mongo = isRawFilter(filter) ? rawFilterFor(filter, undefined) : buildMongoFilter(filter as FilterExpression);
   const operands = readQuantityOperands(mongo);
-  if ('error' in operands) throw new QuantityRefusalError(operands.error);
+  if ('error' in operands) throw new QuantityRefusal(operands.error);
   const perSpace = new Map<string, RecallFilter | undefined>();
   const unmarkedIn = new Map<string, number>();
+  const gated: string[] = [];
   let pairs = 0;
   let changed = false;
   for (const id of spaceIds) {
@@ -329,22 +415,17 @@ export async function quantityRecallFilters(filter: FilterExpression | RawMongoF
     for (const kind of RECORD_TYPES) {
       pairs++;
       const r = quantityPredicate(meta, kind === 'file' ? undefined : kind, mongo);
-      if ('error' in r) throw new QuantityRefusalError(r.error);
+      if ('error' in r) throw new QuantityRefusal(r.error);
       for (const p of r.unmarked) unmarkedIn.set(p, (unmarkedIn.get(p) ?? 0) + 1);
       if (r.predicate === mongo) continue;
       byKind[kind] = r.predicate;
       changed = true;
       reads ||= containsConverted(r.predicate);
     }
-    if (reads) await convertedValuesCurrent(id);
+    if (reads) gated.push(id);
     perSpace.set(id, Object.keys(byKind).length > 0 ? { __raw: mongo, __byKind: byKind } : filter);
   }
-  const unmarked = [...unmarkedIn].filter(([, n]) => n === pairs).map(([p]) => p);
-  if (unmarked.length > 0) throw new QuantityRefusalError(unmarkedUnitRefusal(unmarked));
+  refuseUnmarkedEverywhere(unmarkedIn, pairs);
+  await convertedValuesCurrent(gated);
   return changed ? perSpace : filter;
-}
-
-/** Whether `spaceId` marks `property` on some type of `collection`'s kind: the members a quantity sort must gate on. */
-export function marksQuantity(spaceId: string, collection: string, property: string): boolean {
-  return marksOf(getSpaceMeta(spaceId), kindOfCollection(collection)).has(property);
 }

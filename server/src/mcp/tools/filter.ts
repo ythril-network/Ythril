@@ -41,8 +41,8 @@ import { SCHEMA_VERSION_FILTER_SCHEMA, readSchemaVersionAsk } from '../../brain/
 import { schemaVersionResolver, schemaVersionEcho } from '../../brain/schema-version-filter.js';
 import { networkIdsSharedWithCaller } from '../../networks/network-spaces.js';
 import { andPredicates } from '../../db/and-predicates.js';
-import { readQuantityOperands, quantityPredicateFor, quantitySortables, marksQuantity, convertedValuesCurrent, unmarkedUnitRefusal } from '../../brain/quantity-filter.js';
-import { LANG_SCHEMA, readLangAsk, projectionForLanguageRead } from '../../brain/language-read.js';
+import { readQuantityOperands, quantityPredicatesFor, quantitySortables } from '../../brain/quantity-filter.js';
+import { LANG_SCHEMA, langOf, projectionForLanguageRead } from '../../brain/language-read.js';
 import { kindOfCollection } from '../../brain/converted-values.js';
 import { getSpaceMeta } from '../../spaces/schema-validation.js';
 
@@ -180,8 +180,7 @@ export const queryTool: ToolHandler = {
     // A `$unit` is checked before any read: a string the converter reads, beside a numeric comparison, on a property key (Q-996).
     const operands = readQuantityOperands(filter);
     if ('error' in operands) throw new Error(operands.error);
-    const langAsk = readLangAsk(a);
-    if ('error' in langAsk) throw new Error(langAsk.error);
+    const lang = langOf(a);
     // The same parser the REST door calls, so the two cannot disagree about a value neither can use.
     const paging = parseQueryPaging({ limit: a['limit'], skip: a['skip'] });
     if ('error' in paging) throw new Error(paging.error);
@@ -210,16 +209,7 @@ export const queryTool: ToolHandler = {
     const sortQuantity = sortParse.sort?.quantity;
     // Each member's predicate with its quantities rewritten under ITS marks (Q-996), resolved before any read so a refusal or the
     // `converted_values_building` 503 comes first; a member a quantity sort reads by its converted values passes the same staleness gate.
-    const quantityOf = new Map<string, Record<string, unknown>>();
-    const unmarkedEverywhere = new Map<string, number>();
-    for (const mid of members) {
-      const q = await quantityPredicateFor(mid, coll, filter);
-      quantityOf.set(mid, q.predicate);
-      for (const p of q.unmarked) unmarkedEverywhere.set(p, (unmarkedEverywhere.get(p) ?? 0) + 1);
-      if (sortQuantity && marksQuantity(mid, coll, sortQuantity)) await convertedValuesCurrent(mid);
-    }
-    const unmarked = [...unmarkedEverywhere].filter(([, n]) => n === members.length).map(([p]) => p);
-    if (unmarked.length > 0) throw new Error(unmarkedUnitRefusal(unmarked));
+    const quantityOf = await quantityPredicatesFor(members, coll, filter, sortQuantity);
 
     /*
      * THE NAME CONVENIENCES, and they are a JOIN rather than part of the predicate.
@@ -307,7 +297,7 @@ export const queryTool: ToolHandler = {
     // A merge across members orders the rows it READ, so it reads the order keys and `_id` whatever the projection says,
     // and takes them off again before anything else sees the page (`Q-446` R8). One member needs no merge and reads as asked.
     // A `lang` reply reads `properties` whole and its type key, and projects after choosing (Q-998); without `lang` the read is as asked.
-    const langRead = langAsk.ask ? projectionForLanguageRead(projection, kindOfCollection(coll) ?? coll) : undefined;
+    const langRead = lang ? projectionForLanguageRead(projection, kindOfCollection(coll) ?? coll) : undefined;
     const readProjection = langRead ? langRead.read : projection;
     const merge = members.length > 1
       ? projectionForOrderedMerge(readProjection, Object.keys(order))
@@ -333,7 +323,7 @@ export const queryTool: ToolHandler = {
      * A NAMED space resolves to itself or to a personal view's members; an omitted one is every space this connection can reach,
      * which is the same list the page was read from.
      */
-    const chosen = langRead ? page.rows.map(r => langRead.finish(r, getSpaceMeta(String(r['spaceId'])), langAsk.ask)) : page.rows;
+    const chosen = langRead ? page.rows.map(r => langRead.finish(r, getSpaceMeta(String(r['spaceId'])), lang)) : page.rows;
     const decorated = await decoratePage(coll, ctx.callSpaces[0] ?? members[0] ?? '', chosen,
       async read => (await Promise.all(members.map(read))).flat(),
       { deriveStatus: a['deriveStatus'] === true });

@@ -103,8 +103,11 @@ export function parseSortParam(
    * sort instead of crashing on one.
    */
   allowed: ReadonlySet<string> | undefined,
-  /** The quantities the call can sort by (`quantitySortables`, `brain/quantity-filter.ts`): `properties.<q>` orders by `_converted.<q>`. */
-  quantities?: ReadonlySet<string>,
+  /**
+   * The quantities the call can order by (`quantitySortables`, `brain/quantity-filter.ts`): `properties.<q>` orders by `_converted.<q>`. Each maps
+   * to `null`, or to the sentence it is refused with when its marking types disagree on the usual unit (the order would mix kg and g).
+   */
+  quantities?: ReadonlyMap<string, string | null>,
 ): SortParse {
   if (rawField === undefined || rawField === '') return { sort: undefined };
   if (!allowed) {
@@ -115,8 +118,9 @@ export function parseSortParam(
   }
   const quantity = rawField.startsWith('properties.') && quantities?.has(rawField.slice('properties.'.length))
     ? rawField.slice('properties.'.length) : undefined;
+  if (quantity !== undefined && quantities?.get(quantity)) return { error: quantities.get(quantity)! };
   if (!allowed.has(rawField) && quantity === undefined) {
-    const sortable = [...allowed, ...[...(quantities ?? [])].map(q => `properties.${q}`)];
+    const sortable = [...allowed, ...[...(quantities ?? [])].filter(([, refusal]) => !refusal).map(([q]) => `properties.${q}`)];
     return { error: `Cannot sort by '${rawField}'. Sortable fields: ${sortable.join(', ')}` };
   }
   const dir = parseDir(rawDir);

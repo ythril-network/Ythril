@@ -46,6 +46,8 @@ export function readPath(doc, path) {
 }
 
 const present = (v) => v !== undefined && v !== null;
+/** A missing value as the equality operators read it: `null`. */
+const nullable = (v) => (v === undefined ? null : v);
 const list = (op, operand) => {
   if (!Array.isArray(operand)) throw new UnsupportedFilterError(`${op} needs a list`);
   return operand;
@@ -65,14 +67,15 @@ const BSON_TYPE_ALIASES = {
 
 /** Per-field operators: `(value, operand) => boolean`. */
 const FIELD_OPERATORS = {
-  $eq: (v, x) => v === x,
-  $ne: (v, x) => v !== x,
+  // A missing field equals `null` in `$eq`, `$ne`, `$in` and `$nin`, as in MongoDB (`{$ne: null}` is "the field holds a value").
+  $eq: (v, x) => nullable(v) === x,
+  $ne: (v, x) => nullable(v) !== x,
   $gt: (v, x) => present(v) && v > x,
   $gte: (v, x) => present(v) && v >= x,
   $lt: (v, x) => present(v) && v < x,
   $lte: (v, x) => present(v) && v <= x,
-  $in: (v, x) => list('$in', x).includes(v),
-  $nin: (v, x) => !list('$nin', x).includes(v),
+  $in: (v, x) => list('$in', x).includes(nullable(v)),
+  $nin: (v, x) => !list('$nin', x).includes(nullable(v)),
   $exists: (v, x) => (v !== undefined) === Boolean(x),
   // The negation of an operator object, matching a missing value as MongoDB does.
   $not: (v, x) => {

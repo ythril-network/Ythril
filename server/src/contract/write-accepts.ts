@@ -38,7 +38,7 @@ import * as linkTools from '../mcp/tools/link.js';
 import * as fileTools from '../mcp/tools/file.js';
 import * as bulkTools from '../mcp/tools/bulk.js';
 import type { ToolHandler, ToolSchemas } from '../mcp/tools/types.js';
-import { retiredWriteFieldError, retiredWriteFieldHint } from '../brain/retired-write-fields.js';
+import { retiredWriteField, retiredWriteFieldHint } from '../brain/retired-write-fields.js';
 import { unknownWriteFieldsMode } from '../spaces/spaces.js';
 import { findSpace } from '../spaces/space-lookup.js';
 import { NAME_QUOTED, REFUSAL_NAMES_MAX, peerText, unrecognizedKeysIssue, type ParseRefusalIssue } from '../util/log.js';
@@ -291,6 +291,8 @@ function editDistanceWithin(a: string, b: string, max: number): number {
 /** What the judge refuses a write with: the body a REST door sends as its 400 and an MCP door carries as `structuredContent`. */
 export interface UnknownFieldRefusal {
   error: string;
+  /** Only for a name whose refusal has a code of its own (`languages`: `languages_not_stored`); a retired name's refusal has none. */
+  code?: string;
   /** Only when the refusal is the unknown keys' (not a retired name's): `[{ code: 'unrecognized_keys', path: [], keys }]`, bounded like every refusal. */
   issues?: ParseRefusalIssue[];
   /** The unknown-field rows, without a received value. Absent when the body carried no unknown key (a retired name alone). */
@@ -323,7 +325,8 @@ export function answerUnknownWriteFields(body: unknown, operation: string, targe
   const accepted = acceptedOf(operation);
   if (!isPlainObject(body)) return { unknown: [], unknownTotal: 0, rows: [], refused: false };
 
-  const retired = retiredWriteFieldError(body);
+  const retiredField = retiredWriteField(body);
+  const retired = retiredField?.message ?? null;
   const names = unknownKeysOf(body, accepted.keys);
   const mode: UnknownWriteFieldAnswer = unknownWriteFieldsMode(targetSpaceId === undefined ? undefined : findSpace(targetSpaceId));
   const unknownRefused = names.length > 0 && mode === 'refuse';
@@ -339,7 +342,7 @@ export function answerUnknownWriteFields(body: unknown, operation: string, targe
 
   const answer: UnknownFieldAnswer = { unknown: cut, unknownTotal: names.length, rows, refused };
   if (retired !== null) {
-    answer.refusal = { error: retired, ...(rows.length > 0 ? { warnings: rows } : {}) };
+    answer.refusal = { error: retired, ...(retiredField?.code ? { code: retiredField.code } : {}), ...(rows.length > 0 ? { warnings: rows } : {}) };
   } else if (unknownRefused) {
     const built = unrecognizedKeysIssue(names);
     answer.refusal = { error: built.reason, issues: [built.issue], warnings: rows };

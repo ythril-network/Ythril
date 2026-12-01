@@ -18,7 +18,7 @@ import { resolveMetaRefs, getSpaceMeta } from '../../spaces/schema-validation.js
 import { parseRecordSuppression } from '../../brain/suppress-embeddings.js';
 import { parseRecordSuperseded } from '../../brain/record-flag.js';
 import { withTraverseBodies } from '../../brain/traverse-bodies.js';
-import { LANG_SCHEMA, readLangAsk } from '../../brain/language-read.js';
+import { LANG_SCHEMA, langOf } from '../../brain/language-read.js';
 import { normaliseProjection } from '../../brain/projection.js';
 import { pageTraversal } from '../../brain/traverse-page.js';
 import { defaultBudgetChars, carriagesFor } from '../../brain/result-budget.js';
@@ -381,16 +381,16 @@ export const graph_traverseTool: ToolHandler = {
     const limit = typeof a['limit'] === 'number' ? Math.min(Math.max(1, a['limit']), 1000) : 100;
 
     const memberIds = readSpacesOfCall(ctx, callSpace);
+    // One language per marked property (Q-998), read before the walk: a `lang` that cannot be read is refused without reading the space.
+    const lang = langOf(a);
     // Same default and same opt-out as REST — a rule that reaches one door and not the other is the defect
     // four brain-API fixes were about.
     const result = await traverseGraph(memberIds, startId, direction, edgeLabels, maxDepth, limit,
       a['includeChrono'] !== false, a['includeMemories'] === true, a['includeFiles'] === true,
       a['includeEdges'] !== false);
-    // One language per marked property (Q-998): the bodies are read and chosen even without a projection.
-    const langAsk = readLangAsk(a);
-    if ('error' in langAsk) throw new Error(langAsk.error);
+    // The bodies are read and chosen in `lang` even without a projection.
     const bodies = await withTraverseBodies(memberIds, result,
-      normaliseProjection(a['projection'] as Record<string, unknown> | undefined), a['includeDiagnostics'] === true, langAsk.ask);
+      normaliseProjection(a['projection'] as Record<string, unknown> | undefined), a['includeDiagnostics'] === true, lang);
     // Q-132: whole nodes in hop order under the byte budget, the same function the REST route pages through.
     const paged = await pageTraversal(bodies, a, {
       budgetChars: defaultBudgetChars(ctx.transport),

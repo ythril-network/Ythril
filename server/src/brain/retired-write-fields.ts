@@ -26,6 +26,8 @@
  * wrote the old name.
  */
 
+import { LANGUAGES_NOT_STORED } from '../util/errors.js';
+
 /**
  * One retirement: the name that replaced it, and the whole sentence a caller sees.
  *
@@ -40,6 +42,8 @@ export interface RetiredWriteField {
   replacement: string;
   /** What the caller is told. Names both the retired field and the replacement, and says why. */
   message: string;
+  /** The `code` a REST door's 400 carries beside the sentence, for a name whose refusal is one a client acts on; absent for the older retirements. */
+  code?: string;
 }
 
 /** Retired input field → what to send instead. */
@@ -108,8 +112,9 @@ export const RETIRED_SPACE_FIELDS: Readonly<Record<string, RetiredWriteField>> =
  * Fields a REPLY carries and no write stores (Q-998): refused by name in every unknown-field mode, through the same two readers, so a
  * read-modify-write that sends a `lang` reply back cannot store what the read reported.
  */
-export const REPLY_ONLY_FIELDS: Readonly<Record<string, RetiredWriteField>> = Object.freeze({
+const REPLY_ONLY_FIELDS: Readonly<Record<string, RetiredWriteField>> = Object.freeze({
   languages: {
+    code: LANGUAGES_NOT_STORED,
     replacement: 'properties',
     message: '`languages` is what a `lang` read reports and is never stored; write each language as a property key `<property>@<tag>` '
       + 'under `properties`.',
@@ -132,22 +137,23 @@ export function retiredAddressingQueryError(query: unknown): string | null {
   return null;
 }
 
-/** Why this body cannot be honoured because of a retired field name, or `null`. */
-export function retiredWriteFieldError(body: unknown): string | null {
+/** The first retired (or reply-only) field name `body` carries: its sentence and, for a name that has one, its refusal code. `null` when it carries none. */
+export function retiredWriteField(body: unknown): RetiredWriteField | null {
   if (!body || typeof body !== 'object') return null;
   const bag = body as Record<string, unknown>;
   // OWN keys, both ways (R6-11): a caller's name is looked up in the table, and the table's names are looked up in the body, by
   // `hasOwn` — `in` and a bare index would also answer for what `Object.prototype` carries (`constructor`, `__proto__`, `toString`).
-  for (const name of Object.keys(RETIRED_WRITE_FIELDS)) {
-    if (Object.hasOwn(bag, name)) return RETIRED_WRITE_FIELDS[name]!.message;
-  }
-  for (const name of Object.keys(RETIRED_ADDRESSING_FIELDS)) {
-    if (Object.hasOwn(bag, name)) return RETIRED_ADDRESSING_FIELDS[name]!.message;
-  }
-  for (const name of Object.keys(REPLY_ONLY_FIELDS)) {
-    if (Object.hasOwn(bag, name)) return REPLY_ONLY_FIELDS[name]!.message;
+  for (const table of [RETIRED_WRITE_FIELDS, RETIRED_ADDRESSING_FIELDS, REPLY_ONLY_FIELDS]) {
+    for (const name of Object.keys(table)) {
+      if (Object.hasOwn(bag, name)) return table[name]!;
+    }
   }
   return null;
+}
+
+/** Why this body cannot be honoured because of a retired field name, or `null`. */
+export function retiredWriteFieldError(body: unknown): string | null {
+  return retiredWriteField(body)?.message ?? null;
 }
 
 /**

@@ -350,6 +350,30 @@ export async function readWithinBound<T>(docs: AsyncIterable<T>, budget: { chars
   return { rows, cut: false };
 }
 
+/**
+ * Milliseconds of a call's deadline that are left when `now`: the budget less what was spent since `startedAt`, at least 1 (the store reads a
+ * `maxTimeMS` of 0 as no bound at all, so a spent deadline is sent as the shortest one there is).
+ */
+export function remainingMs(startedAt: number, budgetMs: number, now: number = Date.now()): number {
+  return Math.max(1, budgetMs - (now - startedAt));
+}
+
+/** Whether the second segment of a missing-last read needs the size of the first: only a page that began past it (it took nothing from it, and skipped some). */
+export function secondSegmentNeedsCount(p: { skip: number; taken: number }): boolean {
+  return p.taken === 0 && p.skip > 0;
+}
+
+/**
+ * Where the records without the sort key are read from, after the first segment (the records holding it) answered `taken` rows for a page of
+ * `take` rows from `skip`; `undefined` when the page is full. A page that began inside the first segment skips nothing of the second; one that
+ * began past it skips what is left of its skip after the `present` rows that hold the key ({@link secondSegmentNeedsCount} says when `present` is read).
+ * Pure, so the arithmetic that decides where a page across the boundary resumes is tested over every row of its table.
+ */
+export function planSecondSegment(p: { skip: number; take: number; taken: number; present?: number }): { skip: number; take: number } | undefined {
+  if (p.taken >= p.take) return undefined;
+  return { skip: secondSegmentNeedsCount(p) ? Math.max(0, p.skip - (p.present ?? 0)) : 0, take: p.take - p.taken };
+}
+
 export async function queryBrain(
   spaceId: string,
   collectionName: BrainCollection,
@@ -387,11 +411,14 @@ export async function queryBrain(
   // A feed marker is no record of a file, so this door never serves one (`withoutFeedMarkersIfFiles`); the audit rows soft delete keeps it still serves.
   const safeFilter = withoutFeedMarkersIfFiles(collectionName, filter as Record<string, never>) as Record<string, never>;
   const safeMaxTime = Math.min(maxTimeMS, 10_000);
+  // One deadline for every read of the call (the first segment, the count of it, the second segment): each takes what is left of it.
+  const startedAt = Date.now();
+  const timeLeft = () => remainingMs(startedAt, safeMaxTime);
   const collName = `${spaceId}_${collectionName}`;
   const find = (predicate: Record<string, never>, rowsToSkip: number, rowsToTake: number) => col(collName)
     // The deadline is an option of the read, not a call on its cursor: a scope's bound lowers only a `maxTimeMS` it can
     // see in the options, and the driver drops a chained one when it applies an injected `timeoutMS` (Q-358).
-    .find(predicate, { maxTimeMS: safeMaxTime })
+    .find(predicate, { maxTimeMS: timeLeft() })
     // Deterministic landing order by default (`LANDING_ORDER`: what landed here most recently first), which keeps recent arrivals and writes visible
     // under the default limit even when historical datasets grow large. Every order ends in `_id`, so it is total and pageable.
     .sort(sort)
@@ -427,13 +454,13 @@ export async function queryBrain(
       const present = { $and: [safeFilter, { [primary]: { $ne: null } }] } as unknown as Record<string, never>;
       let taken = 0;
       for await (const doc of find(present, rowsToSkip, rowsToTake)) { taken++; yield doc; }
-      if (taken >= rowsToTake) return;
-      // A page that began inside the first segment skips nothing of the second; one that began past it skips what is left after that segment.
-      const left = taken > 0 || rowsToSkip === 0 ? 0
-        : Math.max(0, rowsToSkip - await col(collName).countDocuments(present, { maxTimeMS: safeMaxTime }));
+      const presentRows = secondSegmentNeedsCount({ skip: rowsToSkip, taken })
+        ? await col(collName).countDocuments(present, { maxTimeMS: timeLeft() }) : 0;
+      const second = planSecondSegment({ skip: rowsToSkip, take: rowsToTake, taken, present: presentRows });
+      if (!second) return;
       // The same order: every row of this segment lacks the primary key, so it orders by the keys after it (`_id` at least).
       const absent = { $and: [safeFilter, { [primary]: null }] } as unknown as Record<string, never>;
-      yield* find(absent, left, rowsToTake - taken);
+      yield* find(absent, second.skip, second.take);
     })();
   if (!read) {
     const all: Record<string, unknown>[] = [];

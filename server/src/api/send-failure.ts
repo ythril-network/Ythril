@@ -121,7 +121,7 @@ export function sendCaughtFailure(res: express.Response, where: string, err: unk
   // A read of schema versions over a collection that lists no stamp index yet, or a pass past its deadline: the 503 the tool door answers
   // too (`schema_index_building`, `schema_versions_busy`).
   const building = readNotReadyAnswer(err);
-  if (building) { res.status(building.status).json(building.body); return; }
+  if (building) { sendRetryAfter(res, building.retryAfterSeconds); res.status(building.status).json(building.body); return; }
   const stamp = writeRefusalAnswer(err, 'update');
   // And an edit, a file's included (the upload doors and the file-meta PATCH), that missed the row's version on every attempt: the 409 `write_race_lost`
   // the record routes and MCP answer (bundle-378, Q-976), never the 500 below.
