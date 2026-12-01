@@ -47,6 +47,13 @@ const B = 'q996b';
 const kg = { type: 'number', carries: { kind: 'quantity', unit: 'kg' } };
 const g = { type: 'number', carries: { kind: 'quantity', unit: 'g' } };
 const META_A = { validationMode: 'warn', typeSchemas: { entity: { Parcel: { propertySchemas: { weight: kg } }, Note: { propertySchemas: {} } } } };
+const C = 'q996c';
+const META_C = { validationMode: 'warn', typeSchemas: { entity: { Parcel: { propertySchemas: { weight: kg } } } } };
+/** A caller that reaches only `spaces`: a read with no `space` then has exactly those members. */
+const rightsOver = (...spaces) => ({
+  instanceAdmin: false, createSpaces: false, floor: null,
+  perSpace: Object.fromEntries(spaces.map(s => [s, { knowledge: 'read', files: 'none', schema: 'none', dataQuality: 'none', networks: 'none' }])),
+});
 const META_B = { validationMode: 'warn', typeSchemas: { entity: { Parcel: { propertySchemas: { weight: kg } }, Bead: { propertySchemas: { weight: g } } } } };
 
 /** A constant vector: every record and query is equally near, so a recall's answer is decided by its filter alone. */
@@ -70,8 +77,8 @@ let door, embedder, getConfig;
 const ids = {};
 
 /** One call on one door: `{ status, failed, error, body }` with `body` the structured answer. */
-async function ask(transport, tool, args) {
-  const r = await door.call(tool, args, { transport });
+async function ask(transport, tool, args, rights) {
+  const r = await door.call(tool, args, { transport, ...(rights ? { rights } : {}) });
   const failed = r.result.isError === true;
   return { status: r.status, failed, error: failed ? r.text : '', body: r.structured ?? (failed ? {} : JSON.parse(r.text)) };
 }
@@ -95,10 +102,12 @@ describe('a quantity filter and sort compare in the usual unit (Q-996, Q-997)', 
     door = await openToolDoor({ suite: 'q996qty', spaces: [
       { id: A, label: A, folders: [], meta: META_A },
       { id: B, label: B, folders: [], meta: META_B },
+      { id: C, label: C, folders: [], meta: META_C },
     ] });
     ({ getConfig } = await import('../../server/dist/config/loader.js'));
+    const sweep = await import('../../server/dist/brain/converted-sweep.js');
     const presence = await import('../../server/dist/spaces/search-index-presence.js');
-    for (const s of [A, B]) await presence.reconcileSpaceSearchIndexes(s, { waitForReady: true });
+    for (const s of [A, B, C]) await presence.reconcileSpaceSearchIndexes(s, { waitForReady: true });
     await (await import('../../server/dist/db/mongo.js')).checkVectorSearchAvailability();
     await save(A, 'p600g', 'Parcel', { weight: 600, 'weight@unit': 'g' });
     await save(A, 'p400g', 'Parcel', { weight: 400, 'weight@unit': 'g' });
@@ -107,6 +116,9 @@ describe('a quantity filter and sort compare in the usual unit (Q-996, Q-997)', 
     await save(A, 'note600', 'Note', { weight: 600 });
     await save(B, 'b600', 'Bead', { weight: 600 });
     await save(B, 'bp07kg', 'Parcel', { weight: 0.7 });
+    await save(C, 'c450g', 'Parcel', { weight: 450, 'weight@unit': 'g' });
+    // The boot and the meta-save listener make a space current in production; a read never starts the restamp (a-read-never-starts-the-converted-restamp).
+    for (const s of [A, B, C]) assert.equal((await sweep.restampConvertedIfStale(s)).finished, true);
     const stored = await door.coll(A, 'entities').findOne({ name: 'p600g' });
     assert.deepEqual(stored._converted, { weight: 0.6 }, 'fixture check: the writer stamps the converted value');
   });
@@ -170,18 +182,43 @@ describe('a quantity filter and sort compare in the usual unit (Q-996, Q-997)', 
     });
 
     it(`sort by a quantity: asc and desc in the usual unit, missing last, no _converted answered, a view agrees (${transport})`, async () => {
-      const order = async (dir, space) => {
-        const r = await ask(transport, 'filter', { ...(space ? { space } : {}), collection: 'entities', filter: { type: 'Parcel', name: { $in: ['p600g', 'p400g', 'p05kg', 'pnone'] } }, sort: 'properties.weight', dir });
+      const order = async (dir, space, rights) => {
+        const r = await ask(transport, 'filter', { ...(space ? { space } : {}), collection: 'entities', filter: { type: 'Parcel', name: { $in: ['p600g', 'p400g', 'p05kg', 'pnone', 'c450g'] } }, sort: 'properties.weight', dir }, rights);
         assert.equal(r.failed, false, r.error);
         for (const row of r.body.results) assert.equal('_converted' in row, false, 'the answer carried _converted');
         return r.body.results.map(x => x.name);
       };
       assert.deepEqual(await order('asc', A), ['p400g', 'p05kg', 'p600g', 'pnone']);
       assert.deepEqual(await order('desc', A), ['p600g', 'p05kg', 'p400g', 'pnone']);
-      assert.deepEqual(await order('asc'), ['p400g', 'p05kg', 'p600g', 'pnone'], 'the merge across members orders as one member does');
+      assert.deepEqual(await order('asc', undefined, rightsOver(A, C)), ['p400g', 'c450g', 'p05kg', 'p600g', 'pnone'], 'the merge across members that agree orders as one member does');
+      assert.deepEqual(await order('desc', undefined, rightsOver(A, C)), ['p600g', 'p05kg', 'c450g', 'p400g', 'pnone']);
       const label = await ask(transport, 'filter', { space: A, collection: 'entities', sort: 'properties.label' });
       assert.equal(label.failed, true);
       assert.match(label.error, /Cannot sort by 'properties\.label'/);
+    });
+
+    it(`a sort by a quantity is refused where the marks disagree on the usual unit: one space, a view's members, every space (${transport})`, async () => {
+      const sorted = { collection: 'entities', sort: 'properties.weight', dir: 'asc' };
+      for (const [label, args, rights] of [
+        ['one space whose types mark kg and g', { ...sorted, space: B }],
+        ['members that disagree', sorted, rightsOver(A, B)],
+        ['every space', sorted],
+      ]) {
+        const r = await ask(transport, 'filter', args, rights);
+        assert.equal(r.failed, true, `${label}: 0.7 kg was ordered with 600 g: ${JSON.stringify(r.body).slice(0, 200)}`);
+        assert.match(r.error, /kg \(Parcel\)/, label);
+        assert.match(r.error, /g \(Bead\)/, label);
+      }
+      const agree = await ask(transport, 'filter', { ...sorted, filter: { type: 'Parcel' } }, rightsOver(A, C));
+      assert.equal(agree.failed, false, agree.error);
+    });
+
+    it(`a comparison beside a null test converts the comparison and keeps the test (${transport})`, async () => {
+      const f = async (filter, space = A) => filterIds(await ask(transport, 'filter', { space, collection: 'entities', filter: { type: 'Parcel', ...filter } }));
+      assert.deepEqual((await f({ 'properties.weight': { $gte: 0.5, $ne: null } })).sort(), named('p600g', 'p05kg'), '400 g was found for >= 0.5 kg');
+      assert.deepEqual((await f({ 'properties.weight': { $in: [0.5, null] } })).sort(), named('p05kg', 'pnone'));
+      const refused = await ask(transport, 'filter', { space: A, collection: 'entities', filter: { type: 'Parcel', 'properties.weight': { $gte: 0.5, $regex: '^1' } } });
+      assert.equal(refused.failed, true, 'a comparison beside a sibling it cannot convert compared stored numbers');
     });
 
     it(`an ascending endsAt sort puts the entry without it last, on one space as across members (${transport})`, async () => {
