@@ -63,6 +63,7 @@ import { planChangeSet, type PlanRefusal, type PlannedChangeSet, type PlannedSta
 import type { NotTakenEntry, ReasonEntry } from '../rdf/quads-to-ops.js';
 import type { Quad, Term } from '../rdf/literals.js';
 import { sparqlUpdateTotal } from '../metrics/sparql-update-metrics.js';
+import { validationModeOf } from './validation-mode.js';
 
 /** The most times one Update runs: the first run and two more after a lost race. */
 export const UPDATE_MAX_ATTEMPTS = 3;
@@ -350,7 +351,7 @@ export async function sparqlUpdateAct(input: SparqlUpdateInput): Promise<SparqlU
       await knobs.afterEvaluation?.(attempts, changes);
       if (changes.lostRace) { lost = { by: 'evaluation', record: { kind: changes.lostRace.kind, id: changes.lostRace.id } }; lastAttemptMs = Date.now() - began; continue; }
       if (!state.ok) throw new Error('The space an Update changes is not one its caller reads as RDF');
-      const mode = state.meta.validationMode ?? 'warn';
+      const mode = validationModeOf(state.meta, 'warn');
       const planned = await planChangeSet(input.spaceId, state.meta, mode, changes);
       if (planned.kind === 'stale') { lost = { by: 'plan', record: planned.record }; lastAttemptMs = Date.now() - began; continue; }
       if (planned.kind === 'refused') {

@@ -18,6 +18,7 @@
 import { createHash } from 'node:crypto';
 import type { SpaceMeta, SchemaLibraryEntry, ValidationMode } from '../config/types.js';
 import { resolveMetaRefs } from '../spaces/schema-validation.js';
+import { validationModeOf } from '../spaces/validation-mode.js';
 import { shippedLibraryEntries } from '../config/shipped-library-entries.js';
 import { loadConversation, ConversationSourceError, type ConversationSource, type LoadedConversation } from './conversation/load.js';
 import type { ExtractResult, ExtractVocabulary } from './conversation/extract.js';
@@ -122,7 +123,7 @@ export function spaceContextFrom(meta: SpaceMeta | undefined): IngestSpaceContex
   }
   const claim = group.find(e => e.knowledgeType === 'fact');
   if (!claim) throw new Error(`the shipped '${GROUP}' group declares no fact type — nowhere to write a claim`);
-  return { declared, schemaEntries, vocabulary: { entityTypes, edgeLabels }, claimType: claim.typeName, group, validationMode: meta?.validationMode ?? 'off' };
+  return { declared, schemaEntries, vocabulary: { entityTypes, edgeLabels }, claimType: claim.typeName, group, validationMode: validationModeOf(meta) };
 }
 
 /** The checks phase 0 runs, injected so a test can say which of them fail. Each throws or answers false. */

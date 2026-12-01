@@ -123,7 +123,7 @@ async function endsOfArrivals(spaceId: string, kind: KnowledgeType, docs: readon
 
 /**
  * Look at `docs` BEFORE they are written: which of them carry a violation of the space's schema, and, for those, what the copy they will
- * replace held. `null` when there is nothing to record — the family has no type schema, the space does not judge (`off`), no document has a
+ * replace held. `null` when there is nothing to record — the family has no type schema, the space surfaces nothing on arrival (`off` surfaces only a companion key that breaks the naming rule), no document has a
  * violation, or the recorder broke (said once; the write goes on).
  */
 export async function watchArrivals(spaceId: string, collection: BrainCollection, docs: readonly Doc[], source: RecordingSource): Promise<ArrivalWatch | null> {

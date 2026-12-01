@@ -70,6 +70,17 @@ export const VIOLATION_PARAMS = {
 
 type Code = keyof typeof VIOLATION_PARAMS;
 
+/** The sentence of each `unit_unknown` reason but `unknown` (which has its own, with and without a suggestion). Keyed by the reasons `VIOLATION_PARAMS` lists. */
+const UNIT_UNKNOWN_KEY: Readonly<Record<string, string>> = {
+  too_long: 'violation.code.unit_unknown_too_long',
+  exponent: 'violation.code.unit_unknown_exponent',
+  magnitude: 'violation.code.unit_unknown_magnitude',
+  depth: 'violation.code.unit_unknown_depth',
+  components: 'violation.code.unit_unknown_components',
+  special_alone: 'violation.code.unit_unknown_special_alone',
+  not_text: 'violation.code.unit_unknown_not_text',
+};
+
 /** How many names of a list a sentence names before it counts the rest. */
 export const VIOLATION_LIST_SHOWN = 5;
 /** The longest a value from a schema or a record is shown, in characters, its ellipsis included. */
@@ -207,7 +218,12 @@ function sentenceOf(w: Wording, code: Code, p: Params): { key: string; text: str
     }
     case 'language_repeated': return { key: 'violation.code.language_repeated', text: w.say('violation.code.language_repeated', { property: text(p, 'property'), language: text(p, 'language'), keys: w.list(list(p, 'keys')) }) };
     case 'unit_unknown': {
+      // Each reason the server gives says its own cause (a code too long, an exponent, a special unit in a product, a value that is no text): the
+      // one sentence "not a unit this instance reads" is the cause `unknown` only, with the suggestions when the server has any.
       const suggestions = list(p, 'suggestions');
+      const reason = String(p['reason']);
+      const key = Object.hasOwn(UNIT_UNKNOWN_KEY, reason) ? UNIT_UNKNOWN_KEY[reason] : undefined;
+      if (key !== undefined) return { key, text: w.say(key, { unit: text(p, 'unit') }) };
       return suggestions.length > 0
         ? { key: 'violation.code.unit_unknown_suggest', text: w.say('violation.code.unit_unknown_suggest', { unit: text(p, 'unit'), suggestions: w.list(suggestions) }) }
         : { key: 'violation.code.unit_unknown', text: w.say('violation.code.unit_unknown', { unit: text(p, 'unit') }) };

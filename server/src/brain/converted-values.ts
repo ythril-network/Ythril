@@ -17,7 +17,7 @@
  * memoises each unit it reads). No I/O, so a sync page of a few hundred records pays microseconds per record.
  */
 import { loadedUcumTable, declaredCompanionClashes } from '@ythril-network/schema';
-import { quantitiesInUsualUnit } from '../spaces/quantities-in-usual-unit.js';
+import { quantitiesInUsualUnit, quantityMarks } from '../spaces/quantities-in-usual-unit.js';
 import type { KnowledgeType, SpaceMeta, TypeSchema } from '../config/types.js';
 import { COLLECTION_SUFFIX } from '../config/types-knowledge.js';
 import { CONVERTED } from '../sync/local-only-fields.js';
@@ -50,9 +50,7 @@ export function convertedKeyOf(meta: SpaceMeta | undefined): string {
   const typeSchemas = meta ? resolveMetaRefs(meta).typeSchemas : undefined;
   for (const kind of Object.keys(COLLECTION_SUFFIX) as KnowledgeType[]) {
     for (const [type, schema] of Object.entries(typeSchemas?.[kind] ?? {})) {
-      for (const [property, p] of Object.entries(schema?.propertySchemas ?? {})) {
-        if (p?.carries?.kind === 'quantity') marks.push(JSON.stringify([kind, type, property, p.carries.unit]));
-      }
+      for (const [property, usual] of quantityMarks(schema?.propertySchemas)) marks.push(JSON.stringify([kind, type, property, usual]));
       for (const { declared } of declaredCompanionClashes(schema)) clashes.push(JSON.stringify([kind, type, declared]));
     }
   }
@@ -69,9 +67,6 @@ type ConvertibleFields = { readonly type?: unknown; readonly label?: unknown; re
 
 /** The op a write spreads: `$set` of the converted map, or `$unset` of the field when no quantity of the record converts. */
 export type ConvertedOp = { readonly $set: { readonly [CONVERTED]: Readonly<Record<string, number>> } } | { readonly $unset: { readonly [CONVERTED]: '' } };
-
-/** A quantity whose unit does not convert to its usual unit: what the schema dry run lists. */
-export type { QuantityNotConverted } from '../spaces/quantities-in-usual-unit.js';
 
 /** The type schema `record` is judged by: its label for an edge, its type otherwise; own keys only. */
 function typeSchemaOf(meta: SpaceMeta | undefined, kind: KnowledgeType, record: ConvertibleRecord): TypeSchema | undefined {

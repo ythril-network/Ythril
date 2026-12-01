@@ -75,10 +75,14 @@ undeclared key: a strict space accepts `label@de` and `weight@unit`. A stored ro
 alone is accepted, an edit of that key is refused. A peer's push is stored and the row recorded, never refused.
 
 A tag is stored in canonical case (`label@zh-hant` becomes `label@zh-Hant`), and a write of `label@de` replaces a stored `label@DE`;
-`deleteFields: ["properties.label@de"]` removes every spelling of that language, `properties.weight@unit` the unit alone. A quantity's
+`deleteFields: ["properties.label@de"]` removes every spelling of that language, `properties.weight@unit` the unit alone; a bare
+`deleteFields: ["label@de"]` names a record field, not a property, and is refused (`400`/`422`, naming the `properties.` form). A quantity's
 `minimum`, `maximum` and a CEL rule read its value in the usual unit, and its `default` (in the usual unit) fills only a record that gives
-neither the value nor a unit. A merge compares a quantity in its usual unit (`300 g` and `0.3 kg` agree), takes a side's value with its
-unit, computes `fn:` in the usual unit, and refuses a resolution that names `weight@unit` (resolve `weight`).
+neither the value nor a unit. A merge reads the type the space runs (a library type included), compares a quantity in its usual unit (`300 g` and `0.3 kg` agree),
+takes a side's value with its unit (a unit with no number of its own is dropped when the number comes from the other side), computes `fn:`
+in the usual unit, and refuses a resolution that names `weight@unit` (resolve `weight`). A language is one conflict by its canonical key,
+whatever the spelling: `label@DE` against `label@de` is none when the values are equal, else one, resolved as `label@de`. In `warn` and
+`off`, a refusal's `introduced`, `preExisting` and `violations` name only the rows that refuse.
 
 The stored-data schema check (MCP `schema_validate`, `POST /api/spaces/:id/validate-schema`) lists the same rows for stored records.
 

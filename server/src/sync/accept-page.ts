@@ -45,8 +45,8 @@
  *     plan may write are judged against the space's schema and the copy each replaces is read — afterwards it is gone. AFTER it, for the
  *     documents that LANDED (the winners and the forks, whatever else the page did), what each carries that the replaced copy lacked is
  *     answered per document (`AcceptedFamily.recorded`: the single routes' rows, the batch's count) and said once for the page — a counter,
- *     one line per (space, peer) per window, and a summary of names and counts the pull's history row keeps. A space in `off` records nothing,
- *     and a recorder that breaks never stops the write: it says so once and the page goes on. This is the ONE recording site of a peer's
+ *     one line per (space, peer) per window, and a summary of names and counts the pull's history row keeps. A space in `off` records only a companion
+ *     key that breaks the naming rule (Q-993), and a recorder that breaks never stops the write: it says so once and the page goes on. This is the ONE recording site of a peer's
  *     documents; the admin restore asks the same module.
  *
  * Every operation of the page is bounded (bundle-30 `B2`): a stalled lock on a record or on the counter row would

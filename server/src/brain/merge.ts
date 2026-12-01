@@ -19,11 +19,11 @@ import { NUMERIC_MERGE_FNS, BOOLEAN_MERGE_FNS } from '../config/types-knowledge.
 import { embed } from './embedding.js';
 import { entityEmbedText } from './embed-text.js';
 import { getEntityById } from './entities.js';
-import { getConfig } from '../config/loader.js';
 import { log, peerList, peerText, NAME_QUOTED, REFUSAL_NAMES_MAX } from '../util/log.js';
 import { notFoundSentence } from '../util/errors.js';
-import { mergeTags, mergeProperties } from './merge-fields.js';
-import { companionOf, ucumComparable, ucumConvert, UcumRefused } from '@ythril-network/schema';
+import { mergeTags, mergeProperties, languageKeyOf } from './merge-fields.js';
+import { companionOf, ucumComparable } from '@ythril-network/schema';
+import { quantityMarks, quantityInUsualUnit } from '../spaces/quantities-in-usual-unit.js';
 import { edgeIdFor } from './edge-id.js';
 import type { EdgeRekey } from './edge-rekey.js';
 import { relinkEdgesOfRecord, relinkLinksOfRecord, settleRekeyedEmbeds, edgesOfRecord, relationshipEdgesOfRecord, linksOfRecord } from './relink-references.js';
@@ -40,7 +40,7 @@ import { recordViewOf } from './record-view.js';
 import { emitWebhookEvent } from '../webhooks/dispatcher.js';
 import type { WebhookActor } from '../webhooks/webhook-actor.js';
 import { eventEntryOf } from './read-projection.js';
-import type { EntityDoc, EdgeDoc, FileMetaDoc, LinkDoc, PropertySchema } from '../config/types.js';
+import type { EntityDoc, EdgeDoc, FileMetaDoc, LinkDoc, PropertySchema, TypeSchema } from '../config/types.js';
 import { writeTombstone, stampTombstones } from './tombstones.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { derivedFieldsForWrite } from './derived-text-on-write.js';
@@ -196,17 +196,20 @@ export async function computeMergePlan(
   survivorId: string,
   absorbedId: string,
   resolutions: PropertyResolution[] = [],
-): Promise<{ plan: MergePlan; fullyResolved: boolean; survivor: EntityDoc; absorbed: EntityDoc } | { error: string; status: number }> {
+): Promise<{ plan: MergePlan; fullyResolved: boolean; survivor: EntityDoc; absorbed: EntityDoc; survivorType: TypeSchema | undefined } | { error: string; status: number }> {
   const survivor = await getEntityById(spaceId, survivorId);
   if (!survivor) return { error: notFoundSentence('Survivor entity', survivorId), status: 404 };
 
   const absorbed = await getEntityById(spaceId, absorbedId);
   if (!absorbed) return { error: notFoundSentence('Absorbed entity', absorbedId), status: 404 };
 
-  const meta = getConfig().spaces.find(s => s.id === spaceId)?.meta;
-  const entitySchemas = meta?.typeSchemas?.entity?.[survivor.type ?? '']?.propertySchemas;
+  // The type schema the space RUNS: the meta the writes judge with (`readMetaForWrite`, `$ref` resolved from the library and each network's
+  // layer laid over), never the stored meta, which marks no quantity or language on a type that is a library reference (review F1).
+  const survivorType = readMetaForWrite(spaceId).meta?.typeSchemas?.entity?.[survivor.type ?? ''];
+  const entitySchemas = survivorType?.propertySchemas;
 
-  const resolutionMap = new Map(resolutions.map(r => [r.key, r]));
+  // A resolution names a language by whichever spelling the caller wrote: one language is one conflict (`languageKeyOf`, the one test of it).
+  const resolutionMap = new Map(resolutions.map(r => [languageKeyOf(survivorType, r.key)?.id ?? r.key, r]));
 
   // ── Property conflicts ────────────────────────────────────────────────
   const propertyConflicts: PropertyConflict[] = [];
@@ -215,7 +218,13 @@ export async function computeMergePlan(
   const survivorProps = survivor.properties ?? {};
   const absorbedProps = absorbed.properties ?? {};
   // A quantity is ONE conflict, compared in its usual unit, and its unit travels with its value (Q-994): `300 g` and `0.3 kg` agree.
-  const quantities = quantitiesOf(entitySchemas);
+  const quantities = quantityMarks(entitySchemas);
+  // The survivor's keys by language: `label@DE` and `label@de` are one language, so one conflict (or none) and never a key one side lacks.
+  const survivorLanguages = new Map<string, string>();
+  for (const key of Object.keys(survivorProps)) {
+    const language = languageKeyOf(survivorType, key);
+    if (language !== undefined && !survivorLanguages.has(language.id)) survivorLanguages.set(language.id, key);
+  }
   // Which quantity a key is the unit of, by the one naming rule (`companionOf`): a declared `weight@unit` property is its own key.
   const unitOfKey = (key: string): string | undefined => {
     const c = companionOf(key, { propertySchemas: entitySchemas });
@@ -238,16 +247,19 @@ export async function computeMergePlan(
     }
     const usual = quantities.get(key);
     if (usual !== undefined && key in survivorProps) {
-      const s = inUsualUnit(survivorProps, key, usual);
-      const a = inUsualUnit(absorbedProps, key, usual);
+      const s = quantityInUsualUnit(survivorProps[key], survivorProps[`${key}@unit`], usual);
+      const a = quantityInUsualUnit(absorbedProps[key], absorbedProps[`${key}@unit`], usual);
       const same = s !== undefined && a !== undefined ? s === a
         : survivorProps[key] === absorbedProps[key] && survivorProps[`${key}@unit`] === absorbedProps[`${key}@unit`];
       if (same) continue;
       const res = resolutionMap.get(key);
-      if (res?.resolution.startsWith('fn:') && (s === undefined || a === undefined)) {
+      if (res?.resolution.startsWith(FN_PREFIX) && (s === undefined || a === undefined)) {
         const side = s === undefined ? survivorProps : absorbedProps;
-        const c = ucumComparable(String(side[`${key}@unit`]), usual);
-        return { error: `Invalid resolution for property '${peerText(key, { max: NAME_QUOTED })}': ${c === true ? `its unit does not convert to ${usual}` : c.sentence}`, status: INVALID_RESOLUTION };
+        const value = side[key];
+        // A side with no number has no unit to blame: say that, never "undefined" quoted as a unit code.
+        const c = typeof value === 'number' && Number.isFinite(value) ? ucumComparable(String(side[`${key}@unit`]), usual) : undefined;
+        const why = c === undefined ? 'its value is not a number' : c === true ? `its unit does not convert to ${usual}` : c.sentence;
+        return { error: `Invalid resolution for property '${peerText(key, { max: NAME_QUOTED })}': ${why}`, status: INVALID_RESOLUTION };
       }
       propertyConflicts.push({
         key, type: 'number', survivorValue: survivorProps[key], absorbedValue: absorbedProps[key],
@@ -256,18 +268,22 @@ export async function computeMergePlan(
       });
       continue;
     }
-    if (key in survivorProps) {
+    // A language is one key whatever its spelling: the survivor's own spelling of it is the key both sides are compared under, in its canonical case.
+    const language = languageKeyOf(survivorType, key);
+    const survivorKey = language === undefined ? (key in survivorProps ? key : undefined) : survivorLanguages.get(language.id);
+    const conflictKey = survivorKey === undefined ? key : (languageKeyOf(survivorType, survivorKey)?.key ?? key);
+    if (survivorKey !== undefined) {
       // Both have this key — conflict if values differ
-      if (survivorProps[key] !== absorbedProps[key]) {
-        const type = resolvePropertyType(key, survivorProps[key], entitySchemas);
-        const suggestedFn = getSuggestedFn(key, entitySchemas);
-        const res = resolutionMap.get(key);
+      if (survivorProps[survivorKey] !== absorbedProps[key]) {
+        const type = resolvePropertyType(conflictKey, survivorProps[survivorKey], entitySchemas);
+        const suggestedFn = getSuggestedFn(conflictKey, entitySchemas);
+        const res = resolutionMap.get(language?.id ?? conflictKey);
         const resolved = !!res;
 
         propertyConflicts.push({
-          key,
+          key: conflictKey,
           type,
-          survivorValue: survivorProps[key],
+          survivorValue: survivorProps[survivorKey],
           absorbedValue: absorbedProps[key],
           ...(suggestedFn ? { suggestedFn } : {}),
           resolved,
@@ -312,7 +328,7 @@ export async function computeMergePlan(
    */
   const fullyResolved = propertyConflicts.every(c => c.resolved);
 
-  return { plan, fullyResolved, survivor, absorbed };
+  return { plan, fullyResolved, survivor, absorbed, survivorType };
 }
 
 /**
@@ -441,29 +457,12 @@ async function detectDuplicateEdges(
 
 // ── Resolution application ─────────────────────────────────────────────────
 
-/** True when `key` is safe to assign as a plain data property (`util/object-internal-keys.ts` holds the keys). */
 /** A merge-function resolution's prefix (`fn:avg`). */
 const FN_PREFIX = 'fn:';
 /** The status a resolution the plan cannot apply is refused with, as every invalid resolution is (published: 400). */
 const INVALID_RESOLUTION = 400;
 
-/** The marked quantities of a type: property -> its usual unit. */
-function quantitiesOf(schemas?: Record<string, PropertySchema>): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const [p, ps] of Object.entries(schemas ?? {})) if (ps?.carries?.kind === 'quantity') out.set(p, ps.carries.unit);
-  return out;
-}
-
-/** A quantity's value in its usual unit, or `undefined` when it has no number or its unit does not convert. */
-function inUsualUnit(props: Record<string, unknown>, property: string, usual: string): number | undefined {
-  const value = props[property];
-  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
-  const unit = props[`${property}@unit`];
-  if (unit === undefined) return value;
-  if (typeof unit !== 'string') return undefined;
-  try { return ucumConvert(value, unit, usual); } catch (err) { if (err instanceof UcumRefused) return undefined; throw err; }
-}
-
+/** True when `key` is safe to assign as a plain data property (`util/object-internal-keys.ts` holds the keys). */
 function isSafeKey(key: string): boolean {
   return !isObjectInternalKey(key);
 }
@@ -483,10 +482,13 @@ export function applyResolutions(
   _absorbedProps: Record<string, string | number | boolean>,
   conflicts: PropertyConflict[],
   absorbedOnly: AbsorbedOnlyProperty[],
-  /** The marked quantities of the survivor's type, property -> usual unit (Q-994): resolved with their unit, `fn:` in the usual unit. */
-  quantities: ReadonlyMap<string, string> = new Map(),
+  /** The survivor's type schema (Q-994): its marked quantities resolve with their unit and `fn:` in the usual unit, and a language by its canonical key. */
+  type?: Pick<TypeSchema, 'propertySchemas'>,
 ): Record<string, string | number | boolean> {
   const result = { ...survivorProps };
+  const schemas = type?.propertySchemas;
+  const quantities = quantityMarks(schemas);
+  const brought = new Set(absorbedOnly.map(p => p.key));
 
   // Apply absorbed-only properties
   for (const p of absorbedOnly) {
@@ -495,6 +497,9 @@ export function applyResolutions(
       continue;
     }
     result[p.key] = p.value as string | number | boolean;
+    // A quantity's value that comes from the absorbed side brings the absorbed side's unit, or none: a unit the survivor held with no value of
+    // its own was measured on neither number (review F5).
+    if (quantities.has(p.key) && !brought.has(`${p.key}@unit`)) delete result[`${p.key}@unit`];
   }
 
   // Apply conflict resolutions
@@ -505,6 +510,19 @@ export function applyResolutions(
     }
     const resolution = c.resolution!;
     const usual = quantities.get(c.key);
+    const language = languageKeyOf(type, c.key);
+    if (language !== undefined) {
+      // A language is one key: the resolution replaces every spelling the survivor holds of it, so the result never names one language twice.
+      if (resolution === 'survivor') continue;
+      const value = resolution === 'absorbed' ? c.absorbedValue : resolution === 'custom' ? c.customValue : undefined;
+      if (value === undefined) {
+        log.warn(`merge: resolution '${peerText(resolution)}' not applicable to the language '${peerText(c.key)}' — keeping survivor value`);
+        continue;
+      }
+      for (const k of Object.keys(result)) if (languageKeyOf(type, k)?.id === language.id) delete result[k];
+      result[c.key] = value as string | number | boolean;
+      continue;
+    }
     if (usual !== undefined) {
       // A quantity and its unit are one value: a side's number never stands beside the other side's unit (Q-994).
       const unitKey = `${c.key}@unit`;
@@ -515,8 +533,8 @@ export function applyResolutions(
         result[c.key] = c.customValue as number;
         delete result[unitKey];
       } else if (resolution.startsWith(FN_PREFIX) && NUMERIC_FNS[resolution.slice(FN_PREFIX.length)]) {
-        const s = inUsualUnit(survivorProps, c.key, usual);
-        const a = inUsualUnit(_absorbedProps, c.key, usual);
+        const s = quantityInUsualUnit(survivorProps[c.key], survivorProps[unitKey], usual);
+        const a = quantityInUsualUnit(_absorbedProps[c.key], _absorbedProps[unitKey], usual);
         if (s !== undefined && a !== undefined) {
           result[c.key] = NUMERIC_FNS[resolution.slice(FN_PREFIX.length)]!(s, a);
           delete result[unitKey];
@@ -533,8 +551,8 @@ export function applyResolutions(
       if (c.customValue !== undefined) {
         result[c.key] = c.customValue as string | number | boolean;
       }
-    } else if (resolution.startsWith('fn:')) {
-      const fnName = resolution.slice(3);
+    } else if (resolution.startsWith(FN_PREFIX)) {
+      const fnName = resolution.slice(FN_PREFIX.length);
       if (c.type === 'number' && NUMERIC_FNS[fnName]) {
         result[c.key] = NUMERIC_FNS[fnName](c.survivorValue as number, c.absorbedValue as number);
       } else if (c.type === 'boolean' && BOOLEAN_FNS[fnName]) {
@@ -576,7 +594,7 @@ export class MergeSchemaViolation extends SchemaViolationError {
     // merge broke — a caller reading the refusal is told what to change about the MERGE, never about records it left alone.
     // In warn and off only the every-mode rows refuse (Q-993), so only they are named (`refusing`).
     const refusing = check.blocked ? check.refusing : check.introduced;
-    super({ ...check, introduced: refusing, refusing, preExisting: [], all: refusing, message: mergeRefusedMessage(survivorId, absorbedId, spaceId, refusing) });
+    super({ ...check, introduced: refusing, refusing, preExisting: [], refusingPreExisting: [], all: refusing, refusingAll: refusing, message: mergeRefusedMessage(survivorId, absorbedId, spaceId, refusing) });
     this.name = 'MergeSchemaViolation';
   }
 }
@@ -1039,7 +1057,7 @@ export async function mergeEntities(
 ): Promise<MergeOutcome> {
   const result = await computeMergePlan(spaceId, survivorId, absorbedId, resolutions);
   if ('error' in result) return { kind: 'not-found', status: result.status, error: result.error };
-  const { plan, fullyResolved, survivor, absorbed } = result;
+  const { plan, fullyResolved, survivor, absorbed, survivorType } = result;
   // Before the plan is answered: a fork named as either side is refused whatever its properties say (Q-624 §8); `executeMerge` asks again.
   refuseForkEdit('entity', survivor);
   refuseForkEdit('entity', absorbed);
@@ -1049,10 +1067,9 @@ export async function mergeEntities(
     if (err) return { kind: 'invalid-resolution', error: `Invalid resolution for property '${c.key}': ${err}` };
   }
   if (!fullyResolved) return { kind: 'unresolved', plan };
-  const survivorType = getConfig().spaces.find(s => s.id === spaceId)?.meta?.typeSchemas?.entity?.[survivor.type ?? ''];
-  // Then through the one merge rule (Q-994): an absorbed peer spelling of a language is stored in canonical case.
+  // Then through the one merge rule (Q-994): an absorbed peer spelling of a language is stored in canonical case. The type is the plan's own read.
   const mergedProperties = mergeProperties(null, applyResolutions(
-    survivor.properties ?? {}, absorbed.properties ?? {}, plan.propertyConflicts, plan.absorbedOnlyProperties, quantitiesOf(survivorType?.propertySchemas),
+    survivor.properties ?? {}, absorbed.properties ?? {}, plan.propertyConflicts, plan.absorbedOnlyProperties, survivorType,
   ), survivorType);
   const merged = await executeMerge(spaceId, survivor, absorbed, mergedProperties, actor);
   return { kind: 'merged', plan, absorbed, entity: merged.entity, deletedDuplicateEdgeIds: merged.deletedDuplicateEdgeIds };
@@ -1074,8 +1091,8 @@ export function validateResolution(resolution: string, type: string, hasCustomVa
     if (!hasCustomValue) return 'resolution "custom" requires a customValue';
     return null;
   }
-  if (resolution.startsWith('fn:')) {
-    const fnName = resolution.slice(3);
+  if (resolution.startsWith(FN_PREFIX)) {
+    const fnName = resolution.slice(FN_PREFIX.length);
     if (type === 'number') {
       if (!VALID_NUMERIC_FNS.has(fnName)) return `unknown numeric merge function: ${fnName}`;
       return null;
@@ -1084,7 +1101,7 @@ export function validateResolution(resolution: string, type: string, hasCustomVa
       if (!VALID_BOOLEAN_FNS.has(fnName)) return `unknown boolean merge function: ${fnName}`;
       return null;
     }
-    return `fn: resolutions require type "number" or "boolean", got "${type}"`;
+    return `${FN_PREFIX} resolutions require type "number" or "boolean", got "${type}"`;
   }
   return `unknown resolution: ${resolution}`;
 }

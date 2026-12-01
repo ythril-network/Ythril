@@ -559,7 +559,7 @@ as none.
 **What counts is what the arrival *added*.** Recording is done at one site, for the documents that were actually
 stored (a forked copy included), and a document is recorded only for what the copy it replaced did not already
 carry: a property key already stored is not reported again, a changed bad value is. A space whose `validationMode`
-is `off` records nothing, and an undeclared property key is a violation in `warn` and `strict` spaces. A single route
+is `off` records only a companion key that breaks the naming rule (what every mode refuses at a write door), and an undeclared property key is a violation in `warn` and `strict` spaces. A single route
 answers the document's own rows (at most 20, values kept — they answer the sender about its own document); the batch
 answers the count of documents recorded, per family; a document that was stored and then skipped answers none.
 

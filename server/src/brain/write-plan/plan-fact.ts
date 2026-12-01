@@ -79,8 +79,10 @@ export async function planFact(spaceId: string, input: FactInput, view: ReadSet,
    */
   // The meta and the schema stamp in ONE read (Q-736): the stamp names the schema this check judged with, never a later one.
   const write = readMetaForWrite(spaceId, trusted?.planMeta);
-  // The type the record is left under: what the merge reads to store a language companion in canonical case (Q-994).
-  const factType = type ? write.meta?.typeSchemas?.fact?.[type] : undefined;
+  // The type the record is left under: what the merge reads to store a language companion in canonical case (Q-994). A converge that names no
+  // `type` keeps the stored one (`type ?? existing?.type`, the type `recordAfterPatch` judges), so the merge and the check read the same schema.
+  const leftType = type ?? existing?.type;
+  const factType = leftType ? write.meta?.typeSchemas?.fact?.[leftType] : undefined;
   const properties = existing
     ? input.properties
     : applyPropertyDefaults(factType, input.properties);

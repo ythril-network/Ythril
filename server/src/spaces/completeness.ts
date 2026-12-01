@@ -20,7 +20,7 @@ import { col } from '../db/mongo.js';
 import type { BrainCollection } from '../config/types.js';
 import type { SpaceMeta, KnowledgeType } from '../config/types.js';
 import { spaceCollection } from '../db/space-collection.js';
-import { kindHasAllowlist } from './schema-validation.js';
+import { kindHasAllowlist, judgesKeys } from './schema-validation.js';
 import { COUNTED_FILE_ROW } from '../files/live-file-row.js';
 import { HOLDS_NO_VECTOR } from '../brain/holds-vector.js';
 
@@ -332,7 +332,7 @@ export function scoreCompleteness(spaceId: string, meta: SpaceMeta, facts: Compl
 
   const hasSchemas = SCHEMA_KINDS.some(({ kind }) => kindHasAllowlist(typeSchemas, kind));
   push('schemas-declared-but-unenforced', 'warn', 'space',
-    hasSchemas && (meta.validationMode ?? 'off') === 'off' ? 1 : 0, hasSchemas ? 1 : 0, [], null);
+    hasSchemas && !judgesKeys(meta) ? 1 : 0, hasSchemas ? 1 : 0, [], null);
 
   const possible = checks.reduce((s, c) => s + c.weight, 0);
   const score = possible > 0 ? Math.round((checks.reduce((s, c) => s + c.earned, 0) / possible) * 100) : null;

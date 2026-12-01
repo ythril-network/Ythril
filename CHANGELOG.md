@@ -55,7 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Schema:** `reason` on the unconverted list and its bulk dismissal takes one reason or a list of them (REST `reason=a,b` or repeated; MCP a string or an array); `expect` counts over all of them.
 - **Schema:** the unconverted list takes `status=all` (open and dismissed together, newest first, each row saying its `status`) and answers `counts.openBy`: the open items of the space by kind, type and reason, on REST and MCP.
 - **Schema:** metrics `ythril_schema_convert_records_total` and `ythril_schema_convert_runs_in_progress`; audit events `schema.convert.start`, `schema.convert.run`, `unconverted.list`, `unconverted.dismiss` and `unconverted.dismiss_shown`.
-- **Schema:** `carries` marks a property as multilingual text or a UCUM quantity (`label@de`, `weight@unit`), kept by the RDF export; every write door in every mode refuses a bad tag or unit, stores tags in canonical case and merges quantities in the usual unit (package: `./companions`, `./units`).
+- **Schema:** `carries` marks a property as multilingual text or a UCUM quantity (`label@de`, `weight@unit`), kept by the RDF export; writes store tags in canonical case and merge quantities in the usual unit (`./companions`, `./units`).
 - **Import/export:** an admin space export carries `schemaSnapshots`, `{ fp, text, links }` for each schema version its records use and each one those link; one too large for an importer is left out, counted `schemaSnapshotsOmitted`.
 - **Import/export:** an import keeps each verified schema version, after its records, and skips one that is not, answering `schemaSnapshots: { landed, held, refused }`; its audit row counts them.
 - **Records:** a record carries `schemaFingerprint`, the schema it conformed to when written or arrived here: a conforming write stamps it; a non-conforming update, a redaction, a relink or an edge end's type change removes it. Recall hits omit it.
@@ -125,6 +125,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Brain:** a record over 10 MiB as JSON is refused `400` at the single-record doors (none checked its size before); `POST .../bulk` and `save_bulk` answer `507` `storage_exceeded` at the brain's hard storage limit, as the fact doors do.
 - **Licence:** releases from the next one on are under the Ythril License: passing on the source, changed versions or images is no longer licensed, and the free small-business tier is under 50 people. Releases already published keep their terms.
 - **Schema:** type rows in the schema tab show only the name: the property, rules, pattern, library and retention pills are gone; retention and the library link stay in the type's pane.
+- **Schema:** `warn` and `off` also refuse a bad companion key (`label@english`); `deleteFields` takes `properties.label@de`, a bare `label@de` is refused.
 - **Schema:** `older` is faster on a space with many stamped records; a pass past its deadline answers `503 schema_versions_busy`.
 - **Schema:** a record whose type field holds an array is matched by no type in `schemaVersion` filters and the History dialog; it is counted as unclassified.
 - **Schema:** peer-bound tokens' `older` and `sameAs` see only versions they may have.

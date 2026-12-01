@@ -1,6 +1,7 @@
 import { Component, Input, Output, EventEmitter, OnChanges, SimpleChanges } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { PropertySchema } from '../core/api.types';
+import { isCompanionOfMarked } from '../core/companion-keys';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { PhIconComponent } from './ph-icon.component';
 
@@ -143,7 +144,8 @@ export class PropertiesEditorComponent implements OnChanges {
   isUndeclared(key: string): boolean {
     const k = key.trim();
     if (!k || !this.schema || Object.keys(this.schema).length === 0) return false;
-    return !Object.hasOwn(this.schema, k);
+    // A valid companion of a marked property (`weight@unit`, `label@de`) is declared by the naming rule, as the server judges it (Q-993).
+    return !Object.hasOwn(this.schema, k) && !isCompanionOfMarked(k, this.schema);
   }
 
   isRemovable(row: PropRow): boolean {
