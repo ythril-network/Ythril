@@ -44,6 +44,19 @@ const SHARED_META = {
   },
 };
 
+/** A type with a property in several languages and a quantity (Q-1001), beside the fixture's unmarked ones. */
+const MARKED_META = {
+  ...META,
+  typeSchemas: {
+    ...META.typeSchemas,
+    entity: {
+      ...META.typeSchemas.entity,
+      product: { propertySchemas: { bio: { type: 'string', carries: { kind: 'languages' } }, mass: { type: 'number', carries: { kind: 'quantity', unit: 'kg' } }, nick: { type: 'string' }, size: { type: 'number' } } },
+    },
+  },
+};
+const CDT_UCUM = 'https://w3id.org/cdt/ucum';
+
 const mintX = () => new Map([[X, { kind: 'entity', id: 'm-x' }]]);
 const storedY = () => new Map([[fn('recordKey')('entity', 'y'), { doc: { _id: 'y', name: 'Y', type: 'person' }, links: {} }]]);
 
@@ -88,6 +101,14 @@ const CASES = {
     quads: [q(X, TYPE, `${Y}Entity`), q(X, OWL_SAME_AS, 'http://ex.org/same/fresh')], trigger: 1, minted: mintX, sources: true,
     claims: () => ({ claim: () => 'r-first' }),
   },
+  // Q-1001: a tag or a unit on a property with no mark, an echo that is not the UCUM value, a tag no BCP 47 grammar reads.
+  'property-not-marked-for-languages': { quads: [q(X, TYPE, `${V}entity/product`), q(X, `${V}entity/product#nick`, tagged('a nick', 'de'))], trigger: 1, minted: mintX, meta: MARKED_META, kept: true },
+  'property-not-marked-as-quantity': { quads: [q(X, TYPE, `${V}entity/product`), q(X, `${V}entity/product#size`, lit('600 g', CDT_UCUM))], trigger: 1, minted: mintX, meta: MARKED_META, kept: true },
+  'quantity-echo-disagrees': {
+    quads: [q(X, TYPE, `${V}entity/product`), q(X, `${V}entity/product#mass`, lit('600 g', CDT_UCUM)), q(X, `${V}entity/product#mass`, lit('0.7', `${XSD}decimal`))],
+    trigger: 2, minted: mintX, meta: MARKED_META,
+  },
+  'language-tag-invalid': { quads: [q(X, TYPE, `${V}entity/product`), q(X, `${V}entity/product#bio`, tagged('a text', 'e1'))], trigger: 1, minted: mintX, meta: MARKED_META },
   'source-address-names-a-space-record': { quads: [q(X, TYPE, `${Y}Entity`), q(X, OWL_SAME_AS, E('e9'))], trigger: 1, minted: mintX, sources: true },
   'source-addresses-over-bound': {
     quads: [q(X, TYPE, `${Y}Entity`), ...Array.from({ length: 8 }, (_, i) => q(X, OWL_SAME_AS, `http://ex.org/same/${i}`))], trigger: 8, minted: mintX, sources: true,
