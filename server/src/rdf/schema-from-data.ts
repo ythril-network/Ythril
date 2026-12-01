@@ -28,8 +28,8 @@
  *
  * Two passes over the sorted spool, read again for each ({@link gatherClasses}, then {@link inferFromData}'s second pass), at the door.
  */
-import { TypeSchemaZ, type KnowledgeType } from '@ythril-network/schema';
-import type { Quad } from './literals.js';
+import { TypeSchemaZ, UCUM_CODE_MAX, readLanguageTag, readUcum, type KnowledgeType } from '@ythril-network/schema';
+import type { Quad, Term } from './literals.js';
 import type { RecordKind } from './term-iri.js';
 import { recordOfAddress, termOfIri, type AddressNames } from './term-reverse.js';
 import { digestOfKey } from './import-count.js';
@@ -146,6 +146,25 @@ export interface DataSource {
 const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const plainLabel = (q: Quad): string | null =>
   (q.object.kind === 'literal' && q.object.language === undefined && (q.object.datatype === undefined || q.object.datatype.endsWith('#string')) ? q.object.value : null);
+
+/**
+ * The slot a literal fills on its subject (Q-1001): a tagged one its language's (`ar` and `ar--rtl` are one, as the naming rule reads them),
+ * a `cdt:ucum` one the unit's, any other the plain value's. A subject may fill each slot once.
+ */
+function slotOf(object: Term, category: ReturnType<typeof literalCategory>): string {
+  if (object.kind === 'literal' && object.language !== undefined) {
+    const tag = readLanguageTag(object.language);
+    return `lang:${'refused' in tag ? object.language : tag.language}`;
+  }
+  return category === 'quantity' ? 'ucum' : 'value';
+}
+
+/** The unit code of a `cdt:ucum` literal when the converter reads it, else `null` (design D2 item 4: a column is marked by the first code read). */
+function ucumCodeOf(object: Term): string | null {
+  if (object.kind !== 'literal') return null;
+  const code = /\s(\S+)\s*$/.exec(object.value)?.[1];
+  return code === undefined || code.length > UCUM_CODE_MAX || 'refused' in readUcum(code) ? null : code;
+}
 
 /** The subject a group states records of, read as the translation reads it: a typed address, never a blank node or an edge's reifier. */
 function subjectOf(group: QuadGroup, source: DataSource): { iri: string; own: Quad[]; types: Quad[] } | null {
@@ -376,6 +395,8 @@ interface InferState {
   /** Per predicate, per type (by {@link nameKey}): what the subjects state. */
   pairs: Map<string, Map<string, PairStats>>;
   columns: Map<string, Record<Category, number>>;
+  /** Per predicate: its tagged literals, its `cdt:ucum` literals and the first unit code the converter reads (Q-1001). */
+  marks: Map<string, { tagged: number; ucum: number; unit: string | null | undefined }>;
   nodesOf: Map<string, number>;
   /** The (kind, type, predicate) pairs the translation leaves out of the data. */
   leaveOut: string[];
@@ -505,9 +526,25 @@ async function tallyPairs(st: InferState): Promise<InferResult | null> {
       columns.set(p, column);
       let literals = 0;
       let nodes = 0;
+      // A subject states one value per slot (Q-1001): one plain, one per language, one `cdt:ucum` value and its number; only a slot
+      // stated twice makes the subject multi-valued, so three languages of one label are not.
+      const slots = new Map<string, number>();
+      const marks = st.marks.get(p) ?? { tagged: 0, ucum: 0, unit: undefined };
+      st.marks.set(p, marks);
       for (const q of qs) {
         const category = literalCategory(q.object);
-        if (category !== 'node') { literals += 1; column[category] += 1; continue; }
+        if (category !== 'node') {
+          const slot = slotOf(q.object, category);
+          slots.set(slot, (slots.get(slot) ?? 0) + 1);
+          if (slot.startsWith('lang:')) marks.tagged += 1;
+          if (category === 'quantity') {
+            marks.ucum += 1;
+            if (!marks.unit) marks.unit = ucumCodeOf(q.object);
+          }
+          literals += 1;
+          column[category === 'quantity' ? 'number' : category] += 1;
+          continue;
+        }
         nodes += 1;
         nodesOf.set(p, (nodesOf.get(p) ?? 0) + 1);
         if (q.object.kind !== 'iri') { stats.open.add('end-not-described'); continue; }
@@ -518,7 +555,7 @@ async function tallyPairs(st: InferState): Promise<InferResult | null> {
       }
       stats.literals += literals;
       stats.nodes += nodes;
-      if (literals > 1) stats.multi += 1;
+      if ([...slots.values()].some(n => n > 1)) stats.multi += 1;
       stats.maxNodes = Math.max(stats.maxNodes, nodes);
     }
   }
@@ -619,7 +656,12 @@ function inferProperties(st: InferState, c: PredicateCase): void {
   if (kinds.length > 1) block.mixed.push({ predicate: p, counts: { ...column }, majority, share: share(column[majority ?? 'other'] ?? 0, literals) });
   if (majority === null) { refuse('other-only'); return; }
   if (held < options.minConfidence) { refuse('mixed', { confidence: share(column[majority], literals) }); return; }
-  const datatype = (typeof storedType === 'string' ? storedType : majority) as Datatype;
+  const marks = st.marks.get(p);
+  // A column of `cdt:ucum` values is a quantity in the first unit the converter reads; a column of text with tags is text in several
+  // languages (Q-1001). A unit column with no code the converter reads is no quantity, and nothing of it is inferred.
+  const quantity = (marks?.ucum ?? 0) > 0;
+  const datatype = (quantity ? 'number' : typeof storedType === 'string' ? storedType : majority) as Datatype;
+  const carries = quantity && marks?.unit ? { kind: 'quantity' as const, unit: marks.unit } : (marks?.tagged ?? 0) > 0 && datatype === 'string' ? { kind: 'languages' as const } : undefined;
   for (const s of [...perType.values()].sort((a, b) => byCodeUnit(a.type, b.type))) {
     const confidence = share(s.subjects, typeSubjects.get(nameKey(s.kind, s.type)) ?? 0);
     const pairNot = (why: string): void => {
@@ -628,6 +670,7 @@ function inferProperties(st: InferState, c: PredicateCase): void {
     };
     // A stored type that is a library reference holds no property of its own: it is kept whole, so nothing is written to it.
     if (isLibraryReference(first.typeSchemas[s.kind]?.[s.type])) { pairNot('library-reference'); continue; }
+    if (quantity && carries === undefined) { pairNot('unit-not-ucum'); continue; }
     if (s.multi > 0) { block.multiValued.push({ kind: s.kind, type: s.type, predicate: p, subjects: s.multi }); pairNot('multi-valued'); continue; }
     if (s.subjects < options.minSupport) { pairNot('support'); continue; }
     if (confidence < options.minConfidence) { pairNot('confidence'); continue; }
@@ -642,7 +685,7 @@ function inferProperties(st: InferState, c: PredicateCase): void {
       if (wanted === null || key === null) { pairNot('no-name'); continue; }
       if (key !== wanted) block.renamed.push({ iri: p, name: key, wanted, kind: s.kind, type: s.type });
     }
-    propertiesOf(st, s.kind, s.type)[key] = { ...(read.how === 'foreign' ? { iri: p } : {}), type: datatype };
+    propertiesOf(st, s.kind, s.type)[key] = { ...(read.how === 'foreign' ? { iri: p } : {}), type: datatype, ...(carries ? { carries } : {}) };
     block.properties.push({ kind: s.kind, type: s.type, prop: key, iri: p, datatype, support: s.subjects, confidence });
   }
 }
@@ -708,7 +751,7 @@ export async function inferFromData(
     book: new NameBook(first.typeSchemas, first.onClaim),
     ctx: { names: first.names },
     builtTypes: new Map(), typeOfClass: new Map(), prunedClasses: [],
-    typeSubjects: new Map(), pairs: new Map(), columns: new Map(), nodesOf: new Map(), leaveOut: [], keysHeld: new Map(),
+    typeSubjects: new Map(), pairs: new Map(), columns: new Map(), marks: new Map(), nodesOf: new Map(), leaveOut: [], keysHeld: new Map(),
   };
   inferTypes(st);
   const stopped = await tallyPairs(st);
