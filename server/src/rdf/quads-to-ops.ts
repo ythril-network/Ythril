@@ -38,7 +38,7 @@ import { stdIri, temporalKind, type BlankTerm, type IriTerm, type LiteralTerm, t
 import type { RecordKind, TermOwner } from './term-iri.js';
 import { recordOfAddress, termOfIri, type AddressNames } from './term-reverse.js';
 import { ythrilIri } from './ythril-vocabulary.js';
-import { MAX_SOURCE_ADDRESSES, storedSourceAddresses, unionOfAddresses } from './source-address-values.js';
+import { MAX_SOURCE_ADDRESSES, OWL_SAME_AS, storedSourceAddresses, unionOfAddresses } from './source-address-values.js';
 import { declaredTypeOf } from './literals.js';
 import { localPart } from './schema-from-rdf-drafts.js';
 
@@ -165,8 +165,6 @@ export function groupSubjectOf(subject: IriTerm | BlankTerm, names: AddressNames
 }
 
 const RDF_TYPE = stdIri('rdf', 'type').value;
-/** A source address a subject states (Q-967): the record form's `owl:sameAs`, a field of every kind's operation (`sourceAddresses`). */
-const OWL_SAME_AS = stdIri('owl', 'sameAs').value;
 const RDF_REIFIES = stdIri('rdf', 'reifies').value;
 const RDF_SUBJECT = stdIri('rdf', 'subject').value;
 const RDF_PREDICATE = stdIri('rdf', 'predicate').value;
@@ -531,6 +529,40 @@ function readValues(L: Ledger, quads: readonly Quad[], target: Target, multi: bo
   return multi ? values : values.slice(0, 1);
 }
 
+/**
+ * The source addresses a subject's `owl:sameAs` statements give its record (Q-967): an address, kept unless it names a record of a space here, is more than
+ * the record may keep, or would make this record a second holder; the others are answered by a reason each and left out, so no mode makes a second holder
+ * (a strict import refuses on the reason, warn and off go on without the address). A caller that asks for none (no `sourceAddressRefusal`) reads the
+ * predicate as one the record form writes and does not take here. Returns the addresses taken, in statement order.
+ */
+function readSourceAddresses(
+  L: Ledger, qs: readonly Quad[], ctx: QuadsToOpsContext, sources: { stored: readonly string[]; room: number; self?: string | undefined },
+): string[] {
+  const taken: string[] = [];
+  for (const q of qs) {
+    if (q.object.kind !== 'iri') { L.reason('object-not-a-plain-value', [q]); continue; }
+    const address = q.object.value;
+    if (ctx.sourceAddressRefusal === undefined) { L.reason('field-not-of-this-kind', [q]); continue; }
+    const refusal = ctx.sourceAddressRefusal(address);
+    if (refusal === 'names-a-space-record') { L.reason('source-address-names-a-space-record', [q]); continue; }
+    if (refusal === 'not-an-address') { L.reason('object-not-a-plain-value', [q]); continue; }
+    // An address another record already holds, or another subject of this file is, would make this record a second holder: the address is not kept, and
+    // the reason says which case it is (the Update's guard, `sparql-update-plan.ts`, asks the same of a change set). A record restating its own address is no second holder.
+    const clash = ctx.clashes?.get(address);
+    if (clash !== undefined) { L.reason(clash.records.length > 1 ? 'source-address-held-twice' : 'source-address-held-by-another', [q], false, clash.records); continue; }
+    const other = ctx.held?.get(address) ?? ctx.minted.get(address);
+    if (other !== undefined && other.id !== sources.self) { L.reason('source-address-held-by-another', [q], false, [other.id]); continue; }
+    const isNew = !sources.stored.includes(address) && !taken.includes(address);
+    if (isNew && taken.filter(a => !sources.stored.includes(a)).length >= sources.room) { L.reason('source-addresses-over-bound', [q]); continue; }
+    // An address nobody holds yet is claimed for this record by the run: a second subject stating it is the second holder it would make.
+    const rival = isNew && sources.self !== undefined ? ctx.claims?.claim(address, sources.self) : undefined;
+    if (rival !== undefined) { L.reason('source-address-claimed-twice', [q], false, [rival, sources.self!]); continue; }
+    L.take(q);
+    taken.push(address);
+  }
+  return taken;
+}
+
 /** The writable fields and properties the group's statements give a record of `kind` and `type`. */
 function readFields(
   L: Ledger, kind: OpKind, type: string | null | undefined, quads: readonly Quad[], ctx: QuadsToOpsContext,
@@ -547,29 +579,7 @@ function readFields(
   const recurrence: Recurrence = {};
   const sameAs: string[] = [];
   for (const [p, qs] of byPredicate) {
-    // A source address the subject states (Q-967): an address, kept unless it names a record of a space here; the caller that asks for none
-    // (no `sourceAddressRefusal`) reads it as a predicate the record form writes and does not take here.
-    if (p === OWL_SAME_AS) {
-      for (const q of qs) {
-        if (q.object.kind !== 'iri') { L.reason('object-not-a-plain-value', [q]); continue; }
-        const refusal = ctx.sourceAddressRefusal ? ctx.sourceAddressRefusal(q.object.value) : 'not-asked';
-        if (refusal === 'names-a-space-record') { L.reason('source-address-names-a-space-record', [q]); continue; }
-        if (refusal === 'not-an-address' || refusal === 'not-asked') { L.reason(refusal === 'not-asked' ? 'field-not-of-this-kind' : 'object-not-a-plain-value', [q]); continue; }
-        // An address another record already holds, or another subject of this file is, would make this record its second holder: refused whole, naming
-        // the other (the Update's guard, `sparql-update-plan.ts`, asks the same of a change set). A record restating its own address is no second holder.
-        const clash = ctx.clashes?.get(q.object.value);
-        const other = ctx.held?.get(q.object.value) ?? ctx.minted.get(q.object.value);
-        if (clash !== undefined || (other !== undefined && other.id !== sources.self)) { L.reason('source-address-held-twice', [q], false, clash?.records ?? [other!.id]); continue; }
-        const isNew = !sources.stored.includes(q.object.value) && !sameAs.includes(q.object.value);
-        if (isNew && sameAs.filter(a => !sources.stored.includes(a)).length >= sources.room) { L.reason('source-addresses-over-bound', [q]); continue; }
-        // An address nobody holds yet is claimed for this record by the run: a second subject stating it is the second holder it would make.
-        const rival = isNew && sources.self !== undefined ? ctx.claims?.claim(q.object.value, sources.self) : undefined;
-        if (rival !== undefined) { L.reason('source-address-held-twice', [q], false, [rival, sources.self!]); continue; }
-        L.take(q);
-        sameAs.push(q.object.value);
-      }
-      continue;
-    }
+    if (p === OWL_SAME_AS) { sameAs.push(...readSourceAddresses(L, qs, ctx, sources)); continue; }
     const role = predicateRole(p, kind);
     if (role === 'server-owned' || role === 'derived') { qs.forEach(q => L.skip(q, role)); continue; }
     const spec = role === 'field' ? FIELDS[kind][p] : undefined;
@@ -597,12 +607,10 @@ function readFields(
 }
 
 /**
- * The source addresses an operation leaves its record with (Q-967): the stored ones (a converge's), the subject's own address when it is a foreign
- * one, and the `owl:sameAs` values the subject states; at most {@link MAX_SOURCE_ADDRESSES}, a further one recorded and not kept. `undefined`
- * when the caller asks for none, or when the record holds none and gains none (no empty field is written onto a record that never had one).
+ * What a subject's record stands at before its `owl:sameAs` statements are read (Q-967): the source addresses it holds, how many more they may add (its
+ * own new address counted first) and the id its record has (a converge's stored id, else the id minted for it).
  */
-/** The source addresses a subject's record holds, and how many more its `owl:sameAs` statements may add (its own new address counted first). */
-function sourceRoom(kind: OpKind, subject: Subject, foreign: boolean, ctx: QuadsToOpsContext): { stored: string[]; room: number; self: string | undefined } {
+function standingOfSources(kind: OpKind, subject: Subject, foreign: boolean, ctx: QuadsToOpsContext): { stored: string[]; room: number; self: string | undefined } {
   const doc = subject.address?.of === 'space' ? ctx.stored.get(recordKey(kind, subject.address.id))?.doc : undefined;
   const stored = storedSourceAddresses(doc);
   const own = foreign && subject.term.kind === 'iri' && ctx.sourceAddressRefusal?.(subject.key) === null && !stored.includes(subject.key) ? 1 : 0;
@@ -611,6 +619,11 @@ function sourceRoom(kind: OpKind, subject: Subject, foreign: boolean, ctx: Quads
   return { stored, room: Math.max(0, MAX_SOURCE_ADDRESSES - stored.length - own), self };
 }
 
+/**
+ * The source addresses an operation leaves its record with (Q-967): the stored ones (a converge's), the subject's own address when it is a foreign
+ * one, and the `owl:sameAs` values the subject states; at most {@link MAX_SOURCE_ADDRESSES}, a further one recorded and not kept. `undefined`
+ * when the caller asks for none, or when the record holds none and gains none (no empty field is written onto a record that never had one).
+ */
 function sourceAddressesOf(op: RecordOp, subject: Subject, foreign: boolean, stated: readonly string[], ctx: QuadsToOpsContext): string[] | undefined {
   if (ctx.sourceAddressRefusal === undefined) return undefined;
   const storedDoc = op.op === 'converge' ? ctx.stored.get(recordKey(op.kind, op.id))?.doc : undefined;
@@ -619,7 +632,7 @@ function sourceAddressesOf(op: RecordOp, subject: Subject, foreign: boolean, sta
   // file stated no source address. An `owl:sameAs` naming such an address is a statement, and is answered (`readFields`).
   const own = foreign && subject.term.kind === 'iri' && ctx.sourceAddressRefusal(subject.key) === null ? [subject.key] : [];
   // The stated values were held to the room by `readFields` (a further one is answered `source-addresses-over-bound`); the subject's own address
-  // takes a place only while one is free, as `sourceRoom` counted it.
+  // takes a place only while one is free, as `standingOfSources` counted it.
   const all = unionOfAddresses(stored, stored.length < MAX_SOURCE_ADDRESSES ? own : [], stated);
   if (all.length === 0 && (storedDoc === undefined || storedDoc['sourceAddresses'] === undefined)) return undefined;
   return all;
@@ -728,7 +741,7 @@ function edgeOp(L: Ledger, subject: Subject, graph: string | null, classLabel: s
   }
   [...settling, ...quads.filter(q => STATEMENT_PARTS.has(q.predicate.value))].forEach(q => L.take(q));
   const foreign = subject.term.kind === 'iri' && (subject.address === null || subject.address.of === 'source');
-  const read = readFields(L, 'edge', label, L.open(quads), ctx, sourceRoom('edge', subject, foreign, ctx));
+  const read = readFields(L, 'edge', label, L.open(quads), ctx, standingOfSources('edge', subject, foreign, ctx));
   read.fields = { ...read.fields, from: from.ref.id, fromKind: from.ref.kind, to: to.ref.id, toKind: to.ref.kind, label };
   const finished = finish('edge', subject, graph, read, {}, ctx);
   const sources = sourceAddressesOf(finished, subject, foreign, read.sameAs, ctx);
@@ -848,7 +861,7 @@ function translate(L: Ledger, group: readonly Quad[], key: string, graph: string
     L.reason('no-kind', L.open(data));
     return relations(L, endOf(first.subject, ctx), null, graph, edgeQuads, linkQuads, ctx).ops;
   }
-  const read = readFields(L, kind, type, data, ctx, sourceRoom(kind, subject, foreign, ctx));
+  const read = readFields(L, kind, type, data, ctx, standingOfSources(kind, subject, foreign, ctx));
   if (kind === 'entity' && type !== undefined) read.fields['type'] = type;
   else if (type !== undefined && type !== null) read.fields['type'] = type;
   const ownRef = (op: RecordOp): End => ({ ref: { kind, id: op.id } });

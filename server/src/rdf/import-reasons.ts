@@ -67,7 +67,11 @@ export const IMPORT_REASONS = Object.freeze({
   'property-of-another-type': row('property-of-another-type', STRICT, 'The predicate is a property of another type than the subject\'s.'),
   'link-has-no-class': row('link-has-no-class', STRICT, 'A record of this kind cannot link to a record of that kind.'),
   'edge-without-statement': row('edge-without-statement', ALL, 'The edge details state no complete triple of the edge they belong to.'),
-  'source-address-held-twice': row('source-address-held-twice', ALL, 'Two records of this space already hold the subject\'s address as a source address, so it cannot say which one it is; the records are named.'),
+  // The three cases of a source address another record holds, each its own sentence, each refusing in strict only: in warn and off the subject is kept WITHOUT
+  // the address and the reason is recorded, so no mode makes a second holder (an Update, which has no looser reading, refuses all three in every mode).
+  'source-address-held-by-another': row('source-address-held-by-another', STRICT, 'Another record of this space already holds the address as a source address, so it is not kept on this one; the record is named.'),
+  'source-address-held-twice': row('source-address-held-twice', STRICT, 'Two records of this space already hold the address as a source address, so it cannot say which one it names; the records are named.'),
+  'source-address-claimed-twice': row('source-address-claimed-twice', STRICT, 'More than one subject of the file or Update states the address as a source address, and a record keeps it once: the first keeps it; the records are named.'),
   'source-address-names-a-space-record': row('source-address-names-a-space-record', STRICT, 'The address lies under the base of a space on this instance, so it names a record here and is not kept as a source address.'),
   'source-addresses-over-bound': row('source-addresses-over-bound', STRICT, 'The record already keeps as many source addresses as it may; the further address is not kept.'),
   ...UPDATE_REASONS,

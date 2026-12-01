@@ -38,8 +38,11 @@ export const import_rdfTool: ToolHandler = {
     + 'value its schema refuses; in every mode, a statement with no Ythril form) refuses the whole file, and the answer names each reason with '
     + `its statements (the first ${RDF_IMPORT_REASONS_NAMED_MAX}, the rest counted). In a warn or off space the reasons that mode records are `
     + 'answered and the import lands. Records stated under this space\'s own addresses are updated in place and nothing is taken away; every '
-    + 'other subject becomes a NEW record with an id this instance mints, so importing the same foreign file twice makes the records twice '
-    + '(run it with dryRun first to see the counts). Same as POST /api/brain/spaces/:spaceId/import/rdf.\n\n'
+    + 'other subject becomes a NEW record with an id this instance mints and keeps the subject\'s address as a source address (sourceAddresses, '
+    + 'at most 8; the record states it back as owl:sameAs), so importing the same foreign file again converges onto the records it made '
+    + '(run it with dryRun first to see the counts). An address another record already holds is not given to a second one: the reason '
+    + 'source-address-held-by-another, source-address-held-twice or source-address-claimed-twice refuses a strict import, and a warn or off '
+    + 'import keeps the subject without that address. Same as POST /api/brain/spaces/:spaceId/import/rdf.\n\n'
     + 'With schema set (generate, expand, update) the file\'s classes and shapes build or extend the space\'s schema first: the data is judged by '
     + 'it, and the schema is written once, only when the data passes.\n\n'
     + 'COST: needs `knowledge: write`, for a dry run too, and with schema set `schema: write` as well (`schema: admin` when its shapes give a '

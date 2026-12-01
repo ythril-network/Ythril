@@ -48,6 +48,8 @@ import { DELETABLE_FIELDS, validateDeleteFields } from '../brain/delete-fields.j
 import { isRefKind } from '../config/types-knowledge.js';
 import { IMPORT_REASONS, NOT_TAKEN, reasonOutcome, type ImportMode, type ImportReasonCode } from './import-reasons.js';
 import { iri, stdIri, type IriTerm, type Quad, type Term } from './literals.js';
+// A record's source address (Q-967): writable by a change set, `INSERT DATA { <R> owl:sameAs <X> }` adds one and `DELETE DATA` removes it.
+import { OWL_SAME_AS } from './source-address-values.js';
 import {
   classOfType, edgeLabelOf, groupSubjectOf, LINKS_HELD, predicateRole, quadsToOps, recordKey, tripletsOfGroup, WRITABLE,
   type EntityFields, type FactFields, type ChronoFields, type EdgeFields, type Links, type MintedRecord, type NotTakenEntry, type OpKind, type QuadsToOpsContext,
@@ -97,8 +99,6 @@ const RDF_TYPE = stdIri('rdf', 'type').value;
 const REFERENCES = stdIri('dcterms', 'references').value;
 const RDFS_LABEL = stdIri('rdfs', 'label').value;
 const KEYWORDS = stdIri('schema', 'keywords').value;
-/** A record's source address (Q-967): writable by a change set, `INSERT DATA { <R> owl:sameAs <X> }` adds one and `DELETE DATA` removes it. */
-const OWL_SAME_AS = stdIri('owl', 'sameAs').value;
 const STATEMENT_PREDICATES = new Set(['reifies', 'subject', 'predicate', 'object'].map(l => stdIri('rdf', l).value));
 const XSD_STRING = stdIri('xsd', 'string').value;
 /** Fields the translator reads that are no field of the record a removal can name. */

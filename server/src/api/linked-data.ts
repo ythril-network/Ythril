@@ -61,7 +61,9 @@ import { addressNames, recordOfAddress, shapeOfAddress } from '../rdf/term-rever
 import { exportReportIri, graphDescription } from '../rdf/export-act.js';
 import { rdfSchemaExportAct, type UsedType, type UsedProperties } from '../rdf/schema-export-act.js';
 import { renderGraph } from '../rdf/graph-render.js';
-import { holdersOf } from '../rdf/source-address.js';
+import { holdersOrRefusal } from '../rdf/source-address-door-read.js';
+import type { SourceHolder } from '../rdf/source-address.js';
+import { OWL_SAME_AS } from '../rdf/source-address-values.js';
 import { recordIri } from '../rdf/term-iri.js';
 import { iri } from '../rdf/literals.js';
 import { SPARQL_GRAPH_FORMATS } from '../rdf/sparql-answer.js';
@@ -262,7 +264,27 @@ async function answerGraph(req: Request, res: Response): Promise<void> {
  */
 async function answerSourceAddress(req: Request, res: Response, member: RdfMember, asked: unknown, format: Parameters<typeof renderGraph>[0]): Promise<void> {
   if (typeof asked !== 'string' || asked === '') { sendNotFound(res); return; }
-  const holders = (await holdersOf(member.space, [asked])).get(asked) ?? [];
+  // A lookup is a read of the family as its siblings are: it takes a query slot and runs under the query's deadline, and a store that fails is the refusal every read answers.
+  const slot = takeSlot('sparql', slotCallerKey(req));
+  if (!slot) {
+    const busy = busyRefusal('sparql');
+    sendLdRefusal(res, { status: busy.status, code: busy.code, title: 'Busy', detail: busy.error, retryAfterSeconds: busy.retryAfterSeconds });
+    return;
+  }
+  let holders: SourceHolder[];
+  try {
+    holders = (await holdersOrRefusal(member.space, [asked], { deadline: Date.now() + sparqlLimits(getConfig()).timeoutMs })).get(asked) ?? [];
+  } catch (err) {
+    const refused = sparqlRefusalOf(err);
+    if (!refused) throw err;
+    sendLdRefusal(res, {
+      status: refused.status, code: refused.code, title: 'Not answered', detail: refused.message,
+      ...(refused.retryAfterSeconds !== undefined ? { retryAfterSeconds: refused.retryAfterSeconds } : {}),
+    });
+    return;
+  } finally {
+    slot.release();
+  }
   req.auditChangesExplicit = [{ field: 'kind', to: 'source-address' }, { field: 'holders', to: holders.length }];
   if (holders.length === 0) { sendNotFound(res); return; }
   const addresses = holders.map(h => recordIri(member.meta, h.kind, h.id));
@@ -273,7 +295,6 @@ async function answerSourceAddress(req: Request, res: Response, member: RdfMembe
   res.status(MULTIPLE_CHOICES).setHeader('Content-Type', rendered.contentType);
   res.end(rendered.body);
 }
-const OWL_SAME_AS = 'http://www.w3.org/2002/07/owl#sameAs';
 /** RFC 9110 §15.4.1: several records hold the address (one: `SEE_OTHER`, §15.4.4). */
 const MULTIPLE_CHOICES = 300;
 

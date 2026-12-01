@@ -29,6 +29,7 @@
  */
 import { v4 as uuidv4, validate as isUuid, version as uuidVersion } from 'uuid';
 import { MAX_SOURCE_ADDRESSES, MAX_SOURCE_ADDRESS_LENGTH } from '../../util/request-bounds.js';
+import { unionOfAddresses } from '../../rdf/source-address-values.js';
 
 /** The UUID version a minted id has: random (v4), as every id the instance mints. */
 const MINTED_UUID_VERSION = 4;
@@ -51,7 +52,7 @@ export class PlanTrust {
     if (token !== MINTED_HERE) throw new Error('PlanTrust is built by trustedPlan(spaceId, ...) alone: a planner\'s trusted arguments never come from a request.');
     this.mintedId = mintedId;
     this.planMeta = planMeta;
-    this.sourceAddresses = sourceAddresses === undefined ? undefined : Object.freeze([...new Set(sourceAddresses)].sort());
+    this.sourceAddresses = sourceAddresses === undefined ? undefined : Object.freeze(unionOfAddresses(sourceAddresses));
     // Whatever an issued trust says is what a planner reads: nothing changes it after `trustedPlan` made it.
     Object.freeze(this);
   }

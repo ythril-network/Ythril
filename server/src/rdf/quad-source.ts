@@ -214,6 +214,18 @@ export function storeFailureRefusal(err: unknown): SparqlRefusal | null {
   return new SparqlRefusal(SPARQL_UNAVAILABLE, SPARQL_STORE_UNAVAILABLE, f.error, f.retryAfterSeconds ?? SPARQL_RETRY_AFTER_SECONDS);
 }
 
+/**
+ * The refusal a failed read of the store answers: the query's own, the deadline's (`503 sparql_timeout`, the store ending a find at its `maxTimeMS`), or the
+ * store's (`503 sparql_store_unavailable`); an error that is none of these is no store failure and comes back as it is. The one answer to "what does a
+ * read of the SPARQL family say when the store fails", for the quad source and for every other read a query, an Update or an address lookup makes.
+ */
+export function readFailureOf(err: unknown): unknown {
+  const named = sparqlRefusalOf(err);
+  if (named) return named;
+  if (isMaxTimeExpired(err)) return timeoutRefusal();
+  return storeFailureRefusal(err) ?? err;
+}
+
 /** The datatype a literal is compared by. */
 const datatypeOf = (t: { language?: string; datatype?: { value: string } }): string => (t.language ? RDF_LANG_STRING : t.datatype?.value ?? xsd('string'));
 
@@ -379,13 +391,7 @@ export function createQuadSource(scope: QuadScope, opts: QuadSourceOptions): Qua
     read++;
     if (read > cap) throw tooMuchReadRefusal(cap);
   };
-  /** The refusal a failed read answers: the query's own, the deadline's, or the store's (503); anything else is no store failure and is thrown as it is. */
-  const failureOf = (err: unknown): unknown => {
-    const named = sparqlRefusalOf(err);
-    if (named) return named;
-    if (isMaxTimeExpired(err)) return timeoutRefusal();
-    return storeFailureRefusal(err) ?? err;
-  };
+  const failureOf = readFailureOf;
   /** Every later read of a query that failed ends with what ended the first: its refusal, else its defect. */
   const throwWhenFailed = (): void => {
     if (failed) throw failed;

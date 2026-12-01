@@ -12,19 +12,26 @@
  *
  * - **Node positions only.** A pattern's or a path's subject and object, a `VALUES` row, a bare `BIND(<X> AS ?v)`, an operand of `=`, `!=`,
  *   `sameTerm`, `IN` and `NOT IN` (through `&&`, `||` and `!`). A constant inside any other function stays as written: `STR(<X>)` is X's own
- *   text. A predicate, a graph name and the object of an `owl:sameAs` pattern (it asks BY the address) are never replaced.
+ *   text. A predicate, a graph name, the object of an `owl:sameAs` pattern (it asks BY the address) and the object of an `rdf:type` pattern (a CLASS,
+ *   which a peer can plant as a record's source address through sync, and every query naming the class would then name a record) are never replaced; the
+ *   same for a path built over either predicate.
  * - **Two holders expand to both** (OWL: each is the same as the address). A pattern slot becomes a fresh variable joined with `VALUES` of both
  *   records, a `VALUES` row is repeated per record, `=` and `sameTerm` become `IN`, `!=` becomes `NOT IN`. A projection made at parse time does
  *   not list the fresh variable. In an Update's templates (`INSERT`/`DELETE` quads) only a single holder replaces a constant.
- * - **One reader.** Holders are read by `holdersOf` (`source-address.ts`), which reads only the members asked for, leaves fork rows out and drops
- *   every address under a base of this instance; nothing is read when the algebra names no address that could be held.
+ * - **One reader.** Holders are read by `holdersOrRefusal` (`source-address-door-read.ts`, over `holdersOf`), which reads only the members asked for,
+ *   leaves fork rows out, drops every address under a base of this instance, lists at most `MAX_HOLDERS_LISTED` holders of an address and answers a
+ *   failed read as the refusal of the SPARQL family; nothing is read when the algebra names no address that could be held.
  */
 import { DataFactory } from 'n3';
 import type { SpaceMeta } from '@ythril-network/schema';
-import { holdersOf, keepableSourceAddress } from './source-address.js';
+import { keepableAddressesOf } from './source-address.js';
+import { holdersOrRefusal } from './source-address-door-read.js';
+import { OWL_SAME_AS } from './source-address-values.js';
 import { recordIri } from './term-iri.js';
 
-const OWL_SAME_AS = 'http://www.w3.org/2002/07/owl#sameAs';
+const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+/** The predicates whose object is no node to resolve: `owl:sameAs` asks by the address, `rdf:type` names a class. */
+const OBJECT_NOT_RESOLVED_BY: ReadonlySet<string> = new Set([OWL_SAME_AS, RDF_TYPE]);
 /** The comparisons whose operands are nodes, and what each becomes when the constant names two records. */
 const NODE_OPERATORS: Readonly<Record<string, 'in' | 'notin'>> = Object.freeze({ '=': 'in', sameterm: 'in', '!=': 'notin', in: 'in', notin: 'notin' });
 const LOGICAL = new Set(['&&', '||', '!']);
@@ -37,6 +44,15 @@ type Node = Record<string, unknown>;
 interface Term { termType: string; value: string }
 const isNode = (v: unknown): v is Node => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isIri = (v: unknown): v is Term => isNode(v) && v['termType'] === 'NamedNode' && typeof v['value'] === 'string';
+
+/** How deep a path is searched for the predicates above: a path of a query is shallow, and this bounds a hand-built one. */
+const PATH_DEPTH_MAX = 32;
+/** Whether a pattern's predicate (a link, or a path built over links) names a predicate whose object is no node to resolve ({@link OBJECT_NOT_RESOLVED_BY}). */
+function objectIsNotResolved(predicate: unknown, depth = 0): boolean {
+  if (!isNode(predicate) || depth > PATH_DEPTH_MAX) return false;
+  if (isIri(predicate)) return OBJECT_NOT_RESOLVED_BY.has(predicate.value);
+  return Object.values(predicate).some(v => (Array.isArray(v) ? v.some(i => objectIsNotResolved(i, depth + 1)) : objectIsNotResolved(v, depth + 1)));
+}
 
 /** Copy of a node keeping its prototype (a pattern is an RDF/JS quad carrying the operation's fields). */
 function copyOf<T extends object>(node: T): T {
@@ -53,8 +69,7 @@ function constantsOf(node: unknown, out: Set<string>, seen: Set<unknown>): void 
   if (Array.isArray(node)) { node.forEach(n => constantsOf(n, out, seen)); return; }
   if (node['termType'] === 'Quad' || node['type'] === 'path') {
     if (isIri(node['subject'])) out.add(node['subject'].value);
-    const sameAs = isIri(node['predicate']) && node['predicate'].value === OWL_SAME_AS;
-    if (!sameAs && isIri(node['object'])) out.add(node['object'].value);
+    if (!objectIsNotResolved(node['predicate']) && isIri(node['object'])) out.add(node['object'].value);
     return;
   }
   if (node['type'] === 'values' && Array.isArray(node['bindings'])) {
@@ -104,8 +119,7 @@ class Rewrite {
   private slots(node: Node, inTemplate: boolean): { node: Node; values: Node[] } {
     const out = copyOf(node);
     const values: Node[] = [];
-    const sameAs = isIri(node['predicate']) && node['predicate'].value === OWL_SAME_AS;
-    for (const slot of sameAs ? ['subject'] : ['subject', 'object']) {
+    for (const slot of objectIsNotResolved(node['predicate']) ? ['subject'] : ['subject', 'object']) {
       const r = this.records(node[slot]);
       if (!r) continue;
       if (r.length === 1) { out[slot] = DataFactory.namedNode(r[0]!); continue; }
@@ -121,8 +135,8 @@ class Rewrite {
     return values.length === 0 ? node : { type: 'join', input: [...values, node] };
   }
 
-  algebra(node: unknown, inTemplate = false): unknown {
-    if (Array.isArray(node)) return node.map(n => this.algebra(n, inTemplate));
+  algebra(node: unknown): unknown {
+    if (Array.isArray(node)) return node.map(n => this.algebra(n));
     if (!isNode(node) || typeof node['termType'] === 'string' && node['termType'] !== 'Quad') return node;
     if (node['termType'] === 'Quad') return this.slots(node, true).node;
     if (node['type'] === 'bgp' && Array.isArray(node['patterns'])) {
@@ -161,8 +175,8 @@ class Rewrite {
     }
     const out = copyOf(node);
     for (const [k, v] of Object.entries(node)) {
-      // An Update's templates (`delete`, `insert`) are quads: a constant two records hold cannot become a variable there.
-      out[k] = k === 'template' ? v : this.algebra(v, inTemplate || k === 'delete' || k === 'insert');
+      // An Update's templates (`delete`, `insert`) are quads, which `slots` replaces only where one record holds the constant (a variable cannot stand in a template).
+      out[k] = k === 'template' ? v : this.algebra(v);
     }
     return out;
   }
@@ -192,6 +206,14 @@ class Rewrite {
   }
 }
 
+/**
+ * `algebra` with every node-position constant that `held` maps to records replaced by those records' addresses (see the rule above). Pure: the holders are
+ * read by {@link canonicalSourceAddresses}; this is the rewrite alone, so every position it touches (paths, `EXISTS`, `IN`, `&&`, `||`, `!`) is tested without a store.
+ */
+export function rewriteSourceAddresses<T>(algebra: T, held: ReadonlyMap<string, readonly string[]>): T {
+  return new Rewrite(held).algebra(algebra) as T;
+}
+
 /** The members a query or Update reads, as this rewrite needs them: the space and its meta (the record address is written under its base). */
 export interface CanonicalMember { space: string; meta: SpaceMeta }
 
@@ -203,11 +225,11 @@ export interface CanonicalMember { space: string; meta: SpaceMeta }
 export async function canonicalSourceAddresses<T>(algebra: T, members: readonly CanonicalMember[], opts: { deadline?: number } = {}): Promise<T> {
   const found = new Set<string>();
   constantsOf(algebra, found, new Set());
-  const asked = [...found].filter(keepableSourceAddress);
+  const asked = keepableAddressesOf(found);
   if (asked.length === 0 || members.length === 0) return algebra;
   const held = new Map<string, string[]>();
   for (const m of members) {
-    const holders = await holdersOf(m.space, asked, opts.deadline !== undefined ? { deadline: opts.deadline } : {});
+    const holders = await holdersOrRefusal(m.space, asked, opts.deadline !== undefined ? { deadline: opts.deadline } : {});
     for (const [address, list] of holders) {
       const records = held.get(address) ?? [];
       for (const h of list) records.push(recordIri(m.meta, h.kind, h.id));
@@ -216,5 +238,5 @@ export async function canonicalSourceAddresses<T>(algebra: T, members: readonly 
   }
   if (held.size === 0) return algebra;
   for (const [k, v] of held) held.set(k, [...new Set(v)].sort());
-  return new Rewrite(held).algebra(algebra) as T;
+  return rewriteSourceAddresses(algebra, held);
 }

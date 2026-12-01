@@ -29,6 +29,7 @@
  */
 import type { SpaceMeta } from '@ythril-network/schema';
 import { RDF_MAPPER_CLASS_KINDS, RDF_MAPPER_PREDICATE_KINDS, RDF_RECORD_KINDS, AUTHORED_RDF_KINDS, type RdfRecordKind } from './record-triples.js';
+import { OWL_SAME_AS } from './source-address-values.js';
 import { recordOfAddress, termOfIri, addressNames, type AddressNames } from './term-reverse.js';
 import { edgeClassIri, graphIri, namesOf, type TermOwner } from './term-iri.js';
 import { STANDARD_PREFIXES } from './ythril-vocabulary.js';
@@ -234,7 +235,6 @@ function mapperFinds(predicate: string, o: PatternSlot, row: readonly RdfRecordK
     default: return walk(row);
   }
 }
-const OWL_SAME_AS = 'http://www.w3.org/2002/07/owl#sameAs';
 
 function objectFinds(o: PatternTerm, n: Names): CandidateFind[] {
   if (o.termType === 'Literal') return walk(QUAD_KINDS);
