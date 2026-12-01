@@ -44,6 +44,9 @@ export function readLangAsk(args: Readonly<Record<string, unknown>>): { ask?: La
   return 'refused' in read ? { error: read.sentence } : { ask: read };
 }
 
+/** The status a `lang` the tag reader refuses is answered with. */
+const BAD_REQUEST = 400;
+
 /**
  * The asked language, or `undefined` when none was asked; a `lang` the tag reader refuses is thrown as a `400` with `code: 'bad_lang'`, the same
  * body on every door. The one reading a tool handler makes, before it reads anything, so none repeats the throw or answers it without the code.
@@ -51,7 +54,7 @@ export function readLangAsk(args: Readonly<Record<string, unknown>>): { ask?: La
  */
 export function langOf(args: Readonly<Record<string, unknown>>): LanguageTag | undefined {
   const read = readLangAsk(args);
-  if ('error' in read) throw toolRefusalOfAct(400, read.error, { error: read.error, code: BAD_LANG });
+  if ('error' in read) throw toolRefusalOfAct(BAD_REQUEST, read.error, { error: read.error, code: BAD_LANG });
   return read.ask;
 }
 

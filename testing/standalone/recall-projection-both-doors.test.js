@@ -215,7 +215,8 @@ describe('both doors take it, and the REST envelope survives', () => {
     // answer REST through their tools, and the hit is `{score, spaceId, type, record}` on both doors.
     // The projection is applied to `toRecallRecord(...)`, and `score`/`spaceId` sit beside it untouched. This asserts the application point rather than the absence of a list. Since Q-90
     // the record-meta rule wraps it, in the one builder every recall and similar row goes through.
-    assert.match(mcp, /record: stripRecordMeta\(applyProjection\(toRecallRecord\(/,
+    // `chooseThenProject` is `applyProjection` after the choice of one language (Q-998), and without `lang` it is `applyProjection` alone.
+    assert.match(mcp, /record: stripRecordMeta\((?:applyProjection|chooseThenProject)\(toRecallRecord\(/,
       'the projection must apply to the record, not to the result envelope');
   });
 });

@@ -137,7 +137,8 @@ describe('recall exposes includeFileContent on both surfaces', () => {
     assert.match(row, /includeFileContent: shape\.includeFileContent/, 'hitRow must pass the flag to the record builder');
     // `includeDiagnostics` is recursive by the owner's ruling — the `_graph` subtree follows it at every depth — and
     // the only way a traverse branch can honour that is by nesting through `mapGraphNodes`, which takes the flag.
-    assert.match(row, /mapGraphNodes\(nodes, graphNodeRecord, shape\.includeDiagnostics, shape\.projection\)/,
+    // `shapeNode` is `graphNodeRecord` answered in the asked language (Q-998), and the record itself without `lang`.
+    assert.match(row, /mapGraphNodes\(nodes, (?:graphNodeRecord|shapeNode), shape\.includeDiagnostics, shape\.projection(?:, shapeEdge)?\)/,
       'a traverse response must nest through mapGraphNodes and pass the diagnostics flag down');
   });
 
