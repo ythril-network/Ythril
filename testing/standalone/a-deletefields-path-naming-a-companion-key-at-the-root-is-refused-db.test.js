@@ -15,6 +15,7 @@ import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { MODES, spaceOf, IDS, openCompanionKeyDoors } from './_companion-key-doors.mjs';
+import { escapeRegExp } from '../../scripts/_shared/escape-regexp.mjs';
 const skip = await mongoSkipReason();
 let d, validateDeleteFields;
 // Loaded after the door is open: the server's modules read the config path the harness sets.
@@ -30,7 +31,7 @@ describe('validateDeleteFields refuses a root path that names a companion key', 
     it(`${path} is refused and the sentence names properties.${path}`, () => {
       const v = validateDeleteFields([path]);
       assert.equal(v.ok, false);
-      assert.match(v.error, new RegExp(`properties\\.${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+      assert.match(v.error, new RegExp(`properties\\.${escapeRegExp(path)}`));
     });
   }
   for (const path of ['properties.label@de', 'properties.weight@unit', 'description', 'properties.note']) {
