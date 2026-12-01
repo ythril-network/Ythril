@@ -72,6 +72,10 @@ const VARIANTS: Record<string, { code: string; params: Record<string, unknown>; 
   'companion_kind_mismatch, languages': { code: 'companion_kind_mismatch', params: { key: 'label@unit', property: 'label', carries: 'languages' }, reason: '"label@unit": label is text in several languages; a language is written as label@de.' },
 };
 
+/** A row as a variant states it, handed to the wording as the server sends it (the type of a row in is narrower than the wire's). */
+const variantRow = (v: { code: string; params: Record<string, unknown>; reason: string }, params: Record<string, unknown> = v.params) =>
+  ({ field: 'properties.weight', reason: v.reason, code: v.code, params }) as unknown as Parameters<typeof violationWording>[2];
+
 const row = (code: string, over: Partial<{ params: unknown; reason: string }> = {}) =>
   ({ field: 'properties.age', reason: over.reason ?? SAMPLES[code]!.reason, code, params: 'params' in over ? over.params : SAMPLES[code]!.params });
 
@@ -106,7 +110,7 @@ describe('violationWording: every variant of a code is its own sentence in every
     const t = translatorFor(locale);
     it.each(Object.keys(VARIANTS))(`${locale}: %s is a sentence of this language, not the server's English, a raw key or a code name`, name => {
       const v = VARIANTS[name]!;
-      const w = violationWording(t, locale, { field: 'properties.weight', reason: v.reason, code: v.code, params: v.params });
+      const w = violationWording(t, locale, variantRow(v));
       expect(w.key, `${locale} ${name}`).not.toBeNull();
       expect(w.text).not.toBe('');
       expect(w.text).not.toContain('{{');
@@ -117,7 +121,7 @@ describe('violationWording: every variant of a code is its own sentence in every
 
     it(`${locale}: each unit_unknown reason reads a sentence of its own, none the plain "not a unit this instance reads"`, () => {
       // The same unit text for every reason, so a sentence that differs differs by its cause and not by the code it quotes.
-      const unit = (name: string) => violationWording(t, locale, { field: 'f', reason: VARIANTS[name]!.reason, code: 'unit_unknown', params: { ...VARIANTS[name]!.params, unit: 'u' } }).text;
+      const unit = (name: string) => violationWording(t, locale, variantRow(VARIANTS[name]!, { ...VARIANTS[name]!.params, unit: 'u' })).text;
       const plain = unit('unit_unknown, no suggestion');
       const others = Object.keys(VARIANTS).filter(n => n.startsWith('unit_unknown,') && n !== 'unit_unknown, no suggestion').map(unit);
       expect(new Set([plain, ...others]).size).toBe(others.length + 1);
@@ -126,7 +130,7 @@ describe('violationWording: every variant of a code is its own sentence in every
 
   it('a companion of the wrong kind names the kind the property is, in the language', () => {
     const q = violationWording(en, 'en', row('companion_kind_mismatch')).text;
-    const l = violationWording(en, 'en', { field: 'f', reason: '', code: 'companion_kind_mismatch', params: VARIANTS['companion_kind_mismatch, languages']!.params }).text;
+    const l = violationWording(en, 'en', variantRow(VARIANTS['companion_kind_mismatch, languages']!)).text;
     expect(q).not.toBe(l);
   });
 });
