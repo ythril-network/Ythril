@@ -1,0 +1,9 @@
+{
+  "entries": [
+    {
+      "file": "server/src/files/media/face-external.ts",
+      "reason": "a face embedding answered by the external face service, parsed into a face descriptor (faceEmbedding on the row): another index of another model, never the record vector a rebuild keeps or unsets",
+      "reviewBy": "2027-06-01"
+    }
+  ]
+}

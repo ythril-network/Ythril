@@ -59,7 +59,7 @@ process.env['EMBEDDING_DIMENSIONS'] = String(DIMS);
 /** Text that makes the stub endpoint refuse the request, so the embed fails the way a provider's rejection does. */
 const REFUSED = 'REFUSE-THIS-TEXT';
 
-let server, local, mongo, embedRecord, meta, processing;
+let server, local, mongo, loader, embedRecord, meta, processing;
 /** Every input the stub was asked to embed. */
 let seen = [];
 /** Runs inside the stub BEFORE it answers: the window in which a newer copy can land. */
@@ -85,6 +85,12 @@ const without = (doc, keys) => Object.fromEntries(Object.entries(doc).filter(([k
  * (`isLandingStamped`, `sync/local-only-fields.ts`), never listed here. A write that stamps a `seq` stamps its landing with it, so a case that
  * lists `seq` among the keys the write owns lists these too; the writes that stamp NO seq (the derived ones below) must leave them off.
  */
+/**
+ * The mark of the configuration the stub's vectors are made under (Q-941): the configured model, the stub's width and `none`, the effective
+ * scheme of an HTTP endpoint under `auto`. Spelled from the configuration, never from the code under test.
+ */
+const markInForce = () => JSON.stringify([loader.getEmbeddingConfig().model, DIMS, 'none']);
+
 const landingKeys = async (doc) => {
   const { isLandingStamped } = await import('../../server/dist/sync/local-only-fields.js');
   return Object.keys(doc).filter(isLandingStamped);
@@ -120,7 +126,8 @@ describe('every writer of a file row\'s derived fields stores exactly what it st
       networks: [], tokens: [],
     }, null, 2));
     mongo = await openTestMongo('b89c_writers');
-    (await import('../../server/dist/config/loader.js')).loadConfig();
+    loader = await import('../../server/dist/config/loader.js');
+    loader.loadConfig();
     embedRecord = await import('../../server/dist/brain/embed-record.js');
     meta = await import('../../server/dist/files/file-meta.js');
     processing = await import('../../server/dist/files/derived-fields.js');
@@ -158,8 +165,9 @@ describe('every writer of a file row\'s derived fields stores exactly what it st
       assert.deepEqual(seen, [text], 'the model was asked once, for exactly that text');
       assert.ok(Array.isArray(after.embedding) && after.embedding.length === DIMS, 'a vector of the space\'s width is stored');
       assert.equal(typeof after.embeddingModel, 'string', 'the model that made it is stored beside it');
-      assert.deepEqual(without(after, ['embedding', 'embeddingModel', 'matchedText']), before,
-        'the success write touched a field beyond the three it owns (a derived write must not stamp seq or updatedAt)');
+      assert.equal(after.embeddingConfiguration, markInForce(), 'the configuration that made it is stored beside it (Q-941)');
+      assert.deepEqual(without(after, ['embedding', 'embeddingModel', 'embeddingConfiguration', 'matchedText']), before,
+        'the success write touched a field beyond the four it owns (a derived write must not stamp seq or updatedAt)');
     });
 
     it('an unchanged text, a vector and the same model: nothing is written and the model is not asked; rebuild asks again', async () => {
@@ -273,6 +281,47 @@ describe('every writer of a file row\'s derived fields stores exactly what it st
       assert.ok(!('embedding' in after) && !('matchedText' in after), 'the job wrote the old version\'s vector onto the newer copy');
       assert.equal(after.description, 'the newer copy');
       assert.equal(after.seq, 6);
+    });
+  });
+
+  // ── every other writer of a vector (Q-941) ──────────────────────────────────────────────────────────────────────
+
+  // A rebuild that fails keeps a vector only when its mark names the configuration in force, so a writer that stores a vector without its
+  // mark stores one the next failing reindex unsets although it is right. Each writer below is asked through its real entry, over the stub.
+  describe('every writer of a vector stores the configuration that made it beside it', () => {
+    const entities = () => mongo.col(`${OPEN}_entities`);
+    const ofVector = (fields) => ({ hasVector: Array.isArray(fields.embedding) && fields.embedding.length === DIMS, model: fields.embeddingModel, mark: fields.embeddingConfiguration });
+
+    it('the chunk producer (chunkVectorsFor().fieldsFor, the conversion and media pipelines)', async () => {
+      await seed(row('docs/a.pdf'));
+      const { chunkVectorsFor } = await import('../../server/dist/files/chunk-vectors.js');
+      const fields = await (await chunkVectorsFor(OPEN, 'docs/a.pdf')).fieldsFor('a passage of the report');
+      assert.deepEqual(ofVector(fields), { hasVector: true, model: loader.getEmbeddingConfig().model, mark: markInForce() });
+    });
+
+    it('the inline write (vectorBeforeWrite, then derivedFieldsForWrite)', async () => {
+      const { vectorBeforeWrite } = await import('../../server/dist/brain/write-plan/plan-steps.js');
+      const { derivedFieldsForWrite } = await import('../../server/dist/brain/derived-text-on-write.js');
+      const { suppressed, vector } = await vectorBeforeWrite({
+        spaceId: OPEN, kind: 'entity', existing: null, schemaKey: { type: 'service' }, stated: undefined, wanted: true, text: () => 'vault service',
+      });
+      assert.equal(suppressed, false);
+      assert.equal(vector?.embeddingConfiguration, markInForce(), 'the inline vector carries no mark');
+      const derived = await derivedFieldsForWrite({ text: () => 'vault service', vector, suppressed, onto: 'insert' });
+      assert.deepEqual(ofVector(derived.set), { hasVector: true, model: loader.getEmbeddingConfig().model, mark: markInForce() });
+      assert.equal(derived.set.matchedText, 'vault service');
+    });
+
+    it('the merge (mergeEntities: the survivor\'s new vector)', async () => {
+      const { mergeEntities } = await import('../../server/dist/brain/merge.js');
+      const ent = (id, name) => ({ _id: id, spaceId: OPEN, name, type: 'service', description: `the ${name}`, tags: [], properties: {}, seq: 1, createdAt: T0, updatedAt: T0, author: LOCAL });
+      await entities().deleteMany({});
+      await entities().insertMany([ent('aaaaaaaa-0000-4000-8000-000000357001', 'vault'), ent('aaaaaaaa-0000-4000-8000-000000357002', 'vault copy')]);
+      const out = await mergeEntities(OPEN, 'aaaaaaaa-0000-4000-8000-000000357001', 'aaaaaaaa-0000-4000-8000-000000357002', []);
+      assert.equal(out.kind, 'merged', JSON.stringify(out));
+      const survivor = await entities().findOne({ _id: 'aaaaaaaa-0000-4000-8000-000000357001' });
+      assert.deepEqual(ofVector(survivor), { hasVector: true, model: loader.getEmbeddingConfig().model, mark: markInForce() });
+      await entities().deleteMany({});
     });
   });
 
