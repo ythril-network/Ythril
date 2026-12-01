@@ -149,8 +149,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Ingest:** `ingest` (REST and MCP) limits each `extraction` list (sessions 1000, entities 5000, existing entities 5000, dated events 5000, claims 20000, edges 20000); past one is a 400 naming the list and limit, writing nothing.
 - **Metrics:** the sync tombstone metrics are declared in a module of their own; their names, labels and help texts are unchanged.
 - **Web:** the conflict badge in the top bar no longer asks for its count while the tab is hidden; it asks again at the next minute once it is shown.
-- **Web:** the graph page reads what a tap selects and hides edge labels through its helper modules; nothing on the page changes.
-- **Web:** the Files page's processing poll lives in a module of its own; nothing on the page changes.
+- **Web:** the graph page reads what a tap selects and hides edge labels through its helper modules, and the Files page's processing poll lives in a module of its own; nothing on either page changes.
 - **Deployment:** the app and database containers drop all capabilities, forbid new privileges, run a read-only root and a process ceiling (`YTHRIL_PIDS_LIMIT`, `YTHRIL_MONGO_PIDS_LIMIT`). A model not bundled needs `MODEL_CACHE_DIR` under `/data`.
 - **Deployment:** the database's index files move to the volume `ythril-mongot-data`, rebuilt at the first start.
 - **Testing:** the size check fails a tracked file past its limit unless its allow file names the file, its decomposing ticket and a review date.
