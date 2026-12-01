@@ -18,6 +18,7 @@ import { spaceSchemaLayersRouter } from './api/spaces-schema-layers.js';
 import { spaceSchemaVersionsRouter } from './api/spaces-schema-versions.js';
 import { spaceSchemaConvertRouter } from './api/spaces-schema-convert.js';
 import { spaceUnconvertedRouter } from './api/spaces-unconverted.js';
+import { announceSpaceMetaStored } from './spaces/meta-stored-listeners.js';
 import { spaceSchemaRdfRouter, SCHEMA_RDF_PATH } from './api/spaces-schema-rdf.js';
 import { linkedDataRouter } from './api/linked-data.js';
 import { fileStoreRouter } from './api/files.js';
@@ -514,6 +515,9 @@ export function createApp() {
      * `schedulers.ts` for why the interval-driven sweeps are NOT re-armed here.
      */
     await initAddedSpaces({ added, reservedBefore, audit: (spaceId, status) => audit(CONFIG_RELOAD_OPERATIONS.added, spaceId, status), rearm: rearmCronSchedulers });
+    // A file edit stores a meta (or a whole space) without `updateSpace`: the followers of a stored meta look at every space again (a space that
+    // is current costs a key; the sweep restamps one whose marks changed).
+    for (const space of getConfig().spaces) announceSpaceMetaStored(space.id);
   }
 
   /**

@@ -41,7 +41,7 @@ import { SCHEMA_VERSION_FILTER_SCHEMA, readSchemaVersionAsk } from '../../brain/
 import { schemaVersionResolver, schemaVersionEcho } from '../../brain/schema-version-filter.js';
 import { networkIdsSharedWithCaller } from '../../networks/network-spaces.js';
 import { andPredicates } from '../../db/and-predicates.js';
-import { readQuantityOperands, quantityPredicatesFor, quantitySortables } from '../../brain/quantity-filter.js';
+import { readQuantityOperands, quantityPredicatesFor, quantitySortables, typesNamedBy } from '../../brain/quantity-filter.js';
 import { LANG_SCHEMA, langOf, projectionForLanguageRead } from '../../brain/language-read.js';
 import { kindOfCollection } from '../../brain/converted-values.js';
 import { getSpaceMeta } from '../../spaces/schema-validation.js';
@@ -203,7 +203,7 @@ export const queryTool: ToolHandler = {
 
     // The same parser, allowlist and error text the REST route and the list endpoints use; a quantity some member marks sorts by its value in
     // the usual unit (Q-997).
-    const sortParse = parseSortParam(a['sort'], a['dir'], SORTABLE_FIELDS[collName as keyof typeof SORTABLE_FIELDS], quantitySortables(members, coll));
+    const sortParse = parseSortParam(a['sort'], a['dir'], SORTABLE_FIELDS[collName as keyof typeof SORTABLE_FIELDS], quantitySortables(members, coll, typesNamedBy(filter, kindOfCollection(coll))));
     if ('error' in sortParse) throw new Error(sortParse.error);
     const order = sortParse.sort ? toMongoSort(sortParse.sort) : DEFAULT_QUERY_SORT;
     const sortQuantity = sortParse.sort?.quantity;
@@ -258,6 +258,8 @@ export const queryTool: ToolHandler = {
     const versionAsk = readSchemaVersionAsk(coll, a);
     if ('error' in versionAsk) throw new Error(versionAsk.error);
     const maxTimeMS = typeof a['maxTimeMS'] === 'number' ? a['maxTimeMS'] : 5000;
+    // One start for the call: every member read and count takes what is left of `maxTimeMS` (`queryBrain`, `countBrain`), not a clock of its own.
+    const startedAt = Date.now();
     // Per member, in the caller's scope: a token bound to a peer places `older` and `sameAs` only against versions it may have (Q-744).
     const versionOf = versionAsk.ask
       ? schemaVersionResolver(coll, versionAsk.ask, maxTimeMS, (mid) => networkIdsSharedWithCaller(mid, ctx.callerRecord))
@@ -309,7 +311,7 @@ export const queryTool: ToolHandler = {
       ceiling: PROXY_PAGE_CEILING,
       compare: compareBySort(order),
       readMember: async (mid, lim, sk) => decorateMemberRows(coll, mid,
-        (await queryBrain(mid, coll, await filterFor(mid), merge.read, lim, maxTimeMS, sk, order, read)) as Array<Record<string, unknown>>),
+        (await queryBrain(mid, coll, await filterFor(mid), merge.read, lim, maxTimeMS, sk, order, read, startedAt)) as Array<Record<string, unknown>>),
       // The merge takes off what it added to order by (and every order-only field), itself: no caller strips by hand.
       ...(merge.finish ? { finish: merge.finish } : {}),
     });
@@ -333,7 +335,7 @@ export const queryTool: ToolHandler = {
     // Counted with the SAME per-member predicate the rows were read with (`Q-160`). It was the bare `filter`, so a
     // name join answered `count: 2, total: 86` on a space of 86 edges, and a pager comparing the two read on for ever.
     let total = 0;
-    for (const mid of members) total += await countBrain(mid, coll, await filterFor(mid), maxTimeMS);
+    for (const mid of members) total += await countBrain(mid, coll, await filterFor(mid), maxTimeMS, startedAt);
     // Per member: its current version, and how many of its matches (the whole match, not the page) carry a version it cannot classify.
     const versionEcho = versionOf ? await schemaVersionEcho(members, coll, versionOf, filterFor, maxTimeMS) : undefined;
 

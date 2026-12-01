@@ -19,8 +19,9 @@
  *    `503 converted_values_building` when none runs or it has not finished: a read never starts the restamp, which writes into the space (a token
  *    holding only `read` would cause a write). A predicate naming no marked quantity never asks, so a stale marker costs nothing to the rest of the reads.
  *  - **A sort that mixes usual units.** {@link sortableQuantitiesOf} refuses `properties.<q>` where the marking types, or the members of a call,
- *    disagree on the usual unit, in the filter's own words.
- *  - **A stored number compared beside a `null` test.** A comparison with a `null` sibling converts the number and keeps the test; a sibling that is
+ *    disagree on the usual unit, in the filter's own words; when the filter names its types ({@link typesNamedBy}) only those types' marks decide.
+ *  - **A stored number compared beside a `null` test.** A comparison with a `null` sibling converts the number and keeps the test ON THE STORED
+ *    property (a record whose unit does not convert holds a value and no converted value, so the test cannot read `_converted`); a sibling that is
  *    neither is refused on a marked property.
  *
  * Runs AFTER the caller's filter was checked (`checkCallerFilter`, `resolveRecallFilter`): a caller's own `_converted` predicate is refused
@@ -68,8 +69,12 @@ function nullTest(op: string, v: unknown): boolean {
   return (op === '$in' || op === '$nin') && Array.isArray(v) && v.includes(null) && v.every(x => x === null || isNumber(x));
 }
 
-/** A comparison on a quantity as read: the numeric part (a `null` test beside a number rides in it), the pass-through part and the unit. */
-type Comparison = { numeric: Doc; pass: Doc; unit: string | undefined };
+/**
+ * A comparison on a quantity as read: the numeric part (read on the converted value), the `null` tests beside it (read on the stored property:
+ * `raw` is ANDed, each `inOrNull` list is the numbers of an `$in` that also holds a `null`, ORed with "holds none"), the operators as written
+ * (`plain`, for a record of a type that marks nothing), the pass-through part and the unit.
+ */
+type Comparison = { numeric: Doc; raw: Doc; inOrNull: number[][]; plain: Doc; pass: Doc; unit: string | undefined };
 
 /**
  * The value of a `properties.<q>` key read as a numeric comparison; `'mixed'` when it holds a number beside an operator that is neither a number, a
@@ -77,18 +82,29 @@ type Comparison = { numeric: Doc; pass: Doc; unit: string | undefined };
  * a regex, `null` alone, a sub-document), which leaves it whole on the raw path.
  */
 function readComparison(v: unknown): Comparison | 'mixed' | undefined {
-  if (isNumber(v)) return { numeric: { $eq: v }, pass: {}, unit: undefined };
+  if (isNumber(v)) return { numeric: { $eq: v }, raw: {}, inOrNull: [], plain: { $eq: v }, pass: {}, unit: undefined };
   if (!isPlain(v)) return undefined;
   const numeric: Doc = {};
+  const raw: Doc = {};
+  const inOrNull: number[][] = [];
+  const plain: Doc = {};
   const pass: Doc = {};
   let unit: string | undefined;
   let hasNumber = false;
   let other = false;
   for (const [op, x] of Object.entries(v)) {
     if (op === UNIT && typeof x === 'string') unit = x;
-    else if (NUMERIC_OPS.has(op) && numericOperand(op, x)) { numeric[op] = x; hasNumber = true; }
-    else if (NUMERIC_OPS.has(op) && nullTest(op, x)) { numeric[op] = x; hasNumber ||= Array.isArray(x) && x.some(isNumber); }
-    else if (op === '$not' && isNumericComparison(x)) { numeric[op] = x; hasNumber = true; }
+    else if (NUMERIC_OPS.has(op) && numericOperand(op, x)) { numeric[op] = x; plain[op] = x; hasNumber = true; }
+    else if (NUMERIC_OPS.has(op) && nullTest(op, x)) {
+      plain[op] = x;
+      const numbers = Array.isArray(x) ? x.filter(isNumber) : [];
+      if (op === '$eq' || op === '$ne') raw[op] = null;
+      else if (op === '$nin') { raw['$ne'] = null; if (numbers.length > 0) numeric[op] = numbers; }
+      else if (numbers.length > 0) inOrNull.push(numbers);
+      else raw[op] = [null];
+      hasNumber ||= numbers.length > 0;
+    }
+    else if (op === '$not' && isNumericComparison(x)) { numeric[op] = x; plain[op] = x; hasNumber = true; }
     else if (PASS_THROUGH_OPS.has(op)) pass[op] = x;
     else {
       // A list that holds a number beside something else ($in: [0.5, 'x']) is a number compared with a sibling that cannot be converted.
@@ -97,7 +113,7 @@ function readComparison(v: unknown): Comparison | 'mixed' | undefined {
     }
   }
   if (!hasNumber) return undefined;
-  return other ? 'mixed' : { numeric, pass, unit };
+  return other ? 'mixed' : { numeric, raw, inOrNull, plain, pass, unit };
 }
 
 /** The refusal a misplaced `$unit` gets, with the form that works. */
@@ -160,11 +176,15 @@ export function readQuantityOperands(predicate: Doc): { ok: true } | { error: st
   return error ? { error } : { ok: true };
 }
 
-/** The quantity marks of `kind` in `meta`: property → (type → usual unit). An edge's types are its labels, as `convertedOf` keys them. */
-function marksOf(meta: SpaceMeta | undefined, kind: KnowledgeType | undefined): Map<string, Map<string, string>> {
+/**
+ * The quantity marks of `kind` in `meta`: property → (type → usual unit). An edge's types are its labels, as `convertedOf` keys them. With `types`
+ * only those types' marks (a sort whose filter chose its types).
+ */
+function marksOf(meta: SpaceMeta | undefined, kind: KnowledgeType | undefined, types?: ReadonlySet<string>): Map<string, Map<string, string>> {
   const marks = new Map<string, Map<string, string>>();
   if (!kind) return marks;
   for (const [type, schema] of Object.entries(meta?.typeSchemas?.[kind] ?? {})) {
+    if (types && !types.has(type)) continue;
     for (const [property, p] of Object.entries(schema?.propertySchemas ?? {})) {
       if (p?.carries?.kind !== 'quantity') continue;
       let byType = marks.get(property);
@@ -236,17 +256,32 @@ export function quantityPredicate(meta: SpaceMeta | undefined, kind: KnowledgeTy
         + '`$unit` (Mongo form) or `unit` (operator form).');
     }
     const passOf = (): Doc => (Object.keys(cmp.pass).length > 0 ? { [key]: cmp.pass } : {});
+    const converted = `${CONVERTED}.${property}`;
     const branches: Doc[] = [];
     for (const [unit, types] of byUnit) {
       let ops: Doc;
-      try { ops = convertOps(cmp.numeric, cmp.unit, unit); } catch (err) {
+      let lists: number[][];
+      try {
+        ops = convertOps(cmp.numeric, cmp.unit, unit);
+        lists = cmp.inOrNull.map(nums => convertOps({ $in: nums }, cmp.unit, unit)['$in'] as number[]);
+      } catch (err) {
         if (err instanceof UcumRefused) throw new QuantityRefusal(err.sentence);
         throw err;
       }
-      branches.push({ [typeKey]: { $in: types }, [`${CONVERTED}.${property}`]: ops, ...passOf() });
+      // The `null` tests read the STORED property: a record whose unit does not convert has a value and no converted value.
+      const tests: Doc[] = [
+        ...(Object.keys(cmp.raw).length > 0 ? [{ [key]: cmp.raw }] : []),
+        ...lists.map(nums => ({ $or: [{ [converted]: { $in: nums } }, { [key]: { $eq: null } }] })),
+      ];
+      branches.push({
+        [typeKey]: { $in: types },
+        ...(Object.keys(ops).length > 0 ? { [converted]: ops } : {}),
+        ...passOf(),
+        ...(tests.length > 0 ? { $and: tests } : {}),
+      });
     }
     // An unmarked number has no unit to compare with, so a comparison that names one leaves every record of another type out.
-    if (cmp.unit === undefined) branches.push({ [typeKey]: { $nin: [...byType.keys()] }, [key]: { ...cmp.numeric, ...cmp.pass } });
+    if (cmp.unit === undefined) branches.push({ [typeKey]: { $nin: [...byType.keys()] }, [key]: { ...cmp.plain, ...cmp.pass } });
     return branches.length === 1 ? branches[0] : { $or: branches };
   };
 
@@ -364,14 +399,40 @@ export async function quantityPredicatesFor(spaceIds: readonly string[], collect
 }
 
 /**
+ * The types a predicate names, when it chooses them: a top-level `type` (an edge's `label`) given as a string, `$eq` or `$in`, alone or inside a
+ * top-level `$and`; `undefined` when it does not (no key, `$ne`, `$regex`, `$or`). Of several `$and` clauses that name types the first is
+ * read: the answer is then a superset of the types the record can be, which only makes the sort's refusal stricter, never wrong.
+ */
+export function typesNamedBy(predicate: Doc, kind: KnowledgeType | undefined): ReadonlySet<string> | undefined {
+  const key = kind === 'edge' ? 'label' : 'type';
+  const v = predicate[key];
+  if (typeof v === 'string') return new Set([v]);
+  if (isPlain(v)) {
+    const only = Object.keys(v).length === 1;
+    if (only && typeof v['$eq'] === 'string') return new Set([v['$eq']]);
+    if (only && Array.isArray(v['$in']) && v['$in'].length > 0 && v['$in'].every(x => typeof x === 'string')) return new Set(v['$in'] as string[]);
+  }
+  const clauses = predicate['$and'];
+  if (Array.isArray(clauses)) {
+    for (const clause of clauses) {
+      const named = isPlain(clause) ? typesNamedBy(clause, kind) : undefined;
+      if (named) return named;
+    }
+  }
+  return undefined;
+}
+
+/**
  * The quantities of `kind` that can be sorted by across `metas` (one per member of a call), each mapped to `null`, or to the refusal sentence
  * when the marking types disagree on the usual unit, across the types of one space or across the members: `_converted` holds each record's value
  * in ITS type's usual unit, so 0.7 kg and 600 g would be ordered as 0.7 and 600. The filter refuses the same ambiguity in the same words.
+ * With `types` (what the filter names, {@link typesNamedBy}) only those types' marks decide: the rows the sort reads are of those types alone.
+ * A member that does not mark the quantity holds no converted value, so its rows sort as missing, after the rows of a member that does.
  */
-export function sortableQuantitiesOf(metas: Iterable<SpaceMeta | undefined>, kind: KnowledgeType | undefined): ReadonlyMap<string, string | null> {
+export function sortableQuantitiesOf(metas: Iterable<SpaceMeta | undefined>, kind: KnowledgeType | undefined, types?: ReadonlySet<string>): ReadonlyMap<string, string | null> {
   const seen = new Map<string, Map<string, readonly [type: string, unit: string]>>();
   for (const meta of metas) {
-    for (const [property, byType] of marksOf(meta, kind)) {
+    for (const [property, byType] of marksOf(meta, kind, types)) {
       let pairs = seen.get(property);
       if (!pairs) { pairs = new Map(); seen.set(property, pairs); }
       for (const [type, unit] of byType) pairs.set(`${unit}\u0000${type}`, [type, unit]);
@@ -388,8 +449,8 @@ export function sortableQuantitiesOf(metas: Iterable<SpaceMeta | undefined>, kin
 }
 
 /** {@link sortableQuantitiesOf} for the spaces of a call and a brain collection part: what `parseSortParam` admits as `properties.<q>`. */
-export function quantitySortables(spaceIds: readonly string[], collection: string): ReadonlyMap<string, string | null> {
-  return sortableQuantitiesOf(spaceIds.map(id => getSpaceMeta(id)), kindOfCollection(collection));
+export function quantitySortables(spaceIds: readonly string[], collection: string, types?: ReadonlySet<string>): ReadonlyMap<string, string | null> {
+  return sortableQuantitiesOf(spaceIds.map(id => getSpaceMeta(id)), kindOfCollection(collection), types);
 }
 
 /**
