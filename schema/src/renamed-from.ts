@@ -20,7 +20,7 @@
  */
 import { RENAMED_FROM_MAX } from './space-meta.js';
 import { isPlainObject, ownValue, setOwn } from './plain-object.js';
-import type { ConversionStep } from './conversion-steps.js';
+import { CONVERSION_STEPS_MAX, type ConversionStep } from './conversion-steps.js';
 
 export { RENAMED_FROM_MAX };
 
@@ -62,9 +62,12 @@ export function recordRenames<M extends RenameMeta>(args: {
   const types = structuredClone(merged.typeSchemas) as Obj;
   const before = base?.typeSchemas;
   const sent = incoming?.typeSchemas;
-  /** The name a type had in `base`: the `from` of the rename step that made it, else its own. */
-  const beforeNameOf = (kind: string, type: string): string =>
-    steps.find((s): s is Extract<ConversionStep, { op: 'renameType' }> => s.op === 'renameType' && s.kind === kind && s.to === type)?.from ?? type;
+  /**
+   * The name a type had in `base`: the `from` of the rename step that made it, else its own. A step onto a type the base already declares is a
+   * merge (review of bundle-397, finding 2): the target keeps its own name, so its own history, never the source's.
+   */
+  const beforeNameOf = (kind: string, type: string): string => (objAt(before, kind, type) || Object.hasOwn(objAt(before, kind) ?? {}, type) ? type
+    : steps.find((s): s is Extract<ConversionStep, { op: 'renameType' }> => s.op === 'renameType' && s.kind === kind && s.to === type)?.from ?? type);
 
   // Kept: every type and property the body names without `renamedFrom` takes the list its before-name held in the base.
   for (const kind of Object.keys(isPlainObject(sent) ? sent : {})) {
@@ -100,7 +103,31 @@ export function recordRenames<M extends RenameMeta>(args: {
       recorded.push({ kind: s.kind, type: s.type, property: s.to, from: s.from, to: s.to });
     }
   }
+  dropDeclaredNames(types);
   return { meta: { ...merged, typeSchemas: types } as M, recorded };
+}
+
+/**
+ * Review of bundle-397, finding 1: a name the schema declares is a thing of its own now, so no earlier-name list may keep it. Without this a
+ * type `A` renamed to `B`, then a new `A`, then that `A` removed, left `B.renamedFrom: ["A"]`, and a Convert act re-typed every record of the new
+ * `A` as `B`. Every type's list drops the type names its kind declares; every property's list drops the property names its type declares.
+ */
+function dropDeclaredNames(types: Obj): void {
+  for (const kind of Object.keys(types)) {
+    const declared = objAt(types, kind) ?? {};
+    for (const type of Object.keys(declared)) {
+      const def = objAt(declared, type);
+      if (!def) continue;
+      const names = namesOf(def);
+      if (names?.some(n => Object.hasOwn(declared, n))) setOwn(def, 'renamedFrom', names.filter(n => !Object.hasOwn(declared, n)));
+      const props = objAt(def, 'propertySchemas') ?? {};
+      for (const property of Object.keys(props)) {
+        const p = objAt(props, property);
+        const pNames = namesOf(p);
+        if (p && pNames?.some(n => Object.hasOwn(props, n))) setOwn(p, 'renamedFrom', pNames.filter(n => !Object.hasOwn(props, n)));
+      }
+    }
+  }
 }
 
 /**
@@ -128,8 +155,7 @@ const sameSource = sameStepSource;
  * converter answers `both_set` for a record holding both, so neither value is written over the other.
  */
 export function recordedRenameSteps(meta: RenameMeta | undefined, stated: readonly ConversionStep[] = []): ConversionStep[] {
-  const out: ConversionStep[] = [];
-  const take = (s: ConversionStep): void => { if (!stated.some(x => sameSource(x, s)) && !out.some(x => sameSource(x, s))) out.push(s); };
+  const all: ConversionStep[] = [];
   const kinds = isPlainObject(meta?.typeSchemas) ? meta.typeSchemas : {};
   for (const kind of Object.keys(kinds)) {
     const declared = objAt(kinds, kind) ?? {};
@@ -137,15 +163,25 @@ export function recordedRenameSteps(meta: RenameMeta | undefined, stated: readon
       const def = objAt(declared, type);
       if (!def) continue;
       for (const from of namesOf(def) ?? []) {
-        if (from !== type && !Object.hasOwn(declared, from)) take({ op: 'renameType', kind: kind as ConversionStep['kind'], from, to: type });
+        if (from !== type && !Object.hasOwn(declared, from)) all.push({ op: 'renameType', kind: kind as ConversionStep['kind'], from, to: type });
       }
       const props = objAt(def, 'propertySchemas') ?? {};
       for (const property of Object.keys(props)) {
         for (const from of namesOf(objAt(props, property)) ?? []) {
-          if (from !== property && !Object.hasOwn(props, from)) take({ op: 'renameProperty', kind: kind as ConversionStep['kind'], type, from, to: property });
+          if (from !== property && !Object.hasOwn(props, from)) all.push({ op: 'renameProperty', kind: kind as ConversionStep['kind'], type, from, to: property });
         }
       }
     }
+  }
+  // Review of bundle-397, finding 1: an earlier name two types of one kind list (or two properties of one type) cannot hand its records to
+  // both, and schema order is no reason to pick one: it is no source for either. Finding 4: the steps stay within the bound a conversion holds,
+  // the stated ones counted first, so a hand-stated list on every property cannot make every record pay for thousands of steps.
+  const room = Math.max(0, CONVERSION_STEPS_MAX - stated.length);
+  const out: ConversionStep[] = [];
+  for (const s of all) {
+    if (out.length >= room) break;
+    if (all.some(x => x !== s && sameSource(x, s))) continue;
+    if (!stated.some(x => sameSource(x, s))) out.push(s);
   }
   return out;
 }

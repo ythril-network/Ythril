@@ -88,6 +88,24 @@ describe('a rename step is recorded in the schema it leads to', () => {
     const { meta } = record({ base, incoming: merged, merged, steps: [{ op: 'renameType', kind: 'entity', from: 'B', to: 'D' }] });
     assert.deepEqual(meta.typeSchemas.entity.D.renamedFrom, ['B', ...older.slice(0, max - 1)]);
   });
+
+  // Review of bundle-397, finding 1: a name declared again is a new thing, so no list keeps it as an earlier name.
+  it('a name the schema declares again leaves every earlier-name list of its kind or type', () => {
+    const base = ent({ B: { renamedFrom: ['A'], propertySchemas: { q: { type: 'string', renamedFrom: ['p'] } } } });
+    const merged = ent({ A: {}, B: { renamedFrom: ['A'], propertySchemas: { q: { type: 'string', renamedFrom: ['p'] }, p: { type: 'string' } } } });
+    const { meta } = record({ base, incoming: ent({ A: {}, B: merged.typeSchemas.entity.B }), merged, steps: [] });
+    assert.deepEqual(meta.typeSchemas.entity.B.renamedFrom, [], 'B still names A, which is declared again');
+    assert.deepEqual(meta.typeSchemas.entity.B.propertySchemas.q.renamedFrom, [], 'q still names p, which B declares again');
+  });
+
+  // Finding 2: a rename onto a type the base declares is a merge, and the target keeps its own history.
+  it('a merge into a declared type keeps the target\'s own history, never the source\'s', () => {
+    const base = ent({ A: { renamedFrom: ['Z'] }, B: { renamedFrom: ['Y'], propertySchemas: { n: { type: 'string', renamedFrom: ['m'] } } } });
+    const merged = ent({ B: { propertySchemas: { n: { type: 'string' } } } });
+    const { meta } = record({ base, incoming: merged, merged, steps: [{ op: 'renameType', kind: 'entity', from: 'A', to: 'B' }] });
+    assert.deepEqual(meta.typeSchemas.entity.B.renamedFrom, ['Y']);
+    assert.deepEqual(meta.typeSchemas.entity.B.propertySchemas.n.renamedFrom, ['m']);
+  });
 });
 
 describe('the diff of two versions names a rename', () => {
@@ -118,6 +136,17 @@ describe('the diff of two versions names a rename', () => {
   it('a removal plus an addition with no renamedFrom is no rename', () => {
     assert.deepEqual(schemaVersionDiff(textOf(v1), textOf(ent({ C: person({ other: { type: 'string' } }) }))).renames, []);
     assert.deepEqual(schemaVersionDiff(textOf(v1), textOf(v1)).renames, []);
+  });
+
+  // Finding 6: a forward match ranked by its place in renamedFrom wins over a backward one, and a property rename is not a type's history.
+  it('the newest earlier name is paired first, and a type\'s narrowed diff holds no other type\'s property rename', async () => {
+    const a = ent({ A: {}, C: {} });
+    const b = ent({ D: { renamedFrom: ['C', 'A'] } });
+    assert.deepEqual(schemaVersionDiff(textOf(a), textOf(b)).renames, [{ kind: 'entity', type: 'D', from: 'C', to: 'D' }]);
+    const { narrowedDiff } = await import('../../server/dist/spaces/schema-diff.js');
+    const x = ent({ status: {}, Task: person({ status: { type: 'string' } }) });
+    const y = ent({ status: {}, Task: person({ state: { type: 'string', renamedFrom: ['status'] } }) });
+    assert.deepEqual(narrowedDiff(schemaVersionDiff(textOf(x), textOf(y)), 'entity', 'status').renames, []);
   });
 
   it('an edge-label rename is named under kind edge', () => {

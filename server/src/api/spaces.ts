@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { voteOnSchemaEditIfNetworked, type WriteCaller } from '../spaces/meta-update.js';
 import { commitOwnMetaEdit, withType, withoutType } from '../spaces/effective-meta.js';
+import { recordRenames } from '@ythril-network/schema/internal';
 import { restartSchemaConvertInTurn, useSchemaConvertRuns } from '../sync/governance.js';
 import { schemaConvertCallerOf } from '../spaces/schema-convert-terms.js';
 import {
@@ -454,7 +455,10 @@ spacesRouter.put('/:id/schema', globalRateLimit, requireSpaceAuthMfaScoped('id')
 
   // Replace the entire typeSchemas (full-replace semantics), through the own definitions (F-39.2) so a space whose
   // meta is rebuilt from network layers keeps the edit.
-  const updated = commitOwnMetaEdit(id, base => withTypeSchemas(base, parsed.data.typeSchemas));
+  // Q-1009 (review of bundle-397, finding 3): a type or property the body names without `renamedFrom` keeps its earlier names, as on PATCH.
+  const updated = commitOwnMetaEdit(id, base => recordRenames({
+    base, incoming: { typeSchemas: parsed.data.typeSchemas }, merged: withTypeSchemas(base, parsed.data.typeSchemas), steps: [],
+  }).meta);
   if (!updated) {
     sendLostSpace(req, res, id);
     return;
@@ -611,7 +615,10 @@ spacesRouter.put('/:id/meta/typeSchemas/:knowledgeType/:typeName', globalRateLim
   const voted = await voteOnSchemaEditIfNetworked(id, { [kt]: { [typeName]: parsed.schema } }, 'merge', req.authToken as WriteCaller);
   if (voted) { res.status(voted.status).json(voted.body); return; }
   // Merge the new type definition in, through the own definitions (F-39.2) so a layered space keeps the edit.
-  const updated = commitOwnMetaEdit(id, base => withType(base, kt, typeName, parsed.schema));
+  // Q-1009 (review of bundle-397, finding 3): the Schema tab sends a type back without `renamedFrom`; it keeps its earlier names, as on PATCH.
+  const updated = commitOwnMetaEdit(id, base => recordRenames({
+    base, incoming: { typeSchemas: { [kt]: { [typeName]: parsed.schema } } }, merged: withType(base, kt, typeName, parsed.schema), steps: [],
+  }).meta);
   if (!updated) {
     sendLostSpace(req, res, id);
     return;
