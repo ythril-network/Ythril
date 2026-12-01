@@ -30,7 +30,7 @@ const translator = await import('../../server/dist/rdf/quads-to-ops.js');
 const parse = await import('../../server/dist/rdf/parse.js');
 const infer = await import('../../server/dist/rdf/schema-from-data.js');
 const merge = await import('../../server/dist/brain/merge-fields.js');
-const { companionsOf } = await import('@ythril-network/schema');
+const { companionsOf } = await import('../../schema/dist/index.js');
 
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
 const CDT_UCUM = 'https://w3id.org/cdt/ucum';
