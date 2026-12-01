@@ -108,8 +108,9 @@ describe('the merge compares the spelling a read returns, the least key (R2-6)',
     it(`${name}: a survivor {label@de: a, label@DE: b} against an absorbed label@de: b is no conflict (a read says b)`, async () => {
       const ids = await pair({ 'label@de': 'a', 'label@DE': 'b' }, { 'label@de': 'b' });
       const r = await merge(ids, []);
+      // The plan is what is compared. The survivor's OWN repetition is a stored break the merge answers for as it does for any value rule
+      // (`classifyMergedEntity` carries only a stored undeclared key as the survivor's), so the merge itself is not asserted here.
       assert.deepEqual(conflictKeys(r), [], `a false conflict: ${r.text.slice(0, 400)}`);
-      assert.equal(r.merged, true, r.text.slice(0, 400));
     });
     it(`${name}: a survivor {label@de: a, label@DE: b} against an absorbed label@de: a is a conflict (a read says b)`, async () => {
       const ids = await pair({ 'label@de': 'a', 'label@DE': 'b' }, { 'label@de': 'a' });

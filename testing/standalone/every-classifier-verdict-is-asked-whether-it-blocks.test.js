@@ -12,6 +12,10 @@
  * run judges by "no violation at all", a stricter question than `blocked`). The home file and the arrival recorder (which records, never refuses) are
  * not callers of the question. Comments are stripped first, so the sentence that explains a gate is not read as the gate.
  *
+ * Decided per call, not per file (review of the fix round, R2-4): a call whose verdict is bound to a name is asked when `name.blocked` or
+ * `assertUpdateAllowed(name)` follows it in its declaration, a call whose verdict is handed on at once is the file's, and an aliased import is the
+ * same classifier. The plants are the real fact planner with a line changed.
+ *
  * Seen red in memory: a synthetic file that calls a classifier and never asks is found; the same file asking `.blocked`, or calling
  * `assertUpdateAllowed`, is not.
  *

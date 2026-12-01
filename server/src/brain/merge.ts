@@ -21,7 +21,7 @@ import { entityEmbedText } from './embed-text.js';
 import { getEntityById } from './entities.js';
 import { log, peerList, peerText, NAME_QUOTED, REFUSAL_NAMES_MAX } from '../util/log.js';
 import { notFoundSentence } from '../util/errors.js';
-import { mergeTags, mergeProperties, languageKeyOf } from './merge-fields.js';
+import { mergeTags, mergeProperties, languageKeyOf, languagesOf } from './merge-fields.js';
 import { companionOf, ucumComparable } from '@ythril-network/schema';
 import { quantityMarks, quantityInUsualUnit } from '../spaces/quantities-in-usual-unit.js';
 import { edgeIdFor } from './edge-id.js';
@@ -219,12 +219,11 @@ export async function computeMergePlan(
   const absorbedProps = absorbed.properties ?? {};
   // A quantity is ONE conflict, compared in its usual unit, and its unit travels with its value (Q-994): `300 g` and `0.3 kg` agree.
   const quantities = quantityMarks(entitySchemas);
-  // The survivor's keys by language: `label@DE` and `label@de` are one language, so one conflict (or none) and never a key one side lacks.
-  const survivorLanguages = new Map<string, string>();
-  for (const key of Object.keys(survivorProps)) {
-    const language = languageKeyOf(survivorType, key);
-    if (language !== undefined && !survivorLanguages.has(language.id)) survivorLanguages.set(language.id, key);
-  }
+  // Each side's keys by language: `label@DE` and `label@de` are one language, so one conflict (or none) and never a key one side lacks, and a
+  // language is valued by the spelling a read returns (`languagesOf`: the least key), whichever order a side lists its keys in. A side that holds two
+  // spellings (a peer can deliver them) is one language here: the spelling not read is neither planned nor stored beside the one that is.
+  const survivorLanguages = languagesOf(survivorType, survivorProps);
+  const absorbedLanguages = languagesOf(survivorType, absorbedProps);
   // Which quantity a key is the unit of, by the one naming rule (`companionOf`): a declared `weight@unit` property is its own key.
   const unitOfKey = (key: string): string | undefined => {
     const c = companionOf(key, { propertySchemas: entitySchemas });
@@ -270,7 +269,9 @@ export async function computeMergePlan(
     }
     // A language is one key whatever its spelling: the survivor's own spelling of it is the key both sides are compared under, in its canonical case.
     const language = languageKeyOf(survivorType, key);
-    const survivorKey = language === undefined ? (key in survivorProps ? key : undefined) : survivorLanguages.get(language.id);
+    // The absorbed side's other spellings of a language are the same language as the one it is read by: planned once, through that key.
+    if (language !== undefined && absorbedLanguages.get(language.id)?.key !== key) continue;
+    const survivorKey = language === undefined ? (key in survivorProps ? key : undefined) : survivorLanguages.get(language.id)?.key;
     const conflictKey = survivorKey === undefined ? key : (languageKeyOf(survivorType, survivorKey)?.key ?? key);
     if (survivorKey !== undefined) {
       // Both have this key — conflict if values differ

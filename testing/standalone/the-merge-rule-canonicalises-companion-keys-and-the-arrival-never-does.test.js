@@ -11,7 +11,8 @@
  * - a write that names one language twice is returned as sent, so the validator refuses it (`language_repeated`) and nothing is guessed;
  * - an unmarked `note@DE`, `weight@unit`, a declared `a@b` and a bad tag are left as they are (the validator judges the bad tag).
  *
- * The lint half: no file under `server/src/sync/` imports `merge-fields` (an arrival stores what the sender sent), and no file under
+ * The lint half: no file under `server/src/sync/` or `server/src/api/sync/` imports `merge-fields`, nor any export that merges through it (derived
+ * from the tree, `recordAfterUpsert` among them), by static, re-export, namespace or dynamic import (an arrival stores what the sender sent), and no file under
  * `server/src/` but `merge-fields.ts` calls `companionKey` (the one writer of a stored key). Proven on planted copies below.
  *
  * Run: node --test testing/standalone/the-merge-rule-canonicalises-companion-keys-and-the-arrival-never-does.test.js   (needs a server build)
