@@ -112,11 +112,31 @@ describe('one language is one conflict, by its canonical key (F3)', { skip }, ()
       assert.equal(done.merged, true, done.text.slice(0, 400));
       assert.deepEqual((await stored(ids.s)).properties, { 'label@de': 'Sessel' });
     });
+    it(`${name}: label@ar against label@ar--rtl is one language too: equal values merge into the survivor's key`, async () => {
+      const ids = await pair(INLINE, { 'label@ar': 'kursi' }, { 'label@ar--rtl': 'kursi' });
+      const r = await merge(ids, []);
+      assert.equal(r.merged, true, r.text.slice(0, 400));
+      assert.deepEqual((await stored(ids.s)).properties, { 'label@ar': 'kursi' });
+    });
     it(`${name}: a legacy label@DE on the survivor against label@de is stored in canonical case, once`, async () => {
       const ids = await pair(INLINE, { 'label@DE': 'Stuhl' }, { 'label@de': 'Stuhl' });
       const r = await merge(ids, []);
       assert.equal(r.merged, true, r.text.slice(0, 400));
       assert.deepEqual((await stored(ids.s)).properties, { 'label@de': 'Stuhl' });
+    });
+  }
+});
+
+describe('fn: on a quantity a side holds no number for is refused in words, never quoting "undefined" (review)', { skip }, () => {
+  for (const [name, merge] of Object.entries(DOORS)) {
+    it(`${name}: a survivor weight that is text`, async () => {
+      const ids = await pair(INLINE, { weight: 'heavy' }, { weight: 1 });
+      const r = await merge(ids, [{ key: 'weight', resolution: 'fn:avg' }]);
+      assert.equal(r.merged, false, r.text.slice(0, 300));
+      assert.match(r.text, /Invalid resolution for property 'weight'/);
+      assert.match(r.text, /not a number/);
+      assert.doesNotMatch(r.text, /undefined/);
+      assert.deepEqual((await stored(ids.s)).properties, { weight: 'heavy' });
     });
   }
 });

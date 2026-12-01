@@ -69,3 +69,22 @@ describe('every outcome the metric declares is one a refusal can have (G4)', () 
       'these outcomes are declared at 0 and no refusal produces them: a graph of them reads "never happened" for ever');
   });
 });
+
+describe('in warn and off a refusal is counted by the row that refuses, not by the first row the write introduced (bundle-389 review)', () => {
+  // The rows are the shapes the classifier hands over: an undeclared key the space reports but does not refuse in `warn`, then the companion
+  // row that does (`refusing`). Built by hand because the validator's own order never puts the former first today; a later reorder would.
+  const undeclaredRow = { field: 'properties.zzz', reason: "property 'zzz' is not declared on this type", code: 'additional_properties', params: { additionalProperty: 'zzz' }, declared: ['label'], value: 1 };
+  const companionRow = { field: 'properties.label@english', reason: '"english" is not a language tag.', code: 'language_tag_invalid', params: { key: 'label@english', tag: 'english' }, value: 'e' };
+  it('counts the refusing row (property), never the undeclared key that came first', async () => {
+    const { writeValidation } = await evaluation();
+    const check = {
+      blocked: true, warnings: [undeclaredRow], introduced: [undeclaredRow, companionRow], refusing: [companionRow],
+      preExisting: [], refusingPreExisting: [], all: [undeclaredRow, companionRow], refusingAll: [companionRow], message: 'refused',
+    };
+    const before = counts();
+    writeValidation.connectionRefusalAnswer(new writeValidation.SchemaViolationError(check), 'update');
+    const after = counts();
+    const moved = [...after].filter(([o, n]) => n !== before.get(o)).map(([o, n]) => [o, n - (before.get(o) ?? 0)]);
+    assert.deepEqual(moved, [['property', 1]]);
+  });
+});

@@ -29,6 +29,9 @@ const BAD = [
   { name: 'a bad tag', props: { 'label@english': 'Chair' }, field: 'properties.label@english', code: 'language_tag_invalid', reason: () => schema.readLanguageTag('english').sentence },
   { name: 'a companion of the wrong kind', props: { 'weight@g': 1 }, field: 'properties.weight@g', code: 'companion_kind_mismatch', reason: () => schema.companionOf('weight@g', MARKED_TYPE).sentence },
   { name: 'a unit that does not convert', props: { weight: 1, 'weight@unit': 'm' }, field: 'properties.weight@unit', code: 'unit_not_convertible', reason: () => schema.ucumComparable('m', 'kg').sentence },
+  // The converter's own sentence for a code no table reads, its suggestion included (bundle-389 review: no door sent `unit_unknown`).
+  { name: 'a unit no table reads', props: { weight: 1, 'weight@unit': 'kilo' }, field: 'properties.weight@unit', code: 'unit_unknown', reason: () => schema.readUcum('kilo').sentence },
+  { name: 'a unit that is not text', props: { weight: 1, 'weight@unit': 5 }, field: 'properties.weight@unit', code: 'unit_unknown', reason: () => '5 is not a UCUM unit: a unit is written as text, such as g, kg or m.' },
 ];
 const GOOD = { label: 'Chair', 'label@de': 'Stuhl', weight: 300, 'weight@unit': 'g' };
 

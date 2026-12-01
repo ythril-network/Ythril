@@ -1,0 +1,5 @@
+{
+  "entries": [
+    { "file": "server/src/brain/schema-convert-record.ts", "reason": "The conversion run judges a record by 'no violation at all' (check.all), a stricter question than the write verdict's `blocked`: a record that does not fully conform is an item, nothing is written.", "reviewBy": "2027-05-29" }
+  ]
+}

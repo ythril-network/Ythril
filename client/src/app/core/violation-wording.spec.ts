@@ -55,6 +55,23 @@ const SAMPLES: Record<string, { params: Record<string, unknown>; reason: string 
   unit_unknown: { params: { unit: 'kilo', reason: 'unknown', suggestions: ['kg'] }, reason: '"kilo" is not a UCUM unit. Did you mean kg?' },
 };
 
+/**
+ * The variants of a code that read a different sentence by a param (bundle-389 sweep: only the first of each was sampled): a `unit_unknown`
+ * says its own cause per `reason` (and the plain one with no suggestion), a companion of the wrong kind says which kind the property is.
+ * Each carries the server's English as the fallback and must read as a sentence of the language, never as another variant's.
+ */
+const VARIANTS: Record<string, { code: string; params: Record<string, unknown>; reason: string }> = {
+  'unit_unknown, no suggestion': { code: 'unit_unknown', params: { unit: 'kilo', reason: 'unknown', suggestions: [] }, reason: '"kilo" is not a UCUM unit. Use a code such as g, kg or m.' },
+  'unit_unknown, too_long': { code: 'unit_unknown', params: { unit: 'gggggggggg', reason: 'too_long', suggestions: [] }, reason: '"gggggggggg" is not read: a UCUM code is at most 64 characters, and this one has 70.' },
+  'unit_unknown, exponent': { code: 'unit_unknown', params: { unit: 'm99999', reason: 'exponent', suggestions: [] }, reason: '"m99999" is not read: Ythril reads an exponent of at most 6, and a power of ten (10* or 10^) of at most 30.' },
+  'unit_unknown, magnitude': { code: 'unit_unknown', params: { unit: '[pi]24.[pi]24', reason: 'magnitude', suggestions: [] }, reason: '"[pi]24.[pi]24" is not read: its value is too large or too fine for Ythril to compare (more than 512 bits).' },
+  'unit_unknown, depth': { code: 'unit_unknown', params: { unit: '((((g))))', reason: 'depth', suggestions: [] }, reason: '"((((g))))" is not read: Ythril reads parentheses nested at most 3 deep.' },
+  'unit_unknown, components': { code: 'unit_unknown', params: { unit: 'g.g.g.g.g.g.g.g.g', reason: 'components', suggestions: [] }, reason: '"g.g.g.g.g.g.g.g.g" is not read: Ythril reads at most 8 units multiplied or divided in one code.' },
+  'unit_unknown, special_alone': { code: 'unit_unknown', params: { unit: 'Cel2', reason: 'special_alone', suggestions: [] }, reason: '"Cel2" is not read: a special unit such as Cel or [pH] stands alone, with no exponent and in no product.' },
+  'unit_unknown, not_text': { code: 'unit_unknown', params: { unit: '5', reason: 'not_text', suggestions: [] }, reason: '5 is not a UCUM unit: a unit is written as text, such as g, kg or m.' },
+  'companion_kind_mismatch, languages': { code: 'companion_kind_mismatch', params: { key: 'label@unit', property: 'label', carries: 'languages' }, reason: '"label@unit": label is text in several languages; a language is written as label@de.' },
+};
+
 const row = (code: string, over: Partial<{ params: unknown; reason: string }> = {}) =>
   ({ field: 'properties.age', reason: over.reason ?? SAMPLES[code]!.reason, code, params: 'params' in over ? over.params : SAMPLES[code]!.params });
 
@@ -77,6 +94,40 @@ describe('violationWording: every code is worded in every language', () => {
       if (code !== 'rule' && code !== 'conversion_error') expect(w.text).not.toBe(SAMPLES[code]!.reason);
     });
   }
+});
+
+describe('violationWording: every variant of a code is its own sentence in every language', () => {
+  it('the variants cover every `unit_unknown` reason the client has words for (a reason added without a sentence fails here)', () => {
+    const reasons = Object.values(VARIANTS).filter(v => v.code === 'unit_unknown').map(v => String(v.params['reason']));
+    expect([...new Set(reasons)].sort()).toEqual([...VIOLATION_PARAMS.unit_unknown.reason].sort());
+  });
+
+  for (const locale of LOCALES) {
+    const t = translatorFor(locale);
+    it.each(Object.keys(VARIANTS))(`${locale}: %s is a sentence of this language, not the server's English, a raw key or a code name`, name => {
+      const v = VARIANTS[name]!;
+      const w = violationWording(t, locale, { field: 'properties.weight', reason: v.reason, code: v.code, params: v.params });
+      expect(w.key, `${locale} ${name}`).not.toBeNull();
+      expect(w.text).not.toBe('');
+      expect(w.text).not.toContain('{{');
+      expect(w.text).not.toMatch(/\bviolation\.[a-z]/);
+      expect(w.serverText).toBe(v.reason);
+      expect(w.text).not.toBe(v.reason);
+    });
+
+    it(`${locale}: each unit_unknown reason reads a sentence of its own, none the plain "not a unit this instance reads"`, () => {
+      const unit = (name: string) => violationWording(t, locale, { field: 'f', reason: VARIANTS[name]!.reason, code: 'unit_unknown', params: VARIANTS[name]!.params }).text;
+      const plain = unit('unit_unknown, no suggestion');
+      const others = Object.keys(VARIANTS).filter(n => n.startsWith('unit_unknown,') && n !== 'unit_unknown, no suggestion').map(unit);
+      expect(new Set([plain, ...others]).size).toBe(others.length + 1);
+    });
+  }
+
+  it('a companion of the wrong kind names the kind the property is, in the language', () => {
+    const q = violationWording(en, 'en', row('companion_kind_mismatch')).text;
+    const l = violationWording(en, 'en', { field: 'f', reason: '', code: 'companion_kind_mismatch', params: VARIANTS['companion_kind_mismatch, languages']!.params }).text;
+    expect(q).not.toBe(l);
+  });
 });
 
 describe('violationWording: the sentences, as the drawing words them', () => {
