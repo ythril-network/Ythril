@@ -80,7 +80,7 @@ the members' own:
 | CONSTRUCT, DESCRIBE | `text/turtle`, `application/n-quads`, `application/ld+json` | Turtle |
 
 - An ASK in CSV or TSV is a header row `_askResult` and `true` or `false`.
-- A graph answer holding a triple term is RDF 1.2: the document opens with `VERSION "1.2"` and its Content-Type says `; version=1.2`.
+- A graph answer holding a triple term is RDF 1.2: the document opens with `VERSION "1.2"` and its Content-Type says `; version=1.2`. One holding a literal with a text direction (`"kursi"@ar--rtl`) and no triple term is RDF 1.2 without triple terms: `VERSION "1.2-basic"` and `; version=1.2-basic`.
   JSON-LD has no triple term, so such an answer is refused in JSON-LD (`409 rdf_unwritable`).
 - Every answer says `Vary: Accept` and `Cache-Control: no-store`.
 - **What was left out is said beside the answer**, never inside the results body a SPARQL client parses:

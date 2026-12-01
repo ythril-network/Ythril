@@ -57,7 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Schema:** a save that renames a type, edge label or property keeps the old names in the schema (`renamedFrom`, answered as `renamed`); version comparisons list `renames`; the Convert act takes them as steps after yours (`stepsFromVersion`).
 - **Schema:** `carries` marks a property multilingual or a UCUM quantity; a bad companion key is refused in any mode, tags keep canonical case, quantities merge in the usual unit, `deleteFields` takes `properties.label@de`.
 - **Schema:** a quantity filter compares in the usual unit (`$unit` names it); `filter` sorts by one (`properties.<q>`), missing last, if its types share a unit; owed restamps answer `503` + `Retry-After`.
-- **Schema:** RDF export and SPARQL write a literal per language and a quantity's usual-unit decimal plus `cdt:ucum`; import reads both back.
+- **Schema:** RDF export and SPARQL write a literal per language and a quantity's usual-unit decimal plus `cdt:ucum`; import reads both back. Older servers refuse or keep them as text; a strict import's tag on an unmarked property is now `property-not-marked-for-languages`.
 - **Brain:** `lang` on read tools gives multilingual text in one language (`_graph` too); writing `languages` is refused; numbers embed with unit.
 - **Import/export:** an admin space export carries `schemaSnapshots`, `{ fp, text, links }` for each schema version its records use and each one those link; one too large for an importer is left out, counted `schemaSnapshotsOmitted`.
 - **Import/export:** an import keeps each verified schema version, after its records, and skips one that is not, answering `schemaSnapshots: { landed, held, refused }`; its audit row counts them.

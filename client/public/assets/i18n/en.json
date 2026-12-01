@@ -3765,7 +3765,7 @@
   "rdf.export.format": "Format",
   "rdf.export.edges": "Edge details",
   "rdf.export.edge.rdf12": "RDF 1.2 (current readers)",
-  "rdf.export.edge.reification": "Classic reification, for older readers",
+  "rdf.export.edge.reification": "Classic reification, for readers without RDF 1.2 triple terms",
   "rdf.export.exporting": "Exporting {{file}}",
   "rdf.export.soFar": "{{size}} so far",
   "rdf.export.memoryNote": "This browser keeps the whole export in memory until it is done, then saves it, so a very large export may not fit. Chromium-based browsers save as it goes.",

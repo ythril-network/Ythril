@@ -3765,7 +3765,7 @@
   "rdf.export.format": "Format pliku",
   "rdf.export.edges": "Szczegóły krawędzi",
   "rdf.export.edge.rdf12": "RDF 1.2 (obecne czytniki)",
-  "rdf.export.edge.reification": "Klasyczna reifikacja, dla starszych czytników",
+  "rdf.export.edge.reification": "Klasyczna reifikacja, dla czytników bez termów trójkowych RDF 1.2",
   "rdf.export.exporting": "Eksportowanie {{file}}",
   "rdf.export.soFar": "Dotąd {{size}}",
   "rdf.export.memoryNote": "Ta przeglądarka trzyma cały eksport w pamięci do końca, a potem go zapisuje, więc bardzo duży eksport może się nie zmieścić. Przeglądarki oparte na Chromium zapisują na bieżąco.",
