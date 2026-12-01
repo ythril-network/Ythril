@@ -62,3 +62,27 @@ describe('every update door refuses a root path naming a companion key and remov
     }
   }
 });
+
+/**
+ * The schema-library door asks the same reader, and its paths do not start with `properties.`: the key of a schema's properties is
+ * `propertySchemas` (`libraryDeletePathProblem` refuses `properties.*`). The sentence names the door's own prefix, never one that door
+ * refuses (bundle-389 review of the fix round, R2-5).
+ */
+describe('the schema-library door names its own prefix in the same refusal', { skip }, () => {
+  const AT = '2026-11-01T00:00:00.000Z';
+  it('a PATCH with deleteFields [label@de] is told propertySchemas.label@de, a path the door accepts', async () => {
+    const { saveSchemaLibrary } = await import('../../server/dist/config/loader.js');
+    saveSchemaLibrary([{ name: 'lib-chair', knowledgeType: 'entity', typeName: 'LibChair', createdAt: AT, updatedAt: AT,
+      schema: { propertySchemas: { label: { type: 'string', carries: { kind: 'languages' } } } } }]);
+    const r = await d.rest('PATCH', '/api/schema-library/lib-chair', { deleteFields: ['label@de'] });
+    assert.equal(r.status, 400, r.text.slice(0, 300));
+    assert.match(r.text, /propertySchemas\.label@de/, r.text.slice(0, 300));
+    assert.doesNotMatch(r.text, /(?<![A-Za-z])properties\.label@de/, `names a prefix this door refuses: ${r.text.slice(0, 300)}`);
+    const accepted = await d.rest('PATCH', '/api/schema-library/lib-chair', { deleteFields: ['propertySchemas.label@de'] });
+    assert.notEqual(accepted.status, 400, `the advised path is refused: ${accepted.text.slice(0, 300)}`);
+  });
+  it('the record doors keep saying properties.', () => {
+    assert.match(validateDeleteFields(['label@de']).error, /'properties\.label@de'/);
+    assert.match(validateDeleteFields(['label@de'], { keysUnder: 'propertySchemas' }).error, /'propertySchemas\.label@de'/);
+  });
+});

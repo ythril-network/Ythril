@@ -425,7 +425,7 @@ function sendPartWayFailure(res: express.Response, err: unknown, written: Writte
 }
 
 /** The refused link, as a note: the label it carried and the rules that refused it, in the validator's words. */
-function linkRefusedNote(err: EdgeSchemaViolation): ContradictionResolveNote {
+export function linkRefusedNote(err: EdgeSchemaViolation): ContradictionResolveNote {
   const rules = [...new Set(err.check.introduced.concat(err.check.all).map(v => v.field))];
   return {
     code: 'linkRefused', label: SUPERSEDES_LABEL, rule: rules.join(', '),
