@@ -577,7 +577,7 @@ function readFields(
       const companion = typeSchema === undefined ? undefined : companionOf(prop, typeSchema);
       const base = companion === undefined || companion.kind === 'refused' ? undefined : companion.property;
       if (base !== undefined && markOf(typeSchema, base) !== undefined) {
-        marked.set(base, [...(marked.get(base) ?? []), { key: prop, quads: qs, ...(companion?.kind === 'language' ? { tag: companion.tag } : {}) }]);
+        (marked.get(base) ?? marked.set(base, []).get(base)!).push({ key: prop, quads: qs, ...(companion?.kind === 'language' ? { tag: companion.tag } : {}) });
         continue;
       }
       if (qs.some(q => ['tagged', 'ucum'].includes(shapeOfValue(q.object, readers)))) { unmarked.set(prop, qs); continue; }
