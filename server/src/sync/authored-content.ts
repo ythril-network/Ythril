@@ -19,8 +19,9 @@
  *  3. The version metadata (and `blank`) is removed at the TOP LEVEL only: a `properties` key spelled `author`, `seq` or `pos` is content.
  *  4. The text is the canonical JSON of what is left, and the hash is its SHA-256.
  *  5. A copy that LACKS a field of `ABSENT_KEEPS_STORED` (`sourceAddresses`, Q-967) is compared with another by the body without that field
- *     (`withoutKept`), in `bodiesDiffer` and `tieHashes` alike: the arrival writer keeps the stored value for a copy without the key, so the two copies
- *     say the same, and reading the absent key as a different body forked members over a field nobody edited. The other half is `fillsAbsentKeptKey`: a
+ *     (`withoutKept`) in `bodiesDiffer`: the arrival writer keeps the stored value for a copy without the key, so the two copies
+ *     say the same, and reading the absent key as a different body forked members over a field nobody edited. The tie orders a pair that does differ by
+ *     the body without the key first and the full body second (`tieHashes`), whichever copy lacks it. The other half is `fillsAbsentKeptKey`: a
  *     copy STATING the key lands on a stored copy of the same version that lacks it (a write at the same seq, planned in `sync/upsert-plan.ts`), so the two
  *     members end with one body and one hash.
  *
@@ -178,15 +179,21 @@ export function bodiesDiffer(a: AuthoredContent, b: AuthoredContent): boolean {
 }
 
 /**
- * The two hashes the tie rule orders a divergent pair by (`arrivingWinsTie`, `sync/upsert-plan.ts`): the SAME projection `bodiesDiffer` chose for the
- * pair, so "do they differ" and "which one is the parent" are asked of one thing. A pair `bodiesDiffer` calls equal never reaches the tie, and a pair it
- * calls different has two different hashes here. Returned in the argument order, `[a's, b's]`.
+ * The two keys the tie rule orders a divergent pair by (`arrivingWinsTie`, `sync/upsert-plan.ts`), returned in the argument order, `[a's, b's]`. A pair
+ * `bodiesDiffer` calls equal never reaches the tie, and a pair it calls different has two different keys here. A key is the pair (the hash of the body
+ * WITHOUT the fields of `ABSENT_KEEPS_STORED`, the hash of the full body), joined: the body decides first, the kept key only breaks a tie the body leaves.
  *
- * What it prevents: ordering by `hash` while `bodiesDiffer` compared `rawHash` (one copy failing its schema) or the redaction-blanked bodies would let
- * the two instances of a pair pick different parents, each reading a different projection of the same two copies.
+ * What it prevents, twice:
+ *  - ordering by `hash` while `bodiesDiffer` compared `rawHash` (one copy failing its schema) or the redaction-blanked bodies would let the two instances
+ *    of a pair pick different parents, each reading a different projection of the same two copies;
+ *  - ordering by the full hash when neither copy lacks the kept key, and by the hash without it when one does, would let a member that met a copy
+ *    stripped by an older relay and a member that met the same copy whole pick different parents: the order must not depend on which copy lacks the key
+ *    (a copy lacking it has the same two hashes), so every member reads the same two projections of the same two bodies.
  */
 export function tieHashes(a: AuthoredContent, b: AuthoredContent): [string, string] {
   if ((a.carriesRedaction || b.carriesRedaction) && a.redacted && b.redacted) return tieHashes(a.redacted, b.redacted);
-  const [x, y] = comparedBodies(a, b);
-  return x.normalised && y.normalised ? [x.hash, y.hash] : [x.rawHash, y.rawHash];
+  const projection = (x: HashedBody, y: HashedBody): [string, string] => (x.normalised && y.normalised ? [x.hash, y.hash] : [x.rawHash, y.rawHash]);
+  const [bodyA, bodyB] = projection(a.withoutKept(), b.withoutKept());
+  const [fullA, fullB] = projection(a, b);
+  return [`${bodyA}${fullA}`, `${bodyB}${fullB}`];
 }

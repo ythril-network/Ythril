@@ -59,6 +59,7 @@ import { evaluateSparqlUpdate, type SparqlUpdateChanges } from '../rdf/sparql-up
 import { SPARQL_QUERY_MAX_BYTES, type SparqlUpdateDataset } from '../rdf/sparql-engine.js';
 import { busyRefusal, sparqlRefusalOf, SPARQL_BAD_REQUEST, SPARQL_QUERY_TOO_LARGE, SPARQL_TOO_LARGE, SPARQL_UNAVAILABLE } from '../rdf/sparql-refusal.js';
 import { SPARQL_TOO_MANY_CHANGES } from '../rdf/change-set-store.js';
+import { enterSourceAddressSection } from '../rdf/source-address-section.js';
 import { planChangeSet, type PlanRefusal, type PlannedChangeSet, type PlannedStatements } from '../rdf/sparql-update-plan.js';
 import type { NotTakenEntry, ReasonEntry } from '../rdf/quads-to-ops.js';
 import type { Quad, Term } from '../rdf/literals.js';
@@ -352,7 +353,15 @@ export async function sparqlUpdateAct(input: SparqlUpdateInput): Promise<SparqlU
       if (changes.lostRace) { lost = { by: 'evaluation', record: { kind: changes.lostRace.kind, id: changes.lostRace.id } }; lastAttemptMs = Date.now() - began; continue; }
       if (!state.ok) throw new Error('The space an Update changes is not one its caller reads as RDF');
       const mode = sparqlUpdateModeOf(state.meta);
-      const planned = await planChangeSet(input.spaceId, state.meta, mode, changes);
+      let planned: Awaited<ReturnType<typeof planChangeSet>>;
+      try {
+        planned = await planChangeSet(input.spaceId, state.meta, mode, changes);
+      } catch (err) {
+        // A read of the plan that failed (the holders of an address the Update adds) is the refusal every read of the family answers, never the generic 500.
+        const r = sparqlRefusalOf(err);
+        if (r) return refuse(r.status, r.code, r.message, {}, r.retryAfterSeconds);
+        throw err;
+      }
       if (planned.kind === 'stale') { lost = { by: 'plan', record: planned.record }; lastAttemptMs = Date.now() - began; continue; }
       if (planned.kind === 'refused') {
         const refused = refusedAnswer(planned);
@@ -375,14 +384,33 @@ export async function sparqlUpdateAct(input: SparqlUpdateInput): Promise<SparqlU
         deletesPaid = true;
       }
       await knobs.beforeCommit?.();
+      // An Update that adds a source address commits inside the space's source-address section, after reading the holders again: the plan's read could not
+      // see an Update planned at the same time, whose address is stored by now (`source-address-section.ts`).
+      const leaveSection = planned.recheckHolders ? await enterSourceAddressSection(input.spaceId) : undefined;
       let committed: GroupCommitted;
       try {
+        if (planned.recheckHolders) {
+          let again: Awaited<ReturnType<NonNullable<typeof planned.recheckHolders>>>;
+          try {
+            again = await planned.recheckHolders();
+          } catch (err) {
+            const r = sparqlRefusalOf(err);
+            if (r) return refuse(r.status, r.code, r.message, {}, r.retryAfterSeconds);
+            throw err;
+          }
+          if (again.length > 0) {
+            const refused = refusedAnswer({ kind: 'refused', reasons: again, refusals: [] });
+            return refuse(REFUSED_STATUS, SPARQL_UPDATE_REFUSED, refused.error, refused.body);
+          }
+        }
         committed = await commitWriteGroup(input.spaceId, plans, { ...(input.actor ? { actor: input.actor } : {}) });
       } catch (err) {
         const failure = groupFailure(err);
         if (failure === null) throw err;
         if ('lost' in failure) { lost = failure.lost; lastAttemptMs = Date.now() - began; continue; }
         return refuse(failure.status, failure.code, failure.error, failure.body, failure.retryAfterSeconds);
+      } finally {
+        leaveSection?.();
       }
       const landed = landedOf(plans, attempts, planned);
       announce(input.spaceId, landed, input.actor);

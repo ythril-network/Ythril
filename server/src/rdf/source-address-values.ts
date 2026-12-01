@@ -27,6 +27,9 @@ export function writableSourceAddress(address: string): boolean {
   return isWritableIri(address) && !ALWAYS_DECLARED_PREFIXES.has(address.slice(0, address.indexOf(':')));
 }
 
+/** `owl:sameAs`: the predicate the record form states a source address by, and the one every reader and writer of the field names (one definition). */
+export const OWL_SAME_AS = 'http://www.w3.org/2002/07/owl#sameAs';
+
 /** The record field the addresses are stored in. */
 export const SOURCE_ADDRESSES_FIELD = 'sourceAddresses';
 

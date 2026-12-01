@@ -52,7 +52,9 @@ import { recordIri, resolveTermIri, type RecordKind } from './term-iri.js';
 import { iri, type BlankTerm, type IriTerm, type Quad, type Term } from './literals.js';
 import type { ReadRecord } from './quad-source.js';
 import { IMPORT_REASONS, type ImportMode } from './import-reasons.js';
-import { holdersOf, sourceAddressRefusal, storedSourceAddresses } from './source-address.js';
+import { sourceAddressRefusal } from './source-address.js';
+import { holdersOrRefusal } from './source-address-door-read.js';
+import { OWL_SAME_AS, storedSourceAddresses } from './source-address-values.js';
 
 // ── Terms ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -126,10 +128,10 @@ function trustOf(spaceId: string, op: ChangedOp): PlanTrust {
  * The refusals of operations that would give a record a source address another record of the space already holds (Q-967): two holders of one
  * address leave every reader unable to say which record it is. Only the addresses an operation adds are asked (`holdersOf`, one read).
  */
-async function secondHoldersOf(
-  spaceId: string, ops: ReturnType<typeof subjectChanges>['ops'], stored: ReadonlyMap<string, StoredRecord>, inserted: readonly Quad[],
-): Promise<ReasonEntry[]> {
-  // Every record a change set adds an address to, per address: two additions of one address in one change set make two holders as surely as a stored one.
+type ChangeSetOps = ReturnType<typeof subjectChanges>['ops'];
+
+/** Every record a change set adds an address to, per address: two additions of one address in one change set make two holders as surely as a stored one. */
+function addsOf(ops: ChangeSetOps, stored: ReadonlyMap<string, StoredRecord>): Map<string, Array<{ kind: RecordKind; id: string }>> {
   const adds = new Map<string, Array<{ kind: RecordKind; id: string }>>();
   for (const o of ops) {
     if (o.op === 'delete' || o.sourceAddresses === undefined) continue;
@@ -140,21 +142,33 @@ async function secondHoldersOf(
       if (list === undefined) adds.set(a, [{ kind: o.kind, id: o.id }]); else list.push({ kind: o.kind, id: o.id });
     }
   }
+  return adds;
+}
+
+async function secondHoldersOf(
+  spaceId: string, ops: ChangeSetOps, stored: ReadonlyMap<string, StoredRecord>, inserted: readonly Quad[],
+): Promise<ReasonEntry[]> {
+  const adds = addsOf(ops, stored);
   if (adds.size === 0) return [];
-  const heldBy = await holdersOf(spaceId, adds.keys());
+  const heldBy = await holdersOrRefusal(spaceId, adds.keys());
+  // A holder whose own operation in this change set takes the address away (the record is deleted, or the list it is left with no longer names the address)
+  // holds nothing of the result: `DELETE { <R1> owl:sameAs <Z> } INSERT { <R2> owl:sameAs <Z> }` moves an address, and leaves one holder.
+  const drops = (h: { kind: RecordKind; id: string }, address: string): boolean => ops.some(o => o.kind === h.kind && o.id === h.id
+    && (o.op === 'delete' || (o.sourceAddresses !== undefined && !o.sourceAddresses.includes(address))));
   const out: ReasonEntry[] = [];
   for (const [address, adders] of adds) {
-    const others = (heldBy.get(address) ?? []).filter(h => !adders.some(a => a.kind === h.kind && a.id === h.id));
+    const others = (heldBy.get(address) ?? []).filter(h => !adders.some(a => a.kind === h.kind && a.id === h.id) && !drops(h, address));
     if (others.length === 0 && adders.length <= 1) continue;
+    // The case it is, in its own sentence: several additions of the address in this change set, else two records that hold it, else one.
+    const code = adders.length > 1 ? 'source-address-claimed-twice' : others.length > 1 ? 'source-address-held-twice' : 'source-address-held-by-another';
     const quads = inserted.filter(q => q.predicate.value === OWL_SAME_AS && q.object.kind === 'iri' && q.object.value === address);
     out.push({
-      code: 'source-address-held-twice', message: IMPORT_REASONS['source-address-held-twice'].message, outcome: 'refused', kept: false, quads,
+      code, message: IMPORT_REASONS[code].message, outcome: 'refused', kept: false, quads,
       records: [...(adders.length > 1 ? adders : []), ...others].map(h => h.id),
     });
   }
   return out;
 }
-const OWL_SAME_AS = 'http://www.w3.org/2002/07/owl#sameAs';
 
 /** The planner call of one operation, with the removals the Update states (`deleteFields`, `replaceTags`). */
 function itemOf(spaceId: string, op: ChangedOp): DryItem {
@@ -221,7 +235,14 @@ export interface PlannedStatements { removed: number; inserted: number; taken: n
 /** What the translation and the plan of an Update answer. */
 export type PlannedChangeSet =
   /** The writes, deletes first, in the order the group writes them; what became of the statements; the reasons the mode recorded; what was left out on purpose. */
-  | { kind: 'planned'; plans: WritePlan[]; statements: PlannedStatements; reasons: ReasonEntry[]; notTaken: NotTakenEntry[] }
+  | {
+    kind: 'planned'; plans: WritePlan[]; statements: PlannedStatements; reasons: ReasonEntry[]; notTaken: NotTakenEntry[];
+    /**
+     * Present when the change set adds a source address to a record: reads the holders again and answers the refusals it finds now (`secondHoldersOf`). The act
+     * asks it under the space's source-address section (`source-address-section.ts`), right before the commit, so two Updates planned at once cannot both add one address.
+     */
+    recheckHolders?: () => Promise<ReasonEntry[]>;
+  }
   /** A statement no write can take, or a record a planner refused: nothing may land. */
   | { kind: 'refused'; reasons: ReasonEntry[]; refusals: PlanRefusal[] }
   /** The Update read an older record than the one now stored (a record read at another version, or read, named and gone). */
@@ -359,7 +380,11 @@ export async function planChangeSet(
     if (p.op !== 'insert' && read !== undefined && (p.expectSeq ?? null) !== read) return { kind: 'stale', record: { kind: p.kind, id: p.id } };
   }
   if (refusals.length > 0) return { kind: 'refused', reasons: [], refusals };
-  return { kind: 'planned', plans, ...countedStatements(removed, inserted, out) };
+  const addsAddress = addsOf(out.ops, stored).size > 0;
+  return {
+    kind: 'planned', plans, ...countedStatements(removed, inserted, out),
+    ...(addsAddress ? { recheckHolders: () => secondHoldersOf(spaceId, out.ops, stored, inserted) } : {}),
+  };
 }
 
 /** What became of each statement of the change set: see {@link PlannedStatements}; and the reasons and left-out statements to name. */

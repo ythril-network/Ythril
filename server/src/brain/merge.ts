@@ -12,6 +12,7 @@
 import type { ClientSession } from 'mongodb';
 import { col, asFilter, asUpdate, asBulk } from '../db/mongo.js';
 import { MAX_SOURCE_ADDRESSES } from '../util/request-bounds.js';
+import { unionOfAddresses } from '../rdf/source-address-values.js';
 import { versionsFor } from '../util/version-stamp.js';
 import { withLandingStamp, localRow } from '../sync/record-position-stream.js';
 import { writeInOneCommands } from '../db/one-command.js';
@@ -690,8 +691,8 @@ export interface MergeSourceAddressesFacts {
 
 /**
  * A merge refused because the survivor would hold more source addresses than a record keeps (Q-967): the two records' addresses are joined, and a
- * join over the cap used to be sliced to it, so the addresses past the cap were lost without a word and a query, a link and a re-import by them found
- * nothing. Refused before anything is written, with the code the import's own reason has, beside the count and the cap.
+ * join over the cap is never sliced to it (the addresses past the cap would be lost without a word, and a query, a link and a re-import by them would find
+ * nothing). Refused before anything is written, with the code the import's own reason has, beside the count and the cap.
  */
 export class MergeSourceAddressesOverBound extends Error {
   readonly code = MERGE_REFUSAL_CODES[1];
@@ -723,7 +724,7 @@ export class MergeSourceAddressesOverBound extends Error {
 
 /** The addresses a merge leaves its survivor: both records' own, joined, each once (an address compares as its exact string). */
 function joinedSourceAddresses(survivor: EntityDoc, absorbed: EntityDoc): string[] {
-  return [...new Set([...(survivor.sourceAddresses ?? []), ...(absorbed.sourceAddresses ?? [])])].sort();
+  return unionOfAddresses(survivor.sourceAddresses, absorbed.sourceAddresses);
 }
 
 /** An entity's name as the refusal quotes it: bounded, and on one line (automerge logs the refusal as one line). */
@@ -955,7 +956,7 @@ export async function executeMerge(
     // A commit whose answer was lost may have landed: the survivor at the seq this transaction gave it IS the commit.
     { landed: async (w) => (await entityColl.countDocuments(asFilter<EntityDoc>(atReadSeq(survivor._id, w.seq)), { limit: 1 })) === 1 });
 
-  Object.assign(survivor, { properties: mergedProperties, tags: mergedTags, updatedAt: now, seq: written.seq, ...embeddingFields });
+  Object.assign(survivor, { properties: mergedProperties, tags: mergedTags, updatedAt: now, seq: written.seq, ...embeddingFields, ...(sources.length > 0 ? { sourceAddresses: sources } : {}) });
   // What the write removed is gone from the answer and the webhook too, so neither names a vector the record no longer holds.
   for (const key of Object.keys(derived.unset)) delete (survivor as unknown as Record<string, unknown>)[key];
   carryStamp(survivor, set, unset);

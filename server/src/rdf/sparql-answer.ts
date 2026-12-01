@@ -370,8 +370,9 @@ export async function answerSparql(input: SparqlQueryInput, p: PreparedSparql): 
       : constructSource(await constructStatements(input.construct, made, { deadline, maxBytes: maxResultBytes, ...(input.signal ? { signal: input.signal } : {}) }));
     // A constant a member's record holds as a source address is that record's address (Q-967): resolved once per query, before the engine runs.
     canonical ??= canonicalSourceAddresses(p.algebra, p.scope.members, { deadline });
-    const algebra = await canonical;
-    result = await timePhase('plan', () => runSparql(algebra, over, { deadline, ...(input.signal ? { signal: input.signal } : {}) }));
+    const resolved = canonical;
+    // The lookup of the holders is part of planning the query: timed with it, and a failed read is the refusal of the family (`holdersOrRefusal`).
+    result = await timePhase('plan', async () => runSparql(await resolved, over, { deadline, ...(input.signal ? { signal: input.signal } : {}) }));
     // The run: from the engine's plan to the answer collected whole (ended by every return and throw of this function).
     const endRun = beginPhase('run');
     try {
