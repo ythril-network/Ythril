@@ -47,7 +47,7 @@ import type { SpaceMeta } from '@ythril-network/schema';
 import { DELETABLE_FIELDS, validateDeleteFields } from '../brain/delete-fields.js';
 import { isRefKind } from '../config/types-knowledge.js';
 import { IMPORT_REASONS, NOT_TAKEN, reasonOutcome, type ImportMode, type ImportReasonCode } from './import-reasons.js';
-import { iri, stdIri, type IriTerm, type Quad, type Term } from './literals.js';
+import { iri, languageKeyOf, stdIri, type IriTerm, type Quad, type Term } from './literals.js';
 // A record's source address (Q-967): writable by a change set, `INSERT DATA { <R> owl:sameAs <X> }` adds one and `DELETE DATA` removes it.
 import { OWL_SAME_AS } from './source-address-values.js';
 import {
@@ -108,7 +108,7 @@ function sig(t: Term): string {
   switch (t.kind) {
     case 'iri': return JSON.stringify(['i', t.value]);
     case 'blank': return JSON.stringify(['b', t.id]);
-    case 'literal': return JSON.stringify(['l', t.value, t.datatype === undefined || t.datatype === XSD_STRING ? '' : t.datatype, (t.language ?? '').toLowerCase()]);
+    case 'literal': return JSON.stringify(['l', t.value, t.datatype === undefined || t.datatype === XSD_STRING ? '' : t.datatype, languageKeyOf(t.language)]);
     case 'triple': return JSON.stringify(['t', sig(t.subject), sig(t.predicate), sig(t.object)]);
     case 'list': return JSON.stringify(['L', ...t.items.map(sig)]);
   }

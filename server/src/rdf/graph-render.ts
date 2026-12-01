@@ -13,7 +13,7 @@
 import { createRdfWriter, rdfVersionOf, RdfWriteError, type RdfFormat, type RdfWriter } from './serialize.js';
 import { rdfContentType } from './export-format.js';
 import { EXPORT_CONFLICT } from '../export/export-statuses.js';
-import type { Quad } from './literals.js';
+import { isDirectional, type Quad } from './literals.js';
 import { RDF_UNWRITABLE } from './rdf-space-state.js';
 
 /** A refusal of a graph answer: its status, its code and the words. */
@@ -31,16 +31,20 @@ export const unwritable = (): GraphRefusal => ({
 /** Does a statement hold a triple term (only an object can)? */
 export const holdsTriple = (q: Quad): boolean => q.object.kind === 'triple';
 
+/** Does a statement hold a literal with a base direction (RDF 1.2 syntax a document announces, Q-1000)? */
+export const holdsDirectional = (q: Quad): boolean => q.object.kind === 'literal' && isDirectional(q.object.language);
+
 /**
  * A graph answer by the export's writer: RDF 1.2 (announced) only when a statement holds a triple term. `ending` writes the document's end
  * in place of a bare close (the SPARQL view's export ends as every other export does); it is handed the writer that wrote the document.
  */
 export function renderGraph(format: RdfFormat, quads: readonly Quad[], ending?: (writer: RdfWriter) => string): RenderedAnswer | GraphRefusal {
   const edgeDetails = quads.some(holdsTriple) ? 'rdf12' : 'reification';
+  const directional = quads.some(holdsDirectional);
   try {
-    const writer = createRdfWriter(format, { edgeDetails });
+    const writer = createRdfWriter(format, { edgeDetails, directional });
     const body = writer.open() + writer.write({ quads }) + (ending ? ending(writer) : writer.close());
-    return { contentType: rdfContentType(format, rdfVersionOf(format, edgeDetails)), body };
+    return { contentType: rdfContentType(format, rdfVersionOf(format, edgeDetails, directional)), body };
   } catch (err) {
     if (err instanceof RdfWriteError) return unwritable();
     throw err;

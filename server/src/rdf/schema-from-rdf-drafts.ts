@@ -158,9 +158,11 @@ const CARRIES_UNREADABLE = 'a mark is languages, or quantity with one usual unit
  * What it prevents: a mark stored half. A quantity kept without its unit, or in a code the converter does not read, would leave every
  * unit-less value stored under it meaning nothing; a unit with no kind, or beside languages, says something no mark holds.
  */
-export function readCarries(ctx: ReadContext, kinds: readonly Stmt[], units: readonly Stmt[], props: readonly PropDraft[], source: SchemaSource): void {
+export function readCarries(
+  ctx: ReadContext, kinds: readonly Stmt[], units: readonly Stmt[], props: readonly PropDraft[], source: SchemaSource,
+): { kind: 'languages' } | { kind: 'quantity'; unit: string } | undefined {
   const statements = [...kinds, ...units].filter(s => !ctx.ledger.isUsed(s));
-  if (statements.length === 0) return;
+  if (statements.length === 0) return undefined;
   const kind = kinds.length === 1 && kinds[0] !== undefined ? plainText(kinds[0].quad.object) : null;
   const unit = units.length === 1 && units[0] !== undefined ? plainText(units[0].quad.object) : null;
   let mark: { kind: 'languages' } | { kind: 'quantity'; unit: string } | undefined;
@@ -168,9 +170,10 @@ export function readCarries(ctx: ReadContext, kinds: readonly Stmt[], units: rea
   else if (kind === 'quantity' && unit !== null && unit.length <= UCUM_CODE_MAX && !('refused' in readUcum(unit))) mark = { kind, unit };
   if (mark === undefined) {
     for (const s of statements) ctx.ledger.name(s, 'unreadable-value', CARRIES_UNREADABLE);
-    return;
+    return undefined;
   }
   for (const s of statements) for (const prop of props) prop.claim('carries', mark, s, source);
+  return mark;
 }
 
 /** Can a schema hold a type of this name? */

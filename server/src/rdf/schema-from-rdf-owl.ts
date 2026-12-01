@@ -273,7 +273,11 @@ function readDataProperty(ctx: ReadContext, iri: string): void {
     if (o.domain !== undefined) prop.structural('(owner)', o.domain, 'declared');
     return prop;
   });
-  readCarries(ctx, store.ofIri(iri, YTHRIL('carries')), store.ofIri(iri, YTHRIL('usualUnit')), props, 'declared');
+  const carries = store.ofIri(iri, YTHRIL('carries'));
+  readCarries(ctx, carries, store.ofIri(iri, YTHRIL('usualUnit')), props, 'declared');
+  // A marked property's range is any literal (Q-1000): the kind its mark names says its type, whole mark or half.
+  const markKind = carries.length === 1 ? plainText(carries[0]!.quad.object) : null;
+  const typeOfMark = markKind === 'languages' ? 'string' : markKind === 'quantity' ? 'number' : undefined;
   for (const stmt of store.ofIri(iri)) {
     if (ledger.isUsed(stmt)) continue;
     const predicate = stmt.quad.predicate.value;
@@ -287,6 +291,8 @@ function readDataProperty(ctx: ReadContext, iri: string): void {
       const text = plainText(stmt.quad.object);
       if (text === null) ledger.name(stmt, 'unreadable-value', 'a description is a plain text: a comment with a language tag or a datatype is not read');
       else for (const p of props) p.claim('description', text, stmt, 'declared');
+    } else if (predicate === RDFS('range') && typeOfMark !== undefined && object === RDFS('Literal')) {
+      for (const p of props) p.claim('type', typeOfMark, stmt, 'declared');
     } else if (predicate === RDFS('range')) {
       readRange(ctx, stmt, props);
     } else if (predicate === YTHRIL('mergeFn')) {

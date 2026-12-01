@@ -44,7 +44,7 @@ import {
 } from '../export/export-statuses.js';
 import { blank, iri, plain, quad, stdIri, typed, xsd, type Quad, type EdgeDetails, type LeftOutReason } from './literals.js';
 import { RDF_READ_FIELDS, SKIPPED_VALUES_NAMED_MAX, recordTriples, createSkippedLog, type RdfRecordKind, type SkippedValue } from './record-triples.js';
-import { graphIri, prefixesFor, recordAddressable, recordIri, versionIri } from './term-iri.js';
+import { graphIri, marksOf, prefixesFor, recordAddressable, recordIri, versionIri } from './term-iri.js';
 import { createRdfWriter, rdfVersionOf, RdfWriteError, type RdfFormat, type RdfWriter } from './serialize.js';
 import { chooseRdfFormat, rdfContentDisposition, rdfContentType, RDF_MEDIA_TYPES, RDF_BAD_FORMAT } from './export-format.js';
 import {
@@ -124,11 +124,20 @@ const FIELD_CODES: Readonly<Record<string, string>> = {
 /** The kinds a member is walked in, each with its collection (`rdf-members.ts`, shared with the quad source). */
 const WALK = RDF_KIND_COLLECTIONS;
 
+/**
+ * Does an export of these members hold text in several languages, so a directional literal may be written (Q-1000, design Q1)? Decided by the
+ * schemas alone, so a HEAD and a GET announce the same version, before any record is read.
+ */
+const holdsLanguages = (exported: readonly { meta: SpaceMeta }[]): boolean => exported.some(e => marksOf(e.meta).languages);
+
 /** The words of each reason a value is left out, in the closing comment and the report node. */
 const REASON_WORDS: Readonly<Record<LeftOutReason, string>> = {
   'not-a-plain-value': 'not a plain value',
   'does-not-fit-its-declared-type': 'does not fit its declared type',
   'key-has-no-address': 'a key with no address',
+  'language-repeated': 'a second key of one language',
+  'companion-refused': 'a companion key the naming rule refuses',
+  'unit-not-convertible': 'a unit that does not convert to the usual unit',
 };
 
 /** A page, its summary and a refusal: shared with the SPARQL view's page (`export-construct.ts`) through a module of types alone. */
@@ -281,7 +290,7 @@ export function rdfExportHeadAct(input: Omit<RdfExportInput, 'whole'>):
     status: EXPORT_OK,
     // A SPARQL view's GET announces RDF 1.2 only when a statement holds a triple term (`renderGraph`): a HEAD, which runs nothing, states the
     // version of a graph with none, not the one the `edgeDetails` parameter (which a CONSTRUCT's document ignores) would have chosen.
-    contentType: rdfContentType(prepared.format, prepared.construct ? undefined : rdfVersionOf(prepared.format, prepared.edgeDetails)),
+    contentType: rdfContentType(prepared.format, prepared.construct ? undefined : rdfVersionOf(prepared.format, prepared.edgeDetails, holdsLanguages(prepared.exported))),
     disposition: rdfContentDisposition(input.spaceId, prepared.format),
     ...(prepared.view ? { viewMembers: prepared.exported.map(e => e.space) } : {}),
     membersLeftOut: { withoutRdf: [...prepared.withoutRdf], inConflict: [...prepared.inConflict] },
@@ -502,7 +511,7 @@ class ExportWalk {
     const prefixes: Record<string, string> = {};
     for (const e of p.exported) for (const [name, ns] of Object.entries(prefixesFor(e.meta, namespaces))) if (!Object.hasOwn(prefixes, name)) prefixes[name] = ns;
     try {
-      this.writer = createRdfWriter(p.format, { prefixes, edgeDetails: p.edgeDetails });
+      this.writer = createRdfWriter(p.format, { prefixes, edgeDetails: p.edgeDetails, directional: holdsLanguages(p.exported) });
       this.head = this.writer.open();
     } catch (err) {
       // The prefixes are the base, the vocab and the library namespaces the space's terms use: one of them holds the address.

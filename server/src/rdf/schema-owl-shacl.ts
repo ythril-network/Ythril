@@ -42,7 +42,7 @@
 import { KNOWLEDGE_TYPES, type KnowledgeType, type SpaceMeta } from '@ythril-network/schema';
 import { isSchemaFingerprint } from '@ythril-network/schema/internal';
 import {
-  blank, iri, list, literalForBoolean, literalForInteger, literalForValue, plain, quad, stdIri, xsd,
+  blank, CDT_UCUM, iri, list, literalForBoolean, literalForInteger, literalForValue, plain, quad, RDF_DIR_LANG_STRING, RDF_LANG_STRING, stdIri, xsd,
   type BlankTerm, type DeclaredType, type IriTerm, type LeftOutReason, type LiteralTerm, type Quad, type Term,
 } from './literals.js';
 import { patternReadsAlike } from './portable-pattern.js';
@@ -406,12 +406,14 @@ function rangeOf(out: Out, facts: PropertyFacts): Term | undefined {
 /** What a property is as the space's own term: a functional datatype property with its label, comment, domain and range. */
 function propertyAxioms(out: Out, term: IriTerm, ontology: string, key: string, def: Bag, facts: PropertyFacts, domain: IriTerm | undefined): void {
   out.add(term, RDF_TYPE, OWL('DatatypeProperty'));
-  out.add(term, RDF_TYPE, OWL('FunctionalProperty'));
+  // A marked property states several values of a subject (a literal per language, a decimal beside its `cdt:ucum` literal): it is not
+  // functional, and its range is any literal (neither `rdf:langString` nor `cdt:ucum` is in the OWL 2 datatype map, as for a date).
+  if (facts.carries === undefined) out.add(term, RDF_TYPE, OWL('FunctionalProperty'));
   out.add(term, RDFS('isDefinedBy'), iri(ontology));
   out.add(term, RDFS('label'), plain(key));
   out.say(term, RDFS('comment'), own(def, 'description'));
   if (domain !== undefined) out.add(term, RDFS('domain'), domain);
-  const range = rangeOf(out, facts);
+  const range = facts.carries === undefined ? rangeOf(out, facts) : DATE_RANGE;
   if (range !== undefined) out.add(term, RDFS('range'), range);
   out.say(term, YTHRIL('mergeFn'), facts.mergeFn);
   sayCarries(out, term, facts.carries);
@@ -423,6 +425,11 @@ function propertyAxioms(out: Out, term: IriTerm, ontology: string, key: string, 
  * (standards review row 14). `sh:datatype` compares the datatype exactly, so a shape names both.
  */
 const NUMBER_DATATYPES: readonly IriTerm[] = Object.freeze([XSD('decimal'), XSD('integer')]);
+
+/** The datatypes a value of a property in several languages takes: a plain string, a tagged one, a tagged one with a direction. */
+const LANGUAGE_DATATYPES: readonly IriTerm[] = Object.freeze([XSD('string'), iri(RDF_LANG_STRING), iri(RDF_DIR_LANG_STRING)]);
+/** The values a quantity states: its decimal and its `cdt:ucum` literal. */
+const QUANTITY_VALUES = 2;
 
 /** One `[ sh:datatype d ]` per number datatype: the members of an `sh:or` that a number satisfies. */
 const numberMembers = (out: Out): BlankTerm[] => NUMBER_DATATYPES.map(t => out.shapeWith(SH('datatype'), t));
@@ -453,10 +460,25 @@ function propertyShape(out: Out, shape: IriTerm, path: IriTerm, key: string, def
   if (edgeClass !== undefined) out.add(shape, SH('targetClass'), edgeClass);
   out.add(shape, SH('name'), plain(key));
   out.say(shape, SH('description'), own(def, 'description'));
-  out.add(shape, SH('maxCount'), integer(COUNT_ONE));
-  if (facts.declared === 'date') out.add(shape, SH('or'), list(DATE_DATATYPES.map(t => out.shapeWith(SH('datatype'), t))));
-  else if (facts.declared === 'number') out.add(shape, SH('or'), list(numberMembers(out)));
-  else if (facts.declared !== undefined) out.add(shape, SH('datatype'), iri(DATATYPE_OF[facts.declared]));
+  const mark = facts.carries;
+  if (mark?.kind === 'languages') {
+    // Text in several languages (Q-1000, design Q3): a plain value, tagged values, tagged values with a direction; one per language
+    // (`sh:uniqueLang` compares the language without its direction, as the naming rule does) and at most one plain value.
+    out.add(shape, SH('or'), list(LANGUAGE_DATATYPES.map(t => out.shapeWith(SH('datatype'), t))));
+    out.add(shape, SH('uniqueLang'), literalForBoolean(true));
+    out.add(shape, SH('qualifiedValueShape'), out.shapeWith(SH('datatype'), XSD('string')));
+    out.add(shape, SH('qualifiedMaxCount'), integer(COUNT_ONE));
+    if (facts.required) out.add(shape, SH('qualifiedMinCount'), integer(COUNT_ONE));
+  } else if (mark?.kind === 'quantity') {
+    // A quantity: its decimal in the usual unit (which the bounds read) and the stored value with its unit as a `cdt:ucum` literal.
+    out.add(shape, SH('maxCount'), integer(QUANTITY_VALUES));
+    out.add(shape, SH('or'), list([...numberMembers(out), out.shapeWith(SH('datatype'), iri(CDT_UCUM))]));
+  } else {
+    out.add(shape, SH('maxCount'), integer(COUNT_ONE));
+    if (facts.declared === 'date') out.add(shape, SH('or'), list(DATE_DATATYPES.map(t => out.shapeWith(SH('datatype'), t))));
+    else if (facts.declared === 'number') out.add(shape, SH('or'), list(numberMembers(out)));
+    else if (facts.declared !== undefined) out.add(shape, SH('datatype'), iri(DATATYPE_OF[facts.declared]));
+  }
   if (facts.shapeMembers !== undefined) out.add(shape, SH('in'), list(facts.shapeMembers));
   guards(out, shape, facts);
   if (facts.required) {

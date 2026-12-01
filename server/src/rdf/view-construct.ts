@@ -20,6 +20,7 @@ import { formOf } from './sparql-form.js';
 import { SparqlRefusal } from './sparql-refusal.js';
 import { VIEW_SPARQL_MAX_BYTES } from '../config/view-shape.js';
 import { fromRdfJs, RdfJsTermError, type RdfJsLike } from './rdf-js-terms.js';
+import { languageKeyOf } from './literals.js';
 
 /** The longest CONSTRUCT a view may carry, in UTF-8 bytes (`config/view-shape.ts`, which a config load refuses a stored one by). */
 export { VIEW_SPARQL_MAX_BYTES };
@@ -92,7 +93,7 @@ export async function viewConstructAlgebra(query: string): Promise<SparqlAlgebra
 /** A term's identity: equal terms, equal text (a statement made twice is one). */
 function termIdentity(t: RdfJsLike): string {
   if (t.termType === 'Quad') return `<<${[t.subject, t.predicate, t.object, t.graph].map(p => (p ? termIdentity(p) : '')).join(' ')}>>`;
-  return `${t.termType}\u0000${t.value}\u0000${t.language ?? ''}\u0000${t.direction ?? ''}\u0000${t.datatype?.value ?? ''}`;
+  return `${t.termType}\u0000${t.value}\u0000${languageKeyOf(t.language, t.direction)}\u0000${t.datatype?.value ?? ''}`;
 }
 
 /**

@@ -143,7 +143,7 @@ describe('the record form of a marked record', () => {
     const named = counts.skippedValues.map(v => `${v.key}|${v.reason}`).sort();
     assert.deepEqual(named, ['label@de|language-repeated', 'weight@kg|companion-refused', 'weight|unit-not-convertible']);
     assert.deepEqual(objectsOf(quads, WEIGHT), [{ kind: 'literal', value: '5 m', datatype: CDT_UCUM }]);
-    assert.deepEqual(objectsOf(quads, LABEL).map(o => `${o.value}|${o.language ?? ''}`).sort(), ['A|DE', 'Odd|']);
+    assert.deepEqual(objectsOf(quads, LABEL).map(o => `${o.value}|${o.language ?? ''}`).sort(), ['A|de', 'Odd|']);
   });
 });
 

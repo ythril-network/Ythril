@@ -22,7 +22,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { ClientSession } from 'mongodb';
-import type { Term } from '../literals.js';
+import { languageKeyOf, type Term } from '../literals.js';
 import { col, asFilter, asUpdate, asDoc } from '../../db/mongo.js';
 import { spaceCollection } from '../../db/space-collection.js';
 import { inChunks } from '../../util/chunks.js';
@@ -47,7 +47,7 @@ interface CounterRow { _id: number; top: number }
 export function termKey(t: Term): string {
   switch (t.kind) {
     case 'iri': return `I${t.value}`;
-    case 'literal': return `L${JSON.stringify([t.value, t.datatype ?? '', t.language ?? ''])}`;
+    case 'literal': return `L${JSON.stringify([t.value, t.datatype ?? '', languageKeyOf(t.language)])}`;
     case 'triple': return `T${JSON.stringify([termKey(t.subject), termKey(t.predicate), termKey(t.object)])}`;
     default: throw new Error(`the triple index has no key for a ${t.kind} term: the record form changed without the index`);
   }
