@@ -25,6 +25,7 @@
 import { KNOWLEDGE_TYPES, RESERVED_PREFIXES, iriFragment, iriSegment, type KnowledgeType, type SpaceMeta } from '@ythril-network/schema';
 import { isDeepStrictEqual } from 'node:util';
 import { RDF_RESERVED_PREDICATES, STANDARD_PREFIXES, YTHRIL_NS } from './ythril-vocabulary.js';
+import { CDT_NS } from './literals.js';
 
 /** Thrown when a space has RDF off: nothing of it may be named. `code` is the refusal every RDF door answers with (409). */
 export class RdfNotEnabled extends Error {
@@ -222,6 +223,8 @@ export function prefixesFor(meta: SpaceMeta, namespaces: readonly { prefix: stri
   // name when `geo` is declared, and the writer refuses such a document (bundle-269 review, finding 7).
   const schemes = new Set([...WELL_KNOWN_SCHEMES, ...[...used, vocab].map(schemeOf)]);
   for (const ns of namespaces) if (!Object.hasOwn(out, ns.prefix) && !schemes.has(ns.prefix.toLowerCase()) && used.some(iri => iri.startsWith(ns.iri))) out[ns.prefix] = ns.iri;
+  // The CDT namespace only where a quantity is marked (its values are `cdt:ucum` literals, Q-1000): a space with no mark declares what it did.
+  if (marksOf(meta).quantity && !Object.hasOwn(out, 'cdt') && !schemes.has('cdt')) out['cdt'] = CDT_NS;
   const owned = [vocab, ...namespaces.map(ns => ns.iri)];
   const taken = new Set([...Object.keys(out), ...RESERVED_PREFIXES, ...schemes]);
   const declared = new Set(Object.values(out));
@@ -231,6 +234,27 @@ export function prefixesFor(meta: SpaceMeta, namespaces: readonly { prefix: stri
     out[name] = document;
     taken.add(name);
     declared.add(document);
+  }
+  return out;
+}
+
+/**
+ * Which marks (`carries`, Q-991) a space's types hold, own keys only: a property in several languages makes the space's export able to hold a
+ * directional literal (its writer is opened `directional`, the document announced `1.2-basic`); a quantity makes it write `cdt:ucum` literals.
+ */
+export function marksOf(meta: SpaceMeta): { languages: boolean; quantity: boolean } {
+  const out = { languages: false, quantity: false };
+  const kinds = (meta.typeSchemas ?? {}) as Record<string, Record<string, unknown> | undefined>;
+  for (const kind of KNOWLEDGE_TYPES) {
+    const map = Object.hasOwn(kinds, kind) ? kinds[kind] ?? {} : {};
+    for (const raw of Object.values(map)) {
+      const props = raw && typeof raw === 'object' ? (raw as TypeDef).propertySchemas ?? {} : {};
+      for (const def of Object.values(props)) {
+        const kindOfMark = (def as { carries?: { kind?: unknown } } | undefined)?.carries?.kind;
+        if (kindOfMark === 'languages') out.languages = true;
+        if (kindOfMark === 'quantity') out.quantity = true;
+      }
+    }
   }
   return out;
 }

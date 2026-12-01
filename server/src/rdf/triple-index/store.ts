@@ -33,7 +33,7 @@
  * - **A batch written by a follower that lost its lease.** The lease is read inside the transaction; another owner's lease aborts the batch.
  */
 import { Binary, type ClientSession } from 'mongodb';
-import type { SpaceMeta } from '@ythril-network/schema';
+import { UCUM_TABLE_VERSION, type SpaceMeta } from '@ythril-network/schema';
 import { canonicalJsonHash } from '../../util/canonical-json.js';
 import { col, getDb, asFilter, asUpdate, asBulk } from '../../db/mongo.js';
 import { spaceCollection, parseSpaceCollection, SPACE_COLLECTIONS, type SpacePart } from '../../db/space-collection.js';
@@ -95,14 +95,18 @@ const ROWS_PER_COMMAND = 1_000;
  * The version of the record form the index is built for: raised when `recordTriples` or the term key changes what it writes, so every
  * index built before reads as another form (`stale`) and is rebuilt.
  */
-export const RDF_FORM_VERSION = 2; // 2: a record's source addresses as `owl:sameAs` (Q-967).
+// 2: a record's source addresses as `owl:sameAs` (Q-967). 3: languages as tagged literals, a quantity as its decimal in the usual unit and a
+// `cdt:ucum` literal, and a language keyed by `languageKeyOf` (Q-1000).
+export const RDF_FORM_VERSION = 3;
 
 /**
  * The key of the form `meta` gives: equal metas, equal keys. It lives here, beside the state that stores it, so the follower that writes
- * it and the reader that compares it both import it from the store and never from each other.
+ * it and the reader that compares it both import it from the store and never from each other. The UCUM table is part of it (Q-1000): a
+ * quantity's decimal is its value in the usual unit by the table, so a new table makes the index another form (`ucumTable`, the table's
+ * version, is a parameter only so a test can move it).
  */
-export function formKeyOf(meta: SpaceMeta): string {
-  return canonicalJsonHash({ formVersion: RDF_FORM_VERSION, meta });
+export function formKeyOf(meta: SpaceMeta, ucumTable: string = UCUM_TABLE_VERSION): string {
+  return canonicalJsonHash({ formVersion: RDF_FORM_VERSION, ucumTable, meta });
 }
 
 /** How far the index is: being filled (`catching-up`), caught up (`ready`), or built for a form the space no longer has (`stale`). */

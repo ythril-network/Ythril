@@ -23,7 +23,7 @@ import {
   type KnowledgeType,
 } from '@ythril-network/schema';
 import { isObjectPrototypeName } from '@ythril-network/schema/internal';
-import type { BlankTerm, IriTerm, Term } from './literals.js';
+import { CDT_UCUM, RDF_DIR_LANG_STRING, RDF_LANG_STRING, type BlankTerm, type IriTerm, type Term } from './literals.js';
 import { patternReadsAlike } from './portable-pattern.js';
 import { shapeOfAddress } from './term-reverse.js';
 import {
@@ -169,8 +169,13 @@ const NOT_A_NUMBER = (a: Atom | undefined): boolean => {
   return types !== null && sameSet(types, [XSD('decimal'), XSD('integer')]);
 };
 
+/** The statements of a languages-marked shape that count its values: one per language, at most one plain (`schema-owl-shacl.ts`). */
+const MARKED_LANGUAGE_COUNTS: readonly string[] = Object.freeze(['uniqueLang', 'qualifiedValueShape', 'qualifiedMaxCount', 'qualifiedMinCount'].map(l => SH(l)));
+/** A quantity's values: its decimal in the usual unit and its `cdt:ucum` literal. */
+const QUANTITY_VALUES = 2;
+
 type OrForm =
-  | { form: 'number' } | { form: 'date' } | { form: 'minimum' | 'maximum'; term: Term } | { form: 'pattern'; text: string }
+  | { form: 'number' } | { form: 'date' } | { form: 'languages' } | { form: 'quantity' } | { form: 'minimum' | 'maximum'; term: Term } | { form: 'pattern'; text: string }
   | { form: 'endpoints'; classes: string[] } | { form: 'unknown' };
 
 /** Which form of the export a choice is: a number's type, a date's, a guarded bound, a guarded pattern, an edge's endpoints. */
@@ -178,6 +183,8 @@ function orFormOf(atoms: readonly Atom[]): OrForm {
   const types = datatypesOf(atoms);
   if (types !== null && sameSet(types, [XSD('decimal'), XSD('integer')])) return { form: 'number' };
   if (types !== null && sameSet(types, [XSD('dateTimeStamp'), XSD('dateTime'), XSD('date'), XSD('string')])) return { form: 'date' };
+  if (types !== null && sameSet(types, [XSD('string'), RDF_LANG_STRING, RDF_DIR_LANG_STRING])) return { form: 'languages' };
+  if (types !== null && sameSet(types, [XSD('decimal'), XSD('integer'), CDT_UCUM])) return { form: 'quantity' };
   const [first, second] = atoms;
   if (atoms.length === GUARD_MEMBERS && NOT_A_NUMBER(first) && second?.form === 'minInclusive') return { form: 'minimum', term: second.term };
   if (atoms.length === GUARD_MEMBERS && NOT_A_NUMBER(first) && second?.form === 'maxInclusive') return { form: 'maximum', term: second.term };
@@ -295,7 +302,8 @@ function readChoice(ctx: ReadContext, stmt: Stmt, prop: PropDraft): void {
   const items = ctx.store.list(stmt.quad.object);
   const atoms = items === null ? null : items.map(m => atomOf(ctx, m));
   const form = atoms === null || atoms.some(a => a === null) ? { form: 'unknown' as const } : orFormOf(atoms as Atom[]);
-  if (form.form === 'number') prop.claim('type', 'number', stmt, 'shacl');
+  if (form.form === 'number' || form.form === 'quantity') prop.claim('type', 'number', stmt, 'shacl');
+  else if (form.form === 'languages') prop.claim('type', 'string', stmt, 'shacl');
   else if (form.form === 'date') prop.claim('type', 'date', stmt, 'shacl');
   else if (form.form === 'minimum' || form.form === 'maximum') {
     const bound = numberValue(form.term);
@@ -315,12 +323,15 @@ function readConstraints(ctx: ReadContext, shape: Subject, prop: PropDraft, kind
   const typed = typeOfShape(ctx, shape);
   const hasCount = store.of(shape, SH('minCount')).some(s => wholeNumber(s.quad.object) === 1);
   const hasFlags = store.of(shape, SH('flags')).length > 0;
-  readCarries(ctx, store.of(shape, YTHRIL('carries')), store.of(shape, YTHRIL('usualUnit')), [prop], 'shacl');
+  const mark = readCarries(ctx, store.of(shape, YTHRIL('carries')), store.of(shape, YTHRIL('usualUnit')), [prop], 'shacl');
   for (const stmt of store.of(shape)) {
     if (ledger.isUsed(stmt)) continue;
     const p = stmt.quad.predicate.value;
     const o = stmt.quad.object;
     if (p === RDF('type')) { if (objectIri(stmt) === SH('PropertyShape')) prop.structural('(declaration)', stmt, 'shacl'); }
+    // The counts of a marked property's shape (Q-1000): one value per language and one plain value, or a decimal beside its UCUM literal.
+    else if (mark?.kind === 'languages' && MARKED_LANGUAGE_COUNTS.includes(p)) prop.structural('carries', stmt, 'shacl');
+    else if (mark?.kind === 'quantity' && p === SH('maxCount') && wholeNumber(o) === QUANTITY_VALUES) prop.structural('carries', stmt, 'shacl');
     else if (p === SH('description')) {
       const text = plainText(o);
       if (text === null) ledger.name(stmt, 'unreadable-value', 'a description is a plain text');

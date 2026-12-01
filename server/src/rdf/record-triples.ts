@@ -25,8 +25,10 @@
 import type { KnowledgeType, SpaceMeta } from '@ythril-network/schema';
 import { SCHEMA_FINGERPRINT_FIELD } from '@ythril-network/schema/internal';
 import { isRefKind, type RefKind } from '../config/types-knowledge.js';
+import { companionOf, companionsOf } from '@ythril-network/schema';
+import { quantityInUsualUnit } from '../spaces/quantities-in-usual-unit.js';
 import {
-  declaredTypeOf, iri, literalForBoolean, literalForDecimal, literalForInteger, literalForTemporal, literalForValue, plain, stdIri, temporalKind, triple,
+  declaredTypeOf, iri, literalForBoolean, literalForDecimal, literalForInteger, literalForTemporal, literalForValue, plain, stdIri, tagged, temporalKind, triple, ucumLiteral,
   type EdgeDetails, type IriTerm, type LeftOutReason, type LiteralTerm, type Quad, type StandardPrefix, type Term, type TemporalKind,
 } from './literals.js';
 import { agentIri, edgeClassIri, graphIri, recordAddressable, recordIri, resolveTermIri, versionIri, type TermKind } from './term-iri.js';
@@ -269,20 +271,69 @@ class Form {
     if (isText(stamp)) this.add(subject, stdIri('dcterms', 'conformsTo'), iri(versionIri(this.meta, stamp)));
   }
 
-  /** Each property as one literal on its term, typed by its declared type; what is no plain value or does not fit is left out and named. */
+  /**
+   * Each property as one literal on its term, typed by its declared type; what is no plain value or does not fit is left out and named. A
+   * property its type marks (`carries`, Q-1000) is read through the naming rule (`companionsOf`): a property in several languages writes its
+   * plain value and one tagged literal per language on its own term, a quantity its decimal in the usual unit and, when a unit is stored, a
+   * `cdt:ucum` literal of the stored value. A companion key is never a predicate of its own; one the rule refuses is left out and named.
+   */
   properties(subject: IriTerm, raw: unknown, termKind: TermKind, type: string | null): void {
     if (raw === undefined || raw === null) return;
     if (!isBag(raw)) { this.skip('properties', 'not-a-plain-value'); return; }
-    // The outcomes are ordered by property key (code units), so two members' exports of one record agree whatever the order a store gave its keys.
-    const outcomes = Object.keys(raw).map(key => ({ key, outcome: literalForValue(raw[key], declaredTypeOf(this.meta, termKind, type, key)) }));
-    outcomes.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-    for (const { key, outcome } of outcomes) {
-      if (outcome.kind === 'nothing') continue;
+    const typeSchema = markedTypeOf(this.meta, termKind, type);
+    const read = typeSchema === undefined ? undefined : companionsOf(raw, typeSchema);
+    const term = (key: string): IriTerm => iri(resolveTermIri(this.meta, termKind, type, key));
+    // The keys are visited in code-unit order, so two members' exports of one record agree whatever the order a store gave its keys.
+    for (const key of Object.keys(raw).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
+      const value = raw[key];
+      if (value === null || value === undefined) continue;
       if (key === '') { this.skip(key, 'key-has-no-address'); continue; }
+      const companion = typeSchema === undefined ? undefined : companionOf(key, typeSchema);
+      if (companion?.kind === 'refused') { this.skip(key, 'companion-refused'); continue; }
+      if (companion?.kind === 'unit') continue; // written with its quantity
+      if (companion?.kind === 'language') {
+        const kept = read?.byProperty.get(companion.property)?.languages.get(companion.tag.language);
+        if (kept?.key !== key) this.skip(key, 'language-repeated');
+        else if (typeof value !== 'string') this.skip(key, 'does-not-fit-its-declared-type');
+        else this.add(subject, term(companion.property), tagged(value, companion.tag));
+        continue;
+      }
+      const mark = typeSchema?.propertySchemas?.[key]?.carries;
+      if (mark?.kind === 'quantity') { this.quantity(subject, term(key), key, value, read?.byProperty.get(key)?.unit?.value, mark.unit); continue; }
+      const outcome = literalForValue(value, declaredTypeOf(this.meta, termKind, type, key));
       if (outcome.kind === 'left-out') { this.skip(key, outcome.reason); continue; }
-      this.add(subject, iri(resolveTermIri(this.meta, termKind, type, key)), outcome.literal);
+      if (outcome.kind === 'literal') this.add(subject, term(key), outcome.literal);
     }
   }
+
+  /**
+   * A quantity: its decimal in the usual unit (the one conversion, `quantityInUsualUnit`), and the stored value with its stored unit as a
+   * `cdt:ucum` literal when a unit is stored. A unit that does not convert writes the UCUM literal alone and names the value; a unit that is
+   * no code (not a string, or holding a space) writes nothing of it.
+   */
+  private quantity(subject: IriTerm, predicate: IriTerm, key: string, value: unknown, unit: unknown, usual: string): void {
+    if (typeof value !== 'number' || !Number.isFinite(value)) { this.skip(key, 'does-not-fit-its-declared-type'); return; }
+    if (unit === undefined || unit === null) { this.add(subject, predicate, literalForDecimal(value)!); return; }
+    if (typeof unit !== 'string' || unit === '' || /\s/.test(unit)) { this.skip(key, 'unit-not-convertible'); return; }
+    const converted = quantityInUsualUnit(value, unit, usual);
+    if (converted === undefined) this.skip(key, 'unit-not-convertible');
+    else this.add(subject, predicate, literalForDecimal(converted)!);
+    this.add(subject, predicate, ucumLiteral(value, unit)!);
+  }
+}
+
+/** The part of a type schema the marked properties are read from. */
+type MarkedType = { propertySchemas?: Record<string, { carries?: { kind: 'languages' } | { kind: 'quantity'; unit: string } } | undefined> };
+
+/** The type schema of `type` of `kind` when one of its properties carries a mark (own keys only), else `undefined`: an unmarked record keeps its form. */
+function markedTypeOf(meta: SpaceMeta, kind: TermKind, type: string | null): MarkedType | undefined {
+  if (type === null || kind === 'file') return undefined;
+  const kinds = meta.typeSchemas as Record<string, Record<string, unknown> | undefined> | undefined;
+  const types = kinds && Object.hasOwn(kinds, kind) ? kinds[kind] : undefined;
+  const def = types && Object.hasOwn(types, type) ? types[type] as MarkedType | undefined : undefined;
+  const props = def?.propertySchemas;
+  if (!isBag(props)) return undefined;
+  return Object.values(props).some(p => p?.carries?.kind === 'languages' || p?.carries?.kind === 'quantity') ? def : undefined;
 }
 
 const typeOf = (d: Record<string, unknown>): string | null => (isText(d['type']) ? d['type'] : null);

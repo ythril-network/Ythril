@@ -26,8 +26,8 @@ export interface BlankTerm { kind: 'blank'; id: string }
 /**
  * A literal: no `datatype` and no `language` is a plain literal (`xsd:string`, no language tag). A `datatype` is a typed value; a `language` is a
  * tagged string (`rdf:langString`, which the model never spells out) and, as RDF 1.2 writes it, carries a base direction after two hyphens
- * (`ar--rtl`). The two are never both set: a tag and a datatype are apart. Only the reader of foreign RDF (`parse.ts`) sets `language`; the
- * writers never write a language tag, because a stored text has none (`literalForValue`).
+ * (`ar--rtl`). The two are never both set: a tag and a datatype are apart. The reader of foreign RDF (`parse.ts`) sets `language` as the file
+ * spells it; the record form sets it only through {@link tagged}, for a language companion of a property in several languages (Q-1000).
  */
 export interface LiteralTerm { kind: 'literal'; value: string; datatype?: string; language?: string }
 /** An RDF collection; the writer writes it in each format's own way. */
@@ -44,6 +44,43 @@ export const blank = (id: string): BlankTerm => ({ kind: 'blank', id });
 export const plain = (value: string): LiteralTerm => ({ kind: 'literal', value });
 export const typed = (value: string, datatype: string): LiteralTerm => ({ kind: 'literal', value, datatype });
 export const list = (items: readonly Term[]): ListTerm => ({ kind: 'list', items });
+
+/** The datatype of a tagged string, and of one with a base direction (RDF 1.2 Concepts). */
+export const RDF_LANG_STRING = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString';
+export const RDF_DIR_LANG_STRING = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#dirLangString';
+/** The namespace of the Custom Datatypes (CDT), and its datatype of a quantity with its UCUM unit (`"600 g"^^cdt:ucum`). */
+export const CDT_NS = 'https://w3id.org/cdt/';
+export const CDT_UCUM = CDT_NS.concat('ucum');
+
+/**
+ * The one key of a literal's language, for every comparison and every stored key (Q-1000, design Q4): the language lower-cased and the base
+ * direction after two hyphens (`en-GB` is `en-gb`, `ar` with `rtl` is `ar--rtl`), `''` for none. RDF 1.2 compares tags case-insensitively,
+ * and n3 lower-cases tags and splits the direction off, while the record form keeps the canonical case with the direction in the tag: a key
+ * spelled any other way finds nothing across the two (the triple index did). `direction` is an RDF/JS term's own; a tag that already holds
+ * one (`ar--rtl`) needs none. `a-literal-language-is-keyed-only-through-language-key-of.test.js` refuses another spelling under `rdf/`.
+ */
+export function languageKeyOf(language: string | undefined, direction?: string | null): string {
+  if (language === undefined || language === '') return '';
+  const lang = language.toLowerCase();
+  return direction ? `${lang}--${direction.toLowerCase()}` : lang;
+}
+
+/** Does a tag carry a base direction (`ar--rtl`)? Such a literal is RDF 1.2 syntax a writer announces ({@link LiteralTerm}). */
+export const isDirectional = (language: string | undefined): boolean => language !== undefined && /--(?:ltr|rtl)$/i.test(language);
+
+/**
+ * The one constructor of a tagged literal the record form writes: `tag` is a canonical tag as `readLanguageTag` gave it (`en-GB`, `ar--rtl`),
+ * so the output keeps BCP 47's recommended case.
+ */
+export const tagged = (value: string, tag: { readonly tag: string }): LiteralTerm => ({ kind: 'literal', value, language: tag.tag });
+
+/**
+ * A quantity as a CDT `ucum` literal: the decimal lexical form, exactly one space, the UCUM code (`"600 g"^^cdt:ucum`). `null` for a number
+ * that is no decimal.
+ */
+export function ucumLiteral(value: number, unit: string): LiteralTerm | null {
+  return Number.isFinite(value) ? typed(`${decimalLexical(value)} ${unit}`, CDT_UCUM) : null;
+}
 export const triple = (subject: IriTerm | BlankTerm, predicate: IriTerm, object: Term): TripleTerm => ({ kind: 'triple', subject, predicate, object });
 export const quad = (subject: IriTerm | BlankTerm, predicate: IriTerm, object: Term): Quad => ({ subject, predicate, object });
 
@@ -170,7 +207,11 @@ export type EdgeDetails = 'rdf12' | 'reification';
  * Why a value was left out: it is no plain value (a list, an object), it does not fit the type its property declares (or is no decimal), or
  * its property key is empty, and an empty name has no address (only a direct database write can leave one).
  */
-export type LeftOutReason = 'not-a-plain-value' | 'does-not-fit-its-declared-type' | 'key-has-no-address';
+export type LeftOutReason =
+  | 'not-a-plain-value' | 'does-not-fit-its-declared-type' | 'key-has-no-address'
+  // A companion that breaks the naming rule (Q-1000, design Q7): a second key of one language, a companion of the wrong kind or with a bad
+  // tag, and a quantity whose unit does not convert to its usual unit (its UCUM literal is written, its decimal left out).
+  | 'language-repeated' | 'companion-refused' | 'unit-not-convertible';
 
 /** What a stored property value becomes. */
 export type ValueOutcome =

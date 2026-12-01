@@ -23,7 +23,10 @@
  *   a triple term (the object of `rdf:reifies`) is `<<( s p o )>>` in the three text formats and refused in JSON-LD 1.1, which has none.
  * - **An RDF 1.2 document says so** (owner, 2026-11-19). A writer opened with `edgeDetails: 'rdf12'` starts with `VERSION "1.2"` (RDF 1.2
  *   Turtle, TriG and N-Quads) and reports it in `version` for the Content-Type ({@link rdfVersionOf}); any other writer refuses a triple
- *   term, so an unlabelled document never holds one.
+ *   term, so an unlabelled document never holds one. A literal with a base direction (`"kursi"@ar--rtl`) is RDF 1.2 syntax too: only a writer
+ *   opened with `directional` writes one, announcing `VERSION "1.2-basic"` in the reification form (Q-1000).
+ * - **A tag kept, in one spelling.** A tagged literal is written with its tag (`"Stuhl"@de`; JSON-LD `@language` and `@direction`), and two
+ *   literals are one term when their tags differ only by case (`languageKeyOf`), as RDF 1.2 compares them.
  * - **Streaming.** {@link createRdfWriter} gives a string per batch and {@link serializeRdf} a chunk per batch pulled from an (async) iterator
  *   as it is read; nothing holds the whole document, and a reader that stops closes the source.
  * - **One closing comment line.** {@link closingComment} and the writer's `close` put whatever ids a count names on ONE comment line, so a
@@ -31,7 +34,7 @@
  *
  * Pure apart from the writer's own counters.
  */
-import type { BlankTerm, EdgeDetails, IriTerm, Quad, Term } from './literals.js';
+import { isDirectional, languageKeyOf, type BlankTerm, type EdgeDetails, type IriTerm, type LiteralTerm, type Quad, type Term } from './literals.js';
 import { isWritableIri } from '@ythril-network/schema/internal';
 import { STANDARD_PREFIXES } from './ythril-vocabulary.js';
 
@@ -40,15 +43,20 @@ export const RDF_FORMATS: readonly RdfFormat[] = Object.freeze(['turtle', 'trig'
 
 /** The version label of RDF 1.2 (RDF 1.2 Concepts, "Version Labels"): what `VERSION` and the media type's `version` parameter carry. */
 export const RDF_12_VERSION = '1.2';
+/** The version label of RDF 1.2 without triple terms (RDF 1.2 Concepts, "Version Labels"): a document that may hold a directional literal. */
+export const RDF_12_BASIC_VERSION = '1.2-basic';
 
 /**
  * The version an output announces (owner, 2026-11-19, standards review row 1): {@link RDF_12_VERSION} for Turtle, TriG and N-Quads in the RDF
- * 1.2 edge form, whose three grammars each define `VERSION "1.2"` and whose media types take `; version=1.2`; `undefined` for the classic
- * reification form (plain RDF 1.1) and for JSON-LD, which has no triple term. The door puts it on the Content-Type; the writer opened with
- * the same `edgeDetails` writes the directive.
+ * 1.2 edge form, whose three grammars each define `VERSION "1.2"` and whose media types take `; version=1.2`; {@link RDF_12_BASIC_VERSION} for
+ * the classic reification form when the document may hold a directional literal (`"kursi"@ar--rtl`, which an RDF 1.1 parser cannot read;
+ * Q-1000, design Q1); `undefined` for plain RDF 1.1 and for JSON-LD, which has no version label and writes `@direction`. The door puts it on
+ * the Content-Type; the writer opened with the same `edgeDetails` and `directional` writes the directive.
  */
-export function rdfVersionOf(format: RdfFormat, edgeDetails: EdgeDetails): string | undefined {
-  return edgeDetails === 'rdf12' && format !== 'jsonld' ? RDF_12_VERSION : undefined;
+export function rdfVersionOf(format: RdfFormat, edgeDetails: EdgeDetails, directional = false): string | undefined {
+  if (format === 'jsonld') return undefined;
+  if (edgeDetails === 'rdf12') return RDF_12_VERSION;
+  return directional ? RDF_12_BASIC_VERSION : undefined;
 }
 
 /** One piece of the document: usually one record's quads. `graph` is the graph of every quad that names none of its own. */
@@ -62,6 +70,11 @@ export interface WriterOptions {
    * or `reification`, a triple term is refused, so no document holds RDF 1.2 without saying so.
    */
   edgeDetails?: EdgeDetails;
+  /**
+   * The document may hold a literal with a base direction (`ar--rtl`, RDF 1.2 syntax): a text format then announces at least `1.2-basic`.
+   * Omitted, a directional literal is refused in every format, so no document holds one without saying so.
+   */
+  directional?: boolean;
 }
 
 /** What a writer refuses to write; `code` names it. */
@@ -116,7 +129,7 @@ function termKey(t: Term): string {
   switch (t.kind) {
     case 'iri': return `I${t.value}`;
     case 'blank': return `B${t.id}`;
-    case 'literal': return `L${t.value}\u0000${t.datatype ?? ''}`;
+    case 'literal': return `L${t.value}\u0000${t.datatype ?? ''}${t.language === undefined ? '' : `\u0000${languageKeyOf(t.language)}`}`;
     case 'list': return `T[${t.items.map(termKey).join(',')}]`;
     case 'triple': return `X(${termKey(t.subject)} ${termKey(t.predicate)} ${termKey(t.object)})`;
   }
@@ -195,10 +208,12 @@ class Writer implements RdfWriter {
 
   readonly version: string | undefined;
   private readonly tripleTerms: boolean;
+  private readonly directional: boolean;
 
-  constructor(readonly format: RdfFormat, prefixes: Readonly<Record<string, string>>, edgeDetails: EdgeDetails) {
-    this.version = rdfVersionOf(format, edgeDetails);
-    this.tripleTerms = this.version !== undefined;
+  constructor(readonly format: RdfFormat, prefixes: Readonly<Record<string, string>>, edgeDetails: EdgeDetails, directional: boolean) {
+    this.version = rdfVersionOf(format, edgeDetails, directional);
+    this.tripleTerms = this.version === RDF_12_VERSION;
+    this.directional = directional;
     const all = prefixTable(prefixes);
     // JSON-LD reads a prefix only when its namespace ends in a delimiter; the others are left out of its context and its compact names.
     this.table = format === 'jsonld' ? all.filter(p => /[/#]$/.test(p.ns)) : all;
@@ -245,6 +260,25 @@ class Writer implements RdfWriter {
     if (!this.tripleTerms) throw new RdfWriteError('a triple term is RDF 1.2: open the writer with edgeDetails "rdf12", which announces the version, or write the classic reification form');
   }
 
+  /**
+   * The language of a tagged literal as written: the tag as stored (its direction after two hyphens, as RDF 1.2 Turtle and N-Quads spell it).
+   * A directional one is RDF 1.2: only a document opened with `directional` may hold one.
+   */
+  private languageOf(t: LiteralTerm): string | undefined {
+    if (!t.language) return undefined;
+    if (isDirectional(t.language) && !this.directional) {
+      throw new RdfWriteError('a literal with a base direction is RDF 1.2: open the writer with directional, which announces the version');
+    }
+    return t.language;
+  }
+
+  /** The tail of a literal in Turtle and N-Quads: `@tag`, `^^datatype`, or nothing for a plain one. */
+  private literalTail(t: LiteralTerm, datatype: (iri: string) => string): string {
+    const language = this.languageOf(t);
+    if (language !== undefined) return '@'.concat(language);
+    return t.datatype === undefined ? '' : `^^${datatype(t.datatype)}`;
+  }
+
   private text(s: string): string {
     return withoutLoneSurrogates(s, () => { this.replacedCharacters++; });
   }
@@ -266,7 +300,7 @@ class Writer implements RdfWriter {
     switch (t.kind) {
       case 'iri': return this.name(t.value);
       case 'blank': return `_:${label(t.id)}`;
-      case 'literal': return `"${escapeString(this.text(t.value))}"${t.datatype === undefined ? '' : `^^${this.name(t.datatype)}`}`;
+      case 'literal': return `"${escapeString(this.text(t.value))}"${this.literalTail(t, d => this.name(d))}`;
       case 'list': return t.items.length === 0 ? '()' : `( ${t.items.map(i => this.turtleTerm(i, label)).join(' ')} )`;
       case 'triple': this.mayWriteTripleTerm(); return `<<( ${this.turtleTerm(t.subject, label)} ${this.turtleTerm(t.predicate, label)} ${this.turtleTerm(t.object, label)} )>>`;
     }
@@ -285,7 +319,7 @@ class Writer implements RdfWriter {
     switch (t.kind) {
       case 'iri': return `<${checkIri(t.value)}>`;
       case 'blank': return `_:${label(t.id)}`;
-      case 'literal': return `"${escapeString(this.text(t.value))}"${t.datatype === undefined ? '' : `^^<${checkIri(t.datatype)}>`}`;
+      case 'literal': return `"${escapeString(this.text(t.value))}"${this.literalTail(t, d => `<${checkIri(d)}>`)}`;
       case 'triple': this.mayWriteTripleTerm(); return `<<( ${this.nquadsTerm(t.subject, label, extra, tail)} ${this.nquadsTerm(t.predicate, label, extra, tail)} ${this.nquadsTerm(t.object, label, extra, tail)} )>>`;
       case 'list': {
         if (t.items.length === 0) return `<${RDF_NIL}>`;
@@ -333,6 +367,12 @@ class Writer implements RdfWriter {
       case 'blank': return { '@id': `_:${label(t.id)}` };
       case 'literal': {
         const value = this.text(t.value);
+        const language = this.languageOf(t);
+        if (language !== undefined) {
+          // JSON-LD 1.1 keeps the direction apart from the language (`@direction`, `ltr` or `rtl`).
+          const at = language.search(/--(?:ltr|rtl)$/i);
+          return at < 0 ? { '@value': value, '@language': language } : { '@value': value, '@language': language.slice(0, at), '@direction': language.slice(at + 2).toLowerCase() };
+        }
         return t.datatype === undefined ? { '@value': value } : { '@value': value, '@type': this.jsonIri(t.datatype) };
       }
       case 'list': return { '@list': t.items.map(i => this.jsonValue(i, label)) };
@@ -370,7 +410,7 @@ class Writer implements RdfWriter {
 
 /** A writer for `format`, with the document's prefixes (default: none). */
 export function createRdfWriter(format: RdfFormat, opts: WriterOptions = {}): RdfWriter {
-  return new Writer(format, opts.prefixes ?? {}, opts.edgeDetails ?? 'reification');
+  return new Writer(format, opts.prefixes ?? {}, opts.edgeDetails ?? 'reification', opts.directional === true);
 }
 
 /**

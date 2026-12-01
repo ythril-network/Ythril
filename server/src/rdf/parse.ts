@@ -349,7 +349,13 @@ class Terms {
     if (raw.value.length > this.bounds.maxLiteralChars) throw overBound('maxLiteralChars', this.bounds.maxLiteralChars, 'a literal', this.place());
     if (raw.language) {
       if (raw.language.length > this.bounds.maxTokenChars) throw overBound('maxTokenChars', this.bounds.maxTokenChars, 'a language tag', this.place());
-      return { kind: 'literal', value: raw.value, language: raw.direction ? `${raw.language}--${raw.direction}` : raw.language };
+      // A direction needs a non-empty language tag (RDF 1.2 Concepts): JSON-LD's `@direction` with no `@language` reached here as the tag
+      // `--ltr` beside the direction `ltr`, and was read as `--ltr--ltr` (Q-1000). Its language is the tag without a direction it holds.
+      const held = /--(ltr|rtl)$/i.exec(raw.language);
+      const language = held ? raw.language.slice(0, held.index) : raw.language;
+      const direction = raw.direction || held?.[1];
+      if (language !== '') return { kind: 'literal', value: raw.value, language: direction ? `${language}--${direction.toLowerCase()}` : language };
+      return { kind: 'literal', value: raw.value };
     }
     const datatype = raw.datatype?.value;
     if (datatype === undefined || datatype === xsd('string')) return { kind: 'literal', value: raw.value };

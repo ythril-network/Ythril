@@ -50,6 +50,8 @@ export interface PatternTerm {
   termType: string;
   value: string;
   language?: string;
+  /** An RDF 1.2 base direction, which n3 keeps apart from the language (`ar` and `rtl`). */
+  direction?: string | null;
   datatype?: { value: string };
   subject?: PatternTerm;
   predicate?: PatternTerm;

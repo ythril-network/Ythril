@@ -56,7 +56,7 @@ import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
 import { inChunks } from '../../util/chunks.js';
 import { keptCountKey, keptCount, keepCount } from './kept-counts.js';
 import { yieldToEventLoop } from '../../util/yield-to-event-loop.js';
-import { xsd, type Term } from '../literals.js';
+import { languageKeyOf, RDF_LANG_STRING, xsd, type Term } from '../literals.js';
 import { toRdfJsTerm, type RdfJsTerm } from '../rdf-js-terms.js';
 import { RDF_KIND_COLLECTIONS } from '../rdf-members.js';
 import { isBound, type PatternSlot, type PatternTerm } from '../quad-candidates.js';
@@ -87,7 +87,6 @@ const PAGE_GROWTH = 2;
 export const CACHE_TERMS_MAX = 200_000;
 /** The row-against-pattern tests of a batched read between two `check()` calls (and a turn of the event loop). */
 const FILTER_TESTS_PER_CHECK = 10_000;
-const RDF_LANG_STRING = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString';
 
 /** Why a member is read from its records, or that it is read from its index (with the build and the write counter it was ready at). */
 export type IndexVerdict = { read: 'index'; buildId: string; writes: number } | { read: 'records'; why: 'absent' | 'unbuilt' | 'stale' | 'other-form' | 'catching-up' | 'lagging' | 'journal' };
@@ -216,7 +215,8 @@ export function keysOfTerm(t: PatternTerm): string[] {
   switch (t.termType) {
     case 'NamedNode': return [`I${t.value}`];
     case 'Literal': {
-      const lang = t.language ?? '';
+      // The one key of a language (`languageKeyOf`): the engine's lower-cased tag and split direction find the record form's `en-GB`, `ar--rtl`.
+      const lang = languageKeyOf(t.language, t.direction);
       const dt = t.datatype?.value ?? '';
       if (lang !== '') return [`L${JSON.stringify([t.value, '', lang])}`, `L${JSON.stringify([t.value, RDF_LANG_STRING, lang])}`];
       if (dt === '' || dt === xsd('string')) return [`L${JSON.stringify([t.value, '', ''])}`, `L${JSON.stringify([t.value, xsd('string'), ''])}`];

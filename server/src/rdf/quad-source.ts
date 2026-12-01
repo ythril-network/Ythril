@@ -55,7 +55,7 @@ import { yieldToEventLoop } from '../util/yield-to-event-loop.js';
 import { log, peerText } from '../util/log.js';
 import { RDF_READ_FIELDS, recordTriples, type RdfRecordKind } from './record-triples.js';
 import { recordIri, graphIri } from './term-iri.js';
-import { xsd } from './literals.js';
+import { languageKeyOf, RDF_LANG_STRING, xsd } from './literals.js';
 import { rdfKindCollection, rdfMembersReusing, rdfRowFilter, type RdfMember, type RdfMemberLeftOut } from './rdf-members.js';
 import { timePhase } from '../http/phase-timer.js';
 import { isBound, quadCandidates, type CandidateFind, type PatternSlot, type PatternTerm, type QuadPattern } from './quad-candidates.js';
@@ -76,7 +76,6 @@ export const QUAD_WALK_PAGE = 200;
 const ROWS_PER_YIELD = 200;
 /** The most counts one query caches. */
 const COUNT_CACHE_MAX = 10_000;
-const RDF_LANG_STRING = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString';
 
 /** Who reads, and which spaces: the spaces the door's guard accepted (one space, or a view's readable members). */
 export interface QuadScope {
@@ -226,17 +225,19 @@ export function readFailureOf(err: unknown): unknown {
   return storeFailureRefusal(err) ?? err;
 }
 
-/** The datatype a literal is compared by. */
+/** The datatype a literal is compared by: a tagged one is a tagged string, with or without a direction (the tag holds that). */
 const datatypeOf = (t: { language?: string; datatype?: { value: string } }): string => (t.language ? RDF_LANG_STRING : t.datatype?.value ?? xsd('string'));
 
 /** The parts of an RDF/JS value a pattern is compared with. */
-interface ValueTerm { termType: string; value: string; language?: string; datatype?: { value: string }; subject?: ValueTerm; predicate?: ValueTerm; object?: ValueTerm }
+interface ValueTerm { termType: string; value: string; language?: string; direction?: string | null; datatype?: { value: string }; subject?: ValueTerm; predicate?: ValueTerm; object?: ValueTerm }
 
 /** Does the value `v` fit the pattern slot `p` (unbound fits anything; a triple term is compared by its parts, variables inside it free)? */
 function fits(p: PatternSlot, v: ValueTerm | undefined): boolean {
   if (!isBound(p)) return true;
   if (v === undefined || p.termType !== v.termType) return false;
-  if (p.termType === 'Literal') return p.value === v.value && (p.language ?? '') === (v.language ?? '') && datatypeOf(p) === datatypeOf(v);
+  if (p.termType === 'Literal') {
+    return p.value === v.value && languageKeyOf(p.language, p.direction) === languageKeyOf(v.language, v.direction) && datatypeOf(p) === datatypeOf(v);
+  }
   if (p.termType === 'Quad') return fits(p.subject, v.subject) && fits(p.predicate, v.predicate) && fits(p.object, v.object);
   return p.value === v.value;
 }

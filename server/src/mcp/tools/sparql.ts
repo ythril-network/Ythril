@@ -29,7 +29,7 @@ import { SPARQL_QUERY_MAX_BYTES } from '../../rdf/sparql-engine.js';
 import { MAX_SPACE_IDS } from '../../util/request-bounds.js';
 import { createRdfWriter, RdfWriteError } from '../../rdf/serialize.js';
 import type { Quad } from '../../rdf/literals.js';
-import { unwritable, holdsTriple } from '../../rdf/graph-render.js';
+import { unwritable, holdsDirectional, holdsTriple } from '../../rdf/graph-render.js';
 import {
   answerSparql, prepareSparql, resultsJson, isSparqlRefusal, sparqlRefusalBody, SparqlEngineFailure, SPARQL_ENDPOINT_CODES, SPARQL_MEMBERS_LEFT_OUT, SPARQL_FILE_TRIPLES_WITHHELD, type PreparedSparql, type SparqlAnswerRefusal, type SparqlQueryInput,
 } from '../../rdf/sparql-answer.js';
@@ -99,7 +99,7 @@ const GRAPH_MEDIA_TYPE = 'application/n-quads';
 
 /** One statement as an N-Quads line, the unit a graph answer's budget admits and a spill keeps. */
 function statementLine(q: Quad): string {
-  const writer = createRdfWriter('nquads', { edgeDetails: holdsTriple(q) ? 'rdf12' : 'reification' });
+  const writer = createRdfWriter('nquads', { edgeDetails: holdsTriple(q) ? 'rdf12' : 'reification', directional: holdsDirectional(q) });
   return writer.write({ quads: [q] }).trim();
 }
 

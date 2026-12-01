@@ -41,7 +41,7 @@ import { beginPhase, timePhase } from '../http/phase-timer.js';
 import { fromRdfJs, type RdfJsLike } from './rdf-js-terms.js';
 import type { RdfFormat } from './serialize.js';
 import { chooseRdfFormat, rdfContentType, RDF_FORMAT_NOT_ACCEPTABLE } from './export-format.js';
-import type { Quad } from './literals.js';
+import { RDF_LANG_STRING, type Quad } from './literals.js';
 import { RDF_NOT_ENABLED, RDF_BASE_SHARED, RDF_BASE_NESTED, RDF_UNWRITABLE, type RdfCaller, type FingerprintOf } from './rdf-space-state.js';
 import { formOf, type SparqlForm } from './sparql-form.js';
 import { constructSource, constructStatements, VIEW_CONSTRUCT_TOO_LARGE } from './view-construct.js';
@@ -184,7 +184,6 @@ export const SPARQL_OUTCOME_ANSWERED = 'answered';
 export const SPARQL_OUTCOME_ENGINE_FAILED = 'engine_failed';
 
 const XSD_STRING = 'http://www.w3.org/2001/XMLSchema#string';
-const RDF_LANG_STRING = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString';
 /** A UCHAR escape (`\uXXXX`): the code unit in hexadecimal, four digits. */
 const HEX = 16;
 const UCHAR_DIGITS = 4;
