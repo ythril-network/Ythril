@@ -10,6 +10,8 @@
  * ## What this spec holds
  *
  * - A file imported on A: the record lands on B with the same `sourceAddresses`, and the two merkle roots of the space are equal.
+ * - Two copies of one record at one seq, A holding the addresses and B lacking them (planted through each instance's sync door): B takes the
+ *   addresses, no fork is made, and the roots agree (the equal-seq fill of the third fix round, finding 8).
  *
  * Run: the sync suite (the A/B/C stack), `npm run test:sync`.
  */
@@ -18,7 +20,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'url';
-import { INSTANCES, req, patch, get, createTestSpace, mirroredNetwork, syncUntil, readCollection } from './helpers.js';
+import { INSTANCES, req, patch, get, post, getInstanceId, createTestSpace, mirroredNetwork, syncUntil, readCollection, readRecord } from './helpers.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CONFIGS = path.join(__dirname, 'configs');
@@ -69,5 +71,33 @@ describe('a source address reaches the peer, and the space hashes agree', () => 
     const onB = listOf(await entitiesOn(INSTANCES.b, tokenB, space.id)).find(e => e.name === 'Alpha');
     assert.deepEqual(onB.sourceAddresses, onA.sourceAddresses);
     assert.equal(await rootOn(INSTANCES.b, tokenB, space.id), await rootOn(INSTANCES.a, tokenA, space.id), 'the two space hashes agree');
+  });
+
+  /** One entity at seq 5 stored through an instance's own sync door, the one door that keeps an author and a seq as sent. */
+  async function plant(base, token, id, authorId, extra) {
+    const now = new Date().toISOString();
+    const r = await post(base, token, `/api/sync/batch-upsert?spaceId=${space.id}`, {
+      entities: [{ _id: id, spaceId: space.id, name: 'Equal seq', type: 'product', tags: [], properties: {}, author: { instanceId: authorId, instanceLabel: authorId }, createdAt: now, updatedAt: now, seq: 5, ...extra }],
+    });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body?.entities?.inserted, 1, `the fixture entity was not stored: ${JSON.stringify(r.body)}`);
+  }
+  const addressesOn = async (base, token, id) => (await readRecord(base, token, space.id, 'entities', id)).body?.sourceAddresses;
+
+  it('A holds the addresses and B lacks them at one seq: after the cycle B holds them, both bodies agree, and the space hashes agree', async () => {
+    const id = `eq-src-${RUN}`;
+    await plant(INSTANCES.a, tokenA, id, getInstanceId('ythril-a'), { sourceAddresses: [SOURCE] });
+    await plant(INSTANCES.b, tokenB, id, getInstanceId('ythril-a'), {});
+    await syncUntil(INSTANCES.b, tokenB, network.networkId, async () => {
+      const onB = await addressesOn(INSTANCES.b, tokenB, id);
+      return Array.isArray(onB) && onB.includes(SOURCE) && (await rootOn(INSTANCES.b, tokenB, space.id)) === (await rootOn(INSTANCES.a, tokenA, space.id));
+    }, 'the member lacking the addresses takes them, and both space hashes agree', {
+      timeoutMs: 40_000,
+      onTimeout: async () => JSON.stringify({ a: await addressesOn(INSTANCES.a, tokenA, id), b: await addressesOn(INSTANCES.b, tokenB, id) }),
+    });
+    assert.deepEqual(await addressesOn(INSTANCES.b, tokenB, id), [SOURCE]);
+    assert.deepEqual(await addressesOn(INSTANCES.a, tokenA, id), [SOURCE], 'the holding member kept them');
+    const forks = (await readCollection(INSTANCES.b, tokenB, space.id, 'entities', { filter: { forkOf: id }, limit: 5 })).results ?? [];
+    assert.equal(forks.length, 0, 'a fork was made over a field nobody edited');
   });
 });
