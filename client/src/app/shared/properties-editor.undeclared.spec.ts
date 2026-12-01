@@ -175,6 +175,42 @@ describe('a stored key the type does not declare stays visible and is marked', (
   });
 });
 
+describe('a valid companion key of a marked property is declared (Q-993, bundle-389 drive D2)', () => {
+  const MARKED: Schema = {
+    label: { type: 'string', carries: { kind: 'languages' } },
+    weight: { type: 'number', carries: { kind: 'quantity', unit: 'kg' } },
+    note: { type: 'string' },
+  };
+  const value: Props = { label: 'chair', 'label@de': 'Stuhl', 'label@zh-Hant': '椅子', weight: 2, 'weight@unit': 'g', note: 'n' };
+
+  it('marks none of a language or a unit the server accepts', async () => {
+    const { fixture, el } = make({ schema: MARKED, value });
+    await settle(fixture);
+    expect(keysOnScreen(el).sort()).toEqual(Object.keys(value).sort());
+    expect(marked(el).map(m => keyInput(rowHolding(el, m)!).value)).toEqual([]);
+  });
+
+  it('still marks a companion of an unmarked property, a language of a quantity and a key nothing declares', async () => {
+    const { fixture, el } = make({ schema: MARKED, value: { ...value, 'note@de': 'x', 'weight@de': 'y', 'label@unit': 'z', zzz: 1 } });
+    await settle(fixture);
+    expect(marked(el).map(m => keyInput(rowHolding(el, m)!).value).sort()).toEqual(['label@unit', 'note@de', 'weight@de', 'zzz']);
+  });
+
+  it('a unit typed by hand beside a quantity is not marked, and one beside a plain property is', async () => {
+    const { fixture, el } = make({ schema: MARKED, value: { note: 'n' } });
+    await settle(fixture);
+    el.querySelector<HTMLButtonElement>('.prop-add')?.click();
+    await settle(fixture);
+    const added = rows(el).at(-1)!;
+    type(keyInput(added), 'weight@unit');
+    await settle(fixture);
+    expect(marked(el).length).toBe(0);
+    type(keyInput(added), 'note@unit');
+    await settle(fixture);
+    expect(marked(el).length).toBe(1);
+  });
+});
+
 describe('a key typed by hand is marked before anything is saved', () => {
   it('marks a typed key the schema does not declare, and unmarks it when it becomes a declared one', async () => {
     const { fixture, el } = make({ schema: PERSON, value: { name: 'Ann' } });
