@@ -49,7 +49,8 @@ import { subjectChanges, type ChangedOp, type RecordDelete } from './subject-cha
 import { edgeLabelOf, groupSubjectOf, recordKey, tripletKey, type MintedRecord, type NotTakenEntry, type ReasonEntry, type StoredRecord } from './quads-to-ops.js';
 import { addressNames, recordOfAddress, type AddressNames } from './term-reverse.js';
 import { recordIri, resolveTermIri, type RecordKind } from './term-iri.js';
-import { iri, type BlankTerm, type IriTerm, type Quad, type Term } from './literals.js';
+import { iri, type Quad, type Term } from './literals.js';
+import { fromRdfJs, type RdfJsLike } from './rdf-js-terms.js';
 import type { ReadRecord } from './quad-source.js';
 import { IMPORT_REASONS, type ImportMode } from './import-reasons.js';
 import { sourceAddressRefusal } from './source-address.js';
@@ -58,26 +59,14 @@ import { OWL_SAME_AS, storedSourceAddresses } from './source-address-values.js';
 
 // ── Terms ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** The part of an RDF/JS term read here. */
-interface RdfJsTerm { termType: string; value: string; language?: string; datatype?: { value: string }; subject?: RdfJsTerm; predicate?: RdfJsTerm; object?: RdfJsTerm }
-
-function termOf(t: RdfJsTerm): Term {
-  switch (t.termType) {
-    case 'NamedNode': return { kind: 'iri', value: t.value };
-    case 'BlankNode': return { kind: 'blank', id: t.value };
-    case 'Literal': return { kind: 'literal', value: t.value, ...(t.language ? { language: t.language } : t.datatype ? { datatype: t.datatype.value } : {}) };
-    case 'Quad': {
-      const subject = termOf(t.subject!) as IriTerm | BlankTerm;
-      return { kind: 'triple', subject, predicate: termOf(t.predicate!) as IriTerm, object: termOf(t.object!) };
-    }
-    default: throw new TypeError(`sparql-update-plan: a ${t.termType} is no term of a change set`);
-  }
-}
-
-/** A change set's statement in the model the translator reads; the graph is dropped (the change set holds the space's graph alone). */
+/**
+ * A change set's statement in the model the translator reads; the graph is dropped (the change set holds the space's graph alone). The one
+ * conversion of an RDF/JS statement (`fromRdfJs`), the engine's rows and the quad source's stream use too: a second copy here read n3's
+ * `language` and never its `direction`, so `"kursi"@ar--rtl` was stored as `label@ar` and a DELETE DATA of it found nothing.
+ */
 export function modelQuad(q: N3.Quad): Quad {
-  const raw = q as unknown as RdfJsTerm;
-  return { subject: termOf(raw.subject!) as IriTerm | BlankTerm, predicate: termOf(raw.predicate!) as IriTerm, object: termOf(raw.object!) };
+  const { graph: _graph, ...statement } = fromRdfJs(q as unknown as RdfJsLike);
+  return statement;
 }
 
 // ── What the change set names ────────────────────────────────────────────────────────────────────────────────────────────

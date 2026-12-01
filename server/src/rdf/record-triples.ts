@@ -22,13 +22,12 @@
  * It sets no graph: the stream names the graph. A personal view's record keeps the address of its home space because the caller hands in the
  * home space's meta.
  */
-import type { KnowledgeType, SpaceMeta } from '@ythril-network/schema';
+import { companionOf, companionsOf, UCUM_CODE_MAX, type KnowledgeType, type SpaceMeta } from '@ythril-network/schema';
 import { SCHEMA_FINGERPRINT_FIELD } from '@ythril-network/schema/internal';
 import { isRefKind, type RefKind } from '../config/types-knowledge.js';
-import { companionOf, companionsOf } from '@ythril-network/schema';
 import { quantityInUsualUnit } from '../spaces/quantities-in-usual-unit.js';
 import {
-  declaredTypeOf, iri, literalForBoolean, literalForDecimal, literalForInteger, literalForTemporal, literalForValue, plain, stdIri, tagged, temporalKind, triple, ucumLiteral,
+  declaredTypeOf, iri, literalForBoolean, literalForDecimal, literalForInteger, literalForTemporal, literalForValue, plain, stdIri, tagged, temporalKind, triple, typeSchemaOf, ucumLiteral,
   type EdgeDetails, type IriTerm, type LeftOutReason, type LiteralTerm, type Quad, type StandardPrefix, type Term, type TemporalKind,
 } from './literals.js';
 import { agentIri, edgeClassIri, graphIri, recordAddressable, recordIri, resolveTermIri, versionIri, type TermKind } from './term-iri.js';
@@ -291,7 +290,12 @@ class Form {
       if (key === '') { this.skip(key, 'key-has-no-address'); continue; }
       const companion = typeSchema === undefined ? undefined : companionOf(key, typeSchema);
       if (companion?.kind === 'refused') { this.skip(key, 'companion-refused'); continue; }
-      if (companion?.kind === 'unit') continue; // written with its quantity
+      if (companion?.kind === 'unit') {
+        // Written with its quantity; a unit with no number beside it has nothing to be written with, and is named, never lost.
+        const base = raw[companion.property];
+        if (typeof base !== 'number' || !Number.isFinite(base)) this.skip(key, 'companion-refused');
+        continue;
+      }
       if (companion?.kind === 'language') {
         const kept = read?.byProperty.get(companion.property)?.languages.get(companion.tag.language);
         if (kept?.key !== key) this.skip(key, 'language-repeated');
@@ -310,12 +314,12 @@ class Form {
   /**
    * A quantity: its decimal in the usual unit (the one conversion, `quantityInUsualUnit`), and the stored value with its stored unit as a
    * `cdt:ucum` literal when a unit is stored. A unit that does not convert writes the UCUM literal alone and names the value; a unit that is
-   * no code (not a string, or holding a space) writes nothing of it.
+   * no code (not a string, holding a space, or longer than a UCUM code) writes nothing of it.
    */
   private quantity(subject: IriTerm, predicate: IriTerm, key: string, value: unknown, unit: unknown, usual: string): void {
     if (typeof value !== 'number' || !Number.isFinite(value)) { this.skip(key, 'does-not-fit-its-declared-type'); return; }
     if (unit === undefined || unit === null) { this.add(subject, predicate, literalForDecimal(value)!); return; }
-    if (typeof unit !== 'string' || unit === '' || /\s/.test(unit)) { this.skip(key, 'unit-not-convertible'); return; }
+    if (typeof unit !== 'string' || unit === '' || unit.length > UCUM_CODE_MAX || /\s/.test(unit)) { this.skip(key, 'unit-not-convertible'); return; }
     const converted = quantityInUsualUnit(value, unit, usual);
     if (converted === undefined) this.skip(key, 'unit-not-convertible');
     else this.add(subject, predicate, literalForDecimal(converted)!);
@@ -329,9 +333,7 @@ type MarkedType = { propertySchemas?: Record<string, { carries?: { kind: 'langua
 /** The type schema of `type` of `kind` when one of its properties carries a mark (own keys only), else `undefined`: an unmarked record keeps its form. */
 function markedTypeOf(meta: SpaceMeta, kind: TermKind, type: string | null): MarkedType | undefined {
   if (type === null || kind === 'file') return undefined;
-  const kinds = meta.typeSchemas as Record<string, Record<string, unknown> | undefined> | undefined;
-  const types = kinds && Object.hasOwn(kinds, kind) ? kinds[kind] : undefined;
-  const def = types && Object.hasOwn(types, type) ? types[type] as MarkedType | undefined : undefined;
+  const def = typeSchemaOf(meta, kind, type) as MarkedType | undefined;
   const props = def?.propertySchemas;
   if (!isBag(props)) return undefined;
   return Object.values(props).some(p => p?.carries?.kind === 'languages' || p?.carries?.kind === 'quantity') ? def : undefined;

@@ -15,7 +15,7 @@
  *   usual unit, a converge of a decimal alone onto a stored unit states the usual unit, an unreadable UCUM lexical is `datatype-refused`, and a
  *   file of the earlier form (companion predicates, the raw number) gives the same record.
  * - An unmarked type: strict refuses with the named reasons; warn and off keep the keys the naming rule gives and record the reason.
- * - The inference marks a column of tagged literals as languages and a column of UCUM literals as a quantity in the first unit it reads.
+ * - The inference marks a column of tagged literals as languages and a column of UCUM literals as a quantity in the unit the file's numbers are in (the first unit it reads when there is no number).
  * - The round trip: the record form written as Turtle and JSON-LD, read back and translated, states the record's properties.
  *
  * Run: node --test testing/standalone/an-rdf-import-reads-languages-and-units-into-companion-keys.test.js (after the server build)
@@ -141,7 +141,7 @@ describe('the inference marks languages and quantities', () => {
     `<${EX}a> a <${EX}Product> ; <${EX}label> "Chair", "Stuhl"@de, "kursi"@ar--rtl ; <${EX}weight> "600 g"^^<${CDT_UCUM}> .`,
     `<${EX}b> a <${EX}Product> ; <${EX}label> "Table", "Tisch"@de ; <${EX}weight> "2 kg"^^<${CDT_UCUM}>, "2"^^<${XSD}decimal> .`,
   ].join('\n');
-  it('a column of tagged text is languages, a column of UCUM values a quantity in the first unit read', async () => {
+  it('a column of tagged text is languages, a column of UCUM values a quantity in the unit its echo is in (kg: 2 kg beside 2), though g is read first', async () => {
     const names = await namesAt('https://data.example.org/ld/infer91/');
     const quads = [];
     for await (const qd of parse.parseRdf((async function* () { yield file; })(), 'turtle')) quads.push(qd);
@@ -161,7 +161,7 @@ describe('the inference marks languages and quantities', () => {
     const props = productType.def.propertySchemas;
     assert.deepEqual(props.label?.carries, { kind: 'languages' }, JSON.stringify(out.inferred));
     assert.equal(props.label?.type, 'string');
-    assert.deepEqual(props.weight?.carries, { kind: 'quantity', unit: 'g' }, JSON.stringify(out.inferred));
+    assert.deepEqual(props.weight?.carries, { kind: 'quantity', unit: 'kg' }, JSON.stringify(out.inferred));
     assert.equal(props.weight?.type, 'number');
   });
 });

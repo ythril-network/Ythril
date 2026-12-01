@@ -24,11 +24,37 @@ import {
 
 const FORBIDDEN = 403;
 
+/** The most reason codes the text of a refusal names; the rest are counted. */
+const REFUSAL_CODES_NAMED_MAX = 5;
+
+/**
+ * The text of an import refusal: the act's sentence and code, and, when the refusal carries a report, its reason codes (the most frequent first,
+ * each with its count, at most {@link REFUSAL_CODES_NAMED_MAX}, the others counted). The report is also in `structuredContent`, but a client
+ * that reads only the text must be able to tell what to fix.
+ */
+export function refusalTextOf(r: Pick<RdfImportRefusal, 'error' | 'code' | 'detail'>): string {
+  return `${sentenceOf(r)} (${r.code})`;
+}
+
+/** The act's sentence with the reason codes of its report after it (the code of the refusal itself follows, as `toolRefusalOfAct` writes it). */
+function sentenceOf(r: Pick<RdfImportRefusal, 'error' | 'detail'>): string {
+  const report = r.detail?.['report'];
+  const byCode = report !== null && typeof report === 'object' ? (report as { reasonsByCode?: unknown }).reasonsByCode : undefined;
+  if (byCode === null || typeof byCode !== 'object') return r.error;
+  const codes = Object.entries(byCode as Record<string, unknown>)
+    .filter((e): e is [string, number] => typeof e[1] === 'number')
+    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  if (codes.length === 0) return r.error;
+  const named = codes.slice(0, REFUSAL_CODES_NAMED_MAX).map(([code, n]) => `${code} (${n})`).join(', ');
+  const rest = codes.length - REFUSAL_CODES_NAMED_MAX;
+  return `${r.error} Reasons: ${named}${rest > 0 ? ` and ${rest} more` : ''}.`;
+}
+
 /** The act's refusal as the tool's: its status and code, and what more it carries (a refused import's report) as structured content. */
 function refusalOf(r: RdfImportRefusal): Error {
   // A status the tool does not carry (the storage limit's 507) is an error result in the act's own sentence and code, as the fact tool's is.
-  if (!(TOOL_REFUSAL_STATUSES as readonly number[]).includes(r.status)) return new Error(`${r.error} (${r.code})`);
-  return toolRefusalOfAct(r.status as Parameters<typeof toolRefusalOfAct>[0], r.error, { error: r.error, code: r.code, ...(r.detail ?? {}) });
+  if (!(TOOL_REFUSAL_STATUSES as readonly number[]).includes(r.status)) return new Error(refusalTextOf(r));
+  return toolRefusalOfAct(r.status as Parameters<typeof toolRefusalOfAct>[0], sentenceOf(r), { error: r.error, code: r.code, ...(r.detail ?? {}) });
 }
 
 export const import_rdfTool: ToolHandler = {

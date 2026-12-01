@@ -23,7 +23,7 @@ import {
   type KnowledgeType,
 } from '@ythril-network/schema';
 import { isObjectPrototypeName } from '@ythril-network/schema/internal';
-import { CDT_UCUM, RDF_DIR_LANG_STRING, RDF_LANG_STRING, type BlankTerm, type IriTerm, type Term } from './literals.js';
+import { CDT_UCUM, QUANTITY_VALUES, RDF_DIR_LANG_STRING, RDF_LANG_STRING, type BlankTerm, type IriTerm, type Term } from './literals.js';
 import { patternReadsAlike } from './portable-pattern.js';
 import { shapeOfAddress } from './term-reverse.js';
 import {
@@ -132,17 +132,21 @@ export function discoverShapes(ctx: ReadContext): void {
 // -- the forms a choice (sh:or) is written in ---------------------------------------------------------------------------------------------
 
 type Atom =
-  | { form: 'datatype'; iri: string }
+  | { form: 'datatype'; iri: string; /** The enumeration and pattern the export puts on the member of a marked property they apply to. */ on?: Stmt[] }
   | { form: 'class'; iri: string }
   | { form: 'minInclusive' | 'maxInclusive'; term: Term }
   | { form: 'pattern'; text: string }
   | { form: 'not'; inner: Atom }
   | { form: 'or'; members: Atom[] };
 
-/** One member of a choice: a node with one statement, in one of the forms the export writes; `null` for anything else. */
+/** One member of a choice: a node with one statement, or a datatype with an enumeration and a pattern beside it, in one of the forms the export writes; `null` for anything else. */
 function atomOf(ctx: ReadContext, term: Term, depth = 0): Atom | null {
   if (term.kind !== 'blank' || depth > ATOM_DEPTH_MAX) return null;
   const stmts = ctx.store.of(term);
+  const datatypes = stmts.filter(s => s.quad.predicate.value === SH('datatype'));
+  const beside = stmts.filter(s => s.quad.predicate.value === SH('in') || s.quad.predicate.value === SH('pattern'));
+  const named = datatypes[0]?.quad.object;
+  if (stmts.length > 1 && datatypes.length === 1 && beside.length === stmts.length - 1 && named?.kind === 'iri') return { form: 'datatype', iri: named.value, on: beside };
   const only = stmts.length === 1 ? stmts[0]! : undefined;
   if (only === undefined) return null;
   const p = only.quad.predicate.value;
@@ -171,8 +175,6 @@ const NOT_A_NUMBER = (a: Atom | undefined): boolean => {
 
 /** The statements of a languages-marked shape that count its values: one per language, at most one plain (`schema-owl-shacl.ts`). */
 const MARKED_LANGUAGE_COUNTS: readonly string[] = Object.freeze(['uniqueLang', 'qualifiedValueShape', 'qualifiedMaxCount', 'qualifiedMinCount'].map(l => SH(l)));
-/** A quantity's values: its decimal in the usual unit and its `cdt:ucum` literal. */
-const QUANTITY_VALUES = 2;
 
 type OrForm =
   | { form: 'number' } | { form: 'date' } | { form: 'languages' } | { form: 'quantity' } | { form: 'minimum' | 'maximum'; term: Term } | { form: 'pattern'; text: string }
@@ -298,10 +300,31 @@ function readDatatype(ctx: ReadContext, stmt: Stmt, prop: PropDraft): void {
   else ctx.ledger.name(stmt, 'no-field', 'a datatype no field holds');
 }
 
+/**
+ * The enumeration a marked property's members carry (`sh:in` on the string member of text in several languages, on each number member of a
+ * quantity): one claim of `enum` from the first, the same list on the others read as the same statement; a pattern beside a string member is the
+ * one `ythril:pattern` states, read as that. An enumeration that is no list of plain values is named, as a flat one is.
+ */
+function readMemberConstraints(ctx: ReadContext, atoms: readonly Atom[], prop: PropDraft): void {
+  let claimed = false;
+  for (const atom of atoms) {
+    if (atom.form !== 'datatype') continue;
+    for (const stmt of atom.on ?? []) {
+      if (stmt.quad.predicate.value === SH('pattern')) { prop.structural('pattern', stmt, 'shacl'); continue; }
+      const items = ctx.store.list(stmt.quad.object);
+      const values = items === null ? null : membersWithoutTwins(items).map(literalValue);
+      if (claimed) prop.structural('enum', stmt, 'shacl');
+      else if (values === null || values.some(v => v === null)) ctx.ledger.name(stmt, 'unreadable-value', 'an enumeration with a member that is no plain value (or that is no list) is not read: a shorter list would refuse what the file allows');
+      else { prop.claim('enum', values, stmt, 'shacl'); claimed = true; }
+    }
+  }
+}
+
 function readChoice(ctx: ReadContext, stmt: Stmt, prop: PropDraft): void {
   const items = ctx.store.list(stmt.quad.object);
   const atoms = items === null ? null : items.map(m => atomOf(ctx, m));
   const form = atoms === null || atoms.some(a => a === null) ? { form: 'unknown' as const } : orFormOf(atoms as Atom[]);
+  if (form.form === 'number' || form.form === 'quantity' || form.form === 'languages') readMemberConstraints(ctx, atoms as Atom[], prop);
   if (form.form === 'number' || form.form === 'quantity') prop.claim('type', 'number', stmt, 'shacl');
   else if (form.form === 'languages') prop.claim('type', 'string', stmt, 'shacl');
   else if (form.form === 'date') prop.claim('type', 'date', stmt, 'shacl');

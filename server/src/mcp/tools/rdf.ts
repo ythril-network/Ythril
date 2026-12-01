@@ -79,7 +79,7 @@ export const export_rdfTool: ToolHandler = {
     properties: {
       space: s.requiredSpace,
       format: { type: 'string', enum: [...RDF_FORMATS], description: 'turtle, trig, nquads or jsonld. Omit it for the default: Turtle for one space, TriG for a view of several (Turtle holds one graph, so it is refused for several: 406 `rdf_format_not_acceptable`).' },
-      edgeDetails: { type: 'string', enum: [...RDF_EDGE_DETAILS], description: 'How an edge\'s own details (weight, type, properties) are stated. `rdf12` (the default for the text formats) is RDF 1.2, announced in the document: a reader older than RDF 1.2 cannot parse it. `reification` is the classic form every reader takes (and the only form JSON-LD carries).' },
+      edgeDetails: { type: 'string', enum: [...RDF_EDGE_DETAILS], description: 'How an edge\'s own details (weight, type, properties) are stated. `rdf12` (the default for the text formats) is RDF 1.2, announced in the document: a reader older than RDF 1.2 cannot parse it. `reification` is the classic form every reader takes (and the only form JSON-LD carries); a space with text in several languages still announces RDF 1.2 without triple terms (`VERSION "1.2-basic"`) in it, for the text direction of a tag.' },
       after: { type: 'string', minLength: 1, maxLength: RDF_EXPORT_CURSOR_MAX, description: 'The `nextAfter` of the previous page, to continue after it. Omit it to start from the beginning. Anything else is refused (`rdf_bad_after`).' },
       limit: { type: 'integer', minimum: 1, maximum: RDF_EXPORT_LIMIT_MAX, description: 'The most records in this page. Omit it to let the size ceiling alone end the page.' },
       ...budgetSizeSchema('record', KEYSET_PAGER),

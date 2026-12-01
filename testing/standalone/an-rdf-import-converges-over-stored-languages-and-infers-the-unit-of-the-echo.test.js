@@ -144,9 +144,11 @@ describe('an inferred quantity is in the unit the file\'s echo is in', () => {
     // The records, read under the meta the inference built: no record is refused.
     const meta = metaWith(type.def);
     const importNames = reverse.addressNames(meta);
-    const ctx = contextFor({ meta, names: importNames, quads, mode: 'strict' });
+    const imported = groupsOf(quads, importNames);
+    const minted = new Map(imported.map((g, i) => [fn('groupSubjectOf')(g[0].subject, importNames), { id: `m${i}`, kind: 'entity' }]));
+    const ctx = contextFor({ meta, names: importNames, quads, mode: 'strict', minted });
     const refused = [];
-    for (const group of groupsOf(quads, importNames)) {
+    for (const group of imported) {
       const out = fn('quadsToOps')(group, ctx);
       for (const r of out.reasons) refused.push(`${group[0].subject.value}: ${r.code}`);
     }
