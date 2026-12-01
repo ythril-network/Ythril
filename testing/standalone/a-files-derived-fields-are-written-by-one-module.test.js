@@ -200,7 +200,7 @@ describe('the derivation finds the writes at all, so the rule cannot pass by fin
   it('the derived set is read from the tree, and is real FileMetaDoc fields', () => {
     const real = new Set(fileMetaDocFields());
     assert.ok(DERIVED.size >= 15, `only ${DERIVED.size} derived field(s) read — the derivation is thin: ${[...DERIVED]}`);
-    for (const f of ['embedding', 'embeddingModel', 'matchedText', 'excerpt', 'embeddingStatus', 'faceEmbedding', 'content', 'descriptionSource']) {
+    for (const f of ['embedding', 'embeddingModel', 'embeddingConfiguration', 'matchedText', 'excerpt', 'embeddingStatus', 'faceEmbedding', 'content', 'descriptionSource']) {
       assert.ok(DERIVED.has(f), `${f} is not in the derived set — the rule would not cover it`);
     }
     for (const f of DERIVED) assert.ok(real.has(f), `'${f}' is derived but is not a FileMetaDoc field`);

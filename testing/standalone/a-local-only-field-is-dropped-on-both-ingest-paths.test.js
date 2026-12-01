@@ -71,7 +71,7 @@ describe('the two ingest paths agree about local-only fields', () => {
     assert.ok(fields.length >= 5,
       `only ${fields.length} derived field(s) found in merkle.ts — the list moved and this gate is `
       + 'measuring nothing');
-    assert.ok(fields.includes('embedding') && fields.includes('_expireAt'),
+    assert.ok(fields.includes('embedding') && fields.includes('embeddingConfiguration') && fields.includes('_expireAt'),
       `the derived list is missing a field this gate is about: ${fields.join(', ')}`);
   });
 

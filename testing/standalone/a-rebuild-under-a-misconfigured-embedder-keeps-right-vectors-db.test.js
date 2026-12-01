@@ -4,9 +4,10 @@
  *
  * ## The rule, end to end (`failureLeavesStoredVectorRight`, the table in `a-rebuild-keeps-a-stored-vector-only-while-it-is-right`)
  *
- *  - a vector made by the CURRENT model for the same text is kept until the job's last try. It would be kept however the job ends if the
- *    space's configuration (vector width, prefix scheme) could be told at that point, and it cannot: nothing records what a space's vectors
- *    were built with while a run is in progress (the run's `target` is what it rebuilds FOR), so every rebuild takes the fourth row;
+ *  - a vector made by the CURRENT model for the same text, whose mark `embeddingConfiguration` names the configuration in force (model,
+ *    width, effective prefix scheme), is kept however the job ends, its last try included (row 3, Q-941);
+ *  - the same vector WITHOUT a mark (stored before marks existed) is kept until the job's last try and unset on it: nothing says which
+ *    width or scheme made it (row 4);
  *  - a vector of ANOTHER model is kept while the job will be tried again, and unset on its last try: nothing else could be served correctly;
  *  - a 413 unsets at the first try (the record itself is refused);
  *  - a record whose text changed is unset at the first try;
@@ -41,11 +42,20 @@ let server, local, mongo, queue, worker, embedRecord, errors, loader, localInfer
 const jobs = () => mongo.col(`${SPACE}_embed_jobs`);
 const entities = () => mongo.col(`${SPACE}_entities`);
 
-/** A record as a reindex finds it: a vector, the stamp of the model that made it, and the text it was made from (or another). */
-async function seed(id, { model, text } = {}) {
+/**
+ * The mark of the configuration in force here: the configured model, the width the stub's vectors would have, and `none`, the effective
+ * scheme of an HTTP endpoint under `auto`. Spelled from the configuration, never from the code under test.
+ */
+const markInForce = () => JSON.stringify([loader.getEmbeddingConfig().model, DIMS, 'none']);
+
+/** A record as a reindex finds it: a vector, the stamp of the model that made it, its mark (or none), and the text it was made from (or another). */
+async function seed(id, { model, text, mark } = {}) {
   const doc = { _id: id, spaceId: SPACE, name: 'vault', type: 'service', description: 'rotates credentials', tags: [], properties: {}, seq: 1, createdAt: '2026-08-01T00:00:00.000Z' };
   const current = await embedRecord.buildEmbedText(SPACE, 'entity', doc);
-  await entities().insertOne({ ...doc, embedding: OLD_VECTOR, embeddingModel: model ?? loader.getEmbeddingConfig().model, matchedText: text ?? current });
+  await entities().insertOne({
+    ...doc, embedding: OLD_VECTOR, embeddingModel: model ?? loader.getEmbeddingConfig().model, matchedText: text ?? current,
+    ...(mark === undefined ? {} : { embeddingConfiguration: mark }),
+  });
   return current;
 }
 const enqueue = (id, rebuild) => queue.enqueueEmbedJobs(SPACE, 'entity', [id], rebuild
@@ -91,7 +101,22 @@ describe('a rebuild under an embedder that answers 401 (real MongoDB, real worke
     process.env['EMBEDDING_URL'] = local.url;
   });
 
-  for (const [name, model] of [['the current model', undefined], ['another model', 'the-previous-model']]) {
+  it('a vector of the current model whose mark names the configuration in force is kept through every try, the last included', async () => {
+    const text = await seed('e-marked', { mark: markInForce() });
+    await enqueue('e-marked', true);
+
+    for (let run = 1; run <= queue.MAX_EMBED_ATTEMPTS; run++) {
+      await runOnce();
+      const doc = await entities().findOne({ _id: 'e-marked' });
+      assert.deepEqual(doc.embedding, OLD_VECTOR, `run ${run}: a wrong key stripped a vector of the configuration in force`);
+      assert.equal(doc.embeddingConfiguration, markInForce(), `run ${run}: the mark went while the vector stayed`);
+      assert.equal(doc.embeddingModel, loader.getEmbeddingConfig().model, 'the stamp is not touched');
+      assert.equal(doc.matchedText, text);
+    }
+    assert.equal((await job()).status, 'failed', 'the job ended on its last try, and the vector outlived it');
+  });
+
+  for (const [name, model] of [['the current model with no mark', undefined], ['another model', 'the-previous-model']]) {
     it(`a vector of ${name} with the same text is kept through every try but the last, and unset on it`, async () => {
       const text = await seed('e-kept', { model });
       await enqueue('e-kept', true);

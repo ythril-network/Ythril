@@ -127,6 +127,12 @@ describe('the docs that enumerate the local-only fields name every field of the 
     assert.deepEqual(behind, []);
   });
 
+  it('the vector\'s mark (Q-941) is a derived local field, and every enumerating doc names it', () => {
+    const { RESTORED_LOCAL_FIELDS, DERIVED_LOCAL_FIELDS } = needModule(loaded, ['RESTORED_LOCAL_FIELDS', 'DERIVED_LOCAL_FIELDS'], 'local-only fields');
+    assert.ok(DERIVED_LOCAL_FIELDS.has('embeddingConfiguration'), 'sync/local-only-fields.ts does not classify embeddingConfiguration as derived');
+    assert.deepEqual(lacking(RESTORED_LOCAL_FIELDS, ['embeddingConfiguration']), []);
+  });
+
   it('every enumerating doc names each ORDER_ONLY field (brain/recall-shape.ts: a field a read may order on and never return)', async () => {
     const shape = await loadDistModule('../../server/dist/brain/recall-shape.js', import.meta.url);
     const mod = needModule(shape, ['ORDER_ONLY_FIELDS'], 'the order-only class');

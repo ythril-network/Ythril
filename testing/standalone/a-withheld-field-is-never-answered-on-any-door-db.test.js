@@ -153,6 +153,8 @@ describe('a withheld field is never answered on any door', { skip }, () => {
 
   it('fixture check: the withheld set has a floor and every stored record holds every member of it', async () => {
     assert.ok(WITHHELD.length >= 3, `NEVER_RETURNED_FIELDS holds ${WITHHELD.length}`);
+    // Q-941: the mark of the configuration that made a vector is local state about this instance's own vector, answered on no door.
+    assert.ok(WITHHELD.includes('embeddingConfiguration'), 'NEVER_RETURNED_FIELDS does not withhold embeddingConfiguration: the list doors would answer it');
     for (const coll of ['entities', 'edges']) {
       for (const doc of await mongo.col(`${S}_${coll}`).find({}).toArray()) {
         const missing = WITHHELD.filter(f => doc[f] === undefined || doc[f] === null);
