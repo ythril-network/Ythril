@@ -15,7 +15,15 @@
  */
 import type { ImportReasonCode } from './import-reasons.js';
 import type { Quad } from './literals.js';
-import type { QuadsToOpsContext } from './quads-to-ops.js';
+
+/** What the reader needs of the translation's context (the same members `QuadsToOpsContext` declares, spelled here so this module imports nothing of the translator). */
+export interface SourceAddressContext {
+  minted: ReadonlyMap<string, { id: string }>;
+  held?: Pick<ReadonlyMap<string, { id: string }>, 'get'>;
+  clashes?: Pick<ReadonlyMap<string, { records: readonly string[] }>, 'get'>;
+  claims?: { claim(address: string, record: string): string | undefined };
+  sourceAddressRefusal?: (address: string) => 'not-an-address' | 'names-a-space-record' | null;
+}
 
 /** What the reader needs of the translation's ledger: to answer a quad with a reason, or to take it. */
 export interface StatementLedger {
@@ -28,7 +36,7 @@ export interface SourceStanding { stored: readonly string[]; room: number; self?
 
 /** The addresses `qs` (the subject's `owl:sameAs` statements) give its record, in statement order; every other statement is answered by a reason. */
 export function readSourceAddresses(
-  L: StatementLedger, qs: readonly Quad[], ctx: Pick<QuadsToOpsContext, 'sourceAddressRefusal' | 'clashes' | 'held' | 'minted' | 'claims'>, sources: SourceStanding,
+  L: StatementLedger, qs: readonly Quad[], ctx: SourceAddressContext, sources: SourceStanding,
 ): string[] {
   const taken: string[] = [];
   for (const q of qs) {
