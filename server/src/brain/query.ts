@@ -80,6 +80,8 @@ export const QUERY_BODY_FIELDS: ReadonlySet<string> = new Set([
    * without wiring the projection would have been the worse half: a 200 with the flag doing nothing.
    */
   'includeDiagnostics',
+  // `lang` (Q-998): one language per marked property in each row, as on `recall` and `graph_traverse` (`LANG_SCHEMA`, `brain/language-read.ts`).
+  'lang',
   /*
    * Present a chrono entry's DERIVED status rather than the stored one. Opt-in and default OFF, so this
    * door answers exactly as it did — the list route derives unconditionally, and that difference used to
@@ -118,6 +120,8 @@ export const TRAVERSE_BODY_FIELDS: ReadonlySet<string> = new Set([
   'includeChrono', 'includeMemories', 'includeFiles', 'includeEdges',
   // `F-32`: the bodies of what the walk reached, projected — the same parameters the MCP tool takes.
   'projection', 'includeDiagnostics',
+  // `lang` (Q-998): one language per marked property in each body, as on the tool (`LANG_SCHEMA`, `brain/language-read.ts`).
+  'lang',
   // `Q-132`: the answer paged under the byte budget, as every result path is.
   'skip', 'maxChars', 'maxBytes', 'maxTokens', 'remainderDump',
 ]);
@@ -145,6 +149,8 @@ export const FIND_SIMILAR_BODY_FIELDS: ReadonlySet<string> = new Set([
   // neither. Found by the gate that compares every declared surface against these sets, not by a report — the
   // strict body turned a silently-ignored parameter into a 400, which is how it surfaced at all.
   'traverse', 'includeFileContent', 'includeDiagnostics', 'projection',
+  // `lang` (Q-998): as on `recall`, `filter` and `graph_traverse` (`LANG_SCHEMA`, `brain/language-read.ts`).
+  'lang',
   // As on `recall` (Q-90): the record-meta rule at every depth, same name and default on both doors.
   'includeRecordMeta',
   ...BUDGET_REQUEST_FIELDS,

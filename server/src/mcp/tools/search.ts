@@ -149,13 +149,14 @@ function hitRow(r: RecallResult, shape: HitShape, nodes?: Parameters<typeof mapG
   };
   const shapeEdge = (edge: { spaceId?: string }) => inLanguage(edge, 'edge', metaOf(edge.spaceId), lang);
   const nested = nodes ? mapGraphNodes(nodes, shapeNode, shape.includeDiagnostics, shape.projection, shapeEdge) : undefined;
-  const record = toRecallRecord(r, { includeFileContent: shape.includeFileContent, includeDiagnostics: shape.includeDiagnostics });
   return {
     score: r.score,
     ...rankingFields(r as unknown as Record<string, unknown>),
     spaceId: r.spaceId,
     type: r.type,
-    record: stripRecordMeta(chooseThenProject(record, r.type, metaOf(r.spaceId), lang, shape.projection), meta),
+    record: stripRecordMeta(chooseThenProject(toRecallRecord(r, {
+      includeFileContent: shape.includeFileContent, includeDiagnostics: shape.includeDiagnostics,
+    }), r.type, metaOf(r.spaceId), lang, shape.projection), meta),
     ...(nested ? { _graph: stripGraphRecordMeta(nested, meta) } : {}),
   };
 }
