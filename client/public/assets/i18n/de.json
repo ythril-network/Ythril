@@ -3585,6 +3585,7 @@
   "conversion.stepRefusal.type_name_too_long": "ein Typname ist länger als erlaubt; kürzen Sie ihn",
   "conversion.stepRefusal.condition_too_long": "eine Bedingung ist länger als erlaubt; kürzen Sie sie",
   "conversion.stepRefusal.replaced": "ein späterer Schritt für dieselbe Quelle hat seinen Platz eingenommen",
+  "conversion.stepRefusal.no_longer_recorded": "das Schema verzeichnet diese Umbenennung nicht mehr",
   "conversion.stepRefusal.unknown": "diese Instanz hat ihn abgelehnt ({{code}})",
   "brain.review.unconverted.tab": "Nicht konvertiert",
   "brain.review.unconverted.intro": "Das Konvertieren aktualisiert Datensätze, damit sie einem geänderten Schema folgen. Diese Datensätze ließen sich nicht aktualisieren und sind daher unverändert. Öffnen Sie einen Datensatz, um ihn von Hand zu korrigieren, verwerfen Sie ihn, damit er nicht mehr aufgelistet wird, oder nutzen Sie „Erneut konvertieren“, nachdem Sie die Ursache behoben haben.",

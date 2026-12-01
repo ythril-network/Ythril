@@ -423,16 +423,17 @@ describe('every refusal code the conversion doors answer is a decision of the cl
 describe('every reason a step is refused for has words', () => {
   const issueCodes = aliasLiterals(STEPS, 'ConversionIssueCode');
   const roundCodes = aliasLiterals(GOVERNANCE, 'RoundConvertRefusal');
-  const replaced = /reason:\s*'(replaced)'/.exec(RUN)?.[1];
+  // Every reason the run writes as a literal (Q-1011: only `replaced` was read, so a second literal reason would have had no words and passed).
+  const runReasons = [...new Set([...RUN.matchAll(/reason:\s*'([a-z_]+)'/g)].map(m => m[1]!))];
 
   it('derives the codes (a floor)', () => {
     expect(issueCodes.length).toBeGreaterThan(20);
     expect(roundCodes).toEqual(expect.arrayContaining(['steps_not_signed', 'step_target_not_in_round', 'property_still_declared_here']));
-    expect(replaced, 'the run no longer records a replaced step').toBe('replaced');
+    expect(runReasons, 'the run no longer records a replaced or a no-longer-recorded step').toEqual(expect.arrayContaining(['replaced', 'no_longer_recorded']));
   });
 
   it('the client words every code the server can record, and no code the server lacks', () => {
-    const server = [...new Set([...issueCodes, ...roundCodes, replaced!])];
+    const server = [...new Set([...issueCodes, ...roundCodes, ...runReasons])];
     const list = /export\s+const\s+STEP_REFUSAL_CODES\b[^=]*=\s*\[([^\]]*)\]/.exec(WORDS)?.[1];
     expect(list, 'conversion-step-words.ts exports no STEP_REFUSAL_CODES').toBeDefined();
     const client = [...list!.matchAll(/'([^']+)'/g)].map(m => m[1]!);

@@ -74,8 +74,13 @@ export const space_schema_convertTool: ToolHandler = {
     + `AT MOST ${HEAVY_CALLS_PER_WINDOW} STARTS A MINUTE PER TOKEN, counted with the REST route, with every schema save that carries \`convertRecords\` (it `
     + 'pays this same price) and with the other heavy calls of the server: a start over the limit '
     + 'is refused (429 `schema_convert_rate_limited`) and starts nothing; a start refused for any other reason costs nothing.\n\n'
-    + 'THE ANSWER comes at once, `{ state: \'started\', toFp, types, steps }` (`toFp` is the schema fingerprint the run converts toward, `steps` how many '
-    + 'steps it holds); the conversion runs in the background, one page at a time, and survives a restart. Read how it went with `space_schema_conversion`.\n\n'
+    + 'RENAMES THE SCHEMA RECORDS are steps too: a type or property a schema save renamed keeps its earlier names (`renamedFrom`), and a step from each '
+    + 'earlier name to the current one is added after yours, so records written under any older version are converted without restating the renames; '
+    + 'the records of each earlier name of a type you name are reached as well. A step you send on the same name wins. A record holding two earlier '
+    + 'names of one property is listed as not convertible, never one value written over the other.\n\n'
+    + 'THE ANSWER comes at once, `{ state: \'started\', toFp, types, steps, stepsFromVersion? }` (`toFp` is the schema fingerprint the run converts toward, '
+    + '`steps` how many steps you sent, `stepsFromVersion` how many it took from the schema\'s recorded renames, absent when none); the conversion runs in '
+    + 'the background, one page at a time, and survives a restart. Read how it went with `space_schema_conversion`.\n\n'
     + `REFUSALS (\`code\`): ${REFUSAL_CODES_TEXT}. \`schema_convert_running\` (409) while a run of the space is unfinished: `
     + 'wait for it, or read it.',
   mutating: true,
@@ -106,8 +111,9 @@ export const space_schema_conversionTool: ToolHandler = {
   name: 'space_schema_conversion',
   description: 'Read how the conversion of a space\'s records went, whether a schema save, a passed vote or a conversion an administrator started by hand started it. Same as '
     + '`GET /api/spaces/:id/schema-convert`; it needs `knowledge: read` and writes nothing.\n\n'
-    + 'THE ANSWER is `{ state, toFp, types, steps, stepsRefused, sources, owed, syncedFirst?, startedAt, finishedAt?, counts, left, failures, error? }`. '
-    + '`state` is `running`, `complete` or `failed`; `types` lists each type with `done`; `steps` are the steps the run holds and `stepsRefused` the ones '
+    + 'THE ANSWER is `{ state, toFp, types, steps, stepsFromVersion?, stepsRefused, sources, owed, syncedFirst?, startedAt, finishedAt?, counts, left, failures, error? }`. '
+    + '`state` is `running`, `complete` or `failed`; `types` lists each type with `done`; `steps` are the steps the run holds, `stepsFromVersion` those of '
+    + 'them taken from the schema\'s recorded renames, and `stepsRefused` the ones '
     + 'it refused, each with its reason; `counts` is `{ stamped, rewritten, unconverted, moved, edgesRestamped }` - records marked as conforming with no '
     + 'new version, records rewritten, records that could not be converted (listed as items), records that changed while the run read them and are '
     + 'left for a later run, and edges marked again after their entity was re-typed. `left` counts the records of the unfinished types still to read (`null` '

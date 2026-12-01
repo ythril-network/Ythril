@@ -357,7 +357,9 @@ export function convertedRecord(
   const unset: string[] = [];
   for (const s of mine) {
     if (s.op !== 'renameProperty' || s.type !== after || !hasOwn(properties, s.from)) continue;
-    if (hasOwn(properties, s.to)) return { notConvertible: 'both_set' };
+    // Q-1011: an earlier rename of this run may have set `to` already (two recorded earlier names of one property, both on the record): not
+    // convertible, never the second value written over the first.
+    if (hasOwn(properties, s.to) || hasOwn(set, s.to)) return { notConvertible: 'both_set' };
     setOwn(set, s.to, properties[s.from]);
     unset.push(s.from);
   }
