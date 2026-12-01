@@ -73,7 +73,12 @@ describe('the triple index rebuild door says busy', { skip }, () => {
     const first = await restRebuild();
     assert.equal(first.status, 200, first.text);
     assert.equal(first.body?.status, 'started');
-    await waitForReading(async () => ({ now: await buildOf() }), (r) => r.now !== was, 20_000, 50, { what: 'the rebuild the door started to swap in' });
+    // The swap writes the new build's id with status `stale` in its first transaction and `ready` in its last, after the renames and index builds
+    // (`swapTripleIndexBuild`): the id alone is a swap begun, and the follower leaves a stale index alone (Full run 46711514371: 40 runs in 278 ms).
+    await waitForReading(async () => {
+      const state = await d.col(`${S}_rdf_state`).findOne({ _id: 'state' });
+      return { now: state?.buildId, status: state?.status };
+    }, (r) => r.now !== was && r.status === 'ready', 20_000, 50, { what: 'the rebuild the door started to swap in, whole' });
     await followUntilReady(d, S);
   });
 });
