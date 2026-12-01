@@ -17,7 +17,7 @@
  */
 
 /** Why a value was left out, as the server's `REASON_WORDS` say it. */
-export type LeftOutReason = 'notPlain' | 'notFit' | 'noAddress' | 'other';
+export type LeftOutReason = 'notPlain' | 'notFit' | 'noAddress' | 'languageRepeated' | 'companionRefused' | 'unitNotConvertible' | 'other';
 
 export interface LeftOutValue { record: string; key: string; reason: LeftOutReason; reasonText: string }
 
@@ -33,6 +33,9 @@ const REASONS: Readonly<Record<string, LeftOutReason>> = {
   'not a plain value': 'notPlain',
   'does not fit its declared type': 'notFit',
   'a key with no address': 'noAddress',
+  'a second key of one language': 'languageRepeated',
+  'a companion key the naming rule refuses': 'companionRefused',
+  'a unit that does not convert to the usual unit': 'unitNotConvertible',
 };
 
 const reasonOf = (text: string): LeftOutReason => REASONS[text.trim()] ?? 'other';

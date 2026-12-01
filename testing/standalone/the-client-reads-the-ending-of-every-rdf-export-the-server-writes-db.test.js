@@ -14,7 +14,8 @@
  *   complete, with the record count, the left-out count, each key and the reason as the client words it (`notPlain`).
  * - A personal view over members writes an ending the client reads as complete. So does a view with a SPARQL CONSTRUCT (a different code
  *   path, `export-construct.ts`), in Turtle, N-Quads and JSON-LD; its document cut before the ending, or half way, reads as no ending.
- * - Every reason the server words (`REASON_WORDS` in `export-act.ts`) is one the client words: none reads as `other`.
+ * - Every reason the server words is one the client words: held without a database, so in preflight, by
+ *   `every-reason-an-rdf-export-leaves-a-value-out-for-has-client-words.test.js`.
  * - A stream the server could not finish (the incomplete mark) is `complete: false` to the client.
  *
  * Run: node --test testing/standalone/the-client-reads-the-ending-of-every-rdf-export-the-server-writes-db.test.js (server build and the test MongoDB)
@@ -108,17 +109,6 @@ describe('the client reads the ending the server writes', { skip }, () => {
       assert.equal(parse(lines.slice(0, Math.floor(lines.length / 2)).join('\n'), format), null, 'a document cut half way reads as whole');
     });
   }
-
-  it('every reason the server words is one the client words', () => {
-    const source = readFileSync(new URL('../../server/src/rdf/export-act.ts', import.meta.url), 'utf8');
-    const block = /const REASON_WORDS[^=]*=\s*\{([^}]*)\}/.exec(source)?.[1] ?? '';
-    const words = [...block.matchAll(/'([^']+)'\s*,?\s*$/gm)].map(m => m[1]);
-    assert.ok(words.length >= 3, `REASON_WORDS not read from export-act.ts: ${block}`);
-    for (const w of words) {
-      const e = parse(`# ythril-export: 1 records; complete, nothing is left; 1 property values left out: a (k: ${w})\n`, 'turtle');
-      assert.notEqual(e?.leftOut[0]?.reason, 'other', `the client has no words for the server's reason '${w}'`);
-    }
-  });
 
   it('a document the server could not finish reads as incomplete', () => {
     const e = parse('# ythril-export: 5 records; INCOMPLETE, the export could not finish: store; 0 property values left out\n!ythril-export-incomplete\n', 'nquads');
