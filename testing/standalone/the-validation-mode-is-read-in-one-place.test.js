@@ -74,8 +74,9 @@ function argumentsAt(src, open) {
 function fallbackCalls(text) {
   const src = stripComments(text);
   return [...src.matchAll(/\b\w*ModeOf\s*\(/g)]
-    .filter(m => argumentsAt(src, m.index + m[0].length - 1).length > 1)
-    .map(m => src.slice(m.index, m.index + 60).split('\n')[0]);
+    .map(m => ({ call: m[0], args: argumentsAt(src, m.index + m[0].length - 1) }))
+    .filter(c => c.args.length > 1)
+    .map(c => `${c.call}${c.args.map(a => a.trim()).join(', ')})`);
 }
 
 /** The readers the leaf exports (`export const xModeOf = (...)`) that take more than the record they read the mode from. */
