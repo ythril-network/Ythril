@@ -284,8 +284,9 @@ class Form {
     const read = typeSchema === undefined ? undefined : companionsOf(raw, typeSchema);
     const term = (key: string): IriTerm => iri(resolveTermIri(this.meta, termKind, type, key));
     // The keys are visited in code-unit order, so two members' exports of one record agree whatever the order a store gave its keys.
-    for (const key of Object.keys(raw).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
-      const value = raw[key];
+    const entries = Object.entries(raw);
+    entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    for (const [key, value] of entries) {
       if (value === null || value === undefined) continue;
       if (key === '') { this.skip(key, 'key-has-no-address'); continue; }
       const companion = typeSchema === undefined ? undefined : companionOf(key, typeSchema);

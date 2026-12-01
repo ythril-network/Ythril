@@ -370,8 +370,8 @@ class Writer implements RdfWriter {
         const language = this.languageOf(t);
         if (language !== undefined) {
           // JSON-LD 1.1 keeps the direction apart from the language (`@direction`, `ltr` or `rtl`).
-          const at = language.search(/--(?:ltr|rtl)$/i);
-          return at < 0 ? { '@value': value, '@language': language } : { '@value': value, '@language': language.slice(0, at), '@direction': language.slice(at + 2).toLowerCase() };
+          const [, lang, direction] = /^(.*?)(?:--(ltr|rtl))?$/i.exec(language) ?? [];
+          return direction === undefined ? { '@value': value, '@language': language } : { '@value': value, '@language': lang, '@direction': direction.toLowerCase() };
         }
         return t.datatype === undefined ? { '@value': value } : { '@value': value, '@type': this.jsonIri(t.datatype) };
       }
