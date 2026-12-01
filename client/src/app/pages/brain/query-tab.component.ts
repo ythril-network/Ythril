@@ -583,7 +583,7 @@ export class QueryTabComponent {
    * sent. `direction: ''` is the same idea for a string: the server picks unless somebody says.
    */
   recallForm: RecallFormState = {
-    query: '', topK: 10, minScore: 0, filter: '', projection: '', tags: '', type: '',
+    query: '', topK: 10, minScore: 0, filter: '', projection: '', tags: '', lang: '', type: '',
     maxPerType: 0, includeFileContent: true, rerank: true, includeDiagnostics: false, includeRecordMeta: false,
     depth: 0, edgeLabels: '', direction: '',
     includeChrono: false, includeMemories: false, includeFiles: false,

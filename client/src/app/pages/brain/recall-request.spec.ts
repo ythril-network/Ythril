@@ -19,7 +19,7 @@ import type { RecallFormState, RecallTypeOpt } from './recall-form.component';
 /** The host's defaults, which are the server's defaults expressed as form state. */
 function form(over: Partial<RecallFormState> = {}): RecallFormState {
   return {
-    query: 'who reports to whom', topK: 10, minScore: 0, filter: '', projection: '', tags: '', type: '',
+    query: 'who reports to whom', topK: 10, minScore: 0, filter: '', projection: '', tags: '', lang: '', type: '',
     maxPerType: 0, includeFileContent: true, rerank: true, includeDiagnostics: false, includeRecordMeta: false,
     depth: 0, edgeLabels: '', direction: '',
     includeChrono: false, includeMemories: false, includeFiles: false,
@@ -93,5 +93,25 @@ describe('the traversal object', () => {
     }), noTypes).body!.traverse).toEqual({
       depth: 1, direction: 'outbound', edgeLabels: ['owns', 'reports_to'], includeChrono: true, includeFiles: true,
     });
+  });
+});
+
+describe('lang: the one language a recall reads in', () => {
+  it('a language is sent under the key lang, as the tag typed', () => {
+    expect(recallRequestFrom(form({ lang: 'de' }), noTypes).body!.lang).toBe('de');
+    expect(JSON.parse(recallRequestJson(form({ lang: 'pt-BR' }), noTypes).json).lang).toBe('pt-BR');
+  });
+
+  it('the tag is trimmed, so a pasted space is not a bad tag', () => {
+    expect(recallRequestFrom(form({ lang: '  fr  ' }), noTypes).body!.lang).toBe('fr');
+  });
+
+  it('an empty or blank control sends no lang key at all, never an empty string the server refuses', () => {
+    for (const lang of ['', '   ']) {
+      const { body } = recallRequestFrom(form({ lang }), noTypes);
+      expect(body).toBeDefined();
+      expect(Object.keys(body!)).not.toContain('lang');
+      expect(recallRequestJson(form({ lang }), noTypes).json).not.toContain('lang');
+    }
   });
 });
