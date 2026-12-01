@@ -26,12 +26,11 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { Parser, Store, DataFactory } from 'n3';
-import datasetFactory from '@rdfjs/dataset';
-import SHACLValidator from 'rdf-validate-shacl';
+import { Parser, Store } from 'n3';
 import { createHash } from 'node:crypto';
 import { META as FIXTURE_META, DOCS as FIXTURE_DOCS, BASE as FIXTURE_BASE } from './_rdf-writer-fixtures.mjs';
 import { forwardQuads } from './_quads-to-ops-doors.mjs';
+import { shaclResults } from './_rdf-shacl-conformance.mjs';
 
 const ser = await import('../../server/dist/rdf/serialize.js');
 const mapper = await import('../../server/dist/rdf/record-triples.js');
@@ -187,51 +186,15 @@ describe('the triple index finds a bound tagged literal by the key it stored', (
 });
 
 describe('the exported data conforms to the exported shapes of a marked type', () => {
-  const { namedNode, literal, blankNode, quad } = DataFactory;
-  function rdfjs(quads) {
-    const out = [];
-    let lists = 0;
-    const term = (t) => {
-      switch (t.kind) {
-        case 'iri': return namedNode(t.value);
-        case 'blank': return blankNode(`m${t.id}`);
-        case 'literal': {
-          if (t.language !== undefined) {
-            const [language, direction] = t.language.split('--');
-            return literal(t.value, direction ? { language, direction } : language);
-          }
-          return t.datatype === undefined ? literal(t.value) : literal(t.value, namedNode(t.datatype));
-        }
-        case 'list': {
-          if (t.items.length === 0) return namedNode(`${RDF}nil`);
-          const nodes = t.items.map(() => blankNode(`list${lists++}`));
-          t.items.forEach((item, i) => {
-            out.push(quad(nodes[i], namedNode(`${RDF}first`), term(item)));
-            out.push(quad(nodes[i], namedNode(`${RDF}rest`), i + 1 < nodes.length ? nodes[i + 1] : namedNode(`${RDF}nil`)));
-          });
-          return nodes[0];
-        }
-        default: throw new Error(`a ${t.kind} is not in these graphs`);
-      }
-    };
-    for (const q of quads) out.push(quad(term(q.subject), term(q.predicate), term(q.object)));
-    return out;
-  }
-  async function results(docs) {
-    const shapes = datasetFactory.dataset(rdfjs(shapesMod.schemaGraph(META, 'ab12'.repeat(16)).quads));
-    const data = datasetFactory.dataset(rdfjs(docs.flatMap(d => formOf(d).quads)));
-    const report = await new SHACLValidator(shapes).validate(data);
-    return report.results.map(r => `${r.focusNode?.value}|${r.sourceConstraintComponent?.value}`);
-  }
+  const shapes = () => shapesMod.schemaGraph(META, 'ab12'.repeat(16)).quads;
   it('three languages, a quantity with its unit, and one without, conform', async () => {
-    assert.deepEqual(await results([CHAIR, product('stool', { weight: 2, label: 'Stool' })]), []);
+    assert.deepEqual(await shaclResults(shapes(), [CHAIR, product('stool', { weight: 2, label: 'Stool' })].flatMap(d => formOf(d).quads)), []);
   });
   it('two values of one language, or two plain values, do not', async () => {
     const quads = formOf(CHAIR).quads;
     const extra = { subject: quads[0].subject, predicate: iri(LABEL), object: tag('Sessel', 'de') };
-    const shapes = datasetFactory.dataset(rdfjs(shapesMod.schemaGraph(META, 'ab12'.repeat(16)).quads));
-    const report = await new SHACLValidator(shapes).validate(datasetFactory.dataset(rdfjs([...quads, extra])));
-    assert.ok(report.results.some(r => /UniqueLangConstraintComponent/.test(r.sourceConstraintComponent?.value)), 'a second German value is refused by sh:uniqueLang');
+    const results = await shaclResults(shapes(), [...quads, extra]);
+    assert.ok(results.some(r => /UniqueLangConstraintComponent/.test(r)), 'a second German value is refused by sh:uniqueLang');
   });
 });
 

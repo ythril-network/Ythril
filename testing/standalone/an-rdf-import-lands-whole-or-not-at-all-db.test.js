@@ -72,6 +72,7 @@ describe('an RDF import lands whole or not at all (real routes, real MongoDB)', 
     assert.equal(rest.status, 409, rest.text.slice(0, 300));
     assert.equal(mcp.isError, true, mcp.text.slice(0, 300));
     assert.match(mcp.text, /rdf_import_refused/);
+    for (const code of ['predicate-without-term', 'property-not-marked-for-languages']) assert.ok(mcp.text.includes(code), `the text names the reason ${code}: ${mcp.text.slice(0, 300)}`);
     const mcpReport = mcp.structured?.report;
     assert.deepEqual(reasonCodes(mcpReport), reasonCodes(rest.body.report));
     assert.deepEqual(reasonCodes(again.body.report), reasonCodes(rest.body.report));
