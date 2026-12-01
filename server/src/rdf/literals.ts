@@ -51,6 +51,8 @@ export const RDF_DIR_LANG_STRING = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#d
 /** The namespace of the Custom Datatypes (CDT), and its datatype of a quantity with its UCUM unit (`"600 g"^^cdt:ucum`). */
 export const CDT_NS = 'https://w3id.org/cdt/';
 export const CDT_UCUM = CDT_NS.concat('ucum');
+/** The values a quantity states on its property: its decimal in the usual unit and its `cdt:ucum` literal (the schema export's `sh:maxCount`, read back by the schema import). */
+export const QUANTITY_VALUES = 2;
 
 /**
  * The one key of a literal's language, for every comparison and every stored key (Q-1000, design Q4): the language lower-cased and the base
@@ -65,8 +67,25 @@ export function languageKeyOf(language: string | undefined, direction?: string |
   return direction ? `${lang}--${direction.toLowerCase()}` : lang;
 }
 
+/**
+ * The one split of a tag the record form holds (`ar--rtl`) into its language and its base direction (RDF 1.2 Concepts): the direction is the
+ * suffix after two hyphens, in any case, and comes back lowercase; `direction` is absent for a tag with none. The reader of foreign RDF, the
+ * writer of JSON-LD's `@direction` and {@link isDirectional} all ask here, so no door reads a suffix of its own.
+ */
+export function splitDirection(tag: string): { language: string; direction?: 'ltr' | 'rtl' } {
+  const held = /--(ltr|rtl)$/i.exec(tag);
+  return held === null ? { language: tag } : { language: tag.slice(0, held.index), direction: held[1]!.toLowerCase() as 'ltr' | 'rtl' };
+}
+
 /** Does a tag carry a base direction (`ar--rtl`)? Such a literal is RDF 1.2 syntax a writer announces ({@link LiteralTerm}). */
-export const isDirectional = (language: string | undefined): boolean => language !== undefined && /--(?:ltr|rtl)$/i.test(language);
+export const isDirectional = (language: string | undefined): boolean => language !== undefined && splitDirection(language).direction !== undefined;
+
+/**
+ * Whether a tag is one a writer may print after `@`: letters, then hyphen-joined alphanumeric subtags, then an optional base direction. A
+ * stricter reading than BCP 47's registry (the record form's own tags are `readLanguageTag`'s), because a writer holds the quote and the space
+ * out of a document, whatever term it was handed.
+ */
+export const isWritableTag = (language: string): boolean => /^[A-Za-z]+(?:-[A-Za-z0-9]+)*(?:--(?:ltr|rtl))?$/i.test(language);
 
 /**
  * The one constructor of a tagged literal the record form writes: `tag` is a canonical tag as `readLanguageTag` gave it (`en-GB`, `ar--rtl`),
@@ -101,16 +120,32 @@ export type DeclaredType = 'string' | 'number' | 'boolean' | 'date';
 const isRecordBag = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /**
+ * The type schemas of `kind` in a resolved meta, by type name, read from own keys only (a type called `toString` is not inherited from
+ * `Object.prototype`): empty when the meta holds none. The one lookup of a kind's types every reader of the record form shares (the declared
+ * type of a property, the mark a property carries, the marks a space holds), so no reader walks `typeSchemas` by its own rule.
+ */
+export function typeSchemasOf(meta: { typeSchemas?: unknown }, kind: string): Record<string, unknown> {
+  const kinds = isRecordBag(meta.typeSchemas) ? meta.typeSchemas : {};
+  const types = Object.hasOwn(kinds, kind) ? kinds[kind] : undefined;
+  return isRecordBag(types) ? types : {};
+}
+
+/** The type schema of `type` of `kind`, own keys only, or `undefined` when the space holds none of that name (or it is no object). */
+export function typeSchemaOf(meta: { typeSchemas?: unknown }, kind: string, type: string): Record<string, unknown> | undefined {
+  const types = typeSchemasOf(meta, kind);
+  const def = Object.hasOwn(types, type) ? types[type] : undefined;
+  return isRecordBag(def) ? def : undefined;
+}
+
+/**
  * The declared type of a property of `kind`/`type` in a resolved meta, read from own keys only: the one reader the record form writes a value
  * by (`record-triples.ts`) and the import reads it back by (`quads-to-ops.ts`), so the two cannot disagree on which properties are typed.
  * Pure, like everything here: the translator may import it.
  */
 export function declaredTypeOf(meta: { typeSchemas?: unknown }, kind: string, type: string | null, prop: string): DeclaredType | undefined {
   if (kind === 'file' || type === null) return undefined;
-  const kinds = isRecordBag(meta.typeSchemas) ? meta.typeSchemas : {};
-  const types = Object.hasOwn(kinds, kind) ? kinds[kind] : undefined;
-  const def = isRecordBag(types) && Object.hasOwn(types, type) ? types[type] : undefined;
-  const props = isRecordBag(def) && isRecordBag(def['propertySchemas']) ? def['propertySchemas'] : undefined;
+  const def = typeSchemaOf(meta, kind, type);
+  const props = def !== undefined && isRecordBag(def['propertySchemas']) ? def['propertySchemas'] : undefined;
   const own = props && Object.hasOwn(props, prop) ? props[prop] : undefined;
   const declared = isRecordBag(own) ? own['type'] : undefined;
   return declared === 'string' || declared === 'number' || declared === 'boolean' || declared === 'date' ? declared : undefined;

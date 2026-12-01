@@ -63,7 +63,8 @@ describe('the shapes of a marked property hold for the data the export writes', 
   it('an enum still refuses the plain value outside it, and a quantity its decimal outside it', async () => {
     const meta = metaWith({ enum: ['Seat'] }, { enum: [1] });
     const results = await shaclResults(shapesMod.schemaGraph(meta, GRAPH).quads, formOf(CHAIR, meta).quads);
-    assert.ok(results.some(r => /InConstraintComponent/.test(r)), `no enum is held: ${results.join()}`);
+    // The plain "Chair" is no member of ['Seat'] and the decimal 0.6 none of [1]: the string member and the number members fail, so each property's choice fails.
+    assert.equal(results.filter(r => /OrConstraintComponent/.test(r)).length, 2, `no enum is held: ${results.join()}`);
     assert.equal(new Set(results.map(r => r.split('|')[0])).size, 1, 'one record is named');
   });
 });

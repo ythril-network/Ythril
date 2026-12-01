@@ -34,7 +34,7 @@
  *
  * Pure apart from the writer's own counters.
  */
-import { isDirectional, languageKeyOf, type BlankTerm, type EdgeDetails, type IriTerm, type LiteralTerm, type Quad, type Term } from './literals.js';
+import { isDirectional, isWritableTag, languageKeyOf, splitDirection, type BlankTerm, type EdgeDetails, type IriTerm, type LiteralTerm, type Quad, type Term } from './literals.js';
 import { isWritableIri } from '@ythril-network/schema/internal';
 import { STANDARD_PREFIXES } from './ythril-vocabulary.js';
 
@@ -109,6 +109,8 @@ const RDF_NIL = RDF_NS.concat('nil');
 
 /** The most characters of a refused IRI a refusal repeats. */
 const IRI_SHOWN = 200;
+/** The most characters of a refused language tag a refusal repeats. */
+const TAG_SHOWN = 40;
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const SAFE_LOCAL = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 const SAFE_PREFIX = /^[A-Za-z][A-Za-z0-9_-]*$/;
@@ -266,6 +268,9 @@ class Writer implements RdfWriter {
    */
   private languageOf(t: LiteralTerm): string | undefined {
     if (!t.language) return undefined;
+    // A tag is printed after `@` as it is, so one that holds a quote, a space or a line break would end the literal and write the rest as
+    // statements of the document: the writer prints no tag that is not a well-formed language tag.
+    if (!isWritableTag(t.language)) throw new RdfWriteError(`not a writable language tag: ${JSON.stringify(t.language.length > TAG_SHOWN ? `${t.language.slice(0, TAG_SHOWN)}...` : t.language)}`);
     if (isDirectional(t.language) && !this.directional) {
       throw new RdfWriteError('a literal with a base direction is RDF 1.2: open the writer with directional, which announces the version');
     }
@@ -370,8 +375,8 @@ class Writer implements RdfWriter {
         const language = this.languageOf(t);
         if (language !== undefined) {
           // JSON-LD 1.1 keeps the direction apart from the language (`@direction`, `ltr` or `rtl`).
-          const [, lang, direction] = /^(.*?)(?:--(ltr|rtl))?$/i.exec(language) ?? [];
-          return direction === undefined ? { '@value': value, '@language': language } : { '@value': value, '@language': lang, '@direction': direction.toLowerCase() };
+          const { language: lang, direction } = splitDirection(language);
+          return direction === undefined ? { '@value': value, '@language': language } : { '@value': value, '@language': lang, '@direction': direction };
         }
         return t.datatype === undefined ? { '@value': value } : { '@value': value, '@type': this.jsonIri(t.datatype) };
       }

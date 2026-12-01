@@ -12,23 +12,19 @@ import datasetFactory from '@rdfjs/dataset';
 import SHACLValidator from 'rdf-validate-shacl';
 
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
-const { namedNode, literal, blankNode, quad } = DataFactory;
+const { namedNode, blankNode, quad } = DataFactory;
+const { toRdfJsTerm } = await import('../../server/dist/rdf/rdf-js-terms.js');
 
-/** The RDF/JS quads of model `quads` (lists unrolled into their chains; a literal's direction split off its tag). */
+/** The RDF/JS quads of model `quads` (lists unrolled into their chains; a literal's direction split off its tag, by the server's own conversion). */
 export function rdfJsQuads(quads) {
   const out = [];
   let lists = 0;
   const term = (t) => {
     switch (t.kind) {
-      case 'iri': return namedNode(t.value);
+      // A blank node keeps an id of its own beside the list nodes below; every other term is converted as the engine's and the quad source's are.
       case 'blank': return blankNode(`m${t.id}`);
-      case 'literal': {
-        if (t.language !== undefined) {
-          const [language, direction] = t.language.split('--');
-          return literal(t.value, direction ? { language, direction } : language);
-        }
-        return t.datatype === undefined ? literal(t.value) : literal(t.value, namedNode(t.datatype));
-      }
+      case 'iri':
+      case 'literal': return toRdfJsTerm(t);
       case 'list': {
         if (t.items.length === 0) return namedNode(`${RDF}nil`);
         const nodes = t.items.map(() => blankNode(`list${lists++}`));

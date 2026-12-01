@@ -83,6 +83,12 @@ async function plan(text) {
 const reasonCodes = (out) => out.reasons.map(r => r.code);
 
 describe('a SPARQL Update over a marked record', () => {
+  it('n3 splits the direction the record form keeps in its tag, and the one conversion joins it again', () => {
+    const t = rdfJs.toRdfJsTerm({ kind: 'literal', value: 'kursi', language: 'ar--rtl' });
+    assert.equal(t.language, 'ar');
+    assert.equal(t.direction, 'rtl');
+    assert.equal(rdfJs.fromRdfJsTerm(t).language, 'ar--rtl');
+  });
   it('modelQuad keeps the direction of a literal the change set holds', async () => {
     const x = quad(namedNode(at('p2')), namedNode(LABEL), literal('kursi', { language: 'ar', direction: 'rtl' }));
     assert.equal(planMod.modelQuad(x).object.language, 'ar--rtl');

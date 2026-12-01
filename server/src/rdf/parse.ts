@@ -46,7 +46,7 @@ import { createGunzip } from 'node:zlib';
 import { Parser as N3Parser, DataFactory as N3Factory } from 'n3';
 import { JsonLdParser } from 'jsonld-streaming-parser';
 import type { BlankTerm, IriTerm, LiteralTerm, Quad, Term, TripleTerm } from './literals.js';
-import { xsd } from './literals.js';
+import { splitDirection, xsd } from './literals.js';
 import { RDF_FORMATS, type RdfFormat } from './serialize.js';
 import { yieldToEventLoop } from '../util/yield-to-event-loop.js';
 import { DEFAULT_IMPORT_BODY_MAX_BYTES } from '../config/body-limits.js';
@@ -351,9 +351,9 @@ class Terms {
       if (raw.language.length > this.bounds.maxTokenChars) throw overBound('maxTokenChars', this.bounds.maxTokenChars, 'a language tag', this.place());
       // A direction needs a non-empty language tag (RDF 1.2 Concepts): JSON-LD's `@direction` with no `@language` reached here as the tag
       // `--ltr` beside the direction `ltr`, and was read as `--ltr--ltr` (Q-1000). Its language is the tag without a direction it holds.
-      const held = /--(ltr|rtl)$/i.exec(raw.language);
-      const language = held ? raw.language.slice(0, held.index) : raw.language;
-      const direction = raw.direction || held?.[1];
+      const held = splitDirection(raw.language);
+      const language = held.language;
+      const direction = raw.direction || held.direction;
       if (language !== '') return { kind: 'literal', value: raw.value, language: direction ? `${language}--${direction.toLowerCase()}` : language };
       return { kind: 'literal', value: raw.value };
     }

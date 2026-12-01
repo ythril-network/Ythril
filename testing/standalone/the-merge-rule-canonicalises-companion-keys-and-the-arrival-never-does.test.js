@@ -13,7 +13,8 @@
  *
  * The lint half: no file under `server/src/sync/` or `server/src/api/sync/` imports `merge-fields`, nor any export that merges through it (derived
  * from the tree, `recordAfterUpsert` among them), by static, re-export, namespace or dynamic import (an arrival stores what the sender sent), and no file under
- * `server/src/` but `merge-fields.ts` calls `companionKey` (the one writer of a stored key). Proven on planted copies below.
+ * `server/src/` but `merge-fields.ts` and the files of `COMPANION_KEY_CALLERS` (each with its reason) call `companionKey` (the one writer of a
+ * key's spelling). Proven on planted copies below.
  *
  * Run: node --test testing/standalone/the-merge-rule-canonicalises-companion-keys-and-the-arrival-never-does.test.js   (needs a server build)
  */
@@ -110,6 +111,14 @@ function canonicalisingNames(sources) {
   return names;
 }
 
+/**
+ * The files besides the merge rule that call `companionKey`, each with its reason: a caller that names a stated key BEFORE the merge, as a write
+ * body does, with the schema package's one spelling (never a second one of its own). The merge rule still stores the key.
+ */
+const COMPANION_KEY_CALLERS = {
+  'server/src/rdf/marked-statements.ts': 'the RDF import names the key of each tagged or UCUM statement a file states (label@de, weight@unit) as a write body names it; mergeProperties (convergedProperties) then lays the stated keys over the stored ones',
+};
+
 let SOURCES;
 const sourcesOfTree = () => (SOURCES ??= tracked().map(file => ({ file, text: readFileSync(resolve(ROOT, file), 'utf8') })));
 let CANONICALISING;
@@ -146,9 +155,20 @@ function breaks(file, text, canonical = canonicalising()) {
       else for (const n of names) if (canonical.has(n)) out.push(`${file} imports ${n}, which canonicalises a key`);
     }
   }
-  if (file.startsWith('server/src/') && file !== 'server/src/brain/merge-fields.ts' && /(?<![\w$.])companionKey\s*\(/.test(src)) out.push(`${file} calls companionKey`);
+  const mayName = file === 'server/src/brain/merge-fields.ts' || Object.hasOwn(COMPANION_KEY_CALLERS, file);
+  if (file.startsWith('server/src/') && !mayName && /(?<![\w$.])companionKey\s*\(/.test(src)) out.push(`${file} calls companionKey`);
   return out;
 }
+
+describe('the callers of companionKey besides the merge rule', () => {
+  it('each is a tracked file that still calls it, with a reason', () => {
+    for (const [file, reason] of Object.entries(COMPANION_KEY_CALLERS)) {
+      assert.ok(reason.length > 40, `${file}: no reason`);
+      const text = sourcesOfTree().find(x => x.file === file)?.text;
+      assert.ok(text !== undefined && /(?<![\w$.])companionKey\s*\(/.test(stripComments(text)), `${file} calls companionKey no more: remove the entry`);
+    }
+  });
+});
 
 describe('the arrival never rewrites a key: the lint', () => {
   it('holds over server/src', () => {
@@ -180,6 +200,8 @@ describe('the arrival never rewrites a key: the lint', () => {
   it('finds a planted sync import and a planted companionKey call, and not a comment naming them', () => {
     assert.deepEqual(breaks('server/src/sync/x.ts', "import { mergeProperties } from '../brain/merge-fields.js';"), ['server/src/sync/x.ts imports merge-fields']);
     assert.deepEqual(breaks('server/src/brain/x.ts', 'const k = companionKey(p, tag);'), ['server/src/brain/x.ts calls companionKey']);
+    assert.deepEqual(breaks('server/src/rdf/quads-to-ops.ts', 'const k = companionKey(p, tag);'), ['server/src/rdf/quads-to-ops.ts calls companionKey']);
+    assert.deepEqual(breaks('server/src/rdf/marked-statements.ts', 'const k = companionKey(p, tag);'), [], 'the import\'s reader of stated keys is the one listed caller');
     assert.deepEqual(breaks('server/src/sync/x.ts', "// import from '../brain/merge-fields.js'; companionKey(p, t)"), []);
     // The routes that take a peer's documents are the arrival too (bundle-389 review: the lint read `server/src/sync/` only).
     assert.deepEqual(breaks('server/src/api/sync/x.ts', "import { mergeProperties } from '../../brain/merge-fields.js';"), ['server/src/api/sync/x.ts imports merge-fields']);

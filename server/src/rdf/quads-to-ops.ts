@@ -35,7 +35,7 @@
  * ({@link tripletsOfGroup} over every group). The module reads no store, makes no request and holds no state.
  */
 import { companionOf, type SpaceMeta } from '@ythril-network/schema';
-import { markedTypeSchemaOf, markOf, readMarked, readUnmarked, shapeOfValue, usualUnitOverStoredUnit, type MarkedEntry, type MarkReaders } from './marked-statements.js';
+import { convergedProperties, markOf, readMarked, readUnmarked, shapeOfValue, type MarkedEntry, type MarkedTypeSchema, type MarkReaders } from './marked-statements.js';
 import { isRefKind, type RefKind } from '../config/types-knowledge.js';
 import { IMPORT_REASONS, NOT_TAKEN, reasonOutcome, type ImportMode, type ImportReasonCode, type NotTakenCode } from './import-reasons.js';
 import { CDT_UCUM, stdIri, temporalKind, type BlankTerm, type IriTerm, type LiteralTerm, type Quad, type Term } from './literals.js';
@@ -44,7 +44,7 @@ import { recordOfAddress, termOfIri, type AddressNames } from './term-reverse.js
 import { ythrilIri } from './ythril-vocabulary.js';
 import { MAX_SOURCE_ADDRESSES, OWL_SAME_AS, storedSourceAddresses, unionOfAddresses } from './source-address-values.js';
 import { readSourceAddresses } from './source-address-statements.js';
-import { declaredTypeOf } from './literals.js';
+import { declaredTypeOf, typeSchemaOf } from './literals.js';
 import { localPart } from './schema-from-rdf-drafts.js';
 
 /** The record kinds an import writes. A file is never imported (its bytes are not in RDF). */
@@ -550,7 +550,7 @@ function readFields(
   const tags: string[] = [];
   const recurrence: Recurrence = {};
   const sameAs: string[] = [];
-  const typeSchema = typeof type === 'string' ? markedTypeSchemaOf(ctx.meta, kind, type) : undefined;
+  const typeSchema = typeof type === 'string' ? typeSchemaOf(ctx.meta, kind, type) as MarkedTypeSchema | undefined : undefined;
   const readers: MarkReaders = { isPlain, numberOf: l => numberOf(l, false), readRest: (prop, qs) => readValues(L, qs, declaredTarget(ctx.meta, kind, type ?? null, prop), false, true)[0] };
   /** The statements of each marked property (by its name), its own predicate's and its old-form companions' (Q-1001, design Q8). */
   const marked = new Map<string, MarkedEntry[]>();
@@ -601,7 +601,7 @@ function standingOfSources(kind: OpKind, subject: Subject, foreign: boolean, ctx
   const doc = subject.address?.of === 'space' ? ctx.stored.get(recordKey(kind, subject.address.id))?.doc : undefined;
   const stored = storedSourceAddresses(doc);
   const own = foreign && subject.term.kind === 'iri' && ctx.sourceAddressRefusal?.(subject.key) === null && !stored.includes(subject.key) ? 1 : 0;
-  // The id the subject's record has (`finish`'s own rule): the stored one it converges onto, else the id minted for it.
+  // The id the subject's record has (`finishRecordOp`'s own rule): the stored one it converges onto, else the id minted for it.
   const self = doc !== undefined && subject.address?.of === 'space' ? subject.address.id : ctx.minted.get(subject.key)?.id;
   return { stored, room: Math.max(0, MAX_SOURCE_ADDRESSES - stored.length - own), self };
 }
@@ -654,7 +654,7 @@ function nameByAddress(kind: OpKind, subject: Subject, data: readonly Quad[], fi
 }
 
 /** The operation of a record: insert under the minted id, or converge onto the stored one with every unstated field as stored. */
-function finish(kind: OpKind, subject: Subject, graph: string | null, read: { fields: Record<string, unknown>; properties: Properties; tags: string[] }, links: Links, ctx: QuadsToOpsContext): RecordOp {
+function finishRecordOp(kind: OpKind, subject: Subject, graph: string | null, read: { fields: Record<string, unknown>; properties: Properties; tags: string[] }, links: Links, ctx: QuadsToOpsContext): RecordOp {
   const storedKey = subject.address?.of === 'space' ? recordKey(kind, subject.address.id) : null;
   const stored = storedKey === null ? undefined : ctx.stored.get(storedKey);
   let id: string;
@@ -668,9 +668,8 @@ function finish(kind: OpKind, subject: Subject, graph: string | null, read: { fi
     for (const f of WRITABLE[kind]) if (!(f in fields) && doc[f] !== undefined && doc[f] !== null) fields[f] = doc[f];
     if (kind === 'chrono' && isBag(doc['recurrence'])) fields['recurrence'] = { ...doc['recurrence'], ...(isBag(fields['recurrence']) ? fields['recurrence'] : {}) };
     tags = sortedUnion(Array.isArray(doc['tags']) ? doc['tags'] : [], read.tags);
-    properties = { ...(isBag(doc['properties']) ? doc['properties'] as Properties : {}), ...read.properties };
     const typeName = kind === 'edge' ? fields['label'] : fields['type'];
-    usualUnitOverStoredUnit(typeof typeName === 'string' ? markedTypeSchemaOf(ctx.meta, kind, typeName) : undefined, read.properties, properties);
+    properties = convergedProperties(typeof typeName === 'string' ? typeSchemaOf(ctx.meta, kind, typeName) as MarkedTypeSchema | undefined : undefined, isBag(doc['properties']) ? doc['properties'] as Properties : {}, read.properties);
     for (const [k, ids] of Object.entries(stored.links ?? {})) if (isRefKind(k) && ids && ids.length > 0) allLinks[k] = [...ids];
   } else {
     const minted = ctx.minted.get(subject.key);
@@ -732,7 +731,7 @@ function edgeOp(L: Ledger, subject: Subject, graph: string | null, classLabel: s
   const foreign = subject.term.kind === 'iri' && (subject.address === null || subject.address.of === 'source');
   const read = readFields(L, 'edge', label, L.open(quads), ctx, standingOfSources('edge', subject, foreign, ctx));
   read.fields = { ...read.fields, from: from.ref.id, fromKind: from.ref.kind, to: to.ref.id, toKind: to.ref.kind, label };
-  const finished = finish('edge', subject, graph, read, {}, ctx);
+  const finished = finishRecordOp('edge', subject, graph, read, {}, ctx);
   const sources = sourceAddressesOf(finished, subject, foreign, read.sameAs, ctx);
   return sources === undefined ? finished : { ...finished, sourceAddresses: sources };
 }
@@ -855,10 +854,10 @@ function translate(L: Ledger, group: readonly Quad[], key: string, graph: string
   else if (type !== undefined && type !== null) read.fields['type'] = type;
   const ownRef = (op: RecordOp): End => ({ ref: { kind, id: op.id } });
   // The record's id is known before its relations are read: a converge's stored id, or the id minted for its address.
-  const probe = finish(kind, subject, graph, { fields: {}, properties: {}, tags: [] }, {}, ctx);
+  const probe = finishRecordOp(kind, subject, graph, { fields: {}, properties: {}, tags: [] }, {}, ctx);
   const nameless = probe.op === 'insert' && !nameByAddress(kind, subject, data, read.fields);
   const rel = relations(L, ownRef(probe), kind, graph, edgeQuads, linkQuads, ctx);
-  const finished = finish(kind, subject, graph, read, rel.links, ctx);
+  const finished = finishRecordOp(kind, subject, graph, read, rel.links, ctx);
   const sources = sourceAddressesOf(finished, subject, foreign, read.sameAs, ctx);
   const op: RecordOp = sources === undefined ? finished : { ...finished, sourceAddresses: sources };
   return [nameless ? { ...op, addressGivesNoName: true } : op, ...rel.ops];

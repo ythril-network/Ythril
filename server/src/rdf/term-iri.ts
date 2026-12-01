@@ -25,7 +25,7 @@
 import { KNOWLEDGE_TYPES, RESERVED_PREFIXES, iriFragment, iriSegment, type KnowledgeType, type SpaceMeta } from '@ythril-network/schema';
 import { isDeepStrictEqual } from 'node:util';
 import { RDF_RESERVED_PREDICATES, STANDARD_PREFIXES, YTHRIL_NS } from './ythril-vocabulary.js';
-import { CDT_NS } from './literals.js';
+import { CDT_NS, typeSchemaOf, typeSchemasOf } from './literals.js';
 
 /** Thrown when a space has RDF off: nothing of it may be named. `code` is the refusal every RDF door answers with (409). */
 export class RdfNotEnabled extends Error {
@@ -62,10 +62,7 @@ type TypeDef = { iri?: unknown; propertySchemas?: Record<string, { iri?: unknown
 
 /** The definition of `type` of `kind` in `meta`, own keys only, or undefined. */
 function typeDefOf(meta: SpaceMeta, kind: string, type: string): TypeDef | undefined {
-  const kinds = (meta.typeSchemas ?? {}) as Record<string, Record<string, unknown> | undefined>;
-  const types = Object.hasOwn(kinds, kind) ? kinds[kind] : undefined;
-  const def = types && Object.hasOwn(types, type) ? types[type] : undefined;
-  return def && typeof def === 'object' ? def as TypeDef : undefined;
+  return typeSchemaOf(meta, kind, type) as TypeDef | undefined;
 }
 
 /**
@@ -244,10 +241,8 @@ export function prefixesFor(meta: SpaceMeta, namespaces: readonly { prefix: stri
  */
 export function marksOf(meta: SpaceMeta): { languages: boolean; quantity: boolean } {
   const out = { languages: false, quantity: false };
-  const kinds = (meta.typeSchemas ?? {}) as Record<string, Record<string, unknown> | undefined>;
   for (const kind of KNOWLEDGE_TYPES) {
-    const map = Object.hasOwn(kinds, kind) ? kinds[kind] ?? {} : {};
-    for (const raw of Object.values(map)) {
+    for (const raw of Object.values(typeSchemasOf(meta, kind))) {
       const props = raw && typeof raw === 'object' ? (raw as TypeDef).propertySchemas ?? {} : {};
       for (const def of Object.values(props)) {
         const kindOfMark = (def as { carries?: { kind?: unknown } } | undefined)?.carries?.kind;

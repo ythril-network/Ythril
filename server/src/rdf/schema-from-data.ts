@@ -28,8 +28,9 @@
  *
  * Two passes over the sorted spool, read again for each ({@link gatherClasses}, then {@link inferFromData}'s second pass), at the door.
  */
-import { TypeSchemaZ, UCUM_CODE_MAX, readLanguageTag, readUcum, type KnowledgeType } from '@ythril-network/schema';
+import { TypeSchemaZ, readLanguageTag, readUcum, ucumComparable, type KnowledgeType } from '@ythril-network/schema';
 import type { Quad, Term } from './literals.js';
+import { echoAgrees, ucumValueOf } from './marked-statements.js';
 import type { RecordKind } from './term-iri.js';
 import { recordOfAddress, termOfIri, type AddressNames } from './term-reverse.js';
 import { digestOfKey } from './import-count.js';
@@ -159,11 +160,28 @@ function slotOf(object: Term, category: ReturnType<typeof literalCategory>): str
   return category === 'quantity' ? 'ucum' : 'value';
 }
 
-/** The unit code of a `cdt:ucum` literal when the converter reads it, else `null` (design D2 item 4: a column is marked by the first code read). */
-function ucumCodeOf(object: Term): string | null {
-  if (object.kind !== 'literal') return null;
-  const code = /\s(\S+)\s*$/.exec(object.value)?.[1];
-  return code === undefined || code.length > UCUM_CODE_MAX || 'refused' in readUcum(code) ? null : code;
+/** A subject's `cdt:ucum` value and the number it states beside it: the echo of the value in the file's usual unit. */
+interface Echo { value: number; code: string; n: number }
+/** What one predicate's column says about a quantity: how many of each literal, the unit codes the converter reads (in read order) and some echoes. */
+interface QuantityMarks { tagged: number; ucum: number; codes: string[]; echoes: Echo[] }
+/** The most distinct unit codes and the most echoes one column keeps: the usual unit is settled from these, so a column of thousands holds no more than this. */
+const MARK_SAMPLES_MAX = 16;
+/** The SI prefixes a usual unit may be a scaling of a code read by (`g` and an echo of 0.6 for 600 gives `kg`), in the order they are tried. */
+const UNIT_PREFIXES: readonly string[] = Object.freeze(['k', 'h', 'da', 'M', 'G', 'T', 'm', 'c', 'd', 'u', 'n', 'p']);
+
+/**
+ * The usual unit of a column of `cdt:ucum` values (design D2 item 4, review of afe7834ce finding 2): the unit the file's echo is in, which is
+ * the first code the converter reads (or that code scaled by an SI prefix, or without its own) whose conversion of every echoed value gives the
+ * number beside it; with no echo, or none that agrees, the first code read. `null` when no code is read. A Ythril export states each value in its
+ * stored unit beside its decimal in the usual unit, so the first code read is the usual unit only when the first record happened to store it.
+ */
+function usualUnitOf(marks: QuantityMarks): string | null {
+  const first = marks.codes[0] ?? null;
+  if (first === null || marks.echoes.length === 0) return first;
+  const scaled = marks.codes.flatMap(c => [...UNIT_PREFIXES.map(p => p.concat(c)), ...(c.length > 1 ? [c.slice(1)] : [])]);
+  const holds = (unit: string): boolean => !('refused' in readUcum(unit))
+    && marks.echoes.every(e => ucumComparable(e.code, unit) === true && echoAgrees(e.value, e.code, e.n, unit));
+  return [...marks.codes, ...scaled].find(holds) ?? first;
 }
 
 /** The subject a group states records of, read as the translation reads it: a typed address, never a blank node or an edge's reifier. */
@@ -395,8 +413,8 @@ interface InferState {
   /** Per predicate, per type (by {@link nameKey}): what the subjects state. */
   pairs: Map<string, Map<string, PairStats>>;
   columns: Map<string, Record<Category, number>>;
-  /** Per predicate: its tagged literals, its `cdt:ucum` literals and the first unit code the converter reads (Q-1001). */
-  marks: Map<string, { tagged: number; ucum: number; unit: string | null | undefined }>;
+  /** Per predicate: its tagged literals, its `cdt:ucum` literals, the unit codes the converter reads (in read order) and the echoes its subjects state (Q-1001). */
+  marks: Map<string, QuantityMarks>;
   nodesOf: Map<string, number>;
   /** The (kind, type, predicate) pairs the translation leaves out of the data. */
   leaveOut: string[];
@@ -529,8 +547,10 @@ async function tallyPairs(st: InferState): Promise<InferResult | null> {
       // A subject states one value per slot (Q-1001): one plain, one per language, one `cdt:ucum` value and its number; only a slot
       // stated twice makes the subject multi-valued, so three languages of one label are not.
       const slots = new Map<string, number>();
-      const marks = st.marks.get(p) ?? { tagged: 0, ucum: 0, unit: undefined };
+      const marks = st.marks.get(p) ?? { tagged: 0, ucum: 0, codes: [], echoes: [] };
       st.marks.set(p, marks);
+      const ucumReads: Array<{ value: number; code: string }> = [];
+      const numbers: number[] = [];
       for (const q of qs) {
         const category = literalCategory(q.object);
         if (category !== 'node') {
@@ -539,8 +559,12 @@ async function tallyPairs(st: InferState): Promise<InferResult | null> {
           if (slot.startsWith('lang:')) marks.tagged += 1;
           if (category === 'quantity') {
             marks.ucum += 1;
-            if (!marks.unit) marks.unit = ucumCodeOf(q.object);
-          }
+            const read = ucumValueOf(q.object);
+            if (read !== null) {
+              ucumReads.push(read);
+              if (!marks.codes.includes(read.code) && marks.codes.length < MARK_SAMPLES_MAX) marks.codes.push(read.code);
+            }
+          } else if (category === 'number' && q.object.kind === 'literal') numbers.push(Number(q.object.value.trim()));
           literals += 1;
           column[category === 'quantity' ? 'number' : category] += 1;
           continue;
@@ -553,6 +577,7 @@ async function tallyPairs(st: InferState): Promise<InferResult | null> {
         if (classes.subjects.has(digestOfKey(q.object.value))) { stats.open.add('end-untyped'); continue; }
         stats.open.add(recordOfAddress(q.object.value, groupNames).answer === 'record' ? 'end-stored' : 'end-not-described');
       }
+      if (ucumReads.length === 1 && numbers.length === 1 && marks.echoes.length < MARK_SAMPLES_MAX) marks.echoes.push({ ...ucumReads[0]!, n: numbers[0]! });
       stats.literals += literals;
       stats.nodes += nodes;
       if ([...slots.values()].some(n => n > 1)) stats.multi += 1;
@@ -661,7 +686,8 @@ function inferProperties(st: InferState, c: PredicateCase): void {
   // languages (Q-1001). A unit column with no code the converter reads is no quantity, and nothing of it is inferred.
   const quantity = (marks?.ucum ?? 0) > 0;
   const datatype = (quantity ? 'number' : typeof storedType === 'string' ? storedType : majority) as Datatype;
-  const carries = quantity && marks?.unit ? { kind: 'quantity' as const, unit: marks.unit } : (marks?.tagged ?? 0) > 0 && datatype === 'string' ? { kind: 'languages' as const } : undefined;
+  const unit = marks === undefined ? null : usualUnitOf(marks);
+  const carries = quantity && unit !== null ? { kind: 'quantity' as const, unit } : (marks?.tagged ?? 0) > 0 && datatype === 'string' ? { kind: 'languages' as const } : undefined;
   for (const s of [...perType.values()].sort((a, b) => byCodeUnit(a.type, b.type))) {
     const confidence = share(s.subjects, typeSubjects.get(nameKey(s.kind, s.type)) ?? 0);
     const pairNot = (why: string): void => {
