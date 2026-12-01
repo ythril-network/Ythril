@@ -118,6 +118,11 @@ export interface QuadsToOpsContext {
   /** The subjects whose address cannot be resolved to one record (two holders, or a holder of another kind), by key: answered whole by the code. */
   clashes?: Pick<ReadonlyMap<string, { code: 'source-address-held-twice' | 'contradicting-kind'; records: readonly string[] }>, 'get'>;
   /**
+   * The run's claims on the source addresses no record holds yet (`SourceResolution.claim`, `rdf/import-sources.ts`): asked of every new address a subject
+   * states, it answers the record that claimed the address first, so two subjects of one run never both keep one fresh address. Absent: no claim is kept.
+   */
+  claims?: { claim(address: string, record: string): string | undefined };
+  /**
    * Why a source address is not kept (`sourceAddressRefusal` of `rdf/source-address.ts`), or null when it is. Absent: the translation keeps no
    * source address and states no `owl:sameAs` (a caller that has not asked for them).
    */
@@ -557,6 +562,9 @@ function readFields(
         if (clash !== undefined || (other !== undefined && other.id !== sources.self)) { L.reason('source-address-held-twice', [q], false, clash?.records ?? [other!.id]); continue; }
         const isNew = !sources.stored.includes(q.object.value) && !sameAs.includes(q.object.value);
         if (isNew && sameAs.filter(a => !sources.stored.includes(a)).length >= sources.room) { L.reason('source-addresses-over-bound', [q]); continue; }
+        // An address nobody holds yet is claimed for this record by the run: a second subject stating it is the second holder it would make.
+        const rival = isNew && sources.self !== undefined ? ctx.claims?.claim(q.object.value, sources.self) : undefined;
+        if (rival !== undefined) { L.reason('source-address-held-twice', [q], false, [rival, sources.self!]); continue; }
         L.take(q);
         sameAs.push(q.object.value);
       }
@@ -607,12 +615,9 @@ function sourceAddressesOf(op: RecordOp, subject: Subject, foreign: boolean, sta
   if (ctx.sourceAddressRefusal === undefined) return undefined;
   const storedDoc = op.op === 'converge' ? ctx.stored.get(recordKey(op.kind, op.id))?.doc : undefined;
   const stored = storedSourceAddresses(storedDoc);
-  const own: string[] = [];
-  if (foreign && subject.term.kind === 'iri') {
-    // A subject under another space's base here (that space's own export) is that record's identity there: not kept, and no reason, for the
-    // file stated no source address. An `owl:sameAs` naming such an address is a statement, and is answered (`readFields`).
-    if (ctx.sourceAddressRefusal(subject.key) === null) own.push(subject.key);
-  }
+  // A subject under another space's base here (that space's own export) is that record's identity there: not kept, and no reason, for the
+  // file stated no source address. An `owl:sameAs` naming such an address is a statement, and is answered (`readFields`).
+  const own = foreign && subject.term.kind === 'iri' && ctx.sourceAddressRefusal(subject.key) === null ? [subject.key] : [];
   // The stated values were held to the room by `readFields` (a further one is answered `source-addresses-over-bound`); the subject's own address
   // takes a place only while one is free, as `sourceRoom` counted it.
   const all = unionOfAddresses(stored, stored.length < MAX_SOURCE_ADDRESSES ? own : [], stated);

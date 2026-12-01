@@ -587,7 +587,7 @@ export async function writeArrivals(
     const stamps = defaults.get(d._id) ?? ({} as Doc);
     if (family === 'files') return fileMetaUpdate(d, { defaults: stamps, restore, suppressed: quiet, deliveredBy: opts.deliveredBy ?? '', landing });
     // A replicated field a copy from the release before it lacks keeps its stored value (absent is not empty, `ABSENT_KEEPS_STORED`); a restore
-    // replaces whole, as it always has.
+    // replaces whole, as it always has. A copy that STATES the field lands over a stored copy lacking it as its value (the fill, planned in `upsert-plan.ts`).
     const carried = restore ? carriedFields({ restore, suppressed: quiet }) : new Set([...carriedFields({ restore, suppressed: quiet }), ...ABSENT_KEEPS_STORED]);
     // A write guard (`_functionalGuard`, an edge's) crosses only while `from` and `label` are the stored ones: carry-if-unchanged.
     const guarded = new Set([...carried].filter(f => WRITE_GUARD_FIELDS.has(f)));

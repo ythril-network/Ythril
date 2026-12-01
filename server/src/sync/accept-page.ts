@@ -162,7 +162,7 @@ export async function acceptArrivingPage(
     // ── 2-3. plan and write, family by family ────────────────────────────────────────────────────────────────
     const forks: Array<{ key: PayloadKey; index: number; doc: Arrived }> = [];
     /** The parent swaps (Q-324): arriving copies that won the tie at an equal seq, written AFTER the fork each one made of the copy it displaces. */
-    const swaps: Array<{ key: PayloadKey; index: number; doc: Arrived; stored: Readonly<Record<string, unknown>>; loserForkId: string }> = [];
+    const swaps: Array<{ key: PayloadKey; index: number; doc: Arrived; stored: Readonly<Record<string, unknown>>; loserForkId: string | undefined }> = [];
     const landed: Array<{ key: PayloadKey; index: number; doc: Arrived }> = [];
     // What each family's documents carried against the space's schema, looked at BEFORE they were written (the copy they replace is gone
     // afterwards), and what it came to for the ones that landed (`sync/arrival-recording.ts`).
@@ -345,7 +345,7 @@ export async function acceptArrivingPage(
           // The divergent copy's own createdAt and updatedAt, never "now" — see step 5 of the module docblock.
           // The fork a STORED copy became keeps whoever delivered that copy (Q-324): stamped with this page's deliverer it would never be offered back to
           // the peer that displaced it, which has not seen the text.
-          const delivered = new Map(swaps.map(s => [s.loserForkId, String(s.stored['deliveredBy'] ?? '')]));
+          const delivered = new Map(swaps.flatMap(s => (s.loserForkId === undefined ? [] : [[s.loserForkId, String(s.stored['deliveredBy'] ?? '')] as const])));
           forkOut = await writePage(spaceId, family, live.map(({ f, version }) => ({ ...f.doc, seq: version })),
             { from: peer, deliveredBy, deferEnqueue: true, deliveredByOf: delivered });
         }
@@ -368,7 +368,7 @@ export async function acceptArrivingPage(
     try {
       const forkFailed = await writeForks(forks);
       // The parent swaps, AFTER every fork (Q-324): a swap whose loser fork did not land is not made, so the displaced text is never stored nowhere.
-      const refusedSwaps = await landSwaps(spaceId, swaps.filter(s => !forkFailed.has(`${s.key}:${s.loserForkId}`)), results, landed, record, watches, { peer, deliveredBy });
+      const refusedSwaps = await landSwaps(spaceId, swaps.filter(s => s.loserForkId === undefined || !forkFailed.has(`${s.key}:${s.loserForkId}`)), results, landed, record, watches, { peer, deliveredBy });
       // A swap the store could not take for a reason of the record (a unique index another record holds, a body moved meanwhile) keeps today's outcome:
       // the arriving copy is kept as a fork under the id ITS body derives, so both texts are stored. Named once per page below.
       if (refusedSwaps.length > 0) await writeForks(refusedSwaps);
@@ -440,7 +440,7 @@ async function forkDiverged(
   { door, deliveredBy }: { door: ArrivalDoor; deliveredBy: string | undefined },
 ): Promise<{
   forks: Array<{ key: PayloadKey; index: number; doc: Arrived }>;
-  swaps: Array<{ key: PayloadKey; index: number; doc: Arrived; stored: Readonly<Record<string, unknown>>; loserForkId: string }>;
+  swaps: Array<{ key: PayloadKey; index: number; doc: Arrived; stored: Readonly<Record<string, unknown>>; loserForkId: string | undefined }>;
   fileSwaps: FileSwap[];
 }> {
   const docs = diverged.map(d => d.doc);

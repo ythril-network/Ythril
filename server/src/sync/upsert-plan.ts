@@ -42,7 +42,7 @@ import { authorRef } from '../config/author.js';
 import type { BrainCollection, RefKind } from '../config/types-knowledge.js';
 import type { ResolvedElsewhereEntry } from './resolved-elsewhere.js';
 import { isNewerCopy, supersededVia, tombstoneGoverns, heldTombstoneRefuses } from './held-tombstone-rules.js';
-import { authoredContentHash, bodiesDiffer, tieHashes, BodyNotRead, BODY_FIELDS_OF, type AuthoredContent } from './authored-content.js';
+import { authoredContentHash, bodiesDiffer, tieHashes, fillsAbsentKeptKey, BodyNotRead, BODY_FIELDS_OF, type AuthoredContent } from './authored-content.js';
 
 /** The minimum shape this module needs: everything sync replicates carries an id and a seq. */
 export interface Replicable {
@@ -314,8 +314,11 @@ export interface ArrivalPlan<T extends ArrivalDoc> {
    * the parent slot. Each names the stored row it replaces (`stored`, the swap guard's input) and the id the loser became a fork under; that fork row is in
    * `forks` (unless it is already stored) and is written FIRST, so a failed parent write leaves both texts stored and never one text stored nowhere.
    * Never in `accepts`: that list is written before any fork, and a swap is written after it.
+   *
+   * A FILL (`fillsAbsentKeptKey`, Q-967) is a swap with no `loserForkId`: the arriving copy states a field the stored copy of the same version lacks, and
+   * nothing is displaced, so no fork is made and none is waited for.
    */
-  swaps: Array<{ index: number; doc: T; stored: Readonly<Record<string, unknown>>; loserForkId: string }>;
+  swaps: Array<{ index: number; doc: T; stored: Readonly<Record<string, unknown>>; loserForkId: string | undefined }>;
   /**
    * File rows that CONVERGE: the arriving copy is the author's own, at the same seq and the same authored content, and
    * only its timestamp differs (`convergesOnAuthorStamp`).
@@ -730,7 +733,7 @@ export function planArrivals<T extends ArrivalDoc>(docs: readonly T[], input: Ar
       for (const f of plan.forks) if (f.doc._id === swap.loserForkId && f.index === swap.index) f.index = i;
       swap.doc = doc; swap.index = i;
       holdVersion(doc);
-      plan.verdicts[i] = 'forked'; plan.forkIds[i] = swap.loserForkId;
+      plan.verdicts[i] = 'forked'; plan.forkIds[i] = swap.loserForkId ?? earlierForkId;
       return true;
     }
     const list = plan.accepts.get(id)!;
@@ -920,6 +923,24 @@ export function planArrivals<T extends ArrivalDoc>(docs: readonly T[], input: Ar
         if (heldHash === undefined) throw new BodyNotRead(kind, doc._id);
         if (!arrivingWinsTie(fileContentHash(doc as Record<string, unknown>), heldHash)) { plan.verdicts[i] = 'divergenceKept'; return; }
         winFileTie(i, doc, accepted, cur, tomb, via);
+        return;
+      }
+    }
+    /*
+     * A copy of the version we hold that STATES a field an absent key does not state (`sourceAddresses`, Q-967) over a stored copy that LACKS it: the other half
+     * of "a copy lacking it never forks". It is written at the SAME seq as a swap with no loser fork (nothing is displaced: the two copies say the same but for
+     * the field), under the guard that names the stored row it read, so both members end with one body and one hash and the fill lands as any arrival does
+     * (its own position, so a member downstream of this one is served it too). Only against the STORED copy and a record, never a fork row, and not past a
+     * tombstone: the page's own earlier copy of the id is compared as before.
+     */
+    if (forking && accepted === undefined && cur !== undefined && cur.forkOf === undefined && doc.forkOf === undefined && cur.seq === doc.seq
+      && tomb === undefined && via === undefined) {
+      // A copy that states no such field fills nothing, whatever the stored row says (an empty row stands in for it); one that does needs the row it fills.
+      if (fillsAbsentKeptKey(kind, doc as Record<string, unknown>, {}) && cur.row === undefined) throw new BodyNotRead(kind, doc._id);
+      if (cur.row !== undefined && fillsAbsentKeptKey(kind, doc as Record<string, unknown>, cur.row)) {
+        plan.swaps.push({ index: i, doc, stored: cur.row, loserForkId: undefined });
+        holdVersion(doc);
+        plan.verdicts[i] = kind === 'facts' ? 'updated' : 'upserted';
         return;
       }
     }
