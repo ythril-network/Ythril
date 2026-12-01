@@ -96,8 +96,10 @@ describe('a read never starts the converted restamp', { skip }, () => {
     for (const s of [SOLO, ...MEMBERS]) {
       await save(s, `${s}-600g`, { weight: 600, 'weight@unit': 'g' });
       await save(s, `${s}-400g`, { weight: 400, 'weight@unit': 'g' });
-      await makeCurrent(s);
     }
+    // The boot door makes every configured space current, as production does; the cases below make a space owed and start passes by the doors that do.
+    await sweep.restampConvertedAtBoot();
+    for (const s of [SOLO, ...MEMBERS]) assert.ok(entry(s).convertedKey, `fixture check: the boot left ${s} current`);
   });
 
   after(async () => {
