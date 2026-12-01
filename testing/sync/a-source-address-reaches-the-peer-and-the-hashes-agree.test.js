@@ -80,7 +80,7 @@ describe('a source address reaches the peer, and the space hashes agree', () => 
       entities: [{ _id: id, spaceId: space.id, name: 'Equal seq', type: 'product', tags: [], properties: {}, author: { instanceId: authorId, instanceLabel: authorId }, createdAt: now, updatedAt: now, seq: 5, ...extra }],
     });
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.equal(r.body?.entities?.inserted, 1, `the fixture entity was not stored: ${JSON.stringify(r.body)}`);
+    assert.equal(r.body?.entities?.upserted, 1, `the fixture entity was not stored: ${JSON.stringify(r.body)}`);
   }
   const addressesOn = async (base, token, id) => (await readRecord(base, token, space.id, 'entities', id)).body?.sourceAddresses;
 
