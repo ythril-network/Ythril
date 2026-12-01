@@ -296,8 +296,9 @@ export function convertedStateOf(spaceId: string): ConvertedState {
 
 /**
  * The passes of `spaceIds` that are owed, one space at a time, each through {@link restampConvertedIfStale} so each is registered while it runs.
- * Only the spaces that owe a pass are walked (decided before any await, so the first one is registered when this returns). A store that is not
- * answering ends the walk, and the spaces it did not reach are scheduled for their retry.
+ * Only the spaces that owe a pass are walked (decided before any await, so the first one is registered when this returns). Each is a walk of its
+ * own (`backfillSpaceOnce`: bounded, one failure report per window), so one space's failure never stops the others; a store that is not answering
+ * fails each pass at once and every failed pass is retried on its own back-off, so no space is left owed with nothing scheduled.
  */
 async function restampOwedInTurn(spaceIds: readonly string[]): Promise<void> {
   const owing = spaceIds.filter((id) => {
@@ -305,11 +306,7 @@ async function restampOwedInTurn(spaceIds: readonly string[]): Promise<void> {
     return entry !== undefined && owedPass(entry) !== undefined;
   });
   for (let i = 0; i < owing.length; i++) {
-    const result = await restampConvertedIfStale(owing[i]!);
-    if (result.stop) {
-      for (const id of owing.slice(i + 1)) scheduleRetry(id);
-      return;
-    }
+    await restampConvertedIfStale(owing[i]!);
   }
 }
 
@@ -328,7 +325,7 @@ export function forgetConvertedKeys(spaceIds: readonly string[]): void {
 
 /**
  * Every configured space, one at a time, after the boot: what changed while this instance was down (a new table, a new release). Each pass is
- * bounded and isolated by its walk, and a store that is not answering ends the boot's walk (the rest are retried on their back-off).
+ * bounded and isolated by its walk, and a pass that fails (a store that is not answering included) is retried on its back-off.
  */
 export async function restampConvertedAtBoot(): Promise<void> {
   // The table is read once, here, before any space: a table that cannot load stops the boot pass with its own refusal (the boot says so once),
