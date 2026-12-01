@@ -37,7 +37,7 @@ describe('an RDF import never makes a second holder of a source address (real ro
   const product = () => `<${baseOf(S)}vocab/entity/product>`;
   const holdersOf = async (address) => (await entities().find({ sourceAddresses: address }).toArray()).map(e => e._id).sort();
   before(async () => {
-    d = await openRdfImportDoors({ suite: 'src_addr_second', spaces: [{ id: S, meta: shopMeta(S) }] });
+    d = await openRdfImportDoors({ suite: 'src_addr_second', spaces: [{ id: S, meta: shopMeta(S, { validationMode: 'strict' }) }] });
     writer = await d.mint('src-addr-second-writer', { [S]: d.row({ knowledge: 'write', schema: 'read' }) });
   });
   after(async () => { await d?.close(); });
@@ -47,12 +47,12 @@ describe('an RDF import never makes a second holder of a source address (real ro
     await holdToRecords(d, S);
   });
 
-  const reasonOf = (r) => ((r.body?.report ?? r.body)?.reasons ?? []).find(x => x.code === 'source-address-held-twice');
+  const reasonOf = (r) => ((r.body?.report ?? r.body)?.reasons ?? []).find(x => x.code === 'source-address-held-by-another');
 
   it('a new subject stating owl:sameAs of an address a stored record holds is refused, naming the holder, and nothing is written', async () => {
     const r = await d.importRest(writer.key, S, `<${Q}> a ${product()} ; <${RDFS_LABEL}> "q" ; <${OWL_SAME_AS}> <${P1}> .\n`);
     const reason = reasonOf(r);
-    assert.ok(reason, `no source-address-held-twice: ${r.status} ${r.text.slice(0, 500)}`);
+    assert.ok(reason, `no source-address-held-by-another: ${r.status} ${r.text.slice(0, 500)}`);
     assert.equal(r.status, 409);
     assert.deepEqual(reason.records, [R1], 'the refusal names the holder');
     assert.equal(await entities().countDocuments({ name: 'q' }), 0, 'the record was written');
@@ -63,7 +63,7 @@ describe('an RDF import never makes a second holder of a source address (real ro
     const file = `<${X1}> a ${product()} ; <${RDFS_LABEL}> "x1" .\n<${Y}> a ${product()} ; <${RDFS_LABEL}> "y" ; <${OWL_SAME_AS}> <${X1}> .\n`;
     const r = await d.importRest(writer.key, S, file);
     const reason = reasonOf(r);
-    assert.ok(reason, `no source-address-held-twice: ${r.status} ${r.text.slice(0, 500)}`);
+    assert.ok(reason, `no source-address-held-by-another: ${r.status} ${r.text.slice(0, 500)}`);
     assert.equal(r.status, 409);
     assert.equal(await entities().countDocuments({ name: { $in: ['x1', 'y'] } }), 0, 'a record was written');
     assert.deepEqual(await holdersOf(X1), [], 'the address is held');

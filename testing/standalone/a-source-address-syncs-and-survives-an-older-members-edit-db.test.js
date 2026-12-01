@@ -78,5 +78,8 @@ describe('a source address syncs and survives an older member\'s edit (real rout
     const m = await d.rest(writer.key, 'POST', `/api/brain/spaces/${S}/entities/${survivor}/merge/${absorbed}`, {});
     assert.ok(m.status < 300, `${m.status} ${m.text.slice(0, 300)}`);
     assert.deepEqual([...(await stored(survivor)).sourceAddresses].sort(), [P1, P2].sort(), 'the survivor holds both addresses');
+    // The answer carries what was stored (the survivor the caller reads back is the survivor the store holds).
+    const answered = m.body?.merged;
+    assert.deepEqual([...(answered?.sourceAddresses ?? [])].sort(), [P1, P2].sort(), `the merge's answer leaves the joined addresses out: ${m.text.slice(0, 300)}`);
   });
 });

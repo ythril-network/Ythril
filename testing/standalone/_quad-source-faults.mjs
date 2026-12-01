@@ -131,3 +131,24 @@ export function failCounts(makeError) {
   Collection.prototype.estimatedDocumentCount = failing;
   return () => { Object.assign(Collection.prototype, real); };
 }
+
+/**
+ * Every find whose filter `isTarget` names fails with `makeError()` when its rows are asked for (`toArray` or the first batch), whatever finds come before it:
+ * the lookup of the records that hold a source address (`rdf/source-address.ts`) is one `toArray` among the reads of a request, and a test that breaks every
+ * find cannot say which read answered the failure.
+ * @returns the function that puts the driver back.
+ */
+export function failFindsWhere(isTarget, makeError) {
+  const { FindCursor } = serverDriver();
+  const real = { toArray: FindCursor.prototype.toArray, hasNext: FindCursor.prototype.hasNext };
+  const targeted = (cursor) => isTarget(cursor.cursorFilter ?? {});
+  FindCursor.prototype.toArray = async function failingRows(...args) {
+    if (targeted(this)) throw makeError();
+    return real.toArray.apply(this, args);
+  };
+  FindCursor.prototype.hasNext = async function failingBatch(...args) {
+    if (targeted(this)) throw makeError();
+    return real.hasNext.apply(this, args);
+  };
+  return () => { Object.assign(FindCursor.prototype, real); };
+}
