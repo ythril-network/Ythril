@@ -129,22 +129,27 @@ function trustOf(spaceId: string, op: ChangedOp): PlanTrust {
 async function secondHoldersOf(
   spaceId: string, ops: ReturnType<typeof subjectChanges>['ops'], stored: ReadonlyMap<string, StoredRecord>, inserted: readonly Quad[],
 ): Promise<ReasonEntry[]> {
-  const adds = new Map<string, { kind: RecordKind; id: string }>();
+  // Every record a change set adds an address to, per address: two additions of one address in one change set make two holders as surely as a stored one.
+  const adds = new Map<string, Array<{ kind: RecordKind; id: string }>>();
   for (const o of ops) {
     if (o.op === 'delete' || o.sourceAddresses === undefined) continue;
     const had = storedSourceAddresses(stored.get(recordKey(o.kind, o.id))?.doc);
-    for (const a of o.sourceAddresses) if (!had.includes(a)) adds.set(a, { kind: o.kind, id: o.id });
+    for (const a of o.sourceAddresses) {
+      if (had.includes(a)) continue;
+      const list = adds.get(a);
+      if (list === undefined) adds.set(a, [{ kind: o.kind, id: o.id }]); else list.push({ kind: o.kind, id: o.id });
+    }
   }
   if (adds.size === 0) return [];
+  const heldBy = await holdersOf(spaceId, adds.keys());
   const out: ReasonEntry[] = [];
-  for (const [address, holders] of await holdersOf(spaceId, adds.keys())) {
-    const mine = adds.get(address)!;
-    const others = holders.filter(h => !(h.kind === mine.kind && h.id === mine.id));
-    if (others.length === 0) continue;
+  for (const [address, adders] of adds) {
+    const others = (heldBy.get(address) ?? []).filter(h => !adders.some(a => a.kind === h.kind && a.id === h.id));
+    if (others.length === 0 && adders.length <= 1) continue;
     const quads = inserted.filter(q => q.predicate.value === OWL_SAME_AS && q.object.kind === 'iri' && q.object.value === address);
     out.push({
       code: 'source-address-held-twice', message: IMPORT_REASONS['source-address-held-twice'].message, outcome: 'refused', kept: false, quads,
-      records: others.map(h => h.id),
+      records: [...(adders.length > 1 ? adders : []), ...others].map(h => h.id),
     });
   }
   return out;

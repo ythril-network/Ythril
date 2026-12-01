@@ -246,6 +246,7 @@ Merge two entities into one. The **survivor** keeps its identity (ID, name, type
 | Invalid resolution | `400` | Error |
 | The merged survivor would break a `strict` space's schema | `400` | the [standard refusal body](06a-schema-api.md#schema-validation) (`error`, `message`, `introduced`, `preExisting`, `violations`, `truncated?`) — nothing written |
 | The merge would relink more than 2500 records | `422` | `{ error, code: "merge_too_large", relinks, bound }` — nothing written, and refused **before** anything is evaluated |
+| The two entities' source addresses (from an RDF import) together pass the 8 a record keeps | `422` | `{ error, code: "source-addresses-over-bound", count, bound }` — nothing written; the addresses are never trimmed, so remove some from either entity first |
 | The store did not finish the merge in time | `503` | `{ error, retryable: true }` — retry |
 
 The same refusals answer the same statuses on every door that merges: this route, the duplicate review's

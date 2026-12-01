@@ -8,30 +8,59 @@
  * - **A record minted twice.** A subject whose address one record holds, of the subject's kind, resolves to that record (`held`).
  * - **A guess between two records.** An address two records hold, or a holder of another kind, is a clash the translation answers whole
  *   (`source-address-held-twice`, `contradicting-kind`), naming the records.
- * - **An unbounded hold.** Only subjects a record holds are kept, so the maps grow with what was imported before, never with the file.
+ * - **An uncharged hold.** The maps grow with every subject of the file that a record already holds (a re-import holds one entry per subject), so
+ *   each entry is charged to the import's one meter when it is made ({@link holdAddress}, {@link clashAddress}), beside the index entry of the same
+ *   subject; a file whose holds the room cannot take is refused as every other holder of the import is.
  */
 import type { RecordKind } from './term-iri.js';
 import { holdersOf, sourceAddressRefusal } from './source-address.js';
+import { SOURCE_ENTRY_BYTES, textBytes, type ImportMemoryMeter } from './import-memory.js';
 
 /** One record a subject or an end resolves to. */
 export interface HeldRecord { kind: RecordKind; id: string }
 
-/** What the index pass found of the file's foreign subjects. */
-export interface SourceResolution {
-  held: Map<string, HeldRecord>;
-  clashes: Map<string, { code: 'source-address-held-twice' | 'contradicting-kind'; records: string[] }>;
+/** An address the translation answers whole: its code and the stored records it names. */
+export interface SourceClash { code: 'source-address-held-twice' | 'contradicting-kind'; records: string[] }
+
+/**
+ * What the index pass found of the file's foreign subjects. The maps are private and written through {@link hold} and {@link clash} alone, which
+ * charge the import's meter first (a refusal at the room leaves nothing kept), so no caller can add an entry the room does not know of.
+ */
+export class SourceResolution {
+  readonly #held = new Map<string, HeldRecord>();
+  readonly #clashes = new Map<string, SourceClash>();
+  constructor(readonly meter: ImportMemoryMeter) {}
+
+  /** The record a subject or an end was resolved to, if any. */
+  heldBy(address: string): HeldRecord | undefined { return this.#held.get(address); }
+  /** The clash an address was answered whole by, if any. */
+  clashOf(address: string): SourceClash | undefined { return this.#clashes.get(address); }
+  /** The clashes, as the translation reads them (`QuadsToOpsContext.clashes`). */
+  get clashes(): Pick<ReadonlyMap<string, SourceClash>, 'get'> { return this.#clashes; }
+
+  /** Keep `address` as held by `record`, charging the entry to the import's meter. */
+  hold(address: string, record: HeldRecord): void {
+    if (!this.#held.has(address)) this.meter.charge(SOURCE_ENTRY_BYTES + textBytes(address) + textBytes(record.id));
+    this.#held.set(address, record);
+  }
+
+  /** Keep `address` as one the translation answers whole, charging the entry and the records it names to the import's meter. */
+  clash(address: string, clash: SourceClash): void {
+    if (!this.#clashes.has(address)) this.meter.charge(SOURCE_ENTRY_BYTES + textBytes(address) + clash.records.reduce((n, id) => n + textBytes(id), 0));
+    this.#clashes.set(address, clash);
+  }
 }
 
-export const newSourceResolution = (): SourceResolution => ({ held: new Map(), clashes: new Map() });
+export const newSourceResolution = (meter: ImportMemoryMeter): SourceResolution => new SourceResolution(meter);
 
 /** Whether a subject's key is a foreign address still to be looked up: an address, named by no record of the space, keepable, not yet resolved. */
 export function isUnresolvedForeign(sources: SourceResolution, key: string, isIri: boolean, spaceAddress: unknown): boolean {
-  return isIri && spaceAddress === null && sourceAddressRefusal(key) === null && !sources.held.has(key) && !sources.clashes.has(key);
+  return isIri && spaceAddress === null && sourceAddressRefusal(key) === null && sources.heldBy(key) === undefined && sources.clashOf(key) === undefined;
 }
 
 /**
- * Look the window's foreign subjects up: each one a record holds is kept in `sources.held` and handed to `onResolved`; a clash goes to
- * `sources.clashes`; the rest (nobody holds them, or they clash) are answered, to be minted.
+ * Look the window's foreign subjects up: each one a record holds is kept (`sources.hold`) and handed to `onResolved`; a clash is kept
+ * (`sources.clash`); the rest (nobody holds them, or they clash) are answered, to be minted.
  */
 export async function resolveForeignSubjects<T extends { key: string; kind: RecordKind }>(
   spaceId: string, foreign: readonly T[], sources: SourceResolution, onResolved: (r: { key: string } & HeldRecord) => void,
@@ -41,10 +70,10 @@ export async function resolveForeignSubjects<T extends { key: string; kind: Reco
   for (const f of foreign) {
     const found = holders.get(f.key) ?? [];
     const one = found[0];
-    if (found.length > 1) sources.clashes.set(f.key, { code: 'source-address-held-twice', records: found.map(h => h.id) });
-    else if (one !== undefined && one.kind !== f.kind) sources.clashes.set(f.key, { code: 'contradicting-kind', records: [one.id] });
+    if (found.length > 1) sources.clash(f.key, { code: 'source-address-held-twice', records: found.map(h => h.id) });
+    else if (one !== undefined && one.kind !== f.kind) sources.clash(f.key, { code: 'contradicting-kind', records: [one.id] });
     else if (one !== undefined) {
-      sources.held.set(f.key, { kind: one.kind, id: one.id });
+      sources.hold(f.key, { kind: one.kind, id: one.id });
       onResolved({ key: f.key, kind: one.kind, id: one.id });
       continue;
     }
@@ -58,7 +87,7 @@ export async function resolveForeignSubjects<T extends { key: string; kind: Reco
  * (`wants`); an object no subject of the file states is an end to look up (`ends`), when it is keepable.
  */
 export function noteForeignNode(sources: SourceResolution, address: string, subjectOfFile: boolean, wants: HeldRecord[], ends: Set<string>): void {
-  const held = sources.held.get(address);
+  const held = sources.heldBy(address);
   if (held) wants.push(held);
   else if (!subjectOfFile && sourceAddressRefusal(address) === null) ends.add(address);
 }
@@ -68,6 +97,10 @@ export { sourceAddressRefusal };
 /** The reader the translation asks a subject or an end by (`QuadsToOpsContext.held`): the subjects resolved, then the window's ends one record holds. */
 export async function heldWithEnds(spaceId: string, sources: SourceResolution, ends: Iterable<string>): Promise<{ get(key: string): HeldRecord | undefined }> {
   const endHolders = new Map<string, HeldRecord>();
-  for (const [address, found] of await holdersOf(spaceId, ends)) if (found.length === 1) endHolders.set(address, found[0]!);
-  return { get: (key: string) => sources.held.get(key) ?? endHolders.get(key) };
+  for (const [address, found] of await holdersOf(spaceId, ends)) {
+    if (found.length === 1) endHolders.set(address, found[0]!);
+    // An address two records already hold is one no statement may name as a holder's (`owl:sameAs` would make a third): answered as a clash.
+    else if (found.length > 1) sources.clash(address, { code: 'source-address-held-twice', records: found.map(h => h.id) });
+  }
+  return { get: (key: string) => sources.heldBy(key) ?? endHolders.get(key) };
 }

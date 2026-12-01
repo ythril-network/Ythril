@@ -103,7 +103,7 @@ import { convertedOf, kindOfCollection } from '../brain/converted-values.js';
 import { retentionStampOf } from '../brain/retention-stamp.js';
 import { retagToLocalSpace, seqGuard, divergesFrom, forkRowVerdict, isForkingFamily, CONVERGE_BLANKED } from './upsert-plan.js';
 import { isNewerCopy } from './held-tombstone-rules.js';
-import { withoutMalformedStamp } from './incoming-schemas.js';
+import { withoutMalformedStamp, ABSENT_KEEPS_STORED } from './incoming-schemas.js';
 import { authoredContentHash, bodyProjectionOf } from './authored-content.js';
 import { readBackDuplicates } from './duplicate-readback.js';
 import { fileContentHash, FILE_HASH_PROJECTION } from '../brain/merkle.js';
@@ -397,15 +397,6 @@ function guardCarry(doc: Doc, field: string): unknown {
  * restore passes the backup's own (`''` when it carried none): what it replaced is never what it keeps. The landing (the position
  * this arrival took and the version it is for) is the last: it describes THIS landing and is never the replaced copy's.
  */
-/**
- * The REPLICATED fields an arriving copy that lacks the key does not take away (Q-967): absent is not empty. A member on the release before the
- * field was added strips it on arrival (its `Incoming*` schema does not declare it) and sends its own edit on without it; replaced whole, that
- * edit would erase the field on every upgraded member, which is worse than never keeping it. Carried like a local-only field, under the copy, so
- * a copy that STATES the key (an empty list included) replaces it. A restore takes nothing from the stored copy. The precedent is the file
- * metadata's (`Q-256`, `IncomingFileMetaDoc`: "a key the sender removed is a key its document lacks, and absence says nothing on its own").
- */
-export const ABSENT_KEEPS_STORED: ReadonlySet<string> = new Set(['sourceAddresses']);
-
 function replacementFor(
   doc: Doc, defaults: Doc, carried: ReadonlySet<string>, deliveredBy: string, landing: ArrivalLanding, guarded: ReadonlySet<string> = new Set(),
   own: Record<string, unknown> = {},

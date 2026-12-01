@@ -116,7 +116,7 @@ export interface QuadsToOpsContext {
    */
   held?: Pick<ReadonlyMap<string, MintedRecord>, 'get'>;
   /** The subjects whose address cannot be resolved to one record (two holders, or a holder of another kind), by key: answered whole by the code. */
-  clashes?: ReadonlyMap<string, { code: 'source-address-held-twice' | 'contradicting-kind'; records: readonly string[] }>;
+  clashes?: Pick<ReadonlyMap<string, { code: 'source-address-held-twice' | 'contradicting-kind'; records: readonly string[] }>, 'get'>;
   /**
    * Why a source address is not kept (`sourceAddressRefusal` of `rdf/source-address.ts`), or null when it is. Absent: the translation keeps no
    * source address and states no `owl:sameAs` (a caller that has not asked for them).
@@ -529,7 +529,7 @@ function readValues(L: Ledger, quads: readonly Quad[], target: Target, multi: bo
 /** The writable fields and properties the group's statements give a record of `kind` and `type`. */
 function readFields(
   L: Ledger, kind: OpKind, type: string | null | undefined, quads: readonly Quad[], ctx: QuadsToOpsContext,
-  sources: { stored: readonly string[]; room: number } = { stored: [], room: MAX_SOURCE_ADDRESSES },
+  sources: { stored: readonly string[]; room: number; self?: string | undefined } = { stored: [], room: MAX_SOURCE_ADDRESSES },
 ): { fields: Record<string, unknown>; properties: Properties; tags: string[]; sameAs: string[] } {
   const byPredicate = new Map<string, Quad[]>();
   for (const q of quads) {
@@ -550,6 +550,11 @@ function readFields(
         const refusal = ctx.sourceAddressRefusal ? ctx.sourceAddressRefusal(q.object.value) : 'not-asked';
         if (refusal === 'names-a-space-record') { L.reason('source-address-names-a-space-record', [q]); continue; }
         if (refusal === 'not-an-address' || refusal === 'not-asked') { L.reason(refusal === 'not-asked' ? 'field-not-of-this-kind' : 'object-not-a-plain-value', [q]); continue; }
+        // An address another record already holds, or another subject of this file is, would make this record its second holder: refused whole, naming
+        // the other (the Update's guard, `sparql-update-plan.ts`, asks the same of a change set). A record restating its own address is no second holder.
+        const clash = ctx.clashes?.get(q.object.value);
+        const other = ctx.held?.get(q.object.value) ?? ctx.minted.get(q.object.value);
+        if (clash !== undefined || (other !== undefined && other.id !== sources.self)) { L.reason('source-address-held-twice', [q], false, clash?.records ?? [other!.id]); continue; }
         const isNew = !sources.stored.includes(q.object.value) && !sameAs.includes(q.object.value);
         if (isNew && sameAs.filter(a => !sources.stored.includes(a)).length >= sources.room) { L.reason('source-addresses-over-bound', [q]); continue; }
         L.take(q);
@@ -589,11 +594,13 @@ function readFields(
  * when the caller asks for none, or when the record holds none and gains none (no empty field is written onto a record that never had one).
  */
 /** The source addresses a subject's record holds, and how many more its `owl:sameAs` statements may add (its own new address counted first). */
-function sourceRoom(kind: OpKind, subject: Subject, foreign: boolean, ctx: QuadsToOpsContext): { stored: string[]; room: number } {
+function sourceRoom(kind: OpKind, subject: Subject, foreign: boolean, ctx: QuadsToOpsContext): { stored: string[]; room: number; self: string | undefined } {
   const doc = subject.address?.of === 'space' ? ctx.stored.get(recordKey(kind, subject.address.id))?.doc : undefined;
   const stored = storedSourceAddresses(doc);
   const own = foreign && subject.term.kind === 'iri' && ctx.sourceAddressRefusal?.(subject.key) === null && !stored.includes(subject.key) ? 1 : 0;
-  return { stored, room: Math.max(0, MAX_SOURCE_ADDRESSES - stored.length - own) };
+  // The id the subject's record has (`finish`'s own rule): the stored one it converges onto, else the id minted for it.
+  const self = doc !== undefined && subject.address?.of === 'space' ? subject.address.id : ctx.minted.get(subject.key)?.id;
+  return { stored, room: Math.max(0, MAX_SOURCE_ADDRESSES - stored.length - own), self };
 }
 
 function sourceAddressesOf(op: RecordOp, subject: Subject, foreign: boolean, stated: readonly string[], ctx: QuadsToOpsContext): string[] | undefined {

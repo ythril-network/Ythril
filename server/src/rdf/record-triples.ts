@@ -31,6 +31,7 @@ import {
 } from './literals.js';
 import { agentIri, edgeClassIri, graphIri, recordAddressable, recordIri, resolveTermIri, versionIri, type TermKind } from './term-iri.js';
 import { ythrilIri } from './ythril-vocabulary.js';
+import { writableSourceAddress } from './source-address-values.js';
 
 /** The record kinds this module gives a form: the four knowledge types, a link and a file. */
 export type RdfRecordKind = KnowledgeType | 'link' | 'file';
@@ -257,7 +258,12 @@ class Form {
     // Each source address as `owl:sameAs`, sorted so two members write one form (Q-967). A value that is no text is no address.
     const sources = d['sourceAddresses'];
     if (Array.isArray(sources)) {
-      for (const a of [...new Set(sources.filter(isText))].sort()) this.add(subject, stdIri('owl', 'sameAs'), iri(a));
+      // A stored value the writers cannot spell (a peer stored it: the door keeps whatever a peer sends of a hashed field) is left out and named, as every
+      // value the writer cannot write is, and never stops the space's export (`writableSourceAddress`).
+      for (const a of [...new Set(sources.filter(isText))].sort()) {
+        if (writableSourceAddress(a)) this.add(subject, stdIri('owl', 'sameAs'), iri(a));
+        else this.skip('sourceAddresses', 'not-a-plain-value');
+      }
     }
     const stamp = d[SCHEMA_FINGERPRINT_FIELD];
     if (isText(stamp)) this.add(subject, stdIri('dcterms', 'conformsTo'), iri(versionIri(this.meta, stamp)));

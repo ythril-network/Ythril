@@ -25,6 +25,7 @@ import { NEVER_RETURNED_PROJECTION } from './read-projection.js';
 import { writeFilterFor } from './write-precondition.js';
 import { writeAtReadVersion } from './write-at-read-version.js';
 import { BODY_FIELDS_OF } from '../sync/authored-content.js';
+import { ABSENT_KEEPS_STORED } from '../sync/incoming-schemas.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, type MetaForWrite } from '../spaces/schema-stamp.js';
 import { convertedOpOfUpdate, foldConvertedOp, kindOfCollection } from './converted-values.js';
 import {
@@ -84,7 +85,9 @@ export async function writeKeptBody(
     // still names the edge, and it is never touched here (it is no body field).
     if (blank.includes(f) || (family === 'edges' && (EDGE_IDENTITY_FIELDS as readonly string[]).includes(f)) || f === FUNCTIONAL_GUARD) continue;
     if (kept[f] !== undefined) $set[f] = kept[f];
-    else if (parent[f] !== undefined) $unset[f] = '';
+    // A field an absent key does not state (`sourceAddresses`) is never removed because the kept side lacks it: the comparison reads the two as one
+    // body, and the removal would replicate as a copy without the key, which every other member reads as "keep what you hold".
+    else if (parent[f] !== undefined && !ABSENT_KEEPS_STORED.has(f)) $unset[f] = '';
   }
   // The meta and the schema stamp in ONE read (Q-736): the keep is judged with it and stamped from it.
   const write = readMetaForWrite(spaceId);

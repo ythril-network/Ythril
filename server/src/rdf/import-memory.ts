@@ -94,6 +94,12 @@ export const TWO_BYTE_CHARACTER_BYTES = 2;
  * 73.4 just after a doubling and 53.1 just before the next, so charged 78.
  */
 export const SET_ENTRY_BYTES = 78;
+/**
+ * The heap bytes of one source address the translation holds against its record or its holders (`import-sources.ts`: a Map slot and the `{ kind, id }`
+ * object, before the two strings): measured 80 just after the Map's table doubled (its dearest), and 16 for the header of each of the two strings,
+ * charged a little above. The address's and the id's characters come on top ({@link textBytes}).
+ */
+export const SOURCE_ENTRY_BYTES = 144;
 
 /**
  * The heap bytes of one of the act's minted ends (`import-ends.ts`): a record's id and its kind and type, held after the translation for the dry plan
