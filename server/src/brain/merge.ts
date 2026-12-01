@@ -12,7 +12,8 @@
 import type { ClientSession } from 'mongodb';
 import { col, asFilter, asUpdate, asBulk } from '../db/mongo.js';
 import { MAX_SOURCE_ADDRESSES } from '../util/request-bounds.js';
-import { unionOfAddresses } from '../rdf/source-address-values.js';
+import { SOURCE_ADDRESSES_OVER_BOUND, MergeSourceAddressesOverBound, joinedSourceAddresses, mergeRefusalNameOf } from './merge-source-addresses.js';
+export { MergeSourceAddressesOverBound, type MergeSourceAddressesFacts } from './merge-source-addresses.js';
 import { versionsFor } from '../util/version-stamp.js';
 import { withLandingStamp, localRow } from '../sync/record-position-stream.js';
 import { writeInOneCommands } from '../db/one-command.js';
@@ -627,7 +628,7 @@ export const MERGE_MAX_RELINKS = 2_500;
  * The `code` a refused merge answers with — the one list, so a description that names one and a gate that checks
  * a description against real names read the same words.
  */
-export const MERGE_REFUSAL_CODES = ['merge_too_large', 'source-addresses-over-bound'] as const;
+export const MERGE_REFUSAL_CODES = ['merge_too_large', SOURCE_ADDRESSES_OVER_BOUND] as const;
 
 /** What a merge relinks, by kind — the bound counts their sum (`relinkTally`). */
 export interface RelinkTally { edges: number; links: number; faces: number }
@@ -680,55 +681,8 @@ export class MergeTooLarge extends Error {
   }
 }
 
-/** What an over-the-cap refusal is built from: both entities, the space, the survivor's would-be count and the cap. */
-export interface MergeSourceAddressesFacts {
-  survivor: Pick<EntityDoc, '_id' | 'name'>;
-  absorbed: Pick<EntityDoc, '_id' | 'name'>;
-  spaceId: string;
-  count: number;
-  bound: number;
-}
-
-/**
- * A merge refused because the survivor would hold more source addresses than a record keeps (Q-967): the two records' addresses are joined, and a
- * join over the cap is never sliced to it (the addresses past the cap would be lost without a word, and a query, a link and a re-import by them would find
- * nothing). Refused before anything is written, with the code the import's own reason has, beside the count and the cap.
- */
-export class MergeSourceAddressesOverBound extends Error {
-  readonly code = MERGE_REFUSAL_CODES[1];
-  readonly survivorId: string;
-  readonly absorbedId: string;
-  readonly spaceId: string;
-  readonly count: number;
-  readonly bound: number;
-  constructor(facts: MergeSourceAddressesFacts) {
-    const { survivor, absorbed, spaceId, count, bound } = facts;
-    super(
-      `source-addresses-over-bound: merging ${nameOf(absorbed)} [${peerText(absorbed._id)}] into ${nameOf(survivor)} [${peerText(survivor._id)}]`
-      + ` in space '${peerText(spaceId)}' would leave the survivor with ${count} source addresses, and a record keeps at most ${bound}. Nothing was written.`
-      + ` Remove source addresses from either record (a SPARQL Update, DELETE DATA { <record> owl:sameAs <address> }) until the two hold at most ${bound} between them, then merge again.`,
-    );
-    this.name = 'MergeSourceAddressesOverBound';
-    this.survivorId = survivor._id;
-    this.absorbedId = absorbed._id;
-    this.spaceId = spaceId;
-    this.count = count;
-    this.bound = bound;
-  }
-
-  /** What a door carries beside the message: the code, the count and the cap. */
-  toStructured(): Record<string, unknown> {
-    return { code: this.code, count: this.count, bound: this.bound };
-  }
-}
-
-/** The addresses a merge leaves its survivor: both records' own, joined, each once (an address compares as its exact string). */
-function joinedSourceAddresses(survivor: EntityDoc, absorbed: EntityDoc): string[] {
-  return unionOfAddresses(survivor.sourceAddresses, absorbed.sourceAddresses);
-}
-
-/** An entity's name as the refusal quotes it: bounded, and on one line (automerge logs the refusal as one line). */
-const nameOf = (e: Pick<EntityDoc, '_id' | 'name'>): string => `'${peerText(e.name, { max: 120 })}'`;
+/** An entity's name as the refusal quotes it (one reading, shared with the source-address refusal). */
+const nameOf = mergeRefusalNameOf;
 
 /** The too-large refusal's text — see `MergeTooLarge` for why each sentence is there. */
 function mergeTooLargeMessage({ survivor, absorbed, spaceId, tally, bound, reverseRelinks }: MergeTooLargeFacts): string {
