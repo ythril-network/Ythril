@@ -15,11 +15,14 @@ export const UNIT_COMPANION = 'unit';
 
 /** True when `key` is `<property>@unit` of a declared quantity, or `<property>@<tag>` of a declared languages property. */
 export function isCompanionOfMarked(key: string, schema: Readonly<Record<string, PropertySchema>>): boolean {
-  const at = key.lastIndexOf('@');
-  if (at <= 0 || at === key.length - 1) return false;
-  const property = key.slice(0, at);
-  const suffix = key.slice(at + 1);
-  const mark = Object.hasOwn(schema, property) ? schema[property]?.carries : undefined;
-  if (mark === undefined) return false;
-  return mark.kind === 'quantity' ? suffix === UNIT_COMPANION : suffix !== UNIT_COMPANION;
+  // Asked of each marked property rather than by cutting the key at its `@` (the naming rule is cut once, in the schema package, Q-989): the key
+  // is `<property>@<suffix>` with a suffix that holds no `@` of its own, the one cut the server makes (at the LAST `@`).
+  for (const [property, schemaOf] of Object.entries(schema)) {
+    const mark = schemaOf?.carries;
+    if (mark === undefined || !key.startsWith(`${property}@`)) continue;
+    const suffix = key.slice(property.length + 1);
+    if (suffix === '' || suffix.includes('@')) continue;
+    if (mark.kind === 'quantity' ? suffix === UNIT_COMPANION : suffix !== UNIT_COMPANION) return true;
+  }
+  return false;
 }
