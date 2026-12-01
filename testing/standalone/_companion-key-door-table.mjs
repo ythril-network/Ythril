@@ -58,7 +58,10 @@ export const RIDES = Object.freeze({
     'MCP network_vote', 'MCP network_sync',
   ].map(l => [l, { rides: 'POST /api/sync/entities', why: ARRIVAL }])),
   ...Object.fromEntries(['POST /api/brain/spaces/:spaceId/ingest', 'MCP ingest'].map(l => [l, { rides: 'MCP save_bulk', why: EXTRACTION }])),
-  ...Object.fromEntries(['POST /api/brain/spaces/:spaceId/forks/:forkId/resolve', 'MCP resolve_fork'].map(l => [l, { rides: 'MCP update_entity', why: `Review keep (fork-keep.ts): ${UPDATE}` }])),
+  // Not the update paths: `writeKeptBody` copies a stored (arrived) version's whole body onto the parent, as the arrival stored it (its keys are
+  // the sender's, never rewritten, as the arrival leaves them), and judges the body it leaves with the write classifiers (`classifyKeep`), which
+  // refuse a companion row in every mode. A later write of the other spelling replaces it (the merge rule), so nothing stays that no door can fix.
+  ...Object.fromEntries(['POST /api/brain/spaces/:spaceId/forks/:forkId/resolve', 'MCP resolve_fork'].map(l => [l, { rides: 'MCP update_entity', why: 'Review keep (fork-keep.ts): it keeps a stored version whole, judged by the update classifiers (classifyKeep), and rewrites no key' }])),
   'POST /api/contradictions/:id/resolve': { rides: 'PATCH /api/brain/spaces/:spaceId/facts/:id', why: `a contradiction resolve: ${UPDATE}` },
   ...Object.fromEntries(['POST /api/duplicates/:id/merge', 'POST /api/duplicates/scan'].map(l => [l, { rides: 'MCP graph_merge', why: MERGE }])),
   ...Object.fromEntries([

@@ -25,10 +25,24 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const HOME = 'server/src/spaces/validation-mode.ts';
 const ALLOW = JSON.parse(readFileSync(new URL('./the-validation-mode-is-read-in-one-place.allow.json', import.meta.url), 'utf8')).entries;
 
-/** The comparisons of the mode in one file's text, comments stripped: `validationMode ===`, `!==`, either side, and a `switch` on it. */
+/**
+ * The reads of the mode in one file's text that decide from it, comments stripped:
+ * - a comparison: `validationMode ===`, `!==`, either side, and a `switch` on it;
+ * - a read with a fallback (`validationMode ?? 'off'`, `|| 'warn'`), which is a comparison one step away: `(meta.validationMode ?? 'off') === 'off'`
+ *   compares the mode under a parenthesis, and `mode: space.meta.validationMode ?? 'off'` hands it on under another name for the receiver to
+ *   compare. The default of an unsaid mode is the leaf's (`validationModeOf`), never a literal at a site;
+ * - a read into a binding of another name (`const m = meta.validationMode;`, `const { validationMode } = meta;`), for the same reason.
+ */
 function comparisons(text) {
   const src = stripComments(text);
-  const re = /validationMode\s*(?:===|!==)|(?:===|!==)\s*[\w$.?]*validationMode\b|switch\s*\([^)]*validationMode/g;
+  const re = new RegExp([
+    String.raw`validationMode\s*(?:===|!==)`,
+    String.raw`(?:===|!==)\s*[\w$.?]*validationMode\b`,
+    String.raw`switch\s*\([^)]*validationMode`,
+    String.raw`validationMode\s*(?:\?\?|\|\|)\s*['"]\w*['"]`,
+    String.raw`\b(?:const|let|var)\s+\w+\s*=\s*[\w$.?!]*validationMode\s*[;,]`,
+    String.raw`\b(?:const|let|var)\s*\{[^}]*\bvalidationMode\b[^}]*\}\s*=`,
+  ].join('|'), 'g');
   return [...src.matchAll(re)].map(m => m[0]);
 }
 
@@ -56,5 +70,16 @@ describe('the validation mode is compared in one place', () => {
     assert.equal(comparisons("if ('off' === meta.validationMode) x();").length, 1);
     assert.equal(comparisons('switch (meta.validationMode) { }').length, 1);
     assert.equal(comparisons("// meta.validationMode === 'strict'\n/* validationMode !== 'off' */").length, 0);
+  });
+
+  it('finds the mode compared under a parenthesis and the mode read into another name (completeness.ts, rdf-import-act.ts, ingest.ts as they were)', () => {
+    assert.equal(comparisons("hasSchemas && (meta.validationMode ?? 'off') === 'off' ? 1 : 0").length, 1);
+    assert.equal(comparisons("state.options = { ...state.options, mode: space.meta.validationMode ?? 'off' };").length, 1);
+    assert.equal(comparisons("const mode = state.meta.validationMode ?? 'warn';").length, 1);
+    assert.equal(comparisons("const m = meta.validationMode;\nif (m === 'strict') x();").length, 1);
+    assert.equal(comparisons("const { validationMode } = meta;").length, 1);
+    assert.equal(comparisons("return { group, validationMode: meta?.validationMode ?? 'off' };").length, 1);
+    // What stays legal: asking the leaf, and handing the mode on whole.
+    assert.equal(comparisons("const mode = validationModeOf(state.meta);\nfoo({ validationMode: meta?.validationMode });").length, 0);
   });
 });
