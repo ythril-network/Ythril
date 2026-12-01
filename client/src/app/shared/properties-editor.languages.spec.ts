@@ -76,7 +76,8 @@ function type(input: HTMLInputElement, text: string, leave = false): void {
 /** The reason the client words for a server row of the package, as the record drawer shows it after a refused save. */
 function serverReason(props: Props, key: string): string {
   const rows = companionViolations(props, { propertySchemas: PRODUCT }, readUcumTable(ucumTableText()));
-  const view = describeRefusal(TestBed.inject(TranslocoService), 'en', { status: 422, error: { error: 'schema_violation', introduced: rows } });
+  const body = { error: 'schema_violation', introduced: rows };
+  const view = describeRefusal(TestBed.inject(TranslocoService), 'en', { status: 422, error: body });
   return view.rows.find(r => r.key === key)?.reason ?? '(no row)';
 }
 

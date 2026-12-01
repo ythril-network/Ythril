@@ -225,7 +225,8 @@ never turned into code: section 1.3 says software that "merely communicates with
 of the Work is not a Derivative Work", and a generated table would be one. Where Ythril declines to convert a unit (one with an
 annotation, an arbitrary unit, a logarithmic unit other than to itself), every refusal says that is Ythril's comparison rule, not a
 change of UCUM's meaning. The file carries no notice of its own, so the notice ships beside it, and `schema/NOTICE` and `NOTICE`
-repeat it.
+repeat it. The web client ships the same two files byte for byte as static assets (`client/angular.json` copies them to
+`assets/ucum/`), fetched only when a type marks a quantity, and its About page names the table, the licence's address and the notice.
 
 **To refresh it:** download the new `ucum-essence.xml` from <https://ucum.org> over `schema/ucum/ucum-essence.xml`, unedited, and
 change the version, revision date and hash together in the table source constant of `schema/src/ucum.ts`, this section, `NOTICE`,

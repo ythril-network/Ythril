@@ -94,6 +94,12 @@ export interface RefusalRow {
   outcome: 'undeclared' | 'violated' | 'could_not_evaluate' | 'too_large';
   /** The property key an undeclared or broken property row is about, without the `properties.` prefix; '' for any other field. */
   key: string;
+  /**
+   * The sentence alone, without the field it is about (`"english" is not a language tag; ...`): what a place that already shows the field
+   * puts under it, a language line or a unit of the properties editor (Q-1004, the owner's U1 pick). The same as `text` for a row whose
+   * sentence has no field before it.
+   */
+  reason: string;
 }
 
 /** What a refusal says: the whole sentence, its parts for a screen that lays them out, its rows, and whether a reload is the way out. */
@@ -223,7 +229,7 @@ function outcomeOf(row: WireRow): Outcome {
 /** The name a rule row is about: `rules.minAge` and `meta.rules.minAge` are both `minAge`. */
 const ruleNameOf = (field: string): string => field.replace(RULE_FIELDS, '');
 
-function rowText(transloco: Translate, language: string, row: WireRow, kind: RefusalRow['kind']): { text: string; serverText: string; outcome: Outcome; key: string } {
+function rowText(transloco: Translate, language: string, row: WireRow, kind: RefusalRow['kind']): { text: string; serverText: string; outcome: Outcome; key: string; reason: string } {
   const outcome = outcomeOf(row);
   const isRule = RULE_FIELDS.test(row.field);
   const key = row.field.startsWith(PROPERTIES_PREFIX) ? row.field.slice(PROPERTIES_PREFIX.length) : '';
@@ -252,11 +258,20 @@ function rowText(transloco: Translate, language: string, row: WireRow, kind: Ref
   // A key the shipped locale lacks must still say the server's reason, and about WHAT, rather than the raw key: never blank.
   // A rule's reason is its author's message and stands alone.
   const fallback = isRule || !reason ? reason || subject : `${subject}: ${reason}`;
-  return { text: text || fallback, serverText, outcome, key };
+  const shown = text || fallback;
+  return { text: shown, serverText, outcome, key, reason: outcome === 'violated' && !isRule && reason ? reason : shown };
 }
 
 function toRows(transloco: Translate, language: string, rows: WireRow[], kind: RefusalRow['kind']): RefusalRow[] {
   return rows.map(r => ({ field: r.field, kind, ...rowText(transloco, language, r, kind) }));
+}
+
+/**
+ * Rows the browser built itself, in the server's wire shape (the companion rows of `localRows`, Q-1004), worded as a refusal's introduced
+ * rows: one row builder, so what the drawer says before Save is what it says after the server refused the same write.
+ */
+export function localRefusalRows(transloco: Translate, language: string, rows: WireRow[]): RefusalRow[] {
+  return toRows(transloco, languageOf(transloco, language), rowsOf(rows), 'introduced');
 }
 
 /**
@@ -271,6 +286,13 @@ export function describeWarnings(transloco: Translate, language: string, warning
 export function propertyErrors(view: RefusalView | null | undefined): Record<string, string> {
   const out: Record<string, string> = {};
   for (const r of view?.rows ?? []) if (r.kind === 'introduced' && r.key) out[r.key] = r.text;
+  return out;
+}
+
+/** The same keys mapped to the sentence alone (`RefusalRow.reason`): what the properties editor shows under a language line or a unit. */
+export function propertyReasons(view: RefusalView | null | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const r of view?.rows ?? []) if (r.kind === 'introduced' && r.key) out[r.key] = r.reason;
   return out;
 }
 

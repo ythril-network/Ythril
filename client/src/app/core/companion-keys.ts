@@ -3,10 +3,9 @@
  * beside text in several languages. The server declares such a key by its naming rule (`companionOf`, `@ythril-network/schema`), never by a
  * schema entry of its own, so an editor that asks only "is the key a schema entry" tells a person their valid `weight@unit` is "not declared".
  *
- * Mirrored by hand, as `property-schema.types.ts` is, because the client does not load the schema package (its workspace does not depend on it,
- * and the CI client job, the Dockerfile's client stage and the preflight's client stages install and build the client alone: importing the
- * browser-safe `@ythril-network/schema/companions` entry needs that wiring first; `no-key-is-cut-at-an-at-sign-outside-the-naming-module.allow.json`
- * holds this file until then). It answers the question the editor
+ * Mirrored by hand for the moment before the lazy rules module (`companion-rules.ts`, which reads keys by the package's `companionOf`, Q-1004)
+ * has loaded: the package's entries stay out of the Brain chunk, so the editor's first paint has no other synchronous answer; once the rules
+ * are there the editor asks them (`no-key-is-cut-at-an-at-sign-outside-the-naming-module.allow.json` holds this file). It answers the question the editor
  * asks (is the key worth the mark), not the server's: whether a tag is a valid language tag, or a unit a UCUM code, is the refusal's to say (a
  * refused key arrives as a row of its own with the schema package's sentence), so `label@english` is not marked here and `label@unit`, a
  * companion of the wrong kind, is.

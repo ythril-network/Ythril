@@ -67,7 +67,9 @@ describe('RecordDrawerComponent: languages of a marked property', () => {
     state.save();
     expect(sent).toHaveLength(1);
     expect(sent[0]!['deleteFields']).toEqual(['properties.label@de']);
-    expect(sent[0]!['properties']).toEqual({ label: 'Chair', 'label@fr': 'Chaise' });
+    // The drawer also seeds the type's other declared properties (`weight`, `colour`): its own behaviour, not this rule's.
+    expect(sent[0]!['properties']).toEqual(expect.objectContaining({ label: 'Chair', 'label@fr': 'Chaise' }));
+    expect(Object.keys(sent[0]!['properties'] as object)).not.toContain('label@de');
   });
 
   it('a refusal at properties.label@english marks that language line', async () => {

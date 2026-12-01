@@ -45,7 +45,8 @@ export {
   LANGUAGE_TAG_MAX, LanguageTagRefused, readLanguageTag, canonicalLanguageTag, companionOf, companionKey, companionsOf,
   declaredCompanionClashes, LANGUAGE_SUBTAGS, languageTagSentence, companionKindSentence, languageRepeatedSentence,
   type LanguageTag, type LanguageTagRefusal, type LanguageTagRefusalReason, type Companion, type CompanionCode, type CompanionIssue,
-  type PropertyCompanions, type RecordCompanions,
+  type PropertyCompanions, type RecordCompanions, companionViolations, unitUnknownSentence, type CompanionViolation, type CompanionRow,
+  type CompanionUnitReason,
 } from './companions.js';
 // Q-990: the UCUM converter, also behind the browser-safe `./units` entry; here the shipped table is the default one.
 export * from './units.js';

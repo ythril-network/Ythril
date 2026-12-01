@@ -11,7 +11,7 @@ import { FactRefFieldComponent } from './fact-ref-field.component';
 import { PhIconComponent } from '../../shared/ph-icon.component';
 import { RefusalAlertComponent } from '../../shared/refusal-alert.component';
 import { WriteWarningsComponent } from '../../shared/write-warnings.component';
-import { propertyErrorsOf, refusalViewOf } from '../../core/refusal-signals';
+import { propertyErrorsOf, propertyReasonsOf, refusalViewOf } from '../../core/refusal-signals';
 import { injectIsView } from '../../core/views.store';
 import { BrainStore } from './brain-store.service';
 import { EntityRefPicker } from './entity-ref-picker.service';
@@ -109,7 +109,7 @@ import { BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES } from './brain-form.styles';
                 </div>
                 <div class="drawer-field">
                   <div class="drawer-label">{{ 'common.form.properties' | transloco }}</div>
-                  <app-properties-editor [schema]="store.memorySchema(state.drawerEditMemory.type)" [required]="store.requiredProps(store.memorySchema(state.drawerEditMemory.type))" [errors]="propertyErrors()" [(value)]="state.drawerEditMemory.properties" />
+                  <app-properties-editor [schema]="store.memorySchema(state.drawerEditMemory.type)" [required]="store.requiredProps(store.memorySchema(state.drawerEditMemory.type))" [errors]="propertyErrors()" [reasons]="propertyReasons()" [(value)]="state.drawerEditMemory.properties" />
                 </div>
                 <hr class="drawer-hr">
                 <div class="drawer-field">
@@ -161,7 +161,7 @@ import { BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES } from './brain-form.styles';
                 </div>
                 <div class="drawer-field">
                   <div class="drawer-label">{{ 'common.form.properties' | transloco }}</div>
-                  <app-properties-editor [schema]="store.entitySchema(state.drawerEditEntity.type)" [required]="store.requiredProps(store.entitySchema(state.drawerEditEntity.type))" [errors]="propertyErrors()" [(value)]="state.drawerEditEntity.properties" />
+                  <app-properties-editor [schema]="store.entitySchema(state.drawerEditEntity.type)" [required]="store.requiredProps(store.entitySchema(state.drawerEditEntity.type))" [errors]="propertyErrors()" [reasons]="propertyReasons()" [(value)]="state.drawerEditEntity.properties" />
                 </div>
                 <hr class="drawer-hr">
                 <div class="drawer-field">
@@ -219,7 +219,7 @@ import { BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES } from './brain-form.styles';
                 </div>
                 <div class="drawer-field">
                   <div class="drawer-label">{{ 'common.form.properties' | transloco }}</div>
-                  <app-properties-editor [schema]="store.edgeSchema(state.drawerEditEdge.label)" [required]="store.requiredProps(store.edgeSchema(state.drawerEditEdge.label))" [errors]="propertyErrors()" [(value)]="state.drawerEditEdge.properties" />
+                  <app-properties-editor [schema]="store.edgeSchema(state.drawerEditEdge.label)" [required]="store.requiredProps(store.edgeSchema(state.drawerEditEdge.label))" [errors]="propertyErrors()" [reasons]="propertyReasons()" [(value)]="state.drawerEditEdge.properties" />
                 </div>
                 <hr class="drawer-hr">
                 <div class="drawer-field">
@@ -285,7 +285,7 @@ import { BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES } from './brain-form.styles';
                 </div>
                 <div class="drawer-field">
                   <div class="drawer-label">{{ 'brain.chrono.table.properties' | transloco }}</div>
-                  <app-properties-editor [schema]="store.chronoSchema(state.drawerChronoKind())" [required]="store.requiredProps(store.chronoSchema(state.drawerChronoKind()))" [errors]="propertyErrors()" [(value)]="state.drawerEditChrono.properties" />
+                  <app-properties-editor [schema]="store.chronoSchema(state.drawerChronoKind())" [required]="store.requiredProps(store.chronoSchema(state.drawerChronoKind()))" [errors]="propertyErrors()" [reasons]="propertyReasons()" [(value)]="state.drawerEditChrono.properties" />
                 </div>
                 <hr class="drawer-hr">
                 <div class="drawer-field">
@@ -347,6 +347,8 @@ export class RecordDrawerComponent {
   /** The last refused save, in words and rows; the properties editors mark the rows it names. */
   readonly refusal = refusalViewOf(this.transloco, this.state.drawerFailure, 'refusal.failed.save');
   readonly propertyErrors = propertyErrorsOf(this.refusal);
+  /** The same, the sentence alone: what a language line or a unit shows under itself (Q-1004). */
+  readonly propertyReasons = propertyReasonsOf(this.refusal);
 
   // The state is the page's (provided by the Brain or the Graph page), so the check goes away with this drawer, not with the session.
   private readonly draft = holdUnsavedEdits(() => this.state.isDirty());

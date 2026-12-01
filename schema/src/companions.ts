@@ -15,3 +15,7 @@ export {
   type Companion, type CompanionCode, type CompanionIssue, type PropertyCompanions, type RecordCompanions,
 } from './companion-keys.js';
 export { LANGUAGE_SUBTAGS } from './language-subtags.js';
+// Q-1004: which companion row goes on which key, the one placement the server's validator and the record drawer read.
+export {
+  companionViolations, unitUnknownSentence, type CompanionViolation, type CompanionRow, type CompanionUnitReason,
+} from './companion-violations.js';

@@ -41,6 +41,7 @@ import {
   KnowledgeType,
 } from '../../core/api.types';
 import { SpacesApi } from '../../core/spaces-api.service';
+import { CompanionRulesService } from '../../core/companion-rules.service';
 import { BrainApi } from '../../core/brain-api.service';
 import { AuthApi } from '../../core/auth-api.service';
 import { EntryPopupComponent } from '../../shared/entry-popup.component';
@@ -251,6 +252,7 @@ import { lookupForNode, lookupForEdge } from './graph-record-lookup';
 export class GraphComponent implements OnInit, AfterViewInit, OnDestroy {
   // ── DI ──────────────────────────────────────────────────────────────────────
   private spacesApi = inject(SpacesApi);
+  private readonly companions = inject(CompanionRulesService);
   private views = inject(ViewsStore);
   private injector = inject(Injector);
   /** What a standalone `?space=` asked for when it was neither a space nor an own view: said above the chips, never a silent fallback. */
@@ -821,7 +823,8 @@ export class GraphComponent implements OnInit, AfterViewInit, OnDestroy {
     // A personal view has no meta of its own (its config reads answer as an unknown space), so it asks none, as the Brain page does not.
     if (!spaceId || this.views.isView(spaceId)) { this.store.spaceMeta.set(null); return; }
     this.spacesApi.getSpaceMeta(spaceId).subscribe({
-      next: (meta) => this.store.spaceMeta.set(meta),
+      // The companion rules come with a meta that marks a property, as on the Brain page (Q-1004).
+      next: (meta) => { this.store.spaceMeta.set(meta); void this.companions.ensureMeta(meta); },
       error: () => this.store.spaceMeta.set(null),
     });
   }

@@ -55,11 +55,13 @@ describe('CompanionRulesService and the lazy rules', () => {
 
   it('localRefusalRows words them as describeRefusal words a server refusal with the same rows', async () => {
     const { service, transloco } = setup();
-    await service.ensure([PRODUCT]);
+    // The rules alone: the table is read from the repository below, so no fetch is left waiting.
+    await service.ensure([{ label: PRODUCT['label']! }]);
     const rules = service.rules()!;
     const rows = rules.localRows(OVERFULL, PRODUCT, rules.readTable(ucumTableText()));
     const local = localRefusalRows(transloco, 'en', rows);
-    const server = describeRefusal(transloco, 'en', { status: 422, error: { error: 'schema_violation', introduced: rows } }).rows;
+    const body = { error: 'schema_violation', introduced: rows };
+    const server = describeRefusal(transloco, 'en', { status: 422, error: body }).rows;
     expect(local.map(r => [r.key, r.text, r.reason])).toEqual(server.map(r => [r.key, r.text, r.reason]));
     expect(local.find(r => r.key === 'label@english')?.reason).toBe('"english" is not a language tag; use a code such as en or en-GB');
   });
