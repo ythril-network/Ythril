@@ -34,13 +34,19 @@ export async function createClub(tag, type = 'club') {
   return { space, networkId: n.body.id, joined: [] };
 }
 
-/** `joiner` joins the network through `through`'s invite. */
+/**
+ * `joiner` joins the network through `through`'s invite, on MANUAL sync (`syncSchedule: ''`): a joined network otherwise syncs on the
+ * wall clock every fifteen minutes (`DEFAULT_JOIN_SYNC_SCHEDULE`), and a tick that lands between a spec's patch of a member's config and
+ * its read of what that member holds runs a cycle nobody asked for, which heals what the spec just took away (Q-1013: main's Full run
+ * 46717006934 failed at 18:45:01, one second after a quarter-hour tick, with the layer of the real schema on a member that had none).
+ * Every cycle of a club spec is one it triggers itself.
+ */
 export async function joinThrough(club, joiner, through = 'a') {
   const inv = await post(INSTANCES[through], tokenOf(through), '/api/invite/generate', { networkId: club.networkId });
   assert.equal(inv.status, 201, JSON.stringify(inv.body));
   const j = await post(INSTANCES[joiner], tokenOf(joiner), '/api/networks/join-remote', {
     handshakeId: inv.body.handshakeId, inviteUrl: `http://ythril-${through}:3200/api/invite/apply`, rsaPublicKeyPem: inv.body.rsaPublicKeyPem,
-    networkId: club.networkId, myUrl: `http://ythril-${joiner}:3200`,
+    networkId: club.networkId, myUrl: `http://ythril-${joiner}:3200`, syncSchedule: '',
   });
   assert.equal(j.status, 200, JSON.stringify(j.body));
   if (!club.joined.includes(joiner)) club.joined.push(joiner);

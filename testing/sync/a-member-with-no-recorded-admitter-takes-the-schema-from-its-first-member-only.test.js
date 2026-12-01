@@ -18,6 +18,7 @@ import { tokenOf, createClub, joinThrough, tearDown, layerOn, networkOn, metaOn,
 
 let club;
 let idA;
+let clocks;
 
 before(async () => {
   club = await createClub('f3');
@@ -46,6 +47,8 @@ before(async () => {
     n.schemaLayers[${S}] = { purpose: 'a decoy from a member that is not the first' };
   `);
   await reloadConfig(INSTANCES.c, tokenOf('c'));
+  // Read while A still runs: its container answers no `docker exec` once stopped.
+  clocks = Object.fromEntries(['a', 'b', 'c'].map(x => [x, networkOn(x, club.networkId).syncSchedule]));
   // A stops answering: stopped, not made unreachable by an address, which a gossip from C would write back.
   dockerExec('docker stop ythril-a');
 });
@@ -65,6 +68,10 @@ describe('a member with no recorded admitter', () => {
   it('starts with the first member being the inviter A (the premise)', () => {
     assert.equal(networkOn('b', club.networkId).members[0].instanceId, idA);
     assert.equal(networkOn('b', club.networkId).admittedVia, undefined);
+  });
+
+  it('runs no cycle of its own: no member of the club syncs on a clock (a tick between the patch and the door would heal B from A while A still answers)', () => {
+    for (const [x, schedule] of Object.entries(clocks)) assert.ok(schedule === undefined || schedule === '', `${x} syncs on "${schedule}"`);
   });
 
   it('says at its door whether it holds the whole schema: a member that has not healed false, a seeded one true', async () => {
