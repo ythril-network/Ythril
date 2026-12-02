@@ -39,7 +39,7 @@ import { spaceCollection } from '../db/space-collection.js';
 import { CHOSEN_VERSION_ROWS } from '../brain/chosen-versions.js';
 import { pageMemberList } from '../brain/list-page.js';
 import { defaultBudgetChars } from '../brain/result-budget.js';
-import { type ReviewCaller, type ReviewAnswer, MAX_REVIEW_ID_LENGTH, writerOf } from './review-answer.js';
+import { type ReviewCaller, type ReviewAnswer, MAX_REVIEW_ID_LENGTH, writerOf, HTTP } from './review-answer.js';
 import { refusalOfParse } from '../util/log.js';
 import { unreachableSpaceAnswer } from './conflict-acts.js';
 
@@ -105,7 +105,7 @@ export const ListContradictionsParams = z.object({
 /** The candidates of every space the token may read the queue of, or of the one it names (`403` when it may not read that one, M4). */
 export async function listContradictionsAct(caller: ReviewCaller, params: z.input<typeof ListContradictionsParams>): Promise<ReviewAnswer> {
   const parsed = ListContradictionsParams.safeParse(params);
-  if (!parsed.success) return { status: 400, body: refusalOfParse(parsed.error) };
+  if (!parsed.success) return { status: HTTP.BAD_REQUEST, body: refusalOfParse(parsed.error) };
   const statusRaw = parsed.data.status;
   const status = statusRaw === 'dismissed' || statusRaw === 'resolved' || statusRaw === 'all' ? statusRaw : 'open';
   const spaceFilter = parsed.data.space || undefined;
@@ -127,12 +127,12 @@ export async function listContradictionsAct(caller: ReviewCaller, params: z.inpu
     page: { defaultLimit: 100, maxLimit: 500, budgetChars: defaultBudgetChars('rest') },
     ceiling: 5_000,
   });
-  if (!page.ok) return { status: 400, body: { error: page.error } };
+  if (!page.ok) return { status: HTTP.BAD_REQUEST, body: { error: page.error } };
   const reads = new Map<string, boolean>();
   const mayRead = (spaceId: string) => reads.get(spaceId) ?? reads.set(spaceId, mayReadArea(caller.rights, spaceId, 'knowledge')).get(spaceId)!;
   // `nliConfigured` rides along because the client has to explain an EMPTY list, and it cannot tell "nothing disagrees" from "the judge
   // never ran" without knowing this. It is NOT "is detection running": the structured pass runs with no model at all.
-  return { status: 200, body: { contradictions: page.rows.map(c => toRecord(c, mayRead(c.spaceId))), ...page.fields, nliConfigured: nliConfigured() } };
+  return { status: HTTP.OK, body: { contradictions: page.rows.map(c => toRecord(c, mayRead(c.spaceId))), ...page.fields, nliConfigured: nliConfigured() } };
 }
 
 /** The parameters of dismiss and reopen: the candidate's id. */
@@ -158,10 +158,10 @@ function releasableBy(rights: TokenRights | undefined, spaceId: string): Record<
  */
 export async function dismissContradictionAct(caller: ReviewCaller, params: z.input<typeof ContradictionIdParams>): Promise<ReviewAnswer> {
   const parsed = ContradictionIdParams.safeParse(params);
-  if (!parsed.success) return { status: 404, body: { error: NOT_FOUND } };
+  if (!parsed.success) return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
   const { id } = parsed.data;
   const found = await findWhereTokenMay<ContradictionCandidateDoc>(caller.rights, 'dataQuality', 'write', 'contradictionCandidates', id);
-  if (!found) return { status: 404, body: { error: NOT_FOUND } };
+  if (!found) return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
   const { doc, spaceId } = found;
   const coll = collectionFor(spaceId);
   const dismissedContentHash = await pairContentHash(spaceId, doc.type, doc.aId, doc.bId);
@@ -175,15 +175,15 @@ export async function dismissContradictionAct(caller: ReviewCaller, params: z.in
   if (!released) {
     const now = await coll.findOne(asFilter<ContradictionCandidateDoc>({ _id: id }), { projection: { status: 1, resolution: 1 } });
     if (now?.status === 'resolved') {
-      return { status: 409, body: {
+      return { status: HTTP.CONFLICT, body: {
         error: `this contradiction is already resolved (as '${now.resolution}'); a resolved finding cannot be dismissed`,
         code: 'alreadyResolved', retryable: false, resolution: now.resolution,
       } };
     }
-    return { status: 404, body: { error: NOT_FOUND } };
+    return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
   }
   const notes = await releaseClaim(caller, spaceId, released);
-  return { status: 200, body: { status: 'dismissed', ...(notes.length > 0 ? { notes } : {}) } };
+  return { status: HTTP.OK, body: { status: 'dismissed', ...(notes.length > 0 ? { notes } : {}) } };
 }
 
 /**
@@ -192,7 +192,7 @@ export async function dismissContradictionAct(caller: ReviewCaller, params: z.in
  */
 export async function reopenContradictionAct(caller: ReviewCaller, params: z.input<typeof ContradictionIdParams>): Promise<ReviewAnswer> {
   const parsed = ContradictionIdParams.safeParse(params);
-  if (!parsed.success) return { status: 404, body: { error: NOT_DISMISSED } };
+  if (!parsed.success) return { status: HTTP.NOT_FOUND, body: { error: NOT_DISMISSED } };
   const { id } = parsed.data;
   for (const spaceId of spacesWhereTokenMay(caller.rights, 'dataQuality', 'write')) {
     const released = await collectionFor(spaceId).findOneAndUpdate(
@@ -203,10 +203,10 @@ export async function reopenContradictionAct(caller: ReviewCaller, params: z.inp
     ) as ContradictionCandidateDoc | null;
     if (released) {
       const notes = await releaseClaim(caller, spaceId, released);
-      return { status: 200, body: { status: 'open', ...(notes.length > 0 ? { notes } : {}) } };
+      return { status: HTTP.OK, body: { status: 'open', ...(notes.length > 0 ? { notes } : {}) } };
     }
   }
-  return { status: 404, body: { error: NOT_DISMISSED } };
+  return { status: HTTP.NOT_FOUND, body: { error: NOT_DISMISSED } };
 }
 
 /** `POST /api/contradictions/:id/resolve`'s parameters: the candidate, the resolution, and the side kept, which only `superseded` takes. */
@@ -242,11 +242,11 @@ export const ResolveContradictionParams = z.object({
  */
 export async function resolveContradictionAct(caller: ReviewCaller, params: z.input<typeof ResolveContradictionParams>): Promise<ReviewAnswer> {
   const parsed = ResolveContradictionParams.safeParse(params);
-  if (!parsed.success) return { status: 400, body: refusalOfParse(parsed.error) };
+  if (!parsed.success) return { status: HTTP.BAD_REQUEST, body: refusalOfParse(parsed.error) };
   const { id, resolution, winner } = parsed.data;
   const choice: ContradictionChoice = resolution === 'superseded' ? { resolution, winner: winner! } : { resolution };
   const found = await findWhereTokenMayActOn<ContradictionCandidateDoc>(caller.rights, 'dataQuality', 'write', 'knowledge', 'write', 'contradictionCandidates', id);
-  if (!found) return { status: 404, body: { error: NOT_FOUND } };
+  if (!found) return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
   return resolveCandidate(caller, found.doc, found.spaceId, choice);
 }
 
@@ -364,9 +364,9 @@ function undoneNotes(undone: Undone | undefined): ContradictionResolveNote[] {
 /** Refuse a resolve whose choice differs from the one the candidate is already resolving or resolved by: `409 resolvedOtherwise`. */
 async function resolvedOtherwiseAnswer(spaceId: string, id: string, written?: Written): Promise<ReviewAnswer> {
   const now = await collectionFor(spaceId).findOne(asFilter<ContradictionCandidateDoc>({ _id: id }));
-  if (!now) return { status: 404, body: { error: NOT_FOUND } };
+  if (!now) return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
   const taken = now.resolving ?? { resolution: now.resolution, ...(now.supersededId ? { winner: now.supersededId === now.aId ? 'b' : 'a' } : {}) };
-  return { status: 409, body: {
+  return { status: HTTP.CONFLICT, body: {
     error: `this contradiction is already ${now.resolving ? 'being resolved' : 'resolved'} otherwise (as '${taken.resolution}'`
       + `${taken.winner ? `, keeping ${taken.winner}` : ''}); `
       + (written ? 'what this request wrote, and undid, is in `written`' : 'nothing was written by this request'),
@@ -413,7 +413,7 @@ async function alreadyResolvedAnswer(
   const e = edgeId ? await col<{ _id: string; from: string; to: string; label: string }>(spaceCollection(spaceId, 'edges'))
     .findOne(asFilter<{ _id: string }>({ _id: edgeId }), { projection: { _id: 1, from: 1, to: 1, label: 1 } }) : null;
   const notes = now.notes ?? [];
-  return { status: 200, body: {
+  return { status: HTTP.OK, body: {
     status: 'resolved', resolution: choice.resolution,
     ...(now.resolvedBy ? { resolvedBy: now.resolvedBy } : {}),
     ...(now.supersededId ? { supersededId: now.supersededId } : {}),
@@ -574,7 +574,7 @@ async function resolveCandidate(
     if (closed.matchedCount === 0) throw new ClaimLost();
     written.closed = true;
 
-    return { status: 200, body: {
+    return { status: HTTP.OK, body: {
       status: 'resolved', resolution: choice.resolution,
       ...(set.resolvedBy ? { resolvedBy: set.resolvedBy } : {}),
       ...(set.supersededId ? { supersededId: set.supersededId } : {}),
@@ -623,7 +623,7 @@ export const ScanContradictionsParams = z.object({ space: z.string().max(MAX_REV
  */
 export async function scanContradictionsAct(caller: ReviewCaller, params: z.input<typeof ScanContradictionsParams>): Promise<ReviewAnswer> {
   const parsed = ScanContradictionsParams.safeParse(params);
-  if (!parsed.success) return { status: 400, body: refusalOfParse(parsed.error) };
+  if (!parsed.success) return { status: HTTP.BAD_REQUEST, body: refusalOfParse(parsed.error) };
   const spaceFilter = parsed.data.space || undefined;
   const spaces = spacesWhereTokenMay(caller.rights, 'dataQuality', 'write').filter(id => !spaceFilter || id === spaceFilter);
   let scanned = 0, found = 0, nliStalled = false, judgedPairs = 0, modelCalls = 0, budgetExhausted = false;
@@ -643,5 +643,5 @@ export async function scanContradictionsAct(caller: ReviewCaller, params: z.inpu
   //                    is PART of the records, and the next run reads the rest once the index serves.
   //   budgetExhausted  the pair budget ran out — what was judged IS settled; the next run continues.
   // Two counts, because they answer different questions: `judgedPairs` is what the sweep SETTLED, `modelCalls` is what it SPENT.
-  return { status: 200, body: { scannedSpaces: results.length, scanned, found, judgedPairs, modelCalls, nliStalled, indexHeld, budgetExhausted, failedSpaces } };
+  return { status: HTTP.OK, body: { scannedSpaces: results.length, scanned, found, judgedPairs, modelCalls, nliStalled, indexHeld, budgetExhausted, failedSpaces } };
 }

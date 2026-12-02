@@ -33,7 +33,7 @@ import { parseStrictLimit } from '../util/strict-limit.js';
 import { RequestRefusal } from '../util/errors.js';
 import { peerText, NAME_QUOTED, refusalOfParse } from '../util/log.js';
 import { answerForCaught } from '../util/answer-for-caught.js';
-import { type ReviewCaller, type ReviewAnswer, MAX_REVIEW_ID_LENGTH } from './review-answer.js';
+import { type ReviewCaller, type ReviewAnswer, MAX_REVIEW_ID_LENGTH, HTTP } from './review-answer.js';
 
 export const VALID_ACTIONS = ['keep-local', 'keep-incoming', 'keep-both', 'save-to-space'] as const;
 type ResolveAction = typeof VALID_ACTIONS[number];
@@ -283,9 +283,9 @@ export function bulkResolveBodyError(body: unknown): string | null {
 function saveTargetRefusal(
   rights: TokenRights | undefined, spaces: readonly string[], targetSpaceId: string,
 ): ReviewAnswer | null {
-  if (!spaces.includes(targetSpaceId)) return { status: 403, body: { error: 'Token does not have access to target space' } };
+  if (!spaces.includes(targetSpaceId)) return { status: HTTP.FORBIDDEN, body: { error: 'Token does not have access to target space' } };
   if (!holdsRungOnEvery(rights, [targetSpaceId], 'files', 'write')) {
-    return { status: 403, body: { error: 'Token does not have write access to files in the target space' } };
+    return { status: HTTP.FORBIDDEN, body: { error: 'Token does not have write access to files in the target space' } };
   }
   return null;
 }
@@ -303,7 +303,7 @@ function failedResolution(id: string, err: unknown, where: string): FailedResolu
   if (act) {
     return { id, error: act.body.error, code: act.body.code, status: act.status, ...(act.body.path !== undefined ? { path: act.body.path } : {}) };
   }
-  if (err instanceof RequestRefusal) return { id, error: err.message, status: 400, ...(err instanceof NotAFileCopy ? { code: err.code } : {}) };
+  if (err instanceof RequestRefusal) return { id, error: err.message, status: HTTP.BAD_REQUEST, ...(err instanceof NotAFileCopy ? { code: err.code } : {}) };
   const store = storeFailureAnswer(err, where);
   if (store) return { id, error: store.body.error, status: store.status };
   // Whatever is left is a fault, said by what it is (`answerForCaught`): a file-system failure is `file_system_fault`, a socket failure
@@ -323,7 +323,7 @@ export const MAX_LINK_VIOLATION_SKIP = 10_000;
 
 /** The refusal for a named space the token cannot read the queue of: `403` on all three lists (M4), naming it as the caller sent it. */
 export const unreachableSpaceAnswer = (space: string): ReviewAnswer =>
-  ({ status: 403, body: { error: `Token does not have access to space '${peerText(space, { max: NAME_QUOTED })}'` } });
+  ({ status: HTTP.FORBIDDEN, body: { error: `Token does not have access to space '${peerText(space, { max: NAME_QUOTED })}'` } });
 
 /** `GET /api/conflicts`'s parameters. `limit` is read as sent (a query string's text), by `parseStrictLimit`. */
 export const ListConflictsParams = z.object({
@@ -334,14 +334,14 @@ export const ListConflictsParams = z.object({
 /** List the unresolved conflicts of every space the token may read the queue of, or of the one it names. */
 export async function listConflictsAct(caller: ReviewCaller, params: z.input<typeof ListConflictsParams>): Promise<ReviewAnswer> {
   const parsed = ListConflictsParams.safeParse(params);
-  if (!parsed.success) return { status: 400, body: refusalOfParse(parsed.error) };
+  if (!parsed.success) return { status: HTTP.BAD_REQUEST, body: refusalOfParse(parsed.error) };
   // `spaceId` narrows to one space, as 10-mfa-and-conflicts.md has always said.
   const requested = parsed.data.spaceId || undefined;
   const reachable = spacesWhereTokenMay(caller.rights, 'dataQuality', 'read');
   if (requested && !reachable.includes(requested)) return unreachableSpaceAnswer(requested);
   // `limit` sizes the page (0..MAX_TOTAL, MAX_TOTAL by default); 0 answers the total alone, with no rows and no views (Q-106, U3).
   const limit = parseStrictLimit(parsed.data.limit, MAX_TOTAL, MAX_TOTAL, 0);
-  if (!limit.ok) return { status: 400, body: { error: limit.error } };
+  if (!limit.ok) return { status: HTTP.BAD_REQUEST, body: { error: limit.error } };
   const pageMax = limit.limit;
   const spaces = requested ? [requested] : reachable;
   // The badge's number: every unresolved conflict of the spaces read, counted past the page, the spaces counted together.
@@ -367,7 +367,7 @@ export async function listConflictsAct(caller: ReviewCaller, params: z.input<typ
   for (const c of results) (bySpace.get(c.spaceId) ?? bySpace.set(c.spaceId, []).get(c.spaceId)!).push(c);
   const viewOf = new Map<string, Record<string, unknown>>();
   for (const [spaceId, docs] of bySpace) for (const v of await conflictViews(caller.rights, spaceId, docs)) viewOf.set(String(v['id']), v);
-  return { status: 200, body: { conflicts: results.map(c => viewOf.get(c._id)!), returned: results.length, truncated, total } };
+  return { status: HTTP.OK, body: { conflicts: results.map(c => viewOf.get(c._id)!), returned: results.length, truncated, total } };
 }
 
 /** `GET /api/conflicts/:id`'s parameters. */
@@ -376,15 +376,15 @@ export const GetConflictParams = z.object({ id: z.string().min(1).max(MAX_REVIEW
 /** One conflict, where the token may read the queue. */
 export async function getConflictAct(caller: ReviewCaller, params: z.input<typeof GetConflictParams>): Promise<ReviewAnswer> {
   const parsed = GetConflictParams.safeParse(params);
-  if (!parsed.success) return { status: 404, body: { error: NOT_FOUND } };
+  if (!parsed.success) return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
   const found = await findWhereTokenMay<AnyConflictDoc>(caller.rights, 'dataQuality', 'read', 'conflicts', parsed.data.id);
-  if (!found) return { status: 404, body: { error: NOT_FOUND } };
-  return { status: 200, body: (await conflictViews(caller.rights, found.spaceId, [found.doc]))[0] };
+  if (!found) return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
+  return { status: HTTP.OK, body: (await conflictViews(caller.rights, found.spaceId, [found.doc]))[0] };
 }
 
 /** A refusal of the request's own (a path outside the space, a metadata conflict asked for a copy's action): `400`, with its code. */
 const refusalAnswer = (err: RequestRefusal): ReviewAnswer =>
-  ({ status: 400, body: { error: err.message, ...(err instanceof NotAFileCopy ? { code: err.code } : {}) } });
+  ({ status: HTTP.BAD_REQUEST, body: { error: err.message, ...(err instanceof NotAFileCopy ? { code: err.code } : {}) } });
 
 /**
  * Resolve one conflict. Found only where the token holds `dataQuality: write` AND `files: write` (the lookup asks both): every action is
@@ -394,7 +394,7 @@ const refusalAnswer = (err: RequestRefusal): ReviewAnswer =>
 export async function resolveConflictAct(caller: ReviewCaller, params: z.input<typeof ResolveConflictParams>): Promise<ReviewAnswer> {
   // The action and the strings a destination is chosen by first: a malformed request says what is wrong with it before any 403.
   const parsed = ResolveConflictParams.safeParse(params);
-  if (!parsed.success) return { status: 400, body: refusalOfParse(parsed.error) };
+  if (!parsed.success) return { status: HTTP.BAD_REQUEST, body: refusalOfParse(parsed.error) };
   const { id, action } = parsed.data;
   const rename = parsed.data.rename ?? undefined;
   const targetSpaceId = parsed.data.targetSpaceId ?? undefined;
@@ -405,9 +405,9 @@ export async function resolveConflictAct(caller: ReviewCaller, params: z.input<t
     const refusal = saveTargetRefusal(caller.rights, spacesWhereTokenMay(caller.rights, 'dataQuality', 'write'), targetSpaceId!);
     if (refusal) return refusal;
   }
-  if (!found) return { status: 404, body: { error: NOT_FOUND } };
+  if (!found) return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
   try {
-    return { status: 200, body: resolvedBody(await executeResolve(found.doc, found.spaceId, action, rename, targetSpaceId)) };
+    return { status: HTTP.OK, body: resolvedBody(await executeResolve(found.doc, found.spaceId, action, rename, targetSpaceId)) };
   } catch (err) {
     // A path outside the space (or through a link out of it) is the request's: 400, as the file doors answer it. Anything else is thrown.
     if (err instanceof RequestRefusal) return refusalAnswer(err);
@@ -422,7 +422,7 @@ export async function resolveConflictAct(caller: ReviewCaller, params: z.input<t
  */
 export async function bulkResolveConflictsAct(caller: ReviewCaller, params: z.input<typeof BulkResolveConflictsParams>): Promise<ReviewAnswer> {
   const parsed = BulkResolveConflictsParams.safeParse(params);
-  if (!parsed.success) return { status: 400, body: refusalOfParse(parsed.error) };
+  if (!parsed.success) return { status: HTTP.BAD_REQUEST, body: refusalOfParse(parsed.error) };
   const { ids, action } = parsed.data;
   const rename = parsed.data.rename ?? undefined;
   const targetSpaceId = parsed.data.targetSpaceId ?? undefined;
@@ -436,14 +436,14 @@ export async function bulkResolveConflictsAct(caller: ReviewCaller, params: z.in
   for (const id of ids) {
     try {
       const found = await findInSpaces<AnyConflictDoc>(spaces, 'conflicts', id);
-      if (!found) { failed.push({ id, error: NOT_FOUND, status: 404 }); continue; }
+      if (!found) { failed.push({ id, error: NOT_FOUND, status: HTTP.NOT_FOUND }); continue; }
       await executeResolve(found.doc, found.spaceId, action, rename, targetSpaceId);
       resolved++;
     } catch (err: unknown) {
       failed.push(failedResolution(id, err, BULK_WHERE));
     }
   }
-  return { status: 200, body: { resolved, failed } };
+  return { status: HTTP.OK, body: { resolved, failed } };
 }
 
 // ── Link violations: sync-ingested documents that violate strict linkage. A row of this queue references a record by id and is the
@@ -458,7 +458,7 @@ export const ListLinkViolationsParams = z.object({
 /** Every link violation of the spaces the token may read the queue of, newest first, a page of at most `MAX_TOTAL` from `skip`. */
 export async function listLinkViolationsAct(caller: ReviewCaller, params: z.input<typeof ListLinkViolationsParams>): Promise<ReviewAnswer> {
   const parsed = ListLinkViolationsParams.safeParse(params);
-  if (!parsed.success) return { status: 400, body: refusalOfParse(parsed.error) };
+  if (!parsed.success) return { status: HTTP.BAD_REQUEST, body: refusalOfParse(parsed.error) };
   const skip = parsed.data.skip ?? 0;
   const spaces = spacesWhereTokenMay(caller.rights, 'dataQuality', 'read');
   const perSpace = PER_SPACE_CAP + skip;
@@ -477,7 +477,7 @@ export async function listLinkViolationsAct(caller: ReviewCaller, params: z.inpu
   results.sort((a, b) => b.detectedAt.localeCompare(a.detectedAt));
   const page = results.slice(skip, skip + MAX_TOTAL);
   if (results.length > skip + page.length) truncated = true;
-  return { status: 200, body: { violations: page, returned: page.length, truncated } };
+  return { status: HTTP.OK, body: { violations: page, returned: page.length, truncated } };
 }
 
 /** `DELETE /api/conflicts/link-violations/:id`'s parameters. */
@@ -486,13 +486,13 @@ export const DeleteLinkViolationParams = z.object({ id: z.string().min(1).max(MA
 /** Dismiss one link violation, in the first space where the token may write the queue that holds it: `204`, or `404`. */
 export async function deleteLinkViolationAct(caller: ReviewCaller, params: z.input<typeof DeleteLinkViolationParams>): Promise<ReviewAnswer> {
   const parsed = DeleteLinkViolationParams.safeParse(params);
-  if (!parsed.success) return { status: 404, body: { error: 'Link violation not found' } };
+  if (!parsed.success) return { status: HTTP.NOT_FOUND, body: { error: 'Link violation not found' } };
   for (const spaceId of spacesWhereTokenMay(caller.rights, 'dataQuality', 'write')) {
     const result = await col<LinkViolationDoc>(spaceCollection(spaceId, 'linkViolations'))
       .deleteOne(asFilter<LinkViolationDoc>({ _id: parsed.data.id }));
-    if (result.deletedCount > 0) return { status: 204 };
+    if (result.deletedCount > 0) return { status: HTTP.NO_CONTENT };
   }
-  return { status: 404, body: { error: 'Link violation not found' } };
+  return { status: HTTP.NOT_FOUND, body: { error: 'Link violation not found' } };
 }
 
 /** Dismiss every link violation of the spaces the token may write the queue of. */
@@ -501,5 +501,5 @@ export async function clearLinkViolationsAct(caller: ReviewCaller): Promise<Revi
   for (const spaceId of spacesWhereTokenMay(caller.rights, 'dataQuality', 'write')) {
     dismissed += (await col<LinkViolationDoc>(spaceCollection(spaceId, 'linkViolations')).deleteMany({})).deletedCount;
   }
-  return { status: 200, body: { dismissed } };
+  return { status: HTTP.OK, body: { dismissed } };
 }

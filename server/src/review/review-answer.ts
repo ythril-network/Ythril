@@ -28,6 +28,9 @@ export interface ReviewAnswer {
   headers?: { 'Retry-After'?: string };
 }
 
+/** The statuses the review acts answer, by name. */
+export const HTTP = { OK: 200, NO_CONTENT: 204, BAD_REQUEST: 400, FORBIDDEN: 403, NOT_FOUND: 404, CONFLICT: 409 } as const;
+
 /**
  * The longest id or space id a review act takes (M7). A record's id and a space's id are short; a bound keeps a caller's text out of a
  * database filter at any length.
