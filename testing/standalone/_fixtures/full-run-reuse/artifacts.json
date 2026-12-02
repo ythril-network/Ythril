@@ -1,11 +1,10 @@
 {
-  "total_count": 20,
+  "total_count": 19,
   "artifacts": [
     { "name": "ythril-network~Ythril~KIZ666.dockerbuild", "expired": false },
     { "name": "test-results-standalone-db-1-1", "expired": false },
     { "name": "test-results-sync-1-1", "expired": false },
     { "name": "test-results-sync-2-1", "expired": false },
-    { "name": "test-results-sync-previous-1", "expired": false },
     { "name": "test-results-client-tests-1", "expired": false },
     { "name": "test-results-standalone-db-0-1", "expired": false },
     { "name": "test-results-standalone-db-2-1", "expired": false },

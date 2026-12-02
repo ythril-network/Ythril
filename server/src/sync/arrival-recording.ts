@@ -142,7 +142,7 @@ export async function watchArrivals(spaceId: string, collection: BrainCollection
     let judged = 0;
     const endsOf = await endsOfArrivals(spaceId, kind, docs);
     // Q-1002 (review of E1, F4): a document is judged as it MEANS, by the one era reader the writers use: a kg-era `weight: 2` arriving under a declaration
-    // in g is 2000 g, so a `minimum` of 10 is not broken by it and a `maximum` of a thousand is.
+    // in g is 2000 g, so a `minimum: 10` is not broken by it and a `maximum: 1000` is.
     const eraOfDocs = await eraResolverUnder(spaceId, meta, kind, docs);
     for (const doc of docs) {
       // The one switch by kind (`violationsOfRecord`), handed the document whole: never a literal of the fields a rule happens to read.
