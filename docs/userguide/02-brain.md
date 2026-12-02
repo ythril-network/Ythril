@@ -25,9 +25,9 @@ as `reindexRun`, so an agent can check both without watching the screen.
 
 If the stored embeddings were made by a different model than the one configured (for example after the embedding model changes), a banner appears reading *"Embeddings are stale — the embedding model has changed and this space needs reindexing."* Semantic search in that space is switched off until the reindex has finished, because ranking new questions against another model's vectors gives plausible answers in the wrong order. Click **Reindex now** to rebuild them.
 
-> **Reindex and rebuild are different repairs.** *Reindex* re-embeds your content against the current model. It does **not** help when the search index itself is missing or broken — the symptom there is search finding nothing older than the last few minutes, and the answer saying so: an integration sees `index_not_ready` (missing or still building) or `index_unavailable` (refusing) in the answer's `degraded` list, and the server log names a refusing index. A missing index that never comes back, or a refusing one, needs **Rebuild search indexes** on the space's **Danger** tab (see below); one that is still building only needs time.
+> **Reindex and rebuild are different repairs.** *Reindex* re-embeds your content against the current model. It does **not** help when the search index itself is missing or broken — the symptom there is search finding nothing older than the last few minutes, and the answer saying so: an integration sees `index_not_ready` (missing or still building) or `index_unavailable` (refusing) in the answer's `degraded` list, and the server log names a refusing index. A missing index that never comes back, or a refusing one, needs **Rebuild search indexes** on the space's **Danger Zone** tab (see below); one that is still building only needs time.
 >
-> **A late search service heals by itself.** If the search service starts after Ythril, the space's Overview shows the index as *Waiting for search service* and semantic search fails with a retryable error in the meantime (try again shortly). Once the service answers, results can still miss older records until the indexes are built. You do not need to reindex or rebuild: Ythril keeps asking, builds the missing indexes when the service answers, and the state changes without a reload. The Graph tab names the same wait when it is slow to load. Only if the state never clears, use **Rebuild search indexes** on the space's **Danger** tab.
+> **A late search service heals by itself.** If the search service starts after Ythril, the space's Overview shows the index as *Waiting for search service* and semantic search fails with a retryable error in the meantime (try again shortly). Once the service answers, results can still miss older records until the indexes are built. You do not need to reindex or rebuild: Ythril keeps asking, builds the missing indexes when the service answers, and the state changes without a reload. The Graph tab names the same wait when it is slow to load. Only if the state never clears, use **Rebuild search indexes** on the space's **Danger Zone** tab.
 
 ### Personal views
 
@@ -88,7 +88,7 @@ only kept there or deleted; deleting or expiring the original deletes its forks 
 carries a **Fork in Review** marker that opens Review > Forks on that kind. To list them here: the **Query** tab, Filter
 mode, filter `{"forkOf": "<the original's id>"}`, or `{"forkOf": null}` to leave every fork out.
 
-**Wiping everything:** There is no "Wipe all" button on the Brain toolbar. To clear a space's data, go to **Settings → Spaces → (space) → Danger tab** and use **Wipe all data**. You will be asked to type the space ID to confirm.
+**Wiping everything:** There is no "Wipe all" button on the Brain toolbar. To clear a space's data, go to **Settings → Spaces → (space) → Danger Zone** and use **Wipe all data**. You will be asked to type the space ID to confirm.
 
 ---
 
@@ -582,7 +582,7 @@ What it does is remove the record's embedding, not hide the record. So a suppres
 next to it — it simply stops competing on meaning. If a record you know exists never appears in a search, check
 these three levels before treating it as a fault.
 
-Turning it **on** removes the stored text vectors of what it now covers when you press **Save** (the Danger tab and the
+Turning it **on** removes the stored text vectors of what it now covers when you press **Save** (the Danger Zone tab and the
 Schema tab both say so before you confirm) — whether you turned it on, for the
 space or in a type's schema, or a network whose schema this space follows did — files and their passages included. Only
 the **text** vectors go: a face's vector follows **face recognition's own switch**, which suppression does not touch. A record's text is kept, so
@@ -594,7 +594,7 @@ file or a peer sent it.
 
 > Turning suppression off does not go back and embed what was written while it was on, and neither does Save. Turn
 > it off, save, then use **Backfill
-> missing embeddings** on the space's Danger tab, which embeds only what has no vector or whose text changed since its vector
+> missing embeddings** on the space's Danger Zone tab, which embeds only what has no vector or whose text changed since its vector
 > was made, or re-save an individual record. One press handles a limited number of records, so press it again
 > until it reports none remain.
 > **Reindex** works too, but it rebuilds every vector in the space to fill that gap.
