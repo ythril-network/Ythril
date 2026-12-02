@@ -108,10 +108,14 @@ describe('the declaration exists where new AND existing spaces will get it', () 
     const strip = s => s.replace(/(^|[^:])\/\/.*/gm, '$1').replace(/\/\*[\s\S]*?\*\//g, '');
     const { requireSpaceIndexDeclaration } = await import('./_space-index-declaration.mjs');
     const declared = await requireSpaceIndexDeclaration(assert);
+    // Restated by bundle-29 (Q-104): `{ type: 1 }` is replaced by `{ type, pos, _id }`, which serves the type filter through its prefix and
+    // the filter's landing order with it. It is built by the background pass on an existing collection (not boot-safe: the build reads every
+    // record) and retires `{ type: 1 }` only once it is listed, so an existing instance keeps a type index throughout.
     for (const coll of COLLECTIONS) {
-      const e = declared.find(d => d.suffix === coll && JSON.stringify(d.spec.key) === JSON.stringify({ type: 1 }));
-      assert.ok(e, `${coll} must declare the type index, or a new space is built without it`);
-      assert.equal(e.bootSafe, true, `${coll}'s type index is not built at every boot`);
+      const e = declared.find(d => d.suffix === coll && JSON.stringify(d.spec.key) === JSON.stringify({ type: 1, pos: 1, _id: 1 }));
+      assert.ok(e, `${coll} must declare an index led by type, or a new space is built without it`);
+      assert.ok((e.raw.replaces ?? []).includes('type_1') || e.bootSafe === true,
+        `${coll}'s type index neither replaces { type: 1 } once listed nor is built at every boot`);
     }
     // `initSpace` runs for NEW spaces only (`!oldSpaceIds.has(...)` in app.ts), so without this pass the index
     // would reach the changelog and never an operator's existing database.

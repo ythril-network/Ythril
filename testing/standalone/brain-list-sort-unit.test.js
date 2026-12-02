@@ -99,9 +99,11 @@ describe('parseSortParam — the 400-on-unknown-sort contract', () => {
 });
 
 describe('toMongoSort — deterministic paging tiebreaker', () => {
-  it('appends _id in the same direction so a page boundary is stable under ties', () => {
-    assert.deepEqual(toMongoSort({ field: 'name', dir: 1 }), { name: 1, _id: 1 });
-    assert.deepEqual(toMongoSort({ field: 'createdAt', dir: -1 }), { createdAt: -1, _id: -1 });
+  // Restated by bundle-29 (Q-104, the owner's answer U1): a tie breaks by landing order, `pos` then `_id`, in the same direction, so the
+  // order stays total and one `{ field, pos, _id }` index serves it.
+  it('appends landing order (pos, then _id) in the same direction so a page boundary is stable under ties', () => {
+    assert.deepEqual(toMongoSort({ field: 'name', dir: 1 }), { name: 1, pos: 1, _id: 1 });
+    assert.deepEqual(toMongoSort({ field: 'createdAt', dir: -1 }), { createdAt: -1, pos: -1, _id: -1 });
   });
 });
 

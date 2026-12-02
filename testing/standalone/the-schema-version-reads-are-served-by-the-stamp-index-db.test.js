@@ -219,9 +219,12 @@ describe('the schema-version reads are served by the (stamp, type) index (real M
       await assertCovered(sent[0], NEW);
     });
 
-    it('R5 is a DISTINCT_SCAN on type_1, and on label_1 for edges', async () => {
+    // Restated by bundle-29 (Q-104): `{ type: 1 }` and `{ label: 1 }` are replaced by the list-order compounds led by the same field, which
+    // answer one key per name as the single-field ones did; the read hints the compound by the name the declaration builds.
+    it('R5 is a DISTINCT_SCAN on the type field\'s list-order index, label\'s for edges', async () => {
       try { await (await import('../../server/dist/spaces/ensure-query-indexes.js')).ensureQueryIndexes(); } catch { /* the plan below says what is missing */ }
-      for (const [part, index, want] of [['entities', 'type_1', ['A', 'B']], ['edges', 'label_1', ['knows', 'likes']]]) {
+      const { listOrderIndexName } = await import('../../server/dist/brain/list-sort.js');
+      for (const [part, index, want] of [['entities', listOrderIndexName('type'), ['A', 'B']], ['edges', listOrderIndexName('label'), ['knows', 'likes']]]) {
         const { result, sent } = await readsDuring(client, `${SPACE}_${part}`, () => mod.recordTypeNamesIn(SPACE, part, tl));
         assert.deepEqual([...result].sort(), want, `${part}: the record type names are not the string names`);
         const plan = await explainOf(db, sent[0]);

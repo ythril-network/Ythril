@@ -37,6 +37,7 @@ import { indexNamesOf } from '../db/index-names.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { COLLECTION_SUFFIX, KNOWLEDGE_TYPES, type KnowledgeType } from '../config/types-knowledge.js';
 import { TYPE_FIELD } from '../brain/ttl.js';
+import { listOrderIndexName } from '../brain/list-sort.js';
 import { RECORD_TYPE_OF } from '../sync/replicated-families.js';
 import { SchemaIndexBuilding } from '../util/errors.js';
 import { isSchemaFingerprint, SCHEMA_FINGERPRINT_FIELD } from './schema-stamp.js';
@@ -244,8 +245,13 @@ export async function fingerprintsOfType(
   }
 }
 
-/** The single-field type index a collection's record-only names are read through: `{ label: 1 }` on the edges, `{ type: 1 }` elsewhere. */
-const typeIndexOf = (collection: StampedCollection): string => `${stampTypeFieldOf(collection)}_1`;
+/**
+ * The type indexes a collection's record-only names are read through, the first one listed hinted: the list-order compound led by the type
+ * field (`{ label, pos, _id }` on the edges, `{ type, pos, _id }` elsewhere, bundle-29), then the single-field index it replaces, which an
+ * existing collection keeps until the background pass has built the compound. Either answers one key per name.
+ */
+const typeIndexesOf = (collection: StampedCollection): readonly string[] =>
+  [listOrderIndexName(stampTypeFieldOf(collection)), `${stampTypeFieldOf(collection)}_1`];
 
 /**
  * R5: the string type names the records of `collection` carry, stamped or not, each once: one key per name (DISTINCT_SCAN) on the type index,
@@ -255,8 +261,9 @@ const typeIndexOf = (collection: StampedCollection): string => `${stampTypeField
  */
 export async function recordTypeNamesIn(spaceId: string, collection: StampedCollection, timeLeft: TimeLeft, opts: StampReadOptions = {}): Promise<string[]> {
   const name = spaceCollection(spaceId, collection);
-  const index = typeIndexOf(collection);
-  const listed = (opts.plan?.indexNames ?? await indexNamesOf(name)).includes(index);
+  const names = opts.plan?.indexNames ?? await indexNamesOf(name);
+  const index = typeIndexesOf(collection).find(n => names.includes(n));
+  const listed = index !== undefined;
   const maxTimeMS = timeLeft();
   return distinctStringsOf(col<Record<string, unknown>>(name), stampTypeFieldOf(collection), {},
     { ...(listed ? { hint: index } : {}), ...(maxTimeMS !== undefined ? { maxTimeMS } : {}) });

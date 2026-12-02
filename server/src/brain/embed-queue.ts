@@ -199,6 +199,13 @@ export const EMBED_JOB_INDEXES: Array<Record<string, 1>> = [
 ];
 
 /**
+ * listEmbedJobs: one status, or `$in` every status, newest `updatedAt` first: one index range per status, merged in order (bundle-29, Q-104;
+ * it read the whole collection and sorted it). Apart from {@link EMBED_JOB_INDEXES} because it is new on collections that may be large: the
+ * declaration builds it on an existing one in the background pass, never at boot.
+ */
+export const EMBED_JOB_LIST_INDEX: Readonly<Record<string, 1 | -1>> = Object.freeze({ status: 1, updatedAt: -1 });
+
+/**
  * Announce that a record needs embedding.
  *
  * Always resets `status`, `attempts` and `claimableAfter`: a new write is new content, so a job that had
@@ -911,7 +918,9 @@ export async function listEmbedJobs(
   // nearly empty queue — a wrong answer that looks like a right one. 200 is the ceiling either way.
   const asked = Number(opts.limit);
   const limit = Number.isFinite(asked) && asked >= 1 ? Math.min(Math.floor(asked), 200) : 50;
-  const filter = opts.status ? { status: opts.status } : {};
+  // Every status by name rather than no filter (bundle-29, Q-104): `$in` the known statuses is one range per status of `{ status,
+  // updatedAt }`, merged in order, where no filter read the whole collection and sorted it. A done job is deleted, so these are all there are.
+  const filter = { status: opts.status ?? { $in: [...EMBED_JOB_STATUSES] } };
   // `skip` before `limit`, pushed to MongoDB. Without it a caller could be told `counts.failed: 500` and never reach
   // failure #201 — an accurate total beside an unreachable tail, on the one surface whose justification is that its
   // failures are actionable. Same asymmetry that cost the fleet integrator a fabricated number on `/query`.

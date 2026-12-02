@@ -87,12 +87,9 @@ describe('media job queue indexes — against a real MongoDB', { skip }, () => {
   after(async () => { await closeTestMongo(); });
 
   it('the CLAIM query is an index scan, not a collection scan', async () => {
-    // Exactly the filter and sort `claimNextJob` uses.
-    const now = new Date().toISOString();
-    const explain = await jobs.find({
-      status: 'pending',
-      $or: [{ claimableAfter: null }, { claimableAfter: { $exists: false } }, { claimableAfter: { $lte: now } }],
-    }).sort({ createdAt: 1 }).explain('queryPlanner');
+    // The fresh pass of `claimNextJob` (bundle-29: two passes, fresh then due); the-job-queues-claim-and-list-from-an-index-db drives the
+    // real claim under the profiler, so this one only keeps the index-versus-scan control below meaningful.
+    const explain = await jobs.find({ status: 'pending', claimableAfter: null }).sort({ createdAt: 1 }).explain('queryPlanner');
 
     const stages = planStages(explain);
     assert.ok(stages.includes('IXSCAN'), `expected an index scan, got: ${stages.join(' > ')}`);
