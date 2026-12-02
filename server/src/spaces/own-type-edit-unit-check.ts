@@ -10,23 +10,33 @@
  * function, so a door cannot ask two of them; `PUT /schema` asks them in the same order, and `every-caller-door-asks-the-unit-stamp-price` holds each such
  * door to this function, `unitStampPrice` or the mark refusal.
  */
-import type { SpaceConfig, SpaceMeta } from '../config/types.js';
+import type { Response } from 'express';
+import type { KnowledgeType, SpaceConfig, SpaceMeta } from '../config/types.js';
 import { carriesRefusalOfOwnTypeEdit, unitStampsOfOwnTypeEdit } from './meta-update.js';
 import { unitStampPrice } from './schema-convert-acts.js';
-import type { SchemaConvertCaller } from './schema-convert-terms.js';
-import { countUnitStamps, type CountedUnitStamp } from './unit-stamp-count.js';
+import { schemaConvertCallerOf } from './schema-convert-terms.js';
+import { countUnitStamps, unitStampAnswer } from './unit-stamp-count.js';
 
-/** A refusal in the shape every schema door answers, or the counted unit stamps the write adds (none: nothing owed). */
-export type OwnTypeEditUnitCheck = { refusal: { status: number; body: Record<string, unknown> } } | { unitStamps: CountedUnitStamp[] };
+/** The library references a group's entries put in a space's own definitions, as a map of types to write over them. */
+function referencesOf(applied: readonly { knowledgeType: string; typeName: string; entryName: string }[]): NonNullable<SpaceMeta['typeSchemas']> {
+  const types: Record<string, Record<string, unknown>> = {};
+  for (const a of applied) types[a.knowledgeType as KnowledgeType] = { ...types[a.knowledgeType], [a.typeName]: { $ref: `library:${a.entryName}` } };
+  return types as NonNullable<SpaceMeta['typeSchemas']>;
+}
 
-/** Ask the refusal, the price and the count of `typeSchemas` laid over (`merge`) or in place of (`replace`) `space`'s own definitions, as `caller`. */
+/**
+ * Ask the refusal, the price and the count of the references `applied` lays over `space`'s own definitions, as the caller of `req`. A refusal is answered
+ * on `res` and answers `null`; otherwise the answer's own part (`convert.unitStamps` and the out-of-bounds warnings, empty when no unit changes).
+ */
 export async function unitCheckOfOwnTypeEdit(
-  space: SpaceConfig, typeSchemas: SpaceMeta['typeSchemas'], mode: 'merge' | 'replace', caller: SchemaConvertCaller,
-): Promise<OwnTypeEditUnitCheck> {
-  const marked = carriesRefusalOfOwnTypeEdit(space, typeSchemas, mode);
-  if (marked) return { refusal: marked };
-  const notices = unitStampsOfOwnTypeEdit(space, typeSchemas, mode);
+  res: Response, space: SpaceConfig, applied: readonly { knowledgeType: string; typeName: string; entryName: string }[], req: { authToken?: unknown; ip?: string },
+): Promise<Record<string, unknown> | null> {
+  const types = referencesOf(applied);
+  const caller = schemaConvertCallerOf(req);
+  const refusal = carriesRefusalOfOwnTypeEdit(space, types, 'merge');
+  const notices = refusal ? [] : unitStampsOfOwnTypeEdit(space, types, 'merge');
   const priced = notices.length === 0 ? null : await unitStampPrice(caller, { spaceId: space.id, unitStamps: notices });
-  if (priced) return { refusal: priced };
-  return { unitStamps: await countUnitStamps(space.id, notices) };
+  const refused = refusal ?? priced;
+  if (refused) { res.status(refused.status).json(refused.body); return null; }
+  return unitStampAnswer(await countUnitStamps(space.id, notices));
 }
