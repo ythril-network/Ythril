@@ -1,5 +1,7 @@
 {
   "entries": [
+    { "file": "server/src/brain/reindex.ts", "function": "currentTarget", "verb": "readFileSync via configurationInForce", "path": "job", "reason": "job code: the instance config file on the data root, through the config module; live site for the wrapping ticket", "reviewBy": "2027-05-15" },
+    { "file": "server/src/brain/reindex.ts", "function": "currentTarget", "verb": "statSync via configurationInForce", "path": "job", "reason": "job code: the instance config file on the data root, through the config module; live site for the wrapping ticket", "reviewBy": "2027-05-15" },
     { "file": "server/src/files/absent-bytes-sweep.ts", "function": "removeDue", "verb": "readdir via storedAbsOf", "path": "job", "reason": "job code: a space's stored or staged files, unbounded; live site for the wrapping ticket", "reviewBy": "2027-05-15" },
     { "file": "server/src/files/chunk-cleanup-job.ts", "function": "chunkCleanup", "verb": "readdir via cleanupStaleChunks", "path": "job", "reason": "job code: a space's stored or staged files, unbounded; live site for the wrapping ticket", "reviewBy": "2027-05-15" },
     { "file": "server/src/files/chunk-cleanup-job.ts", "function": "chunkCleanup", "verb": "stat via cleanupStaleChunks", "path": "job", "reason": "job code: a space's stored or staged files, unbounded; live site for the wrapping ticket", "reviewBy": "2027-05-15" },

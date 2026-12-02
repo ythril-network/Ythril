@@ -43,7 +43,7 @@ import { classifyMergedEntity, countSchemaRefusal, SchemaViolationError, type Up
 import { recordViewOf } from './record-view.js';
 import { emitWebhookEvent } from '../webhooks/dispatcher.js';
 import type { WebhookActor } from '../webhooks/webhook-actor.js';
-import { eventEntryOf } from './read-projection.js';
+import { eventEntryOf, withoutVector } from './read-projection.js';
 import type { EntityDoc, EdgeDoc, FileMetaDoc, LinkDoc, PropertySchema, TypeSchema } from '../config/types.js';
 import { writeTombstone, stampTombstones } from './tombstones.js';
 import { spaceCollection } from '../db/space-collection.js';
@@ -953,7 +953,9 @@ export async function executeMerge(
     }
   }
 
-  return { entity: survivor, deletedDuplicateEdgeIds: written.deletedDuplicateEdgeIds };
+  // The answer of every merge door is withheld here, once: `survivor` still holds the vector and the mark the merge just wrote (it is what the events
+  // above were built from), and no door may answer them (`withoutVector`, `brain/read-projection.ts`). A door that spread or returned it as is leaked both.
+  return { entity: withoutVector(survivor), deletedDuplicateEdgeIds: written.deletedDuplicateEdgeIds };
 }
 
 /**

@@ -449,7 +449,7 @@ entitiesRouter.post('/spaces/:spaceId/entities/:survivorId/merge/:absorbedId', g
   };
 
   res.json({
-    merged: { ...outcome.entity, embedding: undefined },
+    merged: outcome.entity,
     absorbedId: absorbed._id,
     relinked: true,
     duplicateEdgeWarnings: outcome.plan.duplicateEdgeWarnings,

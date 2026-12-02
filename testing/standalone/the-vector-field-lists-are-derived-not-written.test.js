@@ -35,18 +35,37 @@ const KNOWN_REMOVERS = {
   'server/src/brain/chrono-redaction.ts': 'REDACTED_CHRONO_FIELDS',
 };
 
-/** A hand list of the vector's fields: the quoted name beside the quoted vector name, or a projection keying both to 1. */
+/** The two names of a hand list as a quoted list member, whichever quote the file uses, and as an object key given a flag (a removal or a projection). */
+const QUOTED = (name) => `['"\`]${name}['"\`]`;
+const FLAGGED = (name) => `(?:\\b${name}|['"\`]${name}['"\`])\\s*:\\s*(?:''|""|-?\\d+|true|false|null)(?![\\w.])`;
+
+/**
+ * Whether the object at `at` is declared as a `Record<keyof X, ...>` (an exhaustive key map of a record type): the compiler refuses it until every key of
+ * the record, the vector's among them, is named, so a field the vector gains cannot be left out of it. It lists every field of a document; it removes none.
+ */
+function isExhaustiveKeyMap(text, at) {
+  const statement = text.slice(0, at).split(/[;}]\s*\n/).at(-1) ?? '';
+  return /Record<[^;=]*\bkeyof\b/.test(statement);
+}
+
+/**
+ * A hand list of the vector's fields: the quoted name beside the quoted vector name (single, double or backtick quotes), or an object giving both
+ * names a flag, in either order (`$unset: { embedding: '', embeddingModel: '' }`, a projection `{ embedding: 1, embeddingModel: 1 }` or `: 0`).
+ * An object that gives the fields a VALUE (the one module's write) is no hand list of a removal and is not reported here.
+ */
 function handLists(src) {
   const text = blankComments(src);
   const lines = src.split(/\r?\n/);
   const out = [];
   const patterns = [
-    /\[[^\]]*'embedding'[^\]]*'embeddingModel'[^\]]*\]/g,
-    /\[[^\]]*'embeddingModel'[^\]]*'embedding'[^\]]*\]/g,
-    /\{[^{}]*\bembedding:\s*1\b[^{}]*\bembeddingModel:\s*1\b[^{}]*\}/g,
+    new RegExp(`\\[[^\\]]*${QUOTED('embedding')}[^\\]]*${QUOTED('embeddingModel')}[^\\]]*\\]`, 'g'),
+    new RegExp(`\\[[^\\]]*${QUOTED('embeddingModel')}[^\\]]*${QUOTED('embedding')}[^\\]]*\\]`, 'g'),
+    new RegExp(`\\{[^{}]*${FLAGGED('embedding')}[^{}]*${FLAGGED('embeddingModel')}[^{}]*\\}`, 'g'),
+    new RegExp(`\\{[^{}]*${FLAGGED('embeddingModel')}[^{}]*${FLAGGED('embedding')}[^{}]*\\}`, 'g'),
   ];
   for (const re of patterns) {
     for (let m; (m = re.exec(text));) {
+      if (isExhaustiveKeyMap(text, m.index)) continue;
       const line = text.slice(0, m.index).split('\n').length;
       out.push(`${line}: ${(lines[line - 1] ?? '').trim().slice(0, 120)}`);
     }
@@ -90,6 +109,10 @@ describe('the vector-field lists of a removal are derived from UNSET_VECTOR', ()
       'a flag of true': '{ embedding: true, embeddingModel: true }',
     };
     for (const [what, src] of Object.entries(planted)) assert.equal(handLists(src).length, 1, `${what} is not reported: ${src}`);
+    assert.deepEqual(handLists('const FILE_KEYS: Readonly<Record<keyof FileMetaDoc, true>> = {\n  _id: true, embedding: true, embeddingModel: true,\n};'), [],
+      'an exhaustive Record<keyof ...> key map was reported');
+    assert.equal(handLists('const FILE_KEYS: Readonly<Record<string, true>> = {\n  _id: true, embedding: true, embeddingModel: true,\n};').length, 1,
+      'a Record that is not keyed by keyof was let through');
     const passes = {
       'the write of the one module': 'return { embedding: result.vector, embeddingModel: result.model, embeddingConfiguration: result.configuration };',
       'the vector alone': "{ $unset: { embedding: '' } }",
