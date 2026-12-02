@@ -105,8 +105,12 @@ describe('every chrono read path applies it, which is what makes the sentences t
      * due moment means, which `whenDuePasses` makes a per-TYPE decision.
      */
     const s = src();
-    assert.match(s, /entries\.map\(e => withDerivedStatus\(e, now\)\)/,
-      'translating the filter alone would return rows whose status contradicts the filter that found them');
+    // The chrono list function that mapped its own rows through `withDerivedStatus` had no caller and is gone: a list's rows are derived by
+    // `withDerivedStatusForPage`, which the list door (`decoratePage`) applies when it is asked to.
+    assert.match(s, /export function withDerivedStatusForPage<T extends object>\(rows: readonly T\[\], now: Date = new Date\(\)\): T\[\] \{\s*return rows\.map\(/,
+      'the page derivation is gone: translating the filter alone would return rows whose status contradicts the filter that found them');
+    assert.match(stripComments(readFileSync('server/src/brain/list-decorations.ts', 'utf8')), /asks\.deriveStatus \? withDerivedStatusForPage\(rows\)/,
+      'the list door no longer derives a page\'s output');
     assert.match(s, /chronoStatusPredicate\(filter\.status, now, datePassedExempt\)/,
       'the list route must build its status clause with the shared predicate, not its own copy');
 
