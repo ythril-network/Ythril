@@ -99,7 +99,7 @@ let editorSeq = 0;
                 @if (line.lang!.direction; as dir) {
                   <button type="button" class="prop-dir" aria-pressed="true" (click)="clearDirection(line)"
                     [attr.aria-label]="(dir === 'rtl' ? 'propertiesEditor.rtlLabel' : 'propertiesEditor.ltrLabel') | transloco"
-                  >{{ (dir === 'rtl' ? 'propertiesEditor.rtlMark' : 'propertiesEditor.ltrMark') | transloco }}</button>
+                  >{{ dir }}</button>
                 }
                 <input class="prop-val" type="text" [(ngModel)]="line.val" [name]="'propLangVal' + i + '-' + $index" (ngModelChange)="emit()"
                   [attr.dir]="line.lang!.direction ?? 'auto'"
@@ -267,7 +267,15 @@ export class PropertiesEditorComponent implements OnChanges, AfterViewChecked {
     if (changes['schema']) void this.companions.ensure([this.schema]);
     const change = changes['value'];
     if (change && this.value !== this.lastEmitted) this.rebuild();
-    else if (changes['schema']) { this.groupedWith = null; const rules = this.companions.rules(); if (rules) this.group(rules); this.check(); }
+    else if (changes['schema']) this.regroup();
+  }
+
+  /** The schema changed under the same rows: read them again by the new type's marks. */
+  private regroup(): void {
+    this.groupedWith = null;
+    const rules = this.companions.rules();
+    if (rules) this.group(rules);
+    this.check();
   }
 
   private rebuild(): void {
