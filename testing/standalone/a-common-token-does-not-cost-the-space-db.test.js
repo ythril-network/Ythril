@@ -30,6 +30,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
+import { waitFor } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const SUITE = 'lexical_df';
@@ -39,20 +40,28 @@ const N = 40_000;
 
 let mongo, lex, C;
 
-/** Every profiled operation on `coll` while `fn` runs: `{ op, docsExamined, isCount }`. */
-async function profiledDuring(coll, fn) {
+/**
+ * Every profiled operation on `coll` while `fn` runs: `{ op, docsExamined, isCount }`. The profiler writes an operation's entry as the
+ * operation ends, so the read waits until `settled(ops)` says the search's last operation is in.
+ */
+async function profiledDuring(coll, fn, settled) {
   const since = new Date();
   const value = await fn();
-  await new Promise(r => setTimeout(r, 50));
-  const ops = await mongo.getDb().collection('system.profile')
-    .find({ ns: `${mongo.getDb().databaseName}.${coll}`, ts: { $gte: since } }).toArray();
-  return {
-    value,
-    ops: ops.map(o => ({ op: o.op, docsExamined: o.docsExamined ?? 0,
-      // A frequency probe is a counting command that carries a `$text` query; `estimatedDocumentCount` reads metadata and is none.
-      isCount: o.op === 'command' && JSON.stringify(o.command ?? {}).includes('"$text"') })),
-  };
+  let ops = [];
+  await waitFor(async () => {
+    ops = (await mongo.getDb().collection('system.profile')
+      .find({ ns: `${mongo.getDb().databaseName}.${coll}`, ts: { $gte: since } }).toArray())
+      .map(o => ({ op: o.op, docsExamined: o.docsExamined ?? 0,
+        // A frequency probe is a counting command that carries a `$text` query; `estimatedDocumentCount` reads metadata and is none.
+        isCount: o.op === 'command' && JSON.stringify(o.command ?? {}).includes('"$text"') }));
+    return settled(ops);
+  }, 5_000, 20, () => `the profile of ${coll} holds ${JSON.stringify(ops)}, not the search's last operation`);
+  return { value, ops };
 }
+/** The search sent its `$text` find. */
+const findIn = (ops) => ops.some(o => o.op === 'query');
+/** The search counted `n` words. */
+const countsIn = (n) => (ops) => ops.filter(o => o.isCount).length >= n;
 
 describe('a common token does not cost the space', { skip }, () => {
   before(async () => {
@@ -88,7 +97,7 @@ describe('a common token does not cost the space', { skip }, () => {
   });
 
   it('a rare identifier beside common words: same top hit, at most C per word plus the kept matches examined', async () => {
-    const { value, ops } = await profiledDuring(`${BIG}_entities`, () => lex.lexicalSearch(BIG, 'entity', 'NMK-1234 widget', 20));
+    const { value, ops } = await profiledDuring(`${BIG}_entities`, () => lex.lexicalSearch(BIG, 'entity', 'NMK-1234 widget', 20), findIn);
     assert.equal(value[0]?._id, 'e001234', `the top hit is ${value[0]?._id}: dropping the common words lost the record the identifier names`);
     const examined = ops.reduce((n, o) => n + o.docsExamined, 0);
     const words = 3; // nmk, 1234, widget
@@ -105,14 +114,14 @@ describe('a common token does not cost the space', { skip }, () => {
   });
 
   it('a query of only common words answers [] (the vector order stands), never an error', async () => {
-    const { value, ops } = await profiledDuring(`${BIG}_entities`, () => lex.lexicalSearch(BIG, 'entity', 'catalogue widget part', 20));
+    const { value, ops } = await profiledDuring(`${BIG}_entities`, () => lex.lexicalSearch(BIG, 'entity', 'catalogue widget part', 20), countsIn(3));
     assert.deepEqual(value, [], 'a query of common words ranked records by words every record holds');
     const examined = ops.reduce((n, o) => n + o.docsExamined, 0);
     assert.ok(examined <= (Number.isInteger(C) ? C : 0) * 3, `${examined} documents examined to learn every word is common`);
   });
 
   it('a collection under the ceiling is searched as before, with no count sent first', async () => {
-    const { value, ops } = await profiledDuring(`${SMALL}_entities`, () => lex.lexicalSearch(SMALL, 'entity', 'widget record 7', 20));
+    const { value, ops } = await profiledDuring(`${SMALL}_entities`, () => lex.lexicalSearch(SMALL, 'entity', 'widget record 7', 20), findIn);
     assert.equal(value[0]?._id, 's7');
     assert.deepEqual(ops.filter(o => o.isCount), [], 'a small collection paid for a frequency probe');
   });

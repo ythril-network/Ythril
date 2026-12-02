@@ -278,6 +278,8 @@ function failedResolution(id: string, err: unknown, where: string): FailedResolu
 const PER_SPACE_CAP = 500;
 // The same number a bulk-resolve may name: a caller selects from what this listing shows.
 const MAX_TOTAL = MAX_CONFLICT_IDS;
+/** A `limit` outside 0..MAX_TOTAL is the caller's error. */
+const LIMIT_REFUSED = 400;
 
 // GET /api/conflicts — list unresolved conflicts for all accessible spaces
 conflictsRouter.get('/', globalRateLimit, requireAuth, async (req, res) => {
@@ -289,7 +291,7 @@ conflictsRouter.get('/', globalRateLimit, requireAuth, async (req, res) => {
     if (requested && !reachable.includes(requested)) { res.status(403).json({ error: `Token does not have access to space '${peerText(requested, { max: NAME_QUOTED })}'` }); return; }
     // `limit` sizes the page (0..MAX_TOTAL, MAX_TOTAL by default); 0 answers the total alone, with no rows and no views (Q-106, U3).
     const parsed = parseStrictLimit(req.query['limit'], MAX_TOTAL, MAX_TOTAL, 0);
-    if (!parsed.ok) { res.status(400).json({ error: parsed.error }); return; }
+    if (!parsed.ok) { res.status(LIMIT_REFUSED).json({ error: parsed.error }); return; }
     const pageMax = parsed.limit;
     const spaces = requested ? [requested] : reachable;
     // The badge's number: every unresolved conflict of the spaces read, counted past the page, the spaces counted together.
