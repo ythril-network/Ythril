@@ -1,6 +1,7 @@
 /**
  * `node testing/_init/run-suite.mjs <suite> [node --test flags]` — the runner for the stack suites
- * (`integration`, `sync`, `redteam`): `npm run test:integration`, `test:sync` and `test:redteam` are this file.
+ * (`integration`, `sync`, `redteam`): `npm run test:integration`, `test:sync` and `test:redteam` are this file. `previous` is the sync
+ * files that need the previous-release stack (`npm run test:sync:previous`); the `sync` suite leaves them out.
  *
  * ## What it prevents
  *
@@ -65,7 +66,19 @@ export const SUITES = Object.freeze({
   integration: { dir: 'testing/integration', floor: 50, shards: 2 },
   sync: { dir: 'testing/sync', floor: 20, shards: 2 },
   redteam: { dir: 'testing/red-team-tests', floor: 15, shards: 1 },
+  // The files that need the previous-release stack (`docker-compose.previous.yml`, `npm run test:sync:previous`): B runs the release before
+  // this build and relays stand in front of both instances. On the plain stack they find their input absent, which fails CI, so `sync`
+  // leaves them out; `only` is what a file's name must match to belong here.
+  previous: { dir: 'testing/sync', floor: 1, shards: 1, only: /^a-previous-release-/ },
 });
+
+/** Whether `file` (a path under `spec.dir`) belongs to the suite `name`: its own `only`, or, with none, no other suite of the folder claims it. */
+function suiteHolds(name, file) {
+  const spec = SUITES[name];
+  const base = file.slice(spec.dir.length + 1);
+  if (spec.only) return spec.only.test(base);
+  return !Object.entries(SUITES).some(([other, s]) => other !== name && s.dir === spec.dir && s.only?.test(base));
+}
 
 /** `suite-file-seconds.json`: the seconds each Integration and Sync file took in one recorded CI run, by repository path. */
 export const SUITE_FILE_SECONDS_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', '_shared', 'suite-file-seconds.json');
@@ -129,7 +142,7 @@ function directTests(dir, opts) {
 export function selectSuiteFiles(suite) {
   const spec = SUITES[suite];
   if (!spec) throw new Error(`run-suite: unknown suite ${JSON.stringify(suite)} — one of ${Object.keys(SUITES).join(', ')}`);
-  const files = directTests(spec.dir);
+  const files = directTests(spec.dir).filter(f => suiteHolds(suite, f));
   if (files.length === 0 || files.length < spec.floor) {
     throw new Error(
       `run-suite: ${suite} selected ${files.length} tracked test file(s) under ${spec.dir}, under its floor of `
@@ -137,7 +150,7 @@ export function selectSuiteFiles(suite) {
       + 'fails instead of reporting success about nothing.');
   }
   const tracked = new Set(files);
-  const untracked = runningUnderCi() ? [] : directTests(spec.dir, { untracked: true }).filter(f => !tracked.has(f));
+  const untracked = runningUnderCi() ? [] : directTests(spec.dir, { untracked: true }).filter(f => !tracked.has(f) && suiteHolds(suite, f));
   return { files, untracked };
 }
 
