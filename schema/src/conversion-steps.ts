@@ -34,6 +34,7 @@ import { isPlainObject, ownValue, setOwn } from './plain-object.js';
 import { NAME_QUOTED, peerText, refusalOfParse } from './text.js';
 import type { FingerprintedMeta } from './schema-fingerprint.js';
 import { ucumComparable, UCUM_CODE_MAX } from './ucum.js';
+import { companionOf } from './companion-keys.js';
 
 // ── The shape ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -485,8 +486,10 @@ export function convertedRecord(
   const companionsOf = (from: string): string[] => {
     const mark = marks && hasOwn(marks, from) ? marks[from] : (hasOwn(stamps, unitKeyOf(from)) ? 'quantity' : undefined);
     if (mark === 'quantity') return hasOwn(properties, unitKeyOf(from)) ? [unitKeyOf(from)] : [];
-    if (mark === 'languages') return Object.keys(properties).filter(k => k.startsWith(`${from}@`) && k !== unitKeyOf(from));
-    return [];
+    if (mark !== 'languages') return [];
+    // The one reader of a companion key (`companionOf`), against the before type's mark of `from` alone.
+    const type = { propertySchemas: { [from]: { type: 'string', carries: { kind: 'languages' as const } } } };
+    return Object.keys(properties).filter(k => { const c = companionOf(k, type); return c.kind === 'language' && c.property === from; });
   };
   for (const s of mine) {
     if (s.op !== 'renameProperty' || s.type !== after || !hasOwn(properties, s.from)) continue;

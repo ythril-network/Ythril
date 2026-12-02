@@ -16,7 +16,7 @@ import { CONVERSION_LIMITS } from '../../shared/conversion-limits';
 import { STACK } from '../../shared/stacking';
 import { ConvertRunBlockComponent, runFooterOf, stepPieces } from './convert-run-block.component';
 import { ConvertStepEditorComponent } from './convert-step-editor.component';
-import { editOf, locateStep, offerStep, sortEdits, stepsOfEdits, withAddedTypes, type AddedType, type ConvertBlockPlan, type ConvertSchemas, type EditStep } from './convert-steps';
+import { editOf, isEditableStep, locateStep, offerStep, sortEdits, stepsOfEdits, withAddedTypes, type AddedType, type ConvertBlockPlan, type ConvertSchemas, type EditStep } from './convert-steps';
 import { DIALOG_STYLES } from './dialog.styles';
 import type { TokenRights } from './rights-glyph.component';
 
@@ -310,7 +310,8 @@ export class ConvertRecordsDialogComponent {
   /** The editor's rows per block: its steps and the maps offered for its removed enum values, in the order they are sent. Start again when the blocks change. */
   protected readonly rows = linkedSignal<readonly ConvertBlockPlan[], EditStep[][]>({
     source: this.blocks,
-    computation: blocks => blocks.map(b => sortEdits([...b.steps.map(editOf), ...b.offers.map(offerStep)])),
+    // A block holds only steps a person writes; a unit stamp is the server's to add (Q-1002), so none is an editor row.
+    computation: blocks => blocks.map(b => sortEdits([...b.steps.filter(isEditableStep).map(editOf), ...b.offers.map(offerStep)])),
   });
   /** Types "Add a new type" made. */
   private readonly added = linkedSignal<readonly ConvertBlockPlan[], AddedType[]>({ source: this.blocks, computation: () => [] });

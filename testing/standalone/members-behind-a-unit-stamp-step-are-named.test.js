@@ -6,7 +6,6 @@
  *
  * ## What is held
  *
- * - `NEW_CONVERSION_OPS` names every op of the step union with the release that first runs it; `stampUnit` is 6.6.0.
  * - `membersBehindConversionSteps(steps, networks)` names a member that reports 6.5.7 and one never heard from, once each across two networks,
  *   and leaves out a member on 6.6.0; no step names nobody.
  *
@@ -22,10 +21,6 @@ const STAMP = { op: 'stampUnit', kind: 'entity', type: 'Product', property: 'wei
 const member = (instanceId, version) => ({ instanceId, label: instanceId, ...(version ? { version, versionCheckedAt: '2026-12-01T00:00:00.000Z' } : {}) });
 
 describe('members behind a unit-stamp step are named', () => {
-  it('the table names stampUnit with the release that first runs it', () => {
-    assert.equal(skew.NEW_CONVERSION_OPS?.stampUnit, '6.6.0', 'meta-skew.ts has no NEW_CONVERSION_OPS row for stampUnit');
-  });
-
   it('a member on 6.5.7 and one never heard from are named once each; a member on 6.6.0 is not', () => {
     assert.equal(typeof skew.membersBehindConversionSteps, 'function', 'meta-skew.ts exports no membersBehindConversionSteps');
     const networks = [

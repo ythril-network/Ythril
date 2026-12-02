@@ -22,7 +22,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { trackedSources, SERVER_SOURCE_ROOT } from './_sources.mjs';
 
 const PLANNER_MODULE = 'server/src/spaces/meta-update.ts';
 const PRICE_MODULE = 'server/src/spaces/unit-stamp-price.ts';
@@ -30,7 +30,7 @@ const DOOR_CALLS = ['planSpaceMetaUpdate', 'termClashRefusalOfOwnTypeEdit'];
 
 const code = (file) => readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' ')).replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
 const count = (src, name) => (src.match(new RegExp(`(?<![\\w.])${name}\\s*\\(`, 'g')) ?? []).length;
-const sources = () => execFileSync('git', ['ls-files', 'server/src'], { encoding: 'utf8' }).split('\n').filter(f => f.endsWith('.ts'));
+const sources = () => trackedSources(SERVER_SOURCE_ROOT, { specs: false, untracked: true });
 
 /** Each door file: its calls of the doors' planner or check, and of the price. */
 function doors() {

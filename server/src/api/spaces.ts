@@ -6,7 +6,7 @@ import { commitOwnMetaEdit, withType, withoutType } from '../spaces/effective-me
 import { recordRenames } from '@ythril-network/schema/internal';
 import { restartSchemaConvertInTurn, useSchemaConvertRuns } from '../sync/governance.js';
 import { schemaConvertCallerOf } from '../spaces/schema-convert-terms.js';
-import { useUnitStampStart } from '../spaces/unit-stamp-start.js';
+import { followMetaChangesWithUnitStamps } from '../spaces/unit-stamp-start.js';
 import {
   startSchemaConvertRun, restartSchemaConvertRun, typesToConvert, schemaConvertStatus, wakeSchemaConvertWatcher,
 } from '../spaces/schema-convert-run.js';
@@ -18,7 +18,7 @@ useSchemaConvertRuns({
   start: startSchemaConvertRun, restart: restartSchemaConvertRun, typesToConvert, status: schemaConvertStatus, wake: wakeSchemaConvertWatcher,
 });
 // Q-1002: a changed usual unit starts its stamp run from every door that changes the meta (`unit-stamp-start.ts`), wired here for the same reason.
-useUnitStampStart();
+followMetaChangesWithUnitStamps();
 import { registerReembedRoute } from './spaces-reembed.js';
 import { registerActivityResetRoute } from './spaces-activity.js';
 import { registerFileStampReportRoute } from './spaces-file-stamp-report.js';

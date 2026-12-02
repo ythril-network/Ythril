@@ -47,7 +47,7 @@ export function startUnitStampsOfChange(spaceId: string, before: SpaceMeta | und
 let registered = false;
 
 /** Register the follower once (from `api/spaces.ts`, the module the server always loads, beside the conversion run's own wiring). */
-export function useUnitStampStart(): void {
+export function followMetaChangesWithUnitStamps(): void {
   if (registered) return;
   registered = true;
   onSpaceMetaChanged((spaceId, before, after) => {
