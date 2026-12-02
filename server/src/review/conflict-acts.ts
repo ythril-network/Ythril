@@ -31,9 +31,9 @@ import { spaceCollection } from '../db/space-collection.js';
 import { MAX_CONFLICT_IDS, MAX_PEER_PATH_LENGTH, tooManyError } from '../util/request-bounds.js';
 import { parseStrictLimit } from '../util/strict-limit.js';
 import { RequestRefusal } from '../util/errors.js';
-import { peerText, NAME_QUOTED } from '../util/log.js';
+import { peerText, NAME_QUOTED, refusalOfParse } from '../util/log.js';
 import { answerForCaught } from '../util/answer-for-caught.js';
-import { type ReviewCaller, type ReviewAnswer, MAX_REVIEW_ID_LENGTH, firstIssue } from './review-answer.js';
+import { type ReviewCaller, type ReviewAnswer, MAX_REVIEW_ID_LENGTH } from './review-answer.js';
 
 export const VALID_ACTIONS = ['keep-local', 'keep-incoming', 'keep-both', 'save-to-space'] as const;
 type ResolveAction = typeof VALID_ACTIONS[number];
@@ -255,20 +255,20 @@ export const BulkResolveConflictsParams = z.object({
   ids: z.array(z.string({ error: 'ids must contain non-empty strings' }).min(1, { error: 'ids must contain non-empty strings' })
     .max(MAX_REVIEW_ID_LENGTH, { error: `each id may be at most ${MAX_REVIEW_ID_LENGTH} characters` }), { error: 'ids must be a non-empty array' })
     .min(1, { error: 'ids must be a non-empty array' })
-    .superRefine((ids, ctx) => { if (ids.length > MAX_CONFLICT_IDS) ctx.addIssue({ code: 'custom', message: tooManyError('ids', ids.length, MAX_CONFLICT_IDS) }); }),
+    .max(MAX_CONFLICT_IDS, { error: (iss) => tooManyError('ids', Array.isArray(iss.input) ? iss.input.length : MAX_CONFLICT_IDS + 1, MAX_CONFLICT_IDS) }),
   ...RESOLUTION,
 }).superRefine(saveNeedsTarget);
 
 /** Why a resolve's body cannot be served, or null: the schema's first sentence. One function for both doors, so neither takes what the other refuses. */
 export function resolveBodyError(body: unknown): string | null {
   const parsed = ResolutionBody.safeParse(body ?? {});
-  return parsed.success ? null : firstIssue(parsed.error);
+  return parsed.success ? null : refusalOfParse(parsed.error).error;
 }
 
 /** Why a bulk-resolve body cannot be served, or null. */
 export function bulkResolveBodyError(body: unknown): string | null {
   const parsed = BulkResolveConflictsParams.safeParse(body ?? {});
-  return parsed.success ? null : firstIssue(parsed.error);
+  return parsed.success ? null : refusalOfParse(parsed.error).error;
 }
 
 /**
@@ -334,7 +334,7 @@ export const ListConflictsParams = z.object({
 /** List the unresolved conflicts of every space the token may read the queue of, or of the one it names. */
 export async function listConflictsAct(caller: ReviewCaller, params: z.input<typeof ListConflictsParams>): Promise<ReviewAnswer> {
   const parsed = ListConflictsParams.safeParse(params);
-  if (!parsed.success) return { status: 400, body: { error: firstIssue(parsed.error) } };
+  if (!parsed.success) return { status: 400, body: refusalOfParse(parsed.error) };
   // `spaceId` narrows to one space, as 10-mfa-and-conflicts.md has always said.
   const requested = parsed.data.spaceId || undefined;
   const reachable = spacesWhereTokenMay(caller.rights, 'dataQuality', 'read');
@@ -394,7 +394,7 @@ const refusalAnswer = (err: RequestRefusal): ReviewAnswer =>
 export async function resolveConflictAct(caller: ReviewCaller, params: z.input<typeof ResolveConflictParams>): Promise<ReviewAnswer> {
   // The action and the strings a destination is chosen by first: a malformed request says what is wrong with it before any 403.
   const parsed = ResolveConflictParams.safeParse(params);
-  if (!parsed.success) return { status: 400, body: { error: firstIssue(parsed.error) } };
+  if (!parsed.success) return { status: 400, body: refusalOfParse(parsed.error) };
   const { id, action } = parsed.data;
   const rename = parsed.data.rename ?? undefined;
   const targetSpaceId = parsed.data.targetSpaceId ?? undefined;
@@ -422,7 +422,7 @@ export async function resolveConflictAct(caller: ReviewCaller, params: z.input<t
  */
 export async function bulkResolveConflictsAct(caller: ReviewCaller, params: z.input<typeof BulkResolveConflictsParams>): Promise<ReviewAnswer> {
   const parsed = BulkResolveConflictsParams.safeParse(params);
-  if (!parsed.success) return { status: 400, body: { error: firstIssue(parsed.error) } };
+  if (!parsed.success) return { status: 400, body: refusalOfParse(parsed.error) };
   const { ids, action } = parsed.data;
   const rename = parsed.data.rename ?? undefined;
   const targetSpaceId = parsed.data.targetSpaceId ?? undefined;
@@ -458,7 +458,7 @@ export const ListLinkViolationsParams = z.object({
 /** Every link violation of the spaces the token may read the queue of, newest first, a page of at most `MAX_TOTAL` from `skip`. */
 export async function listLinkViolationsAct(caller: ReviewCaller, params: z.input<typeof ListLinkViolationsParams>): Promise<ReviewAnswer> {
   const parsed = ListLinkViolationsParams.safeParse(params);
-  if (!parsed.success) return { status: 400, body: { error: firstIssue(parsed.error) } };
+  if (!parsed.success) return { status: 400, body: refusalOfParse(parsed.error) };
   const skip = parsed.data.skip ?? 0;
   const spaces = spacesWhereTokenMay(caller.rights, 'dataQuality', 'read');
   const perSpace = PER_SPACE_CAP + skip;

@@ -23,7 +23,8 @@ import { spaceCollection } from '../db/space-collection.js';
 import { pageMemberList } from '../brain/list-page.js';
 import { defaultBudgetChars } from '../brain/result-budget.js';
 import { notFoundSentence } from '../util/errors.js';
-import { type ReviewCaller, type ReviewAnswer, MAX_REVIEW_ID_LENGTH, writerOf, firstIssue } from './review-answer.js';
+import { type ReviewCaller, type ReviewAnswer, MAX_REVIEW_ID_LENGTH, writerOf } from './review-answer.js';
+import { refusalOfParse } from '../util/log.js';
 import { unreachableSpaceAnswer } from './conflict-acts.js';
 
 /** The door's not-found sentences: an unknown id and an id the token may not act on answer alike. */
@@ -176,7 +177,7 @@ export const ListDuplicatesParams = z.object({
 /** The candidate pairs of every space the token may read the queue of, or of the one it names (`403` when it may not read that one, M4). */
 export async function listDuplicatesAct(caller: ReviewCaller, params: z.input<typeof ListDuplicatesParams>): Promise<ReviewAnswer> {
   const parsed = ListDuplicatesParams.safeParse(params);
-  if (!parsed.success) return { status: 400, body: { error: firstIssue(parsed.error) } };
+  if (!parsed.success) return { status: 400, body: refusalOfParse(parsed.error) };
   const statusRaw = parsed.data.status;
   const status = statusRaw === 'dismissed' || statusRaw === 'all' ? statusRaw : 'open';
   const spaceFilter = parsed.data.space || undefined;
@@ -300,7 +301,7 @@ export const ScanDuplicatesParams = z.object({ space: z.string().max(MAX_REVIEW_
  */
 export async function scanDuplicatesAct(caller: ReviewCaller, params: z.input<typeof ScanDuplicatesParams>): Promise<ReviewAnswer> {
   const parsed = ScanDuplicatesParams.safeParse(params);
-  if (!parsed.success) return { status: 400, body: { error: firstIssue(parsed.error) } };
+  if (!parsed.success) return { status: 400, body: refusalOfParse(parsed.error) };
   const spaceFilter = parsed.data.space || undefined;
   const allowed = new Set(spacesWhereTokenMay(caller.rights, 'dataQuality', 'write'));
   const targets = configuredSpaces()
