@@ -23,7 +23,7 @@
  * - Any other failure, or a failure after the last retry, ends the start with the command's own status.
  */
 import { spawnSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+import { isEntryPoint } from '../../scripts/_shared/script-cli.mjs';
 
 /** How many times a start is run again after the mongo first-start death. */
 export const MAX_RETRIES = 2;
@@ -81,7 +81,7 @@ export function startTestStack(argv, { run, docker, log }) {
   return status;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (isEntryPoint(import.meta.url)) {
   const argv = process.argv.slice(2);
   const run = ([cmd, ...args]) => spawnSync(cmd, args, { stdio: 'inherit' }).status ?? 1;
   const docker = (args) => {
