@@ -430,11 +430,6 @@ export async function meantEdgesFor(
   };
 }
 
-/** {@link edgeRefusal} of one edge with no subject and no sibling, its stored edge read as it means: a single edge's door and a batch's `edges` item. */
-export async function edgeRefusalOfOne(spaceId: string, input: EdgeInput, view: ReadSet, write: MetaForWrite = readMetaForWrite(spaceId)): Promise<EdgeAllowed> {
-  return edgeRefusal(spaceId, input, view, undefined, [], write, await meantEdgesFor(spaceId, write, view, [input]));
-}
-
 /**
  * The properties an edge with an era is left with as the planner writes them: the folded properties (or the stored ones) with each owed unit
  * (a unit of `before`, the edge as it means, that the stored edge lacks) beside a value the caller did not name and that still has no unit.
@@ -470,7 +465,7 @@ export async function planEdge(spaceId: string, input: EdgeInput, view: ReadSet,
   const trusted = edgeTrust(spaceId, trust);
   const write = readMetaForWrite(spaceId, trusted?.planMeta);
   // The refusal first: nothing below is decided, noted or embedded for an edge the space does not allow.
-  const { existing, withDefaults, check, folded } = await edgeRefusalOfOne(spaceId, input, view, write);
+  const { existing, withDefaults, check, folded } = edgeRefusal(spaceId, input, view, undefined, [], write, await meantEdgesFor(spaceId, write, view, [input]));
   opts?.onValidation?.(check);
 
   const now = new Date().toISOString();
