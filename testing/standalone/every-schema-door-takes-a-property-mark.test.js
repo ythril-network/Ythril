@@ -88,7 +88,8 @@ describe('every schema door takes a property mark', () => {
         assert.equal(answer.refused, false, `${door} refused a changed usual unit: ${answer.text.slice(0, 400)}`);
         assert.deepEqual(inst.heldTypes('marked').entity.Product.propertySchemas.weight.carries, { kind: 'quantity', unit: 'g' });
         if (door.startsWith('mcp-')) {
-          assert.match(answer.text, /Product records keep what they say: their weight is written as kg before the usual unit becomes g/);
+          // Said with the count, or (this file runs with no database) as a count that could not be taken: never "at least 0".
+          assert.match(answer.text, /(Product records keep|Could not count the Product records that keep) what they say: their weight is written as kg before the usual unit becomes g/);
         } else {
           const stamp = answer.body?.convert?.unitStamps?.[0];
           assert.ok(stamp, `${door} answered no convert.unitStamps: ${answer.text.slice(0, 400)}`);
