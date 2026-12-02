@@ -82,14 +82,14 @@ describe('the links a file delete owes are selected and removed in one place', (
 describe('a caught file-act failure is answered by one function', () => {
   it('every door\'s catch calls answerFileActFailure, and the only other caller of fileActAnswer is named', () => {
     const doors = new Set(callersOf('answerFileActFailure').map(f => f.file));
-    for (const door of ['server/src/api/send-failure.ts', 'server/src/mcp/call-tool.ts', 'server/src/api/conflicts.ts']) {
+    for (const door of ['server/src/api/send-failure.ts', 'server/src/mcp/call-tool.ts', 'server/src/review/conflict-acts.ts']) {
       assert.ok(doors.has(door), `${door} does not call answerFileActFailure`);
     }
     // Who may classify a failure into an answer by hand: the one function, and the conflicts' bulk item, which wraps a raw file-system error
     // it was handed into the file-system fault sentence (it counts nothing and reports nothing: that step is `answerFileActFailure`'s).
     const ALLOWED = new Map([
       ['server/src/files/act-failure-answer.ts', 'is the one function'],
-      ['server/src/api/conflicts.ts', 'wraps a raw file-system error into the fault sentence for a bulk item'],
+      ['server/src/review/conflict-acts.ts', 'wraps a raw file-system error into the fault sentence for a bulk item'],
     ]);
     const classifiers = [...new Set(callersOf('fileActAnswer').map(f => f.file))].filter(f => f !== 'server/src/files/act-answers.ts');
     assert.deepEqual(classifiers.filter(f => !ALLOWED.has(f)), [], 'a source classifies a failure into an answer itself: the second copy of the count and the report');

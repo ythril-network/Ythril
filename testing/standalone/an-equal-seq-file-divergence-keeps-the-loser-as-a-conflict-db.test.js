@@ -240,7 +240,8 @@ describe('an equal-seq file divergence keeps the lower hash as the row and the o
       const { space, c } = await lost();
       const target = space === A ? B : A;
       const area = { knowledge: 'none', files: 'none', schema: 'none', dataQuality: 'none', networks: 'none' };
-      const rights = { instanceAdmin: false, createSpaces: false, floor: null, perSpace: { [space]: { ...area, dataQuality: 'write' }, [target]: { ...area, dataQuality: 'write', files: 'read' } } };
+      // `files: write` in the conflict's own space: every resolution needs it there since Q-364 (without it the conflict is not found, 404).
+      const rights = { instanceAdmin: false, createSpaces: false, floor: null, perSpace: { [space]: { ...area, dataQuality: 'write', files: 'write' }, [target]: { ...area, dataQuality: 'write', files: 'read' } } };
       const answer = await callRoute(conflictsRouter, 'post', '/:id/resolve', { params: { id: c._id }, body: { action: 'save-to-space', targetSpaceId: target }, authToken: { id: 't', name: 'test', rights } });
       assert.equal(answer.code, 400, JSON.stringify(answer.body));
       assert.equal(answer.body.code, 'not_a_file_copy', JSON.stringify(answer.body));

@@ -276,7 +276,7 @@ describe('a contradiction resolve keeps the judgement and converges', { skip }, 
       await door.coll(sp, coll).updateOne({ _id: ids.b }, { $set: { superseded: true } });
       return { edgeId, markedId: ids.b };
     };
-    const staleMs = async () => (await import('../../server/dist/api/contradictions.js')).RESOLVE_CLAIM_STALE_MS + 60_000;
+    const staleMs = async () => (await import('../../server/dist/review/contradiction-acts.js')).RESOLVE_CLAIM_STALE_MS + 60_000;
 
     it('the claim is on the wire, so a reviewer can see the pair is being resolved', { timeout: 60_000 }, async () => {
       const { sp, candidateId } = await seedPair('claim-on-wire', 'fact');
@@ -297,7 +297,7 @@ describe('a contradiction resolve keeps the judgement and converges', { skip }, 
     });
 
     it('a claim older than the bound is taken over by another choice, and the abandoned choice\'s edge and mark go with it', { timeout: 60_000 }, async () => {
-      const { RESOLVE_CLAIM_STALE_MS } = await import('../../server/dist/api/contradictions.js');
+      const { RESOLVE_CLAIM_STALE_MS } = await import('../../server/dist/review/contradiction-acts.js');
       assert.equal(typeof RESOLVE_CLAIM_STALE_MS, 'number', 'the stale bound is not exported');
       const seeded = await seedPair('stale-claim', 'fact');
       const { sp, coll, ids, candidateId } = seeded;

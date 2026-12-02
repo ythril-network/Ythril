@@ -30,8 +30,13 @@ const ROOT = process.cwd();
 const read = (p) => readFileSync(join(ROOT, p), 'utf8')
   .replace(/(^|[^:])\/\/.*$/gm, '$1').replace(/\/\*[\s\S]*?\*\//g, '');
 
-const ITERATING = ['duplicates', 'contradictions', 'conflicts'];
-const dupes = read('server/src/api/duplicates.ts');
+/*
+ * The iterating queues' decisions live in their acts (`server/src/review/*-acts.ts`, Q-364): the REST routers and the MCP tools only
+ * translate them, so the walk each door runs is in the act, and that is the file these read.
+ */
+const ITERATING = ['duplicate', 'contradiction', 'conflict'];
+const actsOf = (name) => `server/src/review/${name}-acts.ts`;
+const dupes = read(actsOf('duplicate'));
 const helper = read('server/src/auth/reachable-spaces.ts');
 
 describe('the shared filter', () => {
@@ -74,10 +79,10 @@ describe('every iterating router', () => {
     // Three copies of one rule existed. Fixing the reported one and stopping is how it survived in the other
     // two, so this asserts across the set rather than the file that was reported.
     for (const name of ITERATING) {
-      const src = read(`server/src/api/${name}.ts`);
+      const src = read(actsOf(name));
       assert.doesNotMatch(src, /tokenSpaces\.length === 0/,
-        `${name}.ts still reads an empty allowlist as unrestricted`);
-      assert.match(src, /spacesWhereTokenMay\(/, `${name}.ts does not use the shared filter`);
+        `${actsOf(name)} still reads an empty allowlist as unrestricted`);
+      assert.match(src, /spacesWhereTokenMay\(/, `${actsOf(name)} does not use the shared filter`);
     }
   });
 
@@ -85,9 +90,10 @@ describe('every iterating router', () => {
     // A local copy is what drifts. The helper takes the request, not a raw allowlist, so a caller cannot
     // hand it the wrong thing.
     for (const name of ITERATING) {
-      const src = read(`server/src/api/${name}.ts`);
-      assert.doesNotMatch(src, /function accessibleSpaces\(tokenSpaces/,
-        `${name}.ts still has the old signature, which takes a raw allowlist`);
+      for (const file of [actsOf(name), `server/src/api/${name}s.ts`]) {
+        assert.doesNotMatch(read(file), /function accessibleSpaces\(tokenSpaces/,
+          `${file} still has the old signature, which takes a raw allowlist`);
+      }
     }
   });
 });
@@ -105,7 +111,7 @@ describe('the duplicates routes', () => {
    * `spacesWhereTokenMay` (a list) or `findWhereTokenMay` (a record by id). The rung each route walks at is checked
    * against its rights row structurally by `an-iterates-row-loops-at-its-rung.test.js`; these keep the spelling.
    */
-  const WALK_AT = rung => new RegExp(`(?:spacesWhereTokenMay|findWhereTokenMay)\\s*(?:<[^>(]*>)?\\s*\\([^;]*?'dataQuality',\\s*'${rung}'`, 'g');
+  const WALK_AT = rung => new RegExp(`(?:spacesWhereTokenMay|findWhereTokenMay)(?:ActOn)?\\s*(?:<[^>(]*>)?\\s*\\([^;]*?'dataQuality',\\s*'${rung}'`, 'g');
 
   it('ask for WRITE on the mutating routes, not read', () => {
     // Dismiss, reopen, merge and scan change records. Filtering them at `read` would let a read-only token act on
@@ -115,16 +121,17 @@ describe('the duplicates routes', () => {
   });
 
   it('the listing route asks only for READ', () => {
-    const list = dupes.slice(dupes.indexOf("duplicatesRouter.get('/'"));
-    assert.match(list.slice(0, list.indexOf('duplicatesRouter.', 1)), WALK_AT('read'),
+    const list = dupes.slice(dupes.indexOf('export async function listDuplicatesAct'));
+    assert.ok(list.length < dupes.length, 'the duplicate list act is gone or renamed — re-anchor this check');
+    assert.match(list.slice(0, list.indexOf('export ', 1)), WALK_AT('read'),
       'the list route demands write, which would hide findings from a read-only token');
   });
 
   it('scan intersects before acting, not after', () => {
     // `/scan` triggers automerge and notification. Filtering after the destructive step would be a log entry
     // rather than a guard.
-    const scan = dupes.indexOf("'/scan'");
-    const i = dupes.indexOf("spacesWhereTokenMay(req.authToken?.rights, 'dataQuality', 'write')", scan);
+    const scan = dupes.indexOf('export async function scanDuplicatesAct');
+    const i = dupes.indexOf("spacesWhereTokenMay(caller.rights, 'dataQuality', 'write')", scan);
     const j = dupes.indexOf('targets', i);
     assert.ok(scan > 0 && i > scan && j > i, 'the scan route no longer intersects its targets with what the token may touch');
   });

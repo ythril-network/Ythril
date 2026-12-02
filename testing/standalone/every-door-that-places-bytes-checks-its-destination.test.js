@@ -50,7 +50,7 @@ const FREE_GUARD = 'assertDestinationFree';
  * path of `moveFile` or the cascade is here; a caller that replaces on purpose names its reason.
  */
 const REPLACING_MOVE_CALLERS = Object.freeze({
-  [`${SRC}/api/conflicts.ts`]: 'conflict resolution, keep-incoming only: it replaces the local copy with the incoming one, which is its purpose; keep-both with a rename and save-to-space place through placeIfFree and never replace (held call by call below)',
+  [`${SRC}/review/conflict-acts.ts`]: 'conflict resolution, keep-incoming only: it replaces the local copy with the incoming one, which is its purpose; keep-both with a rename and save-to-space place through placeIfFree and never replace (held call by call below)',
 });
 const DESTINATION_MODULE = `${SRC}/files/destination.ts`;
 
@@ -96,7 +96,7 @@ const EXEMPT = Object.freeze({
  * `targetSpaceId`, and the exemption hid a `moveStored` that replaced whatever stood there.)
  */
 const CALL_LEVEL = Object.freeze({
-  [`${SRC}/api/conflicts.ts`]: 'conflict resolution places the incoming copy where the CALLER chose (`rename`, `targetSpaceId`); each placement is held call by call (the describe below)',
+  [`${SRC}/review/conflict-acts.ts`]: 'conflict resolution places the incoming copy where the CALLER chose (`rename`, `targetSpaceId`); each placement is held call by call (the describe below)',
 });
 
 /** Where a call's destination is in its arguments: the second of a two-path placement, the first of a directory creation. */
@@ -333,9 +333,9 @@ describe('every door that places bytes or a directory checks its destination fir
   });
 
   describe('conflict resolution places the incoming copy only after the destination was checked, and replaces only in keep-incoming (Q-466)', () => {
-    const CONFLICTS = `${SRC}/api/conflicts.ts`;
+    const CONFLICTS = `${SRC}/review/conflict-acts.ts`;
 
-    it('api/conflicts.ts is held call by call, and no longer exempt as a file: its destinations are the caller\'s', () => {
+    it('the conflict acts (review/conflict-acts.ts, the resolution both doors run) are held call by call, and no longer exempt as a file: its destinations are the caller\'s', () => {
       assert.ok(CONFLICTS in CALL_LEVEL, `${CONFLICTS} is not held call by call`);
       assert.equal(CONFLICTS in EXEMPT, false,
         `${CONFLICTS} is exempt as a whole file: "nothing there is a caller-chosen destination" is false (rename, targetSpaceId), and the exemption hid a placement that replaced what stood there`);

@@ -33,10 +33,10 @@ import { readFileSync } from 'node:fs';
 import { blockAfter, balancedFrom, statementFrom } from './_structural-window.mjs';
 
 let mod;
-before(async () => { mod = await import('../../server/dist/api/duplicates.js'); });
+before(async () => { mod = await import('../../server/dist/review/duplicate-acts.js'); });
 
-/** The source, for the assertions that are about shape rather than behaviour. */
-const src = readFileSync('server/src/api/duplicates.ts', 'utf8');
+/** The source, for the assertions that are about shape rather than behaviour: the duplicate acts both doors translate. */
+const src = readFileSync('server/src/review/duplicate-acts.ts', 'utf8');
 
 describe('the pair key joins the two candidate collections', () => {
   it('is order-independent — the same pair in either order yields one key', () => {

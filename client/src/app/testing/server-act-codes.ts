@@ -38,11 +38,11 @@ export function serverActCodes(): string[] {
   return codes;
 }
 
-const CONFLICTS_ROUTE = resolve(__dirname, '../../../../server/src/api/conflicts.ts');
+const CONFLICTS_ROUTE = resolve(__dirname, '../../../../server/src/review/conflict-acts.ts');
 
 /**
  * The codes the conflicts route answers with of its own, beside the file acts' (`NotAFileCopy`, Q-426: a METADATA conflict has no copy to keep or move).
- * They are spelled in `api/conflicts.ts` as `readonly code = '<code>'` on a refusal class, and nowhere in `act-answers.ts`. Throws on none, for the reason
+ * They are spelled in the conflict acts (`review/conflict-acts.ts`, which the route translates) as `readonly code = '<code>'` on a refusal class, and nowhere in `act-answers.ts`. Throws on none, for the reason
  * `serverActCodes` does.
  */
 export function serverConflictCodes(): string[] {

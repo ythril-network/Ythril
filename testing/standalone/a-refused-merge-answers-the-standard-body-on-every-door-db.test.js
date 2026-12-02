@@ -81,7 +81,7 @@ const DRIVERS = {
     return { status: out.status, body: out.body };
   },
   /** POST /api/duplicates/:id/merge — the candidate the scanner would have recorded. */
-  'server/src/api/duplicates.ts': async ({ survivorId, absorbedId }) => {
+  'server/src/review/duplicate-acts.ts': async ({ survivorId, absorbedId }) => {
     const [aId, bId] = [survivorId, absorbedId].sort();
     const _id = `entity:${aId}:${bId}`;
     await door.coll(SPACE, 'dupe_candidates').insertOne({ _id, spaceId: SPACE, type: 'entity', aId, bId,
