@@ -11,7 +11,7 @@ import { specialPurposeApproverRefusal } from '../auth/peer-bound.js';
 import { z } from 'zod';
 import { SPACE_AREAS, RUNGS, RUNG_IMPLICATIONS, DERIVED_RUNGS } from '../config/rights-shape.js';
 import { ROUTE_RIGHTS, NOT_AREA_SCOPED } from '../auth/space-rights.js';
-import { refusalsToManageToken, editorScopeFor } from '../auth/editor-scope.js';
+import { refusalsToManageToken, editorScopeFor, tokenAuthorityFor } from '../auth/editor-scope.js';
 import { capRights, describeExcess } from '../auth/mint-cap.js';
 import { reportServerFailure } from '../util/report-failure.js';
 import { refuseSelfFloorRaise } from '../auth/floor-guard.js';
@@ -299,23 +299,21 @@ tokensRouter.get('/', requireAdminOrSpaceAdmin, (req, res) => {
   // access, and the same token is now refused when it tries to EDIT any of those rows. A list that shows what you
   // cannot touch is an invitation to try.
   //
-  // Unrestricted admins are unaffected. A `schemaLibrary` token has no space access, so it is inside every scope.
+  // An instance admin and a space-admin floor see every row. A `schemaLibrary` token has no space access, so it is inside every scope.
   //
-  // Scope comes from `editorScopeFor`, which reads the RIGHTS MATRIX and nothing else — it answers `[]` for
-  // a token with no matrix rather than falling back to anything. This line said *"and falls back to the
-  // legacy allowlist"*, which was true until 4.0 removed the fallback and is now the opposite of what the
-  // function does.
-  //
-  // Reading `spaces` directly here meant a token minted with a matrix and no allowlist — every token minted
-  // since 2.6 — answered `undefined` and was treated as an unrestricted instance administrator.
-  const callerSpaces = editorScopeFor(req.authToken);
+  // The CALLER is measured by its authority, the spaces it administers (`tokenAuthorityFor`), never by its reach: a data floor
+  // reaches every space, and reading the caller through `editorScopeFor` listed every token to an administrator of one space that
+  // also held `knowledge: read` on the floor (Q-1015). Each ROW is measured by its reach (`editorScopeFor`), which reads the rights
+  // matrix and nothing else. A space-admin floor keeps seeing instance-admin and peer-bound rows it may not manage: the canary
+  // operator's daily token inventory reads them, and seeing a row is not managing it.
+  const callerAuthority = tokenAuthorityFor(req.authToken);
   const all = listTokens().map(withReadOnlyAlias);
-  const visible = callerSpaces
-    // `editorScopeFor` rather than the raw allowlist: it is the same resolution the mint and edit guards
-    // use, and reading `spaces` here would show a space-restricted admin every modern token as unrestricted
-    // and therefore hide all of them.
-    ? all.filter(t => t.schemaLibrary || ((editorScopeFor(t) ?? []).every(s => callerSpaces.includes(s))
-      && editorScopeFor(t) !== undefined))
+  const visible = callerAuthority
+    ? all.filter(t => {
+      if (t.schemaLibrary) return true;
+      const reach = editorScopeFor(t);
+      return reach !== undefined && reach.every(s => callerAuthority.includes(s));
+    })
     : all;
   res.json({ tokens: visible });
 });
@@ -462,7 +460,7 @@ tokensRouter.post('/', authRateLimit, requireAdminOrSpaceAdminMfa, async (req, r
   const scopeRefusals = refusalsToManageToken(req.authToken, { schemaLibrary, rights: effective as never }, effective as never);
   if (scopeRefusals.length > 0) {
     res.status(403).json({
-      error: `A space-restricted administrator cannot mint this token — ${scopeRefusals.join('; ')}.`,
+      error: `Only an instance administrator can mint this token — ${scopeRefusals.join('; ')}.`,
       refusals: scopeRefusals,
     });
     return;
@@ -611,12 +609,12 @@ tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
   // supposed: both answered 200 and the rights were stored. They were inert only because the admin routes still gate on
   // the legacy `admin` flag rather than on `rights`.
   //
-  // Same rule the MINT route applies to a space-restricted creator, expressed once in `refusalsOutsideEditorScope` so
+  // Same rule the MINT route applies to a space-restricted creator, expressed once in `refusalsToManageToken` so
   // the two cannot drift into disagreeing about what "outside your scope" means.
   const scopeRefusals = refusalsToManageToken(req.authToken, previous, rights as never);
   if (scopeRefusals.length > 0) {
     res.status(403).json({
-      error: `A space-restricted administrator cannot make this edit — ${scopeRefusals.join('; ')}.`,
+      error: `Only an instance administrator can make this edit — ${scopeRefusals.join('; ')}.`,
       refusals: scopeRefusals,
     });
     return;
@@ -770,7 +768,7 @@ tokensRouter.post('/:id/regenerate', authRateLimit, requireAdminOrSpaceAdminMfa,
   const scopeRefusals = refusalsToManageToken(req.authToken, target);
   if (scopeRefusals.length > 0) {
     res.status(403).json({
-      error: `A space-restricted administrator cannot rotate this token — ${scopeRefusals.join('; ')}.`,
+      error: `Only an instance administrator can rotate this token — ${scopeRefusals.join('; ')}.`,
       refusals: scopeRefusals,
     });
     return;
@@ -802,7 +800,7 @@ tokensRouter.post('/:id/regenerate', authRateLimit, requireAdminOrSpaceAdminMfa,
  * resolved no scope at all, so an administrator of one space could revoke ANY token on the instance,
  * instance-admin tokens included. Revoking is strictly more destructive than renaming.
  *
- * One rule, four implementations, and the missing one on the most destructive verb. `refusalsOutsideEditorScope`
+ * One rule, four implementations, and the missing one on the most destructive verb. `refusalsToManageToken`
  * is called here rather than reimplemented, so the four cannot drift about what "outside your scope" means.
  *
  * `rights: undefined` is passed deliberately: a revoke changes no rights, so only the guard's TARGET half
@@ -830,7 +828,7 @@ tokensRouter.delete('/:id', requireAdminOrSpaceAdminMfa, async (req, res) => {
   const scopeRefusals = refusalsToManageToken(req.authToken, target);
   if (scopeRefusals.length > 0) {
     res.status(403).json({
-      error: `A space-restricted administrator cannot revoke this token — ${scopeRefusals.join('; ')}.`,
+      error: `Only an instance administrator can revoke this token — ${scopeRefusals.join('; ')}.`,
       refusals: scopeRefusals,
     });
     return;

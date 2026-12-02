@@ -184,8 +184,9 @@ export function spaceAdminSpacesFor(record: { rights?: TokenRights | null } | un
  * ## What passing this still is not
  *
  * Permission to be CONSIDERED, exactly as before. Every route behind the gate still runs
- * `refusalsOutsideEditorScope`, and for a floor-admin token that scope is unrestricted because the floor
- * genuinely reaches every space — which is what the operator was promised.
+ * `refusalsToManageToken`, and for a space-admin floor the authority is every space because the grant
+ * administers every space — which is what the operator was promised. It still cannot manage an
+ * instance-admin or peer-bound token (Q-1015); its token list keeps showing them.
  */
 export function administersAnySpace(record: { rights?: TokenRights | null } | undefined): boolean {
   const rights = record?.rights;
@@ -238,51 +239,78 @@ export type EditableRights = {
   createSpaces: boolean;
   floor: Record<string, string> | null;
   perSpace: Record<string, Record<string, string>>;
+  spaceAdmin?: { floor: boolean; spaces: string[] };
 };
 
+/** A token as the management guard reads it: its rights matrix, and the legacy flag `isInstanceAdmin` still honours. */
+type ManagedToken = { admin?: boolean; spaces?: string[]; schemaLibrary?: boolean; rights?: TokenRights | null };
+
 /**
- * Reasons a space-restricted editor may not make this edit. Empty means allowed.
+ * The spaces whose tokens this caller may manage: `undefined` for every space, a list otherwise, `[]` for none.
  *
- * `editorSpaces === undefined` is an UNRESTRICTED administrator — every check here is skipped, because an instance
- * admin editing anything is the tier that already worked and is not what this guard is about.
+ * ## Authority is not reach (Q-1015)
+ *
+ * `editorScopeFor` answers REACH, which spaces' data a token touches, and a data floor reaches every space. This guard
+ * used to read the caller's authority from it, so a token administering one space and also holding `knowledge: read` on
+ * the floor read as an unrestricted administrator and skipped every refusal: it could rotate an instance-admin token and
+ * take the new plaintext (security audit ythril-run-2, HIGH 1). A read row on another space widened it the same way.
+ *
+ * Authority comes from administration and from nothing else: an instance admin, or the space-admin floor, manages every
+ * space; otherwise exactly the spaces `spaceAdmin.spaces` names. Data rungs, on the floor or on rows, never add to it.
+ * `isInstanceAdmin` is read beside the floor because a config reload keeps an instance admin stored without the
+ * space-admin floor the boot writes (`migrateInstanceAdminFloor` runs at boot only).
+ *
+ * No record answers `[]`: a missing caller manages nothing, never everything.
+ */
+export function tokenAuthorityFor(caller: ManagedToken | undefined): readonly string[] | undefined {
+  if (!caller?.rights) return [];
+  if (isInstanceAdmin(caller) || caller.rights.spaceAdmin?.floor) return undefined;
+  return spaceAdminSpacesFor(caller);
+}
+
+/**
+ * Reasons a caller that is NOT an instance administrator may not make this edit. Empty means allowed.
+ *
+ * `editorSpaces` is the caller's authority (`tokenAuthorityFor`): `undefined` for a space-admin floor, which manages every
+ * space but still not an instance-wide or peer-bound token. The instance administrator never reaches this function:
+ * `refusalsToManageToken` answers for it first, and is the only production caller.
  */
 export function refusalsOutsideEditorScope(input: {
   editorSpaces: readonly string[] | undefined;
-  target: { spaces?: string[]; schemaLibrary?: boolean; rights?: TokenRights | null } | undefined;
+  target: ManagedToken | undefined;
   rights: EditableRights | undefined;
 }): string[] {
   const { editorSpaces, target, rights } = input;
-  if (!editorSpaces) return [];                       // unrestricted admin — tier 1, unchanged
-
   const out: string[] = [];
 
-  // 1. The TARGET must live inside the editor's scope.
+  // 1. The TARGET must be one this administrator may manage.
   //
-  // Without this, a space admin could rename or re-right a token that reaches spaces it cannot see — which is how the
-  // rename above succeeded. A `schemaLibrary` token has no space access at all, so it is inside any scope; a token
-  // with NO allowlist reaches every space and is therefore outside every restricted scope.
+  // Without this, a space admin could rename or re-right a token that reaches spaces it cannot see. A `schemaLibrary` token has no space
+  // access at all, so it is inside any scope.
   if (target && !target.schemaLibrary) {
-    // The target's own scope, MATRIX first — `editorScopeFor` is the same resolution applied to the EDITOR,
-    // so both sides of this comparison now answer one question one way. Reading the raw allowlist here
-    // would call every token minted since 2.9 unrestricted, and refuse a space administrator every edit.
-    const targetSpaces = editorScopeFor(target);
-    // An instance-wide grant on the target puts it outside every restricted scope, whatever spaces its rows name: rotating
-    // a token that holds createSpaces handed a space administrator the secret of a token that creates spaces (Q-594).
-    const instanceWide = [target.rights?.instanceAdmin ? '`instanceAdmin`' : null, target.rights?.createSpaces ? '`createSpaces`' : null]
+    // An instance-wide grant on the target puts it outside every administrator but the instance's own, whatever spaces its rows name:
+    // rotating a token that holds createSpaces handed a space administrator the secret of a token that creates spaces (Q-594). Read
+    // through `isInstanceAdmin`, which also honours a legacy admin record a config reload can leave without a matrix.
+    const instanceWide = [isInstanceAdmin(target) ? '`instanceAdmin`' : null, target.rights?.createSpaces ? '`createSpaces`' : null]
       .filter((g): g is string => g !== null);
     // A peer-bound token IS that peer to every sync door: rotating it handed a space administrator a credential that rewrites the peer's
-    // address and casts its votes, the mint the token route refuses (Q-243). Its scope says nothing about that, so it is outside every
-    // restricted scope, as an instance-wide grant is.
+    // address and casts its votes, the mint the token route refuses (Q-243). Its scope says nothing about that.
     if (peerBoundTo(target) !== undefined) {
       out.push('that token is bound to a network peer (a sync credential), so only an instance administrator can manage it');
     } else if (instanceWide.length > 0) {
-      out.push(`that token holds ${instanceWide.join(' and ')}, which is instance-wide, so a space-restricted administrator cannot manage it`);
-    } else if (!targetSpaces) {
-      out.push('that token is unrestricted (it reaches every space), so a space-restricted administrator cannot edit it');
-    } else {
-      const outside = targetSpaces.filter(s => !editorSpaces.includes(s));
-      if (outside.length > 0) {
-        out.push(`that token reaches space(s) outside your scope: ${outside.join(', ')}`);
+      out.push(`that token holds ${instanceWide.join(' and ')}, which is instance-wide, so only an instance administrator can manage it`);
+    } else if (!target.rights) {
+      // No matrix reaches nothing, so `editorScopeFor` answers `[]`, which is inside every scope. Such a record is a hand-edited or
+      // pre-matrix token a config reload left unmigrated; what it is until the next boot only an instance administrator can judge.
+      out.push('that token has no rights matrix, so only an instance administrator can manage it');
+    } else if (editorSpaces) {
+      // The target's REACH against the caller's AUTHORITY: two questions, one asked of each side.
+      const targetSpaces = editorScopeFor(target);
+      if (!targetSpaces) {
+        out.push('that token reaches every space, so an administrator of named spaces cannot manage it');
+      } else {
+        const outside = targetSpaces.filter(s => !editorSpaces.includes(s));
+        if (outside.length > 0) out.push(`that token reaches space(s) you do not administer: ${outside.join(', ')}`);
       }
     }
   }
@@ -290,37 +318,51 @@ export function refusalsOutsideEditorScope(input: {
   if (!rights) return out;
 
   // 2. Instance-wide flags are never a space administrator's to grant.
-  if (rights.instanceAdmin) out.push('`instanceAdmin` is instance-wide and cannot be granted by a space-restricted administrator');
-  if (rights.createSpaces) out.push('`createSpaces` is instance-wide and cannot be granted by a space-restricted administrator');
+  if (rights.instanceAdmin) out.push('`instanceAdmin` is instance-wide and only an instance administrator can grant it');
+  if (rights.createSpaces) out.push('`createSpaces` is instance-wide and only an instance administrator can grant it');
+
+  // A space-admin floor administers every space, so it may set what reaches every space; the rest of this is the bounded caller's.
+  if (!editorSpaces) return out;
 
   // 3. A floor is instance-wide in EFFECT, even when its rungs look modest: it applies to every space, including ones
   //    created later. Refused rather than capped, because there is no per-space version of it to cap to.
   if (rights.floor && Object.keys(rights.floor).length > 0) {
-    out.push('`floor` applies to every space including ones not yet created, so it cannot be set by a space-restricted administrator');
+    out.push('`floor` applies to every space including ones not yet created, so an administrator of named spaces cannot set it');
   }
 
-  // 4. Per-space rows only for spaces the editor holds.
+  // 4. Per-space rows only for spaces the editor administers.
   const rows = Object.keys(rights.perSpace ?? {});
   const foreign = rows.filter(s => !editorSpaces.includes(s));
-  if (foreign.length > 0) out.push(`per-space rights for space(s) outside your scope: ${foreign.join(', ')}`);
+  if (foreign.length > 0) out.push(`per-space rights for space(s) you do not administer: ${foreign.join(', ')}`);
+
+  // 5. Administration itself, which bounds token management, only within the caller's own. PATCH checks the OLD record as its target, so
+  //    without this an administrator of x could edit a token inside x into an administrator of every space.
+  if (rights.spaceAdmin?.floor) {
+    out.push('the space-admin floor administers every space, so an administrator of named spaces cannot grant it');
+  }
+  const foreignAdmin = (rights.spaceAdmin?.spaces ?? []).filter(s => !editorSpaces.includes(s));
+  if (foreignAdmin.length > 0) out.push(`administration of space(s) you do not administer: ${foreignAdmin.join(', ')}`);
 
   return out;
 }
 
 /**
- * What stops THIS caller from managing (editing, rotating, revoking, or giving a view to) THAT token: the refusals of the one guard the
- * token routes share, fed by the caller's own scope (`editorScopeFor`). Empty means it may. `rights` is what an edit would write, or
- * `undefined` for an act that changes none (a rotation, a revoke, a view copy), so only the guard's TARGET half applies.
+ * What stops THIS caller from managing (editing, rotating, revoking, minting, or giving a view to) THAT token. Empty means it may.
+ * `rights` is what an edit or a mint would write, or `undefined` for an act that changes none (a rotation, a revoke, a view copy), so
+ * only the guard's TARGET half applies.
  *
- * Extracted at the fourth site: PATCH, regenerate and DELETE each spelled `refusalsOutsideEditorScope({ editorSpaces: editorScopeFor(caller),
- * ... })` themselves, and a personal-view copy (`mayManageToken`) must refuse exactly when they do.
+ * The one rule every token door asks. An instance administrator may manage any token. Every other caller is bounded by its AUTHORITY
+ * (`tokenAuthorityFor`), never by its reach: the peer-bound, instance-wide and no-matrix refusals run for it first, whatever it
+ * administers, and a caller administering named spaces is then confined to them.
  */
 export function refusalsToManageToken(
-  caller: { rights?: TokenRights | null } | undefined,
-  target: { spaces?: string[]; schemaLibrary?: boolean; rights?: TokenRights | null } | undefined,
+  caller: ManagedToken | undefined,
+  target: ManagedToken | undefined,
   rights?: EditableRights,
 ): string[] {
-  return refusalsOutsideEditorScope({ editorSpaces: editorScopeFor(caller), target, rights });
+  if (caller?.rights && isInstanceAdmin(caller)) return [];
+  if (!caller?.rights) return ['the caller holds no rights matrix, so it can manage no token'];
+  return refusalsOutsideEditorScope({ editorSpaces: tokenAuthorityFor(caller), target, rights });
 }
 
 /**

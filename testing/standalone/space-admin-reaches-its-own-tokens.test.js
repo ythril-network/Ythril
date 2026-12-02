@@ -21,7 +21,7 @@
  *
  * ## Passing the guard is not permission to act
  *
- * Every route behind it still runs `refusalsOutsideEditorScope`, fed by `editorScopeFor`. That is what makes
+ * Every route behind it still runs `refusalsToManageToken`, fed by the caller's authority (`tokenAuthorityFor`). That is what makes
  * opening this door safe and it is why it shipped first (#916): a space admin admitted here still cannot
  * grant `instanceAdmin`, `createSpaces`, a floor, or rights on a space it does not hold.
  *
@@ -124,9 +124,11 @@ describe('being admitted is not being unbounded', () => {
   it('it still cannot grant instanceAdmin, createSpaces or a floor', () => {
     // The three escalations that would turn "administers one space" into "administers the instance". This is
     // the reason the door can be opened at all.
+    // The target is described by its MATRIX: a record with none is refused on its own since Q-1015 (a reload can leave a
+    // legacy admin record unmigrated), which would add a fourth refusal that has nothing to do with these three.
     const refusals = refusalsOutsideEditorScope({
       editorSpaces: editorScopeFor({ rights: spaceAdmin }),
-      target: { spaces: ['qa'], schemaLibrary: false },
+      target: { rights: rights({ perSpace: { qa: ALL('write') } }), schemaLibrary: false },
       rights: { instanceAdmin: true, createSpaces: true, floor: { knowledge: 'read' }, perSpace: {} },
     });
     assert.equal(refusals.length, 3, refusals.join(' | '));
@@ -136,7 +138,7 @@ describe('being admitted is not being unbounded', () => {
     // The capability the owner asked for, asserted rather than assumed from the absence of a refusal above.
     assert.deepEqual(refusalsOutsideEditorScope({
       editorSpaces: editorScopeFor({ rights: spaceAdmin }),
-      target: { spaces: ['qa'], schemaLibrary: false },
+      target: { rights: rights({ perSpace: { qa: ALL('write') } }), schemaLibrary: false },
       rights: { instanceAdmin: false, createSpaces: false, floor: null, perSpace: { qa: ALL('write') } },
     }), []);
   });

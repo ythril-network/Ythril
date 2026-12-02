@@ -279,8 +279,8 @@ function enforceAdmin(res: Response, record: Omit<TokenRecord, 'hash'> | OidcTok
  *
  * ## Passing this guard is not permission to do anything
  *
- * It is permission to be CONSIDERED. Every route behind it still runs `refusalsOutsideEditorScope`, which is
- * fed by `editorScopeFor` and confines a space-restricted editor to its own spaces' rows — no `instanceAdmin`,
+ * It is permission to be CONSIDERED. Every route behind it still runs `refusalsToManageToken`, which bounds the
+ * caller by the spaces it administers (`tokenAuthorityFor`, never its data reach) — no `instanceAdmin`,
  * no `createSpaces`, no floor, no foreign per-space rights. That guard is what makes opening this door safe,
  * and it shipped first (#916) for exactly that reason.
  *
@@ -861,7 +861,7 @@ export function requireAdminMfaScoped(paramName: string) {
  *
  * ## The scope check is the ADMISSION here, not a filter after it
  *
- * `requireAdminOrSpaceAdmin` admits any space administrator and lets `refusalsOutsideEditorScope` bound what
+ * `requireAdminOrSpaceAdmin` admits any space administrator and lets `refusalsToManageToken` bound what
  * they may then write. That works for the token routes, where the body names its own subject. A space route
  * has no such body: the subject is `req.params[paramName]`, so the space being administered has to BE the
  * space in the URL or the guard grants nothing it can take back.
@@ -928,7 +928,7 @@ export async function requireAdmin(req: Request, res: Response, next: NextFuncti
  * As `requireAdmin`, but a matrix SPACE ADMINISTRATOR also passes — see `enforceAdminOrSpaceAdmin`.
  *
  * Used only where "for my space" is a meaning the route can carry, which today is the token routes. Owner
- * ruling P-8 = B, 2026-08-15. Every route behind it still applies `refusalsOutsideEditorScope`, so passing
+ * ruling P-8 = B, 2026-08-15. Every route behind it still applies `refusalsToManageToken`, so passing
  * this is permission to be considered rather than permission to act.
  */
 export async function requireAdminOrSpaceAdmin(req: Request, res: Response, next: NextFunction): Promise<void> {

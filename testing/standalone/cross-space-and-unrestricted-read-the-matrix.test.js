@@ -53,9 +53,16 @@ describe('"unrestricted" is answered from the matrix', () => {
     assert.deepEqual([...scope], ['qa']);
   });
 
-  it('a floor that grants something IS unrestricted', () => {
+  it('a floor that grants something IS unrestricted REACH', () => {
     // The floor applies to every space including ones created later, which is what unrestricted means here.
     assert.equal(editorScopeFor({ rights: rights({ floor: ALL('read') }) }), undefined);
+  });
+
+  it('and that reach is no AUTHORITY over tokens (Q-1015)', async () => {
+    // Reach and authority are two questions. Reading a data floor as token authority let an administrator of one space that
+    // also held `knowledge: read` on the floor rotate an instance-admin token. Authority comes from administration only.
+    const { tokenAuthorityFor } = await import('../../server/dist/auth/editor-scope.js');
+    assert.deepEqual(tokenAuthorityFor({ rights: rights({ floor: ALL('read'), spaceAdmin: { floor: false, spaces: ['qa'] } }) }), ['qa']);
   });
 
   it('a MISSING RECORD is not a scope question', () => {

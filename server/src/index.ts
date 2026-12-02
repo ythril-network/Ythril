@@ -72,9 +72,9 @@ async function main(): Promise<void> {
      * to read. This writes down the decision those grants already expressed.
      */
     {
-      const { migrateSpaceAdminGrant } = await import('./config/migrate-space-admin-grant.js');
-      const granted = migrateSpaceAdminGrant(getConfig().tokens);
-      if (granted.granted.length > 0) flushConfig();
+      // Once per instance (Q-1038): run on every boot it promoted tokens minted since 5.0 too.
+      const { runSpaceAdminGrantOnce } = await import('./config/migrate-space-admin-grant.js');
+      if (runSpaceAdminGrantOnce(getConfig()).changed) flushConfig();
     }
 
     // And instance admins stored without their space-admin floor (S-11): without it they reach only the spaces they

@@ -32,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 | `POST /api/brain/spaces/:spaceId/reindex` with a PAT and MFA on asks `X-TOTP-Code` (`403 MFA_REQUIRED`); MCP `space_reindex` and `space_reembed` refuse that PAT `403` | Send the code from scripts; MCP cannot send it |
 | A peer token gets `403 peer_door` but on `/api/sync/*`, `GET`/`POST /api/files/:spaceId`, `POST /api/notify` | Use an operator token |
 | `peerInstanceId` on `POST /api/tokens` needs an instance admin | Mint as one, or join |
+| A space administrator's token list, mint, edit, rotate and revoke cover only the spaces it administers; other data access no longer widens them (`403`) | Grant `spaceAdmin` for each space it must manage |
+| A token holding the space-admin floor without instance admin can no longer edit, rotate or revoke instance-admin, space-creating or peer tokens; it still lists them | Use an instance-admin token for those |
+| A token with four admin data rungs and no space administration, minted since 5.0, stays without it after a restart; one already promoted keeps what it has | Remove `spaceAdmin` from a token that should not have it |
 | A sync read needs `knowledge` or `files` read (`merkle` both) | Grant them to hand-made sync tokens |
 | Compose: ollama and whisper start after one-shot `ollama-models`/`whisper-models` fetched their models; the first `up` waits for the download | List other models in `OLLAMA_PULL_MODELS`/`WHISPER_PULL_MODELS`, then `docker compose up ollama-models` |
 | Compose: whisper now uses the `ythril-whisper-models` volume; its first start copies the models of `ythril-whisper-cache` | None; remove `ythril-whisper-cache` after the upgrade if you like |
@@ -260,6 +263,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Sync:** a peer token reaches only the sync doors; every other route and MCP answer `403 peer_door`. The file door also needs a network carrying the space and, to upload, push rights here.
 - **Sync:** each sync read asks the area of its rows, `knowledge` or `files` (`merkle` both): `403 <area>_rung`.
 - **Tokens:** only an instance admin binds (`peerInstanceId`), rotates or edits a peer token; the audit row names the peer.
+- **Tokens:** a space administrator manages only the tokens of the spaces it administers. Read or write access it also holds, on all spaces or on another space, no longer lets it list, mint, edit, rotate or revoke other tokens. Before, a space administrator that could also read all spaces could rotate an instance-admin token and receive its new secret.
+- **Tokens:** only an instance admin manages a token that holds instance admin or may create spaces, is bound to a peer, or has no rights matrix; a space administrator cannot grant space administration beyond its own spaces.
+- **Tokens:** a token given full access to a space's data, and no space administration, stays that way across restarts; the 5.0 upgrade step that turned such tokens into space administrators now runs once.
 - **Embedding:** reindex asks what reembed asks: MFA on REST, `knowledge: admin` on MCP (was instance admin), where a PAT asked for MFA is refused.
 - **Networks:** on a pub/sub network only the publisher's cast decides a round: a subscriber's yes or veto counts nothing, and the publisher adopts and passes only rounds it opened. Every 6.5.x let one subscriber change the network's schema for every member.
 - **Networks:** a pub/sub subscriber's schema edit lands in its own definitions, opens no round and never reaches the publisher; the publisher's schema outranks it.
