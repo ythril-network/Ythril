@@ -136,8 +136,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Conflicts:** `GET /api/conflicts` answers `total`, every unresolved conflict the caller reads, and takes `limit` from 0 to 2000; the conflicts badge shows that total, also past 2 000.
 - **Spaces:** the spaces list, a space's stats and a folder listing answer faster on large spaces; the list's file usage may be up to 30 s old.
-- **Brain:** `sort` pages and type, label and exact-tag filters on `POST /api/filter` and MCP `filter` answer fast on large spaces; records tied on the sorted field come in landing order (newest first for `desc`), not by id.
 - **Import:** an upload to the space import, RDF import or schema-from-RDF door silent for a minute, or under 16 KiB/s over one, is refused `408`; its caller then gets `429` with `Retry-After` for a minute.
+- **Brain:** `sort` pages and type, label and exact-tag filters on `POST /api/filter` and MCP `filter` answer fast on large spaces; records tied on the sorted field come in landing order (newest first for `desc`), not by id.
 - **Brain:** a record over 10 MiB as JSON is refused `400` at the single-record doors (none checked its size before); `POST .../bulk` and `save_bulk` answer `507` `storage_exceeded` at the brain's hard storage limit, as the fact doors do.
 - **Licence:** releases from the next one on are under the Ythril License: passing on the source, changed versions or images is no longer licensed, and the free small-business tier is under 50 people. Releases already published keep their terms.
 - **Schema:** type rows in the schema tab show only the name: the property, rules, pattern, library and retention pills are gone; retention and the library link stay in the type's pane.
