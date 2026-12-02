@@ -55,7 +55,7 @@ import { log, peerText } from '../util/log.js';
 import { CONVERTED } from '../sync/local-only-fields.js';
 import { convertedOf, convertedKeyOf } from './converted-values.js';
 import { eraResolverFor } from '../spaces/unitless-unit.js';
-import { schemaFingerprintOf } from '../spaces/schema-stamp.js';
+import { schemaFingerprintOf, SCHEMA_FINGERPRINT_FIELD } from '../spaces/schema-stamp.js';
 
 /** The walk step a failure is reported under. */
 const STEP = 'converted values';
@@ -64,7 +64,7 @@ const PAGE = 500;
 /** The kinds a pass walks, each its own unit. */
 const KINDS = Object.keys(COLLECTION_SUFFIX) as KnowledgeType[];
 /** What a row is read for: the inputs of the value, the value, and the version it is written at. */
-const READ = { type: 1, label: 1, properties: 1, seq: 1, [CONVERTED]: 1, schemaFingerprint: 1, pos: 1 } as const;
+const READ = { type: 1, label: 1, properties: 1, seq: 1, [CONVERTED]: 1, [SCHEMA_FINGERPRINT_FIELD]: 1, pos: 1 } as const;
 
 type Row = { _id: string; seq?: number; type?: unknown; label?: unknown; properties?: unknown; [CONVERTED]?: unknown };
 

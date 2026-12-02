@@ -19,7 +19,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { trackedSources, SERVER_SOURCE_ROOT } from './_sources.mjs';
 
 const ANNOUNCE = 'announceSpaceMetaChanged';
 const LISTENERS = 'server/src/spaces/meta-change-listeners.ts';
@@ -30,7 +30,7 @@ const META_WRITES_EXEMPT = {
   'server/src/spaces/rdf-store.ts': 'sets the rdf setting of the meta alone (amendment A6); no type schema, so no usual unit, moves',
 };
 
-const sources = () => execFileSync('git', ['ls-files', 'server/src'], { encoding: 'utf8' }).split('\n').filter(f => f.endsWith('.ts'));
+const sources = () => trackedSources(SERVER_SOURCE_ROOT, { specs: false, untracked: true });
 /** The source with comments taken out, line breaks kept, so a gate never reads its own explanation (pitfall-gate-reads-its-own-comment). */
 const code = (file) => readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' ')).replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
 const callsAnnounce = (src) => new RegExp(`\\b${ANNOUNCE}\\s*\\(`).test(src);
@@ -56,7 +56,7 @@ describe('only the two meta writers announce a meta change', () => {
   });
 
   it('api/spaces.ts registers the unit-stamp follower', () => {
-    assert.match(code('server/src/api/spaces.ts'), /\buseUnitStampStart\s*\(/, 'the follower that starts a unit-stamp run is never registered');
+    assert.match(code('server/src/api/spaces.ts'), /\bfollowMetaChangesWithUnitStamps\s*\(/, 'the follower that starts a unit-stamp run is never registered');
   });
 
   it('the gate sees a planted announcer and a planted writer', () => {

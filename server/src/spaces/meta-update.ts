@@ -759,10 +759,12 @@ export function planSpaceMetaUpdate(input: {
   // member. `{}` has no step and reads nothing. The first refusal answers; the refusal names the step.
   // Q-1002: the unit stamps the change owes, on the EFFECTIVE schema before and after (A1: through the caller's renames and the ones the schema
   // records), added to the save's steps whether or not the caller sent any, so the round carries them and the answer counts the records.
+  // A space with no own definitions kept apart has no layer: what it runs after the edit is the merged meta, and the config is not read.
   const stamped = mergedMeta === undefined ? { steps: parsed.data.convertRecords?.steps ?? [], notices: [] }
-    : withUnitStamps(space, parsed.data.convertRecords?.steps ?? [], effectiveMetaAfterEdit(getConfig(), space, {
-      base, incoming: parsed.data.meta as Partial<SpaceMeta>, mode: parsed.data.typeSchemasMode ?? 'merge', merged: mergedMeta, targetNetwork,
-    }));
+    : withUnitStamps(space, parsed.data.convertRecords?.steps ?? [], space.ownMeta === undefined && targetNetwork === undefined ? mergedMeta as SpaceMeta
+      : effectiveMetaAfterEdit(getConfig(), space, {
+        base, incoming: parsed.data.meta as Partial<SpaceMeta>, mode: parsed.data.typeSchemasMode ?? 'merge', merged: mergedMeta, targetNetwork,
+      }));
   const convertRecords = stamped.notices.length > 0 ? { ...(parsed.data.convertRecords ?? {}), steps: stamped.steps } : parsed.data.convertRecords;
   const steps = convertRecords?.steps ?? [];
   const named = parsed.data.meta as Partial<SpaceMeta> | undefined;

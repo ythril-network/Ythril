@@ -58,6 +58,11 @@ export type EditStep =
   | { op: 'mapEnum'; kind: TypedKind; type: string; property: string; pairs: { from: string; to: string }[] }
   | { op: 'splitType'; kind: TypedKind; from: string; cases: { when: string; to: string }[]; otherwise: string };
 
+/** The steps a person writes in the editor: every op but `stampUnit`, which the server adds itself when a usual unit changes (Q-1002). */
+export type EditableConversionStep = Exclude<ConversionStep, { op: 'stampUnit' }>;
+/** Is `step` one a person writes in the editor (not a server-added unit stamp)? */
+export const isEditableStep = (step: ConversionStep): step is EditableConversionStep => step.op !== 'stampUnit';
+
 // ── Reading a schema ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A name is looked up as an OWN key: a type called `constructor` or `__proto__` is a name, not a member of Object. */
@@ -164,7 +169,7 @@ export function convertBlocks(original: ConvertSchemas, staged: ConvertSchemas, 
 const blank = (text: string): boolean => text.trim() === '';
 
 /** A step as the editor holds it. */
-export function editOf(step: ConversionStep): EditStep {
+export function editOf(step: EditableConversionStep): EditStep {
   switch (step.op) {
     case 'mapEnum': return { op: 'mapEnum', kind: step.kind, type: step.type, property: step.property, pairs: Object.entries(step.values).map(([from, to]) => ({ from, to })) };
     case 'splitType': return { op: 'splitType', kind: step.kind, from: step.from, cases: step.cases.map(c => ({ ...c })), otherwise: step.otherwise ?? '' };

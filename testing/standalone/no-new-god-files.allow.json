@@ -1,5 +1,6 @@
 {
   "entries": [
+    { "file": "server/src/spaces/meta-update.ts", "code": 679, "ticket": "Q-1002", "reason": "Bundle-392 slice 1 added the planner's unit stamps (the effective pair, the count before the write, the skew row) inside the planner, where the round and the answer read them; the convert-run notices are the next cut (convertRunOfSave and its siblings out of the planner), in the bundle's fix round.", "reviewBy": "2027-01-15" },
     { "file": "server/src/metrics/registry.ts", "code": 1228, "ticket": "Q-860", "reason": "Already over the 650 ceiling when the gate began to fail; Q-845 to Q-860 decompose it slice by slice, Q-860 the last.", "reviewBy": "2027-05-16" },
     { "file": "client/src/app/pages/settings/space-schema-tab.component.ts", "code": 1093, "ticket": "Q-490", "reason": "Already over its frozen 690 when the gate began to fail; Q-490 decomposes it.", "reviewBy": "2027-05-16" },
     { "file": "server/src/config/loader.ts", "code": 954, "ticket": "Q-141", "reason": "Already over its frozen 764 when the gate began to fail; Q-141 decomposes it.", "reviewBy": "2027-05-16" },
