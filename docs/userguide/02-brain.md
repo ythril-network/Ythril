@@ -780,12 +780,9 @@ when you click it. See the integration guide's graph page, *Bodies in one call*.
 > gauge `ythril_reindex_in_progress` keeps its last value meanwhile instead of showing too low a count. Records
 > whose rebuild fails are counted as *failed* and listed with the space's embedding jobs; if the embedding
 > service is unreachable, the reindex waits for it, and a record whose text is unchanged keeps its vector meanwhile. A record whose rebuild fails for another reason (a wrong
-> key, a wrong model name) keeps its stored vector, as long as the text is unchanged: for good when the vector was made under the embedding
-> settings in force (the same model, vector width and prefix scheme), so a wrong key does not empty a space's search by meaning; otherwise
-> only while its job is still tried again, losing it when the job gives up. A vector stored before this release records no settings and is
-> treated as the second kind, and new weights published under the same model name are not told apart. A record the embedder refuses as too
-> large, or whose text changed meanwhile, loses it at once, because a vector kept beside other text, or for a model the space no longer
-> uses, would be searched.
+> key, a wrong model name) keeps its stored vector while the text is unchanged: for good when it was made under the embedding settings in force (the same model, vector width and prefix scheme), so a wrong key does not empty a space's search by meaning; otherwise only while its job is still tried again.
+> A vector stored before this release records no settings and is kept only until the job gives up; new weights published under the same model name are not told apart. A record the embedder refuses as too
+> large, or whose text changed meanwhile, loses it at once, because a vector kept beside other text, or for a model the space no longer uses, would be searched.
 >
 > **A personal view has no Reindex button at all.** It holds no records of its own — the spaces it reads do — so it has
 > no index to rebuild. Open one of those spaces to reindex it.
