@@ -56,7 +56,8 @@ const RULES_SERVICE = 'client/src/app/core/companion-rules.service.ts';
 export function rulesImportsIn({ file, text }) {
   const source = blankComments(text);
   const hits = [];
-  const statement = /\b(?:import|export)\b[^;'"`]*?\bfrom\s*(['"`])[^'"`]*\/companion-rules\1|\bimport\s*\(\s*(['"`])[^'"`]*\/companion-rules\2\s*\)/g;
+  // Three forms: `import|export ... from '...'`, a dynamic `import('...')`, and a side-effect `import '...'` (it loads the module as surely as a binding does).
+  const statement = /\b(?:import|export)\b[^;'"`]*?\bfrom\s*(['"`])[^'"`]*\/companion-rules\1|\bimport\s*\(\s*(['"`])[^'"`]*\/companion-rules\2\s*\)|\bimport\s*(['"`])[^'"`]*\/companion-rules\3/g;
   for (const m of source.matchAll(statement)) {
     const head = m[0];
     if (/^(?:import|export)\s+type\b/.test(head)) continue;
@@ -103,6 +104,8 @@ describe('only the service loads the lazy module', () => {
     for (const text of [
       "import { readKey } from '../core/companion-rules';",
       "import * as rules from '../core/companion-rules';",
+      "import '../core/companion-rules';",
+      'import "../core/companion-rules";',
       "import {\n  readKey,\n  type KeyReading,\n} from '../core/companion-rules';",
       "import { type KeyReading } from '../core/companion-rules';",
       "export { readKey } from '../core/companion-rules';",
