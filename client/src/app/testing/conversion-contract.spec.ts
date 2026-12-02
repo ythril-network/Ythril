@@ -212,8 +212,8 @@ describe('the client\'s ConversionStep is the schema package\'s', () => {
   const server = stepShapes(STEPS, 'ConversionStep');
   const client = stepShapes(TYPES, 'ConversionStep');
 
-  it('derives the four ops', () => {
-    expect(Object.keys(server).sort(), 'the server\'s step ops').toEqual(['mapEnum', 'renameProperty', 'renameType', 'splitType']);
+  it('derives the five ops', () => {
+    expect(Object.keys(server).sort(), 'the server\'s step ops').toEqual(['mapEnum', 'renameProperty', 'renameType', 'splitType', 'stampUnit']);
   });
 
   it('has the same ops, each with the same fields', () => {

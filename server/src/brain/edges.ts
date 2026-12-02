@@ -11,6 +11,7 @@ import { classifyEdgeUpsertAgainst, recordAfterPatch, SchemaViolationError, type
 import { applyExpiryToUpdate } from './ttl.js';
 import { readMetaForWrite, stampOp, stampOpIfUnmoved, stampSetOf, stampUnsetOf, foldStampOp, carryStamp, foldConvertedAtLanding } from '../spaces/schema-stamp.js';
 import { convertedOpOfUpdate, foldConvertedOp, CONVERTED_READ } from './converted-values.js';
+import { owedUnitSet, namedByPatch } from './unit-stamp-on-touch.js';
 import { applyDeleteFields, reflectDeleteFields, setUnlessDeleted, DELETABLE_FIELDS } from './delete-fields.js';
 import { mergePropertiesOrKeep, mergeTagsOrKeep } from './merge-fields.js';
 import { enqueueEmbedJob, retireEmbedJob, EMBED_PRIORITY } from './embed-queue.js';
@@ -215,6 +216,10 @@ export async function updateEdgeById(
    * prompted it named the upsert. A patch may CHANGE THE LABEL, which selects a different type schema
    * entirely, so an edge could be moved onto a label whose rules its stored properties break.
    */
+  // Q-1002: the unit each unit-less quantity was stored in, when the record's stamp is older than the usual unit, written in this same update.
+  const owed = await owedUnitSet(spaceId, write, 'edge', existing, $set['properties'] as Record<string, unknown> | undefined,
+    namedByPatch(updates.properties, deleteFieldsPaths));
+  if (owed.properties && !('properties' in $unset)) { newProps = owed.properties as typeof newProps; $set['properties'] = newProps; }
   /** The last classification: a relabel asked again (below) stamps by what it answered then. */
   let check!: UpdateValidation;
   // A closure, because a relabel the store refuses with a duplicate key asks it AGAIN against what the winner wrote (`writeRelabel`).

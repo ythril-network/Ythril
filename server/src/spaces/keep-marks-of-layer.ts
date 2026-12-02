@@ -13,9 +13,9 @@
  *
  * ## Why keeping the mark is right, and when it stops being
  *
- * The mark is fixed until the conversion step exists (`carries-change.ts`): no door lets a member remove or change it, so a layer that states a property
- * without it was written by a member that cannot read the mark, never by one that removed it. When the conversion step lands, a removal or another
- * unit arrives as a conversion and this module is what it turns round, with `carries-change.ts`.
+ * No door lets a member remove a mark (`carries-change.ts`), so a layer that states a property without it was written by a member that cannot read the
+ * mark, never by one that removed it. A changed UNIT arrives stated (the layer marks the property with the new unit) and is kept as it arrives: the
+ * change follower (`unit-stamp-start.ts`) converts it by the step `stampUnit` when the effective meta moves (Q-1002).
  *
  * ## What is inside so no caller drops it
  *

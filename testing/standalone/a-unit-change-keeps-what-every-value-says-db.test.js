@@ -46,10 +46,17 @@ describe('a unit change keeps what every value says (real MongoDB, through the a
 
   const stampedRecord = async (space, key = 'weight') => {
     const id = `${space}-p`;
-    return waitForValue(async () => {
-      const r = await door.coll(space, 'entities').findOne({ _id: id });
-      return r?.properties?.[`${key}@unit`] !== undefined ? r : null;
-    }, 20_000, 100, undefined, { what: `${id} to be stamped` });
+    try {
+      return await waitForValue(async () => {
+        const r = await door.coll(space, 'entities').findOne({ _id: id });
+        return r?.properties?.[`${key}@unit`] !== undefined ? r : null;
+      }, 20_000, 100, undefined, { what: `${id} to be stamped` });
+    } catch (err) {
+      // What the record and the run hold, so a miss says which half failed.
+      const held = await door.coll(space, 'entities').findOne({ _id: id });
+      const run = await door.runDoc(space);
+      throw new Error(`${err.message}; record ${JSON.stringify(held?.properties)}; run ${JSON.stringify({ state: run?.state, steps: run?.steps, refused: run?.stepsRefused, counts: run?.counts, error: run?.error })}`);
+    }
   };
 
   it('PATCH kg to g: the answer counts the record, and the run writes kg onto it with its converted value', async () => {
@@ -62,7 +69,7 @@ describe('a unit change keeps what every value says (real MongoDB, through the a
   });
 
   it('MCP schema_update says how many records keep what they say', async () => {
-    const r = await door.mcp('schema_update', { space: 'by-mcp', meta: { typeSchemas: typesIn('g') } });
+    const r = await door.mcp('schema_update', { space: 'by-mcp', typeSchemas: typesIn('g') });
     assert.equal(r.isError, false, r.text.slice(0, 400));
     assert.match(r.text, /1 Product records keep what they say: their weight is written as kg before the usual unit becomes g/);
     assert.deepEqual((await stampedRecord('by-mcp')).properties, { weight: 300, 'weight@unit': 'kg' });

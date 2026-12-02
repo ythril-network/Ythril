@@ -33,12 +33,27 @@ A save is refused (`400`) for:
 | `quantity` on a property that is not `type: "number"` | `a quantity must be of type number` |
 | a unit that is no UCUM code | the converter's sentence, with a suggestion: `"kilo" is not a UCUM unit. Did you mean kg?` |
 | a property declared under a companion's name (`label@de` beside a marked `label`) | `property "label@de" cannot be declared beside "label", which carries languages: its name would be read as a language of label.` (for a quantity: `which is a quantity: its name would be read as a companion of weight.`) |
-| a changed usual unit, or a mark removed or changed, also by removing its property or its type | `code: "carries_fixed_until_conversion"`: `the usual unit of Product.weight cannot change yet: ...` or `the mark on Product.label cannot be removed or changed yet: ...` |
+| a usual unit changed to one of another kind (`kg` to `m`) | `code: "usual_unit_not_comparable"`: `the usual unit of Product.weight cannot become m: ...` with the converter's sentence |
+| a mark removed or changed, also by removing its property or its type | `code: "carries_fixed_until_conversion"`: `the mark on Product.label cannot be removed or changed yet: ...` |
 
-The last refusal holds until a release converts stored values when a mark changes: changing `kg` to `g` would otherwise read every
-stored unit-less weight in grams. It is asked of the schema the space runs (a type that is a `$ref` to a library entry carries the entry's marks, and a network's layer outranks the space's own definitions), so a unit cannot be changed through a `$ref` or a layer, and a marked property or its type cannot be removed (`DELETE /api/spaces/:id/meta/typeSchemas/:knowledgeType/:typeName` included) and marked again in another unit; a conversion step of the same save that renames or splits the type, or renames the property, moves its values and is not a removal. Marking a property for the first time is accepted. A refused write answers `400` on the space routes and in MCP's text (`Error (400): ...`), and on `POST /api/schema_update` the door answers `422`, as it answers every refusal a tool returns as a result, with the `code` in `data`. An edit of a
+### Changing a usual unit
+
+A usual unit may change to one of the same kind (`kg` to `g`). The values stored without a unit keep what they say: the save adds the
+conversion step `stampUnit` itself, which writes the old unit onto each of them (`300` becomes `300` with `weight@unit: "kg"`, which is
+300000 g), and starts the conversion run ([converting records](06e-converting-records.md)). The answer names each step and counts the
+records it keeps on this instance, `convert.unitStamps: [{ kind, type, property, from, to, records, counted }]` (`counted` is `at_least`
+when the count was cut by its bound); `schema_update` says `412 Product records keep what they say: their weight is written as kg before
+the usual unit becomes g.` The rewrite pays the price of `space_schema_convert` (the knowledge `admin` rung and the space's admin right,
+one heavy call), on `PATCH`, `schema_update`, `PUT .../schema` and the per-type `PUT`; a caller without it is refused `403` with the
+records named. A change that arrives without a save of yours (a network's layer, a round, leaving a network, a hand edit of the config
+file) starts the same run, never refused. A record written to before the run reaches it gets its unit in that write, read from the
+schema its stamp names; a value the write sets itself is in the new unit. On a network every member converts its own copies; a member on
+an earlier release keeps the step on the round and runs nothing, and the writer is warned of it (`skew`, `convertRecords.steps.stampUnit`).
+
+The refusals and the stamps are asked of the schema the space runs (a type that is a `$ref` to a library entry carries the entry's marks, and a network's layer outranks the space's own definitions), so a unit changed through a `$ref` or a layer converts from the unit the space ran (an own unit under a layer that fixes it changes nothing and stamps nothing), and a marked property or its type cannot be removed (`DELETE /api/spaces/:id/meta/typeSchemas/:knowledgeType/:typeName` included) and marked again in another unit; a conversion step of the same save that renames or splits the type, or renames the property, moves its values and is not a removal. Marking a property for the first time is accepted. A refused write answers `400` on the space routes and in MCP's text (`Error (400): ...`), and on `POST /api/schema_update` the door answers `422`, as it answers every refusal a tool returns as a result, with the `code` in `data`. An edit of a
 schema-library entry (`PUT` or `PATCH /api/schema-library/:name`) is refused the same way, since every space that references the entry
-holds values under its marks; `POST /api/schema-library/export-space` leaves such a type out and names it under `skipped`.
+holds values under its marks, and so is a changed usual unit there (`the usual unit of Product.weight cannot change in a library entry: ...`:
+copy the type into the space and change it there); `POST /api/schema-library/export-space` leaves such a type out and names it under `skipped`.
 
 ## In the RDF schema export
 

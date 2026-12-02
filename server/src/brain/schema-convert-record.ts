@@ -60,6 +60,7 @@ import { ForkRowReadOnly, RecordWriteRaceLost } from '../util/errors.js';
 import { TYPE_FIELD } from './ttl.js';
 import type { UnconvertedReason } from './schema-convert-items.js';
 import { yieldToEventLoop } from '../util/yield-to-event-loop.js';
+import { eraResolverFor } from '../spaces/unitless-unit.js';
 
 /** A rewrite the schema would refuse: thrown by the converter's `onValidation`, before the write, so nothing is written. */
 export class ConversionNotConforming extends Error {
@@ -84,6 +85,10 @@ export interface SchemaConvertRecordRun {
   readonly stepsRefused?: readonly { readonly step: ConversionStep | null; readonly reason: string }[];
   /** Keyed by {@link splitDeclaredKey}: the property names the split's source type declared when the run was created. */
   readonly splitDeclared: Readonly<Record<string, readonly string[]>>;
+  /** D7: per `kind:type`, the marks a rename moves the companions of. */
+  readonly companionsBefore?: Readonly<Record<string, Readonly<Record<string, 'quantity' | 'languages'>>>>;
+  /** Q-1002 Q6: per kind, the position at or below which a row with no era of its own takes a unit stamp's unit. */
+  readonly stampFloors?: Partial<Record<KnowledgeType, number>>;
   /** The record whose rewrite failed the run's last failed pass for a reason no class names, and on how many passes in a row. */
   readonly recordFailure?: { readonly kind: KnowledgeType; readonly id: string; readonly passes: number };
 }
@@ -139,7 +144,7 @@ export const splitDeclaredKey = (kind: KnowledgeType, from: string): string => `
 /** The fields a page of `kind` reads: what the steps, the classifiers and the writes' filters need, and never a vector. */
 export function convertProjectionOf(kind: KnowledgeType): Readonly<Record<string, 1>> {
   return {
-    ...viewSourceProjection(kind), _id: 1, seq: 1, [SCHEMA_FINGERPRINT_FIELD]: 1, forkOf: 1, [TYPE_FIELD[kind]]: 1,
+    ...viewSourceProjection(kind), _id: 1, seq: 1, pos: 1, [SCHEMA_FINGERPRINT_FIELD]: 1, forkOf: 1, [TYPE_FIELD[kind]]: 1,
     ...(kind === 'edge' ? { from: 1, to: 1, fromKind: 1, toKind: 1 } : {}),
   };
 }
@@ -291,12 +296,16 @@ export async function convertRecordsPage(
   const out: SchemaConvertOutcome[] = new Array(records.length);
   const ends = await endsOfPage(spaceId, kind, records);
   const toStamp: { at: number; record: ReadRecord; check: UpdateValidation }[] = [];
+  // Q-1002: each record's era (the unit a value stored without one is in), read once for the page; the run's own steps and floors are its fallback.
+  const era = await eraResolverFor(spaceId, pair, kind, records, run);
 
   for (let i = 0; i < records.length; i++) {
     // One record between two turns of the event loop: a page of conditions and rewrites never holds the server's thread.
     if (i > 0) await yieldToEventLoop();
     const record = records[i]!;
-    const change = convertedRecord(run.steps, kind, record, judge);
+    const change = convertedRecord(run.steps, kind, record, judge, {
+      unitOf: (property) => era.unitOf(record, property), ...(run.companionsBefore ? { companionsBefore: run.companionsBefore } : {}),
+    });
     if ('notConvertible' in change) { out[i] = unconverted(change.notConvertible); continue; }
     if (isEmptyChange(change)) {
       const check = classifyStored(pair.meta, kind, record, ends[i]);

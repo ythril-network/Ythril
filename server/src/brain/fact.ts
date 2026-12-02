@@ -16,6 +16,7 @@ import { toMongoSort, LANDING_ORDER, type SortSpec } from './list-sort.js';
 import { applyExpiryToUpdate } from './ttl.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp, foldConvertedAtLanding } from '../spaces/schema-stamp.js';
 import { convertedOpOfUpdate, foldConvertedOp, CONVERTED_READ } from './converted-values.js';
+import { owedUnitSet, namedByPatch } from './unit-stamp-on-touch.js';
 import { classifyFactUpsertAgainst, recordAfterPatch, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { applyDeleteFields, reflectDeleteFields, DELETABLE_FIELDS } from './delete-fields.js';
 import { mergePropertiesOrKeep } from './merge-fields.js';
@@ -198,6 +199,10 @@ export async function updateFact(
    * is what "validate the merged record" means, and what neither door was doing for a fact before there was
    * a classifier for one.
    */
+  // Q-1002: the unit each unit-less quantity was stored in, when the record's stamp is older than the usual unit, written in this same update.
+  const owed = await owedUnitSet(spaceId, write, 'fact', existing, $set['properties'] as Record<string, unknown> | undefined,
+    namedByPatch(updates.properties, deleteFieldsPaths));
+  if (owed.properties && !('properties' in $unset)) $set['properties'] = owed.properties;
   const check = classifyFactUpsertAgainst(write.meta, existing, recordAfterPatch(existing, $set, $unset));
   if (check.blocked) throw new SchemaViolationError(check);
   takenBack.onValidation?.(check);

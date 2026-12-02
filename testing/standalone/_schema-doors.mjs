@@ -24,6 +24,9 @@ import { removeInstanceDir, bootInstance, callRoute } from './_vote-round-instan
 
 const RIGHTS = { instanceAdmin: true, perSpace: {} };
 const AUTH = { rights: RIGHTS };
+let tokens = 0;
+/** A token id no other call of this process uses: each write door's call is priced on its own heavy-call rail. */
+const ownToken = () => `schema-door-${++tokens}`;
 
 /** Normalise a route answer. A refusal is any 4xx/5xx; `text` is everything the body says, for a reason to be matched in. */
 const fromRoute = ({ code, body }) => ({ refused: code >= 400, status: code, text: JSON.stringify(body ?? null), body });
@@ -63,14 +66,15 @@ export async function bootSchemaInstance(dir, { spaces, library = [], networks =
   const instance = {
     dir, loader,
     doors: {
-      'space-patch': (spaceId, meta, rights = RIGHTS) => callRoute(spacesRouter, 'patch', '/:id', { params: { id: spaceId }, body: { meta }, authToken: { rights } }).then(fromRoute),
+      // A write door's caller is a token of its own per call (`ownToken()`): a changed usual unit spends a heavy call (Q-1002), and the rail is per token.
+      'space-patch': (spaceId, meta, rights = RIGHTS) => callRoute(spacesRouter, 'patch', '/:id', { params: { id: spaceId }, body: { meta }, authToken: { rights, id: ownToken() } }).then(fromRoute),
       'mcp-schema-update': async (spaceId, meta, rights = RIGHTS) => fromTool(await spacesTools.schema_updateTool.handle(mcpCtx(spaceId, meta, rights))),
-      'put-schema': (spaceId, meta) => callRoute(spacesRouter, 'put', '/:id/schema', { params: { id: spaceId }, body: { typeSchemas: meta.typeSchemas }, authToken: AUTH }).then(fromRoute),
+      'put-schema': (spaceId, meta) => callRoute(spacesRouter, 'put', '/:id/schema', { params: { id: spaceId }, body: { typeSchemas: meta.typeSchemas }, authToken: { ...AUTH, id: ownToken() } }).then(fromRoute),
       'put-single-type': (spaceId, meta) => {
         const [kind, types] = Object.entries(meta.typeSchemas)[0];
         const [type, schema] = Object.entries(types)[0];
         return callRoute(spacesRouter, 'put', '/:id/meta/typeSchemas/:knowledgeType/:typeName',
-          { params: { id: spaceId, knowledgeType: kind, typeName: type }, body: schema, authToken: AUTH }).then(fromRoute);
+          { params: { id: spaceId, knowledgeType: kind, typeName: type }, body: schema, authToken: { ...AUTH, id: ownToken() } }).then(fromRoute);
       },
       // The create door: a NEW space whose meta arrives with it (`POST /`), id derived from the space the row is driven against.
       'space-create': (spaceId, meta, rights = RIGHTS) => callRoute(spacesRouter, 'post', '/',

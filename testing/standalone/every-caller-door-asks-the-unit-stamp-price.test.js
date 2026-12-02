@@ -11,7 +11,8 @@
  * ## What is derived
  *
  * The doors from the repository: every server source outside the planner's own module that calls the planner (`planSpaceMetaUpdate`) or the
- * check of a write of named types (`termClashRefusalOfOwnTypeEdit`) calls `unitStampPrice` at least as often. A start with no caller (a layer
+ * check of a write of named types (`termClashRefusalOfOwnTypeEdit`) calls `unitStampPrice`, or writes through `writeSpaceMeta` (which asks it), at
+ * least as often. A start with no caller (a layer
  * pull, a round, the config reload, the funnel) never refuses and is not a door here.
  *
  * Seen red on b8f864e95: `unitStampPrice` does not exist; the PUT routes and the RDF import ask no price.
@@ -35,15 +36,17 @@ const sources = () => execFileSync('git', ['ls-files', 'server/src'], { encoding
 function doors() {
   return sources().filter(f => f !== PLANNER_MODULE && f !== PRICE_MODULE).map(file => {
     const src = code(file);
-    return { file, calls: DOOR_CALLS.reduce((n, name) => n + count(src, name), 0), priced: count(src, 'unitStampPrice') };
+    // A door that writes through `writeSpaceMeta` is priced there (it asks `unitStampPrice` itself): the RDF import judges with the planner and writes so.
+    return { file, calls: DOOR_CALLS.reduce((n, name) => n + count(src, name), 0), priced: count(src, 'unitStampPrice') + count(src, 'writeSpaceMeta') };
   }).filter(d => d.calls > 0);
 }
 
 describe('every caller door asks the unit-stamp price', () => {
-  it('the price module exports unitStampPrice', () => {
+  it('the price module exports unitStampPrice, and writeSpaceMeta asks it', () => {
     let src = '';
     try { src = code(PRICE_MODULE); } catch { /* absent: said below */ }
-    assert.match(src, /export function unitStampPrice\s*\(/, `${PRICE_MODULE} exports no unitStampPrice: a door changes a usual unit and rewrites every record unpriced`);
+    assert.match(src, /export (async )?function unitStampPrice\s*\(/, `${PRICE_MODULE} exports no unitStampPrice: a door changes a usual unit and rewrites every record unpriced`);
+    assert.ok(count(code('server/src/spaces/space-meta-write-act.ts'), 'unitStampPrice') > 0, 'writeSpaceMeta no longer asks unitStampPrice: the doors that write through it are unpriced');
   });
 
   it('the doors are found: the PATCH writer, the PUT routes and the RDF import', () => {

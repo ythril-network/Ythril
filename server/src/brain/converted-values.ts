@@ -78,17 +78,20 @@ export function typeSchemaOf(meta: SpaceMeta | undefined, kind: KnowledgeType, r
 }
 
 /** Each quantity of `record`: its value in the usual unit, or why it has none. */
-function readQuantities(meta: SpaceMeta | undefined, kind: KnowledgeType, record: ConvertibleRecord) {
+function readQuantities(meta: SpaceMeta | undefined, kind: KnowledgeType, record: ConvertibleRecord, era: Readonly<Record<string, string>>) {
   // The one conversion of a record's quantities (`quantities-in-usual-unit.ts`), which the validator's bounds and the rules read too.
-  return quantitiesInUsualUnit(typeSchemaOf(meta, kind, record), (record as ConvertibleFields).properties);
+  return quantitiesInUsualUnit(typeSchemaOf(meta, kind, record), (record as ConvertibleFields).properties, era);
 }
 
 /**
  * Each quantity of `record` in its usual unit under `meta`: `{ <property>: number }`, or `undefined` when none converts (an unmarked
- * type, no number, or a unit that does not convert). Pure.
+ * type, no number, or a unit that does not convert). Pure. `era` (Q-1002) names the unit a value stored without one is in, for a record whose
+ * stamp is older than the usual unit (`spaces/unitless-unit.ts`): the sweep and the arrival writer pass it; a writer has written those units first.
  */
-export function convertedOf(meta: SpaceMeta | undefined, kind: KnowledgeType, record: ConvertibleRecord): Record<string, number> | undefined {
-  const { converted } = readQuantities(meta, kind, record);
+export function convertedOf(
+  meta: SpaceMeta | undefined, kind: KnowledgeType, record: ConvertibleRecord, era: Readonly<Record<string, string>> = {},
+): Record<string, number> | undefined {
+  const { converted } = readQuantities(meta, kind, record, era);
   return Object.keys(converted).length > 0 ? converted : undefined;
 }
 

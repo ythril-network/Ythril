@@ -1,0 +1,155 @@
+/**
+ * In which unit is a value a record stores without a unit? (Q-1002, design D1, design-rev Q3, Q4, Q6.) A unit-less quantity means the usual unit of
+ * the schema its record was last held to; the record's stamp (`schemaFingerprint`) names that schema, and the snapshot of that fingerprint holds
+ * its text, `carries` included.
+ *
+ * ## What it prevents
+ *
+ * A changed usual unit read into every unit-less value it did not mean: a record edited between the change and the run (its stamp then moves to
+ * the new fingerprint and the run never reaches it), the converted-value sweep restamping `300` as 300 g for the run's whole duration, a run that
+ * stamps a record with a later step's unit. Every reader of a record's era asks this one module: the run (`convertedRecord`'s `unitOf`), the
+ * writers (`brain/unit-stamp-on-touch.ts`), the sweep and the arrival writer.
+ *
+ * ## The rule
+ *
+ * - The current fingerprint: no era (the value is in the usual unit now).
+ * - A fingerprint whose snapshot this member RAN (an `own` variation, a network `layer`, or a version the config holds now): the unit that snapshot
+ *   marks the property with, when it differs from the usual unit now; nothing when the snapshot marks it with the same unit or not at all. A
+ *   snapshot with places this release did not read over the type (`unreadCovers`) gives no era.
+ * - Anything else (no stamp, a snapshot gone, a version only `fetched` from a peer): the unit of the run's `stampUnit` step for that property, when
+ *   the row landed at or below the run's floor for its kind (`stampFloors`), else none (R1).
+ *
+ * Snapshots are read through `heldVersions` (one batched read per page of the distinct fingerprints), never the collection directly, and their
+ * marks are memoised per space and fingerprint (a fingerprint's text never changes).
+ */
+import { LruMap, type ConversionStep } from '@ythril-network/schema/internal';
+import type { KnowledgeType, SpaceMeta } from '../config/types.js';
+import { TYPE_FIELD } from '../brain/ttl.js';
+import { quantityMarks } from './quantities-in-usual-unit.js';
+import { heldVersions, versionMetaOf, unreadCovers } from './schema-version-text.js';
+import { SCHEMA_FINGERPRINT_FIELD } from './schema-stamp.js';
+import { col, asFilter } from '../db/mongo.js';
+import { spaceCollection } from '../db/space-collection.js';
+
+/** A record's era: the unit each unit-less marked quantity of it is in, when that is not the usual unit now. Empty: none. */
+export type EraOf = (record: object) => Readonly<Record<string, string>>;
+
+/** The era a write uses when the record it computes from already carries every unit it owes (`owedUnitSet` wrote them): none. */
+export const ERA_OF_PAIR: EraOf = () => ({});
+
+/** What a resolver reads besides the pair: the run whose steps and floors are the fallback for a row with no era of its own. */
+export interface EraRun {
+  readonly steps: readonly ConversionStep[];
+  readonly stampFloors?: Partial<Record<KnowledgeType, number>>;
+}
+
+/** The pair a resolver reads the usual units and the current fingerprint from. */
+export interface EraPair { readonly meta: SpaceMeta | undefined; readonly stamp: { readonly fp: string } }
+
+/** Per kind and type, property -> unit, of one snapshot; `unread` when places this release did not read stand over that type. */
+type SnapshotMarks = (kind: string, type: string) => Map<string, string> | 'unread';
+
+const MEMO_PER_SPACE = 64;
+const memo = new Map<string, LruMap<string, SnapshotMarks | null>>();
+
+function marksOfText(text: string): SnapshotMarks | null {
+  const read = versionMetaOf(text);
+  if (!read) return null;
+  return (kind, type) => {
+    if (unreadCovers(read.reach, kind, type)) return 'unread';
+    const ofKind = (read.meta.typeSchemas as Record<string, Record<string, { propertySchemas?: Record<string, unknown> }> | undefined> | undefined)?.[kind];
+    const def = ofKind && Object.hasOwn(ofKind, type) ? ofKind[type] : undefined;
+    return quantityMarks(def?.propertySchemas as never);
+  };
+}
+
+/** The marks of each of `fps` this member ran, memoised; `null` for one it holds no text of, or only fetched. */
+async function ranMarks(spaceId: string, fps: readonly string[]): Promise<Map<string, SnapshotMarks | null>> {
+  let known = memo.get(spaceId);
+  if (!known) memo.set(spaceId, known = new LruMap<string, SnapshotMarks | null>(MEMO_PER_SPACE));
+  const out = new Map<string, SnapshotMarks | null>();
+  const missing = fps.filter(fp => { const hit = known.get(fp); if (hit !== undefined && hit !== null) { out.set(fp, hit); return false; } return true; });
+  if (missing.length === 0) return out;
+  const held = await heldVersions(spaceId, missing);
+  for (const fp of missing) {
+    const v = held.get(fp);
+    // Q6: only a variation this member ran gives an era; a version fetched from a peer is that peer's, and is the fallback's to answer.
+    const ran = v !== undefined && (v.kept === undefined || v.kept.origin === 'own' || v.kept.origin === 'layer');
+    const marks = ran ? marksOfText(v.text) : null;
+    // Memoised only when positive: a snapshot not held now may be written by the next meta write.
+    if (marks) known.set(fp, marks);
+    out.set(fp, marks);
+  }
+  return out;
+}
+
+const unitlessNumber = (props: Record<string, unknown>, p: string): boolean =>
+  typeof props[p] === 'number' && Number.isFinite(props[p]) && !Object.hasOwn(props, `${p}@unit`);
+
+/**
+ * The era resolver for a page of `rows` of `kind` in `spaceId`, read under `pair` (the meta the caller judges with): one batched snapshot read for
+ * the page's distinct fingerprints, then a synchronous lookup per row. `run` is the fallback for a row with no era of its own.
+ */
+export async function eraResolverFor(spaceId: string, pair: EraPair, kind: KnowledgeType, rows: readonly object[], run?: EraRun): Promise<EraResolver> {
+  const typeField = TYPE_FIELD[kind];
+  const types = (pair.meta?.typeSchemas?.[kind] ?? {}) as Record<string, { propertySchemas?: Record<string, unknown> } | undefined>;
+  const usualOf = (type: unknown): Map<string, string> =>
+    (typeof type === 'string' && Object.hasOwn(types, type) ? quantityMarks(types[type]?.propertySchemas as never) : new Map());
+  const fps = new Set<string>();
+  for (const r of rows as Array<Record<string, unknown>>) {
+    const fp = r[SCHEMA_FINGERPRINT_FIELD];
+    if (typeof fp === 'string' && fp !== pair.stamp.fp && usualOf(r[typeField]).size > 0) fps.add(fp);
+  }
+  const snapshots = fps.size === 0 ? new Map<string, SnapshotMarks | null>() : await ranMarks(spaceId, [...fps]);
+  /** The era of one property: a unit, `null` when the value is known to be in the usual unit now, `undefined` when nothing says. */
+  const unitOf = (record: object, p: string): string | null | undefined => {
+    const r = record as Record<string, unknown>;
+    // `now` is undefined for a property the run renames (its before-name): the era still answers, compared with nothing.
+    const now = usualOf(r[typeField]).get(p);
+    const fp = r[SCHEMA_FINGERPRINT_FIELD];
+    if (fp === pair.stamp.fp) return null;
+    const snapshot = typeof fp === 'string' ? snapshots.get(fp) ?? null : null;
+    const marks = snapshot === null ? 'unread' : snapshot(kind, String(r[typeField]));
+    if (marks !== 'unread') {
+      const era = marks.get(p);
+      return era === undefined || era === now ? null : era;
+    }
+    return fallbackUnit(run, kind, r[typeField], p, r['pos']);
+  };
+  const eraOf = ((record: object) => {
+    const r = record as Record<string, unknown>;
+    const props = (r['properties'] && typeof r['properties'] === 'object' ? r['properties'] : {}) as Record<string, unknown>;
+    const out: Record<string, string> = {};
+    for (const [p, now] of usualOf(r[typeField])) {
+      if (!unitlessNumber(props, p)) continue;
+      const era = unitOf(record, p);
+      if (typeof era === 'string' && era !== now) out[p] = era;
+    }
+    return out;
+  }) as EraResolver;
+  eraOf.unitOf = unitOf;
+  return eraOf;
+}
+
+/** The unfinished run of `spaceId` as a fallback of the era (its unit stamps and floors), or `undefined` when none holds a stamp. One read. */
+export async function unitStampRunOf(spaceId: string): Promise<EraRun | undefined> {
+  const run = await col<{ _id: string; state?: string; steps?: ConversionStep[]; stampFloors?: EraRun['stampFloors'] }>(spaceCollection(spaceId, 'schemaConvertRun'))
+    .findOne(asFilter<{ _id: string }>({ _id: 'run', state: 'running' }), { projection: { steps: 1, stampFloors: 1 } });
+  const steps = (run?.steps ?? []).filter(s => s.op === 'stampUnit');
+  return steps.length === 0 ? undefined : { steps, ...(run?.stampFloors ? { stampFloors: run.stampFloors } : {}) };
+}
+
+/** {@link EraOf} with the per-property answer the run hands the converter (`convertedRecord`'s `unitOf`). */
+export type EraResolver = EraOf & { unitOf(record: object, property: string): string | null | undefined };
+
+/**
+ * The unit of the run's `stampUnit` for this property, when the row landed at or below the run's floor for its kind (R1); `null` for a row that
+ * landed above it (written in the new unit), `undefined` when the run holds no stamp of it.
+ */
+function fallbackUnit(run: EraRun | undefined, kind: KnowledgeType, type: unknown, property: string, pos: unknown): string | null | undefined {
+  const step = run?.steps.find(s => s.op === 'stampUnit' && s.kind === kind && s.type === type && s.property === property);
+  if (step?.op !== 'stampUnit') return undefined;
+  const floor = run?.stampFloors?.[kind];
+  if (floor !== undefined && typeof pos === 'number' && pos > floor) return null;
+  return step.unit;
+}

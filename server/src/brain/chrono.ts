@@ -16,6 +16,7 @@ import { applyExpiryToUpdate } from './ttl.js';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp, foldConvertedAtLanding } from '../spaces/schema-stamp.js';
 import { convertedOpOfUpdate, foldConvertedOp, CONVERTED_READ } from './converted-values.js';
+import { owedUnitSet, namedByPatch } from './unit-stamp-on-touch.js';
 import { classifyChronoUpsertAgainst, recordAfterPatch, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { mergePropertiesOrKeep } from './merge-fields.js';
 import { reflectDeleteFields, DELETABLE_FIELDS } from './delete-fields.js';
@@ -175,6 +176,10 @@ export async function updateChrono(
    * same ordering `updateEntityById` and `updateFact` need, and for the same reason: a patch that REMOVES a
    * required property has only broken the record once the deletion is applied.
    */
+  // Q-1002: the unit each unit-less quantity was stored in, when the record's stamp is older than the usual unit, written in this same update.
+  const owed = await owedUnitSet(spaceId, write, 'chrono', existing, $set['properties'] as Record<string, unknown> | undefined,
+    namedByPatch(updates.properties, deleteFieldsPaths));
+  if (owed.properties && !('properties' in $unset)) $set['properties'] = owed.properties;
   const check = classifyChronoUpsertAgainst(write.meta, existing, recordAfterPatch(existing, $set, $unset));
   if (check.blocked) throw new SchemaViolationError(check);
   takenBack.onValidation?.(check);

@@ -28,6 +28,7 @@ import { BODY_FIELDS_OF } from '../sync/authored-content.js';
 import { ABSENT_KEEPS_STORED } from '../sync/incoming-schemas.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, type MetaForWrite } from '../spaces/schema-stamp.js';
 import { convertedOpOfUpdate, foldConvertedOp, kindOfCollection } from './converted-values.js';
+import { owedUnitSet } from './unit-stamp-on-touch.js';
 import {
   classifyEntityUpsertAgainst, classifyEdgeUpsertAgainst, classifyFactUpsertAgainst, classifyChronoUpsertAgainst, recordAfterPatch,
   SchemaViolationError, type UpdateValidation,
@@ -91,6 +92,12 @@ export async function writeKeptBody(
   }
   // The meta and the schema stamp in ONE read (Q-736): the keep is judged with it and stamped from it.
   const write = readMetaForWrite(spaceId);
+  // Q-1002: the unit each unit-less quantity of the stored record was stored in, when its stamp is older than the usual unit.
+  const keptKind = kindOfCollection(family);
+  if (keptKind !== undefined) {
+    const owed = await owedUnitSet(spaceId, write, keptKind, parent, $set['properties'] as Record<string, unknown> | undefined, []);
+    if (owed.properties && !('properties' in $unset)) $set['properties'] = owed.properties;
+  }
   const { check } = await classifyKeep(spaceId, family, parent, $set, $unset, write);
   if (check.blocked) throw new SchemaViolationError(check);
   // The converted quantities (Q-992) of the body the keep leaves, from the pair it was judged with, in the same write.

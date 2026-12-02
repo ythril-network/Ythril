@@ -1,9 +1,12 @@
 import { Router } from 'express';
-import { voteOnSchemaEditIfNetworked, type WriteCaller } from '../spaces/meta-update.js';
+import { voteOnSchemaEditIfNetworked, unitStampsOfOwnTypeEdit, type WriteCaller } from '../spaces/meta-update.js';
+import { unitStampPrice } from '../spaces/unit-stamp-price.js';
+import { countUnitStamps } from '../spaces/unit-stamp-count.js';
 import { commitOwnMetaEdit, withType, withoutType } from '../spaces/effective-meta.js';
 import { recordRenames } from '@ythril-network/schema/internal';
 import { restartSchemaConvertInTurn, useSchemaConvertRuns } from '../sync/governance.js';
 import { schemaConvertCallerOf } from '../spaces/schema-convert-terms.js';
+import { useUnitStampStart } from '../spaces/unit-stamp-start.js';
 import {
   startSchemaConvertRun, restartSchemaConvertRun, typesToConvert, schemaConvertStatus, wakeSchemaConvertWatcher,
 } from '../spaces/schema-convert-run.js';
@@ -14,6 +17,8 @@ import {
 useSchemaConvertRuns({
   start: startSchemaConvertRun, restart: restartSchemaConvertRun, typesToConvert, status: schemaConvertStatus, wake: wakeSchemaConvertWatcher,
 });
+// Q-1002: a changed usual unit starts its stamp run from every door that changes the meta (`unit-stamp-start.ts`), wired here for the same reason.
+useUnitStampStart();
 import { registerReembedRoute } from './spaces-reembed.js';
 import { registerActivityResetRoute } from './spaces-activity.js';
 import { registerFileStampReportRoute } from './spaces-file-stamp-report.js';
@@ -419,6 +424,14 @@ spacesRouter.put('/:id/schema', globalRateLimit, requireSpaceAuthMfaScoped('id')
     res.status(clash.status).json(clash.body);
     return;
   }
+  // Q-1002: a changed usual unit rewrites every record of its type: the caller pays that price here, and the answer counts the records it keeps.
+  const stamps = { spaceId: id, unitStamps: unitStampsOfOwnTypeEdit(space, parsed.data.typeSchemas as SpaceMeta['typeSchemas'], 'replace') };
+  const stampPriced = await unitStampPrice(schemaConvertCallerOf(req), stamps);
+  if (stampPriced) {
+    res.status(stampPriced.status).json(stampPriced.body);
+    return;
+  }
+  const unitStamps = await countUnitStamps(id, stamps.unitStamps);
 
   // Room for the schema (Q-981): one stored document and the storage quota, asked before the backup below is written.
   const room = await schemaRoomRefusal(space.meta, { ...space.meta, typeSchemas: parsed.data.typeSchemas as SpaceMeta['typeSchemas'] });
@@ -472,7 +485,7 @@ spacesRouter.put('/:id/schema', globalRateLimit, requireSpaceAuthMfaScoped('id')
     before: { typeSchemas: previousTypeSchemas ?? {} },
     after: { typeSchemas: updated.meta?.typeSchemas ?? {} },
   };
-  res.json({ space: spaceForWire(updated) });
+  res.json({ space: spaceForWire(updated), ...(unitStamps.length > 0 ? { convert: { unitStamps } } : {}) });
 });
 
 // GET /api/spaces/:id/meta — read the meta block with derived stats
@@ -610,6 +623,14 @@ spacesRouter.put('/:id/meta/typeSchemas/:knowledgeType/:typeName', globalRateLim
     res.status(clash.status).json(clash.body);
     return;
   }
+  // Q-1002: as on the full replace, the price of the rewrite a changed usual unit starts, and the records it keeps.
+  const stamps = { spaceId: id, unitStamps: unitStampsOfOwnTypeEdit(space, { [kt]: { [typeName]: parsed.schema } } as SpaceMeta['typeSchemas'], 'merge') };
+  const stampPriced = await unitStampPrice(schemaConvertCallerOf(req), stamps);
+  if (stampPriced) {
+    res.status(stampPriced.status).json(stampPriced.body);
+    return;
+  }
+  const unitStamps = await countUnitStamps(id, stamps.unitStamps);
 
   // Q-52: a networked space's schema is the network's to decide, as on PATCH — this answers 202 with the round.
   const voted = await voteOnSchemaEditIfNetworked(id, { [kt]: { [typeName]: parsed.schema } }, 'merge', req.authToken as WriteCaller);
@@ -633,7 +654,7 @@ spacesRouter.put('/:id/meta/typeSchemas/:knowledgeType/:typeName', globalRateLim
     after: { typeSchemas: updated.meta?.typeSchemas ?? {} },
   };
 
-  res.json({ knowledgeType: kt, typeName, schema: parsed.schema });
+  res.json({ knowledgeType: kt, typeName, schema: parsed.schema, ...(unitStamps.length > 0 ? { convert: { unitStamps } } : {}) });
 });
 
 // DELETE /api/spaces/:id/meta/typeSchemas/:knowledgeType/:typeName — remove a single type definition

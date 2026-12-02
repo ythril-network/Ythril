@@ -135,6 +135,38 @@ function membersBelow(since: string, networks: readonly Pick<NetworkConfig, 'id'
 }
 
 /**
+ * The first release that RUNS each conversion step op (Q-1002). A member before it keeps `convertRecords` on the round and converts nothing
+ * (`docs/integration-guide/06e-converting-records.md`); for `stampUnit` that means its own unit-less copies keep their number until a stamped
+ * copy arrives from a member that ran the step. No op exists at the previous release (`schema/src/conversion-steps.ts` is absent at v6.5.7).
+ */
+export const NEW_CONVERSION_OPS: Readonly<Record<string, string>> = Object.freeze({
+  renameProperty: '6.6.0',
+  mapEnum: '6.6.0',
+  renameType: '6.6.0',
+  splitType: '6.6.0',
+  stampUnit: '6.6.0',
+});
+
+/**
+ * The members of `networks` that are not known to run the ops of `steps`: one entry per release, its keys `convertRecords.steps.<op>`, as
+ * {@link membersBehindNewKeys} names a key. None when the steps hold no op newer than every member's release.
+ */
+export function membersBehindConversionSteps(steps: readonly { op: string }[], networks: readonly Pick<NetworkConfig, 'id' | 'members'>[]): MemberSkew[] {
+  const bySince = new Map<string, Set<string>>();
+  for (const s of steps) {
+    if (!Object.hasOwn(NEW_CONVERSION_OPS, s.op)) continue;
+    const since = NEW_CONVERSION_OPS[s.op]!;
+    (bySince.get(since) ?? bySince.set(since, new Set()).get(since)!).add(`convertRecords.steps.${s.op}`);
+  }
+  const out: MemberSkew[] = [];
+  for (const [since, keys] of bySince) {
+    const members = membersBelow(since, networks);
+    if (members.length > 0) out.push({ since, keys: boundedNames([...keys].sort()), members });
+  }
+  return out;
+}
+
+/**
  * The first release that reads each kind of vote round the previous release does not know (Q-748, lens finding 10). A member below it
  * neither votes on such a round nor applies it, so on a closed or braintree network it cannot pass until the member upgrades, and on a
  * democratic one the member's missing yes counts against the majority.

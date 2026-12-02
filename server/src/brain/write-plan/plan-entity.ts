@@ -13,6 +13,7 @@ import { stampExpiryOnCreate, applyExpiryToUpdate } from '../ttl.js';
 import { applyPropertyDefaults } from '../../spaces/schema-validation.js';
 import { readMetaForWrite, stampOp, stampSetOf, stampUnsetOf } from '../../spaces/schema-stamp.js';
 import { convertedOp, foldConvertedOp } from '../converted-values.js';
+import { owedUnitSet, namedByPatch } from '../unit-stamp-on-touch.js';
 import { classifyEntityUpsertAgainst, recordAfterPatch, SchemaViolationError, type UpdateValidation } from '../write-validation.js';
 import { mergeTagsAndProperties } from '../merge-fields.js';
 import { type SimilarMatch } from '../recall.js';
@@ -123,6 +124,9 @@ export async function planEntity(spaceId: string, input: EntityInput, view: Read
     applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
       { collection: 'entity', existing: existing as unknown as Record<string, unknown> }); // F10
     // The converted quantities (Q-992) of the entity this converge leaves, from the pair the stamp came from.
+    // Q-1002: the unit each unit-less quantity was stored in, when the stored entity's stamp is older than the usual unit, in this same converge.
+    const owed = await owedUnitSet(spaceId, write, 'entity', existing, $set['properties'] as Record<string, unknown> | undefined, namedByPatch(input.properties, input.deleteFields));
+    if (owed.properties && !('properties' in $unset)) $set['properties'] = owed.properties;
     foldConvertedOp(convertedOp(write, 'entity', convergeResult(existing, $set, $unset)), $set, $unset);
     const result = convergeResult(existing, $set, $unset);
     view.noteWritten('entity', result as unknown as { _id: string }, false);

@@ -39,6 +39,7 @@ import type { ResolvedEdgeEnds } from '../spaces/schema-validation.js';
 import { validateEntity, getSpaceMeta, applyValidation, type SchemaViolation } from '../spaces/schema-validation.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp, type MetaForWrite, type SchemaCheckOutcome } from '../spaces/schema-stamp.js';
 import { convertedOpOfUpdate, foldConvertedOp } from './converted-values.js';
+import { owedUnitSet } from './unit-stamp-on-touch.js';
 import { classifyMergedEntity, countSchemaRefusal, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { recordViewOf } from './record-view.js';
 import { emitWebhookEvent } from '../webhooks/dispatcher.js';
@@ -1034,6 +1035,10 @@ async function relinkAndAbsorb(
   // The schema stamp: only when the survivor this transaction read is the one `executeMerge` judged (DI-4), unstamped otherwise.
   const stamp = stampOpIfUnmoved(survivorVersion!, survivor.seq ?? null, write, check);
   foldStampOp(stamp, set, unset);
+  // Q-1002: the unit each of the survivor's unit-less quantities was stored in, when its stamp is older than the usual unit (its own era; an absorbed
+  // value carried over is read as the survivor's, residual of A4).
+  const owed = await owedUnitSet(spaceId, write, 'entity', survivor, set['properties'] as Record<string, unknown> | undefined, []);
+  if (owed.properties && !('properties' in unset)) set['properties'] = owed.properties;
   // The converted quantities (Q-992) of the merged survivor, from the pair the merge was judged with, in the same write.
   foldConvertedOp(convertedOpOfUpdate(write, 'entity', survivor, set, unset), set, unset);
   const seq = await withLandingStamp(spaceId, [localRow(survivorVersion!.version)], async ([patch]) => {
