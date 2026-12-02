@@ -48,8 +48,11 @@ const COSTLY = [
     why: 'the server scans the memories, chrono and files collections per space to fill it in',
   },
   {
-    field: 'danglingEdges',
-    why: 'it is the count of edges whose endpoint no longer resolves — surfaced rather than dropped on purpose',
+    // The count of edges whose end no longer resolves, split by the kind that is gone — surfaced rather than dropped
+    // on purpose. It replaced `danglingEdges` here (Q-186): the panel warns per kind, and `danglingEdges` is now only
+    // their sum, kept on the wire for callers that read the total.
+    field: 'danglingByKind',
+    why: 'the server looks up every fact, chrono and file end an edge names to fill it in, so the warning can say what kind of record is gone',
   },
 ];
 
