@@ -254,7 +254,7 @@ describe('and the receiver decides whether to embed it', () => {
      *
      * **The reason here used to be *"no ingest schema declares one"*, and that was true of ONE of the two
      * ingest paths.** This file's subject is the ingest ROUTER, so the pull path in `sync/engine.ts` — which
-     * validates nothing and `replaceOne`s what it fetched — was outside everything it looked at, and stored
+     * then validated nothing and `replaceOne`d what it fetched — was outside everything it looked at, and stored
      * the sender's vector for as long as this assertion had been passing. A gate scoped to one mechanism
      * concludes about all of them. `a-local-only-field-is-dropped-on-both-ingest-paths.test.js` is the one
      * that spans both.
