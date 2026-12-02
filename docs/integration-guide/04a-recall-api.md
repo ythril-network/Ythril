@@ -165,6 +165,13 @@ unavailable, and **none of them can fail a search** — a stage that cannot answ
    disagree — or if no record overlaps, leaving nothing to check against — **no record is introduced**
    and the channel falls back to reordering alone.
 
+   **A word most records contain does not rank** (`Q-105`). On a collection of 1 000 records or more, a query
+   word found in 1 000 records or more is left out of the text search: it says almost nothing about which record
+   is meant, and matching it would make the search read every record that holds it, so a recall on a large space
+   took seconds. The rare words rank as before (`NMK-1234 widget` ranks by `1234`; `nmk` and `widget` are in every
+   part record). A query whose every word is that common gets no lexical ranking, and the order by meaning stands.
+   The text search reads a query as words, so quotes (`"..."`) and a leading `-` have no special meaning in it.
+
    Set `YTHRIL_HYBRID_SEARCH=off` to disable the whole channel.
 
 3. **Cross-encoder reranking** (only when configured). If `mediaEmbedding.rerank` names an endpoint and a

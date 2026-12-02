@@ -95,13 +95,18 @@ const seedMs = Date.now() - t0;
 const median = xs => [...xs].sort((a, b) => a - b)[xs.length >> 1];
 async function timed(fn) { const s = performance.now(); const v = await fn(); return { ms: performance.now() - s, v }; }
 
+/** Recall's own phase timings of one call (`http/phase-timer.ts`), so the text phase and the vector search are reported apart. */
+const phaseTimer = await import('../../server/dist/http/phase-timer.js');
+const phaseSums = new Map();
 const perQuery = [];
 for (const q of QUERIES) {
   await recall(SPACE, q, 10, undefined, ['entity']); // warm: the query vector and the plan cache
   const rs = []; const ts = [];
   let top = null; let topLexical = null; let count = 0;
   for (let i = 0; i < 3; i++) {
-    const r = await timed(() => recall(SPACE, q, 10, undefined, ['entity']));
+    const timer = new phaseTimer.PhaseTimer();
+    const r = await timed(() => phaseTimer.runWithPhaseTimer(timer, () => recall(SPACE, q, 10, undefined, ['entity'])));
+    for (const [phase, f] of timer.snapshot()) if (!['total', 'door'].includes(phase)) phaseSums.set(phase, (phaseSums.get(phase) ?? 0) + f.dur);
     rs.push(r.ms); top = r.v[0]?._id ?? null; count = r.v.length;
     const t = await timed(() => lexicalSearch(SPACE, 'entity', q, 20));
     ts.push(t.ms); topLexical = t.v[0]?._id ?? null;
@@ -113,5 +118,6 @@ await closeTestMongo();
 await stub.close();
 console.log(JSON.stringify({
   bench: 'recall-cost', N, seedMs,
-  recallMedianMs: median(perQuery.map(p => p.recallMs)), textMedianMs: median(perQuery.map(p => p.textMs)), perQuery,
+  recallMedianMs: median(perQuery.map(p => p.recallMs)), textMedianMs: median(perQuery.map(p => p.textMs)),
+  phaseMeanMs: Object.fromEntries([...phaseSums].map(([p, ms]) => [p, Math.round(ms / (QUERIES.length * 3))])), perQuery,
 }));
