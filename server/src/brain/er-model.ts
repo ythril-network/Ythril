@@ -48,7 +48,7 @@ import type { EntityDoc, EdgeDoc, PropertySchema } from '../config/types.js';
 import { LINK_CLASSES, linkGroupsOfClass } from './link-adjacency.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { CHOSEN_VERSION_ROWS } from './chosen-versions.js';
-import { collectionForStoredKind, missingRefs, type RefKind } from './entity-refs.js';
+import { collectionForStoredKind, edgeEndpointKind, missingRefs, type RefKind } from './entity-refs.js';
 
 /** Read caps. Generous enough that no real space hits them, low enough that a runaway one cannot hang a page. */
 export const ER_ENTITY_SCAN_LIMIT = 200_000;
@@ -190,8 +190,9 @@ export function observeErShape(input: Omit<ErInputs, 'declared'>): ErObserved {
   let danglingEdges = 0;
   const danglingByKind = new Map<string, number>();
   for (const e of input.edges) {
-    const fromKind = e.fromKind ?? 'entity';
-    const toKind = e.toKind ?? 'entity';
+    // A stored kind can be one no collection holds (`resolves` counts it gone), so it is read as stored, not narrowed.
+    const fromKind: string = edgeEndpointKind(e.fromKind as RefKind | undefined);
+    const toKind: string = edgeEndpointKind(e.toKind as RefKind | undefined);
     // The kind of the first end that is gone, from before to, so an edge with both ends gone counts once.
     const gone = !resolves(e.from, fromKind) ? fromKind : !resolves(e.to, toKind) ? toKind : undefined;
     if (gone !== undefined) {
@@ -362,8 +363,9 @@ export async function readErShape(spaceId: string): Promise<ErObserved> {
 async function missingNonEntityEnds(spaceId: string, edges: ErInputs['edges']): Promise<Record<string, string[]>> {
   const named = new Map<RefKind, string[]>();
   for (const e of edges) {
-    for (const [id, kind] of [[e.from, e.fromKind], [e.to, e.toKind]] as const) {
-      if (kind === undefined || kind === 'entity' || collectionForStoredKind(kind) === null) continue;
+    for (const [id, stored] of [[e.from, e.fromKind], [e.to, e.toKind]] as const) {
+      const kind: string = edgeEndpointKind(stored as RefKind | undefined);
+      if (kind === 'entity' || collectionForStoredKind(kind) === null) continue;
       const ids = named.get(kind as RefKind) ?? [];
       ids.push(id);
       named.set(kind as RefKind, ids);
