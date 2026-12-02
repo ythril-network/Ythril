@@ -27,6 +27,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openRecallCaller, adminRights } from './_recall-caller.mjs';
+import { holdsWithin } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'rtq-space';
@@ -34,6 +35,9 @@ const E = 'rtq-empty';
 /** The deadline the calls below ask for, and the margin the text query's deadline may sit under it (the time the recall spent before sending it). */
 const ASKED_MS = 7_000;
 const MARGIN_MS = 3_000;
+/** How long a refusal is held for the recall's text query to be sent, and how often that is looked at. */
+const TEXT_QUERY_SENT_MS = 5_000;
+const POLL_MS = 10;
 
 let r, admin;
 
@@ -65,7 +69,11 @@ describe('a recall ends its text query with itself', { skip }, () => {
   it('a recall the embedder refuses ends its text query', async () => {
     // Through the tools the fan-out (`recallGlobal`) embeds before any per-space recall begins, so the order that matters is a direct recall's
     // (the ingest shortlist's): it sends its text queries first and embeds after.
+    // The text query waits on a document count before it is sent, so the refusal is held until it was (bounded): racing it, a fast refusal
+    // ended the recall first and the case read no query at all (Full run 46947495474, shard 0).
+    const sentBefore = r.textFinds.length;
     r.embedder.failing = true;
+    r.embedder.beforeRefusing = () => holdsWithin(() => r.textFinds.length > sentBefore, TEXT_QUERY_SENT_MS, POLL_MS);
     try {
       const { finds } = await textFindsDuring(() => assert.rejects(r.recallDirect(S, 'widget refused probe')));
       assert.ok(finds.length > 0, 'the recall sent no text query before it failed, so the case below proves nothing');
@@ -73,7 +81,7 @@ describe('a recall ends its text query with itself', { skip }, () => {
         assert.ok(f.options.signal, `the text query on ${f.collection} has no signal, so nothing can end it`);
         assert.equal(f.options.signal.aborted, true, 'the text query was left running after its recall failed');
       }
-    } finally { r.embedder.failing = false; }
+    } finally { r.embedder.failing = false; r.embedder.beforeRefusing = null; }
   });
 
   it('a recall with an empty pool ends the text query it never reads', async () => {

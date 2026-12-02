@@ -43,17 +43,22 @@ export const readerOf = (...spaces) => ({
   perSpace: Object.fromEntries(spaces.map(s => [s, { knowledge: 'read', files: 'none', schema: 'none', dataQuality: 'none', networks: 'none' }])),
 });
 
-/** An OpenAI-shaped embedding endpoint that logs each input and can be told to refuse (`failing`). Sets `EMBEDDING_URL`. */
+/**
+ * An OpenAI-shaped embedding endpoint that logs each input and can be told to refuse (`failing`). Sets `EMBEDDING_URL`.
+ * `beforeRefusing`, when set, is awaited before a refusal is sent: a case that must see what the recall sent before its embedding failed
+ * (its text query, which waits on a document count since bundle-29) holds the refusal until then, instead of racing it.
+ */
 export async function startCountingEmbedder() {
   const inputs = [];
-  const state = { failing: false };
+  const state = { failing: false, beforeRefusing: null };
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', c => { body += c; });
-    req.on('end', () => {
+    req.on('end', async () => {
       const input = JSON.parse(body || '{}').input;
       inputs.push(String(input));
       if (state.failing) {
+        if (state.beforeRefusing) await state.beforeRefusing();
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'the embedder refuses this input' }));
         return;
@@ -64,7 +69,11 @@ export async function startCountingEmbedder() {
   });
   const { url, close } = await listenOnLoopback(server);
   process.env['EMBEDDING_URL'] = url;
-  return { url, inputs, close, get failing() { return state.failing; }, set failing(v) { state.failing = v; } };
+  return {
+    url, inputs, close,
+    get failing() { return state.failing; }, set failing(v) { state.failing = v; },
+    get beforeRefusing() { return state.beforeRefusing; }, set beforeRefusing(fn) { state.beforeRefusing = fn; },
+  };
 }
 
 /** Note each `$text` find the server's driver is sent, in order, with the options it carried. */
