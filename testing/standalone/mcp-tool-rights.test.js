@@ -26,6 +26,7 @@ import { dispatchSource } from './_tool-dispatch.mjs';
 import { blockAfter } from './_structural-window.mjs';
 import { CAPABILITIES } from './_capability-map.mjs';
 import { moduleIndex, reachableFrom, routeHandlerRoots, toolHandlerRoot } from './_call-graph.mjs';
+import { ITERATES_IN_HANDLER, actPricedTools } from './_act-priced-tools.mjs';
 import { mountedRoutes } from './_routes.mjs';
 import { SERVER_CODE_ROOTS } from './_sources.mjs';
 
@@ -41,47 +42,8 @@ let TOOL_RIGHTS, ROUTE_RIGHTS, ALL_TOOLS, effectiveRung, satisfies, toolRightsRe
  */
 const capabilityMap = () => CAPABILITIES;
 
-/**
- * Tools whose route scopes by ITERATING spaces, priced by the one function both doors call: `filter` defined `in` that file.
- *
- * Asserted BY THE CALL (bundle-20 M9): the tool's registered handler and the route's handler each reach `in:filter` in the call graph
- * (`_call-graph.mjs`, resolved through each module's own imports). It was a regex over each FILE, which a comment, an import or a sibling
- * handler naming the function satisfied while the handler itself called something else.
- */
-const NETWORK_ACTS = 'server/src/networks/network-acts.ts';
-const CONFLICT_ACTS = 'server/src/review/conflict-acts.ts';
-const DUPLICATE_ACTS = 'server/src/review/duplicate-acts.ts';
-const CONTRADICTION_ACTS = 'server/src/review/contradiction-acts.ts';
-const ITERATES_IN_HANDLER = {
-  network_peers: { filter: 'visibleNetworks', in: 'server/src/auth/network-rights.ts' },
-  // F-36: priced by the ACT both doors call, which applies the network rights itself — one rule, one implementation.
-  network_get: { filter: 'readNetworkAct', in: NETWORK_ACTS },
-  network_create: { filter: 'createNetworkAct', in: NETWORK_ACTS },
-  network_update: { filter: 'updateNetworkAct', in: NETWORK_ACTS },
-  network_leave: { filter: 'leaveNetworkAct', in: NETWORK_ACTS },
-  network_add_space: { filter: 'addNetworkSpaceAct', in: NETWORK_ACTS },
-  network_pending_space: { filter: 'resolvePendingSpaceAct', in: NETWORK_ACTS },
-  network_invite: { filter: 'inviteKeyAct', in: NETWORK_ACTS },
-  network_join_remote: { filter: 'joinRemoteAct', in: 'server/src/networks/join-remote-act.ts' },
-  network_join_by_key: { filter: 'joinByInviteKeyAct', in: 'server/src/networks/join-remote-act.ts' },
-  // Review's queues (bundle-20): each tool and its route run the one act, which walks the spaces the token may act on at both rungs.
-  list_conflicts: { filter: 'listConflictsAct', in: CONFLICT_ACTS },
-  get_conflict: { filter: 'getConflictAct', in: CONFLICT_ACTS },
-  resolve_conflict: { filter: 'resolveConflictAct', in: CONFLICT_ACTS },
-  bulk_resolve_conflicts: { filter: 'bulkResolveConflictsAct', in: CONFLICT_ACTS },
-  list_link_violations: { filter: 'listLinkViolationsAct', in: CONFLICT_ACTS },
-  delete_link_violation: { filter: 'deleteLinkViolationAct', in: CONFLICT_ACTS },
-  clear_link_violations: { filter: 'clearLinkViolationsAct', in: CONFLICT_ACTS },
-  list_duplicates: { filter: 'listDuplicatesAct', in: DUPLICATE_ACTS },
-  merge_duplicate: { filter: 'mergeDuplicateAct', in: DUPLICATE_ACTS },
-  dismiss_duplicate: { filter: 'dismissDuplicateAct', in: DUPLICATE_ACTS },
-  reopen_duplicate: { filter: 'reopenDuplicateAct', in: DUPLICATE_ACTS },
-  list_contradictions: { filter: 'listContradictionsAct', in: CONTRADICTION_ACTS },
-  scan_contradictions: { filter: 'scanContradictionsAct', in: CONTRADICTION_ACTS },
-  resolve_contradiction: { filter: 'resolveContradictionAct', in: CONTRADICTION_ACTS },
-  dismiss_contradiction: { filter: 'dismissContradictionAct', in: CONTRADICTION_ACTS },
-  reopen_contradiction: { filter: 'reopenContradictionAct', in: CONTRADICTION_ACTS },
-};
+// Tools whose route scopes by ITERATING spaces are priced by the one act both doors call: `ITERATES_IN_HANDLER` (`_act-priced-tools.mjs`, which
+// the privacy check reads too). Asserted below BY THE CALL: the tool's handler and the route's handler each reach the act in the call graph.
 
 /** The call graph of the server, built once, with every mounted route's handler registered as a root. */
 let graph;
@@ -181,6 +143,17 @@ describe('TOOL_RIGHTS agrees with ROUTE_RIGHTS, row for row', () => {
       .map(t => t.name);
     assert.deepEqual(uncovered, [],
       'a space-scoped tool with no rights row is ungoverned on MCP');
+  });
+});
+
+describe('a tool priced by an act is priced by one its handler reaches', () => {
+  it('every tool the table names reaches its act, the join doors (remote, and by the publisher\'s key) included', () => {
+    const priced = actPricedTools(callGraph().index);
+    assert.deepEqual(Object.keys(ITERATES_IN_HANDLER).filter(tool => !priced.has(tool)), [],
+      'a tool of ITERATES_IN_HANDLER whose handler no longer calls the act the table names is priced by nothing');
+    for (const tool of ['network_join_remote', 'network_join_by_key']) {
+      assert.ok(priced.has(tool), `${tool} is not priced by the join act its handler calls`);
+    }
   });
 });
 
