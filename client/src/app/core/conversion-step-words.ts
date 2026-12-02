@@ -117,6 +117,21 @@ export const STEP_REFUSAL_CODES = [
   'replaced', 'no_longer_recorded', 'earlier_unit_kept',
 ] as const;
 
+/** The code of a save refused for a usual unit that does not compare with the one the stored values are in (kg to m), as the server answers it. */
+export const UNIT_NOT_COMPARABLE_CODE = 'usual_unit_not_comparable';
+
+/**
+ * The sentence for a changed usual unit that does not compare (kg to m), whether the editor says it before Save or the save's refusal does:
+ * the client's row for `usual_unit_not_comparable`, set as a sentence. Never the converter's own sentence, which quotes the codes and names a
+ * unit the person did not pick; `''` when the language has no row (the caller then keeps the server's sentence).
+ */
+export function unitNotComparableSentence(transloco: KeyTranslator, language: string): string {
+  const { key, params } = stepRefusalWords(UNIT_NOT_COMPARABLE_CODE);
+  const row = transloco.translate(key, params);
+  if (!row || row === key) return '';
+  return `${row.charAt(0).toLocaleUpperCase(language || 'en')}${row.slice(1)}.`;
+}
+
 /** The words of a refusal reason: a key and its parameters. A code off the list is the generic sentence, `{{code}}` the code as given. */
 export function stepRefusalWords(code: string): { key: string; params: Record<string, string> } {
   return (STEP_REFUSAL_CODES as readonly string[]).includes(code)

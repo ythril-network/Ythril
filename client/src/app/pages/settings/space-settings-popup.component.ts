@@ -45,7 +45,7 @@ import { StatusPillComponent } from '../../shared/status-pill.component';
 import { SpacesApi } from '../../core/spaces-api.service';
 import type { Space } from '../../core/api.types';
 import { AuthApi } from '../../core/auth-api.service';
-import { ConversionApi, conversionRefusalOf, convertNoticeOf } from '../../core/conversion-api.service';
+import { ConversionApi, conversionRefusalOf, convertNoticeOf, unitStampsOf } from '../../core/conversion-api.service';
 import { SEVERAL } from '../../core/conversion-counts';
 import type { ConversionRefusal, ConvertRunNotice, ConvertStatusAnswer } from '../../core/conversion.types';
 import type { PollHandle } from '../../core/poll-until';
@@ -453,6 +453,7 @@ export class SpaceSettingsPopupComponent implements ConvertRunHost {
     const ifMatch = 'meta' in body && this.state.schMetaVersion !== undefined ? { ifMatch: this.state.schMetaVersion } : {};
     this.state.settingsSaving.set(true);
     this.refusal.set(null);
+    this.state.unitStamps.set([]);
     this.spacesApi.updateSpace(target.id, body, ifMatch).subscribe({
       next: (result) => {
         this.state.settingsSaving.set(false);
@@ -507,8 +508,20 @@ export class SpaceSettingsPopupComponent implements ConvertRunHost {
         // it, but any path that keeps the dialog open (or reopens it without a full load) nagged — and a
         // discard prompt after a save teaches people to click through discard prompts.
         this.state.markPristine();
+        // The records a changed usual unit leaves out of the new bounds (Q5): the save is accepted, and the number is read under the field. The type's
+        // Schema tab stays open on it, as for a converting save, because a dialog that closed would take the number with it.
+        const outOfBounds = unitStampsOf(result).filter(s => (s.outOfBounds?.records ?? 0) > 0);
+        this.state.unitStamps.set(outOfBounds);
         // A converting save stays open: the run is the next thing to read, in the dialog and on the type.
         if (choice) { this.state.settingsSubmitted.set(true); this.afterConvert(target, choice, result); return; }
+        if (outOfBounds.length > 0) {
+          const first = outOfBounds[0]!;
+          this.offer.set(null);
+          this.state.settingsTab.set('schema');
+          if (this.state.schTypeSchemas[first.kind]?.[first.type]) { this.state.schemaCollTab.set(first.kind); this.state.selectType(first.kind, first.type); }
+          this.state.settingsSubmitted.set(true);
+          return;
+        }
         this.offer.set(null);
         this.state.closeSettings();
       },

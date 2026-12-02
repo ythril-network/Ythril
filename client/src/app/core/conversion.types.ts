@@ -84,7 +84,11 @@ export type ConvertNoticeState = 'started' | 'after_vote' | 'nothing' | 'not_sta
 
 /** What became of the run a save that carried `convertRecords` asked for (`convert` on the save's answer). `error` says why a run was not started. */
 /** Q-1002: one unit stamp a save added (a changed usual unit), with the records it keeps on the instance that answered. */
-export interface UnitStampNotice { kind: TypedKind; type: string; property: string; from: string; to: string; records: number; counted: 'all' | 'at_least' }
+export interface UnitStampNotice {
+  kind: TypedKind; type: string; property: string; from: string; to: string; records: number; counted: 'all' | 'at_least';
+  /** Q5: when the new declaration has bounds, the records whose stored value is out of them once read in `to`; absent when none counted any. */
+  outOfBounds?: { records: number; counted: 'all' | 'at_least' };
+}
 
 export interface ConvertRunNotice { state: ConvertNoticeState; types: ConvertTypeRef[]; toFp?: string; error?: string; unitStamps?: UnitStampNotice[] }
 

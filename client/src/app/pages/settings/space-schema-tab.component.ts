@@ -40,7 +40,9 @@ import { httpErrorReason } from '../../core/http-error';
 import { saveBlob } from '../../core/authenticated-download';
 
 import { SCHEMA_MD_STYLES } from './schema-styles';
-import { SchemaTypeEditorComponent, type LayerMark } from './schema-type-editor.component';
+import { SchemaTypeEditorComponent, type LayerMark, type LayerUnit } from './schema-type-editor.component';
+import { layerUnitsOf } from './schema-layer-units';
+import { ConversionApi } from '../../core/conversion-api.service';
 import { RuleRowsComponent, type RuleRowRefusal } from '../../shared/rule-rows.component';
 import { RULE_LIMITS } from '../../shared/rule-limits';
 import { SpacesApi, type ValidateSchemaResult } from '../../core/spaces-api.service';
@@ -364,6 +366,7 @@ const suggestedAddAsName = (name: string): string => name + '-2';
           [applicableRules]="applicableRules(kt)"
           [ruleRefusal]="typeRuleRefusal(kt,name)"
           [layerMarks]="layerMarksFor(kt,name)"
+          [typeName]="name" [countHolding]="holdingCounter(kt,name)" [layerUnits]="layerUnitsFor(kt,name)" [unitStamps]="state.unitStamps()"
           (proposeTo)="onProposeProperty(kt,name,$event)"
           [spaceWindowDays]="spaceWindow(kt)"
           [entityTypeNames]="state.typeNames('entity')"
@@ -828,6 +831,35 @@ export class SpaceSchemaTabComponent implements OnInit {
 
   layerMarksFor(kt: KnowledgeType, name: string): Record<string, LayerMark> {
     return this.layerMarks()[`${kt}|${name}`] ?? SpaceSchemaTabComponent.NO_MARKS;
+  }
+
+  private static readonly NO_UNITS: Record<string, LayerUnit> = {};
+  /** Per `kind|type`: the properties whose usual unit a network layer fixes (the own unit is then not the effective one). */
+  private readonly layerUnits = computed(() => layerUnitsOf(this.state.schemaLayers()));
+  layerUnitsFor(kt: KnowledgeType, name: string): Record<string, LayerUnit> {
+    const all = this.layerUnits();
+    const key = `${kt}|${name}`;
+    return Object.hasOwn(all, key) ? all[key] ?? SpaceSchemaTabComponent.NO_UNITS : SpaceSchemaTabComponent.NO_UNITS;
+  }
+
+  private readonly counters = new Map<string, (property: string) => Observable<number | null>>();
+  /**
+   * The editor's count of the records a changed usual unit keeps (Q9): this space, and the name the type's records are stored under (a type renamed in
+   * this sitting is still stored under its old name). One function per type for the life of the tab, so the editor's input never changes identity
+   * between two checks of the view.
+   */
+  holdingCounter(kt: KnowledgeType, name: string): (property: string) => Observable<number | null> {
+    const key = `${kt}|${name}`;
+    let counter = this.counters.get(key);
+    if (!counter) {
+      counter = property => {
+        const spaceId = this.state.settingsSpace()?.id;
+        // Asked of the injector only when a count is owed: a tab that never changes a usual unit never reaches for the HTTP client.
+        return spaceId ? this.injector.get(ConversionApi).holdingCount(spaceId, kt, this.state.typeWas(kt, name) ?? name, property) : of(null);
+      };
+      this.counters.set(key, counter);
+    }
+    return counter;
   }
 
   /** Offer the definition that applies here to another network that holds a different one: a vote on that network, never a direct write (F-39.5). */

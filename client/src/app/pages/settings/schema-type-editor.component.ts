@@ -59,7 +59,11 @@ import { PROP_TABLE_STYLES } from '../../shared/prop-table.styles';
 import { mergeFnsFor, mergeFnAfterTypeChange } from '../../shared/merge-fns';
 import { CompanionRulesService } from '../../core/companion-rules.service';
 import { carriesAfterTypeChange, typeAllowedByMark } from './type-schema-edits';
-import { SchemaCarriesFieldComponent } from './schema-carries-field.component';
+import { SchemaCarriesFieldComponent, type LayerUnit } from './schema-carries-field.component';
+import type { Observable } from 'rxjs';
+import type { UnitStampNotice } from '../../core/conversion.types';
+
+export type { LayerUnit };
 
 type PropEntry = TypeSchemaState['propertySchemas'][number];
 
@@ -408,7 +412,8 @@ export interface LayerMark {
                       [placeholder]="'spaces.schema.propDetail.descriptionPlaceholder' | transloco" />
                   </div>
                   <!-- WHAT A VALUE CARRIES (Q-1005): the first field of the card. -->
-                  <app-schema-carries-field [entry]="p" />
+                  <app-schema-carries-field [entry]="p" [typeName]="typeName()" [countHolding]="countHolding()" [layerUnit]="layerUnitOf(p.key)"
+                    [stamp]="stampOf(p.key)" />
                   <div class="pdet-fields">
                     <div class="field" style="margin:0;">
                       <label>{{ 'spaces.schema.propDetail.type' | transloco }}</label>
@@ -543,6 +548,17 @@ export class SchemaTypeEditorComponent {
   readonly ruleRefusal = input<RuleRowRefusal | null>(null);
   /** The properties a network layer supplies, by key: which network applies, and the others a proposal can go to. */
   readonly layerMarks = input<Record<string, LayerMark>>({});
+  /** The type's name, for the sentences about its records. */
+  readonly typeName = input<string>('');
+  /**
+   * Counts the records a changed usual unit of a stored quantity keeps as they are (Q-1005, Q9): the host's function over this type, so the editor
+   * stays a view of one draft (the way `renamerFor` is). None given: no count is shown.
+   */
+  readonly countHolding = input<((property: string) => Observable<number | null>) | null>(null);
+  /** The properties whose usual unit a network layer fixes, by key: under one the own unit is not the effective one, so a change stamps nothing. */
+  readonly layerUnits = input<Record<string, LayerUnit>>({});
+  /** The unit stamps the last accepted save answered that left records out of the new bounds. */
+  readonly unitStamps = input<UnitStampNotice[]>([]);
   /** The operator asked to propose a property's applying definition to another network. */
   readonly proposeTo = output<{ key: string; networkId: string }>();
   protected readonly limits = RULE_LIMITS;
@@ -701,6 +717,17 @@ export class SchemaTypeEditorComponent {
   }
 
   typeAllowed(p: PropEntry, type: PropertySchema['type']): boolean { return typeAllowedByMark(p, type); }
+  /** The layer that fixes this property's usual unit, or null; a property is peer-named, so only an own key of the map is one. */
+  layerUnitOf(property: string): LayerUnit | null {
+    const units = this.layerUnits();
+    return Object.hasOwn(units, property) ? units[property] ?? null : null;
+  }
+  /** What the last save answered for this property's unit stamp, when it is about this type. */
+  stampOf(property: string): UnitStampNotice | null {
+    const kind = this.knowledgeType();
+    const type = this.typeName();
+    return this.unitStamps().find(s => s.kind === kind && s.type === type && s.property === property) ?? null;
+  }
   /** The usual unit of a quantity, for the row's badge; empty for anything else. */
   unitOf(p: PropEntry): string { return p.s.carries?.kind === 'quantity' ? p.s.carries.unit : ''; }
 

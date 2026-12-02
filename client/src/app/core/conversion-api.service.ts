@@ -12,7 +12,7 @@ import {
   CONVERSION_REFUSAL_KIND,
   type ConversionRefusal, type ConversionResult, type ConversionStep, type ConvertNoticeState, type ConvertRunNotice, type ConvertStartAnswer,
   type ConvertStatusAnswer, type ConvertTypeRef, type DismissOneAnswer, type DismissShownAnswer, type UnconvertedDismissRequest, type UnconvertedFilter,
-  type UnconvertedListAnswer, type UnconvertedQuery,
+  type UnconvertedListAnswer, type UnconvertedQuery, type UnitStampNotice,
 } from './conversion.types';
 
 /**
@@ -106,6 +106,48 @@ export function convertNoticeOf(answer: unknown): ConvertRunNotice | null {
   };
 }
 
+const UNIT_STAMP_WARNING = 'unit_stamp_leaves_bounds';
+const COUNTED: readonly string[] = ['all', 'at_least'];
+
+/** A count the server answered (`records`, `counted`), or undefined for anything that is not one. */
+function recordCountOf(raw: unknown): { records: number; counted: 'all' | 'at_least' } | undefined {
+  if (!isPlainObject(raw) || typeof raw['records'] !== 'number' || !Number.isInteger(raw['records']) || raw['records'] < 0) return undefined;
+  const counted = COUNTED.find(c => c === raw['counted']);
+  return counted === 'all' || counted === 'at_least' ? { records: raw['records'], counted } : undefined;
+}
+
+/**
+ * The unit stamps a save answered (Q-1002, Q-1005): `convert.unitStamps` with the records each keeps and, when the new declaration has bounds,
+ * `outOfBounds`, and the `unit_stamp_leaves_bounds` warning rows (`warnings`) folded onto the row they are about. A warning the answer has no row
+ * for stays as a row of its own with no units (the editor then reads the unit it shows). A row not shaped as the server answers is dropped, and an
+ * answer with none is `[]`: the page says nothing of a stamp it cannot read.
+ */
+export function unitStampsOf(answer: unknown): UnitStampNotice[] {
+  const convert = isPlainObject(answer) ? answer['convert'] : undefined;
+  const raw = isPlainObject(convert) && Array.isArray(convert['unitStamps']) ? convert['unitStamps'] : [];
+  const rows: UnitStampNotice[] = [];
+  for (const r of raw) {
+    if (!isPlainObject(r)) continue;
+    const kind = Object.keys(COLLECTION_OF_KIND).find(k => k === r['kind']) as TypedKind | undefined;
+    const kept = recordCountOf(r);
+    if (kind === undefined || kept === undefined || typeof r['type'] !== 'string' || typeof r['property'] !== 'string'
+      || typeof r['from'] !== 'string' || typeof r['to'] !== 'string') continue;
+    const beyond = recordCountOf(r['outOfBounds']);
+    rows.push({ kind, type: r['type'], property: r['property'], from: r['from'], to: r['to'], ...kept, ...(beyond ? { outOfBounds: beyond } : {}) });
+  }
+  const warnings = isPlainObject(answer) && Array.isArray(answer['warnings']) ? answer['warnings'] : [];
+  for (const w of warnings) {
+    if (!isPlainObject(w) || w['code'] !== UNIT_STAMP_WARNING || typeof w['type'] !== 'string' || typeof w['property'] !== 'string') continue;
+    const kind = Object.keys(COLLECTION_OF_KIND).find(k => k === w['kind']) as TypedKind | undefined;
+    const beyond = recordCountOf(w);
+    if (kind === undefined || beyond === undefined) continue;
+    const row = rows.find(r => r.kind === kind && r.type === w['type'] && r.property === w['property']);
+    if (row) row.outOfBounds ??= beyond;
+    else rows.push({ kind, type: w['type'], property: w['property'], from: '', to: '', records: 0, counted: 'all', outOfBounds: beyond });
+  }
+  return rows;
+}
+
 /** What a count read of the `filter` tool answers when it was asked for one row: the exact `total` of everything the filter matches. */
 interface FilterTotal { total?: unknown }
 
@@ -192,6 +234,20 @@ export class ConversionApi {
       map(([total, changed]) => ({ ok: true as const, counts: blockCounts(block, { total, rewritten: changed }) })),
       catchError(() => of({ ok: false as const })),
     );
+  }
+
+  /**
+   * How many records a changed usual unit of `property` would keep as they are (Q-1005): the type's records, forks left out, whose property is a
+   * number with no unit companion. The same set the server's stamp counts (`convert.unitStamps[i].records`), so the number the editor shows before
+   * Save is the one the save answers. `null` when it could not be read: a count not obtained is never zero.
+   */
+  holdingCount(spaceId: string, kind: TypedKind, type: string, property: string): Observable<number | null> {
+    const filter = {
+      ...blockRecordsFilter({ kind, type, steps: [] }),
+      [`properties.${property}`]: { $type: 'number' },
+      [`properties.${property}@unit`]: { $exists: false },
+    };
+    return this.totalOf(spaceId, kind, filter).pipe(catchError(() => of(null)));
   }
 
   /** How many records of the type are on an older version of the schema than the current one (forks left out); `null` when it could not be read. */
