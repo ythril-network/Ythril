@@ -17,17 +17,19 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { trackedSources, SERVER_SOURCE_ROOT, REPO_ROOT } from './_sources.mjs';
+import { stripComments } from './_strip-comments.mjs';
 
 /** Where a flush may be called: shutdown, and the loader that defines it. */
 const MAY_FLUSH = new Set(['server/src/shutdown.ts', 'server/src/config/loader.ts']);
 
-const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 const callsFlush = (src) => /\bflushConfig\(\s*\)/.test(stripComments(src));
 
 /** Every tracked server source file that calls flushConfig() outside the places allowed to. */
-function offenders(read) {
-  const files = execFileSync('git', ['ls-files', 'server/src'], { encoding: 'utf8' }).split('\n').filter(f => f.endsWith('.ts'));
-  return files.filter(f => !MAY_FLUSH.has(f) && callsFlush(read(f)));
+function offenders() {
+  return trackedSources([SERVER_SOURCE_ROOT])
+    .filter(f => !MAY_FLUSH.has(f) && callsFlush(readFileSync(join(REPO_ROOT, f), 'utf8')));
 }
 
 describe('a config change is saved, not flushed', () => {
@@ -43,7 +45,7 @@ describe('a config change is saved, not flushed', () => {
   });
 
   it('no server file but shutdown flushes the config', () => {
-    assert.deepEqual(offenders(f => readFileSync(f, 'utf8')), [],
+    assert.deepEqual(offenders(), [],
       'these files call flushConfig(), which writes nothing for a change made in place; call saveConfig(getConfig()) instead');
   });
 });
