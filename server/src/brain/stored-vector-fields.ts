@@ -4,7 +4,7 @@
  * ## What it prevents
  *
  * A rebuild that fails keeps a stored vector only when its mark (`embeddingConfiguration`) names the configuration in force
- * (`isMarkOfConfigurationInForce`, `brain/embedding-configuration.ts`). Five writers spelled `{ embedding, embeddingModel }` by hand (the embed
+ * (`isMarkOfConfigurationInForce`, `brain/embedding.ts`). Five writers spelled `{ embedding, embeddingModel }` by hand (the embed
  * job's success write, the merge, the inline write, the derived-text writer and the chunk producer), and a writer that stores a vector without
  * its mark stores one the next failing reindex unsets although it is right (Q-941). This is the one place that spells the vector field with a
  * value; `a-stored-vector-carries-its-configuration` holds every other source to that.

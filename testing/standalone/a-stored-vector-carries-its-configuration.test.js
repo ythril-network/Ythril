@@ -30,24 +30,77 @@ import { stripComments, blankComments } from './_strip-comments.mjs';
 const HOME = 'server/src/brain/stored-vector-fields.ts';
 const ALLOW = JSON.parse(readFileSync(new URL('./a-stored-vector-carries-its-configuration.allow.json', import.meta.url), 'utf8')).entries;
 
-/** String and template contents blanked, line structure kept, so a sentence naming `embedding: x` in a message is not a write. */
+/**
+ * String and template contents blanked, line structure kept, so a sentence naming `embedding: x` in a message is not a write. A string that IS
+ * the field's name is kept, because a quoted key (`{ 'embedding': v }`, `['embedding']: v`, `doc['embedding'] = v`) is a way to spell the write.
+ */
 function blankStrings(src) {
-  return src.replace(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/g, m => m[0] + m.slice(1, -1).replace(/[^\n]/g, ' ') + m[0]);
+  return src.replace(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/g,
+    m => m[0] + (m.slice(1, -1) === 'embedding' ? 'embedding' : m.slice(1, -1).replace(/[^\n]/g, ' ')) + m[0]);
 }
 
-/** Each `embedding:` key given a value that can carry a vector, as `line: text`. Built fresh per call (no shared global regex). */
+/**
+ * Whether the text after `embedding:` can carry a vector. Not a value: a type (`number[]`, `unknown`, a capitalised name that is not called, such
+ * as `Float32Array` or `Array<number>`), an optional key's type, a projection or flag (`0`, `1`, `true`), a filter or nested object (`{`), a
+ * string, and `undefined` or `null` (a removal from an answer). A capitalised CALL (`Array.from(x)`, `Float32Array.from(x)`) and a shouted
+ * constant (`EMBEDDING`) are values.
+ */
+function carriesAVector(rest) {
+  if (/^(undefined\b|null\b|true\b|false\b|\d|\{|['"`]|number\b|unknown\b|string\b)/.test(rest)) return false;
+  if (/^[A-Z]/.test(rest)) return /^[A-Z][\w$]*(?:\.[\w$]+)*\s*\(/.test(rest) || /^[A-Z][A-Z0-9_]+\b(?![\w$]*\s*[|<[])/.test(rest);
+  return true;
+}
+
+/** The braces round `at`: the index of its opening `{` and of the `}` closing it, or null when it is not inside any. */
+function enclosingBraces(text, at) {
+  let depth = 0;
+  let open = -1;
+  for (let i = at - 1; i >= 0; i--) {
+    const c = text[i];
+    if (c === '}' || c === ')' || c === ']') depth++;
+    else if (c === '(' || c === '[') { if (depth > 0) depth--; else return null; }
+    else if (c === '{') { if (depth > 0) depth--; else { open = i; break; } }
+  }
+  if (open < 0) return null;
+  depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}' && --depth === 0) return [open, i];
+  }
+  return null;
+}
+
+/** Whether the braces round a shorthand `embedding` are a PATTERN that reads it (a destructuring, a parameter, an import), not an object that stores it. */
+function isPattern(text, open, close) {
+  const before = text.slice(0, open).trimEnd();
+  const after = text.slice(close + 1);
+  if (/(?:\b(?:const|let|var|import|export|type)|import\s+type)\s*$/.test(before)) return true;
+  if (/^\s*=(?![=>])/.test(after) || /^\s*(?:from|of|in)\b/.test(after)) return true;
+  if (/^\s*\)\s*(?:=>|\{)/.test(after)) return true;
+  return /^\s*:/.test(after) && /[(,]$/.test(before);
+}
+
+/**
+ * Each place `embedding` is given a value that can carry a vector, as `line: text`: `embedding: v` (quoted, computed and capitalised-call forms
+ * too), the shorthand `{ embedding, ... }`, and an assignment to the member (`doc.embedding = v`, `doc['embedding'] = v`). Built fresh per call.
+ */
 export function vectorWrites(src) {
   const text = blankStrings(blankComments(src));
   const lines = src.split(/\r?\n/);
-  const out = [];
-  const key = /(?<![\w$.?])embedding\s*:\s*(?!:)/g;
-  for (let m; (m = key.exec(text));) {
-    const rest = text.slice(m.index + m[0].length);
-    if (/^(undefined\b|null\b|true\b|false\b|\d|\{|['"`]|[A-Z]|number\b|unknown\b|string\b)/.test(rest)) continue;
-    const line = text.slice(0, m.index).split('\n').length;
-    out.push(`${line}: ${(lines[line - 1] ?? '').trim()}`);
+  const hits = new Set();
+  const note = (index) => hits.add(text.slice(0, index).split('\n').length);
+  const keyed = /(?<![\w$.?])(?:embedding|(["'`])embedding\1|\[\s*(["'`])embedding\2\s*\])\s*:\s*(?!:)/g;
+  for (let m; (m = keyed.exec(text));) {
+    if (carriesAVector(text.slice(m.index + m[0].length))) note(m.index);
   }
-  return out;
+  const shorthand = /(?<=[{,]\s*)embedding\s*(?=[,}])/g;
+  for (let m; (m = shorthand.exec(text));) {
+    const braces = enclosingBraces(text, m.index);
+    if (braces && !isPattern(text, braces[0], braces[1])) note(m.index);
+  }
+  const member = /(?:[\w$\])]\s*\.\s*embedding|\[\s*(["'`])embedding\1\s*\])\s*=(?![=>])/g;
+  for (let m; (m = member.exec(text));) note(m.index);
+  return [...hits].sort((a, b) => a - b).map(line => `${line}: ${(lines[line - 1] ?? '').trim()}`);
 }
 
 const SOURCES = trackedSources(SERVER_CODE_ROOTS, { ext: ['.ts'], specs: false, untracked: true, floor: 500 });

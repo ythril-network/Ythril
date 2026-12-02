@@ -365,7 +365,7 @@ in. `counts` is returned whether or not you filtered, so a caller can filter to 
 
 **An embedder's refusal that no retry changes ends the job at once.** A job whose embedder answers **HTTP 413** (payload too large)
 is `failed` after its first claim, with `attempts` at `maxAttempts` and the embedder's own message in `lastError`
-(`Embedding request failed (HTTP 413): …`), where it used to spend five attempts and about twelve minutes. A **400** keeps the
+(`Embedding request failed (HTTP 413): …`), where it used to spend five attempts and the growing pauses between them (the last up to half an hour). A **400** keeps the
 attempt budget on purpose: an embedder that is misconfigured (a wrong model name, a missing header) answers 400 for every
 record, and ending each at once would end a whole backlog on its first claim. Reading `attempts === maxAttempts` as "the content
 needs fixing" is unchanged.

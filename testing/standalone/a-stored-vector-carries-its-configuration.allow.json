@@ -5,6 +5,42 @@
       "match": "embedding: f.embedding as number[]",
       "reason": "a face embedding answered by the external face service, parsed into a face descriptor (faceEmbedding on the row): another index of another model, never the record vector a rebuild keeps or unsets",
       "reviewBy": "2027-06-01"
+    },
+    {
+      "file": "server/src/api/media-config.ts",
+      "match": "masked['embedding'] = { ...emb",
+      "reason": "the `embedding` slot of the instance's model configuration (provider, model, key), masked for an answer: the setting a vector is made under, never a stored vector",
+      "reviewBy": "2027-06-01"
+    },
+    {
+      "file": "server/src/api/media-config.ts",
+      "match": "embedding: SlotTuningPatchSchema.optional()",
+      "reason": "the `embedding` slot of the model configuration's tuning patch schema: a setting, never a stored vector",
+      "reviewBy": "2027-06-01"
+    },
+    {
+      "file": "server/src/api/media-config.ts",
+      "match": "embedding: EmbeddingPatchSchema.optional()",
+      "reason": "the `embedding` slot of the model configuration's patch schema: a setting, never a stored vector",
+      "reviewBy": "2027-06-01"
+    },
+    {
+      "file": "server/src/api/media-config.ts",
+      "match": "sAny.embedding = sAny.embedding ?? {}",
+      "reason": "the `embedding` slot of the instance's model configuration, defaulted to an empty block: a setting, never a stored vector",
+      "reviewBy": "2027-06-01"
+    },
+    {
+      "file": "server/src/api/media-config.ts",
+      "match": "cfg.embedding = mergeEmbeddingPatch(",
+      "reason": "the `embedding` slot of the instance's model configuration, patched: a setting, never a stored vector",
+      "reviewBy": "2027-06-01"
+    },
+    {
+      "file": "server/src/api/media-config.ts",
+      "match": "respBody['embedding'] = { ...emb",
+      "reason": "the `embedding` slot of the instance's model configuration, masked for an answer: a setting, never a stored vector",
+      "reviewBy": "2027-06-01"
     }
   ]
 }

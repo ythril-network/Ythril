@@ -16,8 +16,9 @@
  * derivation fails instead of passing over nothing).
  *
  * In a job module a LOOK is a call of one of {@link VERBS} (async or `Sync` form) on `fs` or `fs/promises` under any import alias
- * (default, namespace, named, `fs.promises`), or a call of an imported helper function (one level: a function exported by a
- * `server/src` module, together with the same-module functions that helper calls) whose body makes such a call itself. A look
+ * (default, namespace, named, `fs.promises`), or a call of an imported helper function (a function exported by a
+ * `server/src` module, together with the same-module functions that helper calls, and for a helper named in {@link WRAPPERS} the
+ * helpers it imports in turn) whose body makes such a call itself. A look
  * is BOUNDED when it sits inside the callback passed to `withinFsBound`, or inside a same-module function every use of which is
  * itself bounded. Any other look is a HIT, keyed `file :: function :: verb` (never a line: a line moves with every edit above it).
  *
@@ -31,7 +32,8 @@
  * so a comment naming a call can neither make nor hide a hit; the self-test below plants one to prove it.
  *
  * Not seen (said so the gap is known): a helper passed as a VALUE and called later (`const ask = steps?.look ?? bytesHeldAt`)
- * is judged where it is called, not where it is named; helpers two imports away are not followed.
+ * is judged where it is called, not where it is named; a helper's own imports are followed only for a named wrapper ({@link WRAPPERS}): following every one more import
+ * out names a hundred more looks in jobs and request paths this check was never asked about (measured: 117 at the time of the change).
  *
  * ## Seen red
  *
@@ -190,10 +192,41 @@ function isBounded(node, boundNames, bounded) {
 }
 
 /**
- * The fs verbs one exported helper of a module looks with, unbounded: its own direct calls plus those of the same-module functions
- * it calls (the module is read whole; its own imports are not followed). Memoised per `file :: name`.
+ * The exported helpers whose own imports are followed one more import out, by module: a wrapper that exists only to give its caller a reading
+ * the filesystem answers. The reindex job asks `configurationInForce` (`brain/embedding.ts`) for the configuration, which reads the instance's
+ * config file through `getEmbeddingConfig`; before that wrapper the job called the reader itself, and its two baseline rows were found at one
+ * import. Named, so a wrapper added later is a one-line decision and not a silent loss of a row (Q-941 review F4).
  */
-function helperVerbs(file, name, read, exists, memo) {
+export const WRAPPERS = new Map([['server/src/brain/embedding.ts', new Set(['configurationInForce'])]]);
+
+/** The `server/src` helpers a source imports, by the name it calls them under: `helpers` (named) and `namespaces` (`import * as x`). */
+function outwardImports(file, imports, exists) {
+  const helpers = new Map(); // local name -> { target, imported }
+  const namespaces = new Map(); // namespace local -> target
+  for (const im of imports) {
+    const target = resolveSpec(file, im.spec, exists);
+    if (!target || !target.startsWith('server/src/')) continue;
+    if (im.kind === 'named') helpers.set(im.local, { target, imported: im.imported });
+    if (im.kind === 'namespace') namespaces.set(im.local, target);
+  }
+  return { helpers, namespaces };
+}
+
+/** The module and exported name a call's callee reaches through the imports of its source (`walk(...)`, `ns.walk(...)`), or null. */
+function outwardTarget(callee, { helpers, namespaces }) {
+  if (ts.isIdentifier(callee) && helpers.has(callee.text)) return helpers.get(callee.text);
+  if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression) && namespaces.has(callee.expression.text)) {
+    return { target: namespaces.get(callee.expression.text), imported: callee.name.text };
+  }
+  return null;
+}
+
+/**
+ * The fs verbs one exported helper of a module looks with, unbounded: its own direct calls plus those of the same-module functions
+ * it calls (the module is read whole) and, when `name` is a named wrapper of `wrappers`, those of the `server/src` helpers it imports and
+ * calls. Memoised per `file :: name`.
+ */
+function helperVerbs(file, name, read, exists, memo, wrappers) {
   const key = `${file} :: ${name}`;
   if (memo.has(key)) return memo.get(key);
   memo.set(key, []);
@@ -203,6 +236,8 @@ function helperVerbs(file, name, read, exists, memo) {
   const imports = importsOf(sf);
   const fsb = fsBindingsOf(imports);
   const boundNames = boundNamesOf(file, imports, exists);
+  const outward = outwardImports(file, imports, exists);
+  const followOut = wrappers.get(file)?.has(name) ?? false;
   const local = new Map();
   walkEveryNode(sf, (n) => {
     if (!ts.isFunctionLike(n) || !n.body) return;
@@ -227,6 +262,11 @@ function helperVerbs(file, name, read, exists, memo) {
       const v = fsVerbOf(n, fsb);
       if (v) verbs.add(v);
       else if (ts.isIdentifier(n.expression) && local.has(n.expression.text)) visitFn(n.expression.text);
+      else if (followOut) {
+        // A named wrapper: the helper it calls is read the same way.
+        const out = outwardTarget(n.expression, outward);
+        if (out) for (const w of helperVerbs(out.target, out.imported, read, exists, memo, wrappers)) verbs.add(w);
+      }
     });
   };
   visitFn(name);
@@ -239,20 +279,13 @@ function helperVerbs(file, name, read, exists, memo) {
  * Every unbounded look of one job module: `{ key, file, function, verb, line, call }`. The ONE detector, so the sweep and the
  * self-tests read the same rule. `read(path)` answers a repo file's text (or null); `exists(path)` whether it is a tracked source.
  */
-export function bareLooks(file, text, { read, exists, memo = new Map() }) {
+export function bareLooks(file, text, { read, exists, memo = new Map(), wrappers = WRAPPERS }) {
   const sf = parseSource(file, text);
   const imports = importsOf(sf);
   const fsb = fsBindingsOf(imports);
   const boundNames = boundNamesOf(file, imports, exists);
   const bounded = boundedFunctions(sf, boundNames);
-  const helpers = new Map(); // local name -> { target, imported }
-  const namespaces = new Map(); // namespace local -> target
-  for (const im of imports) {
-    const target = resolveSpec(file, im.spec, exists);
-    if (!target || !target.startsWith('server/src/')) continue;
-    if (im.kind === 'named') helpers.set(im.local, { target, imported: im.imported });
-    if (im.kind === 'namespace') namespaces.set(im.local, target);
-  }
+  const outward = outwardImports(file, imports, exists);
   const hits = new Map();
   const add = (node, verb) => {
     const fn = enclosingFunction(node).name;
@@ -265,14 +298,10 @@ export function bareLooks(file, text, { read, exists, memo = new Map() }) {
     let viaVerbs = [];
     let via = null;
     if (!direct) {
-      const c = n.expression;
-      if (ts.isIdentifier(c) && helpers.has(c.text)) {
-        const h = helpers.get(c.text);
-        via = h.imported;
-        viaVerbs = helperVerbs(h.target, h.imported, read, exists, memo);
-      } else if (ts.isPropertyAccessExpression(c) && ts.isIdentifier(c.expression) && namespaces.has(c.expression.text)) {
-        via = c.name.text;
-        viaVerbs = helperVerbs(namespaces.get(c.expression.text), via, read, exists, memo);
+      const out = outwardTarget(n.expression, outward);
+      if (out) {
+        via = out.imported;
+        viaVerbs = helperVerbs(out.target, out.imported, read, exists, memo, wrappers);
       }
     }
     if (!direct && viaVerbs.length === 0) return;
@@ -370,7 +399,7 @@ describe('a housekeeping job looks at the filesystem only through withinFsBound'
       exists: (f) => f in files || f === BOUND_MODULE,
       memo: new Map(),
     });
-    const keys = (file, files) => bareLooks(file, files[file], fake(files)).map(s => `${s.function} :: ${s.verb}`).sort();
+    const keys = (file, files, wrappers = new Map()) => bareLooks(file, files[file], { ...fake(files), wrappers }).map(s => `${s.function} :: ${s.verb}`).sort();
 
     it('every import alias of fs and fs/promises, and sync forms, are looks', () => {
       const file = 'server/src/x/job.ts';
@@ -411,7 +440,7 @@ describe('a housekeeping job looks at the filesystem only through withinFsBound'
       assert.deepEqual(keys(file, files), ['a :: opendir via walk', 'b :: opendir via walk']);
     });
 
-    it('a look one more import out is seen too, under the name the job calls (reindex `currentTarget` -> `configurationInForce` -> `getEmbeddingConfig`)', () => {
+    it('a look one more import out is seen through a NAMED wrapper, under the name the job calls (reindex `currentTarget` -> `configurationInForce` -> `getEmbeddingConfig`), and through no other', () => {
       const file = 'server/src/x/job.ts';
       const files = {
         [file]: `import { inForce } from './middle.js'; import * as m from './middle.js'; import { withinFsBound } from '../util/time-bound.js';
@@ -423,7 +452,10 @@ describe('a housekeeping job looks at the filesystem only through withinFsBound'
         'server/src/x/config.ts': `import { readFileSync } from 'node:fs';
           export function readConfig() { return JSON.parse(readFileSync('c.json', 'utf8')); }`,
       };
-      assert.deepEqual(keys(file, files), ['a :: readFileSync via inForce', 'b :: readFileSync via inForce']);
+      const wrappers = new Map([['server/src/x/middle.ts', new Set(['inForce'])]]);
+      assert.deepEqual(keys(file, files, wrappers), ['a :: readFileSync via inForce', 'b :: readFileSync via inForce']);
+      assert.deepEqual(keys(file, files), [], 'a helper that is not a named wrapper had its own imports followed');
+      assert.ok(WRAPPERS.get('server/src/brain/embedding.ts')?.has('configurationInForce'), 'the real wrapper is not named');
     });
 
     it('the real reindex `currentTarget` is seen reading the configuration file through `configurationInForce`', () => {
