@@ -153,6 +153,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **API:** a store failure on `POST /api/<tool>` and on MCP now reads `Error: ` before its sentence, as every other tool error does; the structured body's `error` and other routes' sentences are unchanged.
 - **Ingest:** `ingest` (REST and MCP) limits each `extraction` list (sessions 1000, entities 5000, existing entities 5000, dated events 5000, claims 20000, edges 20000); past one is a 400 naming the list and limit, writing nothing.
 - **Metrics:** the sync tombstone metrics are declared in a module of their own; their names, labels and help texts are unchanged.
+- **Metrics:** the help text of `ythril_embedding_queue_depth` says it counts embedding calls in flight, not a backlog of jobs; its name and value are unchanged.
 - **Web:** the conflict badge in the top bar no longer asks for its count while the tab is hidden; it asks again at the next minute once it is shown.
 - **Web:** the graph page reads what a tap selects and hides edge labels through its helper modules, and the Files page's processing poll lives in a module of its own; nothing on either page changes.
 - **Deployment:** the app and database containers drop all capabilities, forbid new privileges, run a read-only root and a process ceiling (`YTHRIL_PIDS_LIMIT`, `YTHRIL_MONGO_PIDS_LIMIT`). A model not bundled needs `MODEL_CACHE_DIR` under `/data`.
@@ -198,8 +199,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Docs:** changed: the contribution guide is replaced by a short dev guide; the README says Ythril takes no outside code and welcomes issues; Settings → Help lists the dev guide.
 - **Docs:** changed: the upgrading guide names the removal of records whose file bytes are gone, its timings and holds, and putting lost bytes back before upgrading.
 - **Docs:** added: the integration guide's Converting Records page and the upgrading note for members below 6.6.0.
-- **Docs:** fixed: the guides name the space dialog's Danger Zone tab and its Do not embed records in this space switch as the app does; the sync guide says the backfill after upgrading may take several calls and what a call made too soon does, which seq the tombstone door refuses, what a refused document counts in, and which record kinds carry the suppression mark; the upgrading guide gains the 5.6.2 note.
-- **Metrics:** fixed: the help text of `ythril_embedding_queue_depth` says it counts embedding calls in flight, not a backlog of jobs; its name and value are unchanged.
+- **Docs:** fixed: the guides name the space dialog's Danger Zone tab and its Do not embed records in this space switch as the app does, and the upgrading guide gains the 5.6.2 note.
+- **Docs:** fixed: the sync guide says the backfill after upgrading may take several calls, which seq the tombstone door refuses, what a refused document counts in, and which record kinds carry the suppression mark.
 - **Build:** the build stops with one line naming the package and `run npm ci` when the install differs from package-lock.json or lacks a package the build needs, instead of failing with misleading type errors.
 - **Repository:** the contributor licence agreement, its signing workflow and the pull-request template are removed, and a standalone test fails if a guide, agreement or template for outside code returns.
 - **Media:** `ffmpeg` uses at most the container's CPUs (16 threads) and decodes audio once; a file it cannot decode fails its attempt instead of completing as one guessed segment.
