@@ -92,7 +92,11 @@ const readFamily = () => trackedSources('testing/standalone', { ext: ['-db.test.
   .filter(p => FAMILY.test(p))
   .map(path => ({ path, source: readFileSync(join(REPO_ROOT, path), 'utf8') }));
 
-const shardFile = (shard, extra = '') => ({ path: `testing/standalone/a-companion-key-is-refused-alike-on-every-door-${shard}-db.test.js`, source: `await refusalShard('${shard}', { suite: 'x' });${extra}` });
+/** The text of a shard file as the repository holds it: the call, the hooks, and the one loop over every group and every case. */
+const SHARD_SOURCE = (shard, loop = 'for (const g of shard.groups) {\n  describe(g.title, { skip: shard.skip }, () => { for (const c of g.cases) it(c.title, c.run); });\n}') =>
+  `const shard = await refusalShard('${shard}', { suite: 'x' });\nbefore(shard.before);\nafter(shard.after);\n${loop}\n`;
+
+const shardFile = (shard, extra = '') => ({ path: `testing/standalone/a-companion-key-is-refused-alike-on-every-door-${shard}-db.test.js`, source: `${SHARD_SOURCE(shard)}${extra}` });
 
 describe('the refusal shard files run every door once', () => {
   it('the repository holds one file per shard and runs every case once', () => {
@@ -132,6 +136,27 @@ describe('the refusal shard files run every door once', () => {
   it('a shard named in a comment is not a call', () => {
     const f = { path: shardFile('rest').path, source: "// await refusalShard('rest', {})\nconst x = 1;" };
     assert.ok(shardProblems({ files: [f, shardFile('mcp')] }).some(p => p.includes('runs no shard')));
+  });
+
+  it('a file that calls its shard but runs only part of it is refused (the counts come from refusalCases, not from what runs)', () => {
+    const only = (loop) => ({ path: shardFile('rest').path, source: SHARD_SOURCE('rest', loop) });
+    const run = 'describe(g.title, { skip: shard.skip }, () => { for (const c of g.cases) it(c.title, c.run); });';
+    const partial = {
+      'a slice of the groups': `for (const g of shard.groups.slice(0, 1)) {\n  ${run}\n}`,
+      'a filter of the groups': `for (const g of shard.groups.filter(x => x.title)) {\n  ${run}\n}`,
+      'a slice of the cases': `for (const g of shard.groups) {\n  describe(g.title, { skip: shard.skip }, () => { for (const c of g.cases.slice(0, 1)) it(c.title, c.run); });\n}`,
+      'a break after the first group': `for (const g of shard.groups) {\n  ${run}\n  break;\n}`,
+      'no loop at all': '',
+      'a case that is registered but never run': `for (const g of shard.groups) {\n  describe(g.title, { skip: shard.skip }, () => { for (const c of g.cases) it(c.title, () => {}); });\n}`,
+    };
+    for (const [what, loop] of Object.entries(partial)) {
+      const problems = shardProblems({ files: [only(loop), shardFile('mcp')] });
+      assert.ok(problems.some(p => p.includes('does not run every group and case')), `${what}: ${problems.join('\n')}`);
+    }
+    const hooks = { path: shardFile('rest').path, source: SHARD_SOURCE('rest').replace('before(shard.before);\n', '') };
+    assert.ok(shardProblems({ files: [hooks, shardFile('mcp')] }).some(p => p.includes('does not run every group and case')));
+    const trimmed = { path: shardFile('rest').path, source: `${SHARD_SOURCE('rest')}shard.groups.length = 1;\n` };
+    assert.ok(shardProblems({ files: [trimmed, shardFile('mcp')] }).some(p => p.includes('does not run every group and case')));
   });
 
   it('a call naming a shard that does not exist is refused', () => {

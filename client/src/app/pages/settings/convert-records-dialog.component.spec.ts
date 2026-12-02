@@ -366,6 +366,15 @@ describe('the convert records dialog', () => {
       expect(countsFor).toHaveBeenCalledWith('customers', expect.objectContaining({ type: 'customer', was: 'client' }));
     });
 
+    it('counts the records a unit stamp rewrites, and still sends only the steps a person wrote (bundle-392, D2)', () => {
+      const stamp: ConversionStep = { op: 'stampUnit', kind: 'entity', type: 'person', property: 'weight', unit: 'kg' };
+      const host = mount('offer', { blocks: [{ ...person, steps: [renameProp, stamp] }] });
+      expect(countsFor).toHaveBeenCalledWith('customers', expect.objectContaining({ type: 'person', steps: [renameProp, stamp] }));
+      click(primary(host));
+      expect(lastChoice().outcome).toBe('convert');
+      expect(lastChoice().steps, 'the server adds the stamp itself').toEqual([renameProp]);
+    });
+
     it('sets the numbers in strong text as drawn, the total, the stamped and the rewritten, and nothing else (bundle-285 S10)', () => {
       const host = mount('offer', { blocks: [person, customer, contact] });
       const strongs = qa(host, 'cv-counts').map(e => Array.from(e.querySelectorAll('strong')).map(s => s.textContent));
