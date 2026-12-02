@@ -626,8 +626,7 @@ replacement would make it unsayable.
 **The Review tab writes both for you.** When you settle a contradiction by picking a winner
 (**Review → Contradictions → Resolve**), the losing record is marked superseded and the supersedes link is
 drawn — for facts, entities and chrono entries alike — so the next search returns the loser labelled. A pair
-of edges is marked too, but no link can join two edges, and the card says so. Because it changes records, resolving
-needs the write right on the space's records as well as on its review queue; without it the pair is reported as not found.
+of edges is marked too, but no link can join two edges, and the card says so. Resolving needs write on the records too.
 
 **A marked record is labelled everywhere it is listed** — an amber **superseded** pill beside it in search
 results and in the Facts, Entities, Edges and Chrono tabs. Hover it for the one-line reminder that the
@@ -842,9 +841,7 @@ opinion. Contradictions are never merged: both records are real and which one is
 either **dismiss** it (sticky, like a duplicate dismissal), mark it **resolved by edit** after correcting a
 record, **link** the two as a contradiction, or pick a winner with **Keep A** / **Keep B**. A resolved pair has no
 **Dismiss**: the decision stands, with its link and mark, and a dismiss that races a resolve is refused with a message
-saying the pair was already resolved. Resolving, and dismissing or reopening a pair whose resolve stopped half-way (which
-undoes the link and mark it drew), need the write right on the space's records as well as on its review queue; without
-it the pair is reported as not found and nothing changes.
+saying the pair was already resolved. Resolving, and dismissing or reopening a pair whose resolve stopped half-way (which undoes the link and mark it drew), need the write right on the space's records as well as on its review queue; without it the pair is reported as not found and nothing changes.
 
 **Keep A / Keep B** is usually what you actually mean: *this one is right, that one is stale*. It records who decided, marks the losing record itself as superseded, and draws the `supersedes` link from the winner to it. **Nothing is deleted.** The superseded record stays exactly where it was and still turns up in search, now labelled, because it was true once and that history is often the reason you were looking.
 
