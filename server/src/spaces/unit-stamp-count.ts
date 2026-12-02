@@ -71,18 +71,22 @@ export function unitStampNotices(steps: readonly ConversionStep[], after: Conver
 /** Each notice with the records it keeps in `spaceId`, counted now, one bounded count each. Never throws. */
 export async function countUnitStamps(spaceId: string, notices: readonly UnitStampNotice[]): Promise<CountedUnitStamp[]> {
   return Promise.all(notices.map(async ({ bounds, ...n }) => {
-    const stamped = { [TYPE_FIELD[n.kind]]: n.type, ...CHOSEN_VERSION_ROWS, [`properties.${n.property}@unit`]: { $exists: false } };
+    const stamped = { [TYPE_FIELD[n.kind]]: n.type, [`properties.${n.property}@unit`]: { $exists: false } };
     const records = await boundedCount(spaceId, n.kind, { ...stamped, [`properties.${n.property}`]: { $type: 'number' } });
     const beyond = bounds ? outOfBoundsFilter(n, bounds) : undefined;
     return { ...n, ...records, ...(beyond ? { outOfBounds: await boundedCount(spaceId, n.kind, { ...stamped, [`properties.${n.property}`]: beyond }) } : {}) };
   }));
 }
 
-/** One count of `filter` in `kind`'s records, within {@link UNIT_STAMP_COUNT_MS}; `at_least` 0 when it was cut or failed. Never throws. */
+/**
+ * One count of `filter` in `kind`'s records, within {@link UNIT_STAMP_COUNT_MS}; `at_least` 0 when it was cut or failed. Never throws.
+ * It counts chosen versions only (`CHOSEN_VERSION_ROWS`, held here so no caller can drop it): the run stamps no fork row, so a fork row is no
+ * record the stamp keeps, and an edge's fork is not a second relationship to count.
+ */
 async function boundedCount(spaceId: string, kind: KnowledgeType, filter: Record<string, unknown>): Promise<RecordCount> {
   try {
-    const records = await col<{ _id: string }>(spaceCollection(spaceId, COLLECTION_SUFFIX[kind])).countDocuments(asFilter<{ _id: string }>(filter),
-      { maxTimeMS: UNIT_STAMP_COUNT_MS });
+    const chosen = asFilter<{ _id: string }>({ ...filter, ...CHOSEN_VERSION_ROWS });
+    const records = await col<{ _id: string }>(spaceCollection(spaceId, COLLECTION_SUFFIX[kind])).countDocuments(chosen, { maxTimeMS: UNIT_STAMP_COUNT_MS });
     return { records, counted: 'all' };
   } catch {
     return { records: 0, counted: 'at_least' };

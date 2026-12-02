@@ -29,6 +29,7 @@ import { quantityMarks, type EraOf } from './quantities-in-usual-unit.js';
 import { SCHEMA_FINGERPRINT_FIELD } from '@ythril-network/schema/internal';
 import { col, asFilter } from '../db/mongo.js';
 import { readStoredById } from '../db/read-by-id.js';
+import { CHOSEN_VERSION_ROWS } from '../brain/chosen-versions.js';
 import { COLLECTION_SUFFIX } from '../config/types-knowledge.js';
 import { spaceCollection } from '../db/space-collection.js';
 
@@ -139,12 +140,14 @@ export async function eraResolverFor(
     ? ((rows as Array<Record<string, unknown>>).some(needsFallback) ? await lazy() : undefined)
     : runOrUnfinished as EraRun | undefined;
   // The floor reads where a row LANDED: a writer's read withholds `pos` from its answers (an order-only field), so the fallback's rows that came
-  // without it are read for it here, once for the page, and no caller can judge a row against the floor with its position missing.
+  // without it are read for it here, once for the page, and no caller can judge a row against the floor with its position missing. Read among the
+  // chosen versions only: the floor is where the run stamps from, and the run stamps no fork row, so a fork row is judged as stored before the change.
   const landedAt = new Map<string, number>();
   if (run?.stampFloors) {
     const missing = (rows as Array<Record<string, unknown>>).filter(r => needsFallback(r) && typeof r['pos'] !== 'number' && typeof r['_id'] === 'string');
     if (missing.length > 0) {
-      const read = await readStoredById<{ _id: string; pos?: unknown }>(spaceCollection(spaceId, COLLECTION_SUFFIX[kind]), missing.map(r => r['_id'] as string), { _id: 1, pos: 1 });
+      const read = await readStoredById<{ _id: string; pos?: unknown }>(spaceCollection(spaceId, COLLECTION_SUFFIX[kind]), missing.map(r => r['_id'] as string),
+        { _id: 1, pos: 1 }, { filter: CHOSEN_VERSION_ROWS });
       for (const [id, doc] of read) if (typeof doc.pos === 'number') landedAt.set(id, doc.pos);
     }
   }
