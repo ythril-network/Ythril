@@ -683,7 +683,10 @@ The authoritative description is the comment at the top of `.github/workflows/ci
   files by the seconds recorded in `testing/_shared/suite-file-seconds.json` (longest first into the emptier shard), so the
   halves take about the same time; each shard uploads `test-results-<suite>-<k>-<attempt>` and writes `<suite>-<k>of<n>.jsonl`,
   so the gate's merged download holds both. `ci-runs-every-integration-and-sync-shard-exactly-once` holds that the matrix is
-  every shard of the runner's count and every tracked file of the suite runs in exactly one.
+  every shard of the runner's count and every tracked file of the suite runs in exactly one. `sync-previous` is one more stack job,
+  the `previous` suite: it starts this build (A) and the previous release (B, pinned by digest in the job's `YTHRIL_PREVIOUS_IMAGE`) with a
+  relay in front of each, and runs the files named `a-previous-release-*` (`npm run test:sync:previous` locally); it uploads
+  `test-results-sync-previous-<attempt>`.
 - **`Build & Test`** (`test`) is the only required check. It waits for every other job and fails unless each succeeded; a suite job
   may be skipped only beside a named, reused Full run, and `reuse` and `changelog` must then have succeeded. Where a run is
   reused it reads that Full run again first (its commit, trigger, branch, repository, latest attempt, its own gate and every

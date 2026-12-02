@@ -30,6 +30,7 @@
  * the sets, so a rule and the derivation of its subjects never share a reason to change.
  */
 import { jobEntries, shellOf, stepsOf, shellCommands } from './ci-workflow.mjs';
+import { loadCompose } from './compose-file.mjs';
 
 /** `docker compose` global options that take a value as the NEXT word (`--opt=value` carries its own). */
 const GLOBAL_OPTS_WITH_VALUE = new Set(['-p', '--project-name', '-f', '--file', '--profile', '--env-file', '--project-directory', '--ansi', '--progress', '--parallel']);
@@ -52,13 +53,15 @@ function composeUps(script) {
     if (at < 0) continue;
     let i = at + (words[at] === 'docker' ? 2 : 1);
     const profiles = [];
+    const files = [];
     for (; i < words.length && words[i].startsWith('-'); i++) {
       const [flag, inline] = words[i].split(/=(.*)/s);
       const takes = GLOBAL_OPTS_WITH_VALUE.has(flag);
       const value = inline ?? (takes ? words[++i] : undefined);
       if (flag === '--profile') profiles.push(value);
+      if (flag === '-f' || flag === '--file') files.push(value);
     }
-    if (words[i] === 'up') out.push({ part, profiles, after: words.slice(i + 1) });
+    if (words[i] === 'up') out.push({ part, profiles, files, after: words.slice(i + 1) });
   }
   return out;
 }
@@ -125,21 +128,44 @@ export function defaultServices(compose) {
  * its local composite actions are read from (default: this one).
  */
 export function startSets(compose, workflow, opts) {
-  const all = Object.keys(compose.services ?? {});
-  const inProfiles = (profiles) => all.filter((n) => profilesOf(compose.services[n]).some((p) => profiles.includes(p)));
-  const sets = [{ label: 'the default set (`docker compose up`)', services: [...dependencyClosure(compose, defaultServices(compose))].sort() }];
+  const sets = [{ label: 'the default set (`docker compose up`)', services: [...dependencyClosure(compose, defaultServices(compose))].sort(), compose }];
   for (const { id, job } of stackJobs(workflow, opts)) {
     const started = new Set();
+    // The compose file a job's starts read: the test file with every override a command names with `-f` laid over it (a service an override adds, or
+    // changes, is read as the override has it), so a service only an override defines is a start like any other and its ceilings count.
+    let view = compose;
     for (const step of stepsOf(job)) {
-      for (const up of upCommands(shellOf(step, opts))) {
+      const script = shellOf(step, opts);
+      const filesOf = composeUps(script).map((u) => u.files);
+      upCommands(script).forEach((up, k) => {
+        view = withOverrides(view, filesOf[k] ?? [], opts?.root);
+        const all = Object.keys(view.services ?? {});
+        const inProfiles = (profiles) => all.filter((n) => profilesOf(view.services[n]).some((p) => profiles.includes(p)));
         const profiles = [...up.profiles, ...envProfiles(workflow.env, job.env, step.env)];
         // Compose starts only the named services when it is given any, so counting a profile's services as well is
         // the conservative reading: a budget that holds for it holds for the exact one.
-        const named = [...(up.services.length > 0 ? up.services : defaultServices(compose)), ...inProfiles(profiles)];
-        dependencyClosure(compose, named).forEach((n) => started.add(n));
-      }
+        const named = [...(up.services.length > 0 ? up.services : defaultServices(view)), ...inProfiles(profiles)];
+        dependencyClosure(view, named).forEach((n) => started.add(n));
+      });
     }
-    sets.push({ label: `CI job ${id}`, services: [...started].sort() });
+    sets.push({ label: `CI job ${id}`, services: [...started].sort(), compose: view });
   }
   return sets;
+}
+
+/** The test compose file every start reads first: an override named beside it is laid over it, this one is not read twice. */
+const BASE_FILE = /(^|\/)docker-compose\.test\.yml$/;
+/** A file named as this repository names its overrides (`docker-compose.<what>.yml`): the only `-f` files read, so a start that names another file is read as before. */
+const OVERRIDE_FILE = /(^|\/)docker-compose\.[\w.-]+\.yml$/;
+
+/** `compose` with each file of `files` (other than the test file itself) laid over it, service by service, a key of an override replacing the base's. */
+function withOverrides(compose, files, root) {
+  let view = compose;
+  for (const rel of files.filter((f) => f !== undefined && OVERRIDE_FILE.test(f) && !BASE_FILE.test(f))) {
+    const over = loadCompose(rel, root);
+    const services = { ...view.services };
+    for (const [name, svc] of Object.entries(over.services)) services[name] = { ...(services[name] ?? {}), ...svc };
+    view = { ...view, services };
+  }
+  return view;
 }
