@@ -1,8 +1,9 @@
 ##
 ## The previous-release stack (Q-1003) — an OVERRIDE of `docker-compose.test.yml`, never a copy, as `docker-compose.probe.yml` is.
 ##
-## `npm run test:sync:previous` starts it, with `YTHRIL_PREVIOUS_IMAGE` set by `testing/sync/_previous-release-image.mjs` (the image of the
-## release before this build, picked from the tags; CI pins a digest there):
+## `npm run test:sync:previous` starts it, after `node testing/sync/_previous-release-image.mjs --tag-local` has pulled the image of the
+## release before this build (picked from the tags) and tagged it `ythril-previous:latest`. `YTHRIL_PREVIOUS_IMAGE` names another image
+## (CI pins a digest there):
 ##
 ##   docker compose -p ythril-test -f testing/docker-compose.test.yml -f testing/docker-compose.previous.yml up --build -d --wait \
 ##     ythril-a ythril-b wire-a wire-b
@@ -36,7 +37,7 @@ x-relay: &relay
 
 services:
   ythril-b:
-    image: ${YTHRIL_PREVIOUS_IMAGE:?set by testing/sync/_previous-release-image.mjs (npm run test:sync:previous)}
+    image: ${YTHRIL_PREVIOUS_IMAGE:-ythril-previous:latest}
     build: !reset null
     pull_policy: never
 
