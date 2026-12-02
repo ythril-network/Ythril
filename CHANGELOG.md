@@ -61,8 +61,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Schema:** a quantity filter compares in the usual unit (`$unit` names it); `filter` sorts by one (`properties.<q>`), missing last, if its types share a unit; owed restamps answer `503` + `Retry-After`.
 - **Schema:** RDF export and SPARQL write a literal per language and a quantity's usual-unit decimal plus `cdt:ucum`; import reads both back. Older servers refuse or keep them as text; a strict import's tag on an unmarked property is now `property-not-marked-for-languages`.
 - **Brain:** `lang` on read tools gives multilingual text in one language (`_graph` too); writing `languages` is refused; numbers embed with unit.
-- **Web:** the record editor shows each language of a multilingual property on its own line (tag, text, an `rtl` mark) and a quantity with its unit and what it compares as; a bad tag or unit is marked in the server's words before you save.
-- **Web:** a property's details offer "what a value carries" (just the value, several languages, a quantity with its usual UCUM unit, described as you type); the row shows the mark; a saved mark stays fixed. The schema package exports `companionViolations` and `describeUcum`.
 - **Import/export:** an admin space export carries `schemaSnapshots`, `{ fp, text, links }` for each schema version its records use and each one those link; one too large for an importer is left out, counted `schemaSnapshotsOmitted`.
 - **Import/export:** an import keeps each verified schema version, after its records, and skips one that is not, answering `schemaSnapshots: { landed, held, refused }`; its audit row counts them.
 - **Records:** a record carries `schemaFingerprint`, the schema it conformed to on write or arrival; a non-conforming update, redaction, relink or edge-end type change removes it; recall hits omit it.
@@ -84,6 +82,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Web:** a vote that comes with a conversion shows its steps in words and this instance's record counts before a member votes.
 - **Web:** Settings → About has a "Third-party software" card, and Settings → Help shows the third-party notices inside the instance.
 - **Web:** the Schema Library namespace field says an address ends in `/`, no `#`; a SPARQL CONSTRUCT view says, in your language, only RDF doors read it.
+- **Web:** the record editor shows each language of a multilingual property on its own line (tag, text, an `rtl` mark) and a quantity with its unit and what it compares as; a bad tag or unit is marked in the server's words before you save.
+- **Web:** a property's details offer "what a value carries" (just the value, several languages, a quantity with its usual UCUM unit, described as you type); the row shows the mark; a saved mark stays fixed. The schema package exports `companionViolations` and `describeUcum`.
 - **RDF:** SPARQL queries of an RDF space, joins above all, are faster with the same answers; the speed-up is derived data, left out of backups and rebuilt after a restore or upgrade (queries read the records meanwhile).
 - **RDF:** that data is rebuilt in the background without slowing writes, a failing rebuild retried hourly at most; `space_rdf_rebuild` (knowledge `admin`, audited) rebuilds one space now, `space_rdf_index` reads its state (`unbuilt` until built).
 - **RDF:** config key `sparql.maxIndexRowsRead` (default 20 times `sparql.maxRecordsRead`) bounds the index statements one query reads (`413 sparql_too_much_read`).

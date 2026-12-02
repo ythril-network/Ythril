@@ -25,7 +25,6 @@ import { FormsModule } from '@angular/forms';
 import { Space, SpaceStats, AboutInfo } from '../../core/api.types';
 import { BrainReindex } from './brain-reindex';
 import { SpacesApi } from '../../core/spaces-api.service';
-import { CompanionRulesService } from '../../core/companion-rules.service';
 import { OverviewDataService } from './overview-data.service';
 import { SpaceSettingsPopupComponent } from '../settings/space-settings-popup.component';
 import { SpacesStore } from '../settings/spaces-store.service';
@@ -415,7 +414,6 @@ export class BrainComponent implements OnInit, OnDestroy {
   readonly drawerState = inject(RecordDrawerState);
   readonly recordList = inject(RecordListState);
   private spacesApi = inject(SpacesApi);
-  private readonly companions = inject(CompanionRulesService);
   /** The Overview panel's data, moved out of this shell — see overview-data.service.ts. */
   readonly ov = inject(OverviewDataService);
   /**
@@ -852,9 +850,7 @@ export class BrainComponent implements OnInit, OnDestroy {
 
   loadSpaceMeta(spaceId: string): void {
     if (!spaceId) return;
-    // A space that marks a property has its companion rules (and, for a quantity, the UCUM table) loaded with its meta, so an editor opened
-    // next groups its language lines at once (Q-1004, design Q2).
-    this.spacesApi.getSpaceMeta(spaceId).subscribe({ next: (meta) => { this.store.spaceMeta.set(meta); void this.companions.ensureMeta(meta); }, error: () => this.store.spaceMeta.set(null) });
+    this.spacesApi.getSpaceMeta(spaceId).subscribe({ next: (meta) => this.store.spaceMeta.set(meta), error: () => this.store.spaceMeta.set(null) });
   }
 
   // ── Form openers with schema prefill ────────────────────────────────────
