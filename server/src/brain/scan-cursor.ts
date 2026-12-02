@@ -118,8 +118,8 @@ export async function noteScanHold(cursorId: string, hold: ScanHold): Promise<vo
       await state.updateOne(asFilter<DupeScanStateDoc>({ _id: cursorId }), asUpdate<DupeScanStateDoc>({ $set: { heldSince: at } }));
       since = hold.now;
     }
-    const where = `space ${peerText(hold.spaceId)}, ${hold.type}${hold.pass ? ` (${hold.pass} pass)` : ''}`;
-    const sinceAt = new Date(since).toISOString();
+    const where = `space ${peerText(hold.spaceId)}, ${hold.type}${hold.pass ? ` (${peerText(hold.pass)} pass)` : ''}`;
+    const sinceAt = peerText(new Date(since).toISOString());
     log.info(`Scan hold (${hold.scanner}): the index is not ready over records it should serve — ${where} keeps its position for the next run (held since ${sinceAt})`);
     if (hold.now - since >= HOLD_WARN_AFTER_MS) {
       holdWarned(cursorId, () => log.warn(`Scan hold (${hold.scanner}): ${where} has been held for ${Math.floor((hold.now - since) / 3_600_000)} hours `

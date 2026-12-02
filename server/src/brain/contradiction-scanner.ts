@@ -47,7 +47,7 @@ import { isVectorSearchAvailable } from '../db/mongo.js';
 import { getConfig } from '../config/loader.js';
 import { configuredSpaces } from '../spaces/space-lookup.js';
 import { needsReindex } from '../spaces/_shared.js';
-import { log, outsideRequest } from '../util/log.js';
+import { log, outsideRequest, peerText } from '../util/log.js';
 import { findSimilar, DEFAULT_DUPE_THRESHOLD, type RecallKnowledgeType, type RecallResult } from './recall.js';
 import { judgePair, consultedModel, type JudgeableRecord } from './contradiction-judge.js';
 import { readStructuredClaims, type ClaimMap } from './structured-claims.js';
@@ -440,8 +440,8 @@ async function scanOneSpace(spaceId: string, opts: { reset?: boolean } | undefin
     }
   }
 
-  if (nliStalled) log.warn(`Contradiction scan (${spaceId}): the NLI judge was unavailable — its cursor is parked and will resume where it stopped`);
-  if (budgetExhausted) log.info(`Contradiction scan (${spaceId}): spent ${modelCalls} judge calls (${judgedPairs} pairs settled) and stopped at its per-run budget; the next run resumes from there`);
+  if (nliStalled) log.warn(`Contradiction scan (${peerText(spaceId)}): the NLI judge was unavailable — its cursor is parked and will resume where it stopped`);
+  if (budgetExhausted) log.info(`Contradiction scan (${peerText(spaceId)}): spent ${modelCalls} judge calls (${judgedPairs} pairs settled) and stopped at its per-run budget; the next run resumes from there`);
   return { scanned, found, nliStalled, indexHeld, judgedPairs, modelCalls, budgetExhausted };
 }
 
