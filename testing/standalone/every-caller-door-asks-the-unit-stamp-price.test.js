@@ -74,6 +74,23 @@ describe('every caller door asks the unit-stamp price', () => {
     assert.deepEqual(unguarded, [], 'a door commits a type of the space\'s own definitions without the price or the mark refusal: a changed usual unit there rewrites every record unpriced');
   });
 
+  it('a door asks the room refusal before the price: a save refused for its size or the quota spends no heavy call (bundle-392 final review, N8)', () => {
+    // The allowance is spent LAST, after every refusal of the call (`schemaConvertPrice`): the room check (`schemaRoomRefusal`) is one of them. A door that asks the
+    // price first lets a caller whose schema is too large burn its allowance on a save that stores nothing. Each top-level handler or function is read alone.
+    const late = [];
+    for (const file of sources().filter(f => f !== PRICE_MODULE)) {
+      const src = code(file);
+      for (const segment of src.split(/^(?=\S)/m)) {
+        const room = segment.search(/(?<![\w.])schemaRoomRefusal\s*\(/);
+        const price = segment.search(/(?<![\w.])unitStampPrice\s*\(/);
+        if (room >= 0 && price >= 0 && price < room) late.push(`${file}: ${segment.slice(0, 60).split('\n')[0]}`);
+      }
+    }
+    assert.deepEqual(late, [], 'a door asks unitStampPrice before schemaRoomRefusal');
+    const planted = 'spacesRouter.put(\'/x\', async () => {\n  await unitStampPrice(a, b);\n  await schemaRoomRefusal(c, d);\n});';
+    assert.equal(planted.split(/^(?=\S)/m).some(s => { const r = s.search(/(?<![\w.])schemaRoomRefusal\s*\(/); const p = s.search(/(?<![\w.])unitStampPrice\s*\(/); return r >= 0 && p >= 0 && p < r; }), true, 'the gate misses a price asked before the room');
+  });
+
   it('the gate counts a planted door', () => {
     assert.equal(count('const v = commitOwnMetaEdit(id, base => base);', 'commitOwnMetaEdit'), 1);
     assert.equal(count('const v = planSpaceMetaUpdate({ x });', 'planSpaceMetaUpdate'), 1);
