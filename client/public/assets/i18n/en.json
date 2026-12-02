@@ -1621,6 +1621,7 @@
   "propertiesEditor.comparesAs": "compares as {{value}} {{unit}}",
   "propertiesEditor.removeGroupFor": "Remove property {{key}} in every language",
   "propertiesEditor.unitTableFailed": "Units are not checked here: the unit table did not load. Save checks them.",
+  "propertiesEditor.rulesFailed": "Languages and units are not checked here: the checks did not load. Save checks them.",
   "propertiesView.tableButton": "Table",
   "propertiesView.jsonButton": "JSON",
   "tagInput.placeholder": "Add tag…",

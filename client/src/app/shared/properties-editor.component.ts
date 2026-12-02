@@ -195,6 +195,7 @@ let editorSeq = 0;
           }
       }
       @if (unitsLoading()) { <span class="prop-hint" role="status">{{ 'propertiesEditor.unitTableLoading' | transloco }}</span> }
+      @if (rulesFailed()) { <span class="prop-hint" role="status">{{ 'propertiesEditor.rulesFailed' | transloco }}</span> }
       <button type="button" class="btn btn-sm btn-secondary prop-add" (click)="addRow()">{{ 'propertiesEditor.addButton' | transloco }}</button>
     </div>
   `,
@@ -426,7 +427,12 @@ export class PropertiesEditorComponent implements OnChanges, AfterViewChecked {
   /** A quantity is marked and the rules or the unit table are still on their way: its unit is not judged yet. */
   unitsLoading(): boolean {
     const quantity = Object.values(this.schema ?? {}).some(p => p?.carries?.kind === 'quantity');
-    return quantity && (!this.companions.rules() || this.companions.table() === null);
+    return quantity && !this.companions.rulesFailed() && (!this.companions.rules() || this.companions.table() === null);
+  }
+
+  /** The rules module did not load for a marked property: nothing here is checked, and Save checks it. */
+  rulesFailed(): boolean {
+    return this.marked() && this.companions.rulesFailed();
   }
 
   /** "compares as 0.3 kg": shown when the unit differs from the usual one and converts. */

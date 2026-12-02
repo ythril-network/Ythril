@@ -1621,6 +1621,7 @@
   "propertiesEditor.comparesAs": "verglichen als {{value}} {{unit}}",
   "propertiesEditor.removeGroupFor": "Eigenschaft {{key}} in allen Sprachen entfernen",
   "propertiesEditor.unitTableFailed": "Einheiten werden hier nicht geprüft: Die Einheitentabelle wurde nicht geladen. Beim Speichern werden sie geprüft.",
+  "propertiesEditor.rulesFailed": "Sprachen und Einheiten werden hier nicht geprüft: Die Prüfung wurde nicht geladen. Beim Speichern werden sie geprüft.",
   "propertiesView.tableButton": "Tabelle",
   "propertiesView.jsonButton": "JSON",
   "tagInput.placeholder": "Tag hinzufügen…",

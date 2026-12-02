@@ -122,6 +122,7 @@ export class SchemaCarriesFieldComponent {
     if (!unit) return plain(this.transloco.translate('spaces.schema.carries.unitRequired'));
     const rules = this.companions.rules();
     const table = this.companions.table();
+    if (this.companions.rulesFailed()) return plain(this.transloco.translate('propertiesEditor.rulesFailed'));
     if (table === 'failed') return plain(this.transloco.translate('propertiesEditor.unitTableFailed'));
     if (!rules || !table) return plain(this.transloco.translate('propertiesEditor.unitTableLoading'));
     const d = rules.describeUnit(unit, table);
