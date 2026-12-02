@@ -50,6 +50,9 @@ import { SEVERAL } from '../../core/conversion-counts';
 import type { ConversionRefusal, ConvertRunNotice, ConvertStatusAnswer } from '../../core/conversion.types';
 import type { PollHandle } from '../../core/poll-until';
 import { pageTranslator } from '../../core/page-translator';
+import { PluralText } from '../../core/plural-text.service';
+import { hasOutOfBounds, stampNoticeText } from '../../core/unit-stamp-words';
+import { layerFixesUnit } from './schema-layer-units';
 import { ConvertRecordsDialogComponent, type ConvertDialogChoice } from './convert-records-dialog.component';
 import { convertBlocks, withAddedTypes, type AddedType, type ConvertBlockPlan, type ConvertSchemas } from './convert-steps';
 import { watchConvertRun } from './convert-status-watch';
@@ -213,6 +216,7 @@ export class SpaceSettingsPopupComponent implements ConvertRunHost {
   readonly state = inject(SpaceSettingsState);
   private spacesApi = inject(SpacesApi);
   private transloco = inject(TranslocoService);
+  private readonly plural = inject(PluralText);
   private readonly say = pageTranslator();
   private readonly injector = inject(Injector);
   private readonly host = inject(ElementRef);
@@ -321,7 +325,7 @@ export class SpaceSettingsPopupComponent implements ConvertRunHost {
   private plan(body: Record<string, unknown>): { blocks: ConvertBlockPlan[]; staged: ConvertSchemas } {
     const staged = (body['meta'] as { typeSchemas?: ConvertSchemas } | undefined)?.typeSchemas;
     if (!staged || !this.stored) return { blocks: [], staged: {} };
-    return { blocks: convertBlocks(this.stored, staged, this.state.renameLedger()), staged };
+    return { blocks: convertBlocks(this.stored, staged, this.state.renameLedger(), layerFixesUnit(this.state.schemaLayers())), staged };
   }
 
   /**
@@ -510,7 +514,7 @@ export class SpaceSettingsPopupComponent implements ConvertRunHost {
         this.state.markPristine();
         // The records a changed usual unit leaves out of the new bounds (Q5): the save is accepted, and the number is read under the field. The type's
         // Schema tab stays open on it, as for a converting save, because a dialog that closed would take the number with it.
-        const outOfBounds = unitStampsOf(result).filter(s => (s.outOfBounds?.records ?? 0) > 0);
+        const outOfBounds = unitStampsOf(result).filter(s => hasOutOfBounds(s.outOfBounds));
         this.state.unitStamps.set(outOfBounds);
         // A converting save stays open: the run is the next thing to read, in the dialog and on the type.
         if (choice) { this.state.settingsSubmitted.set(true); this.afterConvert(target, choice, result); return; }
@@ -518,7 +522,9 @@ export class SpaceSettingsPopupComponent implements ConvertRunHost {
           const first = outOfBounds[0]!;
           this.offer.set(null);
           this.state.settingsTab.set('schema');
+          // A type that is not on the tab cannot be selected to show its line: the number is said in the footer instead of nowhere (S-A2).
           if (this.state.schTypeSchemas[first.kind]?.[first.type]) { this.state.schemaCollTab.set(first.kind); this.state.selectType(first.kind, first.type); }
+          else this.state.settingsNotice.set(stampNoticeText(this.plural, this.transloco, first));
           this.state.settingsSubmitted.set(true);
           return;
         }

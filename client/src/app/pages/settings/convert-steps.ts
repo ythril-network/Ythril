@@ -140,12 +140,33 @@ function offersOf(kind: TypedKind, type: string, before: TypeSchema | undefined,
   return out;
 }
 
+/** Does a network layer fix the usual unit of this property (so the own unit changes nothing the space runs on, and the save stamps nothing)? */
+export type LayerFixesUnit = (kind: TypedKind, type: string, property: string) => boolean;
+
+/**
+ * The unit stamps a save adds for the usual units this type changes (Q-1002): one `stampUnit` per property that was a stored quantity and now has another
+ * unit, in the name the records still carry and the unit they were stored in. Not sent (the server adds them itself): they let the dialog count the
+ * records the run writes a unit into as rewritten, as the run reports them. A property a layer fixes is stamped by nothing.
+ */
+function stampsOf(kind: TypedKind, type: string, before: TypeSchema | undefined, now: TypeSchema, ledger: RenameLedger, layerFixes: LayerFixesUnit | undefined): ConversionStep[] {
+  const out: ConversionStep[] = [];
+  for (const [property, schema] of Object.entries(now.propertySchemas ?? {})) {
+    const stored = ledger.props.find(p => p.kind === kind && p.type === type && p.to === property)?.from ?? property;
+    const was = own(before?.propertySchemas, stored)?.carries;
+    const is = schema.carries;
+    if (was?.kind !== 'quantity' || is?.kind !== 'quantity' || was.unit === is.unit || layerFixes?.(kind, type, property)) continue;
+    out.push({ op: 'stampUnit', kind, type, property: stored, unit: was.unit });
+  }
+  return out;
+}
+
 /**
  * One block per type of the staged schema that changed, kinds in their fixed order and types in the order the schema holds them. A type is
  * changed when it was renamed (the ledger says so) or when its definition differs from the stored one; a type with no stored copy and no
- * rename (new) gives none. `original` and `staged` are the wire definitions `buildMeta()` writes; `ledger` is `renameLedger()`.
+ * rename (new) gives none. `original` and `staged` are the wire definitions `buildMeta()` writes; `ledger` is `renameLedger()`; `layerFixes` says
+ * which usual units a network layer fixes (no stamp for them).
  */
-export function convertBlocks(original: ConvertSchemas, staged: ConvertSchemas, ledger: RenameLedger): ConvertBlockPlan[] {
+export function convertBlocks(original: ConvertSchemas, staged: ConvertSchemas, ledger: RenameLedger, layerFixes?: LayerFixesUnit): ConvertBlockPlan[] {
   const blocks: ConvertBlockPlan[] = [];
   for (const kind of KNOWLEDGE_TYPES) {
     for (const [type, now] of Object.entries(staged[kind] ?? {})) {
@@ -155,6 +176,7 @@ export function convertBlocks(original: ConvertSchemas, staged: ConvertSchemas, 
       const steps: ConversionStep[] = [];
       if (was !== undefined) steps.push({ op: 'renameType', kind, from: was, to: type });
       for (const p of ledger.props) if (p.kind === kind && p.type === type) steps.push({ op: 'renameProperty', kind, type, from: p.from, to: p.to });
+      steps.push(...stampsOf(kind, type, before, now, ledger, layerFixes));
       blocks.push({
         kind, type, ...(was !== undefined ? { was } : {}), steps,
         offers: offersOf(kind, type, before, now, ledger), warnings: warningsOf(kind, type, now, ledger),

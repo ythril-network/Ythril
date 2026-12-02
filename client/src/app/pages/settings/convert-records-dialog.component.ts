@@ -333,6 +333,14 @@ export class ConvertRecordsDialogComponent {
     kind: b.kind, type: b.type, ...(b.was !== undefined ? { was: b.was } : {}), steps: stepsOfEdits(this.rows()[i] ?? []),
   })));
 
+  /**
+   * The blocks as the COUNTS read them: the complete steps and the unit stamps the server will add. A stamp is no row and is never sent, but the run
+   * writes a unit into the records that hold the number with none and reports them as rewritten, so the preview counts them as the run does (drive, D2).
+   */
+  private readonly countBlocks = computed<ConvertBlock[]>(() => this.liveBlocks().map((b, i) => ({
+    ...b, steps: [...b.steps, ...(this.blocks()[i]?.steps.filter(s => !isEditableStep(s)) ?? [])],
+  })));
+
   protected readonly completeCount = computed(() => this.liveBlocks().reduce((n, b) => n + b.steps.length, 0));
   protected readonly hasIncomplete = computed(() => this.rows().some(r => r.length > stepsOfEdits(r).length));
 
@@ -567,7 +575,7 @@ export class ConvertRecordsDialogComponent {
 
   constructor() {
     effect(() => {
-      const blocks = this.liveBlocks();
+      const blocks = this.countBlocks();
       const space = this.spaceId();
       untracked(() => this.recount(space, blocks));
     });

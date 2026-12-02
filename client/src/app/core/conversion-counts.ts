@@ -52,7 +52,9 @@ const recordsType = (block: ConvertBlock): string => block.was ?? block.type;
 /** Does the step belong to the block? A type step is the block's when it moves the block's records; a property step when it names the block's type. */
 function belongs(block: ConvertBlock, step: ConversionStep): boolean {
   if (step.kind !== block.kind) return false;
-  return step.op === 'renameType' || step.op === 'splitType' ? step.from === recordsType(block) : step.type === block.type;
+  if (step.op === 'renameType' || step.op === 'splitType') return step.from === recordsType(block);
+  // A unit stamp names the type it was stored under (the server's step reads the source type); a dialog's own step names the current one.
+  return step.op === 'stampUnit' ? step.type === block.type || step.type === recordsType(block) : step.type === block.type;
 }
 
 /** The block's records: its type's, forks left out. The filter `limit: 1` reads the exact `total` of. */
@@ -72,6 +74,8 @@ export function rewriteScopeOf(block: ConvertBlock): RewriteScope {
   const or: Record<string, unknown>[] = [];
   for (const step of mine) {
     if (step.op === 'renameProperty') or.push({ [`properties.${step.from}`]: { $exists: true } });
+    // The run writes a unit into the records that hold the number with none: those are rewritten, and the rest (a value already in a unit) are only stamped.
+    else if (step.op === 'stampUnit') or.push({ [`properties.${step.property}`]: { $type: 'number' }, [`properties.${step.property}@unit`]: { $exists: false } });
     else if (step.op === 'mapEnum') {
       const rename = mine.find((s): s is Extract<ConversionStep, { op: 'renameProperty' }> => s.op === 'renameProperty' && s.to === step.property);
       or.push({ [`properties.${rename?.from ?? step.property}`]: { $in: Object.keys(step.values) } });

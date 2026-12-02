@@ -10,6 +10,7 @@ import type { TypedKind } from './type-field';
 import { blockCounts, blockRecordsFilter, rewrittenFilter, COLLECTION_OF_KIND, type BlockCounts, type ConvertBlock } from './conversion-counts';
 import {
   CONVERSION_REFUSAL_KIND,
+  type RecordCount,
   type ConversionRefusal, type ConversionResult, type ConversionStep, type ConvertNoticeState, type ConvertRunNotice, type ConvertStartAnswer,
   type ConvertStatusAnswer, type ConvertTypeRef, type DismissOneAnswer, type DismissShownAnswer, type UnconvertedDismissRequest, type UnconvertedFilter,
   type UnconvertedListAnswer, type UnconvertedQuery, type UnitStampNotice,
@@ -109,9 +110,14 @@ export function convertNoticeOf(answer: unknown): ConvertRunNotice | null {
 const UNIT_STAMP_WARNING = 'unit_stamp_leaves_bounds';
 const COUNTED: readonly string[] = ['all', 'at_least'];
 
-/** A count the server answered (`records`, `counted`), or undefined for anything that is not one. */
-function recordCountOf(raw: unknown): { records: number; counted: 'all' | 'at_least' } | undefined {
-  if (!isPlainObject(raw) || typeof raw['records'] !== 'number' || !Number.isInteger(raw['records']) || raw['records'] < 0) return undefined;
+/**
+ * A count the server answered, or undefined for anything that is not one: a number with `all` or `at_least`, or `unknown` with NO number (a count
+ * that was cut or failed). An unknown count is a count the page words as "could not count", so it is kept, never dropped and never read as zero.
+ */
+function recordCountOf(raw: unknown): RecordCount | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  if (raw['counted'] === 'unknown') return { counted: 'unknown' };
+  if (typeof raw['records'] !== 'number' || !Number.isInteger(raw['records']) || raw['records'] < 0) return undefined;
   const counted = COUNTED.find(c => c === raw['counted']);
   return counted === 'all' || counted === 'at_least' ? { records: raw['records'], counted } : undefined;
 }
@@ -143,7 +149,7 @@ export function unitStampsOf(answer: unknown): UnitStampNotice[] {
     if (kind === undefined || beyond === undefined) continue;
     const row = rows.find(r => r.kind === kind && r.type === w['type'] && r.property === w['property']);
     if (row) row.outOfBounds ??= beyond;
-    else rows.push({ kind, type: w['type'], property: w['property'], from: '', to: '', records: 0, counted: 'all', outOfBounds: beyond });
+    else rows.push({ kind, type: w['type'], property: w['property'], from: '', to: '', ...(beyond.counted === 'unknown' ? { counted: 'unknown' as const } : { records: 0, counted: 'all' as const }), outOfBounds: beyond });
   }
   return rows;
 }

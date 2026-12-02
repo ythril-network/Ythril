@@ -392,7 +392,9 @@ what they say; they compare in g from now on.*). When a network layer fixes the 
 space keeps running on the layer's unit. A unit of another kind (kg to m) cannot stand in for the old one: the line says that the new
 usual unit does not compare with the one the values are stored in, and a save of it is refused with the same words. When the property has
 a minimum or maximum, the save is accepted and keeps the records as they are; the line under the field after the save says how many now
-lie outside the bounds once read in the new unit.
+lie outside the bounds once read in the new unit. When the count could not be made (a very large space, or a store that did not answer in
+time), the line says that it could not count, and never a number or "none". A property renamed in the same sitting is counted under the
+name its records still carry.
 
 A declared property whose name reads as a language or unit of a marked one (`label@de` beside a marked `label`) is named in its row
 (*label@de would be read as a companion of label*), because the save refuses it.

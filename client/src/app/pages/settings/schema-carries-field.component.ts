@@ -27,6 +27,7 @@ import type { UnitStampNotice } from '../../core/conversion.types';
 import { unitNotComparableSentence } from '../../core/conversion-step-words';
 import { PluralText } from '../../core/plural-text.service';
 import { localRefusalRows } from '../../core/refusal-text';
+import { hasOutOfBounds, outOfBoundsText } from '../../core/unit-stamp-words';
 import type { TypeSchemaState } from './space-settings-state.service';
 import { carriesAllowed, carriesChoice, setCarries, type CarriesBlock, type CarriesChoice } from './type-schema-edits';
 import { SCHEMA_MD_STYLES } from './schema-styles';
@@ -57,7 +58,7 @@ type HeldCount = 'counting' | number | null;
       + ' .carries-segs { display:flex; flex-wrap:wrap; gap:4px; } .carries-seg { display:inline-flex; align-items:center; gap:4px; font-size:12px; padding:2px 8px; border:1px solid var(--border); border-radius:4px; cursor:pointer; }'
       + ' .carries-seg.is-on { border-color:var(--accent); color:var(--text-primary); } .carries-seg.is-off { opacity:0.55; cursor:default; }'
       + ' .carries-unit-field { margin:6px 0 0; } .carries-unit { font-family:var(--font-mono); max-width:160px; } .carries-unit[aria-invalid="true"] { border-color:var(--error); }'
-      + ' .carries-unit-said.is-invalid, .carries-unit-change.is-invalid { color:var(--error); } .carries-reason, .carries-unit-said, .carries-unit-change, .carries-unit-bounds { overflow-wrap:anywhere; } .carries-seg { max-width:100%; }'
+      + ' .carries-unit-said.is-invalid, .carries-unit-change.is-invalid { color:var(--error); } .carries-unit-said, .carries-unit-change, .carries-unit-bounds { margin-top:4px; } .carries-reason, .carries-unit-said, .carries-unit-change, .carries-unit-bounds { overflow-wrap:anywhere; } .carries-seg { max-width:100%; }'
       + ' @media (forced-colors: active) { .carries-unit[aria-invalid="true"] { border-width:2px; } }'],
   template: `
     @let p = entry();
@@ -77,7 +78,7 @@ type HeldCount = 'counting' | number | null;
         <div class="field carries-unit-field">
           <label [for]="id + '-unit'">{{ 'spaces.schema.carries.unitLabel' | transloco }}</label>
           <input type="text" class="carries-unit" [id]="id + '-unit'" [ngModel]="unit()" (ngModelChange)="setUnit($event)"
-            (change)="left = true" [attr.aria-describedby]="unitDescribedBy()" [attr.aria-invalid]="said().invalid ? 'true' : null" />
+            (change)="left = true" [attr.aria-describedby]="unitDescribedBy()" [attr.aria-invalid]="said().invalid || changeSaid()?.invalid ? 'true' : null" />
           @if (said(); as s) {
             <div class="sch-hint carries-unit-said" [class.is-invalid]="s.invalid" [id]="id + '-said'"
               [attr.aria-live]="s.invalid ? 'polite' : null">{{ s.before }}@if (s.name) {<span lang="en">{{ s.name }}</span>}{{ s.after }}</div>
@@ -186,7 +187,14 @@ export class SchemaCarriesFieldComponent {
     return { kind: 'count', unit: now.unit, was: was.unit };
   }
 
-  private heldKey(was: string): string { return `${this.entry().key}|${was}`; }
+  /**
+   * The name the property's records are stored under: the one it had when the schema was opened or last saved. A property renamed in this sitting is
+   * still stored under its old name until the rename's run reaches it, and the save's stamp counts and writes under that name, so the count asked
+   * before Save does too (final review, N9).
+   */
+  private storedName(): string { const p = this.entry(); return p._was ?? p.key; }
+
+  private heldKey(was: string): string { return `${this.storedName()}|${was}`; }
 
   /** Asks the host for the count once per property and stored unit, when a change keeps records and nobody asked yet. A failure is `null`, never zero. */
   private askCount(): void {
@@ -196,7 +204,7 @@ export class SchemaCarriesFieldComponent {
     const key = this.heldKey(c.was);
     if (key in this.held()) return;
     this.held.update(h => ({ ...h, [key]: 'counting' }));
-    ask(this.entry().key).pipe(catchError(() => of(null))).subscribe(n => this.held.update(h => ({ ...h, [key]: typeof n === 'number' ? n : null })));
+    ask(this.storedName()).pipe(catchError(() => of(null))).subscribe(n => this.held.update(h => ({ ...h, [key]: typeof n === 'number' ? n : null })));
   }
 
   /** The line under the unit about what the change does to the records (the design's Q9 count, the layer's "nothing changes", the other-kind refusal). */
@@ -204,14 +212,13 @@ export class SchemaCarriesFieldComponent {
     const c = this.change();
     if (!c) return null;
     const lang = this.transloco.getActiveLang() || 'en';
-    const p = this.entry();
     const type = this.typeName();
     if (c.kind === 'layer') return { text: this.transloco.translate('spaces.schema.unitChange.layerFixed', { network: c.layer.networkLabel, unit: c.layer.unit }), invalid: false };
     if (c.kind === 'notComparable') {
       return { text: unitNotComparableSentence(this.transloco, lang), invalid: true };
     }
     const n = this.held()[this.heldKey(c.was)];
-    const words = { type, property: p.key, unit: c.unit };
+    const words = { type, property: this.storedName(), unit: c.unit };
     if (n === undefined || n === 'counting') return { text: this.transloco.translate('spaces.schema.unitChange.counting', words), invalid: false };
     if (n === null) return { text: this.transloco.translate('spaces.schema.unitChange.unknown', words), invalid: false };
     if (n === 0) return { text: this.transloco.translate('spaces.schema.unitChange.none', words), invalid: false };
@@ -223,14 +230,10 @@ export class SchemaCarriesFieldComponent {
     const s = this.stamp();
     const beyond = s?.outOfBounds;
     const p = this.entry();
-    if (!s || !beyond || beyond.records <= 0) return null;
+    if (!s || !hasOutOfBounds(beyond)) return null;
     const unit = p.s.carries?.kind === 'quantity' ? p.s.carries.unit : '';
     if (s.to !== '' && s.to !== unit) return null;
-    const words = { type: this.typeName(), property: p.key, unit: s.to || unit };
-    // A literal base per call: the plural-forms gate reads the base off the call.
-    return beyond.counted === 'at_least'
-      ? this.plural.text('spaces.schema.unitChange.leavesBoundsAtLeast', beyond.records, words)
-      : this.plural.text('spaces.schema.unitChange.leavesBounds', beyond.records, words);
+    return outOfBoundsText(this.plural, this.transloco, beyond, { type: this.typeName(), property: p.key, unit: s.to || unit });
   }
 
   /** The lines the usual unit field is described by, each only while it is there. */

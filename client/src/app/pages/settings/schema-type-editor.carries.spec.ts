@@ -10,7 +10,7 @@
  *   [lb_av] are converted for comparing."; a code that is none, once the field is left, gets the `unit_unknown` sentence the client words for
  *   the server's row, and the field is `aria-invalid`; an empty one says a quantity needs its usual unit.
  * - The row's Constraints cell shows the mark: "several languages", or the unit code named "Usual unit <code>".
- * - On a mark already stored, the other two choices are disabled with the reason that the mark cannot be removed or changed yet.
+ * - On a mark already stored, the other two choices are disabled with the reason that the mark cannot be removed or changed to another kind yet.
  * - A declared property whose name reads as a companion of a marked one says so before Save (the save refuses it).
  */
 import type { Provider } from '@angular/core';
@@ -133,7 +133,7 @@ describe('what a value carries', () => {
     expect(radio(group, 'languages').checked).toBe(true);
     expect(radio(group, 'value').disabled).toBe(true);
     expect(radio(group, 'quantity').disabled).toBe(true);
-    expect(reasonOf(m.el, group)).toContain('The mark cannot be removed or changed yet');
+    expect(reasonOf(m.el, group)).toContain('The mark cannot be removed or changed to another kind yet');
   });
 
   it('choosing languages loads the rules, so a declared label@de is told it clashes before Save', async () => {
