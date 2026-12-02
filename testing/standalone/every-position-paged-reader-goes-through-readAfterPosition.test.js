@@ -28,7 +28,8 @@
  * - `matchFreshWrites`: `$sort { pos: -1 }` followed by `$limit`, a newest window. The check asks for the `$limit` stage after it.
  * - the Brain listings: `LANDING_ORDER` (`brain/list-sort.ts`), a TOTAL order that ends in `_id`, paged by `skip`, so no page is a position and a tie
  *   cannot lose a row. The check asks that the literal ends in `_id`, that it is that constant, and that a read's chain has the `skip`.
- * - `toMongoSort`: the sort key is the caller's field, a computed key. It is safe while `SORTABLE_FIELDS` has no `pos`, which is asserted below.
+ * - `toMongoSort`: the sort key is the caller's field, a computed key, followed by landing order (`pos`, then `_id`) as the tie (bundle-29): `pos`
+ *   is only ever the tiebreak of a total order paged by `skip`, never the field. It is safe while `SORTABLE_FIELDS` has no `pos`, which is asserted below.
  * - `pruneTombstonesToFloor`: a delete by bound, not a read. The check asks that the range is an argument of a `deleteMany`.
  *
  * Run: node --test testing/standalone/every-position-paged-reader-goes-through-readAfterPosition.test.js
@@ -91,10 +92,6 @@ const EXEMPT = [
     why: 'the newest-writes window: `$sort { pos: -1 }` then `$limit`, a bounded window, not a position, so there is no next page',
     holds: (e) => (e.after.includes('$limit') ? null : `the stages after the $sort are [${e.after.join(', ')}], with no $limit`),
   },
-  ...['listChrono', 'listEdges', 'listEntities', 'listFacts'].map((fn) => ({
-    file: `server/src/brain/${{ listChrono: 'chrono', listEdges: 'list-edges', listEntities: 'entities', listFacts: 'fact' }[fn]}.ts`, fn, kind: 'ordering', by: 'slot',
-    why: LISTING, holds: allOf(spreadsConstant('LANDING_ORDER'), endsInId, pagedBySkip),
-  })),
   {
     // Review's list of forks (bundle-81 slice I4): a user listing in landing order, as the Brain lists are, paged by `$skip` inside one `$facet` with its total.
     file: 'server/src/brain/forks.ts', fn: 'forksOfSpace', kind: 'ordering', by: 'slot',
@@ -108,10 +105,17 @@ const EXEMPT = [
     holds: allOf(viaConstant('LANDING_ORDER'), endsInId),
   },
   {
-    file: 'server/src/brain/list-sort.ts', fn: 'toMongoSort', kind: 'unresolved', by: 'origin',
-    why: 'the key is the caller\'s `sort.field`, validated by `parseSortParam` against `SORTABLE_FIELDS`, which names no `pos` (asserted below), and `_id` is appended so the order is total',
-    holds: (e) => (e.keys.at(-1) === '_id' ? null : 'toMongoSort no longer ends its sort in `_id`'),
+    // Restated by bundle-29 (Q-104): the tie of a chosen sort is landing order, so the literal now names `pos` and resolves as an ordering
+    // (it was an unresolved computed key alone). Listed before the listings' own exemptions, so their `sort ? toMongoSort(sort) : ...`
+    // branch is judged here by where the literal is written.
+    file: 'server/src/brain/list-sort.ts', fn: 'toMongoSort', kind: 'ordering', by: 'origin',
+    why: 'the caller\'s `sort.field` (validated by `parseSortParam` against `SORTABLE_FIELDS`, which names no `pos`, asserted below), then landing order `pos`, `_id` as its tie: a total order paged by `skip`, never a position',
+    holds: (e) => (e.keys.at(-1) === '_id' && e.keys.at(-2) === 'pos' ? null : `toMongoSort no longer ends its sort in \`pos, _id\` (keys ${e.keys.join(', ')})`),
   },
+  ...['listChrono', 'listEdges', 'listEntities', 'listFacts'].map((fn) => ({
+    file: `server/src/brain/${{ listChrono: 'chrono', listEdges: 'list-edges', listEntities: 'entities', listFacts: 'fact' }[fn]}.ts`, fn, kind: 'ordering', by: 'slot',
+    why: LISTING, holds: allOf(spreadsConstant('LANDING_ORDER'), endsInId, pagedBySkip),
+  })),
   // bundle-255: the client file change feed's `head`/`through` below the cap: one row, read backwards on (pos, _id), so a maximum and not a page.
   ...['range', 'ordering'].map((kind) => ({
     file: 'server/src/files/file-changes.ts', fn: 'topFilePositionBelow', kind, by: 'slot',

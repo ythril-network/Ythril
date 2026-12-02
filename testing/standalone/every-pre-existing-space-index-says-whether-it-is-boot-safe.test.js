@@ -78,6 +78,20 @@ const DECLARED_CHANGES = Object.freeze({
   ],
 });
 
+/**
+ * RETIRED since df2e7534 (bundle-29, Q-104): single-field indexes each replaced by the list-order compound `{ field, pos, _id }` led by the
+ * same field, which serves every read they served through its prefix. The compound names each in its `replaces`, so the build drops it only
+ * once the compound is listed; an existing collection keeps it until then. Not a weakening: the retired index must be gone from the
+ * declaration and named by its replacement, which the last case below asserts.
+ */
+const RETIRED = Object.freeze([
+  ...['entities', 'facts', 'edges', 'chrono'].map(c => ({ was: `${c}:type_1`, now: `${c}:type_1_pos_1__id_1` })),
+  { was: 'facts:tags_1', now: 'facts:tags_1_pos_1__id_1' }, { was: 'files:tags_1', now: 'files:tags_1_pos_1__id_1' },
+  { was: 'chrono:startsAt_1', now: 'chrono:startsAt_1_pos_1__id_1' }, { was: 'chrono:status_1', now: 'chrono:status_1_pos_1__id_1' },
+  { was: 'files:updatedAt_-1', now: 'files:updatedAt_1_pos_1__id_1' },
+]);
+const RETIRED_IDS = new Set(RETIRED.map(r => r.was));
+
 /** The policies premise R4 names, each by the index it governs. */
 const POLICY_AT_BASE = Object.freeze({
   'edges:_functionalGuard_1': 'report',
@@ -95,7 +109,7 @@ describe('every pre-existing space index says whether it is boot-safe', () => {
   it('every index that existed at df2e7534 has a declared entry with an explicit bootSafe', async () => {
     const declared = new Map((await requireSpaceIndexDeclaration(assert)).map(e => [e.id, e]));
     const findings = [];
-    for (const id of [...AT_BASE.bootSafe, ...AT_BASE.notBootSafe]) {
+    for (const id of [...AT_BASE.bootSafe, ...AT_BASE.notBootSafe].filter(x => !RETIRED_IDS.has(x))) {
       const e = declared.get(id);
       if (!e) findings.push(`${id} is not declared`);
       else if (typeof e.bootSafe !== 'boolean') findings.push(`${id} leaves bootSafe to the default (${JSON.stringify(e.bootSafe)})`);
@@ -106,8 +120,8 @@ describe('every pre-existing space index says whether it is boot-safe', () => {
   it('each one is boot-safe exactly when initSpace built it on an existing collection at df2e7534', async () => {
     const declared = new Map((await requireSpaceIndexDeclaration(assert)).map(e => [e.id, e]));
     const findings = [
-      ...AT_BASE.bootSafe.filter(id => declared.get(id)?.bootSafe !== true).map(id => `${id} was built at every boot and is not declared boot-safe`),
-      ...AT_BASE.notBootSafe.filter(id => declared.get(id)?.bootSafe !== false).map(id => `${id} was not built at boot on an existing collection and is not declared bootSafe: false`),
+      ...AT_BASE.bootSafe.filter(id => !RETIRED_IDS.has(id) && declared.get(id)?.bootSafe !== true).map(id => `${id} was built at every boot and is not declared boot-safe`),
+      ...AT_BASE.notBootSafe.filter(id => !RETIRED_IDS.has(id) && declared.get(id)?.bootSafe !== false).map(id => `${id} was not built at boot on an existing collection and is not declared bootSafe: false`),
     ];
     assert.deepEqual(findings, [], findings.join('; '));
   });
@@ -137,6 +151,18 @@ describe('every pre-existing space index says whether it is boot-safe', () => {
     const findings = Object.entries(POLICY_AT_BASE)
       .filter(([id, policy]) => declared.get(id)?.policy !== policy)
       .map(([id, policy]) => `${id}: declared ${JSON.stringify(declared.get(id)?.policy)}, today's is ${policy}`);
+    assert.deepEqual(findings, [], findings.join('; '));
+  });
+
+  it('each retired index is gone from the declaration and named in its replacement\'s `replaces`', async () => {
+    const declared = new Map((await requireSpaceIndexDeclaration(assert)).map(e => [e.id, e]));
+    const findings = [];
+    for (const r of RETIRED) {
+      if (declared.has(r.was)) findings.push(`${r.was} is still declared beside its replacement`);
+      const e = declared.get(r.now);
+      if (!e) { findings.push(`${r.now} is not declared`); continue; }
+      if (!(e.raw.replaces ?? []).includes(r.was.split(':')[1])) findings.push(`${r.now} does not replace ${r.was}, so an existing collection keeps both`);
+    }
     assert.deepEqual(findings, [], findings.join('; '));
   });
 });

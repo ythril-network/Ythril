@@ -70,8 +70,11 @@ import { LINK_INDEXES } from '../brain/link-adjacency.js';
 import { FORK_INDEXES, FORKING_FAMILIES } from '../sync/upsert-plan.js';
 import { TTL_COLLECTIONS } from '../brain/ttl.js';
 import { MEDIA_JOB_INDEXES } from '../files/media/job-queue.js';
-import { EMBED_JOB_INDEXES } from '../brain/embed-queue.js';
+import { EMBED_JOB_INDEXES, EMBED_JOB_LIST_INDEX } from '../brain/embed-queue.js';
 import { FILE_TOMBSTONE_INDEXES, FILE_TOMBSTONE_PART } from '../files/tombstones.js';
+import { SORTABLE_FIELDS, listOrderIndexName } from '../brain/list-sort.js';
+import { TYPE_FIELD } from '../brain/ttl.js';
+import { convenienceFieldsFor } from '../brain/list-conveniences.js';
 
 /** What a failed build of an index does where it can stop something. See the module header. */
 export type SpaceIndexPolicy = 'throw' | 'report' | 'best-effort';
@@ -113,12 +116,48 @@ export interface SpaceIndex {
 const EDGE_FROM_ENTRY: SpaceIndex = { part: 'edges', keys: EDGE_FROM_INDEX.keys, options: { ...EDGE_FROM_INDEX.options }, policy: 'report', bootSafe: false };
 
 /**
- * `{ label: 1 }` on the edges (bundle-268, Q-744 design r4 §8): an edge's type is its `label`, and `{ type: 1 }` does not hold it, so the names
- * edges carry (`recordTypeNamesIn`, the schema tab's "Not defined in this space" edge labels) and the Brain's guarded label clause read one key
- * per name here instead of every edge. Not boot-safe: the build reads every edge, so on an existing collection it is the background pass's (a new
- * collection gets it at init). `report`: until it stands those reads run unhinted under their deadline, slowly and correctly.
+ * The single-field indexes a list-order compound replaced (bundle-29, Q-104), by `<part>:<field>`: each is dropped by the build once its
+ * compound is listed ({@link SpaceIndex.replaces}), and every read it served is served by the compound's prefix (`{ label: 1 }` was the
+ * edges' type names, bundle-268; `{ type: 1 }` the type filter and `total`; the others a filter or a sort of their own field). History,
+ * not a list to extend: a new list field gets its compound from {@link listOrderFieldsOf} and replaces nothing.
  */
-const EDGE_LABEL_ENTRY: SpaceIndex = { part: 'edges', keys: { label: 1 }, options: {}, policy: 'report', bootSafe: false };
+const REPLACED_BY_LIST_ORDER: Readonly<Record<string, readonly string[]>> = {
+  'entities:type': ['type_1'], 'facts:type': ['type_1'], 'edges:type': ['type_1'], 'chrono:type': ['type_1'],
+  'edges:label': ['label_1'], 'facts:tags': ['tags_1'], 'files:tags': ['tags_1'],
+  'chrono:startsAt': ['startsAt_1'], 'chrono:status': ['status_1'], 'files:updatedAt': ['updatedAt_-1'],
+};
+
+/**
+ * The fields a list page of `part` orders by or narrows by equality: every field of `SORTABLE_FIELDS` (the `sort=` of both doors), the
+ * collection's type field (`TYPE_FIELD`: `label` on the edges), and `type` and `tags` where the collection carries the list conveniences (the
+ * `type` convenience, an exact tag `filter: { tags }`). Derived, never listed: a field added to the sort list gets its index here.
+ */
+function listOrderFieldsOf(part: keyof typeof SORTABLE_FIELDS): string[] {
+  const fields = new Set<string>(SORTABLE_FIELDS[part]);
+  const kind = (Object.keys(COLLECTION_SUFFIX) as (keyof typeof COLLECTION_SUFFIX)[]).find(k => COLLECTION_SUFFIX[k] === part);
+  if (kind) fields.add(TYPE_FIELD[kind]);
+  // The conveniences' exact ones: `type` (a file has none, so on the files it answers nothing at once instead of walking every row to
+  // find that) and an exact tag.
+  if (convenienceFieldsFor(part)) { fields.add('type'); fields.add('tags'); }
+  return [...fields];
+}
+
+/**
+ * The `{ field, pos, _id }` compound of every list order and equality filter (bundle-29, Q-104). A `sort=` page orders by the field and then
+ * by landing order (`toMongoSort`), and an equality filter reads in landing order, so one compound serves both with no in-memory sort: before
+ * it every `sort=` page sorted the whole collection, which spilled to disk at 40 000 records with their vectors, and a rare exact tag read
+ * the landing order until a page matched. Named by `listOrderIndexName`, which a reader that hints one also reads. Not boot-safe: the build
+ * reads the whole collection, so on an existing one it is the background pass's. `report`: until it stands the read sorts in memory, slowly
+ * and correctly, and the single-field index it replaces stays.
+ */
+const LIST_ORDER_INDEXES: readonly SpaceIndex[] = (Object.keys(SORTABLE_FIELDS) as (keyof typeof SORTABLE_FIELDS)[]).flatMap(part =>
+  listOrderFieldsOf(part).map((field): SpaceIndex => {
+    const replaces = REPLACED_BY_LIST_ORDER[`${part}:${field}`];
+    return {
+      part, keys: { [field]: 1, pos: 1, _id: 1 }, options: { name: listOrderIndexName(field) }, policy: 'report', bootSafe: false,
+      ...(replaces ? { replaces } : {}),
+    };
+  }));
 
 /** An index every builder runs the same way: `throw` and built at every boot. */
 const plain = (part: SpacePart, keys: SpaceIndex['keys'], options: SpaceIndexOptions = {}): SpaceIndex =>
@@ -203,17 +242,13 @@ export const SPACE_INDEXES: readonly SpaceIndex[] = Object.freeze([
    * is slow and correct, said through the shared reporter and tried again; `every-position-read-is-index-served-db` holds every reader to it.
    */
   ...SEQ_CARRYING.map((part): SpaceIndex => positionIndexOf(part)),
-  plain('facts', { tags: 1 }),
+  // Every list order and equality filter, `{ field, pos, _id }` (bundle-29): they replaced `{ type: 1 }` on the four record collections (an
+  // index every list type filter and `total` read, bundle-17), the edges' `{ label: 1 }`, `{ tags: 1 }`, chrono's `{ startsAt: 1 }` and
+  // `{ status: 1 }`, and the files' `{ updatedAt: -1 }`; each serves what the single-field index served through its prefix.
+  ...LIST_ORDER_INDEXES,
   // The fork caps' indexes (`sync/upsert-plan.ts`), on the collection of EVERY family that forks. The facts one is as old as fact forks and is built at every
   // boot, as it was; the others are new on collections that may be large, so on an existing one they are the background pass's (built at init on a new one).
   ...FORKING_FAMILIES.flatMap(part => FORK_INDEXES.map((ix): SpaceIndex => ({ ...plain(part, ix.keys, declaredOptions(ix)), bootSafe: part === 'facts' }))),
-  // `{ type: 1 }` on the four record collections. MEASURED, not assumed: every list endpoint exposes a `type` filter and `total`
-  // counts with it, and `explain()` on a live instance returned COLLSCAN for `{type: …}` on facts, entities, edges and chrono.
-  // Entities looked covered by `{ name: 1, type: 1 }` and are not: `type` is not a prefix of it. Quality-neutral by construction:
-  // the same documents in the same order, only the plan changes. NOT ALL BRAIN COLLECTIONS, and two are missing for two different
-  // reasons: `files` has no `type` field (a file's kind is its path and its media handling), and `links` cannot get one (a link's
-  // kind IS its two endpoint kinds, which its unique index already covers). The four, from the map that defines them.
-  ...Object.values(COLLECTION_SUFFIX).map(part => plain(part, { type: 1 })),
   plain('entities', { name: 1, type: 1 }),
   /*
    * The edges' identity: unique over `(from, to, label, fromKind, toKind)` OVER THE ROWS WHOSE `forkOf` IS NULL OR ABSENT (Q-624: a fork edge shares its subject's
@@ -228,7 +263,6 @@ export const SPACE_INDEXES: readonly SpaceIndex[] = Object.freeze([
    * the three-field index it replaced first (`dropSupersededEdgeIdentityIndex`), or that one would keep refusing the rows this allows.
    */
   EDGE_FROM_ENTRY,
-  EDGE_LABEL_ENTRY,
   { part: 'edges', keys: EDGE_IDENTITY_INDEX.keys, options: { ...EDGE_IDENTITY_INDEX.options }, policy: 'throw', bootSafe: false, builder: 'edge-identity' },
   /*
    * The write guard of a strict functional label (`Q-439`), declared with its options in `EDGE_GUARD_INDEXES` and built through
@@ -241,8 +275,6 @@ export const SPACE_INDEXES: readonly SpaceIndex[] = Object.freeze([
   // `{ from: 1 }` above serves `from` and leaves `to` unindexed: "which entities does the graph touch" scanned
   // the inbound half. Completeness' unlinked-entity join asks it per entity; traversal per hop.
   plain('edges', { to: 1 }),
-  plain('chrono', { startsAt: 1 }),
-  plain('chrono', { status: 1 }),
   /*
    * Link records (`M-2`). The unique index is the deduplication: a link is `(from, fromKind, to, toKind)` and nothing else, so two
    * peers that notice the same connection wrote the same fact, and the second write is a duplicate rather than a fork. Both
@@ -260,8 +292,6 @@ export const SPACE_INDEXES: readonly SpaceIndex[] = Object.freeze([
   // the Review tab, which the per-type wipe deletes by.
   plain('contradictionCandidates', { status: 1, confidence: -1, detectedAt: -1 }),
   plain('contradictionCandidates', { type: 1 }),
-  plain('files', { tags: 1 }),
-  plain('files', { updatedAt: -1 }),
   // Chunk records point at their file through `parentFileId`: the chunk-grouping reads and completeness' "was this file chunked".
   plain('files', { parentFileId: 1 }),
   // The face gallery reads the LABELLED faces' ids (Q-102, `gallerySearch`). Partial: the few labelled faces and nothing else.
@@ -269,6 +299,8 @@ export const SPACE_INDEXES: readonly SpaceIndex[] = Object.freeze([
   // The media and embed job queues, polled every second per space: declared beside the queries they serve.
   ...MEDIA_JOB_INDEXES.map(keys => plain('mediaJobs', keys)),
   ...EMBED_JOB_INDEXES.map(keys => plain('embedJobs', keys)),
+  // The embed-job listing's order (bundle-29). `report`: without it the listing sorts in memory, slowly and correctly.
+  { part: 'embedJobs', keys: EMBED_JOB_LIST_INDEX, options: {}, policy: 'report', bootSafe: false },
   // The file tombstones' settle, move-marker, per-path and paged questions (bundle-30 I16, bundle-51), declared in `files/tombstones.ts`.
   ...FILE_TOMBSTONE_INDEXES.map((ix): SpaceIndex => ({
     ...plain(FILE_TOMBSTONE_PART, ix.keys, ix.options), ...('replaces' in ix ? { replaces: ix.replaces } : {}),

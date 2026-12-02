@@ -131,9 +131,20 @@ export function parseSortParam(
 }
 
 /**
- * Build the Mongo sort document for a validated spec, appending `_id` as a stable tiebreaker so
- * pagination is deterministic across a page boundary when the primary field has ties.
+ * Build the Mongo sort document for a validated spec: the field, then LANDING order (`pos`, then `_id`), all in the requested direction
+ * (bundle-29, Q-104, the owner's answer U1).
+ *
+ * Records tied on the field come back in landing order, the default order of every list, and the order stays TOTAL (`_id` last), so `skip`
+ * pages without a row drifting between pages. It is also what lets ONE index per field, `{ field, pos, _id }` ({@link listOrderIndexName},
+ * declared in `spaces/space-indexes.ts`), serve both "sort by this field" and "this field = X, in landing order" with no in-memory sort: a
+ * tie broken by `_id` alone needed a second index, and the sort over a whole collection of records with their vectors spilled to disk.
  */
 export function toMongoSort(sort: SortSpec): Record<string, 1 | -1> {
-  return { [sort.field]: sort.dir, _id: sort.dir };
+  return { [sort.field]: sort.dir, pos: sort.dir, _id: sort.dir };
 }
+
+/**
+ * The name the store gives the `{ field: 1, pos: 1, _id: 1 }` index of a list order or an equality filter: the one spelling the
+ * declaration builds and a reader that hints it names, so the two cannot drift.
+ */
+export const listOrderIndexName = (field: string): string => `${field}_1_pos_1__id_1`;

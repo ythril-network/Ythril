@@ -45,8 +45,8 @@ const MAX_ATTEMPTS = 3;
  * serves; add one only with the query that needs it.
  */
 export const MEDIA_JOB_INDEXES: Array<Record<string, 1>> = [
-  // claimNextJob: { status, $or:[claimableAfter …] } sorted by createdAt. Status leads because every query
-  // pins it to one value; createdAt last so the sort is satisfied by the index rather than in memory.
+  // claimNextJob: { status, claimableAfter } sorted by createdAt, in two passes. Status leads because every query pins it to one
+  // value; the fresh pass pins claimableAfter to null, so createdAt last satisfies its sort from the index rather than in memory.
   { status: 1, claimableAfter: 1, createdAt: 1 },
   // resetStalledJobs: { status, progressAt < cutoff }. Its prefix also serves the three `{status}` counts the
   // metric collectors take per space per scrape.
@@ -557,17 +557,15 @@ export async function claimNextJob(
 
   // The walk is `WorkSignal.claimAcross`'s: on a full scan every space is probed (authoritative), otherwise only the hinted ones
   // (on an idle queue, none); a space that threw or hung is isolated and quarantined; a claim is bounded by `CLAIM_OP_MS`. A
-  // claim is ONE pass here (the embed queue's lanes are its own).
-  return _signal.claimAcross(spaceIds, [null], async (spaceId) =>
+  // claim is TWO passes, as the embed queue's lanes are (bundle-29, Q-104): a job never tried (`claimableAfter: null`, which also matches
+  // a job written before the field existed) before one whose retry has come due. The fresh pass is one equality per index field, so the
+  // index yields the oldest with no sort; the old single `$or` over both sorted every pending job of the space in memory on every claim.
+  // The due pass reads a range of `claimableAfter`, so it sorts the jobs whose retry is due, and those alone.
+  return _signal.claimAcross(spaceIds, [false, true], async (spaceId, due) =>
     await jobCollection(spaceId).findOneAndUpdate(
       asFilter<MediaJobDoc>({
         status: 'pending',
-        // Either no backoff set, or backoff has elapsed.
-        $or: [
-          { claimableAfter: null },
-          { claimableAfter: { $exists: false } },
-          { claimableAfter: { $lte: now } as unknown as string },
-        ],
+        claimableAfter: (due ? { $ne: null, $lte: now } : null) as unknown as string,
       }),
       asUpdate<MediaJobDoc>({
         // `claimToken` identifies THIS run of THIS job. Stall recovery clears it, so a heartbeat from a
