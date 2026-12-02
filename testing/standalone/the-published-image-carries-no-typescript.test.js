@@ -34,7 +34,6 @@ const read = (p) => readFileSync(p, 'utf8');
 /** Every step of a parsed workflow, its jobs in file order. */
 const workflowSteps = (doc) => jobEntries(doc).flatMap(({ job }) => stepsOf(job));
 
-
 /** Whether the parsed workflow verifies `path` absent in a "Verify" step that precedes the release announcement (`shellOf` drops comment lines). */
 function verifiesAbsent(doc, path) {
   const steps = workflowSteps(doc);
