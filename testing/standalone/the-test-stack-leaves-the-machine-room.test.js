@@ -82,8 +82,9 @@ describe('every set of services one `docker compose up` starts leaves the machin
   });
 
   it('together, by default, each set leaves at least half the CPUs and a third of the memory to everything else', () => {
-    for (const { label, services } of sets) {
-      const { cpus, mem } = sumOf(TEST, services);
+    for (const { label, services, compose } of sets) {
+      // The set's own compose view: the test file with the overrides its command names (`-f testing/docker-compose.previous.yml`) laid over it.
+      const { cpus, mem } = sumOf(compose ?? TEST, services);
       assert.ok(cpus <= CPU_BUDGET, `${label} (${services.join(', ')}): the default CPU ceilings sum to ${cpus} of ${VM_CPUS}`);
       assert.ok(mem <= MEM_BUDGET, `${label} (${services.join(', ')}): the default memory ceilings sum to ${mem.toFixed(1)} GB of ${VM_GIB}`);
     }
@@ -115,6 +116,14 @@ describe('the derivation reads what a command starts', () => {
   });
   it('a named service brings its depends_on closure and nothing else', () => {
     assert.deepEqual(setOf(jobWith('docker compose -p x -f f.yml up -d --wait --wait-timeout 300 --no-build --pull never app')), ['app', 'db']);
+  });
+  it('a service only an override file defines is read from it, and its ceilings count', () => {
+    const job = { jobs: { j: { steps: [{ run: 'docker compose -p x -f testing/docker-compose.test.yml -f testing/docker-compose.previous.yml up -d --no-build ythril-a ythril-b wire-a wire-b' }] } } };
+    const real = startSets(TEST, job).find((s) => s.label === 'CI job j');
+    assert.deepEqual(real.services.filter((n) => n.startsWith('wire')), ['wire-a', 'wire-b']);
+    assert.ok(real.compose.services['wire-a'].mem_limit, 'the override service has no ceiling in the set\'s view');
+    assert.throws(() => startSets(TEST, { jobs: { j: { steps: [{ run: 'docker compose -f testing/docker-compose.test.yml up -d wire-a' }] } } }),
+      /wire-a, which the compose file does not define/, 'without the override file the same start is refused, as it was');
   });
   it('an option value is not a service name', () => {
     assert.deepEqual(upCommands('docker compose -p ythril-test -f t.yml --profile extra up -d --wait-timeout 300 --pull never app other'),
