@@ -872,6 +872,98 @@ jobs:
         if: failure()
         uses: ./.github/actions/dump-test-stack-logs
 
+  sync-previous:
+    name: Sync against the previous release
+    needs: [reuse, prepare]
+    # One condition for the whole suite, as Sync's.
+    if: ${{ !cancelled() && needs.reuse.outputs.full_run == '' && needs.prepare.result == 'success' }}
+    runs-on: ubuntu-latest
+    # A previous-release member (the image pinned below, B) and this build (A) with a relay in front of each: two instances and one test file.
+    timeout-minutes: 30
+    env:
+      # The release before this build, pinned by digest: the pick from the tags (`testing/sync/_previous-release-image.mjs`) is for a machine that has the tags
+      # and may pull; CI runs the same bytes every time. Bumped with each release.
+      YTHRIL_PREVIOUS_IMAGE: ghcr.io/ythril-network/ythril@sha256:acd11b626b58476ec92e1764745c11d1268a5f2730fb9be0b0359d4c2544ec27
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Tests read tags and history (the pick of the previous release reads the tags): a shallow clone fails them.
+          fetch-depth: 0
+          # Nothing here pushes: the token a checkout leaves in .git/config would be readable by every test and dependency.
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: node scripts/retry-on-registry-failure.mjs -- npm ci --workspace=server --include-workspace-root
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+
+      - name: Build server
+        # Required by the sync files that import server/dist/.
+        run: npm run build:server
+
+      - name: Download the test image
+        id: fetch-image
+        # As Sync's: the first attempt ignores its failure; the second, identical step runs only after it and fails the job if it fails too.
+        uses: actions/download-artifact@v4
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          name: ythril-test-image-${{ github.run_attempt }}
+
+      - name: Download the test image (second attempt)
+        if: steps.fetch-image.outcome == 'failure'
+        uses: actions/download-artifact@v4
+        timeout-minutes: 4
+        with:
+          name: ythril-test-image-${{ github.run_attempt }}
+
+      - name: Load the test image and pull the database and previous-release images
+        run: |
+          set -euo pipefail
+          docker compose -p ythril-test -f testing/docker-compose.test.yml config --images \
+            | grep -F mongodb-atlas-local | sort -u | xargs -n1 node scripts/retry-on-registry-failure.mjs -- docker pull --quiet &
+          pull=$!
+          docker load -i ythril-test-image.tar
+          docker image inspect ythril-test:latest > /dev/null
+          wait "$pull"
+          # The previous release's image (the digest above), pulled and tagged `ythril-previous:latest` as `npm run test:sync:previous` does.
+          node scripts/retry-on-registry-failure.mjs -- node testing/sync/_previous-release-image.mjs --tag-local
+
+      - name: Start the previous-release stack
+        # A, B (the previous release) and the two relays, each with its database: nothing else the file uses.
+        run: |
+          node testing/_init/reset-test-configs.mjs
+          # Ensure config bind-mount dirs are writable by the node user (uid 1000) inside the container
+          mkdir -p testing/sync/configs/a testing/sync/configs/b
+          chmod 777 testing/sync/configs/a testing/sync/configs/b
+          node testing/_init/start-test-stack.mjs docker compose -p ythril-test -f testing/docker-compose.test.yml -f testing/docker-compose.previous.yml up -d --wait --wait-timeout 300 \
+            --no-build ythril-a ythril-b wire-a wire-b
+          node testing/sync/setup.js a b
+
+      - name: Run the previous-release sync tests
+        run: node testing/_init/run-suite.mjs previous
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          # `test-results-<stem>-<attempt>`: the name the executed-tests gate's download pattern (`test-results-*-<attempt>`) selects.
+          name: test-results-sync-previous-${{ github.run_attempt }}
+          path: test-results/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Dump container logs on failure
+        if: failure()
+        uses: ./.github/actions/dump-test-stack-logs
+
   redteam:
     name: Red team
     needs: [reuse, prepare]
