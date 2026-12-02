@@ -54,6 +54,27 @@ CI.
    and the raw command removes it with its data (`docs/testing-guide.md`, "Running the suites"). `npm run test:down:clean` is the script
    followed by the three prunes.
 
+## The previous-release stack
+
+A file named `a-previous-release-*.test.js` runs this build against the release before it, and only on that stack: B runs
+the previous release's published image and a relay stands in front of each instance. The `sync` suite leaves these files
+out (`testing/_init/run-suite.mjs`, suite `previous`); on any other stack they find their input absent, a skip locally and a
+failure on CI.
+
+```bash
+npm run test:sync:previous
+```
+
+This takes the shared stack down, picks the image (`testing/sync/_previous-release-image.mjs`: the newest stable tag below the
+next minor of the line HEAD is on, `ghcr.io/ythril-network/ythril:<version>`; `YTHRIL_PREVIOUS_IMAGE` overrides it), pulls it
+when it is not here, starts A, B and the two relays with `testing/docker-compose.previous.yml` over the test file, sets up A
+and B, and runs the suite. Every member's address for the other is the other's relay (`ythril-wire-a`, `ythril-wire-b`), so every
+push and pull crosses one, and each relay keeps every body under `/api/sync/` for the test to read (`_wire-relay.mjs`).
+
+Memory: the base file's ceilings for A, B and their Mongos (2.5, 3, 2 and 1.6 GB) plus 128 MB per relay, about 9.4 GB. On a
+machine that books Docker memory, book it as two holds over the `ythril-test` project (8 GB and 2 GB), and 3 GB for a runner
+that runs the test file. `npm run test:down` takes it down; `npm run test:up` starts the plain stack again.
+
 ## QA policy for high-volume tests
 
 - High-volume tests are intentionally retained for regression and scalability coverage.
