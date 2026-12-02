@@ -249,7 +249,8 @@ function unitNotConvertibleText(p: SchemaViolationParamsByCode['unit_not_convert
     const c = ucumComparable(p.unit, p.usualUnit);
     if (c !== true) return c.sentence;
   } catch { /* the table could not load: the plain sentence below */ }
-  return `${p.property}@unit "${p.unit}" does not convert to ${p.usualUnit}`;
+  // The property, the record's unit and the declared unit are caller's or peer's text: quoted bounded, as the sentence above them is.
+  return `${peerText(p.property)}@unit "${peerText(p.unit)}" does not convert to ${peerText(p.usualUnit)}`;
 }
 
 /** Where a row points (`field`, and the `value` found there) and the marks only some rows carry. */

@@ -102,7 +102,7 @@ export interface UnitStampPlan { readonly spaceId: string; readonly unitStamps?:
 
 /**
  * The price of the rewrite a changed usual unit starts (Q-1002, design D4, amendment A3): {@link schemaConvertPrice}, refused in words that name
- * the records the change would rewrite; `null` when `caller` may (or the plan adds no stamp). Asked by every door a CALLER changes a usual unit
+ * the types the change would rewrite and, for a caller the rights admitted (the allowance refused it), how many records; `null` when `caller` may (or the plan adds no stamp). Asked by every door a CALLER changes a usual unit
  * through, before it writes or proposes (`every-caller-door-asks-the-unit-stamp-price.test.js`): a door that wrote the stamps unpriced would let a
  * schema right buy what the Convert act prices. A start with no caller (a layer pull, a round, the config reload, the change follower) never
  * refuses: a stamp refused there would be a silent change of meaning. Kept beside the price it asks, so it adds no module to the act's cycle.
@@ -112,9 +112,15 @@ export async function unitStampPrice(caller: SchemaConvertCaller, plan: UnitStam
   if (stamps.length === 0) return null;
   const refused = schemaConvertPrice(plan.spaceId, caller);
   if (!refused) return null;
+  const why = typeof refused.body['error'] === 'string' ? refused.body['error'] : '';
+  // A caller the RIGHTS refused (403) may not read the records: it is told the types it sent, never how many records exist. The count goes only to a caller
+  // the rights admitted and the allowance refused (429), who administers the space (review of E1, F5).
+  if (refused.status === FORBIDDEN) {
+    const types = [...new Set(stamps.map(s => peerText(s.type, { max: NAME_QUOTED })))].join(', ');
+    return { status: refused.status, body: { ...refused.body, error: `changing the usual unit rewrites ${types} records: ${why}` } };
+  }
   const counted = await countUnitStamps(plan.spaceId, stamps);
   const said = counted.map(c => `${c.counted === 'at_least' ? 'at least ' : ''}${c.records} ${peerText(c.type, { max: NAME_QUOTED })} records`).join(', ');
-  const why = typeof refused.body['error'] === 'string' ? refused.body['error'] : '';
   return { status: refused.status, body: { ...refused.body, error: `changing the usual unit rewrites ${said}: ${why}` } };
 }
 

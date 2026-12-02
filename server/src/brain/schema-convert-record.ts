@@ -252,6 +252,12 @@ function stampsAlone(steps: readonly ConversionStep[], kind: KnowledgeType, reco
   return alone;
 }
 
+/** The stamp-only change that writes each unit of a record's era (`eraOf(record)`, from `eraResolverFor`) beside its value, or `null` for a record with none. */
+function stampOfEra(era: Readonly<Record<string, string>>): RecordChange | null {
+  const units = Object.entries(era);
+  return units.length === 0 ? null : { set: Object.fromEntries(units.map(([p, unit]) => [`${p}@unit`, unit])), unset: [] };
+}
+
 /** Whether `change` is exactly what the run's unit stamps alone make of `record`: it writes units the values were stored in, and nothing else. */
 function isStampOnly(steps: readonly ConversionStep[], kind: KnowledgeType, record: ReadRecord, judge: ConditionJudge, change: RecordChange, era: EraResolver): boolean {
   if (change.type !== undefined || change.unset.length > 0) return false;
@@ -347,15 +353,21 @@ export async function convertRecordsPage(
     // One record between two turns of the event loop: a page of conditions and rewrites never holds the server's thread.
     if (i > 0) await yieldToEventLoop();
     const record = records[i]!;
-    const change = convertedRecord(run.steps, kind, record, judge, {
+    const converted = convertedRecord(run.steps, kind, record, judge, {
       unitOf: (property) => era.unitOf(record, property), ...(run.companionsBefore ? { companionsBefore: run.companionsBefore } : {}),
     });
     // Q-1002 Q5 (A5): the record as it means, which both classifications judge against.
-    const meant = meantRecord(record, era(record));
+    const eraOfRecord = era(record);
+    const meant = meantRecord(record, eraOfRecord);
     // A change the run refuses still writes the units the record's values were stored in, alone (Q5): the rest is listed unconverted.
     const listedAfterStamp = (listed: SchemaConvertOutcome): Promise<SchemaConvertOutcome> =>
       stampAloneThenList(spaceId, pair, kind, record, stampsAlone(run.steps, kind, record, judge, era), meant, ends[i], listed);
-    if ('notConvertible' in change) { out[i] = await listedAfterStamp(unconverted(change.notConvertible)); continue; }
+    if ('notConvertible' in converted) { out[i] = await listedAfterStamp(unconverted(converted.notConvertible)); continue; }
+    // A row that still has an era but whose steps change nothing (a run with no unit stamp for its type: a save with `convertRecords: {}`, a rename, a
+    // peer behind that wrote the old fingerprint after the stamp run ended) writes the units its values were stored in, as a stamp-only change: moved
+    // onto the current fingerprint without them it would read in the usual unit now (review of E1, F3).
+    const eraStamp = isEmptyChange(converted) ? stampOfEra(eraOfRecord) : null;
+    const change = eraStamp ?? converted;
     if (isEmptyChange(change)) {
       const check = classifyStored(pair.meta, kind, meant, ends[i]);
       if (check.all.length === 0) { toStamp.push({ at: i, record, check }); continue; }
@@ -372,7 +384,7 @@ export async function convertRecordsPage(
     const precheck = classifyStored(pair.meta, kind, record, patchedEnds, change, meant);
     // A change that only writes the units a record's values were stored in changes no meaning: it is guarded on the rows it introduces (Q5), so a
     // bound the record already broke in its own unit never keeps the stamp from it. Any other change is guarded on every row, as before.
-    const stampOnly = isStampOnly(run.steps, kind, record, judge, change, era);
+    const stampOnly = eraStamp !== null || isStampOnly(run.steps, kind, record, judge, change, era);
     const guarded = stampOnly ? precheck.introduced : precheck.all;
     if (guarded.length > 0) { out[i] = stampOnly ? unconverted('not_conforming', guarded, change) : await listedAfterStamp(unconverted('not_conforming', guarded, change)); continue; }
     try {
