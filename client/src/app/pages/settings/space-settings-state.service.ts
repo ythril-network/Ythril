@@ -7,6 +7,7 @@ import {
 import { TranslocoService } from '@jsverse/transloco';
 import { SpacesApi } from '../../core/spaces-api.service';
 import { isPlainObject } from '../../core/plain-object';
+import type { UnitStampNotice } from '../../core/conversion.types';
 import type { SchemaLayersView } from '../../core/schema-api.service';
 import { UnsavedEdits } from '../../core/unsaved-edits';
 import { rdfOfForm, type RdfSetting } from '../../core/rdf-names';
@@ -477,6 +478,11 @@ export class SpaceSettingsState {
    * request to the tab to open and focus the row again.
    */
   ruleRefusal = signal<RuleRefusal | null>(null);
+  /**
+   * The unit stamps the last accepted save answered that left records out of the new bounds (Q5): the Schema tab shows each under the usual
+   * unit it is about. Cleared when a space opens and before every save, so a number of an earlier save is never read as this one's.
+   */
+  unitStamps = signal<UnitStampNotice[]>([]);
 
   // ── settings tab ───────────────────────────────────────────────────────────
   stForm = { label: '', purpose: '', usageNotes: '', maxGiB: null as number | null, documentExtraction: '' as '' | 'off' | 'ocr' | 'vlm' | 'repair' | 'auto',
@@ -617,6 +623,7 @@ export class SpaceSettingsState {
     this.settingsError.set('');
     this.settingsNotice.set('');
     this.settingsSubmitted.set(false);
+    this.unitStamps.set([]);
     this.settingsSaving.set(false);
     this.settingsConflict.set(false);
     this.ruleRefusal.set(null);

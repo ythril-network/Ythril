@@ -1,4 +1,5 @@
 import type { TranslocoService } from '@jsverse/transloco';
+import { UNIT_NOT_COMPARABLE_CODE, unitNotComparableSentence } from './conversion-step-words';
 import { formatList } from './list-format';
 import { pluralText } from './plural-text';
 import { retryAfterSecondsOf } from './retry-after';
@@ -378,6 +379,11 @@ export function describeRefusal(
   }
 
   const code = nonEmpty(body?.['code']);
+  // A usual unit changed to one of another kind: the client's row for the code (shared with the schema editor's live line), never the converter's sentence.
+  if (code === UNIT_NOT_COMPARABLE_CODE) {
+    const sentence = unitNotComparableSentence(transloco, lang);
+    if (sentence) return plain(withRequestId(sentence, err));
+  }
   if (code === MFA_LOCKED_CODE && body) {
     const sentence = mfaLockedSentence(transloco, lang, body, err);
     if (sentence) return plain(sentence);

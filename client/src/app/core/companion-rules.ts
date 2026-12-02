@@ -109,6 +109,11 @@ export function comparesAs(value: unknown, unit: string, usual: string, table: U
   return ucumConvert(n, unit, usual, table);
 }
 
+/** Whether a value in `from` compares with one in `to`: the question a changed usual unit asks, in the converter's own terms (not its sentence). */
+export function unitsCompare(from: string, to: string, table: UcumTable): boolean {
+  return ucumComparable(from, to, table) === true;
+}
+
 /** A usual unit described from the table, or the `unit_unknown` row's params when the code is none. */
 export type UnitDescription =
   | { readonly ok: true; readonly code: string; readonly name?: string; readonly property?: string; readonly comparesWithOthers: boolean; readonly examples: readonly string[] }
