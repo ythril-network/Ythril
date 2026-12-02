@@ -73,7 +73,7 @@ export const SUITES = Object.freeze({
 });
 
 /** Whether `file` (a path under `spec.dir`) belongs to the suite `name`: its own `only`, or, with none, no other suite of the folder claims it. */
-export function suiteHolds(name, file) {
+function suiteHolds(name, file) {
   const spec = SUITES[name];
   const base = file.slice(spec.dir.length + 1);
   if (spec.only) return spec.only.test(base);
