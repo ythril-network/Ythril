@@ -59,6 +59,14 @@ An action runs once per pair; it re-runs only after one of the records changes. 
 
 Base path: `/api/duplicates`.
 
+Each route but the scan has an MCP tool that runs the same act, with the same parameters, rights and answers:
+`list_duplicates`, `merge_duplicate`, `dismiss_duplicate` and `reopen_duplicate`; the contradiction routes below have
+`list_contradictions`, `scan_contradictions`, `resolve_contradiction`, `dismiss_contradiction` and `reopen_contradiction`
+([MCP](16-mcp.md#available-tools)). The duplicates scan has no tool yet: it can merge entities under a space's automerge rule,
+and who may start such a merge is an open decision. A list that names a `space` the token may not read the queue of answers
+`403`, as the conflict list does. `scan_contradictions` naming a space where the token lacks `dataQuality` write scans
+nothing and answers `200` with `scannedSpaces: 0`.
+
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | `GET` | `/api/duplicates?status=open&space=<id>&limit=100&skip=0` | any token (space-scoped) | List candidates, one page. `status` = `open` (default), `dismissed`, or `all`. |
@@ -148,9 +156,9 @@ sticky dismissal — because the Review tab presents both under one vocabulary.
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | `GET` | `/api/contradictions?status=open&space=<id>&limit=100&skip=0` | any token (space-scoped) | List candidates, one page, paged exactly as duplicates are. `status` = `open` (default), `dismissed`, `resolved`, or `all`. The answer carries `nliConfigured` (boolean): whether the model-judged pass is among the ones that run here, so a client can tell an empty list from a judge that never ran (the structured pass needs no model). |
-| `POST` | `/api/contradictions/:id/dismiss` | non-read-only | Reviewed / not a real disagreement. Content-gated exactly like a duplicate dismissal. A **resolved** finding is refused `409` `{ code: "alreadyResolved", resolution }` and left as it is (its edge and mark stand); `404` when there is no such finding. Releases an unfinished resolve's claim and answers its `notes` (below). |
-| `POST` | `/api/contradictions/:id/reopen` | non-read-only | Bring a **dismissed** pair back onto the open list. `404` if it is not currently dismissed. |
-| `POST` | `/api/contradictions/:id/resolve` | non-read-only | Body `{ "resolution": "edited" \| "linked" \| "superseded" }`. Records HOW a human settled it. `superseded` also needs `"winner": "a" \| "b"` — see below. |
+| `POST` | `/api/contradictions/:id/dismiss` | `dataQuality` write; **and** `knowledge` write for a finding an unfinished resolve claimed | Reviewed / not a real disagreement. Content-gated exactly like a duplicate dismissal. A **resolved** finding is refused `409` `{ code: "alreadyResolved", resolution }` and left as it is (its edge and mark stand); `404` when there is no such finding. Releases an unfinished resolve's claim and answers its `notes` (below). |
+| `POST` | `/api/contradictions/:id/reopen` | as dismiss | Bring a **dismissed** pair back onto the open list. `404` if it is not currently dismissed. |
+| `POST` | `/api/contradictions/:id/resolve` | `dataQuality` write **and** `knowledge` write, in the pair's space | Body `{ "resolution": "edited" \| "linked" \| "superseded" }`. Records HOW a human settled it. `superseded` also needs `"winner": "a" \| "b"` — see below. |
 | `POST` | `/api/contradictions/scan?space=<id>` | `dataQuality` write + MFA | Run the sweep now, over the spaces where the token holds `dataQuality` write. Answers `{ scannedSpaces, scanned, found, judgedPairs, modelCalls, nliStalled, indexHeld, budgetExhausted, failedSpaces }`: `nliStalled: true` if it stopped because the judge was unavailable, `indexHeld` the types it kept for an index that was not ready ([below](#a-scan-that-held-a-type)), and `failedSpaces` as [below](#a-scan-that-could-not-scan-a-space). |
 
 A candidate is `{ id, spaceId, type, aId, aSummary, bId, bSummary, basis, confidence, fields?, truncated?,

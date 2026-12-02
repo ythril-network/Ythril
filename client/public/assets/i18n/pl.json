@@ -2818,7 +2818,7 @@
   "tokens.rights.plain.schema.admin": "Twój agent może także zastąpić całą mapę typów jednym wywołaniem — to jedyny sposób na usunięcie typu.",
   "tokens.rights.plain.dataQuality.none": "Twój agent nie widzi przeglądów duplikatów ani sprzeczności.",
   "tokens.rights.plain.dataQuality.read": "Twój agent widzi zgłoszone duplikaty i sprzeczności, ale ich nie rozstrzygnie.",
-  "tokens.rights.plain.dataQuality.write": "Twój agent może rozwiązywać, scalać i odrzucać to, co oznaczy przegląd, oraz sam uruchomić skanowanie.",
+  "tokens.rights.plain.dataQuality.write": "Twój agent może rozwiązywać, scalać i odrzucać to, co oznaczy przegląd, oraz sam uruchomić skanowanie; scalenie lub rozwiązanie, które zmienia wpisy lub pliki, wymaga też prawa zapisu do nich.",
   "tokens.rights.plain.dataQuality.admin": "Twój agent może także włączyć scalanie przy zapisie, więc duplikaty łączą się bez niczyjego przeglądu.",
   "nav.embedding": "Osadzanie",
   "embedding.origins.title": "Źródła, które mogą osadzić tę instancję",

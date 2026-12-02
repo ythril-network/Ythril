@@ -2818,7 +2818,7 @@
   "tokens.rights.plain.schema.admin": "Your agent can also replace the whole type map in one call, which is the only way to delete a type.",
   "tokens.rights.plain.dataQuality.none": "Your agent cannot see duplicate or contradiction reviews.",
   "tokens.rights.plain.dataQuality.read": "Your agent can see flagged duplicates and contradictions, and resolve none.",
-  "tokens.rights.plain.dataQuality.write": "Your agent can resolve, merge and dismiss what review flags, and start a scan itself.",
+  "tokens.rights.plain.dataQuality.write": "Your agent can resolve, merge and dismiss what review flags, and start a scan itself; a merge or a resolve that changes records or files also needs write on those.",
   "tokens.rights.plain.dataQuality.admin": "Your agent can also switch on merging as records are written, so duplicates are combined without anyone looking.",
   "nav.embedding": "Embedding",
   "embedding.origins.title": "Origins allowed to embed this instance",

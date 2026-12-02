@@ -63,7 +63,9 @@ Authorization: Bearer <token>
   ],
   "routes": [
     { "area": "knowledge", "method": "POST", "route": "/api/brain/recall", "needs": "read" },
-    { "area": "files", "method": "DELETE", "route": "/api/files/:spaceId", "needs": "write" }
+    { "area": "files", "method": "DELETE", "route": "/api/files/:spaceId", "needs": "write" },
+    { "area": "dataQuality", "method": "POST", "route": "/api/contradictions/:id/resolve", "needs": "write",
+      "alsoNeeds": [{ "area": "knowledge", "needs": "write", "of": "record" }] }
   ],
   "notAreaScoped": [
     { "route": "/api/spaces/:id/rename",
@@ -71,6 +73,12 @@ Authorization: Bearer <token>
   ]
 }
 ```
+
+**`alsoNeeds`** is on a route that changes a second area: a review door is priced by its queue's area (`dataQuality`),
+and resolving a contradiction or merging a duplicate also needs `knowledge: write`, resolving a file conflict
+`files: write`, in the space of the record it changes (`of: "record"`), a save's target space (`"target"`) or the space
+of an unfinished resolve it undoes (`"claim"`). A route without one has no `alsoNeeds` key. Lacking it answers `404`, as
+for a record the token cannot see.
 
 **The `networks` area** governs sharing a space with other instances, per space:
 

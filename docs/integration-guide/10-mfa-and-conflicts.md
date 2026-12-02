@@ -141,6 +141,10 @@ DELETE /api/mfa
 
 Base path: `/api/conflicts`
 
+Every route here has an MCP tool that runs the same act, with the same parameters, rights and answers: `list_conflicts`
+(`spaceId` is its `space`), `get_conflict`, `resolve_conflict`, `bulk_resolve_conflicts`, `list_link_violations`,
+`delete_link_violation` and `clear_link_violations` ([MCP](16-mcp.md#available-tools)). The seed route has none.
+
 ### List Conflicts
 
 ```http
@@ -208,8 +212,12 @@ retired per-type schema file `schemas/<space>_<kind>_<type>.json`, a conflict co
 checked way, so a conflict path that goes through a link out of the space is `400` for every action. `rename` and
 `targetSpaceId` that are not strings are `400`, before any `403`.
 
-`save-to-space` is a write of a file in the target space, so it needs `files:write` **there**, besides the data-quality
-area that lets a token resolve conflicts. Without it the answer is `403`, the same whether or not anything stands at the
+**Every resolution changes files, so it needs `files:write` in the conflict's space** as well as `dataQuality:write`, for
+every action and both kinds (`keep-both` without a `rename` and a metadata `keep-incoming` included). A conflict in a space
+where the token lacks either answers `404` "Conflict not found", as for one it cannot see, and nothing changes. The MCP
+tools `resolve_conflict` and `bulk_resolve_conflicts` ask the same.
+
+`save-to-space` is a write of a file in the target space, so it needs `files:write` **there** too. Without it the answer is `403`, the same whether or not anything stands at the
 destination, so a token that may not write in a space cannot learn what the space holds.
 
 A placement is one hard link and the removal of the copy's old name, and a crash between the two leaves the copy under
@@ -257,7 +265,8 @@ POST /api/conflicts/bulk-resolve
 Accepts the same `action`, `rename`, and `targetSpaceId` fields as single resolve, under the same rules. Applies the action to all listed conflicts.
 A `rename` shared by several ids is one destination, so the first conflict is placed there and the others are refused as occupied.
 A malformed body, a `save-to-space` target the token may not write files in, and a personal view id as the target are one `400` or `403` for the whole request;
-a refusal about one conflict is that conflict's failure, and the rest are resolved.
+a refusal about one conflict is that conflict's failure, and the rest are resolved. A conflict in a space where the token
+lacks `dataQuality:write` or `files:write` is that conflict's `{ id, error, status: 404 }`.
 
 `ids` holds at most **2 000** — the most the conflict list returns — and every entry must be a non-empty string.
 More, or anything else, is a `400` naming `ids`: each id is looked up across every space you can write, one at a
@@ -353,7 +362,8 @@ record's, so `docType: "file"` is a value a caller must expect — and for that 
 DELETE /api/conflicts/link-violations/:id
 ```
 
-**Response** `204` when dismissed, `404` when not found.
+**Response** `204` when dismissed, `404` when not found. The MCP tool `delete_link_violation` answers the `204` as
+`{ "dismissed": 1 }`, since a tool's answer always carries a body.
 
 ---
 

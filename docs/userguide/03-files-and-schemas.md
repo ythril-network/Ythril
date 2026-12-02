@@ -267,8 +267,9 @@ Every conflict about a file's copy ends in one of the four options in the first 
 **Keep both with a new name, and Move to space, never replace anything.** If a file, a folder or a file waiting for its content already
 has the name you chose (in the other space, for Move to space), the answer is that something already stands there: nothing is moved,
 the conflict stays open, and you can choose another name or space and try again. A new name that goes through a file
-(`notes.txt/old.txt`) or leaves the space is refused too. Moving into another space needs permission to write files in that space, not only to
-resolve conflicts, and the target must be a real space, not a personal view (a view never writes). When the incoming copy is already gone (an earlier attempt placed it
+(`notes.txt/old.txt`) or leaves the space is refused too. Every option changes files, so resolving a conflict needs permission to write files in
+its space as well as to resolve conflicts; without it the conflict is reported as not found and nothing changes. Moving into another space needs
+permission to write files in that space too, and the target must be a real space, not a personal view (a view never writes). When the incoming copy is already gone (an earlier attempt placed it
 and could not close the conflict), or the new name is the copy's own, there is nothing to place: the conflict closes and the page says that nothing
 was moved.
 

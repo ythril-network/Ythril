@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 | `POST /api/brain/spaces/:spaceId/reindex` with a PAT and MFA on asks `X-TOTP-Code` (`403 MFA_REQUIRED`); MCP `space_reindex` and `space_reembed` refuse that PAT `403` | Send the code from scripts; MCP cannot send it |
 | A peer token gets `403 peer_door` but on `/api/sync/*`, `GET`/`POST /api/files/:spaceId`, `POST /api/notify` | Use an operator token |
 | `peerInstanceId` on `POST /api/tokens` needs an instance admin | Mint as one, or join |
+| A contradiction resolve or a duplicate merge without `knowledge: write`, a conflict resolve without `files: write`, in the record's space, answers `404` | Grant that write where the token reviews |
 | A space administrator's token list, mint, edit, rotate and revoke cover only the spaces it administers; other data access no longer widens them (`403`) | Grant `spaceAdmin` for each space it must manage |
 | A token holding the space-admin floor without instance admin can no longer edit, rotate or revoke instance-admin, space-creating or peer tokens; it still lists them | Use an instance-admin token for those |
 | A token with four admin data rungs and no space administration, minted since 5.0, stays without it after a restart; one already promoted keeps what it has | Remove `spaceAdmin` from a token that should not have it |
@@ -129,6 +130,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **RDF:** a base that starts another space's base, or is started by it, is refused at the save with `409 rdf_base_nested`, as an equal one is with `rdf_base_shared`.
 - **Metrics:** `ythril_rdf_index_reads_total{source}` (index or records read) and `ythril_rdf_index_rebuilds_total{reason,outcome}`.
 - **MCP:** a tool may declare an `outputSchema` in `tools/list`; `export_rdf`, `space_schema_rdf` and `sparql_query` do.
+- **MCP:** the conflict queue is on MCP: `list_conflicts`, `get_conflict`, `resolve_conflict`, `bulk_resolve_conflicts`, `list_link_violations`, `delete_link_violation` and `clear_link_violations`, answering as their routes do.
+- **MCP:** the duplicate queue is on MCP: `list_duplicates`, `merge_duplicate`, `dismiss_duplicate` and `reopen_duplicate`, answering as their routes do; the scan stays on REST for now.
+- **MCP:** the contradiction queue is on MCP: `list_contradictions`, `scan_contradictions`, `resolve_contradiction`, `dismiss_contradiction` and `reopen_contradiction`, answering as their routes do.
 - **Server:** a path under `/ld/` that is no address answers `404` with a problem body naming the export, instead of the web app.
 - **Testing:** `node scripts/test-failure-rates.mjs` prints each test's failures over the runs that ran it from the recorded runs, and exits 1 naming each test that failed on a commit that also passed; 2 when the records hold no result per test.
 - **Testing:** `node scripts/test-failure-rates.mjs --list never-failed,together` also prints the slowest tenth of the test files with no recorded failure and the tests that only ever failed together; 2 when the per-file times cannot be read.
@@ -136,6 +140,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Data quality:** the duplicate and contradiction lists answer `403` for a named `space` the token cannot read, as the conflict list does; contradiction summaries and a metadata conflict's current row show only with read on knowledge or files.
+- **Data quality:** a body the conflict, duplicate or contradiction routes refuse names its field first (`ids: ids must be a non-empty array`).
 - **Conflicts:** `GET /api/conflicts` answers `total`, every unresolved conflict the caller reads, and takes `limit` from 0 to 2000; the conflicts badge shows that total, also past 2 000.
 - **Spaces:** the spaces list, a space's stats and a folder listing answer faster on large spaces; the list's file usage may be up to 30 s old.
 - **Import:** an upload to the space import, RDF import or schema-from-RDF door silent for a minute, or under 16 KiB/s over one, is refused `408`; its caller then gets `429` with `Retry-After` for a minute.
