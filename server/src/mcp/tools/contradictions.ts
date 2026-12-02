@@ -13,46 +13,25 @@
  *
  * ## The parts a translator forgets
  *
- *  - The caller carries the token's rights, id and label into the act ({@link contradictionCallerOf}): the label is `resolvedBy`, both reach the
+ *  - The caller carries the token's rights, id and label into the act (`reviewCallerOf`, `review-tool.ts`, shared by every review tool): the label is `resolvedBy`, both reach the
  *    webhooks of what a resolve writes.
  *  - `scan_contradictions` spends a model over whole spaces: `heavy`, and a personal token on an instance that asks a second factor is refused in
  *    the one step-up sentence (`mfaStepUpRefusalFor`), before any work, as the route asks for the code.
- *  - MCP has no header for `Retry-After`: the wait the act answers is said in the refusal's text.
+ *  - MCP has no header for `Retry-After`: the wait the act answers is said in the refusal's text (`reviewResultOf`).
  *  - A store failure the act throws is thrown on, never caught into a text: the dispatcher answers it in its one place.
  */
 import type { ToolContext, ToolHandler, ToolResult, ToolSchemas } from './types.js';
 import {
   listContradictionsAct, scanContradictionsAct, resolveContradictionAct, dismissContradictionAct, reopenContradictionAct,
 } from '../../review/contradiction-acts.js';
-import { MAX_REVIEW_ID_LENGTH, type ReviewAnswer, type ReviewCaller } from '../../review/review-answer.js';
+import { MAX_REVIEW_ID_LENGTH } from '../../review/review-answer.js';
 import { mfaStepUpRefusalFor } from '../../auth/mfa-asked.js';
-import { TOOL_REFUSAL_STATUSES, ToolRefusal, toolRefusalOfAct } from '../../util/errors.js';
+import { ToolRefusal } from '../../util/errors.js';
+import { reviewCallerOf, reviewResultOf } from './review-tool.js';
 
 /** The page a list may ask for: the bounds `GET /api/contradictions` holds (`pageMemberList`'s `maxLimit`). */
 const MAX_LIST_LIMIT = 500;
 const DEFAULT_LIST_LIMIT = 100;
-
-/** The caller an act is given: this call's rights matrix and the token's id and label, as the dispatcher recorded them. */
-export function contradictionCallerOf(ctx: ToolContext): ReviewCaller {
-  return { rights: ctx.rights, tokenId: ctx.actor?.tokenId, tokenLabel: ctx.actor?.tokenLabel };
-}
-
-/** The refusal an act's non-2xx answer is: its status and sentence, its code named in the text, and the wait it asks for said in words. */
-function refusalOf(answer: ReviewAnswer): ToolRefusal | Error {
-  const body = (answer.body ?? {}) as Record<string, unknown>;
-  const error = typeof body['error'] === 'string' ? body['error'] : `the request was refused (${answer.status})`;
-  const wait = answer.headers?.['Retry-After'];
-  const sentence = wait === undefined ? error : `${error} (retry after ${wait} seconds)`;
-  if (!(TOOL_REFUSAL_STATUSES as readonly number[]).includes(answer.status)) return new Error(`${sentence} (${answer.status})`);
-  return toolRefusalOfAct(answer.status as ToolRefusal['status'], sentence, body);
-}
-
-/** An act's answer as the tool's result: a 2xx body as text and structured content, anything else thrown as the refusal. */
-function resultOf(answer: ReviewAnswer): ToolResult {
-  if (answer.status < 200 || answer.status >= 300) throw refusalOf(answer);
-  const body = (answer.body ?? {}) as Record<string, unknown>;
-  return { content: [{ type: 'text' as const, text: JSON.stringify(body) }], structuredContent: body };
-}
 
 const ID_PROPERTY = {
   type: 'string', minLength: 1, maxLength: MAX_REVIEW_ID_LENGTH,
@@ -79,14 +58,15 @@ export const list_contradictionsTool: ToolHandler = {
     type: 'object',
     properties: {
       space: spaceProperty(s, 'Only this space\'s queue. Omit for every space you may read the queue of.'),
-      status: { type: 'string', enum: [...STATUSES], description: 'Which candidates: open (default), dismissed, resolved or all.' },
-      limit: { type: 'integer', minimum: 1, maximum: MAX_LIST_LIMIT, description: `Candidates to return (default ${DEFAULT_LIST_LIMIT}, ${MAX_LIST_LIMIT} at most).` },
-      skip: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: 'Candidates to skip before the page: how you reach past the first page when `total` says there are more.' },
+      // No JSON Schema enum or bounds: the act refuses a value outside them in the route's own sentence, on both doors.
+      status: { type: 'string', description: `Which candidates: ${STATUSES.join(', ')} (default open).` },
+      limit: { type: 'integer', description: `Candidates to return, 1 to ${MAX_LIST_LIMIT} (default ${DEFAULT_LIST_LIMIT}).` },
+      skip: { type: 'integer', description: 'Candidates to skip before the page, at least 0: how you reach past the first page when `total` says there are more.' },
     },
     additionalProperties: false,
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    return resultOf(await listContradictionsAct(contradictionCallerOf(ctx), {
+    return reviewResultOf(await listContradictionsAct(reviewCallerOf(ctx), {
       space: ctx.args['space'] as string | undefined, status: ctx.args['status'], limit: ctx.args['limit'], skip: ctx.args['skip'],
     }));
   },
@@ -110,7 +90,7 @@ export const scan_contradictionsTool: ToolHandler = {
     // The second factor, answered honestly and first: the route asks a personal token for its code and this door has no channel for one.
     const stepUp = mfaStepUpRefusalFor(ctx.callerRecord, 'Scanning for contradictions', { route: 'POST /api/contradictions/scan' });
     if (stepUp) throw new ToolRefusal(403, stepUp);
-    return resultOf(await scanContradictionsAct(contradictionCallerOf(ctx), { space: ctx.args['space'] as string | undefined }));
+    return reviewResultOf(await scanContradictionsAct(reviewCallerOf(ctx), { space: ctx.args['space'] as string | undefined }));
   },
 };
 
@@ -123,8 +103,10 @@ export const resolve_contradictionTool: ToolHandler = {
     + 'needs `dataQuality: write` AND `knowledge: write` in the pair\'s space: otherwise the candidate is not found (404), as for an unknown id. A link the space\'s rules '
     + 'refuse does not undo the judgement: the answer says `linkRefused`. A store failure part-way is a 503 that says what was written. Same as `POST /api/contradictions/:id/resolve`.',
   mutating: true,
-  // The act judges these with the sentences its REST twin answers; a wrong value is refused in them on both doors.
-  argumentsJudgedByTheAct: ['resolution', 'winner'],
+  // The act judges `winner` with the sentence its REST twin answers (it depends on `resolution`). `resolution` is required on both doors, so
+  // the dispatcher checks it: a judged argument is left out of the copy the dispatcher validates, and a required one would then be missing
+  // from every call (an-argument-the-act-judges-is-not-required).
+  argumentsJudgedByTheAct: ['winner'],
   inputSchema: () => ({
     type: 'object',
     properties: {
@@ -136,7 +118,7 @@ export const resolve_contradictionTool: ToolHandler = {
     additionalProperties: false,
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    return resultOf(await resolveContradictionAct(contradictionCallerOf(ctx), {
+    return reviewResultOf(await resolveContradictionAct(reviewCallerOf(ctx), {
       id: ctx.args['id'] as string, resolution: ctx.args['resolution'] as never, winner: ctx.args['winner'] as never,
     }));
   },
@@ -151,7 +133,7 @@ export const dismiss_contradictionTool: ToolHandler = {
   mutating: true,
   inputSchema: () => ({ type: 'object', properties: { id: ID_PROPERTY }, required: ['id'], additionalProperties: false }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    return resultOf(await dismissContradictionAct(contradictionCallerOf(ctx), { id: ctx.args['id'] as string }));
+    return reviewResultOf(await dismissContradictionAct(reviewCallerOf(ctx), { id: ctx.args['id'] as string }));
   },
 };
 
@@ -163,6 +145,6 @@ export const reopen_contradictionTool: ToolHandler = {
   mutating: true,
   inputSchema: () => ({ type: 'object', properties: { id: ID_PROPERTY }, required: ['id'], additionalProperties: false }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    return resultOf(await reopenContradictionAct(contradictionCallerOf(ctx), { id: ctx.args['id'] as string }));
+    return reviewResultOf(await reopenContradictionAct(reviewCallerOf(ctx), { id: ctx.args['id'] as string }));
   },
 };

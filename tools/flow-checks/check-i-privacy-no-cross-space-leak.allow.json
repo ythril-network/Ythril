@@ -1,1 +1,6 @@
-[]
+[
+  { "id": "tool list_conflicts", "reason": "priced by act: listConflictsAct asks dataQuality read in the named space (403 otherwise) or walks only the spaces the token may read the queue of; an iterating act cannot carry a TOOL_RIGHTS row (mcp-tool-rights ITERATES_IN_HANDLER asserts the call)", "reviewBy": "2027-06-01" },
+  { "id": "tool list_duplicates", "reason": "priced by act: listDuplicatesAct asks dataQuality read in the named space (403 otherwise) or walks only the spaces the token may read the queue of; an iterating act cannot carry a TOOL_RIGHTS row (mcp-tool-rights ITERATES_IN_HANDLER asserts the call)", "reviewBy": "2027-06-01" },
+  { "id": "tool list_contradictions", "reason": "priced by act: listContradictionsAct asks dataQuality read in the named space (403 otherwise) or walks only the spaces the token may read the queue of, and shows the summaries only with knowledge read; an iterating act cannot carry a TOOL_RIGHTS row", "reviewBy": "2027-06-01" },
+  { "id": "tool scan_contradictions", "reason": "priced by act: scanContradictionsAct scans only the spaces where the token holds dataQuality write, a named one included (none otherwise: scannedSpaces 0); an iterating act cannot carry a TOOL_RIGHTS row", "reviewBy": "2027-06-01" }
+]

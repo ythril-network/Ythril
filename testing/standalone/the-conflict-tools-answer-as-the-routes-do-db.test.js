@@ -47,8 +47,8 @@ const NAMES = {
   listViolations: 'list_link_violations', deleteViolation: 'delete_link_violation', clearViolations: 'clear_link_violations',
 };
 
-/** The act doors, the tools by name, the refusal class and the tools module (for the export beside the tools): set by `before`. */
-let acts, tools, ToolRefusal, module_;
+/** The act doors, the tools by name and the refusal class: set by `before`. */
+let acts, tools, ToolRefusal;
 
 /** The rights a token holds: `{ [space]: { area: rung } }`. */
 const rights = (perSpace) => acts.conflicts.rightsFor(perSpace);
@@ -94,7 +94,6 @@ describe('the conflict tools answer what the routes answer, from the same acts (
       assert.ok(tool, `conflicts.ts exports no ${name}Tool`);
       return [name, tool];
     }));
-    module_ = module;
     ({ ToolRefusal } = await import('../../server/dist/util/errors.js'));
   });
   after(async () => { await acts?.close(); });
@@ -357,9 +356,11 @@ describe('the conflict tools answer what the routes answer, from the same acts (
   });
 
   describe('the parts a hand-written tool forgets', () => {
-    it('hands the act a caller carrying the token\'s id and label from the context, and its rights', () => {
+    it('hands the act a caller carrying the token\'s id and label from the context, and its rights', async () => {
       const r = WRITER();
-      assert.deepEqual(module_.reviewCallerOfTool(contextOf(tools['resolve_conflict'], {}, r)), { rights: r, tokenId: TOKEN_ID, tokenLabel: TOKEN_LABEL });
+      // The caller builder every review tool shares (review-tool.ts, bundle-20 slice 5).
+      const { reviewCallerOf } = await import('../../server/dist/mcp/tools/review-tool.js');
+      assert.deepEqual(reviewCallerOf(contextOf(tools['resolve_conflict'], {}, r)), { rights: r, tokenId: TOKEN_ID, tokenLabel: TOKEN_LABEL });
     });
 
     it('answers a call of a connection without a rights matrix as a token that holds nothing: 200 with nothing, or the 404', async () => {

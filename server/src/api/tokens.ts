@@ -104,7 +104,9 @@ tokensRouter.get('/rights-catalog', globalRateLimit, requireAuth, (_req, res) =>
     // administering that space. Published here for the same reason `routes` is — this is the description that
     // cannot be wrong, because `requires` is computed from `SPACE_AREAS` rather than restated.
     derivedRungs: DERIVED_RUNGS,
-    routes: ROUTE_RIGHTS.map(r => ({ area: r.area, method: r.method, route: r.route, needs: r.needs })),
+    // `alsoNeeds` (Q-364): a review door that changes another area asks that area's rung too, in the record's space (`of: 'record'`), a
+    // save's target (`'target'`) or where a claim it undoes was written (`'claim'`). Sent where a row has one, so the grid can say it.
+    routes: ROUTE_RIGHTS.map(r => ({ area: r.area, method: r.method, route: r.route, needs: r.needs, ...(r.alsoNeeds ? { alsoNeeds: r.alsoNeeds } : {}) })),
     // Space-scoped routes governed by NO area, each with the reason. Same argument as `routes` and
     // `derivedRungs`: a route absent from `routes` was indistinguishable to a caller from one we forgot to
     // classify, so "the matrix does not govern renaming a space" was a fact only the server source held. Four

@@ -61,6 +61,12 @@ const PEER_REFUSED_TOOLS: ReadonlyMap<string, string> = new Map([
   ['write_file', 'stores a file as this instance\'s own upload, and this token is bound to a peer (a sync credential), which delivers files through the sync door only'],
   // bundle-255: the client file change feed lists deleted paths for the feed window; a peer reads deletions as file tombstones on its own protocol.
   ['file_changes', 'is the client file change feed, and this token is bound to a peer (a sync credential), which reads deletions as file tombstones through the sync door'],
+  // bundle-20 M3: the review queues are this instance's own judgements of what sync and the scanners found; a peer's token reviews nothing here.
+  ...[
+    'list_conflicts', 'get_conflict', 'resolve_conflict', 'bulk_resolve_conflicts', 'list_link_violations', 'delete_link_violation', 'clear_link_violations',
+    'list_duplicates', 'merge_duplicate', 'dismiss_duplicate', 'reopen_duplicate',
+    'list_contradictions', 'scan_contradictions', 'resolve_contradiction', 'dismiss_contradiction', 'reopen_contradiction',
+  ].map((tool): [string, string] => [tool, 'reads or changes this instance\'s own review queue, and this token is bound to a peer (a sync credential), which reviews nothing on this instance']),
 ]);
 
 /**

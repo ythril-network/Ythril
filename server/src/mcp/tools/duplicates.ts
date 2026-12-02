@@ -18,44 +18,11 @@
  *
  * The duplicates scan (`POST /api/duplicates/scan`) has no tool: it waits on decision D-95 (a scan can automerge entities without knowledge write).
  */
-import { z } from 'zod';
 import type { ToolHandler, ToolContext, ToolResult } from './types.js';
 import {
   listDuplicatesAct, mergeDuplicateAct, dismissDuplicateAct, reopenDuplicateAct, ListDuplicatesParams, DuplicateIdParams,
 } from '../../review/duplicate-acts.js';
-import { type ReviewCaller, type ReviewAnswer, HTTP } from '../../review/review-answer.js';
-import { toolRefusalOfAct, TOOL_REFUSAL_STATUSES, type ToolRefusal } from '../../util/errors.js';
-
-/** The calling token as an act is given it: its rights, and the id and label a write carries to its webhooks (the caller's, never an argument's). */
-const callerOf = (ctx: ToolContext): ReviewCaller => ({ rights: ctx.rights, tokenId: ctx.actor?.tokenId, tokenLabel: ctx.actor?.tokenLabel });
-
-const isRefusalStatus = (status: number): status is ToolRefusal['status'] => (TOOL_REFUSAL_STATUSES as readonly number[]).includes(status);
-
-/**
- * An act's answer as a tool result: the body in `content` and in `structuredContent`, or the refusal REST answers with the same status and sentence.
- * An answer this door cannot say (a status outside the refusal statuses, a success with no body) is thrown as a plain error, never narrowed to a
- * refusal it was not.
- */
-function resultOf(a: ReviewAnswer): ToolResult {
-  const body = a.body;
-  const isBody = typeof body === 'object' && body !== null && !Array.isArray(body);
-  if (a.status >= HTTP.BAD_REQUEST) {
-    if (!isRefusalStatus(a.status) || !isBody || typeof (body as Record<string, unknown>)['error'] !== 'string') {
-      throw new Error(`a duplicate act answered ${a.status}, which this tool cannot say as a refusal: ${JSON.stringify(body)}`);
-    }
-    throw toolRefusalOfAct(a.status, (body as { error: string }).error, body as Record<string, unknown>);
-  }
-  if (!isBody) throw new Error(`a duplicate act answered ${a.status} with no body this tool can say`);
-  return { content: [{ type: 'text' as const, text: JSON.stringify(body) }], structuredContent: { ...(body as Record<string, unknown>) } };
-}
-
-/** A parameter's JSON Schema, written by zod's converter from the schema the act parses with, so the tool and the route state one set of bounds. */
-function parameterOf(schema: z.ZodType, name: string, description: string): Record<string, unknown> {
-  const { properties } = z.toJSONSchema(schema, { io: 'input' }) as { properties?: Record<string, Record<string, unknown>> };
-  const shape = properties?.[name];
-  if (!shape) throw new Error(`the act's schema declares no '${name}' to build the tool's parameter from`);
-  return { ...shape, description };
-}
+import { reviewCallerOf, reviewResultOf, parameterOf } from './review-tool.js';
 
 const ID_PARAMETER = parameterOf(DuplicateIdParams, 'id',
   'The candidate pair\'s id: the `id` of a `list_duplicates` row.');
@@ -82,13 +49,14 @@ export const list_duplicatesTool: ToolHandler = {
     properties: {
       status: { type: 'string', description: 'Which pairs: `open` (the default), `dismissed` or `all`.' },
       space: parameterOf(ListDuplicatesParams, 'space', 'Only the pairs of this space. Omit it to list every space you may read the duplicate queue of.'),
-      limit: { type: 'integer', minimum: 1, description: 'Rows to return (100 by default, 500 at most; more is refused, not served smaller).' },
-      skip: { type: 'integer', minimum: 0, description: 'Rows to skip before the page, highest score first: how you reach past the first page when `total` says there are more.' },
+      // No JSON Schema bounds: the act refuses a page outside its bounds in the route's own sentence, on both doors.
+      limit: { type: 'integer', description: 'Rows to return, 1 to 500 (100 by default; more is refused, not served smaller).' },
+      skip: { type: 'integer', description: 'Rows to skip before the page, at least 0, highest score first: how you reach past the first page when `total` says there are more.' },
     },
     additionalProperties: false,
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    return resultOf(await listDuplicatesAct(callerOf(ctx), {
+    return reviewResultOf(await listDuplicatesAct(reviewCallerOf(ctx), {
       status: ctx.args['status'], space: ctx.args['space'] as string | undefined, limit: ctx.args['limit'], skip: ctx.args['skip'],
     }));
   },
@@ -104,7 +72,7 @@ export const merge_duplicateTool: ToolHandler = {
   mutating: true,
   inputSchema: idOnly,
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    return resultOf(await mergeDuplicateAct(callerOf(ctx), { id: ctx.args['id'] as string }));
+    return reviewResultOf(await mergeDuplicateAct(reviewCallerOf(ctx), { id: ctx.args['id'] as string }));
   },
 };
 
@@ -116,7 +84,7 @@ export const dismiss_duplicateTool: ToolHandler = {
   mutating: true,
   inputSchema: idOnly,
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    return resultOf(await dismissDuplicateAct(callerOf(ctx), { id: ctx.args['id'] as string }));
+    return reviewResultOf(await dismissDuplicateAct(reviewCallerOf(ctx), { id: ctx.args['id'] as string }));
   },
 };
 
@@ -127,6 +95,6 @@ export const reopen_duplicateTool: ToolHandler = {
   mutating: true,
   inputSchema: idOnly,
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    return resultOf(await reopenDuplicateAct(callerOf(ctx), { id: ctx.args['id'] as string }));
+    return reviewResultOf(await reopenDuplicateAct(reviewCallerOf(ctx), { id: ctx.args['id'] as string }));
   },
 };
