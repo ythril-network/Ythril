@@ -578,7 +578,19 @@ async function updateRun(spaceId: string, generation: number, update: Record<str
   return done.matchedCount === 1;
 }
 
-/** The peers a first sync asks: the distinct members of every network holding the space, other than this instance, that it pulls from. */
+/**
+ * Count the records of a page that a restart in place overtook: a second start joined the run while the page was converted, so the write of its
+ * cursor and counts (matching the old generation only) found the document moved. The page's records are written, and a restart keeps the counts it
+ * found, so they are added to the run of the same start (`startedAt`, which only a new run changes), whatever its generation. Without it the run
+ * completed over nothing left to convert and said it had rewritten nothing for records it stamped. The cursor and the lease are not touched: they
+ * belong to the generation the restart began.
+ */
+async function countMovedPage(spaceId: string, startedAt: string, inc: Record<string, number>): Promise<void> {
+  if (Object.keys(inc).length === 0) return;
+  await runs(spaceId).updateOne(asFilter<SchemaConvertRunDoc>({ _id: RUN_ID, startedAt }), asUpdate<SchemaConvertRunDoc>({ $inc: inc }));
+}
+
+/** The peers a first sync asks:the distinct members of every network holding the space, other than this instance, that it pulls from. */
 function peersToAsk(spaceId: string): string[] {
   const cfg = getConfig();
   const peers = new Set<string>();
@@ -713,6 +725,7 @@ async function pass(spaceId: string, held: SchemaConvertRunDoc, deps: SchemaConv
       const cursor = page.end || page.last === undefined ? null : { kind: target.kind, type: target.type, afterId: page.last };
       // The cursor, the counts and the lease in one write: a sweep that is making progress is never one a tick may take.
       if (!await updateRun(spaceId, run.generation, { $set: { cursor, types, sweepLeaseAt: Date.now() }, $unset: { retryAt: '' }, ...(Object.keys(inc).length > 0 ? { $inc: inc } : {}) })) {
+        await countMovedPage(spaceId, run.startedAt, inc);
         return await readRun(spaceId);
       }
       await deps.afterPage?.({ kind: target.kind, type: target.type, rows: page.rows.length });
