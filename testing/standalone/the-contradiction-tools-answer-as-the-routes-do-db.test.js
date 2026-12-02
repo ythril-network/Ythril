@@ -124,7 +124,7 @@ describe('the contradiction tools answer as the routes do (Q-1042)', { skip }, (
   describe('what the tools declare', () => {
     it('five tools, named for the queue; every write tool is mutating, the scan is heavy, none is admin-only', () => {
       const schemas = { requiredSpace: { type: 'string' }, optionalSpace: { type: 'string' } };
-      const rows = Object.fromEntries(Object.values(tools).filter(t => t.name).map(t => [t.name, {
+      const rows = Object.fromEntries([tools.list, tools.scan, tools.resolve, tools.dismiss, tools.reopen].map(t => [t.name, {
         mutating: t.mutating === true, heavy: t.heavy === true, admin: t.admin === true || t.spaceAdmin === true, spaceRequired: t.spaceRequired === true,
         properties: Object.keys(t.inputSchema(schemas).properties).sort(), required: [...(t.inputSchema(schemas).required ?? [])].sort(),
       }]));
