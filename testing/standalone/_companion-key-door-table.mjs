@@ -3,7 +3,7 @@
  * `every-properties-writer-validates-companions.test.js` holds both ways against the doors the route table and the tool registry derive.
  *
  * - `DOORS`: a door a companion-key test drives itself, by the name of its request builder (`_companion-key-doors.mjs` `BUILDERS`, or a
- *   case of `a-companion-key-is-stored-in-canonical-case-on-every-door-db.test.js` for the merges and of the refusal test for the push).
+ *   case of `a-companion-key-is-stored-in-canonical-case-on-every-door-db.test.js` for the merges and of the refusal tests, `a-companion-key-is-refused-alike-on-every-door-{rest,mcp}-db.test.js`, for the push).
  * - `RIDES`: a door covered through another door's writer, with the door it rides and why that writer is the same.
  *
  * A derived door absent from both fails; a row matching no derived door fails as stale. Pure: imports no database harness, so the pure gate

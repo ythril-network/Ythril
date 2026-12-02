@@ -9,7 +9,7 @@
  * (where these keys used to be refused as undeclared), and read back through `filter` on both doors (the tool and its REST door): the
  * stored properties are exactly what was sent, and the two records agree.
  *
- * The B1 and B2 cases per door are in `a-companion-key-is-refused-alike-on-every-door-db.test.js` and
+ * The B1 and B2 cases per door are in `a-companion-key-is-refused-alike-on-every-door-rest-db.test.js` and its `-mcp-` twin, and in
  * `a-companion-key-is-stored-in-canonical-case-on-every-door-db.test.js`, over the builders `_companion-key-door-table.mjs` names; here
  * every name in that table is held to a builder or a case that exists.
  *

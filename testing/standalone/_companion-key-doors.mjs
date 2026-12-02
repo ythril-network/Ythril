@@ -16,11 +16,11 @@
 import { randomUUID } from 'node:crypto';
 import { build } from './_push-door.mjs';
 import { openUndeclaredKeyDoors } from './_undeclared-key-doors.mjs';
+import { MODES, KINDS } from './_companion-key-refusal-cases.mjs';
 
-/** The three modes, and the one space each lives in. */
-export const MODES = Object.freeze(['strict', 'warn', 'off']);
+/** The three modes, and the one space each lives in; the modes and kinds are written once, in the pure module the shard gate reads. */
+export { MODES, KINDS };
 export const spaceOf = (mode) => `cmpkeys${mode}`;
-export const KINDS = Object.freeze(['entity', 'fact', 'edge', 'chrono']);
 export const SEGMENT = Object.freeze({ entity: 'entities', fact: 'facts', chrono: 'chrono', edge: 'edges' });
 export const COLLECTION = Object.freeze({ entity: 'entities', edge: 'edges', fact: 'facts', chrono: 'chrono' });
 /** The marking type (or edge label) per kind, and an open entity type the edge ends use. */
