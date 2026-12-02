@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { voteOnSchemaEditIfNetworked, unitStampsOfOwnTypeEdit, type WriteCaller } from '../spaces/meta-update.js';
 import { unitStampPrice } from '../spaces/unit-stamp-price.js';
-import { countUnitStamps } from '../spaces/unit-stamp-count.js';
+import { countUnitStamps, unitStampAnswer } from '../spaces/unit-stamp-count.js';
 import { commitOwnMetaEdit, withType, withoutType } from '../spaces/effective-meta.js';
 import { recordRenames } from '@ythril-network/schema/internal';
 import { restartSchemaConvertInTurn, useSchemaConvertRuns } from '../sync/governance.js';
@@ -485,7 +485,7 @@ spacesRouter.put('/:id/schema', globalRateLimit, requireSpaceAuthMfaScoped('id')
     before: { typeSchemas: previousTypeSchemas ?? {} },
     after: { typeSchemas: updated.meta?.typeSchemas ?? {} },
   };
-  res.json({ space: spaceForWire(updated), ...(unitStamps.length > 0 ? { convert: { unitStamps } } : {}) });
+  res.json({ space: spaceForWire(updated), ...unitStampAnswer(unitStamps) });
 });
 
 // GET /api/spaces/:id/meta — read the meta block with derived stats
@@ -654,7 +654,7 @@ spacesRouter.put('/:id/meta/typeSchemas/:knowledgeType/:typeName', globalRateLim
     after: { typeSchemas: updated.meta?.typeSchemas ?? {} },
   };
 
-  res.json({ knowledgeType: kt, typeName, schema: parsed.schema, ...(unitStamps.length > 0 ? { convert: { unitStamps } } : {}) });
+  res.json({ knowledgeType: kt, typeName, schema: parsed.schema, ...unitStampAnswer(unitStamps) });
 });
 
 // DELETE /api/spaces/:id/meta/typeSchemas/:knowledgeType/:typeName — remove a single type definition

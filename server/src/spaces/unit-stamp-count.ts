@@ -12,6 +12,7 @@
  * A leaf over the store helpers: the planner imports it, so it imports nothing of the conversion run.
  */
 import type { ConversionStep, ConversionMeta } from '@ythril-network/schema/internal';
+import { ucumConvert } from '@ythril-network/schema';
 import type { KnowledgeType } from '../config/types.js';
 import { COLLECTION_SUFFIX } from '../config/types-knowledge.js';
 import { col, asFilter } from '../db/mongo.js';
@@ -29,10 +30,18 @@ export interface UnitStampNotice {
   property: string;
   from: string;
   to: string;
+  /** The new declaration's bounds, in `to` (Q5): what the count of records a stamp leaves out of bounds reads. Never in an answer. */
+  bounds?: { minimum?: number; maximum?: number };
 }
 
-/** {@link UnitStampNotice} with the records it keeps on this instance: `all` counted, or `at_least` when the count was cut or failed. */
-export interface CountedUnitStamp extends UnitStampNotice { records: number; counted: 'all' | 'at_least' }
+/** A count of records, within the count's bound: `all` counted, or `at_least` when the count was cut or failed. */
+export interface RecordCount { records: number; counted: 'all' | 'at_least' }
+
+/**
+ * {@link UnitStampNotice} with the records it keeps on this instance, and (Q5, owner ruling P-6) when the new declaration has bounds, the records whose
+ * stored value is out of them once read in its unit: the save is accepted, and the answer says how many records now break the bound.
+ */
+export interface CountedUnitStamp extends Omit<UnitStampNotice, 'bounds'>, RecordCount { outOfBounds?: RecordCount }
 
 /** The notices of the `stampUnit` steps of `steps`, the new unit read from `after` (resolved), through the type and rename steps. */
 export function unitStampNotices(steps: readonly ConversionStep[], after: ConversionMeta | undefined): UnitStampNotice[] {
@@ -45,23 +54,71 @@ export function unitStampNotices(steps: readonly ConversionStep[], after: Conver
     const rename = steps.find(t => t.op === 'renameProperty' && t.kind === s.kind && t.type === target && t.from === s.property);
     const name = rename?.op === 'renameProperty' ? rename.to : s.property;
     const ofKind = kinds[s.kind];
-    const declaration = ofKind && Object.hasOwn(ofKind, target) ? ofKind[target]?.propertySchemas?.[name] : undefined;
-    out.push({ kind: s.kind, type: s.type, property: s.property, from: s.unit, to: declaration?.carries?.unit ?? s.unit });
+    const declaration = (ofKind && Object.hasOwn(ofKind, target) ? ofKind[target]?.propertySchemas?.[name] : undefined) as
+      { carries?: { unit?: string }; minimum?: unknown; maximum?: unknown } | undefined;
+    const bounds = {
+      ...(typeof declaration?.minimum === 'number' ? { minimum: declaration.minimum } : {}),
+      ...(typeof declaration?.maximum === 'number' ? { maximum: declaration.maximum } : {}),
+    };
+    out.push({
+      kind: s.kind, type: s.type, property: s.property, from: s.unit, to: declaration?.carries?.unit ?? s.unit,
+      ...(Object.keys(bounds).length > 0 ? { bounds } : {}),
+    });
   }
   return out;
 }
 
 /** Each notice with the records it keeps in `spaceId`, counted now, one bounded count each. Never throws. */
 export async function countUnitStamps(spaceId: string, notices: readonly UnitStampNotice[]): Promise<CountedUnitStamp[]> {
-  return Promise.all(notices.map(async (n) => {
-    try {
-      const records = await col<{ _id: string }>(spaceCollection(spaceId, COLLECTION_SUFFIX[n.kind])).countDocuments(asFilter<{ _id: string }>({
-        [TYPE_FIELD[n.kind]]: n.type, ...CHOSEN_VERSION_ROWS,
-        [`properties.${n.property}`]: { $type: 'number' }, [`properties.${n.property}@unit`]: { $exists: false },
-      }), { maxTimeMS: UNIT_STAMP_COUNT_MS });
-      return { ...n, records, counted: 'all' as const };
-    } catch {
-      return { ...n, records: 0, counted: 'at_least' as const };
-    }
+  return Promise.all(notices.map(async ({ bounds, ...n }) => {
+    const stamped = { [TYPE_FIELD[n.kind]]: n.type, ...CHOSEN_VERSION_ROWS, [`properties.${n.property}@unit`]: { $exists: false } };
+    const records = await boundedCount(spaceId, n.kind, { ...stamped, [`properties.${n.property}`]: { $type: 'number' } });
+    const beyond = bounds ? outOfBoundsFilter(n, bounds) : undefined;
+    return { ...n, ...records, ...(beyond ? { outOfBounds: await boundedCount(spaceId, n.kind, { ...stamped, [`properties.${n.property}`]: beyond }) } : {}) };
+  }));
+}
+
+/** One count of `filter` in `kind`'s records, within {@link UNIT_STAMP_COUNT_MS}; `at_least` 0 when it was cut or failed. Never throws. */
+async function boundedCount(spaceId: string, kind: KnowledgeType, filter: Record<string, unknown>): Promise<RecordCount> {
+  try {
+    const records = await col<{ _id: string }>(spaceCollection(spaceId, COLLECTION_SUFFIX[kind])).countDocuments(asFilter<{ _id: string }>(filter),
+      { maxTimeMS: UNIT_STAMP_COUNT_MS });
+    return { records, counted: 'all' };
+  } catch {
+    return { records: 0, counted: 'at_least' };
+  }
+}
+
+/**
+ * The stored values (unit-less, in `from`) out of the new bounds (in `to`): each bound read in `from` (`ucumConvert(bound, to, from)`), so
+ * `maximum: 1000` g on a kg-era value is `> 1`. `undefined` when no bound converts (a unit pair the table does not read is the save's own refusal).
+ */
+function outOfBoundsFilter(n: UnitStampNotice, bounds: NonNullable<UnitStampNotice['bounds']>): Record<string, unknown> | undefined {
+  const inFrom = (bound: number | undefined): number | undefined => {
+    if (bound === undefined) return undefined;
+    try { const v = ucumConvert(bound, n.to, n.from); return Number.isFinite(v) ? v : undefined; } catch { return undefined; }
+  };
+  const max = inFrom(bounds.maximum);
+  const min = inFrom(bounds.minimum);
+  const sides = [...(max !== undefined ? [{ $gt: max }] : []), ...(min !== undefined ? [{ $lt: min }] : [])];
+  if (sides.length === 0) return undefined;
+  return sides.length === 1 ? { $type: 'number', ...sides[0] } : { $type: 'number', $not: { $gte: min, $lte: max } };
+}
+
+/** What a solo schema PUT adds to its answer for its unit stamps: `convert.unitStamps`, and the out-of-bounds warnings PATCH answers too (Q5). */
+export function unitStampAnswer(unitStamps: readonly CountedUnitStamp[]): Record<string, unknown> {
+  const warnings = unitStampWarnings(unitStamps);
+  return { ...(unitStamps.length > 0 ? { convert: { unitStamps } } : {}), ...(warnings.length > 0 ? { warnings } : {}) };
+}
+
+/**
+ * The `warnings` rows of a save whose unit stamps leave records out of the new bounds (Q5, owner ruling P-6: tighten, accept, report): one
+ * `unit_stamp_leaves_bounds` per stamp that counted any, beside the members' rows on both doors. Empty when none does.
+ */
+export function unitStampWarnings(stamps: readonly CountedUnitStamp[] | undefined): Record<string, unknown>[] {
+  return (stamps ?? []).filter(s => (s.outOfBounds?.records ?? 0) > 0).map(s => ({
+    code: 'unit_stamp_leaves_bounds', kind: s.kind, type: s.type, property: s.property, records: s.outOfBounds!.records, counted: s.outOfBounds!.counted,
+    message: `${s.outOfBounds!.counted === 'at_least' ? 'At least ' : ''}${s.outOfBounds!.records} ${s.type} records hold a ${s.property} outside its new bounds `
+      + `once read in ${s.from}, the unit it was stored in. The schema is saved; those records keep their values and report the bound until changed.`,
   }));
 }

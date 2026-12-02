@@ -17,7 +17,11 @@
  * memoises each unit it reads). No I/O, so a sync page of a few hundred records pays microseconds per record.
  */
 import { loadedUcumTable, declaredCompanionClashes } from '@ythril-network/schema';
-import { quantitiesInUsualUnit, quantityMarks } from '../spaces/quantities-in-usual-unit.js';
+import { SCHEMA_FINGERPRINT_FIELD } from '@ythril-network/schema/internal';
+import { quantitiesInUsualUnit, quantityMarks, ERA_OF_PAIR, type EraOf } from '../spaces/quantities-in-usual-unit.js';
+
+/** The era every reader below requires (Q-1002), and the era of a record whose unit-less values are all in the usual unit of the meta it is read with. */
+export { type EraOf, ERA_OF_PAIR };
 import type { KnowledgeType, SpaceMeta, TypeSchema } from '../config/types.js';
 import { COLLECTION_SUFFIX } from '../config/types-knowledge.js';
 import { CONVERTED } from '../sync/local-only-fields.js';
@@ -78,18 +82,19 @@ export function typeSchemaOf(meta: SpaceMeta | undefined, kind: KnowledgeType, r
 }
 
 /** Each quantity of `record`: its value in the usual unit, or why it has none. */
-function readQuantities(meta: SpaceMeta | undefined, kind: KnowledgeType, record: ConvertibleRecord, era: Readonly<Record<string, string>>) {
+function readQuantities(meta: SpaceMeta | undefined, kind: KnowledgeType, record: ConvertibleRecord, era: EraOf) {
   // The one conversion of a record's quantities (`quantities-in-usual-unit.ts`), which the validator's bounds and the rules read too.
-  return quantitiesInUsualUnit(typeSchemaOf(meta, kind, record), (record as ConvertibleFields).properties, era);
+  return quantitiesInUsualUnit(typeSchemaOf(meta, kind, record), (record as ConvertibleFields).properties, era(record));
 }
 
 /**
  * Each quantity of `record` in its usual unit under `meta`: `{ <property>: number }`, or `undefined` when none converts (an unmarked
- * type, no number, or a unit that does not convert). Pure. `era` (Q-1002) names the unit a value stored without one is in, for a record whose
- * stamp is older than the usual unit (`spaces/unitless-unit.ts`): the sweep and the arrival writer pass it; a writer has written those units first.
+ * type, no number, or a unit that does not convert). Pure. `era` (Q-1002, required so no caller reads a kg-era `300` as 300 g by leaving it out)
+ * names the unit a value stored without one is in: the resolver of `spaces/unitless-unit.ts` for a stored row (the sweep, an arrival),
+ * `eraPlannedUnder` for a record planned under another meta, {@link ERA_OF_PAIR} for a writer that wrote every owed unit first (`owedUnitSet`).
  */
 export function convertedOf(
-  meta: SpaceMeta | undefined, kind: KnowledgeType, record: ConvertibleRecord, era: Readonly<Record<string, string>> = {},
+  meta: SpaceMeta | undefined, kind: KnowledgeType, record: ConvertibleRecord, era: EraOf,
 ): Record<string, number> | undefined {
   const { converted } = readQuantities(meta, kind, record, era);
   return Object.keys(converted).length > 0 ? converted : undefined;
@@ -110,12 +115,12 @@ export interface StampedMeta {
  *
  * @throws when `write` carries no stamp: a pair that did not come from `readMetaForWrite` is a meta read again, not the one the check judged with.
  */
-export function convertedOp(write: StampedMeta, kind: KnowledgeType, record: ConvertibleRecord): ConvertedOp {
+export function convertedOp(write: StampedMeta, kind: KnowledgeType, record: ConvertibleRecord, era: EraOf): ConvertedOp {
   if (!write?.stamp?.fp) {
     throw new Error('convertedOp: the meta it was handed carries no stamp. A write computes its converted values only from the pair '
       + 'readMetaForWrite(spaceId) answered, so they are read by the schema the record was checked against.');
   }
-  const converted = convertedOf(write.meta, kind, record);
+  const converted = convertedOf(write.meta, kind, record, era);
   return converted ? { $set: { [CONVERTED]: converted } } : { $unset: { [CONVERTED]: '' } };
 }
 
@@ -129,25 +134,33 @@ const CONVERTED_INPUTS: readonly string[] = ['type', 'label', 'properties'];
  */
 export function convertedOpOfUpdate(
   write: StampedMeta, kind: KnowledgeType, stored: object, $set: Readonly<Record<string, unknown>>, $unset: Readonly<Record<string, unknown>>,
+  era: EraOf,
 ): ConvertedOp | null {
   if (!CONVERTED_INPUTS.some(f => f in $set || f in $unset)) return null;
-  return convertedOpOfUpdated(write, kind, stored, $set, $unset);
+  return convertedOpOfUpdated(write, kind, stored, $set, $unset, era);
 }
 
 /**
  * {@link convertedOp} of the record `stored` with `$set`/`$unset` applied, whether or not the update names a field the value reads: for a write
  * whose pair is NOT the meta in force when it lands (`convertedInForce`), so a value an older meta stated is restated even by an update of the tags.
+ * `era` is asked of the record the update leaves.
  */
 export function convertedOpOfUpdated(
   write: StampedMeta, kind: KnowledgeType, stored: object, $set: Readonly<Record<string, unknown>>, $unset: Readonly<Record<string, unknown>>,
+  era: EraOf,
 ): ConvertedOp {
   const left: Record<string, unknown> = { ...(stored as Record<string, unknown>), ...$set };
   for (const k of Object.keys($unset)) delete left[k];
-  return convertedOp(write, kind, left);
+  return convertedOp(write, kind, left, era);
 }
 
+/** The era of a row an update lands on, read by its own stamp: the stamp module's resolver, handed in so this module imports nothing of it. */
+export type LandedEra = (landed: object) => Promise<EraOf>;
+
 /** What a writer reads of the stored row it lands on, for {@link foldConvertedIfMoved}: the fields the value reads. */
-export const CONVERTED_READ: Readonly<Record<string, 1>> = Object.freeze(Object.fromEntries(CONVERTED_INPUTS.map(field => [field, 1 as const])));
+// The stamp and the position too (Q-1002): the era of a moved row is read by its own stamp, and by its landing for the run's floor.
+export const CONVERTED_READ: Readonly<Record<string, 1>> = Object.freeze(Object.fromEntries(
+  [...CONVERTED_INPUTS, SCHEMA_FINGERPRINT_FIELD, 'pos'].map(field => [field, 1 as const])));
 
 /**
  * Restate the converted value of an update from the row the write LANDS on (`at.readSeq`) when that is not the row the check validated: the
@@ -161,16 +174,22 @@ export const CONVERTED_READ: Readonly<Record<string, 1>> = Object.freeze(Object.
  *    the caller's attempt a miss, which the loop retries.
  *
  * Answers whether the attempt may write.
+ *
+ * Q-1002: the moved row's unit-less values are in the unit of ITS era (`landedEra`, read by the row's own stamp), unless the update sets the
+ * properties whole: those are the writer's, with every owed unit written (`owedUnitSet`), so they are read with no era. `readLanded` reads the
+ * stamp and the position beside {@link CONVERTED_READ}'s fields.
  */
 export async function foldConvertedIfMoved(
   at: { readonly readSeq: number | null }, validated: { readonly seq?: number | null },
   write: StampedMeta, kind: KnowledgeType, readLanded: () => Promise<object | null>,
-  $set: Record<string, unknown>, $unset: Record<string, unknown>,
+  $set: Record<string, unknown>, $unset: Record<string, unknown>, landedEra: LandedEra,
 ): Promise<boolean> {
   if (at.readSeq === (validated.seq ?? null)) return true;
   const landed = await readLanded();
   if (landed === null) return false;
-  foldConvertedOp(convertedOpOfUpdate(write, kind, landed, $set, $unset), $set, $unset);
+  const era = 'properties' in $set ? ERA_OF_PAIR : await landedEra(landed);
+  const own = era(landed);
+  foldConvertedOp(convertedOpOfUpdate(write, kind, landed, $set, $unset, () => own), $set, $unset);
   return true;
 }
 

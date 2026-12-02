@@ -27,7 +27,7 @@ import { writeAtReadVersion } from './write-at-read-version.js';
 import { BODY_FIELDS_OF } from '../sync/authored-content.js';
 import { ABSENT_KEEPS_STORED } from '../sync/incoming-schemas.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, type MetaForWrite } from '../spaces/schema-stamp.js';
-import { convertedOpOfUpdate, foldConvertedOp, kindOfCollection } from './converted-values.js';
+import { convertedOpOfUpdate, foldConvertedOp, kindOfCollection, ERA_OF_PAIR } from './converted-values.js';
 import { owedUnitSet } from './unit-stamp-on-touch.js';
 import {
   classifyEntityUpsertAgainst, classifyEdgeUpsertAgainst, classifyFactUpsertAgainst, classifyChronoUpsertAgainst, recordAfterPatch,
@@ -93,16 +93,19 @@ export async function writeKeptBody(
   // The meta and the schema stamp in ONE read (Q-736): the keep is judged with it and stamped from it.
   const write = readMetaForWrite(spaceId);
   // Q-1002: the unit each unit-less quantity of the stored record was stored in, when its stamp is older than the usual unit.
+  // The keep is classified against the parent as it means (Q5): a bound the owed unit exposes is pre-existing, never introduced by the keep.
   const keptKind = kindOfCollection(family);
+  let meant: object = parent;
   if (keptKind !== undefined) {
     const owed = await owedUnitSet(spaceId, write, keptKind, parent, $set['properties'] as Record<string, unknown> | undefined, []);
     if (owed.properties && !('properties' in $unset)) $set['properties'] = owed.properties;
+    meant = owed.meant;
   }
-  const { check } = await classifyKeep(spaceId, family, parent, $set, $unset, write);
+  const { check } = await classifyKeep(spaceId, family, meant as typeof parent, $set, $unset, write);
   if (check.blocked) throw new SchemaViolationError(check);
-  // The converted quantities (Q-992) of the body the keep leaves, from the pair it was judged with, in the same write.
+  // The converted quantities (Q-992) of the body the keep leaves, from the pair it was judged with, in the same write; every owed unit written above.
   const kind = kindOfCollection(family);
-  if (kind !== undefined) foldConvertedOp(convertedOpOfUpdate(write, kind, parent, $set, $unset), $set, $unset);
+  if (kind !== undefined) foldConvertedOp(convertedOpOfUpdate(write, kind, parent, $set, $unset, ERA_OF_PAIR), $set, $unset);
   const coll = col<Record<string, unknown> & { _id: string }>(spaceCollection(spaceId, family));
   const validatedSeq = readSeqOf(parent);
   return admitSpaceWrite(spaceId, family, () => writeAtReadVersion<StoredRow>(spaceId, family, parent._id, ifMatchSeq, (at) => {

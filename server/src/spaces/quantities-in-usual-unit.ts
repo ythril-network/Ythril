@@ -18,6 +18,29 @@
 import { companionsOf, ucumConvert, UcumRefused } from '@ythril-network/schema';
 import type { TypeSchema } from '../config/types.js';
 
+/**
+ * A record's era (Q-1002): the unit each unit-less marked quantity of it is in, when that is not the usual unit now. Empty: none. Declared in this
+ * leaf so every converted-value reader can require one without importing the resolver (`unitless-unit.ts`), which the stamp module's cycle forbids.
+ */
+export type EraOf = (record: object) => Readonly<Record<string, string>>;
+
+/** The era a reader uses when every unit-less value of the record it reads is in the usual unit of the meta it reads with: none. */
+export const ERA_OF_PAIR: EraOf = () => ({});
+
+/**
+ * The era of a record planned or checked under `planned` (a meta) when it is read under another: each marked quantity of its type in `planned`'s
+ * usual unit. A unit-less value of such a record means that unit; one that is the same as the usual unit now converts to itself. Pure.
+ */
+export function eraPlannedUnder(planned: { typeSchemas?: unknown } | undefined, kind: string): EraOf {
+  return (record) => {
+    const r = record as { type?: unknown; label?: unknown };
+    const name = kind === 'edge' ? r.label : r.type;
+    const ofKind = (planned?.typeSchemas as Record<string, Record<string, TypeSchema> | undefined> | undefined)?.[kind];
+    if (typeof name !== 'string' || !ofKind || !Object.hasOwn(ofKind, name)) return {};
+    return Object.fromEntries(quantityMarks(ofKind[name]?.propertySchemas));
+  };
+}
+
 /** The marked quantities of a type's property schemas: property -> its usual unit. Empty for a type with none, or no type. */
 export function quantityMarks(schemas: TypeSchema['propertySchemas'] | undefined): Map<string, string> {
   const out = new Map<string, string>();

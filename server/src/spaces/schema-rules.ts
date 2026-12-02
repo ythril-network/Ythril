@@ -299,12 +299,16 @@ export function evaluateRules(meta: SpaceMeta, kind: ViewKind, view: RecordView,
  * difference the split needs: a condition that reads a property the record lacks answers `false` (its case does not match), where a rule
  * that reads one does not apply.
  */
-export function evaluateCondition(kind: ViewKind, declared: readonly string[], text: string, view: RecordView): boolean | 'could_not_evaluate' {
+export function evaluateCondition(
+  kind: ViewKind, declared: readonly string[], text: string, view: RecordView, typeSchema?: TypeSchema,
+): boolean | 'could_not_evaluate' {
   if (!ruleEngineAvailable()) return 'could_not_evaluate';
   const program = programFor(kind, 'type', new Set(declared), text);
   if (!program.ok) return 'could_not_evaluate';
   if ([...program.refs.props].some(p => !Object.hasOwn(view.properties, p))) return false;
-  const self = engineSelf(kind, view);
+  // D5 (Q-1002): `typeSchema` is the split's source type as the run stored its marks (`splitUnits`): a quantity reads in its usual unit there, so
+  // `weight > 1000` on `2` with `@unit kg` under usual g is 2000, as a type rule reads it, never the bare 2.
+  const self = engineSelf(kind, view, typeSchema);
   if (tooLarge(program.refs, self)) return 'could_not_evaluate';
   const out = runCounted(program, self);
   if (cel!.isCelError(out) || typeof out !== 'boolean') return 'could_not_evaluate';

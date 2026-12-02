@@ -15,8 +15,8 @@ import { parseLimit, parseSkip } from '../util/pagination.js';
 import { toMongoSort, LANDING_ORDER, type SortSpec } from './list-sort.js';
 import { applyExpiryToUpdate } from './ttl.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp, foldConvertedAtLanding } from '../spaces/schema-stamp.js';
-import { convertedOpOfUpdate, foldConvertedOp, CONVERTED_READ } from './converted-values.js';
-import { owedUnitSet, namedByPatch } from './unit-stamp-on-touch.js';
+import { convertedOpOfUpdate, foldConvertedOp, CONVERTED_READ, ERA_OF_PAIR } from './converted-values.js';
+import { owedUnitSet, namedByPatch, landedEraOf } from './unit-stamp-on-touch.js';
 import { classifyFactUpsertAgainst, recordAfterPatch, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { applyDeleteFields, reflectDeleteFields, DELETABLE_FIELDS } from './delete-fields.js';
 import { mergePropertiesOrKeep } from './merge-fields.js';
@@ -203,7 +203,8 @@ export async function updateFact(
   const owed = await owedUnitSet(spaceId, write, 'fact', existing, $set['properties'] as Record<string, unknown> | undefined,
     namedByPatch(updates.properties, deleteFieldsPaths));
   if (owed.properties && !('properties' in $unset)) $set['properties'] = owed.properties;
-  const check = classifyFactUpsertAgainst(write.meta, existing, recordAfterPatch(existing, $set, $unset));
+  // Q-1002 Q5: against the record as it means, so a bound the owed unit exposes is pre-existing, never introduced.
+  const check = classifyFactUpsertAgainst(write.meta, owed.meant as typeof existing, recordAfterPatch(existing, $set, $unset));
   if (check.blocked) throw new SchemaViolationError(check);
   takenBack.onValidation?.(check);
 
@@ -216,7 +217,7 @@ export async function updateFact(
   applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
     { collection: 'fact', existing: existing as unknown as Record<string, unknown> }); // F10
   // The converted quantities (Q-992) of the record the check validated, from the same pair, in the same write; restated below when the write lands on a moved row.
-  foldConvertedOp(convertedOpOfUpdate(write, 'fact', existing, $set, $unset), $set, $unset);
+  foldConvertedOp(convertedOpOfUpdate(write, 'fact', existing, $set, $unset, ERA_OF_PAIR), $set, $unset);
   // findOneAndUpdate, not updateOne, so the PRE-image comes back in the same round trip.
   //
   // The update itself is unchanged — same filter, same operators, same result — but the returned document is
@@ -237,7 +238,7 @@ export async function updateFact(
     // The converted value, likewise, of the row this attempt lands on: a row that moved holds other properties than the ones read above.
     if (!await foldConvertedAtLanding(spaceId, at, existing, write, 'fact',
       () => col<FactDoc>(spaceCollection(spaceId, 'facts')).findOne(asFilter<FactDoc>(writeFilterFor(memoryId, { readSeq: at.readSeq })), { projection: CONVERTED_READ }),
-      $set, $unset)) return null;
+      $set, $unset, landedEraOf(spaceId, write, 'fact'))) return null;
     // The stamp's own fields ride in the write, not in `$set`: `result` below is built from `$set` and must not carry a position.
     const updateOp: Record<string, unknown> = { $set: { ...$set, ...at.patch } };
     if (Object.keys($unset).length > 0) updateOp['$unset'] = $unset;

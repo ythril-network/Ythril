@@ -8,8 +8,8 @@ import { refuseForkEdit } from './forks.js';
 import { NEVER_RETURNED_PROJECTION, withoutVector, eventEntryOf } from './read-projection.js';
 import { applyExpiryToUpdate } from './ttl.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp, foldConvertedAtLanding } from '../spaces/schema-stamp.js';
-import { convertedOpOfUpdate, foldConvertedOp, CONVERTED_READ } from './converted-values.js';
-import { owedUnitSet, namedByPatch } from './unit-stamp-on-touch.js';
+import { convertedOpOfUpdate, foldConvertedOp, CONVERTED_READ, ERA_OF_PAIR } from './converted-values.js';
+import { owedUnitSet, namedByPatch, landedEraOf } from './unit-stamp-on-touch.js';
 import { classifyEntityUpsertAgainst, recordAfterPatch, resultingEntityType, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { writeFilterFor, writeOutcome } from './write-precondition.js';
 import { applyDeleteFields, reflectDeleteFields, setUnlessDeleted, DELETABLE_FIELDS } from './delete-fields.js';
@@ -269,7 +269,8 @@ export async function updateEntityById(
    * reason — re-typing re-validates against the NEW type's schema, which is what #1047 fixed at the route and
    * this brings inside.
    */
-  const check = classifyEntityUpsertAgainst(write.meta, existing, recordAfterPatch(existing, $set, $unset));
+  // Q-1002 Q5: against the record as it means (its era's units applied), so a bound the owed unit exposes is pre-existing, never introduced.
+  const check = classifyEntityUpsertAgainst(write.meta, owed.meant as typeof existing, recordAfterPatch(existing, $set, $unset));
   if (check.blocked) throw new SchemaViolationError(check);
   onValidation?.(check);
 
@@ -279,7 +280,7 @@ export async function updateEntityById(
   applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
     { collection: 'entity', existing: existing as unknown as Record<string, unknown> }); // F10
   // The converted quantities (Q-992) of the record the check validated, from the same pair, in the same write; restated below when the write lands on a moved row.
-  foldConvertedOp(convertedOpOfUpdate(write, 'entity', existing, $set, $unset), $set, $unset);
+  foldConvertedOp(convertedOpOfUpdate(write, 'entity', existing, $set, $unset, ERA_OF_PAIR), $set, $unset);
   // Lost-update detection, identical to `updateFact` and for the same reason: `returnDocument: "before"`
   // hands back the record as it was at WRITE time, so comparing its seq with the one read at the top of this
   // function is exactly the test for another writer landing in the window. Observation only — no write that
@@ -293,7 +294,8 @@ export async function updateEntityById(
     foldStampOp(stamp, $set, $unset);
     // The converted value, likewise, of the row this attempt lands on: a row that moved holds other properties than the ones read above.
     if (!await foldConvertedAtLanding(spaceId, at, existing, write, 'entity',
-      () => collection.findOne(asFilter<EntityDoc>(writeFilterFor(id, { readSeq: at.readSeq })), { projection: CONVERTED_READ }), $set, $unset)) return null;
+      () => collection.findOne(asFilter<EntityDoc>(writeFilterFor(id, { readSeq: at.readSeq })), { projection: CONVERTED_READ }), $set, $unset,
+      landedEraOf(spaceId, write, 'entity'))) return null;
     const updateOp: Record<string, unknown> = { $set: { ...$set, ...at.patch } };
     if (Object.keys($unset).length > 0) updateOp['$unset'] = $unset;
     return collection.findOneAndUpdate(

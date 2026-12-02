@@ -56,6 +56,7 @@ import { rekeyedRow, FUNCTIONAL_GUARD, CONVERTED } from '../sync/local-only-fiel
 import { admitSpaceWrite, assertSpaceTakesWrites } from '../spaces/space-write-gate.js';
 import { convertedInForce } from '../spaces/schema-stamp.js';
 import { convertedOp, convertedSetOf, type StampedMeta } from './converted-values.js';
+import { eraPlannedUnder } from '../spaces/quantities-in-usual-unit.js';
 
 /**
  * The converted quantities (Q-992) a re-keyed edge carries: the caller's own value (a relabel states its new label's in `alsoSet`, from the
@@ -324,7 +325,8 @@ export async function rekeyEdges(
         // The value of the row as it is stored, from the meta in force, through the `convertedOp` every writer uses.
         if (inForce !== undefined) {
           delete (doc as unknown as Record<string, unknown>)[CONVERTED];
-          Object.assign(doc, convertedSetOf(convertedOp(inForce, 'edge', doc)));
+          // Q-1002: its unit-less values are in the usual unit of the meta the caller's value came from, read in the one in force by that era.
+          Object.assign(doc, convertedSetOf(convertedOp(inForce, 'edge', doc, eraPlannedUnder(convertedFrom?.meta, 'edge'))));
         }
         return doc;
       });

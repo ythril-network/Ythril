@@ -54,8 +54,8 @@ import { notFlaggedIfFile } from '../files/live-file-row.js';
 import { log, peerText } from '../util/log.js';
 import { CONVERTED } from '../sync/local-only-fields.js';
 import { convertedOf, convertedKeyOf } from './converted-values.js';
-import { eraResolverFor } from '../spaces/unitless-unit.js';
-import { schemaFingerprintOf, SCHEMA_FINGERPRINT_FIELD } from '../spaces/schema-stamp.js';
+import { eraResolverUnder } from '../spaces/unitless-unit.js';
+import { SCHEMA_FINGERPRINT_FIELD } from '../spaces/schema-stamp.js';
 
 /** The walk step a failure is reported under. */
 const STEP = 'converted values';
@@ -87,9 +87,9 @@ function sameConverted(a: unknown, b: Record<string, number> | undefined): boole
 export async function restampReadRows(spaceId: string, kind: KnowledgeType, rows: readonly Row[], meta: SpaceMeta | undefined): Promise<number> {
   const ops: object[] = [];
   // Q-1002: a row whose stamp is older than the usual unit holds its unit-less values in its era's unit, read once per page.
-  const eraOf = await eraResolverFor(spaceId, { meta, stamp: { fp: schemaFingerprintOf({ ...(meta ? { meta } : {}) }) } }, kind, rows);
+  const eraOf = await eraResolverUnder(spaceId, meta, kind, rows);
   for (const row of rows) {
-    const value = convertedOf(meta, kind, row, eraOf(row));
+    const value = convertedOf(meta, kind, row, eraOf);
     if (sameConverted(row[CONVERTED], value)) continue;
     ops.push({
       updateOne: {

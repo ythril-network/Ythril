@@ -15,8 +15,8 @@ import { datePassedPolicy } from './chrono-date-policy.js';
 import { applyExpiryToUpdate } from './ttl.js';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp, foldConvertedAtLanding } from '../spaces/schema-stamp.js';
-import { convertedOpOfUpdate, foldConvertedOp, CONVERTED_READ } from './converted-values.js';
-import { owedUnitSet, namedByPatch } from './unit-stamp-on-touch.js';
+import { convertedOpOfUpdate, foldConvertedOp, CONVERTED_READ, ERA_OF_PAIR } from './converted-values.js';
+import { owedUnitSet, namedByPatch, landedEraOf } from './unit-stamp-on-touch.js';
 import { classifyChronoUpsertAgainst, recordAfterPatch, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { mergePropertiesOrKeep } from './merge-fields.js';
 import { reflectDeleteFields, DELETABLE_FIELDS } from './delete-fields.js';
@@ -180,14 +180,15 @@ export async function updateChrono(
   const owed = await owedUnitSet(spaceId, write, 'chrono', existing, $set['properties'] as Record<string, unknown> | undefined,
     namedByPatch(updates.properties, deleteFieldsPaths));
   if (owed.properties && !('properties' in $unset)) $set['properties'] = owed.properties;
-  const check = classifyChronoUpsertAgainst(write.meta, existing, recordAfterPatch(existing, $set, $unset));
+  // Q-1002 Q5: against the record as it means, so a bound the owed unit exposes is pre-existing, never introduced.
+  const check = classifyChronoUpsertAgainst(write.meta, owed.meant as typeof existing, recordAfterPatch(existing, $set, $unset));
   if (check.blocked) throw new SchemaViolationError(check);
   takenBack.onValidation?.(check);
 
   applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
     { collection: 'chrono', existing: existing as unknown as Record<string, unknown> }); // F10
   // The converted quantities (Q-992) of the record the check validated, from the same pair, in the same write; restated below when the write lands on a moved row.
-  foldConvertedOp(convertedOpOfUpdate(write, 'chrono', existing, $set, $unset), $set, $unset);
+  foldConvertedOp(convertedOpOfUpdate(write, 'chrono', existing, $set, $unset, ERA_OF_PAIR), $set, $unset);
   // Lost-update detection, identical to `updateFact` and for the same reason: `returnDocument: "before"`
   // hands back the record as it was at WRITE time, so comparing its seq with the one read at the top of this
   // function is exactly the test for another writer landing in the window. Observation only — no write that
@@ -202,7 +203,7 @@ export async function updateChrono(
     // The converted value, likewise, of the row this attempt lands on: a row that moved holds other properties than the ones read above.
     if (!await foldConvertedAtLanding(spaceId, at, existing, write, 'chrono',
       () => col<ChronoEntry>(spaceCollection(spaceId, 'chrono')).findOne(asFilter<ChronoEntry>(writeFilterFor(id, { readSeq: at.readSeq })), { projection: CONVERTED_READ }),
-      $set, $unset)) return null;
+      $set, $unset, landedEraOf(spaceId, write, 'chrono'))) return null;
     const updateOp: Record<string, unknown> = { $set: { ...$set, ...at.patch } };
     if (Object.keys($unset).length > 0) updateOp['$unset'] = $unset;
     return col<ChronoEntry>(spaceCollection(spaceId, 'chrono')).findOneAndUpdate(

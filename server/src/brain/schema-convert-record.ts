@@ -33,7 +33,7 @@ import { eachIdPage } from '../db/id-keyset-page.js';
 import { readStoredById } from '../db/read-by-id.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { COLLECTION_SUFFIX } from '../config/types-knowledge.js';
-import type { KnowledgeType, SpaceMeta } from '../config/types.js';
+import type { KnowledgeType, SpaceMeta, TypeSchema } from '../config/types.js';
 import { readMetaForWrite, stampOp, stampSetOf, SCHEMA_FINGERPRINT_FIELD, type MetaForWrite } from '../spaces/schema-stamp.js';
 import { evaluateCondition } from '../spaces/schema-rules.js';
 import { admitSpaceWrite, SpaceNotWritableError } from '../spaces/space-write-gate.js';
@@ -60,7 +60,8 @@ import { ForkRowReadOnly, RecordWriteRaceLost } from '../util/errors.js';
 import { TYPE_FIELD } from './ttl.js';
 import type { UnconvertedReason } from './schema-convert-items.js';
 import { yieldToEventLoop } from '../util/yield-to-event-loop.js';
-import { eraResolverFor } from '../spaces/unitless-unit.js';
+import { eraResolverFor, type EraResolver } from '../spaces/unitless-unit.js';
+import { meantRecord } from './unit-stamp-on-touch.js';
 
 /** A rewrite the schema would refuse: thrown by the converter's `onValidation`, before the write, so nothing is written. */
 export class ConversionNotConforming extends Error {
@@ -85,6 +86,8 @@ export interface SchemaConvertRecordRun {
   readonly stepsRefused?: readonly { readonly step: ConversionStep | null; readonly reason: string }[];
   /** Keyed by {@link splitDeclaredKey}: the property names the split's source type declared when the run was created. */
   readonly splitDeclared: Readonly<Record<string, readonly string[]>>;
+  /** D5 (Q-1002), keyed like `splitDeclared`: the source type's quantity marks when the run was created, which a split condition reads quantities in. */
+  readonly splitUnits?: Readonly<Record<string, Readonly<Record<string, QuantityMark>>>>;
   /** D7: per `kind:type`, the marks a rename moves the companions of. */
   readonly companionsBefore?: Readonly<Record<string, Readonly<Record<string, 'quantity' | 'languages'>>>>;
   /** Q-1002 Q6: per kind, the position at or below which a row with no era of its own takes a unit stamp's unit. */
@@ -156,9 +159,22 @@ const namesOf = (violations: readonly SchemaViolation[]): UnconvertedViolation[]
 const unconverted = (reason: UnconvertedReason, violations: readonly SchemaViolation[] = [], proposed?: RecordChange): SchemaConvertOutcome =>
   ({ outcome: 'unconverted', reason, violations: namesOf(violations), ...(proposed ? { proposed } : {}) });
 
-/** The judge of one split condition on one record, with the declared properties the run stored for the split's source type. */
+/** A quantity mark as the run stores it for a split's source type (`splitUnits`). */
+export interface QuantityMark { readonly kind: 'quantity'; readonly unit: string }
+
+/**
+ * The judge of one split condition on one record, with the declared properties the run stored for the split's source type, and (D5) its quantity
+ * marks: a condition reads a quantity in the source type's usual unit, whatever unit the record (or the stamp before it) wrote.
+ */
 function judgeOf(run: SchemaConvertRecordRun): ConditionJudge {
-  return (kind, from, text, record) => evaluateCondition(kind, run.splitDeclared[splitDeclaredKey(kind, from)] ?? [], text, recordViewOf(kind, record));
+  return (kind, from, text, record) => {
+    const key = splitDeclaredKey(kind, from);
+    const marks = run.splitUnits?.[key];
+    const typeSchema = marks
+      ? { propertySchemas: Object.fromEntries(Object.entries(marks).map(([p, carries]) => [p, { type: 'number', carries }])) } as unknown as TypeSchema
+      : undefined;
+    return evaluateCondition(kind, run.splitDeclared[key] ?? [], text, recordViewOf(kind, record), typeSchema);
+  };
 }
 
 /**
@@ -166,9 +182,12 @@ function judgeOf(run: SchemaConvertRecordRun): ConditionJudge {
  * write: the same classifier, the record as read beside the record the write would store. The meta comes first, as in every classification a
  * stamp follows: the stamp gate reads the first argument as the schema judged with.
  */
-function classifyStored(meta: SpaceMeta | undefined, kind: KnowledgeType, record: ReadRecord, ends?: ResolvedEdgeEnds, change?: RecordChange): UpdateValidation {
+function classifyStored(
+  meta: SpaceMeta | undefined, kind: KnowledgeType, record: ReadRecord, ends?: ResolvedEdgeEnds, change?: RecordChange, meant?: ReadRecord,
+): UpdateValidation {
   const left = recordAfterPatch(record, change ? patchOf(kind, record, change) : {}, {});
-  const stored = record as never;
+  // Q-1002 Q5 (A5): the record before the change is the record as it MEANS (its era's units applied), so a row the stamp exposes is pre-existing.
+  const stored = (meant ?? record) as never;
   switch (kind) {
     case 'entity': return classifyEntityUpsertAgainst(meta, stored, left);
     case 'fact': return classifyFactUpsertAgainst(meta, stored, left);
@@ -221,12 +240,26 @@ async function stampQuietly(spaceId: string, kind: KnowledgeType, pair: MetaForW
   return records.map(r => landed.has(r._id));
 }
 
+/** Whether `change` is exactly what the run's unit stamps alone make of `record`: it writes units the values were stored in, and nothing else. */
+function isStampOnly(steps: readonly ConversionStep[], kind: KnowledgeType, record: ReadRecord, judge: ConditionJudge, change: RecordChange, era: EraResolver): boolean {
+  const stamps = steps.filter(s => s.op === 'stampUnit');
+  if (stamps.length === 0 || change.type !== undefined || change.unset.length > 0) return false;
+  const alone = convertedRecord(stamps, kind, record, judge, { unitOf: (property) => era.unitOf(record, property) });
+  if ('notConvertible' in alone || alone.type !== undefined || alone.unset.length > 0) return false;
+  const keys = Object.keys(change.set);
+  return keys.length > 0 && keys.length === Object.keys(alone.set).length && keys.every(k => Object.hasOwn(alone.set, k) && alone.set[k] === change.set[k]);
+}
+
 /** The update function of `kind`, called with the change as its own parameters, at the version read, with no actor and the conformance guard. */
-async function rewrite(spaceId: string, kind: KnowledgeType, record: ReadRecord, change: RecordChange): Promise<{ written: boolean }> {
+async function rewrite(spaceId: string, kind: KnowledgeType, record: ReadRecord, change: RecordChange, stampOnly: boolean): Promise<{ written: boolean }> {
   const ifMatchSeq = typeof record.seq === 'number' ? record.seq : undefined;
   const properties = Object.keys(change.set).length > 0 ? change.set as Record<string, string | number | boolean> : undefined;
   const deleteFields = change.unset.length > 0 ? change.unset.map(p => `properties.${p}`) : undefined;
-  const guard = (check: UpdateValidation): void => { if (check.all.length > 0) throw new ConversionNotConforming(check.all); };
+  // The same cut as the pre-check: a stamp-only change on the rows it introduces (Q5), any other on every row.
+  const guard = (check: UpdateValidation): void => {
+    const rows = stampOnly ? check.introduced : check.all;
+    if (rows.length > 0) throw new ConversionNotConforming(rows);
+  };
   const id = record._id;
   switch (kind) {
     case 'entity':
@@ -307,8 +340,10 @@ export async function convertRecordsPage(
       unitOf: (property) => era.unitOf(record, property), ...(run.companionsBefore ? { companionsBefore: run.companionsBefore } : {}),
     });
     if ('notConvertible' in change) { out[i] = unconverted(change.notConvertible); continue; }
+    // Q-1002 Q5 (A5): the record as it means, which both classifications judge against.
+    const meant = meantRecord(record, era(record));
     if (isEmptyChange(change)) {
-      const check = classifyStored(pair.meta, kind, record, ends[i]);
+      const check = classifyStored(pair.meta, kind, meant, ends[i]);
       if (check.all.length === 0) { toStamp.push({ at: i, record, check }); continue; }
       // A step the run refused would have changed this record: the reason is the refusal, which an operator can answer with other steps.
       const wouldChange = refused.length > 0 && (() => { const c = convertedRecord(refused, kind, record, judge); return !('notConvertible' in c) && !isEmptyChange(c); })();
@@ -320,11 +355,15 @@ export async function convertRecordsPage(
     const patchedEnds = kind === 'edge'
       ? (await endsOfPage(spaceId, 'edge', [{ ...record, ...(change.type !== undefined ? { label: change.type } : {}) }]))[0]
       : undefined;
-    const precheck = classifyStored(pair.meta, kind, record, patchedEnds, change);
-    if (precheck.all.length > 0) { out[i] = unconverted('not_conforming', precheck.all, change); continue; }
+    const precheck = classifyStored(pair.meta, kind, record, patchedEnds, change, meant);
+    // A change that only writes the units a record's values were stored in changes no meaning: it is guarded on the rows it introduces (Q5), so a
+    // bound the record already broke in its own unit never keeps the stamp from it. Any other change is guarded on every row, as before.
+    const stampOnly = isStampOnly(run.steps, kind, record, judge, change, era);
+    const guarded = stampOnly ? precheck.introduced : precheck.all;
+    if (guarded.length > 0) { out[i] = unconverted('not_conforming', guarded, change); continue; }
     try {
       await opts.onRewrite?.(kind, record);
-      const { written } = await rewrite(spaceId, kind, record, change);
+      const { written } = await rewrite(spaceId, kind, record, change, stampOnly);
       if (!written) { out[i] = { outcome: 'moved' }; continue; }
       const retyped = kind === 'entity' && change.type !== undefined;
       out[i] = { outcome: 'rewritten', edgesRestamped: retyped ? await restampEdgesAt(spaceId, record._id, pair) : 0 };

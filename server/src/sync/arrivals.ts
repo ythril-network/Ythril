@@ -100,8 +100,7 @@ import {
   backupRow, isDerivedFileRow, CONVERTED, type RestoreOrigin,
 } from './local-only-fields.js';
 import { convertedOf, kindOfCollection } from '../brain/converted-values.js';
-import { eraResolverFor, unitStampRunOf } from '../spaces/unitless-unit.js';
-import { schemaFingerprintOf } from '../spaces/schema-stamp.js';
+import { eraResolverUnder } from '../spaces/unitless-unit.js';
 import { retentionStampOf } from '../brain/retention-stamp.js';
 import { retagToLocalSpace, seqGuard, divergesFrom, forkRowVerdict, isForkingFamily, CONVERGE_BLANKED } from './upsert-plan.js';
 import { isNewerCopy } from './held-tombstone-rules.js';
@@ -415,9 +414,9 @@ async function convertedOfArrivals(spaceId: string, meta: SpaceMeta | undefined,
   const out = new Map<string, Record<string, unknown>>();
   const kind = kindOfCollection(family);
   if (kind === undefined) return out;
-  const eraOf = await eraResolverFor(spaceId, { meta, stamp: { fp: schemaFingerprintOf({ ...(meta ? { meta } : {}) }) } }, kind, docs, await unitStampRunOf(spaceId));
+  const eraOf = await eraResolverUnder(spaceId, meta, kind, docs);
   for (const d of docs) {
-    const converted = convertedOf(meta, kind, d, eraOf(d));
+    const converted = convertedOf(meta, kind, d, eraOf);
     if (converted) out.set(d._id, { [CONVERTED]: converted });
   }
   return out;

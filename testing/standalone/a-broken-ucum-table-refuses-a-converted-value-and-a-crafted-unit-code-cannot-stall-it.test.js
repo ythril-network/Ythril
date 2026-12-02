@@ -43,23 +43,23 @@ const brokenTable = (message) => () => { throw new UcumTableRefused(message); };
 describe('a table that cannot be read refuses, it is never "no value"', () => {
   it('convertedOf throws the table\'s refusal for a quantity with a unit', () => {
     setDefaultUcumTableLoader(brokenTable('The UCUM table is gone.'));
-    assert.throws(() => api().convertedOf(META, 'entity', box({ weight: 300, 'weight@unit': 'g' })), UcumTableRefused);
+    assert.throws(() => api().convertedOf(META, 'entity', box({ weight: 300, 'weight@unit': 'g' }), api().ERA_OF_PAIR), UcumTableRefused);
   });
 
   it('convertedOp throws too, so a write is refused and stores no wrong value', () => {
     setDefaultUcumTableLoader(brokenTable('The UCUM table is gone.'));
-    assert.throws(() => api().convertedOp(PAIR, 'entity', box({ weight: 300, 'weight@unit': 'g' })), UcumTableRefused);
+    assert.throws(() => api().convertedOp(PAIR, 'entity', box({ weight: 300, 'weight@unit': 'g' }), api().ERA_OF_PAIR), UcumTableRefused);
   });
 
   it('no table loader at all is a throw as well', () => {
     setDefaultUcumTableLoader(() => undefined);
-    assert.throws(() => api().convertedOf(META, 'entity', box({ weight: 300, 'weight@unit': 'g' })), /No UCUM table is loaded/);
+    assert.throws(() => api().convertedOf(META, 'entity', box({ weight: 300, 'weight@unit': 'g' }), api().ERA_OF_PAIR), /No UCUM table is loaded/);
   });
 
   it('a code that does not convert stays "no entry" (the control: only the code is refused)', () => {
-    assert.equal(api().convertedOf(META, 'entity', box({ weight: 300, 'weight@unit': 'm' })), undefined);
-    assert.equal(api().convertedOf(META, 'entity', box({ weight: 300, 'weight@unit': 'not-a-unit' })), undefined);
-    assert.deepEqual(api().convertedOf(META, 'entity', box({ weight: 300, 'weight@unit': 'g' })), { weight: 0.3 });
+    assert.equal(api().convertedOf(META, 'entity', box({ weight: 300, 'weight@unit': 'm' }), api().ERA_OF_PAIR), undefined);
+    assert.equal(api().convertedOf(META, 'entity', box({ weight: 300, 'weight@unit': 'not-a-unit' }), api().ERA_OF_PAIR), undefined);
+    assert.deepEqual(api().convertedOf(META, 'entity', box({ weight: 300, 'weight@unit': 'g' }), api().ERA_OF_PAIR), { weight: 0.3 });
   });
 });
 
@@ -100,6 +100,6 @@ describe('a crafted unit code cannot stall the converter', () => {
   it('a unit worth nothing is no unit, and a conversion into it is a refusal, not a RangeError', () => {
     for (const code of ['0.g', 'g/0.g', '0']) assert.equal(schema.readUcum(code).refused, true, `${code} was read as a unit`);
     assert.throws(() => schema.ucumConvert(1, 'g', '0.g'), schema.UcumRefused);
-    assert.equal(api().convertedOf(META, 'entity', box({ odd: 3, 'odd@unit': 'g' })), undefined, 'a mark whose usual unit is worth nothing gave a value');
+    assert.equal(api().convertedOf(META, 'entity', box({ odd: 3, 'odd@unit': 'g' }), api().ERA_OF_PAIR), undefined, 'a mark whose usual unit is worth nothing gave a value');
   });
 });
