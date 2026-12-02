@@ -200,3 +200,69 @@ describe('editing languages', () => {
     expect(langs(el)).toHaveLength(0);
   });
 });
+
+/**
+ * ## What the editor never drops (review of Q-1004, Q-1005)
+ *
+ * A stored key leaves the record only by its own remove button: the save sends a stored key the editor no longer emits as a removal
+ * (`deleteFields`), so every edit that merely stops emitting a key is a deletion the person never asked for.
+ */
+describe('stored keys the editor never drops', () => {
+  const ARABIC = 'كرسي';
+
+  it('retyping the tag of a stored right-to-left line keeps its direction and its key', async () => {
+    const { el, fixture, emitted } = await make({ label: 'Chair', 'label@ar--rtl': ARABIC, weight: 2, colour: 'red' });
+    type(tagOf(langNamed(el, 'ar')!), 'ar', true);
+    await settle(fixture);
+    expect(Object.keys(emitted.at(-1)!).filter(k => k.startsWith('label@'))).toEqual(['label@ar--rtl']);
+    expect(emitted.at(-1)!['label@ar--rtl']).toBe(ARABIC);
+    expect(langNamed(el, 'ar')!.querySelector('.prop-dir')?.textContent?.trim()).toBe('rtl');
+  });
+
+  it('a tag typed with its own direction takes it', async () => {
+    const { el, fixture, emitted } = await make({ label: 'Chair', 'label@ar--rtl': ARABIC, weight: 2, colour: 'red' });
+    type(tagOf(langNamed(el, 'ar')!), 'ar--ltr', true);
+    await settle(fixture);
+    expect(Object.keys(emitted.at(-1)!).filter(k => k.startsWith('label@'))).toEqual(['label@ar--ltr']);
+  });
+
+  it('a second line for a language already held says so and is not sent', async () => {
+    const { el, fixture, emitted } = await make(TYPICAL);
+    rowOf(el, 'label')!.querySelector<HTMLButtonElement>('.prop-add-lang')!.click();
+    await settle(fixture);
+    const added = langs(el)[2]!;
+    type(tagOf(added), 'DE', true);
+    type(textOf(added), 'Tisch');
+    await settle(fixture);
+    expect(emitted.at(-1)!['label@de']).toBe('Stuhl');
+    expect(Object.keys(emitted.at(-1)!).filter(k => k.startsWith('label@')).sort()).toEqual(['label@de', 'label@fr']);
+    const tag = tagOf(langs(el)[2]!);
+    expect(tag.getAttribute('aria-invalid')).toBe('true');
+    expect(describedText(el, tag)).toBe('label names the language de twice (label@de, label@DE); keep one');
+  });
+
+  it('a cleared tag keeps the stored key and shows a sentence', async () => {
+    const { el, fixture, emitted } = await make(TYPICAL);
+    type(tagOf(langNamed(el, 'de')!), '', true);
+    await settle(fixture);
+    expect(emitted.at(-1)!['label@de']).toBe('Stuhl');
+    const tag = tagOf(langs(el)[0]!);
+    expect(tag.getAttribute('aria-invalid')).toBe('true');
+    expect(describedText(el, tag)).toBe('Give this text a language, or remove the line.');
+  });
+
+  it('a stored unit with no number is kept untouched when another property is edited', async () => {
+    const { el, fixture, emitted } = await make({ label: '', 'weight@unit': 'g', colour: 'red' });
+    type(rowOf(el, 'colour')!.querySelector<HTMLInputElement>('.prop-val')!, 'blue');
+    await settle(fixture);
+    expect(emitted.at(-1)).toEqual({ label: '', colour: 'blue', 'weight@unit': 'g' });
+  });
+
+  it('a cleared number input sends no number, never 0 or null', async () => {
+    const { el, fixture, emitted } = await make({ label: '', weight: 5, colour: '', count: 3 }, { ...PRODUCT, count: { type: 'number' } });
+    for (const key of ['weight', 'count']) type(rowOf(el, key)!.querySelector<HTMLInputElement>('.prop-val')!, '');
+    await settle(fixture);
+    expect(emitted.at(-1)!['weight']).toBe('');
+    expect(emitted.at(-1)!['count']).toBe('');
+  });
+});
