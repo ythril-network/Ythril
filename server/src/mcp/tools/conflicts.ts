@@ -26,7 +26,7 @@ import { z } from 'zod';
 import {
   listConflictsAct, getConflictAct, resolveConflictAct, bulkResolveConflictsAct, listLinkViolationsAct, deleteLinkViolationAct,
   clearLinkViolationsAct, ListConflictsParams, ResolveConflictParams, BulkResolveConflictsParams, ListLinkViolationsParams,
-  GetConflictParams, DeleteLinkViolationParams, VALID_ACTIONS, MAX_LINK_VIOLATION_SKIP,
+  GetConflictParams, DeleteLinkViolationParams, VALID_ACTIONS, MAX_LINK_VIOLATION_SKIP, type ListConflictsInput,
 } from '../../review/conflict-acts.js';
 import { HTTP, type ReviewAnswer } from '../../review/review-answer.js';
 import { peerText, NAME_QUOTED } from '../../util/log.js';
@@ -68,15 +68,14 @@ export const list_conflictsTool: ToolHandler = {
     type: 'object',
     properties: {
       space: { ...s.optionalSpace, description: 'Only the conflicts of this space (a space you cannot read the queue of is refused, 403). Omit for every space you may read.' },
-      // No JSON Schema bound: the act refuses a value outside 0..MAX_CONFLICT_IDS in the route's own sentence, on both doors.
-      limit: { type: 'integer', description: `Conflicts to return, 0 to ${MAX_CONFLICT_IDS} (default ${MAX_CONFLICT_IDS}); 0 answers \`total\` alone.` },
+      limit: parameterOf(ListConflictsParams, 'limit', `Conflicts to return, 0 to ${MAX_CONFLICT_IDS} (default ${MAX_CONFLICT_IDS}); 0 answers \`total\` alone.`),
     },
     required: [],
     additionalProperties: false,
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
     const spaceId = typeof ctx.args['space'] === 'string' && ctx.args['space'] !== '' ? ctx.args['space'] : undefined;
-    const params: z.input<typeof ListConflictsParams> = { ...(spaceId !== undefined ? { spaceId } : {}), ...(ctx.args['limit'] !== undefined ? { limit: ctx.args['limit'] } : {}) };
+    const params: ListConflictsInput = { ...(spaceId !== undefined ? { spaceId } : {}), ...(ctx.args['limit'] !== undefined ? { limit: ctx.args['limit'] } : {}) };
     return reviewResultOf(await listConflictsAct(reviewCallerOf(ctx), params), (body) => {
       const rows = body['conflicts'] as Record<string, unknown>[];
       const head = `Conflicts: ${body['total']} in all, ${body['returned']} returned${body['truncated'] === true ? ' (not all of them)' : ''}.`;
@@ -167,6 +166,7 @@ export const list_link_violationsTool: ToolHandler = {
   inputSchema: (_s: ToolSchemas) => ({
     type: 'object',
     properties: { skip: { ...parameterOf(ListLinkViolationsParams, 'skip', `Rows to skip before the page, newest first (at most ${MAX_LINK_VIOLATION_SKIP}).`) } },
+    required: [],
     additionalProperties: false,
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
@@ -205,7 +205,7 @@ export const clear_link_violationsTool: ToolHandler = {
   description: 'Dismiss EVERY link violation of every space where you hold `dataQuality: write` (not a page: the whole queue of those spaces, as `list_link_violations` pages it). '
     + 'It changes no record. The answer is `{ dismissed }`, the number of rows removed. Same as `DELETE /api/conflicts/link-violations`.',
   mutating: true,
-  inputSchema: (_s: ToolSchemas) => ({ type: 'object', properties: {}, additionalProperties: false }),
+  inputSchema: (_s: ToolSchemas) => ({ type: 'object', properties: {}, required: [], additionalProperties: false }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
     return reviewResultOf(await clearLinkViolationsAct(reviewCallerOf(ctx)), (body) => `Dismissed ${body['dismissed']} link violation(s).`);
   },

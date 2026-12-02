@@ -22,6 +22,7 @@ import type { ToolHandler, ToolContext, ToolResult } from './types.js';
 import {
   listDuplicatesAct, mergeDuplicateAct, dismissDuplicateAct, reopenDuplicateAct, ListDuplicatesParams, DuplicateIdParams,
 } from '../../review/duplicate-acts.js';
+import { REVIEW_LIST_DEFAULT_LIMIT, REVIEW_LIST_MAX_LIMIT, REVIEW_LIST_MAX_SKIP } from '../../review/review-answer.js';
 import { reviewCallerOf, reviewResultOf, parameterOf } from './review-tool.js';
 
 const ID_PARAMETER = parameterOf(DuplicateIdParams, 'id',
@@ -49,10 +50,10 @@ export const list_duplicatesTool: ToolHandler = {
     properties: {
       status: { type: 'string', description: 'Which pairs: `open` (the default), `dismissed` or `all`.' },
       space: parameterOf(ListDuplicatesParams, 'space', 'Only the pairs of this space. Omit it to list every space you may read the duplicate queue of.'),
-      // No JSON Schema bounds: the act refuses a page outside its bounds in the route's own sentence, on both doors.
-      limit: { type: 'integer', description: 'Rows to return, 1 to 500 (100 by default; more is refused, not served smaller).' },
-      skip: { type: 'integer', description: 'Rows to skip before the page, at least 0, highest score first: how you reach past the first page when `total` says there are more.' },
+      limit: parameterOf(ListDuplicatesParams, 'limit', `Rows to return, 1 to ${REVIEW_LIST_MAX_LIMIT} (${REVIEW_LIST_DEFAULT_LIMIT} by default; more is refused, not served smaller).`),
+      skip: parameterOf(ListDuplicatesParams, 'skip', `Rows to skip before the page, 0 to ${REVIEW_LIST_MAX_SKIP}, highest score first: how you reach past the first page when \`total\` says there are more.`),
     },
+    required: [],
     additionalProperties: false,
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
