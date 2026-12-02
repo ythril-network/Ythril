@@ -77,3 +77,76 @@ describe('a button the user guide names is on the page', () => {
     assert.equal(planted.filter(b => !strings.has(b.label) && !ICON_BUTTONS.has(b.label)).length, 1);
   });
 });
+
+/**
+ * The other words of the settings dialog the docs name: its tabs and its embedding switch (Q-273, finding 6).
+ *
+ * The guide said **Danger tab** in ten places and **Suppress embeddings** for the switch, where the dialog's fourth tab is **Danger Zone** and
+ * the space-wide switch reads **Do not embed records in this space** (`spaces.popup.tab.dangerZone`, `spaces.dangerZone.embeddingsSuppress`).
+ * A reader looking at the screen searches for the words in the page and finds none. The button check above cannot see either: neither is
+ * written `**X** button`.
+ *
+ * Two rules, both derived from the English file:
+ *  1. A tab is named by its whole label. For each `spaces.popup.tab.*` label of two or more words, the first word followed by `tab`
+ *     (`Danger tab`, `**Danger** tab`) is not the tab, and the label in another case (`Danger zone`, capitalised) is not either.
+ *  2. A bold phrase that names the embedding suppression (`suppress` and `embedding` in it, and no code span) is a string the client shows.
+ *
+ * Seen red on 1dddcf956: 16 tab names (the guide's Danger tab and Danger zone, and two integration pages) and 2 switch names (Suppress embeddings).
+ */
+describe('a tab and a switch the docs name are the words the dialog shows', () => {
+  const dict = JSON.parse(readFileSync(join(REPO_ROOT, 'client/public/assets/i18n/en.json'), 'utf8'));
+  const tabLabels = Object.entries(dict).filter(([k]) => k.startsWith('spaces.popup.tab.')).map(([, v]) => String(v).trim());
+  const strings = uiStrings();
+  const pages = readTrackedSources('docs', { ext: ['.md'], floor: 30 });
+
+  /** The words a doc uses for a tab it names by part of its label, or in another case. Pure, so the planted check below reaches it. */
+  function wrongTabWords(text, labels) {
+    const bad = [];
+    for (const label of labels) {
+      const words = label.split(/\s+/);
+      if (words.length < 2) continue;
+      const first = words[0];
+      for (const m of text.matchAll(new RegExp(`(?<![\\w*])\\*{0,2}${first}\\*{0,2}\\s+tab\\b`, 'gi'))) {
+        bad.push({ index: m.index, said: m[0] });
+      }
+      for (const m of text.matchAll(new RegExp(words.join('\\s+'), 'gi'))) {
+        const said = m[0].replace(/\s+/g, ' ');
+        if (said !== label && /^[A-Z]/.test(said)) bad.push({ index: m.index, said });
+      }
+    }
+    return bad;
+  }
+  /** Bold phrases naming the embedding suppression that the client does not show. */
+  function wrongSwitchWords(text) {
+    const bad = [];
+    for (const m of text.matchAll(/\*\*([^*`\n]*)\*\*/g)) {
+      const phrase = m[1].trim();
+      if (/suppress/i.test(phrase) && /embedding/i.test(phrase) && !strings.has(phrase)) bad.push({ index: m.index, said: phrase });
+    }
+    return bad;
+  }
+  const lineOf = (text, index) => text.slice(0, index).split('\n').length;
+
+  it('reads the tab labels at all, and the switch label is still the one the guide must use', () => {
+    assert.ok(tabLabels.length >= 4, `only ${tabLabels.length} space tab label(s) read from en.json`);
+    assert.ok(tabLabels.some(l => l.split(/\s+/).length >= 2), 'no tab has a multi-word label: the rule below would check nothing');
+    assert.ok(strings.has(dict['spaces.dangerZone.embeddingsSuppress']), 'the switch label is missing from en.json');
+  });
+
+  it('no page names a tab by part of its label or in another case', () => {
+    const offenders = pages.flatMap(p => wrongTabWords(p.text, tabLabels).map(b => `${p.file}:${lineOf(p.text, b.index)} "${b.said}"`));
+    assert.deepEqual(offenders, [], 'the dialog\'s tab is named by its whole label (`spaces.popup.tab.*` in en.json), in its own case');
+  });
+
+  it('no page names the embedding switch by words the client does not show', () => {
+    const offenders = pages.flatMap(p => wrongSwitchWords(p.text).map(b => `${p.file}:${lineOf(p.text, b.index)} **${b.said}**`));
+    assert.deepEqual(offenders, [], 'write the switch as en.json has it (`spaces.dangerZone.embeddingsSuppress`)');
+  });
+
+  it('the checks fail on planted wrong words and pass on the right ones', () => {
+    assert.equal(wrongTabWords('Open the **Danger** tab, then the Danger tab and the Danger zone.', tabLabels).length, 3);
+    assert.equal(wrongTabWords('Open the Danger Zone tab; the danger zone is generic English.', tabLabels).length, 0);
+    assert.equal(wrongSwitchWords('after turning **Suppress embeddings** off').length, 1);
+    assert.equal(wrongSwitchWords(`after turning **${dict['spaces.dangerZone.embeddingsSuppress']}** off; **\`suppressEmbeddings\`** is the field`).length, 0);
+  });
+});
