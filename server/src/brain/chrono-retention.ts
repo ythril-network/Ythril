@@ -160,7 +160,7 @@ export function recordContentExpiry(
   return plusDays(createdAtMs, contentDays(space, collection, type));
 }
 
-// `REDACTED_CHRONO_FIELDS` is defined in `brain/redacted-chrono-fields.ts` (import-free: the body hash must read it without loading the store) and re-exported here.
+// `REDACTED_CHRONO_FIELDS` is defined in `brain/redacted-chrono-fields.ts` (it imports only the constants leaf `sync/local-only-fields.ts`: the body hash must read it without loading the store) and re-exported here.
 export { REDACTED_CHRONO_FIELDS } from './redacted-chrono-fields.js';
 import { REDACTED_CHRONO_FIELDS } from './redacted-chrono-fields.js';
 
