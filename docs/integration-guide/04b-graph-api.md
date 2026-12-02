@@ -862,6 +862,7 @@ a schema edit shows at once. A read is therefore cheap however large the space i
     { "from": "deployment", "to": "service", "label": "targets", "count": 1204 }
   ],
   "danglingEdges": 0,
+  "danglingByKind": {},
   "truncated": null,
   "totals": { "entities": 1771, "edges": 1929 }
 }
@@ -883,8 +884,14 @@ Notes:
 
 - **`relationships` are type-level.** An edge joins two entity *instances*; a relationship is the edge set
   grouped by `(from type, label, to type)`, with `count` being how many real edges back it.
-- **`danglingEdges`** counts edges whose endpoint does not resolve to an entity. Normally `0`; a non-zero
-  value on a space with `strictLinkage` on is worth investigating.
+- **`danglingEdges`** counts edges with an end that no record of the end's own kind holds: an entity end
+  is checked against the entities, a fact, chrono or file end (`fromKind`/`toKind`) against its own
+  collection, and a deleted file counts as gone. An edge to a fact, chrono entry or file that exists is not
+  dangling. Normally `0`; a non-zero value on a space with `strictLinkage` on is worth investigating.
+- **`danglingByKind`** splits `danglingEdges` by the kind of the end that is gone: `entity`, `fact`,
+  `chrono`, `file`, or a stored kind no collection holds, under its own name. An edge with both ends gone
+  counts once, under its `from` end. Only kinds with a count are present, and the values add up to
+  `danglingEdges`.
 - **`truncated`** is `null` or `{ scan, limit }`. Both reads are capped, and a capped read says so rather
   than presenting a partial diagram as complete. `totals` is measured **before** the cap, so you can see
   what share of the space the model covers.
