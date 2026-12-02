@@ -20,6 +20,10 @@
 import { z } from 'zod';
 import { ConvertRecordsZ, CONVERSION_STEPS_MAX } from '@ythril-network/schema/internal';
 import { toolErrorResult } from '../tool-error-text.js';
+import { peerText, NAME_QUOTED } from '../../util/log.js';
+
+/** A name or a unit a caller or a peer layer chose, quoted in a sentence: cut and escaped by the one renderer every refusal naming it uses. */
+const quoted = (value: unknown): string => peerText(value, { max: NAME_QUOTED });
 
 const SHAPE: Record<string, unknown> = (() => {
   const { $schema: _draft, ...shape } = z.toJSONSchema(ConvertRecordsZ.optional(), { io: 'input' }) as Record<string, unknown>;
@@ -85,16 +89,16 @@ export function metaUpdateNoticeText(notice: Record<string, unknown>): string {
   if (renamed.length > 0) {
     // Said of the save, not of the schema: on a space in a network the renames land when the vote passes (review of bundle-397).
     lines.push('Renames this save writes into the schema (where a vote is open, once it passes): '
-      + renamed.map(r => `${r.kind}:${r.property === undefined ? '' : `${r.type}.`}${r.from} -> ${r.to}`).join(', ') + '.');
+      + renamed.map(r => `${r.kind}:${r.property === undefined ? '' : `${quoted(r.type)}.`}${quoted(r.from)} -> ${quoted(r.to)}`).join(', ') + '.');
   }
   const convert = notice['convert'] as { state?: string; types?: { kind: string; type: string }[]; error?: string; unitStamps?: UnitStampWords[] } | undefined;
   // Q-1002: each unit stamp the save added, said as the records it keeps.
   for (const u of Array.isArray(convert?.unitStamps) ? convert.unitStamps : []) {
-    lines.push(`${u.counted === 'at_least' ? 'At least ' : ''}${u.records} ${u.type} records keep what they say: their ${u.property} is written as ${u.from} `
-      + `before the usual unit becomes ${u.to}.`);
+    lines.push(`${u.counted === 'at_least' ? 'At least ' : ''}${u.records} ${quoted(u.type)} records keep what they say: their ${quoted(u.property)} is written as ${quoted(u.from)} `
+      + `before the usual unit becomes ${quoted(u.to)}.`);
   }
   if (convert?.state !== undefined) {
-    const types = (convert.types ?? []).map(t => `${t.kind}:${t.type}`).join(', ');
+    const types = (convert.types ?? []).map(t => `${t.kind}:${quoted(t.type)}`).join(', ');
     lines.push(`${CONVERT_STATE_WORDS[convert.state] ?? `Conversion: ${convert.state}`}${types ? ` (types: ${types})` : ''}`
       + `${convert.error ? `: ${convert.error}` : ''}.`);
   }

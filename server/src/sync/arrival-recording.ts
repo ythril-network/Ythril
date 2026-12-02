@@ -58,6 +58,9 @@ import {
   getSpaceMeta, surfacesOnArrival, violationsOfRecord, applyValidation, endsNotResolved, type EdgeEnds, type SchemaViolation,
 } from '../spaces/schema-validation.js';
 import { resolveEdgeEndsOfPage } from '../brain/write-plan/plan-edge.js';
+import { SCHEMA_FINGERPRINT_FIELD } from '@ythril-network/schema/internal';
+import { eraResolverUnder } from '../spaces/era-under-meta.js';
+import { meantRecord } from '../brain/unit-stamp-on-touch.js';
 import { schemaRecorderFailuresTotal, schemaViolationsRecordedTotal, type SCHEMA_RECORDING_SOURCES } from '../metrics/registry.js';
 import { log, logSafe, peerList, peerText, NAME_QUOTED } from '../util/log.js';
 import { SAY_ONCE_WINDOW_MS, warnOnce } from '../util/warn-once.js';
@@ -92,6 +95,8 @@ export interface ArrivalWatch {
   meta: SpaceMeta;
   /** What the validator says about each arriving document that has something to say, by document. */
   found: Map<Doc, SchemaViolation[]>;
+  /** Each of those documents as it MEANS (its era's units written beside its unit-less quantities): the record the validator judged and the delta is read from. */
+  meant: Map<Doc, Doc>;
   /** The copy each of those documents replaces, by id: what the validator says about it, and its view. Absent for an id nothing is stored under. */
   held: Map<string, { rows: SchemaViolation[]; view: RecordView }>;
 }
@@ -133,24 +138,35 @@ export async function watchArrivals(spaceId: string, collection: BrainCollection
     const meta = getSpaceMeta(spaceId);
     if (!meta || !surfacesOnArrival(meta)) return null;
     const found = new Map<Doc, SchemaViolation[]>();
+    const meant = new Map<Doc, Doc>();
     let judged = 0;
     const endsOf = await endsOfArrivals(spaceId, kind, docs);
+    // Q-1002 (review of E1, F4): a document is judged as it MEANS, by the one era reader the writers use: a kg-era `weight: 2` arriving under a declaration
+    // in g is 2000 g, so a `minimum: 10` is not broken by it and a `maximum: 1000` is.
+    const eraOfDocs = await eraResolverUnder(spaceId, meta, kind, docs);
     for (const doc of docs) {
       // The one switch by kind (`violationsOfRecord`), handed the document whole: never a literal of the fields a rule happens to read.
-      const rows = violationsOfRecord(meta, kind, doc, endsOf(doc));
-      if (rows.length > 0) found.set(doc, rows);
+      const meantDoc = meantRecord(doc, eraOfDocs(doc));
+      const rows = violationsOfRecord(meta, kind, meantDoc, endsOf(doc));
+      if (rows.length > 0) { found.set(doc, rows); meant.set(doc, meantDoc); }
       if (++judged % YIELD_EVERY === 0) await yieldToEventLoop();
     }
     if (found.size === 0) return null;
     // The copies these documents replace, read once and only for the documents that have something to say: a clean page reads nothing. Read by
     // the fields a view is built from (`viewSourceProjection`), the only thing judged here, so no vector rides along with a page of them.
-    const copies = await readStoredById<Doc>(spaceCollection(spaceId, collection), [...new Set([...found.keys()].map(d => d._id))], viewSourceProjection(kind));
+    // The stamp rides along (the era of the copy is read from it), still no vector.
+    const copies = await readStoredById<Doc>(spaceCollection(spaceId, collection), [...new Set([...found.keys()].map(d => d._id))],
+      { ...viewSourceProjection(kind), [SCHEMA_FINGERPRINT_FIELD]: 1 });
+    const eraOfCopies = await eraResolverUnder(spaceId, meta, kind, [...copies.values()]);
     const held = new Map<string, { rows: SchemaViolation[]; view: RecordView }>();
     // The copy is judged with the ends of the document that replaces it: an arrival lands on its own triplet, so both have the same two ends,
     // and a break the copy already held is then the same row — which is what keeps a re-delivery from being recorded again (`recordedOf`).
     const byId = new Map([...found.keys()].map(d => [d._id, d] as const));
-    for (const [id, copy] of copies) held.set(id, { rows: violationsOfRecord(meta, kind, copy, endsOf(byId.get(id)!)), view: recordViewOf(kind, copy) });
-    return { spaceId, kind, meta, found, held };
+    for (const [id, stored] of copies) {
+      const copy = meantRecord(stored, eraOfCopies(stored));
+      held.set(id, { rows: violationsOfRecord(meta, kind, copy, endsOf(byId.get(id)!)), view: recordViewOf(kind, copy) });
+    }
+    return { spaceId, kind, meta, found, meant, held };
   } catch (err) {
     recorderFailed(spaceId, source, err);
     return null;
@@ -172,7 +188,7 @@ export function recordedOf(watch: ArrivalWatch | null, stored: readonly Doc[], s
       // The write's own classification (P-6): a row is the arrival's when the replaced copy lacked it, or when the arrival changed the value
       // it is about. A new document has no copy and is all new. `applyValidation` is the one definition of what a mode surfaces — the
       // guard in `watchArrivals` saves the work for a space that surfaces nothing, and this is the belt to it.
-      const after = recordViewOf(watch.kind, doc);
+      const after = recordViewOf(watch.kind, watch.meant.get(doc) ?? doc);
       const verdict = classifyUpdateViolations(watch.meta, copy?.rows ?? [], rows, deltaBetween(copy?.view ?? null, after));
       const recorded = applyValidation(watch.meta, verdict.introduced).warnings;
       if (recorded.length > 0) out.set(doc, recorded);

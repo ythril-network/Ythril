@@ -80,7 +80,8 @@ describe('the recorder reads a replaced copy by its view fields, never its vecto
     const { seen } = await findsDuring(() => recording.watchArrivals(SPACE, 'entities', [arriving('e-1')], 'import'));
     const reads = seen.filter(s => s.filter && s.filter._id && s.filter._id.$in);
     assert.equal(reads.length, 1, `expected the one read of the replaced copies, saw ${JSON.stringify(seen.map(s => s.filter))}`);
-    assert.deepEqual(reads[0].options.projection, { _id: 1, name: 1, type: 1, description: 1, tags: 1, properties: 1 },
+    // The stamp rides along (Q-1002, review of E1 F4): the era of the copy is read from it, so the copy is judged as it means.
+    assert.deepEqual(reads[0].options.projection, { _id: 1, name: 1, type: 1, description: 1, tags: 1, properties: 1, schemaFingerprint: 1 },
       'the replaced copy was read whole (every field but the never-returned ones), vector included');
   });
 

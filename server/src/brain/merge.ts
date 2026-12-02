@@ -1062,9 +1062,13 @@ async function relinkAndAbsorb(
   // The schema stamp: only when the survivor this transaction read is the one `executeMerge` judged (DI-4), unstamped otherwise.
   const stamp = stampOpIfUnmoved(survivorVersion!, survivor.seq ?? null, write, check);
   foldStampOp(stamp, set, unset);
-  // Q-1002: the unit each of the survivor's unit-less quantities was stored in, when its stamp is older than the usual unit (its own era; an absorbed
-  // value carried over is read as the survivor's, residual of A4).
-  const owed = await owedUnitSet(spaceId, write, 'entity', survivor, set['properties'] as Record<string, unknown> | undefined, []);
+  // Q-1002: no unit is owed here, so every key the merge stores is named. The merged properties were built from both sides as they MEAN (`meantSidesOf`):
+  // a quantity the resolutions left alone carries the unit of its side's era, and one a resolution set is in the usual unit now. Asked with no property
+  // named, `owedUnitSet` wrote the survivor's old unit beside a value already in the new one (2 kg + 3 kg judged 5000 g and stored 5000 kg), so the record
+  // judged at the schema check was not the record written (review of E1, F1). The ask stays so that every writer reaches the one question (the gate
+  // `every-typed-record-writer-states-its-converted-value`), and answers nothing owed for as long as the merged properties state their own units.
+  const merged = set['properties'] as Record<string, unknown>;
+  const owed = await owedUnitSet(spaceId, write, 'entity', survivor, merged, Object.keys(merged));
   if (owed.properties && !('properties' in unset)) set['properties'] = owed.properties;
   // The converted quantities (Q-992) of the merged survivor, from the pair the merge was judged with, in the same write.
   foldConvertedOp(convertedOpOfUpdate(write, 'entity', survivor, set, unset, ERA_OF_PAIR), set, unset);

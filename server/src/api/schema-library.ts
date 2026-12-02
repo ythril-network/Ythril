@@ -29,7 +29,10 @@
  *   GET    /api/schema-library/public/:name           — a single published entry
  */
 
-import { voteOnSchemaEditIfNetworked, type WriteCaller } from '../spaces/meta-update.js';
+import { voteOnSchemaEditIfNetworked, carriesRefusalOfOwnTypeEdit, unitStampsOfOwnTypeEdit, type WriteCaller } from '../spaces/meta-update.js';
+import { unitStampPrice } from '../spaces/schema-convert-acts.js';
+import { schemaConvertCallerOf } from '../spaces/schema-convert-terms.js';
+import { countUnitStamps, unitStampAnswer } from '../spaces/unit-stamp-count.js';
 import { carriesChangeRefusalOfEntry } from '../spaces/carries-change.js';
 import { commitOwnMetaEdit } from '../spaces/effective-meta.js';
 import { Router } from 'express';
@@ -45,7 +48,7 @@ import {
   type ParsedLibraryEntry,
 } from '../spaces/body-schemas.js';
 import { TYPE_NAME_MAX } from '@ythril-network/schema/internal';
-import type { SchemaCatalog, KnowledgeType } from '../config/types.js';
+import type { SchemaCatalog, KnowledgeType, SpaceMeta } from '../config/types.js';
 import { KNOWLEDGE_TYPES } from '../config/types.js';
 import { libraryUsages } from '../spaces/library-usages.js';
 import { announceSpaceMetaStored } from '../spaces/meta-stored-listeners.js';
@@ -508,6 +511,19 @@ schemaLibraryRouter.post('/groups/:group/apply', globalRateLimit, requireAdminMf
   // Review finding 9: the term-clash rule and the rename guard, as every library write that renames a linked term runs them.
   const rdfRefused = spaceEditRdfGuard(spaceId, existingMeta, { ...existingMeta, typeSchemas }, parsed.data.rebase === true);
   if (rdfRefused) { res.status(rdfRefused.status).json(rdfRefused.body); return; }
+  // Q-1002 (review of E1, F6): the references replace types of the space's own definitions, so a usual unit that changes through them is asked what
+  // `PUT /schema` asks: the refusal of a unit that does not compare (or a mark that goes), then the price of the rewrite, and the answer counts it.
+  const groupTypes: NonNullable<SpaceMeta['typeSchemas']> = {};
+  for (const a of applied) {
+    const kt = a.knowledgeType as KnowledgeType;
+    groupTypes[kt] = { ...groupTypes[kt], [a.typeName]: { $ref: `library:${a.entryName}` } };
+  }
+  const marked = carriesRefusalOfOwnTypeEdit(space, groupTypes, 'merge');
+  if (marked) { res.status(marked.status).json(marked.body); return; }
+  const notices = unitStampsOfOwnTypeEdit(space, groupTypes, 'merge');
+  const stampPriced = notices.length === 0 ? null : await unitStampPrice(schemaConvertCallerOf(req), { spaceId, unitStamps: notices });
+  if (stampPriced) { res.status(stampPriced.status).json(stampPriced.body); return; }
+  const unitStamps = await countUnitStamps(spaceId, notices);
 
   // Through the own definitions (F-39.2): the group's references land in what this instance defines, so a space
   // whose meta is rebuilt from network layers keeps them.
@@ -528,7 +544,7 @@ schemaLibraryRouter.post('/groups/:group/apply', globalRateLimit, requireAdminMf
   // `Q-746`: applying a group converts nothing, and an unfinished conversion run is restarted toward the schema it leaves (design 2.1, 5.2).
   await restartSchemaConvertInTurn([spaceId]);
 
-  res.json({ applied, count: applied.length });
+  res.json({ applied, count: applied.length, ...unitStampAnswer(unitStamps) });
 });
 
 // ── GET /:name — get a single library entry ────────────────────────────────

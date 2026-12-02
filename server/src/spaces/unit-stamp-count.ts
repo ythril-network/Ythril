@@ -19,6 +19,7 @@ import { col, asFilter } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { CHOSEN_VERSION_ROWS } from '../brain/chosen-versions.js';
 import { TYPE_FIELD } from '../brain/ttl.js';
+import { peerText, NAME_QUOTED } from '../util/log.js';
 
 /** The longest one count may take: as long as the run status's own count of what is left. */
 const UNIT_STAMP_COUNT_MS = 2_000;
@@ -50,20 +51,30 @@ export function unitStampNotices(steps: readonly ConversionStep[], after: Conver
   for (const s of steps) {
     if (s.op !== 'stampUnit') continue;
     const typeStep = steps.find(t => (t.op === 'renameType' || t.op === 'splitType') && t.kind === s.kind && t.from === s.type);
-    const target = typeStep?.op === 'renameType' ? typeStep.to : typeStep?.op === 'splitType' ? (typeStep.cases[0]?.to ?? s.type) : s.type;
-    const rename = steps.find(t => t.op === 'renameProperty' && t.kind === s.kind && t.type === target && t.from === s.property);
-    const name = rename?.op === 'renameProperty' ? rename.to : s.property;
-    const ofKind = kinds[s.kind];
-    const declaration = (ofKind && Object.hasOwn(ofKind, target) ? ofKind[target]?.propertySchemas?.[name] : undefined) as
-      { carries?: { unit?: string }; minimum?: unknown; maximum?: unknown } | undefined;
-    const bounds = {
-      ...(typeof declaration?.minimum === 'number' ? { minimum: declaration.minimum } : {}),
-      ...(typeof declaration?.maximum === 'number' ? { maximum: declaration.maximum } : {}),
+    // A split moves records to several types: each is a target of the stamp, in the order the split reads them (its cases, then `otherwise`).
+    const targets = typeStep?.op === 'renameType' ? [typeStep.to]
+      : typeStep?.op === 'splitType' ? [...new Set([...typeStep.cases.map(c => c.to), ...(typeStep.otherwise !== undefined ? [typeStep.otherwise] : [])])]
+      : [s.type];
+    const noticeOf = (target: string): UnitStampNotice => {
+      const rename = steps.find(t => t.op === 'renameProperty' && t.kind === s.kind && t.type === target && t.from === s.property);
+      const name = rename?.op === 'renameProperty' ? rename.to : s.property;
+      const ofKind = kinds[s.kind];
+      const declaration = (ofKind && Object.hasOwn(ofKind, target) ? ofKind[target]?.propertySchemas?.[name] : undefined) as
+        { carries?: { unit?: string }; minimum?: unknown; maximum?: unknown } | undefined;
+      const bounds = {
+        ...(typeof declaration?.minimum === 'number' ? { minimum: declaration.minimum } : {}),
+        ...(typeof declaration?.maximum === 'number' ? { maximum: declaration.maximum } : {}),
+      };
+      return {
+        kind: s.kind, type: s.type, property: s.property, from: s.unit, to: declaration?.carries?.unit ?? s.unit,
+        ...(Object.keys(bounds).length > 0 ? { bounds } : {}),
+      };
     };
-    out.push({
-      kind: s.kind, type: s.type, property: s.property, from: s.unit, to: declaration?.carries?.unit ?? s.unit,
-      ...(Object.keys(bounds).length > 0 ? { bounds } : {}),
-    });
+    // One notice per target whose unit changes (a split's first case reading `kg` to `kg` said nothing of the Heavy case's `g` and bounds); when none
+    // changes, the first target's, as before.
+    const all = targets.map(noticeOf);
+    const changed = all.filter(n => n.to !== n.from);
+    out.push(...(changed.length > 0 ? changed : [all[0]!]));
   }
   return out;
 }
@@ -122,7 +133,9 @@ export function unitStampAnswer(unitStamps: readonly CountedUnitStamp[]): Record
 export function unitStampWarnings(stamps: readonly CountedUnitStamp[] | undefined): Record<string, unknown>[] {
   return (stamps ?? []).filter(s => (s.outOfBounds?.records ?? 0) > 0).map(s => ({
     code: 'unit_stamp_leaves_bounds', kind: s.kind, type: s.type, property: s.property, records: s.outOfBounds!.records, counted: s.outOfBounds!.counted,
-    message: `${s.outOfBounds!.counted === 'at_least' ? 'At least ' : ''}${s.outOfBounds!.records} ${s.type} records hold a ${s.property} outside its new bounds `
-      + `once read in ${s.from}, the unit it was stored in. The schema is saved; those records keep their values and report the bound until changed.`,
+    // The names and the unit are a caller's or a peer layer's: quoted through the bounded renderer, as every other sentence about them is.
+    message: `${s.outOfBounds!.counted === 'at_least' ? 'At least ' : ''}${s.outOfBounds!.records} ${peerText(s.type, { max: NAME_QUOTED })} records hold a `
+      + `${peerText(s.property, { max: NAME_QUOTED })} outside its new bounds once read in ${peerText(s.from, { max: NAME_QUOTED })}, the unit it was stored in. `
+      + 'The schema is saved; those records keep their values and report the bound until changed.',
   }));
 }

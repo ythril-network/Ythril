@@ -44,8 +44,9 @@ conversion step `stampUnit` itself, which writes the old unit onto each of them 
 records it keeps on this instance, `convert.unitStamps: [{ kind, type, property, from, to, records, counted }]` (`counted` is `at_least`
 when the count was cut by its bound); `schema_update` says `412 Product records keep what they say: their weight is written as kg before
 the usual unit becomes g.` The rewrite pays the price of `space_schema_convert` (the knowledge `admin` rung and the space's admin right,
-one heavy call), on `PATCH`, `schema_update`, `PUT .../schema` and the per-type `PUT`; a caller without it is refused `403` with the
-records named. A change that arrives without a save of yours (a network's layer, a round, leaving a network, a hand edit of the config
+one heavy call), on `PATCH`, `schema_update`, `PUT .../schema`, the per-type `PUT` and `POST /api/schema-library/groups/:group/apply`; a caller
+without it is refused `403` naming the types and no count of records (it may not read them), and one the allowance refuses (`429`) is told
+how many. A change that arrives without a save of yours (a network's layer, a round, leaving a network, a hand edit of the config
 file) starts the same run, never refused. A record written to before the run reaches it gets its unit in that write, read from the
 schema its stamp names; a value the write sets itself is in the new unit. On a network every member converts its own copies; a member on
 an earlier release keeps the step on the round and runs nothing, and the writer is warned of it (`skew`, `convertRecords.steps.stampUnit`).

@@ -75,7 +75,7 @@ describe('a row with an era is stamped with the unit it was stored in (real Mong
       const pair = stamp.readMetaForWrite('plain');
       const stored = await row('plain', rowId);
       assert.notEqual(stored.schemaFingerprint, pair.stamp.fp, 'the row already carries the current fingerprint: the premise of the case is gone');
-      const eraOf = await era.eraResolverFor('plain', pair, 'entity', [stored], { steps: [STAMP_KG], stampFloors: { entity: 1_000_000 } });
+      const eraOf = await era.eraResolverFor('plain', pair, 'entity', [stored], { steps: [STAMP_KG], stampFloors: { entity: Number.MAX_SAFE_INTEGER } });
       assert.deepEqual(eraOf(stored), { weight: 'kg' }, 'the row reads 2 g: its snapshot marks no weight, and the answer was "already in the new unit"');
       assert.equal(eraOf.unitOf(stored, 'weight'), 'kg');
     });

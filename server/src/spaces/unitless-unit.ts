@@ -14,9 +14,10 @@
  *
  * - The current fingerprint: no era (the value is in the usual unit now).
  * - A fingerprint whose snapshot this member RAN (an `own` variation, a network `layer`, or a version the config holds now): the unit that snapshot
- *   marks the property with, when it differs from the usual unit now; nothing when the snapshot marks it with the same unit or not at all. A
- *   snapshot with places this release did not read over the type (`unreadCovers`) gives no era.
- * - Anything else (no stamp, a snapshot gone, a version only `fetched` from a peer): the unit of the run's `stampUnit` step for that property, when
+ *   marks the property with, when it differs from the usual unit now; nothing when the snapshot marks it with the same unit. A snapshot with places
+ *   this release did not read over the type (`unreadCovers`), or one that does not mark the property at all (a plain number later marked), gives no era
+ *   of its own.
+ * - Anything else (no stamp, a snapshot gone, a version only `fetched` from a peer, a snapshot with no era of its own): the unit of the run's `stampUnit` step for that property, when
  *   the row landed at or below the run's floor for its kind (`stampFloors`), else none (R1).
  *
  * Snapshots are read through `heldVersions` (one batched read per page of the distinct fingerprints), never the collection directly, and their
@@ -133,7 +134,10 @@ export async function eraResolverFor(
     const fp = r[SCHEMA_FINGERPRINT_FIELD];
     if (fp === pair.stamp.fp || usualOf(r[typeField]).size === 0) return false;
     const snapshot = typeof fp === 'string' ? snapshots.get(fp) ?? null : null;
-    return snapshot === null || snapshot(kind, String(r[typeField])) === 'unread';
+    if (snapshot === null) return true;
+    const marks = snapshot(kind, String(r[typeField]));
+    // A snapshot that does not mark a quantity the type marks now gives no era of its own for it: the run's step answers (review of E1, F2).
+    return marks === 'unread' || [...usualOf(r[typeField]).keys()].some(p => !marks.has(p));
   };
   const lazy = runOrUnfinished === UNFINISHED_RUN ? () => unitStampRunOf(spaceId) : typeof runOrUnfinished === 'function' ? runOrUnfinished : undefined;
   const run = lazy !== undefined
@@ -163,7 +167,10 @@ export async function eraResolverFor(
     const marks = snapshot === null ? 'unread' : snapshot(kind, String(r[typeField]));
     if (marks !== 'unread') {
       const era = marks.get(p);
-      return era === undefined || era === now ? null : era;
+      // A snapshot this member ran that does not mark the property is silent about its unit, not a witness that it is the usual one now: the run's
+      // step unit answers, as for a row with no snapshot (a plain number marked kg and then g read 2 g, review of E1, F2).
+      if (era === undefined) return fallbackUnit(run, kind, r[typeField], p, posOf(r));
+      return era === now ? null : era;
     }
     return fallbackUnit(run, kind, r[typeField], p, posOf(r));
   };
