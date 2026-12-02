@@ -60,16 +60,30 @@ export const LEXICAL_LIMIT_MULTIPLIER = 2;
  */
 export const LEXICAL_TERM_DF_CEILING = 1_000;
 
-/** The most query words a lexical search counts and sends: a recall query is a sentence, and each word costs one counted read. */
+/**
+ * The most query words a lexical search counts and sends: a recall query is a sentence, and each word costs one counted read. A word past it is
+ * not searched, and `04a-recall-api.md` says so (pinned by `doc-cited-constants`); ranking the words by rarity first would count every word of a
+ * long query, which is the cost the cap bounds.
+ */
 export const LEXICAL_MAX_TOKENS = 16;
 
 /**
- * The words of `query` as the text index sees them: split on everything that is not a letter or a digit, lower-cased, distinct, in order,
- * at most {@link LEXICAL_MAX_TOKENS}. `NMK-240C` is `nmk` and `240c`, as the index tokenises it.
+ * What MongoDB's v3 text tokenizer splits a document or a query on, and nothing else: the codepoints with the Unicode properties White_Space, Dash,
+ * Hyphen, Quotation_Mark, Terminal_Punctuation, Pattern_Syntax or STerm (`src/mongo/db/fts/unicode/gen_delimiter_list.py`, server tag r9.0.8, which
+ * generates `codepointIsDelimiter`). `Hyphen` is not a property a JS pattern can name; the codepoints it holds that `Dash` does not are U+00AD,
+ * U+1806, U+30FB and U+FF65. The English default (the index sets no language) keeps the apostrophe inside a word, so U+0027 is no delimiter.
+ * `_` is none of these and a combining mark (Mn, Mc) is none: they stay in the word, as in the index.
+ */
+const TEXT_INDEX_DELIMITERS = /(?:(?!')[\p{White_Space}\p{Dash}\u{AD}\u{1806}\u{30FB}\u{FF65}\p{Quotation_Mark}\p{Terminal_Punctuation}\p{Pattern_Syntax}\p{STerm}])+/u;
+
+/**
+ * The words of `query` as the text index sees them: split on {@link TEXT_INDEX_DELIMITERS}, lower-cased, distinct, in order, at most
+ * {@link LEXICAL_MAX_TOKENS}. `NMK-240C` is `nmk` and `240c`; `order_id_42` and a word with combining marks are one word each, as the index holds
+ * them. A word split anywhere else is counted and sent as words the index does not hold, and the identifier it was is lost.
  */
 export function lexicalTokens(query: string): string[] {
   const out: string[] = [];
-  for (const t of query.toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
+  for (const t of query.toLowerCase().split(TEXT_INDEX_DELIMITERS)) {
     if (!t || out.includes(t)) continue;
     out.push(t);
     if (out.length === LEXICAL_MAX_TOKENS) break;

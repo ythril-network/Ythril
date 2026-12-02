@@ -74,8 +74,13 @@ describe('brain list sort — against a real MongoDB', { skip }, () => {
       spaces: [{ id: SPACE, label: 'General', builtIn: true, folders: [] }],
     }, null, 2), { mode: 0o600 });
     (await import('../../server/dist/config/loader.js')).loadConfig();
-    ({ listEntities } = await import('../../server/dist/brain/entities.js'));
-    ({ listChrono } = await import('../../server/dist/brain/chrono.js'));
+    // The one list door (`queryBrain`, behind `POST /api/filter` and MCP `filter`); the per-kind list functions it replaced had no caller.
+    const query = await import('../../server/dist/brain/query.js');
+    const { toMongoSort } = await import('../../server/dist/brain/list-sort.js');
+    const door = (collection) => (space, filter, limit, skip, sort) =>
+      query.queryBrain(space, collection, filter, undefined, limit, 5000, skip, sort ? toMongoSort(sort) : undefined);
+    listEntities = door('entities');
+    listChrono = door('chrono');
     entities = mongo.col(`${SPACE}_entities`);
     chrono = mongo.col(`${SPACE}_chrono`);
   });

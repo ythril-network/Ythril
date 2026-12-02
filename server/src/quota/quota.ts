@@ -244,12 +244,26 @@ export const LISTING_USAGE_MAX_AGE_MS = 30_000;
 // Date.now() is fine here (not inside a workflow script); monotonic enough for a TTL.
 const nowMs = (): number => Date.now();
 
+/**
+ * Which invalidation a walk started under. Bumped by {@link invalidateUsageCache}; a walk keeps the figure it read only when the number it
+ * started under is still the current one ({@link storeIfCurrent}), so a walk that began before a delete cannot put its pre-delete figure
+ * back, with a fresh `at`, after the invalidate dropped the cache.
+ */
+let usageGeneration = 0;
+
 /** Drop the cached usage so the next measureUsage() re-reads from disk/DB. Call
  *  after an operation that frees space (delete, wipe) so freed capacity is honoured
- *  immediately instead of after the TTL. Writes need no explicit call — the next
+ *  immediately instead of after the TTL. A walk already running is no longer allowed to store
+ *  its figure (it read the tree before the act). Writes need no explicit call — the next
  *  exact check re-measures anyway. */
 export function invalidateUsageCache(): void {
   usageCache = null;
+  usageGeneration++;
+}
+
+/** Keep `m` as the cached measurement unless an invalidate ran since the walk that read it began (`startedUnder`, read before the walk). */
+function storeIfCurrent(m: UsageMeasurement, startedUnder: number): void {
+  if (startedUnder === usageGeneration) usageCache = { ...m, at: nowMs() };
 }
 
 /**
@@ -280,6 +294,8 @@ export function peekUsage(): { usage: UsageGiB; ageMs: number } | null {
 
 /** In-flight background refresh, so a slow walk cannot be started nine times over by nine scrapes. */
 let backgroundRefresh: Promise<void> | null = null;
+/** The {@link usageGeneration} the in-flight background refresh started under. */
+let backgroundRefreshGeneration = 0;
 
 /**
  * Completed background walks since process start.
@@ -305,15 +321,23 @@ export function usageMeasurementCount(): number {
  * 22 s — without the guard, a 15-second scrape interval would stack walks on a filesystem that is already the
  * bottleneck, and on the canary's degraded RAID1 mid-rebuild that would be actively harmful.
  *
+ * Coalesced only with a walk that started after the last invalidate: a walk that began before one will not store its
+ * figure ({@link storeIfCurrent}), so a refresh asked for after the invalidate starts its own instead of waiting on a
+ * walk whose answer is thrown away (the gauge would have no value until the scrape after).
+ *
  * Never throws. A failed measurement leaves the previous value in place, which is the same contract every
  * collector already has for an unreachable dependency.
  */
 export function refreshUsageInBackground(): void {
-  if (backgroundRefresh) return;
-  backgroundRefresh = measureUsageUncached()
-    .then(m => { usageCache = { ...m, at: nowMs() }; })
+  if (backgroundRefresh && backgroundRefreshGeneration === usageGeneration) return;
+  const startedUnder = usageGeneration;
+  backgroundRefreshGeneration = startedUnder;
+  const mine: Promise<void> = measureUsageUncached()
+    .then(m => { storeIfCurrent(m, startedUnder); })
     .catch(() => { /* keep the previous value; an error is not "unknown" */ })
-    .finally(() => { usageMeasurements++; backgroundRefresh = null; });
+    // A walk that was overtaken by a newer one leaves the newer one in the slot.
+    .finally(() => { usageMeasurements++; if (backgroundRefresh === mine) backgroundRefresh = null; });
+  backgroundRefresh = mine;
 }
 
 /** True while a background walk is in flight — for tests, so they need not guess at timing. */
@@ -344,8 +368,9 @@ export async function measureFilesBySpace(maxAgeMs: number): Promise<FilesBySpac
 /** The cached measurement when younger than `maxAgeMs` (never when 0), else a fresh one, which refreshes the cache. */
 async function measurement(maxAgeMs: number): Promise<UsageMeasurement> {
   if (maxAgeMs > 0 && usageCache && nowMs() - usageCache.at < maxAgeMs) return usageCache;
+  const startedUnder = usageGeneration;
   const m = await measureUsageUncached();
-  usageCache = { ...m, at: nowMs() };
+  storeIfCurrent(m, startedUnder);
   return m;
 }
 

@@ -5,16 +5,13 @@ import { col, asFilter, asUpdate } from '../db/mongo.js';
 import { writeAtReadVersion } from './write-at-read-version.js';
 import { removeRecords } from './record-removal.js';
 import { refuseForkEdit } from './forks.js';
-import { listReadMaxMs } from './tag-filter.js';
-import { parseLimit, parseSkip } from '../util/pagination.js';
-import { toMongoSort, LANDING_ORDER, type SortSpec } from './list-sort.js';
 import { NEVER_RETURNED_PROJECTION, withoutVector, eventEntryOf } from './read-projection.js';
 import { conveniencePredicate } from './list-conveniences.js';
 import { SimilarMatch } from './recall.js';
 import type { DupeCheckOpts } from './write-options.js';
 import { type ContradictionWarning } from './insert-contradictions.js';
 import { deriveChronoStatus } from './chrono-status.js';
-import { datePassedPolicy, typesWhereDatePassedMeansNothing } from './chrono-date-policy.js';
+import { datePassedPolicy } from './chrono-date-policy.js';
 import { applyExpiryToUpdate } from './ttl.js';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp, foldConvertedAtLanding } from '../spaces/schema-stamp.js';
@@ -367,7 +364,7 @@ export function chronoStatusPredicate(
 }
 
 /**
- * The Mongo filter behind `listChrono`, and whether it compares a stored date against the clock.
+ * The Mongo filter of a chrono list with a `status`, and whether it compares a stored date against the clock.
  *
  * Exported and pure so it can be asserted without a database. That matters here specifically: what this
  * builder gets wrong is never an exception, it is a clause that silently stops applying — and a suite that
@@ -477,37 +474,10 @@ export function buildChronoQuery(
   return { query, comparesAgainstTheClock };
 }
 
-export async function listChrono(
-  spaceId: string,
-  filter: ChronoFilter = {},
-  limit = 50,
-  skip = 0,
-  sort?: SortSpec,
-): Promise<ChronoEntry[]> {
-  const now = new Date();
-  // `F-26`: resolved HERE, where reading config is already the norm, and handed to the pure builder.
-  const { query, comparesAgainstTheClock } = buildChronoQuery(
-    spaceId, filter, now, typesWhereDatePassedMeansNothing(getSpaceMeta(spaceId)));
-
-  const entries = await col<ChronoEntry>(spaceCollection(spaceId, 'chrono'))
-    // The deadline is an OPTION of the read, not a call on its cursor: a scope's bound lowers only a `maxTimeMS` it
-    // can see in the options, and the driver drops a chained one when it applies an injected `timeoutMS` (Q-358).
-    .find(asFilter<ChronoEntry>(query), {
-      projection: NEVER_RETURNED_PROJECTION,
-      maxTimeMS: listReadMaxMs(comparesAgainstTheClock),
-    })
-    .sort(sort ? toMongoSort(sort) : { ...LANDING_ORDER })
-    .skip(parseSkip(skip))
-    .limit(parseLimit(limit, 20, 1000))
-    .toArray() as ChronoEntry[];
-  // Present the derived status (same `now` as the filter, so the returned status agrees with it).
-  return entries.map(e => withDerivedStatus(e, now));
-}
-
 /**
  * Apply the derived status to a PAGE of chrono entries that some other reader fetched.
  *
- * `listChrono` has always done this to its own rows. `filter` reads the collection directly and returns
+ * The chrono list function did this to its own rows (it is gone, with the entity and edge ones: no route called them). `filter` reads the collection directly and returns
  * the STORED status, which is correct and is what a caller repairing data needs — but it meant the
  * meaning of `status` was chosen by WHICH DOOR you picked, and a door is not a parameter. Reported in
  * substance by the canary operator, 2026-09-15: *"'I checked the status' is not a claim anyone can

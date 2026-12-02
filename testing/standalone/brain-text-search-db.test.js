@@ -41,7 +41,10 @@ async function searchAllPages(query, pageSize = 2) {
 describe('brain freetext search — against a real MongoDB', { skip }, () => {
   before(async () => {
     mongo = await openTestMongo('braintextsearch');
-    ({ listEntities } = await import('../../server/dist/brain/entities.js'));
+    const query = await import('../../server/dist/brain/query.js');
+    const { toMongoSort } = await import('../../server/dist/brain/list-sort.js');
+    // The one list door (`queryBrain`, behind `POST /api/filter` and MCP `filter`); the entity list function it replaced had no caller.
+    listEntities = (space, filter, limit, skip, sort) => query.queryBrain(space, 'entities', filter, undefined, limit, 5000, skip, sort ? toMongoSort(sort) : undefined);
     ({ textSearchOr, SEARCHABLE_FIELDS } = await import('../../server/dist/brain/text-search.js'));
     entities = mongo.col(`${SPACE}_entities`);
     files = mongo.col(`${SPACE}_files`);

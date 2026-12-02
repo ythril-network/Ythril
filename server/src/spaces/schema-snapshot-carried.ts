@@ -256,17 +256,29 @@ const typeIndexesOf = (collection: StampedCollection): readonly string[] =>
 /**
  * R5: the string type names the records of `collection` carry, stamped or not, each once: one key per name (DISTINCT_SCAN) on the type index,
  * through `distinctStringsOf` with no filter. A caller lists a name only once a string-typed record carrying a version confirms it (R3). While
- * the edges' `{ label: 1 }` is still being built (it is the background pass's) the read runs unhinted under the deadline. Whether the type index
+ * the edges' `{ label: 1 }` is still being built (it is the background pass's) the read runs unhinted under the deadline, and so it does when the
+ * index the plan listed is dropped before the read (the pass swaps `type_1` for the compound). Whether the type index
  * is listed is read from the pass's plan when it has one ({@link StampPlan}), so it lists nothing again. Throws on any failure.
  */
 export async function recordTypeNamesIn(spaceId: string, collection: StampedCollection, timeLeft: TimeLeft, opts: StampReadOptions = {}): Promise<string[]> {
   const name = spaceCollection(spaceId, collection);
   const names = opts.plan?.indexNames ?? await indexNamesOf(name);
   const index = typeIndexesOf(collection).find(n => names.includes(n));
-  const listed = index !== undefined;
-  const maxTimeMS = timeLeft();
-  return distinctStringsOf(col<Record<string, unknown>>(name), stampTypeFieldOf(collection), {},
-    { ...(listed ? { hint: index } : {}), ...(maxTimeMS !== undefined ? { maxTimeMS } : {}) });
+  const records = col<Record<string, unknown>>(name);
+  const field = stampTypeFieldOf(collection);
+  const read = (hint: string | undefined) => {
+    const maxTimeMS = timeLeft();
+    return distinctStringsOf(records, field, {}, { ...(hint !== undefined ? { hint } : {}), ...(maxTimeMS !== undefined ? { maxTimeMS } : {}) });
+  };
+  try {
+    return await read(index);
+  } catch (err) {
+    // The listing is read once per pass and the background index pass builds the compound and then DROPS `type_1` while the pass runs: the
+    // hinted index can be gone by the time of this read. The read is correct without the hint (the stamp reads, not this one, are the ones
+    // that must never scan), so a vanished hint is answered unhinted, under the deadline still left; any other failure is thrown as before.
+    if (index === undefined || !/hint provided does not correspond to an existing index/i.test(err instanceof Error ? err.message : String(err))) throw err;
+    return read(undefined);
+  }
 }
 
 /**

@@ -112,8 +112,9 @@ const EXEMPT = [
     why: 'the caller\'s `sort.field` (validated by `parseSortParam` against `SORTABLE_FIELDS`, which names no `pos`, asserted below), then landing order `pos`, `_id` as its tie: a total order paged by `skip`, never a position',
     holds: (e) => (e.keys.at(-1) === '_id' && e.keys.at(-2) === 'pos' ? null : `toMongoSort no longer ends its sort in \`pos, _id\` (keys ${e.keys.join(', ')})`),
   },
-  ...['listChrono', 'listEdges', 'listEntities', 'listFacts'].map((fn) => ({
-    file: `server/src/brain/${{ listChrono: 'chrono', listEdges: 'list-edges', listEntities: 'entities', listFacts: 'fact' }[fn]}.ts`, fn, kind: 'ordering', by: 'slot',
+  // The entity, chrono and edge list functions had no caller and are gone: those lists are read through `queryBrain`, entered above.
+  ...['listFacts'].map((fn) => ({
+    file: `server/src/brain/${{ listFacts: 'fact' }[fn]}.ts`, fn, kind: 'ordering', by: 'slot',
     why: LISTING, holds: allOf(spreadsConstant('LANDING_ORDER'), endsInId, pagedBySkip),
   })),
   // bundle-255: the client file change feed's `head`/`through` below the cap: one row, read backwards on (pos, _id), so a maximum and not a page.
@@ -178,8 +179,8 @@ describe('the orderings are derived from the type-checked program, and the deriv
   });
 
   it('sees the spellings a regex would miss: LANDING_ORDER spread in a ternary, DEFAULT_QUERY_SORT through the default parameter, and its use in the query tool', () => {
-    const ternary = entries.find(e => e.kind === 'ordering' && e.file === 'server/src/brain/list-edges.ts' && e.function === 'listEdges');
-    assert.ok(ternary, 'the `sort ? toMongoSort(sort) : { ...LANDING_ORDER }` ternary in listEdges is not found');
+    const ternary = entries.find(e => e.kind === 'ordering' && e.file === 'server/src/brain/fact.ts' && e.function === 'listFacts');
+    assert.ok(ternary, 'the `sort ? toMongoSort(sort) : { ...LANDING_ORDER }` ternary in listFacts is not found');
     const viaDefault = entries.filter(e => e.kind === 'ordering' && e.file === 'server/src/brain/query.ts' && e.function === 'queryBrain' && e.via.includes('DEFAULT_QUERY_SORT'));
     assert.ok(viaDefault.some(e => e.slot.startsWith('the default of parameter')), 'DEFAULT_QUERY_SORT as the default of queryBrain\'s `sort` parameter is not found');
     assert.ok(viaDefault.some(e => e.slot === '.sort(argument)'), 'the `.sort(sort)` in queryBrain is not traced back to DEFAULT_QUERY_SORT through the default parameter');

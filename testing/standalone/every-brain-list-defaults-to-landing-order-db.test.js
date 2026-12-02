@@ -79,15 +79,10 @@ describe('every Brain list defaults to landing order', { skip }, () => {
     assert.ok(COLLECTIONS.length >= 5, `only ${COLLECTIONS.length} brain collections derived`);
     const missing = COLLECTIONS.filter(c => !BUILDERS[c]);
     assert.deepEqual(missing, [], `a brain collection this test has no row builder for: ${missing.join(', ')}`);
-    // The four lists with a function of their own: the REST list routes call these and pass no default of theirs.
-    const [facts, chrono, entities, edges] = await Promise.all([
-      import('../../server/dist/brain/fact.js'), import('../../server/dist/brain/chrono.js'),
-      import('../../server/dist/brain/entities.js'), import('../../server/dist/brain/list-edges.js'),
-    ]);
-    lists = {
-      facts: (s) => facts.listFacts(s, {}, 100, 0), chrono: (s) => chrono.listChrono(s, {}, 100, 0),
-      entities: (s) => entities.listEntities(s, {}, 100, 0), edges: (s) => edges.listEdges(s, {}, 100, 0),
-    };
+    // The one list with a function of its own that a route calls (the fact routes' read-by-id): it passes no default of its own. The entity, chrono and
+    // edge list functions had no caller and are gone; those three lists are read through the doors above, which `filter` and the generic list route are.
+    const facts = await import('../../server/dist/brain/fact.js');
+    lists = { facts: (s) => facts.listFacts(s, {}, 100, 0) };
   });
   after(async () => { await closeTestMongo(); try { fs.unlinkSync(CONFIG_PATH); } catch { /* best effort */ } });
 
@@ -150,13 +145,13 @@ describe('every Brain list defaults to landing order', { skip }, () => {
     });
   }
 
-  it('the four list functions the REST list routes call take the same default, and keep a row with no position last', async () => {
+  it('the fact list function takes the same default, and keeps a row with no position last', async () => {
     for (const [coll, list] of Object.entries(lists)) {
       const expected = await seedLanding(A, coll);
       const got = ids(await list(A));
       assert.deepEqual(got, expected, `${coll}: the list function's own default is not landing order`);
     }
-    assert.equal(Object.keys(lists).length, 4);
+    assert.equal(Object.keys(lists).length, 1);
   });
 
   it('a record created after the upgrade is listed above a pre-upgrade row with a far newer version and date, on both doors', async () => {
@@ -188,7 +183,7 @@ describe('every Brain list defaults to landing order', { skip }, () => {
         assert.ok(ids(rows).indexOf(`${coll}-pre`) > 0, `${door} ${coll}: the pre-upgrade row is not below the created record`);
       }
     }
-    for (const coll of ['facts', 'entities', 'chrono', 'edges']) {
+    for (const coll of Object.keys(lists)) {
       const got = ids(await lists[coll](A));
       assert.equal(got[0].endsWith('-pre'), false, `${coll}: the list function lists the pre-upgrade row above the record created after it`);
     }
