@@ -62,7 +62,20 @@ describe('every caller door asks the unit-stamp price', () => {
     assert.deepEqual(short, [], 'a door plans a schema write without asking unitStampPrice: a changed usual unit there rewrites every record unpriced');
   });
 
+  it('each commit of a caller\'s own-type edit is guarded by the price or by the mark refusal, as often as it commits', () => {
+    // A door that replaces a type of the space's own definitions (`commitOwnMetaEdit`) outside the planner either may add a unit stamp (it asks the
+    // price, `unitStampPrice`) or only removes a type (it asks the mark refusal, `carriesRefusalOfOwnTypeEdit`, which refuses a marked one). The
+    // library's group apply replaced types with `$ref`s and asked neither (bundle-392 review of E1, F6).
+    const COMMIT = 'commitOwnMetaEdit';
+    const unguarded = sources().filter(f => f !== PLANNER_MODULE && f !== 'server/src/spaces/effective-meta.ts').map(file => {
+      const src = code(file);
+      return { file, commits: count(src, COMMIT), guards: count(src, 'unitStampPrice') + count(src, 'carriesRefusalOfOwnTypeEdit') };
+    }).filter(d => d.commits > d.guards).map(d => `${d.file}: ${d.commits} commit(s), ${d.guards} guard(s)`);
+    assert.deepEqual(unguarded, [], 'a door commits a type of the space\'s own definitions without the price or the mark refusal: a changed usual unit there rewrites every record unpriced');
+  });
+
   it('the gate counts a planted door', () => {
+    assert.equal(count('const v = commitOwnMetaEdit(id, base => base);', 'commitOwnMetaEdit'), 1);
     assert.equal(count('const v = planSpaceMetaUpdate({ x });', 'planSpaceMetaUpdate'), 1);
     assert.equal(count('import { planSpaceMetaUpdate } from', 'planSpaceMetaUpdate'), 0);
     assert.equal(count('x.unitStampPrice(a)', 'unitStampPrice'), 0, 'a member call of another object is not the helper');
