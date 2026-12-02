@@ -155,7 +155,7 @@ describe('docker-compose.yml: the model sidecars run non-root and offline from a
     for (const w of waits) assert.ok(w > Math.max(...budgets), `the restore waits ${w} s, but one model pull may take ${Math.max(...budgets)} s`);
   });
 
-  it('every named volume either holds instance data or is listed as disposable, so a wipe never refuses', () => {
+  it('every named volume either keeps instance data or is listed as disposable, so a wipe never refuses', () => {
     const DATA_PATHS = ['/data', '/data/db', '/data/configdb'];
     const disposable = compose['x-ythril']?.['disposable-volumes'] ?? [];
     const declared = Object.keys(compose.volumes ?? {});
