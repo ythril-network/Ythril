@@ -108,13 +108,17 @@ describe('the usage walk and the listing read their files pooled', () => {
     assert.ok(most <= FILE_SYSTEM_POOL, `${most} stats in flight, over the walk's pool of ${FILE_SYSTEM_POOL}`);
   });
 
-  it('the listing\'s usage is the instance\'s one cached walk: a second listing within its age walks nothing, an invalidation walks again', async () => {
+  it('the listing reads the quota\'s cached walk, or its own files-only walk: a second listing within its age walks nothing, an invalidation walks again', async () => {
+    const added = 4096;
+    quota.invalidateUsageCache();
+    await quota.measureUsage(0);
+    fs.writeFileSync(path.join(filesOf('wc'), 'late.bin'), Buffer.alloc(added));
+    try {
+      const fromQuota = await usage.measureSpaceUsage(SPACES);
+      assert.equal(Math.round(fromQuota.get('wc').usageGiB * GiB), 0, 'a listing within the age of the quota\'s walk walked the tree again');
+    } finally { fs.rmSync(path.join(filesOf('wc'), 'late.bin'), { force: true }); }
     quota.invalidateUsageCache();
     const first = await usage.measureSpaceUsage(SPACES);
-    const peek = quota.peekUsage();
-    assert.ok(peek, 'the listing\'s walk left no measurement in the usage cache: it walked apart from the quota\'s walk');
-    assert.ok(peek.ageMs < quota.LISTING_USAGE_MAX_AGE_MS, 'the cached measurement is older than the listing may read');
-    const added = 4096;
     fs.writeFileSync(path.join(filesOf('wc'), 'late.bin'), Buffer.alloc(added));
     try {
       const second = await usage.measureSpaceUsage(SPACES);

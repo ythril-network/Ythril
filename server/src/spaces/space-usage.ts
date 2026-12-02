@@ -38,8 +38,9 @@ export interface SpaceUsage {
 /**
  * Each requested space's file usage, one entry per id, read from the instance's usage measurement (`quota/quota.ts`): ONE pooled walk
  * of the files tree split by space folder, reused while younger than {@link LISTING_USAGE_MAX_AGE_MS} (bundle-29, Q-106). The list used
- * to walk every space's tree on each request, one `stat` after the other; the quota, the storage metric and this listing now read one
- * measurement, and an act that frees space (`invalidateUsageCache`) makes the next listing walk again.
+ * to walk every space's tree on each request, one `stat` after the other; this listing now reads the quota's measurement while it is
+ * young enough, else walks the files tree alone (never asking the store for the brain figure it does not show) and keeps that walk for
+ * the next listing. An act that frees space (`invalidateUsageCache`) makes the next listing walk again.
  *
  * A space without a folder uses no files: a complete zero. A path the walk could not read outside every space folder (the files root
  * itself) makes every space's figure a floor. A measurement that THROWS outright — as opposed to reading part of its subject — is
