@@ -81,6 +81,7 @@ describe('the usage walk and the listing read their files pooled', () => {
       }
     }
     fs.mkdirSync(path.join(filesOf('wb'), 'empty'), { recursive: true });
+    fs.mkdirSync(filesOf('wc'), { recursive: true });
     fs.mkdirSync(path.join(filesOf('wl'), 'big'), { recursive: true });
     for (let i = 0; i < 60; i++) fs.writeFileSync(path.join(filesOf('wl'), 'big', `e${i}.md`), 'q'.repeat(5 + i));
     fs.mkdirSync(path.join(filesOf('wl'), 'big', 'sub'));

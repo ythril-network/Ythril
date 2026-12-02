@@ -233,8 +233,16 @@ export class FilesApi {
 
   // ── File conflicts ────────────────────────────────────────────────────────
 
-  listConflicts(): Observable<{ conflicts: ConflictRecord[]; truncated?: boolean; returned?: number }> {
+  listConflicts(): Observable<{ conflicts: ConflictRecord[]; truncated?: boolean; returned?: number; total?: number }> {
     return this.http.get<any>('/api/conflicts');
+  }
+
+  /**
+   * How many unresolved conflicts the caller reads, every space: the route's `total` asked with `limit=0`, so no rows and no views are
+   * sent, and the number stays right past the list's 2 000-row page (Q-106).
+   */
+  conflictCount(): Observable<number> {
+    return this.http.get<{ total: number }>('/api/conflicts', { params: new HttpParams().set('limit', 0) }).pipe(map(r => r.total));
   }
 
   /**

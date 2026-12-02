@@ -38,6 +38,7 @@ import { getDb } from '../db/mongo.js';
 import { READ_SPILL_COLLECTIONS } from '../brain/read-spill-store.js';
 import { log, peerList } from '../util/log.js';
 import { isMissingPath } from '../files/stored-bytes.js';
+import { mapLimit, FILE_SYSTEM_POOL } from '../util/map-limit.js';
 
 const GiB = 1024 ** 3;
 
@@ -125,40 +126,77 @@ export interface QuotaCheckResult {
  * the sum is a floor.
  */
 export async function measureDirSize(dirPath: string): Promise<DirSize> {
-  let total = 0;
-  const unreadable: string[] = [];
+  const { bytes, unreadable } = await measureDirSizeByChild(dirPath);
+  return { bytes, unreadable };
+}
 
-  async function walk(p: string, isRoot: boolean): Promise<void> {
-    let entries;
-    try {
-      entries = await fs.readdir(p, { withFileTypes: true });
-    } catch (err) {
-      // ENOENT on the ROOT is "nothing stored here yet", which is a complete answer of zero. ENOENT deeper in
-      // means something vanished mid-walk; any other code means we were refused.
-      const code = (err as { code?: string }).code;
-      if (!(isRoot && isMissingPath(err))) unreadable.push(`${p}: ${code ?? String(err)}`);
-      return;
-    }
-    for (const e of entries) {
-      const full = path.join(p, e.name);
-      if (e.isSymbolicLink()) {
-        continue; // Skip symlinks to prevent quota inflation via external targets
-      } else if (e.isDirectory()) {
-        await walk(full, false);
-      } else {
-        try {
-          total += (await fs.stat(full)).size;
-        } catch (err) {
-          // A file listed and then not stattable is either a race with a delete or a permission problem, and
-          // the walk cannot tell which. Either way its bytes are missing from the sum.
-          unreadable.push(`${full}: ${(err as { code?: string }).code ?? String(err)}`);
-        }
+/** A walk's total, and the same split by the root's top-level folders (a files tree's spaces). */
+export interface DirSizeByChild extends DirSize {
+  /** Each top-level folder's subtotal, by its name. A file directly under the root counts in the total only. */
+  byChild: Map<string, DirSize>;
+}
+
+/**
+ * {@link measureDirSize}, with each top-level folder's subtotal: ONE walk answers the instance's file usage and every space's
+ * (bundle-29, Q-106), where the spaces list used to walk each space's tree again on every request.
+ *
+ * Pooled: a level's folders are listed, and its files stat'ed, at most {@link FILE_SYSTEM_POOL} at a time (`mapLimit`), never one
+ * after the other: at 20 000 files the serial walk took about 1 050 ms and the pooled one 210 to 390 ms (bundle-29 probe walk.mjs), and
+ * the totals agree. The pool is inside, so no caller can walk serially or unbounded. Level by level, so what is held at once is one
+ * level's entries, not the tree's.
+ */
+export async function measureDirSizeByChild(dirPath: string): Promise<DirSizeByChild> {
+  let bytes = 0;
+  const unreadable: string[] = [];
+  const byChild = new Map<string, DirSize>();
+  const subtotalOf = (child: string | null): DirSize | null => {
+    if (child === null) return null;
+    let s = byChild.get(child);
+    if (!s) { s = { bytes: 0, unreadable: [] }; byChild.set(child, s); }
+    return s;
+  };
+  const unread = (child: string | null, what: string): void => { unreadable.push(what); subtotalOf(child)?.unreadable.push(what); };
+
+  /** A folder to list, and the top-level folder it is under (`null` for the root itself). */
+  type Dir = { p: string; child: string | null };
+  let level: Dir[] = [{ p: dirPath, child: null }];
+  while (level.length > 0) {
+    const listed = await mapLimit(level, FILE_SYSTEM_POOL, async (d) => {
+      try {
+        return { d, entries: await fs.readdir(d.p, { withFileTypes: true }) };
+      } catch (err) {
+        // ENOENT on the ROOT is "nothing stored here yet", which is a complete answer of zero. ENOENT deeper in
+        // means something vanished mid-walk; any other code means we were refused.
+        const code = (err as { code?: string }).code;
+        if (!(d.p === dirPath && isMissingPath(err))) unread(d.child, `${d.p}: ${code ?? String(err)}`);
+        return { d, entries: [] };
+      }
+    });
+    const next: Dir[] = [];
+    const files: Dir[] = [];
+    for (const { d, entries } of listed) {
+      for (const e of entries) {
+        if (e.isSymbolicLink()) continue; // Skip symlinks to prevent quota inflation via external targets
+        // A top-level folder starts its own subtotal; a file directly under the root belongs to none.
+        const at: Dir = { p: path.join(d.p, e.name), child: d.child ?? (e.isDirectory() ? e.name : null) };
+        if (e.isDirectory()) { subtotalOf(at.child); next.push(at); } else files.push(at);
       }
     }
+    await mapLimit(files, FILE_SYSTEM_POOL, async (f) => {
+      try {
+        const size = (await fs.stat(f.p)).size;
+        bytes += size;
+        const sub = subtotalOf(f.child);
+        if (sub) sub.bytes += size;
+      } catch (err) {
+        // A file listed and then not stattable is either a race with a delete or a permission problem, and
+        // the walk cannot tell which. Either way its bytes are missing from the sum.
+        unread(f.child, `${f.p}: ${(err as { code?: string }).code ?? String(err)}`);
+      }
+    });
+    level = next;
   }
-
-  await walk(dirPath, true);
-  return { bytes: total, unreadable };
+  return { bytes, unreadable, byChild };
 }
 
 /**
@@ -178,7 +216,31 @@ export async function dirSizeBytes(dirPath: string): Promise<number> {
 // short-TTL cache collapses that: exact callers (first chunk, single writes, brain
 // checks, metrics) re-measure and refresh it, so later chunks in the same burst read
 // a fresh value instead of re-walking. See measureUsage(maxAgeMs).
-let usageCache: { usage: UsageGiB; at: number } | null = null;
+//
+// The same walk's per-space subtotals are kept beside it (bundle-29, Q-106), so the spaces list reads each space's usage from the
+// measurement the quota and the metric read, instead of walking every space's tree again per request.
+let usageCache: (UsageMeasurement & { at: number }) | null = null;
+
+/** One measurement: the instance's usage, and the files walk's subtotal per space (`files/<space>`) with what was unreadable outside any. */
+interface UsageMeasurement {
+  usage: UsageGiB;
+  filesBySpace: FilesBySpace;
+}
+
+/** The files walk split by space: each space folder's bytes and unreadable paths, and unreadable paths no space folder holds. */
+export interface FilesBySpace {
+  bySpace: ReadonlyMap<string, DirSize>;
+  /** Paths outside any space folder (the files root itself) the walk could not read: every space's figure is a floor then. */
+  unreadableOutside: readonly string[];
+}
+
+/**
+ * How old a usage measurement the spaces list (`GET /api/spaces`, MCP `list_spaces`) may read: 30 s, the tolerance the storage metric
+ * already reads it with. The listing is reloaded on every overview page load, and at 40 000 files a walk cost 560 to 1 380 ms
+ * (`testing/bench/overview-cost.mjs`, bundle-29), every time before; within this age a reload costs nothing. Quota checks never read
+ * it: they stay exact (`checkQuota`'s `maxAgeMs` is 0 unless a repeated check passes {@link REPEATED_CHECK_USAGE_WINDOW_MS}).
+ */
+export const LISTING_USAGE_MAX_AGE_MS = 30_000;
 // Date.now() is fine here (not inside a workflow script); monotonic enough for a TTL.
 const nowMs = (): number => Date.now();
 
@@ -249,7 +311,7 @@ export function usageMeasurementCount(): number {
 export function refreshUsageInBackground(): void {
   if (backgroundRefresh) return;
   backgroundRefresh = measureUsageUncached()
-    .then(usage => { usageCache = { usage, at: nowMs() }; })
+    .then(m => { usageCache = { ...m, at: nowMs() }; })
     .catch(() => { /* keep the previous value; an error is not "unknown" */ })
     .finally(() => { usageMeasurements++; backgroundRefresh = null; });
 }
@@ -268,12 +330,23 @@ export function usageRefreshInFlight(): boolean {
  *   exact re-walk per chunk is the bottleneck and a slightly stale value is safe.
  */
 export async function measureUsage(maxAgeMs = 0): Promise<UsageGiB> {
-  if (maxAgeMs > 0 && usageCache && nowMs() - usageCache.at < maxAgeMs) {
-    return usageCache.usage;
-  }
-  const usage = await measureUsageUncached();
-  usageCache = { usage, at: nowMs() };
-  return usage;
+  return (await measurement(maxAgeMs)).usage;
+}
+
+/**
+ * Each space's file usage, read from the same measurement as {@link measureUsage} (one walk of the files tree, split by space folder),
+ * reusing a cached one younger than `maxAgeMs`. A space with no folder has no entry: it uses no files.
+ */
+export async function measureFilesBySpace(maxAgeMs: number): Promise<FilesBySpace> {
+  return (await measurement(maxAgeMs)).filesBySpace;
+}
+
+/** The cached measurement when younger than `maxAgeMs` (never when 0), else a fresh one, which refreshes the cache. */
+async function measurement(maxAgeMs: number): Promise<UsageMeasurement> {
+  if (maxAgeMs > 0 && usageCache && nowMs() - usageCache.at < maxAgeMs) return usageCache;
+  const m = await measureUsageUncached();
+  usageCache = { ...m, at: nowMs() };
+  return m;
 }
 
 /**
@@ -298,16 +371,21 @@ async function readSpillFootprint(db: ReturnType<typeof getDb>): Promise<number>
  * names what it did not, so the caller can tell a total from a floor — see the module header for why a zero was
  * the wrong answer to "I could not look".
  */
-async function measureUsageUncached(): Promise<UsageGiB> {
+async function measureUsageUncached(): Promise<UsageMeasurement> {
   const dataRoot = getDataRoot();
   const filesDir = path.join(dataRoot, 'files');
   // In-progress chunked uploads stage under .chunks — count them toward the
   // files quota so partial uploads cannot fill the disk invisibly.
   const chunksDir = path.join(dataRoot, '.chunks');
 
+  let filesBySpace: FilesBySpace = { bySpace: new Map(), unreadableOutside: [] };
   const [files, brain] = await Promise.all([
-    Promise.all([measureDirSize(filesDir), measureDirSize(chunksDir)])
-      .then(([a, b]) => ({ bytes: a.bytes + b.bytes, unreadable: [...a.unreadable, ...b.unreadable] })),
+    Promise.all([measureDirSizeByChild(filesDir), measureDirSize(chunksDir)])
+      .then(([a, b]) => {
+        const inSpaces = new Set([...a.byChild.values()].flatMap(s => s.unreadable));
+        filesBySpace = { bySpace: a.byChild, unreadableOutside: a.unreadable.filter(u => !inSpaces.has(u)) };
+        return { bytes: a.bytes + b.bytes, unreadable: [...a.unreadable, ...b.unreadable] };
+      }),
     (async (): Promise<DirSize> => {
       try {
         const db = getDb();
@@ -346,7 +424,7 @@ async function measureUsageUncached(): Promise<UsageGiB> {
 
   const filesGiB = files.bytes / GiB;
   const brainGiB = brain.bytes / GiB;
-  return { files: filesGiB, brain: brainGiB, total: filesGiB + brainGiB, incomplete };
+  return { usage: { files: filesGiB, brain: brainGiB, total: filesGiB + brainGiB, incomplete }, filesBySpace };
 }
 
 // ── Quota check ────────────────────────────────────────────────────────────

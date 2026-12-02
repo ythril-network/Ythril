@@ -18,6 +18,7 @@ import { fileMoveLinkFallbackTotal } from '../metrics/registry.js';
 import { getDataRoot } from '../config/loader.js';
 import { toDocId } from '../util/paths.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../util/warn-once.js';
+import { mapLimit, FILE_SYSTEM_POOL } from '../util/map-limit.js';
 import { log, peerText } from '../util/log.js';
 
 export interface FileEntry {
@@ -183,32 +184,32 @@ export async function commitStagedFile(
 /** A listing entry whose size could not be read for a reason other than being gone: said once per window per errno code. */
 const saidUnreadableEntry = warnOnce<string>({ max: 16, every: SAY_ONCE_WINDOW_MS });
 
-/** List entries in a directory (non-recursive) */
+/**
+ * List entries in a directory (non-recursive), in the order the directory reads.
+ *
+ * Each file's size is read with {@link FILE_SYSTEM_POOL} reads in flight (bundle-29, Q-106): the size read opens the file to tell
+ * ciphertext from plaintext, and one after the other a 4 000-entry folder took 3 884 ms, pooled 477 ms (`testing/bench/overview-cost.mjs`).
+ */
 export async function listDir(spaceId: string, dirPath: string): Promise<FileEntry[]> {
   const abs = await storedDirOf(spaceId, dirPath);
-  const entries = await fs.readdir(abs, { withFileTypes: true });
-  const result: FileEntry[] = [];
-  for (const e of entries) {
-    if (e.isDirectory()) {
-      result.push({ name: e.name, type: 'dir' });
-    } else if (e.isFile()) {
-      let size: number | undefined;
-      let modifiedAt: string | undefined;
-      try {
-        // The PLAINTEXT size: with a master secret a stored file is ciphertext on disk (F-43).
-        const stat = await statStored(path.join(abs, e.name));
-        size = stat.size;
-        modifiedAt = stat.mtime.toISOString();
-      } catch (err) {
-        // The folder stays listable: ONE entry that cannot be read is listed without its size (a vanished one is no news). A fault of the storage is
-        // said, once per window, so an unreadable disk is seen rather than read as files that have no size.
-        if (!isMissingPath(err)) saidUnreadableEntry((err as NodeJS.ErrnoException | null)?.code ?? 'unknown', () => log.warn(
-          `A file in a listing could not be read for its size (${peerText((err as NodeJS.ErrnoException | null)?.code ?? err)}); it is listed without one. The reason is in the file system under the data root.`));
-      }
-      result.push({ name: e.name, type: 'file', size, modifiedAt });
+  const entries = (await fs.readdir(abs, { withFileTypes: true })).filter(e => e.isDirectory() || e.isFile());
+  return mapLimit(entries, FILE_SYSTEM_POOL, async (e): Promise<FileEntry> => {
+    if (e.isDirectory()) return { name: e.name, type: 'dir' };
+    let size: number | undefined;
+    let modifiedAt: string | undefined;
+    try {
+      // The PLAINTEXT size: with a master secret a stored file is ciphertext on disk (F-43).
+      const stat = await statStored(path.join(abs, e.name));
+      size = stat.size;
+      modifiedAt = stat.mtime.toISOString();
+    } catch (err) {
+      // The folder stays listable: ONE entry that cannot be read is listed without its size (a vanished one is no news). A fault of the storage is
+      // said, once per window, so an unreadable disk is seen rather than read as files that have no size.
+      if (!isMissingPath(err)) saidUnreadableEntry((err as NodeJS.ErrnoException | null)?.code ?? 'unknown', () => log.warn(
+        `A file in a listing could not be read for its size (${peerText((err as NodeJS.ErrnoException | null)?.code ?? err)}); it is listed without one. The reason is in the file system under the data root.`));
     }
-  }
-  return result;
+    return { name: e.name, type: 'file', size, modifiedAt };
+  });
 }
 
 /** Create a directory (including parents) */

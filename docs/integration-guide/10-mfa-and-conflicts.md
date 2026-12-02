@@ -144,13 +144,18 @@ Base path: `/api/conflicts`
 ### List Conflicts
 
 ```http
-GET /api/conflicts?spaceId=general
+GET /api/conflicts?spaceId=general&limit=50
 ```
 
-Returns `{ conflicts: [...], returned: <n>, truncated: <bool> }`. The list is bounded — capped per space
+Returns `{ conflicts: [...], returned: <n>, truncated: <bool>, total: <n> }`. The list is bounded — capped per space
 and to a total across all accessible spaces — so a token spanning many spaces cannot force an unbounded
 response. When `truncated` is `true` the caller has **not** seen every conflict (resolve some and re-list to
 see the rest); `returned` is how many were included. The `link-violations` list is bounded the same way.
+
+`total` is how many unresolved conflicts the caller can read (in `spaceId` when it is given), counted past the
+page, so it stays right when the list is truncated. `limit` sizes the page, from `0` to `2000` (the default);
+`limit=0` answers `total` with no rows, which is how to show a count without fetching the list. Any other value is
+`400`.
 
 **Every conflict has a `kind`.** `"copy"` is the one the list always held: a peer's copy of a file kept beside yours, with `conflictPath`. `"metadata"` (new) is a file's **metadata** that lost an equal-version tie to the copy a peer delivered ([sync protocol](../sync-protocol.md#files-at-an-equal-seq-q-426)): there is no copy of the file, so it has no `conflictPath`. It carries `losing`, the authored metadata this instance had and the peer's copy displaced (`description`, `descriptionSource`, `tags`, `properties`, `suppressEmbeddings`, `author`, `createdAt`, `updatedAt`, each only if it had one); `seq`, the version both copies shared; and `current`, the `description`, `descriptionSource`, `tags`, `properties` and `suppressEmbeddings` that stand on the file now (absent when the file is gone). A client written before `kind` existed reads a metadata conflict as a copy with no `conflictPath`: read `kind` first. Both kinds are one capability on this one route, under the same token rights.
 

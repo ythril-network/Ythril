@@ -17,6 +17,16 @@ export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (it
 }
 
 /**
+ * How many file-system calls one walk or listing keeps in flight (`mapLimit`'s pool for `readdir`, `stat` and the stored size read).
+ *
+ * One constant for the usage walk (`quota/quota.ts`) and the directory listing (`files/files.ts`), so the two cannot drift. 32, chosen by
+ * bundle-29's probe and bench: a walk of 20 000 files took about 1 050 ms serial and 210 to 390 ms at 32 (probe walk.mjs); a listing
+ * of 4 000 entries took 3 884 ms one by one and 477 ms at 32 (`testing/bench/overview-cost.mjs`). Node's file-system calls run on its
+ * thread pool (4 threads unless UV_THREADPOOL_SIZE says more), so a larger pool only queues there and holds more descriptors.
+ */
+export const FILE_SYSTEM_POOL = 32;
+
+/**
  * {@link mapLimit} with a second bound: at most `perKey` calls in flight for any one key (`keyOf(item)`), and an item whose key is
  * full NEVER holds one of the `limit` slots while it waits — the slot goes to the next item whose key has room (bundle-169, Q-483).
  *

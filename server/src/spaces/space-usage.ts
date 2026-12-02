@@ -19,9 +19,7 @@
  * never held a file uses no files), and anything else that fails is incompleteness with a reason. This carries
  * that through, per space, so both doors report a total or a floor and never one disguised as the other.
  */
-import path from 'node:path';
-import { getDataRoot } from '../config/loader.js';
-import { measureDirSize } from '../quota/quota.js';
+import { measureFilesBySpace, LISTING_USAGE_MAX_AGE_MS } from '../quota/quota.js';
 
 const GiB = 1024 ** 3;
 
@@ -38,36 +36,35 @@ export interface SpaceUsage {
 }
 
 /**
- * Measure each space's file usage, in parallel, one entry per requested id.
+ * Each requested space's file usage, one entry per id, read from the instance's usage measurement (`quota/quota.ts`): ONE pooled walk
+ * of the files tree split by space folder, reused while younger than {@link LISTING_USAGE_MAX_AGE_MS} (bundle-29, Q-106). The list used
+ * to walk every space's tree on each request, one `stat` after the other; the quota, the storage metric and this listing now read one
+ * measurement, and an act that frees space (`invalidateUsageCache`) makes the next listing walk again.
  *
- * A measurement that THROWS outright — as opposed to reading part of its subject — is reported as a floor of
- * zero with the error as its reason. Zero is the only honest number when nothing was read, and the reason is
+ * A space without a folder uses no files: a complete zero. A path the walk could not read outside every space folder (the files root
+ * itself) makes every space's figure a floor. A measurement that THROWS outright — as opposed to reading part of its subject — is
+ * reported as a floor of zero with the error as its reason. Zero is the only honest number when nothing was read, and the reason is
  * what stops it being confused with an empty space.
  */
 export async function measureSpaceUsage(spaceIds: readonly string[]): Promise<Map<string, SpaceUsage>> {
-  const dataRoot = getDataRoot();
-  const results = await Promise.allSettled(
-    spaceIds.map(id => measureDirSize(path.join(dataRoot, 'files', id))),
-  );
   const out = new Map<string, SpaceUsage>();
-  spaceIds.forEach((id, idx) => {
-    const r = results[idx];
-    if (r?.status === 'fulfilled') {
-      out.set(id, {
-        usageGiB: r.value.bytes / GiB,
-        // Summarised with the COUNT kept: an unreadable tree can produce thousands of entries, and neither an
-        // API response nor a log line is a place to put them. The count is what an operator acts on and the
-        // first path is what they act on it with.
-        incomplete: r.value.unreadable.length > 0
-          ? [`${r.value.unreadable.length} path(s) unreadable, first: ${r.value.unreadable[0]}`]
-          : [],
-      });
-    } else {
-      out.set(id, {
-        usageGiB: 0,
-        incomplete: [`measurement failed: ${r?.reason instanceof Error ? r.reason.message : String(r?.reason)}`],
-      });
-    }
-  });
+  let measured;
+  try {
+    measured = await measureFilesBySpace(LISTING_USAGE_MAX_AGE_MS);
+  } catch (err) {
+    for (const id of spaceIds) out.set(id, { usageGiB: 0, incomplete: [`measurement failed: ${err instanceof Error ? err.message : String(err)}`] });
+    return out;
+  }
+  for (const id of spaceIds) {
+    const own = measured.bySpace.get(id) ?? { bytes: 0, unreadable: [] };
+    const unreadable = [...measured.unreadableOutside, ...own.unreadable];
+    out.set(id, {
+      usageGiB: own.bytes / GiB,
+      // Summarised with the COUNT kept: an unreadable tree can produce thousands of entries, and neither an
+      // API response nor a log line is a place to put them. The count is what an operator acts on and the
+      // first path is what they act on it with.
+      incomplete: unreadable.length > 0 ? [`${unreadable.length} path(s) unreadable, first: ${unreadable[0]}`] : [],
+    });
+  }
   return out;
 }

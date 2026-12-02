@@ -55,14 +55,21 @@ export type SpaceStatsAnswer = RecordCounts & {
  * space reports its members' backlog, never a zero that would read as "nothing pending". A count that fails throws.
  */
 export async function spaceStatsAnswer(spaceId: string, memberIds: readonly string[]): Promise<SpaceStatsAnswer> {
-  const perMember = await Promise.all(memberIds.map(async mid => ({
-    files: await col(spaceCollection(mid, 'files')).countDocuments({ ...COUNTED_FILE_ROW }),
-    filesAwaitingBytes: await awaitingBytesIn(mid),
-    embedQueue: await getEmbedJobCounts(mid),
-  })));
+  // Every count of the answer is sent at once (bundle-29, Q-106): awaited in turn, seven round trips per member cost their sum.
+  const [records, perMember] = await Promise.all([
+    countRecords(memberIds),
+    Promise.all(memberIds.map(async mid => {
+      const [files, filesAwaitingBytes, embedQueue] = await Promise.all([
+        col(spaceCollection(mid, 'files')).countDocuments({ ...COUNTED_FILE_ROW }),
+        awaitingBytesIn(mid),
+        getEmbedJobCounts(mid),
+      ]);
+      return { files, filesAwaitingBytes, embedQueue };
+    })),
+  ]);
   return {
     spaceId,
-    ...(await countRecords(memberIds)),
+    ...records,
     files: perMember.reduce((n, c) => n + c.files, 0),
     filesAwaitingBytes: perMember.reduce((n, c) => n + c.filesAwaitingBytes, 0),
     embedQueue: {

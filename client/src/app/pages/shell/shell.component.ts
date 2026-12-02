@@ -392,8 +392,8 @@ export class ShellComponent implements OnInit, OnDestroy {
   }
 
   private loadConflictCount(): void {
-    this.filesApi.listConflicts().subscribe({
-      next: ({ conflicts }) => this.conflictCount.set(conflicts.length),
+    this.filesApi.conflictCount().subscribe({
+      next: total => this.conflictCount.set(total),
       error: () => { /* non-fatal — badge stays at last known value */ },
     });
   }

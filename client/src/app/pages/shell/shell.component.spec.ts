@@ -22,14 +22,14 @@ import { EmbedService } from '../../core/embed.service';
 import { getTranslocoModule } from '../../testing/transloco-testing';
 import { ShellComponent } from './shell.component';
 
-function make(embedded = false, listConflicts: () => unknown = () => of({ conflicts: [] })) {
+function make(embedded = false, conflictCount: () => unknown = () => of(0)) {
   TestBed.resetTestingModule();
   TestBed.configureTestingModule({
     imports: [ShellComponent, getTranslocoModule()],
     providers: [
       provideRouter([]),
       provideHttpClient(), provideHttpClientTesting(), // the shell loads the caller's personal views once
-      { provide: FilesApi, useValue: { listConflicts } as any },
+      { provide: FilesApi, useValue: { conflictCount } as any },
       { provide: AuthService, useValue: { logout: () => {}, logoutOidc: async () => false } as unknown as AuthService },
       { provide: EmbedService, useValue: { embedded: () => embedded } as unknown as EmbedService },
     ],
@@ -167,28 +167,28 @@ describe('ShellComponent — drawer', () => {
     afterEach(() => { vi.useRealTimers(); hide(false); });
 
     it('asks every 60 s while the tab is visible', () => {
-      const listConflicts = vi.fn(() => of({ conflicts: [{}, {}] }));
-      const { fixture, cmp } = make(false, listConflicts);
+      const askCount = vi.fn(() => of(2));
+      const { fixture, cmp } = make(false, askCount);
       fixture.detectChanges();
-      expect(listConflicts).toHaveBeenCalledTimes(1);
+      expect(askCount).toHaveBeenCalledTimes(1);
       vi.advanceTimersByTime(60_000);
-      expect(listConflicts).toHaveBeenCalledTimes(2);
+      expect(askCount).toHaveBeenCalledTimes(2);
       expect(cmp.conflictCount()).toBe(2);
       vi.advanceTimersByTime(120_000);
-      expect(listConflicts).toHaveBeenCalledTimes(4);
+      expect(askCount).toHaveBeenCalledTimes(4);
     });
 
     it('does not ask while the tab is hidden, and asks again on the first tick after it is shown', () => {
-      const listConflicts = vi.fn(() => of({ conflicts: [] }));
-      const { fixture } = make(false, listConflicts);
+      const askCount = vi.fn(() => of(0));
+      const { fixture } = make(false, askCount);
       fixture.detectChanges();
-      expect(listConflicts).toHaveBeenCalledTimes(1);
+      expect(askCount).toHaveBeenCalledTimes(1);
       hide(true);
       vi.advanceTimersByTime(300_000);
-      expect(listConflicts, 'a hidden tab must not ask').toHaveBeenCalledTimes(1);
+      expect(askCount, 'a hidden tab must not ask').toHaveBeenCalledTimes(1);
       hide(false);
       vi.advanceTimersByTime(60_000);
-      expect(listConflicts, 'the refresh resumes when the tab is looked at').toHaveBeenCalledTimes(2);
+      expect(askCount, 'the refresh resumes when the tab is looked at').toHaveBeenCalledTimes(2);
     });
 
     /*
@@ -216,12 +216,12 @@ describe('ShellComponent — drawer', () => {
     });
 
     it('stops asking when the shell is destroyed', () => {
-      const listConflicts = vi.fn(() => of({ conflicts: [] }));
-      const { fixture } = make(false, listConflicts);
+      const askCount = vi.fn(() => of(0));
+      const { fixture } = make(false, askCount);
       fixture.detectChanges();
       fixture.destroy();
       vi.advanceTimersByTime(300_000);
-      expect(listConflicts).toHaveBeenCalledTimes(1);
+      expect(askCount).toHaveBeenCalledTimes(1);
     });
   });
 

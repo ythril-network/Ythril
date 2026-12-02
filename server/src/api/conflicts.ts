@@ -22,6 +22,7 @@ import { NOT_A_FLAGGED_ROW } from '../files/live-file-row.js';
 import type { TokenRights } from '../config/rights-shape.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { MAX_CONFLICT_IDS, countError } from '../util/request-bounds.js';
+import { parseStrictLimit } from '../util/strict-limit.js';
 import { sendCaughtFailure } from './send-failure.js';
 import { RequestRefusal } from '../util/errors.js';
 import { peerText, NAME_QUOTED } from '../util/log.js';
@@ -286,21 +287,29 @@ conflictsRouter.get('/', globalRateLimit, requireAuth, async (req, res) => {
     const requested = typeof req.query['spaceId'] === 'string' ? req.query['spaceId'] : undefined;
     const reachable = spacesWhereTokenMay(req.authToken?.rights, 'dataQuality', 'read');
     if (requested && !reachable.includes(requested)) { res.status(403).json({ error: `Token does not have access to space '${peerText(requested, { max: NAME_QUOTED })}'` }); return; }
+    // `limit` sizes the page (0..MAX_TOTAL, MAX_TOTAL by default); 0 answers the total alone, with no rows and no views (Q-106, U3).
+    const parsed = parseStrictLimit(req.query['limit'], MAX_TOTAL, MAX_TOTAL, 0);
+    if (!parsed.ok) { res.status(400).json({ error: parsed.error }); return; }
+    const pageMax = parsed.limit;
     const spaces = requested ? [requested] : reachable;
+    // The badge's number: every unresolved conflict of the spaces read, counted past the page, the spaces counted together.
+    const total = (await Promise.all(spaces.map(s => col(spaceCollection(s, 'conflicts')).countDocuments({})))).reduce((n, c) => n + c, 0);
     const results: AnyConflictDoc[] = [];
     let truncated = false;
-    for (const spaceId of spaces) {
+    const perSpace = Math.min(PER_SPACE_CAP, pageMax);
+    for (const spaceId of pageMax === 0 ? [] : spaces) {
       const docs = await col<AnyConflictDoc>(spaceCollection(spaceId, 'conflicts'))
         .find({})
         .sort({ detectedAt: -1 })
-        .limit(PER_SPACE_CAP + 1)
+        .limit(perSpace + 1)
         .toArray() as AnyConflictDoc[];
-      if (docs.length > PER_SPACE_CAP) { truncated = true; docs.length = PER_SPACE_CAP; }
+      if (docs.length > perSpace) { truncated = true; docs.length = perSpace; }
       results.push(...docs);
       if (results.length >= MAX_TOTAL) { truncated = true; break; } // bound cross-space fact
     }
     results.sort((a, b) => b.detectedAt.localeCompare(a.detectedAt));
-    if (results.length > MAX_TOTAL) { results.length = MAX_TOTAL; truncated = true; }
+    if (results.length > pageMax) { results.length = pageMax; truncated = true; }
+    if (results.length < total) truncated = true;
     // The metadata conflicts' current rows are read once per space, for the page that is returned.
     const bySpace = new Map<string, AnyConflictDoc[]>();
     for (const c of results) (bySpace.get(c.spaceId) ?? bySpace.set(c.spaceId, []).get(c.spaceId)!).push(c);
@@ -310,6 +319,7 @@ conflictsRouter.get('/', globalRateLimit, requireAuth, async (req, res) => {
       conflicts: results.map(c => viewOf.get(c._id)!),
       returned: results.length,
       truncated,
+      total,
     });
   } catch (err) {
     sendCaughtFailure(res, `GET /api/conflicts`, err);
