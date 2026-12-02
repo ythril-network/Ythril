@@ -29,7 +29,9 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { testChildEnv } from '../_shared/test-child-env.mjs';
-import { REPO_ROOT } from './_sources.mjs';
+import { REPO_ROOT, SERVER_CODE_ROOTS } from './_sources.mjs';
+import { moduleIndex } from './_call-graph.mjs';
+import { ITERATES_IN_HANDLER, actPricedTools } from './_act-priced-tools.mjs';
 import { bodyOf } from './_structural-window.mjs';
 import { routesWithChains, guardFacts, limiterNames, chainFacts, serverSources, middlewareText, dispatchesThroughCallTool } from '../../tools/flow-checks/_route-chains.mjs';
 import { decide as decideRates, unlimitedRoutes, inScope } from '../../tools/flow-checks/check-i-security-rate-limits.mjs';
@@ -278,6 +280,30 @@ describe('check-i-privacy-no-cross-space-leak', () => {
     assert.ok(t, 'no tool is priced by a row alone');
     const found = unpricedSpaceTools({ ...input, TOOL_RIGHTS: input.TOOL_RIGHTS.filter((r) => r.tool !== t.name) }).map((f) => f.id);
     assert.deepEqual(found, [`tool ${t.name}`]);
+  });
+
+  /** A tool that takes a space, has no row and no flag, and is priced by an act: what an iterating tool is. */
+  const actPricedTool = () => input.tools.find((x) => input.actPriced.has(x.name) && !input.TOOL_RIGHTS.some((r) => r.tool === x.name)
+    && !x.admin && !x.spaceAdmin && !x.createsSpaces && !x.ownerScoped && 'space' in (x.inputSchema(SPACE_SCHEMAS).properties ?? {}));
+
+  it('counts a tool priced by an act as asked the space question, and flags it when nothing says its handler reaches the act', () => {
+    const t = actPricedTool();
+    assert.ok(t, 'no tool that takes a space is priced by an act alone');
+    assert.deepEqual(unpricedSpaceTools(input).map((f) => f.id), [], 'an act-priced tool was flagged');
+    const without = new Set([...input.actPriced].filter((n) => n !== t.name));
+    assert.deepEqual(unpricedSpaceTools({ ...input, actPriced: without }).map((f) => f.id), [`tool ${t.name}`]);
+  });
+
+  it('finds an act-priced tool by its handler reaching the act, not by the table naming it', () => {
+    const index = moduleIndex(SERVER_CODE_ROOTS);
+    const t = actPricedTool();
+    assert.ok(t, 'no tool that takes a space is priced by an act alone');
+    const { filter, in: file } = ITERATES_IN_HANDLER[t.name];
+    assert.ok(actPricedTools(index, { [t.name]: { filter, in: file } }).has(t.name), 'the real act is not reached');
+    // The same tool named against an act its handler does not call (the first other act of the table): the table's word is not enough.
+    const other = Object.values(ITERATES_IN_HANDLER).find((a) => a.filter !== filter && a.in !== file);
+    assert.ok(other, 'the table names one act only');
+    assert.equal(actPricedTools(index, { [t.name]: other }).size, 0);
   });
 
   it('refuses an exception with no reason or one that excuses nothing, and says how many it used', () => {

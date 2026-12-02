@@ -17,8 +17,10 @@
  *                                                                     file that asks the inventory (`rungFor(`) and the rung (`mayReadArea(`)
  *     A read with none of these (an instance-level route: tokens, settings, health) names no space and is outside the rule.
  *   - Tools: every tool whose input schema takes a `space` is priced in `TOOL_RIGHTS`, or carries the flag (`admin`, `spaceAdmin`,
- *     `createsSpaces`, `ownerScoped`) that has the dispatcher refuse it per named space. A tool that takes a space and has neither is
- *     dispatched with no rung asked of the caller for that space.
+ *     `createsSpaces`, `ownerScoped`) that has the dispatcher refuse it per named space, or is priced by an ACT (`ITERATES_IN_HANDLER`,
+ *     `_act-priced-tools.mjs`): a tool that iterates the reachable spaces cannot carry a row, and its handler reaches the act that walks
+ *     only the spaces the token may read and asks the rung in each (found in the call graph, never listed alone). A tool that takes a space
+ *     and has none of these is dispatched with no rung asked of the caller for that space.
  *   - Exceptions live only in `check-i-privacy-no-cross-space-leak.allow.json` beside this file (`{ id, reason, reviewBy }`, id
  *     `route METHOD path` or `tool name`), through `_allow.mjs`. The verdict says how many it used.
  *   - A build older than its source, or missing, is `cannot answer` with the build command (`_built-registry.mjs`).
@@ -35,6 +37,9 @@ import { routesWithChains, guardFacts, limiterNames, chainFacts, serverSources, 
 import { builtRegistry, SPACE_SCHEMAS } from './_built-registry.mjs';
 import { stripComments } from '../../testing/standalone/_strip-comments.mjs';
 import { resolvedRungGuards } from '../../testing/standalone/_area-guards.mjs';
+import { moduleIndex } from '../../testing/standalone/_call-graph.mjs';
+import { actPricedTools } from '../../testing/standalone/_act-priced-tools.mjs';
+import { SERVER_CODE_ROOTS } from '../../testing/standalone/_sources.mjs';
 
 /** A space in the path: `/spaces/:x`, or a parameter named for one. */
 export const hasSpaceParam = (path) => /\/spaces\/:\w+/.test(path) || /\/:space\w*(?:\/|$)/.test(path);
@@ -78,13 +83,17 @@ export function leakyRoutes({ routes, guards, limiters, ROUTE_RIGHTS, peerRefusa
   return out;
 }
 
-/** `[{ id, text }]`: the tools that take a `space` and are neither priced per space nor flagged. */
-export function unpricedSpaceTools({ tools, TOOL_RIGHTS }) {
+/**
+ * `[{ id, text }]`: the tools that take a `space` and are neither priced per space, nor flagged, nor priced by an act. `actPriced` is the tools whose
+ * handler reaches the act that walks the token's spaces and asks the rung in each (`actPricedTools`, `_act-priced-tools.mjs`): a tool that
+ * iterates the reachable spaces cannot carry a row, and is asked the space question by that act. No default: a caller that forgot it would excuse nothing.
+ */
+export function unpricedSpaceTools({ tools, TOOL_RIGHTS, actPriced }) {
   const priced = new Set(TOOL_RIGHTS.map((r) => r.tool));
   return tools
     .filter((t) => 'space' in (t.inputSchema(SPACE_SCHEMAS).properties ?? {}))
-    .filter((t) => !priced.has(t.name) && !t.admin && !t.spaceAdmin && !t.createsSpaces && !t.ownerScoped)
-    .map((t) => ({ id: `tool ${t.name}`, text: `tool ${t.name} takes a space and has no TOOL_RIGHTS row and no admin, spaceAdmin, createsSpaces or ownerScoped flag` }));
+    .filter((t) => !priced.has(t.name) && !actPriced.has(t.name) && !t.admin && !t.spaceAdmin && !t.createsSpaces && !t.ownerScoped)
+    .map((t) => ({ id: `tool ${t.name}`, text: `tool ${t.name} takes a space and has no TOOL_RIGHTS row, no act that prices it, and no admin, spaceAdmin, createsSpaces or ownerScoped flag` }));
 }
 
 export function decide(input, allow, todayDate) {
@@ -107,6 +116,7 @@ export async function realInput() {
   return {
     routes: routesWithChains(), guards: guardFacts(middlewareText()), limiters: limiterNames(sources), tools: reg.ALL_TOOLS,
     ROUTE_RIGHTS: reg.ROUTE_RIGHTS, TOOL_RIGHTS: reg.TOOL_RIGHTS, peerRefusals: peerSpaceRefusals(sources),
+    actPriced: actPricedTools(moduleIndex(SERVER_CODE_ROOTS)),
   };
 }
 
