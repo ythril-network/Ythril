@@ -10,7 +10,7 @@ export const PRODUCT: Record<string, PropertySchema> = {
   colour: { type: 'string' },
 };
 
-/** The mockup's chair weighs 300 g: 0.3 kg in the type's usual unit. */
+/** The mockup's chair, in grams: a weight in another unit than the type's usual kg. */
 export const CHAIR_GRAMS = 300;
 
 export const TYPICAL: Record<string, string | number | boolean> = {

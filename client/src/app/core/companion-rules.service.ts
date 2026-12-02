@@ -63,15 +63,6 @@ export class CompanionRulesService {
     return quantity ? rules.then(r => this.loadTable(r)) : rules.then(() => undefined);
   }
 
-  /** `ensure` over every type schema of a space's meta, for a page that loads the meta before any editor opens. */
-  ensureMeta(meta: { readonly typeSchemas?: object } | null | undefined): Promise<void> {
-    const schemas: Schema[] = [];
-    for (const kind of Object.values(meta?.typeSchemas ?? {}) as unknown[]) {
-      for (const type of Object.values((kind ?? {}) as Record<string, { propertySchemas?: Record<string, PropertySchema> } | undefined>)) schemas.push(type?.propertySchemas);
-    }
-    return this.ensure(schemas);
-  }
-
   private loadRules(): Promise<CompanionRules> {
     this.rulesLoad ??= import('./companion-rules').then(m => { this.rulesSignal.set(m); return m; });
     return this.rulesLoad;
