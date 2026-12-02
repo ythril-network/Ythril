@@ -40,6 +40,7 @@ import {
 } from '../brain/converted-values.js';
 import { eraPlannedUnder, type EraOf } from './quantities-in-usual-unit.js';
 import { useHeldSnapshots } from './unitless-unit.js';
+import { owedUnitSet } from '../brain/unit-stamp-on-touch.js';
 import { getConfig } from '../config/loader.js';
 import { inlineResolvableRefs, resolveMetaRefs, resolveTypeSchema } from './schema-validation.js';
 import { servedMetaFor } from '../sync/replicated-meta.js';
@@ -319,6 +320,15 @@ export async function convertedOpNow(
   const pair = readMetaForWrite(spaceId);
   // Q-1002: the kept body's unit-less values are in the unit of its own era, read under the pair the value is stated from.
   return convertedOp(pair, kind, record, await eraFor(pair));
+}
+
+/**
+ * The `properties` a keep that checks nothing writes whole to leave the kept row's unit-less values with the units its stamp's era holds (as every
+ * writer's `$set` does), or `null` when none is owed. A keep that stated only the converted value (`convertedOpNow`) left the values unit-less to a run that
+ * never stamps a row it kept (lens sweep B, S-B9). Read here, with the pair's other reader, for the reason `convertedOpNow` is.
+ */
+export async function ownedUnitsNow(spaceId: string, kind: KnowledgeType, record: object): Promise<Record<string, unknown> | null> {
+  return (await owedUnitSet(spaceId, readMetaForWrite(spaceId), kind, record, undefined, [])).properties;
 }
 
 /**

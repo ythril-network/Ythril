@@ -13,9 +13,13 @@
  */
 import type { KnowledgeType, SpaceMeta } from '../config/types.js';
 import { schemaFingerprintOf } from './schema-stamp.js';
-import { eraResolverFor, UNFINISHED_RUN, type EraResolver } from './unitless-unit.js';
+import { eraResolverFor, UNFINISHED_RUN, type EraReading, type EraResolver } from './unitless-unit.js';
 
-/** {@link eraResolverFor} under `meta` and its fingerprint, with the unfinished run as the fallback: one batched read for the page of `rows`. */
-export function eraResolverUnder(spaceId: string, meta: SpaceMeta | undefined, kind: KnowledgeType, rows: readonly object[]): Promise<EraResolver> {
-  return eraResolverFor(spaceId, { meta, stamp: { fp: schemaFingerprintOf({ ...(meta ? { meta } : {}) }) } }, kind, rows, UNFINISHED_RUN);
+/**
+ * {@link eraResolverFor} under `meta` and its fingerprint, with the space's run as the fallback: one batched read for the page of `rows`.
+ * `reading.arriving`: the rows ARRIVE (the arrival writer's and the recorder's documents), so they land now, above every floor, and never
+ * take the unit of a unit-stamp step a run holds for rows that landed before it began.
+ */
+export function eraResolverUnder(spaceId: string, meta: SpaceMeta | undefined, kind: KnowledgeType, rows: readonly object[], reading?: EraReading): Promise<EraResolver> {
+  return eraResolverFor(spaceId, { meta, stamp: { fp: schemaFingerprintOf({ ...(meta ? { meta } : {}) }) } }, kind, rows, UNFINISHED_RUN, reading);
 }

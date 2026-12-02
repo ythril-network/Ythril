@@ -356,12 +356,12 @@ const quantityUnitOf = (declaration: Record<string, unknown> | undefined): strin
   return isPlainObject(mark) && mark['kind'] === 'quantity' && typeof mark['unit'] === 'string' ? mark['unit'] : undefined;
 };
 
-/** The types a type step moves the records of its `from` into. */
-const targetsOf = (step: Extract<ConversionStep, { op: 'renameType' | 'splitType' }>): string[] => (step.op === 'renameType' ? [step.to]
+/** The types a type step moves the records of its `from` into: a rename's `to`, or a split's cases in the order it reads them and then its `otherwise`. */
+export const targetsOf = (step: Extract<ConversionStep, { op: 'renameType' | 'splitType' }>): string[] => (step.op === 'renameType' ? [step.to]
   : [...new Set([...step.cases.map(c => c.to), ...(step.otherwise === undefined ? [] : [step.otherwise])])]);
 
 /** The name `property` of `type` (after the type steps) has after the renames of `steps`: the `to` of the rename of it, else itself. */
-const afterNameOf = (steps: readonly (ConversionStep | undefined)[], kind: string, type: string, property: string): string => {
+export const afterNameOf = (steps: readonly (ConversionStep | undefined)[], kind: string, type: string, property: string): string => {
   const rename = steps.find((s): s is Extract<ConversionStep, { op: 'renameProperty' }> => s?.op === 'renameProperty' && s.kind === kind && s.type === type && s.from === property);
   return rename?.to ?? property;
 };
@@ -433,6 +433,12 @@ export interface ConvertedRecordOptions {
   unitOf?: (property: string, step: Extract<ConversionStep, { op: 'stampUnit' }>) => string | null | undefined;
   /** D7: per `kind:type` the record comes from, the mark (`quantity`, `languages`) of each marked property, so a rename moves its companions. */
   companionsBefore?: Readonly<Record<string, Readonly<Record<string, 'quantity' | 'languages'>>>>;
+  /**
+   * The unit each of the record's unit-less quantities was stored in (its era, under the names the record carries): written beside the value of a
+   * record this call CHANGES, the one a rename moves included, so a rewrite never leaves a value on a schema whose unit it does not hold. Nothing for a
+   * record the steps leave as it is: the caller writes the units of such a record on their own (a stamp-only change).
+   */
+  eraUnits?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -480,6 +486,8 @@ export function convertedRecord(
 
   const set: Record<string, unknown> = { ...stamps };
   const unset: string[] = [];
+  /** The properties a rename moved: from, to. */
+  const moved = new Map<string, string>();
   // D7: the companions a rename moves with its value: the unit of a quantity the run's before type marks (or this run stamps), every language of
   // a languages property.
   const marks = current === undefined ? undefined : opts.companionsBefore?.[`${kind}:${current}`];
@@ -505,11 +513,24 @@ export function convertedRecord(
       if (hasOwn(stored, from)) unset.push(from);
     }
     unset.push(s.from);
+    moved.set(s.from, s.to);
   }
   for (const s of mine) {
     if (s.op !== 'mapEnum' || s.type !== after) continue;
     const value = hasOwn(set, s.property) ? set[s.property] : (hasOwn(properties, s.property) && !unset.includes(s.property) ? properties[s.property] : undefined);
     if (typeof value === 'string' && hasOwn(s.values, value)) setOwn(set, s.property, s.values[value]);
+  }
+
+  // The record's era (final review, N2): a record this call changes holds its unit-less values on a schema whose unit may differ, so each is written with
+  // the unit it was stored in, by the name it has after the renames. A unit a stamp or a moved companion already wrote stands.
+  if (opts.eraUnits && ((after !== undefined && after !== current) || Object.keys(set).length > 0 || unset.length > 0)) {
+    for (const [property, unit] of Object.entries(opts.eraUnits)) {
+      const target = moved.get(property) ?? property;
+      const key = unitKeyOf(target);
+      const value = moved.has(property) ? set[target] : properties[property];
+      if (hasOwn(set, key) || (!moved.has(property) && hasOwn(properties, key)) || typeof value !== 'number' || !Number.isFinite(value)) continue;
+      setOwn(set, key, unit);
+    }
   }
 
   return { ...(after !== undefined && after !== current ? { type: after } : {}), set, unset: unset.sort() };

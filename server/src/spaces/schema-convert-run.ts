@@ -26,7 +26,7 @@
  * and {@link schemaConvertStatus}.
  */
 import {
-  conversionStepIssues, spaceRuleKinds, rulesIn, sameStepSource, recordedRenameSteps,
+  conversionStepIssues, spaceRuleKinds, rulesIn, sameStepSource, recordedRenameSteps, CONVERSION_STEPS_MAX,
   type ConversionStep, type RenameMeta, type ConversionMeta, type ConversionIssueCode,
 } from '@ythril-network/schema/internal';
 import { isDeepStrictEqual } from 'node:util';
@@ -61,7 +61,9 @@ import { backoffDelayMs } from '../util/backoff.js';
 import { peerText } from '../util/log.js';
 import { logInternalAudit } from '../audit/audit.js';
 import { SCHEMA_CONVERT_RUN_OPERATION } from '../audit/middleware.js';
-import { startOwedRoundConversions } from '../sync/governance.js';
+import { startOwedRoundConversions, startSchemaConvertInTurn } from '../sync/governance.js';
+import { startOwedUnitStamps } from './owed-unit-stamps.js';
+import { quantityMarks } from './quantities-in-usual-unit.js';
 import { keyedLock } from '../util/keyed-lock.js';
 import { isDuplicateKeyOnly } from '../db/write-errors.js';
 
@@ -288,8 +290,8 @@ function splitUnitsOf(steps: readonly ConversionStep[], before: ConversionMeta |
     if (s.op !== 'splitType') continue;
     const ofKind = (before?.typeSchemas as Record<string, Record<string, { propertySchemas?: Record<string, { carries?: { kind?: string; unit?: string } }> }> | undefined> | undefined)?.[s.kind];
     const props = ofKind && Object.hasOwn(ofKind, s.from) ? ofKind[s.from]?.propertySchemas ?? {} : {};
-    const marks: Record<string, QuantityMark> = {};
-    for (const [p, d] of Object.entries(props)) if (d?.carries?.kind === 'quantity' && typeof d.carries.unit === 'string') marks[p] = { kind: 'quantity', unit: d.carries.unit };
+    // The marked quantities of the type, as every reader of a quantity mark reads them (`quantityMarks`), never a second reading of `carries`.
+    const marks: Record<string, QuantityMark> = Object.fromEntries([...quantityMarks(props as never)].map(([p, unit]) => [p, { kind: 'quantity' as const, unit }]));
     if (Object.keys(marks).length > 0) out[splitDeclaredKey(s.kind, s.from)] = marks;
   }
   return out;
@@ -462,6 +464,9 @@ async function startOnce(start: SchemaConvertStart, deps: SchemaConvertDeps): Pr
   const at = new Date().toISOString();
   const now = readMetaForWrite(spaceId);
   const steps = [...(start.steps ?? [])];
+  // A new run holds at most the steps bound, as a restart does (`too_many_steps`): the funnel's stamps (50 properties and more in one change) were all written
+  // into one document, and only a restart refused the excess. What a run does not hold is listed as refused, so the answer and Review say it (lens sweep B, S-B7).
+  const overflow = unfinished(existing) ? [] : steps.splice(CONVERSION_STEPS_MAX).map(step => ({ step, reason: 'too_many_steps' }));
   const splitDeclared = splitDeclaredOf(steps, start.before ?? now.meta);
   const companions = companionsBeforeOf(steps, start.before ?? now.meta);
   const floors = await stampFloorsOf(spaceId, steps);
@@ -482,7 +487,7 @@ async function startOnce(start: SchemaConvertStart, deps: SchemaConvertDeps): Pr
       _id: RUN_ID, toFp: now.stamp.fp, types: start.types.map(t => ({ kind: t.kind, type: t.type, done: false })), steps, splitDeclared, ...extra,
       // Q-1011: only an act takes recorded steps, and an act never joins an unfinished run (it is refused), so only a new run holds them.
       ...(start.stepsFromVersion?.length ? { stepsFromVersion: [...start.stepsFromVersion] } : {}),
-      stepsRefused: [...(start.stepsRefused ?? [])], sources: [source], owed: source.kind === 'round',
+      stepsRefused: [...(start.stepsRefused ?? []), ...overflow], sources: [source], owed: source.kind === 'round',
       // An act syncs with nobody: its step 0 is over before it starts.
       ...(source.kind === 'act' ? { syncedFirst: { asked: 0, answered: 0 } } : {}),
       startedAt: at, cursor: null, counts: { ...ZERO }, state: 'running', failures: 0, sweepLeaseAt: 0,
@@ -832,6 +837,8 @@ export async function schemaConvertRunTick(): Promise<void> {
       if ((run.retryAt === undefined || run.retryAt <= Date.now()) && run.sweepLeaseAt < Date.now() - SWEEP_LEASE_STALE_MS) runInBackground(space.id);
     }
     if (await hasUnconvertedItems(space.id)) await sweepStaleUnconvertedItems(space.id);
+    // The unit stamps a meta change owes and no run holds yet (its start failed): started again, as an owed round's run is (lens sweep B, S-B5).
+    await startOwedUnitStamps(space.id, startSchemaConvertInTurn);
   }, { when: WHEN });
   if (walkAnswered(walk, spaces.length)) schemaConvertRunsInProgress.set(active);
 }
@@ -873,6 +880,8 @@ export async function resumeSchemaConvertRuns(): Promise<void> {
       if (run.sweepLeaseAt < Date.now() - SWEEP_LEASE_STALE_MS) runInBackground(space.id);
     }
     if (await hasUnconvertedItems(space.id)) items = true;
+    // The unit stamps a meta change owed when the instance stopped (or whose start failed): started now; one that fails again keeps the watcher armed.
+    if (await startOwedUnitStamps(space.id, startSchemaConvertInTurn)) items = true;
   }, { when: WHEN });
   const answered = walkAnswered(walk, spaces.length);
   if (active > 0 || items || !answered || owedRounds > 0) watcher.start();

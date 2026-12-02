@@ -10,9 +10,8 @@
  * - **F6.** `POST /api/schema-library/groups/:group/apply` replaced a type with a library `$ref` and asked neither the usual-unit refusal nor the
  *   price: a group entry in m over an inline kg type was accepted (the stamp-only run then met `unit_not_convertible` rows and every value read as m),
  *   and a g entry converted with no price and no count in the answer. It asks what `PUT /schema` asks, in the same order, and answers `convert.unitStamps`.
- * - **Suspicion 5.** The count is of the whole space: a token holds a rung per space and no rung is limited to some records (a personal view names
- *   spaces, and no write route takes a view), so the count of a caller the rights admitted is not wider than what it may read. Held here by the
- *   count of a caller admitted on one space naming only that space's records.
+ * - **Suspicion 5.** The count was of the whole space, and a caller the rights admitted was told it. No caller is told a count of records any more
+ *   (final review, N8): a refusal names the types the change would rewrite.
  *
  * ## What is held (kg inline in each space, 37 Product records with a unit-less weight in `rights`)
  *

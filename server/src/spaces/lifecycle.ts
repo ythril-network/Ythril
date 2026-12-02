@@ -37,6 +37,7 @@ import { forgetSpaceShape } from '../brain/space-shape.js';
 import { forgetKeptCounts } from '../rdf/triple-index/kept-counts.js';
 import { forgetSchemaVerdict } from '../rdf/rdf-schema-verdict.js';
 import { forgetHeld } from './schema-stamp.js';
+import { forgetEraMemo } from './unitless-unit.js';
 import { keepVariationSnapshots } from './schema-snapshot-store.js';
 import { cancelEveryJobOfSpace } from '../files/media/job-queue.js';
 import { forgetFileTombstonesOf } from '../files/tombstones.js';
@@ -885,6 +886,8 @@ function commitSpaceDeletion(spaceId: string, write: (apply: (cfg: Config) => vo
   // The planner's counts and the RDF schema verdict of the space, kept in this process: bounded, but a deleted space's would only take slots.
   forgetKeptCounts(spaceId);
   forgetSchemaVerdict(spaceId);
+  // What the era read of the space's snapshots (the quantity marks of each held fingerprint): a space created later under the id starts without them.
+  forgetEraMemo(spaceId);
 }
 
 /** What a wipe clears: every knowledge collection, so a new one cannot be left behind by one. */

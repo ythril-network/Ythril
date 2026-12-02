@@ -68,6 +68,8 @@ import {
   VALIDATE_AGAINST, currentJudge, stampJudge, type RecordJudge, type ValidateAgainst, type ValidateSkipped,
 } from './schema-validate-against.js';
 import { SCHEMA_FINGERPRINT_FIELD } from './schema-stamp.js';
+import { eraResolverUnder } from './era-under-meta.js';
+import { meantRecord } from '../brain/unit-stamp-on-touch.js';
 
 /** The most violating records one page holds, and the default. */
 export const SCHEMA_VALIDATE_MAX_LIMIT = 500;
@@ -375,14 +377,20 @@ async function walkStored(
           { collection: name, filter: {}, projection, size: Math.min(READ_PAGE, SCHEMA_VALIDATE_SCAN_BOUND - read) }, afterId);
         // What the page's records are judged by, read once for the page (against the stamp: the versions they carry).
         await judge.readPage(mid, docs.rows);
+        // Against the current schema a record is judged as it MEANS: its era's units written beside its unit-less quantities, under the meta checked (the
+        // stored one, or the proposed one: a proposed unit change reads the era against the proposal). Judged by its own version, the number means what that
+        // version says. A kg-era 2 under `minimum: 10` g is 2000 g (final review, N7).
+        const checkedMeta = judge.against === 'current' && docs.rows.length > 0 ? judge.metaOf(mid, kind, docs.rows[0]!) : null;
+        const eraOfPage = checkedMeta === null ? undefined : await eraResolverUnder(mid, checkedMeta, kind, docs.rows);
+        const pageRows = eraOfPage === undefined ? docs.rows : docs.rows.map(d => meantRecord(d, eraOfPage(d)));
         // An edge is judged against the others of its page (a subject's count, the ends it names), so the page is judged whole and
         // each record then takes its own findings in order — what it does not take, it was never read.
         const edgeFindings = kind === 'edge'
-          ? await validateStoredEdges(mid, docs.rows as unknown as StoredEdge[], e => judge.metaOf(mid, kind, e as unknown as Record<string, unknown>))
+          ? await validateStoredEdges(mid, pageRows as unknown as StoredEdge[], e => judge.metaOf(mid, kind, e as unknown as Record<string, unknown>))
           : null;
         const edgeRows = new Map((edgeFindings?.violations ?? []).map(v => [v._id ?? '', v]));
         const edgeGuards = new Map((edgeFindings?.staleGuards ?? []).map(g => [g._id, g]));
-        for (const doc of docs.rows) {
+        for (const doc of pageRows) {
           const id = String(doc._id);
           const meta = judge.metaOf(mid, kind, doc);
           // A quantity whose unit has no value in its usual unit is the validator's own row since Q-993 (`unit_unknown`, `unit_not_convertible`).

@@ -6,7 +6,8 @@
  *
  * A save that rewrites every record of a type and says nothing about it: the answer names the step and counts the records (`412 Product records keep
  * what they say`), on REST in `convert.unitStamps` and in the tool's words. A count that cannot finish in its bound, or a store that cannot answer,
- * never fails the save: it answers the rows it has as `at_least`.
+ * never fails the save: it answers `counted: 'unknown'` with no number (never "at least 0", which on the largest spaces is exactly the count that timed
+ * out), and the sentences say the records could not be counted.
  *
  * The count is the same filter the run stamps by: records of the type, chosen versions, whose property is a number with no unit companion.
  * A leaf over the store helpers: the planner imports it, so it imports nothing of the conversion run.
@@ -19,7 +20,8 @@ import { col, asFilter } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { CHOSEN_VERSION_ROWS } from '../brain/chosen-versions.js';
 import { TYPE_FIELD } from '../brain/ttl.js';
-import { peerText, NAME_QUOTED } from '../util/log.js';
+import { log, peerText, NAME_QUOTED } from '../util/log.js';
+import { targetsOf, afterNameOf } from '@ythril-network/schema/internal';
 
 /** The longest one count may take: as long as the run status's own count of what is left. */
 const UNIT_STAMP_COUNT_MS = 2_000;
@@ -35,14 +37,14 @@ export interface UnitStampNotice {
   bounds?: { minimum?: number; maximum?: number };
 }
 
-/** A count of records, within the count's bound: `all` counted, or `at_least` when the count was cut or failed. */
-export interface RecordCount { records: number; counted: 'all' | 'at_least' }
+/** A count of records, within the count's bound: `all` of them counted, or `unknown` when the count was cut or failed (no number then). */
+export type RecordCount = { records: number; counted: 'all' } | { counted: 'unknown' };
 
 /**
  * {@link UnitStampNotice} with the records it keeps on this instance, and (Q5, owner ruling P-6) when the new declaration has bounds, the records whose
  * stored value is out of them once read in its unit: the save is accepted, and the answer says how many records now break the bound.
  */
-export interface CountedUnitStamp extends Omit<UnitStampNotice, 'bounds'>, RecordCount { outOfBounds?: RecordCount }
+export type CountedUnitStamp = Omit<UnitStampNotice, 'bounds'> & RecordCount & { outOfBounds?: RecordCount };
 
 /** The notices of the `stampUnit` steps of `steps`, the new unit read from `after` (resolved), through the type and rename steps. */
 export function unitStampNotices(steps: readonly ConversionStep[], after: ConversionMeta | undefined): UnitStampNotice[] {
@@ -52,12 +54,9 @@ export function unitStampNotices(steps: readonly ConversionStep[], after: Conver
     if (s.op !== 'stampUnit') continue;
     const typeStep = steps.find(t => (t.op === 'renameType' || t.op === 'splitType') && t.kind === s.kind && t.from === s.type);
     // A split moves records to several types: each is a target of the stamp, in the order the split reads them (its cases, then `otherwise`).
-    const targets = typeStep?.op === 'renameType' ? [typeStep.to]
-      : typeStep?.op === 'splitType' ? [...new Set([...typeStep.cases.map(c => c.to), ...(typeStep.otherwise !== undefined ? [typeStep.otherwise] : [])])]
-      : [s.type];
+    const targets = typeStep?.op === 'renameType' || typeStep?.op === 'splitType' ? targetsOf(typeStep) : [s.type];
     const noticeOf = (target: string): UnitStampNotice => {
-      const rename = steps.find(t => t.op === 'renameProperty' && t.kind === s.kind && t.type === target && t.from === s.property);
-      const name = rename?.op === 'renameProperty' ? rename.to : s.property;
+      const name = afterNameOf(steps, s.kind, target, s.property);
       const ofKind = kinds[s.kind];
       const declaration = (ofKind && Object.hasOwn(ofKind, target) ? ofKind[target]?.propertySchemas?.[name] : undefined) as
         { carries?: { unit?: string }; minimum?: unknown; maximum?: unknown } | undefined;
@@ -70,11 +69,12 @@ export function unitStampNotices(steps: readonly ConversionStep[], after: Conver
         ...(Object.keys(bounds).length > 0 ? { bounds } : {}),
       };
     };
-    // One notice per target whose unit changes (a split's first case reading `kg` to `kg` said nothing of the Heavy case's `g` and bounds); when none
-    // changes, the first target's, as before.
+    // ONE notice per stamp, whose records are counted once: the first target whose unit changes (a split's first case reading `kg` to `kg` said nothing of the
+    // Heavy case's `g`), else the first target's. A split's targets share the source type's records, so no bounds are counted for one of them: the split's
+    // conditions are not a filter the store applies, and a target's bounds read over the other target's records would be wrong (final review, N10).
     const all = targets.map(noticeOf);
-    const changed = all.filter(n => n.to !== n.from);
-    out.push(...(changed.length > 0 ? changed : [all[0]!]));
+    const { bounds, ...unbounded } = all.find(n => n.to !== n.from) ?? all[0]!;
+    out.push(targets.length > 1 ? unbounded : { ...unbounded, ...(bounds ? { bounds } : {}) });
   }
   return out;
 }
@@ -90,7 +90,7 @@ export async function countUnitStamps(spaceId: string, notices: readonly UnitSta
 }
 
 /**
- * One count of `filter` in `kind`'s records, within {@link UNIT_STAMP_COUNT_MS}; `at_least` 0 when it was cut or failed. Never throws.
+ * One count of `filter` in `kind`'s records, within {@link UNIT_STAMP_COUNT_MS}; `unknown` when it was cut or failed, the caught error said once. Never throws.
  * It counts chosen versions only (`CHOSEN_VERSION_ROWS`, held here so no caller can drop it): the run stamps no fork row, so a fork row is no
  * record the stamp keeps, and an edge's fork is not a second relationship to count.
  */
@@ -99,8 +99,9 @@ async function boundedCount(spaceId: string, kind: KnowledgeType, filter: Record
     const chosen = asFilter<{ _id: string }>({ ...filter, ...CHOSEN_VERSION_ROWS });
     const records = await col<{ _id: string }>(spaceCollection(spaceId, COLLECTION_SUFFIX[kind])).countDocuments(chosen, { maxTimeMS: UNIT_STAMP_COUNT_MS });
     return { records, counted: 'all' };
-  } catch {
-    return { records: 0, counted: 'at_least' };
+  } catch (err) {
+    log.warn(`a unit stamp's records of '${peerText(spaceId)}' could not be counted: ${peerText(err)}`);
+    return { counted: 'unknown' };
   }
 }
 
@@ -131,11 +132,17 @@ export function unitStampAnswer(unitStamps: readonly CountedUnitStamp[]): Record
  * `unit_stamp_leaves_bounds` per stamp that counted any, beside the members' rows on both doors. Empty when none does.
  */
 export function unitStampWarnings(stamps: readonly CountedUnitStamp[] | undefined): Record<string, unknown>[] {
-  return (stamps ?? []).filter(s => (s.outOfBounds?.records ?? 0) > 0).map(s => ({
-    code: 'unit_stamp_leaves_bounds', kind: s.kind, type: s.type, property: s.property, records: s.outOfBounds!.records, counted: s.outOfBounds!.counted,
+  return (stamps ?? []).flatMap((s): Record<string, unknown>[] => {
+    const beyond = s.outOfBounds;
+    if (beyond === undefined || ('records' in beyond && beyond.records === 0)) return [];
     // The names and the unit are a caller's or a peer layer's: quoted through the bounded renderer, as every other sentence about them is.
-    message: `${s.outOfBounds!.counted === 'at_least' ? 'At least ' : ''}${s.outOfBounds!.records} ${peerText(s.type, { max: NAME_QUOTED })} records hold a `
-      + `${peerText(s.property, { max: NAME_QUOTED })} outside its new bounds once read in ${peerText(s.from, { max: NAME_QUOTED })}, the unit it was stored in. `
-      + 'The schema is saved; those records keep their values and report the bound until changed.',
-  }));
+    const names = `${peerText(s.type, { max: NAME_QUOTED })} records hold a ${peerText(s.property, { max: NAME_QUOTED })}`;
+    const row = { code: 'unit_stamp_leaves_bounds', kind: s.kind, type: s.type, property: s.property };
+    if (!('records' in beyond)) {
+      return [{ ...row, counted: beyond.counted, message: `Could not count how many ${names} outside its new bounds once read in ${peerText(s.from, { max: NAME_QUOTED })}, the unit it was stored in. `
+        + 'The schema is saved; those records keep their values and report a bound they break until changed.' }];
+    }
+    return [{ ...row, records: beyond.records, counted: beyond.counted, message: `${beyond.records} ${names} outside its new bounds once read in ${peerText(s.from, { max: NAME_QUOTED })}, `
+      + 'the unit it was stored in. The schema is saved; those records keep their values and report the bound until changed.' }];
+  });
 }

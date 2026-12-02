@@ -14,15 +14,15 @@
  * - **A unit stamp counted after the run moved the records.** The count is taken before anything is written and only attached here
  *   ({@link withCountedStamps}), so the answer never counts records a run started by the save already rewrote.
  */
-import { inlineResolvableRefs } from './schema-validation.js';
-import type { ConvertRecords, ConversionMeta } from '@ythril-network/schema/internal';
+import { resolvedForSteps } from './resolved-for-steps.js';
+import type { ConvertRecords } from '@ythril-network/schema/internal';
 import type { CountedUnitStamp } from './unit-stamp-count.js';
 import type { SpaceConfig, SpaceMeta } from '../config/types.js';
 import { peerText } from '../util/log.js';
 import { startSchemaConvertInTurn, schemaConvertTypes, type SchemaConvertStarted, type SchemaConvertTypeRef } from '../sync/governance.js';
 
-/** A meta as a conversion step reads it: resolved, library `$ref`s inlined as the fingerprint takes them. */
-export const resolvedForSteps = (meta: Partial<SpaceMeta> | undefined): ConversionMeta => inlineResolvableRefs(meta ?? {}) as ConversionMeta;
+/** A meta as a conversion step reads it: resolved, library `$ref`s inlined as the fingerprint takes them (`resolved-for-steps.ts`, the one place). */
+export { resolvedForSteps };
 
 /** What became of the run a save that carried `convertRecords` asked for, as both doors answer it (`convertNotice`). */
 export interface ConvertRunNotice {

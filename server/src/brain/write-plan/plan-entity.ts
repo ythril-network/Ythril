@@ -90,9 +90,10 @@ export async function planEntity(spaceId: string, input: EntityInput, view: Read
   // Q-1002: the unit each unit-less quantity was stored in, when the stored entity's stamp is older than the usual unit, folded into this converge;
   // the check classifies against the entity as it means (Q5), so a bound the stamp exposes is pre-existing.
   const meant = await owedUnitsOfConverge(spaceId, write, 'entity', existing, folded, namedByPatch(input.properties, input.deleteFields));
-  // A removal is judged on the record it leaves, as a PATCH is; every other write on the merge of what it states over what is stored.
-  const check = folded.removing
-    ? classifyEntityUpsertAgainst(write.meta, meant, recordAfterPatch(existing!, { name, type, ...folded.data }, folded.unset), input.instanceWrittenKeys)
+  // A converge is judged on the record it LEAVES, built from what it stores (`folded.data`, the owed units in it), as a PATCH is: a caller's value over the
+  // record as it means would be judged beside the era's unit while the store holds it in the usual unit now (final review, N1). An insert merges nothing.
+  const check = existing
+    ? classifyEntityUpsertAgainst(write.meta, meant, recordAfterPatch(existing, { name, type, ...folded.data }, folded.unset), input.instanceWrittenKeys)
     : classifyEntityUpsertAgainst(write.meta, meant, { name, type, description, properties, tags }, input.instanceWrittenKeys);
   if (check.blocked) throw new SchemaViolationError(check);
   input.onValidation?.(check);

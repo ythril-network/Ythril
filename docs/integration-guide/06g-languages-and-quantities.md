@@ -41,13 +41,18 @@ A save is refused (`400`) for:
 A usual unit may change to one of the same kind (`kg` to `g`). The values stored without a unit keep what they say: the save adds the
 conversion step `stampUnit` itself, which writes the old unit onto each of them (`300` becomes `300` with `weight@unit: "kg"`, which is
 300000 g), and starts the conversion run ([converting records](06e-converting-records.md)). The answer names each step and counts the
-records it keeps on this instance, `convert.unitStamps: [{ kind, type, property, from, to, records, counted }]` (`counted` is `at_least`
-when the count was cut by its bound); `schema_update` says `412 Product records keep what they say: their weight is written as kg before
+records it keeps on this instance, `convert.unitStamps: [{ kind, type, property, from, to, records, counted }]` (`counted` is `unknown`, with no
+`records`, when the count could not be taken within its bound or the store did not answer; `schema_update` then says `Could not count`
+the records, never "at least 0"); a type split into several types is one entry for its source type, counted once, with no
+`outOfBounds` (a split's conditions are not a filter the count can apply). `schema_update` says `412 Product records keep what they say: their weight is written as kg before
 the usual unit becomes g.` The rewrite pays the price of `space_schema_convert` (the knowledge `admin` rung and the space's admin right,
 one heavy call), on `PATCH`, `schema_update`, `PUT .../schema`, the per-type `PUT` and `POST /api/schema-library/groups/:group/apply`; a caller
-without it is refused `403` naming the types and no count of records (it may not read them), and one the allowance refuses (`429`) is told
-how many. A change that arrives without a save of yours (a network's layer, a round, leaving a network, a hand edit of the config
-file) starts the same run, never refused. A record written to before the run reaches it gets its unit in that write, read from the
+without it is refused `403` naming the types, and one the allowance refuses (`429`) is told the types too: neither is told how many records
+(a count costs the store a read on every refused retry). While the run a first unit change started is still running, a second change of a usual unit of
+a kind is refused `409` `schema_convert_running` on every one of those doors, and made again when the run has ended: a run holds one unit change
+per kind, so a record written between the two is never read in the unit of the second. A change that arrives without a save of yours (a network's layer,
+a round, leaving a network, a hand edit of the config file) starts the same run, never refused; a run that could not be started (the store was not
+answering) is started again at the next tick or boot. A record written to before the run reaches it gets its unit in that write, read from the
 schema its stamp names; a value the write sets itself is in the new unit. On a network every member converts its own copies; a member on
 an earlier release keeps the step on the round and runs nothing, and the writer is warned of it (`skew`, `convertRecords.steps.stampUnit`).
 

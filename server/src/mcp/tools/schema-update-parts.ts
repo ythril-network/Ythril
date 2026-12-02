@@ -67,7 +67,7 @@ const CONVERT_STATE_WORDS: Readonly<Record<string, string>> = {
 };
 
 /** One unit stamp of a save's answer (`convert.unitStamps`), as the words read it. */
-interface UnitStampWords { type: string; property: string; from: string; to: string; records: number; counted: 'all' | 'at_least' }
+interface UnitStampWords { type: string; property: string; from: string; to: string; records?: number; counted: 'all' | 'unknown' }
 
 /**
  * What a space write's notice says in words beside its structured half, as the text of a tool result: the merge note, what became of the write in
@@ -94,8 +94,9 @@ export function metaUpdateNoticeText(notice: Record<string, unknown>): string {
   const convert = notice['convert'] as { state?: string; types?: { kind: string; type: string }[]; error?: string; unitStamps?: UnitStampWords[] } | undefined;
   // Q-1002: each unit stamp the save added, said as the records it keeps.
   for (const u of Array.isArray(convert?.unitStamps) ? convert.unitStamps : []) {
-    lines.push(`${u.counted === 'at_least' ? 'At least ' : ''}${u.records} ${quoted(u.type)} records keep what they say: their ${quoted(u.property)} is written as ${quoted(u.from)} `
-      + `before the usual unit becomes ${quoted(u.to)}.`);
+    // A count that could not be taken says so (never "at least 0").
+    const kept = u.counted === 'unknown' || u.records === undefined ? `Could not count the ${quoted(u.type)} records that keep what they say` : `${u.records} ${quoted(u.type)} records keep what they say`;
+    lines.push(`${kept}: their ${quoted(u.property)} is written as ${quoted(u.from)} before the usual unit becomes ${quoted(u.to)}.`);
   }
   if (convert?.state !== undefined) {
     const types = (convert.types ?? []).map(t => `${t.kind}:${quoted(t.type)}`).join(', ');

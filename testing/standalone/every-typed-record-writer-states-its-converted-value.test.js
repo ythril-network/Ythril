@@ -198,7 +198,6 @@ const OWES = [`${UNIT_MODULE}:owedUnitSet`];
 const UNIT_EXEMPT = {
   ...EXEMPT,
   'server/src/brain/converted-sweep.ts:restampReadRows': 'writes `_converted` alone, never a property; it reads each row\'s era itself (`eraResolverFor`), so a unit-less value of an older era is compared in its own unit',
-  'server/src/brain/forks.ts:resolveOrphan': 'keeps a fork body as it was sent (a peer\'s version, whose hash is its content); the conversion run converts it as any other copy',
   'server/src/sync/arrivals.ts:writeArrivals': 'an arrival is a peer\'s version, landed as sent (its hash is its content); the run (here or on the peer) converts it, and its `_converted` reads its era (`convertedOfArrivals`)',
 };
 

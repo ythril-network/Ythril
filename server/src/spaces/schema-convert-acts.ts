@@ -60,7 +60,8 @@ import { refusalOfParse, peerText, NAME_QUOTED, type ParseRefusal } from '../uti
 import { isConfiguredSpace } from './space-lookup.js';
 import { lostSpaceAnswer } from './unknown-space.js';
 import { readMetaForWrite } from './schema-stamp.js';
-import { countUnitStamps, type UnitStampNotice } from './unit-stamp-count.js';
+import type { UnitStampNotice } from './unit-stamp-count.js';
+import { unitStampRunOf } from './unitless-unit.js';
 import { startSchemaConvertRun, schemaConvertStatus } from './schema-convert-run.js';
 import {
   SCHEMA_CONVERT_TYPES_MAX, SCHEMA_CONVERT_REFUSAL_CODES, SCHEMA_CONVERT_RATE_LIMITED, SchemaConvertBody, ConvertTypeZ,
@@ -70,13 +71,14 @@ import { consumeHeavyToolCall } from '../rate-limit/heavy-tool.js';
 
 // The terms the act and both doors share live in `schema-convert-terms.ts` (the bounds the tool declares from); re-exported for the readers that name them here.
 export { SCHEMA_CONVERT_REFUSAL_CODES, SchemaConvertBody, type SchemaConvertActResult, type SchemaConvertCaller };
-const [BAD_TYPES, TOO_MANY_TYPES, BAD_REQUEST, BAD_STEP, KNOWLEDGE_RUNG, SPACE_ADMIN_REQUIRED, , RATE_LIMITED] = SCHEMA_CONVERT_REFUSAL_CODES;
+const [BAD_TYPES, TOO_MANY_TYPES, BAD_REQUEST, BAD_STEP, KNOWLEDGE_RUNG, SPACE_ADMIN_REQUIRED, RUNNING, RATE_LIMITED] = SCHEMA_CONVERT_REFUSAL_CODES;
 /**
  * The statuses the acts answer with: a request refused for what it says, a caller refused for what it holds, a caller over the heavy-call rail, a
  * start accepted, a read answered.
  */
 const BAD_BODY = 400;
 const FORBIDDEN = 403;
+const CONFLICT = 409;
 const TOO_MANY_REQUESTS = 429;
 const ACCEPTED = 202;
 const OK = 200;
@@ -94,6 +96,11 @@ const refusal = (status: number, error: string, code?: string, extra: Record<str
 export function schemaConvertPrice(spaceId: string, caller: SchemaConvertCaller): SchemaConvertActResult | null {
   const denied = rightsRefusal(spaceId, caller.rights, 'admin');
   if (denied) return denied;
+  return heavyCallRefusal(caller);
+}
+
+/** The allowance of the heavy-call rail, spent by the caller's call: the refusal when it is over it, `null` when this call is paid for. */
+function heavyCallRefusal(caller: SchemaConvertCaller): SchemaConvertActResult | null {
   return consumeHeavyToolCall(caller.rateKey) ? null : refusal(TOO_MANY_REQUESTS, SCHEMA_CONVERT_RATE_LIMITED, RATE_LIMITED);
 }
 
@@ -102,7 +109,8 @@ export interface UnitStampPlan { readonly spaceId: string; readonly unitStamps?:
 
 /**
  * The price of the rewrite a changed usual unit starts (Q-1002, design D4, amendment A3): {@link schemaConvertPrice}, refused in words that name
- * the types the change would rewrite and, for a caller the rights admitted (the allowance refused it), how many records; `null` when `caller` may (or the plan adds no stamp). Asked by every door a CALLER changes a usual unit
+ * the types the change would rewrite and never how many records; refused `409` while a unit-stamp run of one of its kinds runs (N4); `null` when `caller` may
+ * (or the plan adds no stamp). Asked by every door a CALLER changes a usual unit
  * through, before it writes or proposes (`every-caller-door-asks-the-unit-stamp-price.test.js`): a door that wrote the stamps unpriced would let a
  * schema right buy what the Convert act prices. A start with no caller (a layer pull, a round, the config reload, the change follower) never
  * refuses: a stamp refused there would be a silent change of meaning. Kept beside the price it asks, so it adds no module to the act's cycle.
@@ -110,18 +118,25 @@ export interface UnitStampPlan { readonly spaceId: string; readonly unitStamps?:
 export async function unitStampPrice(caller: SchemaConvertCaller, plan: UnitStampPlan): Promise<SchemaConvertActResult | null> {
   const stamps = plan.unitStamps ?? [];
   if (stamps.length === 0) return null;
-  const refused = schemaConvertPrice(plan.spaceId, caller);
-  if (!refused) return null;
-  const why = typeof refused.body['error'] === 'string' ? refused.body['error'] : '';
-  // A caller the RIGHTS refused (403) may not read the records: it is told the types it sent, never how many records exist. The count goes only to a caller
-  // the rights admitted and the allowance refused (429), who administers the space (review of E1, F5).
-  if (refused.status === FORBIDDEN) {
-    const types = [...new Set(stamps.map(s => peerText(s.type, { max: NAME_QUOTED })))].join(', ');
+  // The types the change would rewrite, which the caller sent: the only thing a refusal says of the records. Never a count, to a caller the rights refused
+  // (it may not read them) or the allowance did (a count costs the store up to two seconds per stamp on every refused retry, final review N8).
+  const types = [...new Set(stamps.map(s => peerText(s.type, { max: NAME_QUOTED })))].join(', ');
+  const worded = (refused: SchemaConvertActResult): SchemaConvertActResult => {
+    const why = typeof refused.body['error'] === 'string' ? refused.body['error'] : '';
     return { status: refused.status, body: { ...refused.body, error: `changing the usual unit rewrites ${types} records: ${why}` } };
+  };
+  const denied = rightsRefusal(plan.spaceId, caller.rights, 'admin');
+  if (denied) return worded(denied);
+  // A second change of a usual unit of a kind while the run of a first holds its stamp would join that run, which keeps the earlier unit and the first floor: a row
+  // written between the two reads null and is read in the unit of the second change. It waits for the run (final review, N4); it costs no call of the allowance.
+  // A store that does not answer cannot say a run runs: the change goes on (its own start would fail the same way, and is owed until it runs, S-B5).
+  const run = await unitStampRunOf(plan.spaceId).catch(() => undefined);
+  if (run?.state === 'running' && stamps.some(s => run.steps.some(r => r.op === 'stampUnit' && r.kind === s.kind))) {
+    return refusal(CONFLICT, `A usual unit of ${types} records is still being applied to the values stored under the earlier unit of '${peerText(plan.spaceId)}': `
+      + 'save the change again when that conversion has ended', RUNNING);
   }
-  const counted = await countUnitStamps(plan.spaceId, stamps);
-  const said = counted.map(c => `${c.counted === 'at_least' ? 'at least ' : ''}${c.records} ${peerText(c.type, { max: NAME_QUOTED })} records`).join(', ');
-  return { status: refused.status, body: { ...refused.body, error: `changing the usual unit rewrites ${said}: ${why}` } };
+  const over = heavyCallRefusal(caller);
+  return over ? worded(over) : null;
 }
 
 /** The knowledge rung a call needs, then the space admin right a start needs on top of it; the refusal, or `null`. */

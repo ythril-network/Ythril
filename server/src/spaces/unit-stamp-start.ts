@@ -16,15 +16,16 @@
  * schema records back (`recordedRenameSteps`), and never refuses: a stamp refused would be a silent change of meaning. It never throws into the
  * writer that announced; a failed start is reported by the start itself (`startSchemaConvertInTurn` never rejects).
  */
-import type { SpaceMeta } from '../config/types.js';
-import { recordedRenameSteps, unitStampsOf, type ConversionMeta, type RenameMeta } from '@ythril-network/schema/internal';
+import type { KnowledgeType, SpaceMeta } from '../config/types.js';
+import { recordedRenameSteps, unitStampsOf, type ConversionMeta, type ConversionStep, type RenameMeta } from '@ythril-network/schema/internal';
 import { onSpaceMetaChanged } from './meta-change-listeners.js';
-import { inlineResolvableRefs } from './schema-validation.js';
+import { resolvedForSteps } from './resolved-for-steps.js';
+import { markUnitStampsOwed, clearOwedUnitStamps } from './owed-unit-stamps.js';
 import { startSchemaConvertInTurn } from '../sync/governance.js';
 import { log, peerText } from '../util/log.js';
 
-/** A meta as a step reads it: library `$ref`s inlined. */
-const resolved = (meta: SpaceMeta | undefined): ConversionMeta | undefined => (meta === undefined ? undefined : inlineResolvableRefs(meta) as ConversionMeta);
+/** A meta as a step reads it: library `$ref`s inlined (`resolved-for-steps.ts`); an absent meta stays absent. */
+const resolved = (meta: SpaceMeta | undefined): ConversionMeta | undefined => (meta === undefined ? undefined : resolvedForSteps(meta));
 
 /** What the follower does with one change: the stamps it owes, started as one run of the types they name. Answers the steps it started with. */
 export function startUnitStampsOfChange(spaceId: string, before: SpaceMeta | undefined, after: SpaceMeta | undefined): number {
@@ -40,8 +41,26 @@ export function startUnitStampsOfChange(spaceId: string, before: SpaceMeta | und
   const typeSteps = recorded.filter(t => t.op === 'renameType' && stamps.some(s => s.op === 'stampUnit' && s.kind === t.kind && s.type === t.from));
   const steps = [...stamps, ...typeSteps, ...renames];
   const types = [...new Map(stamps.flatMap(s => (s.op === 'stampUnit' ? [[`${s.kind}\u0000${s.type}`, { kind: s.kind, type: s.type }] as const] : []))).values()];
-  void startSchemaConvertInTurn({ spaceId, types, steps, source: { kind: 'write' }, ...(was ? { before: was } : {}) });
+  void startMarkedOwed(spaceId, types, steps, was);
   return steps.length;
+}
+
+/**
+ * The start, with the stamps marked owed first and the mark cleared once the start was taken: a start that fails (or a process that stops before the run
+ * document is written) leaves the mark, which the boot resume and the watcher's tick read (`startOwedUnitStamps`; lens sweep B, S-B5). Never rejects.
+ */
+async function startMarkedOwed(
+  spaceId: string, types: readonly { kind: KnowledgeType; type: string }[], steps: readonly ConversionStep[], before: ConversionMeta | undefined,
+): Promise<void> {
+  try {
+    await markUnitStampsOwed(spaceId, { steps, types, ...(before ? { before } : {}) });
+  } catch (err) {
+    // The mark could not be written (the store is not answering): the start still goes, and fails or lands as the store answers.
+    log.warn(`the unit stamps of '${peerText(spaceId)}' could not be marked owed: ${peerText(err)}`);
+  }
+  const out = await startSchemaConvertInTurn({ spaceId, types, steps, source: { kind: 'write' }, ...(before ? { before } : {}) });
+  if (!out.ok) return;
+  await clearOwedUnitStamps(spaceId, steps).catch(err => log.warn(`the owed mark of the unit stamps of '${peerText(spaceId)}' was not cleared: ${peerText(err)}`));
 }
 
 let registered = false;
