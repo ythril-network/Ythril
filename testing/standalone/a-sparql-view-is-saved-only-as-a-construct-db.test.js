@@ -40,6 +40,8 @@ const REFUSED = [
   ['a DESCRIBE', 'DESCRIBE <urn:x:a>', 'view_sparql_not_construct'],
   ['an Update', 'INSERT DATA { <urn:x:a> <urn:x:b> <urn:x:c> }', 'view_sparql_not_construct'],
   ['a text no parser reads', 'CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p', 'view_sparql_invalid'],
+  // Q-1016: forty bare `PREFIX ` tokens held the server for minutes before; each door now answers at once.
+  ['forty bare PREFIX tokens', 'PREFIX '.repeat(40), 'view_sparql_invalid'],
   // 16 384 bytes and one more: a CONSTRUCT whose comment carries the rest.
   ['a text of 16 385 bytes', padded(16 * 1024 + 1), 'view_sparql_too_large'],
 ];
