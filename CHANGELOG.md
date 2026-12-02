@@ -156,7 +156,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Files:** a record whose bytes this instance lost is removed here only, without a tombstone: checked daily per space, after 1 day (30 without a recorded hash or after a restore or import), once every peer synced; mass losses are held.
 - **Files:** the media worker no longer removes a record whose source file is gone; it drops the job.
 - **Embeddings:** the embed sweep and the suppression sweep read the three suppression tiers through one classification; no answer changes.
-- **Recall:** on a collection of 1 000 records or more, a query word held by 1 000 or more of them no longer ranks the text search; a recall on a large space answers in milliseconds, not seconds, and a query of only such words ranks by meaning alone; there only the first 16 distinct words of a query are searched.
+- **Recall:** on a collection of 1 000 records or more, a query word held by 1 000 or more of them no longer ranks the text search; a recall there answers in milliseconds, not seconds; a query of only such words ranks by meaning alone, and only its first 16 distinct words count.
 - **Recall:** the collection, projection and parent-file steps of a recall result live in their own module; no answer changes.
 - **API:** a store failure on `POST /api/<tool>` and on MCP now reads `Error: ` before its sentence, as every other tool error does; the structured body's `error` and other routes' sentences are unchanged.
 - **Ingest:** `ingest` (REST and MCP) limits each `extraction` list (sessions 1000, entities 5000, existing entities 5000, dated events 5000, claims 20000, edges 20000); past one is a 400 naming the list and limit, writing nothing.
