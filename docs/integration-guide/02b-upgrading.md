@@ -60,7 +60,7 @@ integration that reindexes with a personal token sends the code. The web app ask
 space that is held, on every route that asks the second factor. The MCP tools `space_reindex` and `space_reembed` refuse such a token with `403`, as MCP cannot present the code (use the REST route or the web app); `space_reindex` is open to a token with `knowledge: admin` on the space, not only to an instance admin
 ([Brain Ops API](04d-brain-ops-api.md#reindex-space)).
 
-**After upgrading to the release that repairs stale embeddings, run `POST /api/spaces/:id/reembed` once per space.** It now also queues
+**After upgrading to the release that repairs stale embeddings, run `POST /api/spaces/:id/reembed` for each space, again until its answer says `truncated: false`.** It now also queues
 every record whose stored text is not its current text (`stale` in its answer): a record whose text changed while its embedding job could
 not be queued, which kept the vector and the lexical text of its previous content, and a record a peer sent that this instance
 suppresses, which was stored without lexical text. The call reads every record of the space once. Nothing runs it for you.
@@ -281,6 +281,8 @@ whether it was written here or pulled from a peer, with no tombstone and no webh
 log line and one audit entry, `file.legacy_spill.sweep`, naming the space. Only that exact root path is
 touched: a `_tmp` folder of your own deeper in the tree, and any other file under the root `_tmp`, are left
 alone. Copy the root `_tmp/` out of a space's file store first if you want to keep one.
+
+**Upgrading to 5.6.2 or later: records an earlier version pulled from a peer have no vector, and a space export taken earlier has no links.** A record pulled by 5.6.1 or earlier was stored without an embed job, so it stays out of meaning-ranked search until `POST /api/spaces/:id/reembed` (**Backfill missing embeddings** on the space's **Danger Zone** tab) has queued it: run it for each synced space until its answer says `truncated: false`, waiting for the worker to drain what each call queued before the next ([the sync API](09-sync-api.md) says why). A space export taken by 5.6.1 or earlier restores without its links: take a fresh export after upgrading. The file descriptions and tags a pull stored in a stray collection since 4.0 are recovered by the note below.
 
 **Upgrading to 5.6.3 or later recovers the file metadata a 4.0–5.6.1 pull left in `<space>_filemeta`, then drops that
 collection, and the drop cannot be undone.** Those versions stored other instances' file descriptions and tags in a
