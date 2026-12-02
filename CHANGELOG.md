@@ -83,7 +83,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Web:** Settings → About has a "Third-party software" card, and Settings → Help shows the third-party notices inside the instance.
 - **Web:** the Schema Library namespace field says an address ends in `/`, no `#`; a SPARQL CONSTRUCT view says, in your language, only RDF doors read it.
 - **Web:** the record editor shows each language of a multilingual property on its own line (tag, text, an `rtl` mark) and a quantity with its unit and what it compares as; a bad tag or unit is marked in the server's words before you save.
-- **Web:** a property's details offer "what a value carries" (just the value, several languages, a quantity with its usual UCUM unit, described as you type); the row shows the mark; a saved mark stays fixed. The schema package exports `companionViolations` and `describeUcum`.
+- **Web:** a property's details offer "what a value carries" (just the value, several languages, a quantity with its usual UCUM unit, described as you type); the row shows the mark; a saved mark stays fixed.
 - **RDF:** SPARQL queries of an RDF space, joins above all, are faster with the same answers; the speed-up is derived data, left out of backups and rebuilt after a restore or upgrade (queries read the records meanwhile).
 - **RDF:** that data is rebuilt in the background without slowing writes, a failing rebuild retried hourly at most; `space_rdf_rebuild` (knowledge `admin`, audited) rebuilds one space now, `space_rdf_index` reads its state (`unbuilt` until built).
 - **RDF:** config key `sparql.maxIndexRowsRead` (default 20 times `sparql.maxRecordsRead`) bounds the index statements one query reads (`413 sparql_too_much_read`).
