@@ -660,7 +660,8 @@ interface PropertySchema {
   required?: boolean;  // if true, property must be present on every write
   default?: string | number | boolean;  // value inserted when property is absent
   iri?: string;        // the property's RDF address; see RDF names in 06f-exports.md
-  carries?: { kind: 'languages' } | { kind: 'quantity'; unit: string };  // see 06g-languages-and-quantities.md
+  carries?: { kind: 'languages' } | { kind: 'quantity'; unit: string };  // see 06g-languages-and-quantities.md; a usual unit
+                       //   changed to one of its kind converts the stored records (stampUnit), refused in a library entry
   renamedFrom?: string[];  // earlier names, newest first; see 06e-converting-records.md
 }
 ```

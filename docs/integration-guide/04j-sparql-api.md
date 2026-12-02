@@ -46,7 +46,9 @@ Parameters, on both doors:
 - **Languages and quantities** ([how they are written](06g-languages-and-quantities.md#in-rdf-records-export-sparql-and-import)): a
   property in several languages is one tagged literal per language; tags compare without regard to case (`"Chair"@en-gb` finds
   `"Chair"@en-GB`) and `lang()` gives the language without its direction. A quantity is its decimal in the usual unit beside a `cdt:ucum`
-  literal of the stored value: compare the decimal (`FILTER(?w >= 0.5)`); the `cdt:ucum` value is no number to SPARQL.
+  literal of the stored value: compare the decimal (`FILTER(?w >= 0.5)`); the `cdt:ucum` value is no number to SPARQL. A value stored
+  without a unit is read in the unit it was written in, so a changed usual unit never shifts the decimal of a record the conversion run
+  has not reached yet.
 - **A record by the address it was imported under.** An imported record states `<record> owl:sameAs <source address>`, and a query may
   name the source address wherever it names a node: as a pattern's subject or object, in `VALUES`, in a bare `BIND(<X> AS ?v)` and as an
   operand of `=`, `!=`, `sameTerm`, `IN` and `NOT IN`. Before the query runs each such address a member's record holds is replaced by that
