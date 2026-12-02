@@ -17,6 +17,9 @@
  * - MCP `schema_update`: says `1 Product records keep what they say: their weight is written as kg before the usual unit becomes g`.
  * - PUT `/schema` (the solo named route): the follower's run stamps the record.
  * - A rename and a unit change in one save (A1): `weight` to `mass`, kg to g: the record holds `mass: 300, mass@unit: kg`.
+ * - Strict, kg to g with `maximum: 1000` (Q5, owner ruling P-6: tighten, accept, report): 200, the stamp counts `outOfBounds: { records: 1 }`
+ *   (300 kg is 300000 g), a `unit_stamp_leaves_bounds` warning names it, and the run still writes `weight@unit: kg` (the bound it breaks is
+ *   pre-existing, never introduced by the stamp). Seen red on bfdc08949: the answer carries no `outOfBounds`.
  *
  * Seen red on b8f864e95: the save is refused `carries_fixed_until_conversion`.
  *
@@ -29,14 +32,15 @@ import { openConvertDoor } from './_schema-convert.mjs';
 import { waitForValue } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
-const SPACES = ['by-patch', 'by-mcp', 'by-put', 'by-rename'];
-const qty = (unit) => ({ type: 'number', carries: { kind: 'quantity', unit } });
-const typesIn = (unit, name = 'weight') => ({ entity: { Product: { propertySchemas: { [name]: qty(unit), sku: { type: 'string' } } } } });
+const SPACES = ['by-patch', 'by-mcp', 'by-put', 'by-rename', 'by-bounds'];
+const qty = (unit, extra = {}) => ({ type: 'number', carries: { kind: 'quantity', unit }, ...extra });
+const typesIn = (unit, name = 'weight', extra = {}) => ({ entity: { Product: { propertySchemas: { [name]: qty(unit, extra), sku: { type: 'string' } } } } });
 
 describe('a unit change keeps what every value says (real MongoDB, through the app)', { skip }, () => {
   let door;
   before(async () => {
-    door = await openConvertDoor({ name: 'b392unit', spaces: SPACES, app: true, metaOf: () => ({ typeSchemas: typesIn('kg') }) });
+    door = await openConvertDoor({ name: 'b392unit', spaces: SPACES, app: true,
+      metaOf: (s) => ({ ...(s === 'by-bounds' ? { validationMode: 'strict' } : {}), typeSchemas: typesIn('kg') }) });
     for (const s of SPACES) await door.seed(s, 'entities', [{ _id: `${s}-p`, name: 'Chair', type: 'Product', properties: { weight: 300 } }]);
   });
   after(async () => {
@@ -90,5 +94,15 @@ describe('a unit change keeps what every value says (real MongoDB, through the a
     const held = await stampedRecord('by-rename', 'mass');
     assert.deepEqual(held.properties, { mass: 300, 'mass@unit': 'kg' });
     assert.deepEqual(held._converted, { mass: 300000 });
+  });
+
+  it('strict, kg to g with maximum 1000: the answer counts the record out of bounds and warns, and the run still stamps it (Q5)', async () => {
+    const r = await door.rest('PATCH', '/api/spaces/by-bounds', { meta: { typeSchemas: typesIn('g', 'weight', { maximum: 1000 }) } });
+    assert.equal(r.status, 200, r.text.slice(0, 400));
+    assert.deepEqual(r.body.convert?.unitStamps?.[0]?.outOfBounds, { records: 1, counted: 'all' }, JSON.stringify(r.body.convert));
+    const warning = (r.body.warnings ?? []).find(w => w.code === 'unit_stamp_leaves_bounds');
+    assert.ok(warning, `no unit_stamp_leaves_bounds warning: ${JSON.stringify(r.body.warnings)}`);
+    assert.equal(warning.records, 1);
+    assert.deepEqual((await stampedRecord('by-bounds')).properties, { weight: 300, 'weight@unit': 'kg' });
   });
 });
