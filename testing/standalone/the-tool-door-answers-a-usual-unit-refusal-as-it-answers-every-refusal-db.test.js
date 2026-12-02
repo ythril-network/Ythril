@@ -41,15 +41,15 @@ describe('the tool door answers a refused schema write 422, and the guide says s
     await closeTestMongo();
   });
 
-  it('a changed usual unit: 400 on the REST PATCH and in the tool text, 422 on the tool door, the code in both bodies', async () => {
-    const changed = metaWith({ ...kg, carries: { kind: 'quantity', unit: 'g' } });
+  it('a usual unit changed to one that does not compare: 400 on the REST PATCH and in the tool text, 422 on the tool door, the code in both bodies', async () => {
+    const changed = metaWith({ ...kg, carries: { kind: 'quantity', unit: 'm' } });
     const patch = await inst.doors['space-patch']('marked', changed);
     assert.equal(patch.status, 400);
-    assert.equal(patch.body.code, 'carries_fixed_until_conversion');
+    assert.equal(patch.body.code, 'usual_unit_not_comparable');
     const res = await door.tool('schema_update', changed);
     assert.equal(res.code, 422, JSON.stringify(res.body).slice(0, 300));
-    assert.equal(res.body.data?.code, 'carries_fixed_until_conversion');
-    assert.match(res.body.error, /^Error \(400\): the usual unit of Product\.weight cannot change yet/);
+    assert.equal(res.body.data?.code, 'usual_unit_not_comparable');
+    assert.match(res.body.error, /^Error \(400\): the usual unit of Product\.weight cannot become m/);
   });
 
   it('a unit that is no UCUM code is a 422 on the tool door too: the usual-unit refusal is no exception to the door\'s rule', async () => {

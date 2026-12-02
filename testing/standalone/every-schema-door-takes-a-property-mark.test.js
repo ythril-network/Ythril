@@ -7,12 +7,13 @@
  * - **Each door accepts a marked schema and stores it as sent**: the space PATCH, MCP `schema_update`, a schema-library definition, and the
  *   dry-run checks (`POST .../validate-schema` and MCP `schema_validate`). They all parse through `PropertySchemaZ`, so a door that kept its
  *   own copy of the body would refuse the field here.
- * - **A changed usual unit, and a mark removed or changed (also by removing its property or its type), are refused** on every inline door, and nothing
- *   is stored: unit-less values stored under `kg` would silently be read in `g`, and companion keys would turn into undeclared keys. This
- *   is the refusal the conversion step (E1, `stampUnit`) TURNS ROUND: when E1 lands, the unit change converts the stored values instead, and
- *   these cases change from "refused" to "converted". Keeping the same mark, or marking a property for the first time, is accepted.
- * - **A library entry's edit refuses the same changes in the same words** (its `PUT` and `PATCH`), and `export-space` leaves out a type
- *   whose entry it would change so, naming why: an entry is the type of every space that references it.
+ * - **A changed usual unit converts** on every inline door (Q-1002 turned the refusal round): the door adds the step `stampUnit`, which writes
+ *   the old unit onto the values stored without one, and the answer names it with the records it keeps (MCP in words). A unit that does not
+ *   compare (kg to m) is refused, `usual_unit_not_comparable`; a caller without the price of the rewrite (knowledge admin) is refused 403.
+ * - **A mark removed or changed (also by removing its property or its type) is refused** on every inline door, and nothing is stored: companion
+ *   keys would turn into undeclared keys. Keeping the same mark, or marking a property for the first time, is accepted.
+ * - **A library entry's edit refuses the same changes** (its `PUT` and `PATCH`), and `export-space` leaves out a type whose entry it would change
+ *   so, naming why: an entry is the type of every space that references it. A unit change there names the door that converts it (D2).
  *
  * Run: node --test testing/standalone/every-schema-door-takes-a-property-mark.test.js   (requires a prior build of schema/ and server/)
  */
@@ -79,10 +80,50 @@ describe('every schema door takes a property mark', () => {
     }
   });
 
-  describe('a save may not yet change what a stored value of a marked property means (E1 turns this round)', () => {
+  describe('a changed usual unit converts on every inline door (Q-1002 turned this round)', () => {
+    const IN_G = { ...MARKED.propertySchemas, weight: { ...WEIGHT, carries: { kind: 'quantity', unit: 'g' } } };
+    for (const door of INLINE_DOORS) {
+      it(`${door}: kg to g is stored, and the answer names the step and the records it keeps`, async () => {
+        const answer = await inst.doors[door]('marked', metaWith({ propertySchemas: structuredClone(IN_G) }));
+        assert.equal(answer.refused, false, `${door} refused a changed usual unit: ${answer.text.slice(0, 400)}`);
+        assert.deepEqual(inst.heldTypes('marked').entity.Product.propertySchemas.weight.carries, { kind: 'quantity', unit: 'g' });
+        if (door.startsWith('mcp-')) {
+          assert.match(answer.text, /Product records keep what they say: their weight is written as kg before the usual unit becomes g/);
+        } else {
+          const stamp = answer.body?.convert?.unitStamps?.[0];
+          assert.ok(stamp, `${door} answered no convert.unitStamps: ${answer.text.slice(0, 400)}`);
+          assert.deepEqual({ ...stamp, records: undefined, counted: undefined },
+            { kind: 'entity', type: 'Product', property: 'weight', from: 'kg', to: 'g', records: undefined, counted: undefined });
+          assert.equal(typeof stamp.records, 'number');
+          assert.ok(['all', 'at_least'].includes(stamp.counted), `counted is ${stamp.counted}`);
+        }
+      });
+      it(`${door}: kg to m does not compare and is refused as usual_unit_not_comparable, nothing stored`, async () => {
+        const before = inst.heldTypes('marked');
+        const answer = await inst.doors[door]('marked', metaWith({ propertySchemas: { ...structuredClone(MARKED.propertySchemas), weight: { ...WEIGHT, carries: { kind: 'quantity', unit: 'm' } } } }));
+        assert.equal(answer.refused, true, `${door} accepted kg to m`);
+        assert.equal(answer.status, 400);
+        assert.match(answer.text, /the usual unit of Product\.weight cannot become m/);
+        if (!door.startsWith('mcp-')) assert.equal(answer.body?.code, 'usual_unit_not_comparable');
+        assert.deepEqual(inst.heldTypes('marked'), before);
+      });
+    }
+    const SCHEMA_ONLY = { instanceAdmin: false, createSpaces: false, floor: null,
+      perSpace: { marked: { knowledge: 'write', files: 'none', schema: 'admin', dataQuality: 'none', networks: 'none' } } };
+    for (const door of ['space-patch', 'mcp-schema-update']) {
+      it(`${door}: a caller without the knowledge admin rung is refused the rewrite a unit change starts (A3), nothing stored`, async () => {
+        const before = inst.heldTypes('marked');
+        const answer = await inst.doors[door]('marked', metaWith({ propertySchemas: structuredClone(IN_G) }), SCHEMA_ONLY);
+        assert.equal(answer.refused, true, `${door} let a schema admin rewrite every record`);
+        assert.equal(answer.status, 403, answer.text.slice(0, 300));
+        assert.match(answer.text, /changing the usual unit rewrites \d+ Product records/);
+        assert.deepEqual(inst.heldTypes('marked'), before);
+      });
+    }
+  });
+
+  describe('a save may not change what a stored value of a marked property means otherwise', () => {
     const changes = [
-      ['the usual unit changed', { ...MARKED.propertySchemas, weight: { ...WEIGHT, carries: { kind: 'quantity', unit: 'g' } } },
-        /the usual unit of Product\.weight cannot change yet: it is kg/],
       ['the quantity mark removed', { ...MARKED.propertySchemas, weight: { type: 'number', minimum: 0 } },
         /the mark on Product\.weight cannot be removed or changed yet/],
       ['the languages mark removed', { ...MARKED.propertySchemas, label: { type: 'string' } },
@@ -114,18 +155,24 @@ describe('every schema door takes a property mark', () => {
         assert.deepEqual(inst.heldEntry('product-marked').schema, MARKED);
       });
     }
-    it('a library entry\'s PATCH that changes the usual unit is refused and the entry is unchanged', async () => {
-      const answer = await inst.library.patch('product-marked', { schema: { propertySchemas: { weight: { ...WEIGHT, carries: { kind: 'quantity', unit: 'g' } } } } });
-      assert.equal(answer.refused, true, 'the library PATCH accepted a changed usual unit');
-      assert.equal(answer.status, 400);
-      assert.match(answer.text, /the usual unit of Product\.weight cannot change yet: it is kg/);
-      assert.equal(answer.body?.code, 'carries_fixed_until_conversion');
-      assert.deepEqual(inst.heldEntry('product-marked').schema, MARKED);
+    it('a library entry\'s PUT and PATCH that change the usual unit are refused, naming the door that converts (D2), and the entry is unchanged', async () => {
+      const words = /the usual unit of Product\.weight cannot change in a library entry: \d+ spaces? uses? it, and (its|their) stored values are in kg\. Copy the type into the space and change it there, which writes kg onto the values stored without a unit/;
+      const IN_G = { ...MARKED.propertySchemas, weight: { ...WEIGHT, carries: { kind: 'quantity', unit: 'g' } } };
+      for (const answer of [
+        await inst.library.put('product-marked', { knowledgeType: 'entity', typeName: 'Product', schema: { propertySchemas: structuredClone(IN_G) } }),
+        await inst.library.patch('product-marked', { schema: { propertySchemas: { weight: { ...WEIGHT, carries: { kind: 'quantity', unit: 'g' } } } } }),
+      ]) {
+        assert.equal(answer.refused, true, 'a library door accepted a changed usual unit');
+        assert.equal(answer.status, 400);
+        assert.match(answer.text, words);
+        assert.equal(answer.body?.code, 'carries_fixed_until_conversion');
+        assert.deepEqual(inst.heldEntry('product-marked').schema, MARKED);
+      }
     });
     it('export-space leaves out a type whose entry it would give another usual unit, naming why', async () => {
       const answer = await inst.library.exportSpace({ spaceId: 'marked', groupName: 'shop', namePrefix: 'shop' });
       assert.equal(answer.refused, false, answer.text.slice(0, 400));
-      assert.match(JSON.stringify(answer.body?.skipped ?? []), /the usual unit of Product\.weight cannot change yet: it is g/);
+      assert.match(JSON.stringify(answer.body?.skipped ?? []), /the usual unit of Product\.weight cannot change in a library entry: \d+ spaces? uses? it, and (its|their) stored values are in g/);
       assert.deepEqual(inst.heldEntry('shop-entity-product').schema, EXPORTED_ENTRY.schema);
     });
     it('a library entry\'s PUT with the same marks is accepted', async () => {

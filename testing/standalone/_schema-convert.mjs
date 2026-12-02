@@ -38,8 +38,8 @@ export const SEEDED_AT = '2026-01-01T00:00:00.000Z';
  * Open a conversion test's space(s): the b81c door (database `b81tC_<name>`), each space given `metaOf(space)` (default
  * {@link CONVERT_META}), and the helpers below.
  */
-export async function openConvertDoor({ name, spaces, metaOf = () => CONVERT_META, networks = [], instanceId }) {
-  const door = await openB81cDoor({ name, spaces, networks, ...(instanceId ? { instanceId } : {}) });
+export async function openConvertDoor({ name, spaces, metaOf = () => CONVERT_META, networks = [], instanceId, app = false }) {
+  const door = await openB81cDoor({ name, spaces, networks, app, ...(instanceId ? { instanceId } : {}) });
   const { updateSpace } = await import('../../server/dist/spaces/spaces.js');
   const stampMod = await import('../../server/dist/spaces/schema-stamp.js');
   const { spaceCollection } = await import('../../server/dist/db/space-collection.js');

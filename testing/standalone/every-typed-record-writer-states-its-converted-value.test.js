@@ -184,3 +184,47 @@ describe('every typed record writer states its converted value', () => {
     assert.ok(WRITERS.length > Object.keys(EXEMPT).length, 'more exemptions than writers: the list excuses more than it guards');
   });
 });
+
+// ── Q-1002: every writer that rewrites a stored record also writes the unit its unit-less values were stored in ───────────────────────
+
+const UNIT_MODULE = 'server/src/brain/unit-stamp-on-touch.ts';
+const OWES = [`${UNIT_MODULE}:owedUnitSet`];
+
+/**
+ * Writers that need not ask `owedUnitSet` beyond those EXEMPT above, with why: a create writes a new record in the new meaning; an arrival is a
+ * peer's version, landed as sent (its hash is its content) and converted by the run.
+ */
+const UNIT_EXEMPT = {
+  ...EXEMPT,
+};
+
+const owesIn = (index, key) => { const { seen } = walkFrom(index, [key]); return OWES.some(s => seen.has(s)); };
+
+describe('every typed record writer that rewrites a stored record writes the unit its unit-less values were stored in (Q-1002)', () => {
+  it('the module the writers must reach exists', () => {
+    for (const s of OWES) assert.ok(INDEX.bodies.has(s), `${s} does not exist: a write after a usual unit changed reads 300 kg as 300 g`);
+  });
+
+  it('each writer reaches owedUnitSet, or is exempt with a reason', (t) => {
+    const missing = WRITERS.filter(k => !(k in UNIT_EXEMPT) && !owesIn(INDEX, k));
+    t.diagnostic(`writers: ${WRITERS.join(', ')}`);
+    assert.deepEqual(missing, [], 'these rewrite a typed record and never ask owedUnitSet: a record whose stamp is older than the usual unit loses what its '
+      + 'unit-less values meant. Ask it before recordAfterPatch, or name the function in UNIT_EXEMPT with why');
+  });
+
+  it('each planner asks it in its own body (its converge); the insert step is a create', () => {
+    for (const p of PLANNERS.filter(name => !name.endsWith(':finishInsert'))) {
+      const entry = INDEX.bodies.get(p);
+      assert.ok(entry, `${p} is gone: re-anchor the planners`);
+      assert.ok(callsIn(entry.body).has('owedUnitSet'), `${p} does not call owedUnitSet itself`);
+    }
+  });
+
+  it('every unit exemption still excuses something, and the gate fails on a removed call', () => {
+    const own = Object.keys(UNIT_EXEMPT).filter(k => !(k in EXEMPT));
+    assert.deepEqual(own.filter(k => !WRITERS.includes(k) || owesIn(INDEX, k)), [], 'unit exemptions that excuse nothing: delete them');
+    const cut = without(INDEX, OWES);
+    assert.ok(WRITERS.filter(k => !(k in UNIT_EXEMPT) && !owesIn(cut, k)).includes('server/src/brain/fact.ts:updateFact'),
+      'with owedUnitSet cut out, updateFact was not reported');
+  });
+});

@@ -53,16 +53,19 @@ describe('the usual-unit refusal reads the schema a space runs', () => {
     if (answer.body) assert.equal(answer.body.code, CODE);
   };
 
+  /** Q-1002: a unit change is no longer refused; it converts from the unit the space RAN, which a `$ref` holds. */
+  const stampedFromKg = (answer, door) => {
+    assert.equal(answer.refused, false, `${door} refused a unit change: ${answer.text.slice(0, 300)}`);
+    if (door.startsWith('mcp-')) assert.match(answer.text, /their weight is written as kg before the usual unit becomes g/);
+    else assert.deepEqual(answer.body?.convert?.unitStamps?.map(u => [u.from, u.to]), [['kg', 'g']], answer.text.slice(0, 300));
+  };
+
   for (const door of INLINE_DOORS) {
-    it(`${door}: a type that is a $ref to a kg entry, saved inline in g, is refused`, async () => {
-      const before = inst.heldTypes('by-ref');
-      refusedWith(await inst.doors[door]('by-ref', metaWith({ propertySchemas: { weight: structuredClone(g) } })), `${door} accepted g over a $ref to kg`);
-      assert.deepEqual(inst.heldTypes('by-ref'), before);
+    it(`${door}: a type that is a $ref to a kg entry, saved inline in g, converts from kg (the unit read through the reference)`, async () => {
+      stampedFromKg(await inst.doors[door]('by-ref', metaWith({ propertySchemas: { weight: structuredClone(g) } })), door);
     });
-    it(`${door}: an inline kg type saved as a $ref to a g entry is refused`, async () => {
-      const before = inst.heldTypes('inline');
-      refusedWith(await inst.doors[door]('inline', metaWith({ $ref: 'library:g-product' })), `${door} accepted a $ref to g over inline kg`);
-      assert.deepEqual(inst.heldTypes('inline'), before);
+    it(`${door}: an inline kg type saved as a $ref to a g entry converts from kg (the unit read through the reference)`, async () => {
+      stampedFromKg(await inst.doors[door]('inline', metaWith({ $ref: 'library:g-product' })), door);
     });
     it(`${door}: the marked property removed from its type is refused`, async () => {
       const before = inst.heldTypes('inline');
