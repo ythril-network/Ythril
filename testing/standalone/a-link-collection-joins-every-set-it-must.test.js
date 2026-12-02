@@ -114,7 +114,7 @@ describe('the link collection joins every set it belongs to', () => {
 
   it('the ingest schema DECLARES the document, or a pushed link is silently truncated', () => {
     // `api/sync/_shared.ts` validates every pushed document with a bare `z.object({...})`, and zod STRIPS
-    // keys the schema does not declare. The pull path validates nothing. So a document type with no
+    // keys the schema does not declare. The pull path once validated nothing. So a document type with no
     // `Incoming*` twin is kept when it arrives by pull and emptied when the same record arrives by push —
     // same code, same document, one direction, no error, and a 200 on the way back.
     const src = code('server/src/api/sync/_shared.ts');

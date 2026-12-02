@@ -84,7 +84,7 @@ describe('the two ingest paths agree about local-only fields', () => {
 
   it('and PULL drops them too, which is the half that did not — in the one arrival writer', () => {
     /*
-     * The pull path validates nothing, so the drop has to be explicit and has to name the shared list. Since
+     * The pull path once validated nothing, so the drop has to be explicit and has to name the shared list. Since
      * `Q-107` part 1 it is not the engine's: every door stores through `writeArrivals` (`sync/arrivals.ts`), which
      * drops what arrived of the local-only set — the derived half always, the record-tier half unless the write
      * is a RESTORE — by the module's own sets, never by a list spelled here. The engine hands the page over whole.
