@@ -260,6 +260,79 @@ describe('stored keys the editor never drops', () => {
     expect(describedText(el, tag)).toBe('label names the language de twice (label@de and label@DE); keep one');
   });
 
+  it('a tag retyped to the language of a stored right-to-left line is held: the language is compared, not the key', async () => {
+    const { el, fixture, emitted } = await make({ label: 'Chair', 'label@ar--rtl': ARABIC, 'label@de': 'Stuhl', weight: 2, colour: 'red' });
+    type(tagOf(langNamed(el, 'de')!), 'ar', true);
+    await settle(fixture);
+    const sent = Object.keys(emitted.at(-1)!).filter(k => k.startsWith('label@')).sort();
+    expect(sent, 'label@ar is a second key for the language the stored label@ar--rtl holds').toEqual(['label@ar--rtl', 'label@de']);
+    expect(emitted.at(-1)!['label@de']).toBe('Stuhl');
+    expect(tagOf(langs(el)[1]!).getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('a new line typed in a different case than a stored key is held', async () => {
+    const { el, fixture, emitted } = await make({ label: 'Chair', 'label@DE': 'Stuhl', weight: 2, colour: 'red' });
+    rowOf(el, 'label')!.querySelector<HTMLButtonElement>('.prop-add-lang')!.click();
+    await settle(fixture);
+    const added = langs(el)[1]!;
+    type(tagOf(added), 'de', true);
+    type(textOf(added), 'Tisch');
+    await settle(fixture);
+    expect(Object.keys(emitted.at(-1)!).filter(k => k.startsWith('label@'))).toEqual(['label@DE']);
+    expect(emitted.at(-1)!['label@DE']).toBe('Stuhl');
+    expect(tagOf(langs(el)[1]!).getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('a new line typed in a different case than a stored key is held before its field is left too', async () => {
+    const { el, fixture, emitted } = await make({ label: 'Chair', 'label@DE': 'Stuhl', weight: 2, colour: 'red' });
+    rowOf(el, 'label')!.querySelector<HTMLButtonElement>('.prop-add-lang')!.click();
+    await settle(fixture);
+    const added = langs(el)[1]!;
+    type(tagOf(added), 'de');
+    type(textOf(added), 'Tisch');
+    await settle(fixture);
+    expect(Object.keys(emitted.at(-1)!).filter(k => k.startsWith('label@'))).toEqual(['label@DE']);
+    expect(emitted.at(-1)!['label@DE']).toBe('Stuhl');
+  });
+
+  it('a line held back by a retyped tag sends the stored text under its stored key, never the edited one', async () => {
+    const { el, fixture, emitted } = await make(TYPICAL);
+    type(tagOf(langNamed(el, 'fr')!), 'de', true);
+    type(textOf(langs(el)[1]!), 'Tisch');
+    await settle(fixture);
+    expect(emitted.at(-1)!['label@fr'], 'the edited text went out under the stored key of the line').toBe('Chaise');
+    expect(emitted.at(-1)!['label@de']).toBe('Stuhl');
+  });
+
+  it('a text edited before its tag is retyped to a held language is not sent either', async () => {
+    const { el, fixture, emitted } = await make(TYPICAL);
+    type(textOf(langNamed(el, 'fr')!), 'Tisch');
+    type(tagOf(langNamed(el, 'fr')!), 'de', true);
+    await settle(fixture);
+    expect(emitted.at(-1)!['label@fr']).toBe('Chaise');
+  });
+
+  it('a line whose tag was cleared sends the stored text, never the edited one', async () => {
+    const { el, fixture, emitted } = await make(TYPICAL);
+    type(tagOf(langNamed(el, 'de')!), '', true);
+    type(textOf(langs(el)[0]!), 'Tisch');
+    await settle(fixture);
+    expect(emitted.at(-1)!['label@de']).toBe('Stuhl');
+  });
+
+  it('a line typed new, then given a held language, sends nothing of its own', async () => {
+    const { el, fixture, emitted } = await make(TYPICAL);
+    rowOf(el, 'label')!.querySelector<HTMLButtonElement>('.prop-add-lang')!.click();
+    await settle(fixture);
+    const added = langs(el)[2]!;
+    type(tagOf(added), 'it', true);
+    type(textOf(added), 'Sedia');
+    type(tagOf(added), 'de', true);
+    await settle(fixture);
+    expect(emitted.at(-1)!['label@de']).toBe('Stuhl');
+    expect(Object.values(emitted.at(-1)!)).not.toContain('Sedia');
+  });
+
   it('a cleared tag keeps the stored key and shows a sentence', async () => {
     const { el, fixture, emitted } = await make(TYPICAL);
     type(tagOf(langNamed(el, 'de')!), '', true);

@@ -341,6 +341,27 @@ describe.each(SURFACES)('removing a stored property in the $label editor', ({ ki
     expect(r.confirm).not.toHaveBeenCalled();
   });
 
+  /**
+   * Clearing a stored value is a removal too (Q-1004, review of the fix round): the editor sends an empty optional property as `''`, every
+   * writer strips it, so the key has to be in `deleteFields` or the merge keeps the old value and the save reports success.
+   */
+  it('sends deleteFields for a stored value the person cleared, and keeps every other key', async () => {
+    const r = await run(kind, mode, { keep: 'k', drop: 'd' }, answered, () => true);
+    const row = [...r.host.querySelectorAll<HTMLElement>('.prop-row')]
+      .find(el => el.querySelector<HTMLInputElement>('.prop-key')?.value === 'drop');
+    expect(row, `no property row for the stored key in the ${kind} ${mode} editor`).toBeTruthy();
+    const value = row!.querySelector<HTMLInputElement>('.prop-val')!;
+    value.value = '';
+    value.dispatchEvent(new Event('input', { bubbles: true }));
+    await r.settled();
+    r.save();
+    await vi.waitFor(() => expect(r.sent()).toHaveLength(1));
+    const [body] = r.sent();
+    expect(body.deleteFields, 'the cleared stored value was neither sent nor deleted, so the old one stays and the save says it worked').toEqual(['properties.drop']);
+    expect(body.properties ?? {}).not.toHaveProperty('drop');
+    expect(body.properties).toEqual({ keep: 'k' });
+  });
+
   it('a save that removes nothing deletes nothing', async () => {
     const r = await run(kind, mode, { keep: 'k', legacy: 'z' }, answered, () => true);
     r.save();
