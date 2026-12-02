@@ -72,6 +72,18 @@ describe('unitStampsOf (the rows a save answered)', () => {
       .toEqual([{ kind: 'entity', type: 'Product', property: 'weight', from: '', to: '', records: 0, counted: 'all', outOfBounds: { records: 3, counted: 'all' } }]);
   });
 
+  it('keeps a row whose count could not be made as unknown, with no number (bundle-392, S-B6 on the server): never dropped, never a zero', () => {
+    const unknown = { kind: 'entity', type: 'Product', property: 'weight', from: 'kg', to: 'g', counted: 'unknown' };
+    expect(unitStampsOf({ convert: { unitStamps: [unknown] } })).toEqual([unknown]);
+    const cut = { ...stamp, outOfBounds: { counted: 'unknown' } };
+    expect(unitStampsOf({ convert: { unitStamps: [cut] } })).toEqual([cut]);
+    const warning = { code: 'unit_stamp_leaves_bounds', kind: 'entity', type: 'Product', property: 'weight', counted: 'unknown' };
+    expect(unitStampsOf({ convert: { unitStamps: [stamp] }, warnings: [warning] })).toEqual([{ ...stamp, outOfBounds: { counted: 'unknown' } }]);
+    expect(unitStampsOf({ warnings: [warning] })).toEqual([{ kind: 'entity', type: 'Product', property: 'weight', from: '', to: '', counted: 'unknown', outOfBounds: { counted: 'unknown' } }]);
+    // a number beside `unknown` is not an answer the server gives: the row is not shaped as one
+    expect(unitStampsOf({ convert: { unitStamps: [{ ...unknown, records: 5 }] } })).toEqual([unknown]);
+  });
+
   it('drops a row that is not shaped as the server answers, and answers nothing for what is no answer', () => {
     expect(unitStampsOf({ convert: { unitStamps: [{ ...stamp, records: 'many' }, { ...stamp, kind: 'file' }, null, 7, stamp] } })).toEqual([stamp]);
     for (const nothing of [null, undefined, 'x', 7, {}, { convert: null }, { convert: { unitStamps: 'x' } }, { warnings: 'x' }]) expect(unitStampsOf(nothing)).toEqual([]);

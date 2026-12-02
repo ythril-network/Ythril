@@ -61,8 +61,8 @@ async function mount(props: Entry[], inputs: Inputs = {}, providers: Provider[] 
 const stored = (key: string, s: PropertySchema): Entry => ({ key, s, _enumInput: '', _stored: true, ...(s.carries ? { _storedCarries: { ...s.carries } } : {}) });
 const weight = (): Entry => stored('weight', { type: 'number', carries: { kind: 'quantity', unit: 'kg' } });
 
-function openUnit(m: { fixture: { detectChanges(): void }; el: HTMLElement }): HTMLInputElement {
-  [...m.el.querySelectorAll<HTMLElement>('tr.prop-row')].find(r => r.querySelector('.prop-name-key')?.textContent?.trim() === 'weight')!.click();
+function openUnit(m: { fixture: { detectChanges(): void }; el: HTMLElement }, name = 'weight'): HTMLInputElement {
+  [...m.el.querySelectorAll<HTMLElement>('tr.prop-row')].find(r => r.querySelector('.prop-name-key')?.textContent?.trim() === name)!.click();
   m.fixture.detectChanges();
   return m.el.querySelector<HTMLInputElement>('input.carries-unit')!;
 }
@@ -148,6 +148,57 @@ describe('a stored quantity whose usual unit changes', () => {
     expect(text, 'the converter\'s raw sentence').not.toContain('cannot be compared');
     expect(notice(m.el)!.classList.contains('is-invalid')).toBe(true);
     expect(countHolding).not.toHaveBeenCalled();
+  });
+
+  it('a property renamed in the same sitting is counted under the name its records are stored under (final review, N9)', async () => {
+    const countHolding = vi.fn((_property: string) => of(0));
+    const renamed: Entry = { ...weight(), key: 'mass', _was: 'weight' };
+    const m = await mount([renamed], { countHolding });
+    type(m, openUnit(m, 'mass'), 'g');
+    expect(countHolding).toHaveBeenCalledTimes(1);
+    expect(countHolding).toHaveBeenCalledWith('weight');
+    expect(noticeText(m.el), 'the records still carry the old name').toBe('No Product record holds weight yet.');
+  });
+
+  it('a unit of another kind marks the unit input invalid for assistive technology (drive, D3)', async () => {
+    const m = await mount([weight()], { countHolding: () => of(412) });
+    const unit = openUnit(m);
+    expect(unit.getAttribute('aria-invalid')).toBeNull();
+    type(m, unit, 'm');
+    expect(unit.getAttribute('aria-invalid')).toBe('true');
+    type(m, unit, 'g');
+    expect(unit.getAttribute('aria-invalid')).toBeNull();
+  });
+
+  it('a count the save could not make is said as "could not count", never dropped or read as none (bundle-392 E1f)', async () => {
+    const row: UnitStampNotice = { kind: 'entity', type: 'Product', property: 'weight', from: 'kg', to: 'g', counted: 'unknown', outOfBounds: { counted: 'unknown' } };
+    const m = await mount([stored('weight', { type: 'number', carries: { kind: 'quantity', unit: 'g' } })], { unitStamps: [row] });
+    openUnit(m);
+    expect(m.el.querySelector('.carries-unit-bounds')?.textContent?.replace(/\s+/g, ' ').trim())
+      .toBe('Could not count how many Product records now lie outside the bounds of weight, read in g; they are kept as they are.');
+  });
+
+  const stampRow: UnitStampNotice = { kind: 'entity', type: 'Product', property: 'weight', from: 'kg', to: 'g', records: 412, counted: 'all', outOfBounds: { records: 3, counted: 'all' } };
+
+  it('the lines under the unit keep a gap from the line above (S-A3)', async () => {
+    const m = await mount([weight()], { countHolding: () => of(412) });
+    const unit = openUnit(m);
+    type(m, unit, 'g');
+    expect(getComputedStyle(m.el.querySelector('.carries-unit-change')!).marginTop).toBe('4px');
+    m.fixture.componentRef.setInput('unitStamps', [stampRow]);
+    type(m, unit, 'g');
+    expect(getComputedStyle(m.el.querySelector('.carries-unit-bounds')!).marginTop).toBe('4px');
+  });
+
+  it('the field sits inside the card, not against its accent edge, so no first character is clipped (D4)', async () => {
+    const m = await mount([weight()], { countHolding: () => of(412) });
+    const unit = openUnit(m);
+    type(m, unit, 'g');
+    // The card has a 3px accent bar down its left edge and no padding of its own: the field sits in a padded wrapper, as the card's other fields do.
+    const card = m.el.querySelector('.pdet')!;
+    let inset = 0;
+    for (let el: Element | null = m.el.querySelector('.carries-unit-change'); el && el !== card; el = el.parentElement) inset += parseFloat(getComputedStyle(el).paddingLeft) || 0;
+    expect(inset, 'left padding between the card edge and the lines').toBeGreaterThanOrEqual(12);
   });
 
   it('after the save, the records the stamp leaves out of the new bounds are said under the field', async () => {

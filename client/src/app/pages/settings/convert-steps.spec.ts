@@ -116,6 +116,38 @@ describe('the steps come from the ledger, in stored names', () => {
   });
 });
 
+describe('a changed usual unit is a stampUnit step of the block, so the dialog counts what the run rewrites (bundle-392, D2)', () => {
+  const quantity = (unit: string): TypeSchema => person({ weight: { type: 'number', carries: { kind: 'quantity', unit } } });
+  const stamp: ConversionStep = { op: 'stampUnit', kind: 'entity', type: 'person', property: 'weight', unit: 'kg' };
+
+  it('kg to g is one stampUnit step naming the STORED unit, on the type', () => {
+    const [block] = convertBlocks({ entity: { person: quantity('kg') } }, { entity: { person: quantity('g') } }, NO_RENAMES);
+    expect(block!.steps).toEqual<ConversionStep[]>([stamp]);
+  });
+
+  it('a property renamed in the same sitting is stamped under the name the records still carry', () => {
+    const staged: ConvertSchemas = { entity: { person: person({ mass: { type: 'number', carries: { kind: 'quantity', unit: 'g' } } }) } };
+    const ledger: RenameLedger = { types: [], props: [{ kind: 'entity', type: 'person', wasType: 'person', from: 'weight', to: 'mass' }] };
+    const [block] = convertBlocks({ entity: { person: quantity('kg') } }, staged, ledger);
+    expect(block!.steps).toEqual<ConversionStep[]>([
+      { op: 'renameProperty', kind: 'entity', type: 'person', from: 'weight', to: 'mass' }, stamp,
+    ]);
+  });
+
+  it('says nothing when the unit is unchanged, or a layer fixes it (the effective unit stays, nothing is stamped)', () => {
+    const same = convertBlocks({ entity: { person: quantity('kg') } }, { entity: { person: { ...quantity('kg'), description: 'd' } } }, NO_RENAMES);
+    expect(same[0]!.steps).toEqual([]);
+    const fixed = convertBlocks({ entity: { person: quantity('kg') } }, { entity: { person: quantity('g') } }, NO_RENAMES,
+      (kind, type, property) => kind === 'entity' && type === 'person' && property === 'weight');
+    expect(fixed[0]!.steps).toEqual([]);
+  });
+
+  it('a property that was no stored quantity is no stamp (a quantity newly marked has no old unit to keep)', () => {
+    const plain = person({ weight: { type: 'number' } });
+    expect(convertBlocks({ entity: { person: plain } }, { entity: { person: quantity('g') } }, NO_RENAMES)[0]!.steps).toEqual([]);
+  });
+});
+
 describe('a removed enum value is an offer, never a step', () => {
   const withEnum = (values: unknown[]): TypeSchema => person({ status: { type: 'string', enum: values } });
 

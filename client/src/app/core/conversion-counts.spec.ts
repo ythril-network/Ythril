@@ -85,6 +85,29 @@ describe('which records the steps rewrite', () => {
   });
 });
 
+describe('a unit stamp is a rewrite of the records that hold the number with no unit (bundle-392, D2)', () => {
+  const stamp: ConversionStep = { op: 'stampUnit', kind: 'entity', type: 'person', property: 'weight', unit: 'kg' };
+  const unitless = { 'properties.weight': { $type: 'number' }, 'properties.weight@unit': { $exists: false } };
+
+  it('the stamp rewrites the records the run writes a unit into: those with the number and no unit companion', () => {
+    expect(rewriteScopeOf(block([stamp]))).toEqual({ scope: 'some', clause: { $or: [unitless] } });
+    expect(rewrittenFilter(block([stamp]))).toEqual({ ...blockRecordsFilter(block([])), $or: [unitless] });
+  });
+
+  it('a stamp joins a rename in one clause, so a record both change is counted once', () => {
+    expect(rewriteScopeOf(block([renameCompany, stamp]))).toEqual({
+      scope: 'some', clause: { $or: [{ 'properties.company': { $exists: true } }, unitless] },
+    });
+  });
+
+  it('the stamp of a renamed type names the type it was stored under, and still counts for the block', () => {
+    const renamed = block([{ op: 'renameType', kind: 'entity', from: 'client', to: 'person' }, { ...stamp, type: 'client' }], { was: 'client' });
+    expect(rewriteScopeOf(renamed)).toEqual({ scope: 'all', split: false });
+    const stampOnly = block([{ ...stamp, type: 'client' }], { was: 'client' });
+    expect(rewriteScopeOf(stampOnly)).toEqual({ scope: 'some', clause: { $or: [unitless] } });
+  });
+});
+
 describe('the counts a block shows', () => {
   it('stamped is what the steps do not change: 640 records, 599 rewritten, 41 only stamped', () => {
     expect(blockCounts(block([renameCompany]), { total: 640, rewritten: 599 })).toEqual({

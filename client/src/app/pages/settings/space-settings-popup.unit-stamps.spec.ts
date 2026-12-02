@@ -75,6 +75,29 @@ describe('a save that changed a usual unit', () => {
     expect(state.settingsSubmitted()).toBe(true);
   });
 
+  it('stays open on a count that could not be made, and says so (bundle-392 E1f: the server answers counted unknown, no number)', () => {
+    const f = mountPopup(() => of({
+      space: space(),
+      convert: { state: 'started', types: [], unitStamps: [{ kind: 'entity', type: 'Product', property: 'weight', from: 'kg', to: 'g', counted: 'unknown', outOfBounds: { counted: 'unknown' } }] },
+    }));
+    f.componentInstance.saveSettings();
+    f.detectChanges();
+    const state = f.componentInstance.state;
+    expect(state.settingsSpace(), 'the dialog closed on a count it could not make').not.toBeNull();
+    expect(state.unitStamps()).toHaveLength(1);
+    expect(state.settingsTab()).toBe('schema');
+  });
+
+  it('says the number where it is when the type is not on the tab: a notice, not a silent open tab (lens sweep A, S-A2)', () => {
+    // `getSchema` of this mount answers no types, so the type of the stamp is not loaded after the save.
+    const f = mountPopup(() => of(answer({ records: 3, counted: 'all' })));
+    f.componentInstance.saveSettings();
+    f.detectChanges();
+    const state = f.componentInstance.state;
+    expect(state.schTypeSchemas['entity']?.['Product']).toBeUndefined();
+    expect(state.settingsNotice()).toBe('3 Product records now lie outside the bounds of weight, read in g; they are kept as they are.');
+  });
+
   it('closes as before when no record leaves its bounds', () => {
     const f = mountPopup(() => of(answer({ records: 0, counted: 'all' })));
     f.componentInstance.saveSettings();
