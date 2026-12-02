@@ -655,6 +655,13 @@ const CITED = [
     text: (v) => new RegExp(`${v} \`${list}\``),
   })),
   {
+    what: 'the most distinct query words a large-space lexical search counts and sends (Q-105 review, finding 2)',
+    source: 'server/src/brain/lexical-search.ts',
+    code: /export const LEXICAL_MAX_TOKENS = ([0-9_]+);/,
+    doc: 'docs/integration-guide/04a-recall-api.md',
+    text: (v) => new RegExp(`only the first ${v} distinct words of a query are searched`),
+  },
+  {
     what: 'the most turns an ingest extraction holds between its sessions',
     source: 'server/src/util/request-bounds.ts',
     code: /export const MAX_INGEST_TURNS = ([0-9_]+);/,
