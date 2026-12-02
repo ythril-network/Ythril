@@ -581,6 +581,24 @@ divergence deliberately.
 The second row is the one exception, and it is not about disagreement: such a record is meaningless to every
 reader rather than merely non-conforming, and nothing else in the pipeline would catch it.
 
+### Companion keys between releases
+
+A member that has not upgraded to the release with [languages and quantities](06g-languages-and-quantities.md) syncs
+companion keys (`label@de`, `weight@unit`) unchanged both ways. This is measured against the previous release's published
+image (`testing/sync/a-previous-release-member-syncs-companion-keys.test.js`), with every push and pull crossing a relay that
+keeps the bodies:
+
+- **The schema.** The older member takes a round's schema without `carries` and applies the rest. It names each `carries` it left
+  out in its log (`meta_change round … named field(s) this release does not know, applied without them`). Its schema-layers door
+  does not show them for a round, only for a layer it pulled.
+- **The records.** It stores the companion keys as ordinary properties, its edits of them come back unchanged, and both members end
+  with equal records, equal `seq`, no fork and one Merkle root. This holds for a record that took `weight@unit` from a usual-unit change
+  on the upgraded member.
+- **Strict mode.** In a `strict` space the older member stores its own edit of a record that holds companion keys it does not declare.
+  It answers `200` with a warning for each undeclared key.
+- **The converted value.** No pushed or pulled document carries `_converted`. Each member computes its own converted values, as the
+  Merkle section below says.
+
 ### Tombstones
 
 - `GET /api/sync/tombstones?spaceId=general&afterPos=0&limit=1000` is a **page of the same stream as the records**: `{ items, nextCursor, through, head, positions: 1 }`, the answer every record route gives ([above](#incremental-collection-pull-example)). Each item is one tombstone and carries its `type` (`fact`, `entity`, `edge`, `chrono`, `link`: read the types you know and ignore the rest, so a new record kind needs no protocol change). **A deletion is an ordinary transfer, not a rider and not a ceiling.** A tombstone takes a position on the instance that stores it (a deletion issued here, or one a relay received), so a puller that is complete through a position has every deletion at or below it, and a cycle that moved only deletions moves your mark (a cycle used to re-send and re-pull the same tombstones for ever).
