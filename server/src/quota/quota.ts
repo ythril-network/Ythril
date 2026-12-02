@@ -258,8 +258,12 @@ let usageGeneration = 0;
  *  exact check re-measures anyway. */
 export function invalidateUsageCache(): void {
   usageCache = null;
+  filesOnlyCache = null;
   usageGeneration++;
 }
+
+/** The last files-only walk of the spaces list ({@link measureFilesBySpace}), kept under the same invalidation as {@link usageCache}. */
+let filesOnlyCache: { filesBySpace: FilesBySpace; at: number } | null = null;
 
 /** Keep `m` as the cached measurement unless an invalidate ran since the walk that read it began (`startedUnder`, read before the walk). */
 function storeIfCurrent(m: UsageMeasurement, startedUnder: number): void {
@@ -358,11 +362,28 @@ export async function measureUsage(maxAgeMs = 0): Promise<UsageGiB> {
 }
 
 /**
- * Each space's file usage, read from the same measurement as {@link measureUsage} (one walk of the files tree, split by space folder),
- * reusing a cached one younger than `maxAgeMs`. A space with no folder has no entry: it uses no files.
+ * Each space's file usage: the newest cached split younger than `maxAgeMs` (the whole measurement's, or this function's own last
+ * walk), else one walk of the files tree alone, kept for the next listing. A space with no folder has no entry: it uses no files.
+ *
+ * Prevents: a listing that asks the store for a figure it never shows. A stale cache used to be refreshed through the whole
+ * measurement, `dbStats` included; that read's failure is kept as a floor of the brain figure, so the spaces list answered 200 over a
+ * store that had just failed it (`a-store-failure-answers-alike-on-every-door-db`, wait-queue timeout, once the cache passed 30 s).
  */
 export async function measureFilesBySpace(maxAgeMs: number): Promise<FilesBySpace> {
-  return (await measurement(maxAgeMs)).filesBySpace;
+  const fresh = [usageCache, filesOnlyCache]
+    .filter((c): c is { filesBySpace: FilesBySpace; at: number } => c !== null && maxAgeMs > 0 && nowMs() - c.at < maxAgeMs)
+    .sort((a, b) => b.at - a.at)[0];
+  if (fresh) return fresh.filesBySpace;
+  const startedUnder = usageGeneration;
+  const filesBySpace = filesBySpaceOf(await measureDirSizeByChild(path.join(getDataRoot(), 'files')));
+  if (startedUnder === usageGeneration) filesOnlyCache = { filesBySpace, at: nowMs() };
+  return filesBySpace;
+}
+
+/** The files walk split by space folder: an unreadable path inside a space folder is that space's, the rest are outside every space. */
+function filesBySpaceOf(walk: DirSizeByChild): FilesBySpace {
+  const inSpaces = new Set([...walk.byChild.values()].flatMap(s => s.unreadable));
+  return { bySpace: walk.byChild, unreadableOutside: walk.unreadable.filter(u => !inSpaces.has(u)) };
 }
 
 /** The cached measurement when younger than `maxAgeMs` (never when 0), else a fresh one, which refreshes the cache. */
@@ -407,8 +428,7 @@ async function measureUsageUncached(): Promise<UsageMeasurement> {
   const [files, brain] = await Promise.all([
     Promise.all([measureDirSizeByChild(filesDir), measureDirSize(chunksDir)])
       .then(([a, b]) => {
-        const inSpaces = new Set([...a.byChild.values()].flatMap(s => s.unreadable));
-        filesBySpace = { bySpace: a.byChild, unreadableOutside: a.unreadable.filter(u => !inSpaces.has(u)) };
+        filesBySpace = filesBySpaceOf(a);
         return { bytes: a.bytes + b.bytes, unreadable: [...a.unreadable, ...b.unreadable] };
       }),
     (async (): Promise<DirSize> => {
