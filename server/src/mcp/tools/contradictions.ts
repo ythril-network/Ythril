@@ -22,16 +22,12 @@
  */
 import type { ToolContext, ToolHandler, ToolResult, ToolSchemas } from './types.js';
 import {
-  listContradictionsAct, scanContradictionsAct, resolveContradictionAct, dismissContradictionAct, reopenContradictionAct,
+  ListContradictionsParams, listContradictionsAct, scanContradictionsAct, resolveContradictionAct, dismissContradictionAct, reopenContradictionAct,
 } from '../../review/contradiction-acts.js';
-import { MAX_REVIEW_ID_LENGTH } from '../../review/review-answer.js';
+import { HTTP, MAX_REVIEW_ID_LENGTH, REVIEW_LIST_DEFAULT_LIMIT, REVIEW_LIST_MAX_LIMIT, REVIEW_LIST_MAX_SKIP } from '../../review/review-answer.js';
 import { mfaStepUpRefusalFor } from '../../auth/mfa-asked.js';
 import { ToolRefusal } from '../../util/errors.js';
-import { reviewCallerOf, reviewResultOf } from './review-tool.js';
-
-/** The page a list may ask for: the bounds `GET /api/contradictions` holds (`pageMemberList`'s `maxLimit`). */
-const MAX_LIST_LIMIT = 500;
-const DEFAULT_LIST_LIMIT = 100;
+import { reviewCallerOf, reviewResultOf, parameterOf } from './review-tool.js';
 
 const ID_PROPERTY = {
   type: 'string', minLength: 1, maxLength: MAX_REVIEW_ID_LENGTH,
@@ -58,11 +54,12 @@ export const list_contradictionsTool: ToolHandler = {
     type: 'object',
     properties: {
       space: spaceProperty(s, 'Only this space\'s queue. Omit for every space you may read the queue of.'),
-      // No JSON Schema enum or bounds: the act refuses a value outside them in the route's own sentence, on both doors.
+      // No JSON Schema enum: the act refuses a status outside the set in the route's own sentence, on both doors.
       status: { type: 'string', description: `Which candidates: ${STATUSES.join(', ')} (default open).` },
-      limit: { type: 'integer', description: `Candidates to return, 1 to ${MAX_LIST_LIMIT} (default ${DEFAULT_LIST_LIMIT}).` },
-      skip: { type: 'integer', description: 'Candidates to skip before the page, at least 0: how you reach past the first page when `total` says there are more.' },
+      limit: parameterOf(ListContradictionsParams, 'limit', `Candidates to return, 1 to ${REVIEW_LIST_MAX_LIMIT} (default ${REVIEW_LIST_DEFAULT_LIMIT}).`),
+      skip: parameterOf(ListContradictionsParams, 'skip', `Candidates to skip before the page, 0 to ${REVIEW_LIST_MAX_SKIP}: how you reach past the first page when \`total\` says there are more.`),
     },
+    required: [],
     additionalProperties: false,
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
@@ -84,12 +81,13 @@ export const scan_contradictionsTool: ToolHandler = {
   inputSchema: (s: ToolSchemas) => ({
     type: 'object',
     properties: { space: spaceProperty(s, 'Only this space. Omit for every space you may write the queue of.') },
+    required: [],
     additionalProperties: false,
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
     // The second factor, answered honestly and first: the route asks a personal token for its code and this door has no channel for one.
     const stepUp = mfaStepUpRefusalFor(ctx.callerRecord, 'Scanning for contradictions', { route: 'POST /api/contradictions/scan' });
-    if (stepUp) throw new ToolRefusal(403, stepUp);
+    if (stepUp) throw new ToolRefusal(HTTP.FORBIDDEN, stepUp);
     return reviewResultOf(await scanContradictionsAct(reviewCallerOf(ctx), { space: ctx.args['space'] as string | undefined }));
   },
 };

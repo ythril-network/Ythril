@@ -37,5 +37,14 @@ export const HTTP = { OK: 200, NO_CONTENT: 204, BAD_REQUEST: 400, FORBIDDEN: 403
  */
 export const MAX_REVIEW_ID_LENGTH = 1_024;
 
+/**
+ * The page a duplicate or contradiction list serves (`pageMemberList`): its default size, the most a page holds, how deep `skip` goes (M7),
+ * and the deepest `skip + limit` a many-space merge reads, refused past it. The tools state the first three from the acts' schemas.
+ */
+export const REVIEW_LIST_DEFAULT_LIMIT = 100;
+export const REVIEW_LIST_MAX_LIMIT = 500;
+export const REVIEW_LIST_MAX_SKIP = 10_000;
+export const REVIEW_LIST_CEILING = 5_000;
+
 /** The token's identity as a write carries it to webhooks (`tokenId`, `tokenLabel`): the caller's, never the request's. */
 export const writerOf = (caller: ReviewCaller): { tokenId?: string; tokenLabel?: string } => ({ tokenId: caller.tokenId, tokenLabel: caller.tokenLabel });

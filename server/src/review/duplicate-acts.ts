@@ -20,10 +20,10 @@ import { mergeEntities, mergeRefusal } from '../brain/merge.js';
 import { nliConfigured } from '../brain/nli-client.js';
 import type { DupeCandidateDoc, ContradictionCandidateDoc } from '../config/types.js';
 import { spaceCollection } from '../db/space-collection.js';
-import { pageMemberList } from '../brain/list-page.js';
+import { pageMemberList, resolveListPaging } from '../brain/list-page.js';
 import { defaultBudgetChars } from '../brain/result-budget.js';
 import { notFoundSentence } from '../util/errors.js';
-import { type ReviewCaller, type ReviewAnswer, MAX_REVIEW_ID_LENGTH, writerOf, HTTP } from './review-answer.js';
+import { type ReviewCaller, type ReviewAnswer, MAX_REVIEW_ID_LENGTH, writerOf, HTTP, REVIEW_LIST_DEFAULT_LIMIT, REVIEW_LIST_MAX_LIMIT, REVIEW_LIST_MAX_SKIP, REVIEW_LIST_CEILING } from './review-answer.js';
 import { refusalOfParse } from '../util/log.js';
 import { unreachableSpaceAnswer } from './conflict-acts.js';
 
@@ -166,17 +166,25 @@ function toRecord(c: DupeCandidateDoc, contradiction?: ContradictionSignal) {
   };
 }
 
-/** `GET /api/duplicates`'s parameters. `limit` and `skip` are read as sent, by the one list rule (`pageMemberList`). */
+/** `GET /api/duplicates`'s parameters. `limit` and `skip` are integers in range, which a tool states; the act reads the value a door sends (`ListDuplicatesInput`). */
 export const ListDuplicatesParams = z.object({
   status: z.unknown().optional(),
   space: z.string().max(MAX_REVIEW_ID_LENGTH).optional(),
-  limit: z.unknown().optional(),
-  skip: z.unknown().optional(),
+  limit: z.number().int().min(1).max(REVIEW_LIST_MAX_LIMIT).optional(),
+  skip: z.number().int().min(0).max(REVIEW_LIST_MAX_SKIP).optional(),
 });
 
+/** What the list act is given: `limit` and `skip` as a door has them (a number, or a query string's text), which the act reads. */
+export type ListDuplicatesInput = Omit<z.input<typeof ListDuplicatesParams>, 'limit' | 'skip'> & { limit?: unknown; skip?: unknown };
+
 /** The candidate pairs of every space the token may read the queue of, or of the one it names (`403` when it may not read that one, M4). */
-export async function listDuplicatesAct(caller: ReviewCaller, params: z.input<typeof ListDuplicatesParams>): Promise<ReviewAnswer> {
-  const parsed = ListDuplicatesParams.safeParse(params);
+export async function listDuplicatesAct(caller: ReviewCaller, params: ListDuplicatesInput): Promise<ReviewAnswer> {
+  // `limit` and `skip` arrive as sent: read by the one list rule (the sentence a caller has always read, a `limit` over the largest page held
+  // to it), and then held to the schema's bounds, which are the ones a tool declares.
+  const pageOptions = { defaultLimit: REVIEW_LIST_DEFAULT_LIMIT, maxLimit: REVIEW_LIST_MAX_LIMIT, budgetChars: defaultBudgetChars('rest') };
+  const paging = resolveListPaging({ limit: params.limit, skip: params.skip }, pageOptions);
+  if (!paging.ok) return { status: HTTP.BAD_REQUEST, body: { error: paging.error } };
+  const parsed = ListDuplicatesParams.safeParse({ ...params, limit: paging.limit, skip: paging.skip });
   if (!parsed.success) return { status: HTTP.BAD_REQUEST, body: refusalOfParse(parsed.error) };
   const statusRaw = parsed.data.status;
   const status = statusRaw === 'dismissed' || statusRaw === 'all' ? statusRaw : 'open';
@@ -198,8 +206,8 @@ export async function listDuplicatesAct(caller: ReviewCaller, params: z.input<ty
     countMember: spaceId => coll(spaceId).countDocuments(asFilter<DupeCandidateDoc>(q(spaceId))),
     compare: (a, b) => (b.score - a.score) || b.detectedAt.localeCompare(a.detectedAt) || a._id.localeCompare(b._id),
     req: { limit: parsed.data.limit, skip: parsed.data.skip },
-    page: { defaultLimit: 100, maxLimit: 500, budgetChars: defaultBudgetChars('rest') },
-    ceiling: 5_000,
+    page: pageOptions,
+    ceiling: REVIEW_LIST_CEILING,
   });
   if (!page.ok) return { status: HTTP.BAD_REQUEST, body: { error: page.error } };
   /** Per space, the contradiction signal for each pair on THIS page — see `contradictionSignalsFor`. */

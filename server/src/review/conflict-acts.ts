@@ -325,23 +325,27 @@ export const MAX_LINK_VIOLATION_SKIP = 10_000;
 export const unreachableSpaceAnswer = (space: string): ReviewAnswer =>
   ({ status: HTTP.FORBIDDEN, body: { error: `Token does not have access to space '${peerText(space, { max: NAME_QUOTED })}'` } });
 
-/** `GET /api/conflicts`'s parameters. `limit` is read as sent (a query string's text), by `parseStrictLimit`. */
+/** `GET /api/conflicts`'s parameters. `limit` is an integer in `0..MAX_TOTAL`, which a tool states; the act reads the value a door sends (`ListConflictsInput`). */
 export const ListConflictsParams = z.object({
   spaceId: z.string().max(MAX_REVIEW_ID_LENGTH).optional(),
-  limit: z.unknown().optional(),
+  limit: z.number().int().min(0).max(MAX_TOTAL).optional(),
 });
 
+/** What the list act is given: `limit` as a door has it (a number, or a query string's text), which the act reads. */
+export type ListConflictsInput = Omit<z.input<typeof ListConflictsParams>, 'limit'> & { limit?: unknown };
+
 /** List the unresolved conflicts of every space the token may read the queue of, or of the one it names. */
-export async function listConflictsAct(caller: ReviewCaller, params: z.input<typeof ListConflictsParams>): Promise<ReviewAnswer> {
-  const parsed = ListConflictsParams.safeParse(params);
+export async function listConflictsAct(caller: ReviewCaller, params: ListConflictsInput): Promise<ReviewAnswer> {
+  // `limit` sizes the page (0..MAX_TOTAL, MAX_TOTAL by default); 0 answers the total alone, with no rows and no views (Q-106, U3). It arrives
+  // as sent, read by the one strict rule (the sentence a caller has always read) and then held to the schema's bound, which a tool declares.
+  const limit = parseStrictLimit(params.limit, MAX_TOTAL, MAX_TOTAL, 0);
+  if (!limit.ok) return { status: HTTP.BAD_REQUEST, body: { error: limit.error } };
+  const parsed = ListConflictsParams.safeParse({ ...params, limit: limit.limit });
   if (!parsed.success) return { status: HTTP.BAD_REQUEST, body: refusalOfParse(parsed.error) };
   // `spaceId` narrows to one space, as 10-mfa-and-conflicts.md has always said.
   const requested = parsed.data.spaceId || undefined;
   const reachable = spacesWhereTokenMay(caller.rights, 'dataQuality', 'read');
   if (requested && !reachable.includes(requested)) return unreachableSpaceAnswer(requested);
-  // `limit` sizes the page (0..MAX_TOTAL, MAX_TOTAL by default); 0 answers the total alone, with no rows and no views (Q-106, U3).
-  const limit = parseStrictLimit(parsed.data.limit, MAX_TOTAL, MAX_TOTAL, 0);
-  if (!limit.ok) return { status: HTTP.BAD_REQUEST, body: { error: limit.error } };
   const pageMax = limit.limit;
   const spaces = requested ? [requested] : reachable;
   // The badge's number: every unresolved conflict of the spaces read, counted past the page, the spaces counted together.
