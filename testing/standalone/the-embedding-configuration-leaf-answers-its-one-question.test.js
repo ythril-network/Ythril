@@ -1,6 +1,7 @@
 /**
- * Which configuration was a vector made under, and is it the one in force? One leaf module answers it
- * (`brain/embedding-configuration.ts`, Q-941, bundle-357).
+ * Which configuration was a vector made under, and is it the one in force? A leaf module answers the first half
+ * (`brain/embedding-configuration.ts`, Q-941, bundle-357); the two questions that read the configuration in force sit beside the embedder
+ * (`brain/embedding.ts`), because the leaf must stay out of the import cycle the configuration loader is in.
  *
  * ## Why a leaf
  *
@@ -37,7 +38,10 @@ let leaf;
 before(async () => {
   fs.writeFileSync(process.env['CONFIG_PATH'], JSON.stringify({ instanceId: 'leaf', instanceLabel: 'leaf', spaces: [], networks: [], tokens: [] }));
   (await import('../../server/dist/config/loader.js')).loadConfig();
-  leaf = await import('../../server/dist/brain/embedding-configuration.js');
+  // The two questions about the configuration IN FORCE read the configuration, so they live beside the embedder (`embedding.ts`): the leaf
+  // must not import the configuration loader, which sits in the server's largest import cycle.
+  const { configurationInForce, isMarkOfConfigurationInForce } = await import('../../server/dist/brain/embedding.js');
+  leaf = { ...await import('../../server/dist/brain/embedding-configuration.js'), configurationInForce, isMarkOfConfigurationInForce };
 });
 afterEach(() => { for (const k of ENV) delete process.env[k]; });
 process.on('exit', () => {

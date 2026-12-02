@@ -21,7 +21,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { REPO_ROOT, trackedSources } from './_sources.mjs';
+import { REPO_ROOT, SERVER_CODE_ROOTS, trackedSources } from './_sources.mjs';
 import { stripComments, blankComments } from './_strip-comments.mjs';
 
 const OWNER = 'server/src/sync/local-only-fields.ts';
@@ -54,7 +54,7 @@ function handLists(src) {
   return out;
 }
 
-const SOURCES = trackedSources(['server/src'], { ext: ['.ts'], specs: false, untracked: true, floor: 500 });
+const SOURCES = trackedSources(SERVER_CODE_ROOTS, { ext: ['.ts'], specs: false, untracked: true, floor: 500 });
 
 describe('the vector-field lists of a removal are derived from UNSET_VECTOR', () => {
   it('the files Q-941 found are read, and each takes the vector\'s fields from UNSET_VECTOR', () => {

@@ -62,7 +62,8 @@ import { log, peerText } from '../util/log.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { queueEmbedSweep, countUnswept, type SweepCursor } from './queue-embed-sweep.js';
 import { EMBED_PRIORITY, getEmbedJobCounts } from './embed-queue.js';
-import { configurationInForce, sameConfiguration, type EmbeddingTarget } from './embedding-configuration.js';
+import { sameConfiguration, type EmbeddingTarget } from './embedding-configuration.js';
+import { configurationInForce } from './embedding.js';
 import { backoffDelayMs } from '../util/backoff.js';
 import { eachSpace, type WalkResult } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
@@ -145,10 +146,12 @@ const WHEN = 'next tick';
 const runs = (spaceId: string) => col<ReindexRunDoc>(spaceCollection(spaceId, 'reindexRun'));
 
 /**
- * What the vectors are made by now, and whether a run's target is it: the configuration leaf's one question
- * (`embedding-configuration.ts`), which the rebuild asks of a stored vector's mark too, so the two cannot disagree.
+ * What the vectors are made by now, and whether a run's target is it: the same reading and comparison the rebuild asks of a stored
+ * vector's mark (`embedding.ts`, `embedding-configuration.ts`), so the two cannot disagree.
  */
-const currentTarget = configurationInForce;
+function currentTarget(): ReindexTarget {
+  return configurationInForce();
+}
 const sameTarget = sameConfiguration;
 
 async function activeRun(spaceId: string): Promise<ReindexRunDoc | null> {

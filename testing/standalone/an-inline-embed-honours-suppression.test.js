@@ -75,6 +75,15 @@ const EXEMPT = {
     + 'per-file count does not describe it. Asserted on its own at the bottom of this file.',
 };
 
+/**
+ * A vector store: a vector spelled onto a row by hand (`embedding: <result>.vector`), or the result of an embed handed to
+ * `storedVectorFields(` — since Q-941 the one module that spells the vector with its model and its mark
+ * (`brain/stored-vector-fields.ts`, held by `a-stored-vector-carries-its-configuration`). That module is the spelling, not a store:
+ * its callers are. Built fresh per use (a shared global regex under-scans).
+ */
+const STORED_VECTOR_FIELDS = 'server/src/brain/stored-vector-fields.ts';
+const STORE = () => /embedding:\s*\w+\.vector\b|\bstoredVectorFields\s*\(/g;
+
 /** Brain sources, tracked AND untracked-but-not-ignored — a new creator must not be exempt on its own commit. */
 function brainFiles() {
   const arg = 'server/src/brain/*.ts';
@@ -100,8 +109,8 @@ function brainFiles() {
 function vectorStores() {
   const out = [];
   for (const [file, src] of serverSources()) {
-    if (file in EXEMPT) continue;
-    for (const m of src.matchAll(/embedding:\s*\w+\.vector\b/g)) {
+    if (file in EXEMPT || file === STORED_VECTOR_FIELDS) continue;
+    for (const m of src.matchAll(STORE())) {
       out.push({ file, at: m.index });
     }
   }
@@ -220,7 +229,7 @@ describe('every inline embed honours suppression', () => {
     assert.ok(Object.keys(EXEMPT).length >= 1, 'no exemption left, so the queue path is being scanned as a creator');
     for (const [file, reason] of Object.entries(EXEMPT)) {
       assert.ok(sources.has(file), `${file} is exempt but is no longer a server source`);
-      assert.match(sources.get(file), /embedding:\s*\w+\.vector\b/, `${file} is exempt but stores no vector now`);
+      assert.match(sources.get(file), STORE(), `${file} is exempt but stores no vector now`);
       assert.ok(reason.length >= 40, `${file} is exempt with no real reason`);
     }
   });

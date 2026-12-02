@@ -19,8 +19,7 @@ import { col, asFilter } from '../db/mongo.js';
 import { notFlaggedIfFile } from '../files/live-file-row.js';
 import { writeDerivedFields, type FileRowTier } from '../files/derived-fields.js';
 import type { SpacePart } from '../db/space-collection.js';
-import { embed } from './embedding.js';
-import { isMarkOfConfigurationInForce } from './embedding-configuration.js';
+import { embed, isMarkOfConfigurationInForce } from './embedding.js';
 import { storedVectorFields } from './stored-vector-fields.js';
 import {
   factEmbedText, entityEmbedText, edgeEmbedText, chronoEmbedText, fileEmbedText, chunkEmbedText, boundedEmbedText, embedTextFor, embedInputCeiling,
