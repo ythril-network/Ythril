@@ -27,6 +27,7 @@ import { resolveSafePathChecked } from '../sandbox.js';
 import { col, asFilter } from '../../db/mongo.js';
 import { chunkVectorsFor } from '../chunk-vectors.js';
 import { embedTextFor, embedTextForProducer } from '../../brain/embed-text.js';
+import type { StoredVectorFields } from '../../brain/stored-vector-fields.js';
 import { boundChunks } from './bound-chunks.js';
 import { getConfig, getDocumentProcessingConfig, getEmbeddingConfig } from '../../config/loader.js';
 import { vlmExtractDocument } from './vlm-extract.js';
@@ -517,7 +518,7 @@ export async function storeConversionResults(
 
     // A suppressed file keeps the text the lexical channel searches (`matchedText`, the queue path's rule, Q-94) and
     // holds no vector: the model is not called and nothing is counted as failed.
-    let embeddingFields: { embedding?: number[]; embeddingModel?: string; matchedText?: string } = {};
+    let embeddingFields: Partial<StoredVectorFields> & { matchedText?: string } = {};
     if (embedderLooksDead(tally, EMBED_CONCURRENCY)) {
       // A dead embedder is not called once per passage, each a timeout: past as many unavailable failures as there are calls in flight, with
       // nothing embedded, the rest are stored without a vector and without a call, said once at the end. A run that skipped one is handed back
