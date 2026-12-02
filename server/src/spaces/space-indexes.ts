@@ -130,7 +130,9 @@ const REPLACED_BY_LIST_ORDER: Readonly<Record<string, readonly string[]>> = {
 /**
  * The fields a list page of `part` orders by or narrows by equality: every field of `SORTABLE_FIELDS` (the `sort=` of both doors), the
  * collection's type field (`TYPE_FIELD`: `label` on the edges), and `type` and `tags` where the collection carries the list conveniences (the
- * `type` convenience, an exact tag `filter: { tags }`). Derived, never listed: a field added to the sort list gets its index here.
+ * `type` convenience, an exact tag `filter: { tags }`). Derived, never listed: a field added to the sort list gets its index here. The type
+ * field comes from the four knowledge collections only, NOT ALL BRAIN COLLECTIONS: `files` has no type field of its own (it gets the `type`
+ * convenience's index, which answers nothing at once), and `links` cannot get one (a link's kind IS its two endpoint kinds).
  */
 function listOrderFieldsOf(part: keyof typeof SORTABLE_FIELDS): string[] {
   const fields = new Set<string>(SORTABLE_FIELDS[part]);
