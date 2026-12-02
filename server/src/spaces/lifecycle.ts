@@ -67,7 +67,7 @@ import { announceSpaceMetaStored } from './meta-stored-listeners.js';
  * server listens, for a space created now, and for a restored one (whose collections were all dropped first, so each is created now).
  *
  * The indexes are the declaration's (`spaces/space-indexes.ts`, `buildSpaceIndexesAtInit`): every boot-safe index, and every other
- * one on a collection created just now - a not-boot-safe index on an existing collection is the background pass's
+ * one on a collection that did not exist when this run began (created now, or by its first index) - a not-boot-safe index on an existing collection is the background pass's
  * (`ensureQueryIndexes`), because its build reads the whole collection. A failed build follows the index's policy: the identity
  * index, the link pair and the plain indexes stop the space initialising, the write guard and the TTL indexes are said and
  * skipped, the text index is a warning. The steps that are not builds stay here, in their order: the legacy prefixed indexes and
@@ -139,7 +139,10 @@ export async function initSpace(
   // one WITH edges stays on the full index until the owed job's swap (`spaces/edge-identity-owed.ts`).
   const edgesEmpty = createdNow.has(spaceCollection(spaceId, 'edges')) || await edgesHoldNoRow(spaceId);
   // An index a declared one replaces (the file tombstones' `{ pending, deletedAt }`) is dropped by that one's build once it is listed (`replaces`).
-  await buildSpaceIndexesAtInit(spaceId, part => createdNow.has(spaceCollection(spaceId, part)) || (part === 'edges' && edgesEmpty));
+  // A collection that did not exist when this run listed them is new: the ten above are created now, and one `initSpace` does not create (the embed jobs, the
+  // media jobs, the file tombstones) comes into being with its first index, empty. Without it a not-boot-safe index of such a collection (the embed-job listing's,
+  // bundle-29) is on no new space and on no restored one (a restore drops every collection of the space first) until the next boot's background pass.
+  await buildSpaceIndexesAtInit(spaceId, part => !existing.has(spaceCollection(spaceId, part)) || (part === 'edges' && edgesEmpty));
 
   // Vector search indexes (Atlas Local / Atlas) — only on the collections that hold a record (Q-165): a
   // populated collection's are created or validated here, an empty one's are dropped, which is also how an
