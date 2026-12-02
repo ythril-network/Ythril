@@ -24,6 +24,7 @@ const ENGLISH: Record<string, string> = {
   'conversion.step.splitType': 'Split {{type}} by a condition: {{cases}}; all others become {{otherwise}}',
   'conversion.step.splitTypeOpen': 'Split {{type}} by a condition: {{cases}}',
   'conversion.step.splitCase': 'records where {{when}} become {{to}}',
+  'conversion.step.stampUnit': 'write the unit {{unit}} onto the {{property}} values of {{type}} that have none',
   'conversion.step.unknown': 'A step this version of the app cannot describe ({{op}}).',
 };
 
@@ -50,6 +51,8 @@ describe('a sentence per op', () => {
 
   it('rename a property', () => {
     expect(sentence({ op: 'renameProperty', kind: 'entity', type: 'person', from: 'company', to: 'employer' })).toBe('Rename the property company to employer');
+    expect(sentence({ op: 'stampUnit', kind: 'entity', type: 'Product', property: 'weight', unit: 'kg' }))
+      .toBe('write the unit kg onto the weight values of Product that have none');
   });
 
   it('map a value: the property and each old value with its new one, as drawn', () => {

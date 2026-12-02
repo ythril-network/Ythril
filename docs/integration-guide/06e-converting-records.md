@@ -58,7 +58,7 @@ A conversion declares its steps as `convertRecords`:
 { "steps": [ { "op": "renameProperty", "kind": "entity", "type": "person", "from": "nick", "to": "alias" } ] }
 ```
 
-`{}` is a conversion with no step. There are four steps; each names one `kind` (`entity`, `fact`, `edge` or `chrono`) and one type (an edge's type is its label).
+`{}` is a conversion with no step. There are five steps; each names one `kind` (`entity`, `fact`, `edge` or `chrono`) and one type (an edge's type is its label).
 
 | `op` | Fields | What it does to a record of the type |
 |---|---|---|
@@ -66,13 +66,14 @@ A conversion declares its steps as `convertRecords`:
 | `mapEnum` | `kind`, `type`, `property`, `values` | Replaces a value of `property` by the one `values` maps it to (`{ "old": "new" }`); other values stay. |
 | `renameType` | `kind`, `from`, `to` | Gives the record the type `to`. |
 | `splitType` | `kind`, `from`, `cases`, `otherwise?` | Gives a record of type `from` the `to` of the first case whose `when` condition is true for it, else `otherwise`; no `otherwise` and no case true makes it unconvertible. |
+| `stampUnit` | `kind`, `type`, `property`, `unit` | Writes `<property>@unit: unit` beside a value of `property` that is a number stored without a unit, on a record of `type` as it is before the type steps. A save that changes a quantity's usual unit adds it itself ([quantities](06g-languages-and-quantities.md#changing-a-usual-unit)). |
 
-How the steps apply to one record, in a fixed order whatever the order of the list:
+How the steps apply to one record, in a fixed order whatever the order of the list. The **unit stamps** of the record's type apply first, so a split's condition and a rename read the stamped record: a record whose own schema stamp names an older variation this instance ran takes that variation's unit, and a record with no such stamp takes the step's unit if it was stored before the step joined the run. Then:
 
 1. The **type steps** decide the type the record has afterwards. A split's conditions are read against the record as it is, in order, and the first true case wins. A condition that reads a property the record lacks is false for that case.
 2. The **property steps** of that resulting type then apply: every `renameProperty`, then every `mapEnum` (`property` names the property by its new name).
 
-A record that holds both the old and the new name of a rename is not convertible (`both_set`). A condition is a [rule](06a-schema-api.md#rules) expression that must answer true or false, judged by the same engine and priced against the same budget as a type's rules, and it reads `self.properties.<name>` as a rule does.
+A rename moves the companions of a marked property with its value (`weight@unit` to `mass@unit`, `label@de` to `name@de`). A record that holds both the old and the new name of a rename, or a companion of the new name already, is not convertible (`both_set`). A condition is a [rule](06a-schema-api.md#rules) expression that must answer true or false, judged by the same engine and priced against the same budget as a type's rules, and it reads `self.properties.<name>` as a rule does.
 
 The bounds are each refused, never cut, and the refusal names the one that was passed: the steps in one `convertRecords` (as many as a space may have rules), the entries in one `values`, the `cases` in one split, the length of a type name and the length of a `when` (a rule's length).
 
@@ -86,8 +87,9 @@ Each step is held to the schema **before** the change and the schema **after** i
 | `mapEnum` | declare `property` with an `enum` holding every key of `values` | declare `property` with an `enum` holding every value of `values` |
 | `renameType` | declare `from` | declare `to` |
 | `splitType` | declare `from`, and every condition must be a valid, affordable rule | declare every case's `to` and `otherwise` |
+| `stampUnit` | mark `property` of `type` as a quantity in `unit` (`stamp_unit_not_before`) | mark it (under its name after any rename, on each type the records go to) as a quantity (`property_not_quantity_after`) in a unit that compares with `unit` (`usual_unit_not_comparable`) |
 
-Also refused: a name renamed to itself, two renames of one property or onto one name, a key mapped to itself, two type steps on one type, and a property step on a type that a type step moves every record out of.
+Also refused: two stamps of one property (`duplicate_unit_stamp`), a name renamed to itself, two renames of one property or onto one name, a key mapped to itself, two type steps on one type, and a property step on a type that a type step moves every record out of.
 
 **A renamed property's old name must be gone from the schema after the change.** The schema a space runs on is its own definitions with each network's layer laid under them, and their properties are united. A rename between two names that are both still declared would move values every schema still accepts under the old name. A **type** is not required to be gone: a networked change never removes one (see [On a network](#on-a-network)).
 

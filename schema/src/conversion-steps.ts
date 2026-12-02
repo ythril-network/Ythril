@@ -33,6 +33,7 @@ import { canonicalJson } from './canonical-json.js';
 import { isPlainObject, ownValue, setOwn } from './plain-object.js';
 import { NAME_QUOTED, peerText, refusalOfParse } from './text.js';
 import type { FingerprintedMeta } from './schema-fingerprint.js';
+import { ucumComparable, UCUM_CODE_MAX } from './ucum.js';
 
 // ── The shape ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -48,7 +49,9 @@ export type ConversionStep =
   | { op: 'renameProperty'; kind: KnowledgeType; type: string; from: string; to: string }
   | { op: 'mapEnum'; kind: KnowledgeType; type: string; property: string; values: Record<string, string> }
   | { op: 'renameType'; kind: KnowledgeType; from: string; to: string }
-  | { op: 'splitType'; kind: KnowledgeType; from: string; cases: { when: string; to: string }[]; otherwise?: string };
+  | { op: 'splitType'; kind: KnowledgeType; from: string; cases: { when: string; to: string }[]; otherwise?: string }
+  /** Q-1002: write `unit` (the usual unit before the change) onto each value of `property` stored without a unit, on records of the BEFORE type. */
+  | { op: 'stampUnit'; kind: KnowledgeType; type: string; property: string; unit: string };
 
 /** What a schema change declares about the records it affects; `{}` stamps what conforms and rewrites nothing. */
 export interface ConvertRecords { steps?: ConversionStep[] }
@@ -71,6 +74,7 @@ export const ConversionStepZ = z.discriminatedUnion('op', [
   z.object({
     op: z.literal('splitType'), kind: KindZ, from: TypeNameZ, cases: z.array(SplitCaseZ).min(1).max(CONVERSION_CASES_MAX), otherwise: TypeNameZ.optional(),
   }).strict(),
+  z.object({ op: z.literal('stampUnit'), kind: KindZ, type: TypeNameZ, property: PropertyNameZ, unit: z.string().min(1).max(UCUM_CODE_MAX) }).strict(),
 ]) satisfies z.ZodType<ConversionStep>;
 
 /** The body a schema change carries: the steps, at most {@link CONVERSION_STEPS_MAX}. */
@@ -94,7 +98,8 @@ export type ConversionIssueCode =
   | 'same_name' | 'duplicate_property_rename' | 'duplicate_enum_map' | 'duplicate_type_step' | 'type_not_reached'
   | 'property_not_declared_before' | 'property_not_declared_after' | 'property_still_declared'
   | 'enum_not_declared_before' | 'enum_key_not_in_before' | 'enum_not_declared_after' | 'enum_value_not_in_after' | 'value_equals_key'
-  | 'type_not_declared_before' | 'type_not_declared_after' | 'condition_refused' | 'conditions_over_budget';
+  | 'type_not_declared_before' | 'type_not_declared_after' | 'condition_refused' | 'conditions_over_budget'
+  | 'stamp_unit_not_before' | 'property_not_quantity_after' | 'usual_unit_not_comparable' | 'duplicate_unit_stamp';
 
 /** One refusal: the index of the step in the list, a code, and the reason in plain words. */
 export interface ConversionStepIssue { step: number; code: ConversionIssueCode; message: string }
@@ -213,6 +218,13 @@ export function conversionStepIssues(
     return typeSteps.has(typeKey(kind, type)) ? undefined : [type];
   };
 
+  /** The types the records of `type` (as it is BEFORE the type steps) have afterwards. */
+  const afterTypesOf = (kind: string, type: string): string[] => {
+    const step = sound.find((s): s is Extract<ConversionStep, { op: 'renameType' | 'splitType' }> =>
+      (s?.op === 'renameType' || s?.op === 'splitType') && s.kind === kind && s.from === type);
+    return step ? targetsOf(step) : [type];
+  };
+
   // Type steps against the schemas.
   const declaredAfter = (step: number, kind: string, name: string, role: string): void => {
     if (!typeOf(after, kind, name)) add(step, 'type_not_declared_after', `${role} '${q(name)}' is not a ${kind} type the schema after the change declares`);
@@ -234,6 +246,35 @@ export function conversionStepIssues(
       for (const issue of conditionIssues(s.kind, source, s.cases.map(c => c.when))) {
         if (issue.path.length === 0) add(i, 'conditions_over_budget', issue.message);
         else add(i, 'condition_refused', issue.message);
+      }
+    }
+  });
+
+  // Q-1002: a unit stamp names the BEFORE type and property: held to the unit the type marks there, and to a quantity it is afterwards (through the
+  // type steps and the renames), in a unit that compares with it. One per property.
+  const stamped = new Set<string>();
+  each('stampUnit', (s, i) => {
+    const key = JSON.stringify([s.kind, s.type, s.property]);
+    if (stamped.has(key)) {
+      add(i, 'duplicate_unit_stamp', `the property '${q(s.property)}' of the ${s.kind} type '${q(s.type)}' is stamped by an earlier step: a property has one stamp`);
+      return;
+    }
+    stamped.add(key);
+    if (quantityUnitOf(propertyOf(before, s.kind, s.type, s.property)) !== s.unit) {
+      add(i, 'stamp_unit_not_before', `the property '${q(s.property)}' of the ${s.kind} type '${q(s.type)}' is not a quantity in ${q(s.unit)} before the change`);
+      return;
+    }
+    for (const target of afterTypesOf(s.kind, s.type)) {
+      const name = afterNameOf(sound, s.kind, target, s.property);
+      const now = quantityUnitOf(propertyOf(after, s.kind, target, name));
+      if (now === undefined) {
+        add(i, 'property_not_quantity_after', `the property '${q(name)}' of the ${s.kind} type '${q(target)}' is not a quantity after the change`);
+        return;
+      }
+      const compares = ucumComparable(s.unit, now);
+      if (compares !== true) {
+        add(i, 'usual_unit_not_comparable', `the usual unit of ${q(target)}.${q(name)} cannot become ${q(now)}: ${compares.sentence}`);
+        return;
       }
     }
   });
@@ -306,6 +347,61 @@ export function conversionStepIssues(
   return issues.sort((a, b) => a.step - b.step);
 }
 
+// ── The unit stamps a schema change owes (Q-1002) ─────────────────────────────────────────────────────────────────────────────────
+
+/** The usual unit of a declaration marked as a quantity, or `undefined`. */
+const quantityUnitOf = (declaration: Record<string, unknown> | undefined): string | undefined => {
+  const mark = declaration?.['carries'];
+  return isPlainObject(mark) && mark['kind'] === 'quantity' && typeof mark['unit'] === 'string' ? mark['unit'] : undefined;
+};
+
+/** The types a type step moves the records of its `from` into. */
+const targetsOf = (step: Extract<ConversionStep, { op: 'renameType' | 'splitType' }>): string[] => (step.op === 'renameType' ? [step.to]
+  : [...new Set([...step.cases.map(c => c.to), ...(step.otherwise === undefined ? [] : [step.otherwise])])]);
+
+/** The name `property` of `type` (after the type steps) has after the renames of `steps`: the `to` of the rename of it, else itself. */
+const afterNameOf = (steps: readonly (ConversionStep | undefined)[], kind: string, type: string, property: string): string => {
+  const rename = steps.find((s): s is Extract<ConversionStep, { op: 'renameProperty' }> => s?.op === 'renameProperty' && s.kind === kind && s.type === type && s.from === property);
+  return rename?.to ?? property;
+};
+
+/**
+ * The `stampUnit` steps a schema change owes (Q-1002): one for each kind, type and property that `before` marks as a quantity in one unit and that
+ * the type its records have afterwards (through the type steps and the property renames of `steps`, A1) marks as a quantity in another. Pure;
+ * both metas resolved (library `$ref`s inlined).
+ *
+ * ## What it prevents
+ *
+ * A usual unit changed with no step: every value stored without a unit would silently be read in the new unit (300 kg read as 300 g). The step is
+ * derived here, by the planner and by the change follower alike, never left to the caller to remember. A mark that is removed or changes kind is
+ * not its question (`carries_fixed_until_conversion` keeps that). Two units that do not compare still give a step: the check refuses it
+ * (`usual_unit_not_comparable`), so the save is refused with a sentence and never stamped wrong.
+ */
+export function unitStampsOf(before: ConversionMeta | undefined, after: ConversionMeta | undefined, steps: readonly ConversionStep[] = []): ConversionStep[] {
+  const out: ConversionStep[] = [];
+  const kinds = isPlainObject(before?.typeSchemas) ? before.typeSchemas as Record<string, unknown> : {};
+  for (const kind of Object.keys(kinds).filter(k => (KNOWLEDGE_TYPES as readonly string[]).includes(k))) {
+    const types = ownValue(kinds, kind);
+    for (const type of isPlainObject(types) ? Object.keys(types) : []) {
+      const props = ownValue(typeOf(before, kind, type), 'propertySchemas');
+      if (!isPlainObject(props)) continue;
+      const step = steps.find((s): s is Extract<ConversionStep, { op: 'renameType' | 'splitType' }> =>
+        (s.op === 'renameType' || s.op === 'splitType') && s.kind === kind && s.from === type);
+      const targets = step ? targetsOf(step) : [type];
+      for (const property of Object.keys(props)) {
+        const was = quantityUnitOf(propertyOf(before, kind, type, property));
+        if (was === undefined) continue;
+        const changed = targets.some(t => {
+          const now = quantityUnitOf(propertyOf(after, kind, t, afterNameOf(steps, kind, t, property)));
+          return now !== undefined && now !== was;
+        });
+        if (changed) out.push({ op: 'stampUnit', kind: kind as KnowledgeType, type, property, unit: was });
+      }
+    }
+  }
+  return out;
+}
+
 // ── What the steps make of one record ───────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -324,6 +420,19 @@ export type NotConvertible = 'no_case_matched' | 'both_set' | 'could_not_evaluat
 /** The field that names a record's type: an edge's label, the `type` of every other kind (as the view of a record has it). */
 const typeFieldOf = (kind: KnowledgeType): 'label' | 'type' => ((VIEW_FIELDS[kind] as readonly string[]).includes('label') ? 'label' : 'type');
 const hasOwn = (o: object, key: string): boolean => Object.hasOwn(o, key);
+/** The unit companion of a quantity (`companionKey(property, 'unit')` spells it the same; this module stays free of the tag reader). */
+const unitKeyOf = (property: string): string => `${property}@unit`;
+
+/** What {@link convertedRecord} can be handed besides the steps: the record's era, and the marks of the types the records come from. */
+export interface ConvertedRecordOptions {
+  /**
+   * The unit a value `property` holds without a unit is in, for THIS record (its era, Q-1002 D1): a unit overrides the step's, `null` says the value
+   * is in the new usual unit already and stamps nothing, `undefined` takes the step's unit.
+   */
+  unitOf?: (property: string, step: Extract<ConversionStep, { op: 'stampUnit' }>) => string | null | undefined;
+  /** D7: per `kind:type` the record comes from, the mark (`quantity`, `languages`) of each marked property, so a rename moves its companions. */
+  companionsBefore?: Readonly<Record<string, Readonly<Record<string, 'quantity' | 'languages'>>>>;
+}
 
 /**
  * What `steps` make of `record` (of `kind`), in the fixed order: the type steps first (a rename, or a split by its conditions on the
@@ -332,10 +441,26 @@ const hasOwn = (o: object, key: string): boolean => Object.hasOwn(o, key);
  */
 export function convertedRecord(
   steps: readonly ConversionStep[], kind: KnowledgeType, record: Readonly<Record<string, unknown>>, judge: ConditionJudge,
+  opts: ConvertedRecordOptions = {},
 ): RecordChange | { notConvertible: NotConvertible } {
   const mine = steps.filter(s => s.kind === kind);
   const field = typeFieldOf(kind);
   const current = typeof record[field] === 'string' ? record[field] as string : undefined;
+  const stored = isPlainObject(record['properties']) ? record['properties'] : {};
+
+  // Q-1002: the unit stamps of the type the record has NOW apply first, so a split's condition and a rename read the stamped record. A value
+  // stored with a unit, or not a finite number, is left alone; `unitOf` (the record's era) overrides the step's unit, and `null` stamps nothing.
+  const stamps: Record<string, string> = {};
+  for (const s of mine) {
+    if (s.op !== 'stampUnit' || s.type !== current) continue;
+    const value = hasOwn(stored, s.property) ? stored[s.property] : undefined;
+    if (typeof value !== 'number' || !Number.isFinite(value) || hasOwn(stored, unitKeyOf(s.property))) continue;
+    const era = opts.unitOf?.(s.property, s);
+    if (era === null) continue;
+    setOwn(stamps, unitKeyOf(s.property), era ?? s.unit);
+  }
+  const properties: Record<string, unknown> = Object.keys(stamps).length === 0 ? stored : { ...stored, ...stamps };
+  const read = properties === stored ? record : { ...record, properties };
 
   let after = current;
   const typeStep = current === undefined ? undefined : mine.find(s => (s.op === 'renameType' || s.op === 'splitType') && s.from === current);
@@ -343,7 +468,7 @@ export function convertedRecord(
   else if (typeStep?.op === 'splitType') {
     let chosen: string | undefined;
     for (const c of typeStep.cases) {
-      const answer = judge(kind, typeStep.from, c.when, record);
+      const answer = judge(kind, typeStep.from, c.when, read);
       if (answer === 'could_not_evaluate') return { notConvertible: 'could_not_evaluate' };
       if (answer) { chosen = c.to; break; }
     }
@@ -352,15 +477,30 @@ export function convertedRecord(
     after = chosen;
   }
 
-  const properties = isPlainObject(record['properties']) ? record['properties'] : {};
-  const set: Record<string, unknown> = {};
+  const set: Record<string, unknown> = { ...stamps };
   const unset: string[] = [];
+  // D7: the companions a rename moves with its value: the unit of a quantity the run's before type marks (or this run stamps), every language of
+  // a languages property.
+  const marks = current === undefined ? undefined : opts.companionsBefore?.[`${kind}:${current}`];
+  const companionsOf = (from: string): string[] => {
+    const mark = marks && hasOwn(marks, from) ? marks[from] : (hasOwn(stamps, unitKeyOf(from)) ? 'quantity' : undefined);
+    if (mark === 'quantity') return hasOwn(properties, unitKeyOf(from)) ? [unitKeyOf(from)] : [];
+    if (mark === 'languages') return Object.keys(properties).filter(k => k.startsWith(`${from}@`) && k !== unitKeyOf(from));
+    return [];
+  };
   for (const s of mine) {
     if (s.op !== 'renameProperty' || s.type !== after || !hasOwn(properties, s.from)) continue;
     // Q-1011: an earlier rename of this run may have set `to` already (two recorded earlier names of one property, both on the record): not
     // convertible, never the second value written over the first.
-    if (hasOwn(properties, s.to) || hasOwn(set, s.to)) return { notConvertible: 'both_set' };
+    if (hasOwn(stored, s.to) || hasOwn(set, s.to)) return { notConvertible: 'both_set' };
+    const moves = companionsOf(s.from).map(key => [key, `${s.to}${key.slice(s.from.length)}`] as const);
+    if (moves.some(([, to]) => hasOwn(stored, to) || hasOwn(set, to))) return { notConvertible: 'both_set' };
     setOwn(set, s.to, properties[s.from]);
+    for (const [from, to] of moves) {
+      setOwn(set, to, properties[from]);
+      if (hasOwn(set, from)) delete set[from];
+      if (hasOwn(stored, from)) unset.push(from);
+    }
     unset.push(s.from);
   }
   for (const s of mine) {

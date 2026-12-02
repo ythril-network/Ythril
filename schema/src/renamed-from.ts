@@ -140,6 +140,8 @@ export function sameStepSource(a: ConversionStep, b: ConversionStep): boolean {
   if (typeStep(a) && typeStep(b)) return a.from === b.from;
   if (a.op === 'renameProperty' && b.op === 'renameProperty') return a.type === b.type && a.from === b.from;
   if (a.op === 'mapEnum' && b.op === 'mapEnum') return a.type === b.type && a.property === b.property;
+  // Q-1002: one unit stamp per property; a run keeps the EARLIER one (its unit is the oldest era, `earlier_unit_kept`).
+  if (a.op === 'stampUnit' && b.op === 'stampUnit') return a.type === b.type && a.property === b.property;
   return false;
 }
 const sameSource = sameStepSource;

@@ -25,6 +25,7 @@ export const CONVERSION_STEP_KEYS = [
   'conversion.step.splitType',
   'conversion.step.splitTypeOpen',
   'conversion.step.splitCase',
+  'conversion.step.stampUnit',
   'conversion.step.unknown',
 ] as const;
 
@@ -60,6 +61,8 @@ function isSayable(step: unknown): step is ConversionStep {
       return isText(step['from']) && Array.isArray(step['cases'])
         && step['cases'].every(c => isPlainObject(c) && isText(c['when']) && isText(c['to']))
         && (step['otherwise'] === undefined || isText(step['otherwise']));
+    case 'stampUnit':
+      return isText(step['type']) && isText(step['property']) && isText(step['unit']);
     default:
       return false;
   }
@@ -92,6 +95,8 @@ export function stepSentence(transloco: KeyTranslator, step: ConversionStep): st
         ? t('conversion.step.splitTypeOpen', { type: said.from, cases })
         : t('conversion.step.splitType', { type: said.from, cases, otherwise: said.otherwise });
     }
+    case 'stampUnit':
+      return t('conversion.step.stampUnit', { type: said.type, property: said.property, unit: said.unit });
   }
 }
 
@@ -107,8 +112,9 @@ export const STEP_REFUSAL_CODES = [
   'property_not_declared_before', 'property_not_declared_after', 'property_still_declared',
   'enum_not_declared_before', 'enum_key_not_in_before', 'enum_not_declared_after', 'enum_value_not_in_after', 'value_equals_key',
   'type_not_declared_before', 'type_not_declared_after', 'condition_refused', 'conditions_over_budget',
+  'stamp_unit_not_before', 'property_not_quantity_after', 'usual_unit_not_comparable', 'duplicate_unit_stamp',
   'steps_not_signed', 'step_target_not_in_round', 'property_still_declared_here',
-  'replaced', 'no_longer_recorded',
+  'replaced', 'no_longer_recorded', 'earlier_unit_kept',
 ] as const;
 
 /** The words of a refusal reason: a key and its parameters. A code off the list is the generic sentence, `{{code}}` the code as given. */

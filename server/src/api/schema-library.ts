@@ -409,7 +409,7 @@ schemaLibraryRouter.post('/export-space', globalRateLimit, requireAdminMfa, (req
       const inlineSchema = checked.schema;
 
       // The entry this export would replace keeps what its marks mean, as its PUT does: a type that would change them is left out, saying why.
-      const marked = existingIdx === -1 ? undefined : carriesChangeRefusalOfEntry(typeName, library[existingIdx]!.schema, inlineSchema);
+      const marked = existingIdx === -1 ? undefined : carriesChangeRefusalOfEntry(typeName, library[existingIdx]!.schema, inlineSchema, entryName);
       if (marked) { skipped.push({ type: `${kt}:${peerText(typeName, { max: NAME_QUOTED })}`, reason: marked.body.error }); continue; }
 
       if (existingIdx === -1) {
@@ -632,7 +632,7 @@ schemaLibraryRouter.put('/:name', globalRateLimit, requireAdminMfa, (req, res) =
     res.status(409).json({ error: stranded });
     return;
   }
-  const marked = existingIdx === -1 ? undefined : carriesChangeRefusalOfEntry(typeName, library[existingIdx]!.schema, schema);
+  const marked = existingIdx === -1 ? undefined : carriesChangeRefusalOfEntry(typeName, library[existingIdx]!.schema, schema, name);
   if (marked) { res.status(marked.status).json(marked.body); return; }
 
   const now = new Date().toISOString();
@@ -785,7 +785,7 @@ schemaLibraryRouter.patch('/:name', globalRateLimit, requireAdminMfa, (req, res)
     res.status(409).json({ error: stranded });
     return;
   }
-  const marked = carriesChangeRefusalOfEntry(patch.typeName ?? existing.typeName, existing.schema, nextSchema);
+  const marked = carriesChangeRefusalOfEntry(patch.typeName ?? existing.typeName, existing.schema, nextSchema, existing.name);
   if (marked) { res.status(marked.status).json(marked.body); return; }
 
   const now = new Date().toISOString();

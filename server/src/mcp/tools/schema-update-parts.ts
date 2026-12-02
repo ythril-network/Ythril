@@ -27,8 +27,9 @@ const SHAPE: Record<string, unknown> = (() => {
   const properties = shape['properties'] as Record<string, Record<string, unknown>>;
   properties['steps'] = {
     ...properties['steps'],
-    description: 'The conversion steps, applied in a fixed order whatever the list order: the type steps (`renameType`, `splitType`) first, '
-      + 'then the property steps (`renameProperty`, `mapEnum`) of the type each record has afterwards. Each step names one `kind` and one type.',
+    description: 'The conversion steps, applied in a fixed order whatever the list order: the unit stamps (`stampUnit`, which the save adds itself '
+      + 'when it changes a usual unit) first, then the type steps (`renameType`, `splitType`), then the property steps (`renameProperty`, `mapEnum`) '
+      + 'of the type each record has afterwards. Each step names one `kind` and one type.',
   };
   return shape;
 })();
@@ -61,9 +62,13 @@ const CONVERT_STATE_WORDS: Readonly<Record<string, string>> = {
   not_started: 'The schema was saved, but the conversion run could not be started',
 };
 
+/** One unit stamp of a save's answer (`convert.unitStamps`), as the words read it. */
+interface UnitStampWords { type: string; property: string; from: string; to: string; records: number; counted: 'all' | 'at_least' }
+
 /**
  * What a space write's notice says in words beside its structured half, as the text of a tool result: the merge note, what became of the write in
- * each network it reached, each warning, and what became of the conversion run the save chose. Empty when the notice says nothing.
+ * each network it reached, each warning, the records each unit stamp keeps (Q-1002), and what became of the conversion run the save chose. Empty
+ * when the notice says nothing.
  */
 export function metaUpdateNoticeText(notice: Record<string, unknown>): string {
   const lines: string[] = [];
@@ -82,7 +87,12 @@ export function metaUpdateNoticeText(notice: Record<string, unknown>): string {
     lines.push('Renames this save writes into the schema (where a vote is open, once it passes): '
       + renamed.map(r => `${r.kind}:${r.property === undefined ? '' : `${r.type}.`}${r.from} -> ${r.to}`).join(', ') + '.');
   }
-  const convert = notice['convert'] as { state?: string; types?: { kind: string; type: string }[]; error?: string } | undefined;
+  const convert = notice['convert'] as { state?: string; types?: { kind: string; type: string }[]; error?: string; unitStamps?: UnitStampWords[] } | undefined;
+  // Q-1002: each unit stamp the save added, said as the records it keeps.
+  for (const u of Array.isArray(convert?.unitStamps) ? convert.unitStamps : []) {
+    lines.push(`${u.counted === 'at_least' ? 'At least ' : ''}${u.records} ${u.type} records keep what they say: their ${u.property} is written as ${u.from} `
+      + `before the usual unit becomes ${u.to}.`);
+  }
   if (convert?.state !== undefined) {
     const types = (convert.types ?? []).map(t => `${t.kind}:${t.type}`).join(', ');
     lines.push(`${CONVERT_STATE_WORDS[convert.state] ?? `Conversion: ${convert.state}`}${types ? ` (types: ${types})` : ''}`

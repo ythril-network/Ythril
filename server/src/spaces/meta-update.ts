@@ -35,7 +35,11 @@ import { localToRemote } from '../sync/space-map.js';
 import { replicatedMetaOf, effectiveMeta } from '../sync/replicated-meta.js';
 import { layersFor } from './network-layers.js';
 import { inlineResolvableRefs } from './schema-validation.js';
-import { conversionStepIssues, CONVERSION_STEPS_MAX, recordRenames, type ConvertRecords, type ConversionMeta, type RecordedRename } from '@ythril-network/schema/internal';
+import {
+  conversionStepIssues, CONVERSION_STEPS_MAX, recordRenames, recordedRenameSteps, sameStepSource, unitStampsOf,
+  type ConvertRecords, type ConversionMeta, type RecordedRename, type RenameMeta,
+} from '@ythril-network/schema/internal';
+import { countUnitStamps, unitStampNotices, type CountedUnitStamp, type UnitStampNotice } from './unit-stamp-count.js';
 import type { SpaceConfig, SpaceMeta, DocExtractionMode, NetworkConfig, Config } from '../config/types.js';
 import { carriesChangeRefusal } from './carries-change.js';
 import { normalizeDocExtractionMode } from '../config/types.js';
@@ -43,7 +47,7 @@ import { getConfig, saveConfig, getDocumentProcessingConfig } from '../config/lo
 import { updateSpace, refuseRemovedDescription, unknownWriteFieldsMode } from './spaces.js';
 import { ensureTtlIndexes } from './space-indexes.js';
 import { proposedMetaFields } from '../sync/meta-round-merge.js';
-import { membersBehindNewKeys, membersBehindRoundType, type MemberSkew } from '../sync/meta-skew.js';
+import { membersBehindConversionSteps, membersBehindNewKeys, membersBehindRoundType, type MemberSkew } from '../sync/meta-skew.js';
 import { visibleNetworks } from '../auth/network-rights.js';
 import { proposeRound } from '../networks/propose-round.js';
 import { log, NAME_QUOTED, peerList, peerText, refusalOfParse } from '../util/log.js';
@@ -384,6 +388,17 @@ export function carriesRefusalOfOwnTypeEdit(space: SpaceConfig, typeSchemas: Spa
 }
 
 /**
+ * Q-1002: the unit stamps a write of named types to this instance's own definitions owes (the routes of named types, which write without the planner),
+ * as notices: what their price and their answer name. The run itself is started by the change follower when the write lands.
+ */
+export function unitStampsOfOwnTypeEdit(space: SpaceConfig, typeSchemas: SpaceMeta['typeSchemas'], mode: 'merge' | 'replace'): UnitStampNotice[] {
+  const base: Partial<SpaceMeta> = metaWriteBase(space, undefined, []) ?? {};
+  const incoming: Partial<SpaceMeta> = { typeSchemas };
+  const after = effectiveMetaAfterEdit(getConfig(), space, { base, incoming, mode, merged: mergeSpaceMeta(base, incoming, mode), targetNetwork: undefined });
+  return withUnitStamps(space, [], after).notices;
+}
+
+/**
  * The refusal (422 `rdf_term_clash`) of a schema edit that would give two terms of an RDF space one address, both named (Q-748 rule 5), or
  * undefined. Asked of the schema the space RUNS after the edit, resolved as the resolver names it: its own definitions laid under each
  * network's layer, so an own type cannot take an address a layer's type already has (the review's suspicion, proven). A space with RDF off
@@ -444,6 +459,21 @@ function effectiveMetaAfterRound(cfg: Config, space: SpaceConfig, reached: reado
   const among = [...layers.map(l => ({ networkId: l.networkId, meta: after.get(l.networkId)! })),
     ...[...after.entries()].filter(([id]) => !layers.some(l => l.networkId === id)).map(([networkId, meta]) => ({ networkId, meta }))];
   return effectiveMeta(own as SpaceMeta, among);
+}
+
+/**
+ * Q-1002: `steps` (the caller's) with the `stampUnit` steps a change of `space`'s effective schema to `after` owes (`unitStampsOf`, through the
+ * caller's renames and the renames `after` records, A1), and their notices. A caller's step on the same property is kept as written (a different unit
+ * is then refused by the step check, `stamp_unit_not_before`); none is added twice.
+ */
+export function withUnitStamps(space: SpaceConfig, steps: readonly ConversionStep[], after: SpaceMeta): { steps: ConversionStep[]; notices: UnitStampNotice[] } {
+  const was = resolvedForSteps(space.meta);
+  const now = resolvedForSteps(after);
+  const owed = unitStampsOf(was, now, [...steps, ...recordedRenameSteps(now as RenameMeta | undefined, steps)])
+    .filter(s => !steps.some(c => sameStepSource(c, s)));
+  if (owed.length === 0) return { steps: [...steps], notices: [] };
+  const all = [...steps, ...owed];
+  return { steps: all, notices: unitStampNotices(all, now) };
 }
 
 /**
@@ -512,6 +542,8 @@ export type MetaUpdatePlan = {
    * and the outcome hands it on ({@link ConvertCarried}).
    */
   convertRecords?: ConvertRecords;
+  /** Q-1002: the unit stamps the planner added to `convertRecords` (a changed usual unit), as the answer names them; absent when none. */
+  unitStamps?: UnitStampNotice[];
   /** Q-1009: the renames this write keeps in the schema (`renamedFrom`, `recordRenames`); absent when it keeps none. Both doors name them (`renamed`). */
   renamesRecorded?: RecordedRename[];
   /** Q-748: a networked space's rebase, opened as a `space_rebase` round on every network carrying the space; nothing else is in the write. */
@@ -725,7 +757,13 @@ export function planSpaceMetaUpdate(input: {
   // the networks' layers). Here, after the merge and before the plan is returned, because a step is held to the schema the edit leaves, and a save that
   // stored first and found the step wrong later would leave the new schema with no conversion — or, on a network, a round carrying the bad step to every
   // member. `{}` has no step and reads nothing. The first refusal answers; the refusal names the step.
-  const convertRecords = parsed.data.convertRecords;
+  // Q-1002: the unit stamps the change owes, on the EFFECTIVE schema before and after (A1: through the caller's renames and the ones the schema
+  // records), added to the save's steps whether or not the caller sent any, so the round carries them and the answer counts the records.
+  const stamped = mergedMeta === undefined ? { steps: parsed.data.convertRecords?.steps ?? [], notices: [] }
+    : withUnitStamps(space, parsed.data.convertRecords?.steps ?? [], effectiveMetaAfterEdit(getConfig(), space, {
+      base, incoming: parsed.data.meta as Partial<SpaceMeta>, mode: parsed.data.typeSchemasMode ?? 'merge', merged: mergedMeta, targetNetwork,
+    }));
+  const convertRecords = stamped.notices.length > 0 ? { ...(parsed.data.convertRecords ?? {}), steps: stamped.steps } : parsed.data.convertRecords;
   const steps = convertRecords?.steps ?? [];
   const named = parsed.data.meta as Partial<SpaceMeta> | undefined;
   const proposal = mergedMeta === undefined ? undefined : proposalOf(mergedMeta, named, changedTypes);
@@ -772,6 +810,7 @@ export function planSpaceMetaUpdate(input: {
       droppedTypes: typesAReplaceWouldDrop(base, parsed.data.meta as Partial<SpaceMeta> | undefined, parsed.data.typeSchemasMode ?? 'merge'),
       changedTypes,
       ...(convertRecords !== undefined ? { convertRecords } : {}),
+      ...(stamped.notices.length > 0 ? { unitStamps: stamped.notices } : {}),
       ...(renamesRecorded.length > 0 ? { renamesRecorded } : {}),
       ...(rebaseProposal !== undefined ? { rebaseProposal } : {}),
       ...(acceptRdf !== undefined ? { acceptRdf } : {}),
@@ -800,6 +839,8 @@ export interface ConvertRunNotice {
   toFp?: string;
   /** Why the run was not started (`not_started`). */
   error?: string;
+  /** Q-1002: the unit stamps the save added, each with the records it keeps on this instance (counted before anything was written). */
+  unitStamps?: CountedUnitStamp[];
 }
 
 /** The longest the words of a run not started are kept on the answer. */
@@ -900,7 +941,9 @@ interface NetworkedWrite {
 
 /** The members of the networks a write reached that may refuse what it sets — as the outcome carries it, or nothing. */
 function skewOf(plan: MetaUpdatePlan, reached: readonly NetworkConfig[]): Pick<NetworkedWrite, 'skew'> {
-  const skew = membersBehindNewKeys(plan.proposal, reached);
+  // Q-1002: the members that keep a unit stamp on the round and never run it are named as those that drop a key.
+  const stamps = (plan.convertRecords?.steps ?? []).filter(s => s.op === 'stampUnit');
+  const skew = [...membersBehindNewKeys(plan.proposal, reached), ...membersBehindConversionSteps(stamps, reached)];
   return skew.length > 0 ? { skew } : {};
 }
 
@@ -927,6 +970,10 @@ export async function applySpaceMetaUpdate(plan: MetaUpdatePlan): Promise<MetaUp
   const cfg = getConfig();
   // The effective schema before anything is written: what a run's split steps read their declared properties from, and its rules' before.
   const metaBefore = space.meta;
+  // Q-1002: the records each unit stamp keeps, counted before anything is written (a run started by the write would otherwise race the count).
+  const unitStamps = plan.unitStamps === undefined ? undefined : await countUnitStamps(id, plan.unitStamps);
+  const counted = (started: ConvertStarted): ConvertStarted =>
+    (unitStamps === undefined || started.convertRun === undefined ? started : { convertRun: { ...started.convertRun, unitStamps } });
 
   // Duplicate rules are local (never governed) — applied now, so they are not silently dropped when a meta change
   // on the same request opens a network vote below.
@@ -1069,7 +1116,7 @@ export async function applySpaceMetaUpdate(plan: MetaUpdatePlan): Promise<MetaUp
       if (Object.keys(nonMetaUpdates).length > 0) updateSpace(id, nonMetaUpdates);
       else saveConfig(cfg);
 
-      const convertRun = await convertRunOfRounds(plan, metaBefore, convertStarts, rounds.length === 0);
+      const convertRun = counted(await convertRunOfRounds(plan, metaBefore, convertStarts, rounds.length === 0));
       if (rounds.length > 0) return { outcome: 'vote_pending', rounds, ...kept, ...reached, ...convertCarriedBy(plan), ...convertRun };
 
       // Every round passed on the proposer's own vote, so the meta is already written by the conclusion — and swept by
@@ -1112,7 +1159,7 @@ export async function applySpaceMetaUpdate(plan: MetaUpdatePlan): Promise<MetaUp
   // the sweep, not awaited — see `sweepAfterMetaWrite` for why a failure is logged rather than surfaced here.
   if (!updated) return { outcome: 'not_found' };
   // `Q-746`: the run the save chose, started now that the schema it converts toward is the one stored, and never for a save that was refused.
-  return { outcome: 'applied', space: updated, ...convertCarriedBy(plan), ...(await convertRunOfSave(plan, metaBefore, updated)) };
+  return { outcome: 'applied', space: updated, ...convertCarriedBy(plan), ...counted(await convertRunOfSave(plan, metaBefore, updated)) };
 }
 
 /**

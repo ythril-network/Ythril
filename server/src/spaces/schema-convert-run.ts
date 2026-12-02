@@ -36,6 +36,7 @@ import { spaceCollection } from '../db/space-collection.js';
 import { COLLECTION_SUFFIX, KNOWLEDGE_TYPES } from '../config/types-knowledge.js';
 import type { KnowledgeType, SpaceMeta } from '../config/types.js';
 import { getConfig } from '../config/loader.js';
+import { readAfterPosition } from '../util/position-keyset.js';
 import { configuredSpaces, findSpace } from './space-lookup.js';
 import { readMetaForWrite, schemaFingerprintOf, SCHEMA_FINGERPRINT_FIELD } from './schema-stamp.js';
 import { peerSyncOutcome } from '../sync/trigger.js';
@@ -110,6 +111,10 @@ export interface SchemaConvertRunDoc {
   /** Q-1011: the steps of `steps` the act took from the schema's `renamedFrom` lists (`recordedRenameSteps`); absent when none. */
   stepsFromVersion?: ConversionStep[];
   splitDeclared: Record<string, string[]>;
+  /** D7: per `kind:type` a rename moves records of, the marks the type had when the run was created, so a rename moves the companions. */
+  companionsBefore?: Record<string, Record<string, 'quantity' | 'languages'>>;
+  /** Q-1002 Q6: per kind with a unit stamp, the position cap when the stamp joined the run: a row with no era of its own takes the step's unit only at or below it. */
+  stampFloors?: Partial<Record<KnowledgeType, number>>;
   stepsRefused: SchemaConvertRefusedStep[];
   sources: SchemaConvertSource[];
   owed: boolean;
@@ -237,6 +242,7 @@ export function typesToConvert(input: {
 /** The codes that judge a step against the schema BEFORE: a restarted run's steps were checked against it once and are not again. */
 const BEFORE_CODES: ReadonlySet<ConversionIssueCode> = new Set<ConversionIssueCode>([
   'property_not_declared_before', 'enum_not_declared_before', 'enum_key_not_in_before', 'type_not_declared_before', 'condition_refused', 'conditions_over_budget',
+  'stamp_unit_not_before',
 ]);
 
 /** Two steps act on one source (the schema package's one rule, `sameStepSource`): a later one replaces an earlier. */
@@ -273,6 +279,41 @@ function splitDeclaredOf(steps: readonly ConversionStep[], before: ConversionMet
   return out;
 }
 
+/**
+ * D7: the marks (`quantity`, `languages`) of each type a property rename of `steps` moves records of, in `before`, keyed `kind:type` as the converter
+ * reads them: the rename's type, and each type step's source that leads to it.
+ */
+function companionsBeforeOf(steps: readonly ConversionStep[], before: ConversionMeta | SpaceMeta | undefined): Record<string, Record<string, 'quantity' | 'languages'>> {
+  const out: Record<string, Record<string, 'quantity' | 'languages'>> = {};
+  const kinds = (before?.typeSchemas ?? {}) as Record<string, Record<string, { propertySchemas?: Record<string, { carries?: { kind?: string } }> }> | undefined>;
+  const add = (kind: string, type: string): void => {
+    const ofKind = kinds[kind];
+    const props = ofKind && Object.hasOwn(ofKind, type) ? ofKind[type]?.propertySchemas ?? {} : {};
+    const marks: Record<string, 'quantity' | 'languages'> = {};
+    for (const [p, d] of Object.entries(props)) if (d?.carries?.kind === 'quantity' || d?.carries?.kind === 'languages') marks[p] = d.carries.kind;
+    if (Object.keys(marks).length > 0) out[`${kind}:${type}`] = marks;
+  };
+  for (const s of steps) {
+    if (s.op !== 'renameProperty') continue;
+    add(s.kind, s.type);
+    for (const t of steps) {
+      if (t.kind !== s.kind) continue;
+      if (t.op === 'renameType' && t.to === s.type) add(t.kind, t.from);
+      if (t.op === 'splitType' && (t.cases.some(c => c.to === s.type) || t.otherwise === s.type)) add(t.kind, t.from);
+    }
+  }
+  return out;
+}
+
+/** Q6: the position cap of each kind a unit stamp of `steps` names, read now (the floor below which a row's era is the step's unit). */
+async function stampFloorsOf(spaceId: string, steps: readonly ConversionStep[]): Promise<Partial<Record<KnowledgeType, number>>> {
+  const out: Partial<Record<KnowledgeType, number>> = {};
+  for (const kind of new Set(steps.filter(s => s.op === 'stampUnit').map(s => s.kind))) {
+    out[kind] = (await readAfterPosition(spaceId, COLLECTION_SUFFIX[kind], { pos: Number.MAX_SAFE_INTEGER }, { limit: 1, projection: { _id: 1 } })).cap;
+  }
+  return out;
+}
+
 const typeKey = (t: SchemaConvertType): string => `${t.kind}\u0000${t.type}`;
 
 /**
@@ -284,13 +325,25 @@ const typeKey = (t: SchemaConvertType): string => `${t.kind}\u0000${t.type}`;
 export function restartedSchemaConvertRun(run: SchemaConvertRunDoc, opts: {
   toFp: string; after: ConversionMeta | undefined; at: string;
   start?: { types: readonly SchemaConvertType[]; steps?: readonly ConversionStep[]; stepsRefused?: readonly SchemaConvertRefusedStep[];
-    source: { kind: SchemaConvertSource['kind']; roundId?: string }; splitDeclared?: Record<string, string[]> };
+    source: { kind: SchemaConvertSource['kind']; roundId?: string }; splitDeclared?: Record<string, string[]>;
+    companionsBefore?: Record<string, Record<string, 'quantity' | 'languages'>>; stampFloors?: Partial<Record<KnowledgeType, number>> };
 }): SchemaConvertRunDoc {
   const { start } = opts;
   const types = new Map<string, SchemaConvertType>();
   for (const t of [...run.types.filter(t => !t.done), ...(start?.types ?? [])]) types.set(typeKey(t), { kind: t.kind, type: t.type });
-  const newSteps = [...(start?.steps ?? [])];
   const stepsRefused: SchemaConvertRefusedStep[] = [...run.stepsRefused];
+  // Q-1002: a unit stamp keeps the EARLIER step (its unit is the oldest era, the right one for a record that has no era of its own): an identical one
+  // (the planner's start and the change follower's start of one stamp) is dropped silently, another on the same property is refused as kept.
+  const newSteps = (start?.steps ?? []).filter(n => {
+    // The same step again (the planner's start and the change follower's start of one save, both carrying a rename a stamp was mapped through):
+    // the run already holds it, and replacing it by itself is nothing to report.
+    if (holdsStep(run.steps, n)) return false;
+    if (n.op !== 'stampUnit') return true;
+    const earlier = run.steps.find(old => sameSource(old, n));
+    if (earlier === undefined) return true;
+    if (!isDeepStrictEqual(earlier, n)) stepsRefused.push({ step: n, reason: 'earlier_unit_kept' });
+    return false;
+  });
   const kept: ConversionStep[] = [];
   for (const old of run.steps) {
     if (newSteps.some(n => sameSource(old, n))) stepsRefused.push({ step: old, reason: 'replaced' });
@@ -327,6 +380,9 @@ export function restartedSchemaConvertRun(run: SchemaConvertRunDoc, opts: {
     ...(rederived.length > 0 ? { stepsFromVersion: rederived } : {}),
     stepsRefused: [...stepsRefused, ...(start?.stepsRefused ?? [])],
     splitDeclared: { ...run.splitDeclared, ...(start?.splitDeclared ?? {}) },
+    // The run's own marks and floors win: they were read when its earlier steps (which a restart keeps) joined it.
+    ...(run.companionsBefore || start?.companionsBefore ? { companionsBefore: { ...(start?.companionsBefore ?? {}), ...(run.companionsBefore ?? {}) } } : {}),
+    ...(run.stampFloors || start?.stampFloors ? { stampFloors: { ...(start?.stampFloors ?? {}), ...(run.stampFloors ?? {}) } } : {}),
     sources,
     owed: sources.some(s => s.kind === 'round'),
     cursor: null,
@@ -389,16 +445,21 @@ async function startOnce(start: SchemaConvertStart, deps: SchemaConvertDeps): Pr
   const now = readMetaForWrite(spaceId);
   const steps = [...(start.steps ?? [])];
   const splitDeclared = splitDeclaredOf(steps, start.before ?? now.meta);
+  const companions = companionsBeforeOf(steps, start.before ?? now.meta);
+  const floors = await stampFloorsOf(spaceId, steps);
+  const extra = {
+    ...(Object.keys(companions).length > 0 ? { companionsBefore: companions } : {}), ...(Object.keys(floors).length > 0 ? { stampFloors: floors } : {}),
+  };
   let doc: SchemaConvertRunDoc;
   if (unfinished(existing)) {
     doc = restartedSchemaConvertRun(existing, {
       toFp: now.stamp.fp, after: now.meta as ConversionMeta | undefined, at,
-      start: { types: start.types, steps, ...(start.stepsRefused ? { stepsRefused: start.stepsRefused } : {}), source: start.source, splitDeclared },
+      start: { types: start.types, steps, ...(start.stepsRefused ? { stepsRefused: start.stepsRefused } : {}), source: start.source, splitDeclared, ...extra },
     });
   } else {
     const source: SchemaConvertSource = { kind: start.source.kind, ...(start.source.roundId ? { roundId: start.source.roundId } : {}), at };
     doc = {
-      _id: RUN_ID, toFp: now.stamp.fp, types: start.types.map(t => ({ kind: t.kind, type: t.type, done: false })), steps, splitDeclared,
+      _id: RUN_ID, toFp: now.stamp.fp, types: start.types.map(t => ({ kind: t.kind, type: t.type, done: false })), steps, splitDeclared, ...extra,
       // Q-1011: only an act takes recorded steps, and an act never joins an unfinished run (it is refused), so only a new run holds them.
       ...(start.stepsFromVersion?.length ? { stepsFromVersion: [...start.stepsFromVersion] } : {}),
       stepsRefused: [...(start.stepsRefused ?? [])], sources: [source], owed: source.kind === 'round',

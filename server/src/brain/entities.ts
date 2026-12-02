@@ -9,6 +9,7 @@ import { NEVER_RETURNED_PROJECTION, withoutVector, eventEntryOf } from './read-p
 import { applyExpiryToUpdate } from './ttl.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp, foldConvertedAtLanding } from '../spaces/schema-stamp.js';
 import { convertedOpOfUpdate, foldConvertedOp, CONVERTED_READ } from './converted-values.js';
+import { owedUnitSet, namedByPatch } from './unit-stamp-on-touch.js';
 import { classifyEntityUpsertAgainst, recordAfterPatch, resultingEntityType, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { writeFilterFor, writeOutcome } from './write-precondition.js';
 import { applyDeleteFields, reflectDeleteFields, setUnlessDeleted, DELETABLE_FIELDS } from './delete-fields.js';
@@ -253,6 +254,10 @@ export async function updateEntityById(
   setUnlessDeleted($set, $unset, 'description', newDesc, updates.description !== undefined || !!deleteFieldsPaths);
   setUnlessDeleted($set, $unset, 'tags', newTags, updates.tags !== undefined || !!deleteFieldsPaths);
   setUnlessDeleted($set, $unset, 'properties', newProps, updates.properties !== undefined || !!deleteFieldsPaths);
+  // Q-1002: the unit each unit-less quantity was stored in, when the record's stamp is older than the usual unit, written in this same update.
+  const owed = await owedUnitSet(spaceId, write, 'entity', existing, $set['properties'] as Record<string, unknown> | undefined,
+    namedByPatch(updates.properties, deleteFieldsPaths));
+  if (owed.properties && !('properties' in $unset)) { newProps = owed.properties as typeof newProps; $set['properties'] = newProps; }
 
   /*
    * Validated HERE, once `$set`/`$unset` say what the write does, so the document checked is the document written

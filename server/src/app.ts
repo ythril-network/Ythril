@@ -19,6 +19,8 @@ import { spaceSchemaVersionsRouter } from './api/spaces-schema-versions.js';
 import { spaceSchemaConvertRouter } from './api/spaces-schema-convert.js';
 import { spaceUnconvertedRouter } from './api/spaces-unconverted.js';
 import { announceSpaceMetaStored } from './spaces/meta-stored-listeners.js';
+import { announceSpaceMetaChanged } from './spaces/meta-change-listeners.js';
+import { isDeepStrictEqual } from 'node:util';
 import { spaceSchemaRdfRouter, SCHEMA_RDF_PATH } from './api/spaces-schema-rdf.js';
 import { linkedDataRouter } from './api/linked-data.js';
 import { fileStoreRouter } from './api/files.js';
@@ -518,6 +520,11 @@ export function createApp() {
     // A file edit stores a meta (or a whole space) without `updateSpace`: the followers of a stored meta look at every space again (a space that
     // is current costs a key; the sweep restamps one whose marks changed).
     for (const space of getConfig().spaces) announceSpaceMetaStored(space.id);
+    // Q-1002: a space whose meta the file changed is announced with both metas, so a changed usual unit converts as on every other door.
+    const metaBefore = new Map(beforeSpaces.map(s => [s.id, s.meta]));
+    for (const space of getConfig().spaces) {
+      if (metaBefore.has(space.id) && !isDeepStrictEqual(metaBefore.get(space.id), space.meta)) announceSpaceMetaChanged(space.id, metaBefore.get(space.id), space.meta);
+    }
   }
 
   /**

@@ -100,6 +100,8 @@ import {
   backupRow, isDerivedFileRow, CONVERTED, type RestoreOrigin,
 } from './local-only-fields.js';
 import { convertedOf, kindOfCollection } from '../brain/converted-values.js';
+import { eraResolverFor, unitStampRunOf } from '../spaces/unitless-unit.js';
+import { schemaFingerprintOf } from '../spaces/schema-stamp.js';
 import { retentionStampOf } from '../brain/retention-stamp.js';
 import { retagToLocalSpace, seqGuard, divergesFrom, forkRowVerdict, isForkingFamily, CONVERGE_BLANKED } from './upsert-plan.js';
 import { isNewerCopy } from './held-tombstone-rules.js';
@@ -409,12 +411,13 @@ function replacementFor(
 }
 
 /** The converted quantities (`_converted`, Q-992) of each arriving typed record, by id, under this instance's meta: none for a record with none. */
-function convertedOfArrivals(meta: SpaceMeta | undefined, family: BrainCollection, docs: readonly Doc[]): Map<string, Record<string, unknown>> {
+async function convertedOfArrivals(spaceId: string, meta: SpaceMeta | undefined, family: BrainCollection, docs: readonly Doc[]): Promise<Map<string, Record<string, unknown>>> {
   const out = new Map<string, Record<string, unknown>>();
   const kind = kindOfCollection(family);
   if (kind === undefined) return out;
+  const eraOf = await eraResolverFor(spaceId, { meta, stamp: { fp: schemaFingerprintOf({ ...(meta ? { meta } : {}) }) } }, kind, docs, await unitStampRunOf(spaceId));
   for (const d of docs) {
-    const converted = convertedOf(meta, kind, d);
+    const converted = convertedOf(meta, kind, d, eraOf(d));
     if (converted) out.set(d._id, { [CONVERTED]: converted });
   }
   return out;
@@ -570,7 +573,8 @@ export async function writeArrivals(
   const ownText = await suppressedTexts(spaceId, family, recordType, toWrite.filter(d => suppressed.has(d._id)));
   // Each typed record's quantities in THIS instance's usual units, by its own table (Q-992): computed here from what arrived, never the sender's
   // (`prepared()` dropped it) and never the stored copy's (`carriedFields` keeps none), so a replace that changed the weight is stored with its own.
-  const ownConverted = fillOnly ? new Map<string, Record<string, unknown>>() : convertedOfArrivals(meta, family, toWrite);
+  // Q-1002: an arrival whose stamp is older than the usual unit holds its unit-less values in its era's unit (the run's step, for a peer's version).
+  const ownConverted = fillOnly ? new Map<string, Record<string, unknown>>() : await convertedOfArrivals(spaceId, meta, family, toWrite);
   // A restore tells the operator what it removes: read BEFORE the write, which replaces the rows. A count is a diagnostic, so a read
   // that fails leaves it unsaid and never fails the restore (the writes below fail, and say so, if the store is not answering).
   const removable = family === 'files' && restore

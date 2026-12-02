@@ -35,6 +35,7 @@ import {
 } from './meta-update.js';
 import { isPlainObject } from '../util/plain-object.js';
 import { schemaConvertPrice } from './schema-convert-acts.js';
+import { unitStampPrice } from './unit-stamp-price.js';
 import { spaceWriteClosedAnswer } from './space-write-gate.js';
 import { schemaRoomRefusal } from './schema-room.js';
 
@@ -122,7 +123,9 @@ export async function writeSpaceMeta(input: SpaceMetaWriteInput): Promise<SpaceM
   const { plan } = decision;
   // A save that carries `convertRecords` starts the Convert act's mass rewrite, so it pays the act's price (`schemaConvertPrice`, the one
   // function): after every other refusal and before anything is written.
-  const priced = plan.convertRecords === undefined ? null : schemaConvertPrice(spaceId, { rights: caller.rights, rateKey: input.rateKey });
+  // Q-1002: a save whose planner added unit stamps pays it through `unitStampPrice`, which names the records it would rewrite (one heavy call, never two).
+  const priced = (plan.unitStamps?.length ?? 0) > 0 ? await unitStampPrice({ rights: caller.rights, rateKey: input.rateKey }, plan)
+    : plan.convertRecords === undefined ? null : schemaConvertPrice(spaceId, { rights: caller.rights, rateKey: input.rateKey });
   if (priced) return { kind: 'refused', status: priced.status, body: priced.body as SpaceMetaWriteRefused['body'] };
   // Room for the schema the write would store (Q-981): the size bound and the storage quota, before anything is written. Asked of the
   // merged meta. A networked proposal is asked here, when it is proposed, and nowhere else: nothing checks again when its round lands.

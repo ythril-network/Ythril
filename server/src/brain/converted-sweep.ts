@@ -54,6 +54,8 @@ import { notFlaggedIfFile } from '../files/live-file-row.js';
 import { log, peerText } from '../util/log.js';
 import { CONVERTED } from '../sync/local-only-fields.js';
 import { convertedOf, convertedKeyOf } from './converted-values.js';
+import { eraResolverFor } from '../spaces/unitless-unit.js';
+import { schemaFingerprintOf } from '../spaces/schema-stamp.js';
 
 /** The walk step a failure is reported under. */
 const STEP = 'converted values';
@@ -62,7 +64,7 @@ const PAGE = 500;
 /** The kinds a pass walks, each its own unit. */
 const KINDS = Object.keys(COLLECTION_SUFFIX) as KnowledgeType[];
 /** What a row is read for: the inputs of the value, the value, and the version it is written at. */
-const READ = { type: 1, label: 1, properties: 1, seq: 1, [CONVERTED]: 1 } as const;
+const READ = { type: 1, label: 1, properties: 1, seq: 1, [CONVERTED]: 1, schemaFingerprint: 1, pos: 1 } as const;
 
 type Row = { _id: string; seq?: number; type?: unknown; label?: unknown; properties?: unknown; [CONVERTED]?: unknown };
 
@@ -84,8 +86,10 @@ function sameConverted(a: unknown, b: Record<string, number> | undefined): boole
  */
 export async function restampReadRows(spaceId: string, kind: KnowledgeType, rows: readonly Row[], meta: SpaceMeta | undefined): Promise<number> {
   const ops: object[] = [];
+  // Q-1002: a row whose stamp is older than the usual unit holds its unit-less values in its era's unit, read once per page.
+  const eraOf = await eraResolverFor(spaceId, { meta, stamp: { fp: schemaFingerprintOf({ ...(meta ? { meta } : {}) }) } }, kind, rows);
   for (const row of rows) {
-    const value = convertedOf(meta, kind, row);
+    const value = convertedOf(meta, kind, row, eraOf(row));
     if (sameConverted(row[CONVERTED], value)) continue;
     ops.push({
       updateOne: {

@@ -116,7 +116,8 @@ describe('every schema door takes a property mark', () => {
         const answer = await inst.doors[door]('marked', metaWith({ propertySchemas: structuredClone(IN_G) }), SCHEMA_ONLY);
         assert.equal(answer.refused, true, `${door} let a schema admin rewrite every record`);
         assert.equal(answer.status, 403, answer.text.slice(0, 300));
-        assert.match(answer.text, /changing the usual unit rewrites \d+ Product records/);
+        // This harness holds no store, so the count is cut: `at least 0`.
+        assert.match(answer.text, /changing the usual unit rewrites (at least )?\d+ Product records/);
         assert.deepEqual(inst.heldTypes('marked'), before);
       });
     }

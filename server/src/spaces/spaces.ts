@@ -17,6 +17,7 @@ import { META_VERSION_CAP } from './_shared.js';
 import { keepVariationSnapshots } from './schema-snapshot-store.js';
 import { sweepAfterMetaWrite } from '../brain/suppression-sweep.js';
 import { announceSpaceMetaStored } from './meta-stored-listeners.js';
+import { announceSpaceMetaChanged } from './meta-change-listeners.js';
 import { assertSchemaWritable } from './schema-write-gate.js';
 
 /**
@@ -164,6 +165,7 @@ export function updateSpace(
    */
   if (updates.completeLinkage !== undefined) space.completeLinkage = updates.completeLinkage || undefined;
 
+  const metaBefore = space.meta;
   if (updates.meta !== undefined) {
     const now = new Date().toISOString();
     const prev = space.meta;
@@ -211,6 +213,8 @@ export function updateSpace(
   // A new usual unit or mark restamps the converted quantities (Q-992), here for the same reason: no meta write skips it. Announced, not called:
   // the sweep registers itself at the wiring (`bootstrap.ts`), so this writer imports none of what it reads and stays out of its import cycle.
   if (updates.meta !== undefined) announceSpaceMetaStored(spaceId);
+  // Q-1002: the meta before and after, for a follower that compares them (a changed usual unit starts its stamp run); announced for the same reason.
+  if (updates.meta !== undefined) announceSpaceMetaChanged(spaceId, metaBefore, space.meta);
   return space;
 }
 

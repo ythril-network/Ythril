@@ -47,14 +47,20 @@ export function quantityInUsualUnit(value: unknown, unit: unknown, usualUnit: st
   }
 }
 
-/** Each quantity of `properties` under `type` that has a value in its usual unit, by property. A number with no unit is in the usual unit. */
-export function quantitiesInUsualUnit(type: TypeSchema | undefined, properties: unknown): { converted: Record<string, number> } {
+/**
+ * Each quantity of `properties` under `type` that has a value in its usual unit, by property. A number with no unit is in the usual unit, unless
+ * `assumed` (the record's era, Q-1002: `spaces/unitless-unit.ts`) names the unit it was stored in.
+ */
+export function quantitiesInUsualUnit(
+  type: TypeSchema | undefined, properties: unknown, assumed: Readonly<Record<string, string>> = {},
+): { converted: Record<string, number> } {
   const converted: Record<string, number> = {};
   if (!type?.propertySchemas || typeof properties !== 'object' || properties === null || Array.isArray(properties)) return { converted };
   const read = companionsOf(properties as Record<string, unknown>, type);
   for (const [property, usual] of quantityMarks(type.propertySchemas)) {
     const found = read.byProperty.get(property);
-    const value = quantityInUsualUnit(found?.value, found?.unit?.value, usual);
+    const unit = found?.unit !== undefined ? found.unit.value : (Object.hasOwn(assumed, property) ? assumed[property] : undefined);
+    const value = quantityInUsualUnit(found?.value, unit, usual);
     if (value !== undefined) converted[property] = value;
   }
   return { converted };

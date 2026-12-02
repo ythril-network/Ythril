@@ -28,7 +28,7 @@ export {
 } from './rules.js';
 export {
   CONVERSION_STEPS_MAX, CONVERSION_VALUES_MAX, CONVERSION_CASES_MAX, ConversionStepZ, ConvertRecordsZ, canonicalConvertRecordsText,
-  conversionStepIssues, convertedRecord,
-  type ConversionStep, type ConvertRecords, type ConversionIssueCode, type ConversionStepIssue, type ConversionMeta,
+  conversionStepIssues, convertedRecord, unitStampsOf,
+  type ConversionStep, type ConvertedRecordOptions, type ConvertRecords, type ConversionIssueCode, type ConversionStepIssue, type ConversionMeta,
   type ConversionCheckOptions, type ConditionJudge, type RecordChange, type NotConvertible,
 } from './conversion-steps.js';
