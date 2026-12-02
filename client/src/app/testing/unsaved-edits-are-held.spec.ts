@@ -69,6 +69,7 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
   'src/app/shared/tag-input.component.ts': 'edits the tag list of its host\'s draft, which the Brain tabs (facts, entities, edges, chrono), record-drawer.component.ts and file-meta-editor.component.ts hold',
   'src/app/shared/properties-editor.component.ts': 'edits the properties map of its host\'s draft, which the Brain tabs and record-drawer.component.ts hold',
   'src/app/shared/prop-schema-table.component.ts': 'edits the property rows of its host\'s draft: schema-library.component.ts holds the library form, and the settings schema editor is held by SpaceSettingsState.isDirty()',
+  'src/app/pages/settings/schema-carries-field.component.ts': 'edits one property of its host\'s type draft in place (what a value carries, Q-1005): the settings schema editor is held by SpaceSettingsState.isDirty(), the Brain panel by its own draft',
   'src/app/shared/rule-rows.component.ts': 'edits the rule list of its host\'s draft: schema-library.component.ts holds the library form, and the settings schema editor is held by SpaceSettingsState.isDirty()',
   'src/app/shared/entity-search.component.ts': 'a finder: it holds a typed query and reports a pick; a pick lands in its host\'s draft (edges-tab.component.ts holds the edge form) and a typed query alone is no edit',
   'src/app/pages/settings/space-settings-tab.component.ts': 'edits the SpaceSettingsState form, whose draft spaces.component.ts holds (and brain.component.ts holds when the pop-up is hosted there)',
