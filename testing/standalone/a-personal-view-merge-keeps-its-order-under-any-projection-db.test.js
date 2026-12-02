@@ -57,11 +57,11 @@ function factsOf(space, salt) {
   }));
 }
 
-/** The orders the filter tool documents, literally: the default and `{field, _id}` for a chosen sort. */
+/** The orders the filter tool documents, literally: the default and `{field, pos, _id}` for a chosen sort (ties by landing order). */
 const ORDERS = [
   ['default (landing order)', {}, [['pos', -1], ['_id', -1]]],
-  ['sort createdAt asc', { sort: 'createdAt', dir: 'asc' }, [['createdAt', 1], ['_id', 1]]],
-  ['sort type desc', { sort: 'type', dir: 'desc' }, [['type', -1], ['_id', -1]]],
+  ['sort createdAt asc', { sort: 'createdAt', dir: 'asc' }, [['createdAt', 1], ['pos', 1], ['_id', 1]]],
+  ['sort type desc', { sort: 'type', dir: 'desc' }, [['type', -1], ['pos', -1], ['_id', -1]]],
 ];
 
 /** A row missing a key sorts last in either direction, as the documented merge does. */
@@ -192,7 +192,7 @@ describe('a personal view merge keeps its order under any projection', { skip },
     }
 
     it(`${door}: a caller path sharing an order key's first segment is left alone, and the merge orders by the caller's value of it (documented)`, async () => {
-      const keys = [['type', -1], ['_id', -1]];
+      const keys = [['type', -1], ['pos', -1], ['_id', -1]];
       const proj = { 'type.x': 1, fact: 1 };
       const want = [...stored].sort((a, b) => comparatorOf(keys)(mergeKeyRow(a, proj, keys), mergeKeyRow(b, proj, keys))).map(r => project(r, proj));
       const a = await ask({ space: VIEW, collection: 'facts', filter: {}, limit: 2 * N, sort: 'type', dir: 'desc', projection: proj });
