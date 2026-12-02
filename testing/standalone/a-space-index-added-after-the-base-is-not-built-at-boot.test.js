@@ -7,7 +7,7 @@
  * `initSpace` runs for every space at every boot before the server listens; an index built there over a large existing collection is
  * a boot that does not finish (every-pre-existing-space-index-says-whether-it-is-boot-safe.test.js, premise R5). That suite pins the
  * indexes that existed at df2e7534 and the changes it declares. It does not stop a NEW index from being declared through `plain`, which
- * is `policy: 'throw'` and boot-safe: the edge label index Q-744 adds (`{ label: 1 }`, `EDGE_LABEL_ENTRY`, `bootSafe: false`) would
+ * is `policy: 'throw'` and boot-safe: the edge label index Q-744 added (`{ label: 1 }`, `bootSafe: false`, since replaced by `{ label, pos, _id }`) would
  * be built at every boot over every edges collection if it were written `plain('edges', { label: 1 })`. So:
  *
  * - every declared index whose id is in neither list of that suite's base fixture, nor its declared changes, must say `bootSafe: false`;
