@@ -22,12 +22,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO_ROOT } from './_sources.mjs';
+import { shellCommands } from '../_shared/ci-workflow.mjs';
+import { startsComposeStack } from '../_shared/compose-start-sets.mjs';
 
 const scripts = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')).scripts;
 
-/** The `docker compose ... up ...` commands of a script, each a segment between `&&`. */
-const upCommands = (command) => command.split('&&').map(s => s.trim())
-  .filter(s => /^docker compose\b/.test(s) && /docker-compose\.test\.yml/.test(s) && /\sup(\s|$)/.test(s));
+/**
+ * The commands of a script that start the test compose file, by the shared reader of "is this a compose up": a start behind a wrapper
+ * (`node testing/_init/start-test-stack.mjs docker compose ... up`, Q-1036) is a start too.
+ */
+const upCommands = (command) => shellCommands(command).filter(s => startsComposeStack(s) && /docker-compose\.test\.yml/.test(s));
 
 describe('a script that starts the local test stack builds its image', () => {
   const found = Object.entries(scripts).flatMap(([name, command]) => upCommands(command).map(up => ({ name, up })));

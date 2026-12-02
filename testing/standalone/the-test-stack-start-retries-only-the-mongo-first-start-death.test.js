@@ -89,7 +89,7 @@ describe('the test stack start retries only the mongo first-start death', () => 
     assert.equal(status, 0);
     assert.equal(f.calls.runs, 2, 'the start ran twice');
     assert.ok(f.calls.docker.some((a) => a[0] === 'rm' && a.includes(MONGO_B.id)), `the dead container is removed: ${JSON.stringify(f.calls.docker)}`);
-    const removedVolumes = f.calls.docker.filter((a) => a[0] === 'volume' && a[1] === 'rm').flatMap((a) => a.slice(2));
+    const removedVolumes = f.calls.docker.filter((a) => a[0] === 'volume' && a[1] === 'rm').flatMap((a) => a.slice(2)).filter((w) => !w.startsWith('-'));
     assert.deepEqual(removedVolumes.sort(), [...MONGO_B.volumes].sort(), 'every volume the dead container mounted is removed, and no other');
     assert.ok(f.calls.docker.some((a) => a[0] === 'ps' && a.includes('label=com.docker.compose.project=ythril-test')),
       'only the test project\'s containers are looked at');
