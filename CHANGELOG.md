@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 | Changes on upgrade | Action |
 |---|---|
+| Records tied on a `sort` field of `POST /api/filter` or MCP `filter` come in landing order, no longer by id | None; page with `skip` as before |
 | A pub/sub subscriber's schema edit answers `200` and stays in its own definitions, not `202 vote_pending`; `targetNetwork` on it is `400` | Change the schema on the publisher; upgrade it (an older one passes a subscriber's round) |
 | An RDF import with `schema` set builds the space's schema from the file's classes and shapes and writes it only when the data passes; it needs `schema: write` | None; without `schema` an import is unchanged |
 | A space import sent slower than 16 KiB/s or silent over a minute is refused `408`, then `429` with `Retry-After` for a minute | Send backups faster, without pauses |
@@ -135,6 +136,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Conflicts:** `GET /api/conflicts` answers `total`, every unresolved conflict the caller reads, and takes `limit` from 0 to 2000; the conflicts badge shows that total, also past 2 000.
 - **Spaces:** the spaces list, a space's stats and a folder listing answer faster on large spaces; the list's file usage may be up to 30 s old.
+- **Brain:** `sort` pages and type, label and exact-tag filters on `POST /api/filter` and MCP `filter` answer fast on large spaces; records tied on the sorted field come in landing order (newest first for `desc`), not by id.
 - **Import:** an upload to the space import, RDF import or schema-from-RDF door silent for a minute, or under 16 KiB/s over one, is refused `408`; its caller then gets `429` with `Retry-After` for a minute.
 - **Brain:** a record over 10 MiB as JSON is refused `400` at the single-record doors (none checked its size before); `POST .../bulk` and `save_bulk` answer `507` `storage_exceeded` at the brain's hard storage limit, as the fact doors do.
 - **Licence:** releases from the next one on are under the Ythril License: passing on the source, changed versions or images is no longer licensed, and the free small-business tier is under 50 people. Releases already published keep their terms.

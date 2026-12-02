@@ -786,6 +786,12 @@ Beside these, `properties.<q>` sorts by a property a type marks as a quantity in
 ([Filtering and sorting by a quantity](06g-languages-and-quantities.md#filtering-and-sorting-by-a-quantity)). In either direction, records
 without the sorted field come last.
 
+Records with the same value of the sorted field come in landing order (below), in the same direction: with `dir=desc` the one that
+landed most recently first, with `asc` the earliest. Each sortable field, the type field (`label` on edges) and an exact tag
+(`filter: { "tags": "release" }`) are served without sorting the collection, so such a page costs about the same on a large space as on a
+small one. A substring convenience (`tag`, `description`, `properties`, `search`), a quantity sort, and a sort combined with an equality
+filter read further: they cost more as the space grows, bounded by the list read deadline.
+
 With no `sort`, results come in **landing order**: the record that most recently landed on THIS instance first, whoever wrote it and at whatever version, so a record a peer delivered an hour ago is at the top after a sync (a list ordered by version would bury it). It is the same default on every Brain list, on REST and MCP alike, and it is a total order, so `skip` pages through it without a row drifting between pages. The position it orders by is this instance's own: no answer carries it, and no `sort` can name it.
 
 ### Freetext search (`?search=`)
