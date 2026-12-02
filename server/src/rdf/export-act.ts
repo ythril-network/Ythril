@@ -44,6 +44,7 @@ import {
 } from '../export/export-statuses.js';
 import { blank, iri, plain, quad, stdIri, typed, xsd, type Quad, type EdgeDetails, type LeftOutReason } from './literals.js';
 import { RDF_READ_FIELDS, SKIPPED_VALUES_NAMED_MAX, recordTriples, createSkippedLog, type RdfRecordKind, type SkippedValue } from './record-triples.js';
+import { rdfEraReader } from './record-era.js';
 import { graphIri, marksOf, prefixesFor, recordAddressable, recordIri, versionIri } from './term-iri.js';
 import { createRdfWriter, rdfVersionOf, RdfWriteError, type RdfFormat, type RdfWriter } from './serialize.js';
 import { chooseRdfFormat, rdfContentDisposition, rdfContentType, RDF_MEDIA_TYPES, RDF_BAD_FORMAT } from './export-format.js';
@@ -529,6 +530,8 @@ class ExportWalk {
     for (let m = m0; m < p.exported.length; m++) {
       const member = p.exported[m]!;
       const graph = p.format === 'turtle' ? undefined : graphIri(member.meta);
+      // Q-1002: each record's era, read once per page, so a unit-less value is written in the unit it was written in.
+      const eras = rdfEraReader(member.space, member.meta);
       const k0 = from && m === m0 ? WALK.findIndex(w => w.kind === from.kind) : 0;
       for (let k = k0; k < WALK.length; k++) {
         const { kind, collection } = WALK[k]!;
@@ -537,9 +540,10 @@ class ExportWalk {
         let previous = afterId ?? '';
         for (;;) {
           const page = await readPage({ collection: spaceCollection(member.space, collection), filter: filterOf(kind), projection: projectionOf(kind), size: READ_PAGE, maxTimeMS: PAGE_READ_MS }, afterId);
+          const eraOf = await eras.eraOf(kind, page.rows);
           for (const doc of page.rows) {
             const id = String(doc._id);
-            const form = recordTriples(member.meta, kind, doc, { edgeDetails: p.edgeDetails, agentsSeen: this.agentsSeen });
+            const form = recordTriples(member.meta, kind, doc, { edgeDetails: p.edgeDetails, agentsSeen: this.agentsSeen, era: eraOf(doc) });
             if (form.leftOut !== undefined || form.quads.length === 0) { previous = id; continue; }
             let text: string;
             try {

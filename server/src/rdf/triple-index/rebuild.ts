@@ -61,6 +61,7 @@ import {
   takeTripleIndexLease, writeBuiltState, RebuildFenced, type IndexCollections, type RecordChange, type TripleIndexStatus,
 } from './store.js';
 import { formMetaOf, projectionOf, statementsOf } from './follow.js';
+import { rdfEraReader } from '../record-era.js';
 import { journalRowAbandonedMs } from './journal.js';
 
 export { RebuildFenced };
@@ -183,8 +184,10 @@ class RebuildHeld extends Error {
 async function writeBatch(build: TripleIndexBuild, kind: RdfRecordKind, docs: ReadonlyArray<Record<string, unknown> & { _id: string }>): Promise<void> {
   const meta = formMetaOf(build.spaceId);
   if (meta === null || formKeyOf(meta) !== build.formKey) throw new FormChanged();
+  // Q-1002: each record's era, read once for the page, as the export reads it.
+  const eraOf = await rdfEraReader(build.spaceId, meta).eraOf(kind, docs);
   const changes: RecordChange[] = docs.map(doc => ({
-    kind, id: String(doc._id), pos: typeof doc['pos'] === 'number' ? doc['pos'] : 0, statements: statementsOf(meta, kind, doc),
+    kind, id: String(doc._id), pos: typeof doc['pos'] === 'number' ? doc['pos'] : 0, statements: statementsOf(meta, kind, doc, eraOf(doc)),
   }));
   await inBoundedTransaction(async (session) => {
     await fenceTripleIndexBuild(build.spaceId, build.buildId, build.leaseMs, session);

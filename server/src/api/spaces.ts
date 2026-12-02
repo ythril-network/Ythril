@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { voteOnSchemaEditIfNetworked, unitStampsOfOwnTypeEdit, type WriteCaller } from '../spaces/meta-update.js';
-import { unitStampPrice } from '../spaces/unit-stamp-price.js';
+import { unitStampPrice } from '../spaces/schema-convert-acts.js';
 import { countUnitStamps, unitStampAnswer } from '../spaces/unit-stamp-count.js';
 import { commitOwnMetaEdit, withType, withoutType } from '../spaces/effective-meta.js';
 import { recordRenames } from '@ythril-network/schema/internal';

@@ -54,7 +54,7 @@ import { isStrictLinkage } from '../spaces/space-lookup.js';
 import { resultingEntityType, EdgeSchemaViolation, type UpdateValidation } from './write-validation.js';
 import type { SchemaViolation } from '../spaces/schema-validation.js';
 import { ReadSet, mergeWants } from './write-plan/read-set.js';
-import { edgeWant, edgeRefusal, type EdgeSubject } from './write-plan/plan-edge.js';
+import { edgeWant, edgeRefusal, meantEdgesFor, type EdgeSubject } from './write-plan/plan-edge.js';
 import { readMetaForWrite } from '../spaces/schema-stamp.js';
 import { primitivePropertyError } from './property-values.js';
 import { reconcileLinks, assertDesiredLinks } from './links.js';
@@ -567,7 +567,8 @@ export async function assertConnections(
     await view.load(mergeWants(asked.map(e => edgeWant(spaceId, e, subject))));
     // A refusal only: nothing is stamped from this read, the planner reads its own pair when it plans each edge.
     const write = readMetaForWrite(spaceId);
-    refuseEachEdge(asked, (edge, passed) => { edgeRefusal(spaceId, edge, view, subject, passed, write); });
+    const meant = await meantEdgesFor(spaceId, write, view, asked, subject);
+    refuseEachEdge(asked, (edge, passed) => { edgeRefusal(spaceId, edge, view, subject, passed, write, meant); });
   } finally { endLinks(); }
 }
 

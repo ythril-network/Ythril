@@ -54,7 +54,7 @@ import { notFlaggedIfFile } from '../files/live-file-row.js';
 import { log, peerText } from '../util/log.js';
 import { CONVERTED } from '../sync/local-only-fields.js';
 import { convertedOf, convertedKeyOf } from './converted-values.js';
-import { eraResolverUnder } from '../spaces/unitless-unit.js';
+import { eraResolverUnder } from '../spaces/era-under-meta.js';
 import { SCHEMA_FINGERPRINT_FIELD } from '../spaces/schema-stamp.js';
 
 /** The walk step a failure is reported under. */

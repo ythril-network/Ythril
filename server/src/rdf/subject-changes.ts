@@ -68,6 +68,8 @@ export interface SubjectChangesContext {
   mode: ImportMode;
   /** By {@link recordKey}: every record the change set names, with its link rows. A record that is not here is not stored. */
   stored: ReadonlyMap<string, StoredRecord>;
+  /** By {@link recordKey}: the era of each stored record (Q-1002, `record-era.ts`), so its form states a unit-less value in its era's unit. */
+  eras: ReadonlyMap<string, Readonly<Record<string, string>>>;
   /** By the subject's address, the id minted for each new subject of an address of this space (and by triplet key, an edge without details). */
   minted: ReadonlyMap<string, MintedRecord>;
   leaveOut?: ReadonlySet<string>;
@@ -212,7 +214,9 @@ class Run {
     const rec = this.ctx.stored.get(key);
     let form: Form | null = null;
     if (rec !== undefined) {
-      const made = recordTriples(this.ctx.meta, kind, rec.doc, { edgeDetails: 'rdf12' });
+      // A caller in plain JavaScript that hands no eras reads none.
+      const era = (this.ctx as Partial<SubjectChangesContext>).eras?.get(key) ?? {};
+      const made = recordTriples(this.ctx.meta, kind, rec.doc, { edgeDetails: 'rdf12', era });
       const quads = [...made.quads];
       const own = iri(recordIri(this.ctx.meta, kind, id));
       // The link rows of a fact and a chrono entry are statements of the record: its `dcterms:references`.

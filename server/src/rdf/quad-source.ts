@@ -54,6 +54,7 @@ import { classifyReadFailure, isStoreSide } from '../brain/store-failure.js';
 import { yieldToEventLoop } from '../util/yield-to-event-loop.js';
 import { log, peerText } from '../util/log.js';
 import { RDF_READ_FIELDS, recordTriples, type RdfRecordKind } from './record-triples.js';
+import { rdfEraReader } from './record-era.js';
 import { recordIri, graphIri } from './term-iri.js';
 import { languageKeyOf, RDF_LANG_STRING, xsd } from './literals.js';
 import { rdfKindCollection, rdfMembersReusing, rdfRowFilter, type RdfMember, type RdfMemberLeftOut } from './rdf-members.js';
@@ -494,10 +495,13 @@ export function createQuadSource(scope: QuadScope, opts: QuadSourceOptions): Qua
         }
         const agentsSeen = new Set<string>();
         const statements = new Set<string>();
+        // Q-1002: each record's era, so a unit-less value is stated in the unit it was written in (a row stamped with the schema now reads nothing).
+        const eras = rdfEraReader(member.space, member.meta);
         for (const find of findsOf(pattern, member)) {
           for await (const doc of rowsOf(member, find, cursors)) {
             noteRead(member.space, find.kind, doc);
-            const form = recordTriples(member.meta, find.kind, doc, { edgeDetails: 'rdf12', agentsSeen });
+            const era = (await eras.eraOf(find.kind, [doc]))(doc);
+            const form = recordTriples(member.meta, find.kind, doc, { edgeDetails: 'rdf12', agentsSeen, era });
             if (form.leftOut !== undefined) continue;
             const own = find.kind === 'edge' ? recordIri(member.meta, 'edge', String(doc['_id'])) : null;
             for (const q of form.quads) {

@@ -138,6 +138,10 @@ describe('the store still behaves the way the descriptions claim', () => {
       assert.deepEqual(problemsOf("function f(e, o) {\n  const m = mergePropertiesOrKeep(e, o);\n  $set['properties'] = m;\n}\n"), []);
       assert.deepEqual(problemsOf("async function f(o) {\n  await c.updateOne(f, [ { $set: { properties: mergePropertiesStage(o.properties) } } ]);\n}\n"), [],
         'the stage as a key of a pipeline $set is the database spelling of the rule');
+      assert.deepEqual(problemsOf("async function f(e, o) {\n  const owed = await owedUnitSet(s, w, 'entity', e, o, []);\n  $set['properties'] = owed.properties;\n}\n"), [],
+        'the owed units keep every key of the bag the write sets and add a unit beside it (Q-1002)');
+      assert.equal(problemsOf("async function f(e, o) {\n  const owed = await unitsOf(e, o);\n  $set['properties'] = owed.properties;\n}\n").length, 1,
+        'a call that is not the merge rule or the owed units is a raw bag');
     });
   });
 });

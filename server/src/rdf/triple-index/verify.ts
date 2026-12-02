@@ -48,6 +48,7 @@ import { idsOfStoredKeys, storedKeyOf, type TermRow } from './terms.js';
 import { formKeyOf, liveCollections, packStatement, readTripleIndexState, recordKeyOf, STATEMENT_BYTES } from './store.js';
 import { hasOutstandingJournalRows, journalAsksForRebuild } from './journal.js';
 import { formMetaOf, projectionOf, statementsOf } from './follow.js';
+import { rdfEraReader } from '../record-era.js';
 import { filterOf, lagOf } from './read.js';
 import { anyRebuildRunsHere, launchTripleIndexRebuild, requestTripleIndexRebuild, type RebuildReason, type RebuildResult } from './rebuild.js';
 import { rebuildBackoff } from './rebuild-backoff.js';
@@ -109,15 +110,18 @@ export async function verifyTripleIndex(spaceId: string): Promise<VerifyResult> 
   const row = await verifyCollection(spaceId).findOne(asFilter<VerifyRow>({ _id: 'verify' })) as VerifyRow | null;
   const cursor = { kind: row?.kind ?? 0, after: row?.after };
   const expected = new Map<string, string[]>();
+  const eras = rdfEraReader(spaceId, meta);
   for (let step = 0; step < RDF_KIND_COLLECTIONS.length && expected.size < VERIFY_SAMPLE_RECORDS; step++) {
     const { kind, collection } = RDF_KIND_COLLECTIONS[cursor.kind % RDF_KIND_COLLECTIONS.length]!;
     const page = await idKeysetPage<{ _id: string } & Record<string, unknown>>({
       collection: spaceCollection(spaceId, collection), filter: {}, projection: projectionOf(kind), size: VERIFY_SAMPLE_RECORDS - expected.size,
     }, cursor.after);
+    // Q-1002: each record's era, read once for the page, as the follower and the rebuild read it.
+    const eraOf = await eras.eraOf(kind, page.rows);
     for (const doc of page.rows) {
       // A record written after the index was caught up is the follower's still: it is not drift.
       if (typeof doc['pos'] === 'number' && doc['pos'] > state.appliedPos) continue;
-      expected.set(recordKeyOf(kind, String(doc._id)), [...new Set(statementsOf(meta, kind, doc).map(s => JSON.stringify(s)))]);
+      expected.set(recordKeyOf(kind, String(doc._id)), [...new Set(statementsOf(meta, kind, doc, eraOf(doc)).map(s => JSON.stringify(s)))]);
     }
     if (page.end || page.last === undefined) { cursor.kind = (cursor.kind + 1) % RDF_KIND_COLLECTIONS.length; cursor.after = undefined; } else cursor.after = page.last;
   }

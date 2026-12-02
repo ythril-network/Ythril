@@ -37,7 +37,9 @@ import { resolveEdgeEndpointNames } from '../edge-endpoint-names.js';
 import type { EdgeDoc, SpaceMeta } from '../../config/types.js';
 import { readMetaForWrite, stampOp, stampSetOf, stampUnsetOf, type MetaForWrite } from '../../spaces/schema-stamp.js';
 import { convertedOp, foldConvertedOp, ERA_OF_PAIR } from '../converted-values.js';
-import { owedUnitSet, namedByPatch } from '../unit-stamp-on-touch.js';
+import { owedUnitSet, namedByPatch, meantRecord } from '../unit-stamp-on-touch.js';
+import { eraResolverFor, UNFINISHED_RUN } from '../../spaces/unitless-unit.js';
+import { companionKey } from '@ythril-network/schema/companions';
 import type { RefKind } from '../../config/types-knowledge.js';
 import { yieldToEventLoop } from '../../util/yield-to-event-loop.js';
 import { ReadSet, type ForkRows, type ReadWant, type Triplet } from './read-set.js';
@@ -348,7 +350,7 @@ export interface EdgeAllowed {
  */
 export function edgeRefusal(
   spaceId: string, input: EdgeInput, view: ReadSet, subject: EdgeSubject | undefined, sameBody: readonly EdgeInput[],
-  write: MetaForWrite,
+  write: MetaForWrite, meant: MeantEdges,
 ): EdgeAllowed {
   const { from, to, label, properties, opts } = input;
   if (isStrictLinkage(spaceId)) {
@@ -362,8 +364,10 @@ export function edgeRefusal(
   if (subject?.minted) view.mint(subject.id);
   // An edge this batch deletes and writes again is the same record (its identity is its triplet): converged onto the deleted one, and the
   // group drops the delete (`commitWriteGroup`), never two plans of one id.
-  const triplet = { from, to, label, fromKind: opts?.fromKind, toKind: opts?.toKind };
-  const existing = view.triplet(triplet) ?? view.deletedTriplet(triplet);
+  const existing = storedEdgeOf(view, input);
+  // Q-1002 (Q5): the stored edge as it MEANS (its era's units written beside its unit-less quantities) is what the write is folded over and judged
+  // against, so a bound its stamp exposes is pre-existing and never read in the usual unit now. The raw edge is handed back: the planner owes its units.
+  const before = existing ? meant(existing) : null;
 
   /*
    * THE SCHEMA IS ENFORCED HERE, so that no caller can reach the collection around it — owner's ruling,
@@ -381,14 +385,72 @@ export function edgeRefusal(
     ...(input.weight !== undefined ? { weight: input.weight } : {}),
     ...(properties !== undefined ? { properties: mergePropertiesOrKeep(existing.properties, withDefaults, write.meta?.typeSchemas?.edge?.[label]) } : {}),
   } : {}, input, write.meta?.typeSchemas?.edge?.[label]);
-  // A removal is judged on the edge it leaves, as a PATCH is; every other write on the merge of what it states over what is stored.
-  const check = folded.removing
+  // A removal is judged on the edge it leaves, as a PATCH is; every other write on the merge of what it states over what is stored. An edge with
+  // an era (Q-1002) is judged as the planner writes it, its owed units included, against the edge as it means.
+  const owedAfter = before !== null && before !== existing ? owedPropertiesOf(existing!, before, folded, namedByPatch(input.properties, input.deleteFields)) : null;
+  const check = owedAfter !== null
+    ? classifyEdgeUpsertAgainst(write.meta, before,
+      recordAfterPatch(existing!, { ...(input.type !== undefined ? { type: input.type } : {}), ...folded.data, properties: owedAfter }, folded.unset), ends, input.instanceWrittenKeys)
+    : folded.removing
     ? classifyEdgeUpsertAgainst(write.meta, existing,
       recordAfterPatch(existing!, { ...(input.type !== undefined ? { type: input.type } : {}), ...folded.data }, folded.unset), ends, input.instanceWrittenKeys)
     : classifyEdgeUpsertAgainst(write.meta, existing,
       { label, description: input.description, tags: existing === null && input.replaceTags ? [...input.replaceTags] : input.tags, properties: withDefaults }, ends, input.instanceWrittenKeys);
   if (check.blocked) throw new EdgeSchemaViolation(check);
   return { existing, withDefaults, check, write, folded };
+}
+
+/** The stored edge `input` names (its triplet and end kinds), or the one this batch deleted under it, as the read set holds it. */
+function storedEdgeOf(view: ReadSet, input: EdgeInput): EdgeDoc | null {
+  const triplet = { from: input.from, to: input.to, label: input.label, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind };
+  return view.triplet(triplet) ?? view.deletedTriplet(triplet);
+}
+
+/**
+ * The stored edges an edge refusal judges, each as it MEANS (Q-1002): its era's units written beside its unit-less quantities. Made for a set of
+ * inputs by {@link meantEdgesFor}; asked for an edge it was not made for, it throws, since that edge's era was never read.
+ */
+export type MeantEdges = (existing: EdgeDoc) => EdgeDoc;
+
+/**
+ * The {@link MeantEdges} of the stored edges `inputs` name in `view` (loaded with their `edgeWant`), under `write`: one era read for all of them.
+ * Every caller of {@link edgeRefusal} asks it first, so the refusal (synchronous, shared by the bulk pre-checks) never judges a bare number.
+ */
+export async function meantEdgesFor(
+  spaceId: string, write: MetaForWrite, view: ReadSet, inputs: readonly EdgeInput[], subject?: EdgeSubject,
+): Promise<MeantEdges> {
+  // A minted subject has no stored edges (the refusal mints it the same way): its triplets were never loaded and need no read.
+  if (subject?.minted) view.mint(subject.id);
+  const stored = inputs.map(i => storedEdgeOf(view, i)).filter((e): e is EdgeDoc => e !== null);
+  const eraOf = stored.length === 0 ? undefined : await eraResolverFor(spaceId, write, 'edge', stored, UNFINISHED_RUN);
+  const read = new Set(stored);
+  return (existing) => {
+    if (!read.has(existing) || eraOf === undefined) throw new Error(`meantEdgesFor: edge '${existing._id}' was not among the edges its era was read for`);
+    return meantRecord(existing, eraOf(existing));
+  };
+}
+
+/** {@link edgeRefusal} of one edge with no subject and no sibling, its stored edge read as it means: a single edge's door and a batch's `edges` item. */
+export async function edgeRefusalOfOne(spaceId: string, input: EdgeInput, view: ReadSet, write: MetaForWrite = readMetaForWrite(spaceId)): Promise<EdgeAllowed> {
+  return edgeRefusal(spaceId, input, view, undefined, [], write, await meantEdgesFor(spaceId, write, view, [input]));
+}
+
+/**
+ * The properties an edge with an era is left with as the planner writes them: the folded properties (or the stored ones) with each owed unit
+ * (a unit of `before`, the edge as it means, that the stored edge lacks) beside a value the caller did not name and that still has no unit.
+ */
+function owedPropertiesOf(existing: EdgeDoc, before: EdgeDoc, folded: FoldedRemovals, named: readonly string[]): Record<string, unknown> {
+  const left: Record<string, unknown> = { ...((folded.data['properties'] as Record<string, unknown> | undefined) ?? existing.properties ?? {}) };
+  const stored = (existing.properties ?? {}) as Record<string, unknown>;
+  const meant = (before.properties ?? {}) as Record<string, unknown>;
+  for (const p of Object.keys(stored)) {
+    if (p === '') continue;
+    const key = companionKey(p, 'unit');
+    if (Object.hasOwn(stored, key) || !Object.hasOwn(meant, key)) continue;
+    if (named.includes(p) || named.includes(key) || Object.hasOwn(left, key) || typeof left[p] !== 'number' || !Number.isFinite(left[p])) continue;
+    left[key] = meant[key];
+  }
+  return left;
 }
 
 /**
@@ -408,7 +470,7 @@ export async function planEdge(spaceId: string, input: EdgeInput, view: ReadSet,
   const trusted = edgeTrust(spaceId, trust);
   const write = readMetaForWrite(spaceId, trusted?.planMeta);
   // The refusal first: nothing below is decided, noted or embedded for an edge the space does not allow.
-  const { existing, withDefaults, check, folded } = edgeRefusal(spaceId, input, view, undefined, [], write);
+  const { existing, withDefaults, check, folded } = await edgeRefusalOfOne(spaceId, input, view, write);
   opts?.onValidation?.(check);
 
   const now = new Date().toISOString();
@@ -453,8 +515,8 @@ export async function planEdge(spaceId: string, input: EdgeInput, view: ReadSet,
     applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
       { collection: 'edge', existing: existing as unknown as Record<string, unknown> }); // F10
     // The converted quantities (Q-992) of the edge this converge leaves, from the pair the stamp came from.
-    // Q-1002: the unit each unit-less quantity was stored in, when the stored edge's stamp is older than the usual unit, in this same converge. (The
-    // edge's check is the synchronous refusal the bulk pre-checks share, so it judges the stored edge, not the edge as it means.)
+    // Q-1002: the unit each unit-less quantity was stored in, when the stored edge's stamp is older than the usual unit, in this same converge (the
+    // refusal above judged the edge with these units, against the edge as it means: `meantEdgesFor`).
     const owed = await owedUnitSet(spaceId, write, 'edge', existing, $set['properties'] as Record<string, unknown> | undefined, namedByPatch(input.properties, input.deleteFields));
     if (owed.properties && !('properties' in $unset)) $set['properties'] = owed.properties;
     foldConvertedOp(convertedOp(write, 'edge', convergeResult(existing, $set, $unset), ERA_OF_PAIR), $set, $unset);

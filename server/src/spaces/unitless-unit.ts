@@ -26,8 +26,7 @@ import { LruMap, type ConversionStep } from '@ythril-network/schema/internal';
 import type { KnowledgeType, SpaceMeta } from '../config/types.js';
 import { TYPE_FIELD } from '../brain/ttl.js';
 import { quantityMarks, type EraOf } from './quantities-in-usual-unit.js';
-import { heldVersions, versionMetaOf, unreadCovers } from './schema-version-text.js';
-import { SCHEMA_FINGERPRINT_FIELD, schemaFingerprintOf } from './schema-stamp.js';
+import { SCHEMA_FINGERPRINT_FIELD } from '@ythril-network/schema/internal';
 import { col, asFilter } from '../db/mongo.js';
 import { readStoredById } from '../db/read-by-id.js';
 import { COLLECTION_SUFFIX } from '../config/types-knowledge.js';
@@ -45,6 +44,28 @@ export interface EraRun {
 /** The pair a resolver reads the usual units and the current fingerprint from. */
 export interface EraPair { readonly meta: SpaceMeta | undefined; readonly stamp: { readonly fp: string } }
 
+/**
+ * What the era reads of the snapshots this member holds: the held versions of some fingerprints, a version text as this release reads it, and
+ * whether its unread places stand over a type (`schema-version-text.ts`, handed in by `schema-stamp.ts` at its load). A port, never an import: the writers
+ * that ask the era sit in the server's largest import cycle, and naming the snapshot reader here would pull this module into it.
+ */
+export interface HeldSnapshotReader {
+  held(spaceId: string, fps: readonly string[]): Promise<ReadonlyMap<string, { readonly text: string; readonly kept?: { readonly origin: string } }>>;
+  metaOf(text: string): { readonly meta: { readonly typeSchemas: Record<string, Record<string, unknown>> }; readonly reach: SnapshotReach } | null;
+  unreadCovers(reach: SnapshotReach, kind: string, type: unknown): boolean;
+}
+
+/** Where a version's unread places stand (`schema-version-text.ts` `UnreadReach`), as the port hands it back to itself. */
+interface SnapshotReach { readonly all: boolean; readonly kinds: ReadonlyMap<string, ReadonlySet<string> | 'all'> }
+
+const UNWIRED = (): never => { throw new Error('unitless-unit: the reader of held snapshots was never wired (useHeldSnapshots, called by schema-stamp.ts at its load)'); };
+let snapshots: HeldSnapshotReader = { held: UNWIRED, metaOf: UNWIRED, unreadCovers: UNWIRED };
+
+/** Hand the era its reader of held snapshots: called once, by `schema-stamp.ts` at its top level. */
+export function useHeldSnapshots(reader: HeldSnapshotReader): void {
+  snapshots = reader;
+}
+
 /** Per kind and type, property -> unit, of one snapshot; `unread` when places this release did not read stand over that type. */
 type SnapshotMarks = (kind: string, type: string) => Map<string, string> | 'unread';
 
@@ -52,10 +73,10 @@ const MEMO_PER_SPACE = 64;
 const memo = new Map<string, LruMap<string, SnapshotMarks | null>>();
 
 function marksOfText(text: string): SnapshotMarks | null {
-  const read = versionMetaOf(text);
+  const read = snapshots.metaOf(text);
   if (!read) return null;
   return (kind, type) => {
-    if (unreadCovers(read.reach, kind, type)) return 'unread';
+    if (snapshots.unreadCovers(read.reach, kind, type)) return 'unread';
     const ofKind = (read.meta.typeSchemas as Record<string, Record<string, { propertySchemas?: Record<string, unknown> }> | undefined> | undefined)?.[kind];
     const def = ofKind && Object.hasOwn(ofKind, type) ? ofKind[type] : undefined;
     return quantityMarks(def?.propertySchemas as never);
@@ -69,7 +90,7 @@ async function ranMarks(spaceId: string, fps: readonly string[]): Promise<Map<st
   const out = new Map<string, SnapshotMarks | null>();
   const missing = fps.filter(fp => { const hit = known.get(fp); if (hit !== undefined && hit !== null) { out.set(fp, hit); return false; } return true; });
   if (missing.length === 0) return out;
-  const held = await heldVersions(spaceId, missing);
+  const held = await snapshots.held(spaceId, missing);
   for (const fp of missing) {
     const v = held.get(fp);
     // Q6: only a variation this member ran gives an era; a version fetched from a peer is that peer's, and is the fallback's to answer.
@@ -89,10 +110,12 @@ const unitlessNumber = (props: Record<string, unknown>, p: string): boolean =>
  * The era resolver for a page of `rows` of `kind` in `spaceId`, read under `pair` (the meta the caller judges with): one batched snapshot read for
  * the page's distinct fingerprints, then a synchronous lookup per row. `run` is the fallback for a row with no era of its own: the run's own document
  * (the run hands itself), or {@link UNFINISHED_RUN} for a reader outside the run (a writer, the sweep, an arrival), which reads the space's unfinished
- * run once, and only when a row of the page needs the fallback.
+ * run once, and only when a row of the page needs the fallback; or a loader of that run a reader of many pages holds (`rdf/record-era.ts`), asked
+ * only when a row of the page needs the fallback, so a walk reads the run once.
  */
 export async function eraResolverFor(
-  spaceId: string, pair: EraPair, kind: KnowledgeType, rows: readonly object[], runOrUnfinished?: EraRun | typeof UNFINISHED_RUN,
+  spaceId: string, pair: EraPair, kind: KnowledgeType, rows: readonly object[],
+  runOrUnfinished?: EraRun | typeof UNFINISHED_RUN | (() => Promise<EraRun | undefined>),
 ): Promise<EraResolver> {
   const typeField = TYPE_FIELD[kind];
   const types = (pair.meta?.typeSchemas?.[kind] ?? {}) as Record<string, { propertySchemas?: Record<string, unknown> } | undefined>;
@@ -111,9 +134,10 @@ export async function eraResolverFor(
     const snapshot = typeof fp === 'string' ? snapshots.get(fp) ?? null : null;
     return snapshot === null || snapshot(kind, String(r[typeField])) === 'unread';
   };
-  const run = runOrUnfinished === UNFINISHED_RUN
-    ? ((rows as Array<Record<string, unknown>>).some(needsFallback) ? await unitStampRunOf(spaceId) : undefined)
-    : runOrUnfinished;
+  const lazy = runOrUnfinished === UNFINISHED_RUN ? () => unitStampRunOf(spaceId) : typeof runOrUnfinished === 'function' ? runOrUnfinished : undefined;
+  const run = lazy !== undefined
+    ? ((rows as Array<Record<string, unknown>>).some(needsFallback) ? await lazy() : undefined)
+    : runOrUnfinished as EraRun | undefined;
   // The floor reads where a row LANDED: a writer's read withholds `pos` from its answers (an order-only field), so the fallback's rows that came
   // without it are read for it here, once for the page, and no caller can judge a row against the floor with its position missing.
   const landedAt = new Map<string, number>();
@@ -155,13 +179,7 @@ export async function eraResolverFor(
   return eraOf;
 }
 
-/**
- * {@link eraResolverFor} for a reader that holds a meta and no write pair (the converted-value sweep, the arrival writer): the pair of `meta` and
- * its fingerprint, with the unfinished run as the fallback. A KEEP writer asks this, so it never names the stamp itself.
- */
-export function eraResolverUnder(spaceId: string, meta: SpaceMeta | undefined, kind: KnowledgeType, rows: readonly object[]): Promise<EraResolver> {
-  return eraResolverFor(spaceId, { meta, stamp: { fp: schemaFingerprintOf({ ...(meta ? { meta } : {}) }) } }, kind, rows, UNFINISHED_RUN);
-}
+// The resolver for a reader that holds a meta and no write pair is `era-under-meta.ts` (it names the stamp module, which this one must not).
 
 /** {@link eraResolverFor}'s fallback for a reader outside the run: the space's unfinished run, read once when a row of the page needs it. */
 export const UNFINISHED_RUN = 'unfinished' as const;

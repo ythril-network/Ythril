@@ -25,7 +25,8 @@ import { readFileSync } from 'node:fs';
 import { trackedSources, SERVER_SOURCE_ROOT } from './_sources.mjs';
 
 const PLANNER_MODULE = 'server/src/spaces/meta-update.ts';
-const PRICE_MODULE = 'server/src/spaces/unit-stamp-price.ts';
+// Beside the price it asks (`schemaConvertPrice`), so the price adds no module to the act's import cycle.
+const PRICE_MODULE = 'server/src/spaces/schema-convert-acts.ts';
 const DOOR_CALLS = ['planSpaceMetaUpdate', 'termClashRefusalOfOwnTypeEdit'];
 
 const code = (file) => readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' ')).replace(/(^|[^:'"`])\/\/.*$/gm, '$1');

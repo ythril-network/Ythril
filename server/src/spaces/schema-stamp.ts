@@ -39,6 +39,7 @@ import {
   convertedKeyOf, convertedOp, convertedOpOfUpdated, foldConvertedOp, foldConvertedIfMoved, type StampedMeta, type ConvertedOp, type LandedEra,
 } from '../brain/converted-values.js';
 import { eraPlannedUnder, type EraOf } from './quantities-in-usual-unit.js';
+import { useHeldSnapshots } from './unitless-unit.js';
 import { getConfig } from '../config/loader.js';
 import { inlineResolvableRefs, resolveMetaRefs, resolveTypeSchema } from './schema-validation.js';
 import { servedMetaFor } from '../sync/replicated-meta.js';
@@ -430,3 +431,22 @@ const generations = new KeyGenerations();
 export function heldGeneration(spaceId: string): number {
   return generations.of(spaceId);
 }
+
+// ── The era's reader of held snapshots (Q-1002) ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/*
+ * The era of a unit-less value (`unitless-unit.ts`) reads the snapshots a page's rows name through `schema-version-text.ts`, handed in here, at the
+ * load of the module every writer loads: the era may name neither (both sit in the server's largest import cycle with the writers), and the version
+ * reader is imported when the era first reads (as the snapshot writer above is), never statically, so this module's load starts no runtime cycle.
+ * Its text is read only after `held` answered, so the module is loaded by then; a read before that is a broken order, said by a throw.
+ */
+let versionReader: typeof import('./schema-version-text.js') | undefined;
+const versionReaderLoaded = (): typeof import('./schema-version-text.js') => {
+  if (versionReader === undefined) throw new Error('schema-stamp: a version text was read before any held version was (useHeldSnapshots reads held first)');
+  return versionReader;
+};
+useHeldSnapshots({
+  held: async (spaceId, fps) => (versionReader ??= await import('./schema-version-text.js')).heldVersions(spaceId, fps),
+  metaOf: (text) => versionReaderLoaded().versionMetaOf(text),
+  unreadCovers: (reach, kind, type) => versionReaderLoaded().unreadCovers(reach, kind, type),
+});

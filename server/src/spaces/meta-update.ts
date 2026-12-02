@@ -37,9 +37,10 @@ import { layersFor } from './network-layers.js';
 import { inlineResolvableRefs } from './schema-validation.js';
 import {
   conversionStepIssues, CONVERSION_STEPS_MAX, recordRenames, recordedRenameSteps, sameStepSource, unitStampsOf,
-  type ConvertRecords, type ConversionMeta, type RecordedRename, type RenameMeta,
+  type ConvertRecords, type RecordedRename, type RenameMeta,
 } from '@ythril-network/schema/internal';
-import { countUnitStamps, unitStampNotices, unitStampWarnings, type CountedUnitStamp, type UnitStampNotice } from './unit-stamp-count.js';
+import { countUnitStamps, unitStampNotices, unitStampWarnings, type UnitStampNotice } from './unit-stamp-count.js';
+import { convertRunOfRounds, convertRunOfSave, resolvedForSteps, withCountedStamps, type ConvertStarted } from './meta-update-convert-run.js';
 import type { SpaceConfig, SpaceMeta, DocExtractionMode, NetworkConfig, Config } from '../config/types.js';
 import { carriesChangeRefusal } from './carries-change.js';
 import { normalizeDocExtractionMode } from '../config/types.js';
@@ -67,7 +68,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { spaceForWire } from './space-for-wire.js';
 import { lostSpaceAnswer } from './unknown-space.js';
 import {
-  startSchemaConvertInTurn, roundConvertStartOf, schemaConvertTypes, roundStepIssue, type SchemaConvertStarted, type SchemaConvertTypeRef,
+  roundConvertStartOf, roundStepIssue, type SchemaConvertStarted,
 } from '../sync/governance.js';
 import { parseMetaRound, type MetaRoundProposal } from '../sync/meta-round-merge.js';
 import type { ConversionStep } from '@ythril-network/schema/internal';
@@ -497,9 +498,6 @@ function withTypeStepSources(metaBase: SpaceMeta, held: SpaceMeta | undefined, s
   return { ...metaBase, typeSchemas: carried as SpaceMeta['typeSchemas'] };
 }
 
-/** A meta as a conversion step reads it: resolved, library `$ref`s inlined as the fingerprint takes them. */
-const resolvedForSteps = (meta: Partial<SpaceMeta> | undefined): ConversionMeta => inlineResolvableRefs(meta ?? {}) as ConversionMeta;
-
 /** What a caller must write, with every decision already made. */
 export type MetaUpdatePlan = {
   spaceId: string;
@@ -832,78 +830,7 @@ export type MetaUpdateOutcome =
   | ({ outcome: 'vote_pending'; rounds: RoundAnswer[]; keptTypes?: string[] } & NetworkedWrite & ConvertCarried & ConvertStarted)
   | { outcome: 'not_found' };
 
-/** What became of the run a save that carried `convertRecords` asked for, as both doors answer it ({@link convertNotice}). */
-export interface ConvertRunNotice {
-  state: 'started' | 'after_vote' | 'nothing' | 'not_started';
-  /** The types the save converts (`typesToConvert`), whatever else an unfinished run it joined still had to do. */
-  types: { kind: string; type: string }[];
-  /** The fingerprint the started run converts toward. */
-  toFp?: string;
-  /** Why the run was not started (`not_started`). */
-  error?: string;
-  /** Q-1002: the unit stamps the save added, each with the records it keeps on this instance (counted before anything was written). */
-  unitStamps?: CountedUnitStamp[];
-}
-
-/** The longest the words of a run not started are kept on the answer. */
-const NOT_STARTED_TEXT_MAX = 300;
-
-/** The outcome's {@link ConvertRunNotice}: present only when the save carried `convertRecords`. */
-interface ConvertStarted { convertRun?: ConvertRunNotice }
-
-/** The types a save's run reaches, as `typesToConvert` names them; a failure to ask (the run never wired) is said as a run not started. */
-function saveConvertTypes(plan: MetaUpdatePlan, inNetwork: boolean, rulesBefore: unknown, rulesAfter: unknown): SchemaConvertTypeRef[] | ConvertRunNotice {
-  try {
-    return schemaConvertTypes({
-      changedTypes: plan.changedTypes, droppedTypes: plan.droppedTypes, inNetwork, rulesBefore, rulesAfter, steps: plan.convertRecords?.steps ?? [],
-    });
-  } catch (err) {
-    return { state: 'not_started', types: [], error: peerText(err instanceof Error ? err.message : String(err), { max: NOT_STARTED_TEXT_MAX }) };
-  }
-}
-
-/** A start's answer as the notice says it: started toward its fingerprint, nothing to convert, or not started and why. */
-function noticeOfStart(started: SchemaConvertStarted, reached: readonly SchemaConvertTypeRef[]): ConvertRunNotice {
-  const types = reached.map(t => ({ kind: t.kind, type: t.type }));
-  if (!started.ok) return { state: 'not_started', types, error: started.error };
-  if (started.run === null) return { state: 'nothing', types };
-  return { state: 'started', types, toFp: started.run.toFp };
-}
-
-/**
- * The run of a save to a space in NO network (`Q-746`, design 2.2, 5.1): started once the schema is stored (`updated` is the space as the save
- * left it), source `write`, the checked steps, the types `typesToConvert` names with the dropped types counted (nothing keeps a type a solo
- * replace leaves out). A start that fails is said on the answer; the save stays.
- */
-async function convertRunOfSave(plan: MetaUpdatePlan, before: SpaceMeta | undefined, updated: SpaceConfig): Promise<ConvertStarted> {
-  if (plan.convertRecords === undefined) return {};
-  const types = saveConvertTypes(plan, false, before?.rules, updated.meta?.rules);
-  if (!Array.isArray(types)) return { convertRun: types };
-  const started = await startSchemaConvertInTurn({
-    spaceId: plan.spaceId, types, steps: [...(plan.convertRecords.steps ?? [])], source: { kind: 'write' }, before: resolvedForSteps(before),
-  });
-  return { convertRun: noticeOfStart(started, types) };
-}
-
-/**
- * The run of a NETWORKED save (`Q-746`, design 4.1): a round that passed here on this instance's own yes started it, source `round`, when its stores
- * were written (`passedMetaChange`), so the save reads what those starts answered (`roundConvertStartOf`) and starts no second run beside them. A
- * save whose rounds are all open answers `after_vote`: each member starts its run when the round passes there.
- */
-async function convertRunOfRounds(plan: MetaUpdatePlan, before: SpaceMeta | undefined, starts: readonly Promise<SchemaConvertStarted>[], allPassed: boolean): Promise<ConvertStarted> {
-  if (plan.convertRecords === undefined) return {};
-  const types = saveConvertTypes(plan, true, before?.rules, plan.mergedMeta?.rules);
-  if (!Array.isArray(types)) return { convertRun: types };
-  if (starts.length === 0) {
-    const named = types.map(t => ({ kind: t.kind, type: t.type }));
-    return { convertRun: allPassed
-      ? { state: 'not_started', types: named, error: 'the round passed here and started no run: this instance could not read the schema it proposes' }
-      : { state: 'after_vote', types: named } };
-  }
-  const answers = await Promise.all(starts);
-  const started = answers.find(a => a.ok && a.run !== null) ?? answers.find(a => !a.ok) ?? answers[0]!;
-  return { convertRun: noticeOfStart(started, types) };
-}
+// What became of the run a save asked for, and its notice, live in `meta-update-convert-run.ts`.
 
 /**
  * What a save that chose a conversion hands on to the run that is started from it (`Q-745`): the steps it checked, the types the edit changed and the
@@ -974,8 +901,7 @@ export async function applySpaceMetaUpdate(plan: MetaUpdatePlan): Promise<MetaUp
   const metaBefore = space.meta;
   // Q-1002: the records each unit stamp keeps, counted before anything is written (a run started by the write would otherwise race the count).
   const unitStamps = plan.unitStamps === undefined ? undefined : await countUnitStamps(id, plan.unitStamps);
-  const counted = (started: ConvertStarted): ConvertStarted =>
-    (unitStamps === undefined || started.convertRun === undefined ? started : { convertRun: { ...started.convertRun, unitStamps } });
+  const counted = (started: ConvertStarted): ConvertStarted => withCountedStamps(started, unitStamps);
 
   // Duplicate rules are local (never governed) — applied now, so they are not silently dropped when a meta change
   // on the same request opens a network vote below.

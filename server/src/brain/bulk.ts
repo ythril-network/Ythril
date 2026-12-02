@@ -40,7 +40,7 @@ import { linkTargets, refuseLinks } from './write-plan/plan-links.js';
 import { planFact, factWant, type FactInput } from './write-plan/plan-fact.js';
 import { planEntity, entityWant, type EntityInput } from './write-plan/plan-entity.js';
 import { planChrono, chronoWant, type ChronoInput } from './write-plan/plan-chrono.js';
-import { planEdge, edgeWant, edgeRefusal, type EdgeInput, type EdgeSubject } from './write-plan/plan-edge.js';
+import { planEdge, edgeWant, edgeRefusal, edgeRefusalOfOne, meantEdgesFor, type EdgeInput, type EdgeSubject } from './write-plan/plan-edge.js';
 import { readMetaForWrite } from '../spaces/schema-stamp.js';
 
 /** Max items processed per collection in a single bulk call. */
@@ -688,9 +688,9 @@ function batchRun(
       if (subject) {
         // A refusal only: nothing is stamped from this read, the planner reads its own pair when it plans the edge.
         const write = readMetaForWrite(spaceId);
-        refuseEachEdge(connectionsOf(p.item, subject.id, p.kind).edges, (edge, passed) => {
-          edgeRefusal(spaceId, edge, view, subject, passed, write);
-        });
+        const asked = connectionsOf(p.item, subject.id, p.kind).edges;
+        const meant = await meantEdgesFor(spaceId, write, view, asked, subject);
+        refuseEachEdge(asked, (edge, passed) => { edgeRefusal(spaceId, edge, view, subject, passed, write, meant); });
       }
       const mark = out.errors.length;
       const planned = await p.plan(view);
@@ -795,7 +795,7 @@ function batchRun(
     await view.load(edgeWant(spaceId, edgeInput));
     try {
       // A refusal only: nothing is stamped from this read, the planner reads its own pair when it plans the edge.
-      edgeRefusal(spaceId, edgeInput, view, undefined, [], readMetaForWrite(spaceId));
+      await edgeRefusalOfOne(spaceId, edgeInput, view);
     } catch (err) {
       const why = itemReason(err);
       return refuse(why.reason, why.violation);
