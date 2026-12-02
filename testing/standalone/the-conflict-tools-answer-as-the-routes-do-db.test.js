@@ -39,7 +39,7 @@ const T = 'rct-t';
 const T0 = '2026-09-01T00:00:00.000Z';
 const TOKEN_ID = 'tok-rct';
 const TOKEN_LABEL = 'rct reviewer';
-const PARTS = ['files', 'file_tombstones', 'conflicts', 'linkViolations'];
+const PARTS = ['files', 'file_tombstones', 'conflicts', 'link_violations'];
 const NOT_FOUND = 'Conflict not found';
 
 const NAMES = {
@@ -230,13 +230,13 @@ describe('the conflict tools answer what the routes answer, from the same acts (
     it('refuses an action the act does not know with 400 and the act\'s sentence', async () => {
       await acts.conflicts.seed({ id: 'c-bad' });
       assert.deepEqual(await refusalOf('resolve_conflict', { id: 'c-bad', action: 'shred' }, WRITER()),
-        { status: 400, message: 'action must be one of: keep-local, keep-incoming, keep-both, save-to-space' });
+        { status: 400, message: 'action: action must be one of: keep-local, keep-incoming, keep-both, save-to-space' });
     });
 
     it('refuses a save without a target with 400', async () => {
       await acts.conflicts.seed({ id: 'c-save' });
       assert.deepEqual(await refusalOf('resolve_conflict', { id: 'c-save', action: 'save-to-space' }, WRITER()),
-        { status: 400, message: 'targetSpaceId is required for save-to-space action' });
+        { status: 400, message: 'targetSpaceId: targetSpaceId is required for save-to-space action' });
     });
 
     it('refuses a save to a space the token cannot reach, and to one it may not write files in, with 403', async () => {
@@ -273,12 +273,12 @@ describe('the conflict tools answer what the routes answer, from the same acts (
       await acts.conflicts.seed({ id: 'b-first' });
       const ids = ['b-first', ...Array.from({ length: 2000 }, (_, i) => `ghost-${i}`)];
       assert.deepEqual(await refusalOf('bulk_resolve_conflicts', { ids, action: 'keep-local' }, WRITER()),
-        { status: 400, message: '`ids` may hold at most 2000 entries (got 2001)' });
+        { status: 400, message: 'ids: `ids` may hold at most 2000 entries (got 2001)' });
       assert.deepEqual(await conflictIds(S), ['b-first'], 'the cap refused after resolving the first id');
     });
 
     it('refuses no ids with 400', async () => {
-      assert.deepEqual(await refusalOf('bulk_resolve_conflicts', { ids: [], action: 'keep-local' }, WRITER()), { status: 400, message: 'ids must be a non-empty array' });
+      assert.deepEqual(await refusalOf('bulk_resolve_conflicts', { ids: [], action: 'keep-local' }, WRITER()), { status: 400, message: 'ids: ids must be a non-empty array' });
     });
 
     it('answers an id the token may not change as its own 404 entry, and resolves the others', async () => {
@@ -315,11 +315,11 @@ describe('the conflict tools answer what the routes answer, from the same acts (
 
   describe('the link violations', () => {
     beforeEach(async () => {
-      await acts.door.coll(S, 'linkViolations').insertMany([violation(S, 'v-s1', '2026-09-02T00:00:00.000Z'), violation(S, 'v-s2', '2026-09-01T00:00:00.000Z')]);
-      await acts.door.coll(T, 'linkViolations').insertOne(violation(T, 'v-t1', '2026-09-03T00:00:00.000Z'));
+      await acts.door.coll(S, 'link_violations').insertMany([violation(S, 'v-s1', '2026-09-02T00:00:00.000Z'), violation(S, 'v-s2', '2026-09-01T00:00:00.000Z')]);
+      await acts.door.coll(T, 'link_violations').insertOne(violation(T, 'v-t1', '2026-09-03T00:00:00.000Z'));
     });
-    const left = async () => ({ S: (await acts.door.coll(S, 'linkViolations').find({}).project({ _id: 1 }).toArray()).map(d => d._id).sort(),
-      T: (await acts.door.coll(T, 'linkViolations').find({}).project({ _id: 1 }).toArray()).map(d => d._id).sort() });
+    const left = async () => ({ S: (await acts.door.coll(S, 'link_violations').find({}).project({ _id: 1 }).toArray()).map(d => d._id).sort(),
+      T: (await acts.door.coll(T, 'link_violations').find({}).project({ _id: 1 }).toArray()).map(d => d._id).sort() });
 
     it('list_link_violations answers the rows of every space the token reads, newest first, and pages by skip', async () => {
       const all = await call('list_link_violations', {}, READER());
