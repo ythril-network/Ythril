@@ -110,18 +110,25 @@ export function workspaceArguments(text) {
   return [...text.matchAll(/(?:\s-w\s+|--workspace[=\s]\s*)(@[\w.-]+\/schema)(?![\w.-])/g)].map(m => m[1]);
 }
 
-/** What is wrong with the server's dependency on the package: its key is not the manifest's name (or a second schema package is listed), or its pin is not the manifest's version. */
+/** The dependency sections of a manifest, any of which can hold the package: a manifest is selected by them (`dependentManifests`) and its pin is read from them (`dependencyProblems`). */
+const DEPENDENCY_SECTIONS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
+
+/**
+ * What is wrong with a manifest's dependency on the package, in whichever section it lists it: its key is not the manifest's name (or a second schema
+ * package is listed), or a pin is not the manifest's version. A pin outside `dependencies` names its section.
+ */
 export function dependencyProblems(manifest, schemaManifest, who = 'the server') {
   const problems = [];
-  const keys = Object.keys(manifest.dependencies ?? {}).filter(k => k.endsWith('/schema'));
+  const keys = [...new Set(DEPENDENCY_SECTIONS.flatMap(section => Object.keys(manifest[section] ?? {})).filter(k => k.endsWith('/schema')))];
   if (keys.length !== 1 || keys[0] !== schemaManifest.name) problems.push(`${who}'s schema dependencies are [${keys.join(', ')}], not [${schemaManifest.name}]`);
-  const pin = manifest.dependencies?.[schemaManifest.name];
-  if (pin !== schemaManifest.version) problems.push(`${who} pins ${schemaManifest.name} at ${pin}, not ${schemaManifest.version}`);
+  const holding = DEPENDENCY_SECTIONS.filter(section => Object.hasOwn(manifest[section] ?? {}, schemaManifest.name));
+  if (holding.length === 0) problems.push(`${who} pins ${schemaManifest.name} at undefined, not ${schemaManifest.version}`);
+  for (const section of holding) {
+    const pin = manifest[section][schemaManifest.name];
+    if (pin !== schemaManifest.version) problems.push(`${who} pins ${schemaManifest.name} at ${pin}${section === 'dependencies' ? '' : ` (${section})`}, not ${schemaManifest.version}`);
+  }
   return problems;
 }
-
-/** The dependency sections of a manifest, any of which can hold the package. */
-const DEPENDENCY_SECTIONS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
 
 /**
  * Every tracked manifest, other than the package's own, that lists a schema package in any dependency section: `{ file, manifest }` of each.
@@ -253,6 +260,21 @@ describe('the matchers this gate stands on (each refuses a planted copy, in memo
     assert.deepEqual(dependentProblems(listing('6.5.0'), schemaManifest), [`client/package.json pins ${CURRENT} at 6.5.0, not 6.5.1`]);
     assert.deepEqual(dependentProblems(listing('^6.5.1'), schemaManifest), [`client/package.json pins ${CURRENT} at ^6.5.1, not 6.5.1`]);
     assert.deepEqual(dependentManifests(listing('6.5.1')).map(m => m.file), ['server/package.json', 'client/package.json']);
+  });
+
+  it('reads the same dependency sections it selects a manifest by: a stale pin in devDependencies, peerDependencies or optionalDependencies is refused, a right one is not', () => {
+    const schemaManifest = { name: CURRENT, version: '6.5.1' };
+    for (const section of ['devDependencies', 'peerDependencies', 'optionalDependencies']) {
+      assert.deepEqual(dependencyProblems({ [section]: { [CURRENT]: '6.5.1' } }, schemaManifest, 'client/package.json'), [], `${section}, right pin`);
+      assert.deepEqual(dependencyProblems({ [section]: { [CURRENT]: '6.5.0' } }, schemaManifest, 'client/package.json'),
+        [`client/package.json pins ${CURRENT} at 6.5.0 (${section}), not 6.5.1`], `${section}, stale pin`);
+      assert.deepEqual(dependencyProblems({ [section]: { [RETIRED]: '6.5.1' } }, schemaManifest, 'client/package.json').length >= 1, true, `${section}, retired key`);
+    }
+    const stale = [
+      { file: 'client/package.json', text: JSON.stringify({ devDependencies: { [CURRENT]: '6.5.0' } }) },
+      { file: 'schema/package.json', text: JSON.stringify(schemaManifest) },
+    ];
+    assert.deepEqual(dependentProblems(stale, schemaManifest), [`client/package.json pins ${CURRENT} at 6.5.0 (devDependencies), not 6.5.1`]);
   });
 
   it('knows when its own listing is broken: below the floor, or lacking the lockfile or a file a rule is about', () => {

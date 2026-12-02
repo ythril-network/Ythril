@@ -15,6 +15,7 @@
 import { describe, expect, it } from 'vitest';
 import { companionOf } from '@ythril-network/schema';
 import type { PropertySchema } from './api.types';
+import { isUndeclared } from './companion-rules';
 import { isCompanionOfMarked } from './companion-keys';
 
 const SCHEMA: Record<string, PropertySchema> = {
@@ -43,6 +44,27 @@ describe('isCompanionOfMarked agrees with the package\'s naming rule', () => {
       const mirror = !Object.hasOwn(SCHEMA, key) && isCompanionOfMarked(key, SCHEMA);
       expect(package_, 'the table disagrees with the package').toBe(expected && !Object.hasOwn(SCHEMA, key));
       expect(mirror, 'the client\'s mirror disagrees with the package').toBe(package_);
+    });
+  }
+});
+
+/**
+ * The keys the schema declares: the package reads a declared key as the property itself, whatever its name looks like (`label@x`), while the
+ * mirror, which answers only whether a key has the shape of a companion, says so for `label@x` and leaves the declared check to its caller (the
+ * editor asks `!declared && !mirror`). Each side has its own written answer, so either one moving fails; and the one answer the editor acts on,
+ * "not declared", is false for every one of them from the package's rules too.
+ */
+const DECLARED: ReadonlyArray<readonly [key: string, package_: boolean, mirror: boolean]> = [
+  ['label', false, false], ['weight', false, false], ['note', false, false], ['a@b', false, false], ['label@x', false, true],
+];
+
+describe('a key the schema declares', () => {
+  for (const [key, package_, mirror] of DECLARED) {
+    it(`${JSON.stringify(key)}: the package reads ${package_ ? 'a companion' : 'a plain property'}, the mirror ${mirror ? 'the shape of one' : 'a plain key'}, and it is never "not declared"`, () => {
+      expect(Object.hasOwn(SCHEMA, key), 'the row is not a declared key').toBe(true);
+      expect(companionOf(key, { propertySchemas: SCHEMA }).kind !== 'value', 'the package').toBe(package_);
+      expect(isCompanionOfMarked(key, SCHEMA), 'the client\'s mirror').toBe(mirror);
+      expect(isUndeclared(key, SCHEMA), 'the rules\' answer for the editor').toBe(false);
     });
   }
 });
