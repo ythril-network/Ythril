@@ -22,6 +22,7 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor } from './_schema-convert.mjs';
 import { waitForValue } from '../_shared/wait-for.mjs';
+import { elapse } from '../_shared/sleep.mjs';
 
 const skip = await mongoSkipReason();
 const qty = (unit) => ({ type: 'number', carries: { kind: 'quantity', unit } });
@@ -43,7 +44,7 @@ describe('the drive of a run waits for the sweeper that holds its lease (real Mo
     door.setMeta('held', productIn('g'));
     const run = await door.runModule();
     const started = await run.startSchemaConvertRun({ spaceId: 'held', types: [{ kind: 'entity', type: 'Product' }], steps: [STAMP], source: { kind: 'write' } },
-      { onRewrite: () => new Promise(r => setTimeout(r, HELD_MS)) });
+      { onRewrite: () => elapse(HELD_MS, 'simulated latency: the background pass converts its first page slowly, as a cold or loaded process does') });
     assert.equal(started.ok, true, JSON.stringify(started));
     const doc = await door.driveToEnd('held');
     assert.equal(doc?.state, 'complete', `the drive returned while the background pass still held the run: ${JSON.stringify(doc)}`);
