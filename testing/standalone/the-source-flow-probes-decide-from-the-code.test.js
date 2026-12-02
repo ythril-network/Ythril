@@ -153,12 +153,31 @@ describe('check-i-security-containers-hardened', () => {
     }
   });
 
-  it('is violated when a parser is put on the media network (a real network name taken from ollama)', () => {
+  it('is violated when a parser is put on an outbound network (a real network name taken from the file)', () => {
     const composes = realCompose();
-    composes[0].doc.services.unstructured.networks = [...composes[0].doc.services.ollama.networks];
+    const doc = composes[0].doc;
+    const open = Object.keys(doc.networks).find((n) => doc.networks[n]?.internal !== true);
+    assert.ok(open, 'the shipped file declares an outbound network (the app reaches external endpoints through it)');
+    doc.services.unstructured.networks = [open];
     const v = containers.decide(composes, dockerfileOf, real, TODAY);
     assert.equal(v.holds, false);
-    assert.match(v.reason, /unstructured parses untrusted input yet is on a network that is not internal-only \(ythril-media\)/);
+    assert.match(v.reason, new RegExp(`unstructured parses untrusted input yet is on a network that is not internal-only \\(${open}\\)`));
+  });
+
+  it('reads a user that is root by number as root: `00` and `0:0` are violated', () => {
+    for (const user of ['00', '0:0', 'root']) {
+      const composes = realCompose();
+      composes[0].doc.services.unstructured.user = user;
+      const ids = containers.findings(composes, dockerfileOf).map((f) => f.id);
+      assert.ok(ids.includes('docker-compose.yml#unstructured#user'), `user ${user} passed as non-root`);
+    }
+  });
+
+  it('an explicit root `user:` on a built service is violated, whatever USER its Dockerfile ends with', () => {
+    const composes = realCompose();
+    composes[0].doc.services['doc-render'].user = '0';
+    const ids = containers.findings(composes, dockerfileOf).map((f) => f.id);
+    assert.ok(ids.includes('docker-compose.yml#doc-render#user'), 'compose runs doc-render as root, and the Dockerfile USER does not change that');
   });
 
   it('holds a service added tomorrow to the same rule: a new sidecar with nothing set is violated', () => {
