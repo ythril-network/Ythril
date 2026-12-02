@@ -91,6 +91,13 @@ export function migrateSpaceAdminGrant(tokens: TokenRecord[] | undefined): Space
 export const SPACE_ADMIN_GRANT_MIGRATION = 'space-admin-grant-5.0';
 
 /**
+ * Every one-time boot migration by name: what a NEW instance records as done at setup, because it holds nothing made under
+ * the rule a migration preserves, and its first boot ran setup rather than the boot migrations. A new one-time migration adds
+ * its name here, or a fresh install runs it at its first restart over everything made since setup.
+ */
+export const ONE_TIME_BOOT_MIGRATIONS: readonly string[] = [SPACE_ADMIN_GRANT_MIGRATION];
+
+/**
  * Run the 5.0 grant at most once per instance, and say whether the config changed (so the caller persists it).
  *
  * ## Why once (Q-1038)

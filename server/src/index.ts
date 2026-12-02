@@ -1,5 +1,5 @@
 ﻿import { createServer } from 'http';
-import { decideFirstRunAtBoot, getConfig, loadConfig, loadSecrets, loadSchemaLibrary, getMongoUri, flushConfig, migrateStateFilesAtRest, requireEncryptedAtRest, atRestEncryptionActive } from './config/loader.js';
+import { decideFirstRunAtBoot, getConfig, loadConfig, loadSecrets, loadSchemaLibrary, getMongoUri, saveConfig, migrateStateFilesAtRest, requireEncryptedAtRest, atRestEncryptionActive } from './config/loader.js';
 import { runShutdown } from './shutdown.js';
 import { configureConnections } from './http-connections.js';
 import { connectMongo, checkVectorSearchAvailability } from './db/mongo.js';
@@ -61,7 +61,9 @@ async function main(): Promise<void> {
     {
       const { migrateMemoryToFact } = await import('./config/migrate-memory-to-fact.js');
       const moved = migrateMemoryToFact(getConfig().spaces);
-      if (moved.ttlWindows.length > 0) flushConfig();
+      // `saveConfig`, never `flushConfig`: a flush writes only what a save MARKED as pending, and these boot steps change the
+      // loaded config in place, so a flush wrote nothing and each step ran again at every boot (found by bundle-402's drive).
+      if (moved.ttlWindows.length > 0) saveConfig(getConfig());
     }
 
     /*
@@ -74,14 +76,14 @@ async function main(): Promise<void> {
     {
       // Once per instance (Q-1038): run on every boot it promoted tokens minted since 5.0 too.
       const { runSpaceAdminGrantOnce } = await import('./config/migrate-space-admin-grant.js');
-      if (runSpaceAdminGrantOnce(getConfig()).changed) flushConfig();
+      if (runSpaceAdminGrantOnce(getConfig()).changed) saveConfig(getConfig());
     }
 
     // And instance admins stored without their space-admin floor (S-11): without it they reach only the spaces they
     // have rows for.
     {
       const { migrateInstanceAdminFloor } = await import('./config/migrate-instance-admin-floor.js');
-      if (migrateInstanceAdminFloor(getConfig().tokens).granted.length > 0) flushConfig();
+      if (migrateInstanceAdminFloor(getConfig().tokens).granted.length > 0) saveConfig(getConfig());
     }
     loadSecrets();
     loadSchemaLibrary();
