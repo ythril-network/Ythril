@@ -19,7 +19,7 @@
  * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then
  *      node --test testing/standalone/a-companion-key-is-stored-in-canonical-case-on-every-door-db.test.js   (needs a build of schema/ and server/)
  */
-import { describe, it, before, after, beforeEach } from 'node:test';
+import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import * as schema from '../../schema/dist/index.js';
@@ -30,16 +30,22 @@ import { MODES, spaceOf, BUILDERS, MARKED, MARKED_TYPE, DEFAULTED, IDS, openComp
 const skip = await mongoSkipReason();
 const UPDATES = Object.entries(BUILDERS).filter(([, b]) => b.verb === 'update');
 
+/** What the seeded record of each kind holds: a peer's spelling of German, a French label, and a quantity in grams. */
+const SEED = { note: 'n', 'label@DE': 'alt', 'label@fr': 'chaise', weight: 2, 'weight@unit': 'g' };
+
+// The fixture is built once per mode: a refused write stores nothing, a create door's record is found by its own marker, and a merge makes
+// its own pair. The cases that WRITE to the seeded record (an update door, a replace, a deleteFields) start from `fresh(mode, SEED)`, so none
+// reads what an earlier case left (Q-1037: a `fresh` before every case, three modes each, was most of the file's 90 s).
 let d;
-before(async () => { if (!skip) d = await openCompanionKeyDoors({ suite: 'cmpkeycanon' }); });
+before(async () => { if (!skip) { d = await openCompanionKeyDoors({ suite: 'cmpkeycanon' }); for (const mode of MODES) await d.fresh(mode, SEED); } });
 after(async () => { await d?.close(); });
-beforeEach(async () => { if (!skip) for (const mode of MODES) await d.fresh(mode, { note: 'n', 'label@DE': 'alt', 'label@fr': 'chaise', weight: 2, 'weight@unit': 'g' }); });
 
 describe('every write door stores a tag in canonical case and one key per language', { skip }, () => {
   const repeated = schema.companionsOf({ 'label@DE': 'a', 'label@de': 'b' }, MARKED_TYPE).issues[0];
   for (const [name, door] of Object.entries(BUILDERS)) {
     for (const mode of MODES) {
       it(`${name} ${mode}: label@zh-hant is stored as label@zh-Hant`, async () => {
+        if (door.verb === 'update') await d.fresh(mode, SEED);
         const marker = `${name}-${mode}-zh`;
         const a = await door.send(d, mode, { 'label@zh-hant': '椅子' }, marker);
         assert.equal(a.refused, false, a.text.slice(0, 300));
@@ -63,6 +69,7 @@ describe('every write door stores a tag in canonical case and one key per langua
   for (const [name, door] of UPDATES) {
     for (const mode of MODES) {
       it(`${name} ${mode}: a write of label@de replaces a stored label@DE`, async () => {
+        await d.fresh(mode, SEED);
         const marker = `${name}-${mode}-replace`;
         const a = await door.send(d, mode, { 'label@de': 'Stuhl' }, marker);
         assert.equal(a.refused, false, a.text.slice(0, 300));
@@ -85,6 +92,7 @@ describe('deleteFields removes a language whole, and a unit alone', { skip }, ()
   };
   for (const [name, del] of Object.entries(DOORS)) {
     it(`${name}: properties.label@de removes label@DE and keeps label@fr`, async () => {
+      await d.fresh(mode, SEED);
       const a = await del(['properties.label@de']);
       assert.equal(a.ok, true, a.text.slice(0, 300));
       const rec = await d.stored(mode, 'entity');
@@ -92,6 +100,7 @@ describe('deleteFields removes a language whole, and a unit alone', { skip }, ()
       assert.equal(rec.properties['label@fr'], 'chaise');
     });
     it(`${name}: properties.weight@unit removes the unit only`, async () => {
+      await d.fresh(mode, SEED);
       const a = await del(['properties.weight@unit']);
       assert.equal(a.ok, true, a.text.slice(0, 300));
       const rec = await d.stored(mode, 'entity');
