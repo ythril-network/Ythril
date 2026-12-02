@@ -381,10 +381,18 @@ code)** takes a UCUM code (`kg`, `m`, `Cel`) and says what it is while you type 
 this unit.*); a code that is no unit is named, with the units it may have meant, once you leave the field. The row of the property
 shows the mark in its constraints: *several languages*, or the unit code.
 
-**A mark that is saved cannot be removed or changed yet.** The records already hold values that mean what the mark says (a weight
-stored as `300` with `weight@unit: g`), so dropping the mark, or giving a quantity another usual unit, would change what they say:
-the other choices are greyed out with that reason, and the type list offers only the types the mark can be held by. A change of the
-usual unit that you try anyway is refused when you save, with the server's sentence.
+**A saved mark cannot be removed yet.** The records already hold values that mean what the mark says (a weight
+stored as `300` with `weight@unit: g`), so dropping the mark would change what they say: the other two choices are greyed out with
+that reason, and the type list offers only the types the mark can be held by.
+
+**Changing the usual unit keeps what the records say.** Give a stored quantity another unit of the same kind (kg to g) and the save writes
+the old unit onto every value stored without one, so a `300` stored in kg stays 300 kg, and the records compare in the new unit from then
+on. Before you save, the line under the field says how many records this concerns, counted on this instance (*412 Product records keep
+what they say; they compare in g from now on.*). When a network layer fixes the unit, the line says that nothing changes, because the
+space keeps running on the layer's unit. A unit of another kind (kg to m) cannot stand in for the old one: the line says that the new
+usual unit does not compare with the one the values are stored in, and a save of it is refused with the same words. When the property has
+a minimum or maximum, the save is accepted and keeps the records as they are; the line under the field after the save says how many now
+lie outside the bounds once read in the new unit.
 
 A declared property whose name reads as a language or unit of a marked one (`label@de` beside a marked `label`) is named in its row
 (*label@de would be read as a companion of label*), because the save refuses it.
