@@ -423,10 +423,9 @@ What it means in practice: that token can manage **that space's own tokens** —
 
 **What it cannot do, which is the part worth trusting:** it is never instance-wide. It cannot grant
 **instance admin** or **create spaces**, it cannot set the all-spaces floor, and it cannot see or edit tokens
-that reach any space it does not administer — those tokens do not appear in its list at all. That holds even
-when the same token also has read or write access to other spaces, or to all spaces through the top row: data
-access is not administration, and only the spaces it administers count. So handing somebody administration of
-one space does not quietly hand them a way to widen it.
+that reach any space it does not administer — those tokens do not appear in its list at all, even when it can also
+read other spaces or all of them: data access is not administration. So handing somebody administration of one
+space does not quietly hand them a way to widen it.
 
 **An instance administrator administers every space.** Ticking **Instance administrator** also turns on the
 **Space admin** switch in the **All spaces** row, which covers every space including ones created later, and
