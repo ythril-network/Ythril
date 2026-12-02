@@ -391,8 +391,9 @@ function Stop-OwnerInstance {
 
 # The recorded services up again from images that exist (nothing was deleted, so nothing is built), waiting until
 # they are healthy - bounded. The bound covers a model download: a wipe deletes the disposable model volumes, and
-# ollama and whisper start only after their one-shot fetch (`ollama-models`, `whisper-models`) refilled them, each
-# model bounded by MODEL_PULL_TIMEOUT (1800 s by default), so the wait is longer than one such download.
+# ollama and whisper start only after their one-shot fetch (`ollama-models`, `whisper-models`) refilled them. Each
+# fetch's whole model list shares MODEL_PULL_TIMEOUT (1800 s by default), after at most 120 s of waiting for its
+# server, so this wait is longer than any one fetch.
 function Start-OwnerInstance {
   param([Parameter(Mandatory = $true)]$Record, [scriptblock]$Docker = ${function:Invoke-DockerCli})
   $argv = @(Get-ComposeArguments -Record $Record) + @('up', '-d', '--no-build', '--wait', '--wait-timeout', '3600') + @(Get-RecordedServices -Record $Record)

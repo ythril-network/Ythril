@@ -555,7 +555,7 @@ The lists are set in `.env`, separated by spaces or commas; Ythril asks for `moo
 ```bash
 OLLAMA_PULL_MODELS=moondream   # Ollama model names to fetch (default moondream)
 WHISPER_PULL_MODELS=base       # Whisper sizes (base, small, large-v3) or Hugging Face repo ids (default base)
-MODEL_PULL_TIMEOUT=1800        # most seconds one model download may take (default 1800)
+MODEL_PULL_TIMEOUT=1800        # most seconds one fetch service may spend on its whole list (default 1800)
 MODEL_PULL_MEM_LIMIT=1g        # ceilings of the two fetch services (default 1g)
 MODEL_PULL_PIDS_LIMIT=512      # default 512
 MODEL_PULL_CPUS=1.0            # default 1.0

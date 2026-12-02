@@ -275,8 +275,8 @@ Other model-loading components are separate processes with their own controls: t
 speech model are fetched by the one-shot services `ollama-models` and `whisper-models` before the **Ollama** and
 **faster-whisper** sidecars start, so the first `docker compose up` waits for the download and the sidecars themselves
 run offline. `OLLAMA_PULL_MODELS` (default `moondream`) and `WHISPER_PULL_MODELS` (default `base`) list the models; to add one, add it
-there and run `docker compose up ollama-models` (or `whisper-models`). `MODEL_PULL_TIMEOUT` (default `1800` seconds) bounds one
-download, and a failed one prints a `WARN:` line in `docker compose logs ollama-models`. See
+there and run `docker compose up ollama-models` (or `whisper-models`). `MODEL_PULL_TIMEOUT` (default `1800` seconds) bounds a
+fetch service's whole list, and a failed download prints a `WARN:` line in `docker compose logs ollama-models`. See
 [dependencies](../dependencies.md#media--document-runtime-images-docker--kubernetes-sidecars). The `unstructured` sidecar's layout
 models are baked into its image and it runs with `HF_HUB_OFFLINE=1` on an internal network with no route out.
 
