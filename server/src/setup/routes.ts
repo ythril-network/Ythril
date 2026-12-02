@@ -7,6 +7,7 @@ import { ensureInstanceKeypair } from '../util/signing.js';
 import { startConfiguredInstanceServices } from '../bootstrap.js';
 import { log } from '../util/log.js';
 import type { Config, SecretsFile } from '../config/types.js';
+import { ONE_TIME_BOOT_MIGRATIONS } from '../config/migrate-space-admin-grant.js';
 
 /**
  * Longest instance label setup accepts.
@@ -110,6 +111,9 @@ async function completeSetup(label: string): Promise<{ token: Record<string, unk
     spaces: [],
     networks: [],
     setup: { completed: true },
+    // A new instance has nothing made before 5.0, and its first boot ran setup instead of the boot migrations: without this
+    // its first restart ran the 5.0 grant over every token minted since setup (Q-1038).
+    completedMigrations: [...ONE_TIME_BOOT_MIGRATIONS],
   };
 
   await saveConfig(config);
