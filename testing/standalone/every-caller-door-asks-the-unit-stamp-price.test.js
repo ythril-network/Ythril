@@ -65,11 +65,11 @@ describe('every caller door asks the unit-stamp price', () => {
   it('each commit of a caller\'s own-type edit is guarded by the price or by the mark refusal, as often as it commits', () => {
     // A door that replaces a type of the space's own definitions (`commitOwnMetaEdit`) outside the planner either may add a unit stamp (it asks the
     // price, `unitStampPrice`) or only removes a type (it asks the mark refusal, `carriesRefusalOfOwnTypeEdit`, which refuses a marked one). The
-    // library's group apply replaced types with `$ref`s and asked neither (bundle-392 review of E1, F6).
+    // library's group apply replaced types with `$ref`s and asked neither (bundle-392 review of E1, F6); it asks both through `unitCheckOfOwnTypeEdit`.
     const COMMIT = 'commitOwnMetaEdit';
     const unguarded = sources().filter(f => f !== PLANNER_MODULE && f !== 'server/src/spaces/effective-meta.ts').map(file => {
       const src = code(file);
-      return { file, commits: count(src, COMMIT), guards: count(src, 'unitStampPrice') + count(src, 'carriesRefusalOfOwnTypeEdit') };
+      return { file, commits: count(src, COMMIT), guards: count(src, 'unitStampPrice') + count(src, 'carriesRefusalOfOwnTypeEdit') + count(src, 'unitCheckOfOwnTypeEdit') };
     }).filter(d => d.commits > d.guards).map(d => `${d.file}: ${d.commits} commit(s), ${d.guards} guard(s)`);
     assert.deepEqual(unguarded, [], 'a door commits a type of the space\'s own definitions without the price or the mark refusal: a changed usual unit there rewrites every record unpriced');
   });

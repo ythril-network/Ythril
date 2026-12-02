@@ -29,10 +29,10 @@
  *   GET    /api/schema-library/public/:name           — a single published entry
  */
 
-import { voteOnSchemaEditIfNetworked, carriesRefusalOfOwnTypeEdit, unitStampsOfOwnTypeEdit, type WriteCaller } from '../spaces/meta-update.js';
-import { unitStampPrice } from '../spaces/schema-convert-acts.js';
+import { voteOnSchemaEditIfNetworked, type WriteCaller } from '../spaces/meta-update.js';
+import { unitCheckOfOwnTypeEdit } from '../spaces/own-type-edit-unit-check.js';
 import { schemaConvertCallerOf } from '../spaces/schema-convert-terms.js';
-import { countUnitStamps, unitStampAnswer } from '../spaces/unit-stamp-count.js';
+import { unitStampAnswer } from '../spaces/unit-stamp-count.js';
 import { carriesChangeRefusalOfEntry } from '../spaces/carries-change.js';
 import { commitOwnMetaEdit } from '../spaces/effective-meta.js';
 import { Router } from 'express';
@@ -518,12 +518,8 @@ schemaLibraryRouter.post('/groups/:group/apply', globalRateLimit, requireAdminMf
     const kt = a.knowledgeType as KnowledgeType;
     groupTypes[kt] = { ...groupTypes[kt], [a.typeName]: { $ref: `library:${a.entryName}` } };
   }
-  const marked = carriesRefusalOfOwnTypeEdit(space, groupTypes, 'merge');
-  if (marked) { res.status(marked.status).json(marked.body); return; }
-  const notices = unitStampsOfOwnTypeEdit(space, groupTypes, 'merge');
-  const stampPriced = notices.length === 0 ? null : await unitStampPrice(schemaConvertCallerOf(req), { spaceId, unitStamps: notices });
-  if (stampPriced) { res.status(stampPriced.status).json(stampPriced.body); return; }
-  const unitStamps = await countUnitStamps(spaceId, notices);
+  const unit = await unitCheckOfOwnTypeEdit(space, groupTypes, 'merge', schemaConvertCallerOf(req));
+  if ('refusal' in unit) { res.status(unit.refusal.status).json(unit.refusal.body); return; }
 
   // Through the own definitions (F-39.2): the group's references land in what this instance defines, so a space
   // whose meta is rebuilt from network layers keeps them.
@@ -544,7 +540,7 @@ schemaLibraryRouter.post('/groups/:group/apply', globalRateLimit, requireAdminMf
   // `Q-746`: applying a group converts nothing, and an unfinished conversion run is restarted toward the schema it leaves (design 2.1, 5.2).
   await restartSchemaConvertInTurn([spaceId]);
 
-  res.json({ applied, count: applied.length, ...unitStampAnswer(unitStamps) });
+  res.json({ applied, count: applied.length, ...unitStampAnswer(unit.unitStamps) });
 });
 
 // ── GET /:name — get a single library entry ────────────────────────────────
