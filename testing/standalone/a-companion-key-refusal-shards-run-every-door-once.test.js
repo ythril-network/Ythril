@@ -5,14 +5,14 @@
  * ## What it prevents
  *
  * The refusal test held 462 cases in one file and took 219 s in CI: the shard that ran it waited on it. It is cut into one file per
- * family of doors (`SHARDS` in `_companion-key-refusal-cases.mjs`), each calling `defineRefusalCases('<shard>', ...)` of the database
+ * family of doors (`SHARDS` in `_companion-key-refusal-cases.mjs`), each calling `refusalShard('<shard>', ...)` of the database
  * helper. A cut is where a case stops running without anything going red: a door in no shard file, a shard no file calls, one shard called
  * by two files (its cases run twice and the other shard's never), a door added to the builders that no shard takes, or the old whole file
  * left beside its shards.
  *
  * ## The rule
  *
- * Every file whose name starts `a-companion-key-is-refused-alike-on-every-door` and ends `-db.test.js` calls `defineRefusalCases` once, with
+ * Every file whose name starts `a-companion-key-is-refused-alike-on-every-door` and ends `-db.test.js` calls `refusalShard` once, with
  * a shard that exists; every shard is called by exactly one file; and the cases of those shards are, as a set and with no title twice, every
  * builder door times every mode times (each bad write, and the valid companions), plus the schema dry run and the push per mode and bad
  * write. The expected set is written out here from the builder list, not taken from `refusalCases`. Every door the door table names as a
@@ -61,9 +61,9 @@ function shardProblems({ files, builders = BUILDER_NAMES, tableDoors = DOORS, sh
   const problems = [];
   const callsOf = new Map();
   for (const f of files) {
-    const calls = [...stripComments(f.source).matchAll(/defineRefusalCases\(\s*'([^']+)'/g)].map(m => m[1]);
-    if (calls.length === 0) problems.push(`${f.path}: runs no shard (no defineRefusalCases call)`);
-    if (calls.length > 1) problems.push(`${f.path}: calls defineRefusalCases ${calls.length} times`);
+    const calls = [...stripComments(f.source).matchAll(/refusalShard\(\s*'([^']+)'/g)].map(m => m[1]);
+    if (calls.length === 0) problems.push(`${f.path}: runs no shard (no refusalShard call)`);
+    if (calls.length > 1) problems.push(`${f.path}: calls refusalShard ${calls.length} times`);
     for (const shard of calls) {
       if (!Object.hasOwn(shards, shard)) { problems.push(`${f.path}: shard '${shard}' does not exist`); continue; }
       callsOf.set(shard, [...(callsOf.get(shard) ?? []), f.path]);
@@ -92,7 +92,7 @@ const readFamily = () => trackedSources('testing/standalone', { ext: ['-db.test.
   .filter(p => FAMILY.test(p))
   .map(path => ({ path, source: readFileSync(join(REPO_ROOT, path), 'utf8') }));
 
-const shardFile = (shard, extra = '') => ({ path: `testing/standalone/a-companion-key-is-refused-alike-on-every-door-${shard}-db.test.js`, source: `await defineRefusalCases('${shard}', { suite: 'x' });${extra}` });
+const shardFile = (shard, extra = '') => ({ path: `testing/standalone/a-companion-key-is-refused-alike-on-every-door-${shard}-db.test.js`, source: `await refusalShard('${shard}', { suite: 'x' });${extra}` });
 
 describe('the refusal shard files run every door once', () => {
   it('the repository holds one file per shard and runs every case once', () => {
@@ -130,7 +130,7 @@ describe('the refusal shard files run every door once', () => {
   });
 
   it('a shard named in a comment is not a call', () => {
-    const f = { path: shardFile('rest').path, source: "// await defineRefusalCases('rest', {})\nconst x = 1;" };
+    const f = { path: shardFile('rest').path, source: "// await refusalShard('rest', {})\nconst x = 1;" };
     assert.ok(shardProblems({ files: [f, shardFile('mcp')] }).some(p => p.includes('runs no shard')));
   });
 
