@@ -143,6 +143,25 @@ and the two are identical by construction. The REST routes with no tool are in
 | | `view_update` | `POST /api/view_update` · legacy: `PATCH /api/views/:id` | read (MCP) · REST exempt — owner-scoped: any token with a rights matrix |
 | | `view_delete` | `POST /api/view_delete` · legacy: `DELETE /api/views/:id` | read (MCP) · REST exempt — owner-scoped: any token with a rights matrix |
 | | `view_copy` | `POST /api/view_copy` · legacy: `POST /api/views/:id/copy` | read (MCP) · REST exempt — owner-scoped, and may manage the receiving token (MFA step-up on REST) |
+| **Review — conflicts** | | | |
+| | `list_conflicts` | `POST /api/list_conflicts` · legacy: `GET /api/conflicts` | read `dataQuality` |
+| | `get_conflict` | `POST /api/get_conflict` · legacy: `GET /api/conflicts/:id` | read `dataQuality` |
+| | `resolve_conflict` | `POST /api/resolve_conflict` · legacy: `POST /api/conflicts/:id/resolve` | write `dataQuality` — and `files: write` in the conflict's space (and in a save's target) |
+| | `bulk_resolve_conflicts` | `POST /api/bulk_resolve_conflicts` · legacy: `POST /api/conflicts/bulk-resolve` | write `dataQuality` — and `files: write` in each conflict's space (and in a save's target) |
+| | `list_link_violations` | `POST /api/list_link_violations` · legacy: `GET /api/conflicts/link-violations` | read `dataQuality` |
+| | `delete_link_violation` | `POST /api/delete_link_violation` · legacy: `DELETE /api/conflicts/link-violations/:id` | write `dataQuality` |
+| | `clear_link_violations` | `POST /api/clear_link_violations` · legacy: `DELETE /api/conflicts/link-violations` | write `dataQuality` |
+| **Review — duplicates** | | | |
+| | `list_duplicates` | `POST /api/list_duplicates` · legacy: `GET /api/duplicates` | read `dataQuality` |
+| | `merge_duplicate` | `POST /api/merge_duplicate` · legacy: `POST /api/duplicates/:id/merge` | write `dataQuality` — and `knowledge: write` in the pair's space |
+| | `dismiss_duplicate` | `POST /api/dismiss_duplicate` · legacy: `POST /api/duplicates/:id/dismiss` | write `dataQuality` |
+| | `reopen_duplicate` | `POST /api/reopen_duplicate` · legacy: `POST /api/duplicates/:id/reopen` | write `dataQuality` |
+| **Review — contradictions** | | | |
+| | `list_contradictions` | `POST /api/list_contradictions` · legacy: `GET /api/contradictions` | read `dataQuality` |
+| | `scan_contradictions` | `POST /api/scan_contradictions` · legacy: `POST /api/contradictions/scan` | write `dataQuality` |
+| | `resolve_contradiction` | `POST /api/resolve_contradiction` · legacy: `POST /api/contradictions/:id/resolve` | write `dataQuality` — and `knowledge: write` in the pair's space |
+| | `dismiss_contradiction` | `POST /api/dismiss_contradiction` · legacy: `POST /api/contradictions/:id/dismiss` | write `dataQuality` — and `knowledge: write` to undo an unfinished resolve's edge and mark |
+| | `reopen_contradiction` | `POST /api/reopen_contradiction` · legacy: `POST /api/contradictions/:id/reopen` | write `dataQuality` — and `knowledge: write` to undo an unfinished resolve's edge and mark |
 | **Tools — one shape only** | | | |
 | | `delete_space_data` | `POST /api/delete_space_data` | space-admin · both doors — space-admin of the named space |
 | | `filter` | `POST /api/filter` | read · both doors |

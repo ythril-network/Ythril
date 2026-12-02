@@ -21,6 +21,15 @@ Named volumes persist across upgrades. The server applies any pending MongoDB in
 
 **Breaking changes**, when they occur, will be listed in `CHANGELOG.md` with migration steps.
 
+**After upgrading, a review act asks the write right of what it changes, and some review answers change.** Resolving a
+contradiction and merging a duplicate need `knowledge: write`, resolving a file conflict (one or in bulk, every action)
+`files: write`, in the record's space, beside `dataQuality: write`; dismissing or reopening a contradiction an unfinished
+resolve claimed needs `knowledge: write` too. Without it the answer is `404`, as for a record the token cannot see, and
+nothing changes ([Contradictions API](14-duplicates-and-webhooks.md#contradictions-api),
+[Conflicts API](10-mfa-and-conflicts.md#resolve-a-conflict)). The duplicate and contradiction lists answer `403` for a named
+`space` the token cannot read, as the conflict list did. A body these routes refuse names its field first
+(`ids: ids must be a non-empty array`): a client matching the old sentence matches the part after the field name.
+
 **After upgrading, an embedder that cannot be reached no longer ends embed jobs `failed`, so an alert on failed jobs does not see an outage.** A job whose embed call could not reach its HTTP endpoint (connection refused or reset, no route, the name not resolving, a timeout) now keeps its attempts and waits with back-off (`pending`, `transientFailures` rising, `lastError` beginning `Could not reach embedding endpoint`), and the worker pauses between jobs until the embedder answers. A wrong hostname waits the same way. Alert on `ythril_embed_jobs_handed_back_total` (or a `pending` count that does not drain while `transientFailures` climbs) as well as on `ythril_embed_jobs_failed_total` and `failed`. Jobs that failed in an earlier outage are re-queued once by the first start of this version, as they were. No action; nothing is stored differently, and a peer's version does not matter.
 
 **After upgrading, a file whose analysis finds the embedder unavailable reads `processing` while it waits, where it read `failed`.** An integrator that polls a file's `embeddingStatus` and acts on `failed` sees no `failed` during an embedder outage: the file stays `processing` until the embedder answers and the file is analysed again, with no attempt spent. A run handed back again and again past a small limit takes the failure path and spends its attempts, so such a file can still end `failed` (see [When the embedder is unavailable](05b-media-embedding.md#when-the-embedder-is-unavailable)). An alert on failed media jobs or on `ythril_media_jobs_failed_total` stays quiet for it; alert on `ythril_media_embedder_probes_total{outcome="unavailable"}` as well. Each instance decides for its own files, so a peer's version does not matter; on an instance still below this release such a file still ends `failed`, and `retry_embed_media` brings it back.
