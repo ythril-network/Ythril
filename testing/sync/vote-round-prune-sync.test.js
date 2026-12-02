@@ -80,19 +80,29 @@ describe('Expired vote rounds are pruned during sync', () => {
       openedAt: new Date().toISOString(), concluded, votes: [],
     });
 
-    // Inject three rounds directly into A's pendingRounds and reload.
-    patch('ythril-a', networkId,
-      `n.pendingRounds=n.pendingRounds||[];` +
-      `n.pendingRounds.push(${JSON.stringify(mk('drop-concluded-expired', true, pastDeadline))});` +
-      `n.pendingRounds.push(${JSON.stringify(mk('keep-concluded-future', true, futureDeadline))});` +
-      `n.pendingRounds.push(${JSON.stringify(mk('keep-open-expired', false, pastDeadline))});`);
-    await reloadConfig(INSTANCES.a, tokenA);
+    const rounds = [
+      mk('drop-concluded-expired', true, pastDeadline),
+      mk('keep-concluded-future', true, futureDeadline),
+      mk('keep-open-expired', false, pastDeadline),
+    ];
 
     // Each injected round landed: it is still held, or it is already in the record of how rounds ended. An EXPIRED round may be
     // pruned before this read by a cycle the test did not run - A's own scheduled sync, or the expiry job's tick a minute (Q-484);
     // a record is written only when a held round is pruned, so it proves the round landed as well as presence would. The
     // concluded-future round cannot be pruned yet, so it must be held.
     const landed = (id) => roundIds('ythril-a', networkId).has(id) || outcomesOf('ythril-a', networkId)[id] !== undefined;
+
+    // Inject the rounds directly into A's pendingRounds and reload, again for any that did not land. The file is edited from
+    // outside while A's own scheduled sync can write it, so a save of A's in-memory config can land between the edit and the
+    // reload and take the edit away (Full run 46849097954: the concluded+expired round never landed). Three tries, each adding
+    // only the rounds still missing, so no round is held twice.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const missing = rounds.filter(r => !landed(r.roundId));
+      if (missing.length === 0) break;
+      patch('ythril-a', networkId,
+        `n.pendingRounds=n.pendingRounds||[];` + missing.map(r => `n.pendingRounds.push(${JSON.stringify(r)});`).join(''));
+      await reloadConfig(INSTANCES.a, tokenA);
+    }
     assert.ok(landed('drop-concluded-expired'), 'setup: the concluded+expired round never landed in A\'s config');
     assert.ok(roundIds('ythril-a', networkId).has('keep-concluded-future'), 'setup: the concluded-future round is not held');
     assert.ok(landed('keep-open-expired'), 'setup: the open+expired round never landed in A\'s config');
