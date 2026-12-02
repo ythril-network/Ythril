@@ -207,6 +207,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Build:** the build stops with one line naming the package and `run npm ci` when the install differs from package-lock.json or lacks a package the build needs, instead of failing with misleading type errors.
 - **Repository:** the contributor licence agreement, its signing workflow and the pull-request template are removed, and a standalone test fails if a guide, agreement or template for outside code returns.
 - **Media:** `ffmpeg` uses at most the container's CPUs (16 threads) and decodes audio once; a file it cannot decode fails its attempt instead of completing as one guessed segment.
+- **Image:** the image no longer carries `onnxruntime-web`, the browser build of the ONNX runtime, which the server never loaded. Measured on the same tree, the size `docker image inspect` reports falls from 959.6 MB to 939.1 MB (20.5 MB), and `/app/node_modules` from 658 MiB to 567 MiB on disk (the directory was 92 MiB); embedding, reranking and media are unchanged.
 
 ### Fixed
 

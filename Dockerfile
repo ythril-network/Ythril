@@ -105,6 +105,13 @@ COPY server/package.json ./server/
 ENV ONNXRUNTIME_NODE_INSTALL_CUDA=skip
 RUN npm ci --workspace=server --workspace=schema --omit=dev
 
+# `onnxruntime-web` is the BROWSER build of the ONNX runtime (about 92 MB), installed because `@huggingface/transformers` lists it as a
+# dependency. The server runs that library's Node build, which resolves `onnxruntime-web` to an ignored stub
+# (`node_modules/@huggingface/transformers/dist/transformers.node.mjs`), so nothing here ever loads it. Removed by name wherever npm put it, AFTER the
+# install (a later `npm ci` would bring it back), so neither the `production` stage's `COPY --from=prod-deps` nor `model-warm` carries it. Held by
+# `testing/standalone/the-image-ships-no-browser-onnx-runtime.test.js` and by the CI step that asks the built image.
+RUN find /app -type d -name onnxruntime-web -prune -exec rm -rf {} +
+
 # ── Stage 1c: Warm the embedding model, in a stage of its own ─────────────────
 #
 # ## Why the largest layer in the image had to stop living in the production stage

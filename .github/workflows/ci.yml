@@ -480,6 +480,15 @@ jobs:
             --output type=docker,dest=ythril-test-image.tar \
             -t ythril-test:latest -f Dockerfile .
 
+      - name: Verify the test image ships no browser ONNX runtime
+        # The effect of the `prod-deps` prune, asked of the BUILT image: `onnxruntime-web` (about 92 MB, never loaded by the server) is absent.
+        # `testing/standalone/the-image-ships-no-browser-onnx-runtime.test.js` holds the instruction without Docker and this step's presence.
+        # The archive is loaded here only to run it; the stack jobs load it again from the upload.
+        run: |
+          set -euo pipefail
+          docker load -i ythril-test-image.tar
+          docker run --rm --entrypoint sh ythril-test:latest -c "test ! -d /app/node_modules/onnxruntime-web"
+
       - name: Upload the test image
         # The Ythril test image only. It carries NOTICE and LICENSE exactly as the published image does (the same
         # Dockerfile), which is why it may be a download of a public repository. NO sidecar image and NO database
