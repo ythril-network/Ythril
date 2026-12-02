@@ -194,7 +194,8 @@ describe('the tier is BOUNDED — each refusal, and nothing written', () => {
     const unrestricted = (await mint({ name: `sa-unrestricted-${RUN}` })).token.id;
     const r = await patch(INSTANCES.a, spaceAdmin, `/api/tokens/${unrestricted}`, { name: 'nope' });
     assert.equal(r.status, 403, `edited an unrestricted token: ${JSON.stringify(r.body)}`);
-    assert.match(r.body.error, /unrestricted/i);
+    // The refusal names why in words a reader acts on (Q-1015 reworded it from "unrestricted").
+    assert.match(r.body.error, /reaches every space/i);
   });
 });
 
