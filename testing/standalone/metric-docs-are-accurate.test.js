@@ -28,6 +28,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { metricSourceText } from './_metric-sources.mjs';
+import { readTrackedSources } from './_sources.mjs';
+import { stripComments } from './_strip-comments.mjs';
 
 const ROOT = process.cwd();
 // The registry's text plus every module under server/src/metrics that declares a metric.
@@ -132,5 +134,38 @@ describe("every metric row says what the code's help says", () => {
       + 'edited in the same commit as the behaviour; a row that has fallen behind it is describing an older '
       + `release:\n\n  ${offenders.join('\n\n  ')}\n\n`
       + 'Either bring the row up to date, or add it to BY_REFERENCE **naming the row that carries the concept**.');
+  });
+});
+
+/**
+ * A gauge the code only counts up and down is a number in flight, and the help and the row say so (Q-273, finding 11).
+ *
+ * `ythril_embedding_queue_depth` was described as "Pending embedding operations" in its help and in the setup guide's table. The code moves it
+ * with `inc()` on entering `embed()` and `dec()` in its `finally`: it counts the embed CALLS that are running, a request waiting its turn
+ * at the inference process or retrying a refusal included, and never reads the jobs collection. A backlog of embed jobs (`list_embed_jobs`)
+ * is not in it, so an alert on "pending" read zero through a bulk import that held thousands of jobs, and non-zero for one slow call.
+ *
+ * Derived: the sites that move the gauge are read from `server/src`; when every one is `inc()` or `dec()` (none `set()`, as a stored count
+ * would be) the gauge is a count of work in progress, and its help and its docs row must say "in flight" and may not say "pending".
+ */
+describe('a gauge that is only counted up and down says it counts work in flight', () => {
+  const NAME = 'ythril_embedding_queue_depth';
+  const sources = readTrackedSources('server/src', { ext: ['.ts'], floor: 100 }).filter(f => !f.file.startsWith('server/src/rdf/star/'));
+  const moves = sources.flatMap(f => [...stripComments(f.text).matchAll(/\bembeddingQueueDepth\.(\w+)\(/g)].map(m => ({ file: f.file, call: m[1] })));
+
+  it('is moved by inc and dec alone, in the one function that embeds', () => {
+    assert.ok(moves.length >= 2, 'no site moves the gauge: the export was renamed, so read the registry again');
+    assert.deepEqual([...new Set(moves.map(m => m.call))].sort(), ['dec', 'inc'], 'the gauge is now set or reset by something: it may count a stored backlog, so the help is another question');
+    assert.deepEqual([...new Set(moves.map(m => m.file))], ['server/src/brain/embedding.ts']);
+  });
+
+  it('its help and its docs row say in flight, and neither says pending', () => {
+    const help = registryHelp().get(NAME);
+    const row = rowOf(NAME);
+    assert.ok(help && row, `${NAME} is missing from the registry or the docs`);
+    for (const [where, text] of [['help', help], ['docs row', row]]) {
+      assert.match(text, /in flight/i, `the ${where} does not say the gauge counts calls in flight: ${text}`);
+      assert.doesNotMatch(text, /pending/i, `the ${where} calls the gauge pending, which is a job state the gauge never reads: ${text}`);
+    }
   });
 });
