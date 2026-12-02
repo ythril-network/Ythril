@@ -123,7 +123,9 @@ export async function writeSpaceMeta(input: SpaceMetaWriteInput): Promise<SpaceM
   // A save that carries `convertRecords` starts the Convert act's mass rewrite, so it pays the act's price (`schemaConvertPrice`, the one
   // function): after every other refusal and before anything is written.
   // Q-1002: a save whose planner added unit stamps pays it through `unitStampPrice`, which names the records it would rewrite (one heavy call, never two).
-  const priced = (plan.unitStamps?.length ?? 0) > 0 ? await unitStampPrice({ rights: caller.rights, rateKey: input.rateKey }, plan)
+  // The planner sets `unitStamps` only when it added one, so the key alone decides, as `convertRecords` does (the heavy-door derivation reads
+  // the price of a save by the key its condition names).
+  const priced = plan.unitStamps !== undefined ? await unitStampPrice({ rights: caller.rights, rateKey: input.rateKey }, plan)
     : plan.convertRecords === undefined ? null : schemaConvertPrice(spaceId, { rights: caller.rights, rateKey: input.rateKey });
   if (priced) return { kind: 'refused', status: priced.status, body: priced.body as SpaceMetaWriteRefused['body'] };
   // Room for the schema the write would store (Q-981): the size bound and the storage quota, before anything is written. Asked of the
