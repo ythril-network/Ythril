@@ -38,6 +38,7 @@ import { spaceCollection } from '../db/space-collection.js';
 import { COLLECTION_SUFFIX, KNOWLEDGE_TYPES, type KnowledgeType } from '../config/types-knowledge.js';
 import { TYPE_FIELD } from '../brain/ttl.js';
 import { listOrderIndexName } from '../brain/list-sort.js';
+import { throwIfStoreSide } from '../brain/store-failure.js';
 import { RECORD_TYPE_OF } from '../sync/replicated-families.js';
 import { SchemaIndexBuilding } from '../util/errors.js';
 import { isSchemaFingerprint, SCHEMA_FINGERPRINT_FIELD } from './schema-stamp.js';
@@ -276,6 +277,7 @@ export async function recordTypeNamesIn(spaceId: string, collection: StampedColl
     // The listing is read once per pass and the background index pass builds the compound and then DROPS `type_1` while the pass runs: the
     // hinted index can be gone by the time of this read. The read is correct without the hint (the stamp reads, not this one, are the ones
     // that must never scan), so a vanished hint is answered unhinted, under the deadline still left; any other failure is thrown as before.
+    throwIfStoreSide(err);   // the store's own failure (a stepdown, a timeout) is the door's to answer, before any wording is read
     if (index === undefined || !/hint provided does not correspond to an existing index/i.test(err instanceof Error ? err.message : String(err))) throw err;
     return read(undefined);
   }
