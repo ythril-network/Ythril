@@ -53,7 +53,7 @@ export async function checkViewSparql(raw: unknown): Promise<{ query: string } |
   const checked = await checkSparqlAlgebra(query);
   if ('refusal' in checked) {
     // An Update is no query: the parser of queries refuses it, and it is answered as what it is, not as a broken text.
-    if (/^\s*(?:(?:PREFIX|BASE)\b[^{]*?)*\b(?:INSERT|DELETE|LOAD|CLEAR|CREATE|DROP|COPY|MOVE|ADD|WITH)\b/i.test(stripComments(query))) {
+    if (UPDATE_KEYWORDS.has(firstKeywordAfterPrologue(query) ?? '')) {
       return { problem: 'sparqlNotConstruct', message: 'A view is defined by a SPARQL CONSTRUCT; this is an Update, which writes and defines no statements' };
     }
     const at = checked.refusal.line !== undefined ? ` (line ${checked.refusal.line}${checked.refusal.column !== undefined ? `, column ${checked.refusal.column}` : ''})` : '';
@@ -66,8 +66,54 @@ export async function checkViewSparql(raw: unknown): Promise<{ query: string } |
   return { query };
 }
 
-/** A query's text without its comments, for telling an Update from a broken query by its first keyword. */
-const stripComments = (text: string): string => text.replace(/#[^\n\r]*/g, ' ');
+/** The keywords an Update operation starts with (SPARQL 1.1 Update §3): the parser of queries refuses each. */
+const UPDATE_KEYWORDS: ReadonlySet<string> = new Set(['INSERT', 'DELETE', 'LOAD', 'CLEAR', 'CREATE', 'DROP', 'COPY', 'MOVE', 'ADD', 'WITH']);
+
+/**
+ * The first keyword of a SPARQL text after its prologue, upper-cased, or `undefined` when a declaration is cut off. It prevents a refused
+ * text from stalling the server: one forward pass, each character read once, so the time is linear in the text whatever it holds (a
+ * backtracking pattern here took 142 s for 40 bare `PREFIX ` tokens; Q-1016). The prologue is SPARQL 1.1 §19.8's: `BASE <iri>` and
+ * `PREFIX name: <iri>`, in any case and number, with whitespace and `#` comments to the line's end between them. An IRIREF holds no `>`,
+ * so the first `>` ends it.
+ */
+export function firstKeywordAfterPrologue(text: string): string | undefined {
+  const n = text.length;
+  let i = 0;
+  const skipSpaceAndComments = (): void => {
+    for (;;) {
+      while (i < n && /\s/.test(text[i]!)) i++;
+      if (text[i] !== '#') return;
+      while (i < n && text[i] !== '\n' && text[i] !== '\r') i++;
+    }
+  };
+  const word = (): string => {
+    const start = i;
+    while (i < n && /[A-Za-z]/.test(text[i]!)) i++;
+    return text.slice(start, i).toUpperCase();
+  };
+  const iri = (): boolean => {
+    if (text[i] !== '<') return false;
+    const end = text.indexOf('>', i);
+    if (end < 0) return false;
+    i = end + 1;
+    return true;
+  };
+  for (;;) {
+    skipSpaceAndComments();
+    const keyword = word();
+    if (keyword === 'BASE') {
+      skipSpaceAndComments();
+      if (!iri()) return undefined;
+    } else if (keyword === 'PREFIX') {
+      skipSpaceAndComments();
+      while (i < n && text[i] !== '<' && !/\s/.test(text[i]!)) i++;
+      skipSpaceAndComments();
+      if (!iri()) return undefined;
+    } else {
+      return keyword;
+    }
+  }
+}
 
 /**
  * The status of a stored view's query that no door can run: the view is in a state the request did not make, as `view_is_construct` is.

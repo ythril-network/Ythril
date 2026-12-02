@@ -7,7 +7,7 @@
  * token), so a few hundred bytes from any token able to save a view stalled every request and every sync. Its answers stay as they
  * were: an Update after any prologue is `sparqlNotConstruct`, a broken text is `sparqlInvalid`.
  */
-import { describe, it } from 'node:test';
+import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
 
 const { checkViewSparql } = await import('../../server/dist/rdf/view-construct.js');
@@ -22,6 +22,10 @@ async function timed(query) {
 }
 
 describe('a view query the parser refuses is judged in time linear in its text', () => {
+  // The parser builds itself on its first call (about 0.4 s in the runner), whatever the text: one call with an unrelated text first,
+  // so the bound measures what the judged text costs and not the start-up.
+  before(async () => { await checkViewSparql({ query: 'SELECT * WHERE {' }); });
+
   it("40 bare `PREFIX ` tokens are judged a broken text in under 50 ms", async () => {
     const { answer, ms } = await timed('PREFIX '.repeat(40));
     assert.equal(answer.problem, 'sparqlInvalid', JSON.stringify(answer));
