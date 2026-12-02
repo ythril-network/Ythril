@@ -79,7 +79,7 @@ Maintenance has two halves, and `active` is either of them:
 
 While `active`, every request to `/api` and `/mcp`, and every write, answers `503` with `{ "error": "System is in maintenance mode. Please try again later.", "maintenance": true }`,
 reads included, except `/health`, `/ready`, `/metrics`, the `/api/admin/*` routes and **any request made with an instance-admin
-token**, which passes on every path: the danger tab, the Networks owed list and MCP keep working for the one caller who can act on
+token**, which passes on every path: the Danger Zone tab, the Networks owed list and MCP keep working for the one caller who can act on
 a restore. **The web client itself still loads for anyone**: a `GET` or `HEAD` outside `/api` and `/mcp` (the page, its bundle,
 a client route) passes, because it holds no data and an administrator's browser asks for the page without a token. What the page
 then shows it reads through `/api`, which stays held for everyone but an instance admin.

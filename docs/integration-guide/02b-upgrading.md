@@ -502,7 +502,7 @@ recall on it answers empty until it is ready. Nothing is lost; the records are u
 **Let every restore and migrate end before rolling back to a 5.x build.** A 5.x build does not know the `restore` and `migrate`
 kinds: an entry of either left in `pendingSpaceActs` is never finished there, and its space stays marked as owing an act for as
 long as that build runs; the set's record (`spaceActSets`) is ignored. Roll back only when `GET /api/admin/data/restore` and `GET /api/admin/data/migrate` answer a `state`
-other than `running` (or `null`) and the danger tab shows no act standing. Abandon a restore that cannot finish first.
+other than `running` (or `null`) and the Danger Zone tab shows no act standing. Abandon a restore that cannot finish first.
 
 **A build from before the version mark ignores `versionMarks` in `config.json` and keeps it.** Rolling back loses nothing and
 needs no edit: the older build stamps versions as it always did, with no protection after a restore onto an empty database or a
