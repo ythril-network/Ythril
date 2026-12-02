@@ -121,7 +121,8 @@ describe('a tab and a switch the docs name are the words the dialog shows', () =
     const bad = [];
     for (const m of text.matchAll(/\*\*([^*`\n]*)\*\*/g)) {
       const phrase = m[1].trim();
-      if (/suppress/i.test(phrase) && /embedding/i.test(phrase) && !strings.has(phrase)) bad.push({ index: m.index, said: phrase });
+      // A one-word phrase is the field's name (`**suppressEmbeddings**`), not a label the dialog shows.
+      if (/\s/.test(phrase) && /suppress/i.test(phrase) && /embedding/i.test(phrase) && !strings.has(phrase)) bad.push({ index: m.index, said: phrase });
     }
     return bad;
   }
@@ -147,6 +148,6 @@ describe('a tab and a switch the docs name are the words the dialog shows', () =
     assert.equal(wrongTabWords('Open the **Danger** tab, then the Danger tab and the Danger zone.', tabLabels).length, 3);
     assert.equal(wrongTabWords('Open the Danger Zone tab; the danger zone is generic English.', tabLabels).length, 0);
     assert.equal(wrongSwitchWords('after turning **Suppress embeddings** off').length, 1);
-    assert.equal(wrongSwitchWords(`after turning **${dict['spaces.dangerZone.embeddingsSuppress']}** off; **\`suppressEmbeddings\`** is the field`).length, 0);
+    assert.equal(wrongSwitchWords(`after turning **${dict['spaces.dangerZone.embeddingsSuppress']}** off; **\`suppressEmbeddings\`** and **suppressEmbeddings** are the field`).length, 0);
   });
 });
