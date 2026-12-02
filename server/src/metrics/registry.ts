@@ -741,7 +741,7 @@ export const embeddingDurationSeconds = new Histogram({
 
 export const embeddingQueueDepth = new Gauge({
   name: 'ythril_embedding_queue_depth',
-  help: 'Number of pending embedding operations',
+  help: 'Number of embedding calls in flight, one per text being embedded; a call waiting its turn at the inference process or retrying a refusal is still in flight, and embed jobs waiting in the queue are not counted',
   registers: [register],
 });
 
