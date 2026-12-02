@@ -13,14 +13,17 @@
  * ## The rule
  *
  * Every file whose name starts `a-companion-key-is-refused-alike-on-every-door` and ends `-db.test.js` calls `refusalShard` once, with
- * a shard that exists; every shard is called by exactly one file; and the cases of those shards are, as a set and with no title twice, every
+ * a shard that exists, and declares in full what runs it (the hooks and the one loop over every group and every case, with nothing else reading
+ * the groups or the cases): the counts below come from `refusalCases`, so a file that registered a slice of its shard would pass them;
+ * every shard is called by exactly one file; and the cases of those shards are, as a set and with no title twice, every
  * builder door times every mode times (each bad write, and the valid companions), plus the schema dry run and the push per mode and bad
  * write. The expected set is written out here from the builder list, not taken from `refusalCases`. Every door the door table names as a
  * request builder is one of those builders.
  *
  * ## Seen red
  *
- * On the layout before the cut (one file, no shard call): "runs no shard", and no file for `rest` or `mcp`.
+ * On the layout before the cut (one file, no shard call): "runs no shard", and no file for `rest` or `mcp`. On the gate that read only the call
+ * (bundle-392 final review, N11): a file looping `shard.groups.slice(0, 1)` passed.
  *
  * Run: node --test testing/standalone/a-companion-key-refusal-shards-run-every-door-once.test.js
  */
@@ -54,6 +57,25 @@ function expectedTitles(builders) {
 }
 
 /**
+ * What a shard file must declare itself (see the header of `_companion-key-refusal-run.mjs`): the hooks, and the one loop that registers every group and every
+ * case of the shard and runs each one's own `run`. The counts above come from `refusalCases`, not from what a file registers, so a file that
+ * calls its shard and then registers a slice of it, or none, or a case that runs nothing, would pass without this. Each pattern is built fresh per use.
+ */
+function declarationProblems(f) {
+  const source = stripComments(f.source);
+  const wrong = [];
+  const once = (re) => (source.match(new RegExp(re, 'g')) ?? []).length === 1;
+  if (!/const shard = await refusalShard\(/.test(source)) wrong.push('the call as `const shard = await refusalShard(...)`');
+  if (!once('before\\(shard\\.before\\)')) wrong.push('`before(shard.before)` once');
+  if (!once('after\\(shard\\.after\\)')) wrong.push('`after(shard.after)` once');
+  const loop = /for \(const g of shard\.groups\) \{\s*describe\(g\.title, \{ skip: shard\.skip \}, \(\) => \{ for \(const c of g\.cases\) it\(c\.title, c\.run\); \}\);\s*\}/;
+  if (!loop.test(source)) wrong.push('the loop `for (const g of shard.groups) { describe(g.title, { skip: shard.skip }, () => { for (const c of g.cases) it(c.title, c.run); }); }` whole');
+  // Nothing else may read the groups or the cases: a slice, a filter, a length set or a break before the loop is a part of the shard left out.
+  if (!once('shard\\.groups') || !once('g\\.cases') || /\b(break|continue|return)\b/.test(source)) wrong.push('no other use of `shard.groups` or `g.cases`, and no break, continue or return');
+  return wrong.map(w => `${f.path}: does not run every group and case: it must declare ${w}`);
+}
+
+/**
  * What is wrong with a set of family files, as sentences. `files` is `[{ path, source }]`; `builders` the builder names; `tableDoors` the
  * door table; `shards` the shard table.
  */
@@ -64,6 +86,7 @@ function shardProblems({ files, builders = BUILDER_NAMES, tableDoors = DOORS, sh
     const calls = [...stripComments(f.source).matchAll(/refusalShard\(\s*'([^']+)'/g)].map(m => m[1]);
     if (calls.length === 0) problems.push(`${f.path}: runs no shard (no refusalShard call)`);
     if (calls.length > 1) problems.push(`${f.path}: calls refusalShard ${calls.length} times`);
+    if (calls.length > 0) problems.push(...declarationProblems(f));
     for (const shard of calls) {
       if (!Object.hasOwn(shards, shard)) { problems.push(`${f.path}: shard '${shard}' does not exist`); continue; }
       callsOf.set(shard, [...(callsOf.get(shard) ?? []), f.path]);

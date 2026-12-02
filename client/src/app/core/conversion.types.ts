@@ -82,14 +82,20 @@ export interface ConvertStartAnswer { state: 'started'; toFp: string; types: Con
 
 export type ConvertNoticeState = 'started' | 'after_vote' | 'nothing' | 'not_started';
 
-/** What became of the run a save that carried `convertRecords` asked for (`convert` on the save's answer). `error` says why a run was not started. */
-/** Q-1002: one unit stamp a save added (a changed usual unit), with the records it keeps on the instance that answered. */
-export interface UnitStampNotice {
-  kind: TypedKind; type: string; property: string; from: string; to: string; records: number; counted: 'all' | 'at_least';
-  /** Q5: when the new declaration has bounds, the records whose stored value is out of them once read in `to`; absent when none counted any. */
-  outOfBounds?: { records: number; counted: 'all' | 'at_least' };
-}
+/**
+ * A count the server answered: a number, or `unknown` with no number when the count was cut or failed (bundle-392 E1f: never "at least 0"). The page says
+ * "could not count" for it, and never reads it as none.
+ */
+export type RecordCount = { records: number; counted: 'all' | 'at_least' } | { counted: 'unknown' };
 
+/** Q-1002: one unit stamp a save added (a changed usual unit), with the records it keeps on the instance that answered. */
+export type UnitStampNotice = {
+  kind: TypedKind; type: string; property: string; from: string; to: string;
+  /** Q5: when the new declaration has bounds, the records whose stored value is out of them once read in `to`; absent when none counted any. */
+  outOfBounds?: RecordCount;
+} & RecordCount;
+
+/** What became of the run a save that carried `convertRecords` asked for (`convert` on the save's answer). `error` says why a run was not started. */
 export interface ConvertRunNotice { state: ConvertNoticeState; types: ConvertTypeRef[]; toFp?: string; error?: string; unitStamps?: UnitStampNotice[] }
 
 /** The part of a save's answer (200, or 202 `vote_pending`) the conversion reads. */

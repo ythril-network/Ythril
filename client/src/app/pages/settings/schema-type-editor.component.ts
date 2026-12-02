@@ -403,6 +403,9 @@ export interface LayerMark {
             <tr class="prop-expand-row" (click)="$event.stopPropagation()">
               <td colspan="5" style="padding:0;">
                 <div class="pdet">
+                  <!-- The card has an accent bar down its left edge and no padding of its own: the full-width fields sit in the padded wrapper the card's
+                       other full-width block uses, so no line starts against the bar (drive, D4). -->
+                  <div class="pdet-full" style="padding-top:14px; padding-bottom:0;">
                   <!-- WHAT THE PROPERTY MEANS (F-24). The type says a value is a number; this says it
                        is the retry BUDGET rather than the retry count. Full width above the grid
                        because it is a sentence, not a field. -->
@@ -414,6 +417,7 @@ export interface LayerMark {
                   <!-- WHAT A VALUE CARRIES (Q-1005): the first field of the card. -->
                   <app-schema-carries-field [entry]="p" [typeName]="typeName()" [countHolding]="countHolding()" [layerUnit]="layerUnitOf(p.key)"
                     [stamp]="stampOf(p.key)" />
+                  </div>
                   <div class="pdet-fields">
                     <div class="field" style="margin:0;">
                       <label>{{ 'spaces.schema.propDetail.type' | transloco }}</label>

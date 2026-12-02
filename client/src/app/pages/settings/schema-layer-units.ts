@@ -41,3 +41,15 @@ export function layerUnitsOf(view: SchemaLayersView | null): Record<string, Reco
   }
   return Object.fromEntries([...byType].map(([key, units]) => [key, Object.fromEntries(units)]));
 }
+
+/**
+ * Does a layer fix the usual unit of this property? The question the conversion dialog asks before it counts the records a unit change stamps: a
+ * property a layer fixes is stamped by nothing, so its records are not counted as rewritten.
+ */
+export function layerFixesUnit(view: SchemaLayersView | null): (kind: string, type: string, property: string) => boolean {
+  const all = layerUnitsOf(view);
+  return (kind, type, property) => {
+    const key = `${kind}|${type}`;
+    return Object.hasOwn(all, key) && Object.hasOwn(all[key]!, property);
+  };
+}

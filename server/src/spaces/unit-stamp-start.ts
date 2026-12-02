@@ -24,6 +24,15 @@ import { markUnitStampsOwed, clearOwedUnitStamps } from './owed-unit-stamps.js';
 import { startSchemaConvertInTurn } from '../sync/governance.js';
 import { log, peerText } from '../util/log.js';
 
+/**
+ * A failure as these warn lines say it: its code when it has one, then its text, both through the bounded renderer. The code names the failure a message
+ * alone leaves to guess at (lens sweep A, S-A4).
+ */
+const failureText = (err: unknown): string => {
+  const code = (err as { code?: unknown } | null)?.code;
+  return `${typeof code === 'string' ? `${peerText(code)}: ` : ''}${peerText(err)}`;
+};
+
 /** A meta as a step reads it: library `$ref`s inlined (`resolved-for-steps.ts`); an absent meta stays absent. */
 const resolved = (meta: SpaceMeta | undefined): ConversionMeta | undefined => (meta === undefined ? undefined : resolvedForSteps(meta));
 
@@ -56,11 +65,11 @@ async function startMarkedOwed(
     await markUnitStampsOwed(spaceId, { steps, types, ...(before ? { before } : {}) });
   } catch (err) {
     // The mark could not be written (the store is not answering): the start still goes, and fails or lands as the store answers.
-    log.warn(`the unit stamps of '${peerText(spaceId)}' could not be marked owed: ${peerText(err)}`);
+    log.warn(`the unit stamps of '${peerText(spaceId)}' could not be marked owed: ${failureText(err)}`);
   }
   const out = await startSchemaConvertInTurn({ spaceId, types, steps, source: { kind: 'write' }, ...(before ? { before } : {}) });
   if (!out.ok) return;
-  await clearOwedUnitStamps(spaceId, steps).catch(err => log.warn(`the owed mark of the unit stamps of '${peerText(spaceId)}' was not cleared: ${peerText(err)}`));
+  await clearOwedUnitStamps(spaceId, steps).catch(err => log.warn(`the owed mark of the unit stamps of '${peerText(spaceId)}' was not cleared: ${failureText(err)}`));
 }
 
 let registered = false;
@@ -71,7 +80,7 @@ export function followMetaChangesWithUnitStamps(): void {
   registered = true;
   onSpaceMetaChanged((spaceId, before, after) => {
     try { startUnitStampsOfChange(spaceId, before, after); } catch (err) {
-      log.warn(`unit stamps after a meta change of '${peerText(spaceId)}' were not started: ${peerText(err)}`);
+      log.warn(`unit stamps after a meta change of '${peerText(spaceId)}' were not started: ${failureText(err)}`);
     }
   });
 }
