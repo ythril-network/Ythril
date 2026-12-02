@@ -166,9 +166,10 @@ export function successAnswerKeys(handlerSource) {
     const open = m.index + m[0].lastIndexOf('(');
     take((argumentsOf(src, open, 'res.json')[0] ?? '').trim());
   }
-  // An act's answer, which a door translates (`review/*-acts.ts`): `{ status: 2xx, body: { ... } }`.
-  for (const m of src.matchAll(/\bstatus:\s*(\d{3}),\s*body:\s*/g)) {
-    if (Number(m[1]) >= 400) continue;
+  // An act's answer, which a door translates (`review/*-acts.ts`): `{ status: 2xx, body: { ... } }`, the status written as a number or by
+  // its name in the acts' `HTTP` table (`HTTP.OK`).
+  for (const m of src.matchAll(/\bstatus:\s*(\d{3}|HTTP\.[A-Z_]+),\s*body:\s*/g)) {
+    if (/^\d/.test(m[1]) ? Number(m[1]) >= 400 : !/^HTTP\.(OK|CREATED|ACCEPTED|NO_CONTENT)$/.test(m[1])) continue;
     const at = m.index + m[0].length;
     take(src[at] === '{' ? balancedFrom(src, at, 'an act answer body') : src.slice(at, at + 1));
   }

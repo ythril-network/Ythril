@@ -23,7 +23,7 @@ import { spaceCollection } from '../db/space-collection.js';
 import { pageMemberList } from '../brain/list-page.js';
 import { defaultBudgetChars } from '../brain/result-budget.js';
 import { notFoundSentence } from '../util/errors.js';
-import { type ReviewCaller, type ReviewAnswer, MAX_REVIEW_ID_LENGTH, writerOf } from './review-answer.js';
+import { type ReviewCaller, type ReviewAnswer, MAX_REVIEW_ID_LENGTH, writerOf, HTTP } from './review-answer.js';
 import { refusalOfParse } from '../util/log.js';
 import { unreachableSpaceAnswer } from './conflict-acts.js';
 
@@ -177,7 +177,7 @@ export const ListDuplicatesParams = z.object({
 /** The candidate pairs of every space the token may read the queue of, or of the one it names (`403` when it may not read that one, M4). */
 export async function listDuplicatesAct(caller: ReviewCaller, params: z.input<typeof ListDuplicatesParams>): Promise<ReviewAnswer> {
   const parsed = ListDuplicatesParams.safeParse(params);
-  if (!parsed.success) return { status: 400, body: refusalOfParse(parsed.error) };
+  if (!parsed.success) return { status: HTTP.BAD_REQUEST, body: refusalOfParse(parsed.error) };
   const statusRaw = parsed.data.status;
   const status = statusRaw === 'dismissed' || statusRaw === 'all' ? statusRaw : 'open';
   const spaceFilter = parsed.data.space || undefined;
@@ -201,13 +201,13 @@ export async function listDuplicatesAct(caller: ReviewCaller, params: z.input<ty
     page: { defaultLimit: 100, maxLimit: 500, budgetChars: defaultBudgetChars('rest') },
     ceiling: 5_000,
   });
-  if (!page.ok) return { status: 400, body: { error: page.error } };
+  if (!page.ok) return { status: HTTP.BAD_REQUEST, body: { error: page.error } };
   /** Per space, the contradiction signal for each pair on THIS page — see `contradictionSignalsFor`. */
   const signals = new Map<string, Map<string, ContradictionSignal>>();
   for (const spaceId of new Set(page.rows.map(r => r.spaceId))) {
     signals.set(spaceId, await contradictionSignalsFor(spaceId, page.rows.filter(r => r.spaceId === spaceId)));
   }
-  return { status: 200, body: { duplicates: page.rows.map(c => toRecord(c, signals.get(c.spaceId)?.get(pairKey(c)))), ...page.fields } };
+  return { status: HTTP.OK, body: { duplicates: page.rows.map(c => toRecord(c, signals.get(c.spaceId)?.get(pairKey(c)))), ...page.fields } };
 }
 
 /** The parameters of dismiss, reopen and merge: the candidate's id. */
@@ -219,17 +219,17 @@ export const DuplicateIdParams = z.object({ id: z.string().min(1).max(MAX_REVIEW
  */
 export async function dismissDuplicateAct(caller: ReviewCaller, params: z.input<typeof DuplicateIdParams>): Promise<ReviewAnswer> {
   const parsed = DuplicateIdParams.safeParse(params);
-  if (!parsed.success) return { status: 404, body: { error: NOT_FOUND } };
+  if (!parsed.success) return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
   const { id } = parsed.data;
   const found = await findWhereTokenMay<DupeCandidateDoc>(caller.rights, 'dataQuality', 'write', 'dupeCandidates', id);
-  if (!found) return { status: 404, body: { error: NOT_FOUND } };
+  if (!found) return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
   const { doc, spaceId } = found;
   const dismissedContentHash = await pairContentHash(spaceId, doc.type, doc.aId, doc.bId);
   await col<DupeCandidateDoc>(spaceCollection(spaceId, 'dupeCandidates')).updateOne(
     asFilter<DupeCandidateDoc>({ _id: id }),
     asUpdate<DupeCandidateDoc>({ $set: { status: 'dismissed', dismissedContentHash, updatedAt: new Date().toISOString() } }),
   );
-  return { status: 200, body: { status: 'dismissed' } };
+  return { status: HTTP.OK, body: { status: 'dismissed' } };
 }
 
 /**
@@ -238,15 +238,15 @@ export async function dismissDuplicateAct(caller: ReviewCaller, params: z.input<
  */
 export async function reopenDuplicateAct(caller: ReviewCaller, params: z.input<typeof DuplicateIdParams>): Promise<ReviewAnswer> {
   const parsed = DuplicateIdParams.safeParse(params);
-  if (!parsed.success) return { status: 404, body: { error: NOT_DISMISSED } };
+  if (!parsed.success) return { status: HTTP.NOT_FOUND, body: { error: NOT_DISMISSED } };
   for (const spaceId of spacesWhereTokenMay(caller.rights, 'dataQuality', 'write')) {
     const r = await col<DupeCandidateDoc>(spaceCollection(spaceId, 'dupeCandidates')).updateOne(
       asFilter<DupeCandidateDoc>({ _id: parsed.data.id, status: 'dismissed' }),
       asUpdate<DupeCandidateDoc>({ $set: { status: 'open', updatedAt: new Date().toISOString() } }),
     );
-    if (r.matchedCount > 0) return { status: 200, body: { status: 'open' } };
+    if (r.matchedCount > 0) return { status: HTTP.OK, body: { status: 'open' } };
   }
-  return { status: 404, body: { error: NOT_DISMISSED } };
+  return { status: HTTP.NOT_FOUND, body: { error: NOT_DISMISSED } };
 }
 
 /**
@@ -260,11 +260,11 @@ export async function reopenDuplicateAct(caller: ReviewCaller, params: z.input<t
  */
 export async function mergeDuplicateAct(caller: ReviewCaller, params: z.input<typeof DuplicateIdParams>): Promise<ReviewAnswer> {
   const parsed = DuplicateIdParams.safeParse(params);
-  if (!parsed.success) return { status: 404, body: { error: NOT_FOUND } };
+  if (!parsed.success) return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
   const found = await findWhereTokenMayActOn<DupeCandidateDoc>(caller.rights, 'dataQuality', 'write', 'knowledge', 'write', 'dupeCandidates', parsed.data.id);
-  if (!found) return { status: 404, body: { error: NOT_FOUND } };
+  if (!found) return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
   const { doc, spaceId } = found;
-  if (doc.type !== 'entity') return { status: 400, body: { error: 'Merge is only supported for entity candidates' } };
+  if (doc.type !== 'entity') return { status: HTTP.BAD_REQUEST, body: { error: 'Merge is only supported for entity candidates' } };
 
   const pref = getConfig().spaces.find(s => s.id === spaceId)?.dupeMergeSurvivor ?? 'older';
   const olderId = doc.aSeq <= doc.bSeq ? doc.aId : doc.bId;
@@ -277,13 +277,13 @@ export async function mergeDuplicateAct(caller: ReviewCaller, params: z.input<ty
     const outcome = await mergeEntities(spaceId, survivorId, absorbedId, [], writerOf(caller));
     if (outcome.kind === 'not-found') return { status: outcome.status, body: { error: outcome.error } };
     if (outcome.kind !== 'merged') {
-      return { status: 409, body: { error: 'Property value conflict — resolve manually', ...(outcome.kind === 'unresolved' ? { plan: outcome.plan } : {}) } };
+      return { status: HTTP.CONFLICT, body: { error: 'Property value conflict — resolve manually', ...(outcome.kind === 'unresolved' ? { plan: outcome.plan } : {}) } };
     }
     await col<DupeCandidateDoc>(spaceCollection(spaceId, 'dupeCandidates')).updateOne(
       asFilter<DupeCandidateDoc>({ _id: doc._id }),
       asUpdate<DupeCandidateDoc>({ $set: { status: 'resolved', resolution: 'merged', updatedAt: new Date().toISOString() } }),
     );
-    return { status: 200, body: { status: 'merged', survivorId: outcome.entity._id } };
+    return { status: HTTP.OK, body: { status: 'merged', survivorId: outcome.entity._id } };
   } catch (err) {
     const refusal = mergeRefusal(err);
     if (refusal) return { status: refusal.status, body: refusal.body };
@@ -301,18 +301,18 @@ export const ScanDuplicatesParams = z.object({ space: z.string().max(MAX_REVIEW_
  */
 export async function scanDuplicatesAct(caller: ReviewCaller, params: z.input<typeof ScanDuplicatesParams>): Promise<ReviewAnswer> {
   const parsed = ScanDuplicatesParams.safeParse(params);
-  if (!parsed.success) return { status: 400, body: refusalOfParse(parsed.error) };
+  if (!parsed.success) return { status: HTTP.BAD_REQUEST, body: refusalOfParse(parsed.error) };
   const spaceFilter = parsed.data.space || undefined;
   const allowed = new Set(spacesWhereTokenMay(caller.rights, 'dataQuality', 'write'));
   const targets = configuredSpaces()
     .filter(s => allowed.has(s.id) && (!spaceFilter || s.id === spaceFilter))
     .map(s => s.id);
-  if (spaceFilter && targets.length === 0) return { status: 404, body: { error: notFoundSentence('Space', spaceFilter, { after: ' or not accessible' }) } };
+  if (spaceFilter && targets.length === 0) return { status: HTTP.NOT_FOUND, body: { error: notFoundSentence('Space', spaceFilter, { after: ' or not accessible' }) } };
   const { results, failedSpaces } = await scanSpacesInRequest(SCAN_STEP, targets, (spaceId) => scanSpace(spaceId, { reset: true }));
   const scanned = results.reduce((n, r) => n + r.scanned, 0);
   const pairs = results.reduce((n, r) => n + r.pairs, 0);
   // The types whose neighbour search ran over an index that was not ready, in the spaces the scan covered: `targets` is already the
   // token's own reach.
   const indexHeld = results.flatMap(r => r.indexHeld.map(h => ({ spaceId: r.spaceId, type: h.type })));
-  return { status: 200, body: { scannedSpaces: results.length, scanned, pairs, indexHeld, failedSpaces } };
+  return { status: HTTP.OK, body: { scannedSpaces: results.length, scanned, pairs, indexHeld, failedSpaces } };
 }
