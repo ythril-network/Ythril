@@ -31,7 +31,7 @@ const qty = (unit, extra = {}) => ({ type: 'number', carries: { kind: 'quantity'
 const MERGE = (unit) => ({ validationMode: 'warn', typeSchemas: { entity: { Product: { propertySchemas: { mass: qty(unit) } } } } });
 const EDGE = (unit, extra = {}) => ({ validationMode: 'strict', typeSchemas: { edge: { carries: { propertySchemas: { load: qty(unit, extra) } } } } });
 const ALONE_BEFORE = { validationMode: 'warn', typeSchemas: { entity: { Product: { propertySchemas: { weight: qty('kg'), nick: { type: 'string' } } } } } };
-const ALONE_AFTER = { validationMode: 'warn', typeSchemas: { entity: { Product: { propertySchemas: { weight: qty('g'), alias: { type: 'string', pattern: '^.{0,2}$' } } } } } };
+const ALONE_AFTER = { validationMode: 'warn', typeSchemas: { entity: { Product: { propertySchemas: { weight: qty('g'), alias: { type: 'string', pattern: '^(..?)?$' } } } } } };
 const METAS = { merge: MERGE('kg'), edge: EDGE('kg'), alone: ALONE_BEFORE };
 
 describe('a merge, an edge and a refused step read a record as it means (real MongoDB)', { skip }, () => {
