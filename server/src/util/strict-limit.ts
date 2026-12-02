@@ -19,8 +19,8 @@
  */
 
 /** The sentence a caller reads when its `limit` is outside `1`..`max`. */
-export function limitRefusal(limit: number, max: number): string | null {
-  return Number.isInteger(limit) && limit >= 1 && limit <= max ? null : `limit must be an integer from 1 to ${max}`;
+export function limitRefusal(limit: number, max: number, min: 0 | 1 = 1): string | null {
+  return Number.isInteger(limit) && limit >= min && limit <= max ? null : `limit must be an integer from ${min} to ${max}`;
 }
 
 /** The sentence a caller reads when its `skip` is not a whole number of 0 or more, `null` when it is — the one spelling every list that refuses a `skip` says. */
@@ -30,10 +30,13 @@ export function skipRefusal(skip: unknown): string | null {
 
 export type StrictLimit ={ ok: true; limit: number } | { ok: false; error: string };
 
-/** `raw` as a limit in `1`..`max`, `fallback` when it is absent or empty, the one refusal otherwise. */
-export function parseStrictLimit(raw: unknown, fallback: number, max: number): StrictLimit {
+/**
+ * `raw` as a limit in `min`..`max` (`min` 1 unless a list answers a total with no rows at 0), `fallback` when it is absent or empty, the
+ * one refusal otherwise.
+ */
+export function parseStrictLimit(raw: unknown, fallback: number, max: number, min: 0 | 1 = 1): StrictLimit {
   if (raw === undefined || raw === '') return { ok: true, limit: fallback };
   const n = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\s*-?\d+\s*$/.test(raw) ? Number(raw) : NaN;
-  const error = limitRefusal(n, max);
+  const error = limitRefusal(n, max, min);
   return error ? { ok: false, error } : { ok: true, limit: n };
 }

@@ -38,14 +38,18 @@ const countFailureSaid = warnOnce<string>({ max: 64, every: SAY_ONCE_WINDOW_MS }
 /** The four knowledge collections' record counts of a space. */
 export type RecordCounts = { facts: number; entities: number; edges: number; chrono: number };
 
-/** One concrete space's four counts. */
+/**
+ * One concrete space's four counts, sent together: each is a round trip of a few milliseconds at 40 000 records, so awaited in turn
+ * they cost the sum and together about the slowest one (bundle-29, Q-106).
+ */
 async function recordsOf(spaceId: string): Promise<RecordCounts> {
-  return {
-    facts: await col(spaceCollection(spaceId, 'facts')).countDocuments(),
-    entities: await col(spaceCollection(spaceId, 'entities')).countDocuments(),
-    edges: await col(spaceCollection(spaceId, 'edges')).countDocuments(),
-    chrono: await col(spaceCollection(spaceId, 'chrono')).countDocuments(),
-  };
+  const [facts, entities, edges, chrono] = await Promise.all([
+    col(spaceCollection(spaceId, 'facts')).countDocuments(),
+    col(spaceCollection(spaceId, 'entities')).countDocuments(),
+    col(spaceCollection(spaceId, 'edges')).countDocuments(),
+    col(spaceCollection(spaceId, 'chrono')).countDocuments(),
+  ]);
+  return { facts, entities, edges, chrono };
 }
 
 /** The record counts of what a caller reads for one named space, summed over `memberIds`. */

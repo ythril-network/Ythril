@@ -6,18 +6,20 @@
  * The stats body (`spaceStatsAnswer`: REST stats and MCP `space_stats`) and the meta's `stats` (`spaceMetaAnswer`, through
  * `brain/space-shape.ts`) each count several collections of a space. Each count is one round trip that costs the store a few
  * milliseconds at 40 000 records (bundle-29 probe run1/run2 P5); awaited in turn they cost the sum, sent together they cost about the
- * slowest one. So every count of one answer is in flight before the first of them answers.
+ * slowest one. So every count of one answer is asked before the first of them answers.
  *
  * ## How it is observed
  *
- * By the driver's own command monitoring on the server's client (`monitorCommands=true`): each count is an `aggregate` command on one
- * of the space's collections, and the case reads the most of them outstanding at once. The pool is warmed first (the same read twice),
- * so a connection being opened is not what keeps a count waiting.
+ * On the driver's collection methods the server calls (`countDocuments`, `aggregate`), passed through to the real store unchanged:
+ * the case notes how many counts were asked when the first one answered the code. Asked-before-answered is decided by the code's
+ * order alone, never by how fast the store answers: an earlier spelling read the wire (command monitoring) and an empty collection
+ * answered within the time the driver took to check out the next connection (5 of 7 outstanding at once on the container).
  *
  * ## Seen red
  *
  * On 566582714 `spaceStatsAnswer` awaits the files count, then the awaiting-bytes count, then the embed queue, then the four record
- * counts (`space-counts.ts` `recordsOf`) one by one: at most one count is outstanding at any moment.
+ * counts (`space-counts.ts` `recordsOf`) one by one: at most one count is outstanding at any moment (command monitoring: "at most 1 of
+ * the 7 counts were outstanding at once").
  *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/the-overview-counts-are-read-together-db.test.js
@@ -35,24 +37,37 @@ const DB = `ythril_harness_${SUITE}`;
 const S = 'ovc';
 const M = 'ovcmeta';
 
-let mongo, client, tmpDir;
+let mongo, tmpDir;
 
-/** The most `aggregate` commands on `prefix`'s collections outstanding at once while `fn` runs, and how many were sent. */
-async function countsInFlightDuring(prefix, fn) {
-  const started = new Map();
-  let inFlight = 0; let most = 0; let sent = 0;
-  const onStart = (ev) => {
-    if (ev.databaseName !== DB || ev.commandName !== 'aggregate' || !String(ev.command.aggregate).startsWith(`${prefix}_`)) return;
-    started.set(ev.requestId, true); sent++; inFlight++; most = Math.max(most, inFlight);
+/**
+ * How many counts the code had asked of the driver on `prefix`'s collections when the first of them answered it, and how many it
+ * asked in all, while `fn` runs. A count is a `countDocuments` or an `aggregate` call on the server's own collection handles; the
+ * calls go through to the real store unchanged, only their start and their answer are noted.
+ */
+async function countsAskedBeforeFirstAnswer(prefix, fn) {
+  const { Collection } = await import('mongodb');
+  const original = { countDocuments: Collection.prototype.countDocuments, aggregate: Collection.prototype.aggregate };
+  let asked = 0; let askedAtFirstAnswer = null;
+  const answered = () => { if (askedAtFirstAnswer === null) askedAtFirstAnswer = asked; };
+  const ours = (coll) => coll.dbName === DB && coll.collectionName.startsWith(`${prefix}_`);
+  Collection.prototype.countDocuments = function countDocuments(...args) {
+    if (!ours(this)) return original.countDocuments.apply(this, args);
+    asked++;
+    return original.countDocuments.apply(this, args).finally(answered);
   };
-  const onEnd = (ev) => { if (started.delete(ev.requestId)) inFlight--; };
-  client.on('commandStarted', onStart);
-  client.on('commandSucceeded', onEnd);
-  client.on('commandFailed', onEnd);
+  Collection.prototype.aggregate = function aggregate(...args) {
+    const cursor = original.aggregate.apply(this, args);
+    if (!ours(this) || new Error().stack.includes('countDocuments')) return cursor;
+    asked++;
+    const toArray = cursor.toArray.bind(cursor);
+    cursor.toArray = () => toArray().finally(answered);
+    return cursor;
+  };
   try { await fn(); } finally {
-    client.off('commandStarted', onStart); client.off('commandSucceeded', onEnd); client.off('commandFailed', onEnd);
+    Collection.prototype.countDocuments = original.countDocuments;
+    Collection.prototype.aggregate = original.aggregate;
   }
-  return { most, sent };
+  return { askedAtFirstAnswer, asked };
 }
 
 describe('the overview counts are read together', { skip }, () => {
@@ -64,8 +79,7 @@ describe('the overview counts are read together', { skip }, () => {
       instanceId: 'ovc', instanceLabel: 'test', tokens: [], networks: [],
       spaces: [S, M].map(id => ({ id, label: id, folders: [], completeLinkage: true })),
     }, null, 2), { mode: 0o600 });
-    mongo = await openTestMongo(SUITE, { query: '&monitorCommands=true' });
-    client = mongo.getMongo();
+    mongo = await openTestMongo(SUITE);
     (await import('../../server/dist/config/loader.js')).loadConfig();
     for (const space of [S, M]) {
       for (const part of ['facts', 'entities', 'edges', 'chrono', 'files', 'embed_jobs']) await mongo.getDb().createCollection(`${space}_${part}`).catch(() => {});
@@ -83,11 +97,11 @@ describe('the overview counts are read together', { skip }, () => {
     const { spaceStatsAnswer } = await import('../../server/dist/spaces/space-meta-answer.js');
     for (let i = 0; i < 2; i++) await spaceStatsAnswer(S, [S]); // warm the pool
     let answer;
-    const { most, sent } = await countsInFlightDuring(S, async () => { answer = await spaceStatsAnswer(S, [S]); });
+    const { askedAtFirstAnswer, asked } = await countsAskedBeforeFirstAnswer(S, async () => { answer = await spaceStatsAnswer(S, [S]); });
     assert.equal(answer.entities, 50, 'the stats did not read the seed, so the case below proves nothing');
     assert.equal(answer.facts, 20);
-    assert.ok(sent >= 7, `the stats sent ${sent} counts; the four record counts, files, awaiting bytes and the embed queue are seven`);
-    assert.equal(most, sent, `at most ${most} of the ${sent} counts were outstanding at once: they were awaited in turn`);
+    assert.ok(asked >= 7, `the stats asked ${asked} counts; the four record counts, files, awaiting bytes and the embed queue are seven`);
+    assert.equal(askedAtFirstAnswer, asked, `${askedAtFirstAnswer} of the ${asked} counts were asked before the first answered: they were awaited in turn`);
   });
 
   it('the meta\'s stats (REST meta, MCP space_meta) have their five counts in flight together', async () => {
@@ -98,10 +112,10 @@ describe('the overview counts are read together', { skip }, () => {
     for (let i = 0; i < 2; i++) { forgetSpaceShape(M); await spaceMetaAnswer({ spaceId: M, space, memberIds: [M], resolveRefs: true }); }
     forgetSpaceShape(M);
     let answer;
-    const { most } = await countsInFlightDuring(M, async () => {
+    const { askedAtFirstAnswer } = await countsAskedBeforeFirstAnswer(M, async () => {
       answer = await spaceMetaAnswer({ spaceId: M, space, memberIds: [M], resolveRefs: true });
     });
     assert.equal(answer.stats.entities, 50, 'the meta did not read the seed, so the case below proves nothing');
-    assert.ok(most >= 5, `at most ${most} counts of the meta were outstanding at once; its five stats counts were awaited in turn`);
+    assert.ok(askedAtFirstAnswer >= 5, `${askedAtFirstAnswer} counts of the meta were asked before the first answered; its five stats counts were awaited in turn`);
   });
 });
