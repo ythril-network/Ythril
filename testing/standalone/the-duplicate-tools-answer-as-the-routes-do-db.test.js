@@ -229,16 +229,17 @@ describe('the duplicate tools answer as the routes do', { skip }, () => {
     });
 
     it('carries the token id and label of the call to the merge\'s webhooks, not only its rights', async () => {
-      const out = await call(tools.merge, { id: CANDIDATE }, MERGER(), { tokenId: 'tok-who-merged', tokenLabel: 'who merged' });
+      // The second pair, so that an earlier case's late dispatch (the first pair's events) cannot be read as this merge's.
+      const out = await call(tools.merge, { id: DISMISSED }, MERGER(), { tokenId: 'tok-who-merged', tokenLabel: 'who merged' });
       assert.equal(out.status, 200);
+      const dispatched = async () => (await mongo.col(RETRY_QUEUE).find({ webhookId }).toArray()).map(row => JSON.parse(row.body))
+        .filter(p => p.entry?._id === SECOND_B || p.entry?.absorbedId === SECOND_B);
       await waitFor(
-        async () => (await mongo.col(RETRY_QUEUE).countDocuments({ webhookId })) > 0, 10_000, 50,
+        async () => (await dispatched()).some(p => p.event === 'entity.deleted') && (await dispatched()).some(p => p.event === 'entity.merged'), 10_000, 50,
         () => 'timed out waiting for the merge\'s webhook dispatch',
       );
-      const rows = (await mongo.col(RETRY_QUEUE).find({ webhookId }).toArray()).map(row => JSON.parse(row.body));
-      assert.ok(rows.length > 0, 'the merge dispatched no webhook');
-      for (const p of rows) {
-        assert.deepEqual({ event: p.event.startsWith('entity.'), tokenId: p.tokenId, tokenLabel: p.tokenLabel }, { event: true, tokenId: 'tok-who-merged', tokenLabel: 'who merged' }, JSON.stringify(p));
+      for (const p of await dispatched()) {
+        assert.deepEqual({ tokenId: p.tokenId, tokenLabel: p.tokenLabel }, { tokenId: 'tok-who-merged', tokenLabel: 'who merged' }, `${p.event}: ${JSON.stringify(p)}`);
       }
     });
   });
@@ -282,18 +283,23 @@ describe('the duplicate tools answer as the routes do', { skip }, () => {
     it('is thrown by every tool, never answered as a refusal or as text', async () => {
       const w = MERGER();
       await closeTestMongo();
-      const calls = [
-        [tools.list, {}], [tools.merge, { id: CANDIDATE }], [tools.dismiss, { id: CANDIDATE }], [tools.reopen, { id: DISMISSED }],
-      ];
-      for (const [tool, args] of calls) {
-        await assert.rejects(
-          () => tool.handle(contextOf(tool, args, w)),
-          (err) => {
-            assert.notEqual(err?.name, 'ToolRefusal', `${tool.name} turned a store failure into a refusal: ${err?.message}`);
-            return err instanceof Error;
-          },
-          `${tool.name} answered while the store was down`,
-        );
+      try {
+        const calls = [
+          [tools.list, {}], [tools.merge, { id: CANDIDATE }], [tools.dismiss, { id: CANDIDATE }], [tools.reopen, { id: DISMISSED }],
+        ];
+        for (const [tool, args] of calls) {
+          await assert.rejects(
+            () => tool.handle(contextOf(tool, args, w)),
+            (err) => {
+              assert.notEqual(err?.name, 'ToolRefusal', `${tool.name} turned a store failure into a refusal: ${err?.message}`);
+              return err instanceof Error;
+            },
+            `${tool.name} answered while the store was down`,
+          );
+        }
+      } finally {
+        // The suite's own clean-up needs the database back.
+        mongo = await openTestMongo('dupetools');
       }
     });
   });
