@@ -47,14 +47,6 @@ import type { ErModel, ErEntityType } from '../../core/api.types';
 import { layoutErModel } from './er-layout';
 import { PluralText } from '../../core/plural-text.service';
 
-/** The warning text for each end kind the server names in `danglingByKind`. */
-const DANGLING_TEXT: Readonly<Record<string, string>> = Object.freeze({
-  entity: 'brain.overview.er.danglingEntity',
-  fact: 'brain.overview.er.danglingFact',
-  chrono: 'brain.overview.er.danglingChrono',
-  file: 'brain.overview.er.danglingFile',
-});
-
 @Component({
   selector: 'app-er-model-panel',
   standalone: true,
@@ -225,9 +217,21 @@ export class ErModelPanelComponent {
   protected danglingLines(byKind: Record<string, number> | undefined): Array<{ kind: string; text: string }> {
     return Object.entries(byKind ?? {})
       .filter(([, count]) => count > 0)
-      // An own-property test: a stored kind is data, and one named `toString` must not find the prototype's function.
-      .map(([kind, count]) => ({ kind, text: this.plural.text(
-        Object.hasOwn(DANGLING_TEXT, kind) ? DANGLING_TEXT[kind]! : 'brain.overview.er.danglingUnknown', count, { kind }) }));
+      .map(([kind, count]) => ({ kind, text: this.danglingText(kind, count) }));
+  }
+
+  /**
+   * The sentence for one kind. A switch with a literal base per case, so the plural-key gate can check every base, and so a
+   * stored kind named like an object member (`toString`) falls to the unknown-kind sentence instead of a prototype lookup.
+   */
+  private danglingText(kind: string, count: number): string {
+    switch (kind) {
+      case 'entity': return this.plural.text('brain.overview.er.danglingEntity', count);
+      case 'fact': return this.plural.text('brain.overview.er.danglingFact', count);
+      case 'chrono': return this.plural.text('brain.overview.er.danglingChrono', count);
+      case 'file': return this.plural.text('brain.overview.er.danglingFile', count);
+      default: return this.plural.text('brain.overview.er.danglingUnknown', count, { kind });
+    }
   }
 
   readonly spaceId = input.required<string>();
