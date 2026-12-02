@@ -24,8 +24,8 @@ Media embedding is **always on** — there is no master on/off switch. To turn a
 
 Required services (bundled by default; override only when you point at external providers):
 
-- **Ollama** (image captioning): `VISION_BASE_URL=http://ollama:11434` — deploy any vision-capable model, set via `VISION_MODEL` (default: `moondream`).
-- **faster-whisper-server** (audio/video STT): `STT_BASE_URL=http://whisper:8000` — set model via `STT_MODEL` (default: `base`).
+- **Ollama** (image captioning): `VISION_BASE_URL=http://ollama:11434` — deploy any vision-capable model, set via `VISION_MODEL` (default: `moondream`). The bundled Ollama is offline: the model has to be fetched first, so name it in `OLLAMA_PULL_MODELS` in `.env` and run `docker compose up ollama-models`.
+- **faster-whisper-server** (audio/video STT): `STT_BASE_URL=http://whisper:8000` — set model via `STT_MODEL` (default: `base`). The bundled sidecar is offline too: the model has to be named in `WHISPER_PULL_MODELS` in `.env` and fetched with `docker compose up whisper-models`. A model missing from either sidecar is reported in the error and the pipeline status with that variable and command; `MODEL_PULL_TIMEOUT` bounds one download ([Hosting](02-hosting.md)).
 
 > The legacy names still work and warn once at startup: `OLLAMA_URL` → `VISION_BASE_URL`, `WHISPER_URL` → `STT_BASE_URL`, `WHISPER_MODEL` → `STT_MODEL`. The reasoning is in the rename note below.
 
@@ -177,10 +177,10 @@ The worker-tuning fields — `workerConcurrency`, `workerPollIntervalMs`, `worke
 | `visionProvider` | `VISION_PROVIDER` | `local` | Wire protocol, not trust level: `local` (Ollama `/api/chat`) or `external` (OpenAI `/chat/completions`). A self-hosted OpenAI-compatible server needs `external` — see `allowPrivateModelEndpoints` for one on a private address. |
 | `sttProvider` | `STT_PROVIDER` | `local` | Wire protocol, not trust level: `local` (bundled Whisper) or `external` (OpenAI-compatible). Both speak `/v1/audio/transcriptions`. |
 | `vision.baseUrl` | `VISION_BASE_URL` | `http://ollama:11434` | Vision service endpoint, **whatever the provider** (short name resolves in both Docker Compose and the K8s `ythril` namespace). On an OpenAI-compatible provider, `…:8080` and `…:8080/v1` both work. Legacy alias: `OLLAMA_URL`. |
-| `vision.model` | `VISION_MODEL` | `moondream` | Vision model name |
+| `vision.model` | `VISION_MODEL` | `moondream` | Vision model name. On the bundled Ollama, the model must be in `OLLAMA_PULL_MODELS`; to add one, add it there and run `docker compose up ollama-models`. |
 | `vision.apiKey` | `VISION_API_KEY` | — | API key for external vision provider (stored in `secrets.json`, never in `config.json`) |
 | `stt.baseUrl` | `STT_BASE_URL` | `http://whisper:8000` | STT service endpoint, **whatever the backend**. `…:8000` and `…:8000/v1` both work — the transcription URL is normalised the same way the vision and assist endpoints are, so one base URL serves all three. Legacy alias: `WHISPER_URL`. |
-| `stt.model` | `STT_MODEL` | `base` | STT model name — passed through to the backend, so it is not restricted to Whisper size names. Legacy alias: `WHISPER_MODEL`. |
+| `stt.model` | `STT_MODEL` | `base` | STT model name — passed through to the backend, so it is not restricted to Whisper size names. On the bundled Whisper, the model must be in `WHISPER_PULL_MODELS` (a size such as `small`, or a Hugging Face repo id); to add one, add it there and run `docker compose up whisper-models`. Legacy alias: `WHISPER_MODEL`. |
 | `stt.apiKey` | `STT_API_KEY` | — | API key for external STT provider (stored in `secrets.json`) |
 
 > **Renamed in 2.1: `OLLAMA_URL` → `VISION_BASE_URL`, `WHISPER_URL` → `STT_BASE_URL`, `WHISPER_MODEL` → `STT_MODEL`.**

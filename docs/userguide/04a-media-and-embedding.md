@@ -41,7 +41,7 @@ tab and the picker simply does not offer anything above this line, with a note s
   of that class are stored as-is (existing files keep their captions). **All four have to be Off** to
   turn media embedding off entirely — this said three, so following it left Text running.
 - **Use an external provider.** Switch the **Provider** on the **Vision** or **Speech** card to *External* if you'd rather call OpenAI, Azure, or any other OpenAI-compatible service. Fill in the **Endpoint**, **Model**, and **API key (external only)** for that provider. API keys are stored in the encrypted secrets file, never alongside the rest of the configuration.
-- **Use a different local model.** Keep the provider on *Local* but change the **Model** field — for example, switch the vision model from `moondream` to `llava` if you've pulled it into Ollama.
+- **Use a different local model.** Keep the provider on *Local* but change the **Model** field — for example, switch the vision model from `moondream` to `llava`. The bundled models run without internet, so the model has to be downloaded first: whoever runs your Ythril adds `llava` to `OLLAMA_PULL_MODELS` in the `.env` file (a speech model goes in `WHISPER_PULL_MODELS`) and runs `docker compose up ollama-models` (or `whisper-models`). Until then, a model the bundled service does not have is reported with that setting and command.
 
 ### How long a model may take
 
@@ -182,7 +182,7 @@ This is the one document setting that sends content off your instance: the model
 - **Token budget** — at most so many tokens every so many hours. Once they are spent, calls go to the fallback
   until the window rolls on. Leave both empty for no budget.
 - **Fallback** — the model that answers when the main one cannot: it is unreachable, rate-limited, over budget,
-  or declines a request. Usually a local model (for example `http://ollama:11434/v1`), which sends nothing off
+  or declines a request. Usually a local model (for example `http://ollama:11434/v1`, whose model has to be in `OLLAMA_PULL_MODELS` first, see **Use a different local model**), which sends nothing off
   your instance and needs no acknowledgement; a hosted fallback is acknowledged for its own host, like the main
   one. **Test** and **Verify** under it check the fallback on its own.
 

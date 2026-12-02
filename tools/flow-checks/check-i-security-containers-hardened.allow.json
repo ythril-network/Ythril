@@ -15,33 +15,18 @@
     "reviewBy": "2027-02-18"
   },
   {
-    "id": "docker-compose.yml#ollama#user",
-    "reason": "the ollama image runs as root and keeps its models under /root/.ollama; compose sets no user and the image offers no non-root form",
-    "reviewBy": "2027-02-18"
+    "id": "docker-compose.yml#ollama-models#user",
+    "reason": "the one-shot pull writes into ythril-ollama-models, which every install before 6.6 holds as written by a root container; a non-root pull cannot write there (measured 2026-12-02: a fresh volume at a path the upstream image lacks is root-owned, and uid 65532 got 'mkdir /models/.ollama: permission denied'). It reads only the model registry, never user media, and exits when the pull ends; the ollama runtime itself runs as 65532",
+    "reviewBy": "2027-06-01"
   },
   {
-    "id": "docker-compose.yml#ollama#network",
-    "reason": "ollama pulls its model from the internet, so it sits on ythril-media (outbound, deliberately not on the database network); kubernetes/manifests/media-netpol.yaml limits its egress to DNS and 80/443",
-    "reviewBy": "2027-02-18"
+    "id": "docker-compose.yml#ollama-models#network",
+    "reason": "the one-shot pull must reach the model registry, so it sits on the outbound ythril-media network; it parses no user input, and the ollama runtime that does sits only on the internal ythril-models network (bundle-396)",
+    "reviewBy": "2027-06-01"
   },
   {
-    "id": "docker-compose.yml#whisper#user",
-    "reason": "the faster-whisper-server image runs as root and keeps its cache under /root/.cache; compose sets no user",
-    "reviewBy": "2027-02-18"
-  },
-  {
-    "id": "docker-compose.yml#whisper#read_only",
-    "reason": "waived in compose-sidecar-hardening.test.js: the server is launched via uv run, which rewrites its own virtualenv on every start and crash-loops on a read-only root",
-    "reviewBy": "2027-02-18"
-  },
-  {
-    "id": "docker-compose.yml#whisper#network",
-    "reason": "whisper pulls its model from the internet, so it sits on ythril-media (outbound, deliberately not on the database network); media-netpol.yaml limits its egress to DNS and 80/443",
-    "reviewBy": "2027-02-18"
-  },
-  {
-    "id": "docker-compose.yml#unstructured#user",
-    "reason": "third-party unstructured-api image whose user compose does not set; the image's own user is not measured here",
-    "reviewBy": "2027-02-18"
+    "id": "docker-compose.yml#whisper-models#network",
+    "reason": "the one-shot download must reach Hugging Face, so it sits on the outbound ythril-media network; it parses no user input, and the whisper runtime that does sits only on the internal ythril-models network (bundle-396)",
+    "reviewBy": "2027-06-01"
   }
 ]

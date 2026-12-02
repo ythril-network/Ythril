@@ -6,7 +6,8 @@
  * Rule (the flow node's stated assertion), read from the tracked compose files that ship to a deployment (`_compose-probe.mjs`, never the test
  * stack under `testing/`), parsed by the repository's one compose reader (`testing/_shared/compose-file.mjs`), per service:
  *
- *   - `user`:         the service sets a non-root `user:`, or it is built here (`build:`) from a tracked Dockerfile whose last `USER` is not root.
+ *   - `user`:         the service sets a non-root `user:`, or it sets none and is built here (`build:`) from a tracked Dockerfile whose last
+ *                     `USER` is not root. Root is `root` or any run of zeros (`0`, `00`, `0:0`).
  *   - `cap_drop`:     lists `ALL`.
  *   - `read_only`:    is `true`.
  *   - `no-new-privileges`: `security_opt` lists `no-new-privileges:true`.
@@ -34,7 +35,8 @@ import { holds, violated, CannotAnswer, answer, isMain } from './_verdict.mjs';
 import { allowFileFor, readAllow, applyAllow, today } from './_allow.mjs';
 import { composeReader, deploymentComposeFiles, modulesFlag, networksOf, rolesOf } from './_compose-probe.mjs';
 
-const isRoot = (user) => /^(root|0)(:.*)?$/.test(String(user).trim());
+/** A user that is root by name or by number: `root`, `0`, `00`, `0:0` (bundle-396: `00` passed as non-root). */
+export const isRoot = (user) => /^(root|0+)(:.*)?$/.test(String(user).trim());
 
 /** The user a tracked Dockerfile ends as (its last `USER`), or null when it never sets one (root). */
 export function dockerfileUser(text) {
@@ -55,8 +57,10 @@ export function findings(composes, dockerfileOf) {
     const { parsers } = rolesOf(doc);
     for (const [name, svc] of Object.entries(doc.services)) {
       const add = (control, text) => out.push({ id: `${file}#${name}#${control}`, text: `${file}: ${name} ${text}` });
-      let nonRoot = svc.user !== undefined && svc.user !== null && !isRoot(svc.user);
-      if (!nonRoot && svc.build) {
+      const statesUser = svc.user !== undefined && svc.user !== null;
+      let nonRoot = statesUser && !isRoot(svc.user);
+      // The Dockerfile's USER decides only when compose states none: a `user:` in compose overrides it (bundle-396).
+      if (!statesUser && svc.build) {
         const df = dockerfileOf(file, svc);
         const u = df === null ? null : dockerfileUser(df);
         nonRoot = u !== null && !isRoot(u);

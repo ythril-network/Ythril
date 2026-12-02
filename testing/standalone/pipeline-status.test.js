@@ -47,7 +47,8 @@ describe('classifyStage — the three failures that all look like "nothing was e
     // unreachable (down), listed (good evidence), not listed (NO information). The third now stays `ok`
     // and says what it saw. Whether the model actually answers is a question only a real request can
     // settle — which is what Verify is for.
-    const r = classifyStage(stage(), up(['llava:7b', 'qwen2.5:3b']));
+    // A server the operator runs (the bundled `ollama` container names its pull step instead, bundle-396).
+    const r = classifyStage(stage({ baseUrl: 'http://gpu-box:11434' }), up(['llava:7b', 'qwen2.5:3b']));
     assert.equal(r.state, 'ok');
     assert.match(r.detail, /not enumerated/);
     assert.match(r.detail, /aliasing routers/);
@@ -133,7 +134,7 @@ describe('classifyStage — the three failures that all look like "nothing was e
     assert.equal(classifyStage(stage({ model: 'moondream' }), up(['moondream'])).state, 'ok');
     // ...but not a different model that merely starts with the same letters. Still `ok` now — the point
     // is that it is NOT counted as enumerated, which the detail line reports.
-    const near = classifyStage(stage({ model: 'llama' }), up(['llama-guard']));
+    const near = classifyStage(stage({ model: 'llama', baseUrl: 'http://gpu-box:11434' }), up(['llama-guard']));
     assert.equal(near.state, 'ok');
     assert.match(near.detail, /not enumerated/);
   });
