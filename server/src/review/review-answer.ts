@@ -36,8 +36,3 @@ export const MAX_REVIEW_ID_LENGTH = 1_024;
 
 /** The token's identity as a write carries it to webhooks (`tokenId`, `tokenLabel`): the caller's, never the request's. */
 export const writerOf = (caller: ReviewCaller): { tokenId?: string; tokenLabel?: string } => ({ tokenId: caller.tokenId, tokenLabel: caller.tokenLabel });
-
-/** The first issue of a failed parse, in the act's own words (each schema spells its messages). */
-export function firstIssue(error: { issues: ReadonlyArray<{ message: string }> }): string {
-  return error.issues[0]?.message ?? 'invalid parameters';
-}

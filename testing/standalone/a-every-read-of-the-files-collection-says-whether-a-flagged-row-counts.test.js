@@ -82,7 +82,7 @@ const EXEMPT = {
   'server/src/brain/recall.ts:recallByType': 'its eligibility predicate is `recallPredicate(tags, filter, knowledgeType)`, which carries the any-tier clause for a file recall (brain/recall-filter.ts) — the one place the vector path, the predicate path, the fresh-write scan and the lexical channel all read it from',
   // ── it handles the collection, not the files in it
   'server/src/files/media/job-queue.ts:fileCollection': 'hands the collection to one caller, which reads a single `sizeBytes` for a stalled-job WARN line and surfaces no row to anybody',
-  'server/src/auth/find-where-token-may.ts:findWhereTokenMay': 'a by-id lookup of review-state rows across the spaces a token reaches; every caller passes a conflicts or candidates collection, never files',
+  'server/src/auth/find-where-token-may.ts:findInSpaces': 'a by-id lookup of review-state rows across the spaces a token reaches; every caller passes a conflicts or candidates collection, never files',
   // ── it must SEE the flagged row, because the flag is what it decides on
   'server/src/brain/retention-stamp-heal.ts:healStoredStamps': 'the sweep\'s heal of an expiry stored as anything but a Date: it reads the rows whose stamp is not a Date, flagged ones included, because a flagged row\'s own stamp is repaired the same way and no result, count or link target is surfaced from it',
   'server/src/brain/ttl-sweep.ts:flaggedPage': 'the page of the purge unit: it selects rows BY the flag, because the audit records of deleted files are exactly what it reaps once the space\'s file window has passed since the deletion',

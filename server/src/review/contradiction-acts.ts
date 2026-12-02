@@ -39,7 +39,8 @@ import { spaceCollection } from '../db/space-collection.js';
 import { CHOSEN_VERSION_ROWS } from '../brain/chosen-versions.js';
 import { pageMemberList } from '../brain/list-page.js';
 import { defaultBudgetChars } from '../brain/result-budget.js';
-import { type ReviewCaller, type ReviewAnswer, MAX_REVIEW_ID_LENGTH, writerOf, firstIssue } from './review-answer.js';
+import { type ReviewCaller, type ReviewAnswer, MAX_REVIEW_ID_LENGTH, writerOf } from './review-answer.js';
+import { refusalOfParse } from '../util/log.js';
 import { unreachableSpaceAnswer } from './conflict-acts.js';
 
 /**
@@ -104,7 +105,7 @@ export const ListContradictionsParams = z.object({
 /** The candidates of every space the token may read the queue of, or of the one it names (`403` when it may not read that one, M4). */
 export async function listContradictionsAct(caller: ReviewCaller, params: z.input<typeof ListContradictionsParams>): Promise<ReviewAnswer> {
   const parsed = ListContradictionsParams.safeParse(params);
-  if (!parsed.success) return { status: 400, body: { error: firstIssue(parsed.error) } };
+  if (!parsed.success) return { status: 400, body: refusalOfParse(parsed.error) };
   const statusRaw = parsed.data.status;
   const status = statusRaw === 'dismissed' || statusRaw === 'resolved' || statusRaw === 'all' ? statusRaw : 'open';
   const spaceFilter = parsed.data.space || undefined;
@@ -241,7 +242,7 @@ export const ResolveContradictionParams = z.object({
  */
 export async function resolveContradictionAct(caller: ReviewCaller, params: z.input<typeof ResolveContradictionParams>): Promise<ReviewAnswer> {
   const parsed = ResolveContradictionParams.safeParse(params);
-  if (!parsed.success) return { status: 400, body: { error: firstIssue(parsed.error) } };
+  if (!parsed.success) return { status: 400, body: refusalOfParse(parsed.error) };
   const { id, resolution, winner } = parsed.data;
   const choice: ContradictionChoice = resolution === 'superseded' ? { resolution, winner: winner! } : { resolution };
   const found = await findWhereTokenMayActOn<ContradictionCandidateDoc>(caller.rights, 'dataQuality', 'write', 'knowledge', 'write', 'contradictionCandidates', id);
@@ -622,7 +623,7 @@ export const ScanContradictionsParams = z.object({ space: z.string().max(MAX_REV
  */
 export async function scanContradictionsAct(caller: ReviewCaller, params: z.input<typeof ScanContradictionsParams>): Promise<ReviewAnswer> {
   const parsed = ScanContradictionsParams.safeParse(params);
-  if (!parsed.success) return { status: 400, body: { error: firstIssue(parsed.error) } };
+  if (!parsed.success) return { status: 400, body: refusalOfParse(parsed.error) };
   const spaceFilter = parsed.data.space || undefined;
   const spaces = spacesWhereTokenMay(caller.rights, 'dataQuality', 'write').filter(id => !spaceFilter || id === spaceFilter);
   let scanned = 0, found = 0, nliStalled = false, judgedPairs = 0, modelCalls = 0, budgetExhausted = false;
