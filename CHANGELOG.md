@@ -198,6 +198,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Docs:** changed: the contribution guide is replaced by a short dev guide; the README says Ythril takes no outside code and welcomes issues; Settings → Help lists the dev guide.
 - **Docs:** changed: the upgrading guide names the removal of records whose file bytes are gone, its timings and holds, and putting lost bytes back before upgrading.
 - **Docs:** added: the integration guide's Converting Records page and the upgrading note for members below 6.6.0.
+- **Docs:** fixed: the guides name the space dialog's Danger Zone tab and its Do not embed records in this space switch as the app does; the sync guide says the backfill after upgrading may take several calls and what a call made too soon does, which seq the tombstone door refuses, what a refused document counts in, and which record kinds carry the suppression mark; the upgrading guide gains the 5.6.2 note.
+- **Metrics:** fixed: the help text of `ythril_embedding_queue_depth` says it counts embedding calls in flight, not a backlog of jobs; its name and value are unchanged.
 - **Build:** the build stops with one line naming the package and `run npm ci` when the install differs from package-lock.json or lacks a package the build needs, instead of failing with misleading type errors.
 - **Repository:** the contributor licence agreement, its signing workflow and the pull-request template are removed, and a standalone test fails if a guide, agreement or template for outside code returns.
 - **Media:** `ffmpeg` uses at most the container's CPUs (16 threads) and decodes audio once; a file it cannot decode fails its attempt instead of completing as one guessed segment.
