@@ -32,6 +32,8 @@ const CONVERT_TERMS = readRepoSource('server/src/spaces/schema-convert-terms.ts'
 const CONVERT_ACTS = readRepoSource('server/src/spaces/schema-convert-acts.ts');
 const UNCONVERTED_ACTS = readRepoSource('server/src/spaces/unconverted-acts.ts');
 const META_UPDATE = readRepoSource('server/src/spaces/meta-update.ts');
+/** The save's convert notice moved out of meta-update.ts with the convert-run notices (Q-1002). */
+const CONVERT_RUN_NOTICE = readRepoSource('server/src/spaces/meta-update-convert-run.ts');
 const STEPS = readRepoSource('schema/src/conversion-steps.ts');
 const GOVERNANCE = readRepoSource('server/src/sync/governance.ts');
 const VOCABULARY = readRepoSource('schema/src/vocabulary.ts');
@@ -188,8 +190,8 @@ describe('the client reads the conversion status the server serves', () => {
 
 describe('the client reads the convert notice a save answers and the start the Convert act answers', () => {
   it('ConvertRunNotice has the server\'s keys and states', () => {
-    expect(sorted(interfaceKeys(TYPES, 'ConvertRunNotice'))).toEqual(sorted(interfaceKeys(META_UPDATE, 'ConvertRunNotice')));
-    const states = propertyLiterals(META_UPDATE, 'ConvertRunNotice', 'state');
+    expect(sorted(interfaceKeys(TYPES, 'ConvertRunNotice'))).toEqual(sorted(interfaceKeys(CONVERT_RUN_NOTICE, 'ConvertRunNotice')));
+    const states = propertyLiterals(CONVERT_RUN_NOTICE, 'ConvertRunNotice', 'state');
     expect(states.length, 'the notice\'s states were not read').toBe(4);
     expect(sorted(aliasLiterals(TYPES, 'ConvertNoticeState'))).toEqual(sorted(states));
   });
