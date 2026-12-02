@@ -238,3 +238,58 @@ describe('a bounded read says so', () => {
     assert.equal(typeNamed(m, 'x').count, 1, 'the per-type count must be what was READ, not the pre-cap total');
   });
 });
+
+describe('an edge end is checked against the collection of its own kind (Q-186)', () => {
+  const entities = [{ _id: 'p1', type: 'person' }, { _id: 's1', type: 'service' }];
+
+  it('an edge to a fact, chrono entry or file that exists is not dangling and draws no relationship', () => {
+    const m = assembleErModel(inputs({
+      entities,
+      edges: [
+        { from: 'f1', to: 'notes/a.md', label: 'cites', fromKind: 'fact', toKind: 'file' },
+        { from: 'p1', to: 'c1', label: 'attended', toKind: 'chrono' },
+      ],
+    }));
+    assert.equal(m.danglingEdges, 0);
+    assert.deepEqual(m.danglingByKind, {});
+    assert.deepEqual(m.relationships, [], 'a relationship joins two entity types; a fact, chrono entry or file is not one');
+  });
+
+  it('an end of a kind whose record is missing is counted under that kind', () => {
+    const m = assembleErModel(inputs({
+      entities,
+      edges: [
+        { from: 'p1', to: 'GONE-F', label: 'knows', toKind: 'fact' },
+        { from: 'p1', to: 'gone.md', label: 'wrote', toKind: 'file' },
+        { from: 'p1', to: 'GONE-E', label: 'owns' },
+      ],
+      missingEnds: { fact: ['GONE-F'], file: ['gone.md'] },
+    }));
+    assert.equal(m.danglingEdges, 3);
+    assert.deepEqual(m.danglingByKind, { fact: 1, file: 1, entity: 1 });
+  });
+
+  it('an edge with both ends gone is counted once, under its from end', () => {
+    const m = assembleErModel(inputs({
+      entities,
+      edges: [{ from: 'GONE-C', to: 'GONE-E', label: 'about', fromKind: 'chrono' }],
+      missingEnds: { chrono: ['GONE-C'] },
+    }));
+    assert.equal(m.danglingEdges, 1);
+    assert.deepEqual(m.danglingByKind, { chrono: 1 });
+  });
+
+  it('a stored kind no collection holds is dangling under its own name', () => {
+    const m = assembleErModel(inputs({
+      entities,
+      edges: [{ from: 'p1', to: 'x', label: 'odd', toKind: 'toString' }],
+    }));
+    assert.equal(m.danglingEdges, 1);
+    assert.deepEqual(m.danglingByKind, { toString: 1 });
+  });
+
+  it('an entity end beyond what was read still counts as an entity end, as before', () => {
+    const m = assembleErModel(inputs({ entities, edges: [{ from: 'p1', to: 'GONE', label: 'owns' }] }));
+    assert.deepEqual(m.danglingByKind, { entity: 1 });
+  });
+});
