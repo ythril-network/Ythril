@@ -73,7 +73,7 @@ export const scan_contradictionsTool: ToolHandler = {
   name: 'scan_contradictions',
   description: 'Run the contradiction sweep now instead of waiting for its schedule, over the one `space` named or every space you may write the queue of '
     + '(`dataQuality: write`). It spends a model over whole spaces, so it is rate limited, and a personal token on an instance that asks for a second factor is refused '
-    + '(403): this door has no place for the code, use the web UI or `POST /api/contradictions/scan`. The answer says what was covered: `scannedSpaces`, `scanned`, `found`, '
+    + '(403) before any work, because this door has no place for the code. The answer says what was covered: `scannedSpaces`, `scanned`, `found`, '
     + '`judgedPairs`, `modelCalls`, and why the list may be incomplete: `nliStalled` (the judge was unreachable), `indexHeld` (a type\'s index was not ready), '
     + '`budgetExhausted` (the pair budget ran out; the next run continues) and `failedSpaces` (spaces that failed; the rest were scanned). Same as `POST /api/contradictions/scan`.',
   mutating: true,
