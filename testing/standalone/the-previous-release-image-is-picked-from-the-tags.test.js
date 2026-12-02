@@ -21,6 +21,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { CI_ENV_NAMES } from '../_shared/running-under-ci.mjs';
 import { pickPreviousRelease, previousReleaseImage, PREVIOUS_IMAGE_ENV, PREVIOUS_IMAGE_REPO } from '../sync/_previous-release-image.mjs';
 
 const patches = (line, n) => Array.from({ length: n + 1 }, (_, i) => `v${line}.${i}`);
@@ -48,9 +49,9 @@ const FIXTURES = [
 
 /** Run `fn` with the CI signal set to `ci`, and restore the environment whatever happens. */
 function withCi(ci, fn) {
-  const saved = { CI: process.env.CI, GITHUB_ACTIONS: process.env.GITHUB_ACTIONS };
-  process.env.CI = ci ? 'true' : '';
-  process.env.GITHUB_ACTIONS = '';
+  const saved = Object.fromEntries(CI_ENV_NAMES.map((n) => [n, process.env[n]]));
+  for (const n of CI_ENV_NAMES) process.env[n] = '';
+  if (ci) process.env[CI_ENV_NAMES[0]] = 'true';
   try { return fn(); } finally {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
