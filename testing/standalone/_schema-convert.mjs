@@ -19,6 +19,11 @@
  */
 import assert from 'node:assert/strict';
 import { openB81cDoor, moduleOrNull } from './_b81c-door.mjs';
+import { holdsWithin } from '../_shared/wait-for.mjs';
+
+/** How long a drive waits for the sweeper that holds a run's lease, and how often it looks again. */
+const DRIVE_WAIT_MS = 30_000;
+const DRIVE_POLL_MS = 25;
 
 /** The schema the conversion tests start from: one type per kind, each with a property a step can rename. */
 export const CONVERT_META = Object.freeze({
@@ -90,17 +95,23 @@ export async function openConvertDoor({ name, spaces, metaOf = () => CONVERT_MET
   const itemRows = (space) => door.mongo.col(spaceCollection(space, 'schemaConvertItems')).find({}).toArray();
 
   /**
-   * Drive the run of `space` one pass at a time until it is complete (or `passes` are spent): the passes the watcher would make, without
-   * its timer. Answers the run document as the last pass left it.
+   * Drive the run of `space` one pass at a time until it is complete (or `passes` of its own are spent): the passes the watcher would make,
+   * without its timer. Answers the run document as the last pass left it.
+   *
+   * A pass that answers `null` found the lease held: the background job the start woke is sweeping, and its pass is the drive. It is waited
+   * for (`DRIVE_WAIT_MS`, then the run is answered as it stands, `running`), and only the passes this drive made itself count against `passes`:
+   * twenty round trips answering `null` ended before a slow first page of a cold or loaded process had finished (Full run 46947495474).
    */
   async function driveToEnd(space, deps = {}, passes = 20) {
     const run = await runModule();
     let doc = null;
-    for (let i = 0; i < passes; i++) {
-      await run.driveSchemaConvertRun(space, deps);
+    let made = 0;
+    await holdsWithin(async () => {
+      const after = await run.driveSchemaConvertRun(space, deps);
+      if (after !== null) made += 1;
       doc = await runDoc(space);
-      if (!doc || doc.state !== 'running') return doc;
-    }
+      return !doc || doc.state !== 'running' || made >= passes;
+    }, DRIVE_WAIT_MS, DRIVE_POLL_MS, { what: `the run of ${space} to end` });
     return doc;
   }
 
