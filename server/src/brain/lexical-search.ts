@@ -46,6 +46,38 @@ export const RRF_K = 60;
 export const LEXICAL_LIMIT_MULTIPLIER = 2;
 
 /**
+ * The document count at which a query word stops being sent to the text index (Q-105, U2).
+ *
+ * MongoDB's `$text` fetches EVERY document a query word matches before it sorts and limits (`TEXT_OR`; bundle-29 probe run1/run2:
+ * docsExamined equals the matches), so one common word made a recall read its whole space: "NMK-1234 widget" took 1 499 ms at 40 000
+ * records against 13 ms at 4 000. A word in this many documents or more is dropped before the query is sent; its count is read with a
+ * counted limit of this value, which examines at most this many documents. Such a word carries almost no BM25 weight (its IDF is low),
+ * so the ranking the rare words give stands; a query of only such words has no lexical opinion and answers `[]`.
+ *
+ * 1 000, chosen by `testing/bench/recall-cost.mjs` (bundle-29): with it the text phase over 40 000 entities took 6-7 ms (3 535 ms
+ * before) and 6-7 ms over 4 000, with every identifier query's top text hit unchanged; the probe's 2 000 (run3) gave the same top
+ * hits and lets each counted read examine twice as many documents.
+ */
+export const LEXICAL_TERM_DF_CEILING = 1_000;
+
+/** The most query words a lexical search counts and sends: a recall query is a sentence, and each word costs one counted read. */
+export const LEXICAL_MAX_TOKENS = 16;
+
+/**
+ * The words of `query` as the text index sees them: split on everything that is not a letter or a digit, lower-cased, distinct, in order,
+ * at most {@link LEXICAL_MAX_TOKENS}. `NMK-240C` is `nmk` and `240c`, as the index tokenises it.
+ */
+export function lexicalTokens(query: string): string[] {
+  const out: string[] = [];
+  for (const t of query.toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
+    if (!t || out.includes(t)) continue;
+    out.push(t);
+    if (out.length === LEXICAL_MAX_TOKENS) break;
+  }
+  return out;
+}
+
+/**
  * Is hybrid retrieval switched on?
  *
  * Env-only, and deliberately so: this is a rollback lever for when a retrieval regression has to be
@@ -86,13 +118,18 @@ export async function lexicalSearch(
   const collName = `${spaceId}_${COLLECTION_SUFFIX[knowledgeType]}`;
 
   try {
+    const ends = {
+      ...(bound.maxTimeMS !== undefined ? { maxTimeMS: bound.maxTimeMS } : {}),
+      ...(bound.signal ? { signal: bound.signal } : {}),
+    };
+    const search = await wordsWorthSending(collName, q, ends);
+    if (search === null) return [];
     const rows = await col(collName)
       // `eligibility` is the recall's own predicate, built by `recallPredicate` FOR THIS TYPE — so for a file recall
       // it already excludes the audit rows of deleted files, and this channel cannot rank one the vector path refused.
-      .find({ ...eligibility, $text: { $search: q } }, {
+      .find({ ...eligibility, $text: { $search: search } }, {
         projection: { _id: 1, lexicalScore: { $meta: 'textScore' } },
-        ...(bound.maxTimeMS !== undefined ? { maxTimeMS: bound.maxTimeMS } : {}),
-        ...(bound.signal ? { signal: bound.signal } : {}),
+        ...ends,
       })
       // `_id` ends the sort, like every other ranking sort in recall (`byIdAsc`). A text score depends only on the
       // matched terms and the field length, so records written from one template tie EXACTLY, and the database
@@ -121,6 +158,27 @@ export async function lexicalSearch(
     }
     return [];
   }
+}
+
+/**
+ * What to send the text index for `query` on `collName`: the query unchanged on a collection under {@link LEXICAL_TERM_DF_CEILING}
+ * documents (no word there can cost more than the ceiling, so nothing is counted), else its words whose document count is under the
+ * ceiling, joined; `null` when every word reaches it (nothing worth ranking by). Each word's count is read with a counted limit of the
+ * ceiling, all words at once, under the search's own deadline and signal, so the probe costs at most the ceiling per word. The count is
+ * over the whole collection, not the caller's eligibility: the text stage reads a word's every match before any other clause applies.
+ *
+ * Past the ceiling the query is sent as words, so a recall query's `"phrase"` and `-word` spelling stop having `$text` meaning there; a
+ * recall query is natural language and the recall docs promise neither.
+ */
+async function wordsWorthSending(
+  collName: string, query: string, ends: { maxTimeMS?: number; signal?: AbortSignal },
+): Promise<string | null> {
+  const coll = col(collName);
+  if (await coll.estimatedDocumentCount(ends) < LEXICAL_TERM_DF_CEILING) return query;
+  const words = lexicalTokens(query);
+  const counts = await Promise.all(words.map(w => coll.countDocuments({ $text: { $search: w } }, { limit: LEXICAL_TERM_DF_CEILING, ...ends })));
+  const kept = words.filter((_, i) => counts[i]! < LEXICAL_TERM_DF_CEILING);
+  return kept.length > 0 ? kept.join(' ') : null;
 }
 
 /**
