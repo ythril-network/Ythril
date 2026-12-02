@@ -518,7 +518,7 @@ export class ChronoTabComponent extends RecordTabBase {
       properties: this.store.stripEmptyOptionalProps(this.editChrono.properties, this.store.chronoSchema(this.editChrono.kind)),
     };
     saveWithRetype(this.retype, b => this.brainApi.updateChrono(this.spaceId(), id, b), body, body.type !== this.editOriginalKind,
-      { stored: this.editStored, kept: this.editChrono.properties }).subscribe({
+      { stored: this.editStored }).subscribe({
       next: (answer) => {
         const updated = this.takeWarnings(answer);
         this.recordList.editSaving.set(false);

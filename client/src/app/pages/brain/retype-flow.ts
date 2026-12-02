@@ -62,26 +62,26 @@ function resendBody<B extends RetypeBody>(body: B, keys: string[]): B {
 }
 
 /**
- * What the editor did to the record's properties: the keys the record STORED when it was opened, and the map the editor holds now.
+ * What the editor did to the record's properties: the keys the record STORED when it was opened.
  *
- * An update MERGES `properties`, so a stored key the editor leaves out of the PATCH is kept: "Remove property" on a stored key did
- * nothing on save (b23 verify D6). A stored key absent from `kept` is a removal and travels as `deleteFields`, the same path the retype
- * resend uses. A required argument, so no editor can save without saying what it started from.
+ * An update MERGES `properties`, so a stored key the PATCH leaves out is kept: "Remove property" on a stored key did nothing on save
+ * (b23 verify D6), and neither did emptying a stored value, which the writers strip as an empty optional property. A stored key absent
+ * from the body's own `properties` is a removal and travels as `deleteFields`, the same path the retype resend uses. What was kept is
+ * read from the body that is sent, never from a second map the caller holds, so no site can judge a removal by a map it does not send.
+ * A required argument, so no editor can save without saying what it started from; a body that states no `properties` at all (the JSON
+ * popup, an update that leaves them alone) says `stored: []`.
  */
 export interface PropertyEdit {
   stored: Iterable<string>;
-  kept: Readonly<Record<string, unknown>>;
 }
 
-/** The body with every stored key the editor removed added to `deleteFields` (and gone from `properties`), capped like a resend. */
+/** The body with every stored key it no longer sends added to `deleteFields`, capped like a resend. */
 function withRemovedProperties<B extends RetypeBody>(body: B, edit: PropertyEdit): B {
-  const removed = [...new Set(edit.stored)].filter(k => !Object.hasOwn(edit.kept, k));
+  const sent = body.properties ?? {};
+  const removed = [...new Set(edit.stored)].filter(k => !Object.hasOwn(sent, k));
   if (removed.length === 0) return body;
-  const gone = new Set(removed);
   const deleteFields = [...new Set([...(body.deleteFields ?? []), ...removed.map(k => `properties.${k}`)])].slice(0, MAX_DELETE_FIELDS);
-  const out: B = { ...body, deleteFields };
-  if (body.properties) out.properties = Object.fromEntries(Object.entries(body.properties).filter(([k]) => !gone.has(k)));
-  return out;
+  return { ...body, deleteFields };
 }
 
 export function saveWithRetype<R, B extends RetypeBody>(

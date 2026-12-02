@@ -614,8 +614,8 @@ export class EntryPopupComponent {
   private propertyEdit(body: Record<string, unknown>): PropertyEdit {
     const stored = this.snapshot()['properties'];
     const storedKeys = stored && typeof stored === 'object' ? Object.keys(stored) : [];
-    const kept = body['properties'];
-    return { stored: storedKeys, kept: kept && typeof kept === 'object' ? kept as Record<string, unknown> : Object.fromEntries(storedKeys.map(k => [k, true])) };
+    const sent = body['properties'];
+    return { stored: sent && typeof sent === 'object' ? storedKeys : [] };
   }
 
   /**
