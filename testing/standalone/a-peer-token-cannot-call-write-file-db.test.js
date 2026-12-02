@@ -52,7 +52,21 @@ const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 const S = 'peerwrite';
 const P = 'peer-wrote.txt';
 
-let door, server, peerKey, adminKey, mongo;
+let door, server, peerKey, adminKey, mongo, peerRecord, adminRecord, callTool;
+
+/**
+ * The review queues' write tools (Q-86, Q-1041, Q-1042, bundle-20 M3): each changes this instance's own queue or records as an operator's
+ * act, so a peer-bound token is refused it by the dispatcher's one question, `peerTokenToolRefusal`, like `write_file`. A row per tool:
+ * Q-244 refuses a peer token at `/mcp` before the dispatcher, so the rows ask `callTool` itself, the layer that stays the tool's own answer.
+ */
+const REVIEW_WRITE_TOOLS = ['resolve_conflict', 'bulk_resolve_conflicts', 'delete_link_violation', 'clear_link_violations', 'merge_duplicate',
+  'dismiss_duplicate', 'reopen_duplicate', 'scan_contradictions', 'resolve_contradiction', 'dismiss_contradiction', 'reopen_contradiction'];
+
+/** One call through the dispatch as the token `record`: `{ status, text }`. */
+async function dispatch(record, name, args) {
+  const out = await callTool({ name, args, caller: { rights: record.rights, tokenId: record.id, tokenLabel: record.name, ip: '127.0.0.1', authMethod: 'pat', oidcSubject: null, transport: 'mcp' } });
+  return { status: out.status, text: (out.result.content ?? []).map(c => c.text ?? '').join('\n') };
+}
 
 /** One MCP request as `key`. */
 async function rpc(key, method, params) {
@@ -94,8 +108,13 @@ describe('a peer-bound token cannot call write_file', { skip }, () => {
     const tokens = await import('../../server/dist/auth/tokens.js');
     const { SPACE_AREAS } = await import('../../server/dist/config/rights-shape.js');
     const area = Object.fromEntries(SPACE_AREAS.map(a => [a, 'write']));
-    peerKey = (await tokens.createToken({ name: 'peer', peerInstanceId: PEER, rights: { instanceAdmin: false, createSpaces: false, floor: null, perSpace: { [S]: area } } })).plaintext;
-    adminKey = (await tokens.createToken({ name: 'admin', admin: true })).plaintext;
+    const peer = await tokens.createToken({ name: 'peer', peerInstanceId: PEER, rights: { instanceAdmin: false, createSpaces: false, floor: null, perSpace: { [S]: area } } });
+    peerKey = peer.plaintext;
+    peerRecord = peer.record;
+    const admin = await tokens.createToken({ name: 'admin', admin: true });
+    adminKey = admin.plaintext;
+    adminRecord = admin.record;
+    ({ callTool } = await import('../../server/dist/mcp/call-tool.js'));
     server = await listenApp();
   });
   after(async () => { await server?.close(); await door?.close(); });
@@ -124,6 +143,20 @@ describe('a peer-bound token cannot call write_file', { skip }, () => {
       assert.ok(d.ok(a), `an operator's write_file was refused: ${JSON.stringify(a)}`);
       assert.equal(written(), true, 'the operator\'s write did not land');
       assert.ok((await writeRows()).length >= 1, 'the operator\'s write left no audit row naming the space: the probe cannot see a row');
+    });
+  }
+
+  for (const tool of REVIEW_WRITE_TOOLS) {
+    it(`${tool}: the dispatcher refuses a peer-bound token 403 as a peer, and an operator is not refused as one`, async () => {
+      const args = { id: 'peer-review-id', ids: ['peer-review-id'], action: 'keep-local', resolution: 'edited' };
+      const own = Object.fromEntries(Object.entries(args).filter(([k]) => ({
+        resolve_conflict: ['id', 'action'], bulk_resolve_conflicts: ['ids', 'action'], resolve_contradiction: ['id', 'resolution'],
+        clear_link_violations: [], scan_contradictions: [],
+      }[tool] ?? ['id']).includes(k)));
+      const peer = await dispatch(peerRecord, tool, own);
+      assert.deepEqual([peer.status, /is bound to a peer|this token is bound to a peer/.test(peer.text)], [403, true], `a peer-bound token's ${tool}: ${peer.status} ${peer.text}`);
+      const operator = await dispatch(adminRecord, tool, own);
+      assert.ok(!/bound to a peer/.test(operator.text) && !/Unknown tool/.test(operator.text), `an operator's ${tool} was refused as a peer or is unknown: ${operator.status} ${operator.text}`);
     });
   }
 
