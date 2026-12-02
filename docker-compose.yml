@@ -229,7 +229,7 @@
     restart: "no"
     deploy:
       replicas: ${OLLAMA_REPLICAS:-1}
-    # Runs as root: an install from before 6.6 holds a model volume a root container wrote, and the pull
+    # Runs as root: an install from before 6.6 has a model volume a root container wrote, and the pull
     # writes into it. It reads only the model registry, never user media, and exits when the pull ends.
     security_opt:
       - no-new-privileges:true
