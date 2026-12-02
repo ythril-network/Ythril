@@ -21,8 +21,8 @@
  *   CHANGELOG.md's released sections (from the first `## [x.y.z]` heading on: history keeps the name it was published under) and _relative-specifier.mjs,
  *   the one sanctioned spelling (`RETIRED_SCHEMA_PACKAGE_NAME`). Each exception is asserted to still hold the name, so an exemption cannot outlive its reason.
  * - The CURRENT name is not spelled literally in `testing/` or `scripts/` either (except _relative-specifier.mjs): a gate builds from the manifest.
- * - The server's dependency key, every `-w` / `--workspace` argument naming the package, and the pin VALUE equal schema/package.json's name and version;
- *   the lockfile links the package under that name.
+ * - The dependency key of the server and of every other tracked manifest that depends on the package (the web client), every `-w` / `--workspace`
+ *   argument naming the package, and the pin VALUE equal schema/package.json's name and version; the lockfile links the package under that name.
  * - repository.url is `git+https://github.com/${DEFAULT_REPO_SLUG}.git` with directory `schema` (npm provenance checks the source repository);
  *   `publishConfig.access` is `public` (a scoped package publishes private without it); no `.npmrc` is tracked (a registry or token line in a tracked
  *   npmrc would override the trusted-publishing flow).
@@ -111,13 +111,33 @@ export function workspaceArguments(text) {
 }
 
 /** What is wrong with the server's dependency on the package: its key is not the manifest's name (or a second schema package is listed), or its pin is not the manifest's version. */
-export function dependencyProblems(serverManifest, schemaManifest) {
+export function dependencyProblems(manifest, schemaManifest, who = 'the server') {
   const problems = [];
-  const keys = Object.keys(serverManifest.dependencies ?? {}).filter(k => k.endsWith('/schema'));
-  if (keys.length !== 1 || keys[0] !== schemaManifest.name) problems.push(`the server's schema dependencies are [${keys.join(', ')}], not [${schemaManifest.name}]`);
-  const pin = serverManifest.dependencies?.[schemaManifest.name];
-  if (pin !== schemaManifest.version) problems.push(`the server pins ${schemaManifest.name} at ${pin}, not ${schemaManifest.version}`);
+  const keys = Object.keys(manifest.dependencies ?? {}).filter(k => k.endsWith('/schema'));
+  if (keys.length !== 1 || keys[0] !== schemaManifest.name) problems.push(`${who}'s schema dependencies are [${keys.join(', ')}], not [${schemaManifest.name}]`);
+  const pin = manifest.dependencies?.[schemaManifest.name];
+  if (pin !== schemaManifest.version) problems.push(`${who} pins ${schemaManifest.name} at ${pin}, not ${schemaManifest.version}`);
   return problems;
+}
+
+/** The dependency sections of a manifest, any of which can hold the package. */
+const DEPENDENCY_SECTIONS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
+
+/**
+ * Every tracked manifest, other than the package's own, that lists a schema package in any dependency section: `{ file, manifest }` of each.
+ * The set is read from the listing, not named, so a new consumer of the package is held to its pin the day it appears. (The web client pins
+ * the package too: at the next version bump an unchecked pin resolves the published older package and the client builds against it.)
+ */
+export function dependentManifests(files) {
+  return files
+    .filter(({ file }) => posix.basename(file) === 'package.json' && file !== 'schema/package.json')
+    .map(({ file, text }) => ({ file, manifest: JSON.parse(text) }))
+    .filter(({ manifest }) => DEPENDENCY_SECTIONS.some(section => Object.keys(manifest[section] ?? {}).some(k => k.endsWith('/schema'))));
+}
+
+/** What is wrong with the pins of every dependent manifest: each is read as the server's is, named by its path. */
+export function dependentProblems(files, schemaManifest) {
+  return dependentManifests(files).flatMap(({ file, manifest }) => dependencyProblems(manifest, schemaManifest, file));
 }
 
 /** What is wrong with a listing for this gate: below the floor, or missing a file the rule is about. */

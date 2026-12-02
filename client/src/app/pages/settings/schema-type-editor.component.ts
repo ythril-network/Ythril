@@ -99,7 +99,11 @@ export interface LayerMark {
     '.chip-gone { background:transparent; border:1px dashed var(--text-muted); color:var(--text-secondary); } .chip-gone s { color:var(--text-secondary); text-decoration-thickness:1px; }',
     // What a value carries (Q-1005): native radios styled as the mockup's segments; the mark's badge in the accent border.
     '.carries-clash { display:block; font-size:11px; color:var(--error); } .badge-mark { border:1px solid var(--accent); background:transparent; color:var(--text-primary); }'
-      + ' .badge-unit { font-family:var(--font-mono); } @media (forced-colors: active) { .badge-mark { border-style:solid; } }'],
+      + ' .badge-unit { font-family:var(--font-mono); } @media (forced-colors: active) { .badge-mark { border-style:solid; } }'
+      // At phone width the Constraints column is hidden, as designed, and the table keeps to its wrapper: fixed columns, the property's name
+      // and Required pill wrapping under each other, so an open detail card (the carries group) never widens it past the wrapper.
+      + ' @media (max-width: 520px) { .prop-table .col-constraints { display:none; } .prop-table { table-layout:fixed; } .prop-table th.col-prop { width:auto !important; }'
+      + ' .prop-name { flex-wrap:wrap; } .pdet { min-width:0; } }'],
   template: `
 @if (libRef(); as libRef) {
   <!-- Linked library schema — editable only after unlinking; shown read-only meanwhile. -->
@@ -327,9 +331,9 @@ export interface LayerMark {
       <thead>
         <tr>
           <th style="width:30px;"></th>
-          <th style="width:150px;">{{ 'spaces.schema.propTable.property' | transloco }}</th>
+          <th class="col-prop" style="width:150px;">{{ 'spaces.schema.propTable.property' | transloco }}</th>
           <th style="width:80px;">{{ 'spaces.schema.propTable.type' | transloco }}</th>
-          <th>{{ 'spaces.schema.propTable.constraints' | transloco }}</th>
+          <th class="col-constraints">{{ 'spaces.schema.propTable.constraints' | transloco }}</th>
           <th style="width:40px;"></th>
         </tr>
       </thead>
@@ -372,7 +376,7 @@ export interface LayerMark {
               </div>
             </td>
             <td><span class="badge badge-gray">{{ p.s.type ?? 'any' }}</span></td>
-            <td style="font-size:11px;color:var(--text-muted);">
+            <td class="col-constraints" style="font-size:11px;color:var(--text-muted);">
               @if (p.s.carries?.kind === 'languages') {
                 <span class="badge badge-mark" style="margin-inline-end:3px">{{ 'spaces.schema.summary.languages' | transloco }}</span>
               } @else if (unitOf(p)) {

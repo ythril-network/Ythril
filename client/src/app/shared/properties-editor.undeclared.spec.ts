@@ -190,10 +190,10 @@ describe('a valid companion key of a marked property is declared (Q-993, bundle-
     expect(marked(el).map(m => keyInput(rowHolding(el, m)!).value)).toEqual([]);
   });
 
-  it('still marks a companion of an unmarked property, a language of a quantity and a key nothing declares', async () => {
+  it('still marks a companion of an unmarked property and a key nothing declares; a companion of the wrong kind has a refusal row of its own, as on the server, and is not "not declared"', async () => {
     const { fixture, el } = make({ schema: MARKED, value: { ...value, 'note@de': 'x', 'weight@de': 'y', 'label@unit': 'z', zzz: 1 } });
     await settle(fixture);
-    expect(marked(el).map(m => keyInput(rowHolding(el, m)!).value).sort()).toEqual(['label@unit', 'note@de', 'weight@de', 'zzz']);
+    expect(marked(el).map(m => keyInput(rowHolding(el, m)!).value).sort()).toEqual(['note@de', 'zzz']);
   });
 
   it('a unit typed by hand beside a quantity is not marked, and one beside a plain property is', async () => {

@@ -451,7 +451,8 @@ export class FactsTabComponent extends RecordTabBase {
     if (this.memoryForm.tags.length) body.tags = this.memoryForm.tags;
     if (linkEntities.length) body.linkEntities = linkEntities;
     if (this.memoryForm.description.trim()) body.description = this.memoryForm.description.trim();
-    if (Object.keys(this.memoryForm.properties).length) body.properties = this.memoryForm.properties;
+    const memoryProps = this.store.stripEmptyOptionalProps(this.memoryForm.properties, this.store.memorySchema(this.memoryForm.type));
+    if (Object.keys(memoryProps).length) body.properties = memoryProps;
     this.brainApi.createMemory(this.spaceId(), body).subscribe({
       next: (answer) => {
         this.takeWarnings(answer);
@@ -485,6 +486,7 @@ export class FactsTabComponent extends RecordTabBase {
     this.recordList.editSaving.set(true);
     this.recordList.clearEditFailure();
     const memProps = this.editMemory.properties;
+    const sentProps = this.store.stripEmptyOptionalProps(memProps, this.store.memorySchema(this.editMemory.type));
     const body: Parameters<BrainApi['updateFact']>[2] = {
       fact: this.editMemory.fact.trim(),
       // Sent even when empty, as the drawer does: on an UPDATE an absent field means "leave it alone", so a cleared type has to
@@ -493,7 +495,7 @@ export class FactsTabComponent extends RecordTabBase {
       tags: this.editMemory.tags,
       linkEntities: this.editMemory.linkEntities.split(',').map(s => s.trim()).filter(Boolean),
       description: this.editMemory.description.trim(),
-      ...(Object.keys(memProps).length ? { properties: memProps } : {}),
+      ...(Object.keys(sentProps).length ? { properties: sentProps } : {}),
     };
     saveWithRetype(this.retype, b => this.brainApi.updateFact(this.spaceId(), id, b), body, (body.type ?? this.editOriginalType) !== this.editOriginalType,
       { stored: this.editStored, kept: memProps }).subscribe({

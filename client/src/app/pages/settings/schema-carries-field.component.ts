@@ -36,7 +36,7 @@ let fieldSeq = 0;
       + ' .carries-segs { display:flex; flex-wrap:wrap; gap:4px; } .carries-seg { display:inline-flex; align-items:center; gap:4px; font-size:12px; padding:2px 8px; border:1px solid var(--border); border-radius:4px; cursor:pointer; }'
       + ' .carries-seg.is-on { border-color:var(--accent); color:var(--text-primary); } .carries-seg.is-off { opacity:0.55; cursor:default; }'
       + ' .carries-unit-field { margin:6px 0 0; } .carries-unit { font-family:var(--font-mono); max-width:160px; } .carries-unit[aria-invalid="true"] { border-color:var(--error); }'
-      + ' .carries-unit-said.is-invalid { color:var(--error); }'
+      + ' .carries-unit-said.is-invalid { color:var(--error); } .carries-reason, .carries-unit-said { overflow-wrap:anywhere; } .carries-seg { max-width:100%; }'
       + ' @media (forced-colors: active) { .carries-unit[aria-invalid="true"] { border-width:2px; } }'],
   template: `
     @let p = entry();
@@ -97,7 +97,8 @@ export class SchemaCarriesFieldComponent {
   protected choose(choice: CarriesChoice): void {
     const p = this.entry();
     setCarries(p, choice);
-    if (choice === 'quantity') void this.companions.ensure([{ [p.key]: p.s }]);
+    // The rules judge a clash of a declared name with a marked property, so any mark loads them (the unit table only a quantity's).
+    if (choice !== 'value') void this.companions.ensure([{ [p.key]: p.s }]);
   }
 
   protected unit(): string {
@@ -122,7 +123,7 @@ export class SchemaCarriesFieldComponent {
     const rules = this.companions.rules();
     const table = this.companions.table();
     if (table === 'failed') return plain(this.transloco.translate('propertiesEditor.unitTableFailed'));
-    if (!rules || !table) return plain('');
+    if (!rules || !table) return plain(this.transloco.translate('propertiesEditor.unitTableLoading'));
     const d = rules.describeUnit(unit, table);
     if (!d.ok) {
       if (!this.left) return plain('');
@@ -131,8 +132,12 @@ export class SchemaCarriesFieldComponent {
     }
     if (!d.comparesWithOthers) return plain(this.transloco.translate('spaces.schema.carries.unitOnlyItself', { code: d.code }));
     const examples = new Intl.ListFormat(this.transloco.getActiveLang() || 'en', { type: 'disjunction' }).format([...d.examples]);
-    if (!d.name) return plain(this.transloco.translate('spaces.schema.carries.unitDescribedNoName', { code: d.code, property: d.property ?? '', examples }));
+    // UCUM's name and property are English data: each is split out of its sentence to be marked `lang="en"`.
     const mark = String.fromCharCode(0);
+    if (!d.name) {
+      const [before = '', after = ''] = this.transloco.translate('spaces.schema.carries.unitDescribedNoName', { code: d.code, property: mark, examples }).split(mark);
+      return { before, name: d.property ?? '', after, invalid: false };
+    }
     const [before = '', after = ''] = this.transloco.translate('spaces.schema.carries.unitDescribed', { name: mark, examples }).split(mark);
     return { before, name: d.name, after, invalid: false };
   }

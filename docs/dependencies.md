@@ -13,7 +13,7 @@ dependencies of its own — they live in `server/package.json`,
 across the three workspaces are reproduced in `NOTICE`. They are MIT, Apache 2.0,
 0BSD, BSD-3-Clause, or ISC licensed.
 
-The third workspace, `schema/` (`@ythril-network/schema`, the schema vocabulary and validator the server imports), is versioned with
+The third workspace, `schema/` (`@ythril-network/schema`, the schema vocabulary and validator the server and the web client import), is versioned with
 each release under the Apache License 2.0 and is published to npm from 6.5.0, by the release workflow's `publish-schema` job through npm trusted publishing with provenance (no npm token is stored). Its runtime dependencies (zod, `@bufbuild/cel` and what it pulls in) are the server's own,
 at the same versions, and are named again in `schema/NOTICE`, which a gate holds to the package's production closure.
 
