@@ -10,7 +10,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { log, peerList } from '../util/log.js';
+import { log, peerList, peerText } from '../util/log.js';
 import { renameOverSync } from '../util/rename-over.js';
 import { mergeConfigEdit } from './merge-config-edit.js';
 
@@ -51,10 +51,11 @@ export function configChangeVerdict(
 /** How the file's bytes become JSON text and back (the loader's at-rest encryption). */
 export interface StateFileCodec { decode(raw: string): string; encode(text: string): string }
 
-/** The version of one config file this instance knows, and the step that replaces the file keeping another hand's edit. */
+/**
+ * The version of one config file this instance knows, and the step that replaces the file keeping another hand's edit. The file's stat is
+ * the caller's (`stat`, and `current` on `replace`): the loader takes it itself, so the filesystem lint sees each writer's look where it is.
+ */
 export interface ConfigFileIdentity {
-  /** The file as it is now, or `null` when it cannot be read (removed, mid-rename, a bind mount that blinked). Never throws. */
-  now(): ConfigFileSignature | null;
   /** The signature last read, written or claimed; `null` until there is one. */
   lastKnown(): ConfigFileSignature | null;
   /**
@@ -71,23 +72,17 @@ export interface ConfigFileIdentity {
    * replaces the file and is recorded as ours, answering `'ours'`. A file that does not parse is copied aside as `<file>.unmerged-<time>` and named in the log before ours replaces it. The
    * stat, the read and the rename run in one synchronous step: a write landing inside it is not seen.
    */
-  replace(tmp: string, ours: string): 'ours' | 'merged';
+  replace(tmp: string, ours: string, current: ConfigFileSignature | null): 'ours' | 'merged';
 }
 
-export function configFileIdentity(file: string, codec: StateFileCodec): ConfigFileIdentity {
-  const name = path.basename(file);
+/** `stat` answers the file as it is now, or `null` when it cannot be read (removed, mid-rename, a bind mount that blinked); never throws. */
+export function configFileIdentity(file: string, codec: StateFileCodec, stat: () => ConfigFileSignature | null): ConfigFileIdentity {
+  // The file's name comes from the environment (CONFIG_PATH), so a line says it bounded.
+  const name = peerText(path.basename(file));
   let lastKnown: ConfigFileSignature | null = null;
   // Kept as text and parsed only when a merge needs it, so an ordinary save pays nothing for it.
   let lastKnownText: string | null = null;
   let claimedUnread = false;
-  const now = (): ConfigFileSignature | null => {
-    try {
-      const s = fs.statSync(file);
-      return { mtimeMs: s.mtimeMs, size: s.size, ino: s.ino };
-    } catch {
-      return null;
-    }
-  };
   /** The file as another hand left it, parsed, and its raw bytes; `theirs` is undefined when it does not parse or decode. */
   const readTheirs = (): { raw?: string; theirs?: unknown } => {
     let raw: string | undefined;
@@ -99,9 +94,8 @@ export function configFileIdentity(file: string, codec: StateFileCodec): ConfigF
     }
   };
   return {
-    now,
     lastKnown: () => lastKnown,
-    record(text, signature = now()) {
+    record(text, signature = stat()) {
       if (signature) lastKnown = signature;
       if (text !== undefined) {
         lastKnownText = text;
@@ -112,8 +106,7 @@ export function configFileIdentity(file: string, codec: StateFileCodec): ConfigF
       lastKnown = signature;
       claimedUnread = true;
     },
-    replace(tmp, ours) {
-      const current = now();
+    replace(tmp, ours, current) {
       const foreign = current !== null && lastKnown !== null && (claimedUnread || !sameSignature(current, lastKnown));
       if (foreign && lastKnownText !== null) {
         const { raw, theirs } = readTheirs();
@@ -128,7 +121,7 @@ export function configFileIdentity(file: string, codec: StateFileCodec): ConfigF
         if (raw !== undefined) {
           const aside = `${file}.unmerged-${new Date().toISOString().replace(/[:.]/g, '-')}`;
           fs.writeFileSync(aside, raw, { encoding: 'utf8', mode: 0o600 });
-          log.warn(`${name} was changed by another hand into a file that does not parse; it is kept as ${path.basename(aside)} and the server's copy is written in its place`);
+          log.warn(`${name} was changed by another hand into a file that does not parse; it is kept as ${peerText(path.basename(aside))} and the server's copy is written in its place`);
         }
       }
       renameOverSync(tmp, file);
