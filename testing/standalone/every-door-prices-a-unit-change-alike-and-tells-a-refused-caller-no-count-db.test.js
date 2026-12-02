@@ -16,8 +16,8 @@
  *
  * ## What is held (kg inline in each space, 37 Product records with a unit-less weight in `rights`)
  *
- * - `PUT /schema` kg to g by a token with the schema right and no knowledge right: 403, the answer carries no count; by a token over the allowance: 429, the answer
- *   counts the 37.
+ * - `PUT /schema` kg to g by a token with the schema right and no knowledge right: 403, the answer carries no count; by a token over the allowance: 429, the
+ *   answer carries no count either (bundle-392 final review, N8: the count was one `countDocuments` of up to two seconds per stamp on every refused retry).
  * - The group apply of an entry in m answers the refusal `PUT /schema` answers (400 `usual_unit_not_comparable`), and stores nothing.
  * - The group apply of an entry in g answers `convert.unitStamps` (kg to g), and past the allowance 429 `schema_convert_rate_limited` with nothing stored.
  *
@@ -77,12 +77,13 @@ describe('every door prices a unit change alike, and a refused caller is told no
     assert.match(r.body.error, /Product/, 'the refusal names the type the caller sent');
   });
 
-  it('F5: a caller the rights admit but the allowance refuses (429) is told the count, of this space only', async () => {
+  it('N8: a caller the rights admit but the allowance refuses (429) is told the types, no count: a refused retry costs the store nothing', async () => {
     const id = token('over-the-allowance');
     spend(id);
     const r = await put('rights', 'g', adminOf(), id);
     assert.equal(r.code, 429, JSON.stringify(r.body));
-    assert.match(r.body.error, new RegExp(`rewrites ${RECORDS} Product records`), 'the count of the space the caller administers: the 37, not the 74 beside it in another space');
+    assert.match(r.body.error, /rewrites Product records/, 'the 429 names the type the change would rewrite');
+    assert.doesNotMatch(r.body.error, /\d+ Product records/, `the 429 counted records (a countDocuments per stamp on every refused retry): ${r.body.error}`);
     assert.deepEqual(heldUnit('rights'), productIn('kg'), 'a refused save stored something');
   });
 
