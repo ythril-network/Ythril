@@ -27,8 +27,9 @@
  *
  *   - entities are read through `{ name: 1, type: 1 }`, which carries `_id` as every index does, so the
  *     id→type map comes off the index without touching a document;
- *   - edges are read through the unique `{ from: 1, to: 1, label: 1 }`, which is exactly the three
- *     fields the grouping needs.
+ *   - edges are read through the unique identity index `{ from, to, label, fromKind, toKind }`
+ *     (`spaces/edge-identity-index.ts`), which holds the three fields the grouping needs and the two kinds
+ *     that say which collection each end lives in.
  *
  * Neither scan fetches a document body, and a `$lookup` per edge is avoided entirely. That matters
  * because this feeds a page an operator is WAITING on: the trade documented in `perf-vs-accuracy` says
@@ -47,6 +48,7 @@ import type { EntityDoc, EdgeDoc, PropertySchema } from '../config/types.js';
 import { LINK_CLASSES, linkGroupsOfClass } from './link-adjacency.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { CHOSEN_VERSION_ROWS } from './chosen-versions.js';
+import { collectionForStoredKind, missingRefs, type RefKind } from './entity-refs.js';
 
 /** Read caps. Generous enough that no real space hits them, low enough that a runaway one cannot hang a page. */
 export const ER_ENTITY_SCAN_LIMIT = 200_000;
@@ -84,8 +86,17 @@ export interface ErModel {
   spaceId: string;
   entityTypes: ErEntityType[];
   relationships: ErRelationship[];
-  /** Edges whose endpoint no longer resolves to an entity — dangling, and worth surfacing rather than dropping. */
+  /**
+   * Edges with an end that no record of the end's own kind holds — dangling, and worth surfacing rather than
+   * dropping. An edge to a fact, chrono entry or file that exists is not dangling (Q-186).
+   */
   danglingEdges: number;
+  /**
+   * {@link danglingEdges} split by the kind of the end that is gone: `entity`, `fact`, `chrono`, `file`, or a
+   * stored kind no collection holds, under its own name. An edge with both ends gone counts once, under its
+   * `from` end. Only kinds with a count are present; the values add up to `danglingEdges`.
+   */
+  danglingByKind: Record<string, number>;
   truncated: null | { scan: 'entities' | 'edges' | 'links'; limit: number };
   /** Totals BEFORE any cap, so the caller can see what share of the space the diagram represents. */
   totals: { entities: number; edges: number };
@@ -104,7 +115,13 @@ export type DeclaredTypes = Record<string, {
 export interface ErInputs {
   spaceId: string;
   entities: Array<{ _id: string; type?: string }>;
-  edges: Array<{ from: string; to: string; label: string }>;
+  /** Each edge with the stored kind of each end; an absent kind means an entity. */
+  edges: Array<{ from: string; to: string; label: string; fromKind?: string; toKind?: string }>;
+  /**
+   * Per stored kind other than entity, the ids its edge ends name that no record of that kind holds (a flagged
+   * file row counts as missing). Absent means none is missing. An entity end is resolved from `entities` instead.
+   */
+  missingEnds?: Partial<Record<string, readonly string[]>>;
   /** Per source record, the entity ids it links to — one group list per linking collection. */
   links: { facts: string[][]; chrono: string[][]; files: string[][] };
   declared: DeclaredTypes;
@@ -127,6 +144,7 @@ export interface ErObserved {
   counts: Record<string, number>;
   relationships: ErRelationship[];
   danglingEdges: number;
+  danglingByKind: Record<string, number>;
   /** Per entity type, the records of the other three kinds that link to it. */
   linkedFrom: Record<string, { facts: number; chrono: number; files: number }>;
   truncated: ErModel['truncated'];
@@ -156,15 +174,35 @@ export function observeErShape(input: Omit<ErInputs, 'declared'>): ErObserved {
     observed.set(t, (observed.get(t) ?? 0) + 1);
   }
 
+  const missing = new Map<string, Set<string>>(
+    Object.entries(input.missingEnds ?? {}).map(([kind, ids]) => [kind, new Set(ids ?? [])]));
+  /*
+   * Whether one end resolves, against the collection of the kind the edge states for it (Q-186). An entity end
+   * resolves when the entity read holds it: one we cannot resolve is either genuinely dangling or beyond the
+   * entity cap, counted either way, so a truncated read never invents a relationship. Any other end resolves
+   * unless the reader found no record of its kind for it; a kind no collection holds never resolves.
+   */
+  const resolves = (id: string, kind: string): boolean =>
+    kind === 'entity' ? typeOf.has(id)
+      : collectionForStoredKind(kind) !== null && !(missing.get(kind)?.has(id) ?? false);
+
   const rel = new Map<string, ErRelationship>();
   let danglingEdges = 0;
+  const danglingByKind = new Map<string, number>();
   for (const e of input.edges) {
-    const from = typeOf.get(e.from);
-    const to = typeOf.get(e.to);
-    // An endpoint we cannot resolve is either genuinely dangling or beyond the entity cap. Counted
-    // separately either way: it keeps a truncated read from inventing a relationship, and it surfaces real
-    // dangling edges — which `strictLinkage` exists to prevent and which matter where it is off.
-    if (from === undefined || to === undefined) { danglingEdges++; continue; }
+    const fromKind = e.fromKind ?? 'entity';
+    const toKind = e.toKind ?? 'entity';
+    // The kind of the first end that is gone, from before to, so an edge with both ends gone counts once.
+    const gone = !resolves(e.from, fromKind) ? fromKind : !resolves(e.to, toKind) ? toKind : undefined;
+    if (gone !== undefined) {
+      danglingEdges++;
+      danglingByKind.set(gone, (danglingByKind.get(gone) ?? 0) + 1);
+      continue;
+    }
+    // A relationship joins two entity TYPES; an edge with a fact, chrono entry or file end has no type there.
+    if (fromKind !== 'entity' || toKind !== 'entity') continue;
+    const from = typeOf.get(e.from)!;
+    const to = typeOf.get(e.to)!;
     const key = JSON.stringify([from, e.label, to]);
     const hit = rel.get(key);
     if (hit) hit.count++;
@@ -194,6 +232,7 @@ export function observeErShape(input: Omit<ErInputs, 'declared'>): ErObserved {
     counts: Object.fromEntries(observed),
     relationships: [...rel.values()].sort((a, b) => b.count - a.count || a.from.localeCompare(b.from)),
     danglingEdges,
+    danglingByKind: Object.fromEntries(danglingByKind),
     linkedFrom: Object.fromEntries(byType),
     truncated: input.truncated,
     totals: input.totals,
@@ -231,6 +270,7 @@ export function joinDeclared(shape: ErObserved, declared: DeclaredTypes): ErMode
     entityTypes,
     relationships: shape.relationships.map(r => ({ ...r })),
     danglingEdges: shape.danglingEdges,
+    danglingByKind: { ...shape.danglingByKind },
     truncated: shape.truncated,
     totals: { ...shape.totals },
   };
@@ -262,14 +302,16 @@ export async function readErShape(spaceId: string): Promise<ErObserved> {
   ]);
 
   // Read through the covering indexes: `{ name: 1, type: 1 }` carries `_id`, as every index does, and the
-  // unique `{ from: 1, to: 1, label: 1 }` is exactly the three fields the grouping needs. No document
+  // unique edge identity index holds the three fields the grouping needs and both end kinds. No document
   // bodies are fetched, and there is no `$lookup` per edge.
   const [entityRows, edgeRows] = await Promise.all([
     entities.find({}, { projection: { type: 1 }, limit: ER_ENTITY_SCAN_LIMIT })
       .toArray() as Promise<Array<{ _id: string; type?: string }>>,
-    edges.find(asFilter<EdgeDoc>({ ...CHOSEN_VERSION_ROWS }), { projection: { from: 1, to: 1, label: 1 }, limit: ER_EDGE_SCAN_LIMIT })
-      .toArray() as Promise<Array<{ from: string; to: string; label: string }>>,
+    edges.find(asFilter<EdgeDoc>({ ...CHOSEN_VERSION_ROWS }),
+      { projection: { from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 }, limit: ER_EDGE_SCAN_LIMIT })
+      .toArray() as Promise<ErInputs['edges']>,
   ]);
+  const missingEnds = await missingNonEntityEnds(spaceId, edgeRows);
 
   const links: ErInputs['links'] = { facts: [], chrono: [], files: [] };
   let linksTruncated = false;
@@ -304,8 +346,30 @@ export async function readErShape(spaceId: string): Promise<ErObserved> {
     spaceId,
     entities: entityRows,
     edges: edgeRows,
+    missingEnds,
     links,
     totals: { entities: totalEntities, edges: totalEdges },
     truncated,
   });
+}
+
+/**
+ * Per stored kind other than entity, the end ids no record of that kind holds — one batched existence read per
+ * kind, through `missingRefs`, the one answer to "does a record of this kind hold this id" (a flagged file row
+ * does not). An all-entity space reads nothing more. A kind no collection holds is left out: the model counts
+ * such an end as gone without a read.
+ */
+async function missingNonEntityEnds(spaceId: string, edges: ErInputs['edges']): Promise<Record<string, string[]>> {
+  const named = new Map<RefKind, string[]>();
+  for (const e of edges) {
+    for (const [id, kind] of [[e.from, e.fromKind], [e.to, e.toKind]] as const) {
+      if (kind === undefined || kind === 'entity' || collectionForStoredKind(kind) === null) continue;
+      const ids = named.get(kind as RefKind) ?? [];
+      ids.push(id);
+      named.set(kind as RefKind, ids);
+    }
+  }
+  const out: Record<string, string[]> = {};
+  for (const [kind, ids] of named) out[kind] = await missingRefs(spaceId, kind, ids);
+  return out;
 }

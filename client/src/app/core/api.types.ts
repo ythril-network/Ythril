@@ -1264,8 +1264,10 @@ export interface ErModel {
   spaceId: string;
   entityTypes: ErEntityType[];
   relationships: ErRelationship[];
-  /** Edges whose endpoint does not resolve. Normally 0; non-zero with strictLinkage on is worth a look. */
+  /** Edges with an end no record of its own kind holds. Normally 0; non-zero with strictLinkage on is worth a look. */
   danglingEdges: number;
+  /** `danglingEdges` split by the kind of the end that is gone (entity, fact, chrono, file, or a stored kind no collection holds). */
+  danglingByKind?: Record<string, number>;
   /** Non-null when a read hit its cap — the model is partial and says so rather than looking complete. */
   truncated: null | { scan: 'entities' | 'edges' | 'links'; limit: number };
   /** Measured BEFORE any cap, so a caller can see what share of the space the model covers. */

@@ -47,6 +47,14 @@ import type { ErModel, ErEntityType } from '../../core/api.types';
 import { layoutErModel } from './er-layout';
 import { PluralText } from '../../core/plural-text.service';
 
+/** The warning text for each end kind the server names in `danglingByKind`. */
+const DANGLING_TEXT: Readonly<Record<string, string>> = Object.freeze({
+  entity: 'brain.overview.er.danglingEntity',
+  fact: 'brain.overview.er.danglingFact',
+  chrono: 'brain.overview.er.danglingChrono',
+  file: 'brain.overview.er.danglingFile',
+});
+
 @Component({
   selector: 'app-er-model-panel',
   standalone: true,
@@ -197,8 +205,8 @@ import { PluralText } from '../../core/plural-text.service';
         @if (m.truncated; as tr) {
           <div class="note warn">{{ 'brain.overview.er.truncated' | transloco: { scan: tr.scan, limit: tr.limit } }}</div>
         }
-        @if (m.danglingEdges > 0) {
-          <div class="note warn">{{ danglingText(m.danglingEdges) }}</div>
+        @for (d of danglingLines(m.danglingByKind); track d.kind) {
+          <div class="note warn">{{ d.text }}</div>
         }
       }
     }
@@ -208,9 +216,18 @@ export class ErModelPanelComponent {
   private readonly api = inject(BrainApi);
   private readonly plural = inject(PluralText);
 
-  /** "N edges point at an entity that no longer exists.", in the plural form the reader's language uses for N. */
-  protected danglingText(count: number): string {
-    return this.plural.text('brain.overview.er.dangling', count);
+  /**
+   * One warning per kind of record a dangling edge points at: "N edges point at a fact that no longer exists.", in the
+   * plural form the reader's language uses for N. Per kind because the server checks each end against its own kind's
+   * records (Q-186): an edge to a present fact or file is not damage, and one to a missing fact is not a missing entity.
+   * A kind the client has no words for (a stored kind no collection holds) is named as it is stored.
+   */
+  protected danglingLines(byKind: Record<string, number> | undefined): Array<{ kind: string; text: string }> {
+    return Object.entries(byKind ?? {})
+      .filter(([, count]) => count > 0)
+      // An own-property test: a stored kind is data, and one named `toString` must not find the prototype's function.
+      .map(([kind, count]) => ({ kind, text: this.plural.text(
+        Object.hasOwn(DANGLING_TEXT, kind) ? DANGLING_TEXT[kind]! : 'brain.overview.er.danglingUnknown', count, { kind }) }));
   }
 
   readonly spaceId = input.required<string>();
