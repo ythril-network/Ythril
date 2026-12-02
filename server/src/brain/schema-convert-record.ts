@@ -240,12 +240,23 @@ async function stampQuietly(spaceId: string, kind: KnowledgeType, pair: MetaForW
   return records.map(r => landed.has(r._id));
 }
 
+/**
+ * What the run's unit stamps alone make of `record` (the units its unit-less values were written in, nothing else), or `null` when they make
+ * nothing of it: the change a run writes on its own when the rest of the record's change is refused (Q5), and the one a stamp-only change equals.
+ */
+function stampsAlone(steps: readonly ConversionStep[], kind: KnowledgeType, record: ReadRecord, judge: ConditionJudge, era: EraResolver): RecordChange | null {
+  const stamps = steps.filter(s => s.op === 'stampUnit');
+  if (stamps.length === 0) return null;
+  const alone = convertedRecord(stamps, kind, record, judge, { unitOf: (property) => era.unitOf(record, property) });
+  if ('notConvertible' in alone || alone.type !== undefined || alone.unset.length > 0 || Object.keys(alone.set).length === 0) return null;
+  return alone;
+}
+
 /** Whether `change` is exactly what the run's unit stamps alone make of `record`: it writes units the values were stored in, and nothing else. */
 function isStampOnly(steps: readonly ConversionStep[], kind: KnowledgeType, record: ReadRecord, judge: ConditionJudge, change: RecordChange, era: EraResolver): boolean {
-  const stamps = steps.filter(s => s.op === 'stampUnit');
-  if (stamps.length === 0 || change.type !== undefined || change.unset.length > 0) return false;
-  const alone = convertedRecord(stamps, kind, record, judge, { unitOf: (property) => era.unitOf(record, property) });
-  if ('notConvertible' in alone || alone.type !== undefined || alone.unset.length > 0) return false;
+  if (change.type !== undefined || change.unset.length > 0) return false;
+  const alone = stampsAlone(steps, kind, record, judge, era);
+  if (alone === null) return false;
   const keys = Object.keys(change.set);
   return keys.length > 0 && keys.length === Object.keys(alone.set).length && keys.every(k => Object.hasOwn(alone.set, k) && alone.set[k] === change.set[k]);
 }
@@ -339,9 +350,12 @@ export async function convertRecordsPage(
     const change = convertedRecord(run.steps, kind, record, judge, {
       unitOf: (property) => era.unitOf(record, property), ...(run.companionsBefore ? { companionsBefore: run.companionsBefore } : {}),
     });
-    if ('notConvertible' in change) { out[i] = unconverted(change.notConvertible); continue; }
     // Q-1002 Q5 (A5): the record as it means, which both classifications judge against.
     const meant = meantRecord(record, era(record));
+    // A change the run refuses still writes the units the record's values were stored in, alone (Q5): the rest is listed unconverted.
+    const listedAfterStamp = (listed: SchemaConvertOutcome): Promise<SchemaConvertOutcome> =>
+      stampAloneThenList(spaceId, pair, kind, record, stampsAlone(run.steps, kind, record, judge, era), meant, ends[i], listed);
+    if ('notConvertible' in change) { out[i] = await listedAfterStamp(unconverted(change.notConvertible)); continue; }
     if (isEmptyChange(change)) {
       const check = classifyStored(pair.meta, kind, meant, ends[i]);
       if (check.all.length === 0) { toStamp.push({ at: i, record, check }); continue; }
@@ -360,7 +374,7 @@ export async function convertRecordsPage(
     // bound the record already broke in its own unit never keeps the stamp from it. Any other change is guarded on every row, as before.
     const stampOnly = isStampOnly(run.steps, kind, record, judge, change, era);
     const guarded = stampOnly ? precheck.introduced : precheck.all;
-    if (guarded.length > 0) { out[i] = unconverted('not_conforming', guarded, change); continue; }
+    if (guarded.length > 0) { out[i] = stampOnly ? unconverted('not_conforming', guarded, change) : await listedAfterStamp(unconverted('not_conforming', guarded, change)); continue; }
     try {
       await opts.onRewrite?.(kind, record);
       const { written } = await rewrite(spaceId, kind, record, change, stampOnly);
@@ -387,6 +401,26 @@ export async function convertRecordsPage(
   const landed = await stampQuietly(spaceId, kind, pair, toStamp.map(s => s.record), toStamp.map(s => s.check));
   toStamp.forEach((s, j) => { out[s.at] = landed[j] ? { outcome: 'stamped' } : { outcome: 'moved' }; });
   return out;
+}
+
+/**
+ * Write `alone` (the unit stamps of a record whose other change the run refuses) as a stamp-only change, guarded on the rows it introduces, then
+ * answer `listed`, the record's item for the rest: the stamp changes no meaning, so a refused rename never leaves a kg-era value reading in g.
+ * `moved` when the record moved since it was read (a later pass reads it again); `listed` alone when there is no stamp or the stamp is refused.
+ */
+async function stampAloneThenList(
+  spaceId: string, pair: MetaForWrite, kind: KnowledgeType, record: ReadRecord, alone: RecordChange | null, meant: ReadRecord,
+  ends: ResolvedEdgeEnds | undefined, listed: SchemaConvertOutcome,
+): Promise<SchemaConvertOutcome> {
+  if (alone === null) return listed;
+  if (classifyStored(pair.meta, kind, record, ends, alone, meant).introduced.length > 0) return listed;
+  try {
+    return (await rewrite(spaceId, kind, record, alone, true)).written ? listed : { outcome: 'moved' };
+  } catch (err) {
+    if (err instanceof RecordWriteRaceLost) return { outcome: 'moved' };
+    if (refusalOf(err)) return listed;
+    throw err;
+  }
 }
 
 /** {@link convertRecordsPage} for one record, as read: the window a test holds open by handing in a read whose version moved after it. */

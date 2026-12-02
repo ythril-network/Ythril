@@ -40,6 +40,7 @@ import { readStoredById } from '../../db/read-by-id.js';
 import { log, peerText } from '../../util/log.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
 import { RDF_READ_FIELDS, recordTriples, type RdfRecordKind } from '../record-triples.js';
+import { rdfEraReader, type RecordEra } from '../record-era.js';
 import { RDF_KIND_COLLECTIONS, rdfKindCollection } from '../rdf-members.js';
 import { rdfSpaceState } from '../rdf-space-state.js';
 import { onSettled, settledPositionCap, type SettledHook } from '../../util/position-clock.js';
@@ -257,17 +258,24 @@ async function currentForms(spaceId: string, meta: SpaceMeta, rows: readonly Pos
     const docs = await readStoredById<Record<string, unknown>>(spaceCollection(spaceId, rdfKindCollection(kind)), ids, projectionOf(kind));
     for (const id of ids) now.set(`${kind}:${id}`, docs.get(id) ?? null);
   }
-  const changes: RecordChange[] = [];
-  for (const [key, row] of latest) {
-    const doc = now.has(key) ? now.get(key)! : row.doc;
-    changes.push({ kind: row.kind, id: row.id, pos: row.pos, statements: doc === null ? [] : statementsOf(meta, row.kind, doc) });
+  const docs = [...latest].map(([key, row]) => ({ row, doc: now.has(key) ? now.get(key)! : row.doc }));
+  // Q-1002: each record's era, read once per kind for the batch.
+  const eras = rdfEraReader(spaceId, meta);
+  const eraOf = new Map<RdfRecordKind, (row: object) => RecordEra>();
+  for (const kind of new Set(docs.map(d => d.row.kind))) {
+    eraOf.set(kind, await eras.eraOf(kind, docs.filter(d => d.row.kind === kind && d.doc !== null).map(d => d.doc!)));
   }
-  return changes;
+  return docs.map(({ row, doc }) => ({
+    kind: row.kind, id: row.id, pos: row.pos, statements: doc === null ? [] : statementsOf(meta, row.kind, doc, eraOf.get(row.kind)!(doc)),
+  }));
 }
 
-/** The statements of one stored record, as the export's mapper gives them (RDF 1.2 edge details, no agent memory). */
-export function statementsOf(meta: SpaceMeta, kind: RdfRecordKind, doc: Record<string, unknown>): StatementKeys[] {
-  const form = recordTriples(meta, kind, doc, { edgeDetails: 'rdf12' });
+/**
+ * The statements of one stored record, as the export's mapper gives them (RDF 1.2 edge details, no agent memory), with the record's era (Q-1002,
+ * read through `record-era.ts` for its page, as the export reads it).
+ */
+export function statementsOf(meta: SpaceMeta, kind: RdfRecordKind, doc: Record<string, unknown>, era: RecordEra): StatementKeys[] {
+  const form = recordTriples(meta, kind, doc, { edgeDetails: 'rdf12', era });
   if (form.leftOut !== undefined) return [];
   return form.quads.map(q => [termKey(q.subject), termKey(q.predicate), termKey(q.object)] as const);
 }

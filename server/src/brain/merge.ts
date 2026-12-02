@@ -18,7 +18,7 @@ import { versionsFor } from '../util/version-stamp.js';
 import { withLandingStamp, localRow } from '../sync/record-position-stream.js';
 import { writeInOneCommands } from '../db/one-command.js';
 import { inHeldTransaction } from './held-transaction.js';
-import { NUMERIC_MERGE_FNS, BOOLEAN_MERGE_FNS } from '../config/types-knowledge.js';
+import { FN_PREFIX, validateResolution } from './merge-resolution-check.js';
 import { embed } from './embedding.js';
 import { storedVectorFields, type StoredVectorFields } from './stored-vector-fields.js';
 import { entityEmbedText } from './embed-text.js';
@@ -39,7 +39,8 @@ import type { ResolvedEdgeEnds } from '../spaces/schema-validation.js';
 import { validateEntity, getSpaceMeta, applyValidation, type SchemaViolation } from '../spaces/schema-validation.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp, type MetaForWrite, type SchemaCheckOutcome } from '../spaces/schema-stamp.js';
 import { convertedOpOfUpdate, foldConvertedOp, ERA_OF_PAIR } from './converted-values.js';
-import { owedUnitSet } from './unit-stamp-on-touch.js';
+import { owedUnitSet, meantRecord } from './unit-stamp-on-touch.js';
+import { eraResolverFor, UNFINISHED_RUN } from '../spaces/unitless-unit.js';
 import { classifyMergedEntity, countSchemaRefusal, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { recordViewOf } from './record-view.js';
 import { emitWebhookEvent } from '../webhooks/dispatcher.js';
@@ -201,7 +202,7 @@ export async function computeMergePlan(
   survivorId: string,
   absorbedId: string,
   resolutions: PropertyResolution[] = [],
-): Promise<{ plan: MergePlan; fullyResolved: boolean; survivor: EntityDoc; absorbed: EntityDoc; survivorType: TypeSchema | undefined } | { error: string; status: number }> {
+): Promise<MergePlanned | { error: string; status: number }> {
   const survivor = await getEntityById(spaceId, survivorId);
   if (!survivor) return { error: notFoundSentence('Survivor entity', survivorId), status: 404 };
 
@@ -210,7 +211,8 @@ export async function computeMergePlan(
 
   // The type schema the space RUNS: the meta the writes judge with (`readMetaForWrite`, `$ref` resolved from the library and each network's
   // layer laid over), never the stored meta, which marks no quantity or language on a type that is a library reference (review F1).
-  const survivorType = readMetaForWrite(spaceId).meta?.typeSchemas?.entity?.[survivor.type ?? ''];
+  const write = readMetaForWrite(spaceId);
+  const survivorType = write.meta?.typeSchemas?.entity?.[survivor.type ?? ''];
   const entitySchemas = survivorType?.propertySchemas;
 
   // A resolution names a language by whichever spelling the caller wrote: one language is one conflict (`languageKeyOf`, the one test of it).
@@ -220,8 +222,9 @@ export async function computeMergePlan(
   const propertyConflicts: PropertyConflict[] = [];
   const absorbedOnlyProperties: AbsorbedOnlyProperty[] = [];
 
-  const survivorProps = survivor.properties ?? {};
-  const absorbedProps = absorbed.properties ?? {};
+  // Q-1002 (A4): each side as it MEANS, its era's units written beside its unit-less quantities, so a pair compares by era and an absorbed value
+  // carried over brings the unit it was written in, never a bare number the survivor's stamp would read in the usual unit now.
+  const { survivorProps, absorbedProps } = await meantSidesOf(spaceId, write, survivor, absorbed);
   // A quantity is ONE conflict, compared in its usual unit, and its unit travels with its value (Q-994): `300 g` and `0.3 kg` agree.
   const quantities = quantityMarks(entitySchemas);
   // Each side's keys by language: `label@DE` and `label@de` are one language, so one conflict (or none) and never a key one side lacks, and a
@@ -334,7 +337,31 @@ export async function computeMergePlan(
    */
   const fullyResolved = propertyConflicts.every(c => c.resolved);
 
-  return { plan, fullyResolved, survivor, absorbed, survivorType };
+  return { plan, fullyResolved, survivor, absorbed, survivorType, survivorProps, absorbedProps };
+}
+
+/** A computed merge plan, with what it was computed from: both entities as stored, the survivor's type, and both sides' properties as they mean. */
+export interface MergePlanned {
+  plan: MergePlan;
+  fullyResolved: boolean;
+  survivor: EntityDoc;
+  absorbed: EntityDoc;
+  survivorType: TypeSchema | undefined;
+  /** The survivor's properties as they mean (Q-1002): what the resolutions are applied to. */
+  survivorProps: Record<string, string | number | boolean>;
+  /** The absorbed entity's properties as they mean. */
+  absorbedProps: Record<string, string | number | boolean>;
+}
+
+/** Both sides' properties as they mean under `write` (`meantRecord` over each side's era), read in one batch. */
+async function meantSidesOf(
+  spaceId: string, write: MetaForWrite, survivor: EntityDoc, absorbed: EntityDoc,
+): Promise<Pick<MergePlanned, 'survivorProps' | 'absorbedProps'>> {
+  const eraOf = await eraResolverFor(spaceId, write, 'entity', [survivor, absorbed], UNFINISHED_RUN);
+  return {
+    survivorProps: meantRecord(survivor, eraOf(survivor)).properties ?? {},
+    absorbedProps: meantRecord(absorbed, eraOf(absorbed)).properties ?? {},
+  };
 }
 
 /**
@@ -463,8 +490,6 @@ async function detectDuplicateEdges(
 
 // ── Resolution application ─────────────────────────────────────────────────
 
-/** A merge-function resolution's prefix (`fn:avg`). */
-const FN_PREFIX = 'fn:';
 /** The status a resolution the plan cannot apply is refused with, as every invalid resolution is (published: 400). */
 const INVALID_RESOLUTION = 400;
 
@@ -862,9 +887,11 @@ export async function executeMerge(
    */
   // The meta and the schema stamp in ONE read (Q-736): the survivor is judged with it and stamped from it.
   const write = readMetaForWrite(spaceId);
+  // Q-1002 (Q5): the survivor before the merge is the survivor as it MEANS (its era's units applied), so a bound its stamp exposes is pre-existing.
+  const meant = (await owedUnitSet(spaceId, write, 'entity', survivor, undefined, [])).meant as EntityDoc;
   const afterRows = validateEntity(write.meta ?? {}, recordViewOf('entity', { ...survivor, properties: mergedProperties }));
-  const beforeRows = validateEntity(write.meta ?? {}, recordViewOf('entity', survivor));
-  const check = classifyMergedEntity(write.meta, survivor, mergedProperties, beforeRows, afterRows);
+  const beforeRows = validateEntity(write.meta ?? {}, recordViewOf('entity', meant));
+  const check = classifyMergedEntity(write.meta, meant, mergedProperties, beforeRows, afterRows);
   // What the refusal and the warning name: the violations THIS merge introduced, never the survivor's own stored ones.
   const violations = check.introduced;
   if (check.blocked) throw new MergeSchemaViolation(survivor._id, absorbed._id, spaceId, check);
@@ -1073,7 +1100,7 @@ export async function mergeEntities(
 ): Promise<MergeOutcome> {
   const result = await computeMergePlan(spaceId, survivorId, absorbedId, resolutions);
   if ('error' in result) return { kind: 'not-found', status: result.status, error: result.error };
-  const { plan, fullyResolved, survivor, absorbed, survivorType } = result;
+  const { plan, fullyResolved, survivor, absorbed, survivorType, survivorProps, absorbedProps } = result;
   // Before the plan is answered: a fork named as either side is refused whatever its properties say (Q-624 §8); `executeMerge` asks again.
   refuseForkEdit('entity', survivor);
   refuseForkEdit('entity', absorbed);
@@ -1085,39 +1112,11 @@ export async function mergeEntities(
   if (!fullyResolved) return { kind: 'unresolved', plan };
   // Then through the one merge rule (Q-994): an absorbed peer spelling of a language is stored in canonical case. The type is the plan's own read.
   const mergedProperties = mergeProperties(null, applyResolutions(
-    survivor.properties ?? {}, absorbed.properties ?? {}, plan.propertyConflicts, plan.absorbedOnlyProperties, survivorType,
+    survivorProps, absorbedProps, plan.propertyConflicts, plan.absorbedOnlyProperties, survivorType,
   ), survivorType);
   const merged = await executeMerge(spaceId, survivor, absorbed, mergedProperties, actor);
   return { kind: 'merged', plan, absorbed, entity: merged.entity, deletedDuplicateEdgeIds: merged.deletedDuplicateEdgeIds };
 }
 
-// ── Validation helpers ─────────────────────────────────────────────────────
-
-// From the lists the TYPES are derived from, so a function the schema offers cannot be one this refuses.
-const VALID_NUMERIC_FNS = new Set<string>(NUMERIC_MERGE_FNS);
-const VALID_BOOLEAN_FNS = new Set<string>(BOOLEAN_MERGE_FNS);
-
-/**
- * Validate a resolution string for a given property type.
- * Returns an error message if invalid, or null if valid.
- */
-export function validateResolution(resolution: string, type: string, hasCustomValue: boolean): string | null {
-  if (resolution === 'survivor' || resolution === 'absorbed') return null;
-  if (resolution === 'custom') {
-    if (!hasCustomValue) return 'resolution "custom" requires a customValue';
-    return null;
-  }
-  if (resolution.startsWith(FN_PREFIX)) {
-    const fnName = resolution.slice(FN_PREFIX.length);
-    if (type === 'number') {
-      if (!VALID_NUMERIC_FNS.has(fnName)) return `unknown numeric merge function: ${fnName}`;
-      return null;
-    }
-    if (type === 'boolean') {
-      if (!VALID_BOOLEAN_FNS.has(fnName)) return `unknown boolean merge function: ${fnName}`;
-      return null;
-    }
-    return `${FN_PREFIX} resolutions require type "number" or "boolean", got "${type}"`;
-  }
-  return `unknown resolution: ${resolution}`;
-}
+// The check of a resolution string against a conflict's type lives in `merge-resolution-check.ts`; re-exported for the doors and the tests.
+export { validateResolution };

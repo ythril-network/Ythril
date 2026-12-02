@@ -46,6 +46,11 @@ export interface RecordTriplesOptions {
    * is not in it, and adds it. Omitted: every record states its agent, so a record's form is self-contained.
    */
   agentsSeen?: Set<string>;
+  /**
+   * The record's era (Q-1002): the unit each of its unit-less quantities was written in, when that is not the usual unit now. Every caller reads
+   * it through `record-era.ts`, one batched read per page, so the export and the triple index state one form; `NO_ERA` for a record with none.
+   */
+  era: Readonly<Record<string, string>>;
 }
 
 /** One value (or field) left out of a record's form, named so the operator can find and repair it. */
@@ -304,11 +309,21 @@ class Form {
         continue;
       }
       const mark = typeSchema?.propertySchemas?.[key]?.carries;
-      if (mark?.kind === 'quantity') { this.quantity(subject, term(key), key, value, read?.byProperty.get(key)?.unit?.value, mark.unit); continue; }
+      if (mark?.kind === 'quantity') { this.quantity(subject, term(key), key, value, this.unitOf(read?.byProperty.get(key)?.unit, key), mark.unit); continue; }
       const outcome = literalForValue(value, declaredTypeOf(this.meta, termKind, type, key));
       if (outcome.kind === 'left-out') { this.skip(key, outcome.reason); continue; }
       if (outcome.kind === 'literal') this.add(subject, term(key), outcome.literal);
     }
+  }
+
+  /**
+   * The unit a quantity's value is in: its stored companion, else the unit of the record's era (Q-1002: a value written without a unit under an
+   * earlier usual unit), else none (the usual unit now). A caller in plain JavaScript that hands no era reads none.
+   */
+  private unitOf(stored: { value: unknown } | undefined, key: string): unknown {
+    if (stored !== undefined) return stored.value;
+    const era = (this.opts as Partial<RecordTriplesOptions>).era;
+    return era !== undefined && Object.hasOwn(era, key) ? era[key] : undefined;
   }
 
   /**

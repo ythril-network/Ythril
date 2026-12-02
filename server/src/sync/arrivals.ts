@@ -100,7 +100,7 @@ import {
   backupRow, isDerivedFileRow, CONVERTED, type RestoreOrigin,
 } from './local-only-fields.js';
 import { convertedOf, kindOfCollection } from '../brain/converted-values.js';
-import { eraResolverUnder } from '../spaces/unitless-unit.js';
+import { eraResolverUnder } from '../spaces/era-under-meta.js';
 import { retentionStampOf } from '../brain/retention-stamp.js';
 import { retagToLocalSpace, seqGuard, divergesFrom, forkRowVerdict, isForkingFamily, CONVERGE_BLANKED } from './upsert-plan.js';
 import { isNewerCopy } from './held-tombstone-rules.js';

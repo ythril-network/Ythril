@@ -46,6 +46,7 @@ import { RequestRefusal, ForkRowReadOnly, NotFoundError } from '../util/errors.j
 import { RecordVersionAtCeiling } from '../brain/write-precondition.js';
 import { loadStoredRecords, seedImported, type MintedEnd } from './import-plan.js';
 import { subjectChanges, type ChangedOp, type RecordDelete } from './subject-changes.js';
+import { rdfEraReader, type RecordEra } from './record-era.js';
 import { edgeLabelOf, groupSubjectOf, recordKey, tripletKey, type MintedRecord, type NotTakenEntry, type ReasonEntry, type StoredRecord } from './quads-to-ops.js';
 import { addressNames, recordOfAddress, type AddressNames } from './term-reverse.js';
 import { recordIri, resolveTermIri, type RecordKind } from './term-iri.js';
@@ -277,6 +278,23 @@ let knobs: PlanChangeSetKnobs = {};
 export function setPlanChangeSetKnobsForTest(k: PlanChangeSetKnobs | null): void { knobs = k ?? {}; }
 
 /** The version a stored record is at. */
+/** The era of each stored record of a change set (Q-1002), by its key: one batched read per kind, through the export's own reader. */
+async function erasOfStored(spaceId: string, meta: SpaceMeta, stored: ReadonlyMap<string, StoredRecord>): Promise<Map<string, RecordEra>> {
+  const byKind = new Map<RecordKind, Array<[string, StoredRecord['doc']]>>();
+  for (const [key, rec] of stored) {
+    const [kind] = JSON.parse(key) as [RecordKind, string];
+    const rows = byKind.get(kind);
+    if (rows) rows.push([key, rec.doc]); else byKind.set(kind, [[key, rec.doc]]);
+  }
+  const eras = rdfEraReader(spaceId, meta);
+  const out = new Map<string, RecordEra>();
+  for (const [kind, rows] of byKind) {
+    const eraOf = await eras.eraOf(kind, rows.map(([, doc]) => doc));
+    for (const [key, doc] of rows) out.set(key, eraOf(doc));
+  }
+  return out;
+}
+
 const seqOf = (rec: StoredRecord | undefined): number | null => (typeof rec?.doc?.['seq'] === 'number' ? rec.doc['seq'] as number : null);
 
 /**
@@ -322,7 +340,7 @@ export async function planChangeSet(
   }
 
   // The records are the ones the evaluation read (above), so a removal `subjectChanges` calls stale, one its record does not hold, is a no-op.
-  const out = subjectChanges({ names, meta, mode, stored, minted, sourceAddressRefusal }, removed, inserted);
+  const out = subjectChanges({ names, meta, mode, stored, eras: await erasOfStored(spaceId, meta, stored), minted, sourceAddressRefusal }, removed, inserted);
   const refusing = out.reasons.filter(r => r.outcome === 'refused');
   if (refusing.length > 0) return { kind: 'refused', reasons: refusing, refusals: [] };
   // A source address the change gives a record that another record already holds would make two holders (Q-967): refused, naming them. The

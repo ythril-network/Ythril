@@ -40,8 +40,11 @@ import { stripComments } from './_strip-comments.mjs';
 // `foldRemovals(` is one: the planners hand it the fields their converge STATES, and what it returns is spread into the plan's `$set`.
 const STORE_WRITE = /\b(?:insertOne|insertMany|replaceOne|updateOne|updateMany|bulkWrite|findOneAndUpdate|findOneAndReplace|foldRemovals)\b|\$set(?:OnInsert)?\b/;
 
-/** A call that IS the merge rule. */
-const MERGE_CALL = /\bmergeProperties(?:OrKeep)?\s*\(|\bmergeTagsAndProperties\s*\(/;
+/**
+ * A call that IS the merge rule, or keeps every key of a bag it is handed: `owedUnitSet(` (Q-1002, `brain/unit-stamp-on-touch.ts`) answers the
+ * bag the write already sets (merged at its site) or the stored bag, whole, with the unit each unit-less value was written in added beside it.
+ */
+const MERGE_CALL = /\bmergeProperties(?:OrKeep)?\s*\(|\bmergeTagsAndProperties\s*\(|\bowedUnitSet\s*\(/;
 /** The database spelling of the same rule. */
 const STAGE_CALL = /\bmergePropertiesStage\s*\(/;
 
