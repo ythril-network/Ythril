@@ -73,7 +73,8 @@ describe('CompanionRulesService and the lazy rules', () => {
       ['weight@unit', 'weight@unit: the unit "m" of weight cannot be converted to kg', 'the unit "m" of weight cannot be converted to kg'],
     ]);
     // A server refusal carrying the same rows is worded alike (one row builder).
-    const server = describeRefusal(transloco, 'en', { status: 422, error: { error: 'schema_violation', introduced: rows } }).rows;
+    const body = { error: 'schema_violation', introduced: rows };
+    const server = describeRefusal(transloco, 'en', { status: 422, error: body }).rows;
     expect(server.map(r => [r.key, r.text, r.reason])).toEqual(local.map(r => [r.key, r.text, r.reason]));
   });
 
