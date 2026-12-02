@@ -191,6 +191,30 @@ describe('ShellComponent — drawer', () => {
       expect(listConflicts, 'the refresh resumes when the tab is looked at').toHaveBeenCalledTimes(2);
     });
 
+    /*
+     * The badge is the route's `total` (bundle-29, Q-106): it asks `limit=0`, so the server sends no rows and no views, and the count is right
+     * past the list's 2 000-row page. Through the real FilesApi, so the wire request is what is held, not a method name.
+     */
+    it('asks the conflicts route for its total with limit=0 and shows the total, never a page\'s length', () => {
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        imports: [ShellComponent, getTranslocoModule()],
+        providers: [
+          provideRouter([]), provideHttpClient(), provideHttpClientTesting(),
+          { provide: AuthService, useValue: { logout: () => {}, logoutOidc: async () => false } as unknown as AuthService },
+          { provide: EmbedService, useValue: { embedded: () => false } as unknown as EmbedService },
+        ],
+      });
+      const fixture = TestBed.createComponent(ShellComponent);
+      fixture.detectChanges();
+      const http = TestBed.inject(HttpTestingController);
+      const asks = http.match(r => r.method === 'GET' && r.url === '/api/conflicts');
+      expect(asks.length).toBe(1);
+      expect(asks[0]!.request.params.get('limit'), 'the badge fetched the list of rows to count them').toBe('0');
+      asks[0]!.flush({ conflicts: [], returned: 0, truncated: true, total: 2345 });
+      expect(fixture.componentInstance.conflictCount()).toBe(2345);
+    });
+
     it('stops asking when the shell is destroyed', () => {
       const listConflicts = vi.fn(() => of({ conflicts: [] }));
       const { fixture } = make(false, listConflicts);
