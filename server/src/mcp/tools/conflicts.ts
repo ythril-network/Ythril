@@ -69,8 +69,9 @@ export const list_conflictsTool: ToolHandler = {
     properties: {
       space: { ...s.optionalSpace, description: 'Only the conflicts of this space (a space you cannot read the queue of is refused, 403). Omit for every space you may read.' },
       // No JSON Schema bound: the act refuses a value outside 0..MAX_CONFLICT_IDS in the route's own sentence, on both doors.
-      limit: { type: 'integer', description:`Conflicts to return, 0 to ${MAX_CONFLICT_IDS} (default ${MAX_CONFLICT_IDS}); 0 answers \`total\` alone.` },
+      limit: { type: 'integer', description: `Conflicts to return, 0 to ${MAX_CONFLICT_IDS} (default ${MAX_CONFLICT_IDS}); 0 answers \`total\` alone.` },
     },
+    required: [],
     additionalProperties: false,
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
@@ -105,7 +106,7 @@ export const get_conflictTool: ToolHandler = {
 export const resolve_conflictTool: ToolHandler = {
   name: 'resolve_conflict',
   description: 'Resolve one sync conflict with `action`, which deletes, moves or places the files it names (or re-applies the lost metadata) and closes the record. '
-    + `${RESOLVE_RIGHTS} Refused: an action that is none of ${ACTION_TEXT} (400), a save without \`targetSpaceId\` (400), a metadata conflict asked for a copy's action (400, \`not_a_file_copy\`), a path outside the space (400). `
+    + `${RESOLVE_RIGHTS} Refused: an action that is none of ${ACTION_TEXT} (400), a save without \`targetSpaceId\` (400), a metadata conflict asked for a copy's action (400, coded as not a file copy), a path outside the space (400). `
     + 'Same as `POST /api/conflicts/:id/resolve`.',
   mutating: true,
   inputSchema: (_s: ToolSchemas) => ({
