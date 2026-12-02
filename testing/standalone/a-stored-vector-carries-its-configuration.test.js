@@ -62,10 +62,9 @@ describe('a stored vector is spelled in one module, with its configuration', () 
     assert.match(src, /export function storedVectorFields\s*\(/, `${HOME} exports no storedVectorFields`);
   });
 
-  it('no other source spells `embedding:` with a value, except the allowlist\'s rows', () => {
-    const allowed = new Set(ALLOW.map(e => e.file));
-    const found = SOURCES.filter(f => f !== HOME && !allowed.has(f))
-      .flatMap(f => vectorWrites(readFileSync(join(REPO_ROOT, f), 'utf8')).map(w => `${f}:${w}`));
+  it('no other source gives `embedding` a value, except the allowlist\'s rows (each one line of one file)', () => {
+    const found = SOURCES.filter(f => f !== HOME)
+      .flatMap(f => vectorWrites(readFileSync(join(REPO_ROOT, f), 'utf8')).filter(w => !ALLOW.some(e => e.file === f && w.includes(e.match))).map(w => `${f}:${w}`));
     assert.deepEqual(found, [], 'store a vector through storedVectorFields(result) (brain/stored-vector-fields.ts), which adds its model and its mark');
   });
 
@@ -77,12 +76,46 @@ describe('a stored vector is spelled in one module, with its configuration', () 
       'a comment, a string, a type, a projection or a filter was reported as a write');
   });
 
+  it('the scan finds every shape a hand-written writer takes, and passes the reads and types that look like one', () => {
+    const planted = {
+      'a quoted key': "const a = { 'embedding': v, embeddingModel: m };",
+      'a double-quoted key': 'const a = { "embedding": v };',
+      'a computed key': "const a = { $set: { ['embedding']: v } };",
+      'the shorthand with its model': 'const a = { embedding, embeddingModel };',
+      'the shorthand alone': 'const a = { _id: 1, embedding };',
+      'the shorthand after a spread': 'const a = { ...rest, embedding };',
+      'a capitalised call': 'const a = { embedding: Array.from(x) };',
+      'a typed-array call': 'const a = { embedding: Float32Array.from(x) };',
+      'a shouted constant': 'const a = { embedding: STUB_VECTOR };',
+      'a member assignment': 'doc.embedding = v;',
+      'a bracket assignment': "doc['embedding'] = v;",
+      'a multi-line object': 'const a = {\n  name,\n  embedding,\n};',
+    };
+    for (const [what, src] of Object.entries(planted)) assert.equal(vectorWrites(src).length, 1, `${what} is not reported: ${src}`);
+    const passes = {
+      'a destructuring': 'const { embedding, name } = row;',
+      'a destructuring in a loop': 'for (const { embedding } of rows) use(embedding);',
+      'a destructured parameter': 'function f({ embedding }: Row) { return embedding; }',
+      'a destructured arrow parameter': 'rows.map(({ embedding }) => embedding);',
+      'an import': "import { embedding } from './x.js';",
+      'a comparison': 'if (doc.embedding == null || doc.embedding === x) return;',
+      'a typed-array type': 'interface R { embedding: Float32Array; other: Array<number> }',
+      'a generic type': 'type T = { embedding: Foo<number> | null };',
+      'an optional key': 'type T = { embedding?: number[] };',
+      'a projection and a removal': "f({ embedding: 0 }, { embedding: 1 }, { 'embedding': 0 }, { $unset: { embedding: '' } });",
+      'a string naming it': "const m = 'embedding: x'; const n = \"{ embedding }\";",
+      'a comment naming it': '// { embedding, embeddingModel }\n/* doc.embedding = v */',
+    };
+    for (const [what, src] of Object.entries(passes)) assert.deepEqual(vectorWrites(src), [], `${what} was reported as a write: ${src}`);
+  });
+
   it('every allowlist row has a reason, a review date not passed, and still names a file with a write', () => {
     const today = new Date().toISOString().slice(0, 10);
     for (const e of ALLOW) {
       assert.ok(typeof e.reason === 'string' && e.reason.length > 20, `[${e.file}] has no reason`);
       assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(e.reviewBy ?? '') && e.reviewBy >= today, `[${e.file}] is past its review date (${e.reviewBy})`);
-      assert.ok(SOURCES.includes(e.file) && vectorWrites(readFileSync(join(REPO_ROOT, e.file), 'utf8')).length > 0, `[${e.file}] no longer writes a vector: drop the row`);
+      assert.ok(typeof e.match === 'string' && e.match.length > 10, `[${e.file}] names no line (\`match\`): a row exempts one write, never a whole file`);
+      assert.ok(SOURCES.includes(e.file) && vectorWrites(readFileSync(join(REPO_ROOT, e.file), 'utf8')).some(w => w.includes(e.match)), `[${e.file}] no longer has a write of \`${e.match}\`: drop the row`);
     }
     console.log(`allowlist rows: ${ALLOW.length}`);
   });

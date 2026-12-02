@@ -411,6 +411,26 @@ describe('a housekeeping job looks at the filesystem only through withinFsBound'
       assert.deepEqual(keys(file, files), ['a :: opendir via walk', 'b :: opendir via walk']);
     });
 
+    it('a look one more import out is seen too, under the name the job calls (reindex `currentTarget` -> `configurationInForce` -> `getEmbeddingConfig`)', () => {
+      const file = 'server/src/x/job.ts';
+      const files = {
+        [file]: `import { inForce } from './middle.js'; import * as m from './middle.js'; import { withinFsBound } from '../util/time-bound.js';
+          export function a() { return inForce(); }
+          export function b() { return m.inForce(); }
+          export async function c() { return withinFsBound(async () => inForce(), 10, 'x'); }`,
+        'server/src/x/middle.ts': `import { readConfig } from './config.js';
+          export function inForce() { return readConfig().model; }`,
+        'server/src/x/config.ts': `import { readFileSync } from 'node:fs';
+          export function readConfig() { return JSON.parse(readFileSync('c.json', 'utf8')); }`,
+      };
+      assert.deepEqual(keys(file, files), ['a :: readFileSync via inForce', 'b :: readFileSync via inForce']);
+    });
+
+    it('the real reindex `currentTarget` is seen reading the configuration file through `configurationInForce`', () => {
+      const looks = SWEEP.filter(s => s.file === 'server/src/brain/reindex.ts' && s.function === 'currentTarget').map(s => s.verb).sort();
+      assert.deepEqual(looks, ['readFileSync via configurationInForce', 'statSync via configurationInForce']);
+    });
+
     it('the bound is recognised by what it imports, not by a function of the same name', () => {
       const file = 'server/src/x/job.ts';
       const files = { [file]: `import fs from 'node:fs/promises'; const withinFsBound = (fn) => fn();

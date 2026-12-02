@@ -45,6 +45,10 @@ const S = 'q446w';
 const OLD = new Date(Date.now() - 3_600_000).toISOString();
 const PEER = 'peer-instance-that-delivered-it';
 const ID = { a: 'aaaaaaaa-0000-4000-8000-000000446001', b: 'aaaaaaaa-0000-4000-8000-000000446002', c: 'aaaaaaaa-0000-4000-8000-000000446003' };
+// Two pairs to merge, one per door: a merge deletes its absorbed record, so each door gets its own. Inserted by the merge test itself, which runs
+// last, so the other cases keep counting three entities.
+const MERGE = { restSurvivor: 'aaaaaaaa-0000-4000-8000-000000446201', restAbsorbed: 'aaaaaaaa-0000-4000-8000-000000446202',
+  mcpSurvivor: 'aaaaaaaa-0000-4000-8000-000000446203', mcpAbsorbed: 'aaaaaaaa-0000-4000-8000-000000446204' };
 const EDGE = { ab: 'aaaaaaaa-0000-4000-8000-000000446101', bc: 'aaaaaaaa-0000-4000-8000-000000446102' };
 
 let mongo, stub, callTool, ADMIN, WITHHELD, handlers;
@@ -136,6 +140,8 @@ describe('a withheld field is never answered on any door', { skip }, () => {
       similar: routeHandler(searchRouter, '/similar'),
       traverse: routeHandler(searchRouter, '/spaces/:spaceId/traverse'),
     };
+    const { entitiesRouter: brainEntitiesRouter } = await import('../../server/dist/api/brain/entities.js');
+    handlers.merge = routeHandler(brainEntitiesRouter, '/spaces/:spaceId/entities/:survivorId/merge/:absorbedId');
 
     await createSpaceCollections(mongo, S);
     await insertAll(mongo, `${S}_entities`, [entity(ID.a, 'alpha', 10), entity(ID.b, 'beta', 20), entity(ID.c, 'gamma', 30)]);
@@ -388,5 +394,24 @@ describe('a withheld field is never answered on any door', { skip }, () => {
     // The stored records still hold what arrived: the answer withholds, the write does not erase.
     const a = await mongo.col(`${S}_entities`).findOne({ _id: ID.a });
     assert.equal(a.deliveredBy, PEER, 'the fixture lost its deliveredBy, so the answer above could not have carried it');
+  });
+
+  it('a merge answers its survivor without a withheld field (Q-941): the new local mark and the vector, on both doors', async () => {
+    await insertAll(mongo, `${S}_entities`, [
+      entity(MERGE.restSurvivor, 'merge-rest-survivor', 60), entity(MERGE.restAbsorbed, 'merge-rest-absorbed', 70),
+      entity(MERGE.mcpSurvivor, 'merge-mcp-survivor', 80), entity(MERGE.mcpAbsorbed, 'merge-mcp-absorbed', 90)]);
+    const rest = await viaRest(handlers.merge, { resolutions: [] }, { spaceId: S, survivorId: MERGE.restSurvivor, absorbedId: MERGE.restAbsorbed });
+    const mcp = await viaMcp('graph_merge', { space: S, survivorId: MERGE.mcpSurvivor, absorbedId: MERGE.mcpAbsorbed, resolutions: [] });
+    const wrong = [];
+    for (const [door, a, id] of [['REST merge', rest, MERGE.restSurvivor], ['MCP graph_merge', mcp, MERGE.mcpSurvivor]]) {
+      if (a.failed) { wrong.push(`${door}: failed: ${a.error.slice(0, 200)}`); continue; }
+      wrong.push(...leaksIn(a.body).map(p => `${door} ${p}`));
+      // Control: the merge embedded the survivor inline, so the stored record holds the mark it just wrote. Without it the answer could not leak it.
+      const stored = await mongo.col(`${S}_entities`).findOne({ _id: id });
+      if (typeof stored?.embeddingConfiguration !== 'string' || stored.embeddingConfiguration.startsWith('withheld-')) {
+        wrong.push(`${door}: the survivor holds no mark the merge wrote (${JSON.stringify(stored?.embeddingConfiguration)}), so this proves nothing`);
+      }
+    }
+    assert.deepEqual(wrong, []);
   });
 });
