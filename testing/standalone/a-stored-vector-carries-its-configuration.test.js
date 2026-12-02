@@ -24,7 +24,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { REPO_ROOT, trackedSources } from './_sources.mjs';
+import { REPO_ROOT, SERVER_CODE_ROOTS, trackedSources } from './_sources.mjs';
 import { stripComments, blankComments } from './_strip-comments.mjs';
 
 const HOME = 'server/src/brain/stored-vector-fields.ts';
@@ -50,7 +50,7 @@ export function vectorWrites(src) {
   return out;
 }
 
-const SOURCES = trackedSources(['server/src'], { ext: ['.ts'], specs: false, untracked: true, floor: 500 });
+const SOURCES = trackedSources(SERVER_CODE_ROOTS, { ext: ['.ts'], specs: false, untracked: true, floor: 500 });
 
 describe('a stored vector is spelled in one module, with its configuration', () => {
   it('the module exists and spells the vector, its model and its mark together', () => {

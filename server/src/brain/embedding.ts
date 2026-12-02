@@ -13,7 +13,7 @@ import { boundedPrefix, utf8Bytes } from '../util/bounded-text.js';
 import { EmbedUnreachableError, EmbeddingHttpError, BUSY_EMBED_STATUSES } from './embed-errors.js';
 import { isConnectionFailure, isTimeoutFailure } from '../util/socket-failure.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../util/warn-once.js';
-import { configurationMark, resolvePrefixScheme, type PrefixScheme } from './embedding-configuration.js';
+import { configurationMark, resolvePrefixScheme, type PrefixScheme, type EmbeddingTarget } from './embedding-configuration.js';
 
 // The prefix scheme's type and its resolution live in the configuration leaf (`embedding-configuration.ts`), which the mark is built from;
 // re-exported here, where every reader of the embedder has always found them.
@@ -38,6 +38,23 @@ export interface EmbeddingResult {
  */
 function configurationOfCall(cfg: { baseUrl?: string; prefixScheme?: PrefixScheme }, model: string, vector: readonly number[]): string {
   return configurationMark({ model, dimensions: vector.length, prefixScheme: resolvePrefixScheme(cfg) });
+}
+
+/**
+ * The configuration in force now: the configured model and width, and the effective prefix scheme. Read on every call. Here rather than in
+ * the configuration leaf (`embedding-configuration.ts`), which must not import the configuration loader: see its docblock.
+ */
+export function configurationInForce(): EmbeddingTarget {
+  const cfg = getEmbeddingConfig();
+  return { model: cfg.model, dimensions: cfg.dimensions, prefixScheme: resolvePrefixScheme(cfg) };
+}
+
+/**
+ * Whether a stored mark (`embeddingConfiguration`) names the configuration in force NOW — read when asked, never captured earlier, so a
+ * rebuild's last try decides by what is in force when its job ends (Q-941). Anything that is not a string answers false, never a throw.
+ */
+export function isMarkOfConfigurationInForce(stored: unknown): boolean {
+  return typeof stored === 'string' && stored === configurationMark(configurationInForce());
 }
 
 export type EmbeddingTask = 'document' | 'query';

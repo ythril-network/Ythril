@@ -12,7 +12,15 @@
  * It throws on a result without a configuration rather than store a vector no rebuild can vouch for: a stub of `embed()` that leaves it out
  * fails loudly here, not silently on the next reindex.
  */
-import type { EmbeddingResult } from './embedding.js';
+/**
+ * What it reads of an embed call's result (`EmbeddingResult`, `brain/embedding.ts`), spelled here rather than imported: the embedder sits in the
+ * server's largest import cycle, which `check-i-architecture-dependency-direction` holds to a ceiling, and this leaf must stay out of it.
+ */
+export interface EmbedOutcome {
+  vector: number[];
+  model: string;
+  configuration?: string | undefined;
+}
 
 /** A stored vector's fields, written together. */
 export interface StoredVectorFields {
@@ -22,7 +30,7 @@ export interface StoredVectorFields {
 }
 
 /** The fields one embed call's result is stored under. */
-export function storedVectorFields(result: Pick<EmbeddingResult, 'vector' | 'model' | 'configuration'>): StoredVectorFields {
+export function storedVectorFields(result: EmbedOutcome): StoredVectorFields {
   if (typeof result.configuration !== 'string' || result.configuration.length === 0) {
     throw new Error('storedVectorFields: the embed result names no configuration, so the vector could not be told current by a rebuild');
   }

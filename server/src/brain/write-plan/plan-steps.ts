@@ -131,7 +131,6 @@ export function foldRemovals(
   return { data, unset, left, removing: true };
 }
 
-
 /**
  * Whether the record this write leaves is suppressed, and — only when it is not and the caller needs one now —
  * its vector. `text` is a function because building it can cost a read (an edge resolves its endpoint names),

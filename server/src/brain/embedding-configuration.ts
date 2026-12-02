@@ -16,16 +16,17 @@
  * The prefix scheme is the EFFECTIVE one (`resolvePrefixScheme`): under `auto` a change of endpoint changes the scheme, and naming `nomic` where
  * `auto` already meant it changes nothing. Similarity is not part of it: it shapes the search index, not a vector.
  *
- * ## The guard inside
+ * ## Why the two questions about the configuration IN FORCE are not here
  *
- * {@link isMarkOfConfigurationInForce} reads the configuration when it is asked, never one captured earlier: a rebuild's last try decides
+ * `configurationInForce()` and `isMarkOfConfigurationInForce(stored)` read the configuration, and the configuration loader sits in the
+ * server's largest import cycle, whose size `check-i-architecture-dependency-direction` holds to a ceiling that only goes down: a leaf that
+ * imported the loader would join that cycle. They live in `embedding.ts`, which reads the configuration already, and build on this leaf.
+ * There `isMarkOfConfigurationInForce` reads the configuration when it is asked, never one captured earlier: a rebuild's last try decides
  * against the configuration in force when its job ends. A mark that is absent or not a string is never current, and never a throw.
  *
  * The mark names what the configuration SAYS, not the model's weights: new weights under the same name are invisible to it, which only a
  * digest of the weights could tell and the HTTP path cannot give.
  */
-import { getEmbeddingConfig } from '../config/loader.js';
-
 export type PrefixScheme = 'auto' | 'none' | 'nomic' | 'qwen';
 
 /** What a vector is made by: its model, its width and the effective prefix scheme. */
@@ -50,12 +51,6 @@ export function resolvePrefixScheme(cfg: { baseUrl?: string; prefixScheme?: Pref
   return cfg.baseUrl ? 'none' : 'nomic';
 }
 
-/** The configuration in force now: the configured model and width, and the effective prefix scheme. Read on every call. */
-export function configurationInForce(): EmbeddingTarget {
-  const cfg = getEmbeddingConfig();
-  return { model: cfg.model, dimensions: cfg.dimensions, prefixScheme: resolvePrefixScheme(cfg) };
-}
-
 /** Whether two targets are one configuration. An absent `a` (a run written before targets existed) never is. */
 export function sameConfiguration(a: EmbeddingTarget | undefined, b: EmbeddingTarget): boolean {
   return !!a && a.model === b.model && Number(a.dimensions) === Number(b.dimensions)
@@ -65,9 +60,4 @@ export function sameConfiguration(a: EmbeddingTarget | undefined, b: EmbeddingTa
 /** The mark a vector made under `target` carries. */
 export function configurationMark(target: EmbeddingTarget): string {
   return JSON.stringify([target.model, Number(target.dimensions), target.prefixScheme ?? null]);
-}
-
-/** Whether a stored mark names the configuration in force NOW. Anything that is not a string answers false. */
-export function isMarkOfConfigurationInForce(stored: unknown): boolean {
-  return typeof stored === 'string' && stored === configurationMark(configurationInForce());
 }
