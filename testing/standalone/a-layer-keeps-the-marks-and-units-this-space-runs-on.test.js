@@ -96,22 +96,21 @@ describe('a layer keeps the marks and units this space runs on', { skip: release
   });
 
   describe('S2: an own definition against a layer in another unit', () => {
-    it('an own edit to g under a layer that says kg changes nothing the space runs, and is still refused: it is what the space runs on the day it leaves the network', () => {
+    it('an own edit to g under a layer that says kg changes nothing the space runs: accepted with no step (Q-1002); leaving the network converts then', () => {
       networked(product(KG), product(KG));
       assert.deepEqual(replicated.effectiveMeta(product(G), [{ networkId: NET, meta: product(KG) }]).typeSchemas.entity.Product.propertySchemas.weight, KG,
         'the layer outranks the own definition, so no own layer overrides a network type');
       const d = plan({ meta: product(G) });
-      assert.equal(d.ok, false, 'an own unit g was stored under the layer kg');
-      assert.equal(d.refusal.body.code, 'carries_fixed_until_conversion');
+      assert.equal(d.ok, true, `an own unit under a layer that fixes it was refused: ${JSON.stringify(d.refusal)}`);
+      assert.deepEqual((d.plan.convertRecords?.steps ?? []).filter(s => s.op === 'stampUnit'), [], 'the effective unit did not change, yet a stamp was added');
     });
 
-    it('a proposal to the network that gives weight g over own definitions that mark it kg is refused', () => {
+    it('a proposal to the network that gives weight g over own definitions that mark it kg is accepted, carrying the step that keeps kg (Q-1002)', () => {
       networked(product(KG), undefined);
       const d = plan({ meta: product(G), targetNetwork: NET });
-      assert.equal(d.ok, false, 'a layer that outranks the own kg with g was accepted as a first mark');
-      assert.equal(d.refusal.status, 400);
-      assert.equal(d.refusal.body.code, 'carries_fixed_until_conversion');
-      assert.match(d.refusal.body.error, /the usual unit of Product\.weight cannot change yet: it is kg/);
+      assert.equal(d.ok, true, `a proposal that changes the effective unit was refused: ${JSON.stringify(d.refusal)}`);
+      assert.deepEqual((d.plan.convertRecords?.steps ?? []).filter(s => s.op === 'stampUnit'),
+        [{ op: 'stampUnit', kind: 'entity', type: 'Product', property: 'weight', unit: 'kg' }]);
     });
 
     it('a proposal to the network that marks a property nothing marked is a first mark, accepted', () => {
