@@ -4,7 +4,8 @@
  * ## The gap
  *
  * `refusalsOutsideEditorScope` is the guard that stops a space-restricted administrator editing a token
- * outside its spaces. It takes `editorSpaces`, and all three callers passed `req.authToken?.spaces` — the
+ * outside its spaces (reached through `refusalsToManageToken`, which feeds it the caller's AUTHORITY since
+ * Q-1015; this file is about how a TARGET's reach is read). It takes `editorSpaces`, and all three callers passed `req.authToken?.spaces` — the
  * pre-3.0 allowlist, deprecated at `_DEPRECATIONS.md` 1.7 and measured across 14 files and 87 reads.
  *
  * The matrix has been the permission model since 2.6. A token minted with a matrix and no `spaces` array —
@@ -34,9 +35,9 @@
 import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
 
-let editorScopeFor, refusalsOutsideEditorScope;
+let editorScopeFor, refusalsOutsideEditorScope, refusalsToManageToken;
 before(async () => {
-  ({ editorScopeFor, refusalsOutsideEditorScope } = await import('../../server/dist/auth/editor-scope.js'));
+  ({ editorScopeFor, refusalsOutsideEditorScope, refusalsToManageToken } = await import('../../server/dist/auth/editor-scope.js'));
 });
 
 const ALL = (r) => ({ knowledge: r, files: r, schema: r, dataQuality: r });
@@ -136,7 +137,7 @@ describe('the guard behaves the same, now fed from the matrix', () => {
     const scope = editorScopeFor({ rights: rights({ perSpace: { qa: ALL('admin') } }) });
     const refusals = refusalsOutsideEditorScope({ editorSpaces: scope, target: target(['research']), rights: undefined });
     assert.equal(refusals.length, 1);
-    assert.match(refusals[0], /outside your scope/);
+    assert.match(refusals[0], /you do not administer/);
   });
 
   it('still allows an edit inside that scope', () => {
@@ -156,12 +157,13 @@ describe('the guard behaves the same, now fed from the matrix', () => {
     assert.equal(refusals.length, 3, refusals.join(' | '));
   });
 
-  it('an unrestricted editor is still unaffected', () => {
-    const scope = editorScopeFor({ rights: rights({ instanceAdmin: true, floor: ALL('admin') }) });
-    assert.deepEqual(refusalsOutsideEditorScope({
-      editorSpaces: scope,
-      target: target(['anything']),
-      rights: { instanceAdmin: true, createSpaces: true, floor: { knowledge: 'admin' }, perSpace: { x: ALL('admin') } },
-    }), []);
+  it('an instance administrator is still unaffected', () => {
+    // Through `refusalsToManageToken`, which answers for the instance administrator before the bounded guard runs: an
+    // `undefined` authority now means the space-admin FLOOR, which still may not grant instance-wide rights (Q-1015).
+    assert.deepEqual(refusalsToManageToken(
+      { rights: rights({ instanceAdmin: true, floor: ALL('admin') }) },
+      target(['anything']),
+      { instanceAdmin: true, createSpaces: true, floor: { knowledge: 'admin' }, perSpace: { x: ALL('admin') } },
+    ), []);
   });
 });

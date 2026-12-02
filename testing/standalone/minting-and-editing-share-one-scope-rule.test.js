@@ -63,8 +63,9 @@ describe('one scope rule, used by every route that applies it', () => {
      * away and nobody calls it — every route would then be equally, silently, non-compliant.
      */
     // Q-531: PATCH, regenerate and DELETE call `refusalsToManageToken`, the rule fed by the caller's own scope, extracted when a
-    // personal-view copy became the fourth site that must refuse exactly when they do. It is the same rule, held below: its body
-    // IS a call of `refusalsOutsideEditorScope` with `editorScopeFor(caller)`.
+    // personal-view copy became the fourth site that must refuse exactly when they do. It is the same rule, held below: past the
+    // instance administrator, its body IS a call of `refusalsOutsideEditorScope` with the caller's AUTHORITY, `tokenAuthorityFor(caller)`,
+    // never its reach (`editorScopeFor`), which read a data floor as unrestricted (Q-1015).
     const src = code(TOKENS);
     const calls = [...src.matchAll(/refusalsOutsideEditorScope\(|refusalsToManageToken\(/g)].length;
     assert.ok(calls >= 3,
@@ -72,8 +73,11 @@ describe('one scope rule, used by every route that applies it', () => {
       + 'this gate is measuring nothing');
     assert.match(code(SCOPE), /export function refusalsOutsideEditorScope/,
       'the shared rule is gone from editor-scope.ts');
-    assert.match(code(SCOPE), /export function refusalsToManageToken\([\s\S]*?\)[^{]*\{\s*return refusalsOutsideEditorScope\(\{ editorSpaces: editorScopeFor\(caller\)/,
-      'refusalsToManageToken no longer IS the shared rule fed by the caller\'s scope, so the routes calling it have a second rule');
+    const body = code(SCOPE).match(/export function refusalsToManageToken\([\s\S]*?\)[^{]*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+    assert.match(body, /return refusalsOutsideEditorScope\(\{ editorSpaces: tokenAuthorityFor\(caller\)/,
+      'refusalsToManageToken no longer IS the shared rule fed by the caller\'s authority, so the routes calling it have a second rule');
+    assert.doesNotMatch(body, /editorScopeFor\(/,
+      'refusalsToManageToken reads the caller through editorScopeFor, its REACH: a data floor then reads as unrestricted (Q-1015)');
   });
 
   it('THE MINT ROUTE IS ONE OF THEM', () => {

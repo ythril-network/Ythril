@@ -6,9 +6,9 @@
  * `requireAdminOrSpaceAdminMfa` admits a space-restricted administrator — a token holding `admin` on all four
  * areas of one space. Three of the four token routes then narrow what it may touch:
  *
- *     GET    /api/tokens        filters the list by `editorScopeFor`
+ *     GET    /api/tokens        filtered the list by `editorScopeFor` (now `tokenAuthorityFor`, Q-1015)
  *     POST   /api/tokens        refuses an out-of-scope grant at mint
- *     PATCH  /api/tokens/:id    runs `refusalsOutsideEditorScope`
+ *     PATCH  /api/tokens/:id    ran `refusalsOutsideEditorScope` (now through `refusalsToManageToken`)
  *     DELETE /api/tokens/:id    resolved no scope at all
  *
  * So an administrator of one space could **revoke any token on the instance**, instance-admin tokens included.
@@ -67,15 +67,17 @@ describe('the route surface is discovered, not listed', () => {
 });
 
 describe('every route a space admin can reach narrows by the shared rule', () => {
-  it('names refusalsOutsideEditorScope, or filters by editorScopeFor', () => {
+  it('names refusalsToManageToken, or filters by tokenAuthorityFor', () => {
     /*
      * Two acceptable shapes, because the routes do genuinely different things with one rule:
      *
-     *   a MUTATION refuses  — `refusalsOutsideEditorScope`, which answers 403 naming what is out of scope
-     *   a LIST narrows      — `editorScopeFor` in a filter, which returns fewer rows rather than an error
+     *   a MUTATION refuses  — `refusalsToManageToken`, which answers 403 naming what is out of scope
+     *   a LIST narrows      — `tokenAuthorityFor` in a filter, which returns fewer rows rather than an error
      *
-     * Both are the shared resolution. What is refused here is a route that consults NEITHER, which is what
-     * DELETE did: it read the token by id from the unfiltered list and deleted it.
+     * Both measure the CALLER by its authority. What is refused here is a route that consults NEITHER, which is what
+     * DELETE did: it read the token by id from the unfiltered list and deleted it. `editorScopeFor` is no longer
+     * accepted: it answers REACH, a data floor reaches every space, and a list filtered by the caller's reach showed
+     * an administrator of one space every token on the instance (Q-1015).
      */
     const unnarrowed = routes()
       .filter(r => ADMITS_SPACE_ADMIN.test(r.args))
@@ -83,15 +85,15 @@ describe('every route a space admin can reach narrows by the shared rule', () =>
         // The handler body, bounded by its own brace — the registration line ends before the handler starts,
         // so the guard list alone cannot answer this.
         const body = blockAfter(SRC, r.at, `${r.verb} ${r.path}`);
-        // `refusalsToManageToken` is the shared rule fed by the caller's scope (held to that by minting-and-editing-share-one-scope-rule).
-        return !/refusalsOutsideEditorScope\(|refusalsToManageToken\(|editorScopeFor\(/.test(body);
+        // `refusalsToManageToken` is the shared rule fed by the caller's authority (held to that by minting-and-editing-share-one-scope-rule).
+        return !/refusalsToManageToken\(|tokenAuthorityFor\(/.test(body);
       })
       .map(r => `${r.verb} ${r.path}`);
 
     assert.deepEqual(unnarrowed, [],
       'these token routes admit a space-restricted administrator and never resolve its scope, so it may act on '
       + `tokens for spaces it cannot see:\n  ${unnarrowed.join('\n  ')}\n\n`
-      + 'Call `refusalsOutsideEditorScope` (a mutation) or filter by `editorScopeFor` (a read). Do not '
+      + 'Call `refusalsToManageToken` (a mutation) or filter by `tokenAuthorityFor` (a read). Do not '
       + 'reimplement the comparison — four copies of "outside your scope" is the defect this file exists for.');
   });
 

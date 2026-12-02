@@ -216,3 +216,53 @@ describe('listing shows only what the caller could act on', () => {
     }
   });
 });
+
+describe('data access beside space administration is not authority (Q-1015)', () => {
+  /*
+   * Security audit ythril-run-2, HIGH 1, over HTTP. An administrator of MINE that also holds `knowledge: read` (all areas here)
+   * on the FLOOR was read as an unrestricted administrator, because the guard measured the caller by its reach: it rotated an
+   * instance-admin token and got its new secret. The target is minted for this case, never the stack's own admin token, so a
+   * red run on the old code (which answers 200 and rotates, or 204 and revokes) damages nothing the suite needs. `403` exactly:
+   * the old code can also answer `409` on a revoke of the last admin.
+   */
+  let readFloorAdmin;
+  let instanceAdminTargetId;
+  before(async () => {
+    readFloorAdmin = (await mint({
+      name: `sa-readfloor-${RUN}`,
+      rights: { ...spaceAdminRights([MINE]), floor: areas('read') },
+    })).plaintext;
+    instanceAdminTargetId = (await mint({ name: `sa-ia-target-${RUN}`, rights: rights({ instanceAdmin: true }) })).token.id;
+  });
+
+  it('cannot rotate an instance-admin token', async () => {
+    const r = await post(INSTANCES.a, readFloorAdmin, `/api/tokens/${instanceAdminTargetId}/regenerate`, {});
+    assert.equal(r.status, 403, `an instance-admin token was rotated: ${JSON.stringify(r.body)}`);
+    assert.equal(r.body.plaintext, undefined, 'no secret may be handed out');
+  });
+
+  it('cannot revoke an instance-admin token', async () => {
+    const r = await del(INSTANCES.a, readFloorAdmin, `/api/tokens/${instanceAdminTargetId}`);
+    assert.equal(r.status, 403, `an instance-admin token was revoked: ${JSON.stringify(r.body)}`);
+    assert.ok(await stored(instanceAdminTargetId), 'the target must still exist');
+  });
+
+  it('cannot rotate a token of a space it does not administer', async () => {
+    const r = await post(INSTANCES.a, readFloorAdmin, `/api/tokens/${outsideId}/regenerate`, {});
+    assert.equal(r.status, 403, JSON.stringify(r.body));
+  });
+
+  it('does not list a token of a space it does not administer', async () => {
+    const r = await get(INSTANCES.a, readFloorAdmin, '/api/tokens');
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const ids = (r.body.tokens ?? []).map(t => t.id);
+    assert.ok(ids.includes(insideId), 'it must still see the tokens of its own space');
+    assert.ok(!ids.includes(outsideId) && !ids.includes(instanceAdminTargetId),
+      'its data floor widened the list to tokens it does not administer');
+  });
+
+  it('still rotates a token of its own space', async () => {
+    const r = await post(INSTANCES.a, readFloorAdmin, `/api/tokens/${insideId}/regenerate`, {});
+    assert.equal(r.status, 200, `the allowed rotation was refused: ${JSON.stringify(r.body)}`);
+  });
+});

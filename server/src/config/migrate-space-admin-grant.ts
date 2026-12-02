@@ -86,3 +86,27 @@ export function migrateSpaceAdminGrant(tokens: TokenRecord[] | undefined): Space
   }
   return out;
 }
+
+/** The name `completedMigrations` records once the 5.0 space-admin grant has run on this instance. */
+export const SPACE_ADMIN_GRANT_MIGRATION = 'space-admin-grant-5.0';
+
+/**
+ * Run the 5.0 grant at most once per instance, and say whether the config changed (so the caller persists it).
+ *
+ * ## Why once (Q-1038)
+ *
+ * The grant preserves a decision made BEFORE 5.0. Run on every boot, it also promoted every token minted since: an instance
+ * admin who gave a token full data access (four admin rungs, on the floor or on a row) and deliberately no space administration
+ * found it a space administrator after the next restart, and since token management is bounded by `spaceAdmin` (Q-1015), that
+ * restart made a token bounded to one space a manager of every space's tokens. The docblock above always said "once"; nothing
+ * recorded that it had run.
+ *
+ * An instance that has run every boot until now runs it one last time here, which grants nothing it had not already granted on
+ * the previous boot, then records it. A fresh install records it on its first boot.
+ */
+export function runSpaceAdminGrantOnce(config: { tokens?: TokenRecord[]; completedMigrations?: string[] }): { changed: boolean } {
+  if (config.completedMigrations?.includes(SPACE_ADMIN_GRANT_MIGRATION)) return { changed: false };
+  migrateSpaceAdminGrant(config.tokens);
+  config.completedMigrations = [...(config.completedMigrations ?? []), SPACE_ADMIN_GRANT_MIGRATION];
+  return { changed: true };
+}

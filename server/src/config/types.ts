@@ -854,6 +854,12 @@ export interface AuditConfig {
 export interface Config extends ConfigLimits {
   instanceId: string;
   instanceLabel: string;
+  /**
+   * The one-time boot migrations that already ran on this instance, by name (`runSpaceAdminGrantOnce`). A name here means
+   * "never again": a migration that preserves a decision made under an old rule must not re-apply that rule to records
+   * made since. Local to this instance; never synced.
+   */
+  completedMigrations?: string[];
   publicUrl?: string;         // optional canonical public URL for this brain instance
   /** Q-748: per schema-library group, the namespace its entries' RDF terms are named under (`spaces/library-terms.ts`). */
   schemaLibraryNamespaces?: Record<string, { prefix: string; iri: string }>;

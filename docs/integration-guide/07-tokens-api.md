@@ -9,7 +9,7 @@ Base path: `/api/tokens`.
 - `GET /api/tokens/me` requires any valid token.
 - The read-only list `GET /api/tokens` requires an **admin** token (but not MFA).
 - All **mutating** token routes (create/rename/delete/regenerate) require admin scope **and** MFA where enabled.
-- A **space-restricted administrator** is admitted by those guards and then narrowed: every one of them resolves the caller's scope and refuses a token that reaches spaces outside it. That holds for reading the list (fewer rows), minting (an out-of-scope grant is refused), editing, **rotating** and **revoking**. A token that holds `createSpaces` or `instanceAdmin` is outside every restricted scope, whichever spaces its rows name: a space-restricted administrator cannot edit, rotate or revoke it (`403`).
+- A **space administrator** is admitted by those guards and then narrowed: every one of them bounds the caller by the spaces it administers and refuses a token that reaches spaces outside them. Data access the caller also holds (a floor, or a row on another space) never widens that. It holds for reading the list (fewer rows), minting (an out-of-scope grant is refused), editing, **rotating** and **revoking**. A token that holds `createSpaces` or `instanceAdmin`, is bound to a network peer, or has no rights matrix can be edited, rotated or revoked only by an instance administrator (`403` for anyone else, the space-admin floor included).
 
 ### Current Token Context
 
@@ -467,35 +467,38 @@ create. Send any combination, any one of them alone included. The secret and the
 regenerate to rotate the secret. Audited as `token.update`, with the second factor and the quota recorded on both
 sides of the diff.
 
-> **A SPACE-RESTRICTED administrator may edit only its own spaces' rows.** An admin token that carries a `spaces`
-> allowlist is admitted here, and then held to a narrower rule than an unrestricted admin:
+> **A SPACE ADMINISTRATOR may manage only the tokens of the spaces it administers.** A token is X's administrator
+> when its rights grant `spaceAdmin` for X (`rights.spaceAdmin.spaces` names X). The `admin` rung on all four data
+> areas of X is **not** the same thing: it is full access to X's data, not authority over X's tokens or settings.
+> A space administrator is admitted here, and then held to a narrower rule than an instance administrator:
 >
-> - it may set `rights.perSpace[X]` only for spaces X in its own allowlist;
-> - it may **never** set `instanceAdmin` or `createSpaces`;
+> - its authority is the spaces it administers and **nothing else**. Data access it also holds, a floor
+>   (even `knowledge: read`) or a row on another space, never widens which tokens it may manage;
+> - it may set `rights.perSpace[X]` and grant `spaceAdmin` only for spaces X it administers;
+> - it may **never** set `instanceAdmin` or `createSpaces`, and never grant the space-admin floor;
 > - it may **never** set `floor` — a floor applies to every space *including ones that do not exist yet*, so however
 >   modest its rungs look, it is instance-wide in effect. It is refused rather than capped, because there is no
 >   per-space version of it to cap to;
-> - it may only edit a token whose own `spaces` are all inside its allowlist. Editing an **unrestricted** token is
->   refused, because such a token reaches every space by definition.
+> - it may only edit a token whose own reach is inside the spaces it administers. A token that reaches every space
+>   (a floor), holds `instanceAdmin` or `createSpaces`, is bound to a network peer, or has no rights matrix is refused.
+>
+> A token holding the **space-admin floor** (`rights.spaceAdmin.floor`) administers every space, so it may manage
+> any space's tokens, but still not one that holds `instanceAdmin` or `createSpaces`, is bound to a network peer or
+> has no rights matrix, and it may not grant `instanceAdmin` or `createSpaces`. Only an instance administrator has
+> no limits here.
 >
 > Each refusal answers `403` with a `refusals` array naming what was rejected, so a client can report the specific
-> reason rather than "forbidden". This mirrors the rule `POST /api/tokens` already applies to a space-restricted
-> creator. An unrestricted admin is unaffected.
+> reason rather than "forbidden". `POST /api/tokens`, `PATCH`, rotate, `DELETE` and a personal-view copy apply the
+> same rule.
 >
-> **`GET /api/tokens` is scoped the same way**: a space-restricted caller sees only the tokens it could edit.
+> **`GET /api/tokens` is scoped by the same authority**: an administrator of named spaces sees only the tokens whose
+> reach is inside them. A space-admin floor and an instance administrator see every token, including ones they may
+> not manage.
 
 <!-- markdownlint-disable-next-line MD028 -->
 
-> **The SPACE ADMINISTRATOR, and how it differs from the legacy pair above.** The paragraph above describes an
-> `admin: true` token carrying a `spaces` allowlist. The matrix expresses the same role without the legacy
-> flag: a token holding the `admin` rung on **all four areas** (`knowledge`, `files`, `schema`, `dataQuality`)
-> of space X is X's administrator.
->
-> All four, not any one — `admin` on Files alone would otherwise mint tokens, which is an escalation rather
-> than a role.
->
-> Such a token reaches the token routes and is then held to exactly the rules above, scoped to the spaces it
-> administers. It also reaches **its own space's settings** — see
+> **What a space administrator reaches.** It reaches the token routes and is then held to exactly the rules above.
+> It also reaches **its own space's settings** — see
 > [Update a Space](06-spaces-api.md#update-a-space) for which routes and which single field is refused.
 >
 > What it never reaches is anything instance-shaped: creating a space, joining a network, instance settings,
@@ -559,7 +562,7 @@ DELETE /api/tokens/:id
 | Refusal | Meaning |
 | --- | --- |
 | `404` | no token with that id |
-| `403` | you are a **space-restricted administrator** and this token reaches spaces outside your scope. The body carries `refusals` naming which — the same shape `PATCH` answers with |
+| `403` | you are not an instance administrator and this token is not yours to manage: it reaches spaces you do not administer, holds `instanceAdmin` or `createSpaces`, is bound to a network peer, or has no rights matrix. The body carries `refusals` naming which — the same shape `PATCH` answers with |
 | `409` | it is the instance's last administrator token |
 | `500` | the token was listed but could not be removed, and **is still valid**. A server-side inconsistency between the token list and the stored config; retrying will not help |
 
