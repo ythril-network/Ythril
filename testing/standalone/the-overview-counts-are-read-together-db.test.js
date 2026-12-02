@@ -95,7 +95,6 @@ describe('the overview counts are read together', { skip }, () => {
 
   it('the stats body (REST stats, MCP space_stats) has every count in flight before the first answers', async () => {
     const { spaceStatsAnswer } = await import('../../server/dist/spaces/space-meta-answer.js');
-    for (let i = 0; i < 2; i++) await spaceStatsAnswer(S, [S]); // warm the pool
     let answer;
     const { askedAtFirstAnswer, asked } = await countsAskedBeforeFirstAnswer(S, async () => { answer = await spaceStatsAnswer(S, [S]); });
     assert.equal(answer.entities, 50, 'the stats did not read the seed, so the case below proves nothing');
@@ -109,7 +108,6 @@ describe('the overview counts are read together', { skip }, () => {
     const { forgetSpaceShape } = await import('../../server/dist/brain/space-shape.js');
     const { getConfig } = await import('../../server/dist/config/loader.js');
     const space = getConfig().spaces.find(s => s.id === M);
-    for (let i = 0; i < 2; i++) { forgetSpaceShape(M); await spaceMetaAnswer({ spaceId: M, space, memberIds: [M], resolveRefs: true }); }
     forgetSpaceShape(M);
     let answer;
     const { askedAtFirstAnswer } = await countsAskedBeforeFirstAnswer(M, async () => {
