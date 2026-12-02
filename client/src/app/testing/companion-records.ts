@@ -10,8 +10,11 @@ export const PRODUCT: Record<string, PropertySchema> = {
   colour: { type: 'string' },
 };
 
+/** The mockup's chair weighs 300 g: 0.3 kg in the type's usual unit. */
+export const CHAIR_GRAMS = 300;
+
 export const TYPICAL: Record<string, string | number | boolean> = {
-  label: 'Chair', 'label@de': 'Stuhl', 'label@fr': 'Chaise', weight: 300, 'weight@unit': 'g', colour: 'red',
+  label: 'Chair', 'label@de': 'Stuhl', 'label@fr': 'Chaise', weight: CHAIR_GRAMS, 'weight@unit': 'g', colour: 'red',
 };
 
 export const EMPTY: Record<string, string | number | boolean> = { label: '', weight: '', colour: '' };
@@ -21,7 +24,7 @@ export const OVERFULL: Record<string, string | number | boolean> = {
   label: 'Chair',
   'label@de': 'Stuhl', 'label@fr': 'Chaise', 'label@it': 'Sedia', 'label@es': 'Silla', 'label@sr-latn': 'Stolica',
   'label@zh-Hant': '椅子', 'label@ja': '椅子', 'label@ar--rtl': 'كرسي', 'label@english': 'Chair',
-  weight: 300, 'weight@unit': 'm',
+  weight: CHAIR_GRAMS, 'weight@unit': 'm',
   colour: 'red',
   'note@de': 'x',
 };

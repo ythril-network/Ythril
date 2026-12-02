@@ -35,6 +35,8 @@ export const APP_VALUES = [
   // Q-990: the UCUM converter (also the ./units entry, all but defaultUcumTable).
   'UCUM_CODE_MAX', 'UCUM_TABLE_SOURCE', 'UCUM_TABLE_VERSION', 'UcumRefused', 'UcumTableRefused', 'readUcumTable', 'readUcum', 'ucumConvert',
   'ucumComparable', 'suggestUcum', 'ucumRefusalSentence', 'defaultUcumTable', 'loadedUcumTable',
+  // Q-1004: which companion row goes on which key (also ./companions); Q-1005: a unit described from the table (also ./units).
+  'companionViolations', 'unitUnknownSentence', 'describeUcum',
 ];
 
 /**
@@ -64,4 +66,6 @@ export const APP_TYPES = [
   'UcumTable', 'UcumUnit', 'UcumKind', 'UcumRational', 'UcumRefusal', 'UcumRefusalReason',
   // Q-991.
   'PropertyCarries',
+  // Q-1004, Q-1005.
+  'CompanionRow', 'CompanionUnitReason', 'CompanionViolation', 'UcumDescription',
 ];

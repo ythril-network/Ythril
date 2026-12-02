@@ -1613,8 +1613,6 @@
   "propertiesEditor.tagPlaceholder": "kod",
   "propertiesEditor.valueInLanguage": "{{key}}, język: {{language}}",
   "propertiesEditor.removeLanguage": "Usuń tekst {{key}} w języku: {{language}}",
-  "propertiesEditor.rtlMark": "rtl",
-  "propertiesEditor.ltrMark": "ltr",
   "propertiesEditor.rtlLabel": "Od prawej do lewej",
   "propertiesEditor.ltrLabel": "Od lewej do prawej",
   "propertiesEditor.unitLabel": "Jednostka {{key}}",

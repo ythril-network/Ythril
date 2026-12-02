@@ -1613,8 +1613,6 @@
   "propertiesEditor.tagPlaceholder": "tag",
   "propertiesEditor.valueInLanguage": "{{key}} in {{language}}",
   "propertiesEditor.removeLanguage": "Remove the {{language}} text of {{key}}",
-  "propertiesEditor.rtlMark": "rtl",
-  "propertiesEditor.ltrMark": "ltr",
   "propertiesEditor.rtlLabel": "Right to left",
   "propertiesEditor.ltrLabel": "Left to right",
   "propertiesEditor.unitLabel": "Unit of {{key}}",

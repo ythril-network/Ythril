@@ -1613,8 +1613,6 @@
   "propertiesEditor.tagPlaceholder": "Kürzel",
   "propertiesEditor.valueInLanguage": "{{key}} auf {{language}}",
   "propertiesEditor.removeLanguage": "Den Text von {{key}} auf {{language}} entfernen",
-  "propertiesEditor.rtlMark": "rtl",
-  "propertiesEditor.ltrMark": "ltr",
   "propertiesEditor.rtlLabel": "Von rechts nach links",
   "propertiesEditor.ltrLabel": "Von links nach rechts",
   "propertiesEditor.unitLabel": "Einheit von {{key}}",
