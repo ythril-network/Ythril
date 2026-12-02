@@ -132,5 +132,20 @@ describe('a unit stamp is judged as the record means (real MongoDB)', { skip }, 
       assert.deepEqual((await row('floor', 'low')).properties, { weight: 300, 'weight@unit': 'kg' }, 'a row at the floor took no unit: its 300 now reads 300 g');
       assert.deepEqual((await row('floor', 'high')).properties, { weight: 300 }, 'a row above the floor was written in the new unit and takes none');
     });
+
+    it('the floor is read among the chosen versions: a fork row the run never stamps is judged as stored before the change', async () => {
+      const era = await import('../../server/dist/spaces/unitless-unit.js');
+      const stamp = await import('../../server/dist/spaces/schema-stamp.js');
+      const above = (await row('floor', 'high')).pos + 50;
+      await door.seed('floor', 'entities', [{ _id: 'high-fork', name: 'High fork', type: 'Product', properties: { weight: 300 }, forkOf: 'high', pos: above, posAtSeq: above }]);
+      // As a writer's read hands them: no `pos`, so the resolver reads where each landed.
+      const rows = [
+        { _id: 'chosen-high', type: 'Product', properties: { weight: 300 } },
+        { _id: 'high-fork', type: 'Product', properties: { weight: 300 }, forkOf: 'high' },
+      ];
+      await door.seed('floor', 'entities', [{ _id: 'chosen-high', name: 'Chosen high', type: 'Product', properties: { weight: 300 }, pos: above, posAtSeq: above }]);
+      const eraOf = await era.eraResolverFor('floor', stamp.readMetaForWrite('floor'), 'entity', rows, era.UNFINISHED_RUN);
+      assert.deepEqual(rows.map(r => eraOf(r)), [{}, { weight: 'kg' }], 'the fork row\'s landing was read: the floor judged a row the run never stamps');
+    });
   });
 });
