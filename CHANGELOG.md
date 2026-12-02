@@ -141,6 +141,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Data quality:** the duplicate and contradiction lists answer `403` for a named `space` the token cannot read, as the conflict list does; contradiction summaries and a metadata conflict's current row show only with read on knowledge or files.
 - **Data quality:** a body the conflict, duplicate or contradiction routes refuse names its field first (`ids: ids must be a non-empty array`).
+- **Data quality:** the duplicate and contradiction lists refuse a `skip` above 10000 with `400`, as the link-violation list does; over MCP a `limit` above 500 is refused, not lowered.
 - **Conflicts:** `GET /api/conflicts` answers `total`, every unresolved conflict the caller reads, and takes `limit` from 0 to 2000; the conflicts badge shows that total, also past 2 000.
 - **Spaces:** the spaces list, a space's stats and a folder listing answer faster on large spaces; the list's file usage may be up to 30 s old.
 - **Import:** an upload to the space import, RDF import or schema-from-RDF door silent for a minute, or under 16 KiB/s over one, is refused `408`; its caller then gets `429` with `Retry-After` for a minute.
