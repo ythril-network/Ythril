@@ -14,7 +14,8 @@
  * ## What a tool must not forget
  *
  * - `space` is the act's `spaceId` (`list_conflicts` is the one act that takes a space, and the dispatcher's reach check reads `space`);
- * - the caller carries the token's id and label from the context, never the rights alone (`reviewCallerOfTool`);
+ * - the caller carries the token's id and label from the context, never the rights alone, and the answer is put on the wire, by the one
+ *   translation every review tool shares (`review-tool.ts`);
  * - a conflict act sets no header, and a tool's answer has no header to carry one in, so an act's `headers` are dropped here with nothing lost;
  * - a failure the store or the file system throws propagates: the dispatcher answers it as it answers every tool's, and nothing here catches
  *   it into a text.
@@ -27,47 +28,17 @@ import {
   clearLinkViolationsAct, ListConflictsParams, ResolveConflictParams, BulkResolveConflictsParams, ListLinkViolationsParams,
   GetConflictParams, DeleteLinkViolationParams, VALID_ACTIONS, MAX_LINK_VIOLATION_SKIP,
 } from '../../review/conflict-acts.js';
-import type { ReviewAnswer, ReviewCaller } from '../../review/review-answer.js';
-import { TOOL_REFUSAL_STATUSES, toolRefusalOfAct, type ToolRefusalStatus } from '../../util/errors.js';
+import { HTTP, type ReviewAnswer } from '../../review/review-answer.js';
 import { peerText, NAME_QUOTED } from '../../util/log.js';
 import { MAX_CONFLICT_IDS } from '../../util/request-bounds.js';
+import { reviewCallerOf, reviewResultOf, parameterOf } from './review-tool.js';
 import type { ToolContext, ToolHandler, ToolResult, ToolSchemas } from './types.js';
 
-/** The lowest status an act answers a refusal with. */
-const FIRST_REFUSAL_STATUS = 400;
 /** How many rows or failures the text of an answer names; `structuredContent` carries every one. */
 const TEXT_ROWS = 20;
 
-/** The caller an act is given: this connection's matrix, and the token's id and label, which a write carries to its webhooks and `resolvedBy`. */
-export const reviewCallerOfTool = (ctx: ToolContext): ReviewCaller => ({ rights: ctx.rights, tokenId: ctx.actor?.tokenId, tokenLabel: ctx.actor?.tokenLabel });
-
 /** A value from the queue (an id, a path, a peer's label, an error sentence) as it may stand in a line of text. */
 const said = (value: unknown): string => peerText(value, { max: NAME_QUOTED });
-
-/**
- * An act's answer as a tool result, or its refusal thrown: a status of `400` or more is a `ToolRefusal` carrying the act's status, its
- * sentence (the code, where the body has one, named in the text) and its body. A status a refusal cannot carry is a fault of the act's,
- * thrown as one and never answered as a different status. `text` says a success in a line; the body is the structured content whole.
- */
-function resultOf(answer: ReviewAnswer, text: (body: Record<string, unknown>) => string): ToolResult {
-  const body = (answer.body ?? {}) as Record<string, unknown>;
-  if (answer.status >= FIRST_REFUSAL_STATUS) {
-    if (!(TOOL_REFUSAL_STATUSES as readonly number[]).includes(answer.status)) {
-      throw new Error(`the conflict queue answered ${answer.status}, which a tool cannot refuse with: ${said(body['error'])}`);
-    }
-    throw toolRefusalOfAct(answer.status as ToolRefusalStatus, String(body['error']), body);
-  }
-  return { content: [{ type: 'text' as const, text: text(body) }], structuredContent: { ...body } };
-}
-
-/** The property `key` of an act's parameter schema as JSON Schema, with the words a tool gives it (`null`, which a caller may send, is not offered). */
-function property(schema: z.ZodType, key: string, description: string): Record<string, unknown> {
-  const { $schema: _draft, ...whole } = z.toJSONSchema(schema, { io: 'input' }) as { $schema?: string; properties: Record<string, Record<string, unknown>> };
-  const shape = whole.properties[key] as Record<string, unknown>;
-  const branches = shape['anyOf'] as Record<string, unknown>[] | undefined;
-  const written = branches ? (branches.find(b => b['type'] !== 'null') as Record<string, unknown>) : shape;
-  return { ...written, description };
-}
 
 /** The one-line summary of a conflict row in a list. */
 function conflictLine(c: Record<string, unknown>): string {
@@ -97,14 +68,15 @@ export const list_conflictsTool: ToolHandler = {
     type: 'object',
     properties: {
       space: { ...s.optionalSpace, description: 'Only the conflicts of this space (a space you cannot read the queue of is refused, 403). Omit for every space you may read.' },
-      limit: { type: 'integer', minimum: 0, maximum: MAX_CONFLICT_IDS, description: `Conflicts to return, 0 to ${MAX_CONFLICT_IDS} (default ${MAX_CONFLICT_IDS}); 0 answers \`total\` alone.` },
+      // No JSON Schema bound: the act refuses a value outside 0..MAX_CONFLICT_IDS in the route's own sentence, on both doors.
+      limit: { type: 'integer', description:`Conflicts to return, 0 to ${MAX_CONFLICT_IDS} (default ${MAX_CONFLICT_IDS}); 0 answers \`total\` alone.` },
     },
     additionalProperties: false,
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
     const spaceId = typeof ctx.args['space'] === 'string' && ctx.args['space'] !== '' ? ctx.args['space'] : undefined;
     const params: z.input<typeof ListConflictsParams> = { ...(spaceId !== undefined ? { spaceId } : {}), ...(ctx.args['limit'] !== undefined ? { limit: ctx.args['limit'] } : {}) };
-    return resultOf(await listConflictsAct(reviewCallerOfTool(ctx), params), (body) => {
+    return reviewResultOf(await listConflictsAct(reviewCallerOf(ctx), params), (body) => {
       const rows = body['conflicts'] as Record<string, unknown>[];
       const head = `Conflicts: ${body['total']} in all, ${body['returned']} returned${body['truncated'] === true ? ' (not all of them)' : ''}.`;
       const shown = rows.slice(0, TEXT_ROWS).map(conflictLine);
@@ -121,12 +93,12 @@ export const get_conflictTool: ToolHandler = {
   mutating: false,
   inputSchema: (_s: ToolSchemas) => ({
     type: 'object',
-    properties: { id: property(GetConflictParams, 'id', 'The conflict\'s id (`id` of a `list_conflicts` row).') },
+    properties: { id: parameterOf(GetConflictParams, 'id', 'The conflict\'s id (`id` of a `list_conflicts` row).') },
     required: ['id'],
     additionalProperties: false,
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    return resultOf(await getConflictAct(reviewCallerOfTool(ctx), { id: ctx.args['id'] as string }), (body) => conflictLine(body));
+    return reviewResultOf(await getConflictAct(reviewCallerOf(ctx), { id: ctx.args['id'] as string }), (body) => conflictLine(body));
   },
 };
 
@@ -139,17 +111,17 @@ export const resolve_conflictTool: ToolHandler = {
   inputSchema: (_s: ToolSchemas) => ({
     type: 'object',
     properties: {
-      id: property(ResolveConflictParams, 'id', 'The conflict\'s id (`id` of a `list_conflicts` row).'),
-      action: { ...property(ResolveConflictParams, 'action', RESOLVE_PARAMETERS.action) },
-      rename: property(ResolveConflictParams, 'rename', RESOLVE_PARAMETERS.rename),
-      targetSpaceId: property(ResolveConflictParams, 'targetSpaceId', RESOLVE_PARAMETERS.targetSpaceId),
+      id: parameterOf(ResolveConflictParams, 'id', 'The conflict\'s id (`id` of a `list_conflicts` row).'),
+      action: { ...parameterOf(ResolveConflictParams, 'action', RESOLVE_PARAMETERS.action) },
+      rename: parameterOf(ResolveConflictParams, 'rename', RESOLVE_PARAMETERS.rename),
+      targetSpaceId: parameterOf(ResolveConflictParams, 'targetSpaceId', RESOLVE_PARAMETERS.targetSpaceId),
     },
     required: ['id', 'action'],
     additionalProperties: false,
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
     const { id, action, rename, targetSpaceId } = ctx.args;
-    return resultOf(await resolveConflictAct(reviewCallerOfTool(ctx), { id, action, rename, targetSpaceId } as z.input<typeof ResolveConflictParams>),
+    return reviewResultOf(await resolveConflictAct(reviewCallerOf(ctx), { id, action, rename, targetSpaceId } as z.input<typeof ResolveConflictParams>),
       (body) => `Resolved conflict '${said(id)}' with ${said(action)}${body['resolved'] === 'nothing-to-place' ? ' (there was nothing to place)' : ''}.`);
   },
 };
@@ -164,17 +136,17 @@ export const bulk_resolve_conflictsTool: ToolHandler = {
   inputSchema: (_s: ToolSchemas) => ({
     type: 'object',
     properties: {
-      ids: property(BulkResolveConflictsParams, 'ids', `The conflicts' ids (\`id\` of \`list_conflicts\` rows), 1 to ${MAX_CONFLICT_IDS}.`),
-      action: property(BulkResolveConflictsParams, 'action', RESOLVE_PARAMETERS.action),
-      rename: property(BulkResolveConflictsParams, 'rename', RESOLVE_PARAMETERS.rename),
-      targetSpaceId: property(BulkResolveConflictsParams, 'targetSpaceId', RESOLVE_PARAMETERS.targetSpaceId),
+      ids: parameterOf(BulkResolveConflictsParams, 'ids', `The conflicts' ids (\`id\` of \`list_conflicts\` rows), 1 to ${MAX_CONFLICT_IDS}.`),
+      action: parameterOf(BulkResolveConflictsParams, 'action', RESOLVE_PARAMETERS.action),
+      rename: parameterOf(BulkResolveConflictsParams, 'rename', RESOLVE_PARAMETERS.rename),
+      targetSpaceId: parameterOf(BulkResolveConflictsParams, 'targetSpaceId', RESOLVE_PARAMETERS.targetSpaceId),
     },
     required: ['ids', 'action'],
     additionalProperties: false,
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
     const { ids, action, rename, targetSpaceId } = ctx.args;
-    return resultOf(await bulkResolveConflictsAct(reviewCallerOfTool(ctx), { ids, action, rename, targetSpaceId } as z.input<typeof BulkResolveConflictsParams>), (body) => {
+    return reviewResultOf(await bulkResolveConflictsAct(reviewCallerOf(ctx), { ids, action, rename, targetSpaceId } as z.input<typeof BulkResolveConflictsParams>), (body) => {
       const failed = body['failed'] as { id: string; error: string; status?: number; code?: string }[];
       const resolved = body['resolved'] as number;
       const head = `Resolved ${resolved} of ${resolved + failed.length} conflicts; ${failed.length} failed.`;
@@ -193,12 +165,12 @@ export const list_link_violationsTool: ToolHandler = {
   mutating: false,
   inputSchema: (_s: ToolSchemas) => ({
     type: 'object',
-    properties: { skip: { ...property(ListLinkViolationsParams, 'skip', `Rows to skip before the page, newest first (at most ${MAX_LINK_VIOLATION_SKIP}).`) } },
+    properties: { skip: { ...parameterOf(ListLinkViolationsParams, 'skip', `Rows to skip before the page, newest first (at most ${MAX_LINK_VIOLATION_SKIP}).`) } },
     additionalProperties: false,
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
     const params: z.input<typeof ListLinkViolationsParams> = ctx.args['skip'] !== undefined ? { skip: ctx.args['skip'] as number } : {};
-    return resultOf(await listLinkViolationsAct(reviewCallerOfTool(ctx), params), (body) => {
+    return reviewResultOf(await listLinkViolationsAct(reviewCallerOf(ctx), params), (body) => {
       const rows = body['violations'] as Record<string, unknown>[];
       const head = `Link violations: ${body['returned']} returned${body['truncated'] === true ? ' (more follow: skip past these)' : ''}.`;
       const shown = rows.slice(0, TEXT_ROWS).map(v => `- ${said(v['_id'])} in '${said(v['spaceId'])}': ${said(v['docType'])} ${said(v['docId'])}, ${said(v['field'])}: ${said(v['reason'])}`);
@@ -215,15 +187,15 @@ export const delete_link_violationTool: ToolHandler = {
   mutating: true,
   inputSchema: (_s: ToolSchemas) => ({
     type: 'object',
-    properties: { id: property(DeleteLinkViolationParams, 'id', 'The violation\'s `_id` (a `list_link_violations` row).') },
+    properties: { id: parameterOf(DeleteLinkViolationParams, 'id', 'The violation\'s `_id` (a `list_link_violations` row).') },
     required: ['id'],
     additionalProperties: false,
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    const answer = await deleteLinkViolationAct(reviewCallerOfTool(ctx), { id: ctx.args['id'] as string });
+    const answer = await deleteLinkViolationAct(reviewCallerOf(ctx), { id: ctx.args['id'] as string });
     // A `204` has no body: it says one row was dismissed, which is the structured answer beside the text.
-    const dismissed: ReviewAnswer = answer.status < FIRST_REFUSAL_STATUS ? { status: answer.status, body: { dismissed: 1 } } : answer;
-    return resultOf(dismissed, () => `Dismissed link violation '${said(ctx.args['id'])}'.`);
+    const dismissed: ReviewAnswer = answer.status < HTTP.BAD_REQUEST ? { status: answer.status, body: { dismissed: 1 } } : answer;
+    return reviewResultOf(dismissed, () => `Dismissed link violation '${said(ctx.args['id'])}'.`);
   },
 };
 
@@ -234,6 +206,6 @@ export const clear_link_violationsTool: ToolHandler = {
   mutating: true,
   inputSchema: (_s: ToolSchemas) => ({ type: 'object', properties: {}, additionalProperties: false }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    return resultOf(await clearLinkViolationsAct(reviewCallerOfTool(ctx)), (body) => `Dismissed ${body['dismissed']} link violation(s).`);
+    return reviewResultOf(await clearLinkViolationsAct(reviewCallerOf(ctx)), (body) => `Dismissed ${body['dismissed']} link violation(s).`);
   },
 };

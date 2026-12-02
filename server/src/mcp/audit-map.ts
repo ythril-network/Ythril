@@ -108,6 +108,19 @@ export const MCP_TOOL_OPERATIONS: Record<string, string | string[] | null> = {
   retry_embed_record: 'brain.retry_embedding',
   // Review's forks, under the operations their routes record: one capability, one audit name, whichever door it came through.
   resolve_fork: 'fork.resolve',
+  // Review's three queues (bundle-20): the operations their REST routes record, so one query finds a resolve however it arrived. Both
+  // link-violation dismissals are one REST rule (`DELETE /api/conflicts/link-violations/?([^/]*)`), so they share its one operation.
+  resolve_conflict: 'conflict.resolve',
+  bulk_resolve_conflicts: 'conflict.bulk_resolve',
+  delete_link_violation: 'conflict.link_violation.delete',
+  clear_link_violations: 'conflict.link_violation.delete',
+  merge_duplicate: 'duplicate.merge',
+  dismiss_duplicate: 'duplicate.dismiss',
+  reopen_duplicate: 'duplicate.reopen',
+  scan_contradictions: 'contradiction.scan',
+  resolve_contradiction: 'contradiction.resolve',
+  dismiss_contradiction: 'contradiction.dismiss',
+  reopen_contradiction: 'contradiction.reopen',
   create_dir: 'file.mkdir',
   // The tool registry flags this `mutating: true`, and it is right: a sync cycle pulls records from
   // peers and writes them locally, so "who started the run that brought in these records" is a fair
@@ -228,6 +241,13 @@ export const MCP_TOOL_OPERATIONS: Record<string, string | string[] | null> = {
   view_get: null,
   view_orphans: null,
   view_migration: null,
+  // Review's queue lists (bundle-20). Their REST routes (`GET /api/conflicts`, `/api/conflicts/:id`, `/api/conflicts/link-violations`,
+  // `/api/duplicates`, `/api/contradictions`) have no audit rule: a read of the queue's own findings, whose acts (the resolves above) are.
+  list_conflicts: null,
+  get_conflict: null,
+  list_link_violations: null,
+  list_duplicates: null,
+  list_contradictions: null,
 };
 
 /**

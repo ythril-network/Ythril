@@ -105,6 +105,13 @@ export const REST_ONLY_CAPABILITIES: readonly RestOnlyCapability[] = [
     wouldBeTool: 'schema_type_update',
     why: 'MCP can only replace the WHOLE schema map, through `schema_update`. That needs `schema: admin` where this route needs `schema: write`, and it is a read-modify-write, so two agents editing different types can lose one of the edits. The narrow write has no tool.',
   },
+  {
+    capability: 'the duplicates scan',
+    restEndpoint: '/api/duplicates/scan',
+    method: 'POST',
+    wouldBeTool: 'scan_duplicates',
+    why: 'waits on D-95: a scan can automerge entities without knowledge write',
+  },
 ] as const;
 
 /**

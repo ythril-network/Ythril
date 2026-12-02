@@ -34,6 +34,9 @@ import { view_listTool, view_getTool, view_createTool, view_updateTool, view_del
 import { list_embed_jobsTool, retry_embed_recordTool, retry_embed_mediaTool, space_reindexTool, space_reembedTool } from './embed.js';
 import { space_rdf_rebuildTool, space_rdf_indexTool } from './rdf-index.js';
 import { list_forksTool, resolve_forkTool } from './forks.js';
+import { list_conflictsTool, get_conflictTool, resolve_conflictTool, bulk_resolve_conflictsTool, list_link_violationsTool, delete_link_violationTool, clear_link_violationsTool } from './conflicts.js';
+import { list_duplicatesTool, merge_duplicateTool, dismiss_duplicateTool, reopen_duplicateTool } from './duplicates.js';
+import { list_contradictionsTool, scan_contradictionsTool, resolve_contradictionTool, dismiss_contradictionTool, reopen_contradictionTool } from './contradictions.js';
 
 export type { ToolHandler, ToolContext, ToolResult, ToolSchemas } from './types.js';
 
@@ -143,6 +146,23 @@ export const ALL_TOOLS: ToolHandler[] = [
   // Review's forks (bundle-81): two versions of one fact at one version, listed and resolved.
   list_forksTool,
   resolve_forkTool,
+  // Review's three queues (bundle-20: Q-86, Q-1041, Q-1042): each tool translates the act its REST route runs. No `scan_duplicates`: D-95.
+  list_conflictsTool,
+  get_conflictTool,
+  resolve_conflictTool,
+  bulk_resolve_conflictsTool,
+  list_link_violationsTool,
+  delete_link_violationTool,
+  clear_link_violationsTool,
+  list_duplicatesTool,
+  merge_duplicateTool,
+  dismiss_duplicateTool,
+  reopen_duplicateTool,
+  list_contradictionsTool,
+  scan_contradictionsTool,
+  resolve_contradictionTool,
+  dismiss_contradictionTool,
+  reopen_contradictionTool,
   // Personal views (Q-531): the caller's own, and the instance admin's three doors beside them.
   view_listTool,
   view_getTool,

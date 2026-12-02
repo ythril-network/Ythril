@@ -112,7 +112,9 @@ describe('the contradiction tools answer as the routes do (Q-1042)', { skip }, (
     const m = await import('../../server/dist/mcp/tools/contradictions.js');
     tools = {
       list: m.list_contradictionsTool, scan: m.scan_contradictionsTool, resolve: m.resolve_contradictionTool,
-      dismiss: m.dismiss_contradictionTool, reopen: m.reopen_contradictionTool, callerOf: m.contradictionCallerOf,
+      dismiss: m.dismiss_contradictionTool, reopen: m.reopen_contradictionTool,
+      // The caller builder every review tool shares (review-tool.ts, bundle-20 slice 5).
+      callerOf: (await import('../../server/dist/mcp/tools/review-tool.js')).reviewCallerOf,
     };
     faults = failWrites(Object.getPrototypeOf(door.mongo.col('probe')), [...ASYNC_MUTATORS]);
   });

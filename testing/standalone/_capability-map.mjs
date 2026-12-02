@@ -185,6 +185,25 @@ export const CAPABILITIES = [
   ['Personal views', 'view_update', 'PATCH /api/views/:id'],
   ['Personal views', 'view_delete', 'DELETE /api/views/:id'],
   ['Personal views', 'view_copy', 'POST /api/views/:id/copy'],
+
+  // Review's three queues (bundle-20: Q-86, Q-1041, Q-1042): each route and its tool run one act (`review/*-acts.ts`). The duplicates
+  // scan is a declared gap in `parity.ts` (D-95); the conflict seed is a test fixture (`NOT_A_CAPABILITY`).
+  ['Review — conflicts', 'list_conflicts', 'GET /api/conflicts'],
+  ['Review — conflicts', 'get_conflict', 'GET /api/conflicts/:id'],
+  ['Review — conflicts', 'resolve_conflict', 'POST /api/conflicts/:id/resolve'],
+  ['Review — conflicts', 'bulk_resolve_conflicts', 'POST /api/conflicts/bulk-resolve'],
+  ['Review — conflicts', 'list_link_violations', 'GET /api/conflicts/link-violations'],
+  ['Review — conflicts', 'delete_link_violation', 'DELETE /api/conflicts/link-violations/:id'],
+  ['Review — conflicts', 'clear_link_violations', 'DELETE /api/conflicts/link-violations'],
+  ['Review — duplicates', 'list_duplicates', 'GET /api/duplicates'],
+  ['Review — duplicates', 'merge_duplicate', 'POST /api/duplicates/:id/merge'],
+  ['Review — duplicates', 'dismiss_duplicate', 'POST /api/duplicates/:id/dismiss'],
+  ['Review — duplicates', 'reopen_duplicate', 'POST /api/duplicates/:id/reopen'],
+  ['Review — contradictions', 'list_contradictions', 'GET /api/contradictions'],
+  ['Review — contradictions', 'scan_contradictions', 'POST /api/contradictions/scan'],
+  ['Review — contradictions', 'resolve_contradiction', 'POST /api/contradictions/:id/resolve'],
+  ['Review — contradictions', 'dismiss_contradiction', 'POST /api/contradictions/:id/dismiss'],
+  ['Review — contradictions', 'reopen_contradiction', 'POST /api/contradictions/:id/reopen'],
 ];
 
 /**
@@ -229,6 +248,13 @@ export const TOOL_NOTES = new Map(Object.entries({
   view_claim: 'REST: `/api/admin/views/claim`',
   view_purge_retired: 'REST: `/api/admin/views/retired/:id/purge`',
   view_migration: 'REST: `/api/admin/views/migration`',
+  // Q-364: the review acts that change another area ask its write rung in the record's space (`alsoNeeds` on the route's row).
+  resolve_conflict: 'and `files: write` in the conflict\'s space (and in a save\'s target)',
+  bulk_resolve_conflicts: 'and `files: write` in each conflict\'s space (and in a save\'s target)',
+  merge_duplicate: 'and `knowledge: write` in the pair\'s space',
+  resolve_contradiction: 'and `knowledge: write` in the pair\'s space',
+  dismiss_contradiction: 'and `knowledge: write` to undo an unfinished resolve\'s edge and mark',
+  reopen_contradiction: 'and `knowledge: write` to undo an unfinished resolve\'s edge and mark',
 }));
 
 /**
@@ -288,9 +314,9 @@ export const NOT_A_CAPABILITY = new Map(Object.entries({
     + 'the agent-reachable half, which empties a space without destroying it.',
   '/api/spaces/:id/meta/typeSchemas/:knowledgeType/:typeName': 'GET and DELETE of one type schema. '
     + '`space_meta` returns them all and `schema_update` writes them; deleting one is schema-admin.',
-  '/api/conflicts': 'the sync conflict queue an operator resolves by hand.',
-  '/api/duplicates': 'the duplicate-review queue an operator resolves by hand.',
-  '/api/contradictions': 'the contradiction-review queue an operator resolves by hand.',
+  // A test fixture, admin-only: it writes a conflict record so the review UI and its tests have one to resolve. No agent needs to forge one.
+  'POST /api/conflicts/seed': 'a testing utility that writes a made-up conflict record (instance admin); the queue it seeds is read and '
+    + 'resolved through list_conflicts and resolve_conflict.',
   // The credential surface. `list_tokens` gives an agent visibility; MINTING is the line.
   '/api/tokens/:id': 'editing, deleting and regenerating a token. An agent that can mint or re-issue '
     + 'credentials can outlive and out-scope the session it was given, so the write half of the token '
