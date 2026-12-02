@@ -67,7 +67,7 @@ npm run test:sync:previous
 
 This takes the shared stack down, picks the image (`testing/sync/_previous-release-image.mjs`: the newest stable tag below the
 next minor of the line HEAD is on, `ghcr.io/ythril-network/ythril:<version>`; `YTHRIL_PREVIOUS_IMAGE` overrides it), pulls it
-when it is not here, starts A, B and the two relays with `testing/docker-compose.previous.yml` over the test file, sets up A
+when it is not here and tags it `ythril-previous:latest`, starts A, B and the two relays with `testing/docker-compose.previous.yml` over the test file, sets up A
 and B, and runs the suite. Every member's address for the other is the other's relay (`ythril-wire-a`, `ythril-wire-b`), so every
 push and pull crosses one, and each relay keeps every body under `/api/sync/` for the test to read (`_wire-relay.mjs`).
 

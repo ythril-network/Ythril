@@ -20,8 +20,9 @@
  *
  * ## Run
  *
- * `node testing/sync/_previous-release-image.mjs` prints the image. `node testing/sync/_previous-release-image.mjs <command ...>` pulls it when
- * it is not here and runs the command with `YTHRIL_PREVIOUS_IMAGE` set to it (`npm run test:sync:previous` starts the stack that way).
+ * `node testing/sync/_previous-release-image.mjs` prints the image. `node testing/sync/_previous-release-image.mjs --tag-local` pulls it when it
+ * is not here and tags it `ythril-previous:latest`, the image `docker-compose.previous.yml` gives B unless `YTHRIL_PREVIOUS_IMAGE` names
+ * another; `npm run test:sync:previous` runs it before the stack's start, so the start itself still runs through `start-test-stack.mjs`.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { REPO_ROOT } from '../standalone/_sources.mjs';
@@ -30,6 +31,9 @@ import { isEntryPoint } from '../../scripts/_shared/script-cli.mjs';
 
 /** The variable that overrides the pick: an image reference, a digest pin on CI. */
 export const PREVIOUS_IMAGE_ENV = 'YTHRIL_PREVIOUS_IMAGE';
+
+/** The local tag `--tag-local` gives the picked image, and the image the previous-release stack runs B on by default. */
+export const PREVIOUS_LOCAL_TAG = 'ythril-previous:latest';
 
 /** Where every release's image is published. */
 export const PREVIOUS_IMAGE_REPO = 'ghcr.io/ythril-network/ythril';
@@ -103,11 +107,12 @@ export function previousReleaseImageHere(opts = {}) {
 }
 
 if (isEntryPoint(import.meta.url)) {
-  const command = process.argv.slice(2);
-  const picked = command.length > 0 ? previousReleaseImageHere() : previousReleaseImage();
-  if ('skip' in picked) { console.error(`previous release: ${picked.skip}`); process.exit(command.length > 0 ? 1 : 2); }
-  if (command.length === 0) { console.log(picked.image); process.exit(0); }
-  console.error(`previous release: ${picked.image}${picked.tag ? ` (${picked.tag})` : ' (YTHRIL_PREVIOUS_IMAGE)'}`);
-  const r = spawnSync(command[0], command.slice(1), { stdio: 'inherit', env: { ...process.env, [PREVIOUS_IMAGE_ENV]: picked.image } });
-  process.exit(r.status ?? 1);
+  const args = process.argv.slice(2);
+  const tagLocal = args.length === 1 && args[0] === '--tag-local';
+  if (args.length > 0 && !tagLocal) { console.error('usage: node testing/sync/_previous-release-image.mjs [--tag-local]'); process.exit(2); }
+  const picked = tagLocal ? previousReleaseImageHere() : previousReleaseImage();
+  if ('skip' in picked) { console.error(`previous release: ${picked.skip}`); process.exit(tagLocal ? 1 : 2); }
+  if (!tagLocal) { console.log(picked.image); process.exit(0); }
+  if (spawnSync('docker', ['tag', picked.image, PREVIOUS_LOCAL_TAG], { stdio: 'inherit' }).status !== 0) process.exit(1);
+  console.error(`previous release: ${picked.image}${picked.tag ? ` (${picked.tag})` : ` (${PREVIOUS_IMAGE_ENV})`}, tagged ${PREVIOUS_LOCAL_TAG}`);
 }

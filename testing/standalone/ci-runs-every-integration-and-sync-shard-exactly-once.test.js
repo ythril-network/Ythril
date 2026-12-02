@@ -43,6 +43,7 @@ import { shardJobProblems, artifactNames as artifactNamesOf, artifactPatternOf, 
 import { expectedResultsStems } from '../../scripts/full-run-reuse.mjs';
 import { withRecordingWorld, propertiesByKey, runTimes, everything, githubRun, githubJobs, resultsArtifact, T } from '../_shared/test-times-harness.mjs';
 import { REPO_ROOT, trackedTestFiles } from './_sources.mjs';
+import { suiteHolds } from '../_init/run-suite.mjs';
 
 const PLANNER = 'testing/_shared/pack-by-seconds.mjs';
 const RUNNER = 'testing/_init/run-suite.mjs';
@@ -53,8 +54,13 @@ const DIRS = { integration: 'testing/integration', sync: 'testing/sync' };
 const planner = () => importOrFail(PLANNER, 'packBySeconds and assertPartition, the one packing both shard plans call');
 const runner = () => importOrFail(RUNNER, 'the shard argument of the suite runner (parseShard, suiteShardFiles, suiteRunPlan)');
 
-/** Every tracked test file under a suite's folder, at any depth, read from git and not from the runner's selection. */
-const trackedOf = (suite) => trackedTestFiles({ root: REPO_ROOT }).filter((f) => f.startsWith(`${DIRS[suite]}/`));
+/**
+ * Every tracked test file under a suite's folder, at any depth, read from git and not from the runner's selection, less the files the
+ * runner's table gives to ANOTHER suite of the same folder by name (`previous`, the files that need the previous-release stack): those
+ * are that suite's to run, and CI's executed-tests check names one no job ran.
+ */
+const trackedOf = (suite) => trackedTestFiles({ root: REPO_ROOT })
+  .filter((f) => f.startsWith(`${DIRS[suite]}/`) && suiteHolds(suite, f));
 
 // ───────────────────────────────────────── (a) the packing ─────────────────────────────────────────
 
