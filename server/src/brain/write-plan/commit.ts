@@ -50,6 +50,7 @@ import { log, peerText } from '../../util/log.js';
 import { bulkWriteFailures, phraseWriteFailure, onlyDuplicateKeys, DUPLICATE_KEY } from '../../db/write-errors.js';
 import { FUNCTIONAL_GUARD, UNSET_GUARD, CONVERTED } from '../../sync/local-only-fields.js';
 import { convertedOp, convertedSetOf, foldConvertedOp, type StampedMeta } from '../converted-values.js';
+import { eraPlannedUnder } from '../../spaces/quantities-in-usual-unit.js';
 import { convertedInForce } from '../../spaces/schema-stamp.js';
 import { isWriteTimeout } from '../../db/write-timeout.js';
 import { writeFilterFor, RecordVersionAtCeiling, RECORD_VERSION_AT_CEILING } from '../write-precondition.js';
@@ -305,7 +306,9 @@ export async function clearStaleWriteGuard(
 function restatedIfMoved(plan: WritePlan, inForce: (from: StampedMeta) => StampedMeta | undefined): WritePlan {
   const pair = plan.convertedFrom === undefined ? undefined : inForce(plan.convertedFrom);
   if (pair === undefined) return plan;
-  const op = convertedOp(pair, plan.kind, plan.result);
+  // Q-1002: the plan's unit-less values are in the usual unit of the meta it was planned under (its writer folded every owed unit), so they are
+  // read in that unit under the meta in force: a kg-era 300 planned before the change to g is restated as 300000 g, never as 300 g.
+  const op = convertedOp(pair, plan.kind, plan.result, eraPlannedUnder(plan.convertedFrom!.meta, plan.kind));
   if (plan.op === 'insert') {
     const doc: Record<string, unknown> = { ...plan.doc };
     delete doc[CONVERTED];

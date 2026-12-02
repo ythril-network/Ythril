@@ -25,17 +25,16 @@
 import { LruMap, type ConversionStep } from '@ythril-network/schema/internal';
 import type { KnowledgeType, SpaceMeta } from '../config/types.js';
 import { TYPE_FIELD } from '../brain/ttl.js';
-import { quantityMarks } from './quantities-in-usual-unit.js';
+import { quantityMarks, type EraOf } from './quantities-in-usual-unit.js';
 import { heldVersions, versionMetaOf, unreadCovers } from './schema-version-text.js';
-import { SCHEMA_FINGERPRINT_FIELD } from './schema-stamp.js';
+import { SCHEMA_FINGERPRINT_FIELD, schemaFingerprintOf } from './schema-stamp.js';
 import { col, asFilter } from '../db/mongo.js';
+import { readStoredById } from '../db/read-by-id.js';
+import { COLLECTION_SUFFIX } from '../config/types-knowledge.js';
 import { spaceCollection } from '../db/space-collection.js';
 
-/** A record's era: the unit each unit-less marked quantity of it is in, when that is not the usual unit now. Empty: none. */
-export type EraOf = (record: object) => Readonly<Record<string, string>>;
-
-/** The era a write uses when the record it computes from already carries every unit it owes (`owedUnitSet` wrote them): none. */
-export const ERA_OF_PAIR: EraOf = () => ({});
+/** A record's era and the era of a record whose units are all written: declared in the leaf every converted-value reader imports. */
+export { type EraOf, ERA_OF_PAIR } from './quantities-in-usual-unit.js';
 
 /** What a resolver reads besides the pair: the run whose steps and floors are the fallback for a row with no era of its own. */
 export interface EraRun {
@@ -88,9 +87,13 @@ const unitlessNumber = (props: Record<string, unknown>, p: string): boolean =>
 
 /**
  * The era resolver for a page of `rows` of `kind` in `spaceId`, read under `pair` (the meta the caller judges with): one batched snapshot read for
- * the page's distinct fingerprints, then a synchronous lookup per row. `run` is the fallback for a row with no era of its own.
+ * the page's distinct fingerprints, then a synchronous lookup per row. `run` is the fallback for a row with no era of its own: the run's own document
+ * (the run hands itself), or {@link UNFINISHED_RUN} for a reader outside the run (a writer, the sweep, an arrival), which reads the space's unfinished
+ * run once, and only when a row of the page needs the fallback.
  */
-export async function eraResolverFor(spaceId: string, pair: EraPair, kind: KnowledgeType, rows: readonly object[], run?: EraRun): Promise<EraResolver> {
+export async function eraResolverFor(
+  spaceId: string, pair: EraPair, kind: KnowledgeType, rows: readonly object[], runOrUnfinished?: EraRun | typeof UNFINISHED_RUN,
+): Promise<EraResolver> {
   const typeField = TYPE_FIELD[kind];
   const types = (pair.meta?.typeSchemas?.[kind] ?? {}) as Record<string, { propertySchemas?: Record<string, unknown> } | undefined>;
   const usualOf = (type: unknown): Map<string, string> =>
@@ -101,6 +104,27 @@ export async function eraResolverFor(spaceId: string, pair: EraPair, kind: Knowl
     if (typeof fp === 'string' && fp !== pair.stamp.fp && usualOf(r[typeField]).size > 0) fps.add(fp);
   }
   const snapshots = fps.size === 0 ? new Map<string, SnapshotMarks | null>() : await ranMarks(spaceId, [...fps]);
+  /** Whether a row of the page has no era of its own to give (no stamp, a snapshot not held or only fetched, unread places): the fallback's rows. */
+  const needsFallback = (r: Record<string, unknown>): boolean => {
+    const fp = r[SCHEMA_FINGERPRINT_FIELD];
+    if (fp === pair.stamp.fp || usualOf(r[typeField]).size === 0) return false;
+    const snapshot = typeof fp === 'string' ? snapshots.get(fp) ?? null : null;
+    return snapshot === null || snapshot(kind, String(r[typeField])) === 'unread';
+  };
+  const run = runOrUnfinished === UNFINISHED_RUN
+    ? ((rows as Array<Record<string, unknown>>).some(needsFallback) ? await unitStampRunOf(spaceId) : undefined)
+    : runOrUnfinished;
+  // The floor reads where a row LANDED: a writer's read withholds `pos` from its answers (an order-only field), so the fallback's rows that came
+  // without it are read for it here, once for the page, and no caller can judge a row against the floor with its position missing.
+  const landedAt = new Map<string, number>();
+  if (run?.stampFloors) {
+    const missing = (rows as Array<Record<string, unknown>>).filter(r => needsFallback(r) && typeof r['pos'] !== 'number' && typeof r['_id'] === 'string');
+    if (missing.length > 0) {
+      const read = await readStoredById<{ _id: string; pos?: unknown }>(spaceCollection(spaceId, COLLECTION_SUFFIX[kind]), missing.map(r => r['_id'] as string), { _id: 1, pos: 1 });
+      for (const [id, doc] of read) if (typeof doc.pos === 'number') landedAt.set(id, doc.pos);
+    }
+  }
+  const posOf = (r: Record<string, unknown>): unknown => (typeof r['pos'] === 'number' ? r['pos'] : landedAt.get(String(r['_id'])));
   /** The era of one property: a unit, `null` when the value is known to be in the usual unit now, `undefined` when nothing says. */
   const unitOf = (record: object, p: string): string | null | undefined => {
     const r = record as Record<string, unknown>;
@@ -114,7 +138,7 @@ export async function eraResolverFor(spaceId: string, pair: EraPair, kind: Knowl
       const era = marks.get(p);
       return era === undefined || era === now ? null : era;
     }
-    return fallbackUnit(run, kind, r[typeField], p, r['pos']);
+    return fallbackUnit(run, kind, r[typeField], p, posOf(r));
   };
   const eraOf = ((record: object) => {
     const r = record as Record<string, unknown>;
@@ -130,6 +154,17 @@ export async function eraResolverFor(spaceId: string, pair: EraPair, kind: Knowl
   eraOf.unitOf = unitOf;
   return eraOf;
 }
+
+/**
+ * {@link eraResolverFor} for a reader that holds a meta and no write pair (the converted-value sweep, the arrival writer): the pair of `meta` and
+ * its fingerprint, with the unfinished run as the fallback. A KEEP writer asks this, so it never names the stamp itself.
+ */
+export function eraResolverUnder(spaceId: string, meta: SpaceMeta | undefined, kind: KnowledgeType, rows: readonly object[]): Promise<EraResolver> {
+  return eraResolverFor(spaceId, { meta, stamp: { fp: schemaFingerprintOf({ ...(meta ? { meta } : {}) }) } }, kind, rows, UNFINISHED_RUN);
+}
+
+/** {@link eraResolverFor}'s fallback for a reader outside the run: the space's unfinished run, read once when a row of the page needs it. */
+export const UNFINISHED_RUN = 'unfinished' as const;
 
 /** The unfinished run of `spaceId` as a fallback of the era (its unit stamps and floors), or `undefined` when none holds a stamp. One read. */
 export async function unitStampRunOf(spaceId: string): Promise<EraRun | undefined> {

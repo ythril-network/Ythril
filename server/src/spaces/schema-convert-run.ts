@@ -45,7 +45,7 @@ import { TYPE_FIELD } from '../brain/ttl.js';
 import { CHOSEN_VERSION_ROWS } from '../brain/chosen-versions.js';
 import {
   convertRecordsPage, convertProjectionOf, splitDeclaredKey, SchemaConvertTargetMoved, RecordConversionFailed, SCHEMA_CONVERT_RECORD_FAILED_PASSES,
-  type ReadRecord, type SchemaConvertOutcome, type ConvertPageOptions,
+  type ReadRecord, type SchemaConvertOutcome, type ConvertPageOptions, type QuantityMark,
 } from '../brain/schema-convert-record.js';
 import {
   recordUnconvertedItem, sweepStaleUnconvertedItems, hasUnconvertedItems, UNCONVERTED_ITEMS_PER_RUN_MAX,
@@ -111,6 +111,8 @@ export interface SchemaConvertRunDoc {
   /** Q-1011: the steps of `steps` the act took from the schema's `renamedFrom` lists (`recordedRenameSteps`); absent when none. */
   stepsFromVersion?: ConversionStep[];
   splitDeclared: Record<string, string[]>;
+  /** D5 (Q-1002): keyed like `splitDeclared`, the marks of the split's source type's quantities when the run was created, which its conditions read in. */
+  splitUnits?: Record<string, Record<string, QuantityMark>>;
   /** D7: per `kind:type` a rename moves records of, the marks the type had when the run was created, so a rename moves the companions. */
   companionsBefore?: Record<string, Record<string, 'quantity' | 'languages'>>;
   /** Q-1002 Q6: per kind with a unit stamp, the position cap when the stamp joined the run: a row with no era of its own takes the step's unit only at or below it. */
@@ -279,6 +281,20 @@ function splitDeclaredOf(steps: readonly ConversionStep[], before: ConversionMet
   return out;
 }
 
+/** D5: the quantity marks of each split's source type in `before`, keyed as `splitDeclaredOf` keys its names; a split with none is absent. */
+function splitUnitsOf(steps: readonly ConversionStep[], before: ConversionMeta | SpaceMeta | undefined): Record<string, Record<string, QuantityMark>> {
+  const out: Record<string, Record<string, QuantityMark>> = {};
+  for (const s of steps) {
+    if (s.op !== 'splitType') continue;
+    const ofKind = (before?.typeSchemas as Record<string, Record<string, { propertySchemas?: Record<string, { carries?: { kind?: string; unit?: string } }> }> | undefined> | undefined)?.[s.kind];
+    const props = ofKind && Object.hasOwn(ofKind, s.from) ? ofKind[s.from]?.propertySchemas ?? {} : {};
+    const marks: Record<string, QuantityMark> = {};
+    for (const [p, d] of Object.entries(props)) if (d?.carries?.kind === 'quantity' && typeof d.carries.unit === 'string') marks[p] = { kind: 'quantity', unit: d.carries.unit };
+    if (Object.keys(marks).length > 0) out[splitDeclaredKey(s.kind, s.from)] = marks;
+  }
+  return out;
+}
+
 /**
  * D7: the marks (`quantity`, `languages`) of each type a property rename of `steps` moves records of, in `before`, keyed `kind:type` as the converter
  * reads them: the rename's type, and each type step's source that leads to it.
@@ -326,7 +342,8 @@ export function restartedSchemaConvertRun(run: SchemaConvertRunDoc, opts: {
   toFp: string; after: ConversionMeta | undefined; at: string;
   start?: { types: readonly SchemaConvertType[]; steps?: readonly ConversionStep[]; stepsRefused?: readonly SchemaConvertRefusedStep[];
     source: { kind: SchemaConvertSource['kind']; roundId?: string }; splitDeclared?: Record<string, string[]>;
-    companionsBefore?: Record<string, Record<string, 'quantity' | 'languages'>>; stampFloors?: Partial<Record<KnowledgeType, number>> };
+    companionsBefore?: Record<string, Record<string, 'quantity' | 'languages'>>; stampFloors?: Partial<Record<KnowledgeType, number>>;
+    splitUnits?: Record<string, Record<string, QuantityMark>> };
 }): SchemaConvertRunDoc {
   const { start } = opts;
   const types = new Map<string, SchemaConvertType>();
@@ -383,6 +400,7 @@ export function restartedSchemaConvertRun(run: SchemaConvertRunDoc, opts: {
     // The run's own marks and floors win: they were read when its earlier steps (which a restart keeps) joined it.
     ...(run.companionsBefore || start?.companionsBefore ? { companionsBefore: { ...(start?.companionsBefore ?? {}), ...(run.companionsBefore ?? {}) } } : {}),
     ...(run.stampFloors || start?.stampFloors ? { stampFloors: { ...(start?.stampFloors ?? {}), ...(run.stampFloors ?? {}) } } : {}),
+    ...(run.splitUnits || start?.splitUnits ? { splitUnits: { ...(run.splitUnits ?? {}), ...(start?.splitUnits ?? {}) } } : {}),
     sources,
     owed: sources.some(s => s.kind === 'round'),
     cursor: null,
@@ -447,8 +465,10 @@ async function startOnce(start: SchemaConvertStart, deps: SchemaConvertDeps): Pr
   const splitDeclared = splitDeclaredOf(steps, start.before ?? now.meta);
   const companions = companionsBeforeOf(steps, start.before ?? now.meta);
   const floors = await stampFloorsOf(spaceId, steps);
+  const splitUnits = splitUnitsOf(steps, start.before ?? now.meta);
   const extra = {
     ...(Object.keys(companions).length > 0 ? { companionsBefore: companions } : {}), ...(Object.keys(floors).length > 0 ? { stampFloors: floors } : {}),
+    ...(Object.keys(splitUnits).length > 0 ? { splitUnits } : {}),
   };
   let doc: SchemaConvertRunDoc;
   if (unfinished(existing)) {

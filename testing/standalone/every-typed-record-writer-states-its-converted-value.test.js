@@ -123,7 +123,8 @@ describe('an exemption that leans on the sweep or on a fork says what the code d
   });
 
   it('Review\'s keep-writer states the value of the body it chooses', () => {
-    assert.match(forksSource, /convertedOpNow\(spaceId, kind, fork\)/, 'the orphan keep no longer states the converted value');
+    // Q-1002: with the era of the kept body, read by its own stamp.
+    assert.match(forksSource, /convertedOpNow\(spaceId, kind, fork, /, 'the orphan keep no longer states the converted value');
   });
 
   it('no exemption claims the sweep walks fork rows', () => {
@@ -219,7 +220,9 @@ describe('every typed record writer that rewrites a stored record writes the uni
     for (const p of PLANNERS.filter(name => !name.endsWith(':finishInsert'))) {
       const entry = INDEX.bodies.get(p);
       assert.ok(entry, `${p} is gone: re-anchor the planners`);
-      assert.ok(callsIn(entry.body).has('owedUnitSet'), `${p} does not call owedUnitSet itself`);
+      // Q5: a planner asks it before its check, through `owedUnitsOfConverge` (which folds the units into its converge and answers the record as it means).
+      const calls = callsIn(entry.body);
+      assert.ok(calls.has('owedUnitSet') || calls.has('owedUnitsOfConverge'), `${p} does not call owedUnitSet (or owedUnitsOfConverge) itself`);
     }
   });
 

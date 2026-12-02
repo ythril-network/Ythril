@@ -92,8 +92,10 @@ describe('every schema door takes a property mark', () => {
         } else {
           const stamp = answer.body?.convert?.unitStamps?.[0];
           assert.ok(stamp, `${door} answered no convert.unitStamps: ${answer.text.slice(0, 400)}`);
-          assert.deepEqual({ ...stamp, records: undefined, counted: undefined },
-            { kind: 'entity', type: 'Product', property: 'weight', from: 'kg', to: 'g', records: undefined, counted: undefined });
+          // `minimum: 0` is a bound: the answer also counts the records the stamp leaves out of it (Q5), counted as the records are.
+          assert.deepEqual({ ...stamp, records: undefined, counted: undefined, outOfBounds: undefined },
+            { kind: 'entity', type: 'Product', property: 'weight', from: 'kg', to: 'g', records: undefined, counted: undefined, outOfBounds: undefined });
+          assert.ok(['all', 'at_least'].includes(stamp.outOfBounds?.counted), `outOfBounds is ${JSON.stringify(stamp.outOfBounds)}`);
           assert.equal(typeof stamp.records, 'number');
           assert.ok(['all', 'at_least'].includes(stamp.counted), `counted is ${stamp.counted}`);
         }

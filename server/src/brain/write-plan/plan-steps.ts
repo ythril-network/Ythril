@@ -26,7 +26,7 @@ import { suppressedAfterWrite } from '../suppress-embeddings.js';
 import { applyRecordFlags, type RecordFlags } from '../record-flag.js';
 import { stampSkewOnCreate } from '../stamp-skew.js';
 import { stampOp, stampSetOf, type MetaForWrite, type SchemaCheckOutcome } from '../../spaces/schema-stamp.js';
-import { convertedOp, convertedSetOf } from '../converted-values.js';
+import { convertedOp, convertedSetOf, ERA_OF_PAIR } from '../converted-values.js';
 import type { DupeCheckOpts } from '../write-options.js';
 import type { SpaceMeta } from '../../config/types.js';
 import { RequestRefusal } from '../../util/errors.js';
@@ -210,7 +210,8 @@ export function finishInsert<D extends { _id: string; seq: number; createdAt: st
   const stamp = stampOp(write, args.check);
   Object.assign(doc, stampSetOf(stamp));
   // The converted quantities (Q-992), from the same pair the stamp came from: the insert carries them, or no field when none converts.
-  Object.assign(doc, convertedSetOf(convertedOp(write, args.kind, doc)));
+  // An insert writes what its caller stated, under the pair it is checked with: no era.
+  Object.assign(doc, convertedSetOf(convertedOp(write, args.kind, doc, ERA_OF_PAIR)));
   const { seq: _seq, ...insert } = doc;
   args.view.noteWritten(args.kind, doc, true);
   return insert;

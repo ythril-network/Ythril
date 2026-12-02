@@ -35,7 +35,10 @@
  */
 import { schemaFingerprintTextOf, SCHEMA_FINGERPRINT_FIELD, isSchemaFingerprint } from '@ythril-network/schema/internal';
 import type { KnowledgeType, SpaceMeta, TypeSchema } from '../config/types.js';
-import { convertedKeyOf, convertedOp, convertedOpOfUpdated, foldConvertedOp, foldConvertedIfMoved, type StampedMeta, type ConvertedOp } from '../brain/converted-values.js';
+import {
+  convertedKeyOf, convertedOp, convertedOpOfUpdated, foldConvertedOp, foldConvertedIfMoved, type StampedMeta, type ConvertedOp, type LandedEra,
+} from '../brain/converted-values.js';
+import { eraPlannedUnder, type EraOf } from './quantities-in-usual-unit.js';
 import { getConfig } from '../config/loader.js';
 import { inlineResolvableRefs, resolveMetaRefs, resolveTypeSchema } from './schema-validation.js';
 import { servedMetaFor } from '../sync/replicated-meta.js';
@@ -309,8 +312,12 @@ export function convertedInForce(spaceId: string): (from: StampedMeta) => Stampe
  * Such a writer read `readMetaForWrite` itself to state the value, which made it look like a stamper to `every-record-writer-stamps-unstamps-or-keeps-the-schema-fingerprint`
  * (a KEEP writer reaches none of the stamp surface): the read is here, with the pair's other reader, and the writer says only what it writes.
  */
-export function convertedOpNow(spaceId: string, kind: KnowledgeType, record: object): ConvertedOp {
-  return convertedOp(readMetaForWrite(spaceId), kind, record);
+export async function convertedOpNow(
+  spaceId: string, kind: KnowledgeType, record: object, eraFor: (pair: StampedMeta) => Promise<EraOf>,
+): Promise<ConvertedOp> {
+  const pair = readMetaForWrite(spaceId);
+  // Q-1002: the kept body's unit-less values are in the unit of its own era, read under the pair the value is stated from.
+  return convertedOp(pair, kind, record, await eraFor(pair));
 }
 
 /**
@@ -318,17 +325,24 @@ export function convertedOpNow(spaceId: string, kind: KnowledgeType, record: obj
  * validated, or the one `readLanded` reads when it moved), stated from the meta in force when the attempt writes, whatever fields the update names.
  * Every update path that lands through `writeAtReadVersion` calls this, inside the attempt, so its hold is the one the check is made under.
  * Answers whether the attempt may write.
+ *
+ * Q-1002: under a meta that moved, the unit-less values the update leaves are in the usual unit of the meta it was checked with (`write`): the
+ * writer wrote every unit the record owed under it (`owedUnitSet`). A row that moved and whose properties the update does not set holds its
+ * values in its own era (`landedEra`, read by the row's stamp under `write`), which wins over that.
  */
 export async function foldConvertedAtLanding(
   spaceId: string, at: { readonly readSeq: number | null }, validated: object & { readonly seq?: number | null },
   write: StampedMeta, kind: KnowledgeType, readLanded: () => Promise<object | null>,
-  $set: Record<string, unknown>, $unset: Record<string, unknown>,
+  $set: Record<string, unknown>, $unset: Record<string, unknown>, landedEra: LandedEra,
 ): Promise<boolean> {
   const inForce = convertedInForce(spaceId)(write);
-  if (inForce === undefined) return foldConvertedIfMoved(at, validated, write, kind, readLanded, $set, $unset);
-  const landed = at.readSeq === (validated.seq ?? null) ? validated : await readLanded();
+  if (inForce === undefined) return foldConvertedIfMoved(at, validated, write, kind, readLanded, $set, $unset, landedEra);
+  const moved = at.readSeq !== (validated.seq ?? null);
+  const landed = moved ? await readLanded() : validated;
   if (landed === null) return false;
-  foldConvertedOp(convertedOpOfUpdated(inForce, kind, landed, $set, $unset), $set, $unset);
+  const planned = eraPlannedUnder(write.meta, kind);
+  const own = moved && !('properties' in $set) ? (await landedEra(landed))(landed) : {};
+  foldConvertedOp(convertedOpOfUpdated(inForce, kind, landed, $set, $unset, (left) => ({ ...planned(left), ...own })), $set, $unset);
   return true;
 }
 

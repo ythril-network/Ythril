@@ -72,6 +72,7 @@ import { limitRefusal, skipRefusal } from '../util/strict-limit.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
 import type { AuditChange } from '../audit/audit-changes.js';
 import { convertedOpNow } from '../spaces/schema-stamp.js';
+import { landedEraOf } from './unit-stamp-on-touch.js';
 import { convertedSetOf } from './converted-values.js';
 import { CONVERTED } from '../sync/local-only-fields.js';
 
@@ -839,7 +840,8 @@ async function resolveOrphan(
   const now = new Date().toISOString();
   let keptId = fork._id;
   // The converted quantities (Q-992) of the kept body by the space's meta now: the fork row's own may predate a meta change.
-  const converted = convertedOpNow(spaceId, kind, fork);
+  // Q-1002: the kept body's unit-less values in the unit of its own era (its stamp may predate a unit change).
+  const converted = await convertedOpNow(spaceId, kind, fork, (pair) => landedEraOf(spaceId, pair, kind)(fork));
   if (kind !== 'edge') {
     const [at] = await versionsFor(spaceId, [fork._id], { parts: [family] });
     const unsetConverted = '$unset' in converted ? { [CONVERTED]: '' } : {};

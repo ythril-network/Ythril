@@ -39,7 +39,7 @@ import {
   conversionStepIssues, CONVERSION_STEPS_MAX, recordRenames, recordedRenameSteps, sameStepSource, unitStampsOf,
   type ConvertRecords, type ConversionMeta, type RecordedRename, type RenameMeta,
 } from '@ythril-network/schema/internal';
-import { countUnitStamps, unitStampNotices, type CountedUnitStamp, type UnitStampNotice } from './unit-stamp-count.js';
+import { countUnitStamps, unitStampNotices, unitStampWarnings, type CountedUnitStamp, type UnitStampNotice } from './unit-stamp-count.js';
 import type { SpaceConfig, SpaceMeta, DocExtractionMode, NetworkConfig, Config } from '../config/types.js';
 import { carriesChangeRefusal } from './carries-change.js';
 import { normalizeDocExtractionMode } from '../config/types.js';
@@ -179,7 +179,7 @@ export type WriteCaller = Parameters<typeof visibleNetworks>[0];
  */
 export function networkWriteNotice(outcome: MetaUpdateOutcome, caller: WriteCaller): Record<string, unknown> {
   if (outcome.outcome === 'not_found') return {};
-  const rows = outcome.skew?.length ? memberSkewWarnings(outcome.skew, caller) : [];
+  const rows = [...(outcome.skew?.length ? memberSkewWarnings(outcome.skew, caller) : []), ...unitStampWarnings(outcome.convertRun?.unitStamps)];
   return {
     ...networkMergeNotice(outcome),
     ...(outcome.layers ? { layers: outcome.layers } : {}),

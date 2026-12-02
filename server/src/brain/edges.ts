@@ -10,8 +10,8 @@ import { refuseForkEdit, remintForks } from './forks.js';
 import { classifyEdgeUpsertAgainst, recordAfterPatch, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { applyExpiryToUpdate } from './ttl.js';
 import { readMetaForWrite, stampOp, stampOpIfUnmoved, stampSetOf, stampUnsetOf, foldStampOp, carryStamp, foldConvertedAtLanding } from '../spaces/schema-stamp.js';
-import { convertedOpOfUpdate, foldConvertedOp, CONVERTED_READ } from './converted-values.js';
-import { owedUnitSet, namedByPatch } from './unit-stamp-on-touch.js';
+import { convertedOpOfUpdate, foldConvertedOp, CONVERTED_READ, ERA_OF_PAIR } from './converted-values.js';
+import { owedUnitSet, namedByPatch, landedEraOf } from './unit-stamp-on-touch.js';
 import { applyDeleteFields, reflectDeleteFields, setUnlessDeleted, DELETABLE_FIELDS } from './delete-fields.js';
 import { mergePropertiesOrKeep, mergeTagsOrKeep } from './merge-fields.js';
 import { enqueueEmbedJob, retireEmbedJob, EMBED_PRIORITY } from './embed-queue.js';
@@ -235,7 +235,8 @@ export async function updateEdgeById(
       opts: { ...(existing.fromKind ? { fromKind: existing.fromKind } : {}),
         ...(existing.toKind ? { toKind: existing.toKind } : {}) },
     });
-    check = classifyEdgeUpsertAgainst(write.meta, existing,
+    // Q-1002 Q5: against the edge as it means, so a bound the owed unit exposes is pre-existing, never introduced.
+    check = classifyEdgeUpsertAgainst(write.meta, owed.meant as typeof existing,
       recordAfterPatch(existing, $set, $unset), resolvedEnds);
     if (check.blocked) throw new SchemaViolationError(check);
     onValidation?.(check);
@@ -256,7 +257,7 @@ export async function updateEdgeById(
     { collection: 'edge', existing: existing as unknown as Record<string, unknown> }); // F10
   // The converted quantities (Q-992) of the edge the check validated, under its final label, from the same pair: in `$set` for the in-place
   // write and in what the re-key carries (`alsoSet`, which `rekeyEdges` writes onto the moved row), or in `$unset` (its `alsoUnset`).
-  foldConvertedOp(convertedOpOfUpdate(write, 'edge', existing, $set, $unset), $set, $unset);
+  foldConvertedOp(convertedOpOfUpdate(write, 'edge', existing, $set, $unset, ERA_OF_PAIR), $set, $unset);
 
   /*
    * A LABEL CHANGE IS AN IDENTITY CHANGE, so the edge moves onto the id its identity derives.
@@ -352,7 +353,8 @@ export async function updateEdgeById(
     // The converted value, likewise, of the row this attempt lands on: a row that moved holds other properties than the ones read above. (A re-key
     // moves the row only while it still holds the version it was read at, so its value, folded above and carried in `alsoSet`, is of that row.)
     if (!await foldConvertedAtLanding(spaceId, at, existing, write, 'edge',
-      () => collection.findOne(asFilter<EdgeDoc>(writeFilterFor(id, { readSeq: at.readSeq })), { projection: CONVERTED_READ }), $set, $unset)) return null;
+      () => collection.findOne(asFilter<EdgeDoc>(writeFilterFor(id, { readSeq: at.readSeq })), { projection: CONVERTED_READ }), $set, $unset,
+      landedEraOf(spaceId, write, 'edge'))) return null;
     const updateOp: Record<string, unknown> = { $set: { ...$set, ...at.patch } };
     if (Object.keys($unset).length > 0) updateOp['$unset'] = $unset;
     return collection.findOneAndUpdate(

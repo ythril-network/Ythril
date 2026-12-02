@@ -36,7 +36,7 @@ import { storedEdgeKind, foldEdgeKinds, edgeEndpointKind, missingRefsRefusal } f
 import { resolveEdgeEndpointNames } from '../edge-endpoint-names.js';
 import type { EdgeDoc, SpaceMeta } from '../../config/types.js';
 import { readMetaForWrite, stampOp, stampSetOf, stampUnsetOf, type MetaForWrite } from '../../spaces/schema-stamp.js';
-import { convertedOp, foldConvertedOp } from '../converted-values.js';
+import { convertedOp, foldConvertedOp, ERA_OF_PAIR } from '../converted-values.js';
 import { owedUnitSet, namedByPatch } from '../unit-stamp-on-touch.js';
 import type { RefKind } from '../../config/types-knowledge.js';
 import { yieldToEventLoop } from '../../util/yield-to-event-loop.js';
@@ -453,10 +453,11 @@ export async function planEdge(spaceId: string, input: EdgeInput, view: ReadSet,
     applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
       { collection: 'edge', existing: existing as unknown as Record<string, unknown> }); // F10
     // The converted quantities (Q-992) of the edge this converge leaves, from the pair the stamp came from.
-    // Q-1002: the unit each unit-less quantity was stored in, when the stored edge's stamp is older than the usual unit, in this same converge.
+    // Q-1002: the unit each unit-less quantity was stored in, when the stored edge's stamp is older than the usual unit, in this same converge. (The
+    // edge's check is the synchronous refusal the bulk pre-checks share, so it judges the stored edge, not the edge as it means.)
     const owed = await owedUnitSet(spaceId, write, 'edge', existing, $set['properties'] as Record<string, unknown> | undefined, namedByPatch(input.properties, input.deleteFields));
     if (owed.properties && !('properties' in $unset)) $set['properties'] = owed.properties;
-    foldConvertedOp(convertedOp(write, 'edge', convergeResult(existing, $set, $unset)), $set, $unset);
+    foldConvertedOp(convertedOp(write, 'edge', convergeResult(existing, $set, $unset), ERA_OF_PAIR), $set, $unset);
     const result = convergeResult(existing, $set, $unset);
     view.noteWritten('edge', result as unknown as { _id: string }, false);
     return {
