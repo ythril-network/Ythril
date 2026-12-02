@@ -15,7 +15,7 @@
  *   assignment) is derived over `server/src` — the runner's source for the removals, the whole tree for a stray — and each is inside a `mutateConfig(`
  *   callback that applies both mark steps (`forgetEveryMark(` for `postSteps.forgetReceiveMarks`, `forgetWhatWasReceived(` for
  *   `postSteps.forgetReceived`, bundle-157) and calls `settleSpaceAct(`. The floor: at least one removal site exists (an empty set passes every loop).
- * - **Driven (`a-space-act-runner-runs-registers-and-retries-db.test.js`):** a completed wipe leaves no entry, forgotten marks and `appliedHere` rounds
+ * - **Driven (`a-space-act-runner-runs-registers-and-retries-part-3-db.test.js`, the row's helper `_space-act-runner-cases.mjs`):** a completed wipe leaves no entry, forgotten marks and `appliedHere` rounds
  *   in ONE step of `configWriteGeneration()`.
  *
  * ## Seen red

@@ -82,7 +82,7 @@ const senderPace = (setter, file) => SENDER_PACE_SETTERS.some(r => r.setter === 
  */
 const REASONED = [
   {
-    file: 'testing/standalone/a-space-act-runner-runs-registers-and-retries-db.test.js', figure: 'SPACE_ACT_FS_MS', value: 40,
+    file: 'testing/standalone/_space-act-runner-cases.mjs', figure: 'SPACE_ACT_FS_MS', value: 40,
     holds: 'the FIRST act\'s file-tree step, held by an atFileTree hook that never resolves',
     why: 'SPACE_ACT_FS_MS bounds only the file-tree step (fileTree), and R-X6b resets it before the second act\'s real removal, so no real step runs under 40 ms',
   },
