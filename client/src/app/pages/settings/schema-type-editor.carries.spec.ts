@@ -13,27 +13,28 @@
  * - On a mark already stored, the other two choices are disabled with the reason that the mark cannot be removed or changed yet.
  * - A declared property whose name reads as a companion of a marked one says so before Save (the save refuses it).
  */
+import type { Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { TranslocoService } from '@jsverse/transloco';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { dictionary } from '../../testing/i18n-dictionary';
 import { getTranslocoModule } from '../../testing/transloco-testing';
 import { provideUcumTableFromDisk } from '../../testing/ucum-table';
 import type { PropertySchema } from '../../core/api.types';
-import { CompanionRulesService } from '../../core/companion-rules.service';
+import { CompanionRulesService, UCUM_TABLE_TEXT } from '../../core/companion-rules.service';
 import { describeRefusal } from '../../core/refusal-text';
 import { SchemaTypeEditorComponent } from './schema-type-editor.component';
 import { emptyTypeSchemaState, type TypeSchemaState } from './space-settings-state.service';
 
 type Entry = TypeSchemaState['propertySchemas'][number];
 
-async function mount(props: Entry[]) {
+async function mount(props: Entry[], preload = true, providers: Provider[] = [provideUcumTableFromDisk()]) {
   TestBed.resetTestingModule();
   TestBed.configureTestingModule({
     imports: [SchemaTypeEditorComponent, getTranslocoModule({ translation: { en: dictionary('en') } })],
-    providers: [provideUcumTableFromDisk()],
+    providers,
   });
-  await TestBed.inject(CompanionRulesService).ensure([{ any: { type: 'number', carries: { kind: 'quantity', unit: 'kg' } } }]);
+  if (preload) await TestBed.inject(CompanionRulesService).ensure([{ any: { type: 'number', carries: { kind: 'quantity', unit: 'kg' } } }]);
   const fixture = TestBed.createComponent(SchemaTypeEditorComponent);
   document.body.appendChild(fixture.nativeElement);
   fixture.componentRef.setInput('knowledgeType', 'entity');
@@ -133,6 +134,35 @@ describe('what a value carries', () => {
     expect(radio(group, 'value').disabled).toBe(true);
     expect(radio(group, 'quantity').disabled).toBe(true);
     expect(reasonOf(m.el, group)).toContain('The mark cannot be removed or changed yet');
+  });
+
+  it('choosing languages loads the rules, so a declared label@de is told it clashes before Save', async () => {
+    const m = await mount([prop('label', { type: 'string' }), prop('label@de', { type: 'string' })], false);
+    const service = TestBed.inject(CompanionRulesService);
+    expect(service.rules(), 'the rules were loaded before any property was marked').toBeNull();
+    radio(open(m, 'label'), 'languages').click();
+    await vi.waitFor(() => expect(service.rules()).toBeTruthy());
+    m.fixture.detectChanges();
+    expect(rowOf(m.el, 'label@de')!.textContent).toContain('label@de would be read as a companion of label.');
+  });
+
+  it('while the unit table loads the usual unit says so', async () => {
+    const pending: Provider = { provide: UCUM_TABLE_TEXT, useValue: () => new Promise<string>(() => undefined) };
+    const m = await mount([prop('weight', { type: 'number', carries: { kind: 'quantity', unit: 'kg' } })], false, [pending]);
+    open(m, 'weight');
+    const service = TestBed.inject(CompanionRulesService);
+    await vi.waitFor(() => expect(service.rules()).toBeTruthy());
+    m.fixture.detectChanges();
+    expect(m.el.querySelector<HTMLElement>('.carries-unit-said')!.textContent?.trim()).toBe('Loading the unit table…');
+  });
+
+  it('a unit UCUM names by its property alone puts that English property in a lang="en" span', async () => {
+    const m = await mount([prop('density', { type: 'number', carries: { kind: 'quantity', unit: 'kg/m3' } })]);
+    open(m, 'density');
+    const said = m.el.querySelector<HTMLElement>('.carries-unit-said')!;
+    const marked = [...said.querySelectorAll('[lang="en"]')].map(n => n.textContent?.trim());
+    expect(marked, `"${said.textContent?.trim()}" holds no English property in a lang="en" span`).toHaveLength(1);
+    expect(said.textContent).toContain(`(${marked[0]})`);
   });
 
   it('a declared property read as a companion of a marked one says so', async () => {

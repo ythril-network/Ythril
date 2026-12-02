@@ -18,6 +18,10 @@ interface PropRow {
   made?: boolean;
   /** A unit or tag that is checked on each keystroke: one the record stored, or one the person has left once (design Q7). */
   checked?: boolean;
+  /** A language line whose tag was cleared: it keeps the key it had (a stored text is never dropped by emptying its tag) and says so. */
+  blank?: boolean;
+  /** A language line whose tag names a language another line holds: it keeps the key it had and is not sent under the held one. */
+  held?: { by: string; typed: string; language: string };
 }
 
 type Props = Record<string, string | number | boolean>;
@@ -97,7 +101,8 @@ let editorSeq = 0;
                   [attr.aria-invalid]="sentenceFor(line) ? 'true' : null" [attr.aria-describedby]="sentenceFor(line) ? errorId(line) : null"
                   (ngModelChange)="onTagInput(line)" (change)="onTagLeave(line)" />
                 @if (line.lang!.direction; as dir) {
-                  <button type="button" class="prop-dir" aria-pressed="true" (click)="clearDirection(line)"
+                  <!-- A button that removes the direction (an action, never a toggle, so no pressed state); its name starts with the text it shows. -->
+                  <button type="button" class="prop-dir" (click)="clearDirection(line)"
                     [attr.aria-label]="(dir === 'rtl' ? 'propertiesEditor.rtlLabel' : 'propertiesEditor.ltrLabel') | transloco"
                   >{{ dir }}</button>
                 }
@@ -132,8 +137,7 @@ let editorSeq = 0;
               }
               @if (errorFor(item.row)) { <span class="prop-err" [id]="errorId(item.row)">{{ errorFor(item.row) }}</span> }
               @if (sentenceFor(item.unit)) { <span class="prop-err" [id]="errorId(item.unit)">{{ sentenceFor(item.unit) }}</span> }
-              @if (tableFailed()) { <span class="prop-hint">{{ 'propertiesEditor.unitTableFailed' | transloco }}</span> }
-            </div>
+              @if (tableFailed()) { <span class="prop-hint">{{ 'propertiesEditor.unitTableFailed' | transloco }}</span> }            </div>
           } @else {
             <div class="prop-row" [attr.data-undeclared]="isUndeclared(item.row.key) ? '' : null">
               <input class="prop-key" type="text" [placeholder]="'propertiesEditor.keyPlaceholder' | transloco"
@@ -188,6 +192,7 @@ let editorSeq = 0;
             </div>
           }
       }
+      @if (unitsLoading()) { <span class="prop-hint" role="status">{{ 'propertiesEditor.unitTableLoading' | transloco }}</span> }
       <button type="button" class="btn btn-sm btn-secondary prop-add" (click)="addRow()">{{ 'propertiesEditor.addButton' | transloco }}</button>
     </div>
   `,
@@ -201,18 +206,20 @@ let editorSeq = 0;
     .prop-val { flex: 1; font-size: 12px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-secondary); color: var(--text); min-width: 0; }
     .prop-num { flex: 0 0 84px; }
     .prop-tag, .prop-unit { font-family: var(--font-mono, monospace); font-size: 11px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-secondary); color: var(--text); min-width: 0; }
-    .prop-tag { width: 62px; }
     .prop-unit { width: 62px; }
+    /* A language line is quieter than a property row (the green-lit mockup): its tag is narrower, muted and sits on the page's own fill. */
+    .prop-tag { width: 58px; flex: 0 0 auto; padding-block: 2px; border-color: var(--border-muted); background: var(--bg-primary); color: var(--text-secondary); }
+    .prop-lang .prop-val { padding-block: 2px; }
     select.prop-val { background: var(--bg-secondary); }
     .prop-val[aria-invalid="true"], .prop-tag[aria-invalid="true"], .prop-unit[aria-invalid="true"] { border-color: var(--error); }
-    .prop-dir { font-family: var(--font-mono, monospace); font-size: 10px; padding: 0 4px; border: 1px solid var(--accent, var(--border)); border-radius: 3px; background: none; color: var(--text-muted); cursor: pointer; flex-shrink: 0; }
-    .prop-add-lang { font-size: 11px; padding: 0 4px; border: none; background: none; color: var(--accent, var(--text-muted)); cursor: pointer; flex-shrink: 0; }
+    .prop-dir { font-size: 10px; padding: 0 3px; border: 1px solid var(--border); border-radius: 3px; background: none; color: var(--text-muted); cursor: pointer; flex-shrink: 0; font-family: inherit; }
+    .prop-add-lang { font-size: 11px; padding: 2px 0; border: none; background: none; color: var(--info); cursor: pointer; flex-shrink: 0; white-space: nowrap; }
     .prop-compares { font-size: 11px; color: var(--text-muted); flex-shrink: 0; }
     .prop-hint { flex-basis: 100%; font-size: 11px; color: var(--text-muted); }
     .prop-remove { min-width: 24px; height: 24px; padding: 0; border: none; background: none; color: var(--text-muted); cursor: pointer; font-size: 15px; line-height: 1; flex-shrink: 0; }
     .prop-remove:hover { color: var(--error); }
     /* A language line's remove shows on hover and whenever focus is in the line (what hover shows, focus shows); always on touch. */
-    .prop-lang-remove { opacity: 0; }
+    .prop-lang-remove { opacity: 0; height: 20px; }
     .prop-lang:hover .prop-lang-remove, .prop-lang:focus-within .prop-lang-remove { opacity: 1; }
     @media (hover: none) { .prop-lang-remove { opacity: 1; } }
     .prop-req { width: 28px; font-size: 10px; color: var(--text-muted); text-align: center; flex-shrink: 0; }
@@ -361,6 +368,13 @@ export class PropertiesEditorComponent implements OnChanges, AfterViewChecked {
 
   /** The bare sentence under a language line or a unit: the server's for its key, else the local check's once the field was left. */
   sentenceFor(row: PropRow): string {
+    // A line this editor holds back from the record says why, whatever key it still carries.
+    if (row.blank) return this.transloco.translate('propertiesEditor.tagRequired');
+    if (row.held && row.lang) {
+      const rules = this.companions.rules();
+      const [said] = rules ? localRefusalRows(this.transloco, '', [rules.repeatedRow(row.lang.property, row.held.language, row.held.by, `${row.lang.property}@${row.held.typed}`)]) : [];
+      if (said) return said.reason;
+    }
     const k = row.key.trim();
     if (!k) return '';
     const server = this.reasons?.[k] ?? this.errors?.[k];
@@ -407,6 +421,12 @@ export class PropertiesEditorComponent implements OnChanges, AfterViewChecked {
     return this.companions.table() === 'failed';
   }
 
+  /** A quantity is marked and the rules or the unit table are still on their way: its unit is not judged yet. */
+  unitsLoading(): boolean {
+    const quantity = Object.values(this.schema ?? {}).some(p => p?.carries?.kind === 'quantity');
+    return quantity && (!this.companions.rules() || this.companions.table() === null);
+  }
+
   /** "compares as 0.3 kg": shown when the unit differs from the usual one and converts. */
   comparesText(item: Extract<Item, { kind: 'quantity' }>): string {
     const rules = this.companions.rules();
@@ -443,21 +463,49 @@ export class PropertiesEditorComponent implements OnChanges, AfterViewChecked {
 
   /** A tag typed: a line already showing a sentence is checked again on each keystroke (design Q7). */
   onTagInput(line: PropRow): void {
-    if (line.checked && line.key) this.onTagLeave(line);
+    if (line.checked) { this.onTagLeave(line); return; }
+    // Typed and not left yet: the line is already sent under its key (a save before the field is left, by keyboard, loses nothing); what it
+    // shows and what is said about it wait for the field to be left.
+    const rules = this.companions.rules();
+    const text = line.lang?.text.trim() ?? '';
+    if (!rules || !line.lang) return;
+    if (!text) { line.key = ''; this.emit(); return; }
+    const key = rules.languageKey(line.lang.property, text, line.lang.direction);
+    line.key = this.rows.some(r => r !== line && r.lang && r.key === key) ? '' : key;
+    this.emit();
   }
 
-  /** A tag left: a valid one is shown as its language part and keyed canonically; one that is no tag keeps its text, keyed as typed. */
+  /**
+   * A tag left. A valid one is shown as its language part and keyed canonically, keeping the direction the line had unless the typed text
+   * states one; one that is no tag keeps its text, keyed as typed. Three things never drop a stored text: a cleared tag and a tag of a
+   * language another line holds keep the key the line had (and say why, `sentenceFor`), and a tag typed over a stored one keeps its direction.
+   */
   onTagLeave(line: PropRow): void {
+    this.settleTag(line);
+    this.emit();
+  }
+
+  private settleTag(line: PropRow): void {
     const rules = this.companions.rules();
     const lang = line.lang;
     if (!rules || !lang) return;
     const text = lang.text.trim();
     line.checked = true;
-    if (!text) { line.key = ''; this.emit(); return; }
+    line.blank = !text;
+    line.held = undefined;
+    if (!text) return;
     const view = rules.tagView(text);
-    line.key = rules.languageKey(lang.property, text);
-    if (view) line.lang = { property: lang.property, text: view.language, ...(view.direction ? { direction: view.direction } : {}) };
-    this.emit();
+    const direction = view?.direction ?? lang.direction;
+    const key = rules.languageKey(lang.property, text, view?.direction ? undefined : lang.direction);
+    const holder = this.rows.find(r => r !== line && r.lang && r.key === key);
+    if (holder) { line.held = { by: holder.key, typed: text, language: view?.language ?? text }; return; }
+    line.key = key;
+    if (view) line.lang = { property: lang.property, text: view.language, ...(direction ? { direction } : {}) };
+  }
+
+  /** A line was removed: a line that was held back by it, or by a key since changed, is read again. */
+  private settleHeld(): void {
+    for (const line of this.rows) if (line.held) this.settleTag(line);
   }
 
   /** The direction mark pressed: the direction is removed, the language kept. */
@@ -471,6 +519,7 @@ export class PropertiesEditorComponent implements OnChanges, AfterViewChecked {
 
   removeLine(line: PropRow): void {
     this.rows = this.rows.filter(r => r !== line);
+    this.settleHeld();
     this.emit();
   }
 
@@ -496,23 +545,28 @@ export class PropertiesEditorComponent implements OnChanges, AfterViewChecked {
       const s = this.schema?.[k];
       if (!row.added && !row.lang && this.groupedWith?.readKey(k, this.schema).kind === 'unit') { units.push(row); continue; }
       if (s?.type === 'number') {
-        const n = parseFloat(row.val);
-        result[k] = isNaN(n) ? row.val : n;
+        // A number input holds a number, or null once cleared (what the form control reads from an empty field): an empty one is `''`, never null
+        // or 0, so the writers that drop an empty optional property send nothing for it.
+        const raw = row.val as unknown;
+        const text = raw === null || raw === undefined ? '' : String(raw);
+        const n = parseFloat(text);
+        result[k] = text.trim() === '' ? '' : isNaN(n) ? text : n;
       } else if (s?.type === 'boolean') {
         result[k] = row.val === 'true';
       } else {
         result[k] = row.val;
       }
     }
-    // A unit is sent beside a number only: the usual unit typed into an empty field is no statement, a stored one is kept as stored.
+    // A unit the editor made (the usual unit shown in an empty field) is sent beside a number only, and not when it is the usual unit: that is no
+    // statement. A unit the record stored is kept as stored, with a number or without one: only its own emptied field removes it.
     for (const row of units) {
       const read = this.groupedWith!.readKey(row.key.trim(), this.schema);
       const property = read.kind === 'unit' ? read.property : '';
       const usual = this.schema?.[property]?.carries;
-      const text = row.val.trim();
+      const text = String(row.val ?? '').trim();
       const number = result[property];
-      if (!text || number === undefined || number === '') continue;
-      if (row.made && usual?.kind === 'quantity' && text === usual.unit) continue;
+      if (!text) continue;
+      if (row.made && (number === undefined || number === '' || (usual?.kind === 'quantity' && text === usual.unit))) continue;
       result[row.key.trim()] = text;
     }
     this.lastEmitted = result;

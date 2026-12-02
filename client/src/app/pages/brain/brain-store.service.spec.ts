@@ -151,7 +151,7 @@ describe('BrainStore — buildPropertiesObject (schema-seeded defaults)', () => 
       note: { type: 'string' },
     });
     expect(c.buildPropertiesObject('entity', {}, 'Person')).toEqual({
-      role: 'admin', age: 0, active: false, note: '',
+      role: 'admin', age: '', active: false, note: '',
     });
   });
 
@@ -182,8 +182,8 @@ describe('BrainStore — buildPropertiesObject (schema-seeded defaults)', () => 
       Person: { propertySchemas: { age: { type: 'number' } } },
       Service: { propertySchemas: { tier: { type: 'string' } } },
     } } } as unknown as SpaceMetaResponse);
-    expect(c.buildPropertiesObject('entity', {})).toEqual({ age: 0 });
-    expect(c.buildPropertiesObject('entity', {}, '')).toEqual({ age: 0 });   // empty name is "no name"
+    expect(c.buildPropertiesObject('entity', {})).toEqual({ age: '' });
+    expect(c.buildPropertiesObject('entity', {}, '')).toEqual({ age: '' });   // empty name is "no name"
   });
 
   it('an UNKNOWN type name seeds nothing rather than falling back to the first', () => {
@@ -216,7 +216,7 @@ describe('BrainStore — buildPropertiesObject (schema-seeded defaults)', () => 
   it('keeps properties that are not in the schema at all', () => {
     const c = create();
     withEntitySchema(c, { age: { type: 'number' } });
-    expect(c.buildPropertiesObject('entity', { custom: 'kept' }, 'Person')).toEqual({ custom: 'kept', age: 0 });
+    expect(c.buildPropertiesObject('entity', { custom: 'kept' }, 'Person')).toEqual({ custom: 'kept', age: '' });
   });
 });
 

@@ -4,10 +4,13 @@ import {
   KnowledgeType, ChronoType, ChronoStatus,
 } from '../../core/api.types';
 
-/** The value a new record's property row starts with, from its declared schema: enum -> first option, number -> 0, boolean -> false, else ''. */
+/**
+ * The value a new record's property row starts with, from its declared schema: enum -> first option, boolean -> false, else ''. A number
+ * starts EMPTY, never 0: a 0 nobody typed is a statement (a weight of 0 kg) that the record then stores. An empty number input sends
+ * nothing (`stripEmptyOptionalProps`).
+ */
 function seedValue(schema: PropertySchema): string | number | boolean {
   if (schema.enum?.length) return schema.enum[0] as string | number | boolean;
-  if (schema.type === 'number') return 0;
   if (schema.type === 'boolean') return false;
   return '';
 }
@@ -184,7 +187,7 @@ export class BrainStore {
   readonly chronoStatusOptions: ChronoStatus[] = ['upcoming', 'active', 'completed', 'overdue', 'cancelled'];
 
   /** Seed a properties object from a type's schema: fill missing keys with a typed default
-   *  (enum → first option, number → 0, boolean → false, else ''), preserving existing values. */
+   *  (enum → first option, boolean → false, else '': a number starts empty), preserving existing values. */
   buildPropertiesObject(type: KnowledgeType, existing: Record<string, string | number | boolean> = {}, typeName?: string): Record<string, string | number | boolean> {
     const meta = this.spaceMeta();
     const typeSchemas = meta?.typeSchemas?.[type];

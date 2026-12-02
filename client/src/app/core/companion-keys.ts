@@ -7,24 +7,20 @@
  * has loaded: the package's entries stay out of the Brain chunk, so the editor's first paint has no other synchronous answer; once the rules
  * are there the editor asks them (`no-key-is-cut-at-an-at-sign-outside-the-naming-module.allow.json` holds this file). It answers the question the editor
  * asks (is the key worth the mark), not the server's: whether a tag is a valid language tag, or a unit a UCUM code, is the refusal's to say (a
- * refused key arrives as a row of its own with the schema package's sentence), so `label@english` is not marked here and `label@unit`, a
- * companion of the wrong kind, is.
+ * refused key arrives as a row of its own with the schema package's sentence), so `label@english` and `label@unit` (a companion of the wrong
+ * kind) are companions here too, as `companionOf` reads them. `companion-keys.spec.ts` runs a table of keys through both and holds them equal.
  */
 import type { PropertySchema } from './property-schema.types';
 
-/** The suffix a quantity's unit is written with. */
-export const UNIT_COMPANION = 'unit';
-
-/** True when `key` is `<property>@unit` of a declared quantity, or `<property>@<tag>` of a declared languages property. */
+/** True when `key` is `<property>@<suffix>` of a declared marked property, the suffix holding no `@` of its own (a unit, a tag, or a refused one). */
 export function isCompanionOfMarked(key: string, schema: Readonly<Record<string, PropertySchema>>): boolean {
   // Asked of each marked property rather than by cutting the key at its `@` (the naming rule is cut once, in the schema package, Q-989): the key
   // is `<property>@<suffix>` with a suffix that holds no `@` of its own, the one cut the server makes (at the LAST `@`).
   for (const [property, schemaOf] of Object.entries(schema)) {
     const mark = schemaOf?.carries;
     if (mark === undefined || !key.startsWith(`${property}@`)) continue;
-    const suffix = key.slice(property.length + 1);
-    if (suffix === '' || suffix.includes('@')) continue;
-    if (mark.kind === 'quantity' ? suffix === UNIT_COMPANION : suffix !== UNIT_COMPANION) return true;
+    // Any suffix without an `@` of its own: a companion of the wrong kind or with a bad tag has a row of its own, it is not "not declared".
+    if (!key.slice(property.length + 1).includes('@')) return true;
   }
   return false;
 }

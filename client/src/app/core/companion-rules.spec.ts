@@ -25,6 +25,9 @@ import { OVERFULL, PRODUCT } from '../testing/companion-records';
 import { CompanionRulesService } from './companion-rules.service';
 import { describeRefusal, localRefusalRows } from './refusal-text';
 
+const UNKNOWN_TAG_SENTENCE = '"english" is not a language tag. Use a code such as en or en-GB.';
+const METRE_FOR_KG_SENTENCE = 'm is a length and cannot be compared with kg. Use a weight unit such as g, kg or [lb_av].';
+
 const shape = (rows: { field: string; code?: string; params?: unknown; reason?: string }[]) =>
   rows.map(({ field, code, params, reason }) => ({ field, code, params, reason })).sort((a, b) => `${a.code}${a.field}`.localeCompare(`${b.code}${b.field}`));
 
@@ -47,23 +50,31 @@ describe('CompanionRulesService and the lazy rules', () => {
     await service.ensure([{ label: PRODUCT['label']! }]);
     const rules = service.rules();
     expect(rules, 'the rules module did not load').toBeTruthy();
-    const table = readUcumTable(ucumTableText());
     const local = rules!.localRows(OVERFULL, PRODUCT, rules!.readTable(ucumTableText()));
+    // Written out, not read back from the function the rows are built with: a row dropped from that function must fail here.
+    expect(shape(local)).toEqual([
+      { field: 'properties.label@english', code: 'language_tag_invalid', params: { key: 'label@english', tag: 'english' }, reason: UNKNOWN_TAG_SENTENCE },
+      { field: 'properties.weight@unit', code: 'unit_not_convertible', params: { property: 'weight', unit: 'm', usualUnit: 'kg' }, reason: METRE_FOR_KG_SENTENCE },
+    ]);
+    // And what the package answers for the same record is the same two rows.
+    const table = readUcumTable(ucumTableText());
     expect(shape(local)).toEqual(shape(companionViolations(OVERFULL, { propertySchemas: PRODUCT }, table)));
-    expect(local.map(r => r.field).sort()).toEqual(['properties.label@english', 'properties.weight@unit']);
   });
 
-  it('localRefusalRows words them as describeRefusal words a server refusal with the same rows', async () => {
+  it('localRefusalRows words them in the shipped English, as written here', async () => {
     const { service, transloco } = setup();
     // The rules alone: the table is read from the repository below, so no fetch is left waiting.
     await service.ensure([{ label: PRODUCT['label']! }]);
     const rules = service.rules()!;
     const rows = rules.localRows(OVERFULL, PRODUCT, rules.readTable(ucumTableText()));
     const local = localRefusalRows(transloco, 'en', rows);
-    const body = { error: 'schema_violation', introduced: rows };
-    const server = describeRefusal(transloco, 'en', { status: 422, error: body }).rows;
-    expect(local.map(r => [r.key, r.text, r.reason])).toEqual(server.map(r => [r.key, r.text, r.reason]));
-    expect(local.find(r => r.key === 'label@english')?.reason).toBe('"english" is not a language tag; use a code such as en or en-GB');
+    expect(local.map(r => [r.key, r.text, r.reason])).toEqual([
+      ['label@english', 'label@english: "english" is not a language tag; use a code such as en or en-GB', '"english" is not a language tag; use a code such as en or en-GB'],
+      ['weight@unit', 'weight@unit: the unit "m" of weight cannot be converted to kg', 'the unit "m" of weight cannot be converted to kg'],
+    ]);
+    // A server refusal carrying the same rows is worded alike (one row builder).
+    const server = describeRefusal(transloco, 'en', { status: 422, error: { error: 'schema_violation', introduced: rows } }).rows;
+    expect(server.map(r => [r.key, r.text, r.reason])).toEqual(local.map(r => [r.key, r.text, r.reason]));
   });
 
   it('a type marking only languages loads the rules and asks for no table; its rows need none', async () => {

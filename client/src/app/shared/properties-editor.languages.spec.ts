@@ -20,10 +20,10 @@
  */
 import { TestBed } from '@angular/core/testing';
 import { TranslocoService } from '@jsverse/transloco';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { companionViolations, readUcumTable } from '@ythril-network/schema';
 import type { PropertySchema } from '../core/api.types';
-import { CompanionRulesService } from '../core/companion-rules.service';
+import { CompanionRulesService, UCUM_TABLE_TEXT } from '../core/companion-rules.service';
 import { describeRefusal } from '../core/refusal-text';
 import { getTranslocoModule } from '../testing/transloco-testing';
 import { locale } from '../testing/files-page-harness';
@@ -113,6 +113,24 @@ describe('empty: no language line, the usual unit', () => {
     expect(weight.querySelector('.prop-compares')).toBeNull();
   });
 
+  it('while the rules and the unit table are on their way a quantity says so', async () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      imports: [PropertiesEditorComponent, getTranslocoModule({ translation: { en: locale('en') } })],
+      providers: [{ provide: UCUM_TABLE_TEXT, useValue: () => new Promise<string>(() => undefined) }],
+    });
+    const fixture = TestBed.createComponent(PropertiesEditorComponent);
+    fixture.componentRef.setInput('schema', PRODUCT);
+    fixture.componentRef.setInput('value', TYPICAL);
+    document.body.appendChild(fixture.nativeElement);
+    fixture.detectChanges();
+    const hint = () => (fixture.nativeElement as HTMLElement).querySelector('.prop-editor > .prop-hint')?.textContent?.trim();
+    expect(hint(), 'nothing says the units are loading').toBe('Loading the unit table…');
+    await vi.waitFor(() => expect(TestBed.inject(CompanionRulesService).rules()).toBeTruthy());
+    fixture.detectChanges();
+    expect(hint(), 'the table never arrives here, so the hint stays').toBe('Loading the unit table…');
+  });
+
   it('a number typed in the usual unit is sent without a unit', async () => {
     const { el, fixture, emitted } = await make(EMPTY);
     type(rowOf(el, 'weight')!.querySelector<HTMLInputElement>('.prop-val')!, '2');
@@ -128,11 +146,12 @@ describe('overfull: nine languages, a direction, a bad tag, a unit of another ki
     expect(langs(el).map(l => tagOf(l).value)).toEqual(expect.arrayContaining(['sr-Latn', 'zh-Hant', 'ar', 'english']));
   });
 
-  it('ar carries its rtl mark, pressed, and a right-to-left text field; de reads by its own text', async () => {
+  it('ar carries its rtl mark, a button that removes the direction (no pressed state, its name holds the text it shows), and a right-to-left text field; de reads by its own text', async () => {
     const { el } = await make(OVERFULL);
     const ar = langNamed(el, 'ar')!;
     const mark = ar.querySelector<HTMLButtonElement>('.prop-dir')!;
-    expect(mark.getAttribute('aria-pressed')).toBe('true');
+    expect(mark.hasAttribute('aria-pressed')).toBe(false);
+    expect(mark.getAttribute('aria-label')).toContain('rtl');
     expect(mark.textContent?.trim()).toBe('rtl');
     expect(textOf(ar).getAttribute('dir')).toBe('rtl');
     expect(textOf(langNamed(el, 'de')!).getAttribute('dir')).toBe('auto');
@@ -238,7 +257,7 @@ describe('stored keys the editor never drops', () => {
     expect(Object.keys(emitted.at(-1)!).filter(k => k.startsWith('label@')).sort()).toEqual(['label@de', 'label@fr']);
     const tag = tagOf(langs(el)[2]!);
     expect(tag.getAttribute('aria-invalid')).toBe('true');
-    expect(describedText(el, tag)).toBe('label names the language de twice (label@de, label@DE); keep one');
+    expect(describedText(el, tag)).toBe('label names the language de twice (label@de and label@DE); keep one');
   });
 
   it('a cleared tag keeps the stored key and shows a sentence', async () => {
@@ -256,6 +275,25 @@ describe('stored keys the editor never drops', () => {
     type(rowOf(el, 'colour')!.querySelector<HTMLInputElement>('.prop-val')!, 'blue');
     await settle(fixture);
     expect(emitted.at(-1)).toEqual({ label: '', colour: 'blue', 'weight@unit': 'g' });
+  });
+
+  it('a tag typed in a new line and not yet left is already sent with its text (a save before the field is left loses nothing)', async () => {
+    const { el, fixture, emitted } = await make({ label: 'Chair', weight: 2, colour: 'red' });
+    rowOf(el, 'label')!.querySelector<HTMLButtonElement>('.prop-add-lang')!.click();
+    await settle(fixture);
+    const added = langs(el)[0]!;
+    type(tagOf(added), 'de');
+    type(textOf(added), 'Stuhl');
+    await settle(fixture);
+    expect(emitted.at(-1)!['label@de']).toBe('Stuhl');
+  });
+
+  it('emptying the unit of a stored g removes the unit, so the number reads in the usual unit (accepted by the design, pinned here)', async () => {
+    const { el, fixture, emitted } = await make(TYPICAL);
+    type(rowOf(el, 'weight')!.querySelector<HTMLInputElement>('.prop-unit')!, '', true);
+    await settle(fixture);
+    expect(emitted.at(-1)!['weight']).toBe(300);
+    expect(emitted.at(-1)).not.toHaveProperty('weight@unit');
   });
 
   it('a cleared number input sends no number, never 0 or null', async () => {

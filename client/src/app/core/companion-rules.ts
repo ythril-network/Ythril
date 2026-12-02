@@ -17,7 +17,7 @@
  * table (`describeUnit`), a declared name read as a companion (`clashes`). The UCUM table is passed in: the browser entry loads none.
  */
 import {
-  companionKey, companionOf, companionViolations, declaredCompanionClashes, readLanguageTag,
+  companionKey, companionOf, companionViolations, declaredCompanionClashes, languageRepeatedSentence, readLanguageTag,
 } from '@ythril-network/schema/companions';
 import {
   UCUM_TABLE_VERSION, describeUcum, readUcumTable, ucumConvert, ucumComparable, type UcumTable,
@@ -62,10 +62,23 @@ export function tagView(text: string): { language: string; direction?: 'rtl' | '
 /**
  * The key a language line is sent under: the canonical companion key for a valid tag, and `<property>@<text>` as typed for one that is not,
  * so the server refuses it in every mode with its own row and nothing typed is lost (design Q11, challenge 2).
+ *
+ * `keep` is the direction the line already had: a tag typed without one (`ar` over a stored `ar--rtl`) keeps it, so retyping a tag never
+ * drops the direction the record stored. A tag that states its own (`ar--ltr`) takes that one.
  */
-export function languageKey(property: string, text: string): string {
+export function languageKey(property: string, text: string, keep?: 'rtl' | 'ltr'): string {
   const t = text.trim();
-  return tagView(t) ? companionKey(property, t) : `${property}@${t}`;
+  const view = tagView(t);
+  if (!view) return `${property}@${t}`;
+  return companionKey(property, keep && !view.direction ? `${t}--${keep}` : t);
+}
+
+/** The row the server answers for two keys of one language (`language_repeated`, at the key not kept), for a line typed beside one that holds it. */
+export function repeatedRow(property: string, language: string, kept: string, other: string): WireRow {
+  return {
+    field: `properties.${other}`, code: 'language_repeated', params: { property, language, keys: [kept, other] },
+    reason: languageRepeatedSentence(property, language, kept, other),
+  };
 }
 
 /** The key of a quantity's unit. */

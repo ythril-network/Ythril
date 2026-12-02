@@ -17,6 +17,9 @@
  *   (`schemaSpecifierSource`, so a rename needs no edit here), with or without a subpath.
  * - The one file allowed is the lazy module, which must import both entries (a lint that reads nothing passes nothing).
  * - The pattern is proven on the lazy module's own import lines, taken from the repository and planted in another file name.
+ * - The lazy module itself is reached by value only through `CompanionRulesService` (`rulesImportsIn`): a static `import { ... } from
+ *   '.../companion-rules'` in a component pulls its 59 kB into that component's chunk as surely as an import of the package would. An
+ *   `import type` and a `typeof import(...)` are erased and stay allowed; the planted copies show each form.
  *
  * Run: node --test testing/standalone/only-companion-rules-imports-the-schema-entries.test.js
  */
@@ -39,6 +42,27 @@ function importsIn({ file, text }) {
   const lines = blankComments(text).split('\n');
   const hits = [];
   lines.forEach((line, i) => { if (packageImport().test(line)) hits.push({ at: `${file}:${i + 1}`, line }); });
+  return hits;
+}
+
+/** The one client file that may load the lazy module: the service, by a dynamic import, so the build gives the module a chunk of its own. */
+const RULES_SERVICE = 'client/src/app/core/companion-rules.service.ts';
+
+/**
+ * Each `{ at, line }` where a source takes the lazy module as a VALUE: a static import (`import type` and `export type` are erased and let through),
+ * a re-export, or a dynamic `import(...)`; `typeof import(...)` is a type query and let through. A static value import pulls the module, and the
+ * schema entries behind it, into the importing chunk.
+ */
+export function rulesImportsIn({ file, text }) {
+  const source = blankComments(text);
+  const hits = [];
+  const statement = /\b(?:import|export)\b[^;'"`]*?\bfrom\s*(['"`])[^'"`]*\/companion-rules\1|\bimport\s*\(\s*(['"`])[^'"`]*\/companion-rules\2\s*\)/g;
+  for (const m of source.matchAll(statement)) {
+    const head = m[0];
+    if (/^(?:import|export)\s+type\b/.test(head)) continue;
+    if (/\btypeof\s*$/.test(source.slice(0, m.index))) continue;
+    hits.push({ at: `${file}:${source.slice(0, m.index).split('\n').length}`, line: head });
+  }
   return hits;
 }
 

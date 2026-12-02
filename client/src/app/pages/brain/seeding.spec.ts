@@ -3,8 +3,8 @@
  *
  * ## What goes wrong today, in the order a person meets it
  *
- * An editor SEEDS a new record's property rows from the type's declared defaults (enum -> first option, number -> 0,
- * boolean -> false, text -> ''). When the type is then changed, `buildPropertiesObject` keeps every existing key and adds the
+ * An editor SEEDS a new record's property rows from the type's declared defaults (enum -> first option, boolean -> false,
+ * text -> '', a number -> empty: never a 0 nobody typed). When the type is then changed, `buildPropertiesObject` keeps every existing key and adds the
  * new type's, so the properties of the NEXT save carry the old type's seeds, which the new type does not declare. Under
  * strict that save is refused with a list of keys the person never typed. The plan's rule is exact:
  *
@@ -240,7 +240,7 @@ describe.each(SURFACES)('type change in the $label editor', ({ kind, mode, a, b 
     const ed = await open(kind, mode);
     await ed.setType(b);
     const props = nonEmpty(await ed.save());
-    expect(props).toEqual({ size: 0 });
+    expect(props, 'the new type\'s number is seeded empty and sends nothing').toEqual({});
   });
 
   it('keeps a value the person edited, marked "not declared", and still drops the untouched seeds', async () => {
@@ -250,7 +250,7 @@ describe.each(SURFACES)('type change in the $label editor', ({ kind, mode, a, b 
     expect(ed.keys()).toEqual(['label', 'memo', 'size']);
     expect(ed.marked(), 'the kept key is not marked').toEqual(['memo']);
     const props = nonEmpty(await ed.save());
-    expect(props).toEqual({ memo: 'keep me', size: 0 });
+    expect(props).toEqual({ memo: 'keep me' });
   });
 
   it('seeds the first type again when the person comes back to it', async () => {
@@ -280,7 +280,7 @@ describe.each(SURFACES.filter(s => s.mode !== 'create'))('opening a stored recor
       .toEqual(['color', 'label', 'legacy', 'size']);
     expect(ed.marked()).toEqual(['color', 'legacy']);
     const props = nonEmpty(await ed.save());
-    expect(props).toEqual({ color: 'red', legacy: 'x', size: 0 });
+    expect(props).toEqual({ color: 'red', legacy: 'x' });
   });
 });
 

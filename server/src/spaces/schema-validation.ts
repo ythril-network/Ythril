@@ -597,19 +597,6 @@ export function applyPropertyDefaults(
   return filled ? withDefaults : properties;
 }
 
-/**
- * The companion rows of a record under its type (Q-993): every key that breaks the naming rule (a bad tag, a companion of the wrong kind,
- * two keys of one language), every unit companion of a marked quantity that is no UCUM code (`unit_unknown`) or not of the usual unit's
- * kind (`unit_not_convertible`), and a language companion's value judged by the plain property's `type` (its `enum` and `pattern` stay on
- * the plain value).
- *
- * Every row here is of a code the table marks `refusedInEveryMode`, except a companion value's `type` row, which is mode-dependent exactly
- * as the plain value's is. Each sentence is the schema package's own (the renderers the naming module and the converter call), so the row a
- * door answers and the sentence the drawer shows cannot differ.
- *
- * Only the rows: a quantity's value in its usual unit (`minimum`/`maximum`) is `quantitiesInUsualUnit`'s, asked where a bound needs it. A UCUM
- * table that cannot load is the instance's fault and propagates from a unit's own row (`readUcum`): a write is refused, never stored unjudged.
- */
 /** A package companion row as a violation row, per code so each code's params are checked against this table's. */
 function violationOfCompanionRow(r: CompanionViolation, value: unknown): SchemaViolation {
   const at = { field: r.field, value };
@@ -622,13 +609,37 @@ function violationOfCompanionRow(r: CompanionViolation, value: unknown): SchemaV
   }
 }
 
+/**
+ * The companion rows of a record under its type (Q-993): every key that breaks the naming rule (a bad tag, a companion of the wrong kind,
+ * two keys of one language), every unit companion of a marked quantity that is no UCUM code (`unit_unknown`) or not of the usual unit's
+ * kind (`unit_not_convertible`), and a language companion's value judged by the plain property's `type` (its `enum` and `pattern` stay on
+ * the plain value).
+ *
+ * The order is the answer's and never changes: the naming rule's issues first (by key), then each marked property in the record's order,
+ * its language values or its unit (`companion-violations-truth-table.test.js` holds it unsorted). Which row goes on which key is the
+ * package's (`companionViolations`, Q-1004; the record drawer reads the same rows before Save); each row is built again here by the one
+ * constructor, so its sentence is this table's and the value the row points at is the record's own.
+ *
+ * Every row here is of a code the table marks `refusedInEveryMode`, except a companion value's `type` row, which is mode-dependent exactly
+ * as the plain value's is. Each sentence is the schema package's own (the renderers the naming module and the converter call), so the row a
+ * door answers and the sentence the drawer shows cannot differ.
+ *
+ * Only the rows: a quantity's value in its usual unit (`minimum`/`maximum`) is `quantitiesInUsualUnit`'s, asked where a bound needs it. A UCUM
+ * table that cannot load is the instance's fault and propagates from a unit's own row (`readUcum`): a write is refused, never stored unjudged.
+ */
 function companionRows(typeSchema: TypeSchema, props: Readonly<Record<string, unknown>>): SchemaViolation[] {
-  // Which row goes on which key is the package's (`companionViolations`, Q-1004): the record drawer reads the same rows before Save. Each row
-  // is built again here by the one constructor, so its sentence is this table's and the value the row points at is the record's own.
-  const rows: SchemaViolation[] = companionViolations(props, typeSchema).map(r => violationOfCompanionRow(r, ownValue(props, r.key)));
-  // A language companion's value, judged by the plain property's `type` (its `enum` and `pattern` stay on the plain value): the value rule's.
+  const unitCodes: readonly string[] = ['unit_unknown', 'unit_not_convertible'];
+  const all = companionViolations(props, typeSchema);
+  const rows: SchemaViolation[] = all.filter(r => !unitCodes.includes(r.code)).map(r => violationOfCompanionRow(r, ownValue(props, r.key)));
   for (const [property, found] of companionsOf(props, typeSchema).byProperty) {
     const schema = typeSchema.propertySchemas?.[property];
+    if (schema?.carries?.kind === 'quantity' && found.unit) {
+      // The unit's own row, in the place its property holds.
+      const key = found.unit.key;
+      rows.push(...all.filter(r => unitCodes.includes(r.code) && r.key === key).map(r => violationOfCompanionRow(r, ownValue(props, r.key))));
+      continue;
+    }
+    // A language companion's value, judged by the plain property's `type` (its `enum` and `pattern` stay on the plain value): the value rule's.
     if (schema?.carries?.kind !== 'languages' || !schema.type) continue;
     for (const { key, value } of found.languages.values()) {
       if (value === undefined || value === null) continue;

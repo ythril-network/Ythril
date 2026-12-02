@@ -244,7 +244,7 @@ export class RecordDrawerState {
     const id = dr.record._id;
     const spaceId = this.spaceId();
     if (dr.kind === 'fact') {
-      const props = this.drawerEditMemory.properties;
+      const props = this.store.stripEmptyOptionalProps(this.drawerEditMemory.properties, this.store.memorySchema(this.drawerEditMemory.type));
       const body: Parameters<BrainApi['updateFact']>[2] = {
         fact: this.drawerEditMemory.fact.trim(),
         // Trimmed, and sent even when empty: on an UPDATE an absent field means "leave it alone", so clearing the
