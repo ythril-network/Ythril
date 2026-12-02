@@ -3792,7 +3792,7 @@
   "rdf.export.reason.noAddress": "sein Schlüssel ist leer, also hat er keine Adresse",
   "rdf.export.reason.languageRepeated": "ein zweiter Schlüssel für eine Sprache, die der Datensatz schon hat",
   "rdf.export.reason.companionRefused": "ein Sprach- oder Einheitenschlüssel, den die Namensregel nicht erlaubt",
-  "rdf.export.reason.unitNotConvertible": "seine Einheit lässt sich nicht in die übliche Einheit umrechnen",
+  "rdf.export.reason.unitNotConvertible": "seine Einheit kann nicht in die übliche Einheit konvertiert werden",
   "rdf.export.cut": "Der Export endete vor seiner letzten Zeile, also wurde nichts gespeichert. Starte ihn erneut.",
   "rdf.export.tabRunning": "Ein RDF-Export läuft",
   "rdf.overview.conflict": "Ein Netzwerk bietet für diesen Space eine andere RDF-Basis an; seine RDF-Exporte werden abgelehnt, bis eine feststeht.",

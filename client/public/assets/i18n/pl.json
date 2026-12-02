@@ -3792,7 +3792,7 @@
   "rdf.export.reason.noAddress": "jej klucz jest pusty, więc nie ma adresu",
   "rdf.export.reason.languageRepeated": "drugi klucz dla języka, który rekord już ma",
   "rdf.export.reason.companionRefused": "klucz języka lub jednostki, na który reguła nazw nie pozwala",
-  "rdf.export.reason.unitNotConvertible": "jej jednostki nie da się przeliczyć na zwykłą jednostkę",
+  "rdf.export.reason.unitNotConvertible": "jej jednostki nie można skonwertować na zwykłą jednostkę",
   "rdf.export.cut": "Eksport skończył się przed ostatnim wierszem, więc nic nie zapisano. Uruchom go ponownie.",
   "rdf.export.tabRunning": "Trwa eksport RDF",
   "rdf.overview.conflict": "Sieć oferuje inną bazę RDF dla tej przestrzeni; jej eksporty RDF są odrzucane, dopóki jedna nie zostanie ustalona.",
