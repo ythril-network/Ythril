@@ -5,8 +5,6 @@ import { readRowsById } from '../db/read-by-id.js';
 import { writeAtReadVersion } from './write-at-read-version.js';
 import { removeRecords } from './record-removal.js';
 import { refuseForkEdit } from './forks.js';
-import { parseLimit, parseSkip } from '../util/pagination.js';
-import { toMongoSort, LANDING_ORDER, type SortSpec } from './list-sort.js';
 import { NEVER_RETURNED_PROJECTION, withoutVector, eventEntryOf } from './read-projection.js';
 import { applyExpiryToUpdate } from './ttl.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp, foldConvertedAtLanding } from '../spaces/schema-stamp.js';
@@ -25,7 +23,7 @@ import { emitWebhookEvent } from '../webhooks/dispatcher.js';
 import type { WebhookActor } from '../webhooks/webhook-actor.js';
 import { log, peerText } from '../util/log.js';
 import type { EntityDoc, EdgeDoc, FileMetaDoc } from '../config/types.js';
-import { listReadMaxMs, textContains } from './tag-filter.js';
+import { textContains } from './tag-filter.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { CHOSEN_VERSION_ROWS } from './chosen-versions.js';
 import { edgeEndsAt, endsOfRecord } from './edge-ends-of-record.js';
@@ -339,31 +337,6 @@ export async function updateEntityById(
   await enqueueEmbedJob(spaceId, 'entity', result._id, { priority: EMBED_PRIORITY.write });
   if (actor) emitWebhookEvent({ event: 'entity.updated', spaceId, entry: eventEntryOf(result), ...actor });
   return result;
-}
-
-/** List entities with optional filter */
-export async function listEntities(
-  spaceId: string,
-  filter: Record<string, unknown> = {},
-  limit = 50,
-  skip = 0,
-  sort?: SortSpec,
-): Promise<EntityDoc[]> {
-  const cursor = col<EntityDoc>(spaceCollection(spaceId, 'entities'))
-    // A properties-value filter is a collection scan by nature ($expr cannot use an index), so it
-    // carries its own deadline instead of running unbounded on a large space. The deadline is an option of the
-    // read, not a call on its cursor: a scope's bound lowers only a `maxTimeMS` it can see in the options, and the
-    // driver drops a chained one when it applies an injected `timeoutMS` (Q-358).
-    .find(asFilter<EntityDoc>({ ...filter, spaceId }), {
-      projection: NEVER_RETURNED_PROJECTION,
-      maxTimeMS: listReadMaxMs(Boolean(filter['$expr'])),
-    });
-  // Default is landing order, like every Brain list (`LANDING_ORDER`, `brain/query.ts`): it was natural (insertion) order, which no caller relied on.
-  cursor.sort(sort ? toMongoSort(sort) : { ...LANDING_ORDER });
-  return cursor
-    .skip(parseSkip(skip))
-    .limit(parseLimit(limit, 20, 1000))
-    .toArray() as Promise<EntityDoc[]>;
 }
 
 /** Delete an entity and write tombstone */

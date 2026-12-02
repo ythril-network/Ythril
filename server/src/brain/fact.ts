@@ -298,7 +298,7 @@ export async function listFacts(
   sort?: SortSpec,
 ) {
   return col<FactDoc>(spaceCollection(spaceId, 'facts'))
-    // The deadline is an option of the read, not a call on its cursor (Q-358; see `listChrono`).
+    // The deadline is an option of the read, not a call on its cursor (Q-358).
     .find(asFilter<FactDoc>(filter), { maxTimeMS: listReadMaxMs(Boolean(filter['$expr'])) })
     .project({ embedding: 0 })
     .sort(sort ? toMongoSort(sort) : { ...LANDING_ORDER })

@@ -181,8 +181,9 @@ describe('propertiesValueContains — filters on VALUE, not key', () => {
      */
     const others = serverSources().filter(f => f !== 'server/src/brain/tag-filter.ts');   // where the figures are DECLARED
     const callers = others.filter(f => /\blistReadMaxMs\b/.test(stripComments(read(f))));
-    assert.ok(callers.length >= 4,
-      `only ${callers.length} module(s) call listReadMaxMs; the four known list functions are the `
+    // The entity, chrono and edge list functions had no caller and are gone: the fact list, the fork list and the legacy file keys remain.
+    assert.ok(callers.length >= 3,
+      `only ${callers.length} module(s) call listReadMaxMs; the three known callers are the `
       + 'minimum, so the scan is wrong rather than the code');
 
     for (const f of callers) {
@@ -216,9 +217,8 @@ describe('entity-NAME column filters (From / To / Entities)', () => {
     // the conveniences moved into their own module, and pinning the variable name made this fail for a
     // rename while the rule it states was untouched. What matters is that the binding is UNCONDITIONAL
     // on the list being non-empty.
-    const edges = read('server/src/brain/list-edges.ts');
-    assert.match(edges, /if \(filter\.fromIds\) \w+\['from'\] = \{ \$in: filter\.fromIds \}/);
-    assert.match(edges, /if \(filter\.toIds\) \w+\['to'\] = \{ \$in: filter\.toIds \}/);
+    // The edge-list function that took resolved `fromIds`/`toIds` had no caller and is gone; the `$in` on its query was this test's first half.
+    // What is left is the resolver's callers: the two doors of `filter`.
 
     const CALL = 'resolveEntityIdsByName(';
     const callers = serverSources()

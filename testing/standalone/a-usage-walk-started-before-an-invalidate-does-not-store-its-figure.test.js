@@ -67,6 +67,15 @@ describe('a usage walk started before an invalidate does not store its figure', 
     assert.equal(quota.peekUsage(), null, 'the refresh that started before the invalidate stored its pre-invalidate figure');
   });
 
+  it('a refresh asked for after the invalidate does not wait on the walk that was overtaken: it walks and stores', async () => {
+    quota.invalidateUsageCache();
+    quota.refreshUsageInBackground();      // the walk the invalidate overtakes
+    quota.invalidateUsageCache();
+    quota.refreshUsageInBackground();      // asked for after it: not coalesced with a walk whose figure is thrown away
+    await waitFor(() => !quota.usageRefreshInFlight(), 10_000, 5, () => 'the background refresh never finished');
+    assert.ok(quota.peekUsage(), 'the refresh asked for after the invalidate stored nothing: it waited on the overtaken walk');
+  });
+
   it('a walk that starts after the invalidate stores its figure', async () => {
     quota.invalidateUsageCache();
     await quota.measureUsage(0);

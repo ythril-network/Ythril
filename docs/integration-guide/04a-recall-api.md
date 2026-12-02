@@ -170,7 +170,10 @@ unavailable, and **none of them can fail a search** — a stage that cannot answ
    is meant, and matching it would make the search read every record that holds it, so a recall on a large space
    took seconds. The rare words rank as before (`NMK-1234 widget` ranks by `1234`; `nmk` and `widget` are in every
    part record). A query whose every word is that common gets no lexical ranking, and the order by meaning stands.
-   The text search reads a query as words, so quotes (`"..."`) and a leading `-` have no special meaning in it.
+   The text search reads a query as words, so quotes (`"..."`) and a leading `-` have no special meaning in it. A word
+   ends at a space or punctuation, as in the text index, so `order_id_42` and a word with combining marks stay one word.
+   On such a collection only the first 16 distinct words of a query are searched: a rare identifier written after
+   them has no lexical ranking, so put it early in a long query.
 
    Set `YTHRIL_HYBRID_SEARCH=off` to disable the whole channel.
 

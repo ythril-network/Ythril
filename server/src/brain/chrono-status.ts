@@ -18,7 +18,7 @@ import type { DatePassedPolicy } from '../config/types-knowledge.js';
  * and it is not yet `completed`/`cancelled`. Nothing writes the `overdue` status — it is computed at
  * read time so there is no write churn, no scheduled sweep, and no sync traffic, and it is always
  * accurate to the second. Because the STORED status stays `upcoming`/`active`, this must be applied at
- * every chrono read path (see `getChronoById` and `listChrono`), and the `listChrono` status filter is
+ * every chrono read path (see `getChronoById` and `withDerivedStatusForPage`), and the status filter is
  * translated to match.
  *
  * Known limitation: the entry's embedding is built from the stored status, so a derived-`overdue` entry

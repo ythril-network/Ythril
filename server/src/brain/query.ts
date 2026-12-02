@@ -299,15 +299,23 @@ export function compareBySort(sort: Record<string, 1 | -1>): (a: unknown, b: unk
   return (a, b) => {
     const A = a as Record<string, unknown>;
     const B = b as Record<string, unknown>;
-    for (const [key, dir] of keys) {
+    for (const [i, [key, dir]] of keys.entries()) {
       // A dotted key (`_converted.weight`, Q-997) is read by path: a flat lookup found nothing and ordered by `_id` alone.
       const av = key.includes('.') ? readDotted(A, key) : A[key];
       const bv = key.includes('.') ? readDotted(B, key) : B[key];
       if (av === bv) continue;
-      // A record missing the key sorts LAST in either direction: `undefined` must not win a descending sort, or a
-      // partially projected document would lead a page it has no claim to.
-      if (av === undefined || av === null) return 1;
-      if (bv === undefined || bv === null) return -1;
+      const aMissing = av === undefined || av === null;
+      const bMissing = bv === undefined || bv === null;
+      if (aMissing && bMissing) continue;
+      if (aMissing || bMissing) {
+        // The FIRST key: a record missing it sorts LAST in either direction (`queryBrain` reads an ascending sort in two segments to put
+        // it there, Q-997): `undefined` must not win a descending sort, or a partially projected document would lead a page it has no claim to.
+        // A LATER key (the `pos` tie of a chosen sort, a row whose position is still being carried): the store's own order, which sorts a
+        // missing value as null, below every value: first ascending, last descending. Each member's window is read in that order, so a
+        // merge that placed the row elsewhere would cut a page across windows that are not in its order and skip or repeat a row.
+        const missingFirst = i > 0 && dir === 1;
+        return aMissing === missingFirst ? -1 : 1;
+      }
       return (av > bv ? -1 : 1) * (dir === -1 ? 1 : -1);
     }
     return 0;

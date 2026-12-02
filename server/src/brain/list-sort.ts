@@ -25,7 +25,7 @@ import { CONVERTED } from '../sync/local-only-fields.js';
  * record shares with its author's — alone, so the order is TOTAL (what lets `skip` page without a row drifting between pages and being seen twice or
  * missed) and is fully served by the `(pos, _id)` index read backwards. A row with no position (a carry in progress) sorts last.
  *
- * It is ONE constant, read by every list: the four list functions (`listFacts`, `listChrono`, `listEntities`, `listEdges`), `queryBrain` through
+ * It is ONE constant, read by every list: the fact list function (`listFacts`), `queryBrain` through
  * `DEFAULT_QUERY_SORT`, the MCP `filter` merge and the cross-space comparator, so REST and MCP cannot be given another default. `pos` is order-only
  * (`ORDER_ONLY_FIELDS`, `brain/recall-shape.ts`): a read may order by it and no answer returns it.
  */

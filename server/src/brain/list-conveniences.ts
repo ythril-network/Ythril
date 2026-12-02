@@ -9,7 +9,7 @@ import { textSearchOr, SEARCHABLE_FIELDS } from './text-search.js';
  * Five names that narrow a list without the caller writing a Mongo predicate: `tag`, `type`,
  * `description`, `properties` and `search`. They are the controls the Brain page's column headers send,
  * and until this module they were assembled by hand in five places — `buildFactFilter`, the entities
- * route, `listEdges`, `buildChronoQuery` and the file-meta route — each reading the same names, in the
+ * route, the edge list, `buildChronoQuery` and the file-meta route — each reading the same names, in the
  * same order, into the same three primitives. `filter` would have been the sixth, which is how the
  * browser and an agent come to disagree about what `tag` means.
  *

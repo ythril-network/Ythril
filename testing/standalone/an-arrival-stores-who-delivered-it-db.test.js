@@ -124,17 +124,19 @@ describe('an arrival stores who delivered it', { skip }, () => {
     }
 
     it('entities and edges are read without it (it names a peer: withheld with the other system fields)', async () => {
-      const { getEntityById, listEntities } = await import('../../server/dist/brain/entities.js');
+      const { getEntityById } = await import('../../server/dist/brain/entities.js');
+      // The list door every list reads: `queryBrain` (`POST /api/filter`, MCP `filter`).
+      const { queryBrain } = await import('../../server/dist/brain/query.js');
       const { getEdgeById } = await import('../../server/dist/brain/edges.js');
       await door.coll(S, 'entities').insertOne({ ...make('entities', 'ent-read', 3), deliveredBy: DELIVERER });
       await door.coll(S, 'edges').insertOne({ ...make('edges', 'edge-read', 3), deliveredBy: DELIVERER });
       const one = await getEntityById(S, 'ent-read');
       const edge = await getEdgeById(S, 'edge-read');
-      const listed = (await listEntities(S, {})).find(e => e._id === 'ent-read');
+      const listed = (await queryBrain(S, 'entities', {}, undefined, 50, 5000, 0)).find(e => e._id === 'ent-read');
       assert.ok(one && edge && listed, 'fixture: the records are not readable');
       assert.equal('deliveredBy' in one, false, 'getEntityById returns deliveredBy');
       assert.equal('deliveredBy' in edge, false, 'getEdgeById returns deliveredBy');
-      assert.equal('deliveredBy' in listed, false, 'listEntities returns deliveredBy');
+      assert.equal('deliveredBy' in listed, false, 'the list door returns deliveredBy');
     });
   });
 
