@@ -38,9 +38,7 @@ import type { EdgeDoc, SpaceMeta } from '../../config/types.js';
 import { readMetaForWrite, stampOp, stampSetOf, stampUnsetOf, type MetaForWrite } from '../../spaces/schema-stamp.js';
 import { convertedOp, foldConvertedOp, ERA_OF_PAIR } from '../converted-values.js';
 import { owedUnitSet, namedByPatch, meantRecord } from '../unit-stamp-on-touch.js';
-import { eraResolverFor, UNFINISHED_RUN } from '../../spaces/unitless-unit.js';
-import { companionKey } from '@ythril-network/schema/companions';
-import type { RefKind } from '../../config/types-knowledge.js';
+import { eraResolverFor, UNFINISHED_RUN } from '../../spaces/unitless-unit.js';import type { RefKind } from '../../config/types-knowledge.js';
 import { yieldToEventLoop } from '../../util/yield-to-event-loop.js';
 import { ReadSet, type ForkRows, type ReadWant, type Triplet } from './read-set.js';
 import type { WritePlan } from './types.js';
@@ -439,8 +437,8 @@ function owedPropertiesOf(existing: EdgeDoc, before: EdgeDoc, folded: FoldedRemo
   const stored = (existing.properties ?? {}) as Record<string, unknown>;
   const meant = (before.properties ?? {}) as Record<string, unknown>;
   for (const p of Object.keys(stored)) {
-    if (p === '') continue;
-    const key = companionKey(p, 'unit');
+    // The spelling `meantRecord` writes the era's unit under, read back: never a key cut here (the arrival-key lint keeps companionKey to the writers).
+    const key = `${p}@unit`;
     if (Object.hasOwn(stored, key) || !Object.hasOwn(meant, key)) continue;
     if (named.includes(p) || named.includes(key) || Object.hasOwn(left, key) || typeof left[p] !== 'number' || !Number.isFinite(left[p])) continue;
     left[key] = meant[key];
