@@ -27,14 +27,13 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { jobEntries, loadWorkflow, parseWorkflow, shellOf, stepsOf } from '../_shared/ci-workflow.mjs';
+import { absentPaths } from '../_shared/absent-in-image.mjs';
 
 const read = (p) => readFileSync(p, 'utf8');
 
 /** Every step of a parsed workflow, its jobs in file order. */
 const workflowSteps = (doc) => jobEntries(doc).flatMap(({ job }) => stepsOf(job));
 
-/** The paths of the image a step asserts ABSENT: `docker run ... "test ! -d /app/<path>"` (or `-e`), on one command line. */
-const absentPaths = (script) => [...script.matchAll(/docker run\b[^\n]*?\btest\s+!\s+-[de]\s+(\/app\/[^\s"';&|]+)/g)].map(m => m[1]);
 
 /** Whether the parsed workflow verifies `path` absent in a "Verify" step that precedes the release announcement (`shellOf` drops comment lines). */
 function verifiesAbsent(doc, path) {
