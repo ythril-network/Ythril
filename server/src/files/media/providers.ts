@@ -24,6 +24,7 @@ import fsp from 'node:fs/promises';
 import { bodyAroundImage } from './image-body.js';
 import type { ImageSource } from './image-source.js';
 import { chatUrlFor, transcriptionsUrlFor } from '../converters/vlm-endpoint.js';
+import { modelErrorText } from './bundled-pull-hint.js';
 
 /**
  * Per-call budgets, now RESOLVED per call rather than fixed at module load.
@@ -212,7 +213,7 @@ export class OllamaVisionProvider implements VisionProvider {
 
     if (!res.ok) {
       const body = await boundedErrorText(res);
-      throw new Error(`Ollama vision HTTP ${res.status}: ${body}`);
+      throw new Error(modelErrorText('Ollama vision', base, model, res.status, body));
     }
 
     const json = await boundedModelJson<{ message?: { content?: string } }>(res, 'Ollama vision', { maxBytes: MAX_VISION_RESPONSE_BYTES });
@@ -349,7 +350,7 @@ export class WhisperProvider implements SttProvider {
 
     if (!res.ok) {
       const body = await boundedErrorText(res);
-      throw new Error(`Whisper HTTP ${res.status}: ${body}`);
+      throw new Error(modelErrorText('Whisper', base, model, res.status, body));
     }
 
     const json = await boundedModelJson<{

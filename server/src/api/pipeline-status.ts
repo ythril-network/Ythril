@@ -46,6 +46,7 @@ import type { WorkerPhase, WorkerState } from '../util/supervised-worker.js';
 import { assistBackend, assistBudgetStatus, type AssistBudget } from '../config/assist-backend.js';
 import type { ChatWire } from '../util/model-chat.js';
 import { sendCaughtFailure } from './send-failure.js';
+import { bundledPullHint } from '../files/media/bundled-pull-hint.js';
 
 export const pipelineStatusRouter = Router();
 
@@ -415,12 +416,19 @@ export function classifyStage(s: StageSpec, res: ProbeOutcome | undefined): Mode
    * The honest way to answer "does my configured model actually work" is one real request against it,
    * which is what the Verify action is for.
    */
+  // The bundled ollama and whisper containers are the one kind of endpoint that cannot serve an unlisted model: they run
+  // offline from the models a one-shot service fetched (bundle-396). The state stays `ok` by the rule above; the detail
+  // names how the model gets there, because an empty or other list is the only sign the operator gets before a failure.
+  const pullHint = enumerated !== true ? bundledPullHint(s.baseUrl, s.model) : null;
   if (enumerated === false) {
     return {
       ...base, state: 'ok', latencyMs: res.latencyMs,
-      detail: `endpoint reachable; "${s.model}" is not enumerated by this endpoint (normal for aliasing routers and gateways) — use Verify to check it actually answers`,
+      detail: pullHint
+        ? `endpoint reachable; "${s.model}" is not listed by it — ${pullHint}`
+        : `endpoint reachable; "${s.model}" is not enumerated by this endpoint (normal for aliasing routers and gateways) — use Verify to check it actually answers`,
     };
   }
+  if (pullHint) return { ...base, state: 'ok', latencyMs: res.latencyMs, detail: `endpoint reachable and lists no model — ${pullHint}` };
   return { ...base, state: 'ok', latencyMs: res.latencyMs };
 }
 

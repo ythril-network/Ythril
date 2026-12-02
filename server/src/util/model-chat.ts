@@ -25,6 +25,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { boundedModelJson, boundedErrorText } from './bounded-read.js';
 import { chatUrlFor, claudeBaseFor, claudeModelsUrlFor } from '../files/converters/vlm-endpoint.js';
 import { postWithBackoff } from '../extractor/model-post.js';
+import { withBundledPullHint } from '../files/media/bundled-pull-hint.js';
 import { backoffDelayMs } from './backoff.js';
 
 /**
@@ -106,10 +107,14 @@ export async function chatOnce(
     headers: { 'Content-Type': 'application/json', ...(endpoint.apiKey ? { Authorization: `Bearer ${endpoint.apiKey}` } : {}) } as Record<string, string>,
     body: JSON.stringify(body),
   };
+  // An HTTP refusal from the bundled ollama container names how a missing model gets onto it (bundle-396): the
+  // document VLM, verify and assist slots reach that container through here, as vision does through its provider.
+  const failHinted = (message: string, status?: number) =>
+    fail(status === undefined ? message : withBundledPullHint(message, endpoint.baseUrl, endpoint.model, status), status);
   const res = transport.sleep
-    ? await postWithBackoff({ post: transport.post, sleep: transport.sleep }, url, init, fail)
+    ? await postWithBackoff({ post: transport.post, sleep: transport.sleep }, url, init, failHinted)
     : await transport.post(url, init).then(async r => {
-      if (!r.ok) throw fail(`HTTP ${r.status}: ${await boundedErrorText(r)}`, r.status);
+      if (!r.ok) throw failHinted(`HTTP ${r.status}: ${await boundedErrorText(r)}`, r.status);
       return r;
     }, (e: unknown) => { throw fail(`unreachable (${url}): ${e instanceof Error ? e.message : String(e)}`); });
 

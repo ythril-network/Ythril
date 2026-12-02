@@ -26,6 +26,8 @@ on:
       - 'docker-compose.yml'
       - 'testing/docker-compose.test.yml'
       - 'kubernetes/manifests/**'
+      - 'Dockerfile'
+      - 'sidecars/**/Dockerfile'
       - '.github/workflows/image-pin-check.yml'
 
 permissions:
@@ -62,23 +64,31 @@ jobs:
         run: |
           set -uo pipefail
 
-          # Collect every `image:` reference from the files that pin external images,
-          # strip any trailing `# comment`, and dedupe. Parsing the real deploy files
-          # (rather than a hand-maintained list here) means this check cannot drift from
-          # what we actually ship.
+          # Collect every `image:` reference from the files that pin external images, and
+          # the base image of every tracked Dockerfile (a `FROM` naming an earlier build stage
+          # is not an image), strip any trailing `# comment`, and dedupe. Parsing the real
+          # files (rather than a hand-maintained list here) means this check cannot drift from
+          # what we actually ship. The FROM lines matter since bundle-396: the pinned
+          # faster-whisper-server digest lives in sidecars/whisper/Dockerfile, not in an
+          # `image:` line. testing/standalone/the-image-pin-check-resolves-every-pinned-upstream.test.js
+          # runs this block and holds both halves.
           mapfile -t ALL_REFS < <(
-            grep -rhoE '^\s*image:[[:space:]]*[^[:space:]#]+' \
-              docker-compose.yml testing/docker-compose.test.yml kubernetes/manifests/ \
-              | sed -E 's/^\s*image:[[:space:]]*//' \
-              | sort -u
+            {
+              grep -rhoE '^\s*image:[[:space:]]*[^[:space:]#]+' \
+                docker-compose.yml testing/docker-compose.test.yml kubernetes/manifests/ \
+                | sed -E 's/^\s*image:[[:space:]]*//'
+              git ls-files -z -- 'Dockerfile' '*/Dockerfile' \
+                | xargs -0 awk 'FNR == 1 { split("", stage) }
+                    toupper($1) == "FROM" { if (!(tolower($2) in stage)) print $2; if (toupper($3) == "AS") stage[tolower($4)] = 1 }'
+            } | sort -u
           )
 
-          # First-party images are built in-repo / published by our own release pipeline —
-          # not an upstream that can disappear — so they are out of scope for this check.
-          # First-party images we build in-repo (from a Dockerfile in this repo) — not pullable
-          # upstreams, so out of scope for this "is it pullable?" check. `ythril-doc-render` is built
-          # from sidecars/doc-render `ythril-doc-office` from sidecars/doc-office (F11), and `ythril-doc-nlp` from sidecars/doc-nlp (F-31).
-          FIRST_PARTY='^(ghcr\.io/ythril-network/ythril|ythril-local|ythril-test|ythril-doc-render|ythril-doc-office|ythril-doc-nlp)'
+          # First-party images are built in-repo or published by our own release pipeline —
+          # not an upstream that can disappear — so they are out of scope for this "is it
+          # pullable?" check: Ythril's published image, and every local tag, which this
+          # repository names `ythril-*` (ythril-doc-render, ythril-doc-office, ythril-doc-nlp,
+          # ythril-whisper, built from sidecars/<name>; ythril-local and ythril-test).
+          FIRST_PARTY='^(ghcr\.io/ythril-network/ythril|ythril-)'
 
           fail=0
           echo "## Image pin check" >> "$GITHUB_STEP_SUMMARY"
@@ -101,8 +111,8 @@ jobs:
             fi
           done
 
-          # Ollama vision model. Not an `image:` line — the sidecar pulls it at runtime from
-          # the Ollama registry — but it is a pinned upstream reference with the same failure
+          # Ollama vision model. Not an `image:` line — the one-shot `ollama-models` service pulls it
+          # from the Ollama registry — but it is a pinned upstream reference with the same failure
           # mode (#219). Default model name lives in server/src/files/media/providers.ts.
           OLLAMA_MODEL='moondream'
           code=$(curl -s -o /dev/null -w '%{http_code}' \

@@ -1,0 +1,107 @@
+name: Media Sidecars Boot
+
+# Boots the SHIPPED compose file's media sidecars (ollama, whisper) with their one-shot model fetches, and checks what no
+# reading of the YAML can (bundle-396: Q-926, Q-1033).
+#
+# Why this exists: ollama and whisper parse untrusted media, so they run as a non-root user, on a read-only root, from a
+# model volume mounted read-only, on the internal `ythril-models` network. Whether the images honour that is a runtime fact:
+# a read-only ollama refused to start on a leftover empty manifest folder until OLLAMA_NOPRUNE was set, whisper's Gradio UI
+# wrote into its working directory, and a fresh volume at a path the image lacks is root-owned (all measured 2026-12-02).
+# The standalone gate `the-model-sidecars-run-non-root-and-offline-from-a-pulled-volume` holds the SHAPE; this holds that it
+# boots, serves, and cannot reach the internet.
+#
+# It needs no secrets. It fetches small models (smollm:135m for ollama, tiny for whisper) so the run stays short; which model
+# is fetched does not change what is checked. It runs in a throwaway project that `down -v` removes whatever happened.
+
+on:
+  pull_request:
+    paths:
+      - 'docker-compose.yml'
+      - 'sidecars/whisper/**'
+      - '.github/workflows/sidecars-boot.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'docker-compose.yml'
+      - 'sidecars/whisper/**'
+      - '.github/workflows/sidecars-boot.yml'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  boot:
+    name: Shipped ollama and whisper boot non-root and offline from their fetched models
+    runs-on: ubuntu-latest
+    # Two image pulls (about 4 GB), one build and two small model fetches; 30 minutes is a hung boot, not a slow one.
+    timeout-minutes: 30
+    env:
+      PROJECT: sidecars-boot
+      OLLAMA_PULL_MODELS: smollm:135m
+      WHISPER_PULL_MODELS: tiny
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Nothing here pushes: the token a checkout leaves in .git/config would be readable by every later step.
+          persist-credentials: false
+
+      - name: Pull the ollama image (retried)
+        # The large pull is the step Docker Hub can fail by timing out; `up` then finds the image and pulls nothing (Q-145).
+        run: |
+          docker compose -p "$PROJECT" -f docker-compose.yml config --images ollama \
+            | xargs -n1 node scripts/retry-on-registry-failure.mjs -- docker pull --quiet
+
+      - name: Start ollama and whisper, which first run their model fetches
+        run: docker compose -p "$PROJECT" -f docker-compose.yml up -d --build --wait --wait-timeout 1200 ollama whisper
+
+      - name: The fetches exited 0 without a WARN, and the runtimes run as non-root
+        run: |
+          set -eu
+          dc() { docker compose -p "$PROJECT" -f docker-compose.yml "$@"; }
+          for job in ollama-models whisper-models; do
+            code=$(docker inspect -f '{{.State.ExitCode}}' "$(dc ps -a -q "$job")")
+            [ "$code" = "0" ] || { echo "::error::$job exited $code"; dc logs "$job"; exit 1; }
+            if dc logs "$job" 2>&1 | grep -q 'WARN:'; then echo "::error::$job reported a model it did not fetch"; dc logs "$job"; exit 1; fi
+          done
+          for svc in ollama whisper; do
+            uid=$(dc exec -T "$svc" id -u)
+            [ "$uid" != "0" ] || { echo "::error::$svc runs as root"; exit 1; }
+          done
+
+      - name: ollama serves the fetched model and cannot fetch another
+        run: |
+          set -eu
+          dc() { docker compose -p "$PROJECT" -f docker-compose.yml "$@"; }
+          dc exec -T ollama ollama list | grep -q '^smollm:135m' || { echo "::error::ollama does not list smollm:135m"; dc exec -T ollama ollama list; exit 1; }
+          if dc exec -T ollama ollama pull all-minilm >/dev/null 2>&1; then echo "::error::the ollama runtime pulled a model: it is not offline and read-only"; exit 1; fi
+
+      - name: whisper transcribes with the fetched model and cannot reach the internet
+        run: |
+          set -eu
+          docker compose -p "$PROJECT" -f docker-compose.yml exec -T whisper python3 - <<'PY'
+          import io, struct, urllib.request, uuid, wave
+          buf = io.BytesIO()
+          w = wave.open(buf, 'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+          w.writeframes(struct.pack('<h', 0) * 16000); w.close()
+          b = uuid.uuid4().hex
+          head = ('--%s\r\nContent-Disposition: form-data; name="model"\r\n\r\ntiny\r\n'
+                  '--%s\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\nContent-Type: audio/wav\r\n\r\n') % (b, b)
+          body = head.encode() + buf.getvalue() + ('\r\n--%s--\r\n' % b).encode()
+          req = urllib.request.Request('http://localhost:8000/v1/audio/transcriptions', data=body,
+                                       headers={'Content-Type': 'multipart/form-data; boundary=' + b})
+          r = urllib.request.urlopen(req, timeout=180)
+          assert r.status == 200, r.status
+          print('transcription answered', r.status)
+          try:
+              urllib.request.urlopen('https://huggingface.co', timeout=10)
+          except Exception as e:
+              print('no internet from ythril-models:', type(e).__name__)
+          else:
+              raise SystemExit('::error::whisper reached the internet: ythril-models is not internal')
+          PY
+
+      - name: Remove the throwaway project
+        if: always()
+        run: docker compose -p "$PROJECT" -f docker-compose.yml down -v

@@ -33,6 +33,14 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 /** Sidecars that parse untrusted user input. Every one of them must be confined. */
 const UNTRUSTED_PARSERS = ['ollama', 'whisper', 'unstructured', 'doc-render', 'doc-office', 'doc-nlp'];
 
+/**
+ * The one-shot services that fetch the media sidecars' models (bundle-396). They parse no user input, but they reach
+ * the internet, so they carry every container control the parsers do; their user and network are held by
+ * the-model-sidecars-run-non-root-and-offline-from-a-pulled-volume.test.js.
+ */
+const MODEL_PULLS = ['ollama-models', 'whisper-models'];
+const CONFINED = [...UNTRUSTED_PARSERS, ...MODEL_PULLS];
+
 /** Services that legitimately need no such confinement, with the reason they are exempt. */
 const EXEMPT = {
   ythril: 'the application itself, not a parser behind it: its own confinement (no CPU default, two scratch mounts) is held by the-app-container-is-confined.test.js',
@@ -44,11 +52,7 @@ const EXEMPT = {
  * live image, not assumed — see the matching comment in docker-compose.yml.
  */
 const WAIVED = {
-  whisper: {
-    read_only:
-      'faster-whisper-server is launched via `uv run`, which rewrites its own virtualenv on every ' +
-      'start; a read-only rootfs crash-loops it with "Read-only file system (os error 30)"',
-  },
+  // whisper's read_only waiver is gone (bundle-396): built from sidecars/whisper, it starts without `uv run`.
   'doc-render': {
     tmpfs: 'writes nothing outside the response body — it has no scratch directory to grant',
   },
@@ -65,7 +69,7 @@ const services = loadCompose('docker-compose.yml').services;
 describe('docker-compose.yml — untrusted-parser sidecar hardening', () => {
   it('every compose service is either a known untrusted parser or explicitly exempt', () => {
     const unaccounted = Object.keys(services).filter(
-      (name) => !UNTRUSTED_PARSERS.includes(name) && !(name in EXEMPT),
+      (name) => !CONFINED.includes(name) && !(name in EXEMPT),
     );
     assert.deepEqual(
       unaccounted,
@@ -75,7 +79,7 @@ describe('docker-compose.yml — untrusted-parser sidecar hardening', () => {
     );
   });
 
-  for (const name of UNTRUSTED_PARSERS) {
+  for (const name of CONFINED) {
     describe(name, () => {
       it('is defined in docker-compose.yml', () => {
         assert.ok(services[name], `service ${name} is missing from docker-compose.yml`);

@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 | A peer token gets `403 peer_door` but on `/api/sync/*`, `GET`/`POST /api/files/:spaceId`, `POST /api/notify` | Use an operator token |
 | `peerInstanceId` on `POST /api/tokens` needs an instance admin | Mint as one, or join |
 | A sync read needs `knowledge` or `files` read (`merkle` both) | Grant them to hand-made sync tokens |
+| Compose: ollama and whisper start after one-shot `ollama-models`/`whisper-models` fetched their models; the first `up` waits for the download | List other models in `OLLAMA_PULL_MODELS`/`WHISPER_PULL_MODELS`, then `docker compose up ollama-models` |
+| Compose: whisper now uses the `ythril-whisper-models` volume; its first start copies the models of `ythril-whisper-cache` | None; remove `ythril-whisper-cache` after the upgrade if you like |
 
 ### Added
 
@@ -246,6 +248,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Compose:** ollama and whisper run as a non-root user on a read-only root, read their models read-only, and sit on the internal `ythril-models` network with no internet; `docker compose up` builds the whisper image `ythril-whisper:0.1.0`. unstructured states its non-root user.
+- **Compose:** a model missing from the bundled ollama or whisper now names `OLLAMA_PULL_MODELS`/`WHISPER_PULL_MODELS` and the `docker compose up` that fetches it, in the error and in the pipeline status.
+- **Checks:** the container check reads `00` and `0:0` as root and a compose `user:` over a Dockerfile `USER`; the image pin check resolves every Dockerfile base image.
 - **Sync:** a peer token reaches only the sync doors; every other route and MCP answer `403 peer_door`. The file door also needs a network carrying the space and, to upload, push rights here.
 - **Sync:** each sync read asks the area of its rows, `knowledge` or `files` (`merkle` both): `403 <area>_rung`.
 - **Tokens:** only an instance admin binds (`peerInstanceId`), rotates or edits a peer token; the audit row names the peer.

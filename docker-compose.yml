@@ -109,7 +109,8 @@
       start_period: 30s
     networks:
       - ythril-db        # database access
-      - ythril-media     # outbound internet + media sidecars
+      - ythril-media     # outbound internet (external endpoints)
+      - ythril-models    # the media sidecars (isolated: no DB, no internet)
       - ythril-convert   # document-conversion sidecar (isolated: no DB, no internet)
 
   ythril-mongo:
@@ -211,7 +212,63 @@
   #   1. Setting `mediaEmbedding.enabled: false` in config/config.json
   #      (containers still run but no jobs are enqueued), or
   #   2. Setting `OLLAMA_REPLICAS=0` / `WHISPER_REPLICAS=0` in .env — the deployment-level
-  #      switch below, which keeps the container out of the stack entirely.
+  #      switch below, which keeps the container AND its model pull out of the stack entirely.
+  #
+  # Each media sidecar runs offline. It parses untrusted media, so at run time it is a non-root user on a
+  # read-only root, reads its models from a volume mounted read-only, and sits only on the internal
+  # `ythril-models` network (no database, no internet). Its models are fetched by a one-shot service of
+  # its own (`ollama-models`, `whisper-models`) on the outbound `ythril-media` network, which compose runs
+  # to the end before the sidecar starts. So the FIRST `docker compose up` waits for the model download
+  # (moondream is 1.7 GB). To use another model, add it to OLLAMA_PULL_MODELS / WHISPER_PULL_MODELS in .env
+  # and run `docker compose up ollama-models` (or `whisper-models`); a failed pull prints a WARN line in
+  # that service's log (`docker compose logs ollama-models`) and the sidecar starts with what it has.
+  ollama-models:
+    # The same pinned image as `ollama` below.
+    image: ollama/ollama:latest@sha256:6345fbc18bd73a1e16404be681dbc6fd291a027cab43ed541abe78c4c81051b0
+    container_name: ythril-ollama-models
+    restart: "no"
+    deploy:
+      replicas: ${OLLAMA_REPLICAS:-1}
+    # Runs as root: an install from before 6.6 holds a model volume a root container wrote, and the pull
+    # writes into it. It reads only the model registry, never user media, and exits when the pull ends.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    mem_limit: ${MODEL_PULL_MEM_LIMIT:-1g}
+    pids_limit: ${MODEL_PULL_PIDS_LIMIT:-512}
+    cpus: ${MODEL_PULL_CPUS:-1.0}
+    environment:
+      HOME: /tmp
+      OLLAMA_MODELS: /models/models
+      OLLAMA_PULL_MODELS: ${OLLAMA_PULL_MODELS:-moondream}
+    # Every pull is bounded, and so is the wait for the server: a pull that hangs would hold the first
+    # `docker compose up` for ever. The job always exits 0, so ollama starts with the models it has.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        ollama serve &
+        tries=0
+        until ollama list >/dev/null 2>&1; do
+          tries=$$((tries + 1))
+          if [ "$$tries" -ge 120 ]; then
+            echo "WARN: ollama serve did not answer within 120 s, so nothing was pulled; see the lines above, then run: docker compose up ollama-models"
+            exit 0
+          fi
+          sleep 1
+        done
+        for m in $$(echo "$$OLLAMA_PULL_MODELS" | tr ',' ' '); do
+          timeout ${MODEL_PULL_TIMEOUT:-1800} ollama pull "$$m" || echo "WARN: $$m was not pulled; add it to OLLAMA_PULL_MODELS in .env and run: docker compose up ollama-models"
+        done
+        exit 0
+    volumes:
+      - ythril-ollama-models:/models
+    networks:
+      - ythril-media     # outbound: the model registry. Deliberately NOT on ythril-db
+
   ollama:
     # Pinned to the current multi-arch manifest-list digest (reproducible; a re-pull can't silently
     # substitute a different image). Refresh: docker buildx imagetools inspect ollama/ollama:latest.
@@ -223,9 +280,9 @@
     # the provider as unreachable and the rest of the stack is unaffected.
     deploy:
       replicas: ${OLLAMA_REPLICAS:-1}
-    # Parses untrusted user media — hardened to match kubernetes/manifests/ollama-deploy.yaml
-    # (readOnlyRootFilesystem + drop ALL + resource limits). Compose was the gap.
-    # Everything it writes goes to the models volume; /tmp is a tmpfs so the rootfs stays read-only.
+    # Parses untrusted user media: non-root, read-only root, drop ALL, resource limits, and its models
+    # mounted read-only. Measured 2026-12-02: uid 65532 serves and captions from a volume a root container wrote.
+    user: "65532:65532"
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -243,20 +300,19 @@
     # The default must fit the smallest supported host (2 cores): Docker refuses a ceiling above the host's cores
     # ("range of CPUs is from 0.01 to 2.00"), which stopped the whole stack at `up`. Raise it in .env up to your core count.
     cpus: ${OLLAMA_CPUS:-2.0}
-    # Auto-pull the default vision model on first start so the first upload
-    # does not fail with "model not found". Subsequent restarts no-op.
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        ollama serve &
-        SERVE_PID=$$!
-        until ollama list >/dev/null 2>&1; do sleep 1; done
-        ollama pull moondream || echo "WARN: moondream pull failed; will retry on first request"
-        wait $$SERVE_PID
     environment:
+      # HOME on the tmpfs: ollama writes its key there, and nothing else is writable.
+      HOME: /tmp
+      OLLAMA_MODELS: /models/models
+      # Without it ollama prunes the models folder at start, which a read-only volume refuses: a leftover
+      # empty manifest folder stopped it from starting (measured 2026-12-02). The pull job prunes instead.
+      OLLAMA_NOPRUNE: "1"
       OLLAMA_KEEP_ALIVE: "24h"
     volumes:
-      - ythril-ollama-models:/root/.ollama
+      - ythril-ollama-models:/models:ro
+    depends_on:
+      ollama-models:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "ollama", "list"]
       interval: 15s
@@ -264,27 +320,69 @@
       retries: 3
       start_period: 30s
     networks:
-      - ythril-media     # deliberately NOT on ythril-db
+      - ythril-models    # internal: ythril only. No database, no internet
+
+  whisper-models:
+    # The image `whisper` builds (both name the build, so either one builds it and nothing is pulled).
+    build: ./sidecars/whisper
+    image: ythril-whisper:0.1.0
+    container_name: ythril-whisper-models
+    restart: "no"
+    deploy:
+      replicas: ${WHISPER_REPLICAS:-1}
+    user: "65532:65532"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    mem_limit: ${MODEL_PULL_MEM_LIMIT:-1g}
+    pids_limit: ${MODEL_PULL_PIDS_LIMIT:-512}
+    cpus: ${MODEL_PULL_CPUS:-1.0}
+    environment:
+      # Model sizes (`base`, `small`, `large-v3`) or Hugging Face repo ids, separated by spaces or commas.
+      # `base` is what Ythril asks for unless `mediaEmbedding.stt.model` says otherwise.
+      WHISPER_PULL_MODELS: ${WHISPER_PULL_MODELS:-base}
+    # First it copies the models an install from before 6.6 fetched into the old cache, so an upgrade keeps
+    # a speech model other than `base` with no download; then it fetches each listed model, bounded. It
+    # always exits 0, so whisper starts with the models it has.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        if [ -d /old-cache/huggingface/hub ]; then
+          mkdir -p /cache/huggingface && cp -a -n /old-cache/huggingface/hub /cache/huggingface/ || echo "WARN: the old whisper cache was not copied; its models are fetched again if listed"
+        fi
+        for m in $$(echo "$$WHISPER_PULL_MODELS" | tr ',' ' '); do
+          timeout ${MODEL_PULL_TIMEOUT:-1800} python -c 'import sys; from faster_whisper.utils import download_model; download_model(sys.argv[1])' "$$m" || echo "WARN: $$m was not fetched; add it to WHISPER_PULL_MODELS in .env and run: docker compose up whisper-models"
+        done
+        exit 0
+    volumes:
+      - ythril-whisper-models:/cache
+      - ythril-whisper-cache:/old-cache:ro
+    networks:
+      - ythril-media     # outbound: Hugging Face. Deliberately NOT on ythril-db
 
   whisper:
-    # Pinned to the current multi-arch manifest-list digest. Refresh:
-    #   docker buildx imagetools inspect fedirz/faster-whisper-server:latest-cpu
-    image: fedirz/faster-whisper-server:latest-cpu@sha256:760e5e43d427dc6cfbbc4731934b908b7de9c7e6d5309c6a1f0c8c923a5b6030
+    # Built from sidecars/whisper: the pinned faster-whisper-server image, changed only so it runs non-root
+    # on a read-only root (the upstream image keeps its app under /root, mode 700, and starts through
+    # `uv run`, which rewrites its virtualenv on every start). Bump the tag with every change there.
+    build: ./sidecars/whisper
+    image: ythril-whisper:0.1.0
     container_name: ythril-whisper
     restart: unless-stopped
     # Infra switch — see the ollama note above. `WHISPER_REPLICAS=0` in .env drops it entirely.
     deploy:
       replicas: ${WHISPER_REPLICAS:-1}
-    # Parses untrusted user media — same treatment as ollama below, with ONE exception:
-    # NO `read_only` here. Verified against the live image: faster-whisper-server is launched through
-    # `uv run`, which rewrites its own virtualenv (`/root/faster-whisper-server/.venv/...`) on every
-    # start — a read-only rootfs makes it crash-loop with "Read-only file system (os error 30)".
-    # Seeding a named volume over the venv would "fix" it while silently pinning the OLD venv across
-    # image upgrades, which is worse. Everything else below still applies.
+    # Parses untrusted user media: the same treatment as ollama. Measured 2026-12-02: uid 65532 serves
+    # transcriptions offline on a read-only root from the model volume.
+    user: "65532:65532"
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    read_only: true
     tmpfs:
       - /tmp:size=256m
     # Measured: a 3 s clip through faster-whisper `small` peaked at ~1.4 GB RSS, ~4 cores, 42 threads.
@@ -292,12 +390,19 @@
     mem_limit: ${WHISPER_MEM_LIMIT:-4g}
     pids_limit: ${WHISPER_PIDS_LIMIT:-1024}
     cpus: ${WHISPER_CPUS:-2.0}
-    # NOTE: no WHISPER_MODEL here on purpose. Ythril sends the model with every request
-    # (`mediaEmbedding.stt.model`, default `base`) and faster-whisper-server downloads it on first use,
-    # so a compose-level default would be dead config — the image's own knob is WHISPER__MODEL
-    # (double underscore, pydantic nested settings), which the single-underscore spelling never set.
+    # Ythril sends the model with every request (`mediaEmbedding.stt.model`, default `base`); the model must
+    # already be on the volume, because this container has no internet. A missing one answers a bare
+    # 500, which Ythril's error and pipeline status turn into the WHISPER_PULL_MODELS hint.
+    environment:
+      HF_HUB_OFFLINE: "1"
+      # The Gradio demo UI writes into the working directory, which a read-only root refuses; Ythril
+      # calls only the transcription API.
+      ENABLE_UI: "false"
     volumes:
-      - ythril-whisper-cache:/root/.cache
+      - ythril-whisper-models:/cache:ro
+    depends_on:
+      whisper-models:
+        condition: service_completed_successfully
     healthcheck:
       # faster-whisper-server is python-based; use the bundled interpreter rather
       # than relying on curl/wget being present in the slim base image. The image
@@ -308,7 +413,7 @@
       retries: 3
       start_period: 30s
     networks:
-      - ythril-media     # deliberately NOT on ythril-db
+      - ythril-models    # internal: ythril only. No database, no internet
 
   # ── Document-conversion sidecar (PDF / DOCX / EPUB → Markdown) ─────────────
   # Bundles the `unstructured-api` server (C2). Without it, `docker compose up`
@@ -353,6 +458,9 @@
     # Parses untrusted user documents (OCR) — the highest-risk parser in the stack, so it gets the same
     # treatment as doc-render below. It has no volume: everything it writes is per-request scratch, which
     # is what the /tmp tmpfs is for (hi_res OCR spills page images there).
+    # The image already runs as this user (its config: User notebook-user, read 2026-12-02 on both
+    # architectures); stating it here lets the hardening check see it and keeps a future image honest.
+    user: notebook-user
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -510,7 +618,10 @@ volumes:
   ythril-mongo-logs:
   ythril-mongot-data:
   ythril-ollama-models:
+  # The speech-model cache of installs before 6.6 (written by a root container). Only whisper-models reads it,
+  # read-only, to carry its models over; it can be removed once the upgrade has run.
   ythril-whisper-cache:
+  ythril-whisper-models:
 
 # The volumes that hold only what is fetched again (model weights, a model cache) or only logs. A Docker wipe
 # (scripts/owner-instance.ps1) deletes a running instance's named volume only when it is named here, and
@@ -522,6 +633,7 @@ x-ythril:
     - ythril-whisper-cache
     - ythril-mongo-logs
     - ythril-mongot-data
+    - ythril-whisper-models
 
 networks:
   # SECURITY: the database and the media sidecars are deliberately on SEPARATE networks.
@@ -533,8 +645,8 @@ networks:
   # If a media sidecar could reach port 27017, a parser exploit in it would mean
   # unauthenticated read/write of every space in the brain, invisible to the audit log.
   #
-  # `ythril` is the only service on both networks, so it can talk to mongo AND to the
-  # sidecars, while the sidecars cannot resolve or reach mongo at all. This mirrors what
+  # `ythril` is the only service on the database network and the sidecar networks, so it can
+  # talk to mongo AND to the sidecars, while the sidecars cannot resolve or reach mongo at all. This mirrors what
   # the Kubernetes deployment already enforces via NetworkPolicy egress rules
   # (kubernetes/manifests/media-netpol.yaml) — Compose was the gap.
   ythril-db:
@@ -544,9 +656,15 @@ networks:
     internal: true
   ythril-media:
     driver: bridge
-    # NOT internal: ythril reaches external embedding/LLM endpoints through this network,
-    # and ollama/whisper download their models from the internet.
+    # NOT internal: ythril reaches external embedding/LLM endpoints through this network, and the
+    # one-shot ollama-models and whisper-models services download the models through it. No sidecar
+    # that parses user media is on it.
     internal: false
+  ythril-models:
+    driver: bridge
+    # The media sidecars (ollama, whisper) at run time: they parse untrusted media, so they reach
+    # nothing but ythril, neither the database nor the internet. Their models are already on disk.
+    internal: true
   ythril-convert:
     driver: bridge
     # The document-conversion sidecar parses untrusted PDF/DOCX/EPUB and needs neither

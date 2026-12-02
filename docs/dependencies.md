@@ -266,9 +266,11 @@ bridge network (`ythril-db`). Ythril connects to it over TCP at `mongodb://ythri
 >
 > The media sidecars (`ollama`, `whisper`) exist to parse **untrusted user-supplied media**
 > and are the highest-risk attack surface in the deployment, so they live on a *separate*
-> network (`ythril-media`) and **cannot reach the database at all**. Only the `ythril`
-> container bridges the two. `ythril-db` is marked `internal: true`, so the database also has
-> no outbound internet access. This mirrors what the Kubernetes deployment enforces via
+> internal network (`ythril-models`, no internet either) and **cannot reach the database at
+> all**. Only the `ythril` container bridges the networks. `ythril-db` is marked `internal: true`,
+> so the database also has no outbound internet access. The sidecars' models are fetched by
+> one-shot services (`ollama-models`, `whisper-models`) on the outbound `ythril-media` network,
+> which exit before the sidecars start and never touch user media. This mirrors what the Kubernetes deployment enforces via
 > `NetworkPolicy` (`kubernetes/manifests/media-netpol.yaml`).
 >
 > If you add a service that needs the database, put it on `ythril-db` deliberately — and
@@ -420,19 +422,21 @@ network. They are documented here because runtime infrastructure must be listed 
 
 | Image | Role | License |
 |---|---|---|
-| `ollama/ollama` | Vision model host — captions uploaded images (default `moondream`) for the media pipeline. | MIT (the Ollama runtime). Models are pulled separately; the default `moondream` is Apache 2.0. |
-| `fedirz/faster-whisper-server` | Speech-to-text — transcribes uploaded/segmented audio via an OpenAI-compatible endpoint. | MIT (the server). Whisper models are pulled separately and are Apache 2.0. |
+| `ollama/ollama` | Vision model host — captions uploaded images (default `moondream`) for the media pipeline. | MIT (the Ollama runtime). Models are fetched separately by the `ollama-models` service; the default `moondream` is Apache 2.0. |
+| `fedirz/faster-whisper-server` | Speech-to-text — transcribes uploaded/segmented audio via an OpenAI-compatible endpoint. Compose uses it as the pinned base of `ythril-whisper` (next row); Kubernetes runs it directly. | MIT (the server). Whisper models are fetched separately; they are the Systran `faster-whisper-*` conversions, published under MIT, of OpenAI's Apache 2.0 Whisper weights (see `NOTICE`). |
+| `ythril-whisper` (first-party, built from `sidecars/whisper`) | The image `whisper` and `whisper-models` run in Compose: the pinned `faster-whisper-server` image, changed only so it runs as a non-root user on a read-only root and offline. It bakes in no model. | MIT, as the upstream image it derives from; adds no package. See `sidecars/whisper/LICENSES.md`. |
 | `unstructured-io/unstructured-api` | Server-side PDF / DOCX / EPUB conversion (`hi_res` OCR + layout detection, table and embedded-image extraction). | Apache 2.0. |
 | `ythril-doc-render` (first-party, built from `sidecars/doc-render`) | Renders PDF pages to PNG images for the F11 VLM document-extraction path (`documentProcessing.mode` `vlm`/`auto`/`max`). | Apache-2.0. Wraps **PDFium** via `pypdfium2` (Apache-2.0 / BSD-3-Clause) + Pillow (HPND) — all permissive. Deliberately **not** PyMuPDF (AGPL-3.0). See `sidecars/doc-render/LICENSES.md`. |
 | `ythril-doc-office` (first-party, built from `sidecars/doc-office`) — **optional** | Renders **office** docs (DOCX/EPUB/…) to PNG images for the same VLM path: LibreOffice converts to PDF, then PDFium rasterizes. Opt-in via the compose `office` profile. | LibreOffice is **MPL-2.0 / LGPL-3.0** (not AGPL), invoked as a **separate process** (not linked); PDFium/Pillow permissive. See `sidecars/doc-office/LICENSES.md`. |
 | `ythril-doc-nlp` (first-party, built from `sidecars/doc-nlp`) | Finds the candidate mentions the conversation extractor (`F-31`) builds entities from: spaCy's `en_core_web_trf` named entities and noun phrases. Bundled; `DOC_NLP_REPLICAS=0` leaves it out. | MIT (spaCy, the model, RoBERTa-base, spacy-transformers), Apache-2.0 (Transformers), BSD-3-Clause (PyTorch CPU). See `sidecars/doc-nlp/LICENSES.md`. |
 
 **Where they are referenced.** `ollama`, `whisper`, `unstructured`, and `doc-render` are all services in
-`docker-compose.yml`. `ollama`/`whisper` also have matching Kubernetes manifests
+`docker-compose.yml`, as are the one-shot model fetchers `ollama-models` and `whisper-models`. `ollama`/`whisper` also have matching Kubernetes manifests
 (`kubernetes/manifests/{ollama,whisper}-deploy.yaml`); the `unstructured-api` sidecar is
 in `kubernetes/manifests/ythril-deployment.yaml`, pod-local. `ollama`/`whisper` form the
 media-embedding stack; `unstructured` is the bundled document-conversion sidecar, and `doc-render`
-is the first-party page-render sidecar built locally from `sidecars/doc-render` (not pulled).
+is the first-party page-render sidecar built locally from `sidecars/doc-render` (not pulled). `whisper` is built locally
+too, from `sidecars/whisper` (only its pinned upstream base image is pulled).
 
 > **Why not `unstructured-api-full`?** The `-full` variant (extra Tesseract language packs +
 > LibreOffice) was made private on quay.io and now returns `401 UNAUTHORIZED` on an anonymous
@@ -489,7 +493,7 @@ the database's `volumes` keeps all five paths writable.
 
 Every one of these sidecars exists to parse **untrusted user-supplied input** — uploaded images, audio,
 PDFs — which makes them the highest-risk processes in the deployment. They are therefore confined the
-same way in Compose and in Kubernetes:
+same way in Compose and in Kubernetes, except for the points listed under the table that only Compose has:
 
 | Control | Compose | Kubernetes |
 |---|---|---|
@@ -498,10 +502,17 @@ same way in Compose and in Kubernetes:
 | Read-only root filesystem | `read_only: true` + a `/tmp` tmpfs | `readOnlyRootFilesystem: true` + an `emptyDir` |
 | Memory / CPU ceiling | `mem_limit` / `cpus` | `resources.limits.memory` / `.cpu` |
 | Process (thread) ceiling | `pids_limit` | pod-level (`podPidsLimit` on the kubelet) |
-| Network isolation | separate bridge networks (`ythril-media`, internal `ythril-convert`) | `media-netpol.yaml` egress rules |
+| Network isolation | separate bridge networks: internal `ythril-models` for `ollama` and `whisper`, internal `ythril-convert`; outbound `ythril-media` only for `ythril` and the one-shot model fetchers | `media-netpol.yaml` egress rules |
 
-Writes are confined to the named volume each service already owns (`/root/.ollama`, `/root/.cache`) plus
-a per-container tmpfs at `/tmp`; nothing else on the root filesystem is writable.
+In Compose, `ollama` and `whisper` write nothing but a per-container tmpfs at `/tmp`: each runs as uid 65532 and reads its
+models from the named volume `ythril-ollama-models` or `ythril-whisper-models`, mounted read-only at `/models` or `/cache`, with
+no internet. The one-shot services `ollama-models` and `whisper-models` fill those volumes before the sidecars start. They are on
+the outbound `ythril-media` network, never on the database network, they read the model registry and never user media, and they
+exit when the download ends (`ollama-models` runs as root so that it can write into a volume a pre-6.6 install filled as root).
+A model missing from the volume is not downloaded at the moment of a request: add it to `OLLAMA_PULL_MODELS` or
+`WHISPER_PULL_MODELS` and run `docker compose up ollama-models` (or `whisper-models`), as described below.
+The Kubernetes manifests work differently: the pods keep a writable model volume, the Ollama model is pulled inside the pod
+(`kubectl exec -n ythril deploy/ollama -- ollama pull moondream`), and `whisper` downloads a model on first use.
 
 Two of them need help to keep writing only inside the tmpfs. `unstructured` gets `NUMBA_CACHE_DIR` and
 `MPLCONFIGDIR` pointed at `/tmp` (numba otherwise caches a compiled function *next to* the installed
@@ -511,11 +522,11 @@ hub to resolve them before reading its own cache, which cannot work on the inter
 `ythril-convert` network. Do **not** set `HOME` or `XDG_CACHE_HOME` on that service — they are what locate
 the baked model cache.
 
-**One documented exception:** `whisper` runs *without* `read_only`. The `faster-whisper-server` image
-starts through `uv run`, which rewrites its own virtualenv on every launch, so a read-only root filesystem
-crash-loops it (`Read-only file system (os error 30)`); the same image also cannot run as a non-root user,
-because that virtualenv lives under a root-owned path. Every other control above still applies to it. The
-Kubernetes manifest carries the same exception for the same reason.
+**One documented exception, Kubernetes only:** the `whisper` pod runs *without* `readOnlyRootFilesystem` and as root. The
+upstream `faster-whisper-server` image starts through `uv run`, which rewrites its own virtualenv on every launch, so a read-only
+root filesystem crash-loops it (`Read-only file system (os error 30)`), and that virtualenv lives under a root-owned path. In Compose
+the exception is gone: `whisper` runs the image built from `sidecars/whisper`, which makes that path readable and starts the server
+from the virtualenv directly, so it runs as uid 65532 on a read-only root, like `ollama`.
 
 **The ceilings are sized from measurement, not guesswork** — on a 16-core host, a moondream vision
 caption peaked at ~2.4 GB RSS / ~8 cores / 43 threads, and a short clip through faster-whisper `small`
@@ -533,6 +544,29 @@ OLLAMA_REPLICAS=0         # no image captioning
 DOC_NLP_REPLICAS=0        # no conversation extraction (its candidate mentions)
 WHISPER_REPLICAS=0        # no audio transcription
 ```
+
+`OLLAMA_REPLICAS=0` and `WHISPER_REPLICAS=0` also drop that sidecar's model fetch (`ollama-models`, `whisper-models`);
+`--scale ollama=0` does not.
+
+**Models of the media sidecars.** `ollama` and `whisper` have no internet, so their models are fetched before they start, by the
+one-shot services `ollama-models` and `whisper-models`: the first `docker compose up` waits for the download (moondream is 1.7 GB).
+The lists are set in `.env`, separated by spaces or commas; Ythril asks for `moondream` and `base` unless Settings name other models:
+
+```bash
+OLLAMA_PULL_MODELS=moondream   # Ollama model names to fetch (default moondream)
+WHISPER_PULL_MODELS=base       # Whisper sizes (base, small, large-v3) or Hugging Face repo ids (default base)
+MODEL_PULL_TIMEOUT=1800        # most seconds one model download may take (default 1800)
+MODEL_PULL_MEM_LIMIT=1g        # ceilings of the two fetch services (default 1g)
+MODEL_PULL_PIDS_LIMIT=512      # default 512
+MODEL_PULL_CPUS=1.0            # default 1.0
+```
+
+To add a model, add its name to the list and run `docker compose up ollama-models` (or `whisper-models`); `docker exec ythril-ollama
+ollama pull` does not work, because that container is offline and its volume is read-only. A fetch that fails prints a `WARN:` line in
+the service's log (`docker compose logs ollama-models`) and the sidecar starts with the models it has; Ythril's own error and pipeline
+status name the list and the command when a bundled sidecar lacks a model. On an upgrade from before 6.6, `whisper-models` copies the models
+of the old `ythril-whisper-cache` volume into the new `ythril-whisper-models` volume; once that has run, the old volume can be removed
+with `docker volume rm <project>_ythril-whisper-cache`.
 
 If you run a larger model (a 13B vision model, a `large-v3` transcription model) or OCR very large
 scans, raise the relevant ceiling in `.env` rather than editing `docker-compose.yml`:
