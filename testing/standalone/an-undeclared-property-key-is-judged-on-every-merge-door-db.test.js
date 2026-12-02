@@ -155,7 +155,7 @@ const DRIVERS = {
     return { status: r.status, text: r.text, body: r.body };
   },
   /** POST /api/duplicates/:id/merge: the candidate the scanner would have recorded. */
-  'server/src/api/duplicates.ts': async (space, hub) => {
+  'server/src/review/duplicate-acts.ts': async (space, hub) => {
     const [aId, bId] = [hub.survivorId, hub.absorbedId].sort();
     const _id = `entity:${aId}:${bId}`;
     const seqOf = (id) => (id === hub.survivorId ? 1 : 2);

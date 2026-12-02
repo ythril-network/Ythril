@@ -1,0 +1,505 @@
+/**
+ * The conflict queue's acts (Q-364, Q-86): list, read, resolve, bulk-resolve, and the link violations' list and dismissals. The REST router
+ * (`api/conflicts.ts`) and the MCP tools translate them; every parameter, cap, refusal and right is decided here (`review-answer.ts`).
+ *
+ * These acts take no space in their path: they walk every space the token can reach, so the space list each one walks IS its enforcement
+ * point (`auth/reachable-spaces.ts`). Every walk names its area and rung at the call, and none has a default (`Q-304`). A resolution
+ * deletes, moves and places files and re-applies a file's metadata, so it also needs `files: write` in the conflict's space, asked in the
+ * lookup (`findWhereTokenMayActOn`): a token without it is answered as for a conflict it cannot see.
+ */
+import path from 'path';
+import { z } from 'zod';
+import { spacesWhereTokenMay, holdsRungOnEvery, mayReadArea } from '../auth/reachable-spaces.js';
+import { findWhereTokenMay, findWhereTokenMayActOn, spacesWhereTokenMayActOn, findInSpaces } from '../auth/find-where-token-may.js';
+import { col, asFilter } from '../db/mongo.js';
+import { fileKeyOf, resolveSafePathChecked } from '../files/sandbox.js';
+import { deleteStoredIfPresent, lstatIfPresent, moveStored } from '../files/stored-bytes.js';
+import { placeIfFree } from '../files/files.js';
+import { admitSpaceWrite } from '../spaces/space-write-gate.js';
+import { assertDestinationReachable, assertNothingStandsAt, fsRefusalOf } from '../files/destination.js';
+import { answerFileActFailure } from '../files/act-failure-answer.js';
+import { mkdirPrivate } from '../util/fs-modes.js';
+import { isInstanceLocalFile } from '../sync/file-conflict.js';
+import { storeFailureAnswer } from '../brain/store-failure.js';
+import { toDocId } from '../util/paths.js';
+import type { ConflictDoc, LinkViolationDoc, MetadataConflictDoc, AnyConflictDoc } from '../config/types.js';
+import { getFileMeta, updateFileMeta } from '../files/file-meta.js';
+import { readStoredById } from '../db/read-by-id.js';
+import { NOT_A_FLAGGED_ROW } from '../files/live-file-row.js';
+import type { TokenRights } from '../config/rights-shape.js';
+import { spaceCollection } from '../db/space-collection.js';
+import { MAX_CONFLICT_IDS, MAX_PEER_PATH_LENGTH, tooManyError } from '../util/request-bounds.js';
+import { parseStrictLimit } from '../util/strict-limit.js';
+import { RequestRefusal } from '../util/errors.js';
+import { peerText, NAME_QUOTED } from '../util/log.js';
+import { answerForCaught } from '../util/answer-for-caught.js';
+import { type ReviewCaller, type ReviewAnswer, MAX_REVIEW_ID_LENGTH, firstIssue } from './review-answer.js';
+
+export const VALID_ACTIONS = ['keep-local', 'keep-incoming', 'keep-both', 'save-to-space'] as const;
+type ResolveAction = typeof VALID_ACTIONS[number];
+
+/** What a resolution did: it did its action and closed the record, or there was no copy to place and it closed the record having touched no file. */
+type Resolution = 'resolved' | 'nothing-to-place';
+
+/** The door's not-found sentence: an unknown id and an id the token may not resolve answer alike. */
+const NOT_FOUND = 'Conflict not found';
+
+/**
+ * Place the incoming copy at a path the CALLER chose (`rename`) or at the conflict's own path in another space (save-to-space), and never
+ * replace what stands there: the one sequence of questions `keep-both` with a rename and `save-to-space` share, so neither can leave one out.
+ *
+ * ## What it prevents
+ *
+ * Both placed the copy with a rename, which replaces: a rename onto a file, a folder or a file's record destroyed it, and a replicated
+ * file's loss travels to every instance; in another space the same, for a token that held only the data-quality area there (Q-466).
+ *
+ * ## The order, and why
+ *
+ *  1. the destination through the sandbox's CHECKED resolve (a lexical one follows a link on the way out of the space);
+ *  2. a path this instance keeps for itself (`isInstanceLocalFile`) is refused when the CALLER named it: a conversion's output tree, a
+ *     retired per-type schema file, a conflict copy's own name. The default destination of a save (the copy's own name) is not the caller's choice;
+ *  3. a file standing where a directory is needed (`assertDestinationReachable`: `409 path_blocked`, not the `500` a rename gave);
+ *  4. NOTHING TO PLACE (the destination is the copy's own path, or the copy is gone: a retry after a placement whose record delete
+ *     failed) closes the record and moves nothing. It comes before the next question, because the placement of an earlier attempt is
+ *     standing at the destination and must not be refused against itself;
+ *  5. nothing stands at the destination (`assertNothingStandsAt`), except this copy's own half-made link, which the placing finishes;
+ *  6. the placing, which asks again under the locks (`placeIfFree`).
+ */
+async function placeIncomingCopy(
+  srcAbs: string, spaceId: string, dstSpaceId: string, dstPath: string, { callerChose }: { callerChose: boolean },
+): Promise<Resolution> {
+  // One counted write unit from its check, in the DESTINATION's space (`admitSpaceWrite`): a deletion or wipe of that space registered while
+  // the questions below are asked waits for the placing instead of deleting under it.
+  return admitSpaceWrite(dstSpaceId, 'files', async () => {
+    const dstAbs = await resolveSafePathChecked(dstSpaceId, dstPath);
+    if (dstSpaceId === spaceId && dstAbs === srcAbs) return 'nothing-to-place';
+    if (callerChose && isInstanceLocalFile(fileKeyOf(dstSpaceId, dstPath).key)) {
+      throw new RequestRefusal(`'${toDocId(dstPath)}' is a path this instance keeps for itself (a conversion's output, a conflict copy or a retired per-type schema file), and a resolution does not place a file there.`);
+    }
+    await assertDestinationReachable(dstSpaceId, dstPath);
+    if (await lstatIfPresent(srcAbs) === null) return 'nothing-to-place';
+    await assertNothingStandsAt(dstSpaceId, dstPath, { placing: srcAbs });
+    // `begun`: the conflict record being open IS the evidence that a hard link of the copy at the destination is this placing's own.
+    await placeIfFree(srcAbs, dstAbs, toDocId(dstPath), { begun: true, act: 'resolution' });
+    return 'resolved' as const;
+  });
+}
+
+/**
+ * A resolution a conflict of this kind does not take: a METADATA conflict (Q-426) has no copy of the file, so there is nothing to keep beside the file
+ * or to save to a space. Answered `400` with its `code`, on the single route and in a bulk item alike.
+ */
+export class NotAFileCopy extends RequestRefusal {
+  readonly code = 'not_a_file_copy';
+  constructor(action: string) {
+    super(`'${action}' is not a resolution of a metadata conflict: there is no copy of the file to place. Use keep-local or keep-incoming.`);
+  }
+}
+
+/**
+ * Resolve a METADATA conflict (Q-426): the metadata a peer's copy displaced at an equal version, kept here for this instance's user.
+ *
+ *  - `keep-local` applies what was displaced again, as an ordinary local edit of the file's metadata (`updateFileMeta`, the writer every edit goes through), so
+ *    it takes a new seq here, which other instances receive as any edit. Every field the table shows is put back (`markers` carries the two the edit doors do not take);
+ *    one that cannot be put back is a `400` naming it. The conflict closes only once the edit is made.
+ *  - `keep-incoming` accepts the row that stands: the conflict closes and no row is touched.
+ *
+ * The file may be gone by now (deleted, or moved): `keep-local` then has nothing to apply to and says so, and `keep-incoming` still closes the record.
+ */
+async function resolveMetadataConflict(doc: MetadataConflictDoc, spaceId: string, action: ResolveAction): Promise<Resolution> {
+  if (action !== 'keep-local' && action !== 'keep-incoming') throw new NotAFileCopy(action);
+  if (action === 'keep-local') {
+    const current = await getFileMeta(spaceId, doc.originalPath);
+    if (!current) throw new RequestRefusal(`'${doc.originalPath}' has no metadata record any more, so there is nothing to apply the kept metadata to. Use keep-incoming to dismiss it.`);
+    const l = doc.losing;
+    const deleteFields: string[] = [];
+    if (l.description === undefined && current.description !== undefined) deleteFields.push('description');
+    // A key the kept properties lack is removed: the kept metadata is applied as it was, not merged into what stands. A key with a dot cannot be named by a
+    // path, so it cannot be removed: the action says so, naming it, and closes nothing (a 200 would tell the user the kept metadata stands when it does not).
+    const unremovable: string[] = [];
+    for (const k of Object.keys(current.properties ?? {})) {
+      if (l.properties?.[k] !== undefined) continue;
+      if (k.includes('.')) unremovable.push(`properties.${k}`); else deleteFields.push(`properties.${k}`);
+    }
+    if (unremovable.length > 0) throw new RequestRefusal(`'${doc.originalPath}' holds ${unremovable.map(k => `'${k}'`).join(', ')}, which the kept metadata lacks and which cannot be removed (its name holds a dot), so the kept metadata cannot be applied as it was. Use keep-incoming to dismiss it.`);
+    await updateFileMeta(spaceId, doc.originalPath, {
+      ...(l.description !== undefined ? { description: l.description } : {}),
+      tags: l.tags ?? [],
+      ...(l.properties !== undefined ? { properties: l.properties } : {}),
+      // Every field the conflict's table shows is applied: the two markers beside the three the edit doors take.
+      markers: {
+        ...(l.descriptionSource !== undefined ? { descriptionSource: l.descriptionSource } : {}),
+        ...(l.suppressEmbeddings !== undefined ? { suppressEmbeddings: l.suppressEmbeddings } : {}),
+      },
+    }, deleteFields);
+  }
+  await col<AnyConflictDoc>(spaceCollection(spaceId, 'conflicts')).deleteOne(asFilter<AnyConflictDoc>({ _id: doc._id }));
+  return 'resolved';
+}
+
+/**
+ * What conflicts are listed and read as: each kind's own fields, and the `kind` both carry. A METADATA conflict also carries `current`, the authored metadata
+ * of the row that stands now (read once for the page, from the file rows by id), because what it asks of a reader is a choice between two versions and a reader
+ * cannot choose between one. A file that is gone has no `current`; nor does a token that may not read the space's files (M5): `current` is a file's
+ * metadata, another area's content, and the queue is read at `dataQuality`.
+ */
+async function conflictViews(rights: TokenRights | undefined, spaceId: string, docs: readonly AnyConflictDoc[]): Promise<Array<Record<string, unknown>>> {
+  const showCurrent = mayReadArea(rights, spaceId, 'files');
+  const ids = showCurrent ? docs.filter((c): c is MetadataConflictDoc => c.kind === 'metadata').map(c => c.originalPath) : [];
+  const rows = ids.length === 0 ? new Map<string, Record<string, unknown>>()
+    : await readStoredById<Record<string, unknown>>(spaceCollection(spaceId, 'files'), ids, { description: 1, descriptionSource: 1, tags: 1, properties: 1, suppressEmbeddings: 1 }, { filter: NOT_A_FLAGGED_ROW });
+  return docs.map((c) => {
+    const common = { id: c._id, spaceId: c.spaceId, originalPath: c.originalPath, peerInstanceId: c.peerInstanceId, peerInstanceLabel: c.peerInstanceLabel, detectedAt: c.detectedAt };
+    if (c.kind !== 'metadata') return { ...common, kind: 'copy', conflictPath: c.conflictPath };
+    const { _id: _omit, ...current } = rows.get(c.originalPath) ?? {};
+    return { ...common, kind: 'metadata', losing: c.losing, seq: c.seq, ...(rows.has(c.originalPath) ? { current } : {}) };
+  });
+}
+
+/**
+ * Perform the file operations for a given resolve action, then delete the conflict record.
+ *
+ * Every path of the conflict (the copy's and the original's) and every destination goes through the sandbox's CHECKED resolve before it
+ * is touched, whichever action runs: a conflict record's paths come from a peer, and a link on the way out of the space must not be
+ * followed by a delete or a move. `keep-incoming` is the one action that REPLACES (the local file, which is its purpose); every other
+ * placement refuses an occupied destination.
+ */
+async function executeResolve(
+  doc: AnyConflictDoc,
+  spaceId: string,
+  action: ResolveAction,
+  rename?: string,
+  targetSpaceId?: string,
+): Promise<Resolution> {
+  if (doc.kind === 'metadata') return resolveMetadataConflict(doc, spaceId, action);
+  const srcAbs = await resolveSafePathChecked(spaceId, doc.conflictPath);
+  let outcome: Resolution = 'resolved';
+  switch (action) {
+    case 'keep-local': {
+      // Delete the conflict copy, keep the original
+      // Already gone is fine.
+      await deleteStoredIfPresent(srcAbs);
+      break;
+    }
+    case 'keep-incoming': {
+      // Replace the original with the conflict copy, then delete the conflict copy
+      // A write of the tree like the placings below, so it is one counted unit from its own check (`admitSpaceWrite`).
+      outcome = await admitSpaceWrite(spaceId, 'files', async () => {
+        const dstAbs = await resolveSafePathChecked(spaceId, doc.originalPath);
+        if (dstAbs === srcAbs || await lstatIfPresent(srcAbs) === null) return 'nothing-to-place' as const;
+        await mkdirPrivate(path.dirname(dstAbs)).catch((err: unknown) => { throw fsRefusalOf(err, [doc.originalPath], 'move'); });
+        // A move, under both paths' locks: the stored bytes (ciphertext or not) are valid wherever they land (F-43).
+        await moveStored(srcAbs, dstAbs).catch((err: unknown) => { throw fsRefusalOf(err, [doc.originalPath], 'move'); });
+        return 'resolved' as const;
+      });
+      break;
+    }
+    case 'keep-both': {
+      // Keep both files. If rename is provided, rename the conflict copy.
+      // Without rename, both files stay as-is — nothing to do.
+      if (rename) outcome = await placeIncomingCopy(srcAbs, spaceId, spaceId, rename, { callerChose: true });
+      break;
+    }
+    case 'save-to-space': {
+      // The move IS the save: the copy leaves this space for the target, then the conflict record is deleted.
+      outcome = await placeIncomingCopy(srcAbs, spaceId, targetSpaceId!, rename || doc.conflictPath, { callerChose: !!rename });
+      break;
+    }
+  }
+
+  // Remove the conflict record
+  await col<ConflictDoc>(spaceCollection(spaceId, 'conflicts'))
+    .deleteOne(asFilter<ConflictDoc>({ _id: doc._id }));
+  return outcome;
+}
+
+/** The body a resolution answers `200` with: `resolved` is present only when there was nothing to place. */
+const resolvedBody = (outcome: Resolution): { status: 'resolved'; resolved?: 'nothing-to-place' } =>
+  outcome === 'nothing-to-place' ? { status: 'resolved', resolved: 'nothing-to-place' } : { status: 'resolved' };
+
+const ACTION_SENTENCE = `action must be one of: ${VALID_ACTIONS.join(', ')}`;
+/** A string a caller chooses a destination by: `null` and absent are no value, an empty rename is no rename (as it always was). */
+const chosen = (name: string, max: number) => z.string({ error: `${name} must be a string` }).max(max, { error: `${name} may be at most ${max} characters` }).nullish();
+
+/**
+ * The resolution's choice, shared by the single and the bulk act: the action, the two strings a caller chooses a destination by, and the
+ * target a save needs. `rename` and `targetSpaceId` are read as strings downstream (`path.resolve`, a space lookup): an array or an object
+ * reached them unchecked, and a rename of `['a.txt']` was the file `a.txt` by its `toString`.
+ */
+const RESOLUTION = {
+  action: z.enum(VALID_ACTIONS, { error: ACTION_SENTENCE }),
+  rename: chosen('rename', MAX_PEER_PATH_LENGTH),
+  targetSpaceId: chosen('targetSpaceId', MAX_REVIEW_ID_LENGTH),
+};
+const saveNeedsTarget = (v: { action: ResolveAction; targetSpaceId?: string | null }, ctx: z.RefinementCtx) => {
+  if (v.action === 'save-to-space' && !v.targetSpaceId) ctx.addIssue({ code: 'custom', message: 'targetSpaceId is required for save-to-space action', path: ['targetSpaceId'] });
+};
+
+/** The resolution's body as the single resolve takes it, without the id its path carries: what `resolveBodyError` reads. */
+const ResolutionBody = z.object(RESOLUTION).superRefine(saveNeedsTarget);
+
+/** Where a bulk item's failure is logged from: the route both doors' bulk act answers for. */
+const BULK_WHERE = 'POST /api/conflicts/bulk-resolve';
+
+/** `POST /api/conflicts/:id/resolve`'s parameters: what both doors validate by, and what the bounds gate reads. */
+export const ResolveConflictParams = z.object({
+  id: z.string().min(1).max(MAX_REVIEW_ID_LENGTH),
+  ...RESOLUTION,
+}).superRefine(saveNeedsTarget);
+
+/**
+ * `POST /api/conflicts/bulk-resolve`'s parameters (`Q-108`). `ids` is a COUNT of lookups, so it is bounded — at `MAX_CONFLICT_IDS`, the
+ * most the conflict listing shows, which is what a caller selects from.
+ */
+export const BulkResolveConflictsParams = z.object({
+  ids: z.array(z.string({ error: 'ids must contain non-empty strings' }).min(1, { error: 'ids must contain non-empty strings' })
+    .max(MAX_REVIEW_ID_LENGTH, { error: `each id may be at most ${MAX_REVIEW_ID_LENGTH} characters` }), { error: 'ids must be a non-empty array' })
+    .min(1, { error: 'ids must be a non-empty array' })
+    .superRefine((ids, ctx) => { if (ids.length > MAX_CONFLICT_IDS) ctx.addIssue({ code: 'custom', message: tooManyError('ids', ids.length, MAX_CONFLICT_IDS) }); }),
+  ...RESOLUTION,
+}).superRefine(saveNeedsTarget);
+
+/** Why a resolve's body cannot be served, or null: the schema's first sentence. One function for both doors, so neither takes what the other refuses. */
+export function resolveBodyError(body: unknown): string | null {
+  const parsed = ResolutionBody.safeParse(body ?? {});
+  return parsed.success ? null : firstIssue(parsed.error);
+}
+
+/** Why a bulk-resolve body cannot be served, or null. */
+export function bulkResolveBodyError(body: unknown): string | null {
+  const parsed = BulkResolveConflictsParams.safeParse(body ?? {});
+  return parsed.success ? null : firstIssue(parsed.error);
+}
+
+/**
+ * Whether the token may save a conflict's copy to `targetSpaceId`: `null` when it may, else the refusal. A save is a WRITE of a file in
+ * the target space, so it needs `files:write` THERE on top of the data-quality area that lets it resolve conflicts, and the target must
+ * be a concrete space (a proxy holds no files of its own). The SOURCE's `files:write` is asked in the lookup, as for every action.
+ *
+ * The rights are asked BEFORE the target is looked at, so a token that may not write there is refused identically whatever the target
+ * holds and cannot use a resolution to learn what is in a space it may not write in. `spaces` is the set the token may resolve
+ * conflicts in at the queue's rung (`spacesWhereTokenMay`).
+ */
+function saveTargetRefusal(
+  rights: TokenRights | undefined, spaces: readonly string[], targetSpaceId: string,
+): ReviewAnswer | null {
+  if (!spaces.includes(targetSpaceId)) return { status: 403, body: { error: 'Token does not have access to target space' } };
+  if (!holdsRungOnEvery(rights, [targetSpaceId], 'files', 'write')) {
+    return { status: 403, body: { error: 'Token does not have write access to files in the target space' } };
+  }
+  return null;
+}
+
+/** One conflict a bulk resolution could not resolve: the id, our sentence, and, for a file act's refusal, its code, status and path. */
+interface FailedResolution { id: string; error: string; code?: string; status?: number; path?: string }
+
+/**
+ * A bulk resolution's failure for one id, in the file act's one answer (`fileActAnswer`), never `err.message`, which for a file-system
+ * failure names the server's absolute data path. A failure that is not one of the file acts' is the store's answer when it is the
+ * store's, a `400` for a path outside the space, and otherwise the file-system-fault sentence (its code, no path); the cause is logged.
+ */
+function failedResolution(id: string, err: unknown, where: string): FailedResolution {
+  const act = answerFileActFailure(err, where);
+  if (act) {
+    return { id, error: act.body.error, code: act.body.code, status: act.status, ...(act.body.path !== undefined ? { path: act.body.path } : {}) };
+  }
+  if (err instanceof RequestRefusal) return { id, error: err.message, status: 400, ...(err instanceof NotAFileCopy ? { code: err.code } : {}) };
+  const store = storeFailureAnswer(err, where);
+  if (store) return { id, error: store.body.error, status: store.status };
+  // Whatever is left is a fault, said by what it is (`answerForCaught`): a file-system failure is `file_system_fault`, a socket failure
+  // `502`, and a `TypeError` of ours is `internal` and no longer counted as a file-system fault.
+  const fault = answerForCaught(err, where, { refusals: false });
+  return { id, error: fault.body.error, ...(fault.body.code !== undefined ? { code: fault.body.code } : {}), status: fault.status };
+}
+
+// Bounds for the cross-space lists below. Without these the fan-in was up to 500·N docs materialised in memory for an N-space token, and
+// the client got a silently-capped array with no way to tell it was incomplete. We cap per space (fetch cap+1 to DETECT overflow) and bound
+// the total, and always report `truncated` + `returned` so the caller knows whether it saw everything.
+const PER_SPACE_CAP = 500;
+// The same number a bulk-resolve may name: a caller selects from what this listing shows.
+const MAX_TOTAL = MAX_CONFLICT_IDS;
+/** The deepest a link-violation page may start: each space is read to `skip` past it, so the skip is bounded like the page. */
+export const MAX_LINK_VIOLATION_SKIP = 10_000;
+
+/** The refusal for a named space the token cannot read the queue of: `403` on all three lists (M4), naming it as the caller sent it. */
+export const unreachableSpaceAnswer = (space: string): ReviewAnswer =>
+  ({ status: 403, body: { error: `Token does not have access to space '${peerText(space, { max: NAME_QUOTED })}'` } });
+
+/** `GET /api/conflicts`'s parameters. `limit` is read as sent (a query string's text), by `parseStrictLimit`. */
+export const ListConflictsParams = z.object({
+  spaceId: z.string().max(MAX_REVIEW_ID_LENGTH).optional(),
+  limit: z.unknown().optional(),
+});
+
+/** List the unresolved conflicts of every space the token may read the queue of, or of the one it names. */
+export async function listConflictsAct(caller: ReviewCaller, params: z.input<typeof ListConflictsParams>): Promise<ReviewAnswer> {
+  const parsed = ListConflictsParams.safeParse(params);
+  if (!parsed.success) return { status: 400, body: { error: firstIssue(parsed.error) } };
+  // `spaceId` narrows to one space, as 10-mfa-and-conflicts.md has always said.
+  const requested = parsed.data.spaceId || undefined;
+  const reachable = spacesWhereTokenMay(caller.rights, 'dataQuality', 'read');
+  if (requested && !reachable.includes(requested)) return unreachableSpaceAnswer(requested);
+  // `limit` sizes the page (0..MAX_TOTAL, MAX_TOTAL by default); 0 answers the total alone, with no rows and no views (Q-106, U3).
+  const limit = parseStrictLimit(parsed.data.limit, MAX_TOTAL, MAX_TOTAL, 0);
+  if (!limit.ok) return { status: 400, body: { error: limit.error } };
+  const pageMax = limit.limit;
+  const spaces = requested ? [requested] : reachable;
+  // The badge's number: every unresolved conflict of the spaces read, counted past the page, the spaces counted together.
+  const total = (await Promise.all(spaces.map(s => col(spaceCollection(s, 'conflicts')).countDocuments({})))).reduce((n, c) => n + c, 0);
+  const results: AnyConflictDoc[] = [];
+  let truncated = false;
+  const perSpace = Math.min(PER_SPACE_CAP, pageMax);
+  for (const spaceId of pageMax === 0 ? [] : spaces) {
+    const docs = await col<AnyConflictDoc>(spaceCollection(spaceId, 'conflicts'))
+      .find({})
+      .sort({ detectedAt: -1 })
+      .limit(perSpace + 1)
+      .toArray() as AnyConflictDoc[];
+    if (docs.length > perSpace) { truncated = true; docs.length = perSpace; }
+    results.push(...docs);
+    if (results.length >= MAX_TOTAL) { truncated = true; break; } // bound cross-space fact
+  }
+  results.sort((a, b) => b.detectedAt.localeCompare(a.detectedAt));
+  if (results.length > pageMax) { results.length = pageMax; truncated = true; }
+  if (results.length < total) truncated = true;
+  // The metadata conflicts' current rows are read once per space, for the page that is returned.
+  const bySpace = new Map<string, AnyConflictDoc[]>();
+  for (const c of results) (bySpace.get(c.spaceId) ?? bySpace.set(c.spaceId, []).get(c.spaceId)!).push(c);
+  const viewOf = new Map<string, Record<string, unknown>>();
+  for (const [spaceId, docs] of bySpace) for (const v of await conflictViews(caller.rights, spaceId, docs)) viewOf.set(String(v['id']), v);
+  return { status: 200, body: { conflicts: results.map(c => viewOf.get(c._id)!), returned: results.length, truncated, total } };
+}
+
+/** `GET /api/conflicts/:id`'s parameters. */
+export const GetConflictParams = z.object({ id: z.string().min(1).max(MAX_REVIEW_ID_LENGTH) });
+
+/** One conflict, where the token may read the queue. */
+export async function getConflictAct(caller: ReviewCaller, params: z.input<typeof GetConflictParams>): Promise<ReviewAnswer> {
+  const parsed = GetConflictParams.safeParse(params);
+  if (!parsed.success) return { status: 404, body: { error: NOT_FOUND } };
+  const found = await findWhereTokenMay<AnyConflictDoc>(caller.rights, 'dataQuality', 'read', 'conflicts', parsed.data.id);
+  if (!found) return { status: 404, body: { error: NOT_FOUND } };
+  return { status: 200, body: (await conflictViews(caller.rights, found.spaceId, [found.doc]))[0] };
+}
+
+/** A refusal of the request's own (a path outside the space, a metadata conflict asked for a copy's action): `400`, with its code. */
+const refusalAnswer = (err: RequestRefusal): ReviewAnswer =>
+  ({ status: 400, body: { error: err.message, ...(err instanceof NotAFileCopy ? { code: err.code } : {}) } });
+
+/**
+ * Resolve one conflict. Found only where the token holds `dataQuality: write` AND `files: write` (the lookup asks both): every action is
+ * a files write in the conflict's space, or closes one without the choice a files writer makes, so a token without it is answered `404`
+ * as for a conflict it cannot see. A save is also a write in the TARGET, asked of that space (`403`: the caller named it).
+ */
+export async function resolveConflictAct(caller: ReviewCaller, params: z.input<typeof ResolveConflictParams>): Promise<ReviewAnswer> {
+  // The action and the strings a destination is chosen by first: a malformed request says what is wrong with it before any 403.
+  const parsed = ResolveConflictParams.safeParse(params);
+  if (!parsed.success) return { status: 400, body: { error: firstIssue(parsed.error) } };
+  const { id, action } = parsed.data;
+  const rename = parsed.data.rename ?? undefined;
+  const targetSpaceId = parsed.data.targetSpaceId ?? undefined;
+  const found = await findWhereTokenMayActOn<AnyConflictDoc>(caller.rights, 'dataQuality', 'write', 'files', 'write', 'conflicts', id);
+  // Not asked of a METADATA conflict, which a save cannot take at all (`not_a_file_copy` below, whichever target is named): the answer
+  // depends on the conflict's kind and never on a space the resolution does not touch.
+  if (action === 'save-to-space' && found?.doc.kind !== 'metadata') {
+    const refusal = saveTargetRefusal(caller.rights, spacesWhereTokenMay(caller.rights, 'dataQuality', 'write'), targetSpaceId!);
+    if (refusal) return refusal;
+  }
+  if (!found) return { status: 404, body: { error: NOT_FOUND } };
+  try {
+    return { status: 200, body: resolvedBody(await executeResolve(found.doc, found.spaceId, action, rename, targetSpaceId)) };
+  } catch (err) {
+    // A path outside the space (or through a link out of it) is the request's: 400, as the file doors answer it. Anything else is thrown.
+    if (err instanceof RequestRefusal) return refusalAnswer(err);
+    throw err;
+  }
+}
+
+/**
+ * Resolve many conflicts with one action. The spaces the token may resolve in (`dataQuality: write` and `files: write`) are computed ONCE
+ * and each id is looked up in them: an id outside them is that id's `404` in `failed`, the same entry as an unknown id. A save's target is
+ * refused before any id, as one request.
+ */
+export async function bulkResolveConflictsAct(caller: ReviewCaller, params: z.input<typeof BulkResolveConflictsParams>): Promise<ReviewAnswer> {
+  const parsed = BulkResolveConflictsParams.safeParse(params);
+  if (!parsed.success) return { status: 400, body: { error: firstIssue(parsed.error) } };
+  const { ids, action } = parsed.data;
+  const rename = parsed.data.rename ?? undefined;
+  const targetSpaceId = parsed.data.targetSpaceId ?? undefined;
+  if (action === 'save-to-space') {
+    const refusal = saveTargetRefusal(caller.rights, spacesWhereTokenMay(caller.rights, 'dataQuality', 'write'), targetSpaceId!);
+    if (refusal) return refusal;
+  }
+  const spaces = spacesWhereTokenMayActOn(caller.rights, 'dataQuality', 'write', 'files', 'write');
+  let resolved = 0;
+  const failed: FailedResolution[] = [];
+  for (const id of ids) {
+    try {
+      const found = await findInSpaces<AnyConflictDoc>(spaces, 'conflicts', id);
+      if (!found) { failed.push({ id, error: NOT_FOUND, status: 404 }); continue; }
+      await executeResolve(found.doc, found.spaceId, action, rename, targetSpaceId);
+      resolved++;
+    } catch (err: unknown) {
+      failed.push(failedResolution(id, err, BULK_WHERE));
+    }
+  }
+  return { status: 200, body: { resolved, failed } };
+}
+
+// ── Link violations: sync-ingested documents that violate strict linkage. A row of this queue references a record by id and is the
+// queue's own: listing and dismissing it changes no other area, so these walk at `dataQuality` alone.
+
+/** `GET /api/conflicts/link-violations`'s parameters: `skip` pages past what a previous answer returned (M7). */
+export const ListLinkViolationsParams = z.object({
+  skip: z.number({ error: 'skip must be a whole number' }).int({ error: 'skip must be a whole number' }).min(0, { error: 'skip must be 0 or more' })
+    .max(MAX_LINK_VIOLATION_SKIP, { error: `skip may be at most ${MAX_LINK_VIOLATION_SKIP}` }).optional(),
+});
+
+/** Every link violation of the spaces the token may read the queue of, newest first, a page of at most `MAX_TOTAL` from `skip`. */
+export async function listLinkViolationsAct(caller: ReviewCaller, params: z.input<typeof ListLinkViolationsParams>): Promise<ReviewAnswer> {
+  const parsed = ListLinkViolationsParams.safeParse(params);
+  if (!parsed.success) return { status: 400, body: { error: firstIssue(parsed.error) } };
+  const skip = parsed.data.skip ?? 0;
+  const spaces = spacesWhereTokenMay(caller.rights, 'dataQuality', 'read');
+  const perSpace = PER_SPACE_CAP + skip;
+  const results: LinkViolationDoc[] = [];
+  let truncated = false;
+  for (const spaceId of spaces) {
+    const docs = await col<LinkViolationDoc>(spaceCollection(spaceId, 'linkViolations'))
+      .find({})
+      .sort({ detectedAt: -1 })
+      .limit(perSpace + 1)
+      .toArray() as LinkViolationDoc[];
+    if (docs.length > perSpace) { truncated = true; docs.length = perSpace; }
+    results.push(...docs);
+    if (results.length >= MAX_TOTAL + skip) { truncated = true; break; }
+  }
+  results.sort((a, b) => b.detectedAt.localeCompare(a.detectedAt));
+  const page = results.slice(skip, skip + MAX_TOTAL);
+  if (results.length > skip + page.length) truncated = true;
+  return { status: 200, body: { violations: page, returned: page.length, truncated } };
+}
+
+/** `DELETE /api/conflicts/link-violations/:id`'s parameters. */
+export const DeleteLinkViolationParams = z.object({ id: z.string().min(1).max(MAX_REVIEW_ID_LENGTH) });
+
+/** Dismiss one link violation, in the first space where the token may write the queue that holds it: `204`, or `404`. */
+export async function deleteLinkViolationAct(caller: ReviewCaller, params: z.input<typeof DeleteLinkViolationParams>): Promise<ReviewAnswer> {
+  const parsed = DeleteLinkViolationParams.safeParse(params);
+  if (!parsed.success) return { status: 404, body: { error: 'Link violation not found' } };
+  for (const spaceId of spacesWhereTokenMay(caller.rights, 'dataQuality', 'write')) {
+    const result = await col<LinkViolationDoc>(spaceCollection(spaceId, 'linkViolations'))
+      .deleteOne(asFilter<LinkViolationDoc>({ _id: parsed.data.id }));
+    if (result.deletedCount > 0) return { status: 204 };
+  }
+  return { status: 404, body: { error: 'Link violation not found' } };
+}
+
+/** Dismiss every link violation of the spaces the token may write the queue of. */
+export async function clearLinkViolationsAct(caller: ReviewCaller): Promise<ReviewAnswer> {
+  let dismissed = 0;
+  for (const spaceId of spacesWhereTokenMay(caller.rights, 'dataQuality', 'write')) {
+    dismissed += (await col<LinkViolationDoc>(spaceCollection(spaceId, 'linkViolations')).deleteMany({})).deletedCount;
+  }
+  return { status: 200, body: { dismissed } };
+}

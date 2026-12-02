@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 
 const DIST = '../../server/dist/';
 const writeValidation = await import(`${DIST}brain/write-validation.js`);
-const { linkRefusedNote } = await import(`${DIST}api/contradictions.js`);
+const { linkRefusedNote } = await import(`${DIST}review/contradiction-acts.js`);
 
 const SCHEMA = { propertySchemas: { note: { type: 'string', carries: { kind: 'languages' } }, since: { type: 'string', enum: ['a', 'b'] } } };
 const meta = (validationMode) => ({ validationMode, typeSchemas: { edge: { supersedes: SCHEMA } } });

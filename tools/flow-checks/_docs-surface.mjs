@@ -30,7 +30,7 @@ import { staleBuilds } from '../../testing/_shared/stale-build.mjs';
 import { stripComments } from '../../testing/standalone/_strip-comments.mjs';
 import { mountedRoutesWithSource } from '../../testing/standalone/_routes.mjs';
 import { routeAcceptKeys } from '../../testing/standalone/_route-accept-keys.mjs';
-import { argumentsOf } from '../../testing/standalone/_structural-window.mjs';
+import { argumentsOf, balancedFrom } from '../../testing/standalone/_structural-window.mjs';
 import { CannotAnswer } from './_verdict.mjs';
 
 /** The integration guide's parts, read: `[{ file, text }]`. */
@@ -155,20 +155,66 @@ export function successAnswerKeys(handlerSource) {
   const src = stripComments(handlerSource);
   const keys = new Set();
   let opaque = 0;
-  for (const m of src.matchAll(/\bres\s*(?:\.\s*status\(\s*(\d+)\s*\)\s*)?\.\s*json\(\s*/g)) {
-    if (m[1] && Number(m[1]) >= 400) continue;
-    const open = m.index + m[0].lastIndexOf('(');
-    const first = (argumentsOf(src, open, 'res.json')[0] ?? '').trim();
-    if (!first.startsWith('{')) { opaque++; continue; }
+  const take = (first) => {
+    if (!first.startsWith('{')) { opaque++; return; }
     const lit = literalKeys(first);
     for (const k of lit.keys) keys.add(k);
     if (lit.spread) opaque++;
+  };
+  for (const m of src.matchAll(/\bres\s*(?:\.\s*status\(\s*(\d+)\s*\)\s*)?\.\s*json\(\s*/g)) {
+    if (m[1] && Number(m[1]) >= 400) continue;
+    const open = m.index + m[0].lastIndexOf('(');
+    take((argumentsOf(src, open, 'res.json')[0] ?? '').trim());
+  }
+  // An act's answer, which a door translates (`review/*-acts.ts`): `{ status: 2xx, body: { ... } }`.
+  for (const m of src.matchAll(/\bstatus:\s*(\d{3}),\s*body:\s*/g)) {
+    if (Number(m[1]) >= 400) continue;
+    const at = m.index + m[0].length;
+    take(src[at] === '{' ? balancedFrom(src, at, 'an act answer body') : src.slice(at, at + 1));
   }
   return { keys: [...keys], opaque };
 }
 
-/** Every mounted route with the source of its handler: `[{ method, path, source, file }]`. */
-export const routesWithSource = () => mountedRoutesWithSource();
+/**
+ * The source an ACT is built in, for a route that only translates one (`sendReviewAnswer(res, await <act>(`, Q-364): the act's body in
+ * `server/src/review/`, with the bodies of the same-file functions it calls, since an answer is often built one call down. Without it every
+ * review route would read as an answer built elsewhere, and a field added to one would be documented nowhere and found by nobody.
+ */
+let reviewActSources;
+function actSourceOf(handlerSource) {
+  const names = [...stripComments(handlerSource).matchAll(/sendReviewAnswer\(\s*res\s*,\s*await\s+([A-Za-z_$][\w$]*)\s*\(/g)].map(m => m[1]);
+  if (!names.length) return '';
+  reviewActSources ??= readTrackedSources(['server/src/review'], { floor: 1 }).filter(f => f.file.endsWith('.ts')).map(f => stripComments(f.text));
+  const files = reviewActSources;
+  const bodyOf = (name) => {
+    for (const src of files) {
+      const m = new RegExp(`(?:^|\\n)(?:export\\s+)?(?:async\\s+)?function\\s+${name}\\s*(?:<[^>(]*>)?\\s*\\(`).exec(src);
+      if (!m) continue;
+      const params = balancedFrom(src, m.index + m[0].length - 1, `${name}: its parameters`);
+      const open = src.indexOf('{', src.indexOf(params, m.index) + params.length);
+      return { src, body: balancedFrom(src, open, `${name}: its body`) };
+    }
+    return null;
+  };
+  const seen = new Set();
+  const out = [];
+  const visit = (name) => {
+    if (seen.has(name)) return;
+    seen.add(name);
+    const found = bodyOf(name);
+    if (!found) return;
+    out.push(found.body);
+    for (const c of found.body.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)) if (new RegExp(`function\\s+${c[1]}\\s*[<(]`).test(found.src)) visit(c[1]);
+  };
+  for (const n of names) visit(n);
+  return out.join('\n');
+}
+
+/**
+ * Every mounted route with the source of its handler: `[{ method, path, source, file, actSource }]`. `actSource` is, for a route that
+ * translates a review act, the act it translates (`actSourceOf`), where its success answer is written; empty for every other route.
+ */
+export const routesWithSource = () => mountedRoutesWithSource().map(r => ({ ...r, actSource: actSourceOf(r.source) }));
 
 /**
  * An allow list is data the probe reads (`<check>.allow.json` beside it): `[{ key, reason, reviewBy }]`. A problem with it is a message, `null` when

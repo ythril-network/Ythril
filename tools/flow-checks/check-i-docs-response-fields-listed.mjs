@@ -5,7 +5,8 @@
  * Rule (the flow node's stated assertion): derive the response key set from the builder; assert each key appears in the docs section.
  *
  *   - The builder is the route handler. Its success answers are the `res.json({ ... })` and `res.status(2xx).json({ ... })` calls whose body is
- *     written as an object literal in the handler (comments stripped); the keys are that literal's top-level keys. An error status (400 and up)
+ *     written as an object literal in the handler (comments stripped); the keys are that literal's top-level keys. A route that translates a
+ *     review act (`sendReviewAnswer`) is read through the act: its `{ status: 2xx, body: { ... } }` answers (`actSource`, `_docs-surface.mjs`). An error status (400 and up)
  *     is left out: the error body is documented once, on the errors page.
  *   - The docs section is the integration guide's pages that print the route (`METHOD /api/path/:param`, or the shortened `POST …/chrono`);
  *     a key is documented when it stands there as a word of its own, case counted.
@@ -39,7 +40,7 @@ export function decide({ routes, parts, allow, today }) {
   const findings = [];
   let used = 0, literal = 0, opaque = 0, fields = 0;
   for (const r of routes) {
-    const a = successAnswerKeys(r.source);
+    const a = successAnswerKeys(`${r.source}\n${r.actSource ?? ''}`);
     if (a.opaque) opaque++;
     if (!a.keys.length) continue;
     literal++;

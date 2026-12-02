@@ -136,7 +136,7 @@ const EXEMPT = {
   // ── it reads by id: the id was chosen by something that already decided whether a fork counts
   ...reasoned('by id: the caller names the row, so the question whether a fork counts was answered where the id was chosen', [
     'brain/edges.ts:getEdgeById', 'brain/edges.ts:updateEdgeById', 'brain/traverse-bodies.ts:withTraverseBodies',
-    'api/contradictions.ts:answerAlreadyResolved', 'brain/structured-claims.ts:readStructuredClaims',
+    'review/contradiction-acts.ts:alreadyResolvedAnswer', 'brain/structured-claims.ts:readStructuredClaims',
     'brain/write-connections.ts:connectionSubject', 'brain/entity-refs.ts:missingRefs', 'sync/linkage-check.ts:missingTargets',
     'brain/links.ts:sourceDoc',
     // The read-back of a removal whose commit reply was lost: by the `_id`s the removal named, so a fork row (a different id) is never counted.
@@ -145,7 +145,7 @@ const EXEMPT = {
   // ── it names a computed collection that is never edges, or reads rows that no fork can be
   ...reasoned('its collection name is computed from a record kind that is not `edge` (an edge cannot be the endpoint of an edge or a link), or it reads rows no fork can be', [
     'brain/edge-endpoint-names.ts:resolveEndpointName', 'brain/edge-endpoint-names.ts:resolveEndpointNames', 'brain/edge-endpoint-names.ts:withEndpointNames', 'brain/link-adjacency.ts:docsFromCollection',
-    'brain/links-conversion.ts:previewSpaceLinks', 'brain/links-conversion.ts:convertSpaceInWalk', 'auth/find-where-token-may.ts:findWhereTokenMay',
+    'brain/links-conversion.ts:previewSpaceLinks', 'brain/links-conversion.ts:convertSpaceInWalk', 'auth/find-where-token-may.ts:findInSpaces',
     'brain/dupe-scanner.ts:recordMatchedText', 'brain/dupe-scanner.ts:owesItsJob', 'brain/dupe-scanner.ts:unchosenVersionsAmong',
   ]),
   // ── the functional guard: a fork row is never stamped, so a marker read finds the subject's edge alone

@@ -24,7 +24,7 @@
  */
 import { col, asFilter } from '../db/mongo.js';
 import { spaceCollection, type SpacePart } from '../db/space-collection.js';
-import { spacesWhereTokenMay } from './reachable-spaces.js';
+import { spacesWhereTokenMay, holdsRung } from './reachable-spaces.js';
 import type { TokenRights, SpaceArea, Rung } from '../config/rights-shape.js';
 
 /**
@@ -39,7 +39,58 @@ export async function findWhereTokenMay<T extends { _id: string }>(
   part: SpacePart,
   id: string,
 ): Promise<{ doc: T; spaceId: string } | null> {
-  for (const spaceId of spacesWhereTokenMay(rights, area, needs)) {
+  return findInSpaces<T>(spacesWhereTokenMay(rights, area, needs), part, id);
+}
+
+/**
+ * The spaces where the token holds the QUEUE's rung and ALSO the rung of the area the act changes (Q-364): the iteration set of a review
+ * door whose act writes another area — a contradiction resolve or release (knowledge), a conflict resolve (files), a duplicate merge
+ * (knowledge).
+ *
+ * ## What it prevents
+ *
+ * A review queue is priced at `dataQuality`, and some of its doors change another area. The merge asked the second rung by hand after its
+ * lookup (Q-304); the contradiction and conflict resolves never asked it, so a token holding `dataQuality: write` and only `read` on
+ * knowledge or files retired a record or deleted a file there. Both rungs are asked HERE, with no default for either, so no door finds a
+ * record it may act on without stating the second one. A space qualifies only where both hold, in `spacesWhereTokenMay`'s order. A bulk
+ * act computes this once and looks each id up in it (`findInSpaces`) instead of walking the configuration per id.
+ */
+export function spacesWhereTokenMayActOn(
+  rights: TokenRights | undefined,
+  queueArea: SpaceArea,
+  queueNeeds: Rung,
+  actArea: SpaceArea,
+  actNeeds: Rung,
+): string[] {
+  if (!rights) return [];
+  return spacesWhereTokenMay(rights, queueArea, queueNeeds).filter(spaceId => holdsRung(rights, spaceId, actArea, actNeeds));
+}
+
+/**
+ * The record with this id, in the first space (by `spacesWhereTokenMay` order) where the token holds the queue's rung AND the act's rung
+ * (`spacesWhereTokenMayActOn`). An id stored in two spaces resolves where both hold, never in a space the act may not change. Null when
+ * no such space holds it: the door answers its own not-found sentence, so a refusal does not tell the caller the record exists.
+ */
+export async function findWhereTokenMayActOn<T extends { _id: string }>(
+  rights: TokenRights | undefined,
+  queueArea: SpaceArea,
+  queueNeeds: Rung,
+  actArea: SpaceArea,
+  actNeeds: Rung,
+  part: SpacePart,
+  id: string,
+): Promise<{ doc: T; spaceId: string } | null> {
+  return findInSpaces<T>(spacesWhereTokenMayActOn(rights, queueArea, queueNeeds, actArea, actNeeds), part, id);
+}
+
+/**
+ * The first stored row with `_id === id` in `part`, over `spaces` in their order: a list one of the walks above computed. It takes the
+ * list and never rights, because the rung is asked where the list is made.
+ */
+export async function findInSpaces<T extends { _id: string }>(
+  spaces: readonly string[], part: SpacePart, id: string,
+): Promise<{ doc: T; spaceId: string } | null> {
+  for (const spaceId of spaces) {
     const doc = await col<T>(spaceCollection(spaceId, part)).findOne(asFilter<T>({ _id: id })) as T | null;
     if (doc) return { doc, spaceId };
   }

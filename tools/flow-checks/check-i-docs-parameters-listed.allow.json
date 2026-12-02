@@ -1,1 +1,7 @@
-[]
+[
+  {
+    "key": "GET /api/conflicts/link-violations skip",
+    "reason": "bundle-20 slice 1 (Q-364, M7) added the page parameter; the conflicts page (10-mfa-and-conflicts.md) is slice 5's to write in the same bundle, and this entry goes with it",
+    "reviewBy": "2026-12-31"
+  }
+]

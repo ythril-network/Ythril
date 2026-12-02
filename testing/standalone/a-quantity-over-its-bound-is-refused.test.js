@@ -25,7 +25,7 @@ import { loadConversation } from '../../server/dist/extractor/conversation/load.
 
 const load = async (path) => import(path).catch(err => ({ __missing: err.message }));
 const notify = await load('../../server/dist/api/notify.js');
-const conflicts = await load('../../server/dist/api/conflicts.js');
+const conflicts = await load('../../server/dist/review/conflict-acts.js');
 const runs = await load('../../server/dist/extractor/ingest-runs.js');
 const sse = await load('../../server/dist/util/sse-stream.js');
 const query = await load('../../server/dist/brain/query.js');
@@ -110,7 +110,7 @@ describe('a quantity over its bound is refused, by name', () => {
   });
 
   it('conflicts bulk-resolve: 2000 ids, each a string', () => {
-    assert.ok(conflicts.bulkResolveBodyError, `api/conflicts exports no bulkResolveBodyError: ${conflicts.__missing ?? ''}`);
+    assert.ok(conflicts.bulkResolveBodyError, `review/conflict-acts exports no bulkResolveBodyError: ${conflicts.__missing ?? ''}`);
     refusesNaming(conflicts.bulkResolveBodyError({ ids: strings(2001), action: 'keep-local' }), 'ids');
     refusesNaming(conflicts.bulkResolveBodyError({ ids: [1, 2], action: 'keep-local' }), 'ids');
     assert.equal(conflicts.bulkResolveBodyError({ ids: strings(2000), action: 'keep-local' }), null);

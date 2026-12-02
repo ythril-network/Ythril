@@ -80,6 +80,14 @@ export interface RouteRight {
   /** The LOWEST rung that may call it. A token at or above this passes. */
   needs: Exclude<Rung, 'none'>;
   scope: ScopeShape;
+  /**
+   * The rungs of OTHER areas the route's act asks besides this row's (Q-364), each in the space named by `of`: `record` the space the
+   * looked-up record lives in (asked inside the two-rung lookup, `findWhereTokenMayActOn`), `target` a space the caller names (a
+   * save-to-space), `claim` the space of a contradiction claim whose writes a release undoes (asked in the update's filter). A refusal is
+   * the door's not-found answer, except a target's (`403`). Read by `a-review-door-that-changes-another-area-asks-its-rung`, which derives
+   * from the call graph which areas a door writes and fails a row that does not name them.
+   */
+  alsoNeeds?: readonly { area: SpaceArea; needs: Exclude<Rung, 'none'>; of: 'record' | 'target' | 'claim' }[];
 }
 
 /**
@@ -313,23 +321,29 @@ export const ROUTE_RIGHTS: readonly RouteRight[] = [
   { route: '/api/networks/join-by-key', method: 'POST', area: 'networks', needs: 'write', scope: 'iterates' },
   { route: '/api/duplicates', method: 'GET', area: 'dataQuality', needs: 'read', scope: 'iterates' },
   { route: '/api/duplicates/scan', method: 'POST', area: 'dataQuality', needs: 'write', scope: 'iterates' },
-  // The merge row names `dataQuality` write, the rung its candidate lookup walks at. A merge also DELETES a knowledge
-  // record, so the handler further requires `knowledge` write in the pair's space (the rung the entity merge and
-  // `graph_merge` need) and answers 404 without it (`Q-304`). A row names one area, so that half is the handler's.
-  { route: '/api/duplicates/:id/merge', method: 'POST', area: 'dataQuality', needs: 'write', scope: 'iterates' },
+  // The review doors that change ANOTHER area carry it in `alsoNeeds` (Q-364): the row's own area is the queue's, the
+  // second rung is asked by the act (`server/src/review/*-acts.ts`), and a refusal is the door's not-found answer. A merge
+  // deletes a knowledge record (the rung the entity merge and `graph_merge` need, `Q-304`); a contradiction resolve draws
+  // an edge and marks a record, and a dismiss or reopen undoes a claim's edge and mark; a conflict resolve deletes, moves
+  // and places files, and a save-to-space writes a file in its TARGET too (`403` there, the space the caller named).
+  { route: '/api/duplicates/:id/merge', method: 'POST', area: 'dataQuality', needs: 'write', scope: 'iterates',
+    alsoNeeds: [{ area: 'knowledge', needs: 'write', of: 'record' }] },
   { route: '/api/duplicates/:id/dismiss', method: 'POST', area: 'dataQuality', needs: 'write', scope: 'iterates' },
   { route: '/api/duplicates/:id/reopen', method: 'POST', area: 'dataQuality', needs: 'write', scope: 'iterates' },
   { route: '/api/contradictions', method: 'GET', area: 'dataQuality', needs: 'read', scope: 'iterates' },
   { route: '/api/contradictions/scan', method: 'POST', area: 'dataQuality', needs: 'write', scope: 'iterates' },
-  { route: '/api/contradictions/:id/resolve', method: 'POST', area: 'dataQuality', needs: 'write', scope: 'iterates' },
-  { route: '/api/contradictions/:id/dismiss', method: 'POST', area: 'dataQuality', needs: 'write', scope: 'iterates' },
-  { route: '/api/contradictions/:id/reopen', method: 'POST', area: 'dataQuality', needs: 'write', scope: 'iterates' },
+  { route: '/api/contradictions/:id/resolve', method: 'POST', area: 'dataQuality', needs: 'write', scope: 'iterates',
+    alsoNeeds: [{ area: 'knowledge', needs: 'write', of: 'record' }] },
+  { route: '/api/contradictions/:id/dismiss', method: 'POST', area: 'dataQuality', needs: 'write', scope: 'iterates',
+    alsoNeeds: [{ area: 'knowledge', needs: 'write', of: 'claim' }] },
+  { route: '/api/contradictions/:id/reopen', method: 'POST', area: 'dataQuality', needs: 'write', scope: 'iterates',
+    alsoNeeds: [{ area: 'knowledge', needs: 'write', of: 'claim' }] },
   { route: '/api/conflicts', method: 'GET', area: 'dataQuality', needs: 'read', scope: 'iterates' },
   { route: '/api/conflicts/:id', method: 'GET', area: 'dataQuality', needs: 'read', scope: 'iterates' },
-  { route: '/api/conflicts/:id/resolve', method: 'POST', area: 'dataQuality', needs: 'write', scope: 'iterates' },
-  { route: '/api/conflicts/bulk-resolve', method: 'POST', area: 'dataQuality', needs: 'write', scope: 'iterates' },
-  // Both resolve routes above ask one more right in the handler: `files:write` in the TARGET space of a `save-to-space` (`saveTargetRefusal`,
-  // `api/conflicts.ts`), because the save writes a file there. The row is the area that lets a token resolve a conflict at all.
+  { route: '/api/conflicts/:id/resolve', method: 'POST', area: 'dataQuality', needs: 'write', scope: 'iterates',
+    alsoNeeds: [{ area: 'files', needs: 'write', of: 'record' }, { area: 'files', needs: 'write', of: 'target' }] },
+  { route: '/api/conflicts/bulk-resolve', method: 'POST', area: 'dataQuality', needs: 'write', scope: 'iterates',
+    alsoNeeds: [{ area: 'files', needs: 'write', of: 'record' }, { area: 'files', needs: 'write', of: 'target' }] },
   { route: '/api/conflicts/link-violations', method: 'GET', area: 'dataQuality', needs: 'read', scope: 'iterates' },
   { route: '/api/conflicts/link-violations', method: 'DELETE', area: 'dataQuality', needs: 'write', scope: 'iterates' },
   { route: '/api/conflicts/link-violations/:id', method: 'DELETE', area: 'dataQuality', needs: 'write', scope: 'iterates' },
