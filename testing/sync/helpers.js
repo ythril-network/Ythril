@@ -222,16 +222,12 @@ export function injectPeerToken(container, instanceId, token) {
  * `merkle: true` turns the network's Merkle check on, on both instances: it is opt-in, and only a check that finds the roots differ arms the
  * file-row re-read (`sync/file-meta-reread.ts`), so a case about what that re-read brings needs it.
  *
- * `urls` names the address each instance's member record gives for the OTHER, `[url of A, url of B]`, when it is not the container's own
- * (`http://<container>:3200`): a relay in front of each instance (`docker-compose.previous.yml`) makes every push and pull cross it.
- *
- * @param {{ label: string, spaces: string[], a: [string, string], b: [string, string], type?: string, containers?: [string, string], urls?: [string, string], direction?: 'both' | 'pull' | 'push', merkle?: boolean }} opts  `[baseUrl, token]` each
+ * @param {{ label: string, spaces: string[], a: [string, string], b: [string, string], type?: string, containers?: [string, string], direction?: 'both' | 'pull' | 'push', merkle?: boolean }} opts  `[baseUrl, token]` each
  * @returns {Promise<{ networkId: string, remove: () => Promise<void> }>}
  */
-export async function mirroredNetwork({ label, spaces, a, b, type = 'closed', containers = ['ythril-a', 'ythril-b'], urls, direction = 'both', merkle }) {
+export async function mirroredNetwork({ label, spaces, a, b, type = 'closed', containers = ['ythril-a', 'ythril-b'], direction = 'both', merkle }) {
   const [baseA, tokenA] = a, [baseB, tokenB] = b;
   const [hostA, hostB] = containers;
-  const [urlA, urlB] = urls ?? containers.map(h => `http://${h}:3200`);
   const idA = getInstanceId(hostA), idB = getInstanceId(hostB);
   const must = (r, what) => { if (r.status >= 300) throw new Error(`${what}: ${r.status} ${JSON.stringify(r.body)}`); return r; };
   const forA = must(await post(baseB, tokenB, '/api/tokens', { name: `${label}-a-${Date.now()}`, peerInstanceId: idA }), 'peer token for A');
@@ -243,10 +239,10 @@ export async function mirroredNetwork({ label, spaces, a, b, type = 'closed', co
     const r = must(await post(base, token, `/api/networks/${networkId}/members`, { instanceId, label: memberLabel, url, token: peerToken, direction }), `member ${memberLabel}`);
     if (r.status === 202) await post(base, token, `/api/networks/${networkId}/votes/${r.body.roundId}`, { vote: 'yes' });
   };
-  await add(baseA, tokenA, idB, `${label} B`, urlB, forA.body.plaintext);
+  await add(baseA, tokenA, idB, `${label} B`, `http://${hostB}:3200`, forA.body.plaintext);
   const onB = await post(baseB, tokenB, '/api/networks', { id: networkId, label, type, spaces, votingDeadlineHours: 1, ...opt });
   if (onB.status !== 201 && onB.status !== 409) throw new Error(`network on B: ${onB.status} ${JSON.stringify(onB.body)}`);
-  await add(baseB, tokenB, idA, `${label} A`, urlA, forB.body.plaintext);
+  await add(baseB, tokenB, idA, `${label} A`, `http://${hostA}:3200`, forB.body.plaintext);
   injectPeerToken(hostA, idB, forA.body.plaintext);
   injectPeerToken(hostB, idA, forB.body.plaintext);
   await reloadConfig(baseA, tokenA);

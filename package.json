@@ -42,7 +42,6 @@
     "test:standalone:instance": "node testing/_init/run-standalone.mjs --only=instance",
     "test:integration": "node testing/_init/run-suite.mjs integration",
     "test:sync": "node testing/_init/run-suite.mjs sync",
-    "test:sync:previous": "node testing/_init/stack-down.mjs --for-start && node testing/_init/reset-test-configs.mjs && node testing/sync/_previous-release-image.mjs node testing/_init/start-test-stack.mjs docker compose -p ythril-test -f testing/docker-compose.test.yml -f testing/docker-compose.previous.yml up --build -d --wait --wait-timeout 300 ythril-a ythril-b wire-a wire-b && node testing/sync/setup.js a b && node testing/_init/run-suite.mjs previous",
     "test:redteam": "node testing/_init/run-suite.mjs redteam",
     "test:all:core": "node testing/_init/run-all-core.mjs",
     "test:all:keep": "npm run test:all:core",
