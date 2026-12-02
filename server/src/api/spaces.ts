@@ -428,19 +428,20 @@ spacesRouter.put('/:id/schema', globalRateLimit, requireSpaceAuthMfaScoped('id')
   // `unitStamps` is set only when the edit adds one, so the key alone decides the price, as on PATCH.
   const notices = unitStampsOfOwnTypeEdit(space, parsed.data.typeSchemas as SpaceMeta['typeSchemas'], 'replace');
   const stamps: UnitStampPlan = { spaceId: id, ...(notices.length > 0 ? { unitStamps: notices } : {}) };
+
+  // Room for the schema (Q-981): one stored document and the storage quota, asked before the backup below is written, and before the price: the
+  // allowance is spent last, after every refusal of the call (final review, N8).
+  const room = await schemaRoomRefusal(space.meta, { ...space.meta, typeSchemas: parsed.data.typeSchemas as SpaceMeta['typeSchemas'] });
+  if (room) {
+    res.status(room.status).json(room.body);
+    return;
+  }
   const stampPriced = stamps.unitStamps === undefined ? null : await unitStampPrice(schemaConvertCallerOf(req), stamps);
   if (stampPriced) {
     res.status(stampPriced.status).json(stampPriced.body);
     return;
   }
   const unitStamps = await countUnitStamps(id, notices);
-
-  // Room for the schema (Q-981): one stored document and the storage quota, asked before the backup below is written.
-  const room = await schemaRoomRefusal(space.meta, { ...space.meta, typeSchemas: parsed.data.typeSchemas as SpaceMeta['typeSchemas'] });
-  if (room) {
-    res.status(room.status).json(room.body);
-    return;
-  }
 
   // Write a backup of the previous schema before replacing it
   // Q-52: a networked space's schema is the network's to decide, as on PATCH — this answers 202 with the round.

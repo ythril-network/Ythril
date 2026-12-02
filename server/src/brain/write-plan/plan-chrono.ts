@@ -112,10 +112,10 @@ export async function planChrono(spaceId: string, input: ChronoInput, view: Read
   } : {}, input, write.meta?.typeSchemas?.chrono?.[fields.type]);
   // Q-1002: the owed units folded into this converge, and the check against the entry as it means (Q5).
   const meant = await owedUnitsOfConverge(spaceId, write, 'chrono', existing, folded, namedByPatch(fields.properties, input.deleteFields));
-  // A removal is judged on the entry it leaves, as a PATCH is; every other write on the merge of what it states over what is stored.
-  const check = folded.removing
+  // A converge is judged on the entry it LEAVES, built from what it stores (`folded.data`, the owed units in it), as a PATCH is (final review, N1).
+  const check = existing
     ? classifyChronoUpsertAgainst(write.meta, meant,
-      recordAfterPatch(existing!, { title: fields.title, type: fields.type, startsAt: fields.startsAt, status, ...folded.data }, folded.unset))
+      recordAfterPatch(existing, { title: fields.title, type: fields.type, startsAt: fields.startsAt, status, ...folded.data }, folded.unset))
     : classifyChronoUpsertAgainst(write.meta, meant,
       { title: fields.title, type: fields.type, description: fields.description, tags: existing === null ? tags : fields.tags, properties: withDefaults });
   if (check.blocked) throw new SchemaViolationError(check);

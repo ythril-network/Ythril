@@ -13,6 +13,7 @@ import { revokePeerCredentialsIfOrphaned } from '../auth/tokens.js';
 import { log, peerList, peerText, refusalOfParse } from '../util/log.js';
 import { convertRecordsSignedByProposer } from '../util/signing.js';
 import { inlineResolvableRefs } from '../spaces/schema-validation.js';
+import { resolvedForSteps } from '../spaces/resolved-for-steps.js';
 import {
   ConvertRecordsZ, conversionStepIssues,
   type ConvertRecords, type ConversionStep, type ConversionMeta, type ConversionIssueCode,
@@ -579,6 +580,8 @@ export function startSchemaConvertInTurn(start: SchemaConvertStartRequest): Prom
     try {
       return await runsOrThrow().start(start);
     } catch (err) {
+      // Wakes the watcher, whose tick starts what a failed start left owed (the unit stamps of a meta change, `startOwedUnitStamps`).
+      convertRuns?.wake();
       return notStarted(start.spaceId, err);
     }
   });
@@ -606,8 +609,7 @@ export function roundConvertStartOf(roundId: string): Promise<SchemaConvertStart
 }
 
 /** A meta as a conversion step and the run read it: library `$ref`s inlined. */
-const resolvedMeta = (meta: Partial<SpaceMeta> | undefined): ConversionMeta | undefined =>
-  (meta === undefined ? undefined : inlineResolvableRefs(meta) as ConversionMeta);
+const resolvedMeta = (meta: Partial<SpaceMeta> | undefined): ConversionMeta | undefined => (meta === undefined ? undefined : resolvedForSteps(meta));
 
 /**
  * What a passed `meta_change` round starts on THIS member once its stores are written (`Q-745`, `Q-746`, design 3, 4.1, 4.2): the decision of

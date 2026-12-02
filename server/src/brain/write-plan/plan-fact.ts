@@ -95,9 +95,9 @@ export async function planFact(spaceId: string, input: FactInput, view: ReadSet,
   } : {}, input, factType);
   // Q-1002: the owed units folded into this converge, and the check against the fact as it means (Q5).
   const meant = await owedUnitsOfConverge(spaceId, write, 'fact', existing, folded, namedByPatch(input.properties, input.deleteFields));
-  // A removal is judged on the record it leaves, as a PATCH is; every other write on the merge of what it states over what is stored.
-  const check = folded.removing
-    ? classifyFactUpsertAgainst(write.meta, meant, recordAfterPatch(existing!, { fact, ...(type !== undefined ? { type } : {}), ...folded.data }, folded.unset), input.instanceWrittenKeys)
+  // A converge is judged on the record it LEAVES, built from what it stores (`folded.data`, the owed units in it), as a PATCH is (final review, N1).
+  const check = existing
+    ? classifyFactUpsertAgainst(write.meta, meant, recordAfterPatch(existing, { fact, ...(type !== undefined ? { type } : {}), ...folded.data }, folded.unset), input.instanceWrittenKeys)
     : classifyFactUpsertAgainst(write.meta, meant, { fact, type, description, tags, properties }, input.instanceWrittenKeys);
   if (check.blocked) throw new SchemaViolationError(check);
   opts?.onValidation?.(check);

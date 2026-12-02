@@ -95,9 +95,10 @@ describe('every schema door takes a property mark', () => {
           // `minimum: 0` is a bound: the answer also counts the records the stamp leaves out of it (Q5), counted as the records are.
           assert.deepEqual({ ...stamp, records: undefined, counted: undefined, outOfBounds: undefined },
             { kind: 'entity', type: 'Product', property: 'weight', from: 'kg', to: 'g', records: undefined, counted: undefined, outOfBounds: undefined });
-          assert.ok(['all', 'at_least'].includes(stamp.outOfBounds?.counted), `outOfBounds is ${JSON.stringify(stamp.outOfBounds)}`);
-          assert.equal(typeof stamp.records, 'number');
-          assert.ok(['all', 'at_least'].includes(stamp.counted), `counted is ${stamp.counted}`);
+          // Counted, or `unknown` with no number when the store could not count (this file runs with no database: S-B6, never "at least 0").
+          assert.ok(['all', 'unknown'].includes(stamp.outOfBounds?.counted), `outOfBounds is ${JSON.stringify(stamp.outOfBounds)}`);
+          assert.ok(['all', 'unknown'].includes(stamp.counted), `counted is ${stamp.counted}`);
+          assert.equal(typeof stamp.records, stamp.counted === 'all' ? 'number' : 'undefined');
         }
       });
       it(`${door}: kg to m does not compare and is refused as usual_unit_not_comparable, nothing stored`, async () => {

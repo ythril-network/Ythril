@@ -353,12 +353,14 @@ export async function convertRecordsPage(
     // One record between two turns of the event loop: a page of conditions and rewrites never holds the server's thread.
     if (i > 0) await yieldToEventLoop();
     const record = records[i]!;
-    const converted = convertedRecord(run.steps, kind, record, judge, {
-      unitOf: (property) => era.unitOf(record, property), ...(run.companionsBefore ? { companionsBefore: run.companionsBefore } : {}),
-    });
     // Q-1002 Q5 (A5): the record as it means, which both classifications judge against.
     const eraOfRecord = era(record);
     const meant = meantRecord(record, eraOfRecord);
+    // A record the steps change is written with the units its values were stored in, a moved value's included: the rename of a later run (the stamp
+    // of the change ended before it) would otherwise move 2 kg onto a schema that reads it as 2 g (final review, N2).
+    const converted = convertedRecord(run.steps, kind, record, judge, {
+      unitOf: (property) => era.unitOf(record, property), eraUnits: eraOfRecord, ...(run.companionsBefore ? { companionsBefore: run.companionsBefore } : {}),
+    });
     // A change the run refuses still writes the units the record's values were stored in, alone (Q5): the rest is listed unconverted.
     const listedAfterStamp = (listed: SchemaConvertOutcome): Promise<SchemaConvertOutcome> =>
       stampAloneThenList(spaceId, pair, kind, record, stampsAlone(run.steps, kind, record, judge, era), meant, ends[i], listed);

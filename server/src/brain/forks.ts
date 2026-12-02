@@ -71,7 +71,7 @@ import type { WebhookActor } from '../webhooks/webhook-actor.js';
 import { limitRefusal, skipRefusal } from '../util/strict-limit.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
 import type { AuditChange } from '../audit/audit-changes.js';
-import { convertedOpNow } from '../spaces/schema-stamp.js';
+import { convertedOpNow, ownedUnitsNow } from '../spaces/schema-stamp.js';
 import { landedEraOf } from './unit-stamp-on-touch.js';
 import { convertedSetOf } from './converted-values.js';
 import { CONVERTED } from '../sync/local-only-fields.js';
@@ -842,12 +842,15 @@ async function resolveOrphan(
   // The converted quantities (Q-992) of the kept body by the space's meta now: the fork row's own may predate a meta change.
   // Q-1002: the kept body's unit-less values in the unit of its own era (its stamp may predate a unit change).
   const converted = await convertedOpNow(spaceId, kind, fork, (pair) => landedEraOf(spaceId, pair, kind)(fork));
+  // And the units: the orphan becomes the record and no run stamps a row it kept, so the unit its values were stored in is written with it (S-B9).
+  const withUnits = await ownedUnitsNow(spaceId, kind, fork);
+  const unitsSet = withUnits ? { properties: withUnits } : {};
   if (kind !== 'edge') {
     const [at] = await versionsFor(spaceId, [fork._id], { parts: [family] });
     const unsetConverted = '$unset' in converted ? { [CONVERTED]: '' } : {};
     const done = await admitSpaceWrite(spaceId, family, () => withLandingStamp(spaceId, [localRow(at!.version)], ([patch]) => coll.updateOne(
       asFilter<{ _id: string }>({ _id: fork._id, seq: fork.seq }),
-      { $set: { updatedAt: now, ...convertedSetOf(converted), ...patch! }, $unset: { forkOf: '', forkAt: '', [RESOLVED_ELSEWHERE]: '', ...unsetConverted } } as never,
+      { $set: { updatedAt: now, ...unitsSet, ...convertedSetOf(converted), ...patch! }, $unset: { forkOf: '', forkAt: '', [RESOLVED_ELSEWHERE]: '', ...unsetConverted } } as never,
     ), 'fork.resolve.orphan'));
     if (done.matchedCount === 0) throw new ForkRefusal(409, `${word} fork '${peerText(fork._id)}' changed since it was listed; list again`);
   } else {
@@ -867,7 +870,7 @@ async function resolveOrphan(
       await withLandingStamp(spaceId, [localRow(at!.version)], async ([patch]) => {
         const { forkOf: _f, forkAt: _a, [RESOLVED_ELSEWHERE]: _m, ...plain } = fork;
         // A new row under the identity's own id, WITHOUT `forkOf` and without any write guard (`_functionalGuard`): an orphan kept is never stamped here.
-        await coll.insertOne(asDoc<Record<string, unknown> & { _id: string }>(withoutField(FUNCTIONAL_GUARD, rekeyedRow(plain, { _id: keptId, updatedAt: now, ...convertedSetOf(converted), ...patch! })) as Record<string, unknown> & { _id: string }), { session });
+        await coll.insertOne(asDoc<Record<string, unknown> & { _id: string }>(withoutField(FUNCTIONAL_GUARD, rekeyedRow(plain, { _id: keptId, updatedAt: now, ...unitsSet, ...convertedSetOf(converted), ...patch! })) as Record<string, unknown> & { _id: string }), { session });
       }, 'fork.resolve.orphan');
     }, { landed: async () => (await coll.countDocuments(asFilter<{ _id: string }>({ _id: keptId }), { limit: 1 })) === 1 });
     await settleRemovedForks(spaceId, kind, [fork._id]);

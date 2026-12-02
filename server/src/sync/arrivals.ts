@@ -414,7 +414,8 @@ async function convertedOfArrivals(spaceId: string, meta: SpaceMeta | undefined,
   const out = new Map<string, Record<string, unknown>>();
   const kind = kindOfCollection(family);
   if (kind === undefined) return out;
-  const eraOf = await eraResolverUnder(spaceId, meta, kind, docs);
+  // The documents ARRIVE: they land now, above the floor of a run that holds a unit stamp, never in the unit of its step (final review, N3).
+  const eraOf = await eraResolverUnder(spaceId, meta, kind, docs, { arriving: true });
   for (const d of docs) {
     const converted = convertedOf(meta, kind, d, eraOf);
     if (converted) out.set(d._id, { [CONVERTED]: converted });

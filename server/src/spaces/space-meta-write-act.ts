@@ -125,13 +125,14 @@ export async function writeSpaceMeta(input: SpaceMetaWriteInput): Promise<SpaceM
   // Q-1002: a save whose planner added unit stamps pays it through `unitStampPrice`, which names the records it would rewrite (one heavy call, never two).
   // The planner sets `unitStamps` only when it added one, so the key alone decides, as `convertRecords` does (the heavy-door derivation reads
   // the price of a save by the key its condition names).
+  // Room for the schema the write would store (Q-981): the size bound and the storage quota, before anything is written. Asked of the
+  // merged meta. A networked proposal is asked here, when it is proposed, and nowhere else: nothing checks again when its round lands.
+  // It comes before the price: the allowance is spent last, after every refusal of the call (final review, N8).
+  const room = plan.mergedMeta === undefined ? null : await schemaRoomRefusal(space?.meta, plan.mergedMeta);
+  if (room) return { kind: 'refused', status: room.status, body: room.body };
   const priced = plan.unitStamps !== undefined ? await unitStampPrice({ rights: caller.rights, rateKey: input.rateKey }, plan)
     : plan.convertRecords === undefined ? null : schemaConvertPrice(spaceId, { rights: caller.rights, rateKey: input.rateKey });
   if (priced) return { kind: 'refused', status: priced.status, body: priced.body as SpaceMetaWriteRefused['body'] };
-  // Room for the schema the write would store (Q-981): the size bound and the storage quota, before anything is written. Asked of the
-  // merged meta. A networked proposal is asked here, when it is proposed, and nowhere else: nothing checks again when its round lands.
-  const room = plan.mergedMeta === undefined ? null : await schemaRoomRefusal(space?.meta, plan.mergedMeta);
-  if (room) return { kind: 'refused', status: room.status, body: room.body };
   // Asked in the step that applies: from here to the apply's vote branch nothing is awaited, so the space cannot join a network in between.
   if (input.refuseIfNetworked === true && getConfig().networks.some(n => n.spaces.includes(spaceId))) {
     return { kind: 'refused', status: CONFLICT, body: {
