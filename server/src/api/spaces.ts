@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { voteOnSchemaEditIfNetworked, unitStampsOfOwnTypeEdit, type WriteCaller } from '../spaces/meta-update.js';
-import { unitStampPrice } from '../spaces/schema-convert-acts.js';
+import { unitStampPrice, type UnitStampPlan } from '../spaces/schema-convert-acts.js';
 import { countUnitStamps, unitStampAnswer } from '../spaces/unit-stamp-count.js';
 import { commitOwnMetaEdit, withType, withoutType } from '../spaces/effective-meta.js';
 import { recordRenames } from '@ythril-network/schema/internal';
@@ -425,13 +425,15 @@ spacesRouter.put('/:id/schema', globalRateLimit, requireSpaceAuthMfaScoped('id')
     return;
   }
   // Q-1002: a changed usual unit rewrites every record of its type: the caller pays that price here, and the answer counts the records it keeps.
-  const stamps = { spaceId: id, unitStamps: unitStampsOfOwnTypeEdit(space, parsed.data.typeSchemas as SpaceMeta['typeSchemas'], 'replace') };
-  const stampPriced = await unitStampPrice(schemaConvertCallerOf(req), stamps);
+  // `unitStamps` is set only when the edit adds one, so the key alone decides the price, as on PATCH.
+  const notices = unitStampsOfOwnTypeEdit(space, parsed.data.typeSchemas as SpaceMeta['typeSchemas'], 'replace');
+  const stamps: UnitStampPlan = { spaceId: id, ...(notices.length > 0 ? { unitStamps: notices } : {}) };
+  const stampPriced = stamps.unitStamps === undefined ? null : await unitStampPrice(schemaConvertCallerOf(req), stamps);
   if (stampPriced) {
     res.status(stampPriced.status).json(stampPriced.body);
     return;
   }
-  const unitStamps = await countUnitStamps(id, stamps.unitStamps);
+  const unitStamps = await countUnitStamps(id, notices);
 
   // Room for the schema (Q-981): one stored document and the storage quota, asked before the backup below is written.
   const room = await schemaRoomRefusal(space.meta, { ...space.meta, typeSchemas: parsed.data.typeSchemas as SpaceMeta['typeSchemas'] });
@@ -624,13 +626,14 @@ spacesRouter.put('/:id/meta/typeSchemas/:knowledgeType/:typeName', globalRateLim
     return;
   }
   // Q-1002: as on the full replace, the price of the rewrite a changed usual unit starts, and the records it keeps.
-  const stamps = { spaceId: id, unitStamps: unitStampsOfOwnTypeEdit(space, { [kt]: { [typeName]: parsed.schema } } as SpaceMeta['typeSchemas'], 'merge') };
-  const stampPriced = await unitStampPrice(schemaConvertCallerOf(req), stamps);
+  const notices = unitStampsOfOwnTypeEdit(space, { [kt]: { [typeName]: parsed.schema } } as SpaceMeta['typeSchemas'], 'merge');
+  const stamps: UnitStampPlan = { spaceId: id, ...(notices.length > 0 ? { unitStamps: notices } : {}) };
+  const stampPriced = stamps.unitStamps === undefined ? null : await unitStampPrice(schemaConvertCallerOf(req), stamps);
   if (stampPriced) {
     res.status(stampPriced.status).json(stampPriced.body);
     return;
   }
-  const unitStamps = await countUnitStamps(id, stamps.unitStamps);
+  const unitStamps = await countUnitStamps(id, notices);
 
   // Q-52: a networked space's schema is the network's to decide, as on PATCH — this answers 202 with the round.
   const voted = await voteOnSchemaEditIfNetworked(id, { [kt]: { [typeName]: parsed.schema } }, 'merge', req.authToken as WriteCaller);
