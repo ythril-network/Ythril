@@ -77,4 +77,25 @@ describe('the vector-field lists of a removal are derived from UNSET_VECTOR', ()
     assert.equal(handLists("{ projection: { _id: 1, embedding: 1, embeddingModel: 1 } }").length, 1);
     assert.deepEqual(handLists("const STRIPPED = [...Object.keys(UNSET_VECTOR), 'matchedText'];\n// ['embedding', 'embeddingModel']"), []);
   });
+
+  it('the scan finds every removal shape a hand-written list takes (an unset, a double-quoted list, an exclusion projection), and passes a write and a lone field', () => {
+    const planted = {
+      'an unset of both': "{ $unset: { embedding: '', embeddingModel: '', matchedText: '' } }",
+      'an unset, model first': "{ $unset: { embeddingModel: '', embedding: '' } }",
+      'an unset with quoted keys': "{ $unset: { 'embedding': '', \"embeddingModel\": '' } }",
+      'a double-quoted list': 'const L = ["embedding", "embeddingModel", "matchedText"];',
+      'a backtick list': 'const L = [`embeddingModel`, `embedding`];',
+      'an exclusion projection': '{ projection: { embedding: 0, embeddingModel: 0 } }',
+      'an inclusion projection': '{ projection: { _id: 1, embedding: 1, embeddingModel: 1 } }',
+      'a flag of true': '{ embedding: true, embeddingModel: true }',
+    };
+    for (const [what, src] of Object.entries(planted)) assert.equal(handLists(src).length, 1, `${what} is not reported: ${src}`);
+    const passes = {
+      'the write of the one module': 'return { embedding: result.vector, embeddingModel: result.model, embeddingConfiguration: result.configuration };',
+      'the vector alone': "{ $unset: { embedding: '' } }",
+      'the model alone in a projection': '{ _id: 1, embeddingModel: 1, matchedText: 1 }',
+      'a list of one': "['embedding', 'matchedText']",
+    };
+    for (const [what, src] of Object.entries(passes)) assert.deepEqual(handLists(src), [], `${what} was reported as a hand list: ${src}`);
+  });
 });
