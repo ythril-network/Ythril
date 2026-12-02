@@ -28,7 +28,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { metricSourceText } from './_metric-sources.mjs';
-import { readTrackedSources } from './_sources.mjs';
+import { readTrackedSources, SERVER_CODE_ROOTS } from './_sources.mjs';
 import { stripComments } from './_strip-comments.mjs';
 
 const ROOT = process.cwd();
@@ -150,7 +150,7 @@ describe("every metric row says what the code's help says", () => {
  */
 describe('a gauge that is only counted up and down says it counts work in flight', () => {
   const NAME = 'ythril_embedding_queue_depth';
-  const sources = readTrackedSources('server/src', { ext: ['.ts'], floor: 100 }).filter(f => !f.file.startsWith('server/src/rdf/star/'));
+  const sources = readTrackedSources(SERVER_CODE_ROOTS, { ext: ['.ts'], floor: 100 }).filter(f => !f.file.startsWith('server/src/rdf/star/'));
   const moves = sources.flatMap(f => [...stripComments(f.text).matchAll(/\bembeddingQueueDepth\.(\w+)\(/g)].map(m => ({ file: f.file, call: m[1] })));
 
   it('is moved by inc and dec alone, in the one function that embeds', () => {

@@ -106,7 +106,7 @@ describe('a tab and a switch the docs name are the words the dialog shows', () =
       const words = label.split(/\s+/);
       if (words.length < 2) continue;
       const first = words[0];
-      for (const m of text.matchAll(new RegExp(`(?<![\\w*])\\*{0,2}${first}\\*{0,2}\\s+tab\\b`, 'gi'))) {
+      for (const m of text.matchAll(new RegExp(`(?<![\\w*])\\*?\\*?${first}\\*?\\*?\\s+tab\\b`, 'gi'))) {
         bad.push({ index: m.index, said: m[0] });
       }
       for (const m of text.matchAll(new RegExp(words.join('\\s+'), 'gi'))) {
