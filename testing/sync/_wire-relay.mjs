@@ -118,7 +118,6 @@ function startRelay({ target, port }) {
       up.end(body);
     });
   });
-  // own-listener: a relay service in its own container, reached by the other instance over the compose network, not a test's loopback server
   server.listen(port, '0.0.0.0', () => console.log(`wire relay: :${port} -> ${target}`));
 }
 
