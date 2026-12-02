@@ -40,7 +40,7 @@ import { linkTargets, refuseLinks } from './write-plan/plan-links.js';
 import { planFact, factWant, type FactInput } from './write-plan/plan-fact.js';
 import { planEntity, entityWant, type EntityInput } from './write-plan/plan-entity.js';
 import { planChrono, chronoWant, type ChronoInput } from './write-plan/plan-chrono.js';
-import { planEdge, edgeWant, edgeRefusal, edgeRefusalOfOne, meantEdgesFor, type EdgeInput, type EdgeSubject } from './write-plan/plan-edge.js';
+import { planEdge, edgeWant, edgeRefusal, meantEdgesFor, type EdgeInput, type EdgeSubject } from './write-plan/plan-edge.js';
 import { readMetaForWrite } from '../spaces/schema-stamp.js';
 
 /** Max items processed per collection in a single bulk call. */
@@ -795,7 +795,8 @@ function batchRun(
     await view.load(edgeWant(spaceId, edgeInput));
     try {
       // A refusal only: nothing is stamped from this read, the planner reads its own pair when it plans the edge.
-      await edgeRefusalOfOne(spaceId, edgeInput, view);
+      const write = readMetaForWrite(spaceId);
+      edgeRefusal(spaceId, edgeInput, view, undefined, [], write, await meantEdgesFor(spaceId, write, view, [edgeInput]));
     } catch (err) {
       const why = itemReason(err);
       return refuse(why.reason, why.violation);
