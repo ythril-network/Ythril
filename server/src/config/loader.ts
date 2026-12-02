@@ -19,7 +19,9 @@ import { validateViews } from './view-shape.js';
 import { validateConfigLimits } from './config-limits.js';
 import { effectiveMongoUri, readConfiguredMongoUriFrom } from './mongo-uri.js';
 import { countConfigFlushFailure } from '../metrics/config-flush-count.js';
-import { mergeConfigEdit } from './merge-config-edit.js';
+import { configFileIdentity, configChangeVerdict } from './config-file-identity.js';
+// Re-exported: the watcher's verdict and the file signature are read through the loader by their specs and callers.
+export { configChangeVerdict, type ConfigFileSignature } from './config-file-identity.js';
 
 const CONFIG_PATH = process.env['CONFIG_PATH'] ?? '/config/config.json';
 const SECRETS_PATH = path.join(path.dirname(CONFIG_PATH), 'secrets.json');
@@ -476,13 +478,13 @@ export function isConfigLoaded(): boolean {
 export function loadConfig(): Config {
   checkPermissions(CONFIG_PATH);
   // Stat before the read: a write landing between the two then reads as foreign at the next save and is merged, never taken as ours.
-  const signatureAtRead = configFileNow();
+  const signatureAtRead = configFile.now();
   const raw = fs.readFileSync(CONFIG_PATH, 'utf8');
   const fileText = decodeStateFile(raw, 'config.json');
   const parsed = JSON.parse(fileText) as Config;
-  // The file as read is the base a later write merges another hand's edit against (`replaceConfigFile`), so it is recorded before any
+  // The file as read is the base a later write merges another hand's edit against (`configFile.replace`), so it is recorded before any
   // boot migration below saves.
-  recordConfigMtime(fileText, signatureAtRead);
+  configFile.record(fileText, signatureAtRead);
   normaliseLoadedConfig(parsed);
   // A malformed `views` list refuses the boot, naming the entry: a view nobody can name or delete must not be served (Q-531).
   validateViews(parsed.views);
@@ -613,7 +615,7 @@ export function loadConfig(): Config {
  */
 export function reloadConfig(): Config {
   // Stat before the read, as loadConfig does.
-  const signatureAtRead = configFileNow();
+  const signatureAtRead = configFile.now();
   const raw = fs.readFileSync(CONFIG_PATH, 'utf8');
   let parsed: Config;
   let fileText: string;
@@ -660,7 +662,7 @@ export function reloadConfig(): Config {
   // Fix permission bits without rewriting content — avoids overwriting a
   // host-side edit that hasn't propagated through the bind-mount yet.
   try { fs.chmodSync(CONFIG_PATH, 0o600); } catch { /* non-POSIX host — ignore */ }
-  recordConfigMtime(fileText, signatureAtRead); // we are now in sync with what is on disk, and it is the base the next write merges against
+  configFile.record(fileText, signatureAtRead); // we are now in sync with what is on disk, and it is the base the next write merges against
   return parsed;
 }
 
@@ -741,11 +743,10 @@ export function saveConfig(config: Config): void {
   const tmp = CONFIG_PATH + '.tmp';
   const json = JSON.stringify(config, null, 2);
   fs.writeFileSync(tmp, encodeStateFile(json), { encoding: 'utf8', mode: 0o600 });
-  const written = replaceConfigFile(tmp, json);
+  configFile.replace(tmp, json);   // keeps an edit another hand made since the last read or write (Q-1044)
   // Ensure permissions after write
   fs.chmodSync(CONFIG_PATH, 0o600);
   if (gen > _flushedGeneration) _flushedGeneration = gen;
-  if (written === 'ours') recordConfigMtime(json);
   judgeOwedChange();
 }
 
@@ -767,137 +768,25 @@ export function saveConfig(config: Config): void {
 // reloadConfig. Polling a single stat every couple of seconds costs nothing and
 // works the same on every host.
 
-/**
- * What identifies one version of config.json on disk. The mtime alone is not enough: on a filesystem with coarse
- * timestamps two writes in one tick share it. Every write of ours is a rename, so the inode moves with each one too.
- */
-export interface ConfigFileSignature { mtimeMs: number; size: number; ino: number }
-
 let _configWatchActive = false;
 /** The listener `startConfigWatcher` registered, so `stopConfigWatcher` removes exactly it and no other. */
 let _configWatchListener: ((curr: fs.Stats, prev: fs.Stats) => void) | null = null;
-/** The file as this instance last wrote or read it; `null` until there is one. */
-let _lastKnown: ConfigFileSignature | null = null;
 /** The reloads, one at a time in the order they were asked for: a reload never starts over one still running. One key, because there is one file. */
 const _reloadLock = keyedLock();
 const RELOAD_KEY = 'config.json reload';
 /** The watcher could not read the file it was told changed: said once until it reads again. */
 const unreadableSaid = warnOnce<string>({ max: 1 });
 
-/** The file as it is now, or `null` when it cannot be read (removed, mid-rename, a bind mount that blinked). Never throws. */
-function configFileNow(): ConfigFileSignature | null {
-  try {
-    const s = fs.statSync(CONFIG_PATH);
-    return { mtimeMs: s.mtimeMs, size: s.size, ino: s.ino };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The decoded text of config.json as this instance last read or wrote it: the base `replaceConfigFile` merges another hand's edit against.
- * Kept as text and parsed only when a merge needs it, so an ordinary save pays nothing for it. `null` until the file was read or written.
- */
-let _lastKnownText: string | null = null;
-/**
- * The watcher claimed a foreign version (`_lastKnown` set to it) and its reload has not read it yet. A save in that gap sees the claimed
- * signature and would take the file for its own; this flag makes it merge instead (`Q-1044`).
- */
-let _claimedUnread = false;
+/** config.json as this instance last read or wrote it, and the one step both writers replace it through (`config-file-identity.ts`). */
+const configFile = configFileIdentity(CONFIG_PATH, { decode: raw => decodeStateFile(raw, 'config.json'), encode: encodeStateFile });
 /** A change the watcher skipped because a write of ours was in flight, owed a judgement once that write lands (`Q-1044`). */
 let _judgeOwed = false;
 /** The watcher's judgement of the file as it is now, so a write that lands can pay an owed one; `null` while nothing watches. */
 let _judgeChange: (() => void) | null = null;
 
-/**
- * Remember the version we just produced (or read), so our own writes don't look foreign. `text` is that version's decoded content, the
- * base of the next merge; `signature` the stat taken before a read (a stat taken after it could name a newer write than the text holds).
- */
-function recordConfigMtime(text?: string, signature: ConfigFileSignature | null = configFileNow()): void {
-  if (signature) _lastKnown = signature;
-  if (text !== undefined) {
-    _lastKnownText = text;
-    _claimedUnread = false;
-  }
-}
-
-function sameSignature(a: ConfigFileSignature, b: ConfigFileSignature): boolean {
-  return a.mtimeMs === b.mtimeMs && a.size === b.size && a.ino === b.ino;
-}
-
-/**
- * Put the temp file `tmp`, which holds `ours` (the config as JSON), in place of config.json, keeping any edit another hand made since this
- * instance last read or wrote the file (`Q-1044`).
- *
- * Both writers (`saveConfig`, `writeConfigAsync`) end here, so neither can skip the look. When the file is not the version recorded last,
- * or the watcher claimed a version it has not reloaded yet, another hand wrote it: it is read and merged three ways (`mergeConfigEdit`),
- * and the merged copy is written instead. Answers `'merged'` then, and the caller must not record the result as its own: the watcher's next
- * poll sees a foreign file and reloads it through the full reload path, so the running instance takes the edit in. A file that does not
- * parse (half written, or not this instance's to decrypt) is copied aside as `config.json.unmerged-<time>` and named in the log before the
- * server's copy replaces it. The stat, the read and the rename run in one synchronous step: a write landing inside it is not seen.
- */
-function replaceConfigFile(tmp: string, ours: string): 'ours' | 'merged' {
-  const now = configFileNow();
-  const foreign = now !== null && _lastKnown !== null && (_claimedUnread || !sameSignature(now, _lastKnown));
-  if (foreign && _lastKnownText !== null) {
-    let raw: string | undefined;
-    let theirs: unknown;
-    try {
-      raw = fs.readFileSync(CONFIG_PATH, 'utf8');
-      theirs = JSON.parse(decodeStateFile(raw, 'config.json'));
-    } catch {
-      theirs = undefined;
-    }
-    if (theirs !== null && typeof theirs === 'object' && !Array.isArray(theirs)) {
-      const { merged, conflicts } = mergeConfigEdit(JSON.parse(_lastKnownText), theirs, JSON.parse(ours));
-      fs.writeFileSync(tmp, encodeStateFile(JSON.stringify(merged, null, 2)), { encoding: 'utf8', mode: 0o600 });
-      renameOverSync(tmp, CONFIG_PATH);
-      log.info('config.json was changed by another hand while the server wrote it; both changes are kept, and the file is reloaded');
-      if (conflicts.length > 0) {
-        log.warn(`config.json: the server and another hand both changed ${peerList(conflicts, ', ')}; the server's value was kept there`);
-      }
-      return 'merged';
-    }
-    if (raw !== undefined) {
-      const aside = `${CONFIG_PATH}.unmerged-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-      fs.writeFileSync(aside, raw, { encoding: 'utf8', mode: 0o600 });
-      log.warn(`config.json was changed by another hand into a file that does not parse; it is kept as ${path.basename(aside)} `
-        + 'and the server\'s copy is written in its place');
-    }
-  }
-  renameOverSync(tmp, CONFIG_PATH);
-  return 'ours';
-}
-
 /** Pay a judgement the watcher owes for a change it skipped while a write of ours was in flight, once no write is in flight any more. */
 function judgeOwedChange(): void {
-  if (!_judgeOwed || _writeGeneration > _flushedGeneration || !_judgeChange) return;
-  _judgeOwed = false;
-  _judgeChange();
-}
-
-/**
- * Is the change the watcher saw ours, somebody else's, or not knowable yet (`Q-570`)?
- *
- * Asked of the file as it is NOW, never of the stat the poll delivered: `fs.watchFile` samples on the threadpool, so
- * after two quick writes of ours it can hand over the FIRST one's stat when the second is already recorded, and that
- * stale stat used to read as a foreign edit - a full reload and a re-arm of every cron scheduler per burst of our own
- * writes, and in CI a re-armed sync cron that held a test process until the job was cancelled.
- *
- * - `own`: the file is exactly the version this instance last wrote or read.
- * - `foreign`: it differs in any part of the signature, so somebody else wrote it; it is reloaded.
- * - `unknown`: it could not be read just now, or a write of ours is still in flight (a reload now would read our own
- *   bytes back as foreign and drop the change still waiting to be flushed). Never `own`: a failed read must not hide an
- *   operator's edit. The watcher skips it, and judges it again once that write lands (`judgeOwedChange`).
- */
-export function configChangeVerdict(
-  now: ConfigFileSignature | null,
-  lastKnown: ConfigFileSignature | null,
-  writeInFlight: boolean,
-): 'own' | 'foreign' | 'unknown' {
-  if (!now) return 'unknown';
-  if (lastKnown && now.mtimeMs === lastKnown.mtimeMs && now.size === lastKnown.size && now.ino === lastKnown.ino) return 'own';
-  return writeInFlight ? 'unknown' : 'foreign';
+  if (_judgeOwed && _writeGeneration <= _flushedGeneration && _judgeChange) { _judgeOwed = false; _judgeChange(); }
 }
 
 /**
@@ -952,13 +841,13 @@ export function startConfigWatcher(
 ): void {
   if (_configWatchActive) return;
   _configWatchActive = true;
-  recordConfigMtime();
+  configFile.record();
 
   // Judged on the file as it is now, not on the stat a poll delivered: see `configChangeVerdict`. Also run by `judgeOwedChange` when a
   // write of ours lands after the watcher skipped a change for it.
   const judge = (): void => {
-    const now = configFileNow();
-    const verdict = configChangeVerdict(now, _lastKnown, _writeGeneration > _flushedGeneration);
+    const now = configFile.now();
+    const verdict = configChangeVerdict(now, configFile.lastKnown(), _writeGeneration > _flushedGeneration);
     if (verdict === 'unknown' && !now) {
       // Not retried on its own: the poll fires only when the file changes again. An operator's edit that landed in this blink
       // is out of effect until then, so it is said where an operator looks, once until the file reads again.
@@ -979,14 +868,13 @@ export function startConfigWatcher(
     // saved half a file — we do not retry the same broken bytes every tick; the
     // next edit changes the file and we try again. Until the reload reads it, a
     // save must merge rather than take the claimed file for its own (Q-1044).
-    _lastKnown = now;
-    _claimedUnread = true;
+    configFile.claim(now!);
     log.info('config.json changed on disk — reloading');
     // The lock never lets one reload's failure stop the next; the failure is handled inside, because nobody awaits it.
     void runConfigReload(async () => {
       try {
         await onExternalChange();
-        recordConfigMtime();
+        configFile.record();
         onReloadOutcome?.(true);
       } catch (err) {
         /*
@@ -1005,10 +893,7 @@ export function startConfigWatcher(
       }
     });
   };
-  const listener = (curr: fs.Stats): void => {
-    if (curr.mtimeMs === 0) return;                    // removed, or mid-replace
-    judge();
-  };
+  const listener = (curr: fs.Stats): void => { if (curr.mtimeMs !== 0) judge(); };   // 0: removed, or mid-replace
   _judgeChange = judge;
   _configWatchListener = listener;
   fs.watchFile(CONFIG_PATH, { interval: intervalMs, persistent: false }, listener);
@@ -1057,11 +942,11 @@ async function writeConfigAsync(): Promise<void> {
     try { fs.rmSync(tmp, { force: true }); } catch { /* already gone */ }
     return;
   }
-  // The snapshot was taken before the await: an edit another hand made since is merged into it here, never replaced (`replaceConfigFile`).
-  const written = replaceConfigFile(tmp, json);
+  // The snapshot was taken before the await: an edit another hand made since is merged into it here, never replaced (`configFile.replace`).
+  // Recorded as ours unless it merged another hand's edit, so the watcher reacts only to what it must reload.
+  configFile.replace(tmp, json);
   try { fs.chmodSync(CONFIG_PATH, 0o600); } catch { /* non-POSIX host — ignore */ }
   if (gen > _flushedGeneration) _flushedGeneration = gen;
-  if (written === 'ours') recordConfigMtime(json); // ours, not foreign — the watcher must not react to it
   judgeOwedChange();
 }
 
