@@ -245,8 +245,10 @@
       HOME: /tmp
       OLLAMA_MODELS: /models/models
       OLLAMA_PULL_MODELS: ${OLLAMA_PULL_MODELS:-moondream}
-    # Every pull is bounded, and so is the wait for the server: a pull that hangs would hold the first
-    # `docker compose up` for ever. The job always exits 0, so ollama starts with the models it has.
+    # The whole list shares one budget, MODEL_PULL_TIMEOUT, and the wait for the server is bounded too: a pull
+    # that hangs would hold the first `docker compose up` for ever, and one budget for the list keeps the owner
+    # restore's wait (scripts/owner-instance.ps1) longer than any fetch. The job always exits 0, so ollama starts
+    # with the models it has.
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
@@ -260,8 +262,14 @@
           fi
           sleep 1
         done
+        deadline=$$(( $$(date +%s) + ${MODEL_PULL_TIMEOUT:-1800} ))
         for m in $$(echo "$$OLLAMA_PULL_MODELS" | tr ',' ' '); do
-          timeout ${MODEL_PULL_TIMEOUT:-1800} ollama pull "$$m" || echo "WARN: $$m was not pulled; add it to OLLAMA_PULL_MODELS in .env and run: docker compose up ollama-models"
+          left=$$(( deadline - $$(date +%s) ))
+          if [ "$$left" -le 0 ]; then
+            echo "WARN: $$m was not pulled: MODEL_PULL_TIMEOUT ran out for the whole list; raise it in .env and run: docker compose up ollama-models"
+            continue
+          fi
+          timeout "$$left" ollama pull "$$m" || echo "WARN: $$m was not pulled; add it to OLLAMA_PULL_MODELS in .env and run: docker compose up ollama-models"
         done
         exit 0
     volumes:
@@ -354,8 +362,14 @@
         if [ -d /old-cache/huggingface/hub ]; then
           mkdir -p /cache/huggingface && cp -a -n /old-cache/huggingface/hub /cache/huggingface/ || echo "WARN: the old whisper cache was not copied; its models are fetched again if listed"
         fi
+        deadline=$$(( $$(date +%s) + ${MODEL_PULL_TIMEOUT:-1800} ))
         for m in $$(echo "$$WHISPER_PULL_MODELS" | tr ',' ' '); do
-          timeout ${MODEL_PULL_TIMEOUT:-1800} python -c 'import sys; from faster_whisper.utils import download_model; download_model(sys.argv[1])' "$$m" || echo "WARN: $$m was not fetched; add it to WHISPER_PULL_MODELS in .env and run: docker compose up whisper-models"
+          left=$$(( deadline - $$(date +%s) ))
+          if [ "$$left" -le 0 ]; then
+            echo "WARN: $$m was not fetched: MODEL_PULL_TIMEOUT ran out for the whole list; raise it in .env and run: docker compose up whisper-models"
+            continue
+          fi
+          timeout "$$left" python -c 'import sys; from faster_whisper.utils import download_model; download_model(sys.argv[1])' "$$m" || echo "WARN: $$m was not fetched; add it to WHISPER_PULL_MODELS in .env and run: docker compose up whisper-models"
         done
         exit 0
     volumes:

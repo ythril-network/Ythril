@@ -103,7 +103,12 @@ describe('docker-compose.yml: the model sidecars run non-root and offline from a
 
       it('its pull job is switched off with it, bounded, confined and on the outbound network', () => {
         assert.equal(String(job?.deploy?.replicas), String(svc.deploy?.replicas), `${name}-models must share ${name}'s replicas switch`);
-        assert.match(commandText(job), /\btimeout\s+"?\$\{MODEL_PULL_TIMEOUT:-\d+\}/, `${name}-models must bound each pull with timeout \${MODEL_PULL_TIMEOUT:-…}`);
+        // One budget for the job's whole list, so the owner restore's wait covers it however many models are listed
+        // (pre-ship reliability, 2026-12-02: a per-model bound let three listed models outlast the restore's wait).
+        const script = commandText(job);
+        assert.equal((script.match(/\$\{MODEL_PULL_TIMEOUT:-\d+\}/g) ?? []).length, 1, `${name}-models must read MODEL_PULL_TIMEOUT once, as the deadline of the whole list`);
+        assert.match(script, /deadline=\$\$\(\(\s*\$\$\(date \+%s\)\s*\+\s*\$\{MODEL_PULL_TIMEOUT:-\d+\}\s*\)\)/, `${name}-models must set one deadline from MODEL_PULL_TIMEOUT`);
+        assert.match(script, /\btimeout\s+"\$\$left"/, `${name}-models must give each pull only what is left of the deadline`);
         assert.equal(job?.restart, 'no', `${name}-models is a one-shot: restart "no"`);
         assert.ok((job?.cap_drop ?? []).includes('ALL'), `${name}-models must drop all capabilities`);
         assert.ok((job?.security_opt ?? []).includes('no-new-privileges:true'), `${name}-models must set no-new-privileges`);
