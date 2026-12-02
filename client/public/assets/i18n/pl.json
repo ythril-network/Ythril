@@ -1621,6 +1621,7 @@
   "propertiesEditor.comparesAs": "porównywane jako {{value}} {{unit}}",
   "propertiesEditor.removeGroupFor": "Usuń właściwość {{key}} we wszystkich językach",
   "propertiesEditor.unitTableFailed": "Jednostki nie są tu sprawdzane: tabela jednostek się nie wczytała. Sprawdzi je zapis.",
+  "propertiesEditor.rulesFailed": "Języki i jednostki nie są tu sprawdzane: sprawdzanie się nie wczytało. Sprawdzi je zapis.",
   "propertiesView.tableButton": "Tabela",
   "propertiesView.jsonButton": "JSON",
   "tagInput.placeholder": "Dodaj tag…",

@@ -32,7 +32,7 @@ type Schema = Readonly<Record<string, PropertySchema>> | null | undefined;
  *
  * The rules weigh about 59 kB and the table 83 kB; neither belongs in a page that marks nothing. `ensure` loads the rules module when any
  * schema it is given marks a property and the table when any marks a quantity, each once (a second call while one load runs waits on the
- * same load, and a failed table fetch is not retried until the page reloads: the editor then says Save checks units). Until the rules arrive
+ * same load, and a failed load of the rules or fetch of the table is not retried until the page reloads: the editor then says Save checks them). Until the rules arrive
  * an editor renders its rows flat, as before; nothing typed is lost when they do.
  */
 @Injectable({ providedIn: 'root' })
@@ -45,7 +45,10 @@ export class CompanionRulesService {
   readonly rules = this.rulesSignal.asReadonly();
   /** The UCUM table: null until one is needed and read, `'failed'` when it could not be fetched or read. */
   readonly table = this.tableSignal.asReadonly();
-  private rulesLoad: Promise<CompanionRules> | null = null;
+  private readonly rulesFailedSignal = signal(false);
+  /** True when the rules module could not be loaded (a lost connection, a stale deploy): an editor says so, and Save checks as before. */
+  readonly rulesFailed = this.rulesFailedSignal.asReadonly();
+  private rulesLoad: Promise<CompanionRules | null> | null = null;
   private tableLoad: Promise<void> | null = null;
 
   /** Load what the schemas need: the rules when any property is marked, the table when any is a quantity. Resolves when both are there. */
@@ -60,11 +63,13 @@ export class CompanionRulesService {
     }
     if (!marked) return Promise.resolve();
     const rules = this.loadRules();
-    return quantity ? rules.then(r => this.loadTable(r)) : rules.then(() => undefined);
+    return rules.then(r => (r && quantity ? this.loadTable(r) : undefined));
   }
 
-  private loadRules(): Promise<CompanionRules> {
-    this.rulesLoad ??= import('./companion-rules').then(m => { this.rulesSignal.set(m); return m; });
+  /** The rules module, or null once it failed to load (never a rejection: a caller that does not wait must not leave one unhandled). */
+  private loadRules(): Promise<CompanionRules | null> {
+    this.rulesLoad ??= import('./companion-rules').then(m => { this.rulesSignal.set(m); return m; })
+      .catch(() => { this.rulesFailedSignal.set(true); return null; });
     return this.rulesLoad;
   }
 
