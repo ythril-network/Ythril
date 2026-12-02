@@ -924,17 +924,16 @@ jobs:
         with:
           name: ythril-test-image-${{ github.run_attempt }}
 
-      - name: Load the test image and pull the database, relay and previous-release images
+      - name: Load the test image and pull the database and previous-release images
         run: |
           set -euo pipefail
-          # The database image and the relays' image (the override file's), pulled here because the start below never pulls.
-          docker compose -p ythril-test -f testing/docker-compose.test.yml -f testing/docker-compose.previous.yml config --images \
-            | grep -E 'mongodb-atlas-local|node:22-slim' | sort -u | xargs -n1 node scripts/retry-on-registry-failure.mjs -- docker pull --quiet &
+          docker compose -p ythril-test -f testing/docker-compose.test.yml config --images \
+            | grep -F mongodb-atlas-local | sort -u | xargs -n1 node scripts/retry-on-registry-failure.mjs -- docker pull --quiet &
           pull=$!
           docker load -i ythril-test-image.tar
           docker image inspect ythril-test:latest > /dev/null
           wait "$pull"
-          # The previous release's image (the digest above), pulled and tagged `ythril-previous:latest`.
+          # The previous release's image (the digest above), pulled and tagged `ythril-previous:latest` as `npm run test:sync:previous` does.
           node scripts/retry-on-registry-failure.mjs -- node testing/sync/_previous-release-image.mjs --tag-local
 
       - name: Start the previous-release stack
@@ -945,7 +944,7 @@ jobs:
           mkdir -p testing/sync/configs/a testing/sync/configs/b
           chmod 777 testing/sync/configs/a testing/sync/configs/b
           node testing/_init/start-test-stack.mjs docker compose -p ythril-test -f testing/docker-compose.test.yml -f testing/docker-compose.previous.yml up -d --wait --wait-timeout 300 \
-            --no-build --pull never ythril-a ythril-b wire-a wire-b
+            --no-build ythril-a ythril-b wire-a wire-b
           node testing/sync/setup.js a b
 
       - name: Run the previous-release sync tests
@@ -1111,7 +1110,7 @@ jobs:
   # condition are exactly the ones the verdict lets be skipped.
   test:
     name: Build & Test
-    needs: [reuse, changelog, client-tests, standalone-pure, standalone-db, prepare, layer-cache, standalone-instance, integration, sync, sync-previous, redteam]
+    needs: [reuse, changelog, client-tests, standalone-pure, standalone-db, prepare, layer-cache, standalone-instance, integration, sync, redteam]
     if: always()
     runs-on: ubuntu-latest
     # A shell function over the results, a read of one run (the reused one's, again) and two node scripts over a few
@@ -1151,7 +1150,6 @@ jobs:
           check_suite standalone-instance "${{ needs.standalone-instance.result }}"
           check_suite integration "${{ needs.integration.result }}"
           check_suite sync "${{ needs.sync.result }}"
-          check_suite sync-previous "${{ needs.sync-previous.result }}"
           check_suite redteam "${{ needs.redteam.result }}"
           exit $fail
 

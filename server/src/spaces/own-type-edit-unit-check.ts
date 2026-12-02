@@ -33,11 +33,10 @@ export async function unitCheckOfOwnTypeEdit(
 ): Promise<Record<string, unknown> | null> {
   const types = referencesOf(applied);
   const caller = schemaConvertCallerOf(req);
-  const marked = carriesRefusalOfOwnTypeEdit(space, types, 'merge');
-  if (marked) { res.status(marked.status).json(marked.body); return null; }
-  // `unitStampPrice` asks nothing of a plan with no stamp: a save that changes no unit costs no heavy call.
-  const notices = unitStampsOfOwnTypeEdit(space, types, 'merge');
-  const priced = await unitStampPrice(caller, { spaceId: space.id, unitStamps: notices });
-  if (priced) { res.status(priced.status).json(priced.body); return null; }
+  const refusal = carriesRefusalOfOwnTypeEdit(space, types, 'merge');
+  const notices = refusal ? [] : unitStampsOfOwnTypeEdit(space, types, 'merge');
+  const priced = notices.length === 0 ? null : await unitStampPrice(caller, { spaceId: space.id, unitStamps: notices });
+  const refused = refusal ?? priced;
+  if (refused) { res.status(refused.status).json(refused.body); return null; }
   return unitStampAnswer(await countUnitStamps(space.id, notices));
 }
