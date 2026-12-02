@@ -219,6 +219,22 @@ describe('the matchers this gate stands on (each refuses a planted copy, in memo
     assert.deepEqual(dependencyProblems({ dependencies: { [CURRENT]: '^6.5.0' } }, schemaManifest), [`the server pins ${CURRENT} at ^6.5.0, not 6.5.0`], 'a range is not the pin');
   });
 
+  it('reads every manifest that depends on the package: a client left on an older pin is refused, a manifest that does not depend on it is not asked', () => {
+    const schemaManifest = { name: CURRENT, version: '6.5.1' };
+    const manifest = (file, dependencies) => ({ file, text: JSON.stringify({ dependencies }) });
+    const listing = (clientPin) => [
+      manifest('server/package.json', { [CURRENT]: '6.5.1', zod: '^4' }),
+      manifest('client/package.json', { [CURRENT]: clientPin, '@angular/core': '^21' }),
+      manifest('package.json', { zod: '^4' }),
+      { file: 'schema/package.json', text: JSON.stringify(schemaManifest) },
+      { file: 'docs/package.json.md', text: 'not a manifest' },
+    ];
+    assert.deepEqual(dependentProblems(listing('6.5.1'), schemaManifest), []);
+    assert.deepEqual(dependentProblems(listing('6.5.0'), schemaManifest), [`client/package.json pins ${CURRENT} at 6.5.0, not 6.5.1`]);
+    assert.deepEqual(dependentProblems(listing('^6.5.1'), schemaManifest), [`client/package.json pins ${CURRENT} at ^6.5.1, not 6.5.1`]);
+    assert.deepEqual(dependentManifests(listing('6.5.1')).map(m => m.file), ['server/package.json', 'client/package.json']);
+  });
+
   it('knows when its own listing is broken: below the floor, or lacking the lockfile or a file a rule is about', () => {
     const whole = ['package-lock.json', CHANGELOG, 'schema/package.json', 'server/package.json', SANCTIONED, ...Array.from({ length: FLOOR }, (_, i) => `f/${i}.txt`)];
     assert.deepEqual(listingProblems(whole, FLOOR), []);
@@ -331,6 +347,11 @@ describe('the repository names the package once', () => {
 
   it('the server depends on the package by that name, and by no other schema package, pinned to the package\'s own version', () => {
     assert.deepEqual(dependencyProblems(server, schema), []);
+  });
+
+  it('every tracked manifest that depends on the package does, the web client with the server, by the same name and the same pin', () => {
+    assert.deepEqual(dependentManifests(files).map(m => m.file).sort(), ['client/package.json', 'server/package.json']);
+    assert.deepEqual(dependentProblems(files, schema), []);
   });
 
   it('every `-w` / `--workspace` argument that names the package, in any tracked text outside testing/, is its name', () => {

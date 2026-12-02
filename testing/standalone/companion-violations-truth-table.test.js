@@ -78,6 +78,16 @@ describe('companionViolations: the companion rows of a record, written once', ()
     assert.deepEqual(kilo.params, { unit: 'kilo', reason: 'unknown', suggestions: schema.suggestUcum('kilo') });
   });
 
+  it('the server keeps the order of the rows: the naming rule\'s issues first, then each property in the record\'s order (not sorted, not grouped by kind)', () => {
+    const fieldsOf = (props) => violationsOfRecord({ validationMode: 'strict', typeSchemas: { entity: { product: product() } } }, 'entity',
+      { name: 'n', type: 'product', properties: props }).map(r => r.field);
+    // `label@de` holds a number where its plain property is text, and `weight@unit` is a unit of another kind: one row each, in the record's order.
+    assert.deepEqual(fieldsOf({ 'label@de': 5, weight: 1, 'weight@unit': 'm' }), ['properties.label@de', 'properties.weight@unit']);
+    assert.deepEqual(fieldsOf({ weight: 1, 'weight@unit': 'm', 'label@de': 5 }), ['properties.weight@unit', 'properties.label@de']);
+    assert.deepEqual(fieldsOf({ 'label@de': 5, weight: 1, 'weight@unit': 'm', 'label@english': 'x', 'label@fr': 5 }),
+      ['properties.label@english', 'properties.label@de', 'properties.label@fr', 'properties.weight@unit']);
+  });
+
   it('the server validator answers the package\'s rows, field, code, params and reason alike', () => {
     for (const c of CASES) {
       const server = violationsOfRecord({ validationMode: 'strict', typeSchemas: { entity: { product: product() } } }, 'entity',

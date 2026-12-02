@@ -28,14 +28,16 @@ import { EntityRefPicker } from './entity-ref-picker.service';
 import { RecordDrawerState } from './record-drawer-state.service';
 import { RecordDrawerComponent } from './record-drawer.component';
 
-async function create(update: (body: Record<string, unknown>) => unknown) {
+const WITH_COUNT = { ...PRODUCT, count: { type: 'number' } } as typeof PRODUCT;
+
+async function create(update: (body: Record<string, unknown>) => unknown, schema: typeof PRODUCT = PRODUCT) {
   const api = { getEntitiesByIds: () => of({ entities: [] }), updateEntity: (_s: string, _id: string, body: Record<string, unknown>) => update(body) } as any;
   TestBed.configureTestingModule({
     imports: [RecordDrawerComponent, getTranslocoModule({ translation: { en: locale('en') } })],
     providers: [provideHttpClient(), provideHttpClientTesting(), provideUcumTableFromDisk(), RecordDrawerState, BrainStore, EntityRefPicker, { provide: BrainApi, useValue: api }],
   });
-  TestBed.inject(BrainStore).spaceMeta.set({ typeSchemas: { entity: { product: { propertySchemas: PRODUCT } } } } as never);
-  await TestBed.inject(CompanionRulesService).ensure([PRODUCT]);
+  TestBed.inject(BrainStore).spaceMeta.set({ typeSchemas: { entity: { product: { propertySchemas: schema } } } } as never);
+  await TestBed.inject(CompanionRulesService).ensure([schema]);
   const fixture = TestBed.createComponent(RecordDrawerComponent);
   fixture.detectChanges();
   return fixture;
@@ -70,6 +72,20 @@ describe('RecordDrawerComponent: languages of a marked property', () => {
     // The drawer also seeds the type's other declared properties (`weight`, `colour`): its own behaviour, not this rule's.
     expect(sent[0]!['properties']).toEqual(expect.objectContaining({ label: 'Chair', 'label@fr': 'Chaise' }));
     expect(Object.keys(sent[0]!['properties'] as object)).not.toContain('label@de');
+  });
+
+  it('a record that holds no number saves without one: an empty number input sends nothing, never 0', async () => {
+    const sent: Record<string, unknown>[] = [];
+    const fixture = await create(body => { sent.push(body); return of(anEntity({ _id: 'e1', type: 'product', properties: body['properties'] as never })); }, WITH_COUNT);
+    const state = TestBed.inject(RecordDrawerState);
+    state.spaceId.set('work');
+    state.open('entity', anEntity({ _id: 'e1', type: 'product', properties: { label: 'Chair' } }));
+    await settle(fixture);
+    const numbers = [...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLInputElement>('input[type=number]')];
+    expect(numbers.map(n => n.value)).toEqual(['', '']);
+    state.save();
+    expect(sent).toHaveLength(1);
+    expect(Object.keys(sent[0]!['properties'] as object)).toEqual(['label']);
   });
 
   it('a refusal at properties.label@english marks that language line', async () => {

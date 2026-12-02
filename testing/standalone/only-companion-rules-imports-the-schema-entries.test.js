@@ -70,3 +70,38 @@ describe('only the lazy module imports the schema package', () => {
     assert.deepEqual(hits, [], 'import the rules through CompanionRulesService, which loads core/companion-rules.ts lazily');
   });
 });
+
+describe('only the service loads the lazy module', () => {
+  const sources = clientSources();
+  const plant = (text) => ({ file: 'client/src/app/shared/planted.component.ts', text });
+
+  it('flags a value import of the lazy module in a component, in each form', () => {
+    for (const text of [
+      "import { readKey } from '../core/companion-rules';",
+      "import * as rules from '../core/companion-rules';",
+      "import {\n  readKey,\n  type KeyReading,\n} from '../core/companion-rules';",
+      "import { type KeyReading } from '../core/companion-rules';",
+      "export { readKey } from '../core/companion-rules';",
+      "const rules = await import('../core/companion-rules');",
+    ]) assert.equal(rulesImportsIn(plant(text)).length, 1, text);
+  });
+
+  it('lets a type-only import and a type query through', () => {
+    for (const text of [
+      "import type { KeyReading } from '../core/companion-rules';",
+      "import type {\n  KeyReading,\n} from '../core/companion-rules';",
+      "export type { KeyReading } from '../core/companion-rules';",
+      "type Rules = typeof import('../core/companion-rules');",
+      "import { CompanionRulesService } from '../core/companion-rules.service';",
+    ]) assert.deepEqual(rulesImportsIn(plant(text)), [], text);
+  });
+
+  it('flags the service\'s own load planted in another file, and the service alone loads it', () => {
+    const service = sources.find(s => s.file === RULES_SERVICE);
+    assert.ok(service, `${RULES_SERVICE} is not tracked`);
+    assert.equal(rulesImportsIn(service).length, 1, 'the service loads the module once, by a dynamic import');
+    assert.equal(rulesImportsIn({ ...service, file: 'client/src/app/shared/planted.component.ts' }).length, 1);
+    const hits = sources.filter(s => s.file !== RULES_SERVICE && s.file !== LAZY_MODULE).flatMap(rulesImportsIn).map(h => h.at);
+    assert.deepEqual(hits, [], 'a static import of core/companion-rules pulls its 59 kB into the importing chunk: ask CompanionRulesService, which loads it lazily');
+  });
+});
