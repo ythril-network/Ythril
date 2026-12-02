@@ -22,7 +22,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
+import { ts, parseSource, lineOf } from '../_shared/syntax-tree.mjs';
 import { readTrackedSources, SERVER_CODE_ROOTS } from './_sources.mjs';
 
 const ALLOW = JSON.parse(readFileSync(fileURLToPath(new URL('./a-server-regex-cannot-backtrack-exponentially.allow.json', import.meta.url)), 'utf8')).entries;
@@ -147,13 +147,13 @@ function separated(group) {
 
 /** Every regular expression literal of one source file, with its line. */
 function regexLiterals(file, text) {
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const source = parseSource(file, text);
   const out = [];
   const visit = (node) => {
     if (node.kind === ts.SyntaxKind.RegularExpressionLiteral) {
       const literal = node.text;
       const close = literal.lastIndexOf('/');
-      out.push({ literal, pattern: literal.slice(1, close), flags: literal.slice(close + 1), line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1 });
+      out.push({ literal, pattern: literal.slice(1, close), flags: literal.slice(close + 1), line: lineOf(source, node) });
     }
     ts.forEachChild(node, visit);
   };
