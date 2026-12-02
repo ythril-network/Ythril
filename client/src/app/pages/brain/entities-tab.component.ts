@@ -446,7 +446,7 @@ export class EntitiesTabComponent extends RecordTabBase {
       ...(Object.keys(entProps).length ? { properties: entProps } : {}),
     };
     saveWithRetype(this.retype, b => this.brainApi.updateEntity(this.spaceId(), id, b), body, body.type !== this.editOriginalType,
-      { stored: this.editStored, kept: this.editEntity.properties }).subscribe({
+      { stored: this.editStored }).subscribe({
       next: (answer) => {
         const updated = this.takeWarnings(answer);
         this.recordList.editSaving.set(false);

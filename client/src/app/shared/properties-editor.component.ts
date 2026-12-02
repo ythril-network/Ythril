@@ -22,6 +22,8 @@ interface PropRow {
   blank?: boolean;
   /** A language line whose tag names a language another line holds: it keeps the key it had and is not sent under the held one. */
   held?: { by: string; typed: string; language: string };
+  /** The value the row was built with (the record's own): what a held or blank line sends under its key, whatever its text says now. */
+  was?: string | number | boolean;
 }
 
 type Props = Record<string, string | number | boolean>;
@@ -286,7 +288,7 @@ export class PropertiesEditorComponent implements OnChanges, AfterViewChecked {
   }
 
   private rebuild(): void {
-    this.rows = Object.entries(this.value ?? {}).map(([key, val]) => ({ key, val: String(val), added: false, checked: true }));
+    this.rows = Object.entries(this.value ?? {}).map(([key, val]) => ({ key, val: String(val), added: false, checked: true, was: val }));
     this.groupedWith = null;
     const rules = this.companions.rules();
     if (rules) this.group(rules);
@@ -471,8 +473,25 @@ export class PropertiesEditorComponent implements OnChanges, AfterViewChecked {
     if (!rules || !line.lang) return;
     if (!text) { line.key = ''; this.emit(); return; }
     const key = rules.languageKey(line.lang.property, text, line.lang.direction);
-    line.key = this.rows.some(r => r !== line && r.lang && r.key === key) ? '' : key;
+    line.key = this.holderOf(line, rules, text, key) ? '' : key;
     this.emit();
+  }
+
+  /**
+   * The line that already sends this language of the property, or undefined: two keys of one language are one language, whatever their
+   * case or direction (`label@DE`, `label@de`; `label@ar`, `label@ar--rtl`), the server's `language_repeated`. A tag that is no tag is
+   * a language of nothing, so only the same key holds it. A line is judged by the key it sends under, so a held or blank line that keeps
+   * its stored key still holds that key's language.
+   */
+  private holderOf(line: PropRow, rules: CompanionRules, text: string, key: string): PropRow | undefined {
+    const property = line.lang?.property ?? '';
+    const language = rules.tagView(text)?.language;
+    return this.rows.find(r => {
+      if (r === line || !r.lang) return false;
+      if (language === undefined) return r.key === key;
+      const read = rules.readKey(r.key, this.schema);
+      return read.kind === 'language' && read.property === property && read.language === language;
+    });
   }
 
   /**
@@ -497,7 +516,7 @@ export class PropertiesEditorComponent implements OnChanges, AfterViewChecked {
     const view = rules.tagView(text);
     const direction = view?.direction ?? lang.direction;
     const key = rules.languageKey(lang.property, text, view?.direction ? undefined : lang.direction);
-    const holder = this.rows.find(r => r !== line && r.lang && r.key === key);
+    const holder = this.holderOf(line, rules, text, key);
     if (holder) { line.held = { by: holder.key, typed: text, language: view?.language ?? text }; return; }
     line.key = key;
     if (view) line.lang = { property: lang.property, text: view.language, ...(direction ? { direction } : {}) };
@@ -542,6 +561,12 @@ export class PropertiesEditorComponent implements OnChanges, AfterViewChecked {
       const k = row.key.trim();
       if (!k) continue;
       if (row.made && row.val === '') continue;
+      // A line held back or without a tag is not edited as far as the record goes: the text the record stored stays under its key, and a
+      // line that stored nothing sends nothing (what was typed into it is kept on screen, not stored under a key it does not own).
+      if (row.lang && (row.held || row.blank)) {
+        if (row.was !== undefined) result[k] = row.was;
+        continue;
+      }
       const s = this.schema?.[k];
       if (!row.added && !row.lang && this.groupedWith?.readKey(k, this.schema).kind === 'unit') { units.push(row); continue; }
       if (s?.type === 'number') {

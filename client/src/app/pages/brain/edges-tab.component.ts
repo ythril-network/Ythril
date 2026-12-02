@@ -493,7 +493,7 @@ export class EdgesTabComponent extends RecordTabBase {
       ...(Object.keys(edgeProps).length ? { properties: edgeProps } : {}),
     };
     saveWithRetype(this.retype, b => this.brainApi.updateEdge(this.spaceId(), id, b), body, body.label !== this.editOriginalLabel,
-      { stored: this.editStored, kept: this.editEdge.properties }).subscribe({
+      { stored: this.editStored }).subscribe({
       next: (answer) => {
         const updated = this.takeWarnings(answer);
         this.recordList.editSaving.set(false);
