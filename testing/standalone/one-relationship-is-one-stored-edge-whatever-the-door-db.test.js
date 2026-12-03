@@ -19,6 +19,10 @@
  *   `edge_identity_taken` (the answer an exact-id collision already gets) and changes nothing.
  * - R3: a relabel that also corrects an end kind keeps the corrected kind.
  * - R4: a merge that relinks onto an edge the survivor holds as the symmetric reverse, or as a row under the inverse name, leaves one edge.
+ * - Second review (F1-F3, S1, S2): a kind correction, alone or with a relabel, restamps the symmetric guard from the kinds the row is left with,
+ *   and a stale symmetric guard is healed like a stale functional one; a patch onto a functional label counts a legacy inverse-name row, as the
+ *   create doors do; a batch that deletes that row and writes the declared edge is not refused; healing a stale functional guard keeps a live
+ *   symmetric guard; the guard index build thins duplicate symmetric guards too.
  *
  * Seen red at 00eb5afa4: see the commit message of the test commit.
  *
@@ -52,10 +56,11 @@ const typeSchemas = () => ({
     keeps: { inverseOf: 'keptBy', functional: true },
     cites: { inverseOf: 'citedBy' },
     marriedTo: { symmetric: true },
+    bff: { symmetric: true, functional: true },
   },
 });
 
-let door, server, base, adminKey, callTool, ADMIN, edgeIdFor, upsertEdge, planAndCommit, planModule;
+let door, server, base, adminKey, callTool, ADMIN, edgeIdFor, upsertEdge, planAndCommit, planModule, ReadSet, planDelete, ensureEdgeGuardIndex, symmetricPairKey, functionalSubjectKey;
 
 before(async () => {
   if (skip) return;
@@ -72,6 +77,11 @@ before(async () => {
   ({ upsertEdge } = await import('../../server/dist/brain/edges.js'));
   ({ planAndCommit } = await import('../../server/dist/brain/write-plan/plan-and-commit.js'));
   planModule = await import('../../server/dist/brain/write-plan/plan-edge.js');
+  ({ ReadSet } = await import('../../server/dist/brain/write-plan/read-set.js'));
+  ({ planDelete } = await import('../../server/dist/brain/write-plan/plan-delete.js'));
+  ({ ensureEdgeGuardIndex } = await import('../../server/dist/spaces/edge-guard-index.js'));
+  ({ symmetricPairKey } = await import('../../server/dist/brain/symmetric-pair.js'));
+  ({ functionalSubjectKey } = await import('../../server/dist/brain/functional-subject.js'));
   server = await listenApp();
   base = server.url;
 });
@@ -262,5 +272,109 @@ describe('a merge leaves one edge where the survivor already holds the relations
     assert.equal(m.isError, false, m.text.slice(0, 400));
     const stored = await edgesIn(STRICT);
     assert.equal(stored.length, 1, `the merge left the relationship stored ${stored.length} times: ${JSON.stringify(stored)}`);
+  });
+});
+
+describe('a kind correction keeps the symmetric guard true to the row (F1)', { skip }, () => {
+  const twin = (space) => door.coll(space, 'facts').insertOne(build.fact(space, BOB, 3, { fact: 'a fact that shares the id of Bob', type: 'note' }));
+  const byId = (x, y) => (x._id < y._id ? -1 : 1);
+
+  it('PATCH { toKind: fact } on Mia marriedTo Bob, then Bob marriedTo Mia between entities: a second relationship, stored (no 409)', async () => {
+    await seed(STRICT);
+    await twin(STRICT);
+    const made = await upsertEdge(STRICT, MIA, BOB, 'marriedTo');
+    const patched = await rest('PATCH', `/api/brain/spaces/${STRICT}/edges/${made._id}`, { toKind: 'fact' });
+    assert.equal(patched.status, 200, patched.text.slice(0, 300));
+    const back = await DOORS['REST POST /edges'](STRICT, { from: BOB, to: MIA, label: 'marriedTo' });
+    assert.equal(back.refused, false, `the second relationship was refused: ${back.text.slice(0, 300)}`);
+    assert.deepEqual(await edgesIn(STRICT), [row(MIA, BOB, 'marriedTo', undefined, 'fact'), row(BOB, MIA, 'marriedTo')].sort(byId));
+  });
+
+  it('PATCH { label: marriedTo, toKind: fact } on Mia cites Bob (no swap), then Bob marriedTo Mia between entities: stored (no 409)', async () => {
+    await seed(STRICT);
+    await twin(STRICT);
+    const made = await rest('POST', `/api/brain/spaces/${STRICT}/edges`, { from: MIA, to: BOB, label: 'cites' });
+    assert.equal(made.status, 201, made.text);
+    const patched = await rest('PATCH', `/api/brain/spaces/${STRICT}/edges/${made.body._id}`, { label: 'marriedTo', toKind: 'fact' });
+    assert.equal(patched.status, 200, patched.text.slice(0, 300));
+    const back = await DOORS['REST POST /edges'](STRICT, { from: BOB, to: MIA, label: 'marriedTo' });
+    assert.equal(back.refused, false, `the second relationship was refused: ${back.text.slice(0, 300)}`);
+    assert.equal((await edgesIn(STRICT)).length, 2);
+  });
+
+  it('a stale symmetric guard on a stored row (an older build\'s) is healed: the write it refused lands, and the holder keeps no guard it does not earn', async () => {
+    await seed(STRICT);
+    await twin(STRICT);
+    const stale = symmetricPairKey({ from: MIA, to: BOB, label: 'marriedTo' });
+    const holderId = edgeIdFor(MIA, BOB, 'marriedTo', undefined, 'fact');
+    await door.coll(STRICT, 'edges').insertOne({ ...build.edge(STRICT, holderId, 4, { from: MIA, to: BOB, label: 'marriedTo', toKind: 'fact' }), _symmetricGuard: stale });
+    const back = await DOORS['REST POST /edges'](STRICT, { from: BOB, to: MIA, label: 'marriedTo' });
+    assert.equal(back.refused, false, `a phantom symmetric guard refused a legitimate write: ${back.text.slice(0, 300)}`);
+    const holder = await door.coll(STRICT, 'edges').findOne({ _id: holderId }, { projection: { _symmetricGuard: 1 } });
+    assert.notEqual(holder._symmetricGuard, stale, 'the phantom guard was left on its holder');
+    assert.equal((await edgesIn(STRICT)).length, 2);
+  });
+});
+
+describe('a patch onto a functional label counts a legacy inverse-name row as the create doors do (F2), and a swap in one batch is not refused (F3)', { skip }, () => {
+  it('PATCH Mia cites Rex to { label: keeps } beside a legacy Fluffy keptBy Mia is refused, as save_edge Mia keeps Rex is', async () => {
+    await seed(STRICT);
+    await door.coll(STRICT, 'edges').insertOne(legacyDoc(STRICT, FLUFFY, MIA, 'keptBy'));
+    const control = await DOORS['REST POST /edges'](STRICT, { from: MIA, to: REX, label: 'keeps' });
+    assert.equal(control.refused, true, `premise: the create door must refuse a second keeps from Mia: ${control.text.slice(0, 200)}`);
+    const other = await rest('POST', `/api/brain/spaces/${STRICT}/edges`, { from: MIA, to: REX, label: 'cites' });
+    assert.equal(other.status, 201, other.text);
+    const r = await rest('PATCH', `/api/brain/spaces/${STRICT}/edges/${other.body._id}`, { label: 'keeps' });
+    assert.ok(r.status >= 400, `the relabel onto the functional label was accepted (${r.status}): ${r.text.slice(0, 300)}`);
+    assert.deepEqual((await edgesIn(STRICT)).map(e => e.label).sort(), ['cites', 'keptBy']);
+  });
+
+  // The SPARQL Update plans its deletes before the writes' wants are loaded; a caller that loads the want first meets the other order.
+  for (const order of ['the delete planned before the functional subject is loaded', 'the functional subject loaded before the delete is planned']) {
+    it(`a batch that deletes the legacy Fluffy keptBy Mia and writes Mia keeps Rex plans both: the deleted row is no other edge at Mia (${order})`, async () => {
+      await seed(STRICT);
+      const legacy = legacyDoc(STRICT, FLUFFY, MIA, 'keptBy');
+      await door.coll(STRICT, 'edges').insertOne(legacy);
+      const input = { from: MIA, to: REX, label: 'keeps' };
+      const view = new ReadSet(STRICT);
+      await view.load({ records: { edge: [legacy._id] } });
+      if (order.startsWith('the functional')) await view.load(planModule.edgeWant(STRICT, input));
+      planDelete(view, 'edge', legacy._id);
+      if (order.startsWith('the delete')) await view.load(planModule.edgeWant(STRICT, input));
+      const planned = await planModule.planEdge(STRICT, input, view);
+      assert.equal(planned.plan.op, 'insert', 'the write was not planned as the insert it is');
+      assert.equal(planned.plan.doc.from, MIA);
+      assert.equal(planned.plan.doc.to, REX);
+    });
+  }
+});
+
+describe('healing and thinning a guard touch only the guard that is stale (S1, S2)', { skip }, () => {
+  it('S1: healing a phantom functional guard keeps the holder\'s live symmetric guard', async () => {
+    await seed(STRICT);
+    const pair = symmetricPairKey({ from: MIA, to: BOB, label: 'bff' });
+    const holderId = edgeIdFor(MIA, BOB, 'bff');
+    // The holder's functional guard names Rex's subject, not its own (a phantom); its symmetric guard is its own.
+    await door.coll(STRICT, 'edges').insertOne({ ...build.edge(STRICT, holderId, 4, { from: MIA, to: BOB, label: 'bff' }), _functionalGuard: functionalSubjectKey(REX, 'bff'), _symmetricGuard: pair });
+    await upsertEdge(STRICT, REX, FLUFFY, 'bff');
+    const holder = await door.coll(STRICT, 'edges').findOne({ _id: holderId }, { projection: { _functionalGuard: 1, _symmetricGuard: 1 } });
+    assert.equal(holder._functionalGuard, undefined, 'the phantom functional guard was not cleared');
+    assert.equal(holder._symmetricGuard, pair, 'healing the functional guard dropped the live symmetric guard');
+  });
+
+  it('S2: the guard index build thins duplicate symmetric guards, completes, and the index stands', async () => {
+    await seed(STRICT);
+    const edges = door.coll(STRICT, 'edges');
+    await edges.dropIndex('_symmetricGuard_1').catch(() => {});
+    const pair = symmetricPairKey({ from: MIA, to: BOB, label: 'marriedTo' });
+    // The two directions of one relationship, both stamped (an insert race before the index existed).
+    await edges.insertMany([
+      { ...build.edge(STRICT, edgeIdFor(MIA, BOB, 'marriedTo'), 4, { from: MIA, to: BOB, label: 'marriedTo' }), _symmetricGuard: pair },
+      { ...build.edge(STRICT, edgeIdFor(BOB, MIA, 'marriedTo'), 4, { from: BOB, to: MIA, label: 'marriedTo' }), _symmetricGuard: pair },
+    ]);
+    await ensureEdgeGuardIndex(STRICT);
+    const holders = (await edges.find({ _symmetricGuard: pair }).toArray()).map(e => e._id);
+    assert.equal(holders.length, 1, `the duplicate symmetric guards were left in place: ${JSON.stringify(holders)}`);
+    assert.ok((await edges.indexes()).some(ix => ix.key._symmetricGuard === 1 && ix.unique === true), 'the symmetric guard index was not built');
   });
 });

@@ -76,6 +76,19 @@ describe('the contradiction table', () => {
     });
   }
 
+  // S4, decided by reading: a label that declares both a symmetric reverse and an inverse name is a contradiction, and the tolerant reading drops the
+  // `symmetric` half, so a relationship has at most TWO other spellings and never both: the one other label `spellingsOf` and the SPARQL and subject-change
+  // finders try is all there is.
+  it('S4: a label declaring both symmetric and an inverse name reads as the inverse only, so its relationship has one other spelling', async () => {
+    const { spellingsOf } = await import('../../server/dist/brain/write-plan/edge-declared-form.js');
+    const readings = schema.labelReadings({ marriedTo: { symmetric: true, inverseOf: 'marriedBy' } }, RESERVED);
+    assert.equal(readings.of('marriedTo')?.symmetric, false, 'the contradictory symmetric declaration was read');
+    assert.equal(readings.inverseNameOf('marriedTo'), 'marriedBy');
+    const spelled = spellingsOf(readings, { from: 'a', to: 'b', label: 'marriedTo' });
+    assert.deepEqual(spelled.map(t => `${t.from}-${t.label}->${t.to}`), ['a-marriedTo->b', 'b-marriedBy->a']);
+    assert.equal(spellingsOf(readings, { from: 'b', to: 'a', label: 'marriedBy' }).length, 2);
+  });
+
   it('the strict body refuses exactly the one-type contradictions, each with its reason, and never a cross-label one', () => {
     for (const [name, edges, want] of CASES.filter(([, edges]) => !Object.values(edges).some(d => d.$ref))) {
       const parsed = schema.TypeSchemasZ.safeParse({ edge: edges });
