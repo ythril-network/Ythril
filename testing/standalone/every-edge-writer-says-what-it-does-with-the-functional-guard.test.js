@@ -37,7 +37,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { moduleIndex } from './_call-graph.mjs';
+import { moduleIndex, callsIn } from './_call-graph.mjs';
 import { recordWrites } from './_record-writes.mjs';
 import { SERVER_CODE_ROOTS } from './_sources.mjs';
 
@@ -54,7 +54,7 @@ const WRITERS = {
   'server/src/brain/edge-rekey.ts:rekeyEdges':
     { marker: 'stamp', why: 'a relabel moves the edge to a new identity: the row is stamped for its NEW label, after the re-key helper drops the old marker' },
   'server/src/brain/edges.ts:updateEdgeById':
-    { marker: 'stamp', why: 'both relabel branches (the re-key and the in-place peer-authored one) set or unset the marker in the same write as the label' },
+    { marker: 'stamp', why: 'both relabel branches (the re-key and the in-place peer-authored one) set or unset the marker in the same write as the label, for the DECLARED subject: a relabel onto an inverse name swaps the ends, so the guard is on the stored edge\'s `to` (Q-767)' },
   // Moved from `merge.ts:relinkAndAbsorb` (bundle-81 slice I4): the relink is shared with Review's fork resolve.
   'server/src/brain/relink-references.ts:relinkEdgesOfRecord':
     { marker: 'drop', why: 'a relink moves from/to: the re-key drops the marker and the in-place relink only $unsets it, so a merge or a fork resolve never fails on it' },
@@ -148,6 +148,31 @@ describe('every edge writer says what it does with the functional guard', () => 
     for (const word of HANDLED) {
       assert.ok(Object.values(WRITERS).some(v => v.marker === word), `no writer is mapped as '${word}'`);
     }
+  });
+});
+
+/*
+ * Q-767 (bundle-274, D-75 row A3): a relabel onto an inverse name (`owns` declares `inverseOf: 'ownedBy'`) is the declared edge with its ends
+ * swapped, so its functional subject is the stored edge's `to`, not its `from`. A guard decided on `existing.from` would stamp the marker for a
+ * subject the edge no longer has: a phantom that holds that subject's slot for ever. Seen red at 93b28802d: `updateEdgeById` decides the guard
+ * with `guardIn(write.meta, existing.from, newLabel)` and calls nothing of `edge-declared-form.ts`.
+ */
+describe('a relabel decides the functional guard for the declared subject', () => {
+  const KEY = 'server/src/brain/edges.ts:updateEdgeById';
+  const DECLARED_FORM = 'server/src/brain/write-plan/edge-declared-form.ts';
+
+  it('updateEdgeById reads the relabel through edge-declared-form.ts', () => {
+    const entry = INDEX.bodies.get(KEY);
+    assert.ok(entry, `${KEY} is not indexed`);
+    const asks = [...callsIn(entry.body, { closures: true })].some(n => INDEX.resolve(entry.file, n)?.startsWith(`${DECLARED_FORM}:`));
+    assert.ok(asks, 'updateEdgeById relabels without asking what the stated label reads as: an inverse name is stored as written');
+  });
+
+  it('the guard is never decided on the stored edge\'s from', () => {
+    const body = INDEX.bodies.get(KEY)?.body ?? '';
+    assert.ok(/\bguardIn\s*\(/.test(body), 'updateEdgeById no longer decides a guard: re-anchor this check');
+    assert.doesNotMatch(body, /\bguardIn\s*\(\s*[^,()]+,\s*existing\.from\b/,
+      'the guard of a relabel is decided for existing.from, which a relabel onto an inverse name no longer has as its subject');
   });
 });
 
