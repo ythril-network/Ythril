@@ -7,6 +7,7 @@ import { Router } from 'express';
 import { shapeError } from '../../brain/write-shape.js';
 import { entityDeleteBlockers } from '../../brain/entity-delete-guard.js';
 import { assertConnections, connectionSubject, applyConnections, linkAuditSnapshots } from '../../brain/write-connections.js';
+import { inlineNormalisedFields, type InlineNormalised } from '../../brain/normalised-answer.js';
 import { requireSpaceAuth, denyReadOnly } from '../../auth/middleware.js';
 import { applyJudgment } from './_judged-write.js';
 import { answerUnknownWriteFields, atLeastOneFieldRefusal, carriesAnyAcceptedField } from '../../contract/write-accepts.js';
@@ -89,8 +90,8 @@ memoriesRouter.post('/spaces/:spaceId/facts', globalRateLimit, requireSpaceAuth,
   // its refusal is answered below as every record door answers it.
   const safeFactType: string | undefined = typeof memoryType === 'string' ? memoryType : undefined;
   let createCheck: UpdateValidation | undefined;
-  /** The warnings of the inline edges that landed beside the record (`applyConnections`). */
-  let connectionWarnings: SchemaViolation[] = [];
+  /** What the inline edges that landed beside the record say (`applyConnections`): their warnings, and which were normalised (Q-767). */
+  let connected: { warnings: SchemaViolation[]; normalised: InlineNormalised[] } = { warnings: [], normalised: [] };
 
   // Persist through the shared saveFact() so REST and MCP produce identical records: the same
   // embed-text derivation (properties folded as `key value` via propsEmbedText, entity names
@@ -152,7 +153,7 @@ memoriesRouter.post('/spaces/:spaceId/facts', globalRateLimit, requireSpaceAuth,
      * Links REPLACE per class and edges UPSERT — both semantics live in `applyConnections`, so no door has to
      * restate them and no two doors can disagree about them.
      */
-    connectionWarnings = (await applyConnections(targetSpace, doc._id, 'fact', req.body, doc.author, webhookToken(req))).warnings;
+    connected = await applyConnections(targetSpace, doc._id, 'fact', req.body, doc.author, webhookToken(req));
   } catch (err) {
     const refused = connectionRefusalAnswer(err, 'create');
     if (refused) { res.status(refused.status).json(refused.body); return; }
@@ -161,8 +162,8 @@ memoriesRouter.post('/spaces/:spaceId/facts', globalRateLimit, requireSpaceAuth,
   const body: Record<string, unknown> = { ...doc };
   if (quotaResult?.softBreached) body['storageWarning'] = true;
   // The schema warnings a `warn` space produces; the unknown-field rows are put in front of them by the answer's decoration.
-  const warnings = [...(createCheck?.warnings ?? []), ...connectionWarnings];
-  Object.assign(body, writeWarningFields(warnings));
+  const warnings = [...(createCheck?.warnings ?? []), ...connected.warnings];
+  Object.assign(body, inlineNormalisedFields(connected.normalised), writeWarningFields(warnings));
   res.status(201).json(body);
 });
 
@@ -323,7 +324,7 @@ memoriesRouter.patch('/spaces/:spaceId/facts/:id', globalRateLimit, requireSpace
        */
       const connected = await applyConnections(updated.spaceId, updated._id, 'fact', req.body, updated.author, webhookToken(req));
       const warnings = [...(check?.warnings ?? []), ...connected.warnings];
-      res.json(warnings.length > 0 ? { ...updated, ...writeWarningFields(warnings) } : updated);
+      res.json({ ...updated, ...inlineNormalisedFields(connected.normalised), ...(warnings.length > 0 ? writeWarningFields(warnings) : {}) });
       return;
     }
     // See the note in entities.ts: with a precondition in play, a write that matched nothing is a 412
