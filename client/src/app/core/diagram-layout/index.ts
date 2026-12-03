@@ -1,0 +1,19 @@
+/**
+ * The diagram layout engine of the Data model tab (D-96, bundle-428): where each type's card stands, and how the lines between them run.
+ *
+ * ## What it answers
+ *
+ * Given a space's type model (type names, the pairs of types that are joined, each card's height): a place for every type in a 3D volume
+ * (`placeTypes3d`, joined types nearer, cards apart, the same on every load); for a selected type or pair, the focus plane its neighbours stand on,
+ * mirrored about the selection (`focusPlane`); and on that plane a right-angled route for every line, each end on a face of its own box, the ports
+ * of a side in the order of their targets (`routeFocusPlane`, layout B's router in typed form).
+ *
+ * ## What it prevents
+ *
+ * A layout that depends on the page that draws it. The engine is plain TypeScript over numbers: it imports nothing of Angular, rxjs or the app
+ * and nothing outside this folder (`testing/standalone/the-diagram-layout-imports-nothing-of-the-app.test.js` refuses it), so the flows' diagram
+ * skill can reuse it as it is, and its results are asserted without a browser. Nothing in it is random: the same model gives the same picture.
+ */
+export * from './placement-3d';
+export * from './focus-plane';
+export * from './orthogonal-router';
