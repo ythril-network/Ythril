@@ -1,4 +1,4 @@
-import { ApplicationConfig, provideZonelessChangeDetection, APP_INITIALIZER, inject } from '@angular/core';
+import { ApplicationConfig, provideZonelessChangeDetection, APP_INITIALIZER, inject, provideAppInitializer } from '@angular/core';
 import { provideRouter, withComponentInputBinding, withNavigationErrorHandler, withRouterConfig, TitleStrategy } from '@angular/router';
 import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { provideAnimationsAsync } from '@angular/platform-browser/animations/async';
@@ -9,6 +9,10 @@ import { routes } from './app.routes';
 import { authInterceptor } from './core/auth.interceptor';
 import { mfaInterceptor } from './core/mfa.interceptor';
 import { ThemeService } from './core/theme.service';
+import { EmbedService } from './core/embed.service';
+import { HostMessagesService } from './core/host-messages.service';
+import { HelpModeService } from './core/help-mode.service';
+import { readStored } from './core/guarded-storage';
 import { TranslocoTitleStrategy } from './core/title-strategy';
 import { staleBuildNavigationErrorHandler, installStaleBuildGlobalHandler, markBuildLoaded } from './core/stale-build-recovery';
 
@@ -39,6 +43,11 @@ export const appConfig: ApplicationConfig = {
       useFactory: () => () => { installStaleBuildGlobalHandler(); markBuildLoaded(); },
       multi: true,
     },
+    // The host's start-up values (`?embedded=`, `?help=`) are read when their service is constructed. A root service is
+    // otherwise constructed by the first component that injects it, and the auth guard redirects to sign-in before any
+    // component exists, so the value was gone with the URL before anyone read it. Constructing them here, before the first
+    // navigation, keeps it for the tab; the message listener exists from start-up too, so an early host message is heard.
+    provideAppInitializer(() => { inject(EmbedService); inject(HostMessagesService); inject(HelpModeService); }),
     {
       provide: APP_INITIALIZER,
       useFactory: (theme: ThemeService) => () => theme.init(),
@@ -48,7 +57,8 @@ export const appConfig: ApplicationConfig = {
     {
       provide: APP_INITIALIZER,
       useFactory: (transloco: TranslocoService) => () => {
-        const saved = localStorage.getItem('lang');
+        // Guarded: with site data blocked this read threw, and the app never started.
+        const saved = readStored('local', 'lang');
         if (saved && ['en', 'de', 'pl'].includes(saved)) {
           transloco.setActiveLang(saved);
         }

@@ -4,8 +4,8 @@
  *
  * The initializer is taken out of `appConfig.providers` (the APP_INITIALIZER whose dependency is TranslocoService) and run
  * against a stand-in TranslocoService, so what is pinned is exactly what that factory does with each stored value. Unlike the
- * other storage sites, this read has NO guard today: a store that throws makes the initializer throw, and Angular fails the
- * application's start-up with it. That case is pinned as it is, and marked surprising.
+ * other storage sites, this read had NO guard: a store that threw made the initializer throw, and Angular failed the
+ * application's start-up with it. That case was pinned as surprising, and F-47 turned it into the default language.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { APP_INITIALIZER } from '@angular/core';
@@ -75,11 +75,12 @@ describe('appConfig language initializer storage, as it is before F-47', () => {
     expect(setItem).not.toHaveBeenCalled();
   });
 
-  it('SURPRISING: a store that throws on read makes the start-up initializer throw (the read is unguarded)', () => {
+  // F-47 fixed the case pinned here as a surprising throw: the read now goes through guarded storage.
+  it('a store that throws on read does not throw: the start-up language falls back to the default', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
     const { transloco, start } = run();
-    expect(() => start()).toThrow('blocked');
+    expect(() => start()).not.toThrow();
     expect(transloco.setActiveLang).not.toHaveBeenCalled();
-    expect(document.documentElement.lang, '<html lang> is never set').toBe('');
+    expect(document.documentElement.lang, '<html lang> is the active, default language').toBe('en');
   });
 });

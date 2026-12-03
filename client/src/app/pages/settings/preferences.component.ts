@@ -4,6 +4,8 @@ import { MfaComponent } from './mfa.component';
 import { SettingsCardComponent } from '../../shared/settings-card.component';
 import { ActiveLanguage } from '../../core/active-language';
 import { DateFormatService } from '../../core/date-format.service';
+import { HelpModeService, type HelpState } from '../../core/help-mode.service';
+import { writeStored } from '../../core/guarded-storage';
 import { browserTimeZone, DATE_STYLES, DATE_ZONES, formatInstant, type DateStyle, type DateZone } from '../../core/date-format';
 
 @Component({
@@ -44,7 +46,7 @@ import { browserTimeZone, DATE_STYLES, DATE_ZONES, formatInstant, type DateStyle
 
     /* Date and time (Q-146). Two radio groups rather than selects: each option shows what it looks like, and a
        choice between three formats is easier to make by seeing them than by reading their names. */
-    .date-groups { display: flex; flex-direction: column; gap: 14px; margin-top: 10px; }
+    .date-groups, .help-groups { display: flex; flex-direction: column; gap: 14px; margin-top: 10px; }
     fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
     legend { padding: 0; margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
     .opts { display: flex; flex-direction: column; gap: 6px; }
@@ -102,6 +104,24 @@ import { browserTimeZone, DATE_STYLES, DATE_ZONES, formatInstant, type DateStyle
         </div>
       </app-settings-card>
 
+      <!-- Help explanations (F-47): the reader's own start state for every "?" toggle, beside the other display choices. -->
+      <app-settings-card icon="question" [heading]="'prefs.help.title' | transloco" [purpose]="'prefs.help.subtitle' | transloco">
+        <div class="help-groups">
+          <fieldset class="help-mode">
+            <legend>{{ 'prefs.help.legend' | transloco }}</legend>
+            <div class="opts">
+              @for (c of helpChoices; track c) {
+                <label class="opt">
+                  <input type="radio" name="help" [value]="c" [checked]="helpChoice() === c" (change)="setHelp(c)" />
+                  <span>{{ ('prefs.help.' + c) | transloco }}</span>
+                </label>
+              }
+            </div>
+          </fieldset>
+          <p class="hint">{{ helpHint() | transloco }}</p>
+        </div>
+      </app-settings-card>
+
       <h2 class="section-label">{{ 'prefs.security.title' | transloco }}</h2>
       <app-mfa />
     </div>
@@ -110,6 +130,7 @@ import { browserTimeZone, DATE_STYLES, DATE_ZONES, formatInstant, type DateStyle
 export class PreferencesComponent {
   private transloco = inject(TranslocoService);
   protected readonly dates = inject(DateFormatService);
+  private readonly help = inject(HelpModeService);
 
   private readonly active = inject(ActiveLanguage);
 
@@ -142,8 +163,19 @@ export class PreferencesComponent {
 
   setLang(lang: string): void {
     this.transloco.setActiveLang(lang);
-    localStorage.setItem('lang', lang);
+    writeStored('local', 'lang', lang);
   }
+
+  /** Help explanations (F-47): Default (no choice of the reader's), Start open, Start closed. */
+  readonly helpChoices = ['default', 'shown', 'hidden'] as const;
+  readonly helpChoice = computed(() => this.help.preference() ?? 'default');
+  /** Under Default, the hint names the host page's value when it gives one for this tab; otherwise what Default means. */
+  readonly helpHint = computed(() => {
+    const host = this.help.hostValue();
+    return this.help.preference() === null && host !== null ? `prefs.help.host.${host}` : 'prefs.help.default.hint';
+  });
+
+  setHelp(choice: 'default' | HelpState): void { this.help.setPreference(choice === 'default' ? null : choice); }
 
   setStyle(style: DateStyle): void { this.dates.setPreference({ ...this.dates.preference(), style }); }
   setZone(zone: DateZone): void { this.dates.setPreference({ ...this.dates.preference(), zone }); }

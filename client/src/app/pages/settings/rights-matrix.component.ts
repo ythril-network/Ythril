@@ -204,7 +204,10 @@ export class RightsMatrixComponent implements OnInit {
 
   readonly catalog = inject(RightsCatalogService);
 
-  /** Which area's explanation is open, or null. One at a time — two open panels stack the table off-screen. */
+  /**
+   * Which area's explanation is open, or null. One at a time — two open panels stack the table off-screen. That is also why
+   * the matrix stays outside the app-wide help default (HelpModeService, F-47): "start open" would open every area at once.
+   */
   readonly explaining = signal<string | null>(null);
 
   ngOnInit(): void {
