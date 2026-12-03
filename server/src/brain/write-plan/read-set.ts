@@ -126,6 +126,8 @@ export class ReadSet {
   private readonly loadedSubjects = new Set<string>();
   /** Per functional subject: the identities (`tripletKey`) of the held edges this batch deletes (`noteDeleted`). */
   private readonly deletedEdges = new Map<string, Set<string>>();
+  /** The declared label of each inverse name a loaded functional subject named (`alsoUnder`): what a row stored under that name is turned into (`declaredForm`). */
+  private readonly declaredOfInverse = new Map<string, string>();
   /** The held edges this batch deletes, by identity (`tripletKey`), as they were stored: `deletedTriplet`. Emptied when the identity is written again. */
   private readonly deletedDocs = new Map<string, EdgeDoc>();
   private readonly nameTypeCounts = new Map<string, number>();
@@ -190,14 +192,15 @@ export class ReadSet {
         $or: chunk.flatMap(s => [{ from: s.from, label: s.label }, ...(s.alsoUnder !== undefined ? [{ to: s.from, label: s.alsoUnder }] : [])]),
         ...CHOSEN_VERSION_ROWS,
       } as never), { projection: { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 } }).toArray() as EdgeDoc[];
-      const declaredOf = new Map(chunk.flatMap(s => (s.alsoUnder !== undefined ? [[s.alsoUnder, s.label] as const] : [])));
-      for (const s of chunk) this.loadedSubjects.add(functionalSubjectKey(s.from, s.label));
+      for (const s of chunk) {
+        this.loadedSubjects.add(functionalSubjectKey(s.from, s.label));
+        if (s.alsoUnder !== undefined) this.declaredOfInverse.set(s.alsoUnder, s.label);
+      }
       for (const e of found) {
-        const stored = declaredOf.get(e.label);
-        // The row as the declared edge it is: ends and end kinds swapped, the stored label.
-        if (stored === undefined) { this.subjectEdges.add(e); continue; }
-        const { fromKind, toKind, ...rest } = e;
-        this.subjectEdges.add({ ...rest, from: e.to, to: e.from, label: stored, ...(toKind ? { fromKind: toKind } : {}), ...(fromKind ? { toKind: fromKind } : {}) } as EdgeDoc);
+        const declared = this.declaredForm(e);
+        this.subjectEdges.add(declared);
+        // A delete planned before this subject was loaded (`noteDeleted` could not yet tell the row was stored under the inverse name): it frees the declared subject.
+        if (declared !== e && this.deletedDocs.has(tripletKey(e))) this.holdDeleted(declared);
       }
     }
 
@@ -427,13 +430,13 @@ export class ReadSet {
     if (!doc) return;
     if (kind === 'edge') {
       const e = doc as unknown as EdgeDoc;
+      // The row's own identity as stored (a later plan of the same triplet converges onto it); its subject as the DECLARED edge it is, so a row stored
+      // under the inverse name frees the declared subject it was counted at (F3).
       this.triplets.set(tripletKey(e), null);
       this.deletedDocs.set(tripletKey(e), e);
-      this.subjectEdges.add(e);
-      const key = functionalSubjectKey(e.from, e.label);
-      let deleted = this.deletedEdges.get(key);
-      if (!deleted) { deleted = new Set(); this.deletedEdges.set(key, deleted); }
-      deleted.add(tripletKey(e));
+      const declared = this.declaredForm(e);
+      this.subjectEdges.add(declared);
+      this.holdDeleted(declared);
     }
     if (kind === 'entity') {
       const k = nameTypeKey(String(doc['name']), String(doc['type']));
@@ -472,6 +475,26 @@ export class ReadSet {
       const k = nameTypeKey(String(doc['name']), String(doc['type']));
       if (this.nameTypeCounts.has(k)) this.nameTypeCounts.set(k, this.nameTypeCounts.get(k)! + 1);
     }
+  }
+
+  /** The held edge `declared` (an edge in declared form) as one this batch deletes, at its subject. */
+  private holdDeleted(declared: EdgeDoc): void {
+    const key = functionalSubjectKey(declared.from, declared.label);
+    let deleted = this.deletedEdges.get(key);
+    if (!deleted) { deleted = new Set(); this.deletedEdges.set(key, deleted); }
+    deleted.add(tripletKey(declared));
+  }
+
+  /**
+   * `e` as the declared edge it is: a row stored under an inverse name the loaded subjects named (`alsoUnder`) is turned round (ends and end kinds
+   * swapped, the declared label), any other row is itself. ONE turning for the count a load makes and the delete a batch notes, so the two key a
+   * legacy row alike whichever is asked first.
+   */
+  private declaredForm(e: EdgeDoc): EdgeDoc {
+    const label = this.declaredOfInverse.get(e.label);
+    if (label === undefined) return e;
+    const { fromKind, toKind, ...rest } = e;
+    return { ...rest, from: e.to, to: e.from, label, ...(toKind ? { fromKind: toKind } : {}), ...(fromKind ? { toKind: fromKind } : {}) } as EdgeDoc;
   }
 
   private existenceOf(kind: RefKind): Map<string, boolean> {

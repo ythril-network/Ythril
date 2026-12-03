@@ -10,7 +10,7 @@
 export * from './index.js';
 export {
   findBrokenLibraryRefs, findWrongKindLibraryRefs, brokenRefsError, wrongKindRefsError, withoutBrokenLibraryRefs,
-  readPeerMeta, readStoredMeta, withTypeSchemas, derivedFromStored, placeUnder, TYPE_NAME_MAX, isDeclarableTypeName,
+  readPeerMeta, readStoredMeta, withoutContradictoryLabelDeclarations, withTypeSchemas, derivedFromStored, placeUnder, TYPE_NAME_MAX, isDeclarableTypeName,
 } from './space-meta.js';
 export type { PeerMetaParse } from './space-meta.js';
 export { typeSchemasRefusal, type TypeSchemasRefusalOptions } from './validate.js';

@@ -14,7 +14,7 @@
  * An `E11000` inside a held transaction carries no `keyPattern`, and the driver's text is not a contract, so which index refused
  * is never asked of the error. Any duplicate key on the write runs the same four steps, each cheaper than the next:
  *
- *  1. **heal** (`healStaleMarker`) — the guard may be held by a phantom; clearing it makes the same write land, once;
+ *  1. **heal** (`healStaleMarkers`) — a guard may be held by a phantom; clearing it makes the same write land, once;
  *  2. **re-classify** — the ends are resolved again and the schema asked again: the stored winner is now counted, so a
  *     functional breach is refused as the ordinary `SchemaViolationError`, the same class and body as every other door;
  *  3. **identity** — the identity the edge moves onto may be taken by another edge: `EdgeIdentityTaken`, which the doors map;
@@ -28,7 +28,7 @@ import type { LabelReadings } from '@ythril-network/schema/internal';
 import { EdgeIdentityTaken } from '../edge-rekey.js';
 import { isDuplicateKey } from '../../db/write-errors.js';
 import type { RefKind } from '../../config/types-knowledge.js';
-import { healStaleMarker } from './heal-stale-marker.js';
+import { healStaleMarkers } from './heal-stale-marker.js';
 import { guardsIn } from './plan-edge.js';
 import { spellingsOf } from './edge-declared-form.js';
 import type { EdgeGuards } from '../../sync/local-only-fields.js';
@@ -53,14 +53,17 @@ export interface RelabelTarget {
  * relationship stored twice (pre-ship A1, R2): the relationship the edge becomes may already be stored as its symmetric reverse or under the inverse
  * name, which the identity check of the write cannot see, so it is answered `EdgeIdentityTaken` as an exact collision is. Asked only when the label
  * has another spelling at all, so a relabel among undeclared labels reads nothing more.
+ *
+ * `restamped`: the write changes what the guards are a function of (the label, the ends swapped, or an end KIND: the symmetric guard keys on the
+ * kinds), so a kind correction alone restamps them too (second review F1); `declared` holds the ends and kinds the row is LEFT with.
  */
 export async function declareRelabel(
-  spaceId: string, meta: SpaceMeta | undefined, readings: LabelReadings, existingId: string, relabelled: boolean,
+  spaceId: string, meta: SpaceMeta | undefined, readings: LabelReadings, existingId: string, restamped: boolean,
   declared: { from: string; to: string; label: string; fromKind?: RefKind | undefined; toKind?: RefKind | undefined },
 ): Promise<{ target: RelabelTarget; guards: EdgeGuards }> {
-  const guards: EdgeGuards = relabelled ? guardsIn(meta, readings, declared) : {};
+  const guards: EdgeGuards = restamped ? guardsIn(meta, readings, declared) : {};
   const target: RelabelTarget = { id: existingId, ...declared, readings };
-  if (relabelled && spellingsOf(readings, declared).length > 1) {
+  if (restamped && spellingsOf(readings, declared).length > 1) {
     const taken = await findSpelledEdge(spaceId, readings, declared, existingId);
     if (taken) throw new EdgeIdentityTaken(taken._id, declared.from, declared.to, declared.label);
   }
@@ -70,12 +73,12 @@ export async function declareRelabel(
 /**
  * Run `write` (a relabel's one write: the held re-key transaction, or the in-place update) and answer a duplicate key on it.
  *
- * @param guard      the guard the relabelled edge is stamped with, when it is; `undefined` for a relabel that leaves it unguarded.
+ * @param guards     the guards the relabelled edge is stamped with (the functional and the symmetric one); none for a relabel that leaves it unguarded.
  * @param reclassify resolves the ends again and THROWS the refusal when the write is now refused — the same classification
  *                   the relabel ran before it wrote.
  */
 export async function writeRelabel<T>(
-  spaceId: string, target: RelabelTarget, guard: string | undefined,
+  spaceId: string, target: RelabelTarget, guards: EdgeGuards,
   write: () => Promise<T>, reclassify: () => Promise<void>,
 ): Promise<T> {
   try {
@@ -83,7 +86,7 @@ export async function writeRelabel<T>(
   } catch (err) {
     if (!isDuplicateKey(err)) throw err;
   }
-  if (guard !== undefined && (await healStaleMarker(spaceId, guard, target.id)) === 'healed') {
+  if (Object.keys(guards).length > 0 && (await healStaleMarkers(spaceId, guards, target.id)) === 'healed') {
     try {
       return await write();
     } catch (err) {

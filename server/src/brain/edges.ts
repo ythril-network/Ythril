@@ -25,7 +25,7 @@ import { planEdge, edgeWant, resolveEdgeEndsForWrite, type EdgeInput } from './w
 import { writeRelabel, declareRelabel } from './write-plan/guarded-relabel.js';
 import { declaredRelabel, foldDeclaredEnds, withDeclaredEnds, type NormalisedFrom } from './write-plan/edge-declared-form.js';
 import { labelReadingsFor } from '../spaces/schema-closure-memo.js';
-import { FUNCTIONAL_GUARD, UNSET_GUARD } from '../sync/local-only-fields.js';
+import { UNSET_GUARD } from '../sync/local-only-fields.js';
 import { planAndCommitOne, refuseOversizeRecord } from './write-plan/plan-and-commit.js';
 import { refuseEdgeToGoneEntity } from './gone-entity-references.js';
 import { atReadSeq } from '../db/at-read-seq.js';
@@ -258,9 +258,10 @@ export async function updateEdgeById(
   const kindChanged = updates.fromKind !== undefined || updates.toKind !== undefined;
   // The DECLARED edge's guards (Q-767; the functional and the symmetric one, restamped in the write) and its target, refused when the relationship
   // is already stored under another spelling (A1, R2): `declareRelabel`.
-  const { target: relabelTarget, guards } = await declareRelabel(spaceId, write.meta, labelReadingsFor(write), existing._id, relabelled,
+  // A kind correction restamps too (F1): the symmetric guard keys on the end kinds, and `relabel` carries the kinds the row is left with.
+  const restamp = relabelled || kindChanged;
+  const { target: relabelTarget, guards } = await declareRelabel(spaceId, write.meta, labelReadingsFor(write), existing._id, restamp,
     { from: relabel.from, to: relabel.to, label: newLabel, fromKind: relabel.fromKind, toKind: relabel.toKind });
-  const functionalGuard = guards[FUNCTIONAL_GUARD];
 
   applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
     { collection: 'edge', existing: existing as unknown as Record<string, unknown> }); // F10
@@ -307,7 +308,7 @@ export async function updateEdgeById(
     // Under the horizon hold, bounded, and read back inside the hold when the commit's answer is lost
     // (`brain/held-transaction.ts`): the moved edge under its new id at the seq the re-key gave it IS the commit.
     // A duplicate key on the guard (or on the identity it moves onto) is answered by `writeRelabel`, never raised raw.
-    const moved: EdgeRekey | null = await writeRelabel(spaceId, relabelTarget, functionalGuard, () => inHeldTransaction(spaceId, 'edge.relabel',
+    const moved: EdgeRekey | null = await writeRelabel(spaceId, relabelTarget, guards, () => inHeldTransaction(spaceId, 'edge.relabel',
       async (session) => {
         // The schema stamp rides the re-key: the moved row is `existing` with this patch, exactly what the last classification judged.
         const relabelStamp = stampOp(write, check);
@@ -350,8 +351,9 @@ export async function updateEdgeById(
   // previously succeeded is now rejected.
   // A relabel that stayed in place (a peer-authored edge): the guard follows the label in the same write — set for the new subject,
   // or dropped when the label no longer carries one (`_functionalGuard` is `WRITE_GUARD_FIELDS`' field).
-  // The same for the symmetric pair's (`_symmetricGuard`): both guards are dropped, then each the new edge carries is set.
-  if (relabelled) {
+  // The same for the symmetric pair's (`_symmetricGuard`): both guards are dropped, then each the new edge carries is set. A kind correction
+  // alone restamps (`restamp`): the pair key is a function of the kinds.
+  if (restamp) {
     Object.assign($unset, UNSET_GUARD);
     for (const field of Object.keys(guards)) delete $unset[field];
     Object.assign($set, guards);
@@ -376,7 +378,7 @@ export async function updateEdgeById(
       { returnDocument: 'before' },
     );
   }, 'edge.update')) as Promise<EdgeDoc | null>;
-  const beforeWrite = relabelled ? await writeRelabel(spaceId, relabelTarget, functionalGuard, writeInPlace, classify) : await writeInPlace();
+  const beforeWrite = restamp ? await writeRelabel(spaceId, relabelTarget, guards, writeInPlace, classify) : await writeInPlace();
   brainWriteSeqTotal.labels({
     collection: 'edges',
     outcome: writeOutcome(!!beforeWrite, ifMatchSeq !== undefined, !!beforeWrite && beforeWrite.seq !== existing.seq),

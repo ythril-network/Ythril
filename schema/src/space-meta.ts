@@ -901,7 +901,7 @@ export type PeerMetaParse =
  * goes, the rest of its type and every other type stays. Every claimant of a twice-claimed name goes, so the result is free of key order.
  * `incoming` is not changed; a value that is not a meta is handed on for the parse to refuse.
  */
-function withoutContradictoryLabelDeclarations(incoming: unknown, reserved: ReadonlySet<string>): { meta: unknown; dropped: string[] } {
+export function withoutContradictoryLabelDeclarations(incoming: unknown, reserved: ReadonlySet<string>): { meta: unknown; dropped: string[] } {
   if (!isPlainObject(incoming)) return { meta: incoming, dropped: [] };
   const types = incoming[PER_TYPE_META_FIELD];
   const edges = isPlainObject(types) ? types['edge'] : undefined;

@@ -146,8 +146,9 @@ export interface DeclaredRelabel {
 /**
  * What a patch of a stored edge leaves it as, in declared form. A patch that STATES an inverse name (`ownedBy` on a stored `Mia owns
  * Fluffy`) is the declared edge read from the other end: `(existing.to, existing.from, stored label)`, the kinds swapped (after the
- * patch's own kind corrections). A patch that states no label, or a declared one, leaves the ends and kinds as stored: an unrelated
- * edit of a row stored under an inverse name (an older peer's) is not re-keyed.
+ * patch's own kind corrections). A patch that states no label, or a declared one, leaves the ends as stored, and the kinds as the patch's
+ * own corrections leave them (a kind-only patch is still the same edge for every guard decided from it): an unrelated edit of a row stored
+ * under an inverse name (an older peer's) is not re-keyed.
  */
 export function declaredRelabel(
   readings: LabelReadings,
@@ -155,11 +156,12 @@ export function declaredRelabel(
   patch: { label?: string; fromKind?: RefKind; toKind?: RefKind },
 ): DeclaredRelabel {
   const reading = patch.label === undefined ? undefined : readings.of(patch.label);
-  if (!reading?.flipped) {
-    return { from: existing.from, to: existing.to, label: patch.label ?? existing.label, fromKind: existing.fromKind, toKind: existing.toKind, swapped: false };
-  }
+  // The kinds the row is LEFT with: the patch's own corrections over the stored ones, swapped or not (the symmetric guard keys on them).
   const fromKind = patch.fromKind !== undefined ? storedEdgeKind(patch.fromKind) : existing.fromKind;
   const toKind = patch.toKind !== undefined ? storedEdgeKind(patch.toKind) : existing.toKind;
+  if (!reading?.flipped) {
+    return { from: existing.from, to: existing.to, label: patch.label ?? existing.label, fromKind, toKind, swapped: false };
+  }
   return { from: existing.to, to: existing.from, label: reading.stored, fromKind: toKind, toKind: fromKind, swapped: true };
 }
 

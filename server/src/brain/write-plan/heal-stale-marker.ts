@@ -28,6 +28,10 @@
  * It never throws: it runs on the failure path of a write, where a second failure would replace the one being answered. A
  * store that does not answer is said through the same reporter, and the caller's next read raises it.
  *
+ * The same three answers hold for the symmetric pair's guard (`_symmetricGuard`, `symmetricPairKey`): a phantom there (a kind correction an older
+ * build did not restamp) refuses every later write of its pair. Each guard is judged and cleared alone (`guardFieldNamesItsEdge`): healing a
+ * phantom functional guard leaves the same row's live symmetric guard on it.
+ *
  * The holder is read with an EXPLICIT projection that names the guard: the marker is withheld from every answer
  * (`NEVER_RETURNED_FIELDS`), so a read that wanted it has to say so, and this is one of the two readers that do.
  */
@@ -36,7 +40,8 @@ import { spaceCollection } from '../../db/space-collection.js';
 import { declareStep } from '../../util/housekeeping-signals.js';
 import { reportSpaceFailure } from '../../util/space-failure.js';
 import { functionalRaceLostTotal } from '../../metrics/registry.js';
-import { guardNamesItsEdge } from '../functional-subject.js';
+import { guardFieldNamesItsEdge, GUARD_FIELDS, type GuardField, type GuardedRow } from '../guard-names-its-edge.js';
+import { FUNCTIONAL_GUARD, type EdgeGuards } from '../../sync/local-only-fields.js';
 import { clearStaleWriteGuard } from './commit.js';
 import type { EdgeDoc } from '../../config/types.js';
 
@@ -44,30 +49,43 @@ import type { EdgeDoc } from '../../config/types.js';
 const STEP = declareStep('Functional guard heal');
 
 export type GuardVerdict = 'healed' | 'held' | 'none';
-/** What the holder lookup reads: the identity of the edge and its subject, plus the guard itself. */
-const HOLDER_PROJECTION = { _id: 1, from: 1, label: 1, _functionalGuard: 1 } as const;
 
 /**
- * Who holds `guard` in `spaceId`'s edges, and is it a phantom? `ownId` is the id of the edge being written, when the caller
- * has one: a holder with that id is the same edge, not a rival.
+ * Who holds `guard` (the value of `field`) in `spaceId`'s edges, and is it a phantom? `ownId` is the id of the edge being written, when the
+ * caller has one: a holder with that id is the same edge, not a rival. Only the holder's `field` is judged and cleared: its other guard is its own.
  */
-export async function healStaleMarker(spaceId: string, guard: string, ownId?: string): Promise<GuardVerdict> {
+export async function healStaleMarker(spaceId: string, field: GuardField, guard: string, ownId?: string): Promise<GuardVerdict> {
   try {
+    // The explicit projection names the guard: it is withheld from every answer, so a read that wants it says so.
     const holder = await col<EdgeDoc>(spaceCollection(spaceId, 'edges'))
-      .findOne(asFilter<EdgeDoc>({ _functionalGuard: guard }), { projection: HOLDER_PROJECTION }) as
-        Pick<EdgeDoc, '_id' | 'from' | 'label' | '_functionalGuard'> | null;
+      .findOne(asFilter<EdgeDoc>({ [field]: guard }), { projection: { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, [field]: 1 } }) as
+        (Pick<EdgeDoc, '_id' | 'from' | 'to' | 'label' | 'fromKind' | 'toKind'> & GuardedRow) | null;
     if (!holder || holder._id === ownId) return 'none';
-    if (guardNamesItsEdge(holder)) {
-      functionalRaceLostTotal.labels({ space: spaceId }).inc();
+    if (guardFieldNamesItsEdge(field, holder)) {
+      if (field === FUNCTIONAL_GUARD) functionalRaceLostTotal.labels({ space: spaceId }).inc();
       return 'held';
     }
-    if (!(await clearStaleWriteGuard(spaceId, holder, guard))) return 'none';
+    if (!(await clearStaleWriteGuard(spaceId, holder, field, guard))) return 'none';
     reportSpaceFailure(STEP, spaceId,
-      new Error('an edge held a write guard that names another subject than the one it is under; the guard was cleared'),
+      new Error('an edge held a write guard that does not name the edge it is on; the guard was cleared'),
       { unit: holder._id, when: 'at once' });
     return 'healed';
   } catch (err) {
     reportSpaceFailure(STEP, spaceId, err, { when: 'next write' });
     return 'none';
   }
+}
+
+/**
+ * {@link healStaleMarker} for every guard a write carries (`guards`: the functional one, the symmetric one): the store refuses a duplicate key without
+ * saying which index refused, so each guard the write holds is asked. `healed` when any was a phantom and was cleared (the write may be tried again at
+ * once), else `held` when any belongs to a live rival (the write lost a race), else `none`.
+ */
+export async function healStaleMarkers(spaceId: string, guards: EdgeGuards, ownId?: string): Promise<GuardVerdict> {
+  const verdicts: GuardVerdict[] = [];
+  for (const field of GUARD_FIELDS) {
+    const guard = guards[field];
+    if (guard !== undefined) verdicts.push(await healStaleMarker(spaceId, field, guard, ownId));
+  }
+  return verdicts.includes('healed') ? 'healed' : verdicts.includes('held') ? 'held' : 'none';
 }

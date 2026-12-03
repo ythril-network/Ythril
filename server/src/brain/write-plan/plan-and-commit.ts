@@ -17,8 +17,9 @@
  */
 import { ReadSet, type ReadWant } from './read-set.js';
 import { commitPlans } from './commit.js';
-import { healStaleMarker } from './heal-stale-marker.js';
-import { FUNCTIONAL_GUARD } from '../../sync/local-only-fields.js';
+import { healStaleMarkers } from './heal-stale-marker.js';
+import { GUARD_FIELDS } from '../guard-names-its-edge.js';
+import type { EdgeGuards } from '../../sync/local-only-fields.js';
 import { WriteConflict, type CommitOutcome, type WritePlan } from './types.js';
 import { RecordVersionAtCeiling, RECORD_VERSION_AT_CEILING } from '../write-precondition.js';
 import { EndpointRemoved, RequestRefusal } from '../../util/errors.js';
@@ -35,11 +36,15 @@ export function refuseOversizeRecord(item: PlannedInput): void {
   if (why) throw new RequestRefusal(why);
 }
 
-/** The write guard an INSERT plan carries (an edge under a functional label in a space that refuses), or `undefined`. */
-function guardOf(plan: WritePlan): string | undefined {
-  if (plan.kind !== 'edge' || plan.op !== 'insert' || plan.doc === undefined) return undefined;
-  const guard = plan.doc[FUNCTIONAL_GUARD];
-  return typeof guard === 'string' ? guard : undefined;
+/** The write guards an INSERT plan carries (`guardsIn`: a functional label in a space that refuses, a symmetric label), by field; none for any other plan. */
+function guardsOf(plan: WritePlan): EdgeGuards {
+  if (plan.kind !== 'edge' || plan.op !== 'insert' || plan.doc === undefined) return {};
+  const out: EdgeGuards = {};
+  for (const field of GUARD_FIELDS) {
+    const guard = plan.doc[field];
+    if (typeof guard === 'string') out[field] = guard;
+  }
+  return out;
 }
 
 /** A commit outcome, or the conflict a write is answered with once its attempts are spent. */
@@ -68,8 +73,8 @@ export async function planAndCommit<R extends { plan: WritePlan }>(
     const planned = await timePhase('decide', () => planOne(view));
     const [outcome] = await commitPlans(spaceId, [planned.plan]);
     if (outcome!.ok || !outcome!.stale) return { planned, outcome: outcome! };
-    const guard = guardOf(planned.plan);
-    if (guard !== undefined && !healed && (await healStaleMarker(spaceId, guard, planned.plan.id)) === 'healed') {
+    const guards = guardsOf(planned.plan);
+    if (!healed && Object.keys(guards).length > 0 && (await healStaleMarkers(spaceId, guards, planned.plan.id)) === 'healed') {
       healed = true;
       attempt--;
       continue;

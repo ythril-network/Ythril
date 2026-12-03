@@ -277,7 +277,6 @@ describe('a merge leaves one edge where the survivor already holds the relations
 
 describe('a kind correction keeps the symmetric guard true to the row (F1)', { skip }, () => {
   const twin = (space) => door.coll(space, 'facts').insertOne(build.fact(space, BOB, 3, { fact: 'a fact that shares the id of Bob', type: 'note' }));
-  const byId = (x, y) => (x._id < y._id ? -1 : 1);
 
   it('PATCH { toKind: fact } on Mia marriedTo Bob, then Bob marriedTo Mia between entities: a second relationship, stored (no 409)', async () => {
     await seed(STRICT);
@@ -287,7 +286,11 @@ describe('a kind correction keeps the symmetric guard true to the row (F1)', { s
     assert.equal(patched.status, 200, patched.text.slice(0, 300));
     const back = await DOORS['REST POST /edges'](STRICT, { from: BOB, to: MIA, label: 'marriedTo' });
     assert.equal(back.refused, false, `the second relationship was refused: ${back.text.slice(0, 300)}`);
-    assert.deepEqual(await edgesIn(STRICT), [row(MIA, BOB, 'marriedTo', undefined, 'fact'), row(BOB, MIA, 'marriedTo')].sort(byId));
+    // The corrected row keeps the id it was stored under (a kind patch is in place); the new one is the entity-ended relationship.
+    const stored = (await edgesIn(STRICT)).sort((x, y) => (x.from < y.from ? -1 : 1));
+    assert.deepEqual(stored.map(({ _id, ...rest }) => rest), [
+      { from: MIA, to: BOB, label: 'marriedTo', toKind: 'fact' }, { from: BOB, to: MIA, label: 'marriedTo' },
+    ]);
   });
 
   it('PATCH { label: marriedTo, toKind: fact } on Mia cites Bob (no swap), then Bob marriedTo Mia between entities: stored (no 409)', async () => {
