@@ -11,7 +11,10 @@ let helpSeq = 0;
  *
  * It starts as the app-wide help default says (HelpModeService.openByDefault, F-47: the reader's choice, else the host page's,
  * else closed). A click holds until that default changes; then every toggle takes the new default (a `linkedSignal`), so a
- * reader who switches the setting sees it apply at once, and a toggle created later starts from the current default.
+ * reader who switches the setting sees it apply at once, and a toggle created later starts from the current default. "Changes"
+ * means the default's value differs from the one the toggle last read: a default that flips and flips back before the toggle
+ * reads it again (within one pass of the page) never changed as far as the toggle can tell, so toggles the reader clicked stay
+ * as they are. That is intended: the reader's click is not undone by a change that left nothing different.
  *
  * The host is `display: contents`, so in a wrapping flex row the button sits beside its owner and the box (`flex-basis: 100%`,
  * `order: 1`) takes a line of its own beneath the row.
