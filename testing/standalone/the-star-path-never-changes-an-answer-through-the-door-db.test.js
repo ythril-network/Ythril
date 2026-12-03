@@ -15,13 +15,16 @@
  * The queries: 200 seeded draws of each BSBM star template (Q1, Q3, Q4, Q5, Q8); the seeded corpus of generated stars
  * (`benchmarks/rdf/star-queries.mjs`) over the space's own vocabulary; and fixed edge cases: OPTIONAL, UNION, a leaf hop with one and with
  * two objects, FILTERs and constants over a plain literal and an `xsd:string` literal of the same text, ordered queries with ties under
- * LIMIT and OFFSET, the row cap, the index read cap and the deadline, and a reader without the files right beside one with it.
+ * LIMIT and OFFSET, the row cap, the index read cap and the deadline, and a reader without the files right beside one with it. Since S10
+ * also a hop with an IRI and a string constant object, an anchored pattern with a constant object (a gate, open and closed, inside a UNION),
+ * an anchored variable projected, a hop subject or the star variable, and the LUBM Q7, Q8, Q12 and Q13 shapes over the space's vocabulary.
  *
  * ## Seen red
  *
  * On 88800eb29 no query differs, so the spec was proven able to fail by a planted mutation: with the evaluator's join of a bound term to its
  * `xsd:string` twin dropped from the built `server/dist/rdf/star/evaluate.js` (`twin >= 0 && has(allowed, twin)` made `false`), the twin case
- * fails at its first line, `twin join: the rows as bags`. The mutation is removed again.
+ * fails at its first line, `twin join: the rows as bags`. The mutation is removed again. The S10 case, on 544b1990c: fails at
+ * `hop-constant IRI: the star path answers (200)`, its Server-Timing naming no `star` phase (the router refused the shape).
  *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/the-star-path-never-changes-an-answer-through-the-door-db.test.js
@@ -46,7 +49,10 @@ let sp, facts;
 
 const ask = () => sp.d.sparqlPost(sp.readKey, S, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> "nobody at all" }`);
 /** An answer as `sameAnswer` reads one: the variables, and each row's terms as text. */
-const asRows = (r) => ({ variables: r.body.head.vars, rows: r.body.results.bindings.map(b => r.body.head.vars.map(v => termText(b[v]))) });
+const asRows = (r) => (typeof r.body.boolean === 'boolean' ? { variables: [], rows: [[String(r.body.boolean)]] }
+  : { variables: r.body.head.vars, rows: r.body.results.bindings.map(b => r.body.head.vars.map(v => termText(b[v]))) });
+/** Whether an answer holds a row (an ASK: whether it is true). */
+const hasRows = (r) => (typeof r.body.boolean === 'boolean' ? r.body.boolean : r.body.results.bindings.length > 0);
 
 /**
  * Ask each query of `items` (`{ label, text, order, key }`; `order` is `{ key, offset, limit }` of an ordered, sliced query, `key` the
@@ -89,7 +95,7 @@ async function differential(items) {
       e.message = `${e.message}\n${it.text}`;
       throw e;
     }
-    if (b.body.results.bindings.length > 0) rows++;
+    if (hasRows(b)) rows++;
   });
   return { star: items.length, refused, rows };
 }
@@ -195,6 +201,45 @@ describe('the star path never changes an answer through the door', { skip }, () 
     );
     const res = await differential(items);
     assert.ok(res.rows >= 20, `the twin cases answer rows (${res.rows} of ${items.length})`);
+  });
+
+  it('the S10 shapes answer alike: constant hop objects, gates, anchored variables projected or the star, the LUBM Q7, Q8, Q12 and Q13 shapes', async () => {
+    const i = sp.iri;
+    setStarPath(sp.d, 'off');
+    const one = async (text) => asRows(await sp.d.sparqlPost(sp.readKey, S, text)).rows.map(r => r[0].slice(2));
+    // A record states its kind's class and one every record has: a kind's own class is the one a record of another kind does not state.
+    const classes = (id) => one(`SELECT ?c WHERE { <${sp.at(id)}> <${RDF_TYPE}> ?c }`);
+    const classOf = async (id, otherId) => {
+      const other = await classes(otherId);
+      const c = (await classes(id)).filter(x => !other.includes(x));
+      assert.equal(c.length, 1, `${id} has one class of its own`);
+      return c[0];
+    };
+    const [review, product, feature] = [await classOf('rev-0', 'prod-0'), await classOf('prod-0', 'rev-0'), await classOf('feat-0', 'prod-0')];
+    const own = await one(`SELECT ?f WHERE { <${sp.at('prod-0')}> <${i.feature}> ?f }`);
+    const other = [...Array(18).keys()].map(n => sp.at(`feat-${n}`)).find(f => !own.includes(f));
+    const P0 = `<${sp.at('prod-0')}>`;
+    const [t0, t1] = i.types;
+    const items = [
+      { label: 'hop-constant IRI', text: `SELECT ?review ?p WHERE { ?review <${i.reviewFor}> ?p . ?p <${i.productType}> <${t0}> }` },
+      { label: 'hop-constant twin, plain', text: `SELECT ?review WHERE { ?review <${i.reviewFor}> ?p . ?p <${i.textual1}> "s4c three" }` },
+      { label: 'hop-constant twin, typed', text: `SELECT ?review WHERE { ?review <${i.reviewFor}> ?p . ?p <${i.textual1}> "s4c three"^^<${XSD_STRING}> }` },
+      { label: 'gate open', text: `SELECT ?p WHERE { ?p <${i.productType}> <${t0}> . ${P0} <${i.feature}> <${own[0]}> }` },
+      { label: 'gate closed', text: `SELECT ?p WHERE { ?p <${i.productType}> <${t0}> . ${P0} <${i.feature}> <${other}> }` },
+      { label: 'gate closed, ASK', text: `ASK { ?p <${i.productType}> <${t0}> . ${P0} <${i.feature}> <${other}> }` },
+      { label: 'gates in a UNION', text: `SELECT ?p WHERE { { ?p <${i.productType}> <${t0}> . ${P0} <${i.feature}> <${own[0]}> } UNION { ?p <${i.productType}> <${t1}> . ${P0} <${i.feature}> <${other}> } }` },
+      { label: 'anchored projected', text: `SELECT ?s ?f WHERE { ?s <${i.feature}> ?f . ${P0} <${i.feature}> ?f }` },
+      { label: 'anchored hop subject', text: `SELECT ?s ?n WHERE { ?s <${i.feature}> ?f . ${P0} <${i.feature}> ?f . ?f <${i.label}> ?n }` },
+      { label: 'anchored star, projected', text: `SELECT ?f ?n WHERE { ?f <${i.label}> ?n . ${P0} <${i.feature}> ?f }` },
+      { label: 'anchored star, not projected', text: `SELECT ?n WHERE { ?f <${i.label}> ?n . ${P0} <${i.feature}> ?f }` },
+      { label: 'anchored star, ASK false', text: `ASK { ?f <${i.num1}> ?v . ${P0} <${i.feature}> ?f }` },
+      { label: 'the Q13 shape', text: `SELECT ?X WHERE { ?X <${RDF_TYPE}> <${feature}> . ${P0} <${i.feature}> ?X }` },
+      { label: 'the Q7 shape', text: `SELECT ?X ?Y WHERE { ?X <${RDF_TYPE}> <${review}> . ?Y <${RDF_TYPE}> <${product}> . ?X <${i.reviewFor}> ?Y . <${sp.at('rev-5')}> <${i.reviewFor}> ?Y }` },
+      { label: 'the Q8 shape', text: `SELECT ?X ?Y ?Z WHERE { ?X <${RDF_TYPE}> <${review}> . ?Y <${RDF_TYPE}> <${product}> . ?X <${i.reviewFor}> ?Y . ?Y <${i.productType}> <${t0}> . ?X <${i.title}> ?Z }` },
+      { label: 'the Q12 shape', text: `SELECT ?X ?Y WHERE { ?X <${RDF_TYPE}> <${review}> . ?Y <${RDF_TYPE}> <${product}> . ?X <${i.reviewFor}> ?Y . ?Y <${i.productType}> <${t1}> }` },
+    ];
+    const res = await differential(items);
+    assert.ok(res.rows >= items.length - 3, `the S10 cases answer rows (${res.rows} of ${items.length}; the closed gates have none)`);
   });
 
   it('a reader without the files right and one with it are answered alike by both paths', async () => {

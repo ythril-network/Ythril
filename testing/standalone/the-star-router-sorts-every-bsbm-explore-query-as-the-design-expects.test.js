@@ -7,8 +7,10 @@
  * - **Star** (a plan): Q1 (a star with a numeric range), Q3 (a star with two ranges, an OPTIONAL group and `!bound`), Q4 (a UNION of two
  *   stars, one range each, OFFSET 5), Q5 (a star anchored on a fixed product), Q8 (a star with one leaf hop and four OPTIONAL groups).
  * - **Not star** (a reason code): Q2 `two-star-variables` (the product is a constant, so its producer and its feature are two roots), Q7
- *   `no-star-variable` (no required pattern has a variable subject), Q9 `describe`, Q10 `hop-constant-object` (a vendor tested against a
- *   constant country), Q11 `variable-predicate`, Q12 `construct`.
+ *   `no-star-variable` (no required pattern has a variable subject), Q9 `describe`, Q11 `variable-predicate`, Q12 `construct`.
+ * - **Planned, answered by Comunica** (S10): Q10, its vendor tested against a constant country (refused `hop-constant-object` until S10), is
+ *   a plan with a hop of a constant object; its ORDER BY key is an expression, which the evaluator refuses (`StarUnsupported`), so the
+ *   query still runs on Comunica.
  *
  * The texts are the Explore queries of the pinned BSBM Tools archive (benchmarks/rdf/pin.json, sha256 40f5e59b...), kept here as written there
  * because a CI run has no archive; when `BSBM_TOOLS_DIR` names the extracted archive, the texts are compared with its files first, so a copy
@@ -331,8 +333,17 @@ describe('the star router sorts each BSBM Explore query as the design says', () 
     assert.deepEqual([s.order.mode, s.order.keys, s.limit], ['rank', ['desc ?reviewDate'], 20]);
   });
 
+  it('Q10 is planned since S10: the vendor tested against a constant country is a hop with a constant object; its ORDER BY is an expression', async () => {
+    const s = summary(await plansOf('Q10'));
+    assert.equal(s.star, 'offer');
+    assert.deepEqual(kinds(s.branches[0].patterns), ['star', 'star', 'star', 'hop', 'star', 'star', 'star']);
+    assert.equal(s.branches[0].patterns[3], 'hop ?vendor <http://www4.wiwiss.fu-berlin.de/bizer/bsbm/v01/vocabulary/country> <http://downlode.org/rdf/iso-3166/countries#US>');
+    // The evaluator answers no expression key (`StarUnsupported('order-expression')`), so the query still runs on Comunica.
+    assert.deepEqual(s.order, { mode: 'full', keys: ['expression'] });
+  });
+
   const REFUSED = [
-    ['Q2', 'two-star-variables'], ['Q7', 'no-star-variable'], ['Q9', 'describe'], ['Q10', 'hop-constant-object'], ['Q11', 'variable-predicate'], ['Q12', 'construct'],
+    ['Q2', 'two-star-variables'], ['Q7', 'no-star-variable'], ['Q9', 'describe'], ['Q11', 'variable-predicate'], ['Q12', 'construct'],
   ];
   for (const [name, code] of REFUSED) {
     it(`${name} stays on Comunica: ${code}`, async () => {

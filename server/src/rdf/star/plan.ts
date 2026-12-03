@@ -16,10 +16,10 @@
  *   subject variable.
  * - Every required triple pattern is one of three kinds, with a constant predicate (an IRI, `rdf:type` included):
  *   - **star**: the subject is the star variable; the object is a constant or a variable;
- *   - **anchored**: the subject is a constant, the object a variable that only star patterns' objects and filters use (never projected, never an
- *     ORDER BY key, never another anchored or hop pattern's term);
- *   - **hop**: the subject is a variable that is some star pattern's object, the object a fresh variable no other pattern binds. A sequence path
- *     and a blank-node property list parse to exactly this, so they are hops.
+ *   - **anchored**: the subject is a constant; the object a constant (a gate on its branch, S10) or a variable, which may be projected, a hop
+ *     subject or the star variable (S10), but never an ORDER BY key, another anchored pattern's object or a hop's object;
+ *   - **hop**: the subject is a variable that is some star pattern's object, the object a constant (S10) or a fresh variable no other pattern
+ *     binds. A sequence path and a blank-node property list parse to exactly this, so they are hops.
  *   The star variable is the one subject variable no variable-subject pattern has for object.
  *
  * ## What is refused, and how
@@ -60,7 +60,7 @@ export interface StarContext { members: number; constructView: boolean }
 export const STAR_REFUSALS = [
   'multiple-members', 'construct-view', 'describe', 'construct', 'dataset', 'graph', 'variable-predicate', 'property-path', 'bind', 'values',
   'subquery', 'aggregate', 'minus', 'exists', 'no-star-variable', 'two-star-variables', 'optional-filter', 'optional-subject', 'hop-chained',
-  'hop-constant-object', 'hop-object-shared', 'anchored-object', 'unsupported-form', 'plan-incomplete',
+  'hop-object-shared', 'anchored-object', 'unsupported-form', 'plan-incomplete',
 ] as const;
 export type StarRefusal = typeof STAR_REFUSALS[number];
 
@@ -72,9 +72,9 @@ export type PlanTerm =
 
 /** What a pattern reads of the snapshot. */
 export interface PatternUses {
-  /** The (p, o) posting bitmap: a star pattern with a constant object. */
+  /** The (p, o) posting bitmap: a star or hop pattern with a constant object. */
   posting: boolean;
-  /** The forward list of (subject, p): a pattern with a variable object, to bind it. */
+  /** The forward list of (subject, p): a pattern with a variable object, to bind it; a gate, to count its matches. */
   forward: boolean;
   /** The value column a pushed filter on this pattern's object uses. */
   column: 'numeric' | 'temporal' | null;
@@ -199,7 +199,7 @@ function build(algebra: unknown, context: StarContext): StarPlan {
   if (rawBranches.length === 0) refuse('unsupported-form');
   const single = rawBranches.length === 1;
 
-  const shaped = rawBranches.map(r => shapeOf(r, variables ?? [], orderExpressions));
+  const shaped = rawBranches.map(r => shapeOf(r, orderExpressions));
   const star = shaped[0]!.star;
   if (shaped.some(s => s.star !== star)) refuse('two-star-variables');
 
@@ -329,7 +329,7 @@ function variablesOf(e: unknown, into: Set<string> = new Set()): Set<string> {
   return into;
 }
 
-function shapeOf(raw: RawBranch, projected: readonly string[], order: readonly unknown[]): { star: string; patterns: PlanPattern[]; optionals: PlanPattern[][] } {
+function shapeOf(raw: RawBranch, order: readonly unknown[]): { star: string; patterns: PlanPattern[]; optionals: PlanPattern[][] } {
   const subjectVars = [...new Set(raw.patterns.filter(r => isVar(r.s)).map(r => nameOf(r.s)))];
   if (subjectVars.length === 0) refuse('no-star-variable');
   const reached = new Set(raw.patterns.filter(r => isVar(r.s) && isVar(r.o) && nameOf(r.o) !== nameOf(r.s)).map(r => nameOf(r.o)));
@@ -363,11 +363,12 @@ function shapeOf(raw: RawBranch, projected: readonly string[], order: readonly u
       if (isVar(r.o) && nameOf(r.o) === star) refuse('unsupported-form');
       kinds.set(r, 'star');
     } else if (!isVar(r.s)) {
-      if (!isVar(r.o)) refuse('anchored-object');
+      // A constant object is a gate on the branch (S10): it binds nothing.
       kinds.set(r, 'anchored');
     } else {
       if (!starObjects.has(nameOf(r.s))) refuse('hop-chained');
-      if (!isVar(r.o)) refuse('hop-constant-object');
+      // A constant object tests the hop's subject (S10): it binds nothing, so no other pattern can share it.
+      if (!isVar(r.o)) { kinds.set(r, 'hop'); continue; }
       if (nameOf(r.o) === nameOf(r.s)) refuse('unsupported-form');
       const seen = occurrences(nameOf(r.o), r);
       if (seen.asSubject > 0) refuse('hop-chained');
@@ -376,19 +377,20 @@ function shapeOf(raw: RawBranch, projected: readonly string[], order: readonly u
     }
   }
 
+  // An anchored variable may be projected, a hop subject or the star variable (S10); a hop object it cannot be (`hop-object-shared`
+  // above). One that is an ORDER BY key, or that two anchored patterns bind, stays on Comunica.
   const keyed = new Set<string>();
   for (const e of order) variablesOf(e, keyed);
-  const hopTerms = new Set<string>();
-  for (const r of raw.patterns) if (kinds.get(r) === 'hop') { hopTerms.add(nameOf(r.s)); hopTerms.add(nameOf(r.o)); }
   const anchoredVars = new Map<string, number>();
-  for (const r of raw.patterns) if (kinds.get(r) === 'anchored') anchoredVars.set(nameOf(r.o), (anchoredVars.get(nameOf(r.o)) ?? 0) + 1);
+  for (const r of raw.patterns) if (kinds.get(r) === 'anchored' && isVar(r.o)) anchoredVars.set(nameOf(r.o), (anchoredVars.get(nameOf(r.o)) ?? 0) + 1);
   for (const [v, count] of anchoredVars) {
-    if (count > 1 || projected.includes(v) || keyed.has(v) || hopTerms.has(v)) refuse('anchored-object');
+    if (count > 1 || keyed.has(v)) refuse('anchored-object');
   }
 
+  // A constant object of a star or hop pattern reads the (p, o) posting bitmap; a variable object, and a gate's constant one, the forward list.
   const planned = (r: Raw, kind: PlanPattern['kind']): PlanPattern => ({
     kind, subject: termOf(r.s), predicate: r.p, object: termOf(r.o),
-    uses: { posting: kind === 'star' && !isVar(r.o), forward: isVar(r.o), column: null, rank: false },
+    uses: { posting: kind !== 'anchored' && !isVar(r.o), forward: isVar(r.o) || kind === 'anchored', column: null, rank: false },
   });
   return {
     star,
