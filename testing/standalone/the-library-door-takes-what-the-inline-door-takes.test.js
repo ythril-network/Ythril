@@ -56,6 +56,10 @@ const SAMPLES = {
   inverseOf: { kind: 'edge', value: 'ownedBy' },
   symmetric: { kind: 'edge', value: true },
   transitive: { kind: 'edge', value: true },
+  // Q-770: added with the keys (TypeSchema.subTypeOf, .equivalentTo, .disjointWith); a library entry is saved without judging its targets.
+  subTypeOf: { kind: 'entity', value: ['Parent'] },
+  equivalentTo: { kind: 'entity', value: ['Twin'] },
+  disjointWith: { kind: 'entity', value: ['Other'] },
   // F-46: added with the key (TypeSchema.rules); a rule that reads no property, so the sample needs no propertySchemas beside it.
   rules: { kind: 'entity', value: { titled: { rule: "self.title != ''", message: 'needs a title' } } },
   // Q-748: added with the key (TypeSchema.iri).

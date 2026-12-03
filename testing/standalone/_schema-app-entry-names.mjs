@@ -37,6 +37,8 @@ export const APP_VALUES = [
   'ucumComparable', 'suggestUcum', 'ucumRefusalSentence', 'defaultUcumTable', 'loadedUcumTable',
   // Q-1004: which companion row goes on which key (also ./companions); Q-1005: a unit described from the table (also ./units).
   'companionViolations', 'unitUnknownSentence', 'describeUcum',
+  // Q-769/Q-770: what the RDF switch gives a space, so an app reads a schema as the server does.
+  'RDF_FIXED_DEFINITIONS', 'RDF_FIXED_LABELS', 'RDF_TYPE_RELATION_FIELDS', 'withRdfFixedDefinitions', 'isFixedDefinition', 'rdfIsOn',
 ];
 
 /**

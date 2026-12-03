@@ -57,6 +57,10 @@ const TYPE_FIELDS = {
   iri: { class: 'reported', sample: 'http://schema.org/Thing' },
   // Q-1009: a type's earlier names. TypeScript names a type only as it is now, so the converter reports it.
   renamedFrom: { class: 'reported', sample: ['oldName'] },
+  // Q-770: a type's place in the hierarchy. TypeScript types a record's properties, and none of these is one: reported.
+  subTypeOf: { class: 'reported', sample: ['Parent'] },
+  equivalentTo: { class: 'reported', sample: ['Twin'] },
+  disjointWith: { class: 'reported', sample: ['Other'] },
 };
 
 /** A property's fields, each with the property it sits on. All are translated: as the member type, or as documentation. */
