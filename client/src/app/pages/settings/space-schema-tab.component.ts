@@ -1304,13 +1304,18 @@ export class SpaceSchemaTabComponent implements OnInit {
 
   triggerImportFromLibrary(kt: KnowledgeType, name: string): void {
     this._libPickerTarget = { kt, name };
+    this.loadLibPicker(kt);
+  }
+
+  /** Open the picker and fill it from the library: every entry, or (`kt`) one kind's. The one load both open paths share. */
+  private loadLibPicker(kt: KnowledgeType | null): void {
     this.libPickerLoading.set(true);
     this.libPickerError.set(null);
     this.showLibPickerDialog.set(true);
     this.schemaApi.listSchemaLibrary().subscribe({
       next: ({ entries, shipped }) => {
         this.libPickerShipped.set(new Set(shipped ?? []));
-        this.libPickerEntries.set(entries.filter(e => e.knowledgeType === kt));
+        this.libPickerEntries.set(kt ? entries.filter(e => e.knowledgeType === kt) : entries);
         this.libPickerLoading.set(false);
       },
       error: (err) => {
@@ -1337,17 +1342,7 @@ export class SpaceSchemaTabComponent implements OnInit {
   triggerImportFromLibraryAny(): void {
     this.libImportSkipped.set([]);
     this._libPickerTarget = { kt: null, name: '' };
-    this.libPickerLoading.set(true);
-    this.libPickerError.set(null);
-    this.showLibPickerDialog.set(true);
-    this.schemaApi.listSchemaLibrary().subscribe({
-      next: ({ entries, shipped }) => { this.libPickerShipped.set(new Set(shipped ?? [])); this.libPickerEntries.set(entries); this.libPickerLoading.set(false); },
-      error: (err) => {
-        this.libPickerEntries.set([]);
-        this.libPickerError.set(httpErrorReason(err));
-        this.libPickerLoading.set(false);
-      },
-    });
+    this.loadLibPicker(null);
   }
 
   /** Entries bucketed by `schemaGroup`, so a whole group can be taken in one action. Ungrouped last. */
