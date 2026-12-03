@@ -285,7 +285,13 @@ export interface RdfBaseConflict {
    * Each offer names the member that makes it (`memberId`) where one does: a member's offer is replaced by what it offers next. The vocab
    * travels with the base: an accept takes the offered vocab, and another vocab at the same base and epoch is a conflict too.
    */
-  offered: { networkId?: string; memberId?: string; base: string; vocab?: string; epoch: number }[];
+  offered: { networkId?: string; memberId?: string; base: string; vocab?: string; epoch: number;
+    /**
+     * Set where the offer is the SWITCH a network's layer asks (`enabled`) and this instance's own state refuses (it declares type relations or
+     * stores fixed edges, or has an own `sameAs`): at the base the space holds, so it contests no base and blocks no RDF door. RDF stays as it
+     * was here; the offer is the named conflict the space's admin settles, and clears when the layer agrees or what blocks it is gone.
+     */
+    enabled?: boolean }[];
 }
 
 /** Structured schema and metadata for a space — all fields optional. */

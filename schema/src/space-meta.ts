@@ -149,7 +149,10 @@ export const TYPE_RELATION_TARGETS_MAX = 32;
  */
 const TypeRelationListZ = z.array(
   z.string().min(1).max(TYPE_NAME_MAX).refine(n => !isObjectInternalKey(n), { message: 'a type relation may not name an object\'s internals' }),
-).min(1).max(TYPE_RELATION_TARGETS_MAX).refine(list => new Set(list).size === list.length, { message: 'a type relation names each type once' });
+).min(1).max(TYPE_RELATION_TARGETS_MAX).refine(list => new Set(list).size === list.length, { message: 'a type relation names each type once' })
+  // A set of types, so its ORDER says nothing and is not kept (slice 1 review F7): stored in code-unit order, the order the RDF export writes
+  // and the import reads, so the schema a member exports reads back as the one it holds, and two members that declare one set hold one text.
+  .transform(list => [...list].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
 
 export const EndpointMemberZ = z.string().min(1).max(200).refine(
   (v) => {

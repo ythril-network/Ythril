@@ -26,11 +26,17 @@ it under ([Schema groups](06b-schema-library-api.md#schema-groups)). A type may 
 Every schema save door (`PATCH /api/spaces/:id`, MCP `schema_update`, `PUT /api/spaces/:id/schema`, the single-type PUT, space creation,
 the dry run, a library group apply) refuses `422`, naming both types, a relation that contradicts:
 
-- a cycle of `subTypeOf` (each type on it is named; types that are each other's subtypes are one type, so declare `equivalentTo`);
-- the type itself, a target the space lacks, or a target of another kind;
+- a cycle of `subTypeOf`, one that runs through an `equivalentTo` too (each type on it is named; types that are each other's subtypes are one
+  type, so declare `equivalentTo`);
+- the type itself, a target the space lacks, or a target of another kind (removing a type that another type's relation names is refused the
+  same way, by the type DELETE as by `schema_update` with `typeSchemasMode: "replace"`);
 - `disjointWith` an equivalent, an ancestor or a descendant, or a type that shares a subtype with it;
 - a property a subtype declares with another `type`, `pattern` or `carries` than an ancestor or equivalent, or with `enum` values the
   ancestor's lacks; two parents that disagree on a property are refused the same way.
+
+A relation list is a set: it is stored in code-unit order whatever order it was sent in, so a schema exported as RDF and imported reads back
+as the one stored. A network layer that asks RDF off at a space that declares relations or stores `sameAs`/`differentFrom` edges, or on at
+one with its own `sameAs`, is not applied: RDF stays as it was, and the ask is kept as a conflict beside the network until the space can take it.
 
 The three fields are refused on an edge type (an edge label's hierarchy is not declared this way) and while RDF is off. A rule of a type
 with a parent or an equivalent may read a property it inherits, and the rules that apply to it count its ancestors' and equivalents'

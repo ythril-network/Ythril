@@ -268,15 +268,19 @@ describe('a type relation round trips: a target with its own address, and a list
   /** The schema as the store holds it: parsed by the strict body every door and every arrival goes through. */
   const stored = (typeSchemas) => schemaPackage.TypeSchemasZ.parse(clone(typeSchemas));
 
-  it('a relation to a type that has its own iri comes back to that type, from the axioms and from both sources', () => {
+  it('a relation to a type that has its own iri comes back to that type, from the axioms and the shapes together', () => {
     const m = withOwnAddress();
-    for (const from of [['declared'], ['declared', 'shacl']]) {
-      const answer = read(exported(m), { from });
-      assert.deepEqual(answer.refusals, []);
-      assert.deepEqual(answer.typeSchemas.entity.robot.subTypeOf, ['gadget'], `robot.subTypeOf, read from ${from.join(' and ')}`);
-      assert.deepEqual(answer.typeSchemas.entity.person.disjointWith, ['gadget', 'robot'], `person.disjointWith, read from ${from.join(' and ')}`);
-    }
-    assert.deepEqual(read(exported(m), { from: ['declared', 'shacl'] }).typeSchemas, m.typeSchemas);
+    const answer = read(exported(m), { from: ['declared', 'shacl'] });
+    assert.deepEqual(answer.refusals, []);
+    assert.deepEqual(answer.typeSchemas.entity.robot.subTypeOf, ['gadget'], 'robot.subTypeOf');
+    assert.deepEqual(answer.typeSchemas.entity.person.disjointWith, ['gadget', 'robot'], 'person.disjointWith');
+    assert.deepEqual(answer.typeSchemas, m.typeSchemas);
+  });
+
+  it('the axioms alone do not declare a type of its own address (its shape does), so the relation to it is named, never guessed', () => {
+    const answer = read(exported(withOwnAddress()), { from: ['declared'] });
+    assert.equal(answer.typeSchemas.entity.robot.subTypeOf, undefined);
+    assert.ok(answer.notTaken.some(n => n.constraint === 'rdfs:subClassOf' && n.why === 'no-field'), 'the relation to an undeclared class is not named');
   });
 
   it('the strict body stores a relation list in one order, so two members that declare one set agree', () => {

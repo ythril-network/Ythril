@@ -38,7 +38,8 @@ import { readPeerMeta, readStoredMeta, stripServerOwnedMeta } from '../spaces/bo
 import { reservedEdgeNames } from '../spaces/reserved-edge-names.js';
 import { eachTypeDefinition, mergeMetaFields, mergeTypeDefinition, PER_TYPE_META_FIELD } from '../spaces/meta-fields.js';
 import { isPlainObject, ownValue } from '../util/plain-object.js';
-import { settleRdf } from '../spaces/rdf-settle.js';
+import { settleRdf, type ArrivingSwitchState } from '../spaces/rdf-settle.js';
+import { relationDeclarationsOf, ownFixedLabelsOf } from '@ythril-network/schema/internal';
 
 type Obj = Record<string, unknown>;
 
@@ -106,11 +107,14 @@ export interface MetaLayer { networkId: string; meta: unknown }
  * first so the network first in `layers` wins an exact type-and-property clash. Owner decision 2026-09-25, option A:
  * default precedence is the order the networks were joined, and the operator may reorder it.
  */
-export function effectiveMeta(own: SpaceMeta | undefined, layers: readonly MetaLayer[]): SpaceMeta {
+export function effectiveMeta(own: SpaceMeta | undefined, layers: readonly MetaLayer[], held: HeldSwitchState = {}): SpaceMeta {
   let meta: SpaceMeta = { ...(own ?? {}) };
-  for (const layer of [...layers].reverse()) meta = layOverStored(meta, layer.meta);
+  for (const layer of [...layers].reverse()) meta = layOverStored(meta, layer.meta, held);
   return meta;
 }
+
+/** What the instance knows of the space that a layer's ask for the RDF switch is held to besides its schema: whether fixed edges are stored (`undefined`: not counted). */
+export interface HeldSwitchState { fixedEdgesHeld?: boolean | undefined }
 
 /**
  * A layer a store ALREADY HOLDS laid additively over `base` — the one merge of a stored layer, for the effective meta and for what
@@ -121,20 +125,32 @@ export function effectiveMeta(own: SpaceMeta | undefined, layers: readonly MetaL
  * The RDF setting is settled, never replaced (Q-748): the base `base` holds stays, whatever the layer and its precedence. A base the layer
  * offers that no held round explains is the recompute's to record (`layerRdfConflict`, `spaces/effective-meta.ts`).
  */
-function layOverStored(base: SpaceMeta, stored: unknown): SpaceMeta {
+function layOverStored(base: SpaceMeta, stored: unknown, held: HeldSwitchState = {}): SpaceMeta {
   const layer = readStoredMeta(stored).meta;
   const next = mergeMetaFields({ ...base }, layer, mergeTypesAdditively);
-  keepSettledRdf(next, base.rdf, layer['rdf']);
+  keepSettledRdf(next, base.rdf, layer['rdf'], held);
   return next as SpaceMeta;
 }
 
 /**
- * Write into `next` the RDF setting a layer leaves (`spaces/rdf-settle.ts`, source `layer`) over `stored`. The one place the two layer
- * merges settle it, so neither can replace the base whole.
+ * The switch state a layer's ask is held to, read from the schema `meta` runs: the relation declarations and own fixed-label definitions it
+ * holds (a type a layer brought counts, as it does for the save), and the stored fixed edges the instance counted (`held`). The one reading,
+ * for the merge below and for the conflict the recompute records, so the two cannot differ.
  */
-function keepSettledRdf(next: Obj, stored: SpaceMeta['rdf'], offered: unknown): void {
+export function ownSwitchOf(meta: Pick<SpaceMeta, 'typeSchemas'>, held: HeldSwitchState): () => ArrivingSwitchState {
+  return () => ({
+    declarations: relationDeclarationsOf(meta.typeSchemas), ownFixed: ownFixedLabelsOf(meta.typeSchemas), fixedEdgesHeld: held.fixedEdgesHeld,
+  });
+}
+
+/**
+ * Write into `next` the RDF setting a layer leaves (`spaces/rdf-settle.ts`, source `layer`) over `stored`. The one place the two layer
+ * merges settle it, so neither can replace the base whole, and neither can switch it past what this instance's own state refuses (F3).
+ */
+function keepSettledRdf(next: Obj, stored: SpaceMeta['rdf'], offered: unknown, held: HeldSwitchState = {}): void {
   // Both were parsed where they were stored or read (`readStoredMeta`, `readPeerMeta`), so the object is the body's shape.
-  const settled = settleRdf(stored, isPlainObject(offered) ? offered as unknown as SpaceMeta['rdf'] : undefined, 'layer');
+  const settled = settleRdf(stored, isPlainObject(offered) ? offered as unknown as SpaceMeta['rdf'] : undefined, 'layer',
+    { ownSwitch: ownSwitchOf(next as SpaceMeta, held) });
   const rdf = settled.ok ? settled.rdf : stored;
   if (rdf === undefined) delete next['rdf']; else next['rdf'] = rdf;
 }

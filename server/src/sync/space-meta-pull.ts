@@ -29,7 +29,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { NetworkConfig, NetworkMember } from '../config/types.js';
 import { getConfig } from '../config/loader.js';
 import { readPeerMeta, withoutBrokenLibraryRefs } from '../spaces/body-schemas.js';
-import { typeClosure, rdfIsOn } from '@ythril-network/schema/internal';
+import { typeClosure, rdfIsOn, ownFixedLabelsOf } from '@ythril-network/schema/internal';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
 import { storeNetworkLayer } from '../spaces/effective-meta.js';
 import { reservedEdgeNames } from '../spaces/reserved-edge-names.js';
@@ -178,6 +178,12 @@ export function takeNetworkLayer(networkId: string, spaceId: string, incoming: u
     const ignored = effective ? typeClosure(effective.typeSchemas, rdfIsOn(effective)).ignored : [];
     if (ignored.length) {
       log.warn(`Schema for '${peerText(spaceId)}' from ${peerText(from)}: kept but ignored ${peerList(ignored, ', ')}, type relations whose target the space lacks or that need RDF on; they apply once it holds them`);
+    }
+    // Slice 1 review S1: a layer's own `sameAs` or `differentFrom` beside the fixed one of a space with RDF on is kept as the space's own (the merge
+    // never overwrites an own definition, design), so the label reads as the layer says it here: named, never silent.
+    const ownFixed = changed ? ownFixedLabelsOf(read.meta.typeSchemas) : [];
+    if (ownFixed.length > 0 && rdfIsOn(getSpaceMeta(spaceId))) {
+      log.warn(`Schema for '${peerText(spaceId)}' from ${peerText(from)}: defines ${peerList(ownFixed, ', ')} of its own, a label RDF fixes while it is on here; the definition is kept as the space's own, so the label reads as the layer says it`);
     }
     // After the layer is stored: a crash between the two leaves the space unseeded, and the heal takes the same layer again.
     if (seeded !== undefined) markLayerSeeded(networkId, spaceId, seeded);

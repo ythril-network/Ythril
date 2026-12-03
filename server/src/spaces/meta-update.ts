@@ -641,7 +641,10 @@ export function planSpaceMetaUpdate(input: {
   // out, so it is held to the term-clash rule on the meta it leaves, as any other base move (review finding 7).
   if (acceptRdf !== undefined) {
     audit.after['rdf'] = acceptRdf;
-    const clashes = termClashes(inlineResolvableRefs({ ...(space.meta ?? {}), rdf: acceptRdf } as SpaceMeta), Object.values(getConfig().schemaLibraryNamespaces ?? {}));
+    // A space the accept leaves with RDF off has no addresses to clash, and asking for its terms throws (`rdf_not_enabled`): the switch is refused
+    // or taken below, by the one switch refusal.
+    const clashes = acceptRdf.enabled !== true ? []
+      : termClashes(inlineResolvableRefs({ ...(space.meta ?? {}), rdf: acceptRdf } as SpaceMeta), Object.values(getConfig().schemaLibraryNamespaces ?? {}));
     if (clashes.length > 0) {
       return { ok: false, refusal: { status: TERM_CLASH_STATUS, body: { error: `accepting this base would give two terms of this space one RDF address: ${clashes.map(c => c.message).join('; ')}`, code: 'rdf_term_clash' } } };
     }
@@ -731,11 +734,14 @@ export function planSpaceMetaUpdate(input: {
     before: rdfIsOn(space.meta),
     after: sentRdf !== undefined ? sentRdf.enabled === true : acceptRdf !== undefined ? acceptRdf.enabled === true : rdfIsOn(space.meta),
   };
-  if (parsed.data.meta !== undefined) {
+  // An accepted offer takes `meta` out of the write (it lands alone) and may still move `enabled`: the switch is asked of it too, of the schema
+  // the space runs (slice 1 review F2), whatever path set the switch.
+  if (parsed.data.meta !== undefined || acceptRdf !== undefined) {
+    const named: Partial<SpaceMeta> = parsed.data.meta ?? {};
     const mode = parsed.data.typeSchemasMode ?? 'merge';
     const switchesOff = rdfSwitch.before && !rdfSwitch.after;
-    const after = mergeSpaceMeta(switchesOff ? space.meta ?? {} : base, parsed.data.meta, mode).typeSchemas;
-    const refRefusal = typeSchemasRefusal(parsed.data.meta.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined,
+    const after = mergeSpaceMeta(switchesOff ? space.meta ?? {} : base, named, mode).typeSchemas;
+    const refRefusal = typeSchemasRefusal(named.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined,
       { reserved: reservedEdgeNames(), after, before: switchesOff ? space.meta?.typeSchemas : base.typeSchemas, rdf: rdfSwitch });
     if (refRefusal) {
       return { ok: false, refusal: { status: 422, body: { error: refRefusal.message, ...(refRefusal.code ? { code: refRefusal.code, causes: refRefusal.causes } : {}) } } };

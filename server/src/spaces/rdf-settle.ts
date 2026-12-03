@@ -59,6 +59,38 @@ export interface RdfSettleContext {
    * rebase to one of them accepts it, with its vocab.
    */
   offeredBases?: readonly { base: string; vocab?: string; epoch: number }[];
+  /**
+   * What this instance's own state says of the switch, asked only when an arriving `enabled` differs from the stored one (a network's layer,
+   * slice 1 review F3). Absent: the arriving switch is applied, as a pure caller that knows no state expects.
+   */
+  ownSwitch?: () => ArrivingSwitchState;
+}
+
+/** What an arriving switch is held to here: the space's relation declarations, its own fixed-label definitions and whether fixed edges are stored. */
+export interface ArrivingSwitchState {
+  /** The relation declarations the schema the space runs holds, `kind:Type.field`. */
+  declarations: readonly string[];
+  /** The fixed labels the schema defines of its own. */
+  ownFixed: readonly string[];
+  /** Whether `sameAs`/`differentFrom` edges are stored: `undefined` while they have not been counted, which refuses a switch-off as held. */
+  fixedEdgesHeld: boolean | undefined;
+}
+
+/**
+ * Why this instance cannot take the switch a network's layer asks, or `undefined` when it can ("my instance is my data": a choice it cannot
+ * apply is not applied; it becomes a conflict). Off is refused while the space declares type relations or stores fixed edges (not counted yet
+ * is held: the count then runs and the switch is asked again), on while it has an own definition of a fixed label: the refusals the save
+ * doors make of the same switch, from the same lists.
+ */
+export function arrivingSwitchRefusal(storedOn: boolean, asked: boolean, own: ArrivingSwitchState): string | undefined {
+  if (asked === storedOn) return undefined;
+  if (storedOn) {
+    const causes: string[] = [];
+    if (own.declarations.length > 0) causes.push(`it declares ${own.declarations.join(', ')}`);
+    if (own.fixedEdgesHeld !== false) causes.push(own.fixedEdgesHeld === true ? 'it stores sameAs or differentFrom edges' : 'its sameAs and differentFrom edges are not counted yet');
+    return causes.length === 0 ? undefined : `RDF is not switched off here: ${causes.join(' and ')}`;
+  }
+  return own.ownFixed.length > 0 ? `RDF is not switched on here: it has its own ${own.ownFixed.join(' and ')} definition` : undefined;
 }
 
 /** A rebase a networked door proposes as a `space_rebase` round. */
@@ -208,7 +240,7 @@ export function sharedRdfBaseRefusal(cfg: { spaces: readonly SpaceConfig[] }, sp
  * The conflict a network's layer makes with the base a space holds, or `undefined`: the settle of the layer's `rdf` (source `layer`) over
  * `held`, with the network named and the epochs of the rebase rounds held for the space. Pure.
  */
-export function layerRdfConflict(held: RdfSetting | undefined, layer: unknown, ctx: Pick<RdfSettleContext, 'networkId' | 'heldRebaseEpochs'>): RdfBaseConflict | undefined {
+export function layerRdfConflict(held: RdfSetting | undefined, layer: unknown, ctx: Pick<RdfSettleContext, 'networkId' | 'heldRebaseEpochs' | 'ownSwitch'>): RdfBaseConflict | undefined {
   const offered = layer && typeof layer === 'object' ? (layer as { rdf?: unknown }).rdf : undefined;
   if (!offered || typeof offered !== 'object') return undefined;
   const settled = settleRdf(held, offered as RdfSetting, 'layer', ctx);
@@ -235,13 +267,28 @@ export function rdfBaseConflictOf(cfg: { networks: readonly NetworkConfig[] }, l
     const members = new Set(net.members.map(m => m.instanceId));
     for (const o of c.offered) {
       const key = `${o.base}|${vocabOf(o) ?? ''}|${o.epoch}`;
-      if ((o.memberId !== undefined && !members.has(o.memberId)) || seen.has(key)) continue;
+      // A switch offer contests no base: it is read by `rdfSwitchConflictOf`, and the RDF doors are not blocked by it.
+      if ((o.memberId !== undefined && !members.has(o.memberId)) || seen.has(key) || isSwitchOffer(o, c.held)) continue;
       seen.add(key);
       offered.push(o);
       held ??= c.held;
     }
   }
   return held && offered.length > 0 ? { held, offered } : undefined;
+}
+
+/**
+ * The switches networks ask of `localSpaceId` that this instance's own state refuses (slice 1 review F3), one per network and ask: the named
+ * conflict of the switch, beside the base conflict and kept the same way ({@link recordRdfOffers}). RDF stays as it was here.
+ */
+export function rdfSwitchConflictOf(cfg: { networks: readonly NetworkConfig[] }, localSpaceId: string): { networkId: string; enabled: boolean }[] {
+  const out: { networkId: string; enabled: boolean }[] = [];
+  for (const net of cfg.networks) {
+    const c = net.rdfBaseConflicts?.[localSpaceId];
+    if (!net.spaces.includes(localSpaceId) || !c) continue;
+    for (const o of c.offered) if (o.enabled !== undefined && isSwitchOffer(o, c.held)) out.push({ networkId: net.id, enabled: o.enabled });
+  }
+  return out;
 }
 
 /**
@@ -252,7 +299,7 @@ export function rdfBaseConflictOf(cfg: { networks: readonly NetworkConfig[] }, l
 const offerRefused = warnOnce<string>({ max: 50, every: SAY_ONCE_WINDOW_MS });
 
 /** One offer, as {@link recordRdfOffers} takes it. */
-type RdfOffer = { base: string; vocab?: string; epoch: number };
+type RdfOffer = { base: string; vocab?: string; epoch: number; enabled?: boolean };
 
 /**
  * THE writer of a space's recorded base conflicts beside `net` (review finding 8). Replaces what `memberId` offered before (`undefined`: the
@@ -273,7 +320,8 @@ export function recordRdfOffers(net: NetworkConfig, localSpaceId: string, held: 
     });
     const offered = [
       ...(before?.offered ?? []).filter(o => o.memberId !== memberId),
-      ...fresh.map(o => ({ networkId: net.id, ...(memberId !== undefined ? { memberId } : {}), base: o.base, vocab: vocabOf(o)!, epoch: o.epoch })),
+      ...fresh.map(o => ({ networkId: net.id, ...(memberId !== undefined ? { memberId } : {}), base: o.base, vocab: vocabOf(o)!, epoch: o.epoch,
+        ...(o.enabled !== undefined ? { enabled: o.enabled } : {}) })),
     ].filter(o => (o.memberId === undefined || members.has(o.memberId)) && o.epoch <= RDF_ADOPTED_EPOCH_MAX && offerStands(o, held))
       .sort((a, b) => `${a.memberId ?? ''}|${a.base}|${a.vocab ?? ''}|${a.epoch}`.localeCompare(`${b.memberId ?? ''}|${b.base}|${b.vocab ?? ''}|${b.epoch}`));
     if (offered.length > 0) next = { held: { base: held.base, vocab: vocabOf(held)!, epoch: held.baseEpoch ?? 0 }, offered };
@@ -289,9 +337,15 @@ export function recordRdfOffers(net: NetworkConfig, localSpaceId: string, held: 
  * Does an offered base still stand against what the space `held` holds: another base at the same or a higher epoch. A lower epoch is a stale
  * copy, and the same base agrees.
  */
-function offerStands(o: { base: string; vocab?: string; epoch: number }, held: RdfSetting): boolean {
-  return o.epoch >= (held.baseEpoch ?? 0) && (o.base !== held.base || vocabOf(o) !== vocabOf(held));
+function offerStands(o: { base: string; vocab?: string; epoch: number; enabled?: boolean }, held: RdfSetting): boolean {
+  // A switch offer stands while it differs from the switch the space holds (it is the ask this instance did not take).
+  const otherSwitch = o.enabled !== undefined && o.enabled !== (held.enabled === true);
+  return o.epoch >= (held.baseEpoch ?? 0) && (o.base !== held.base || vocabOf(o) !== vocabOf(held) || otherSwitch);
 }
+
+/** Whether a recorded offer is the switch a layer asked and this instance did not take, at the base the space holds: it contests no base. */
+const isSwitchOffer = (o: { base: string; vocab?: string; enabled?: boolean }, held: { base: string; vocab?: string }): boolean =>
+  o.enabled !== undefined && o.base === held.base && vocabOf(o) === vocabOf(held);
 
 /** The vocab of a setting or an offer: its own, or the default under its base (the vocab travels with the base, review finding 3). */
 function vocabOf(r: { base?: string; vocab?: string }): string | undefined {
@@ -440,9 +494,21 @@ function settleLocal(stored: RdfSetting | undefined, sent: Partial<RdfSetting> &
   };
 }
 
+/**
+ * The switch an arriving setting leaves here: what it asks, unless this instance's own state refuses it (`ownSwitch`), when RDF stays as it was.
+ * `refused` is the ask that was not taken, kept as the offer it makes ({@link RdfBaseConflict}, `enabled`) beside any base conflict.
+ */
+function arrivingSwitch(stored: RdfSetting | undefined, sent: Partial<RdfSetting>, ctx: RdfSettleContext): { enabled: boolean; refused?: boolean } {
+  const held = stored?.enabled === true;
+  const asked = sent.enabled ?? held;
+  if (asked === held || ctx.ownSwitch === undefined) return { enabled: asked };
+  return arrivingSwitchRefusal(held, asked, ctx.ownSwitch()) === undefined ? { enabled: asked } : { enabled: held, refused: asked };
+}
+
 function settleArriving(stored: RdfSetting | undefined, sent: Partial<RdfSetting>, ctx: RdfSettleContext): RdfSettled {
+  const switched = arrivingSwitch(stored, sent, ctx);
   if (!stored?.base) {
-    const enabled = sent.enabled ?? stored?.enabled ?? false;
+    const enabled = switched.enabled;
     // The first enable adopts what arrives, and so is bounded as an offer is (lens finding 1): an epoch a peer could never have reached is
     // not adopted, base and vocab with it, and the space stays as it was until a valid setting arrives.
     if ((sent.baseEpoch ?? 0) > RDF_ADOPTED_EPOCH_MAX) {
@@ -452,18 +518,21 @@ function settleArriving(stored: RdfSetting | undefined, sent: Partial<RdfSetting
     }
     return { ok: true, rdf: clean({ ...sent, enabled }) };
   }
-  const kept = clean({ ...stored, enabled: sent.enabled ?? stored.enabled });
-  // The vocab travels with the base (review finding 3): the same base with another vocab differs too.
-  if (sent.base === undefined || (sent.base === stored.base && vocabOf(sent) === vocabOf(stored))) return { ok: true, rdf: kept };
+  const kept = clean({ ...stored, enabled: switched.enabled });
   const heldEpoch = stored.baseEpoch ?? 0;
+  const held = { base: stored.base, vocab: vocabOf(stored)!, epoch: heldEpoch };
+  // The ask this instance did not take, as an offer at the base it holds (it contests no base): the named conflict beside the network.
+  const refusedOffer = switched.refused === undefined ? [] : [{
+    ...(ctx.networkId ? { networkId: ctx.networkId } : {}), base: held.base, vocab: held.vocab, epoch: heldEpoch, enabled: switched.refused,
+  }];
+  const settled = (offered: RdfBaseConflict['offered']): RdfSettled => (offered.length === 0 ? { ok: true, rdf: kept } : { ok: true, rdf: kept, conflict: { held, offered } });
+  // The vocab travels with the base (review finding 3): the same base with another vocab differs too.
+  if (sent.base === undefined || (sent.base === stored.base && vocabOf(sent) === vocabOf(stored))) return settled(refusedOffer);
   const offeredEpoch = sent.baseEpoch ?? 0;
-  if (offeredEpoch < heldEpoch) return { ok: true, rdf: kept };
-  if (offeredEpoch > heldEpoch && ctx.heldRebaseEpochs?.has(offeredEpoch)) return { ok: true, rdf: kept };
-  return {
-    ok: true, rdf: kept,
-    conflict: {
-      held: { base: stored.base, vocab: vocabOf(stored)!, epoch: heldEpoch },
-      offered: [{ ...(ctx.networkId ? { networkId: ctx.networkId } : {}), base: sent.base, vocab: vocabOf(sent)!, epoch: offeredEpoch }],
-    },
-  };
+  if (offeredEpoch < heldEpoch) return settled(refusedOffer);
+  if (offeredEpoch > heldEpoch && ctx.heldRebaseEpochs?.has(offeredEpoch)) return settled(refusedOffer);
+  return settled([
+    { ...(ctx.networkId ? { networkId: ctx.networkId } : {}), base: sent.base, vocab: vocabOf(sent)!, epoch: offeredEpoch },
+    ...refusedOffer,
+  ]);
 }
