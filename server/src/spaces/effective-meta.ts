@@ -115,11 +115,10 @@ export function storeNetworkLayer(networkId: string, spaceId: string, meta: Pars
   // A property the layer states without its mark keeps the mark this space runs on: a member before the mark strips it from what it serves and proposes.
   const held = getConfig().spaces.find(s => s.id === spaceId);
   meta = keepMarksOfLayer(meta, net.schemaLayers?.[spaceId] as Partial<SpaceMeta> | undefined, held?.ownMeta ?? held?.meta);
-  if (isDeepStrictEqual(net.schemaLayers?.[spaceId], meta)) {
-    // An ask for the RDF switch this instance refused stands as an offer: counted again every cycle, so it applies once nothing blocks it.
-    recountRefusedSwitch(net.id, spaceId);
-    return false;
-  }
+  // An ask for the RDF switch this instance refused stands as an offer: counted again every cycle (before the early return below, which the same
+  // layer takes), so it applies once nothing blocks it.
+  recountRefusedSwitch(net.id, spaceId);
+  if (isDeepStrictEqual(net.schemaLayers?.[spaceId], meta)) return false;
   (net.schemaLayers ??= {})[spaceId] = meta;
   // What the network sent is applied while an RDF import stands (second review F3): not a door's write, and a layer stored but not recomputed is
   // found equal on the next pull and never applied.
