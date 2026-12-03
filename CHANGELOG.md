@@ -141,6 +141,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Server:** a path under `/ld/` that is no address answers `404` with a problem body naming the export, instead of the web app.
 - **Testing:** `node scripts/test-failure-rates.mjs` prints each test's failures over the runs that ran it from the recorded runs, and exits 1 naming each test that failed on a commit that also passed; 2 when the records hold no result per test.
 - **Testing:** `node scripts/test-failure-rates.mjs --list never-failed,together` also prints the slowest tenth of the test files with no recorded failure and the tests that only ever failed together; 2 when the per-file times cannot be read.
+- **Data model:** the client carries the layout engine of the coming Data model tab (3D placement, focus plane, right-angled router); nothing draws with it yet and users see no change.
 
 ### Changed
 
