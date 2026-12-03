@@ -30,6 +30,16 @@
  * Raising the limit is a legitimate move if a document genuinely needs it. Doing so in the same commit that
  * makes a file too long is not, which is why the number is here and not in a config file.
  *
+ * ## A document at the limit is split, never squeezed
+ *
+ * When a document reaches the limit, it is split into chapter files along its `##` sections: the index lists
+ * the new chapters, every link and anchor into a moved section is retargeted to the chapter that now holds it,
+ * and the gates and the Help view that name the file are re-pointed. Content is never folded into another
+ * paragraph, shortened or dropped to fit; the limit is not raised in the change that needs room. The guide
+ * grows, so the next section must have a place to go (owner, 2026-12-03, after F-47 folded a new Preferences
+ * section into an opening paragraph to stay at 900 lines). The failure message says the same, and a case below
+ * fails when it stops saying it.
+ *
  * ## `git ls-files`, not the filesystem
  *
  * What ships is what git tracks. `docs/docker-build-protocol.md` is gitignored — it exists on a maintainer's
@@ -65,6 +75,20 @@ function trackedDocs() {
   }));
 }
 
+/** What the gate tells the reader when documents are over the limit: what is over, and how to make room. */
+export function oversizedMessage(over, limit = LIMIT) {
+  return `These documents are over ${limit} lines:\n  ${over.map((d) => `${d.path} — ${d.lines}`).join('\n  ')}\n\n`
+    + 'A document at the limit is split into chapter files along its `##` sections, never squeezed: the index lists them,\n'
+    + 'links and anchors are retargeted to the chapter that holds them, and content is\n'
+    + 'never folded into another paragraph to fit. The limit is not raised in the change that needs room.\n\n'
+    + 'Split by topic rather than trimming prose. The Q-7 tooling no longer ships with the repo; a split script\n'
+    + 'moves sections by LINE RANGE, asserts the first line of every range, checks a conserved total, and compares\n'
+    + 'the multiset of prose lines before and after. A hand-split of this guide once lost twenty lines\n'
+    + 'mid-word and shipped the remains for thirteen releases.\n\n'
+    + 'Splitting also means: add the new parts to HELP_DOCS, link them from the index, and re-point every\n'
+    + 'gate that pins a path or an anchor into the moved section — each must still assert it FOUND its block.';
+}
+
 /** The predicate, separated so it can be tested against input this repo does not contain. */
 export function oversized(docs, limit = LIMIT) {
   return docs.filter((d) => d.lines > limit).sort((a, b) => b.lines - a.lines);
@@ -97,6 +121,17 @@ describe('the check itself works before it is trusted', () => {
       'the predicate must flag a file one line over and leave one exactly at the limit alone');
   });
 
+  it('tells the reader to split a document at the limit into chapter files, never to squeeze it', () => {
+    // A document at the limit was once made to fit by folding a new section into another paragraph (F-47): the
+    // gate passed and the guide got worse. The message is what the next writer reads, so it carries the rule.
+    const text = oversizedMessage([{ path: 'docs/fake.md', lines: LIMIT + 1 }]);
+    assert.match(text, /split[^.]*into chapter files along its `##` sections/i, 'the message does not say to split into chapter files along the `##` sections');
+    assert.match(text, /index lists them/i, 'the message does not say the index lists the new chapters');
+    assert.match(text, /links? (?:and anchors )?(?:are|is) retargeted/i, 'the message does not say links are retargeted');
+    assert.match(text, /never folded into another paragraph/i, 'the message does not forbid folding content into another paragraph to fit');
+    assert.match(text, /limit is not raised in the change that needs (?:the )?room/i, 'the message does not say the limit is not raised in the change that needs room');
+  });
+
   it('orders its report worst-first', () => {
     const fabricated = [{ path: 'a', lines: 950 }, { path: 'b', lines: 1200 }, { path: 'c', lines: 1000 }];
     assert.deepEqual(oversized(fabricated).map((d) => d.path), ['b', 'c', 'a']);
@@ -106,14 +141,7 @@ describe('the check itself works before it is trusted', () => {
 describe('no shipped document is oversized', () => {
   it(`every tracked doc is at most ${LIMIT} lines`, () => {
     const over = oversized(trackedDocs());
-    assert.deepEqual(over.map((d) => `${d.path} (${d.lines})`), [],
-      `These documents are over ${LIMIT} lines:\n  ${over.map((d) => `${d.path} — ${d.lines}`).join('\n  ')}\n\n`
-      + 'Split by topic rather than trimming prose. The Q-7 tooling no longer ships with the repo; a split script\n'
-      + 'moves sections by LINE RANGE, asserts the first line of every range, checks a conserved total, and compares\n'
-      + 'the multiset of prose lines before and after. A hand-split of this guide once lost twenty lines\n'
-      + 'mid-word and shipped the remains for thirteen releases.\n\n'
-      + 'Splitting also means: add the new parts to HELP_DOCS, link them from the index, and re-point every\n'
-      + 'gate that pins a path or an anchor into the moved section — each must still assert it FOUND its block.');
+    assert.deepEqual(over.map((d) => `${d.path} (${d.lines})`), [], oversizedMessage(over));
   });
 
   it('the limit is close enough to reality to be able to fire', () => {
