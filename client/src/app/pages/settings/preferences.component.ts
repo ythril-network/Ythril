@@ -75,7 +75,7 @@ import { browserTimeZone, DATE_STYLES, DATE_ZONES, formatInstant, type DateStyle
 
       <app-settings-card icon="timer" [heading]="'prefs.dates.title' | transloco" [purpose]="'prefs.dates.subtitle' | transloco">
         <div class="date-groups">
-          <fieldset class="date-style">
+          <fieldset class="date-style" aria-describedby="prefs-dates-hint">
             <legend>{{ 'prefs.dates.format' | transloco }}</legend>
             <div class="opts">
               @for (s of styles; track s) {
@@ -89,7 +89,7 @@ import { browserTimeZone, DATE_STYLES, DATE_ZONES, formatInstant, type DateStyle
               }
             </div>
           </fieldset>
-          <fieldset class="date-zone">
+          <fieldset class="date-zone" aria-describedby="prefs-dates-hint">
             <legend>{{ 'prefs.dates.zone' | transloco }}</legend>
             <div class="opts">
               @for (z of zones; track z) {
@@ -100,14 +100,14 @@ import { browserTimeZone, DATE_STYLES, DATE_ZONES, formatInstant, type DateStyle
               }
             </div>
           </fieldset>
-          <p class="hint">{{ 'prefs.dates.hoverHint' | transloco }}</p>
+          <p class="hint" id="prefs-dates-hint">{{ 'prefs.dates.hoverHint' | transloco }}</p>
         </div>
       </app-settings-card>
 
       <!-- Help explanations (F-47): the reader's own start state for every "?" toggle, beside the other display choices. -->
       <app-settings-card icon="question" [heading]="'prefs.help.title' | transloco" [purpose]="'prefs.help.subtitle' | transloco">
         <div class="help-groups">
-          <fieldset class="help-mode">
+          <fieldset class="help-mode" aria-describedby="prefs-help-hint">
             <legend>{{ 'prefs.help.legend' | transloco }}</legend>
             <div class="opts">
               @for (c of helpChoices; track c) {
@@ -118,7 +118,7 @@ import { browserTimeZone, DATE_STYLES, DATE_ZONES, formatInstant, type DateStyle
               }
             </div>
           </fieldset>
-          <p class="hint">{{ helpHint() | transloco }}</p>
+          <p class="hint" id="prefs-help-hint">{{ helpHint() | transloco }}</p>
         </div>
       </app-settings-card>
 
