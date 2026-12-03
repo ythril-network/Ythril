@@ -89,6 +89,8 @@ export function declaredEdge<I extends EdgeEnds>(readings: LabelReadings, input:
  * A label the readings neither declare nor name as an inverse has one spelling, `t`.
  */
 export function spellingsOf(readings: LabelReadings, t: Triplet): Triplet[] {
+  // An edge whose ends or label are not even strings has no other spelling (the planner refuses it; a key built from it would throw first).
+  if (typeof t.from !== 'string' || typeof t.to !== 'string' || typeof t.label !== 'string') return [t];
   const reading = readings.of(t.label);
   const declared: Triplet = reading?.flipped ? { ...reverseTriplet(t), label: reading.stored } : t;
   const out: Triplet[] = [t];

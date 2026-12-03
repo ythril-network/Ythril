@@ -187,7 +187,8 @@ describe('"strict" is ONE predicate, `validationRefuses`', () => {
   // (bundle-265 Q1: one meta read per write, so the guard and the schema stamp are decided from the same schema). `guardFor(spaceId, …)`
   // stays for the sites that decide what to LOAD before planning, and asks `guardIn`. A site that decides the stamp asks `guardIn`, and
   // `guardIn` asks the predicate — a site that spelled the strict test itself would be the second implementation this section is about.
-  const asksGuardIn = (body) => /\bguardIn\(/.test(body);
+  // `guardsIn` (pre-ship R1) is `guardIn` plus the symmetric pair's guard, asked with the same meta; a relabel asks it through `declareRelabel(spaceId, write.meta, ...)`.
+  const asksGuardIn = (body) => /\bguardsIn\(|\bguardIn\(|\bdeclareRelabel\(\s*spaceId,\s*write\.meta\b/.test(body);
   const PLAN_EDGE = 'server/src/brain/write-plan/plan-edge.ts';
 
   it('`guardIn` is the one place that decides a stamp, and it asks validationRefuses; `guardFor` asks `guardIn`', () => {
