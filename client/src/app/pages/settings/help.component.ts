@@ -41,7 +41,7 @@ export const HELP_DOCS = [
   {
     id: 'userguide', file: 'userguide.md',
     parts: [
-      'userguide/01-getting-started.md', 'userguide/02-brain.md',
+      'userguide/01-getting-started.md', 'userguide/02-brain.md', 'userguide/02b-graph.md', 'userguide/02c-review.md',
       'userguide/03-files-and-schemas.md', 'userguide/04-settings.md', 'userguide/04a-media-and-embedding.md',
       'userguide/04b-tokens.md', 'userguide/04c-preferences-and-mfa.md', 'userguide/04d-networks.md',
       'userguide/05-storage-data-and-audit.md', 'userguide/06-connecting-an-ai-assistant.md',
