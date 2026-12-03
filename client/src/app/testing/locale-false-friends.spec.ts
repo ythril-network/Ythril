@@ -34,7 +34,7 @@ describe('a negated state keeps its verb in Polish', () => {
     const en = dictionary('en');
     const pl = dictionary('pl');
     const keys = Object.keys(en).filter(k => /^Not an administrator\b/.test(String(en[k])));
-    expect(keys.length, 'the derivation found no such value, so it is broken').toBeGreaterThanOrEqual(2);
+    expect(keys.length, 'the derivation found no such value, so it is broken').toBeGreaterThan(1);
     for (const k of keys) expect(String(pl[k]), k).toMatch(/^Nie jest administratorem /);
   });
 });

@@ -71,13 +71,18 @@ export function formElements(t: ComponentTemplate): TemplateElement[] {
   return [...t.text.matchAll(tag)].map(m => ({ name: m[1]!, attrs: m[2]!, line: t.startLine + lineAt(t.text, m.index!) - 1 }));
 }
 
+/** An opening tag: its name and its attribute text, a `>` inside a quoted value not ending it. */
+const OPENING_TAG = /<([a-z][a-z0-9]*(?:-[a-z0-9]+)*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
+
 /**
  * Every opening tag of a template, whatever its name. For a rule about an attribute that any element can carry (an event binding), where
  * `buttonElements` would see only the buttons.
  */
 export function allElements(t: ComponentTemplate): TemplateElement[] {
-  const tag = /<([a-z][a-z0-9]*(?:-[a-z0-9]+)*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
-  return [...t.text.matchAll(tag)].map(m => ({ name: m[1]!, attrs: m[2]!, line: t.startLine + lineAt(t.text, m.index!) - 1 }));
+  return [...t.text.matchAll(OPENING_TAG)].map(m => {
+    const [, name = '', attrs = ''] = m;
+    return { name, attrs, line: t.startLine + lineAt(t.text, m.index!) - 1 };
+  });
 }
 
 /** The element says it is a button: `role="button"`, or the same bound as a literal (`[attr.role]="'button'"`). */
@@ -122,8 +127,7 @@ function forBlocks(text: string): { from: number; to: number; header: string }[]
 export function buttonElements(t: ComponentTemplate): TemplateButton[] {
   const out: TemplateButton[] = [];
   const fors = forBlocks(t.text);
-  const open = /<([a-z][a-z0-9]*(?:-[a-z0-9]+)*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
-  for (const m of t.text.matchAll(open)) {
+  for (const m of t.text.matchAll(OPENING_TAG)) {
     const [, name = '', openAttrs = ''] = m;
     let attrs = openAttrs;
     if (name !== 'button' && !hasButtonRole(attrs)) continue;
