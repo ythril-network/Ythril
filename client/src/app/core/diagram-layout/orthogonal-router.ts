@@ -55,6 +55,41 @@ interface Item {
 }
 interface PlacedSeg { J: Item; v: VSeg; i: number; t: number }
 
+/** Half a length: the middle of a box or a row, and half the gap between two. */
+const HALF = 0.5;
+/** The grid cell the router lays ports and tracks on, px, unless the caller gives one. */
+const DEFAULT_CELL = 8;
+/** The corners of a join leaving a top or bottom edge: 1 when the target row lies in the corridor, else 3 when one vertical in some gap joins a corridor row to it, else 5. */
+const FAR_CORNERS_ONE_GAP = 3, FAR_CORNERS_MOST = 5;
+/** The corners of a join between two port rows: a Z (or a U) bends twice, a Z with a middle row four times. */
+const CORNERS_Z = 2, CORNERS_ZZ = 4;
+/** A side's port patterns stop at the equal split when the ways to share its ports outgrow this. */
+const PATTERN_CAP = 1500;
+/** The rounds in which every side re-picks its pattern before the pass takes the state it has. */
+const PORT_ROUNDS = 30;
+/** The rows tried around a wanted row, in cells, nearest first. */
+const ROW_OFFSETS = [0, -1, 1, -2, 2];
+/** The cost of a vertical over its gap's capacity, per track over: it dwarfs any corner count, so no route takes the breach while another exists. */
+const OVERLOAD_COST = 5e4;
+/** A route's length counts as its px over this: it breaks a tie between routes of equal corners and crossings, never decides one. */
+const LENGTH_UNIT = 1e4;
+/** The weight of how far a port stands from the middle of its side, in cells: it too only breaks ties. */
+const CENTRE_WEIGHT = 0.05;
+/** A cost difference below this is no difference: the walk and the moves take a state only when it is cheaper by more. */
+const COST_EPSILON = 1e-6;
+/** A side with more port patterns than this is left to the fixed-seed walk, not tried pattern by pattern. */
+const MAX_TRIED_PATTERNS = 60;
+/** The rounds of choosing a route per join (in turn until none changes): at the start, after a port move, and after the walk. */
+const DESCEND_ROUNDS = 8, DESCEND_MOVE_ROUNDS = 3, DESCEND_FINAL_ROUNDS = 4;
+/** The rounds in which sides put their ports back in the order of their other ends, and the passes that order the verticals of a gap. */
+const RESORT_ROUNDS = 12, ORDER_PASSES = 20;
+/** The walk over port patterns: its fixed seed (the day the router was settled), and its number of steps. */
+const WALK_SEED = 20261202, WALK_STEPS = 300;
+/** A step of the walk moves to a pattern whose port rows differ from the current one by at most this many cells in total. */
+const NEAR_L1 = 2;
+/** A join of a box to itself is a loop this many cells wide and tall, and a loop keeps this many cells of the gap's first track free. */
+const LOOP_CELLS = 2, LOOP_ROWS = 4;
+
 const byKey = (p: { key: string }, q: { key: string }): number => (p.key < q.key ? -1 : p.key > q.key ? 1 : 0);
 
 /** Drop the middle points that lie on a straight line between their neighbours. */
@@ -67,8 +102,8 @@ function simplifyPts(p: RoutePoint[]): RoutePoint[] {
  * `cell` px inside a drawing of `width` x `height`. `opts.quick` skips the port search and the walk. A join of a box to itself is drawn as a
  * small loop on its right side.
  */
-export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: readonly RouteEdge[], sideOf: SideOf, width: number, height: number, cell = 8, opts: { quick?: boolean } = {}): RouteResult {
-  const PICK_NEAR = 3, PICK_EDGE = 2, RUNS = 2;
+export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: readonly RouteEdge[], sideOf: SideOf, width: number, height: number, cell = DEFAULT_CELL, opts: { quick?: boolean } = {}): RouteResult {
+  const PICK_NEAR = 3, PICK_EDGE = 2, RUNS = 2, RUNS_REPAIR = 4;
   const CELL = cell, INF = 1e9, SAME = 1000, SLACK = 3, quick = !!opts.quick;
   const box = (n: string): RouteBox => { const b = boxes.get(n); if (!b) throw new Error(`routeOrthogonal: no box ${n}`); return b; };
   const names = [...boxes.keys()];
@@ -109,8 +144,8 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
     const it: Item = { key: e.key, l, r, same: l.col === r.col, far: r.col - l.col >= 2, srcIsL: l === A, fc: new Map(), Y: new Set(), opts: [], geoms: [], cur: 0, allRows: false };
     if (it.far) {
       const S = box(l.name), T = box(r.name);
-      l.side = T.y + T.h / 2 <= S.y + S.h / 2 ? 'T' : 'B'; r.side = 'L';
-      l.exit = true; l.cor = corridorOf(l.name, l.side); l.x = S.x + S.w / 2;
+      l.side = T.y + T.h * HALF <= S.y + S.h * HALF ? 'T' : 'B'; r.side = 'L';
+      l.exit = true; l.cor = corridorOf(l.name, l.side); l.x = S.x + S.w * HALF;
     }
     l.it = r.it = it; l.other = r; r.other = l;
     items.push(it);
@@ -124,8 +159,8 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
     const a = it.l.col, b = it.r.col, cor = it.l.cor;
     if (cor.includes(yt) && clearCols(yt, a + 1, b - 1)) v = 1;
     else {
-      v = 5;
-      for (let g = a; g < b && v > 3; g++) if (clearCols(yt, g + 1, b - 1) && cor.some((y) => y !== yt && (g === a || clearCols(y, a + 1, g)))) v = 3;
+      v = FAR_CORNERS_MOST;
+      for (let g = a; g < b && v > FAR_CORNERS_ONE_GAP; g++) if (clearCols(yt, g + 1, b - 1) && cor.some((y) => y !== yt && (g === a || clearCols(y, a + 1, g)))) v = FAR_CORNERS_ONE_GAP;
     }
     it.fc.set(yt, v);
     return v;
@@ -136,7 +171,12 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
   {
     const want = new Map<string, Item[]>();
     for (const it of items) if (it.far) { const k = it.l.col + '|' + it.l.cor[0] + '|' + it.l.cor[it.l.cor.length - 1]; if (!want.has(k)) want.set(k, []); want.get(k)!.push(it); }
-    const T0 = (it: Item) => { const T = box(it.r.name); let m = 5; for (let y = T.y + CELL; y <= T.y + T.h - CELL; y += CELL) m = Math.min(m, farCorners(it, y)); return m; };
+    const T0 = (it: Item) => {
+      const T = box(it.r.name);
+      let m = FAR_CORNERS_MOST;
+      for (let y = T.y + CELL; y <= T.y + T.h - CELL; y += CELL) m = Math.min(m, farCorners(it, y));
+      return m;
+    };
     for (const list of want.values()) {
       const cap = list[0].l.cor.length;
       if (list.length <= cap) continue;
@@ -166,7 +206,7 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
       const out = [toIdx(size)], first = out[0].idx.join();
       let count = 1;
       for (let i = 1; i < K; i++) count = (count * (n - i)) / i; // compositions of n into K parts
-      if (count > 1500) return out;
+      if (count > PATTERN_CAP) return out;
       const walk = (sz: number[], left: number): void => {
         if (sz.length === K - 1) { const p = toIdx([...sz, left]); if (p.idx.join() !== first) out.push(p); return; }
         for (let s = 1; s <= left - (K - 1 - sz.length); s++) walk([...sz, s], left - s);
@@ -176,12 +216,16 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
     }
     const out: Pattern[] = [], mid = (K - 1) / 2;
     for (let st = 1; st === 1 || (n - 1) * st <= K - 1; st++) {
-      for (let s0 = 0; s0 + (n - 1) * st <= K - 1; s0++) out.push({ idx: Array.from({ length: n }, (_, i) => s0 + i * st), centred: Math.abs(s0 + ((n - 1) * st) / 2 - mid) <= 0.5 });
+      for (let s0 = 0; s0 + (n - 1) * st <= K - 1; s0++) out.push({ idx: Array.from({ length: n }, (_, i) => s0 + i * st), centred: Math.abs(s0 + (n - 1) * st * HALF - mid) <= HALF });
       if (n === 1) break;
     }
     return out;
   }
-  for (const sd of sideList) { sd.pats = patterns(sd.ends.length, sd.band.length); const m = sd.band[(sd.band.length - 1) >> 1]; for (const en of sd.ends) en.y = m; }
+  for (const sd of sideList) {
+    sd.pats = patterns(sd.ends.length, sd.band.length);
+    const m = sd.band[(sd.band.length - 1) >> 1];
+    for (const en of sd.ends) en.y = m;
+  }
   // the ports of a top or bottom edge: by the height of the port at the other end, an equal step of two cells (one when there are more than
   // thirteen), centred about the middle of the edge; more joins than cells share, evenly
   const farDist = (en: End) => Math.abs(colXs[en.other.col] - colXs[en.col]);
@@ -209,12 +253,12 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
   }
   // the fewest corners between two port rows, from the boxes alone
   function mc(it: Item, ys: number, yt: number): number {
-    if (it.same) return 2;
+    if (it.same) return CORNERS_Z;
     if (it.far) return farCorners(it, yt);
     const a = it.l.col, b = it.r.col;
     if (ys === yt && clearCols(ys, a + 1, b - 1)) return 0;
-    for (let g = a; g < b; g++) if (clearCols(ys, a + 1, g) && clearCols(yt, g + 1, b - 1)) return 2;
-    return 4; // a free row above every box always joins the two gaps next to the ends
+    for (let g = a; g < b; g++) if (clearCols(ys, a + 1, g) && clearCols(yt, g + 1, b - 1)) return CORNERS_Z;
+    return CORNERS_ZZ; // a free row above every box always joins the two gaps next to the ends
   }
   const orderOf = (sd: SideGroup) => [...sd.ends].sort((p, q) => p.other.y - q.other.y || farDist(p) - farDist(q) || (p.it.key < q.it.key ? -1 : 1));
   // a side takes, of the patterns the rule allows, the one with the fewest corners (optimistic: a row both ends can share counts as straight)
@@ -241,7 +285,7 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
     return changed;
   }
   for (const optimistic of [true, false]) {
-    for (let round = 0; round < 30; round++) { let ch = false; for (const sd of sideList) ch = chooseSide(sd, optimistic) || ch; if (!ch) break; }
+    for (let round = 0; round < PORT_ROUNDS; round++) { let ch = false; for (const sd of sideList) ch = chooseSide(sd, optimistic) || ch; if (!ch) break; }
   }
   placeExits();
 
@@ -266,12 +310,12 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
         const lo = Math.min(ys, yt), hi = Math.max(ys, yt);
         const detour = (y: number) => Math.max(0, lo - y, y - hi);
         runs.sort((p, q) => detour(Math.min(Math.max(lo, p[0]), p[1])) - detour(Math.min(Math.max(lo, q[0]), q[1])) || p[0] - q[0]);
-        for (const [r0, r1] of runs.slice(0, it.allRows ? 4 : RUNS)) {
+        for (const [r0, r1] of runs.slice(0, it.allRows ? RUNS_REPAIR : RUNS)) {
           const rows = new Set<number>();
           if (it.allRows) for (let y = r0; y <= r1; y += CELL) rows.add(y); // the repair: every free row of the run
-          for (const t of [ys, yt, (ys + yt) / 2]) {
+          for (const t of [ys, yt, (ys + yt) * HALF]) {
             const c = Math.min(Math.max(Math.round(t / CELL) * CELL, r0), r1);
-            for (const d of [0, -1, 1, -2, 2]) { const y = c + d * CELL; if (y >= r0 && y <= r1) rows.add(y); }
+            for (const d of ROW_OFFSETS) { const y = c + d * CELL; if (y >= r0 && y <= r1) rows.add(y); }
           }
           for (const yz of [...rows].sort((p, q) => p - q)) out.push({ t: 'zz', g1, g2, yz });
         }
@@ -292,7 +336,7 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
       const edge = [...rows].sort((p, q) => Math.abs(p - edgeY) - Math.abs(q - edgeY) || p - q).slice(0, PICK_EDGE);
       return [...new Set([...near, ...edge])];
     };
-    if (m === 3) {
+    if (m === FAR_CORNERS_ONE_GAP) {
       for (let g = a; g < b; g++) {
         if (!clearCols(yt, g + 1, b - 1)) continue;
         for (const ym of pick(cor.filter((y) => y !== yt && (g === a || clearCols(y, a + 1, g))))) out.push({ t: 'z', g, ym });
@@ -327,7 +371,7 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
     }
     if (far) C.push({ c: a, x: it.l.x!, y0: Math.min(it.l.y, ys), y1: Math.max(it.l.y, ys) });
     const len = V.reduce((s, v) => s + v.y1 - v.y0, 0) + C.reduce((s, v) => s + v.y1 - v.y0, 0);
-    return { V, H, C, len, corners: (o.t === 's' ? 0 : o.t === 'zz' ? 4 : 2) + (far ? 1 : 0) };
+    return { V, H, C, len, corners: (o.t === 's' ? 0 : o.t === 'zz' ? CORNERS_ZZ : CORNERS_Z) + (far ? 1 : 0) };
   }
   const ends = (J: Item) => [J.l, J.r];
   // J and K share a port on row y (they run as one line from it)
@@ -387,7 +431,7 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
     for (const v of gj.V) {
       let n = 1;
       for (const [K, u] of byGap.get(v.g) ?? []) if (K !== J && u.y0 <= v.y1 && v.y0 <= u.y1) n++;
-      if (n > capOf(v.g) - SLACK) c += 5e4 * (n - capOf(v.g) + SLACK);
+      if (n > capOf(v.g) - SLACK) c += OVERLOAD_COST * (n - capOf(v.g) + SLACK);
     }
     return c;
   }
@@ -400,10 +444,10 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
   }
   const bySpan = [...items].sort((p, q) => q.r.col - q.l.col - (p.r.col - p.l.col) || (p.key < q.key ? -1 : 1));
   function chooseOpt(it: Item): boolean {
-    if (it.opts.length < 2) return false;
+    if (it.opts.length <= 1) return false;
     let best = -1, bc = Infinity;
     it.geoms.forEach((g, i) => {
-      let c = g.len / 1e4 + overload(it, g);
+      let c = g.len / LENGTH_UNIT + overload(it, g);
       for (const o of items) if (o !== it) { c += pairCost(it, g, o, o.geoms[o.cur]); if (c >= bc) break; }
       if (c < bc) { bc = c; best = i; }
     });
@@ -412,7 +456,7 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
     return true;
   }
   const descend = (list: Item[], rounds: number) => { for (let round = 0; round < rounds; round++) { let ch = false; for (const it of list) ch = chooseOpt(it) || ch; if (!ch) break; } };
-  descend(bySpan, 8);
+  descend(bySpan, DESCEND_ROUNDS);
 
   // ---- 1b. ports again, now that the routes are known: a side moves its pattern (or a join's two sides meet on a straight row) when the
   // joins it changes then route with fewer corners, or with fewer crossings at the same corners; after a move every side puts its joins back
@@ -426,13 +470,13 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
     let c = 0;
     for (const j of C) {
       const gj = j.geoms[j.cur];
-      c += BIG * gj.corners + (j.Y.size && gj.corners > 0 ? BENT : 0) + gj.len / 1e4 + overload(j, gj) + 0.05 * ((j.l.exit ? 0 : offCentre(j.l)) + offCentre(j.r));
+      c += BIG * gj.corners + (j.Y.size && gj.corners > 0 ? BENT : 0) + gj.len / LENGTH_UNIT + overload(j, gj) + CENTRE_WEIGHT * ((j.l.exit ? 0 : offCentre(j.l)) + offCentre(j.r));
       for (const k of items) if (k !== j && !(inC.has(k) && k.key < j.key)) c += pairCost(j, gj, k, k.geoms[k.cur]);
     }
     return c;
   }
   function resortAll(): boolean {
-    for (let r = 0; r < 12; r++) {
+    for (let r = 0; r < RESORT_ROUNDS; r++) {
       let ch = false;
       for (const sd of sideList) {
         const rows = sd.ends.map((e) => e.y).sort((a, b) => a - b);
@@ -465,9 +509,9 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
     for (const [e, [y, x]] of after) { e.y = y; e.x = x; }
     for (const it of C) { it.opts = optionsOf(it); it.geoms = it.opts.map((o) => geomOf(it, o)); it.cur = 0; }
     ver++;
-    descend(C, 3);
+    descend(C, DESCEND_MOVE_ROUNDS);
     const now = costOf(C);
-    if (now < was - 1e-6 + slack) return now - was;
+    if (now < was - COST_EPSILON + slack) return now - was;
     undo();
     for (const [it, o, g, c] of saved) { it.opts = o; it.geoms = g; it.cur = c; }
     ver++;
@@ -500,7 +544,7 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
       for (const it of [items[i], items[k]]) for (const en of [it.l, it.r]) { hot.add(en.sd); for (const o of en.sd.ends) hot.add(o.other.sd); }
     }
     for (const sd of sideList) {
-      if (!hot.has(sd) || sd.pats.length < 2 || sd.pats.length > 60) continue; // a side with many ways to share its ports is left to the walk below
+      if (!hot.has(sd) || sd.pats.length <= 1 || sd.pats.length > MAX_TRIED_PATTERNS) continue; // a side with many ways to share its ports is left to the walk below
       for (const pat of sd.pats) if (tryMove(() => setPattern(sd, pat)) !== null) improved = true;
     }
     if (!improved) break;
@@ -509,14 +553,14 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
   // draws the same), keeping the best state it passed
   const snapshot = () => ({ ys: allEnds.map((e) => [e.y, e.x] as const), its: items.map((it) => [it.opts, it.geoms, it.cur] as const) });
   const restore = (S: ReturnType<typeof snapshot>) => { allEnds.forEach((e, i) => { [e.y, e.x] = S.ys[i]; }); items.forEach((it, i) => { [it.opts, it.geoms, it.cur] = S.its[i]; }); ver++; };
-  let total = costOf(items), bestTotal = total, bestState = snapshot(), seed = 20261202;
+  let total = costOf(items), bestTotal = total, bestState = snapshot(), seed = WALK_SEED;
   const step = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed / 4294967296; };
   const movable = sideList.filter((sd) => sd.pats.length > 1);
-  const STEPS = quick ? 0 : 300;
+  const STEPS = quick ? 0 : WALK_STEPS;
   // a step moves one side to a neighbouring pattern: one port a cell up or down, or one join handed to the next shared port
   const nearPats = (sd: SideGroup) => {
     const rows = sd.ends.map((e) => e.y).sort((a, b) => a - b), cur = rows.map((y) => sd.band.indexOf(y));
-    return sd.pats.filter((p) => { let l1 = 0; for (let i = 0; i < cur.length; i++) l1 += Math.abs(p.idx[i] - cur[i]); return l1 > 0 && l1 <= 2; });
+    return sd.pats.filter((p) => { let l1 = 0; for (let i = 0; i < cur.length; i++) l1 += Math.abs(p.idx[i] - cur[i]); return l1 > 0 && l1 <= NEAR_L1; });
   };
   for (let k = 0; movable.length && k < STEPS; k++) {
     const sd = movable[Math.floor(step() * movable.length)], nb = nearPats(sd);
@@ -524,10 +568,10 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
     const pat = nb[Math.floor(step() * nb.length)];
     const slack = -2000 * (1 - k / STEPS) * Math.log(Math.max(step(), 1e-9));
     const d = tryMove(() => setPattern(sd, pat), slack);
-    if (d !== null) { total += d; if (total < bestTotal - 1e-6) { bestTotal = total; bestState = snapshot(); } }
+    if (d !== null) { total += d; if (total < bestTotal - COST_EPSILON) { bestTotal = total; bestState = snapshot(); } }
   }
   restore(bestState);
-  descend(bySpan, 4);
+  descend(bySpan, DESCEND_FINAL_ROUNDS);
   // repair: a join whose route still runs along another one or touches it takes every row of its corridor
   const blocked = (it: Item) => { const g = it.geoms[it.cur]; for (const o of items) if (o !== it && pairCost(it, g, o, o.geoms[o.cur]) >= INF) return true; return false; };
   for (const it of items) {
@@ -546,7 +590,7 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
     const bestPos = (ord: PlacedSeg[], s: PlacedSeg): [number, number] => { let bp = 0, bc = Infinity; for (let p = 0; p <= ord.length; p++) { const c = placeCost(ord, s, p); if (c < bc) { bc = c; bp = p; } } return [bp, bc]; };
     let ord: PlacedSeg[] = [];
     for (const s of [...segs].sort((p, q) => p.v.y0 - q.v.y0 || p.v.y1 - q.v.y1 || (p.J.key < q.J.key ? -1 : 1))) ord.splice(bestPos(ord, s)[0], 0, s);
-    for (let pass = 0; pass < 20; pass++) {
+    for (let pass = 0; pass < ORDER_PASSES; pass++) {
       let moved = false;
       for (const s of [...ord]) {
         const at = ord.indexOf(s), rest = ord.filter((x) => x !== s), now = placeCost(rest, s, at), [bp, bc] = bestPos(rest, s);
@@ -557,7 +601,7 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
     // tracks: each segment the first track right of every earlier one it overlaps; a loop on the left box keeps the first two cells
     const x0 = colXs[g] + BW, x1 = g + 1 < colXs.length ? colXs[g + 1] : width;
     const placed: { y0: number; y1: number; t: number }[] = [];
-    for (const b of colBoxes[g]) for (const nm of loopNames) if (boxes.get(nm) === b) placed.push({ y0: b.y, y1: b.y + 4 * CELL, t: 1 });
+    for (const b of colBoxes[g]) for (const nm of loopNames) if (boxes.get(nm) === b) placed.push({ y0: b.y, y1: b.y + LOOP_ROWS * CELL, t: 1 });
     for (const s of ord) {
       let t = 0;
       for (const p of placed) if (s.v.y0 <= p.y1 && p.y0 <= s.v.y1) t = Math.max(t, p.t + 1);
@@ -571,8 +615,8 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
   // ---- the lines
   for (const e of edges) {
     if (e.src !== e.tgt) continue;
-    const b = box(e.src), y = b.y + CELL, x = b.x + b.w;
-    paths.set(e.key, [{ x, y }, { x: x + 2 * CELL, y }, { x: x + 2 * CELL, y: y + 2 * CELL }, { x, y: y + 2 * CELL }]);
+    const b = box(e.src), y = b.y + CELL, x = b.x + b.w, reach = LOOP_CELLS * CELL;
+    paths.set(e.key, [{ x, y }, { x: x + reach, y }, { x: x + reach, y: y + reach }, { x, y: y + reach }]);
   }
   for (const it of items) {
     const o = it.opts[it.cur], G = it.geoms[it.cur], yt = it.r.y, xr = sideX(it.r);
@@ -613,10 +657,15 @@ export function routeFocusPlane(plan: FocusPlan, pairs: readonly (readonly [stri
   const wq = 2 * Math.round(all[all.length - 1].w / 2);
   const cen = new Map(all.map((o) => [o.name, { cx: sr(o.x), cy: q8(o.y), h: h16(o.h) }] as const));
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const c of cen.values()) { x0 = Math.min(x0, c.cx - wq / 2); x1 = Math.max(x1, c.cx + wq / 2); y0 = Math.min(y0, c.cy - c.h / 2); y1 = Math.max(y1, c.cy + c.h / 2); }
+  for (const c of cen.values()) {
+    x0 = Math.min(x0, c.cx - wq * HALF);
+    x1 = Math.max(x1, c.cx + wq * HALF);
+    y0 = Math.min(y0, c.cy - c.h * HALF);
+    y1 = Math.max(y1, c.cy + c.h * HALF);
+  }
   // the router draws in a frame whose top left is (0, 0): a margin of 16 px left and 24 px above the boxes
   const ox = 16 - x0, oy = 24 - y0, grid = new Map<string, RouteBox>();
-  for (const [n, c] of cen) grid.set(n, { x: c.cx - wq / 2 + ox, y: c.cy - c.h / 2 + oy, w: wq, h: c.h });
+  for (const [n, c] of cen) grid.set(n, { x: c.cx - wq * HALF + ox, y: c.cy - c.h * HALF + oy, w: wq, h: c.h });
   const edges = pairs.filter(([a, b]) => a !== b && grid.has(a) && grid.has(b)).map(([a, b]) => ({ key: `${a}|${b}`, a, b }));
   const xs = [...new Set([...grid.values()].map((b) => b.x))].sort((a, b) => a - b), colOf = (n: string) => xs.indexOf(grid.get(n)!.x);
   const sideOf: SideOf = (n, other) => (colOf(other) < colOf(n) ? 'L' : 'R');

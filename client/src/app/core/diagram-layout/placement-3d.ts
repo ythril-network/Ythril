@@ -25,11 +25,14 @@ export interface TypeModel {
 }
 
 export interface PlacementOptions {
-  /** The width of every card, px. Default 208, the card of the Data model tab. */
+  /** The width of every card, px. Default `DEFAULT_CARD_WIDTH`, the card of the Data model tab. */
   readonly cardWidth?: number;
 }
 
 export const DEFAULT_CARD_WIDTH = 208;
+
+/** The index of each axis in a {@link Vec3}, and how many a centre has (the flat array of centres holds `DIM` numbers per type). */
+export const AXIS_X = 0, AXIS_Y = 1, AXIS_Z = 2, DIM = 3;
 
 /** The camera distance the placement's own preliminary view uses; a look setting never changes the placement. */
 const DIST0 = 2400;
@@ -40,6 +43,34 @@ const VIEW_TURN = 22, VIEW_TILT = 18;
 /** The length of one join in the target distances, px. */
 const UNIT = 220;
 const RAD = Math.PI / 180;
+/** Half a length: the middle of a card, and the share of a push each of the two cards takes. */
+const HALF = 0.5;
+/** No two centres are nearer than this many card widths, with this much slack so the last push does not land on the limit. */
+const MIN_APART_CARDS = 1.4, MIN_APART_SLACK = 1.06;
+/** The power iteration starts from `sin(i * SEED_STEP + axis * SEED_AXIS_STEP + 1)`, a fixed vector, so no run draws a random number. */
+const SEED_STEP = 1.7, SEED_AXIS_STEP = 2.3;
+/**
+ * At most this many power-iteration steps per axis (the mockup took 500): near-equal eigenvalues converge slowly, the stress majorisation
+ * below settles what is left, and the steps are most of the time at 300 types. Converged when a step moves the vector by less than
+ * `CONVERGED` of its length.
+ */
+const POWER_STEPS = 200, CONVERGED = 1e-9;
+/** A distance or a spread under this is nothing: a unit vector toward a coincident centre is not defined, and a flat axis has no spread to scale. */
+const NEARLY_ZERO = 1e-6;
+/** The stress majorisation: sweeps before the pushes begin, then rounds of a few sweeps, a push apart and an overlap push each. */
+const STRESS_WARMUP = 60, SETTLE_ROUNDS = 80, STRESS_PER_ROUND = 2;
+/** The share of the smaller card another may cover: the settling rounds allow a little less than the finishing rounds, so the finishing ones have little left to move. */
+const OVERLAP_SETTLE = 0.1, OVERLAP_FINISH = 0.12;
+/** The finishing rounds push apart harder than the settling ones, and are at most `FINISH_ROUNDS`. */
+const FINISH_STRENGTH = 1.05, FINISH_ROUNDS = 400;
+/** A crowded cloud where the pushes only trade places (not 1% fewer in `STALL` rounds) stops there, and the last loop still keeps every two centres apart. */
+const STALL = 20, STALL_PROGRESS = 0.99;
+/** The smallest spread is lifted to this part of the largest (a few passes, since lifting one axis moves the centre of the others). */
+const SPREAD_FLOOR = 0.8, SPREAD_PASSES = 3;
+/** Two cards overlapping are pushed until each clears the other by this part of their mean size, and a further 2 px. */
+const CLEARANCE = 0.8, OVERLAP_NUDGE = 2;
+/** The centres of a flat axis are told apart by the parity of their index: odd ones one way, even ones the other. */
+const PARITY = 2;
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 const perspective0 = (z: number): number => DIST0 / (DIST0 - z);
@@ -47,12 +78,12 @@ const perspective0 = (z: number): number => DIST0 / (DIST0 - z);
 /** Turn about the vertical axis by `a` degrees. */
 function ry(v: Vec3, a: number): Vec3 {
   const c = Math.cos(a * RAD), s = Math.sin(a * RAD);
-  return [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
+  return [v[AXIS_X] * c + v[AXIS_Z] * s, v[AXIS_Y], -v[AXIS_X] * s + v[AXIS_Z] * c];
 }
 /** Tilt about the horizontal axis by `a` degrees. */
 function rx(v: Vec3, a: number): Vec3 {
   const c = Math.cos(a * RAD), s = Math.sin(a * RAD);
-  return [v[0], v[1] * c - v[2] * s, v[1] * s + v[2] * c];
+  return [v[AXIS_X], v[AXIS_Y] * c - v[AXIS_Z] * s, v[AXIS_Y] * s + v[AXIS_Z] * c];
 }
 /** Scene to view: turn about the vertical axis, then tilt about the screen's horizontal axis (CSS conventions). */
 export const rotateToView = (p: Vec3, turn: number, tilt: number): Vec3 => rx(ry(p, turn), -tilt);
@@ -92,7 +123,7 @@ export function placeTypes3d(model: TypeModel, options: PlacementOptions = {}): 
     }
   }
   for (let i = 0; i < n * n; i++) if (D[i] === Infinity) D[i] = maxD + 1;
-  const MIN3 = 1.4 * BOX_W * 1.06, MIN3SQ = MIN3 * MIN3;
+  const MIN3 = MIN_APART_CARDS * BOX_W * MIN_APART_SLACK, MIN3SQ = MIN3 * MIN3;
 
   // classical MDS: the double-centred squared distances, top three eigenvectors by power iteration with deflation
   const B = new Float64Array(n * n);
@@ -102,29 +133,38 @@ export function placeTypes3d(model: TypeModel, options: PlacementOptions = {}): 
   let gm = 0;
   for (let i = 0; i < n; i++) gm += rm[i];
   gm /= n;
-  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) B[i * n + j] = -0.5 * (B[i * n + j] - rm[i] - rm[j] + gm);
-  // the centres, flat: type i at X[3i], X[3i + 1], X[3i + 2]
-  const X = new Float64Array(3 * n);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) B[i * n + j] = -HALF * (B[i * n + j] - rm[i] - rm[j] + gm);
+  // the centres, flat: type i at X[DIM * i], X[DIM * i + 1], X[DIM * i + 2]
+  const X = new Float64Array(DIM * n);
   const w = new Float64Array(n);
-  for (let k = 0; k < 3; k++) {
-    let v = Float64Array.from({ length: n }, (_, i) => Math.sin(i * 1.7 + k * 2.3 + 1));
-    // at most 200 steps (the mockup took 500): near-equal eigenvalues converge slowly, the stress majorisation below settles what is left, and
-    // the steps are most of the time at 300 types
-    for (let it = 0; it < 200; it++) {
+  /** Row `i` of B times `v`. */
+  const rowDot = (i: number, v: Float64Array): number => {
+    const row = i * n;
+    let s = 0;
+    for (let j = 0; j < n; j++) s += B[row + j] * v[j];
+    return s;
+  };
+  for (let k = 0; k < DIM; k++) {
+    let v = Float64Array.from({ length: n }, (_, i) => Math.sin(i * SEED_STEP + k * SEED_AXIS_STEP + 1));
+    for (let it = 0; it < POWER_STEPS; it++) {
       let nr = 0;
-      for (let i = 0; i < n; i++) { let s = 0; const row = i * n; for (let j = 0; j < n; j++) s += B[row + j] * v[j]; w[i] = s; nr += s * s; }
+      for (let i = 0; i < n; i++) {
+        const s = rowDot(i, v);
+        w[i] = s;
+        nr += s * s;
+      }
       nr = Math.sqrt(nr) || 1;
       const nv = new Float64Array(n);
       let moved = 0, flipped = 0;
       for (let i = 0; i < n; i++) { nv[i] = w[i] / nr; moved += Math.abs(nv[i] - v[i]); flipped += Math.abs(nv[i] + v[i]); }
       v = nv;
       // converged (up to the sign a negative eigenvalue flips each step): a further step moves no centre by a visible amount
-      if (Math.min(moved, flipped) < 1e-9 * n) break;
+      if (Math.min(moved, flipped) < CONVERGED * n) break;
     }
     let ev = 0;
-    for (let i = 0; i < n; i++) { let s = 0; const row = i * n; for (let j = 0; j < n; j++) s += B[row + j] * v[j]; ev += v[i] * s; }
+    for (let i = 0; i < n; i++) ev += v[i] * rowDot(i, v);
     const scale = Math.sqrt(Math.max(ev, 1));
-    for (let i = 0; i < n; i++) X[3 * i + k] = v[i] * scale;
+    for (let i = 0; i < n; i++) X[DIM * i + k] = v[i] * scale;
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) B[i * n + j] -= ev * v[i] * v[j];
   }
 
@@ -133,35 +173,46 @@ export function placeTypes3d(model: TypeModel, options: PlacementOptions = {}): 
   for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
     if (i === j) continue;
     const d = D[i * n + j] * UNIT;
-    T[i * n + j] = d; W[i * n + j] = 1 / (d * d); WSUM[i] += 1 / (d * d);
+    T[i * n + j] = d;
+    W[i * n + j] = 1 / (d * d);
+    WSUM[i] += 1 / (d * d);
   }
   // stress majorisation, one type at a time in the order of the data
   const stress = (iters: number): void => {
     for (let it = 0; it < iters; it++) for (let i = 0; i < n; i++) {
       let a0 = 0, a1 = 0, a2 = 0;
-      const xi0 = X[3 * i], xi1 = X[3 * i + 1], xi2 = X[3 * i + 2], row = i * n;
+      const xi0 = X[DIM * i + AXIS_X], xi1 = X[DIM * i + AXIS_Y], xi2 = X[DIM * i + AXIS_Z], row = i * n;
       for (let j = 0; j < n; j++) {
         if (j === i) continue;
-        const xj0 = X[3 * j], xj1 = X[3 * j + 1], xj2 = X[3 * j + 2];
-        const d0 = xi0 - xj0, d1 = xi1 - xj1, d2 = xi2 - xj2, cur = Math.sqrt(d0 * d0 + d1 * d1 + d2 * d2) || 1e-6;
+        const xj0 = X[DIM * j + AXIS_X], xj1 = X[DIM * j + AXIS_Y], xj2 = X[DIM * j + AXIS_Z];
+        const d0 = xi0 - xj0, d1 = xi1 - xj1, d2 = xi2 - xj2, cur = Math.sqrt(d0 * d0 + d1 * d1 + d2 * d2) || NEARLY_ZERO;
         const wt = W[row + j], f = T[row + j] / cur;
-        a0 += wt * (xj0 + f * d0); a1 += wt * (xj1 + f * d1); a2 += wt * (xj2 + f * d2);
+        a0 += wt * (xj0 + f * d0);
+        a1 += wt * (xj1 + f * d1);
+        a2 += wt * (xj2 + f * d2);
       }
       const sw = WSUM[i];
-      X[3 * i] = a0 / sw; X[3 * i + 1] = a1 / sw; X[3 * i + 2] = a2 / sw;
+      X[DIM * i + AXIS_X] = a0 / sw;
+      X[DIM * i + AXIS_Y] = a1 / sw;
+      X[DIM * i + AXIS_Z] = a2 / sw;
     }
   };
   // push every two centres nearer than MIN3 apart along the line between them; returns how many were too near
   const sepStep = (strength: number): number => {
     let any = 0;
     for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
-      const dx = X[3 * i] - X[3 * j], dy = X[3 * i + 1] - X[3 * j + 1], dz = X[3 * i + 2] - X[3 * j + 2], d2 = dx * dx + dy * dy + dz * dz;
+      const dx = X[DIM * i + AXIS_X] - X[DIM * j + AXIS_X], dy = X[DIM * i + AXIS_Y] - X[DIM * j + AXIS_Y], dz = X[DIM * i + AXIS_Z] - X[DIM * j + AXIS_Z];
+      const d2 = dx * dx + dy * dy + dz * dz;
       if (d2 >= MIN3SQ) continue;
       any++;
       const d = Math.sqrt(d2);
-      const u0 = d > 1e-6 ? dx / d : 1, u1 = d > 1e-6 ? dy / d : 0, u2 = d > 1e-6 ? dz / d : 0, m = ((MIN3 - d) * strength) / 2;
-      X[3 * i] += u0 * m; X[3 * i + 1] += u1 * m; X[3 * i + 2] += u2 * m;
-      X[3 * j] -= u0 * m; X[3 * j + 1] -= u1 * m; X[3 * j + 2] -= u2 * m;
+      const u0 = d > NEARLY_ZERO ? dx / d : 1, u1 = d > NEARLY_ZERO ? dy / d : 0, u2 = d > NEARLY_ZERO ? dz / d : 0, m = (MIN3 - d) * strength * HALF;
+      X[DIM * i + AXIS_X] += u0 * m;
+      X[DIM * i + AXIS_Y] += u1 * m;
+      X[DIM * i + AXIS_Z] += u2 * m;
+      X[DIM * j + AXIS_X] -= u0 * m;
+      X[DIM * j + AXIS_Y] -= u1 * m;
+      X[DIM * j + AXIS_Z] -= u2 * m;
     }
     return any;
   };
@@ -169,8 +220,11 @@ export function placeTypes3d(model: TypeModel, options: PlacementOptions = {}): 
   const RX = new Float64Array(n), RY = new Float64Array(n), RW = new Float64Array(n), RH = new Float64Array(n);
   const rects = (turn: number, tilt: number): void => {
     for (let i = 0; i < n; i++) {
-      const v = rotateToView([X[3 * i], X[3 * i + 1], X[3 * i + 2]], turn, tilt), k = perspective0(v[2]), s = clamp(k, S_MIN, S_MAX);
-      RX[i] = v[0] * k; RY[i] = v[1] * k; RW[i] = BOX_W * s; RH[i] = heights[i] * s;
+      const v = rotateToView([X[DIM * i + AXIS_X], X[DIM * i + AXIS_Y], X[DIM * i + AXIS_Z]], turn, tilt), k = perspective0(v[AXIS_Z]), s = clamp(k, S_MIN, S_MAX);
+      RX[i] = v[AXIS_X] * k;
+      RY[i] = v[AXIS_Y] * k;
+      RW[i] = BOX_W * s;
+      RH[i] = heights[i] * s;
     }
   };
   // push two cards apart, in the view, where one covers more than `target` of the other
@@ -179,48 +233,56 @@ export function placeTypes3d(model: TypeModel, options: PlacementOptions = {}): 
     let any = 0;
     for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
       const ax = RX[i], bx = RX[j], ay = RY[i], by = RY[j], aw = RW[i], bw = RW[j], ah = RH[i], bh = RH[j];
-      const ox = Math.min(ax + aw / 2, bx + bw / 2) - Math.max(ax - aw / 2, bx - bw / 2);
+      const ox = Math.min(ax + aw * HALF, bx + bw * HALF) - Math.max(ax - aw * HALF, bx - bw * HALF);
       if (ox <= 0) continue;
-      const oy = Math.min(ay + ah / 2, by + bh / 2) - Math.max(ay - ah / 2, by - bh / 2);
+      const oy = Math.min(ay + ah * HALF, by + bh * HALF) - Math.max(ay - ah * HALF, by - bh * HALF);
       if (oy <= 0 || (ox * oy) / Math.min(aw * ah, bw * bh) <= target) continue;
       any++;
-      const nx = ((aw + bw) / 2) * 0.8 - Math.abs(ax - bx), ny = ((ah + bh) / 2) * 0.8 - Math.abs(ay - by);
+      const nx = ((aw + bw) * HALF) * CLEARANCE - Math.abs(ax - bx), ny = ((ah + bh) * HALF) * CLEARANCE - Math.abs(ay - by);
       const useX = nx / (aw + bw) < ny / (ah + bh);
-      const m = (useX ? nx : ny) / 2 + 2;
+      const m = (useX ? nx : ny) * HALF + OVERLAP_NUDGE;
       const sg = useX ? Math.sign(ax - bx || 1) : Math.sign(ay - by || 1);
       const dw = rotateToScene(useX ? [sg * m, 0, 0] : [0, sg * m, 0], turn, tilt);
-      for (let k = 0; k < 3; k++) { X[3 * i + k] += dw[k]; X[3 * j + k] -= dw[k]; }
+      for (let k = 0; k < DIM; k++) {
+        X[DIM * i + k] += dw[k];
+        X[DIM * j + k] -= dw[k];
+      }
     }
     return any;
   };
 
-  stress(60);
-  for (let round = 0; round < 80; round++) { stress(2); sepStep(1); ovStep(VIEW_TURN, VIEW_TILT, 0.1); }
-  // until nothing is too near or covered; a crowded cloud where the pushes only trade places (not 1% fewer in STALL rounds) stops there, and
-  // the last loop below still keeps every two centres apart
-  const STALL = 20;
-  for (let round = 0, best = Infinity, since = 0; round < 400; round++) {
-    const a = sepStep(1.05), b = ovStep(VIEW_TURN, VIEW_TILT, 0.12);
-    if (!a && !b) break;
-    if (a + b < 0.99 * best) { best = a + b; since = 0; } else if (++since >= STALL) break;
+  stress(STRESS_WARMUP);
+  for (let round = 0; round < SETTLE_ROUNDS; round++) {
+    stress(STRESS_PER_ROUND);
+    sepStep(1);
+    ovStep(VIEW_TURN, VIEW_TILT, OVERLAP_SETTLE);
   }
-  // the smallest spread is lifted to at least 0.8 of the largest; this only moves cards apart
-  for (let pass = 0; pass < 3; pass++) {
+  // until nothing is too near or covered
+  for (let round = 0, best = Infinity, since = 0; round < FINISH_ROUNDS; round++) {
+    const a = sepStep(FINISH_STRENGTH), b = ovStep(VIEW_TURN, VIEW_TILT, OVERLAP_FINISH);
+    if (!a && !b) break;
+    if (a + b < STALL_PROGRESS * best) { best = a + b; since = 0; } else if (++since >= STALL) break;
+  }
+  // the smallest spread is lifted to at least SPREAD_FLOOR of the largest; this only moves cards apart
+  for (let pass = 0; pass < SPREAD_PASSES; pass++) {
     const sd = [0, 0, 0];
-    for (let k = 0; k < 3; k++) {
+    for (let k = 0; k < DIM; k++) {
       let c = 0;
-      for (let i = 0; i < n; i++) c += X[3 * i + k];
+      for (let i = 0; i < n; i++) c += X[DIM * i + k];
       c /= n;
       let s = 0;
-      for (let i = 0; i < n; i++) { X[3 * i + k] -= c; s += X[3 * i + k] * X[3 * i + k]; }
+      for (let i = 0; i < n; i++) {
+        X[DIM * i + k] -= c;
+        s += X[DIM * i + k] * X[DIM * i + k];
+      }
       sd[k] = Math.sqrt(s / n);
     }
     const mx = Math.max(...sd);
-    for (let k = 0; k < 3; k++) {
-      if (sd[k] >= 0.8 * mx) continue;
-      for (let i = 0; i < n; i++) X[3 * i + k] = sd[k] < 1e-6 ? (i % 2 ? 1 : -1) * 0.8 * mx : X[3 * i + k] * ((0.8 * mx) / sd[k]);
+    for (let k = 0; k < DIM; k++) {
+      if (sd[k] >= SPREAD_FLOOR * mx) continue;
+      for (let i = 0; i < n; i++) X[DIM * i + k] = sd[k] < NEARLY_ZERO ? (i % PARITY ? 1 : -1) * SPREAD_FLOOR * mx : X[DIM * i + k] * ((SPREAD_FLOOR * mx) / sd[k]);
     }
   }
-  for (let round = 0; round < 400; round++) if (!sepStep(1.05)) break;
-  return names.map((_, i) => [X[3 * i], X[3 * i + 1], X[3 * i + 2]] as Vec3);
+  for (let round = 0; round < FINISH_ROUNDS; round++) if (!sepStep(FINISH_STRENGTH)) break;
+  return names.map((_, i) => [X[DIM * i + AXIS_X], X[DIM * i + AXIS_Y], X[DIM * i + AXIS_Z]] as Vec3);
 }
