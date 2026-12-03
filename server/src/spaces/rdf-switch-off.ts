@@ -13,6 +13,7 @@
 import { rdfSwitchOffRefusal, RDF_FIXED_LABELS } from '@ythril-network/schema/internal';
 import { col, asFilter } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
+import { CHOSEN_VERSION_ROWS } from '../brain/chosen-versions.js';
 import type { EdgeDoc } from '../config/types.js';
 import type { MetaUpdateRefusal } from './meta-update.js';
 
@@ -22,7 +23,8 @@ const SWITCH_OFF_REFUSED_STATUS = 422 as const;
 /** How many edges the space stores under each fixed label, every label named (0 included). */
 export async function storedFixedEdges(spaceId: string): Promise<Record<string, number>> {
   const edges = col<EdgeDoc>(spaceCollection(spaceId, 'edges'));
-  const counts = await Promise.all(RDF_FIXED_LABELS.map(label => edges.countDocuments(asFilter<EdgeDoc>({ label } as never))));
+  // A fork row is not a second relationship: the count is of the relationships the space holds (`CHOSEN_VERSION_ROWS`).
+  const counts = await Promise.all(RDF_FIXED_LABELS.map(label => edges.countDocuments(asFilter<EdgeDoc>({ label, ...CHOSEN_VERSION_ROWS } as never))));
   return Object.fromEntries(RDF_FIXED_LABELS.map((label, i) => [label, counts[i] ?? 0]));
 }
 
