@@ -69,7 +69,7 @@ import { ToastService } from '../core/toast.service';
           <button
             type="button"
             class="dismiss"
-            [attr.aria-label]="'common.close' | transloco"
+            [attr.aria-label]="'common.dismissNamed' | transloco: { name: t.message }"
             (click)="toastService.dismiss(t.id)"
           >&times;</button>
         </div>

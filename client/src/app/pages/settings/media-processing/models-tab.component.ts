@@ -632,7 +632,7 @@ import { stagePillVariant } from './stage-health';
               @for (t of s.face.personEntityTypes; track t) {
                 <span class="ptype-chip">{{ t }}
                   @if (!(s.faceLocked('personEntityTypes') || s.managed)) {
-                    <button type="button" class="ptype-rm" [attr.aria-label]="'common.remove' | transloco" (click)="removePersonType(t)"><ph-icon name="x" [size]="11"/></button>
+                    <button type="button" class="ptype-rm" [attr.aria-label]="'common.removeNamed' | transloco: { name: t }" (click)="removePersonType(t)"><ph-icon name="x" [size]="11"/></button>
                   }
                 </span>
               }

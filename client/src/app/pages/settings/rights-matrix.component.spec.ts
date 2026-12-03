@@ -67,7 +67,9 @@ describe('RightsMatrixComponent', () => {
     expect(rows.length).toBe(3);
     expect(rows[0]!.className).toContain('floor');
     expect(rows[0]!.querySelector('td.l')!.textContent).toContain('tokens.rights.allSpaces');
-    expect(rows[1]!.querySelector('td.l')!.textContent).toContain('qa');
+    const spaceHeader = rows[1]!.querySelector('th.l')!;
+    expect(spaceHeader.textContent).toContain('qa');
+    expect(spaceHeader.getAttribute('scope'), "a space's row is headed by its name, for a screen reader moving along the row").toBe('row');
   });
 
   it('a cell shows the FLOOR when the floor is higher than its own row', () => {

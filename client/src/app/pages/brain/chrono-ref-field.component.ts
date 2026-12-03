@@ -29,7 +29,7 @@ export interface ChronoIdTarget { linkChronos: string[]; }
     @if (target().linkChronos.length) {
       <div class="entity-multi">
         @for (id of target().linkChronos; track id) {
-          <span class="chip" [title]="id"><span class="chip-name">{{ picker.chronoRefTitle(id) }}</span><button type="button" class="chip-remove" (mousedown)="picker.removeChronoRef(target(), id)"><ph-icon name="x" [size]="12"/></button></span>
+          <span class="chip" [title]="id"><span class="chip-name">{{ picker.chronoRefTitle(id) }}</span><button type="button" class="chip-remove" [attr.aria-label]="'common.removeNamed' | transloco: { name: picker.chronoRefTitle(id) }" (mousedown)="$event.preventDefault()" (click)="picker.removeChronoRef(target(), id)"><ph-icon name="x" [size]="12"/></button></span>
         }
       </div>
     }
@@ -38,7 +38,7 @@ export interface ChronoIdTarget { linkChronos: string[]; }
       @if (picker.chronoPickResults().length) {
         <div class="mem-pick-menu">
           @for (c of picker.chronoPickResults(); track c._id) {
-            <button type="button" class="mem-pick-item" (mousedown)="picker.addChronoRef(target(), c)">{{ c.title.slice(0, 90) }}{{ c.title.length > 90 ? '…' : '' }}</button>
+            <button type="button" class="mem-pick-item" (mousedown)="$event.preventDefault()" (click)="picker.addChronoRef(target(), c)">{{ c.title.slice(0, 90) }}{{ c.title.length > 90 ? '…' : '' }}</button>
           }
         </div>
       }

@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, input, signal } from '@an
 import { CommonModule } from '@angular/common';
 import { PhIconComponent } from './ph-icon.component';
 import { PluralPipe } from '../core/plural.pipe';
+import { TranslocoPipe } from '@jsverse/transloco';
 
 /** What a value is, for rendering. `null` is its own kind because `typeof null` is not useful here. */
 export type JsonKind = 'object' | 'array' | 'string' | 'number' | 'boolean' | 'null';
@@ -69,7 +70,7 @@ const entriesOf = (v: unknown, kind: JsonKind): Array<[string, unknown]> =>
   selector: 'app-json-tree',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommonModule, PhIconComponent, PluralPipe],
+  imports: [CommonModule, PhIconComponent, PluralPipe, TranslocoPipe],
   styles: [`
     :host {
       display: block;
@@ -161,7 +162,7 @@ const entriesOf = (v: unknown, kind: JsonKind): Array<[string, unknown]> =>
         <span [class]="'jt-' + r.kind">{{ r.text }}</span>
       }
 
-      <button type="button" class="jt-copy" (click)="copy(r)" [attr.title]="copied() === r.path ? 'Copied' : 'Copy'">
+      <button type="button" class="jt-copy" (click)="copy(r)" [attr.title]="(copied() === r.path ? 'jsonTree.copied' : 'jsonTree.copy') | transloco" [attr.aria-label]="'jsonTree.copyOf' | transloco: { name: r.key ?? r.path }">
         <ph-icon [name]="copied() === r.path ? 'check' : 'copy'" [size]="11" />
       </button>
     </div>

@@ -70,7 +70,7 @@ import { refusalText } from '../../core/refusal-text';
         </div>
       }
       <button class="btn btn-secondary btn-sm" type="button" (click)="state.removeDupeRule($index)"
-              [attr.aria-label]="'spaces.dupe.removeRule' | transloco"><ph-icon name="x" [size]="14"/></button>
+              [attr.aria-label]="'spaces.dupe.removeRule' | transloco: { number: $index + 1 }"><ph-icon name="x" [size]="14"/></button>
     </div>
   } @empty {
     <div style="border:1px dashed var(--border);border-radius:8px;padding:16px 18px;color:var(--text-muted);font-size:13px;line-height:1.5;">

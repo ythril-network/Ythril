@@ -96,7 +96,7 @@ import { holdUnsavedEdits } from '../../core/unsaved-edits';
                 [ngModel]="o" (ngModelChange)="setOrigin($index, $event)"
                 [attr.aria-label]="'embedding.origins.entryLabel' | transloco" />
               <button type="button" class="rm" (click)="removeOrigin($index)"
-                [attr.aria-label]="'common.remove' | transloco">
+                [attr.aria-label]="'common.removeNamed' | transloco: { name: o }">
                 <ph-icon name="x" [size]="12"/>
               </button>
             </div>

@@ -77,10 +77,10 @@ import { PluralText } from '../../core/plural-text.service';
     @if (stats(); as s) {
       <span class="graph-stats">{{ statsText(s) }}</span>
     }
-    <button class="toolbar-btn" [disabled]="graphHidden()" [attr.title]="'graph.toolbar.fitViewport' | transloco" (click)="fit.emit()">
+    <button class="toolbar-btn" [disabled]="graphHidden()" [attr.title]="'graph.toolbar.fitViewport' | transloco" [attr.aria-label]="'graph.toolbar.fitViewport' | transloco" (click)="fit.emit()">
       <ph-icon name="corners-out" [size]="16"/>
     </button>
-    <button class="toolbar-btn" [disabled]="graphHidden()" [attr.title]="'graph.toolbar.resetGraph' | transloco" (click)="reset.emit()">
+    <button class="toolbar-btn" [disabled]="graphHidden()" [attr.title]="'graph.toolbar.resetGraph' | transloco" [attr.aria-label]="'graph.toolbar.resetGraph' | transloco" (click)="reset.emit()">
       <ph-icon name="arrows-clockwise" [size]="16"/>
     </button>
   `,

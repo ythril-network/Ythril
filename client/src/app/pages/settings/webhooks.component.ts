@@ -235,9 +235,9 @@ function formSnapshot(f: WebhookForm): string {
                         @if (testingIds().has(w.id)) { <span class="spinner" style="width:11px;height:11px;border-width:2px;"></span> }
                         {{ 'webhooks.action.test' | transloco }}
                       </button>
-                      <button class="btn btn-secondary btn-sm" type="button" (click)="openDeliveries(w)" [attr.title]="'webhooks.action.deliveries' | transloco"><ph-icon name="list-bullets" [size]="14"/></button>
-                      <button class="btn btn-secondary btn-sm" type="button" (click)="openEdit(w)" [attr.title]="'common.edit' | transloco"><ph-icon name="pencil-simple" [size]="14"/></button>
-                      <button class="btn btn-secondary btn-sm danger" type="button" (click)="remove(w)" [attr.title]="'common.delete' | transloco"><ph-icon name="trash" [size]="14"/></button>
+                      <button class="btn btn-secondary btn-sm" type="button" (click)="openDeliveries(w)" [attr.title]="'webhooks.action.deliveries' | transloco" [attr.aria-label]="'webhooks.action.deliveriesOf' | transloco: { url: w.url }"><ph-icon name="list-bullets" [size]="14"/></button>
+                      <button class="btn btn-secondary btn-sm" type="button" (click)="openEdit(w)" [attr.title]="'common.edit' | transloco" [attr.aria-label]="'webhooks.action.editOf' | transloco: { url: w.url }"><ph-icon name="pencil-simple" [size]="14"/></button>
+                      <button class="btn btn-secondary btn-sm danger" type="button" (click)="remove(w)" [attr.title]="'common.delete' | transloco" [attr.aria-label]="'webhooks.action.deleteOf' | transloco: { url: w.url }"><ph-icon name="trash" [size]="14"/></button>
                     </div>
                   </td>
                 </tr>

@@ -265,7 +265,7 @@ describe('QueryTabComponent — recall parameter coverage', () => {
     c.viewInGraph.subscribe((id: string) => { emitted = id; });
     c.recallResults.set([{ type: 'entity', score: 0.9, record: { _id: 'e1', name: 'Ada' } } as never]);
     fixture.detectChanges();
-    const btn = fixture.nativeElement.querySelector('button[aria-label="common.viewInGraph"]');
+    const btn = fixture.nativeElement.querySelector('button[aria-label="common.viewInGraphOf"]');
     expect(btn, 'an entity recall hit should offer the graph jump').toBeTruthy();
     btn.click();
     expect(emitted).toBe('e1');
@@ -275,6 +275,6 @@ describe('QueryTabComponent — recall parameter coverage', () => {
     const fixture = create();
     fixture.componentInstance.recallResults.set([{ type: 'fact', score: 0.9, record: { _id: 'm1', fact: 'f' } } as never]);
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('button[aria-label="common.viewInGraph"]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('button[aria-label="common.viewInGraphOf"]')).toBeNull();
   });
 });

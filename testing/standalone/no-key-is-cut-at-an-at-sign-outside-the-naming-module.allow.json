@@ -1,6 +1,7 @@
 {
   "entries": [
     { "file": "client/src/app/core/companion-keys.ts", "reason": "The client's mirror of the naming rule, asked only until the lazy rules module (core/companion-rules.ts, which imports `companionOf`, Q-1004) has loaded: the package's entries stay out of the Brain chunk (only-companion-rules-imports-the-schema-entries.test.js), so the properties editor's first paint has no other synchronous answer to \"is this key declared\". Delete with the mirror when the editor waits for the rules before it marks a key.", "reviewBy": "2027-05-29" },
-    { "file": "server/src/brain/delete-fields.ts", "reason": "Not a cut: a root deleteFields path holding an `@` names no field of any record, whatever the type, so it is refused with the form that works; the check has no type to ask companionOf with (the validator is shared by the record doors and the schema-library door).", "reviewBy": "2027-05-29" }
+    { "file": "server/src/brain/delete-fields.ts", "reason": "Not a cut: a root deleteFields path holding an `@` names no field of any record, whatever the type, so it is refused with the form that works; the check has no type to ask companionOf with (the validator is shared by the record doors and the schema-library door).", "reviewBy": "2027-05-29" },
+    { "file": "client/src/app/testing/component-templates.ts", "reason": "Not a cut: the client specs' template reader finds Angular's `@for (...) {` blocks in component templates (buttonElements, Q-944); no key is read, and the file ships in no build (a test helper the specs import).", "reviewBy": "2027-06-03" }
   ]
 }

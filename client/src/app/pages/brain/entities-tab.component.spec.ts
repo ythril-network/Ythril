@@ -513,7 +513,7 @@ describe('EntitiesTabComponent — description column filter', () => {
     c.viewInGraph.subscribe(id => seen.push(id));
 
     // The test transloco echoes the KEY back, which is the convention this suite asserts on.
-    const buttons = fixture.nativeElement.querySelectorAll('button[aria-label="common.viewInGraph"]');
+    const buttons = fixture.nativeElement.querySelectorAll('button[aria-label="common.viewInGraphOf"]');
     expect(buttons.length, 'one button per row').toBe(2);
     buttons[1].click();
     expect(seen).toEqual(['ent-b']);

@@ -128,7 +128,7 @@ import { lookupForNode, lookupForEdge } from './graph-record-lookup';
         @if (truncated()) {
           <div class="truncation-banner">
             {{ 'graph.truncated' | transloco }}
-            <button (click)="truncated.set(false)"><ph-icon name="x" [size]="14"/></button>
+            <button [attr.aria-label]="'common.close' | transloco" (click)="truncated.set(false)"><ph-icon name="x" [size]="14"/></button>
           </div>
         }
 

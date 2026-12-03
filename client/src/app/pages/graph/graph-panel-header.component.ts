@@ -41,11 +41,11 @@ import { GRAPH_PANEL_HEADER_STYLES } from './graph.styles';
     </div>
     <div class="side-panel-header-actions">
       @if (canView()) {
-        <button class="btn btn-sm btn-ghost view-btn" (click)="view.emit()">
+        <button class="btn btn-sm btn-ghost view-btn" [attr.aria-label]="'common.viewDetailsOf' | transloco: { name: title() }" (click)="view.emit()">
           <ph-icon name="eye" [size]="14"/>
         </button>
       }
-      <button class="icon-btn" [attr.title]="'common.close' | transloco" (click)="close.emit()">
+      <button class="icon-btn" [attr.title]="'common.close' | transloco" [attr.aria-label]="'common.close' | transloco" (click)="close.emit()">
         <ph-icon name="x" [size]="16"/>
       </button>
     </div>

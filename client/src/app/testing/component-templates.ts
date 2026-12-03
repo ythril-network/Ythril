@@ -108,8 +108,8 @@ export function buttonElements(t: ComponentTemplate): TemplateButton[] {
   const fors = forBlocks(t.text);
   const open = /<([a-z][a-z0-9]*(?:-[a-z0-9]+)*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
   for (const m of t.text.matchAll(open)) {
-    const name = m[1]!;
-    let attrs = m[2]!;
+    const [, name = '', openAttrs = ''] = m;
+    let attrs = openAttrs;
     if (name !== 'button' && !/(^|\s)role\s*=\s*["']button["']/.test(attrs)) continue;
     const selfClosing = attrs.trimEnd().endsWith('/');
     if (selfClosing) attrs = attrs.trimEnd().slice(0, -1);

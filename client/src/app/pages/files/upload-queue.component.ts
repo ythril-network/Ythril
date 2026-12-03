@@ -93,7 +93,7 @@ export interface UploadItem {
             <button class="btn-ghost btn btn-sm" type="button" (click)="cancel.emit(u)">{{ 'common.cancel' | transloco }}</button>
           }
           @if (u.status === 'done' || u.status === 'failed') {
-            <button class="icon-btn" type="button" [attr.aria-label]="'files.upload.dismiss' | transloco" (click)="dismiss.emit(u)">
+            <button class="icon-btn" type="button" [attr.aria-label]="'files.upload.dismiss' | transloco: { name: u.name }" (click)="dismiss.emit(u)">
               <ph-icon name="x" [size]="12"/>
             </button>
           }

@@ -215,10 +215,10 @@ export function entriesFromTypeSchemas(
       @if (pageTab() === 'library') {
         <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
           <span class="share-bar-url" style="max-width:260px;">{{ libraryPublicUrl }}</span>
-          <button class="btn btn-secondary btn-sm" type="button" (click)="copyLibraryUrl()" [attr.title]="'schemaLib.share.copyButton' | transloco">
+          <button class="btn btn-secondary btn-sm" type="button" (click)="copyLibraryUrl()" [attr.title]="'schemaLib.share.copyButton' | transloco" [attr.aria-label]="'schemaLib.share.copyButton' | transloco">
             @if (urlCopied()) { <ph-icon name="check" [size]="13"/> } @else { <ph-icon name="copy" [size]="13"/> }
           </button>
-          <button class="btn btn-secondary btn-sm" type="button" (click)="showCreateLibToken.set(true)" [attr.title]="'schemaLib.share.createTokenButton' | transloco">
+          <button class="btn btn-secondary btn-sm" type="button" (click)="showCreateLibToken.set(true)" [attr.title]="'schemaLib.share.createTokenButton' | transloco" [attr.aria-label]="'schemaLib.share.createTokenButton' | transloco">
             <ph-icon name="key" [size]="13"/>
           </button>
         </div>
@@ -289,9 +289,9 @@ export function entriesFromTypeSchemas(
                 </div>
               </div>
               <div class="entry-actions" (click)="$event.stopPropagation()">
-                <button class="btn btn-ghost btn-sm" type="button" (click)="togglePublish(entry)" [attr.title]="(entry.published ? 'schemaLib.action.unpublish' : 'schemaLib.action.publish') | transloco" [style.color]="entry.published ? 'var(--accent)' : undefined"><ph-icon name="globe" [size]="13"/></button>
-                <button class="btn btn-ghost btn-sm" type="button" (click)="exportEntry(entry)" [attr.title]="'schemaLib.export.title' | transloco"><ph-icon name="upload" [size]="13"/></button>
-                <button class="btn btn-ghost btn-sm danger" type="button" (click)="initiateDelete(entry.name)" [attr.title]="'common.remove' | transloco"><ph-icon name="trash" [size]="13"/></button>
+                <button class="btn btn-ghost btn-sm" type="button" (click)="togglePublish(entry)" [attr.aria-label]="(entry.published ? 'schemaLib.action.unpublishOf' : 'schemaLib.action.publishOf') | transloco: { name: entry.name }" [attr.title]="(entry.published ? 'schemaLib.action.unpublish' : 'schemaLib.action.publish') | transloco" [style.color]="entry.published ? 'var(--accent)' : undefined"><ph-icon name="globe" [size]="13"/></button>
+                <button class="btn btn-ghost btn-sm" type="button" (click)="exportEntry(entry)" [attr.title]="'schemaLib.export.title' | transloco" [attr.aria-label]="'schemaLib.export.of' | transloco: { name: entry.name }"><ph-icon name="upload" [size]="13"/></button>
+                <button class="btn btn-ghost btn-sm danger" type="button" (click)="initiateDelete(entry.name)" [attr.title]="'common.remove' | transloco" [attr.aria-label]="'common.removeNamed' | transloco: { name: entry.name }"><ph-icon name="trash" [size]="13"/></button>
               </div>
             </div>
           }
@@ -321,7 +321,7 @@ export function entriesFromTypeSchemas(
               </div>
               <div style="display:flex;gap:6px;flex-shrink:0;">
                 <button class="btn btn-secondary btn-sm" type="button" (click)="openBrowse(cat.name)">{{ 'schemaLib.catalog.browseButton' | transloco }}</button>
-                <button class="btn btn-ghost btn-sm danger" type="button" (click)="removeCatalog(cat.name)" [attr.title]="'schemaLib.catalog.deleteTitle' | transloco"><ph-icon name="trash" [size]="13"/></button>
+                <button class="btn btn-ghost btn-sm danger" type="button" (click)="removeCatalog(cat.name)" [attr.title]="'schemaLib.catalog.deleteTitle' | transloco" [attr.aria-label]="'schemaLib.catalog.deleteOf' | transloco: { name: cat.name }"><ph-icon name="trash" [size]="13"/></button>
               </div>
             </div>
           }

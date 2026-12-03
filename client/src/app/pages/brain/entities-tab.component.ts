@@ -243,8 +243,8 @@ import { isRetypeCancelled, saveWithRetype } from './retype-flow';
                       <td><app-properties-view [properties]="ent.properties" [schema]="store.entitySchema(ent.type)" /></td>
                       <td><app-timestamp [value]="ent.createdAt"/></td>
                       <td style="white-space:nowrap;">
-                        <button class="icon-btn" [attr.title]="'common.viewDetails' | transloco" [attr.aria-label]="'common.viewDetails' | transloco" (click)="drawerState.open('entity', ent)"><ph-icon name="eye" [size]="16"/></button>
-                        <button class="icon-btn" [attr.title]="'common.viewInGraph' | transloco" [attr.aria-label]="'common.viewInGraph' | transloco" (click)="viewInGraph.emit(ent._id)"><ph-icon name="graph" [size]="16"/></button>
+                        <button class="icon-btn" [attr.title]="'common.viewDetails' | transloco" [attr.aria-label]="'common.viewDetailsOf' | transloco: { name: ent.name }" (click)="drawerState.open('entity', ent)"><ph-icon name="eye" [size]="16"/></button>
+                        <button class="icon-btn" [attr.title]="'common.viewInGraph' | transloco" [attr.aria-label]="'common.viewInGraphOf' | transloco: { name: ent.name }" (click)="viewInGraph.emit(ent._id)"><ph-icon name="graph" [size]="16"/></button>
                         @if (isView()) {
                           <!-- a personal view never writes: no delete -->
                         } @else if (recordList.confirmDeleteId() === ent._id) {
@@ -254,7 +254,7 @@ import { isRetypeCancelled, saveWithRetype } from './retype-flow';
                             <button class="btn btn-sm btn-secondary" (click)="cancelDelete()">{{ 'common.no' | transloco }}</button>
                           </span>
                         } @else {
-                          <button class="icon-btn danger" [attr.aria-label]="'brain.entities.deleteAriaLabel' | transloco" (click)="requestDelete(ent._id)"><ph-icon name="x" [size]="16"/></button>
+                          <button class="icon-btn danger" [attr.aria-label]="'brain.entities.deleteAriaLabel' | transloco: { name: ent.name }" (click)="requestDelete(ent._id)"><ph-icon name="x" [size]="16"/></button>
                         }
                       </td>
                     </tr>
