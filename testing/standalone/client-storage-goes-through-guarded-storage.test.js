@@ -11,7 +11,7 @@
  *
  * ## The rule
  *
- * Over the tracked non-spec `.ts` files under `client/src`, comments stripped (a docblock may name the storage), no
+ * Over the tracked non-spec `.ts` files under `client/src`, comments blanked (a docblock may name the storage), no
  * `localStorage` or `sessionStorage` outside `guarded-storage.ts`, except:
  * - files under `client/src/app/testing/`: spec harnesses, which arrange the browser's storage itself for a spec to read back;
  * - a file named in `client-storage-goes-through-guarded-storage.allow.json` with a reason and a `reviewBy` date not passed.
@@ -20,15 +20,18 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readTrackedSources } from './_sources.mjs';
-import { stripComments } from './_strip-comments.mjs';
+import { blankComments } from './_strip-comments.mjs';
 
 const DOOR = 'client/src/app/core/guarded-storage.ts';
 const SPEC_HARNESSES = 'client/src/app/testing/';
 const ALLOW = JSON.parse(readFileSync(new URL('./client-storage-goes-through-guarded-storage.allow.json', import.meta.url), 'utf8')).entries;
 
-/** The lines of `src` (comments stripped) that touch the browser's storage directly, as `<line>: <text>`. */
+/**
+ * The lines of `src` that touch the browser's storage directly, as `<line>: <text>`. Comments are blanked, not stripped, so
+ * the line named is the file's own line (a stripped file is shorter, and the reader would look at the wrong line).
+ */
 export function directStorageLines(src) {
-  return stripComments(src).split(/\r?\n/)
+  return blankComments(src).split(/\r?\n/)
     .map((text, i) => ({ text, line: i + 1 }))
     .filter(({ text }) => /\b(?:localStorage|sessionStorage)\b/.test(text))
     .map(({ text, line }) => `${line}: ${text.trim()}`);
@@ -66,6 +69,7 @@ describe('client storage goes through guarded-storage', () => {
     // The date preference's read before F-47 (date-format.service.ts at 331876d5c).
     const planted = "  try { return parsePreference(localStorage.getItem(DATE_FORMAT_STORAGE_KEY)); } catch { return { ...DEFAULT_DATE_PREFERENCE }; }";
     assert.equal(directStorageLines(planted).length, 1);
+    assert.deepEqual(directStorageLines(`/**\n * a docblock\n */\n${planted}`).map(l => l.split(':')[0]), ['4'], 'the line named is the file\'s own');
     assert.deepEqual(directStorageLines(`/** kept in localStorage */\n// sessionStorage too\nconst x = 1;`), []);
   });
 });
