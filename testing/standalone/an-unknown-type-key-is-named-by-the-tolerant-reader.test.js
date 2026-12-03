@@ -41,3 +41,26 @@ describe('the tolerant reader keeps the label declarations and names a key it ha
     assert.deepEqual(out.unknown, ['typeSchemas.edge.owns.futureKey']);
   });
 });
+
+/*
+ * Q-770: the type relations are known fields of this release. An older one names them and keeps the type: the design's probe of the
+ * 2026-11-11 dist (before Q-748) read a peer meta with `rdf` and the three relations as ok, named `rdf` and
+ * `typeSchemas.entity.Cat.subTypeOf` / `.equivalentTo` / `.disjointWith`, and kept the rest of `Cat`. This release must keep them, or a peer's
+ * hierarchy would arrive silently stripped.
+ */
+const RELATED = Object.freeze({ subTypeOf: ['Animal'], equivalentTo: ['Felis'], disjointWith: ['Dog'], description: 'a cat' });
+
+describe('the tolerant reader keeps the type relations and names a key it has never heard of', () => {
+  it('one type definition: the three relations kept, a future key named', () => {
+    const out = spaceMeta.readKnownTypeDefinition({ ...RELATED, futureKey: 1 });
+    assert.deepEqual(out.def, RELATED);
+    assert.deepEqual(out.unknown, ['futureKey']);
+  });
+
+  it('a peer\'s meta: the three relations kept on an entity type, a future key named under its place', () => {
+    const out = schema.readPeerMeta({ typeSchemas: { entity: { Animal: {}, Felis: {}, Dog: {}, Cat: { ...RELATED, futureKey: true } } } });
+    assert.equal(out.ok, true, out.message);
+    assert.deepEqual(out.meta.typeSchemas.entity.Cat, RELATED);
+    assert.deepEqual(out.unknown, ['typeSchemas.entity.Cat.futureKey']);
+  });
+});

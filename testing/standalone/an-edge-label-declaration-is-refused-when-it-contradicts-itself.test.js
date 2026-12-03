@@ -27,6 +27,8 @@ import { tempInstanceDir, callRoute } from './_vote-round-instance.mjs';
 import { bootSchemaInstance, INLINE_DOORS, CREATE_DOOR, VALIDATE_DOORS } from './_schema-doors.mjs';
 
 const RESERVED = new Set(['supersedes']);
+/** The switch these label rows are judged by: off, so no fixed definition takes part (Q-769's rows are `an-rdf-space-has-the-fixed-definitions`). */
+const RDF_OFF = Object.freeze({ before: false, after: false });
 
 /** The probe's table: name, edge map, the reasons it must give (order-free). */
 const CASES = [
@@ -69,7 +71,7 @@ describe('the contradiction table', () => {
   for (const [name, edges, want] of CASES.filter(([, edges]) => !Object.values(edges).some(d => d.$ref))) {
     it(`typeSchemasRefusal ${want.length === 0 ? 'accepts' : 'refuses'}: ${name}`, () => {
       assert.equal(typeof schema.typeSchemasRefusal, 'function', 'typeSchemasRefusal is not exported by the schema package');
-      const refusal = schema.typeSchemasRefusal({ edge: edges }, { library: [], reserved: RESERVED });
+      const refusal = schema.typeSchemasRefusal({ edge: edges }, { library: [], reserved: RESERVED, rdf: RDF_OFF });
       if (want.length === 0) { assert.equal(refusal, null, `refused a valid declaration: ${refusal?.message}`); return; }
       assert.ok(refusal, `accepted a contradiction (${want.join(', ')})`);
       for (const label of Object.keys(edges)) assert.match(refusal.message, new RegExp(`"${label}"`), `the refusal does not name "${label}"`);
@@ -122,7 +124,7 @@ describe('the contradiction table', () => {
 
   it('a $ref edge entry is judged by its library definition', () => {
     const library = [{ name: 'owns-entry', knowledgeType: 'edge', schema: { inverseOf: 'ownedBy' } }];
-    const refusal = schema.typeSchemasRefusal({ edge: { owns: { $ref: 'library:owns-entry' }, ownedBy: {} } }, { library, reserved: RESERVED });
+    const refusal = schema.typeSchemasRefusal({ edge: { owns: { $ref: 'library:owns-entry' }, ownedBy: {} } }, { library, reserved: RESERVED, rdf: RDF_OFF });
     assert.ok(refusal, 'a $ref entry declaring an inverse that names an existing label was accepted');
     assert.match(refusal.message, /"owns"/);
     assert.match(refusal.message, /"ownedBy"/);
@@ -131,9 +133,9 @@ describe('the contradiction table', () => {
   it('a contradiction already in the schema before the write is not this write\'s to answer for', () => {
     const before = { edge: { owns: { inverseOf: 'heldBy' }, keeps: { inverseOf: 'heldBy' } } };
     const after = { edge: { ...before.edge, plain: {} } };
-    assert.equal(schema.typeSchemasRefusal({ edge: { plain: {} } }, { library: [], reserved: RESERVED, after, before }), null);
+    assert.equal(schema.typeSchemasRefusal({ edge: { plain: {} } }, { library: [], reserved: RESERVED, rdf: RDF_OFF, after, before }), null);
     const worse = { edge: { ...before.edge, ownedBy: {}, has: { inverseOf: 'ownedBy' } } };
-    assert.ok(schema.typeSchemasRefusal({ edge: { has: worse.edge.has } }, { library: [], reserved: RESERVED, after: worse, before }),
+    assert.ok(schema.typeSchemasRefusal({ edge: { has: worse.edge.has } }, { library: [], reserved: RESERVED, rdf: RDF_OFF, after: worse, before }),
       'a new contradiction beside an old one was accepted');
   });
 });
@@ -142,7 +144,7 @@ describe('a contradiction swapped for another on the same label and field is a n
   it('inverseOf moved from one existing label to another is refused, naming the new one', () => {
     const before = { edge: { owns: { inverseOf: 'x' }, x: {}, y: {} } };
     const after = { edge: { owns: { inverseOf: 'y' }, x: {}, y: {} } };
-    const refusal = schema.typeSchemasRefusal({ edge: { owns: after.edge.owns } }, { library: [], reserved: RESERVED, after, before });
+    const refusal = schema.typeSchemasRefusal({ edge: { owns: after.edge.owns } }, { library: [], reserved: RESERVED, rdf: RDF_OFF, after, before });
     assert.ok(refusal, 'a write that swaps one contradiction for another on the same label and field was accepted');
     assert.match(refusal.message, /"y"/);
   });
@@ -150,7 +152,7 @@ describe('a contradiction swapped for another on the same label and field is a n
   it('the same contradiction, unchanged, is still not this write\'s', () => {
     const before = { edge: { owns: { inverseOf: 'x' }, x: {} } };
     const after = { edge: { owns: { inverseOf: 'x' }, x: {}, plain: {} } };
-    assert.equal(schema.typeSchemasRefusal({ edge: { plain: {} } }, { library: [], reserved: RESERVED, after, before }), null);
+    assert.equal(schema.typeSchemasRefusal({ edge: { plain: {} } }, { library: [], reserved: RESERVED, rdf: RDF_OFF, after, before }), null);
   });
 });
 

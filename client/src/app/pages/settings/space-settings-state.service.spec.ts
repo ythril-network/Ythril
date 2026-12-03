@@ -153,6 +153,44 @@ describe('an edge label\'s inverse name, symmetry and transitivity survive being
   });
 });
 
+describe('a type\'s subTypeOf, equivalentTo and disjointWith survive being opened and saved', () => {
+  /*
+   * Q-770: the type relations are declared through the API and have no control in the editor yet (C3 adds them). The serialiser rebuilds a
+   * type from scratch, so a relation the state does not hold is DELETED by the next save of any type: an operator who edits one description
+   * would erase `Cat`'s parent, and every subtype read of the space would stop finding it. Every kind that may carry them, and a type with
+   * none gains none.
+   */
+  const declared = space({
+    id: 'zoo',
+    meta: { rdf: { enabled: true }, typeSchemas: {
+      entity: { Animal: {}, Felis: {}, Dog: {}, Cat: { subTypeOf: ['Animal'], equivalentTo: ['Felis'], disjointWith: ['Dog'], description: 'a cat' } },
+      fact: { Claim: {}, Sighting: { subTypeOf: ['Claim'] } },
+      chrono: { Event: {}, Visit: { subTypeOf: ['Event'] } },
+    } },
+  } as unknown as Partial<Space>);
+
+  it('loads the three and writes them back after another field of the type is edited', () => {
+    const c = make();
+    c.openSettings(declared);
+    c.typeState('entity', 'Cat').description = 'a cat, edited';
+    const meta = c.buildMeta().typeSchemas! as Record<string, Record<string, Record<string, unknown>>>;
+    expect(meta['entity']!['Cat']).toEqual({ subTypeOf: ['Animal'], equivalentTo: ['Felis'], disjointWith: ['Dog'], description: 'a cat, edited' });
+    expect(meta['fact']!['Sighting']).toEqual({ subTypeOf: ['Claim'] });
+    expect(meta['chrono']!['Visit']).toEqual({ subTypeOf: ['Event'] });
+    expect(meta['entity']!['Animal']).not.toHaveProperty('subTypeOf');
+    expect(meta['entity']!['Animal']).not.toHaveProperty('equivalentTo');
+    expect(meta['entity']!['Animal']).not.toHaveProperty('disjointWith');
+  });
+
+  it('the arrays are the state\'s own: editing the loaded state never writes into the space it was opened from', () => {
+    const c = make();
+    c.openSettings(declared);
+    c.typeState('entity', 'Cat').subTypeOf!.push('Pet');
+    const held = (declared.meta!.typeSchemas!.entity as Record<string, { subTypeOf?: string[] }>)['Cat']!;
+    expect(held.subTypeOf).toEqual(['Animal']);
+  });
+});
+
 describe('SpaceSettingsState — openSettings populates every tab', () => {
   const rich = space({
     id: 'work', label: 'Work', maxGiB: 7, recordTtlDays: 90,

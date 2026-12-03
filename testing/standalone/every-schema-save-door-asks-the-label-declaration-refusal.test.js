@@ -19,6 +19,10 @@
  *   `planSpaceCreate`, the dry run through `beginSchemaValidate`) and the package's own `validateSpaceMeta` call it.
  * - No body but `typeSchemasRefusal` itself calls `libraryRefRefusal`: the `$ref` half alone is the door that skipped the other half.
  * - Mutation: the group apply's call renamed in a copy of the sources is found.
+ * - Every call of `typeSchemasRefusal` says the switch it judges by (`rdf:`, Q-769/Q-770): the type relations are refused while RDF is off,
+ *   an own `sameAs` while it is on, and switching off is judged against the switch before the write. The option is required in the type, so
+ *   the compiler holds every door; this holds the source too, derived from every call in `server/src` and `schema/src` (a floor of the seven
+ *   save doors), and a call with its `rdf:` removed in a copy is found.
  *
  * Run: node --test testing/standalone/every-schema-save-door-asks-the-label-declaration-refusal.test.js
  */
@@ -29,6 +33,7 @@ import { join } from 'node:path';
 import { indexSources, routeHandlerRoots, callsIn } from './_call-graph.mjs';
 import { mountedRoutes } from './_routes.mjs';
 import { REPO_ROOT, SERVER_CODE_ROOTS, trackedSources } from './_sources.mjs';
+import { blankComments } from './_strip-comments.mjs';
 
 const COMMIT = 'server/src/spaces/effective-meta.ts:commitOwnMetaEdit';
 const REFUSAL = 'typeSchemasRefusal';
@@ -104,5 +109,48 @@ describe('every schema save door asks the label-declaration refusal', () => {
     mutated.set('server/src/api/schema-library.ts', src.replaceAll(`${REFUSAL}(`, `${REFUSAL.slice(0, -1)}X(`));
     const out = judge(indexOf(mutated));
     assert.ok(out.findings.some(f => f.startsWith(GROUP_APPLY)), `the mutated group apply was not found: ${out.findings.join('; ')}`);
+  });
+});
+
+/** The save doors at least: both space PUTs, the planner, the dry run, creation, the group apply and the package's own check. */
+const RDF_CALL_FLOOR = 7;
+
+/** Each call of the refusal in `raw` (comments blanked, so offsets are the file's), with its argument text and its line. */
+function refusalCalls(raw) {
+  const calls = [];
+  for (const [file, text] of raw) {
+    const src = blankComments(text);
+    const re = new RegExp(`\\b${REFUSAL}\\(`, 'g');
+    for (let m = re.exec(src); m; m = re.exec(src)) {
+      if (/function\s+$/.test(src.slice(Math.max(0, m.index - 20), m.index))) continue; // the declaration, not a call
+      let depth = 0, end = m.index + m[0].length - 1;
+      for (; end < src.length; end++) {
+        if (src[end] === '(') depth++;
+        else if (src[end] === ')' && --depth === 0) break;
+      }
+      calls.push({ at: `${file}:${src.slice(0, m.index).split('\n').length}`, args: src.slice(m.index + m[0].length, end) });
+    }
+  }
+  return calls;
+}
+
+describe('every call of the save-door refusal says the RDF switch it judges by', () => {
+  const calls = refusalCalls(RAW);
+
+  it('the calls are found (a floor, so a reader that finds none cannot pass)', () => {
+    assert.ok(calls.length >= RDF_CALL_FLOOR, `only ${calls.length} calls of ${REFUSAL} found: ${calls.map(c => c.at).join(', ')}`);
+  });
+
+  it('each passes rdf', () => {
+    assert.deepEqual(calls.filter(c => !/\brdf\s*:/.test(c.args)).map(c => `${c.at} calls ${REFUSAL} without rdf`), []);
+  });
+
+  it('mutation: the group apply\'s call without rdf is found', () => {
+    const file = 'server/src/api/schema-library.ts';
+    const src = RAW.get(file);
+    const mutated = new Map(RAW);
+    mutated.set(file, src.replace(/(typeSchemasRefusal\([^;]*?)\brdf\s*:/s, '$1rdX:'));
+    assert.notEqual(mutated.get(file), src, 'the group apply holds no rdf to remove');
+    assert.ok(refusalCalls(mutated).some(c => c.at.startsWith(file) && !/\brdf\s*:/.test(c.args)), 'the call without rdf was not found');
   });
 });
