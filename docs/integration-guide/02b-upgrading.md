@@ -23,7 +23,7 @@ Named volumes persist across upgrades. The server applies any pending MongoDB in
 
 **After upgrading, an edge label can declare an inverse name, `symmetric` or `transitive`, and nothing changes until a
 schema declares one.** Once `owns` declares `inverseOf: "ownedBy"`
-([Schema API](06a-schema-api.md#how-an-edge-label-reads-from-both-ends)):
+([Edge Labels Read From Both Ends](06h-edge-label-readings.md)):
 
 - A write of `Fluffy ownedBy Mia`, on every door, is stored as the one edge `Mia owns Fluffy`, under that edge's id; the
   answer carries `normalisedFrom` (an edge write, a relabel) or `normalised` (a record's inline `edges`, a bulk write).
