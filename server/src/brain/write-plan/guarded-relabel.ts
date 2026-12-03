@@ -29,6 +29,10 @@ import { EdgeIdentityTaken } from '../edge-rekey.js';
 import { isDuplicateKey } from '../../db/write-errors.js';
 import type { RefKind } from '../../config/types-knowledge.js';
 import { healStaleMarker } from './heal-stale-marker.js';
+import { guardsIn } from './plan-edge.js';
+import { spellingsOf } from './edge-declared-form.js';
+import type { EdgeGuards } from '../../sync/local-only-fields.js';
+import type { SpaceMeta } from '../../config/types.js';
 import { WriteConflict } from './types.js';
 
 /** The edge as the relabel leaves it: its id (the one it will hold, or keeps), and the identity it moves onto. */
@@ -41,6 +45,26 @@ export interface RelabelTarget {
   toKind?: RefKind | undefined;
   /** The label readings the target was declared under: what `findSpelledEdge` names the relationship's other spellings by. */
   readings: LabelReadings;
+}
+
+/**
+ * What a relabel leaves an edge as, before any write: the target it moves onto, the guards that row carries (`guardsIn`: the functional subject's and,
+ * for a symmetric label, the pair's), and the one refusal a relationship already stored under another spelling gets. A relabel never leaves a
+ * relationship stored twice (pre-ship A1, R2): the relationship the edge becomes may already be stored as its symmetric reverse or under the inverse
+ * name, which the identity check of the write cannot see, so it is answered `EdgeIdentityTaken` as an exact collision is. Asked only when the label
+ * has another spelling at all, so a relabel among undeclared labels reads nothing more.
+ */
+export async function declareRelabel(
+  spaceId: string, meta: SpaceMeta | undefined, readings: LabelReadings, existingId: string, relabelled: boolean,
+  declared: { from: string; to: string; label: string; fromKind?: RefKind | undefined; toKind?: RefKind | undefined },
+): Promise<{ target: RelabelTarget; guards: EdgeGuards }> {
+  const guards: EdgeGuards = relabelled ? guardsIn(meta, readings, declared) : {};
+  const target: RelabelTarget = { id: existingId, ...declared, readings };
+  if (relabelled && spellingsOf(readings, declared).length > 1) {
+    const taken = await findSpelledEdge(spaceId, readings, declared, existingId);
+    if (taken) throw new EdgeIdentityTaken(taken._id, declared.from, declared.to, declared.label);
+  }
+  return { target, guards };
 }
 
 /**

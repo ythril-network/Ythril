@@ -181,7 +181,7 @@ describe('every edge identity site says whether it normalises', () => {
  * symmetric reverse, is the edge found, whichever door looks. A finder not listed here is found by `every edge identity site is claimed`.
  */
 const FINDERS = [
-  'server/src/brain/edges.ts:updateEdgeById', 'server/src/brain/merge.ts:detectDuplicateEdges', 'server/src/brain/relink-references.ts:storedEdgeIdentities',
+  'server/src/brain/write-plan/guarded-relabel.ts:declareRelabel', 'server/src/brain/merge.ts:detectDuplicateEdges', 'server/src/brain/relink-references.ts:storedEdgeIdentities',
   'server/src/rdf/import-plan.ts:convergesBefore', 'server/src/rdf/sparql-update-plan.ts:storedNamed', 'server/src/brain/write-plan/guarded-relabel.ts:writeRelabel',
 ];
 describe('every finder of a stored edge asks for every spelling of its relationship', () => {
