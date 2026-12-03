@@ -53,13 +53,13 @@ const FILES_WRITE = () => token({ [S]: { dataQuality: 'write', files: 'write' },
 // ── Contradictions ───────────────────────────────────────────────────────────────────────────────────────────
 
 /** Two facts in `sp` and an open contradiction candidate about them; returns the ids. */
-async function seedPair(sp, name = 'pair') {
+async function seedPair(sp, name = 'pair', extra = {}) {
   const ids = { a: `${name}-a`, b: `${name}-b` };
   await acts.door.coll(sp, 'facts').insertMany([build.fact(sp, ids.a, 10), build.fact(sp, ids.b, 11)]);
   const candidateId = `${ids.a}:${ids.b}`;
   await acts.door.coll(sp, 'contradiction_candidates').insertOne({
     _id: candidateId, spaceId: sp, type: 'fact', aId: ids.a, aSummary: 'A says 8080', aSeq: 10, bId: ids.b,
-    bSummary: 'B says 9090', bSeq: 11, basis: 'nli', confidence: 0.9, status: 'open', detectedAt: T0, updatedAt: T0,
+    bSummary: 'B says 9090', bSeq: 11, basis: 'nli', confidence: 0.9, status: 'open', detectedAt: T0, updatedAt: T0, ...extra,
   });
   return { ids, candidateId };
 }
@@ -237,6 +237,92 @@ describe('a review resolve needs the write rung of what it changes, where the re
         one: [current((await one(without)).body), current((await one(withRead)).body)],
       }, { list: [undefined, ['now']], one: [undefined, ['now']] });
     });
+  });
+
+  describe('a list shows no other area\'s content under another field either (M5, round 2)', () => {
+    const READER_ONLY = { [S]: { dataQuality: 'read' } };
+    const WITH_KNOWLEDGE = { [S]: { dataQuality: 'read', knowledge: 'read' } };
+    const FIELDS = [{ key: 'port', aValue: '8080', bValue: '9090' }];
+
+    it('a structured contradiction\'s `fields` (the two records\' values) need knowledge read', async () => {
+      await seedPair(S, 'pair', { basis: 'structured-field', confidence: 1, fields: FIELDS });
+      const list = (rights) => callRouteAfterAuth(contradictions, 'get', '/', { query: { space: S }, authToken: token(rights) });
+      const fieldsOf = async (rights) => (await list(rights)).body.contradictions[0].fields;
+      assert.deepEqual({ without: await fieldsOf(READER_ONLY), withRead: await fieldsOf(WITH_KNOWLEDGE) }, { without: undefined, withRead: FIELDS },
+        'a token without knowledge read was shown the values the two records hold');
+    });
+
+    it('a duplicate\'s summaries and its negation cue (computed from them) need knowledge read', async () => {
+      await acts.door.coll(S, 'dupe_candidates').insertOne({
+        _id: 'entity:dup-a:dup-b', spaceId: S, type: 'entity', aId: 'dup-a', aSummary: 'ship the rough version today', aSeq: 1, bId: 'dup-b',
+        bSummary: 'never ship a rough version', bSeq: 2, score: 0.97, status: 'open', detectedAt: T0, updatedAt: T0,
+      });
+      const list = (rights) => callRouteAfterAuth(duplicatesRouter, 'get', '/', { query: { space: S }, authToken: token(rights) });
+      const pick = async (rights) => { const r = (await list(rights)).body.duplicates[0]; return { aSummary: r.aSummary, bSummary: r.bSummary, negationAsymmetry: r.negationAsymmetry }; };
+      assert.deepEqual({ without: await pick(READER_ONLY), withRead: await pick(WITH_KNOWLEDGE) }, {
+        without: { aSummary: undefined, bSummary: undefined, negationAsymmetry: undefined },
+        withRead: { aSummary: 'ship the rough version today', bSummary: 'never ship a rough version', negationAsymmetry: true },
+      }, 'a token without knowledge read was shown the two records\' text, or the cue read off it');
+    });
+
+    it('a metadata conflict\'s `losing` (description, tags, properties of the file) needs files read, on the list and on the single read', async () => {
+      await seedMetadataConflict(S, 'm-losing');
+      const list = (rights) => callRouteAfterAuth(conflictsRouter, 'get', '/', { query: {}, authToken: token(rights) });
+      const one = (rights) => callRouteAfterAuth(conflictsRouter, 'get', '/:id', { params: { id: 'm-losing' }, authToken: token(rights) });
+      const withFiles = { [S]: { dataQuality: 'read', files: 'read' } };
+      assert.deepEqual({
+        list: [(await list(READER_ONLY)).body.conflicts[0].losing, (await list(withFiles)).body.conflicts[0].losing?.tags],
+        one: [(await one(READER_ONLY)).body.losing, (await one(withFiles)).body.losing?.tags],
+      }, { list: [undefined, ['old']], one: [undefined, ['old']] }, 'a token without files read was shown the metadata the file lost');
+    });
+  });
+
+  describe('a review list that would continue past its skip cap says so, and sends no skip the next call would refuse (round 2)', () => {
+    const MAX_SKIP = 10_000;
+    const READER_OF_S = () => token({ [S]: { dataQuality: 'read' } });
+    const LISTS = [
+      { name: 'GET /api/duplicates', rows: 'duplicates', part: 'dupe_candidates', router: () => duplicatesRouter,
+        doc: (i) => ({ _id: `d${String(i).padStart(6, '0')}`, spaceId: S, type: 'fact', aId: `a${i}`, aSummary: 'x', aSeq: 1, bId: `b${i}`, bSummary: 'y', bSeq: 2, score: 0.9, status: 'open', detectedAt: T0, updatedAt: T0 }) },
+      { name: 'GET /api/contradictions', rows: 'contradictions', part: 'contradiction_candidates', router: () => contradictions,
+        doc: (i) => ({ _id: `c${String(i).padStart(6, '0')}`, spaceId: S, type: 'fact', aId: `a${i}`, aSummary: 'x', aSeq: 1, bId: `b${i}`, bSummary: 'y', bSeq: 2, basis: 'nli', confidence: 0.9, status: 'open', detectedAt: T0, updatedAt: T0 }) },
+    ];
+    for (const list of LISTS) {
+      it(`${list.name}: the page that ends at the cap carries no nextSkip and says capped; a page before it still names its nextSkip`, { timeout: 120_000 }, async () => {
+        const docs = Array.from({ length: MAX_SKIP + 150 }, (_, i) => list.doc(i));
+        for (let at = 0; at < docs.length; at += 2_000) await acts.door.coll(S, list.part).insertMany(docs.slice(at, at + 2_000));
+        const page = (skip) => callRouteAfterAuth(list.router(), 'get', '/', { query: { space: S, skip: String(skip), limit: '50' }, authToken: READER_OF_S() });
+        const before = await page(MAX_SKIP - 1_000);
+        const atCap = await page(MAX_SKIP);
+        assert.deepEqual({ before: [before.code, before.body.nextSkip, before.body.capped], atCap: [atCap.code, atCap.body.nextSkip, atCap.body.capped, atCap.body.truncated, atCap.body[list.rows].length] },
+          { before: [200, MAX_SKIP - 1_000 + 50, undefined], atCap: [200, undefined, true, true, 50] },
+          `${list.name} at skip ${MAX_SKIP}: ${JSON.stringify({ nextSkip: atCap.body.nextSkip, capped: atCap.body.capped })}`);
+      });
+    }
+
+    it('a skip over the cap is still a 400', async () => {
+      const res = await callRouteAfterAuth(duplicatesRouter, 'get', '/', { query: { space: S, skip: String(MAX_SKIP + 1) }, authToken: READER_OF_S() });
+      assert.equal(res.code, 400, JSON.stringify(res.body));
+    });
+  });
+
+  describe('a dismiss reaches the space where the candidate can be dismissed, as a reopen does (round 2)', () => {
+    const ROWS = [
+      { label: `resolved in '${S}', open in '${T}'`, resolvedIn: S, openIn: T },
+      { label: `open in '${S}', resolved in '${T}'`, resolvedIn: T, openIn: S },
+    ];
+    const everywhere = () => token({ [S]: { dataQuality: 'write', knowledge: 'write' }, [T]: { dataQuality: 'write', knowledge: 'write' } });
+    for (const row of ROWS) {
+      it(`one id stored in two spaces, ${row.label}: the open one is dismissed and the resolved one stays resolved`, async () => {
+        const inS = await seedPair(S);
+        const inT = await seedPair(T);
+        const seeded = { [S]: inS, [T]: inT };
+        await acts.door.coll(row.resolvedIn, 'contradiction_candidates').updateOne({ _id: seeded[row.resolvedIn].candidateId }, { $set: { status: 'resolved', resolution: 'edited' } });
+        const res = await callRouteAfterAuth(contradictions, 'post', '/:id/dismiss', { params: { id: inS.candidateId }, authToken: everywhere() });
+        const statusIn = async (sp) => (await acts.door.coll(sp, 'contradiction_candidates').findOne({ _id: seeded[sp].candidateId })).status;
+        assert.deepEqual({ code: res.code, [row.openIn]: await statusIn(row.openIn), [row.resolvedIn]: await statusIn(row.resolvedIn) },
+          { code: 200, [row.openIn]: 'dismissed', [row.resolvedIn]: 'resolved' }, JSON.stringify(res.body));
+      });
+    }
   });
 
   describe('a named space the token cannot reach is 403 on all three lists (M4)', () => {

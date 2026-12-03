@@ -130,6 +130,24 @@ describe('the usage walk and the listing read their files pooled', () => {
     } finally { fs.rmSync(path.join(filesOf('wc'), 'late.bin'), { force: true }); quota.invalidateUsageCache(); }
   });
 
+  it('a listing over a usage cache older than its age walks the files alone: the whole measurement, which reads the store, is not run and its cache is left as it was (round 2)', async (t) => {
+    quota.invalidateUsageCache();
+    await quota.measureUsage(0);
+    const cached = quota.peekUsage();
+    assert.ok(cached, 'the quota\'s walk left no cache to age');
+    // The clock is read through `Date.now`: move it past the listing's age, so the cache is stale to the listing and the case does not wait.
+    const real = Date.now();
+    t.mock.method(Date, 'now', () => real + quota.LISTING_USAGE_MAX_AGE_MS + 1_000);
+    try {
+      const listed = await usage.measureSpaceUsage(SPACES);
+      for (const s of SPACES) assert.equal(Math.round(listed.get(s).usageGiB * GiB), serialBytes(filesOf(s)), `${s}: the listing over a stale cache is not the tree's bytes`);
+      const after = quota.peekUsage();
+      // The whole measurement (files, chunks and the store's `dbStats`) replaces the cache; a files-only walk does not. A cache that
+      // was replaced reads as young again.
+      assert.ok(after && after.ageMs >= quota.LISTING_USAGE_MAX_AGE_MS, `the listing re-ran the whole measurement (the store read included): the usage cache is ${after?.ageMs} ms old, was stale`);
+    } finally { t.mock.reset(); quota.invalidateUsageCache(); }
+  });
+
   it('a directory listing answers every entry with its size, reading the sizes with several in flight', async () => {
     const { value, most } = await mostInFlight('open', () => files.listDir('wl', 'big'));
     const expected = fs.readdirSync(path.join(filesOf('wl'), 'big'), { withFileTypes: true })

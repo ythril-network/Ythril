@@ -350,6 +350,22 @@ describe('the contradiction tools answer as the routes do (Q-1042)', { skip }, (
       assert.equal(res.body.written.closed, false);
     });
 
+    it('a part-way failure that is a 500 keeps `written` too: the refusal carries the body as REST sends it (round 2)', async () => {
+      const { MongoWriteConcernError } = await import('mongodb');
+      await seed();
+      for (const m of ASYNC_MUTATORS) {
+        faults.fail(m, `${S}_facts`, new MongoWriteConcernError({ writeConcernError: { code: 100, codeName: 'UnsatisfiableWriteConcern', errmsg: 'cannot satisfy w' } }), { times: 1 });
+      }
+      let res;
+      try {
+        res = await call(tools.resolve, { id: ID, resolution: 'superseded', winner: 'a' }, { rights: BOTH() });
+      } finally {
+        faults.clear();
+      }
+      assert.deepEqual({ status: res.status, retryable: res.body?.retryable, written: res.body?.written }, { status: 500, retryable: false, written: { edge: true, markedRecord: false, closed: false } },
+        `the 500 lost its body: ${JSON.stringify(res)}`);
+    });
+
     it('the act throws is thrown on by the tool, never caught into a text', async () => {
       await seed();
       for (const m of ASYNC_MUTATORS) faults.fail(m, `${S}_contradiction_candidates`, new StoreTimeout(`the write to ${S}_contradiction_candidates`), { times: 1 });

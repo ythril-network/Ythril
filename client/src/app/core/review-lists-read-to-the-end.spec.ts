@@ -31,6 +31,26 @@ describe('the review lists are read to the end (Q-127)', () => {
     expect(got).toEqual(['a', 'b', 'c']);
   });
 
+  it('duplicates: a page the server says is capped (no nextSkip) ends the walk, and the list says it was capped', () => {
+    let got: { ids: string[]; capped: boolean | undefined } = { ids: [], capped: undefined };
+    TestBed.inject(DuplicatesApi).listDuplicates('open').subscribe(r => { got = { ids: r.duplicates.map(d => d.id), capped: r.capped }; });
+    http.expectOne(r => r.url.startsWith('/api/duplicates') && !r.url.includes('skip='))
+      .flush({ duplicates: [{ id: 'a' }], truncated: true, nextSkip: 10_000, total: 10_400 });
+    http.expectOne(r => r.url.startsWith('/api/duplicates') && r.url.includes('skip=10000'))
+      .flush({ duplicates: [{ id: 'b' }], truncated: true, capped: true, total: 10_400 });
+    expect(got).toEqual({ ids: ['a', 'b'], capped: true });
+  });
+
+  it('contradictions: a page the server says is capped (no nextSkip) ends the walk, and the list says it was capped', () => {
+    let got: { ids: string[]; capped: boolean | undefined } = { ids: [], capped: undefined };
+    TestBed.inject(ContradictionsApi).listContradictions('open').subscribe(r => { got = { ids: r.contradictions.map(c => c.id), capped: r.capped }; });
+    http.expectOne(r => r.url.startsWith('/api/contradictions') && !r.url.includes('skip='))
+      .flush({ contradictions: [{ id: 'x' }], nliConfigured: true, truncated: true, nextSkip: 10_000, total: 10_400 });
+    http.expectOne(r => r.url.startsWith('/api/contradictions') && r.url.includes('skip=10000'))
+      .flush({ contradictions: [{ id: 'y' }], nliConfigured: true, truncated: true, capped: true, total: 10_400 });
+    expect(got).toEqual({ ids: ['x', 'y'], capped: true });
+  });
+
   it('contradictions: every page is fetched and joined, and nliConfigured is kept', () => {
     let got: { ids: string[]; nli: boolean | undefined } = { ids: [], nli: undefined };
     TestBed.inject(ContradictionsApi).listContradictions('open', 'work')
