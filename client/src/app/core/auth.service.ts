@@ -2,6 +2,7 @@ import { Injectable, signal, computed } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
+import { readStored } from './guarded-storage';
 
 const TOKEN_KEY = 'ythril_token';
 const OIDC_ISSUER_KEY = 'oidc_issuer_url';
@@ -51,8 +52,10 @@ export interface AuthState {
 export class AuthService {
   private http = inject(HttpClient);
 
+  // Guarded: this read runs when the first request or the auth guard constructs the service, at start-up. With site data
+  // blocked the raw getter threw and the app never started; blocked storage reads as no stored session.
   private readonly _token = signal<string | null>(
-    localStorage.getItem(TOKEN_KEY),
+    readStored('local', TOKEN_KEY),
   );
 
   readonly token = this._token.asReadonly();
@@ -68,7 +71,7 @@ export class AuthService {
   constructor() {
     // On page load, resume the silent-refresh schedule if an OIDC session was
     // active (identified by the presence of the OIDC issuer key in localStorage).
-    if (this._token() && localStorage.getItem(OIDC_ISSUER_KEY)) {
+    if (this._token() && readStored('local', OIDC_ISSUER_KEY)) {
       this.scheduleOidcSilentRefresh();
     }
   }
