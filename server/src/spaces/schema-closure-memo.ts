@@ -17,7 +17,16 @@
 import { labelReadings, type LabelReadings } from '@ythril-network/schema/internal';
 import { LruMap } from '../util/lru-map.js';
 import { reservedEdgeNames } from './reserved-edge-names.js';
-import type { MetaForWrite } from './schema-stamp.js';
+
+/**
+ * What the memo reads of a write's `MetaForWrite` (`schema-stamp.ts`): its edge types and its stamp's fingerprint. Named structurally and
+ * never imported, so this leaf stays out of the import cycle `schema-stamp.ts` sits in when the edge planner imports it (Q-767;
+ * check-i-architecture-dependency-direction).
+ */
+export interface ReadingsSource {
+  readonly meta?: { readonly typeSchemas?: { readonly edge?: Parameters<typeof labelReadings>[0] } } | undefined;
+  readonly stamp: { readonly fp: string };
+}
 
 /** Schema versions whose readings are kept, least recently read dropped first: the bound the space-shape cache keeps (`space-shape.ts`). */
 const LABEL_READINGS_VERSIONS = 256;
@@ -25,7 +34,7 @@ const memo = new LruMap<string, LabelReadings>(LABEL_READINGS_VERSIONS);
 let builds = 0;
 
 /** The label readings of the schema `write` validates with, computed once per schema version (its fingerprint). */
-export function labelReadingsFor(write: MetaForWrite): LabelReadings {
+export function labelReadingsFor(write: ReadingsSource): LabelReadings {
   const key = write.stamp.fp;
   const held = memo.get(key);
   if (held) return held;
