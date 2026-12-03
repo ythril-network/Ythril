@@ -1,6 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { DOCUMENT } from '@angular/common';
+import { HostMessagesService } from './host-messages.service';
 
 /**
  * ThemeService — handles external theming for Ythril.
@@ -15,20 +16,19 @@ import { DOCUMENT } from '@angular/common';
  *    send `{ type: 'ythril:theme', tokens: { '--color-primary': '#f00', … } }`
  *    and Ythril applies the tokens immediately via `setProperty()`.
  *
- *    Same-origin senders are always trusted. A CROSS-origin embedder (the actual
- *    portal-embedding use case) is trusted only when the operator has explicitly
- *    listed its origin in `embedding.allowedOrigins` server-side — the same list
- *    that lets it iframe Ythril at all (CSP `frame-ancestors`). Absent that opt-in,
- *    cross-origin theme messages are ignored, because restyling the UI of a page you
+ *    The window listener and who it trusts are HostMessagesService's (F-47): same-origin
+ *    senders, and a CROSS-origin embedder (the actual portal-embedding use case) only
+ *    when the operator has explicitly listed its origin in `embedding.allowedOrigins`
+ *    server-side — the same list that lets it iframe Ythril at all (CSP
+ *    `frame-ancestors`). This service hands that list over when `/api/theme` answers;
+ *    until then only same-origin is heard (fail-closed). Restyling the UI of a page you
  *    do not control is a spoofing primitive.
  */
 @Injectable({ providedIn: 'root' })
 export class ThemeService {
   private http = inject(HttpClient);
   private doc = inject(DOCUMENT);
-
-  /** Origins the operator opted into (from /api/theme). Empty = same-origin only. */
-  private allowedOrigins: string[] = [];
+  private hostMessages = inject(HostMessagesService);
 
   /** Call once at app startup (via APP_INITIALIZER). */
   init(): Promise<void> {
@@ -43,7 +43,7 @@ export class ThemeService {
       this.http.get<{ cssUrl: string | null; allowedOrigins?: string[] }>('/api/theme').subscribe({
         next: ({ cssUrl, allowedOrigins }) => {
           clearTimeout(timer);
-          this.allowedOrigins = Array.isArray(allowedOrigins) ? allowedOrigins : [];
+          this.hostMessages.setAllowedOrigins(Array.isArray(allowedOrigins) ? allowedOrigins : []);
           if (cssUrl) {
             this.injectExternalStylesheet(cssUrl);
           }
@@ -52,10 +52,8 @@ export class ThemeService {
         error: () => { clearTimeout(timer); done(); }, // non-fatal — theme is optional
       });
 
-      // 2. Listen for runtime postMessage theme tokens
-      this.doc.defaultView?.addEventListener('message', (event: MessageEvent) => {
-        this.handleThemeMessage(event);
-      });
+      // 2. Hear runtime postMessage theme tokens from a trusted host
+      this.hostMessages.on('ythril:theme', (data) => this.applyThemeTokens(data));
     });
   }
 
@@ -84,20 +82,8 @@ export class ThemeService {
     this.doc.head.appendChild(link);
   }
 
-  private handleThemeMessage(event: MessageEvent): void {
-    // Accept theme messages from our own origin, or from an origin the operator
-    // explicitly allowlisted for embedding. Anything else is dropped: letting an
-    // arbitrary cross-origin page restyle the UI is a phishing/spoofing primitive.
-    // Note the allowlist arrives from /api/theme; until it does, only same-origin is
-    // trusted (fail-closed), and an embedder can simply re-post after the SPA loads.
-    const win = this.doc.defaultView;
-    const selfOrigin = win?.location?.origin;
-    const trusted = event.origin === selfOrigin || this.allowedOrigins.includes(event.origin);
-    if (!trusted) return;
-
-    const data = event.data;
-    if (!data || typeof data !== 'object') return;
-    if (data['type'] !== 'ythril:theme') return;
+  /** A trusted `ythril:theme` message (HostMessagesService checked the sender and the type). */
+  private applyThemeTokens(data: Record<string, unknown>): void {
     const tokens = data['tokens'];
     if (!tokens || typeof tokens !== 'object') return;
 
