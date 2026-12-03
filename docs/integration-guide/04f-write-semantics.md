@@ -425,6 +425,17 @@ its ends swapped, their `fromKind`/`toKind` swapped with them, and its id the on
 in either spelling, lands on that one edge. A label declared `symmetric` (`marriedTo`) works the same way backwards: once
 `Mia marriedTo Bob` is stored, a write of `Bob marriedTo Mia` lands on it; the first write's direction is the one kept.
 
+A relationship can already be stored under another spelling than the one you write: a row saved as `Fluffy ownedBy Mia` before `owns` declared its
+inverse is **kept as stored**, and a write of `Mia owns Fluffy` (or of `Fluffy ownedBy Mia`) lands on that row instead of storing a second edge. The
+same holds for a relabel (`409 edge_identity_taken` when the relationship it would become is already stored, in any spelling), a merge (the
+survivor's edge and the absorbed one are one relationship, so the absorbed one is dropped), and a SPARQL Update or an RDF import (a statement in
+either spelling is the stored edge). A functional label counts such a legacy row against its declared subject.
+
+Two writers racing the two directions of a symmetric label on one instance (`save_edge Mia marriedTo Bob` and `Bob marriedTo Mia` at the same
+moment) store one edge: the instance holds the pair under a local guard, and the loser is re-planned onto the winner. Two *different instances*
+writing the two directions at the same moment, before either has synced, each store one, so after syncing the two peers hold both directions;
+the guard is local to an instance and is never replicated. Delete the extra one.
+
 This holds on every door that creates an edge: `POST /edges` and MCP `save_edge`, the `edges` of a bulk write and of
 its items, the inline `edges` of an entity, fact or chrono write, RDF import and SPARQL update. Nothing is refused for
 the inverse name, in any `validationMode`. The rules are those of the declared edge: `owns`'s `endpoints` judge
