@@ -64,6 +64,49 @@ describe('the views migration banner (Q-531)', () => {
     expect(mount(['a']).el.querySelector('[role="status"]'), 'a different set stayed quiet').not.toBeNull();
   });
 
+  // Characterization (F-47): each storage case of the dismissal's read and write, pinned before both move onto a shared module.
+  it('a dismissal stored by an earlier visit for the same owed set keeps it hidden from the first render', () => {
+    localStorage.setItem('ythril.viewsMigrationBanner.dismissed', 'a,b|');
+    expect(mount(['b', 'a']).el.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it('a stored value it does not expect is a different set: the banner shows, and the value stays until a dismissal replaces it', () => {
+    localStorage.setItem('ythril.viewsMigrationBanner.dismissed', 'garbage');
+    const { fixture, el } = mount(['a']);
+    expect(el.querySelector('[role="status"]')).not.toBeNull();
+    expect(localStorage.getItem('ythril.viewsMigrationBanner.dismissed')).toBe('garbage');
+    el.querySelector<HTMLButtonElement>('button')!.click();
+    fixture.detectChanges();
+    expect(localStorage.getItem('ythril.viewsMigrationBanner.dismissed')).toBe('a|');
+  });
+
+  it('a store that throws on read only shows the banner, and a dismissal is still written', () => {
+    localStorage.setItem('ythril.viewsMigrationBanner.dismissed', 'a|');
+    const realGet = Storage.prototype.getItem;
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key: string) {
+      if (key === 'ythril.viewsMigrationBanner.dismissed') throw new Error('blocked');
+      return realGet.call(this, key);
+    });
+    const { fixture, el } = mount(['a']);
+    expect(el.querySelector('[role="status"]'), 'the stored dismissal could not be read').not.toBeNull();
+    localStorage.removeItem('ythril.viewsMigrationBanner.dismissed');
+    el.querySelector<HTMLButtonElement>('button')!.click();
+    fixture.detectChanges();
+    vi.restoreAllMocks();
+    expect(localStorage.getItem('ythril.viewsMigrationBanner.dismissed')).toBe('a|');
+  });
+
+  it('a store that throws on write only: dismiss() does not throw, hides the banner, and nothing is stored', () => {
+    const { fixture, el } = mount(['a']);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+    expect(() => (fixture.componentInstance as unknown as { dismiss(): void }).dismiss()).not.toThrow();
+    fixture.detectChanges();
+    expect(el.querySelector('[role="status"]')).toBeNull();
+    vi.restoreAllMocks();
+    expect(localStorage.getItem('ythril.viewsMigrationBanner.dismissed')).toBeNull();
+    expect(mount(['a']).el.querySelector('[role="status"]'), 'shown again on the next visit').not.toBeNull();
+  });
+
   it('shows and dismisses even when the browser storage throws', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
