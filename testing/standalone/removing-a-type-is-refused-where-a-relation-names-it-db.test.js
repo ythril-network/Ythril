@@ -55,7 +55,8 @@ describe('removing a type a relation names', { skip }, () => {
   const restDelete = async (space, type) => {
     const { code, body } = await callRoute(spacesRouter, 'delete', '/:id/meta/typeSchemas/:knowledgeType/:typeName',
       { params: { id: space, knowledgeType: 'entity', typeName: type }, authToken: { ...AUTH, id: `type-delete-${++tokens}` } });
-    return { status: code, text: JSON.stringify(body ?? null) };
+    // The sentence as the body says it, never its JSON spelling (which escapes the quotes the sentence holds).
+    return { status: code, text: typeof body?.error === 'string' ? body.error : JSON.stringify(body ?? null) };
   };
   const mcpReplace = async (space, entity) => {
     const out = await spacesTools.schema_updateTool.handle({

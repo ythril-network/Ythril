@@ -140,6 +140,15 @@ describe('the allowlist: a fixed definition is no type of the space\'s own', () 
   });
 });
 
+describe('the fixed definitions are part of every RDF space\'s fingerprint, so their words are pinned (slice 1 review S2)', () => {
+  it('a change to a fixed definition, a description included, moves the fingerprint of every space with RDF on: ship it deliberately', () => {
+    assert.deepEqual(JSON.parse(JSON.stringify(schema.RDF_FIXED_DEFINITIONS)), {
+      sameAs: { description: 'owl:sameAs: the two records describe one thing. Fixed while RDF is on; read symmetric and transitive.', symmetric: true, transitive: true },
+      differentFrom: { description: 'owl:differentFrom: the two records describe different things. Fixed while RDF is on; read symmetric.', symmetric: true },
+    });
+  });
+});
+
 describe('the label readings follow the switch', () => {
   it('sameAs reads symmetric and transitive in a space with RDF on, and as nothing declared in one with RDF off', () => {
     const on = memo.labelReadingsFor(stamp.readMetaForWrite(SPACE));

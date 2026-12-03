@@ -208,8 +208,13 @@ const RELATION_BY_PREDICATE: ReadonlyMap<string, string> = new Map(Object.entrie
 function readRelation(ctx: ReadContext, draft: TypeDraft, stmt: Stmt, field: string): void {
   const other = objectIri(stmt);
   const read = other === null ? undefined : readTerm(ctx, other);
+  // A target the export gave an address of its own (the type's `iri`) is no derived name, but it is a class this same file declares, of the
+  // same kind, under the name the file gives it (slice 1 review F6): the relation is to that type.
+  const declared = read?.how === 'foreign' && other !== null ? ctx.drafts.get(other) : undefined;
   if (read?.how === 'derived' && read.kind === draft.kind && read.type !== null && read.prop === undefined) {
     draft.claim(`${field}.${read.type}`, read.type, stmt, 'declared');
+  } else if (declared !== undefined && !declared.broken && declared.kind === draft.kind && declared.name !== undefined) {
+    draft.claim(`${field}.${declared.name}`, declared.name, stmt, 'declared');
   } else {
     ctx.ledger.name(stmt, 'no-field', 'a type relation is read only to a class of the same kind under the space\'s own vocabulary: any other term names no type a schema holds');
   }

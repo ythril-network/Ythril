@@ -22,7 +22,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { Config, SpaceConfig, SpaceMeta } from '../config/types.js';
 import { getConfig, saveConfig } from '../config/loader.js';
-import { effectiveMeta, replicatedMetaOf } from '../sync/replicated-meta.js';
+import { effectiveMeta, replicatedMetaOf, ownSwitchOf, type HeldSwitchState } from '../sync/replicated-meta.js';
+import { fixedEdgesHeldOf, refreshFixedEdges } from './rdf-layer-switch.js';
 import { PER_TYPE_META_FIELD } from './meta-fields.js';
 import { derivedFromStored, type ParsedSpaceMeta, type ParsedTypeSchema } from './body-schemas.js';
 import { updateSpace } from './spaces.js';
@@ -51,11 +52,13 @@ export function recomputeEffectiveMeta(spaceId: string, persist = false): boolea
   // Without the server's own counters: the version and history belong to `meta`, which `updateSpace` keeps.
   const setApart = !space.ownMeta;
   if (setApart) space.ownMeta = replicatedMetaOf(space.meta) as SpaceMeta;
-  const next = effectiveMeta(space.ownMeta!, layers);
+  // A layer's ask for the RDF switch is held to this instance's own state, the stored fixed edges among it (counted apart, `rdf-layer-switch.ts`).
+  const switchState = { fixedEdgesHeld: fixedEdgesHeldOf(spaceId) };
+  const next = effectiveMeta(space.ownMeta!, layers, switchState);
   // Q-748: a base adopted from a network (nothing was stored here) becomes this instance's own, so it outlives the layer: a member that
   // leaves keeps the base it took. One the own definitions already hold is never replaced (the settle kept it).
   if (next.rdf?.base && !space.ownMeta!.rdf?.base) { space.ownMeta = { ...space.ownMeta!, rdf: next.rdf }; persist = true; }
-  if (recordRdfConflicts(cfg, spaceId, next.rdf)) persist = true;
+  if (recordRdfConflicts(cfg, spaceId, next, switchState)) persist = true;
   if (isDeepStrictEqual(replicatedMetaOf(next), replicatedMetaOf(space.meta))) {
     if (setApart || persist) saveConfig(cfg);
     return false;
@@ -74,14 +77,16 @@ export function recomputeEffectiveMeta(spaceId: string, persist = false): boolea
  * Q-748: record, beside each network carrying `spaceId`, a base its layer offers that no held rebase round explains, and clear one that no
  * longer stands. @returns whether any network changed.
  */
-function recordRdfConflicts(cfg: Config, spaceId: string, held: SpaceMeta['rdf']): boolean {
+function recordRdfConflicts(cfg: Config, spaceId: string, effective: SpaceMeta, switchState: HeldSwitchState): boolean {
+  const held = effective.rdf;
   const epochs = heldRebaseEpochs(cfg, spaceId);
   let changed = false;
   for (const net of cfg.networks) {
     const layer = net.schemaLayers?.[spaceId];
     // A network that sends no layer (a voted one) records its conflicts from what its peers serve (`takeServedRdfBases`); not this walk's.
     if (layer === undefined) continue;
-    const conflict = layerRdfConflict(held, layer, { networkId: net.id, heldRebaseEpochs: epochs });
+    // The switch a layer asks is held to the state the recompute held it to (F3): the one reading, `ownSwitchOf`.
+    const conflict = layerRdfConflict(held, layer, { networkId: net.id, heldRebaseEpochs: epochs, ownSwitch: ownSwitchOf(effective, switchState) });
     // The layer's offer names no member; the members' own offers (a voted network's served bases) are left as they stand (review finding 8).
     if (recordRdfOffers(net, spaceId, held, undefined, conflict?.offered ?? [])) changed = true;
   }
@@ -110,15 +115,31 @@ export function storeNetworkLayer(networkId: string, spaceId: string, meta: Pars
   // A property the layer states without its mark keeps the mark this space runs on: a member before the mark strips it from what it serves and proposes.
   const held = getConfig().spaces.find(s => s.id === spaceId);
   meta = keepMarksOfLayer(meta, net.schemaLayers?.[spaceId] as Partial<SpaceMeta> | undefined, held?.ownMeta ?? held?.meta);
-  if (isDeepStrictEqual(net.schemaLayers?.[spaceId], meta)) return false;
+  if (isDeepStrictEqual(net.schemaLayers?.[spaceId], meta)) {
+    // An ask for the RDF switch this instance refused stands as an offer: counted again every cycle, so it applies once nothing blocks it.
+    recountRefusedSwitch(net.id, spaceId);
+    return false;
+  }
   (net.schemaLayers ??= {})[spaceId] = meta;
   // What the network sent is applied while an RDF import stands (second review F3): not a door's write, and a layer stored but not recomputed is
   // found equal on the next pull and never applied.
   const changed = applyingWhatTheNetworkDecided(() => recomputeEffectiveMeta(spaceId, true));
+  recountRefusedSwitch(net.id, spaceId);
   // The layer as received is a schema version of its own: kept privately under its fingerprint (`origin: 'layer'`), which is also the
   // fingerprint this space stamps with while it adds nothing to the layer (Q-735). Detached; the housekeeping cycle repairs a miss.
   keepLayerSnapshot(networkId, spaceId, meta);
   return changed;
+}
+
+/**
+ * Slice 1 review F3: when network `networkId`'s ask for the RDF switch stands as a recorded offer (this instance refused it), count the fixed
+ * edges again (detached) and recompute when the count is in: what blocked the ask may be gone, and the count is the one thing the synchronous
+ * recompute cannot ask. Nothing is counted for a layer whose ask this instance took or never made.
+ */
+function recountRefusedSwitch(networkId: string, spaceId: string): void {
+  const stands = getConfig().networks.find(n => n.id === networkId)?.rdfBaseConflicts?.[spaceId]?.offered
+    .some(o => o.enabled !== undefined && o.networkId === networkId);
+  if (stands) refreshFixedEdges(spaceId, () => { applyingWhatTheNetworkDecided(() => recomputeEffectiveMeta(spaceId)); });
 }
 
 /**

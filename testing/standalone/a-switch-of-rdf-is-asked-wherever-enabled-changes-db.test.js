@@ -160,8 +160,20 @@ describe('the RDF switch is held to its refusals on every path', { skip }, () =>
       assert.equal(offered('layer-on-free').length, 0);
     });
 
+    it('S5: an own switch-off that a layer outranks is shown as an own value the space does not run on (hidden), never silent', async () => {
+      const { ownAgainstEffective } = await import('../../server/dist/sync/replicated-meta.js');
+      const row = ownAgainstEffective({ rdf: OFF }, [{ networkId: 'net', meta: { rdf: OLD } }]).find(r => r.field === 'rdf');
+      assert.ok(row, 'the rdf place is not listed');
+      assert.equal(row.hidden, true);
+      assert.equal(row.winner, 'net');
+      assert.equal(row.effective.enabled, true);
+    });
+
     it('what blocked it is cleared and the layer is read again: it applies, and the offer is gone', async () => {
-      await inst.doors['put-schema']('layer-off-relations', { typeSchemas: { entity: { Animal: {}, Cat: {} } } });
+      // The space is in a network, where a schema edit is a vote: the declaration is taken out of its own definitions as a passed round would.
+      const own = space('layer-off-relations');
+      delete own.ownMeta.typeSchemas.entity.Cat.subTypeOf;
+      (await import('../../server/dist/spaces/effective-meta.js')).recomputeEffectiveMeta('layer-off-relations', true);
       await take('layer-off-relations', false);
       assert.equal(space('layer-off-relations').meta.rdf.enabled, false);
       assert.equal(offered('layer-off-relations').length, 0);

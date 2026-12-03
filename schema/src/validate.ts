@@ -19,7 +19,7 @@ import {
 import {
   labelDeclarationIssues, typeRelationIssues, typeClosure, relationPlace, RELATION_KINDS, type LabelDeclarationIssue, type TypeRelationIssue,
 } from './schema-closure.js';
-import { withRdfFixedDefinitions, RDF_FIXED_LABELS, RDF_TYPE_RELATION_FIELDS } from './rdf-fixed-definitions.js';
+import { withRdfFixedDefinitions, isFixedDefinition, RDF_FIXED_LABELS, RDF_TYPE_RELATION_FIELDS } from './rdf-fixed-definitions.js';
 import { typeRuleIssues, rulesIn, MAX_APPLICABLE_RULES } from './rules.js';
 import type { PropertySchema, TypeSchema } from './vocabulary.js';
 import { libraryEntryNameOf } from './library-ref-name.js';
@@ -173,6 +173,32 @@ function relationDeclarations(map: ResolvedMap): string[] {
     }
   }
   return out.sort();
+}
+
+/** A map as the space runs it: each `$ref` resolved from the installed library, which is read only when a type names one. */
+function resolvedOf(typeSchemas: TypeSchemaMap): ResolvedMap | undefined {
+  const named = typeof typeSchemas === 'object' && typeSchemas !== null
+    && Object.values(typeSchemas as Record<string, Record<string, unknown> | undefined>).some(defs => defs !== undefined && Object.values(defs)
+      .some(d => typeof d === 'object' && d !== null && typeof (d as { $ref?: unknown }).$ref === 'string'));
+  return resolvedMap(typeSchemas, named ? currentSchemaLibrary() : []);
+}
+
+/**
+ * The relation declarations (`kind:Type.field`, sorted) of a map as the space runs it: what switching RDF off would leave meaning nothing. The
+ * one list {@link rdfSwitchOffRefusal} names at a save door and a network's arriving switch is held to (slice 1 review F3).
+ */
+export function relationDeclarationsOf(typeSchemas: TypeSchemaMap): string[] {
+  const map = resolvedOf(typeSchemas);
+  return map === undefined ? [] : relationDeclarations(map);
+}
+
+/**
+ * The fixed labels (`sameAs`, `differentFrom`) a map defines of its own, as the space runs it: a definition that is not the fixed one, which
+ * switching RDF on would give a second meaning (the save doors refuse it in both orders).
+ */
+export function ownFixedLabelsOf(typeSchemas: TypeSchemaMap): string[] {
+  const edges = resolvedOf(typeSchemas)?.['edge'];
+  return RDF_FIXED_LABELS.filter(label => edges?.[label] !== undefined && !isFixedDefinition('edge', label, edges[label]));
 }
 
 /** The edge map of a resolved map as the space reads it: with the fixed definitions while RDF is on (Q-769). */

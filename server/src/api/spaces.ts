@@ -703,8 +703,17 @@ spacesRouter.delete('/:id/meta/typeSchemas/:knowledgeType/:typeName', globalRate
     return;
   }
 
+  // A removal removes a declaration, and with it the target of every relation that names the type: the schema it leaves is asked the save
+  // refusal as every other save is (Q-770, slice 1 review F4), before a round opens or the type goes.
+  const leftBehind = withoutType(existingMeta, kt, typeName).typeSchemas;
+  const removalRefusal = typeSchemasRefusal({}, { reserved: reservedEdgeNames(), after: leftBehind, before: existingMeta.typeSchemas, rdf: { before: rdfIsOn(existingMeta), after: rdfIsOn(existingMeta) } });
+  if (removalRefusal) {
+    res.status(422).json({ error: removalRefusal.message });
+    return;
+  }
+
   // Q-52: a networked space's schema is the network's to decide, as on PATCH — this answers 202 with the round.
-  const voted = await voteOnSchemaEditIfNetworked(id, withoutType(existingMeta, kt, typeName).typeSchemas, 'replace', req.authToken as WriteCaller);
+  const voted = await voteOnSchemaEditIfNetworked(id, leftBehind, 'replace', req.authToken as WriteCaller);
   if (voted) { res.status(voted.status).json(voted.body); return; }
   // Through the own definitions (F-39.2). A type a network layer defines comes back at the next recompute: a
   // replicated schema is additive, so only the network can take its own type away.

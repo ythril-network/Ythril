@@ -234,6 +234,9 @@ interface KindGraph {
   readonly parents: ReadonlyMap<string, readonly string[]>;
   readonly equivalents: ReadonlyMap<string, ReadonlySet<string>>;
   readonly onCycle: ReadonlySet<string>;
+  /** Each type's equivalence class (its smallest member), and the classes each class lies below (a link inside a class is none). */
+  readonly classes: ReadonlyMap<string, string>;
+  readonly classParents: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 function kindGraph(map: Defs, keep: (type: string, field: string) => boolean): KindGraph {
@@ -248,22 +251,54 @@ function kindGraph(map: Defs, keep: (type: string, field: string) => boolean): K
     if (keep(t, 'subTypeOf')) parents.set(t, relationOf(s, 'subTypeOf').filter(exists));
     if (keep(t, 'equivalentTo')) for (const e of relationOf(s, 'equivalentTo').filter(exists)) link(t, e);
   }
+  // A cycle is a cycle of the equivalence CLASSES (slice 1 review F5): types that are equivalent are one node, so `A below B below C` with `C`
+  // equivalent to `A` is a ring of two nodes, and was walked past. A type below its own equivalent is one node with a link to itself, redundant
+  // and no cycle, so a link inside a class is no link.
+  const classes = classIndex(map, equivalents);
+  const classParents = new Map<string, Set<string>>();
+  for (const [t, ps] of parents) {
+    const from = classes.get(t) ?? t;
+    for (const p of ps) {
+      const to = classes.get(p) ?? p;
+      if (to !== from) (classParents.get(from) ?? classParents.set(from, new Set()).get(from)!).add(to);
+    }
+  }
   const onCycle = new Set<string>();
-  for (const start of parents.keys()) if (reachedBy(parents, start).has(start)) onCycle.add(start);
-  return { map, parents, equivalents, onCycle };
+  for (const t of Object.keys(map)) if (reachedByClass(classParents, classes.get(t) ?? t).has(classes.get(t) ?? t)) onCycle.add(t);
+  return { map, parents, equivalents, onCycle, classes, classParents };
 }
 
-/** Every type the parent links lead to from `t`, the links of a cycle walked too (each type once). */
-function reachedBy(parents: ReadonlyMap<string, readonly string[]>, t: string): Set<string> {
+/** The name of each type's equivalence class (its smallest member), for the types the map holds. */
+function classIndex(map: Defs, equivalents: ReadonlyMap<string, ReadonlySet<string>>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const t of Object.keys(map)) {
+    if (out.has(t)) continue;
+    const members = new Set([t]);
+    const stack = [t];
+    while (stack.length > 0) for (const e of equivalents.get(stack.pop()!) ?? []) if (!members.has(e)) { members.add(e); stack.push(e); }
+    const name = sorted(members)[0]!;
+    for (const m of members) out.set(m, name);
+  }
+  return out;
+}
+
+/** Every class the parent links lead to from class `c`, the links of a cycle walked too (each class once). */
+function reachedByClass(classParents: ReadonlyMap<string, ReadonlySet<string>>, c: string): Set<string> {
   const out = new Set<string>();
-  const stack = [...(parents.get(t) ?? [])];
+  const stack = [...(classParents.get(c) ?? [])];
   while (stack.length > 0) {
     const n = stack.pop()!;
     if (out.has(n)) continue;
     out.add(n);
-    stack.push(...(parents.get(n) ?? []));
+    stack.push(...(classParents.get(n) ?? []));
   }
   return out;
+}
+
+/** Whether `a` and `b` are on one ring: each is reached by the other's class, or they are one class on a ring. */
+function onOneRing(g: KindGraph, a: string, b: string): boolean {
+  const ca = g.classes.get(a) ?? a, cb = g.classes.get(b) ?? b;
+  return ca === cb || (reachedByClass(g.classParents, ca).has(cb) && reachedByClass(g.classParents, cb).has(ca));
 }
 
 /** `t` and every type equivalent to it, transitively. */
@@ -380,7 +415,7 @@ export function typeRelationIssues(typeSchemas: Readonly<Record<string, unknown>
     const g = kindGraph(map, (type, field) => !flagged.has(relationPlace({ kind, type, field })));
     const where = (t: string): string => `${kind} ${q(t)}`;
     for (const t of sorted(g.onCycle)) {
-      const ring = sorted([...g.onCycle].filter(o => o !== t && reachedBy(g.parents, o).has(t) && reachedBy(g.parents, t).has(o)));
+      const ring = sorted([...g.onCycle].filter(o => o !== t && onOneRing(g, o, t)));
       issues.push({ kind, type: t, field: 'subTypeOf', reason: 'cycle', name: ring[0],
         message: `${where(t)} is on a subTypeOf cycle with ${quoteAll(ring)}: types that are each other's subtypes are one type, so declare equivalentTo instead` });
     }
@@ -441,7 +476,11 @@ function withoutRelations(
     };
     for (const issue of typeRelationIssues(maps, rdfEnabled)) {
       if (!admit(issue)) continue;
-      if ((RDF_TYPE_RELATION_FIELDS as readonly string[]).includes(issue.field)) { note(issue); continue; }
+      // A type on a ring through an equivalence may hold no `subTypeOf` itself (it is on the ring by its class): nothing of it to drop.
+      if ((RDF_TYPE_RELATION_FIELDS as readonly string[]).includes(issue.field)) {
+        if (relationOf(objectOf(maps[issue.kind])[issue.type], issue.field).length > 0) note(issue);
+        continue;
+      }
       for (const field of ['subTypeOf', 'equivalentTo']) {
         if (relationOf(objectOf(maps[issue.kind])[issue.type], field).length > 0) note({ kind: issue.kind, type: issue.type, field });
       }

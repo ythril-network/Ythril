@@ -14,7 +14,7 @@ export {
 } from './space-meta.js';
 export type { PeerMetaParse } from './space-meta.js';
 export {
-  typeSchemasRefusal, rdfSwitchOffRefusal, RDF_SWITCH_OFF_REFUSED,
+  typeSchemasRefusal, rdfSwitchOffRefusal, relationDeclarationsOf, ownFixedLabelsOf, RDF_SWITCH_OFF_REFUSED,
   type TypeSchemasRefusalOptions, type TypeSchemasRefusal, type RdfSwitch, type RdfSwitchOffCauses,
 } from './validate.js';
 export {
