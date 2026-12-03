@@ -96,8 +96,9 @@ describe('FileTreeStore.removeByPath', () => {
 
 /**
  * Characterization (F-47): the sidebar's remembered open/closed state, in every storage case, as it is before the read and the
- * write move onto a shared guarded-storage module. Unlike the other storage sites, this one has NO guard today: a store that
- * throws makes construction and `toggleSidebar` throw. Those cases are pinned as they are, and marked surprising.
+ * write move onto a shared guarded-storage module. Unlike the other storage sites, this one had NO guard: a store that threw
+ * made construction and `toggleSidebar` throw. Those two cases were pinned as surprising, and F-47 turned them into the
+ * default: nothing throws, the sidebar starts open, and a toggle that cannot be kept still applies.
  */
 describe('FileTreeStore sidebar storage, as it is before F-47', () => {
   const KEY = 'ythril.sidebar';
@@ -137,18 +138,21 @@ describe('FileTreeStore sidebar storage, as it is before F-47', () => {
     expect(listed).toEqual(['/']);
   });
 
-  it('SURPRISING: a store that throws on read makes construction throw (the read is unguarded)', () => {
+  // F-47 fixed the two cases pinned here as surprising throws: the read and the write now go through guarded storage.
+  it('a store that throws on read does not throw: the sidebar falls back to its default, open', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
-    expect(() => create()).toThrow('blocked');
+    let made: ReturnType<typeof create> | undefined;
+    expect(() => { made = create(); }).not.toThrow();
+    expect(made!.store.sidebarOpen()).toBe(true);
   });
 
-  it('SURPRISING: a store that throws on write makes toggleSidebar throw after the signal flipped, and skips the root load', () => {
+  it('a store that throws on write does not throw: toggleSidebar opens the sidebar and loads the root, keeping nothing', () => {
     localStorage.setItem(KEY, 'closed');
     const { store, listed } = create();
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
-    expect(() => store.toggleSidebar('work')).toThrow('quota');
-    expect(store.sidebarOpen(), 'the sidebar opened before the write threw').toBe(true);
-    expect(listed, 'the load after the write never ran').toEqual([]);
-    expect(localStorage.getItem(KEY)).toBe('closed');
+    expect(() => store.toggleSidebar('work')).not.toThrow();
+    expect(store.sidebarOpen()).toBe(true);
+    expect(listed, 'the load after the write runs').toEqual(['/']);
+    expect(localStorage.getItem(KEY), 'nothing was kept').toBe('closed');
   });
 });
