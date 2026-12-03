@@ -133,15 +133,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MCP:** the conflict queue is on MCP: `list_conflicts`, `get_conflict`, `resolve_conflict`, `bulk_resolve_conflicts`, `list_link_violations`, `delete_link_violation` and `clear_link_violations`, answering as their routes do.
 - **MCP:** the duplicate queue is on MCP: `list_duplicates`, `merge_duplicate`, `dismiss_duplicate` and `reopen_duplicate`, answering as their routes do; the scan stays on REST for now.
 - **MCP:** the contradiction queue is on MCP: `list_contradictions`, `scan_contradictions`, `resolve_contradiction`, `dismiss_contradiction` and `reopen_contradiction`, answering as their routes do.
+- **MCP:** `list_conflicts`, `list_link_violations` and the failures of `bulk_resolve_conflicts` hold to the 25 000-character answer budget: whole rows, `truncated`; a bulk answer says `failedTotal` and `failedTruncated`.
 - **Server:** a path under `/ld/` that is no address answers `404` with a problem body naming the export, instead of the web app.
 - **Testing:** `node scripts/test-failure-rates.mjs` prints each test's failures over the runs that ran it from the recorded runs, and exits 1 naming each test that failed on a commit that also passed; 2 when the records hold no result per test.
 - **Testing:** `node scripts/test-failure-rates.mjs --list never-failed,together` also prints the slowest tenth of the test files with no recorded failure and the tests that only ever failed together; 2 when the per-file times cannot be read.
 
 ### Changed
 
-- **Data quality:** the duplicate and contradiction lists answer `403` for a named `space` the token cannot read, as the conflict list does; contradiction summaries and a metadata conflict's current row show only with read on knowledge or files.
-- **Data quality:** a body the conflict, duplicate or contradiction routes refuse names its field first (`ids: ids must be a non-empty array`).
-- **Data quality:** the duplicate and contradiction lists refuse a `skip` above 10000 with `400`, as the link-violation list does; over MCP a `limit` above 500 is refused, not lowered.
+- **Data quality:** the duplicate and contradiction lists answer `403` for a named `space` the token cannot read; their summaries, a contradiction's `fields` and a metadata conflict's `current` and `losing` show only with read on knowledge or files.
+- **Data quality:** a body the review routes refuse names its field first (`ids: ids must be a non-empty array`); an id over 1024 characters is `400`, was `404`, and a `rename` over the peer path length is refused.
+- **Data quality:** the duplicate and contradiction lists refuse a `skip` above 10000 with `400`; a list that goes on past it ends at a page saying `capped: true`, with no `nextSkip`. Over MCP a `limit` above 500 is refused, not lowered.
 - **Conflicts:** `GET /api/conflicts` answers `total`, every unresolved conflict the caller reads, and takes `limit` from 0 to 2000; the conflicts badge shows that total, also past 2 000.
 - **Spaces:** the spaces list, a space's stats and a folder listing answer faster on large spaces; the list's file usage may be up to 30 s old.
 - **Import:** an upload to the space import, RDF import or schema-from-RDF door silent for a minute, or under 16 KiB/s over one, is refused `408`; its caller then gets `429` with `Retry-After` for a minute.
@@ -244,6 +245,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Spaces:** MCP `space_stats` answers `embedQueue` (`pending`, `processing`, `failed`: records not searchable yet) as REST stats does; the doors that count a space's records read one function and answer one number.
 - **Spaces:** `update_space` refused for a face width the space's stored descriptors rule out answers 409 and `Error: <sentence>` on MCP and `POST /api/update_space`, as `PATCH /api/spaces/:id` does.
 - **Spaces:** a refused rename leaves the space whole; of a create and a rename to one id, the second gets `409`.
+- **Spaces:** the spaces list no longer answers 200 over a failed store once its usage cache is stale; it walks the files alone.
+- **Data quality:** the link-violation list pages across spaces without dropping or repeating a row, and a contradiction dismissed in a space where its id is resolved reaches the space where it is open.
 - **Housekeeping:** a space set aside after a slow answer is checked again after its pause, even while it builds its positions; before, nothing checked it until a restart.
 - **Media:** a file whose run met an unavailable embedder waits without spending an attempt, and no file starts until a probe finds it back; counted by `ythril_media_jobs_handed_back_total` and `ythril_media_embedder_probes_total`.
 - **Media:** a file whose analysis becomes due at the moment the queue is looking is picked up at once. Before, a replaced or retried file could wait up to 30 seconds for the queue's next full look, and an embedding job the same way.

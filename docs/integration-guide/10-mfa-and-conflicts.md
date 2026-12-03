@@ -269,8 +269,8 @@ a refusal about one conflict is that conflict's failure, and the rest are resolv
 lacks `dataQuality:write` or `files:write` is that conflict's `{ id, error, status: 404 }`.
 
 `ids` holds at most **2 000** — the most the conflict list returns — and every entry must be a non-empty string.
-More, or anything else, is a `400` naming `ids`: each id is looked up across every space you can write, one at a
-time, so the count is the cost.
+More, or anything else, is a `400` naming `ids`: each id is looked up across every space where the token holds both
+`dataQuality: write` and `files: write`, one at a time, so the count is the cost.
 
 **Response** `200`:
 
