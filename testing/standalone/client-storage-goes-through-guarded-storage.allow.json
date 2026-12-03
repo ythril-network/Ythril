@@ -1,6 +1,5 @@
 {
   "entries": [
-    { "file": "client/src/app/core/auth.service.ts", "reason": "The sign-in state (tokens, PKCE verifier, return path) is read and written on many paths whose failure handling is its own; moving it onto guarded storage is a change to sign-in, outside F-47. Only its start-up reads (the stored token and the OIDC issuer key, read when the first request or the auth guard constructs it) are guarded, because those crashed the app's start with site data blocked.", "uses": 31, "reviewBy": "2027-06-03" },
     { "file": "client/src/app/core/stale-build-recovery.ts", "reason": "Its reload guard must tell a refusing storage from a working one (refusing means do nothing, or the page reloads for ever), which guarded storage deliberately hides; it guards its own reads and writes in a try, and reads the storage of the window its spec hands it.", "uses": 4, "reviewBy": "2027-06-03" }
   ]
 }
