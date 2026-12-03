@@ -7,7 +7,7 @@
  * redesign (purely presentational for this component) is a reviewable diff, not a silent behaviour change.
  */
 import { TestBed } from '@angular/core/testing';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { of } from 'rxjs';
 import { TranslocoService } from '@jsverse/transloco';
 import { getTranslocoModule } from '../../testing/transloco-testing';
@@ -15,6 +15,7 @@ import { PreferencesComponent } from './preferences.component';
 import { AuthApi } from '../../core/auth-api.service';
 import { DateFormatService } from '../../core/date-format.service';
 import { ActiveLanguage } from '../../core/active-language';
+import { HelpModeService } from '../../core/help-mode.service';
 
 function make() {
   TestBed.resetTestingModule();
@@ -91,5 +92,62 @@ describe('PreferencesComponent — language switch', () => {
     expect(el.querySelectorAll('.lang-btn').length).toBe(3);
     expect(el.querySelector('.section-label')).not.toBeNull();
     expect(el.querySelector('app-mfa')).not.toBeNull();
+  });
+});
+
+/**
+ * Help explanations (F-47): the reader's own choice whether the explanations behind the "?" buttons start open, kept in this
+ * browser. Three choices: Default (closed, unless the page Ythril is embedded in opens them), Start open, Start closed. Picking
+ * one sets the one preference every toggle reads; Default removes the reader's choice so the host's value applies again.
+ */
+describe('PreferencesComponent — help explanations', () => {
+  beforeEach(() => { TestBed.resetTestingModule(); localStorage.clear(); sessionStorage.clear(); });
+  afterEach(() => { TestBed.resetTestingModule(); localStorage.clear(); sessionStorage.clear(); });
+
+  const radios = (el: HTMLElement) => [...el.querySelectorAll<HTMLInputElement>('input[type=radio][name=help]')];
+
+  it('offers three radios, default, shown and hidden, each labelled through the translate pipe', () => {
+    const { fixture } = make();
+    fixture.detectChanges();
+    const rs = radios(fixture.nativeElement as HTMLElement);
+    expect(rs.map(r => r.value)).toEqual(['default', 'shown', 'hidden']);
+    // The spec's transloco echoes a missing key, so a label that went through the pipe reads as its key; a hard-coded one does not.
+    const labels = rs.map(r => r.closest('label')?.textContent?.trim() ?? '');
+    for (const l of labels) expect(l).toMatch(/^prefs\.help\.[\w.]+$/);
+    expect(new Set(labels).size, 'each choice has its own words').toBe(3);
+  });
+
+  it('with no choice stored, Default is checked; a stored choice is checked', () => {
+    let { fixture } = make();
+    fixture.detectChanges();
+    expect(radios(fixture.nativeElement).map(r => r.checked)).toEqual([true, false, false]);
+    localStorage.setItem('ythril.help', 'hidden');
+    ({ fixture } = make());
+    fixture.detectChanges();
+    expect(radios(fixture.nativeElement).map(r => r.checked)).toEqual([false, false, true]);
+  });
+
+  it('picking Start open opens every toggle and keeps the choice; picking Default removes it', () => {
+    const { fixture } = make();
+    fixture.detectChanges();
+    const help = TestBed.inject(HelpModeService);
+    const [def, shown, hidden] = radios(fixture.nativeElement);
+    expect(help.openByDefault()).toBe(false);
+
+    shown!.click();
+    fixture.detectChanges();
+    expect(help.openByDefault()).toBe(true);
+    expect(help.preference()).toBe('shown');
+    expect(localStorage.getItem('ythril.help')).toBe('shown');
+
+    hidden!.click();
+    fixture.detectChanges();
+    expect(help.openByDefault()).toBe(false);
+    expect(localStorage.getItem('ythril.help')).toBe('hidden');
+
+    def!.click();
+    fixture.detectChanges();
+    expect(help.preference()).toBeNull();
+    expect(localStorage.getItem('ythril.help')).toBeNull();
   });
 });
