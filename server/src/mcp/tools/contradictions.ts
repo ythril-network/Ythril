@@ -45,7 +45,7 @@ export const list_contradictionsTool: ToolHandler = {
     + '(a model\'s opinion, with its `confidence`). The two summaries and `fields` (the two records\' values) are the records\' content, shown only where the token may read knowledge in the pair\'s space. '
     + 'Lists every space the token may read the queue of (`dataQuality: read`), or the one `space` names; a space the token may not read the queue of is refused (403). '
     + `\`status\` narrows to ${STATUSES.map(s => `'${s}'`).join(', ')} (default 'open'), highest confidence first. The answer carries the page's \`total\`, \`skip\`, \`limit\` `
-    + 'and `nliConfigured`: whether a model judges at all (an empty list says nothing about pairs a missing model never judged). When more remain the answer carries `nextSkip`; a list longer than the skip cap says `capped: true` at its last reachable page and has no `nextSkip` (narrow with `space` or `status` to see the rest). Same parameters and answers as `GET /api/contradictions`.',
+    + 'and `nliConfigured`: whether a model judges at all (an empty list says nothing about pairs a missing model never judged). When more remain the answer carries `nextSkip`; a list longer than the skip cap says `capped: true` at its last reachable page and has no `nextSkip` (narrow the list with `space` or `status`). Same parameters and answers as `GET /api/contradictions`.',
   mutating: false,
   inputSchema: (s: ToolSchemas) => ({
     type: 'object',

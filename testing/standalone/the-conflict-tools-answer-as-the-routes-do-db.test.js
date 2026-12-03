@@ -363,7 +363,7 @@ describe('the conflict tools answer what the routes answer, from the same acts (
       const at = (n) => new Date(Date.UTC(2026, 9, 1) + n * 1000).toISOString();
       const inA = Array.from({ length: 2100 }, (_, i) => violation(S, `va-${String(i).padStart(4, '0')}`, at(100_000 + i)));
       const inB = Array.from({ length: 50 }, (_, i) => violation(T, `vb-${String(i).padStart(4, '0')}`, at(i)));
-      for (let from = 0; from < inA.length; from += 1000) await acts.door.coll(S, 'link_violations').insertMany(inA.slice(from, from + 1000));
+      for (let batch = 0; batch * 1000 < inA.length; batch++) await acts.door.coll(S, 'link_violations').insertMany(inA.slice(batch * 1000, (batch + 1) * 1000));
       await acts.door.coll(T, 'link_violations').insertMany(inB);
       const newestFirst = [...inA, ...inB].sort((x, y) => y.detectedAt.localeCompare(x.detectedAt)).map(v => v._id);
       const pages = [];

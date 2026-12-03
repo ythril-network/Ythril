@@ -167,7 +167,7 @@ export const list_link_violationsTool: ToolHandler = {
   name: 'list_link_violations',
   description: 'List the link violations of every space you may read the data-quality queue of, newest first: documents a sync delivered that break strict linkage, each '
     + '`{ _id, spaceId, docId, docType, field, reason, peerInstanceId, detectedAt }`. The answer is `{ violations, returned, truncated }`; `truncated` says there are more '
-    + 'than this page holds: read on with `skip` (past the `returned` rows you have). The page holds as many whole rows as fit the answer budget, so it can be shorter than the REST page. The text names the first rows; `structuredContent` carries the page.',
+    + 'than this page holds: read on with `skip` (past the `returned` rows you have). The page holds as many whole rows as fit the answer budget, so it can be shorter than the route's page. The text names the first rows; `structuredContent` carries the page.',
   mutating: false,
   inputSchema: (_s: ToolSchemas) => ({
     type: 'object',

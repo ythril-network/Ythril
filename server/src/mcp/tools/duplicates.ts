@@ -43,7 +43,7 @@ export const list_duplicatesTool: ToolHandler = {
     + 'carries a negation the other lacks (a reason to read the pair, never a verdict), and `contradiction` says whether the contradiction queue has judged the same pair '
     + '(`checked: false` with a reason when nobody has: not the same as "checked, no disagreement"). `aSummary`, `bSummary` and `negationAsymmetry` are the records\' text and a cue read off it: they are shown only where you may read knowledge in the pair\'s space. `status` selects `open` (the default), `dismissed` or `all`. '
     + 'Highest score first. The page is `limit` rows (100 by default, 500 at most; more is refused) from `skip`, and the answer carries `total`, `truncated` and, '
-    + 'when more remain, `nextSkip`; a list longer than the skip cap says `capped: true` at its last reachable page and has no `nextSkip` (narrow with `space` or `status` to see the rest). '
+    + 'when more remain, `nextSkip`; a list longer than the skip cap says `capped: true` at its last reachable page and has no `nextSkip` (narrow the list with `space` or `status`). '
     + 'A named `space` you may not read the queue of is refused (403).',
   mutating: false,
   inputSchema: (s: ToolSchemas) => ({
