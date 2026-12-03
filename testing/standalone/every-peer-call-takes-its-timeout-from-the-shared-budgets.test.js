@@ -22,6 +22,9 @@
  *   a budget whose name does not say it is one;
  * - `timeoutMs: <number>` and `timeoutMs = <number>` (and `deadlineMs`): a literal budget handed to a door, or a door's literal default.
  *
+ * A second rule is about what `peer-timeouts.ts` says of itself: a budget it documents as "the default budget" is defined as
+ * `PEER_TIMEOUT_MS`, never as a number that happens to equal it today.
+ *
  * `peer-timeouts.ts` is the one place such a declaration belongs, and it is outside the scope by construction (it imports nothing).
  *
  * Run: node --test testing/standalone/every-peer-call-takes-its-timeout-from-the-shared-budgets.test.js
@@ -87,6 +90,16 @@ function peerCallingFiles() {
   return [...new Set([PEER_FETCH, ...direct, ...viaDirect])].filter(f => f !== BUDGETS).sort();
 }
 
+/** The budgets `peer-timeouts.ts` documents as "the default budget" yet defines as anything but `PEER_TIMEOUT_MS` (which is the default itself). */
+function defaultBudgetsNotDefinedAsTheDefault(src) {
+  const out = [];
+  for (const m of src.matchAll(/\/\*\*((?:(?!\*\/)[\s\S])*)\*\/\s*export const (\w+)\s*=\s*([^;]+);/g)) {
+    const [, doc, name, value] = m;
+    if (name !== 'PEER_TIMEOUT_MS' && /default budget/i.test(doc) && value.trim() !== 'PEER_TIMEOUT_MS') out.push(`${name} = ${value.trim()}`);
+  }
+  return out;
+}
+
 describe('every peer call takes its timeout from the shared budgets (Q-318)', () => {
   const scope = peerCallingFiles();
 
@@ -129,5 +142,12 @@ describe('every peer call takes its timeout from the shared budgets (Q-318)', ()
     assert.ok(literalBudgets(plantedDefault).some(x => x.what.includes('"CAP_MS" passed as a timeout')), 'a _MS number a deadlineMs defaults to is refused');
     const named = 'const CAP_MS = SHARED_MS;\nconst s = AbortSignal.timeout(CAP_MS);\n';
     assert.deepEqual(literalBudgets(named), [], 'a _MS name bound to another name is not a number');
+  });
+
+  it('a budget documented as the default budget is defined as PEER_TIMEOUT_MS, not as a number equal to it', () => {
+    assert.deepEqual(defaultBudgetsNotDefinedAsTheDefault(read(BUDGETS)), [], `${BUDGETS}: define these as PEER_TIMEOUT_MS`);
+    const copy = '/** Redeeming an invite key: given the control plane\'s default budget. */\nexport const COPY_TIMEOUT_MS = 30_000;\n';
+    assert.deepEqual(defaultBudgetsNotDefinedAsTheDefault(copy), ['COPY_TIMEOUT_MS = 30_000'], 'a copy of the default as a number is found');
+    assert.deepEqual(defaultBudgetsNotDefinedAsTheDefault(copy.replace('30_000', 'PEER_TIMEOUT_MS')), [], 'the default defined by name is not');
   });
 });

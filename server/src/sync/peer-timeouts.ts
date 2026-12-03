@@ -54,7 +54,7 @@ export const SCHEMA_SNAPSHOT_TIMEOUT_MS = 2 * 60_000;
 export const JOIN_HANDSHAKE_TIMEOUT_MS = 15_000;
 
 /** Redeeming an invite key at the publisher: one POST, given the control plane's default budget. */
-export const INVITE_REDEEM_TIMEOUT_MS = 30_000;
+export const INVITE_REDEEM_TIMEOUT_MS = PEER_TIMEOUT_MS;
 
 /** The time a joiner gives all of its schema fetches from the inviting member together (`sync/join-layers.ts`); what it cuts off the first sync cycle takes. */
 export const JOIN_LAYERS_DEADLINE_MS = 15_000;
