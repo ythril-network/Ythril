@@ -53,6 +53,50 @@ describe('start-up with site storage blocked', () => {
     expect(() => TestBed.inject(AuthService)).not.toThrow();
   });
 
+  it('a token sign-in keeps the token for the tab, and sign-out does not throw, when both storages throw', () => {
+    vi.spyOn(window, 'localStorage', 'get').mockImplementation(blocked);
+    vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(blocked);
+    configure();
+    const auth = TestBed.inject(AuthService);
+    expect(() => auth.login('ythril_abc')).not.toThrow();
+    expect(auth.isAuthenticated()).toBe(true);
+    expect(auth.token()).toBe('ythril_abc');
+    expect(() => auth.logout()).not.toThrow();
+    expect(auth.isAuthenticated()).toBe(false);
+  });
+
+  it('an OIDC sign-in keeps the token for the tab, and sign-out does not throw, when both storages throw', async () => {
+    vi.spyOn(window, 'localStorage', 'get').mockImplementation(blocked);
+    vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(blocked);
+    configure();
+    const auth = TestBed.inject(AuthService);
+    expect(() => auth.loginOidc('opaque', 'https://idp.example', 'cid', ['openid'], 'idt')).not.toThrow();
+    expect(auth.token()).toBe('opaque');
+    expect(() => auth.loginOidc('opaque2', 'https://idp.example', 'cid', ['openid'])).not.toThrow();
+    // No stored issuer: a plain redirect to sign-in, no IdP call.
+    expect(await auth.logoutOidc()).toBe(false);
+    expect(auth.isAuthenticated()).toBe(false);
+  });
+
+  it('the OIDC callback with no kept round trip fails as a normal failed sign-in (an Error), not a storage exception', async () => {
+    vi.spyOn(window, 'localStorage', 'get').mockImplementation(blocked);
+    vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(blocked);
+    configure();
+    const auth = TestBed.inject(AuthService);
+    await expect(auth.exchangeOidcCode('code', 'state')).rejects.toThrow(/OIDC state mismatch/);
+  });
+
+  it('the OIDC redirect starts, with nothing kept, when the session storage refuses', async () => {
+    vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(blocked);
+    configure();
+    const auth = TestBed.inject(AuthService);
+    const http = TestBed.inject(HttpTestingController);
+    const started = auth.startOidcLogin({ enabled: true, issuerUrl: 'https://idp.example', clientId: 'cid' });
+    http.expectOne('https://idp.example/.well-known/openid-configuration').flush({ authorization_endpoint: 'about:blank#idp' });
+    // Past the storage writes the code reaches the redirect, which jsdom may refuse or ignore; only a storage exception matters.
+    await started.catch((e: unknown) => { expect(String(e)).not.toMatch(/insecure|denied|SecurityError/); });
+  });
+
   it('a working storage still gives the stored token', () => {
     localStorage.setItem('ythril_token', 'ythril_abc');
     configure();

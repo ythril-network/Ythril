@@ -2,7 +2,7 @@ import { Injectable, signal, computed } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
-import { readStored } from './guarded-storage';
+import { readStored, removeStored, writeStored } from './guarded-storage';
 
 const TOKEN_KEY = 'ythril_token';
 const OIDC_ISSUER_KEY = 'oidc_issuer_url';
@@ -52,8 +52,8 @@ export interface AuthState {
 export class AuthService {
   private http = inject(HttpClient);
 
-  // Guarded: this read runs when the first request or the auth guard constructs the service, at start-up. With site data
-  // blocked the raw getter threw and the app never started; blocked storage reads as no stored session.
+  // Every storage access in this file goes through guarded-storage: with site data blocked the raw getter threw (the app never
+  // started, and a token sign-in failed). Blocked storage reads as no stored session, and a sign-in is kept in memory for the tab.
   private readonly _token = signal<string | null>(
     readStored('local', TOKEN_KEY),
   );
@@ -78,7 +78,7 @@ export class AuthService {
 
   /** Store token in localStorage and memory */
   login(token: string): void {
-    localStorage.setItem(TOKEN_KEY, token);
+    writeStored('local', TOKEN_KEY, token);
     this._token.set(token);
   }
 
@@ -91,14 +91,14 @@ export class AuthService {
    * end-session requests can supply an id_token_hint.
    */
   loginOidc(token: string, issuerUrl: string, clientId: string, scopes: string[], idToken?: string): void {
-    localStorage.setItem(OIDC_ISSUER_KEY, issuerUrl);
-    localStorage.setItem(OIDC_CLIENT_ID_KEY, clientId);
-    localStorage.setItem(OIDC_SCOPES_KEY, scopes.join(' '));
+    writeStored('local', OIDC_ISSUER_KEY, issuerUrl);
+    writeStored('local', OIDC_CLIENT_ID_KEY, clientId);
+    writeStored('local', OIDC_SCOPES_KEY, scopes.join(' '));
     // Always set or clear the id_token key to avoid stale hints from a previous session.
     if (idToken) {
-      localStorage.setItem(OIDC_ID_TOKEN_KEY, idToken);
+      writeStored('local', OIDC_ID_TOKEN_KEY, idToken);
     } else {
-      localStorage.removeItem(OIDC_ID_TOKEN_KEY);
+      removeStored('local', OIDC_ID_TOKEN_KEY);
     }
     this.login(token);
     this.scheduleOidcSilentRefresh();
@@ -113,11 +113,11 @@ export class AuthService {
     }
     // Wipe all localStorage auth keys unconditionally — covers both PAT and
     // OIDC sessions so no cached credential can outlive a sign-out.
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(OIDC_ISSUER_KEY);
-    localStorage.removeItem(OIDC_CLIENT_ID_KEY);
-    localStorage.removeItem(OIDC_SCOPES_KEY);
-    localStorage.removeItem(OIDC_ID_TOKEN_KEY);
+    removeStored('local', TOKEN_KEY);
+    removeStored('local', OIDC_ISSUER_KEY);
+    removeStored('local', OIDC_CLIENT_ID_KEY);
+    removeStored('local', OIDC_SCOPES_KEY);
+    removeStored('local', OIDC_ID_TOKEN_KEY);
     this._token.set(null);
     // Reset the enforcement cache so that a re-login is evaluated fresh.
     this._oidcEnforcementPromise = null;
@@ -135,8 +135,8 @@ export class AuthService {
    * redirect to /login.
    */
   async logoutOidc(): Promise<boolean> {
-    const issuerUrl = localStorage.getItem(OIDC_ISSUER_KEY);
-    const idToken = localStorage.getItem(OIDC_ID_TOKEN_KEY);
+    const issuerUrl = readStored('local', OIDC_ISSUER_KEY);
+    const idToken = readStored('local', OIDC_ID_TOKEN_KEY);
 
     // Clear local auth state immediately — regardless of what the IdP does.
     this.logout();
@@ -265,9 +265,9 @@ export class AuthService {
    * auth interceptor will redirect the user to the login page.
    */
   private async silentRefresh(): Promise<void> {
-    const issuerUrl = localStorage.getItem(OIDC_ISSUER_KEY);
-    const clientId = localStorage.getItem(OIDC_CLIENT_ID_KEY);
-    const scopesStr = localStorage.getItem(OIDC_SCOPES_KEY);
+    const issuerUrl = readStored('local', OIDC_ISSUER_KEY);
+    const clientId = readStored('local', OIDC_CLIENT_ID_KEY);
+    const scopesStr = readStored('local', OIDC_SCOPES_KEY);
 
     if (!issuerUrl || !clientId || !scopesStr) return;
 
@@ -428,11 +428,11 @@ export class AuthService {
       .replace(/=/g, '');
 
     // Persist PKCE state for the callback
-    sessionStorage.setItem('oidc_state', state);
-    sessionStorage.setItem('oidc_code_verifier', codeVerifier);
-    sessionStorage.setItem('oidc_token_endpoint_hint', info.issuerUrl);
-    sessionStorage.setItem('oidc_client_id', info.clientId);
-    sessionStorage.setItem('oidc_scopes', (info.scopes ?? ['openid', 'profile', 'email']).join(' '));
+    writeStored('session', 'oidc_state', state);
+    writeStored('session', 'oidc_code_verifier', codeVerifier);
+    writeStored('session', 'oidc_token_endpoint_hint', info.issuerUrl);
+    writeStored('session', 'oidc_client_id', info.clientId);
+    writeStored('session', 'oidc_scopes', (info.scopes ?? ['openid', 'profile', 'email']).join(' '));
 
     const redirectUri = `${location.origin}/oidc-callback`;
     const scopes = (info.scopes ?? ['openid', 'profile', 'email']).join(' ');
@@ -463,18 +463,18 @@ export class AuthService {
     code: string,
     returnedState: string,
   ): Promise<{ accessToken: string; issuerUrl: string; clientId: string; scopes: string[]; idToken?: string }> {
-    const storedState = sessionStorage.getItem('oidc_state');
-    const codeVerifier = sessionStorage.getItem('oidc_code_verifier');
-    const issuerUrl = sessionStorage.getItem('oidc_token_endpoint_hint');
-    const clientId = sessionStorage.getItem('oidc_client_id');
-    const scopesStr = sessionStorage.getItem('oidc_scopes');
+    const storedState = readStored('session', 'oidc_state');
+    const codeVerifier = readStored('session', 'oidc_code_verifier');
+    const issuerUrl = readStored('session', 'oidc_token_endpoint_hint');
+    const clientId = readStored('session', 'oidc_client_id');
+    const scopesStr = readStored('session', 'oidc_scopes');
 
     // Clear PKCE state immediately regardless of outcome
-    sessionStorage.removeItem('oidc_state');
-    sessionStorage.removeItem('oidc_code_verifier');
-    sessionStorage.removeItem('oidc_token_endpoint_hint');
-    sessionStorage.removeItem('oidc_client_id');
-    sessionStorage.removeItem('oidc_scopes');
+    removeStored('session', 'oidc_state');
+    removeStored('session', 'oidc_code_verifier');
+    removeStored('session', 'oidc_token_endpoint_hint');
+    removeStored('session', 'oidc_client_id');
+    removeStored('session', 'oidc_scopes');
 
     if (returnedState !== storedState) {
       throw new Error('OIDC state mismatch — possible CSRF attack');
