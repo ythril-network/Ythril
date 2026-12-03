@@ -55,7 +55,7 @@ import { LIVE_FILE_ROW } from './live-file-row.js';
 import { fileKeyOf } from './sandbox.js';
 import { isMachineMadeSource } from './derived-fields.js';
 import { peerSafeFetch } from '../sync/peer-fetch.js';
-import { FETCH_TIMEOUT_MS } from '../sync/peer-timeouts.js';
+import { FETCH_TIMEOUT_MS, FILE_STAMP_REPORT_DEADLINE_MS } from '../sync/peer-timeouts.js';
 import { pagePositionRuns } from '../sync/position-run-pager.js';
 import { PeerPagesBySeq } from '../util/errors.js';
 import { syncBasePath } from '../sync/file-agreement.js';
@@ -71,9 +71,6 @@ import { RequestRefusal } from '../util/errors.js';
  * minutes, rule out nearly every real stamp. One constant, no per-space override.
  */
 export const CLOCK_TOLERANCE_MS = 120_000;
-
-/** The whole run's budget across every peer and page; an `AbortSignal` over every request carries it, below any HTTP timeout. */
-export const FILE_STAMP_REPORT_DEADLINE_MS = 60_000;
 
 /** The most requests one peer's feed walk makes in one run; rows not reached by then are "not checked". */
 export const MAX_FEED_PAGES_PER_PEER = 50;

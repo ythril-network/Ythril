@@ -15,14 +15,12 @@
 import { log, peerList, peerText } from '../util/log.js';
 import { fetchNetworkLayer } from './space-meta-pull.js';
 import { shutdownBoundSignal } from './held-answer.js';
-import { FETCH_TIMEOUT_MS } from './peer-timeouts.js';
+import { FETCH_TIMEOUT_MS, JOIN_LAYERS_DEADLINE_MS } from './peer-timeouts.js';
 import { LAYER_REFUSAL_FIRST_MS, minutesOf } from './layer-refusals.js';
 
 /** How many distinct reasons the one refusal line names. */
 const MAX_REASONS_SAID = 3;
 
-/** The time the join gives all of its schema fetches together. */
-export const JOIN_LAYERS_DEADLINE_MS = 15_000;
 /** How many of them are in flight at once. */
 export const JOIN_LAYERS_CONCURRENCY = 4;
 
