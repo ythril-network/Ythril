@@ -2,6 +2,7 @@ import { Injectable, inject, signal } from '@angular/core';
 import { FilesApi } from '../../core/files-api.service';
 import { joinPath, parentPath } from './file-format';
 import { httpErrorReason } from '../../core/http-error';
+import { readStored, writeStored } from '../../core/guarded-storage';
 import type { TreeNode } from './file-tree.component';
 import type { FileEntry } from '../../core/api.types';
 
@@ -56,7 +57,7 @@ export class FileTreeStore {
    * Read at construction rather than in an effect: the template needs it on the first render, and an effect
    * would flash the tree open for one frame on a page whose owner had hidden it.
    */
-  readonly sidebarOpen = signal(localStorage.getItem(SIDEBAR_KEY) !== 'closed');
+  readonly sidebarOpen = signal(readStored('local', SIDEBAR_KEY) !== 'closed');
 
   /** Hand Angular a new array reference. The ONLY place this signal is written — see the class docblock. */
   private bump(): void {
@@ -286,7 +287,7 @@ export class FileTreeStore {
   toggleSidebar(spaceId: string): void {
     const open = !this.sidebarOpen();
     this.sidebarOpen.set(open);
-    localStorage.setItem(SIDEBAR_KEY, open ? 'open' : 'closed');
+    writeStored('local', SIDEBAR_KEY, open ? 'open' : 'closed');
     if (open && this.treeRoot().length === 0) this.loadRoot(spaceId);
   }
 }

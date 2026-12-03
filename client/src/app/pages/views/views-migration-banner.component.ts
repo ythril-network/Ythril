@@ -5,6 +5,7 @@ import { pageTranslator } from '../../core/page-translator';
 import { ViewsApi, type UnclaimedView, type ViewsMigrationReport } from '../../core/views-api.service';
 import { PhIconComponent } from '../../shared/ph-icon.component';
 import { PluralText } from '../../core/plural-text.service';
+import { readStored, writeStored } from '../../core/guarded-storage';
 
 const STORAGE_KEY = 'ythril.viewsMigrationBanner.dismissed';
 
@@ -81,10 +82,10 @@ export class ViewsMigrationBannerComponent {
   protected dismiss(): void {
     const key = this.owedKey();
     this.dismissedKey.set(key);
-    try { localStorage.setItem(STORAGE_KEY, key); } catch { /* shown again next time: acceptable */ }
+    writeStored('local', STORAGE_KEY, key); // not kept when blocked: shown again next time, which is acceptable
   }
 
   private readDismissed(): string {
-    try { return localStorage.getItem(STORAGE_KEY) ?? ''; } catch { return ''; }
+    return readStored('local', STORAGE_KEY) ?? '';
   }
 }

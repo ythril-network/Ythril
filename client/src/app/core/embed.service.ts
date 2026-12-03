@@ -1,4 +1,5 @@
 import { Injectable, signal } from '@angular/core';
+import { readTabQueryValue } from './tab-query-value';
 
 const TRUTHY = new Set(['1', 'true', 'yes']);
 const FALSY = new Set(['0', 'false', 'no']);
@@ -11,19 +12,14 @@ const STORAGE_KEY = 'ythril.embedded';
  * **The URL alone is not enough.** A sign-in inside the frame leaves for the identity provider and comes back to the
  * callback URL, a new document whose query is `code` and `state`, so the flag was gone after the first sign-in and
  * the full shell (topbar, Sign out) came back for the rest of that frame's life. Reported by the portal team,
- * 2026-09-26. So the flag is written to `sessionStorage` when the URL carries it and read from there when it does
- * not; an explicit `?embedded=0` clears it.
+ * 2026-09-26. So the flag is kept for the tab (`readTabQueryValue`, which owns the read-once, keep-per-tab steps);
+ * an explicit `?embedded=0` clears it, and a value it does not know leaves what the tab held.
  */
 function readEmbeddedFlag(): boolean {
-  let raw: string | null = null;
-  try { raw = new URLSearchParams(window.location.search).get('embedded'); } catch { /* malformed URL */ }
-  const store = (() => { try { return window.sessionStorage; } catch { return null; } })();
-  if (raw !== null) {
+  return readTabQueryValue('embedded', STORAGE_KEY, (raw) => {
     const v = raw.toLowerCase();
-    if (TRUTHY.has(v)) { try { store?.setItem(STORAGE_KEY, '1'); } catch { /* storage blocked */ } return true; }
-    if (FALSY.has(v)) { try { store?.removeItem(STORAGE_KEY); } catch { /* storage blocked */ } return false; }
-  }
-  try { return store?.getItem(STORAGE_KEY) === '1'; } catch { return false; }
+    return TRUTHY.has(v) ? { keep: '1' } : FALSY.has(v) ? 'clear' : null;
+  }) === '1';
 }
 
 /**

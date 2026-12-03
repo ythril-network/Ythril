@@ -8,27 +8,28 @@
  * template or a `computed` re-renders when either changes — no reload, no re-created component.
  *
  * Kept per BROWSER, in localStorage, beside the language (`'lang'`): this app has tokens, not user accounts, so there
- * is nowhere per-user on the server to keep it, and a display preference belongs with the display. Every storage
- * access is guarded — a private window or blocked site data answers the default, never an exception on the page.
+ * is nowhere per-user on the server to keep it, and a display preference belongs with the display. Storage goes
+ * through `guarded-storage.ts` — a private window or blocked site data answers the default, never an exception on the page.
  */
 import { Injectable, Pipe, PipeTransform, computed, inject, signal } from '@angular/core';
 import { ActiveLanguage } from './active-language';
+import { readStored, writeStored } from './guarded-storage';
 import {
-  DEFAULT_DATE_PREFERENCE, formatCalendarDate, formatInstant, formatRelativeTime, instantParts, isoOf, parsePreference,
+  formatCalendarDate, formatInstant, formatRelativeTime, instantParts, isoOf, parsePreference,
   resolveAutoLocale, type DateFormatOptions, type DatePreference, type InstantValue, type InstantVariant,
 } from './date-format';
 
 export const DATE_FORMAT_STORAGE_KEY = 'dateFormat';
 
-function readStored(): DatePreference {
-  try { return parsePreference(localStorage.getItem(DATE_FORMAT_STORAGE_KEY)); } catch { return { ...DEFAULT_DATE_PREFERENCE }; }
+function readPreference(): DatePreference {
+  return parsePreference(readStored('local', DATE_FORMAT_STORAGE_KEY));
 }
 
 @Injectable({ providedIn: 'root' })
 export class DateFormatService {
   private readonly active = inject(ActiveLanguage);
 
-  private readonly _preference = signal<DatePreference>(readStored());
+  private readonly _preference = signal<DatePreference>(readPreference());
   /** What the viewer chose: the format and whether times are local or UTC. */
   readonly preference = this._preference.asReadonly();
 
@@ -43,7 +44,7 @@ export class DateFormatService {
 
   setPreference(p: DatePreference): void {
     this._preference.set({ style: p.style, zone: p.zone });
-    try { localStorage.setItem(DATE_FORMAT_STORAGE_KEY, JSON.stringify(this._preference())); } catch { /* not kept: still applied */ }
+    writeStored('local', DATE_FORMAT_STORAGE_KEY, JSON.stringify(this._preference())); // not kept when blocked: still applied
   }
 
   format(value: InstantValue, variant: InstantVariant = 'datetime'): string {
