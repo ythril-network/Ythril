@@ -492,7 +492,7 @@ const CITED = [
     source: 'server/src/brain/embed-worker.ts',
     code: /const STALL_SWEEP_MS = ([0-9_]+);/,
     scale: 60_000,
-    doc: 'docs/userguide/02-brain.md',
+    doc: 'docs/userguide/02c-review.md',
     text: (v) => new RegExp(`stall check, which runs \\*\\*once ${v === 1 ? 'a minute' : `every ${counted(v, 'minute')}`}\\*\\*`),
   },
   {
@@ -500,7 +500,7 @@ const CITED = [
     source: 'server/src/brain/reindex.ts',
     code: /const WATCH_MS = ([0-9_]+);/,
     scale: 1000,
-    doc: 'docs/userguide/02-brain.md',
+    doc: 'docs/userguide/02c-review.md',
     text: (v) => new RegExp(`a watcher that looks every \\*\\*${v} seconds\\*\\*`),
   },
   {
@@ -524,7 +524,7 @@ const CITED = [
     source: 'server/src/brain/reindex.ts',
     code: /const SWEEP_LEASE_STALE_MS = ([0-9_]+);/,
     scale: 60_000,
-    doc: 'docs/userguide/02-brain.md',
+    doc: 'docs/userguide/02c-review.md',
     text: (v) => new RegExp(`taken over after \\*\\*${v === 1 ? 'a minute' : counted(v, 'minute')}\\*\\*`),
   },
   // The age at which a scan hold is WARNED (Q-697): a time and not a count of runs, quoted by the pages an integrator and an operator read.
@@ -532,7 +532,7 @@ const CITED = [
   ...[
     ['docs/integration-guide/14-duplicates-and-webhooks.md', (v) => `held for \\*\\*${v} hours\\*\\* or more`],
     ['docs/userguide/05-storage-data-and-audit.md', (v) => `held for \\*\\*${v} hours\\*\\* or more`],
-    ['docs/userguide/02-brain.md', (v) => `lasted ${v} hours`],
+    ['docs/userguide/02c-review.md', (v) => `lasted ${v} hours`],
   ].map(([doc, sentence]) => ({
     what: `how old a scan hold is before it is warned (${doc})`,
     source: 'server/src/brain/scan-cursor.ts',

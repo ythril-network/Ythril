@@ -78,7 +78,7 @@ describe('and every surface that offers `direction` says so', () => {
     [guidePartOwning('Graph-Augmented Recall'), /narrows stored edges only/i],
     ['docs/integration-guide/04b-graph-api.md', /narrows stored edges and never links/i],
     // The operator's own words — no jargon, and the one surface a UI user ever sees.
-    ['docs/userguide/02-brain.md', /not to the facts, timeline entries and files that merely MENTION/],
+    ['docs/userguide/02b-graph.md', /not to the facts, timeline entries and files that merely MENTION/],
   ];
 
   for (const [file, pattern] of SURFACES) {
