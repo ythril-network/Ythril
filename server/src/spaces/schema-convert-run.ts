@@ -638,6 +638,23 @@ export function schemaConvertPageSpec(spaceId: string, kind: KnowledgeType, type
   };
 }
 
+/**
+ * The records of type `type` of `kind` a run has not passed yet, as its status counts them: every copy that is not a fork and lies after `cursor`
+ * in `_id` order (all of them when the run is not inside this type), served by the same `(type field, _id)` index as the page.
+ *
+ * It is the page's own selection WITHOUT the condition on the fingerprint, and that is the point (Q-945). A page writes its records one at a
+ * time and stores its tally (the counts) with its cursor only after the last, so a count of "not at the fingerprint yet" falls with every record
+ * written while the stored tally does not rise until the page ends: done plus left read short between the two. The cursor and the counts are one
+ * write, so what lies after the cursor is exactly what the counts do not cover yet, and no write of the page in flight moves it.
+ */
+export function schemaConvertLeftSpec(spaceId: string, kind: KnowledgeType, type: string, cursor: SchemaConvertRunDoc['cursor']): { collection: string; filter: Record<string, unknown> } {
+  const after = cursor && cursor.kind === kind && cursor.type === type ? { _id: { $gt: cursor.afterId } } : {};
+  return {
+    collection: spaceCollection(spaceId, COLLECTION_SUFFIX[kind]),
+    filter: { ...(type === '*' ? {} : { [TYPE_FIELD[kind]]: type }), ...CHOSEN_VERSION_ROWS, ...after },
+  };
+}
+
 const COUNT_OF: Record<SchemaConvertOutcome['outcome'], keyof SchemaConvertCounts> = {
   stamped: 'stamped', rewritten: 'rewritten', unconverted: 'unconverted', moved: 'moved',
 };
@@ -795,7 +812,12 @@ export interface SchemaConvertStatusOptions {
 const countLeftInStore = (collection: string, filter: Record<string, unknown>, maxTimeMS: number): Promise<number> =>
   col(collection).countDocuments(asFilter<Record<string, unknown>>(filter), { maxTimeMS });
 
-/** The run of `spaceId` as the status doors answer it, or `null` when the space never had one. Writes nothing. */
+/**
+ * The run of `spaceId` as the status doors answer it, or `null` when the space never had one. Writes nothing.
+ *
+ * `counts` and `left` describe one state: the run document is read once, and what is left is what lies after ITS cursor ({@link schemaConvertLeftSpec}),
+ * which the run writes in the same update as the counts (Q-945).
+ */
 export async function schemaConvertStatus(spaceId: string, opts: SchemaConvertStatusOptions = {}): Promise<SchemaConvertStatus | null> {
   const run = await readRun(spaceId);
   if (!run) return null;
@@ -809,8 +831,8 @@ export async function schemaConvertStatus(spaceId: string, opts: SchemaConvertSt
       for (const t of run.types.filter(x => !x.done)) {
         const remaining = deadline - Date.now();
         if (remaining <= 0) { left = null; break; }
-        const spec = schemaConvertPageSpec(spaceId, t.kind, t.type, run.toFp);
-        left = (left ?? 0) + await countLeft(spec.collection, spec.filter as Record<string, unknown>, remaining);
+        const spec = schemaConvertLeftSpec(spaceId, t.kind, t.type, run.cursor);
+        left = (left ?? 0) + await countLeft(spec.collection, spec.filter, remaining);
       }
     } catch (err) {
       if ((err as { code?: unknown } | null)?.code !== MAX_TIME_EXPIRED) throw err;   // MaxTimeMSExpired: the count did not finish in its bound
