@@ -74,6 +74,17 @@ describe('label readings are computed once per schema version', () => {
     assert.deepEqual(after.of('heldBy'), { stored: 'owns', flipped: true, symmetric: false, transitive: false });
   });
 
+  it('the schema summary agents read names an inverse label, and the edge-label allowlist admits it (U5)', async () => {
+    const { buildSchemaSummary, validateEdge } = await import('../../server/dist/spaces/schema-validation.js');
+    const { recordViewOf } = await import('../../server/dist/brain/record-view.js');
+    const meta = { typeSchemas: { edge: { owns: { inverseOf: 'ownerOf' }, knows: { symmetric: true } } } };
+    assert.match(buildSchemaSummary(meta), /owns \(inverse: ownerOf\)/);
+    assert.match(buildSchemaSummary(meta), /knows \(symmetric\)/);
+    const edge = (label) => recordViewOf('edge', { _id: 'e1', from: 'a', to: 'b', label });
+    assert.deepEqual(validateEdge(meta, edge('ownerOf')).filter(v => v.code === 'type_not_allowed'), [], 'the inverse name was refused as a label');
+    assert.equal(validateEdge(meta, edge('neither')).filter(v => v.code === 'type_not_allowed').length, 1, 'the allowlist admits a label nothing declares');
+  });
+
   it('a contradiction in the effective meta changes no reading: it is ignored and named', () => {
     const space = inst.loader.getConfig().spaces.find(s => s.id === SPACE);
     // What two layers that each pass alone can merge into: two labels claiming one inverse name.

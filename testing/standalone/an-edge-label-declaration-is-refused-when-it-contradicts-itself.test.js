@@ -166,7 +166,7 @@ describe('every schema save door refuses a contradicting declaration and stores 
     const before = inst.heldTypes(SPACE);
     const out = await callRoute(schemaLibraryRouter, 'post', '/groups/:group/apply',
       { params: { group: 'ownership' }, body: { spaceId: SPACE }, authToken: { rights: { instanceAdmin: true, perSpace: {} } } });
-    assert.equal(out.status, 422, JSON.stringify(out.body));
+    assert.equal(out.code, 422, JSON.stringify(out.body));
     assert.match(JSON.stringify(out.body), /owns.*ownedBy|ownedBy.*owns/);
     assert.deepEqual(inst.heldTypes(SPACE), before, 'the group apply stored the contradiction');
   });

@@ -26,7 +26,7 @@ import type { z } from 'zod';
 import { slugify } from './_shared.js';
 import { createSpace, type SpaceCreator } from './lifecycle.js';
 import {
-  CreateSpaceBody, TypeSchemasZ, libraryRefRefusal, parseSpaceMeta, stripServerOwnedSpace,
+  CreateSpaceBody, TypeSchemasZ, typeSchemasRefusal, parseSpaceMeta, stripServerOwnedSpace,
 } from './body-schemas.js';
 import { refuseRemovedDescription } from './spaces.js';
 import { schemaRoomRefusal, type SchemaRoomRefusal } from './schema-room.js';
@@ -35,7 +35,7 @@ import { getConfig } from '../config/loader.js';
 import type { TokenRights } from '../config/rights-shape.js';
 import { getPublicBaseUrl, publicBaseUrlIsFallback } from '../config/public-url.js';
 import { termClashes } from '../rdf/term-iri.js';
-import { inlineResolvableRefs } from './schema-validation.js';
+import { inlineResolvableRefs, reservedEdgeNames } from './schema-validation.js';
 import { retiredSpaceFieldError } from '../brain/retired-write-fields.js';
 import { ReservedSpaceIdError } from './unknown-space.js';
 import { refusalText } from '../brain/store-failure.js';
@@ -99,7 +99,8 @@ export async function planSpaceCreate(body: unknown, caller?: { rights?: TokenRi
   // lines below — because one mistyped ref leaves that type with no constraints at all while its schema looks
   // authored. The check must stay AHEAD of the create, or a rejected schema leaves a space behind.
   // A reference to an entry of another kind would carry fields that never apply (`Q-215`): refused too, by the same one refusal.
-  const refRefusal = libraryRefRefusal(requestMeta?.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined);
+  // Q-765: and the edge-label declarations of the new space's map, by the same one refusal.
+  const refRefusal = typeSchemasRefusal(requestMeta?.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined, { reserved: reservedEdgeNames() });
   if (refRefusal) return { ok: false, refusal: { status: 422, body: { error: refRefusal.message } } };
 
   // New user-created spaces default to a fully-strict schema posture (owner decision 2026-07-25):

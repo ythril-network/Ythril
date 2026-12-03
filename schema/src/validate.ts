@@ -16,6 +16,8 @@ import { withSchemaLibrary, currentSchemaLibrary, type SchemaLibraryEntryLike } 
 import {
   parseSpaceMeta, findBrokenLibraryRefs, brokenRefsError, findWrongKindLibraryRefs, wrongKindRefsError, type MetaParse, TypeSchemasZ,
 } from './space-meta.js';
+import { labelDeclarationIssues, type LabelDeclarationIssue } from './schema-closure.js';
+import { libraryEntryNameOf } from './library-ref-name.js';
 import type { z } from 'zod';
 
 /**
@@ -46,6 +48,64 @@ export function libraryRefRefusal(
   return null;
 }
 
+type TypeSchemaMap = z.infer<typeof TypeSchemasZ> | Readonly<Record<string, Readonly<Record<string, unknown>> | undefined>> | undefined;
+
+/** How {@link typeSchemasRefusal} reads. */
+export interface TypeSchemasRefusalOptions {
+  /** The library entries the `$ref`s are read against and resolved from; absent, the library a parse would read now. */
+  library?: readonly SchemaLibraryEntryLike[];
+  /** The edge labels the server writes itself: no inverse may name one. */
+  reserved?: ReadonlySet<string>;
+  /** The whole map as the write leaves it, when the write names only part of it (a merge, one type): the label declarations are judged on it. */
+  after?: TypeSchemaMap;
+  /** The map before the write: a contradiction it already held is not this write's (a library edit or two merged layers made it, U8). */
+  before?: TypeSchemaMap;
+}
+
+/** The edge map of `typeSchemas` with each `$ref` replaced by its library definition (a `$ref` to no entry declares nothing). */
+function resolvedEdges(typeSchemas: TypeSchemaMap, library: readonly SchemaLibraryEntryLike[]): Record<string, unknown> | undefined {
+  const edges = (typeSchemas as Readonly<Record<string, Readonly<Record<string, unknown>> | undefined>> | undefined)?.['edge'];
+  if (!edges) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [label, schema] of Object.entries(edges)) {
+    const ref = typeof schema === 'object' && schema !== null ? (schema as { $ref?: unknown }).$ref : undefined;
+    const name = libraryEntryNameOf(ref);
+    out[label] = name === undefined ? schema : (library.find(e => e.name === name)?.schema ?? {});
+  }
+  return out;
+}
+
+/**
+ * The label-declaration refusal (Q-765): the edge labels of `after` whose `inverseOf`, `symmetric` or `transitive` contradict, each `$ref`
+ * judged by its library definition, less any contradiction `before` already held. `{ message, failed }`, or `null`.
+ */
+function labelDeclarationRefusal(
+  after: TypeSchemaMap, before: TypeSchemaMap, library: readonly SchemaLibraryEntryLike[], reserved: ReadonlySet<string>,
+): { message: string; failed: string[] } | null {
+  const key = (i: LabelDeclarationIssue): string => `${i.label}\u0000${i.field}\u0000${i.reason}`;
+  const held = new Set(labelDeclarationIssues(resolvedEdges(before, library), reserved).map(key));
+  const issues = labelDeclarationIssues(resolvedEdges(after, library), reserved).filter(i => !held.has(key(i)));
+  if (issues.length === 0) return null;
+  const messages = [...new Set(issues.map(i => i.message))];
+  return { message: messages.join(' '), failed: [...new Set(issues.map(i => `edge:${i.label} — ${i.field}`))] };
+}
+
+/**
+ * The refusal every door that stores or dry-runs a type schema asks (Q-765): the `$ref` refusal ({@link libraryRefRefusal}) of what the
+ * write names, then the label-declaration refusal of the map the write leaves. One call, so a door cannot ask the first half and skip the
+ * second (`every-schema-save-door-asks-the-label-declaration-refusal.test.js`): the cross-label contradictions are not the strict body's to
+ * refuse, since a stored meta is parsed by that body, so a door that skips this stores one that nothing refuses later.
+ *
+ * `written` is what the write names (a whole map, a merge fragment, one type); `options.after` is the whole map it leaves, when that differs.
+ */
+export function typeSchemasRefusal(written: TypeSchemaMap, options: TypeSchemasRefusalOptions = {}): { message: string; failed: string[] } | null {
+  const refs = libraryRefRefusal(written, options.library);
+  if (refs) return refs;
+  const after = options.after ?? written;
+  if (!after) return null;
+  return labelDeclarationRefusal(after, options.before, options.library ?? currentSchemaLibrary(), options.reserved ?? new Set());
+}
+
 /** How {@link validateSpaceMeta} reads. */
 export interface ValidateSpaceMetaOptions {
   /**
@@ -71,7 +131,7 @@ export function validateSpaceMeta(meta: unknown, options: ValidateSpaceMetaOptio
   return withSchemaLibrary(library, () => {
     const parsed = parseSpaceMeta(meta, { tolerant: options.tolerant === true });
     if (!parsed.ok) return parsed;
-    const refusal = libraryRefRefusal(parsed.meta.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined, library);
+    const refusal = typeSchemasRefusal(parsed.meta.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined, { library });
     return refusal ? { ok: false, ...refusal } : parsed;
   });
 }

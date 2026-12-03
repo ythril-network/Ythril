@@ -61,8 +61,8 @@ import { boundedRows } from '../brain/write-validation.js';
 import {
   budgetCeilingZ, budgetFields, budgetMeter, carriagesFor, defaultBudgetChars, resolveBudget, type CeilingRefusal, type ResolvedBudget,
 } from '../brain/result-budget.js';
-import { parseSpaceMeta, readStoredMeta, libraryRefRefusal, type TypeSchemasZ } from './body-schemas.js';
-import { violationsOfRecord, resolveMetaRefs, endsNotResolved, type SchemaViolation } from './schema-validation.js';
+import { parseSpaceMeta, readStoredMeta, typeSchemasRefusal, type TypeSchemasZ } from './body-schemas.js';
+import { violationsOfRecord, resolveMetaRefs, endsNotResolved, reservedEdgeNames, type SchemaViolation } from './schema-validation.js';
 import { validateStoredEdges, STORED_EDGE_PROJECTION, type StoredEdge, type StaleGuard } from './validate-stored-edges.js';
 import {
   VALIDATE_AGAINST, currentJudge, stampJudge, type RecordJudge, type ValidateAgainst, type ValidateSkipped,
@@ -289,7 +289,9 @@ export async function beginSchemaValidate(input: {
     if (!proposed.ok) return { status: 400, error: proposed.message };
     // And the `$ref` refusal a save makes after its parse (Q-668, S6): a reference to an entry this instance's library lacks, or to one
     // of another kind, is refused here at 422 in the save's words — a dry run that passed what the save refuses would answer wrongly.
-    const refRefusal = libraryRefRefusal(proposed.meta.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined);
+    // Q-765: and the edge-label declarations, as the save judges them.
+    const refRefusal = typeSchemasRefusal(proposed.meta.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined,
+      { reserved: reservedEdgeNames(), before: space.meta?.typeSchemas });
     if (refRefusal) return { status: 422, error: refRefusal.message };
     meta = proposed.meta as SpaceMeta;
     // A check runs the proposed rules on the event loop, a sample off the heavy-call rail and the walk over thousands of records, so

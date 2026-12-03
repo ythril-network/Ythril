@@ -47,13 +47,14 @@ import { MAX_SPACE_IDS, MAX_CREATE_FOLDERS } from '../util/request-bounds.js';
 export {
   PropertySchemaZ, EndpointMemberZ, TypeSchemaZ, InlineTypeSchemaZ, collectionScopeIssues, TypeSchemasZ,
   SpaceMetaBody, SERVER_OWNED_META_FIELDS, stripServerOwnedMeta,
-  parseSpaceMeta, parseTypeSchema, parseInlineDefinition, LIBRARY_SCHEMA_KEYS, libraryDeletePathProblem, libraryRefRefusal,
+  parseSpaceMeta, parseTypeSchema, parseInlineDefinition, LIBRARY_SCHEMA_KEYS, libraryDeletePathProblem,
   type ParsedTypeSchema, type ParsedSpaceMeta, type MetaParse, type MetaParseOptions,
 } from '@ythril-network/schema';
 // The server-only reads (a peer's meta, a stored one, a subset of a parsed one) and the network's drop of unresolvable refs: the
-// package keeps them behind `./internal`, not in an app's API (Q-668). The `$ref` refusal itself is `libraryRefRefusal`, above.
+// package keeps them behind `./internal`, not in an app's API (Q-668). The save doors' refusal is `typeSchemasRefusal` (the `$ref` refusal
+// and the label-declaration refusal in one call, Q-765): the `$ref` half alone is not re-exported, so no door can ask it and skip the other.
 export {
-  withoutBrokenLibraryRefs, readPeerMeta, readStoredMeta, withTypeSchemas, derivedFromStored,
+  typeSchemasRefusal, withoutBrokenLibraryRefs, readPeerMeta, readStoredMeta, withTypeSchemas, derivedFromStored,
 } from '@ythril-network/schema/internal';
 
 /**

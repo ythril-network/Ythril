@@ -35,6 +35,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { SpaceMeta } from '../config/types.js';
 import { readPeerMeta, readStoredMeta, stripServerOwnedMeta } from '../spaces/body-schemas.js';
+import { reservedEdgeNames } from '../spaces/schema-validation.js';
 import { eachTypeDefinition, mergeMetaFields, mergeTypeDefinition, PER_TYPE_META_FIELD } from '../spaces/meta-fields.js';
 import { isPlainObject, ownValue } from '../util/plain-object.js';
 import { settleRdf } from '../spaces/rdf-settle.js';
@@ -79,8 +80,10 @@ export function mergeReplicatedMeta(
   incoming: unknown,
 ): { meta: SpaceMeta; changed: boolean; invalid?: string; unknownFields?: string[] } {
   const base: Obj = { ...(local ?? {}) };
-  const read = readPeerMeta(incoming);
+  const read = readPeerMeta(incoming, { reserved: reservedEdgeNames() });
   if (!read.ok) return { meta: base as SpaceMeta, changed: false, invalid: read.message };
+  // Q-765: an edge-label declaration that contradicts was left out before the parse (the field, not the type), and is named with the rest.
+  const leftOut = [...read.unknown, ...read.contradictory];
 
   const next = mergeMetaFields(base, { ...read.meta } as Obj, mergeTypesAdditively);
   // Q-748: a network's copy never moves this space's stored base; it is settled, never replaced.
@@ -89,7 +92,7 @@ export function mergeReplicatedMeta(
   return {
     meta: next as SpaceMeta,
     changed: !isDeepStrictEqual(comparable(next), comparable(base)),
-    ...(read.unknown.length > 0 ? { unknownFields: read.unknown } : {}),
+    ...(leftOut.length > 0 ? { unknownFields: leftOut } : {}),
   };
 }
 
