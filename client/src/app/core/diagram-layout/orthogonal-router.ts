@@ -87,7 +87,7 @@ const RESORT_ROUNDS = 12, ORDER_PASSES = 20;
 const WALK_SEED = 20261202, WALK_STEPS = 300;
 /** A step of the walk moves to a pattern whose port rows differ from the current one by at most this many cells in total. */
 const NEAR_L1 = 2;
-/** A join of a box to itself is a loop this many cells wide and tall, and a loop keeps this many cells of the gap's first track free. */
+/** A join of a box to itself is a loop this many cells wide and tall; the first track of the gap on its right is kept for it from the box's top down this many cells. */
 const LOOP_CELLS = 2, LOOP_ROWS = 4;
 
 const byKey = (p: { key: string }, q: { key: string }): number => (p.key < q.key ? -1 : p.key > q.key ? 1 : 0);
