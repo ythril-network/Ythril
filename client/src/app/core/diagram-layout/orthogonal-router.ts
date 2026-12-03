@@ -1,0 +1,628 @@
+/**
+ * The orthogonal router of the Data model tab: layout B's join router (the green-lit mockup's `router.js`) in typed form (D-96, Q-1048), and
+ * the step that routes the lines of a focus plane with it.
+ *
+ * ## What it answers
+ *
+ * Given boxes standing in columns and the joins between them, a route per join: a polyline of horizontal and vertical segments from a port on
+ * one box's face to a port on the other's. Each join takes the fewest corners its ports allow and, of those routes, the one that crosses the
+ * others least; the ports of a side are in the order of where their joins go; a join between boxes more than one column apart leaves its box
+ * from the top or bottom edge, through the corridor next to it, sized by how many joins want it.
+ *
+ * ## What it prevents
+ *
+ * A line that ends in empty space or runs at a slant: every end is computed from a port on a box face and every segment joins two points that
+ * share an x or a y, so the defect cannot be expressed. Nothing is random: the one walk over port patterns uses a fixed-seed generator and a
+ * fixed number of steps, so every load draws the same routes.
+ *
+ * ## Method (from router.js)
+ *
+ * Plan first, draw last: (1) ports by rule, each side taking the equal-step pattern with the fewest corners; (2) global routing, each join
+ * choosing the fewest-corner route that crosses least, in turn until none changes; (1b) the ports searched again on what the routes cross,
+ * then a fixed-seed walk that keeps the best state it saw; (3) detail routing per gap: the vertical segments ordered to cross least and put
+ * on tracks spread evenly across the gap.
+ */
+import type { FocusPlan } from './focus-plane';
+
+export interface RouteBox { readonly x: number; readonly y: number; readonly w: number; readonly h: number }
+export interface RouteEdge { readonly key: string; readonly src: string; readonly tgt: string }
+export interface RoutePoint { readonly x: number; readonly y: number }
+/** The side a join leaves `name` by toward `other`, for joins to the next column and within a column. */
+export type SideOf = (name: string, other: string) => 'L' | 'R';
+
+export interface RouteResult {
+  /** Per join key, its points from the source box to the target box. */
+  readonly paths: Map<string, RoutePoint[]>;
+  /** The tracks each gap between two columns used. */
+  readonly tracks: number[];
+  /** The far joins that want each top or bottom edge (`box|T` or `box|B`): the first turns its corridor must hold. */
+  readonly exitWant: Map<string, number>;
+}
+
+type Edge = 'L' | 'R' | 'T' | 'B';
+type Dir = 'L' | 'R';
+interface Opt { t: 's' | 'u' | 'z' | 'zz'; g?: number; g1?: number; g2?: number; yz?: number; ym?: number }
+interface VSeg { g: number; y0: number; y1: number; att: [number, Dir][]; x?: number }
+interface HSeg { y: number; g0: number; g1: number; c0: number; c1: number; ca: number; xs: number | undefined; lo: number; hi: number }
+interface CSeg { c: number; x: number; y0: number; y1: number }
+interface Geom { V: VSeg[]; H: HSeg[]; C: CSeg[]; len: number; corners: number }
+interface Pattern { idx: number[]; centred: boolean }
+interface SideGroup { key: string; ends: End[]; band: number[]; tb: boolean; edge: Edge; pats: Pattern[] }
+interface End { name: string; side: Edge; col: number; exit: boolean; cor: number[]; x: number | undefined; y: number; it: Item; other: End; sd: SideGroup }
+interface Item {
+  key: string; l: End; r: End; same: boolean; far: boolean; srcIsL: boolean; fc: Map<number, number>; Y: Set<number>;
+  opts: Opt[]; geoms: Geom[]; cur: number; allRows: boolean;
+}
+interface PlacedSeg { J: Item; v: VSeg; i: number; t: number }
+
+const byKey = (p: { key: string }, q: { key: string }): number => (p.key < q.key ? -1 : p.key > q.key ? 1 : 0);
+
+/** Drop the middle points that lie on a straight line between their neighbours. */
+function simplifyPts(p: RoutePoint[]): RoutePoint[] {
+  return p.filter((q, i) => i === 0 || i === p.length - 1 || !((p[i - 1].x === q.x && q.x === p[i + 1].x) || (p[i - 1].y === q.y && q.y === p[i + 1].y)));
+}
+
+/**
+ * Routes `edges` between `boxes` (name to rectangle; the boxes stand in columns: equal x means one column, all of one width) on a grid of
+ * `cell` px inside a drawing of `width` x `height`. `opts.quick` skips the port search and the walk. A join of a box to itself is drawn as a
+ * small loop on its right side.
+ */
+export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: readonly RouteEdge[], sideOf: SideOf, width: number, height: number, cell = 8, opts: { quick?: boolean } = {}): RouteResult {
+  const PICK_NEAR = 3, PICK_EDGE = 2, RUNS = 2;
+  const CELL = cell, INF = 1e9, SAME = 1000, SLACK = 3, quick = !!opts.quick;
+  const box = (n: string): RouteBox => { const b = boxes.get(n); if (!b) throw new Error(`routeOrthogonal: no box ${n}`); return b; };
+  const names = [...boxes.keys()];
+  const paths = new Map<string, RoutePoint[]>();
+  if (!names.length) return { paths, tracks: [], exitWant: new Map() };
+  const colXs = [...new Set(names.map((n) => box(n).x))].sort((a, b) => a - b);
+  const BW = box(names[0]).w;
+  const colOf = (n: string) => colXs.indexOf(box(n).x);
+  const colBoxes = colXs.map((x) => names.filter((n) => box(n).x === x).map((n) => box(n)));
+  // a row is free in a column when no box of the column covers it (a box blocks its rows from its top to its bottom, both included)
+  const clearIn = (c: number, y: number) => colBoxes[c].every((b) => y < b.y || y > b.y + b.h);
+  const clearCols = (y: number, c0: number, c1: number) => { for (let c = c0; c <= c1; c++) if (!clearIn(c, y)) return false; return true; };
+  const loopNames = new Set(edges.filter((e) => e.src === e.tgt).map((e) => e.src));
+  const bandOf = (name: string, side: Edge) => { const b = box(name), first = b.y + CELL * (1 + (side === 'R' && loopNames.has(name) ? 3 : 0)), list: number[] = []; for (let y = first; y <= b.y + b.h - CELL; y += CELL) list.push(y); return list; };
+  const bandX = (name: string) => { const b = box(name), list: number[] = []; for (let x = b.x + CELL; x <= b.x + b.w - CELL; x += CELL) list.push(x); return list; };
+  const sideX = (en: End) => { const b = box(en.name); return en.side === 'R' ? b.x + b.w : b.x; };
+  const lexLess = (p: number[], q: number[]) => { for (let i = 0; i < p.length; i++) if (p[i] !== q[i]) return p[i] < q[i]; return false; };
+  // the free corridor next to a top or bottom edge: the rows between the box and the nearest box of its column above (below) it, a cell clear of both
+  function corridorOf(name: string, edge: Edge): number[] {
+    const b = box(name), me = colBoxes[colOf(name)], rows: number[] = [];
+    if (edge === 'T') {
+      const lim = Math.max(0, ...me.filter((o) => o !== b && o.y + o.h <= b.y).map((o) => o.y + o.h)) + CELL;
+      for (let y = Math.max(lim, CELL); y <= b.y - CELL; y += CELL) rows.push(y);
+    } else {
+      const lim = Math.min(height, ...me.filter((o) => o !== b && o.y >= b.y + b.h).map((o) => o.y)) - CELL;
+      for (let y = b.y + b.h + CELL; y <= Math.min(lim, height - CELL); y += CELL) rows.push(y);
+    }
+    return rows;
+  }
+
+  // ---- the joins: l is the end in the lower column (its box: a top or bottom edge, or its right side), r the other one
+  const items: Item[] = [];
+  for (const e of edges) {
+    if (e.src === e.tgt) continue;
+    const mk = (name: string, other: string) => ({ name, side: sideOf(name, other) as Edge, col: colOf(name), exit: false, cor: [] as number[], x: undefined as number | undefined, y: 0 }) as End;
+    const A = mk(e.src, e.tgt), B = mk(e.tgt, e.src);
+    const [l, r] = A.col < B.col || (A.col === B.col && A.name <= B.name) ? [A, B] : [B, A];
+    const it: Item = { key: e.key, l, r, same: l.col === r.col, far: r.col - l.col >= 2, srcIsL: l === A, fc: new Map(), Y: new Set(), opts: [], geoms: [], cur: 0, allRows: false };
+    if (it.far) {
+      const S = box(l.name), T = box(r.name);
+      l.side = T.y + T.h / 2 <= S.y + S.h / 2 ? 'T' : 'B'; r.side = 'L';
+      l.exit = true; l.cor = corridorOf(l.name, l.side); l.x = S.x + S.w / 2;
+    }
+    l.it = r.it = it; l.other = r; r.other = l;
+    items.push(it);
+  }
+  items.sort(byKey);
+  // the fewest corners of a join leaving a top or bottom edge, to a port on the target's left side at height yt: 1 when the target row lies in
+  // the corridor and is free across the columns between; 3 when one vertical in some gap joins a corridor row to it; else 5
+  function farCorners(it: Item, yt: number): number {
+    let v = it.fc.get(yt);
+    if (v !== undefined) return v;
+    const a = it.l.col, b = it.r.col, cor = it.l.cor;
+    if (cor.includes(yt) && clearCols(yt, a + 1, b - 1)) v = 1;
+    else {
+      v = 5;
+      for (let g = a; g < b && v > 3; g++) if (clearCols(yt, g + 1, b - 1) && cor.some((y) => y !== yt && (g === a || clearCols(y, a + 1, g)))) v = 3;
+    }
+    it.fc.set(yt, v);
+    return v;
+  }
+  // A corridor holds one first turn per row; when more joins want it than it has rows, the ones that gain least from it leave their right side
+  const exitWant = new Map<string, number>();
+  for (const it of items) if (it.far) { const k = it.l.name + '|' + it.l.side; exitWant.set(k, (exitWant.get(k) ?? 0) + 1); }
+  {
+    const want = new Map<string, Item[]>();
+    for (const it of items) if (it.far) { const k = it.l.col + '|' + it.l.cor[0] + '|' + it.l.cor[it.l.cor.length - 1]; if (!want.has(k)) want.set(k, []); want.get(k)!.push(it); }
+    const T0 = (it: Item) => { const T = box(it.r.name); let m = 5; for (let y = T.y + CELL; y <= T.y + T.h - CELL; y += CELL) m = Math.min(m, farCorners(it, y)); return m; };
+    for (const list of want.values()) {
+      const cap = list[0].l.cor.length;
+      if (list.length <= cap) continue;
+      const give = list.map((x) => [T0(x), x] as const).sort((p, q) => q[0] - p[0] || (p[1].key < q[1].key ? -1 : 1)).slice(0, list.length - cap).map((x) => x[1]);
+      for (const it of give) { it.far = false; it.l.exit = false; it.l.side = sideOf(it.l.name, it.r.name); it.l.x = undefined; }
+    }
+  }
+
+  // ---- 1. ports
+  const sides = new Map<string, SideGroup>();
+  for (const it of items) for (const en of [it.l, it.r]) {
+    const k = en.name + '|' + en.side;
+    if (!sides.has(k)) sides.set(k, { key: k, ends: [], band: en.exit ? bandX(en.name) : bandOf(en.name, en.side), tb: en.exit, edge: en.side, pats: [] });
+    const sd = sides.get(k)!;
+    sd.ends.push(en); en.sd = sd;
+    if (en.exit) en.y = en.side === 'T' ? box(en.name).y : box(en.name).y + box(en.name).h;
+  }
+  const allSides = [...sides.values()].sort(byKey);
+  const sideList = allSides.filter((sd) => !sd.tb), exitList = allSides.filter((sd) => sd.tb);
+  // the patterns a side of n joins on K cells may take: indexes into its band, top to bottom
+  function patterns(n: number, K: number): Pattern[] {
+    if (n > K) { // every cell a port; first the extra joins sharing from the middle outwards, then every other way to share them out
+      const size = new Array<number>(K).fill(Math.floor(n / K)), mid = (K - 1) / 2;
+      const byMiddle = [...size.keys()].sort((p, q) => Math.abs(p - mid) - Math.abs(q - mid) || q - p);
+      for (let i = 0; i < n % K; i++) size[byMiddle[i]]++;
+      const toIdx = (sz: number[]): Pattern => { const idx: number[] = []; sz.forEach((s, c) => { for (let i = 0; i < s; i++) idx.push(c); }); return { idx, centred: true }; };
+      const out = [toIdx(size)], first = out[0].idx.join();
+      let count = 1;
+      for (let i = 1; i < K; i++) count = (count * (n - i)) / i; // compositions of n into K parts
+      if (count > 1500) return out;
+      const walk = (sz: number[], left: number): void => {
+        if (sz.length === K - 1) { const p = toIdx([...sz, left]); if (p.idx.join() !== first) out.push(p); return; }
+        for (let s = 1; s <= left - (K - 1 - sz.length); s++) walk([...sz, s], left - s);
+      };
+      walk([], n);
+      return out;
+    }
+    const out: Pattern[] = [], mid = (K - 1) / 2;
+    for (let st = 1; st === 1 || (n - 1) * st <= K - 1; st++) {
+      for (let s0 = 0; s0 + (n - 1) * st <= K - 1; s0++) out.push({ idx: Array.from({ length: n }, (_, i) => s0 + i * st), centred: Math.abs(s0 + ((n - 1) * st) / 2 - mid) <= 0.5 });
+      if (n === 1) break;
+    }
+    return out;
+  }
+  for (const sd of sideList) { sd.pats = patterns(sd.ends.length, sd.band.length); const m = sd.band[(sd.band.length - 1) >> 1]; for (const en of sd.ends) en.y = m; }
+  // the ports of a top or bottom edge: by the height of the port at the other end, an equal step of two cells (one when there are more than
+  // thirteen), centred about the middle of the edge; more joins than cells share, evenly
+  const farDist = (en: End) => Math.abs(colXs[en.other.col] - colXs[en.col]);
+  function placeExits(): boolean {
+    let changed = false;
+    for (const sd of exitList) {
+      const sign = sd.edge === 'T' ? 1 : -1, n = sd.ends.length, K = sd.band.length;
+      const ord = [...sd.ends].sort((p, q) => sign * (p.other.y - q.other.y) || farDist(q) - farDist(p) || (p.it.key < q.it.key ? -1 : 1));
+      const step = n === 1 ? 0 : Math.max(1, Math.min(2, Math.floor((K - 1) / (n - 1))));
+      const first = Math.floor((K - 1) / 2 - ((n - 1) * step) / 2);
+      ord.forEach((en, i) => {
+        const x = sd.band[n > K ? Math.min(K - 1, Math.floor((i * K) / n)) : first + i * step];
+        if (en.x !== x) { en.x = x; changed = true; }
+      });
+    }
+    return changed;
+  }
+  placeExits();
+  // the rows on which a join can be one straight line: in both bands, free in every column between
+  for (const it of items) {
+    it.Y = new Set();
+    if (it.same || it.far) continue;
+    const bl = new Set(it.l.sd.band);
+    for (const y of it.r.sd.band) if (bl.has(y) && clearCols(y, it.l.col + 1, it.r.col - 1)) it.Y.add(y);
+  }
+  // the fewest corners between two port rows, from the boxes alone
+  function mc(it: Item, ys: number, yt: number): number {
+    if (it.same) return 2;
+    if (it.far) return farCorners(it, yt);
+    const a = it.l.col, b = it.r.col;
+    if (ys === yt && clearCols(ys, a + 1, b - 1)) return 0;
+    for (let g = a; g < b; g++) if (clearCols(ys, a + 1, g) && clearCols(yt, g + 1, b - 1)) return 2;
+    return 4; // a free row above every box always joins the two gaps next to the ends
+  }
+  const orderOf = (sd: SideGroup) => [...sd.ends].sort((p, q) => p.other.y - q.other.y || farDist(p) - farDist(q) || (p.it.key < q.it.key ? -1 : 1));
+  // a side takes, of the patterns the rule allows, the one with the fewest corners (optimistic: a row both ends can share counts as straight)
+  function chooseSide(sd: SideGroup, optimistic: boolean): boolean {
+    const ord = orderOf(sd);
+    let best: Pattern | null = null, bk: number[] | null = null;
+    for (const pat of sd.pats) {
+      let co = 0, dev = 0;
+      const straight: number[] = [];
+      ord.forEach((en, i) => {
+        const y = sd.band[pat.idx[i]], it = en.it, oy = en.other.y;
+        let c = en === it.l ? mc(it, y, oy) : mc(it, oy, y);
+        if (c > 0 && optimistic && it.Y.has(y)) c = 0;
+        if (c === 0) straight.push(y);
+        co += c; dev += Math.abs(y - oy);
+      });
+      const centreY = (sd.band[pat.idx[0]] + sd.band[pat.idx[pat.idx.length - 1]]) / 2;
+      const mirror = pat.centred ? 0 : Math.min(...straight.map((s) => Math.abs(s - centreY)));
+      const k = [co, pat.centred ? 0 : 1, mirror, dev];
+      if (!bk || lexLess(k, bk)) { bk = k; best = pat; }
+    }
+    let changed = false;
+    if (best) { const b = best; ord.forEach((en, i) => { const y = sd.band[b.idx[i]]; if (en.y !== y) { en.y = y; changed = true; } }); }
+    return changed;
+  }
+  for (const optimistic of [true, false]) {
+    for (let round = 0; round < 30; round++) { let ch = false; for (const sd of sideList) ch = chooseSide(sd, optimistic) || ch; if (!ch) break; }
+  }
+  placeExits();
+
+  // ---- 2. global routing: the routes with the fewest corners, as gaps and rows
+  function optionsFrom(it: Item, ys: number, yt: number): Opt[] {
+    const a = it.l.col, b = it.r.col, out: Opt[] = [];
+    const m = it.far ? (ys === yt ? 0 : null) : mc(it, ys, yt);
+    if (m === 0) return [{ t: 's' }];
+    let two = false;
+    for (let g = a; g < b; g++) if (clearCols(ys, a + 1, g) && clearCols(yt, g + 1, b - 1)) { out.push({ t: 'z', g }); two = true; }
+    if (two) return out;
+    for (let g1 = a; g1 < b - 1 && clearCols(ys, a + 1, g1); g1++) {
+      for (let g2 = g1 + 1; g2 < b; g2++) {
+        if (!clearCols(yt, g2 + 1, b - 1)) continue;
+        // the free rows across the columns between the two gaps, in runs; per run the rows nearest the two ends
+        const runs: [number, number][] = [];
+        for (let y = CELL; y <= height - CELL; y += CELL) {
+          if (!clearCols(y, g1 + 1, g2)) continue;
+          const last = runs[runs.length - 1];
+          if (last && last[1] === y - CELL) last[1] = y; else runs.push([y, y]);
+        }
+        const lo = Math.min(ys, yt), hi = Math.max(ys, yt);
+        const detour = (y: number) => Math.max(0, lo - y, y - hi);
+        runs.sort((p, q) => detour(Math.min(Math.max(lo, p[0]), p[1])) - detour(Math.min(Math.max(lo, q[0]), q[1])) || p[0] - q[0]);
+        for (const [r0, r1] of runs.slice(0, it.allRows ? 4 : RUNS)) {
+          const rows = new Set<number>();
+          if (it.allRows) for (let y = r0; y <= r1; y += CELL) rows.add(y); // the repair: every free row of the run
+          for (const t of [ys, yt, (ys + yt) / 2]) {
+            const c = Math.min(Math.max(Math.round(t / CELL) * CELL, r0), r1);
+            for (const d of [0, -1, 1, -2, 2]) { const y = c + d * CELL; if (y >= r0 && y <= r1) rows.add(y); }
+          }
+          for (const yz of [...rows].sort((p, q) => p - q)) out.push({ t: 'zz', g1, g2, yz });
+        }
+      }
+    }
+    return out;
+  }
+  function optionsOf(it: Item): Opt[] {
+    const a = it.l.col, b = it.r.col;
+    if (it.same) return [{ t: 'u', g: a }];
+    if (!it.far) return optionsFrom(it, it.l.y, it.r.y);
+    const yt = it.r.y, cor = it.l.cor, edgeY = it.l.y, m = farCorners(it, yt), out: Opt[] = [];
+    if (m === 1) return [{ t: 's', ym: yt }];
+    // the rows for the first turn: the corridor rows nearest the target row and the ones nearest the box
+    const pick = (rows: number[]) => {
+      if (it.allRows) return rows; // a join the short list left running along another tries every row of its corridor
+      const near = [...rows].sort((p, q) => Math.abs(p - yt) - Math.abs(q - yt) || p - q).slice(0, PICK_NEAR);
+      const edge = [...rows].sort((p, q) => Math.abs(p - edgeY) - Math.abs(q - edgeY) || p - q).slice(0, PICK_EDGE);
+      return [...new Set([...near, ...edge])];
+    };
+    if (m === 3) {
+      for (let g = a; g < b; g++) {
+        if (!clearCols(yt, g + 1, b - 1)) continue;
+        for (const ym of pick(cor.filter((y) => y !== yt && (g === a || clearCols(y, a + 1, g))))) out.push({ t: 'z', g, ym });
+      }
+      return out;
+    }
+    for (const ym of pick(cor.filter((y) => y !== yt))) for (const o of optionsFrom(it, ym, yt)) if (o.t === 'zz') out.push({ ...o, ym });
+    return out;
+  }
+  // a route as segments: verticals in a gap (att: the horizontals leaving it, towards the left or the right), verticals in a column (the first
+  // leg of a join leaving a top or bottom edge), horizontals: the gaps g0..g1 and the columns c0..c1 it crosses whole, and the column ca it
+  // crosses from x = xs to the right (-1: none); lo..hi: the same as a range
+  interface Stop { k: 'port' | 'side' | 'gv' | 'tl'; v: number; x?: number }
+  function geomOf(it: Item, o: Opt): Geom {
+    const far = it.far, ys = far ? o.ym! : it.l.y, yt = it.r.y, a = it.l.col, b = it.r.col, V: VSeg[] = [], H: HSeg[] = [], C: CSeg[] = [];
+    const vert = (g: number, yA: number, dA: Dir, yB: number, dB: Dir) => V.push({ g, y0: Math.min(yA, yB), y1: Math.max(yA, yB), att: [[yA, dA], [yB, dB]] });
+    const start: Stop = far ? { k: 'port', v: a, x: it.l.x } : { k: 'side', v: a };
+    const hor = (y: number, s: Stop, e: Stop) => {
+      const g0 = s.k === 'gv' ? s.v + 1 : s.v, c0 = s.v + 1, g1 = e.v - 1, c1 = e.k === 'tl' ? e.v - 1 : e.v, ca = s.k === 'port' ? s.v : -1;
+      if (g0 > g1 && c0 > c1 && ca < 0) return;
+      const lo = Math.min(ca >= 0 ? 2 * ca : INF, c0 <= c1 ? 2 * c0 : INF, g0 <= g1 ? 2 * g0 + 1 : INF);
+      const hi = Math.max(c0 <= c1 ? 2 * c1 : -INF, g0 <= g1 ? 2 * g1 + 1 : -INF, ca >= 0 ? 2 * ca : -INF);
+      H.push({ y, g0, g1, c0, c1, ca, xs: s.x, lo, hi });
+    };
+    const tl: Stop = { k: 'tl', v: b };
+    if (o.t === 's') hor(ys, start, tl);
+    else if (o.t === 'u') vert(a, ys, 'L', yt, 'L');
+    else if (o.t === 'z') { hor(ys, start, { k: 'gv', v: o.g! }); vert(o.g!, ys, 'L', yt, 'R'); hor(yt, { k: 'gv', v: o.g! }, tl); }
+    else {
+      hor(ys, start, { k: 'gv', v: o.g1! }); vert(o.g1!, ys, 'L', o.yz!, 'R'); hor(o.yz!, { k: 'gv', v: o.g1! }, { k: 'gv', v: o.g2! });
+      vert(o.g2!, o.yz!, 'L', yt, 'R'); hor(yt, { k: 'gv', v: o.g2! }, tl);
+    }
+    if (far) C.push({ c: a, x: it.l.x!, y0: Math.min(it.l.y, ys), y1: Math.max(it.l.y, ys) });
+    const len = V.reduce((s, v) => s + v.y1 - v.y0, 0) + C.reduce((s, v) => s + v.y1 - v.y0, 0);
+    return { V, H, C, len, corners: (o.t === 's' ? 0 : o.t === 'zz' ? 4 : 2) + (far ? 1 : 0) };
+  }
+  const ends = (J: Item) => [J.l, J.r];
+  // J and K share a port on row y (they run as one line from it)
+  const bundle = (J: Item, K: Item, y: number) => ends(J).some((p) => p.y === y && ends(K).some((q) => q.sd === p.sd && q.y === y));
+  // J and K leave one box side whose next gap is g (a top or bottom edge has no gap next to it)
+  const adjGap = (en: End) => (en.exit ? -99 : en.side === 'R' ? en.col : en.col - 1);
+  const sameSide = (J: Item, K: Item, g: number) => ends(J).some((p) => adjGap(p) === g && ends(K).some((q) => q.sd === p.sd));
+  const sameExit = (J: Item, K: Item) => J.far && K.far && J.l.sd === K.l.sd;
+  // v (of J) on a track left of u (of K), in one gap: the crossings, or INF when a horizontal would run along the other or touch its corner
+  function orderCost(J: Item, v: VSeg, K: Item, u: VSeg): number {
+    let c = 0;
+    for (const [y, d] of v.att) {
+      if (d !== 'R') continue;
+      if (y > u.y0 && y < u.y1) c++; else if ((y === u.y0 || y === u.y1) && !bundle(J, K, y)) return INF;
+    }
+    for (const [y, d] of u.att) {
+      if (d !== 'L') continue;
+      if (y > v.y0 && y < v.y1) c++; else if ((y === v.y0 || y === v.y1) && !bundle(J, K, y)) return INF;
+    }
+    return c && sameSide(J, K, v.g) ? c * SAME : c;
+  }
+  // a horizontal of J crossing a gap whole, against a vertical of K in it
+  function hvCost(J: Item, h: HSeg, K: Item, v: VSeg): number {
+    if (h.g0 > v.g || h.g1 < v.g) return 0;
+    if (h.y > v.y0 && h.y < v.y1) return sameSide(J, K, v.g) ? SAME : 1;
+    return (h.y === v.y0 || h.y === v.y1) && !bundle(J, K, h.y) ? INF : 0;
+  }
+  // a horizontal of J against the first leg of K, a vertical in a column
+  function hcCost(J: Item, h: HSeg, K: Item, v: CSeg): number {
+    if (!((h.c0 <= v.c && v.c <= h.c1) || (h.ca === v.c && h.xs !== undefined && v.x > h.xs))) return 0;
+    if (h.y > v.y0 && h.y < v.y1) return sameExit(J, K) ? SAME : 1;
+    return (h.y === v.y0 || h.y === v.y1) && !bundle(J, K, h.y) ? INF : 0;
+  }
+  function pairCost(J: Item, gj: Geom, K: Item, gk: Geom): number {
+    let c = 0;
+    for (const h of gj.H) {
+      for (const v of gk.V) c += hvCost(J, h, K, v);
+      for (const v of gk.C) c += hcCost(J, h, K, v);
+      for (const k of gk.H) if (h.y === k.y && h.lo <= k.hi && k.lo <= h.hi && !bundle(J, K, h.y)) c += INF;
+    }
+    for (const h of gk.H) { for (const v of gj.V) c += hvCost(K, h, J, v); for (const v of gj.C) c += hcCost(K, h, J, v); }
+    for (const v of gj.V) for (const u of gk.V) if (v.g === u.g) c += Math.min(orderCost(J, v, K, u), orderCost(K, u, J, v));
+    return c;
+  }
+  // a gap holds one track per cell between its two columns: its verticals that overlap in height need a track each
+  let ver = 0, builtVer = -1;
+  const byGap = new Map<number, [Item, VSeg][]>();
+  const capOf = (g: number) => Math.round(((g + 1 < colXs.length ? colXs[g + 1] : width) - colXs[g] - BW) / CELL) - 1;
+  // the verticals of the other joins that overlap v in its gap, as a load; one over the cap is a breach no route may take
+  function overload(J: Item, gj: Geom): number {
+    let c = 0;
+    if (builtVer !== ver) {
+      byGap.clear();
+      for (const K of items) for (const u of K.geoms[K.cur].V) { if (!byGap.has(u.g)) byGap.set(u.g, []); byGap.get(u.g)!.push([K, u]); }
+      builtVer = ver;
+    }
+    for (const v of gj.V) {
+      let n = 1;
+      for (const [K, u] of byGap.get(v.g) ?? []) if (K !== J && u.y0 <= v.y1 && v.y0 <= u.y1) n++;
+      if (n > capOf(v.g) - SLACK) c += 5e4 * (n - capOf(v.g) + SLACK);
+    }
+    return c;
+  }
+  for (const it of items) {
+    it.opts = optionsOf(it);
+    it.geoms = it.opts.map((o) => geomOf(it, o));
+    let bi = 0;
+    it.geoms.forEach((g, i) => { if (g.len < it.geoms[bi].len) bi = i; });
+    it.cur = bi;
+  }
+  const bySpan = [...items].sort((p, q) => q.r.col - q.l.col - (p.r.col - p.l.col) || (p.key < q.key ? -1 : 1));
+  function chooseOpt(it: Item): boolean {
+    if (it.opts.length < 2) return false;
+    let best = -1, bc = Infinity;
+    it.geoms.forEach((g, i) => {
+      let c = g.len / 1e4 + overload(it, g);
+      for (const o of items) if (o !== it) { c += pairCost(it, g, o, o.geoms[o.cur]); if (c >= bc) break; }
+      if (c < bc) { bc = c; best = i; }
+    });
+    if (best === it.cur) return false;
+    it.cur = best; ver++;
+    return true;
+  }
+  const descend = (list: Item[], rounds: number) => { for (let round = 0; round < rounds; round++) { let ch = false; for (const it of list) ch = chooseOpt(it) || ch; if (!ch) break; } };
+  descend(bySpan, 8);
+
+  // ---- 1b. ports again, now that the routes are known: a side moves its pattern (or a join's two sides meet on a straight row) when the
+  // joins it changes then route with fewer corners, or with fewer crossings at the same corners; after a move every side puts its joins back
+  // in the order of their other ends on its own rows. BENT: a join with a clear straight row between its two sides that is drawn bent costs
+  // two corners and a little more.
+  const BIG = 1e5, BENT = 2 * BIG + 1, allEnds = items.flatMap((it) => [it.l, it.r]);
+  // a tie between two equally good states goes to the one nearer the middle of its sides
+  const offCentre = (en: End) => { const b = en.sd.band; return Math.abs(en.y - (b[0] + b[b.length - 1]) / 2) / CELL; };
+  function costOf(C: Item[]): number {
+    const inC = new Set(C);
+    let c = 0;
+    for (const j of C) {
+      const gj = j.geoms[j.cur];
+      c += BIG * gj.corners + (j.Y.size && gj.corners > 0 ? BENT : 0) + gj.len / 1e4 + overload(j, gj) + 0.05 * ((j.l.exit ? 0 : offCentre(j.l)) + offCentre(j.r));
+      for (const k of items) if (k !== j && !(inC.has(k) && k.key < j.key)) c += pairCost(j, gj, k, k.geoms[k.cur]);
+    }
+    return c;
+  }
+  function resortAll(): boolean {
+    for (let r = 0; r < 12; r++) {
+      let ch = false;
+      for (const sd of sideList) {
+        const rows = sd.ends.map((e) => e.y).sort((a, b) => a - b);
+        orderOf(sd).forEach((en, i) => { if (en.y !== rows[i]) { en.y = rows[i]; ch = true; } });
+      }
+      ch = placeExits() || ch;
+      if (!ch) return true;
+    }
+    return false;
+  }
+  // centring is the lowest rule: a pattern still holds one port per join on an equal step, or every cell when there are more joins than cells
+  const legal = (sd: SideGroup) => {
+    if (sd.tb || sd.ends.length > sd.band.length) return true;
+    const ys = sd.ends.map((e) => e.y).sort((a, b) => a - b), step = ys.length > 1 ? ys[1] - ys[0] : CELL;
+    return step >= CELL && ys.every((y, i) => i === 0 || y - ys[i - 1] === step);
+  };
+  function tryMove(apply: () => void, slack = 0): number | null {
+    const before = new Map(allEnds.map((e) => [e, [e.y, e.x] as const]));
+    apply();
+    const settled = resortAll();
+    const moved = allEnds.filter((e) => e.y !== before.get(e)![0] || e.x !== before.get(e)![1]);
+    if (!moved.length) return null;
+    const after = new Map(moved.map((e) => [e, [e.y, e.x] as const]));
+    const C = [...new Set(moved.map((e) => e.it))];
+    const ok = settled && [...new Set(moved.map((e) => e.sd))].every(legal);
+    const undo = () => { for (const e of allEnds) { const [y, x] = before.get(e)!; e.y = y; e.x = x; } };
+    undo();
+    if (!ok) return null;
+    const was = costOf(C), saved = C.map((it) => [it, it.opts, it.geoms, it.cur] as const);
+    for (const [e, [y, x]] of after) { e.y = y; e.x = x; }
+    for (const it of C) { it.opts = optionsOf(it); it.geoms = it.opts.map((o) => geomOf(it, o)); it.cur = 0; }
+    ver++;
+    descend(C, 3);
+    const now = costOf(C);
+    if (now < was - 1e-6 + slack) return now - was;
+    undo();
+    for (const [it, o, g, c] of saved) { it.opts = o; it.geoms = g; it.cur = c; }
+    ver++;
+    return null;
+  }
+  const setPattern = (sd: SideGroup, pat: Pattern) => { orderOf(sd).forEach((en, i) => { en.y = sd.band[pat.idx[i]]; }); };
+  for (let pass = 0; pass < (quick ? 0 : 1); pass++) {
+    let improved = false;
+    // a join that could be one straight line: both its sides meet on the row
+    for (const it of items) {
+      if (!it.Y.size || it.geoms[it.cur].corners === 0) continue;
+      for (const y of it.Y) {
+        if (tryMove(() => {
+          for (const en of [it.l, it.r]) {
+            const sd = en.sd, keep = en.other.y;
+            en.other.y = y;
+            const i = orderOf(sd).indexOf(en);
+            en.other.y = keep;
+            const pat = sd.pats.find((p) => sd.band[p.idx[i]] === y);
+            if (pat) setPattern(sd, pat);
+          }
+          it.l.y = it.r.y = y;
+        }) !== null) { improved = true; break; }
+      }
+    }
+    // the sides of the joins that cross next to a side they share, and of the joins those reach
+    const hot = new Set<SideGroup>();
+    for (let i = 0; i < items.length; i++) for (let k = i + 1; k < items.length; k++) {
+      if (pairCost(items[i], items[i].geoms[items[i].cur], items[k], items[k].geoms[items[k].cur]) < SAME) continue;
+      for (const it of [items[i], items[k]]) for (const en of [it.l, it.r]) { hot.add(en.sd); for (const o of en.sd.ends) hot.add(o.other.sd); }
+    }
+    for (const sd of sideList) {
+      if (!hot.has(sd) || sd.pats.length < 2 || sd.pats.length > 60) continue; // a side with many ways to share its ports is left to the walk below
+      for (const pat of sd.pats) if (tryMove(() => setPattern(sd, pat)) !== null) improved = true;
+    }
+    if (!improved) break;
+  }
+  // then a walk that may take a worse state for a while (simulated annealing with a fixed seed and a fixed number of steps, so every load
+  // draws the same), keeping the best state it passed
+  const snapshot = () => ({ ys: allEnds.map((e) => [e.y, e.x] as const), its: items.map((it) => [it.opts, it.geoms, it.cur] as const) });
+  const restore = (S: ReturnType<typeof snapshot>) => { allEnds.forEach((e, i) => { [e.y, e.x] = S.ys[i]; }); items.forEach((it, i) => { [it.opts, it.geoms, it.cur] = S.its[i]; }); ver++; };
+  let total = costOf(items), bestTotal = total, bestState = snapshot(), seed = 20261202;
+  const step = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed / 4294967296; };
+  const movable = sideList.filter((sd) => sd.pats.length > 1);
+  const STEPS = quick ? 0 : 300;
+  // a step moves one side to a neighbouring pattern: one port a cell up or down, or one join handed to the next shared port
+  const nearPats = (sd: SideGroup) => {
+    const rows = sd.ends.map((e) => e.y).sort((a, b) => a - b), cur = rows.map((y) => sd.band.indexOf(y));
+    return sd.pats.filter((p) => { let l1 = 0; for (let i = 0; i < cur.length; i++) l1 += Math.abs(p.idx[i] - cur[i]); return l1 > 0 && l1 <= 2; });
+  };
+  for (let k = 0; movable.length && k < STEPS; k++) {
+    const sd = movable[Math.floor(step() * movable.length)], nb = nearPats(sd);
+    if (!nb.length) continue;
+    const pat = nb[Math.floor(step() * nb.length)];
+    const slack = -2000 * (1 - k / STEPS) * Math.log(Math.max(step(), 1e-9));
+    const d = tryMove(() => setPattern(sd, pat), slack);
+    if (d !== null) { total += d; if (total < bestTotal - 1e-6) { bestTotal = total; bestState = snapshot(); } }
+  }
+  restore(bestState);
+  descend(bySpan, 4);
+  // repair: a join whose route still runs along another one or touches it takes every row of its corridor
+  const blocked = (it: Item) => { const g = it.geoms[it.cur]; for (const o of items) if (o !== it && pairCost(it, g, o, o.geoms[o.cur]) >= INF) return true; return false; };
+  for (const it of items) {
+    if (!blocked(it)) continue;
+    it.allRows = true; it.opts = optionsOf(it); it.geoms = it.opts.map((o) => geomOf(it, o)); it.cur = 0; ver++;
+    chooseOpt(it);
+  }
+
+  // ---- 3. detail routing: per gap, the order of the verticals and their tracks
+  const gaps = new Map<number, PlacedSeg[]>(), tracks = colXs.slice(1).map(() => 0);
+  for (const it of items) for (const v of it.geoms[it.cur].V) { if (!gaps.has(v.g)) gaps.set(v.g, []); gaps.get(v.g)!.push({ J: it, v, i: 0, t: 0 }); }
+  for (const [g, segs] of gaps) {
+    const C = segs.map((s) => segs.map((t) => (s === t ? 0 : orderCost(s.J, s.v, t.J, t.v))));
+    segs.forEach((s, i) => { s.i = i; });
+    const placeCost = (ord: PlacedSeg[], s: PlacedSeg, p: number) => { let c = 0; for (let k = 0; k < ord.length; k++) c += k < p ? C[ord[k].i][s.i] : C[s.i][ord[k].i]; return c; };
+    const bestPos = (ord: PlacedSeg[], s: PlacedSeg): [number, number] => { let bp = 0, bc = Infinity; for (let p = 0; p <= ord.length; p++) { const c = placeCost(ord, s, p); if (c < bc) { bc = c; bp = p; } } return [bp, bc]; };
+    let ord: PlacedSeg[] = [];
+    for (const s of [...segs].sort((p, q) => p.v.y0 - q.v.y0 || p.v.y1 - q.v.y1 || (p.J.key < q.J.key ? -1 : 1))) ord.splice(bestPos(ord, s)[0], 0, s);
+    for (let pass = 0; pass < 20; pass++) {
+      let moved = false;
+      for (const s of [...ord]) {
+        const at = ord.indexOf(s), rest = ord.filter((x) => x !== s), now = placeCost(rest, s, at), [bp, bc] = bestPos(rest, s);
+        if (bc < now) { rest.splice(bp, 0, s); ord = rest; moved = true; }
+      }
+      if (!moved) break;
+    }
+    // tracks: each segment the first track right of every earlier one it overlaps; a loop on the left box keeps the first two cells
+    const x0 = colXs[g] + BW, x1 = g + 1 < colXs.length ? colXs[g + 1] : width;
+    const placed: { y0: number; y1: number; t: number }[] = [];
+    for (const b of colBoxes[g]) for (const nm of loopNames) if (boxes.get(nm) === b) placed.push({ y0: b.y, y1: b.y + 4 * CELL, t: 1 });
+    for (const s of ord) {
+      let t = 0;
+      for (const p of placed) if (s.v.y0 <= p.y1 && p.y0 <= s.v.y1) t = Math.max(t, p.t + 1);
+      s.t = t; placed.push({ y0: s.v.y0, y1: s.v.y1, t });
+    }
+    const T = Math.max(0, ...placed.map((p) => p.t)) + 1, cells = Math.round((x1 - x0) / CELL) - 1;
+    tracks[g] = T;
+    for (const s of ord) s.v.x = x0 + CELL * Math.min(cells, Math.round(((s.t + 1) * (cells + 1)) / (T + 1)));
+  }
+
+  // ---- the lines
+  for (const e of edges) {
+    if (e.src !== e.tgt) continue;
+    const b = box(e.src), y = b.y + CELL, x = b.x + b.w;
+    paths.set(e.key, [{ x, y }, { x: x + 2 * CELL, y }, { x: x + 2 * CELL, y: y + 2 * CELL }, { x, y: y + 2 * CELL }]);
+  }
+  for (const it of items) {
+    const o = it.opts[it.cur], G = it.geoms[it.cur], yt = it.r.y, xr = sideX(it.r);
+    const far = it.far, ys = far ? o.ym! : it.l.y, xl = far ? it.l.x! : sideX(it.l);
+    let pts: [number, number][];
+    if (o.t === 's') pts = [[xl, ys], [xr, yt]];
+    else if (o.t === 'zz') pts = [[xl, ys], [G.V[0].x!, ys], [G.V[0].x!, o.yz!], [G.V[1].x!, o.yz!], [G.V[1].x!, yt], [xr, yt]];
+    else pts = [[xl, ys], [G.V[0].x!, ys], [G.V[0].x!, yt], [xr, yt]];
+    if (far) pts.unshift([xl, it.l.y]);
+    const line = simplifyPts(pts.map(([x, y]) => ({ x, y })));
+    paths.set(it.key, it.srcIsL ? line : line.reverse());
+  }
+  return { paths, tracks, exitWant };
+}
+
+/** The lines of a focus plane, routed: the boxes as the router saw them and each line's points, in the plane's coordinates. */
+export interface RoutedPlane {
+  /** Each box of the plane (the selected type included) on the router's grid, relative to the selection's centre. */
+  readonly boxes: ReadonlyMap<string, RouteBox>;
+  /** The lines routed: every pair of two different types that both stand on the plane; `a` is where its points start. */
+  readonly edges: readonly { readonly key: string; readonly a: string; readonly b: string }[];
+  readonly paths: ReadonlyMap<string, RoutePoint[]>;
+}
+
+/** The router's grid on a focus plane, px. */
+const PLANE_CELL = 8;
+
+/**
+ * Routes the lines between the selection and its neighbours, and between two neighbours, on the focus plane in its own 2D coordinates. The
+ * plane's boxes are put on the router's grid: centres on the cell step by a sign-symmetric rounding (so mirror boxes stay mirror boxes), heights
+ * down to a whole 16 px, one width for all. A pair's key is `a|b` with the two names as the pair lists them.
+ */
+export function routeFocusPlane(plan: FocusPlan, pairs: readonly (readonly [string, string])[]): RoutedPlane {
+  const sr = (v: number) => Math.sign(v) * Math.round(Math.abs(v)), q8 = (v: number) => Math.sign(v) * Math.round(Math.abs(v) / PLANE_CELL) * PLANE_CELL;
+  const h16 = (h: number) => Math.max(32, Math.floor(h / 16) * 16);
+  const all = [...(plan.plane.selected ? [plan.plane.selected] : []), ...plan.plane.boxes];
+  if (!all.length) return { boxes: new Map(), edges: [], paths: new Map() };
+  const wq = 2 * Math.round(all[all.length - 1].w / 2);
+  const cen = new Map(all.map((o) => [o.name, { cx: sr(o.x), cy: q8(o.y), h: h16(o.h) }] as const));
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const c of cen.values()) { x0 = Math.min(x0, c.cx - wq / 2); x1 = Math.max(x1, c.cx + wq / 2); y0 = Math.min(y0, c.cy - c.h / 2); y1 = Math.max(y1, c.cy + c.h / 2); }
+  // the router draws in a frame whose top left is (0, 0): a margin of 16 px left and 24 px above the boxes
+  const ox = 16 - x0, oy = 24 - y0, grid = new Map<string, RouteBox>();
+  for (const [n, c] of cen) grid.set(n, { x: c.cx - wq / 2 + ox, y: c.cy - c.h / 2 + oy, w: wq, h: c.h });
+  const edges = pairs.filter(([a, b]) => a !== b && grid.has(a) && grid.has(b)).map(([a, b]) => ({ key: `${a}|${b}`, a, b }));
+  const xs = [...new Set([...grid.values()].map((b) => b.x))].sort((a, b) => a - b), colOf = (n: string) => xs.indexOf(grid.get(n)!.x);
+  const sideOf: SideOf = (n, other) => (colOf(other) < colOf(n) ? 'L' : 'R');
+  const routed = routeOrthogonal(grid, edges.map((e) => ({ key: e.key, src: e.a, tgt: e.b })), sideOf, x1 - x0 + 48, y1 - y0 + 48, PLANE_CELL);
+  const back = (p: RoutePoint): RoutePoint => ({ x: p.x - ox, y: p.y - oy });
+  const boxes = new Map([...grid].map(([n, b]) => [n, { ...b, x: b.x - ox, y: b.y - oy }] as const));
+  const paths = new Map([...routed.paths].map(([k, pts]) => [k, pts.map(back)] as const));
+  return { boxes, edges, paths };
+}
