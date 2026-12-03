@@ -76,6 +76,24 @@ describe('an arriving contradiction is dropped field by field and named, and the
     assert.deepEqual(out.meta.typeSchemas.edge, edge);
   });
 
+  it('the names a contradiction drops are bounded and clean, as every other name from a peer is (A4): a 5000-character label with a control character', () => {
+    const label = `bad\u0007${'x'.repeat(5000)}`;
+    const out = read(peerMeta({ [label]: { inverseOf: label } }));
+    assert.equal(out.ok, true, out.message);
+    assert.ok(out.contradictory.length >= 1, 'the contradiction was not named');
+    for (const name of out.contradictory) {
+      assert.ok(name.length <= 400, `a dropped name of ${name.length} characters was carried unbounded`);
+      assert.doesNotMatch(name, /[\u0000-\u001f]/, 'a control character of a peer\'s label reached the answer');
+    }
+  });
+
+  it('five hundred contradicting labels are named up to the bound and counted beyond it (A4)', () => {
+    const edge = Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`l${i}`, { inverseOf: `l${i}` }]));
+    const out = read(peerMeta(edge));
+    assert.equal(out.ok, true, out.message);
+    assert.ok(out.contradictory.length < 500, `all ${out.contradictory.length} dropped names were carried`);
+  });
+
   it('the peer\'s object is not changed by the read', () => {
     const sent = peerMeta({ owns: { inverseOf: 'ownedBy', symmetric: true } });
     const copy = structuredClone(sent);

@@ -40,6 +40,8 @@ const CASES = [
   ['symmetric, unequal endpoints', { knows: { symmetric: true, endpoints: { from: ['Person'], to: ['Pet'] } } }, ['unequal-endpoints']],
   ['symmetric, one end only', { knows: { symmetric: true, endpoints: { from: ['Person'] } } }, ['unequal-endpoints']],
   ['symmetric, equal endpoints (order differs)', { knows: { symmetric: true, endpoints: { from: ['A', 'B'], to: ['B', 'A'] } } }, []],
+  // R7: `entity:Person` and `Person` are one member (`endpointAllows`), so a symmetric label naming one on each side has equal ends.
+  ['symmetric, one end spelled entity:Person', { knows: { symmetric: true, endpoints: { from: ['Person'], to: ['entity:Person'] } } }, []],
   ['symmetric + transitive (sameAs shape)', { sameAs: { symmetric: true, transitive: true } }, []],
   ['inverse + transitive', { partOf: { inverseOf: 'hasPart', transitive: true } }, []],
   ['inverse + functional', { owns: { inverseOf: 'ownedBy', functional: true } }, []],
@@ -120,6 +122,22 @@ describe('the contradiction table', () => {
     const worse = { edge: { ...before.edge, ownedBy: {}, has: { inverseOf: 'ownedBy' } } };
     assert.ok(schema.typeSchemasRefusal({ edge: { has: worse.edge.has } }, { library: [], reserved: RESERVED, after: worse, before }),
       'a new contradiction beside an old one was accepted');
+  });
+});
+
+describe('a contradiction swapped for another on the same label and field is a new contradiction (A2)', () => {
+  it('inverseOf moved from one existing label to another is refused, naming the new one', () => {
+    const before = { edge: { owns: { inverseOf: 'x' }, x: {}, y: {} } };
+    const after = { edge: { owns: { inverseOf: 'y' }, x: {}, y: {} } };
+    const refusal = schema.typeSchemasRefusal({ edge: { owns: after.edge.owns } }, { library: [], reserved: RESERVED, after, before });
+    assert.ok(refusal, 'a write that swaps one contradiction for another on the same label and field was accepted');
+    assert.match(refusal.message, /"y"/);
+  });
+
+  it('the same contradiction, unchanged, is still not this write\'s', () => {
+    const before = { edge: { owns: { inverseOf: 'x' }, x: {} } };
+    const after = { edge: { owns: { inverseOf: 'x' }, x: {}, plain: {} } };
+    assert.equal(schema.typeSchemasRefusal({ edge: { plain: {} } }, { library: [], reserved: RESERVED, after, before }), null);
   });
 });
 

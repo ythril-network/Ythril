@@ -110,6 +110,11 @@ describe('verifySnapshot: a fetched text is kept only when it is the canonical t
     assert.equal(verify(textOf({})).ok, true);
   });
 
+  it('accepts a schema carrying a tolerated label contradiction (U8, A3): verified as written, not as the tolerant reader drops it', () => {
+    const contradicting = { edge: { owns: { inverseOf: 'ownedBy', symmetric: true }, keeps: { inverseOf: 'heldBy' }, holds: { inverseOf: 'heldBy' } } };
+    assert.equal(verify(textOf(contradicting)).ok, true, 'a snapshot of a schema with a contradiction a library edit made was refused, so no peer stores it');
+  });
+
   it('refuses a text its fingerprint does not name: refused_hash', () => {
     assert.deepEqual(verify(textOf(GOOD), fp('0')), { ok: false, outcome: 'refused_hash' });
   });
