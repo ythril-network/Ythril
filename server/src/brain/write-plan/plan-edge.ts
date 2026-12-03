@@ -135,8 +135,18 @@ export function edgeWant(spaceId: string, sent: EdgeInput, subject?: EdgeSubject
     // The declared triplet first (a batch keys its pending target by it), the reverse beside it in the same `$or`: no read is added.
     ...(subject?.minted ? {} : { triplets: tripletsToRead(readings, input) }),
     // A minted subject has no stored edges, unless the declared edge runs INTO it (an inverse name): its subject is then a stored record.
-    ...(functional && !(subject?.minted && from === subject.id) ? { functional: [{ from, label, ...(readings.inverseNameOf(label) !== undefined ? { alsoUnder: readings.inverseNameOf(label)! } : {}) }] } : {}),
+    ...(functional && !(subject?.minted && from === subject.id) ? { functional: [functionalSubjectOf(readings, from, label)] } : {}),
   };
+}
+
+/**
+ * A functional subject as the read set loads it: `(from, label)`, plus the label's inverse name when it declares one, so a legacy row stored under
+ * that name (`Fluffy keptBy Mia` for `Mia keeps Fluffy`) counts at its DECLARED subject. THE one place the want of a functional count is spelled:
+ * the create doors, a patch, an arrival and a schema convert all load their subjects through it, so none counts without the legacy rows.
+ */
+function functionalSubjectOf(readings: LabelReadings, from: string, label: string): NonNullable<ReadWant['functional']>[number] {
+  const inverse = readings.inverseNameOf(label);
+  return { from, label, ...(inverse !== undefined ? { alsoUnder: inverse } : {}) };
 }
 
 /**
@@ -271,7 +281,7 @@ export async function resolveEdgeEndsOfPage(spaceId: string, edges: readonly Edg
     ...(edgeEndpointKind(input.opts?.fromKind) === 'entity' ? [input.from] : []),
     ...(edgeEndpointKind(input.opts?.toKind) === 'entity' ? [input.to] : []),
   ]);
-  const subjects = judged.filter(j => j.functional).map(({ input }) => ({ from: input.from, label: input.label }));
+  const subjects = judged.filter(j => j.functional).map(({ input }) => functionalSubjectOf(readings, input.from, input.label));
   await view.load({ records: { entity: entityEnds }, ...(subjects.length > 0 ? { functional: subjects } : {}) });
 
   const earlier = new Map<string, Triplet[]>();

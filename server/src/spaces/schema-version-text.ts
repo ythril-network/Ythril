@@ -20,7 +20,7 @@
  * - **A failed read answered as "not held".** A fingerprint with no row is `null`; a read the store fails throws, so a caller never tells a
  *   peer a version is unknown because the store did not answer.
  */
-import { readStoredMeta, isPlainObject } from '@ythril-network/schema/internal';
+import { readStoredMeta, withoutContradictoryLabelDeclarations, isPlainObject } from '@ythril-network/schema/internal';
 import { readStoredById, type TimeLeft } from '../db/read-by-id.js';
 import { KNOWLEDGE_TYPES } from '../config/types-knowledge.js';
 import { spaceCollection } from '../db/space-collection.js';
@@ -98,7 +98,10 @@ export function versionMetaOf(text: string): VersionMeta | null {
   const parsed = snapshotBodyOf(text);
   if (!parsed) return null;
   const unread = Object.keys(parsed).filter(k => !SNAPSHOT_TEXT_KEYS.has(k));
-  const read = readStoredMeta({ typeSchemas: parsed[TYPES_KEY] ?? {}, rules: parsed['rules'] ?? {} });
+  // A tolerated contradiction (U8: a library edit made it) is in a text that verified (`verifySnapshot` restores the fields the peer reader drops):
+  // the contradictory FIELD goes, as the peer reader drops it, so the stored reader's strict body does not leave the whole type out (F4).
+  const tolerated = withoutContradictoryLabelDeclarations({ typeSchemas: parsed[TYPES_KEY] ?? {}, rules: parsed['rules'] ?? {} }, new Set()).meta;
+  const read = readStoredMeta(tolerated);
   unread.push(...read.unknown, ...read.skipped);
   const typeSchemas = isPlainObject(read.meta[TYPES_KEY]) ? read.meta[TYPES_KEY] as VersionSchema['typeSchemas'] : {};
   const rules = isPlainObject(read.meta['rules']) ? read.meta['rules'] as VersionSchema['rules'] : {};

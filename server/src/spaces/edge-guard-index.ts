@@ -40,7 +40,8 @@ import { spaceCollection } from '../db/space-collection.js';
 import { isDuplicateKeyOnly } from '../db/write-errors.js';
 import { declareStep } from '../util/housekeeping-signals.js';
 import { reportSpaceFailure } from '../util/space-failure.js';
-import { guardNamesItsEdge } from '../brain/functional-subject.js';
+import { guardFieldNamesItsEdge, type GuardField, type GuardedRow } from '../brain/guard-names-its-edge.js';
+import { FUNCTIONAL_GUARD, SYMMETRIC_GUARD } from '../sync/local-only-fields.js';
 import { clearStaleWriteGuard } from '../brain/write-plan/commit.js';
 import type { EdgeDoc } from '../config/types.js';
 
@@ -52,6 +53,8 @@ export const EDGE_INDEX_STEP = declareStep('Edge indexes');
 
 /** An index of the edges collection: its keys and the options it is built with, both read by the one builder. */
 interface EdgeIndexDeclaration {
+  /** The guard field the index is over, which a thinning pass reads and clears. */
+  readonly field: GuardField;
   readonly keys: Readonly<Record<string, 1>>;
   readonly options: CreateIndexesOptions;
 }
@@ -61,36 +64,33 @@ interface EdgeIndexDeclaration {
  * marker was cleared to `null` would then collide with the next.
  */
 export const EDGE_GUARD_INDEXES: readonly EdgeIndexDeclaration[] = [
-  { keys: { _functionalGuard: 1 }, options: { unique: true, partialFilterExpression: { _functionalGuard: { $type: 'string' } } } },
+  { field: FUNCTIONAL_GUARD, keys: { _functionalGuard: 1 }, options: { unique: true, partialFilterExpression: { _functionalGuard: { $type: 'string' } } } },
   // The symmetric pair (pre-ship R1): the two directions of one symmetric relationship share one value, so a second concurrent insert is refused.
-  // No thinning pass reads it: only an edge a planner stamped holds one, and a restore carries none (`NOT_CARRIED_BY_BACKUP`).
-  { keys: { _symmetricGuard: 1 }, options: { unique: true, partialFilterExpression: { _symmetricGuard: { $type: 'string' } } } },
+  // Thinned like the functional one: two inserts that raced before the index existed hold one value each, and no build could ever pass them.
+  { field: SYMMETRIC_GUARD, keys: { _symmetricGuard: 1 }, options: { unique: true, partialFilterExpression: { _symmetricGuard: { $type: 'string' } } } },
 ];
 
-/** What the thinning reads of an edge: the guard, and the subject it should name. */
-const THINNING_PROJECTION = { _id: 1, from: 1, label: 1, _functionalGuard: 1 } as const;
-
 /**
- * Clear the markers a unique index could not be built over, and say how many were cleared.
+ * Clear the markers of one guard `field` a unique index could not be built over, and say how many were cleared.
  *
- * A marker is kept when it names the `(from, label)` of its edge AND no edge of a lower `_id` holds it, so the keeper is the
- * same on every run and on every instance. The read is a projected, `_id`-ordered pass over the MARKED edges only, and each
- * clear is a compare-and-swap (`clearStaleWriteGuard`): an edge relabelled, deleted or already cleared since it was read is
- * left alone.
+ * A marker is kept when it names its own edge (`guardFieldNamesItsEdge`: the `(from, label)` for the functional guard, the pair of ends and kinds for
+ * the symmetric one) AND no edge of a lower `_id` holds it, so the keeper is the same on every run and on every instance. The read is a projected,
+ * `_id`-ordered pass over the edges MARKED with that guard only, and each clear is a compare-and-swap (`clearStaleWriteGuard`): an edge relabelled,
+ * deleted or already cleared since it was read is left alone. Each index is thinned by its own field: duplicates of one guard say nothing of the other.
  */
-async function thinGuards(spaceId: string): Promise<number> {
-  const marked = col<EdgeDoc>(spaceCollection(spaceId, 'edges')).aggregate<Pick<EdgeDoc, '_id' | 'from' | 'label' | '_functionalGuard'>>([
-    { $match: asFilter<EdgeDoc>({ _functionalGuard: { $type: 'string' } }) },
+async function thinGuards(spaceId: string, field: GuardField): Promise<number> {
+  const marked = col<EdgeDoc>(spaceCollection(spaceId, 'edges')).aggregate<Pick<EdgeDoc, '_id' | 'from' | 'to' | 'label' | 'fromKind' | 'toKind'> & GuardedRow>([
+    { $match: asFilter<EdgeDoc>({ [field]: { $type: 'string' } }) },
     { $sort: { _id: 1 } },
-    { $project: THINNING_PROJECTION },
+    { $project: { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, [field]: 1 } },
   ], { allowDiskUse: true });
   const kept = new Set<string>();
   let cleared = 0;
   for await (const row of marked) {
-    const guard = row._functionalGuard;
+    const guard = row[field];
     if (typeof guard !== 'string') continue;
-    if (guardNamesItsEdge(row) && !kept.has(guard)) { kept.add(guard); continue; }
-    if (await clearStaleWriteGuard(spaceId, row, guard)) cleared++;
+    if (guardFieldNamesItsEdge(field, row) && !kept.has(guard)) { kept.add(guard); continue; }
+    if (await clearStaleWriteGuard(spaceId, row, field, guard)) cleared++;
   }
   return cleared;
 }
@@ -108,7 +108,7 @@ export async function ensureEdgeGuardIndex(spaceId: string): Promise<void> {
       await edges.createIndex(ix.keys, ix.options);
     } catch (err) {
       if (!isDuplicateKeyOnly(err)) throw err;
-      const cleared = await thinGuards(spaceId);
+      const cleared = await thinGuards(spaceId, ix.field);
       if (cleared > 0) {
         reportSpaceFailure(EDGE_INDEX_STEP, spaceId,
           new Error('edges held write guards that duplicated another edge\'s or named another subject; the surplus guards were cleared so the index could be built'),

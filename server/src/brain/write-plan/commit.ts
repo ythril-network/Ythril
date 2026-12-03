@@ -48,7 +48,8 @@ import { inChunks } from '../../util/chunks.js';
 import { readStoredById, READ_CHUNK } from '../../db/read-by-id.js';
 import { log, peerText } from '../../util/log.js';
 import { bulkWriteFailures, phraseWriteFailure, onlyDuplicateKeys, DUPLICATE_KEY } from '../../db/write-errors.js';
-import { FUNCTIONAL_GUARD, UNSET_GUARD, CONVERTED } from '../../sync/local-only-fields.js';
+import { CONVERTED } from '../../sync/local-only-fields.js';
+import type { GuardField } from '../guard-names-its-edge.js';
 import { convertedOp, convertedSetOf, foldConvertedOp, type StampedMeta } from '../converted-values.js';
 import { eraPlannedUnder } from '../../spaces/quantities-in-usual-unit.js';
 import { convertedInForce } from '../../spaces/schema-stamp.js';
@@ -276,22 +277,27 @@ async function stageOutcomes(
  * it sits on, and so holds a subject's unique slot for an edge that is not there. The commit is the one writer of the guard —
  * it stores the marker the planner stamped — so the one clear lives beside it, and `heal-stale-marker.ts` decides WHEN.
  *
- * A compare-and-swap on `{ _id, guard, from, label }`, never a blind `$unset`: if the holder was relabelled, deleted or
+ * It clears the ONE guard `field` that is stale, never the row's other guard (a row can hold a phantom functional guard and a live symmetric one).
+ * A compare-and-swap on `{ _id, guard, from, to, label, kinds }`, never a blind `$unset`: if the holder was relabelled, re-kinded, deleted or
  * healed since it was read, nothing matches and nothing is written. No seq: the guard is local to this instance, hashed and
  * replicated nowhere, so clearing it changes nothing a peer or a seq-paged reader could see.
  *
  * @returns whether THIS call cleared it.
  */
 export async function clearStaleWriteGuard(
-  spaceId: string, holder: { _id: string; from: string; label: string }, guard: string,
+  spaceId: string,
+  holder: { _id: string; from: string; to: string; label: string; fromKind?: unknown; toKind?: unknown },
+  field: GuardField, guard: string,
 ): Promise<boolean> {
   // A space whose edges an act is removing has no stale marker worth clearing: not cleared, never a failure of the caller's
   // own work (an index build at boot meets one too).
   try {
     return await admitSpaceWrite(spaceId, 'edges', async () => {
       const res = await col<EdgeDoc>(spaceCollection(spaceId, 'edges')).updateOne(
-        asFilter<EdgeDoc>({ _id: holder._id, [FUNCTIONAL_GUARD]: guard, from: holder.from, label: holder.label }),
-        asUpdate<EdgeDoc>({ $unset: UNSET_GUARD }),
+        // `null` matches an absent kind (an entity end stores none), as the identity clause does (`tripletClause`).
+        asFilter<EdgeDoc>({ _id: holder._id, [field]: guard, from: holder.from, to: holder.to, label: holder.label,
+          fromKind: holder.fromKind ?? null, toKind: holder.toKind ?? null }),
+        asUpdate<EdgeDoc>({ $unset: { [field]: '' } }),
       );
       return res.modifiedCount === 1;
     });
