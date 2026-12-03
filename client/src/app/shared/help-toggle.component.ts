@@ -1,12 +1,17 @@
-import { ChangeDetectionStrategy, Component, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, input, linkedSignal } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { HELP_TOGGLE_STYLES } from './help-toggle.styles';
+import { HelpModeService } from '../core/help-mode.service';
 
 let helpSeq = 0;
 
 /**
- * The "?" toggle and the box it opens, closed by default (r4 §7.5): the button owns its `aria-expanded`, `aria-controls` and the box's
- * id and `hidden`, so no site can pair a button with the wrong box or forget to announce the state. The explanation is the content.
+ * The "?" toggle and the box it opens (r4 §7.5): the button owns its `aria-expanded`, `aria-controls` and the box's id and
+ * `hidden`, so no site can pair a button with the wrong box or forget to announce the state. The explanation is the content.
+ *
+ * It starts as the app-wide help default says (HelpModeService.openByDefault, F-47: the reader's choice, else the host page's,
+ * else closed). A click holds until that default changes; then every toggle takes the new default (a `linkedSignal`), so a
+ * reader who switches the setting sees it apply at once, and a toggle created later starts from the current default.
  *
  * The host is `display: contents`, so in a wrapping flex row the button sits beside its owner and the box (`flex-basis: 100%`,
  * `order: 1`) takes a line of its own beneath the row.
@@ -30,6 +35,7 @@ export class HelpToggleComponent {
   readonly label = input.required<string>();
   /** A test id for the button, where a spec names it. */
   readonly testId = input<string>('');
-  protected readonly open = signal(false);
+  private readonly help = inject(HelpModeService);
+  protected readonly open = linkedSignal(() => this.help.openByDefault());
   protected readonly boxId = `help-box-${++helpSeq}`;
 }
