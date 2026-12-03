@@ -52,6 +52,10 @@ const SAMPLES = {
   suppressEmbeddings: { kind: 'entity', value: true },
   endpoints: { kind: 'edge', value: { from: ['person'], to: ['team'] } },
   functional: { kind: 'edge', value: true },
+  // Q-765: added with the keys (TypeSchema.inverseOf, .symmetric, .transitive); a lone declaration contradicts nothing.
+  inverseOf: { kind: 'edge', value: 'ownedBy' },
+  symmetric: { kind: 'edge', value: true },
+  transitive: { kind: 'edge', value: true },
   // F-46: added with the key (TypeSchema.rules); a rule that reads no property, so the sample needs no propertySchemas beside it.
   rules: { kind: 'entity', value: { titled: { rule: "self.title != ''", message: 'needs a title' } } },
   // Q-748: added with the key (TypeSchema.iri).
