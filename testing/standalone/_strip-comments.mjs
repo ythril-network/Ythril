@@ -51,6 +51,13 @@ export function stripFullLineComments(src) {
  *
  * So a gate that only ASKS a question can use `stripComments`; a gate that TELLS you where has to use this.
  * That is the whole difference between them, and it is the reason both exist.
+ *
+ * ## What it does not read: regex literals
+ *
+ * The tokenizer knows comments and strings, not regular expressions. A regex literal that holds `//` or `/*` (for example
+ * `/^https?:\/\//`, whose last two characters read as a line comment) is taken for the start of a comment, and the rest of that
+ * line (or, for `/*`, everything up to the next block-comment closer) is blanked: a gate using this does not see code after such a literal. A
+ * gate for which that matters keeps such literals off the lines it reads, or reads the file with a real parser.
  */
 export function blankComments(src) {
   const blank = ch => (ch === '\n' ? '\n' : ' ');
