@@ -123,6 +123,7 @@ export function focusPlane(input: FocusInput): FocusPlan {
   const heightOf = (n: string): number => { const h = input.heights.get(n); if (h === undefined) throw new Error(`focusPlane: no card height for ${n}`); return h; };
   const nbOf = neighbourMap(input.pairs);
   const sel = input.selection, isPair = sel.kind === 'pair';
+  if (sel.kind === 'pair' && sel.a === sel.b) throw new Error(`focusPlane: a pair selection names two different types, not ${sel.a} twice`);
   const core = sel.kind === 'pair' ? [sel.a, sel.b] : [sel.name];
   const name = core[0];
   const selPoint: Vec3 = sel.kind === 'pair' ? [0, 1, 2].map((k) => (home(sel.a)[k] + home(sel.b)[k]) / 2) as Vec3 : home(sel.name);

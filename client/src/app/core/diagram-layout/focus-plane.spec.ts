@@ -6,8 +6,9 @@
  * around the plane as drawn in perspective, and that no two boxes of the plane overlap.
  */
 import { describe, expect, it } from 'vitest';
-import { focusPlane, type FocusInput, type FocusPlan, type FocusSelection, type PlaneBox } from './focus-plane';
+import { DEFAULT_FOCUS_LOOK, focusPlane, type FocusInput, type FocusPlan, type FocusSelection, type PlaneBox } from './focus-plane';
 import { placeTypes3d, rotateToView, type Vec3 } from './placement-3d';
+import { syntheticModel } from './synthetic-model.fixture';
 import { YFLOWS_MODEL } from './yflows-model.fixture';
 
 const CARD = 208;
@@ -46,6 +47,34 @@ const CASES: [string, FocusSelection, string[]][] = [
   ['Flow', { kind: 'type', name: 'Flow' }, ['Flow']],
   ['the pair Gate / Check-Item', { kind: 'pair', a: 'Gate', b: 'Check-Item' }, ['Gate', 'Check-Item']],
 ];
+
+describe('focusPlane, selections it cannot stand on a plane', () => {
+  it('refuses a pair of a type with itself: one box cannot stand on the plane twice', () => {
+    expect(() => focusPlane(input({ kind: 'pair', a: 'Phase', b: 'Phase' }))).toThrow(/two different types/);
+  });
+});
+
+describe('focusPlane, how far the plane stands in front of the selected type', () => {
+  const FARTHEST = 12, SYNTHETIC_TYPES = 300, SYNTHETIC_PAIRS = 600;
+  const normOf = (p: Vec3) => Math.hypot(p[0], p[1], p[2]);
+  const gapOf = (plan: FocusPlan) => plan.plane.z - plan.plane.origin[2];
+  const FORWARD = DEFAULT_FOCUS_LOOK.focusForward;
+
+  it('is the look\'s forward distance for every y-flows type, so no selected type is ever in front of its plane', () => {
+    const gaps = YFLOWS_MODEL.names.map((n) => gapOf(focusPlane(input({ kind: 'type', name: n }))));
+    console.log(`y-flows: plane in front of the selected type by ${Math.min(...gaps).toFixed(3)} to ${Math.max(...gaps).toFixed(3)} px, the look says ${FORWARD}`);
+    for (const g of gaps) expect(g).toBeCloseTo(FORWARD, 6);
+  });
+
+  it(`is that distance for the ${FARTHEST} types farthest from the middle of a ${SYNTHETIC_TYPES}-type model`, () => {
+    const model = syntheticModel(SYNTHETIC_TYPES, SYNTHETIC_PAIRS), P = placeTypes3d(model, { cardWidth: CARD });
+    const big = new Map(model.names.map((n, i) => [n, P[i]] as const)), tall = new Map(model.names.map((n, i) => [n, model.heights[i]] as const));
+    const far = model.names.map((n, i) => ({ n, d: normOf(P[i]) })).sort((a, b) => b.d - a.d).slice(0, FARTHEST);
+    const gaps = far.map(({ n }) => gapOf(focusPlane({ homes: big, heights: tall, pairs: model.pairs, selection: { kind: 'type', name: n }, view: VIEW, cardWidth: CARD })));
+    console.log(`${SYNTHETIC_TYPES} types: the farthest ${far[0].d.toFixed(0)} px from the middle, plane in front of its selected type by ${Math.min(...gaps).toFixed(3)} to ${Math.max(...gaps).toFixed(3)} px`);
+    for (const g of gaps) expect(g).toBeCloseTo(FORWARD, 6);
+  });
+});
 
 describe('focusPlane', () => {
   for (const [label, selection, core] of CASES) {
