@@ -26,6 +26,7 @@ import { takeBackLibraryDefinition, currentSchemaLibrary, type SchemaLibraryEntr
 import { SPACE_PURPOSE_MAX, SCHEMA_DESCRIPTION_MAX, PROPERTY_DESCRIPTION_MAX } from './limits.js';
 import { hasReDoSRisk, REDOS_REFUSAL } from './redos.js';
 import { isObjectInternalKey } from './object-internal-keys.js';
+import { typeDeclarationIssues, labelDeclarationIssues, declarationPlace } from './schema-closure.js';
 import { NAME_QUOTED, peerText, refusalOfParse, type ParseIssueLike, type ParseRefusal } from './text.js';
 import { META_FIELD_KINDS, MAX_UNKNOWN_NAMES, PER_TYPE_META_FIELD, boundedNames } from './meta-fields.js';
 import { isPlainObject, setOwn } from './plain-object.js';
@@ -61,14 +62,17 @@ import {
  */
 const SchemaPatternZ = z.string().max(500).refine(p => !hasReDoSRisk(p), { message: REDOS_REFUSAL });
 
+/** The longest type name a schema may declare: the per-type maps' key bound, read by every door that takes a type name (Q-744). */
+export const TYPE_NAME_MAX = 200;
+
 /** The most earlier names one type or property keeps in `renamedFrom` (Q-1009): a further rename keeps the newest and drops the oldest. */
 export const RENAMED_FROM_MAX = 20;
 /**
  * Q-1009: the earlier names of a type or a property, newest first. The server writes it from a schema write's rename steps (`renamed-from.ts`),
  * so a version text says a name was renamed and a diff of two versions names the rename instead of a removal and an addition. Each name is
- * bounded as a type name is (`TYPE_NAME_MAX`, declared below; a literal here because a module constant below is not yet set when this runs).
+ * bounded as a type name is (`TYPE_NAME_MAX`, declared above so it is set when this runs).
  */
-const RenamedFromZ = z.array(z.string().min(1).max(200)).max(RENAMED_FROM_MAX);
+const RenamedFromZ = z.array(z.string().min(1).max(TYPE_NAME_MAX)).max(RENAMED_FROM_MAX);
 
 export const PropertySchemaZ = z.object({
   /*
@@ -269,6 +273,13 @@ export const TypeSchemaZ = z.preprocess(takeBackLibraryDefinition, z.union([
      * every other rule here, rather than inventing a second control.
      */
     functional: z.boolean().optional(),
+    /*
+     * Q-765: an edge label's inverse name, symmetry and transitivity. Edge-only (COLLECTION_SCOPED_FIELDS); what contradicts within one type
+     * is refused in TypeSchemasZ, across labels at the save doors (`typeSchemasRefusal`), never here: a stored meta is parsed by this body.
+     */
+    inverseOf: z.string().min(1).max(TYPE_NAME_MAX).refine(n => !isObjectInternalKey(n), { message: 'inverseOf may not name an object\'s internals' }).optional(),
+    symmetric: z.boolean().optional(),
+    transitive: z.boolean().optional(),
     // F-46: the type's own CEL rules, by name. Part of the type, so replaced with it; what each may be is judged in TypeSchemasZ.
     rules: rulesMapOf(TypeRuleZ, MAX_RULES_PER_TYPE).optional(),
     // Q-748: the type's address in an RDF export (a class, or an edge label's property); absent, the space's vocab names it.
@@ -333,6 +344,21 @@ const COLLECTION_SCOPED_FIELDS: ReadonlyArray<{
       + 'object',
   },
   {
+    path: 'inverseOf',
+    only: 'edge',
+    why: 'it names how a relationship reads from its other end, and only an edge has two ends',
+  },
+  {
+    path: 'symmetric',
+    only: 'edge',
+    why: 'it says a relationship reads the same from both ends, and only an edge has two ends',
+  },
+  {
+    path: 'transitive',
+    only: 'edge',
+    why: 'it says a chain of one relationship implies it end to end, and only an edge links one record to another',
+  },
+  {
     path: 'retention.contentDays',
     only: 'chrono',
     why: 'the fields it drops are a chrono entry\'s — its description, its embedding and its matched text — so on '
@@ -378,9 +404,6 @@ function atPath(obj: unknown, path: string): unknown {
  */
 const perTypeMap = () => z.preprocess(refuseInternalKeys, z.record(z.string().min(1).max(TYPE_NAME_MAX), TypeSchemaZ)).optional();
 
-/** The longest type name a schema may declare: the per-type maps' key bound, read by every door that takes a type name (Q-744). */
-export const TYPE_NAME_MAX = 200;
-
 /**
  * Could a schema declare a type of this name? A non-empty string of at most {@link TYPE_NAME_MAX} characters that names no object's
  * internals: the rule the per-type maps above refuse by. What it prevents: a door listing a type name no schema could ever hold (a
@@ -421,6 +444,10 @@ export const TypeSchemasZ = z.object(
       // declares, and the set is within the cost budget. Here and not in the type body, because only here is the collection known.
       for (const issue of typeRuleIssues(collection, schema)) {
         ctx.addIssue({ code: 'custom', path: [collection, typeName, ...issue.path], message: issue.message });
+      }
+      // Q-765: the label declarations one type contradicts alone. Across labels is the save doors' (`typeSchemasRefusal`): a stored meta parses here.
+      for (const issue of typeDeclarationIssues(collection, schema, typeName)) {
+        ctx.addIssue({ code: 'custom', path: [collection, typeName, issue.field], message: issue.message });
       }
     }
   }
@@ -863,9 +890,45 @@ export function parseSpaceMeta(input: unknown, options: MetaParseOptions = {}): 
   return { ok: true, meta: out as unknown as ParsedSpaceMeta, unknown: names.list() };
 }
 
-/** What a peer sent as a space's meta, read tolerantly (R6-7): the parsed meta of what this release knows, and the names of what it does not. */
-export function readPeerMeta(incoming: unknown): MetaParse {
-  return parseSpaceMeta(incoming, { tolerant: true });
+/** What {@link readPeerMeta} answers: a parse, and on success the edge-label declarations it dropped as contradictory. */
+export type PeerMetaParse =
+  | { ok: true; meta: ParsedSpaceMeta; unknown: string[]; contradictory: string[] }
+  | { ok: false; message: string; failed: string[] };
+
+/**
+ * `incoming` without the edge-label declarations that contradict (`labelDeclarationIssues`), each named `edge:<label>.<field>` (Q-765).
+ * Before the strict parse, which refuses a known field that is wrong and so would refuse the layer whole for one contradiction: the FIELD
+ * goes, the rest of its type and every other type stays. Every claimant of a twice-claimed name goes, so the result is free of key order.
+ * `incoming` is not changed; a value that is not a meta is handed on for the parse to refuse.
+ */
+function withoutContradictoryLabelDeclarations(incoming: unknown, reserved: ReadonlySet<string>): { meta: unknown; dropped: string[] } {
+  if (!isPlainObject(incoming)) return { meta: incoming, dropped: [] };
+  const types = incoming[PER_TYPE_META_FIELD];
+  const edges = isPlainObject(types) ? types['edge'] : undefined;
+  if (!isPlainObject(edges)) return { meta: incoming, dropped: [] };
+  const issues = labelDeclarationIssues(edges, reserved);
+  if (issues.length === 0) return { meta: incoming, dropped: [] };
+  const out: Obj = { ...edges };
+  for (const issue of issues) {
+    const def = out[issue.label];
+    if (!isPlainObject(def)) continue;
+    const next: Obj = {};
+    for (const [k, v] of Object.entries(def)) if (k !== issue.field) setOwn(next, k, v);
+    setOwn(out, issue.label, next);
+  }
+  const dropped = [...new Set(issues.map(declarationPlace))];
+  return { meta: { ...incoming, [PER_TYPE_META_FIELD]: { ...(types as Obj), edge: out } }, dropped };
+}
+
+/**
+ * What a peer sent as a space's meta, read tolerantly (R6-7): the parsed meta of what this release knows, the names of what it does not,
+ * and the edge-label declarations it dropped as contradictory (`reserved`: the labels the reading server writes itself, which no inverse may
+ * name).
+ */
+export function readPeerMeta(incoming: unknown, options: { reserved?: ReadonlySet<string> } = {}): PeerMetaParse {
+  const { meta, dropped } = withoutContradictoryLabelDeclarations(incoming, options.reserved ?? new Set());
+  const parsed = parseSpaceMeta(meta, { tolerant: true });
+  return parsed.ok ? { ...parsed, contradictory: dropped } : parsed;
 }
 
 /**
@@ -954,6 +1017,9 @@ export function parseInlineDefinition(body: z.ZodType, kind: KnowledgeType, sche
   if (!result.success) return { ok: false, message: refusalOfParse(result.error, { unionBranch: branchAboutTheField }).error };
   const scope = collectionScopeIssues(kind, result.data);
   if (scope.length > 0) return { ok: false, message: scope.map(i => i.message).join(' ') };
+  // Q-765: what one entry contradicts alone (its label is a referencing space's key, so "names itself" is judged where it is referenced).
+  const declared = typeDeclarationIssues(kind, result.data);
+  if (declared.length > 0) return { ok: false, message: declared.map(i => i.message).join(' ') };
   // F-46: the entry's rules are judged for the collection it is filed under, as an inline type's are.
   const rules = typeRuleIssues(kind, result.data);
   if (rules.length > 0) return { ok: false, message: refusalOfParse(ruleIssuesError(rules)).error };

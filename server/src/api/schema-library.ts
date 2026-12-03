@@ -42,9 +42,10 @@ import { getSchemaLibrary, saveSchemaLibrary, getConfig, getSchemaCatalogs, save
 import { isSsrfSafeUrl, ssrfSafeFetch } from '../util/ssrf.js';
 import { z } from 'zod';
 import {
-  InlineTypeSchemaZ, LIBRARY_SCHEMA_KEYS, libraryDeletePathProblem, parseInlineDefinition, withTypeSchemas,
+  InlineTypeSchemaZ, LIBRARY_SCHEMA_KEYS, libraryDeletePathProblem, parseInlineDefinition, withTypeSchemas, typeSchemasRefusal,
   type ParsedLibraryEntry,
 } from '../spaces/body-schemas.js';
+import { reservedEdgeNames } from '../spaces/schema-validation.js';
 import { TYPE_NAME_MAX } from '@ythril-network/schema/internal';
 import type { SchemaCatalog, KnowledgeType } from '../config/types.js';
 import { KNOWLEDGE_TYPES } from '../config/types.js';
@@ -509,6 +510,10 @@ schemaLibraryRouter.post('/groups/:group/apply', globalRateLimit, requireAdminMf
   // Review finding 9: the term-clash rule and the rename guard, as every library write that renames a linked term runs them.
   const rdfRefused = spaceEditRdfGuard(spaceId, existingMeta, { ...existingMeta, typeSchemas }, parsed.data.rebase === true);
   if (rdfRefused) { res.status(rdfRefused.status).json(rdfRefused.body); return; }
+  // Q-765 (P9): the refusal every save door asks, on the space's map with the group's references in it. The references resolve by
+  // construction; an entry's `inverseOf` naming a label the space already has would not, and is refused before anything is priced.
+  const declared = typeSchemasRefusal(typeSchemas, { reserved: reservedEdgeNames(), before: existingMeta.typeSchemas });
+  if (declared) { res.status(422).json({ error: declared.message }); return; }
   // Q-1002 (review of E1, F6): a usual unit that changes through the references is asked what `PUT /schema` asks: the refusal, the price, the count.
   const unitAnswer = await unitCheckOfOwnTypeEdit(res, space, applied, req); if (!unitAnswer) return;
 

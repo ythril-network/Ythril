@@ -31,7 +31,9 @@ import { bodyOf } from './_structural-window.mjs';
 const THIS_FILE = relative(REPO_ROOT, fileURLToPath(import.meta.url)).replace(/\\/g, '/');
 /** A call of either finder — not an import, not a mention in prose. */
 const FINDER_CALL = /(?<![\w$])(findBrokenLibraryRefs|findWrongKindLibraryRefs)\s*\(/g;
-const CHECK = /(?<![\w$])libraryRefRefusal\s*\(/;
+// Q-765: a door asks `typeSchemasRefusal`, which is `libraryRefRefusal` and the label-declaration refusal in one call
+// (`every-schema-save-door-asks-the-label-declaration-refusal.test.js` holds that no door asks the `$ref` half alone).
+const CHECK = /(?<![\w$])typeSchemasRefusal\s*\(/;
 
 /** `file:line: call` for every finder call in `text`, comments blanked so the line numbers are the source's own. */
 function finderCallsIn(file, text) {
@@ -70,20 +72,20 @@ describe('the $ref refusal is written once, in the package', () => {
     ['server/src/spaces/schema-validate-door.ts', 'beginSchemaValidate'],
   ];
   for (const [file, fn] of DOORS) {
-    it(`${file}: ${fn} calls libraryRefRefusal`, () => {
+    it(`${file}: ${fn} calls typeSchemasRefusal`, () => {
       const body = bodyOf(stripComments(readFileSync(join(REPO_ROOT, file), 'utf8')), fn, `${file}:${fn}`);
-      assert.match(body, CHECK, `${fn} in ${file} does not call libraryRefRefusal(`);
+      assert.match(body, CHECK, `${fn} in ${file} does not call typeSchemasRefusal(`);
     });
   }
 
   for (const path of ['/:id/schema', '/:id/meta/typeSchemas/:knowledgeType/:typeName']) {
-    it(`server/src/api/spaces.ts: PUT ${path} calls libraryRefRefusal`, () => {
+    it(`server/src/api/spaces.ts: PUT ${path} calls typeSchemasRefusal`, () => {
       const src = stripComments(readFileSync(join(REPO_ROOT, 'server/src/api/spaces.ts'), 'utf8'));
       const starts = [...src.matchAll(/spacesRouter\.(?:get|post|put|patch|delete)\(\s*'([^']+)'/g)];
       const i = starts.findIndex(m => m[0].startsWith('spacesRouter.put(') && m[1] === path);
       assert.ok(i >= 0, `no PUT ${path} handler in server/src/api/spaces.ts: re-anchor this gate`);
       const handler = src.slice(starts[i].index, i + 1 < starts.length ? starts[i + 1].index : src.length);
-      assert.match(handler, CHECK, `PUT ${path} does not call libraryRefRefusal(`);
+      assert.match(handler, CHECK, `PUT ${path} does not call typeSchemasRefusal(`);
     });
   }
 });

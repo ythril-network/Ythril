@@ -1,0 +1,195 @@
+/**
+ * What an edge label READS as, from the declarations its schema makes (`inverseOf`, `symmetric`, `transitive`, Q-765), and which of those
+ * declarations contradict themselves or each other.
+ *
+ * ## What it prevents
+ *
+ * A label must read one way. An inverse name that is also a label, a name two labels claim, an inverse that is also symmetric: each makes a
+ * label mean two things, and every traversal and edge write that reads the label would pick one by accident (key order, the first one
+ * read). One table, {@link labelDeclarationIssues}, decides the contradictions; the save doors refuse what it finds, the arrival reader drops
+ * exactly the fields it names, and {@link labelReadings} ignores them. So a refusal at a write, a drop at arrival and an ignored field at read
+ * are the same set, and none depends on the order keys arrived in: every claimant of a twice-claimed name is named, never "the second".
+ *
+ * A leaf: pure, imports nothing but types, and reads no library and no instance. A caller resolves a `$ref` before handing a map in; a `$ref`
+ * left unresolved declares nothing here. The labels the server writes itself (`reserved`) are the caller's to hand in.
+ */
+import type { TypeSchema } from './vocabulary.js';
+
+/** What one label reads as: the stored label it is, whether it is that label's inverse name, and the stored label's flags. */
+export interface LabelReading {
+  /** The label an edge read under this one is stored under. */
+  readonly stored: string;
+  /** The label is the stored label's inverse name: its `from` is the stored edge's `to`. */
+  readonly flipped: boolean;
+  readonly symmetric: boolean;
+  readonly transitive: boolean;
+}
+
+/** The readings of one edge-type map. */
+export interface LabelReadings {
+  /** What `label` reads as; `undefined` for a label the map neither declares nor names as an inverse. */
+  of(label: string): LabelReading | undefined;
+  /** The inverse name the stored label declares, or `undefined`. */
+  inverseNameOf(stored: string): string | undefined;
+  /** The labels declared symmetric. */
+  symmetricLabels(): readonly string[];
+  /** Each declaration the readings ignore, as `edge:<label>.<field>`: what {@link labelDeclarationIssues} found. */
+  readonly ignored: readonly string[];
+}
+
+/** Why a declaration contradicts. */
+export type LabelDeclarationReason =
+  | 'self' | 'names-a-label' | 'reserved' | 'claimed-twice' | 'inverse-and-symmetric' | 'transitive-and-functional' | 'unequal-endpoints';
+
+/** One contradicting declaration: the label that makes it, the field to refuse or drop, why, and the sentence a refusal says. */
+export interface LabelDeclarationIssue {
+  readonly label: string;
+  readonly field: 'inverseOf' | 'symmetric' | 'transitive';
+  readonly reason: LabelDeclarationReason;
+  readonly message: string;
+}
+
+/** A type's declaration fields, read from anything: a value that is not the field's kind declares nothing (the strict body refuses it). */
+interface Declared {
+  readonly inverseOf: string | undefined;
+  readonly symmetric: boolean;
+  readonly transitive: boolean;
+  readonly functional: boolean;
+  readonly endpoints: { readonly from?: unknown; readonly to?: unknown } | undefined;
+  readonly isRef: boolean;
+}
+
+function declaredOf(schema: unknown): Declared {
+  const o = (typeof schema === 'object' && schema !== null ? schema : {}) as Record<string, unknown>;
+  const ends = o['endpoints'];
+  return {
+    inverseOf: typeof o['inverseOf'] === 'string' ? o['inverseOf'] : undefined,
+    symmetric: o['symmetric'] === true,
+    transitive: o['transitive'] === true,
+    functional: o['functional'] === true,
+    endpoints: typeof ends === 'object' && ends !== null ? ends as { from?: unknown; to?: unknown } : undefined,
+    isRef: typeof o['$ref'] === 'string',
+  };
+}
+
+/** Two endpoint lists name the same members; one side absent counts as unequal (a symmetric edge read backwards must still fit). */
+function sameMembers(a: unknown, b: unknown): boolean {
+  if (!Array.isArray(a) || !Array.isArray(b)) return false;
+  const x = new Set(a), y = new Set(b);
+  return x.size === y.size && [...x].every(v => y.has(v));
+}
+
+const q = (name: string): string => JSON.stringify(name);
+
+/**
+ * The contradictions ONE type decides alone, for the strict body (`TypeSchemasZ`) and the library's entry parse: an inverse naming the
+ * label itself (when `name` is known), an inverse that is also symmetric, a transitive functional label, a symmetric label whose ends differ.
+ * Only an edge has these fields; on another collection the scope table refuses them, so this answers nothing there.
+ */
+export function typeDeclarationIssues(collection: string, schema: unknown, name?: string): LabelDeclarationIssue[] {
+  if (collection !== 'edge') return [];
+  const d = declaredOf(schema);
+  if (d.isRef) return [];
+  const label = name ?? 'this label';
+  const shown = name === undefined ? label : q(label);
+  const issues: LabelDeclarationIssue[] = [];
+  if (d.inverseOf !== undefined && name !== undefined && d.inverseOf === name) {
+    issues.push({ label, field: 'inverseOf', reason: 'self',
+      message: `edge ${shown} declares inverseOf ${shown}, itself: a label that reads the same from both ends is one to declare symmetric: true` });
+  }
+  if (d.inverseOf !== undefined && d.symmetric) {
+    issues.push({ label, field: 'symmetric', reason: 'inverse-and-symmetric',
+      message: `edge ${shown} declares both inverseOf ${q(d.inverseOf)} and symmetric: a symmetric label is its own inverse, so declare one of the two` });
+  }
+  if (d.transitive && d.functional) {
+    issues.push({ label, field: 'transitive', reason: 'transitive-and-functional',
+      message: `edge ${shown} declares both transitive and functional: a functional label holds one edge per subject, and a transitive one implies an edge to every step of the chain` });
+  }
+  if (d.symmetric && d.endpoints !== undefined && !sameMembers(d.endpoints.from, d.endpoints.to)) {
+    issues.push({ label, field: 'symmetric', reason: 'unequal-endpoints',
+      message: `edge ${shown} declares symmetric with endpoints.from and endpoints.to that differ: a symmetric edge read from its other end must fit both, so the two lists must name the same types` });
+  }
+  return issues;
+}
+
+/**
+ * Every contradicting declaration of an edge-type map: each type's own ({@link typeDeclarationIssues}), and those across labels: an inverse
+ * name that is already a label of the map, a name two or more labels claim (every claimant), a name the server writes itself (`reserved`).
+ * A `$ref` type is not judged: the caller resolves it first, or it declares nothing.
+ */
+export function labelDeclarationIssues(
+  edgeTypes: Readonly<Record<string, unknown>> | undefined, reserved: ReadonlySet<string> = new Set(),
+): LabelDeclarationIssue[] {
+  if (!edgeTypes) return [];
+  const issues: LabelDeclarationIssue[] = [];
+  const claimants = new Map<string, string[]>();
+  for (const [label, schema] of Object.entries(edgeTypes)) {
+    const d = declaredOf(schema);
+    if (d.isRef) continue;
+    issues.push(...typeDeclarationIssues('edge', schema, label));
+    const inv = d.inverseOf;
+    if (inv === undefined || inv === label) continue;
+    if (Object.hasOwn(edgeTypes, inv)) {
+      issues.push({ label, field: 'inverseOf', reason: 'names-a-label',
+        message: `edge ${q(label)} declares inverseOf ${q(inv)}, which is already an edge label of this schema: one relationship is one label read from both ends, so declare it on one of the two` });
+    } else if (reserved.has(inv)) {
+      issues.push({ label, field: 'inverseOf', reason: 'reserved',
+        message: `edge ${q(label)} declares inverseOf ${q(inv)}, a label the server writes itself: it cannot also be read as ${q(label)} backwards` });
+    } else {
+      claimants.set(inv, [...(claimants.get(inv) ?? []), label]);
+    }
+  }
+  for (const [inv, labels] of claimants) {
+    if (labels.length < 2) continue;
+    const all = labels.map(q).join(' and ');
+    for (const label of labels) {
+      issues.push({ label, field: 'inverseOf', reason: 'claimed-twice',
+        message: `edges ${all} each declare inverseOf ${q(inv)}: an inverse name reads as one label backwards, so only one of them may claim it` });
+    }
+  }
+  return issues;
+}
+
+/** The name an issue drops or ignores: `edge:<label>.<field>`. */
+export const declarationPlace = (issue: Pick<LabelDeclarationIssue, 'label' | 'field'>): string => `edge:${issue.label}.${issue.field}`;
+
+/**
+ * The readings of an edge-type map. TOLERANT: a declaration {@link labelDeclarationIssues} flags is ignored and named in `ignored`, never
+ * thrown, so a contradiction that reaches an effective meta (two network layers that each pass alone, merged) changes no reading.
+ */
+export function labelReadings(
+  edgeTypes: Readonly<Record<string, TypeSchema | undefined>> | undefined, reserved: ReadonlySet<string> = new Set(),
+): LabelReadings {
+  const issues = labelDeclarationIssues(edgeTypes, reserved);
+  const dropped = new Set(issues.map(declarationPlace));
+  const readings = new Map<string, LabelReading>();
+  const inverseOf = new Map<string, string>();
+  const symmetric: string[] = [];
+  for (const [label, schema] of Object.entries(edgeTypes ?? {})) {
+    const d = declaredOf(schema);
+    const keep = (field: LabelDeclarationIssue['field']): boolean => !dropped.has(declarationPlace({ label, field }));
+    const sym = d.symmetric && keep('symmetric');
+    const trans = d.transitive && keep('transitive');
+    readings.set(label, { stored: label, flipped: false, symmetric: sym, transitive: trans });
+    if (sym) symmetric.push(label);
+    if (d.inverseOf !== undefined && keep('inverseOf')) inverseOf.set(label, d.inverseOf);
+  }
+  for (const [stored, inv] of inverseOf) {
+    readings.set(inv, { stored, flipped: true, symmetric: false, transitive: readings.get(stored)?.transitive ?? false });
+  }
+  const ignored = Object.freeze([...dropped]);
+  return {
+    of: (label) => readings.get(label),
+    inverseNameOf: (stored) => inverseOf.get(stored),
+    symmetricLabels: () => symmetric,
+    ignored,
+  };
+}
+
+/** What `label` reads as under `meta`'s edge types (resolved `$ref`s), or `undefined`. */
+export function labelReading(
+  meta: { readonly typeSchemas?: { readonly edge?: Readonly<Record<string, TypeSchema | undefined>> } } | undefined, label: string,
+  reserved?: ReadonlySet<string>,
+): LabelReading | undefined {
+  return labelReadings(meta?.typeSchemas?.edge, reserved).of(label);
+}

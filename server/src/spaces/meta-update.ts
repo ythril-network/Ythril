@@ -34,7 +34,7 @@
 import { localToRemote } from '../sync/space-map.js';
 import { replicatedMetaOf, effectiveMeta } from '../sync/replicated-meta.js';
 import { layersFor } from './network-layers.js';
-import { inlineResolvableRefs } from './schema-validation.js';
+import { inlineResolvableRefs, reservedEdgeNames } from './schema-validation.js';
 import {
   conversionStepIssues, CONVERSION_STEPS_MAX, recordRenames, recordedRenameSteps, sameStepSource, unitStampsOf,
   type ConvertRecords, type RecordedRename, type RenameMeta,
@@ -56,7 +56,7 @@ import { capDocExtractionMode } from '../files/converters/extraction-level.js';
 import { checkMetaPrecondition, preconditionErrorBody } from './meta-precondition.js';
 import { normaliseRecordTtl } from './record-ttl.js';
 import {
-  UpdateSpaceBody, libraryRefRefusal, parseSpaceMeta,
+  UpdateSpaceBody, typeSchemasRefusal, parseSpaceMeta,
   stripServerOwnedMeta, stripServerOwnedSpace,
 } from './body-schemas.js';
 import { actsLocallyOn } from '../networks/network-role.js';
@@ -619,12 +619,6 @@ export function planSpaceMetaUpdate(input: {
   const rebaseProposal = rdfSettled.proposeRebase;
   const acceptRdf = rdfSettled.acceptRdf;
 
-  // Validate any $ref values in the incoming meta against the instance schema library: an entry that does not exist, or one of ANOTHER
-  // kind, whose endpoints and functional would never apply (`Q-215`). Checked here, at the save of the reference, against this
-  // instance's library — never inside the shared parse, because a peer's library is its own. The one refusal is the package's.
-  const refRefusal = libraryRefRefusal(parsed.data.meta?.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined);
-  if (refRefusal) return { ok: false, refusal: { status: 422, body: { error: refRefusal.message } } };
-
   // Snapshot for the audit log's change list, taken BEFORE anything is applied. Handing the whole record
   // over is safe: `audit-changes.ts` reads only the fields allowlisted for `space.update` and never
   // touches the rest, so this cannot publish something by carrying it. The middleware only records it on
@@ -719,6 +713,16 @@ export function planSpaceMetaUpdate(input: {
   // What is stored is PARSED (`Q-216`): the merged result is read against `base`, so the parts the request changed go through the one
   // body and every other part is, by construction, what the store already holds. The planner's own body parse above is for the
   // request's shape; this is the value a store accepts.
+  // Validate any $ref values in the incoming meta against the instance schema library: an entry that does not exist, or one of ANOTHER
+  // kind, whose endpoints and functional would never apply (`Q-215`). Checked here, at the save of the reference, against this
+  // instance's library — never inside the shared parse, because a peer's library is its own. And the edge-label declarations (Q-765),
+  // judged on the map the save leaves, since a PATCH names only the types it replaces. The one refusal is the package's.
+  if (parsed.data.meta !== undefined) {
+    const after = mergeSpaceMeta(base, parsed.data.meta, parsed.data.typeSchemasMode ?? 'merge').typeSchemas;
+    const refRefusal = typeSchemasRefusal(parsed.data.meta.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined,
+      { reserved: reservedEdgeNames(), after, before: base.typeSchemas });
+    if (refRefusal) return { ok: false, refusal: { status: 422, body: { error: refRefusal.message } } };
+  }
   let mergedMeta: ParsedSpaceMeta | undefined;
   let renamesRecorded: RecordedRename[] = [];
   if (parsed.data.meta !== undefined) {

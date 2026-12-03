@@ -44,8 +44,12 @@ const ROOT = process.cwd();
 const ROUTER = 'server/src/api/spaces.ts';
 /** The package's two entries (named from its manifest through the one specifier source): a name imported from either is the package's, never a server-side delegate. The retired name is neither. */
 const PACKAGE_SPECIFIER = new RegExp(`^${schemaSpecifierSource(['', '/internal'])}$`);
-/** The one refusal, called. */
-const CHECK = /\blibraryRefRefusal\s*\(/;
+/**
+ * The one refusal, called: `typeSchemasRefusal` at a door (Q-765: the `$ref` refusal and the label-declaration refusal in one call), or the
+ * `$ref` half alone, which the planted fixtures below call; `every-schema-save-door-asks-the-label-declaration-refusal.test.js` refuses a door
+ * that asks the half alone.
+ */
+const CHECK = /\b(?:typeSchemasRefusal|libraryRefRefusal)\s*\(/;
 
 /** A repo file's source with its comments out, so a comment naming the call neither satisfies nor trips a rule. */
 const readRepo = (file) => stripComments(readFileSync(join(ROOT, file), 'utf8'));

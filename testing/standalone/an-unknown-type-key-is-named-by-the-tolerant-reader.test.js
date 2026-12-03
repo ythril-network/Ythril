@@ -25,7 +25,7 @@ before(async () => {
   spaceMeta = await import('../../schema/dist/space-meta.js');
 });
 
-const DECLARED = Object.freeze({ inverseOf: 'ownedBy', symmetric: false, transitive: true, functional: true, description: 'who owns what' });
+const DECLARED = Object.freeze({ inverseOf: 'ownedBy', symmetric: false, transitive: true, functional: false, description: 'who owns what' });
 
 describe('the tolerant reader keeps the label declarations and names a key it has never heard of', () => {
   it('one type definition: the three declarations kept, a future key named', () => {

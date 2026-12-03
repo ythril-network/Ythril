@@ -12,6 +12,12 @@ export {
   findBrokenLibraryRefs, findWrongKindLibraryRefs, brokenRefsError, wrongKindRefsError, withoutBrokenLibraryRefs,
   readPeerMeta, readStoredMeta, withTypeSchemas, derivedFromStored, placeUnder, TYPE_NAME_MAX, isDeclarableTypeName,
 } from './space-meta.js';
+export type { PeerMetaParse } from './space-meta.js';
+export { typeSchemasRefusal, type TypeSchemasRefusalOptions } from './validate.js';
+export {
+  labelReadings, labelReading, typeDeclarationIssues, labelDeclarationIssues, declarationPlace,
+  type LabelReadings, type LabelReading, type LabelDeclarationIssue, type LabelDeclarationReason,
+} from './schema-closure.js';
 export { mergeMetaFields, mergeTypeDefinition, eachTypeDefinition, boundedNames } from './meta-fields.js';
 export { recordRenames, recordedRenameSteps, sameStepSource, RENAMED_FROM_MAX, type RecordedRename, type RenameMeta } from './renamed-from.js';
 export { isWritableIri } from './iri.js';

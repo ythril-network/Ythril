@@ -57,10 +57,11 @@ import { KNOWLEDGE_TYPES } from '../config/types.js';
 import { writeFile as writeSpaceFile } from '../files/files.js';
 import {
   TypeSchemasZ,
-  libraryRefRefusal,
+  typeSchemasRefusal,
   parseTypeSchema, withTypeSchemas,
   DeleteSpaceBody, RenameSpaceBody, ReorderSpacesBody, PutSchemaBody,
 } from '../spaces/body-schemas.js';
+import { reservedEdgeNames } from '../spaces/schema-validation.js';
 import { requireSettingsFields, singleTypeEditBody } from '../auth/require-settings-fields.js';
 import { termClashRefusalOfOwnTypeEdit, carriesRefusalOfOwnTypeEdit } from '../spaces/meta-update.js';
 import { writeSpaceMeta } from '../spaces/space-meta-write-act.js';
@@ -411,8 +412,9 @@ spacesRouter.put('/:id/schema', globalRateLimit, requireSpaceAuthMfaScoped('id')
   }
 
   // Validate any $ref values against the instance schema library: an entry that does not exist, or one filed under ANOTHER kind
-  // (`Q-215`), whose fields would never apply. The package's one refusal, in its words.
-  const refRefusal = libraryRefRefusal(parsed.data.typeSchemas as z.infer<typeof TypeSchemasZ>);
+  // (`Q-215`), whose fields would never apply; and the edge-label declarations of the map it stores (Q-765). The package's one refusal.
+  const refRefusal = typeSchemasRefusal(parsed.data.typeSchemas as z.infer<typeof TypeSchemasZ>,
+    { reserved: reservedEdgeNames(), before: space.meta?.typeSchemas });
   if (refRefusal) {
     res.status(422).json({ error: refRefusal.message });
     return;
@@ -587,14 +589,6 @@ spacesRouter.put('/:id/meta/typeSchemas/:knowledgeType/:typeName', globalRateLim
     return;
   }
 
-  // Validate any $ref against the instance schema library before writing
-  // A one-type map: the refusal reads the kind the type is filed under, for the wrong-kind half.
-  const refRefusal = libraryRefRefusal({ [knowledgeType]: { [typeName]: parsed.schema } });
-  if (refRefusal) {
-    res.status(422).json({ error: refRefusal.message });
-    return;
-  }
-
   const cfg = getConfig();
   const space = cfg.spaces.find(s => s.id === id);
   if (!space) {
@@ -614,7 +608,15 @@ spacesRouter.put('/:id/meta/typeSchemas/:knowledgeType/:typeName', globalRateLim
 
   // Room for the schema with this type in it (Q-981): one stored document and the storage quota.
   const withTheType = { ...existingMeta.typeSchemas, [kt]: { ...existingMeta.typeSchemas?.[kt], [typeName]: parsed.schema } };
-  const room = await schemaRoomRefusal(existingMeta, { ...existingMeta, typeSchemas: withTheType as SpaceMeta['typeSchemas'] });
+  // Validate the $ref against the instance schema library before writing (a one-type map: the refusal reads the kind the type is filed
+  // under, for the wrong-kind half), and the edge-label declarations on the merged map, or a cross-label one is judged against nothing (Q-765).
+  const refRefusal = typeSchemasRefusal({ [knowledgeType]: { [typeName]: parsed.schema } },
+    { reserved: reservedEdgeNames(), after: withTheType, before: existingMeta.typeSchemas });
+  if (refRefusal) {
+    res.status(422).json({ error: refRefusal.message });
+    return;
+  }
+  const room =await schemaRoomRefusal(existingMeta, { ...existingMeta, typeSchemas: withTheType as SpaceMeta['typeSchemas'] });
   if (room) {
     res.status(room.status).json(room.body);
     return;

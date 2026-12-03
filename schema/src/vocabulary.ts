@@ -187,6 +187,16 @@ export interface TypeSchema {
    */
   functional?: boolean;
   /**
+   * Q-765: the name this label reads as from its other end (`owns` declares `inverseOf: 'ownedBy'`). One stored edge per relationship:
+   * an edge asked for under the inverse name is the stored edge read backwards. The name may not be a label of the schema, a label the
+   * server writes, or a name another label claims (`schema-closure.ts` decides these). Edge-only.
+   */
+  inverseOf?: string;
+  /** Q-765: the label reads the same from both ends (`knows`). Not with `inverseOf`; its `endpoints.from` and `.to` must be equal. Edge-only. */
+  symmetric?: boolean;
+  /** Q-765: a chain of this label implies the label end to end (`partOf`). Not with `functional`. Edge-only. */
+  transitive?: boolean;
+  /**
    * F-46: rules every record of this type must satisfy — a CEL expression over the record's view (`self`) and the message a
    * violation carries, by rule name. Part of the type: replaced with it. Checked when saved and evaluated by `spaces/schema-rules.ts`.
    */

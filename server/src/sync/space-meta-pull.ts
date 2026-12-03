@@ -30,6 +30,7 @@ import type { NetworkConfig, NetworkMember } from '../config/types.js';
 import { getConfig } from '../config/loader.js';
 import { readPeerMeta, withoutBrokenLibraryRefs } from '../spaces/body-schemas.js';
 import { storeNetworkLayer } from '../spaces/effective-meta.js';
+import { reservedEdgeNames } from '../spaces/schema-validation.js';
 import { log, peerList, peerText } from '../util/log.js';
 import { boundedJson } from '../util/bounded-read.js';
 import { isDirectionalNetwork, isUpstreamPeer } from '../networks/network-spaces.js';
@@ -153,8 +154,12 @@ export function takeNetworkLayer(networkId: string, spaceId: string, incoming: u
     // Validated on its own, as the layer it becomes (F-39.2) — merged into nothing, so nothing local rides along. Read as a
     // TOLERANT reader (R6-7): what this release knows is kept and what it has never heard of is named, not a reason to refuse the
     // layer. A field that is known and WRONG still refuses it whole.
-    const read = readPeerMeta(incoming);
+    const read = readPeerMeta(incoming, { reserved: reservedEdgeNames() });
     if (!read.ok) return { changed: false, refused: true, why: read.message };
+    // Q-765: an edge-label declaration that contradicts is dropped (the field, not the type) before the parse, and named here.
+    if (read.contradictory.length) {
+      log.warn(`Schema from ${peerText(from)} for '${peerText(spaceId)}': left out ${peerList(read.contradictory, ', ')}, edge-label declarations that contradict each other or a label; the rest is merged`);
+    }
     // Q-60: a type naming a library entry this instance lacks is left out, and only it. The sender inlines every
     // reference it can resolve, so what remains is one the sender could not resolve either; refusing the whole
     // schema for it cost the member every other type and the space's posture.
