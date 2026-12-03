@@ -90,6 +90,10 @@ const TYPE_SAMPLES = {
   inverseOf: { value: 'ownedBy', kinds: ['edge'] },
   symmetric: { value: true, kinds: ['edge'] },
   transitive: { value: true, kinds: ['edge'] },
+  // Q-770: a record type's relations, each to another type key of its kind.
+  subTypeOf: { value: ['parent'], kinds: ['entity', 'fact', 'chrono'] },
+  equivalentTo: { value: ['twin'], kinds: ['entity', 'fact', 'chrono'] },
+  disjointWith: { value: ['other'], kinds: ['entity', 'fact', 'chrono'] },
   rules: { value: { named: { rule: 'true', message: 'always' } }, kinds: KINDS },
   iri: { value: 'http://schema.org/Thing', kinds: KINDS },
   renamedFrom: { value: ['oldName'], kinds: KINDS },

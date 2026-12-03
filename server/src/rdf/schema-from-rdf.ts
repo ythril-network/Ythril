@@ -31,7 +31,7 @@
  * Pure: it reads the quads it is handed (the caller has bounded them: {@link SCHEMA_RDF_MAX_QUADS}), the space's reverse names and the stored
  * type schemas, and nothing else.
  */
-import { IriZ, KNOWLEDGE_TYPES, TypeSchemaZ, refusalOfParse, type KnowledgeType } from '@ythril-network/schema';
+import { IriZ, KNOWLEDGE_TYPES, TypeSchemaZ, refusalOfParse, RDF_TYPE_RELATION_FIELDS, type KnowledgeType } from '@ythril-network/schema';
 import type { Quad } from './literals.js';
 import type { AddressNames } from './term-reverse.js';
 import { SHACL_CONSTRAINTS, leftoverWhy, type ConstraintRow } from './schema-from-rdf-constraints.js';
@@ -212,6 +212,11 @@ function typeDef(fields: Merged['fields'], props: Record<string, unknown>): Reco
   if (valueOf(fields, 'transitive') === true) def['transitive'] = true;
   const inverse = valueOf(fields, 'inverseOf');
   if (inverse !== undefined) def['inverseOf'] = inverse;
+  // Q-770: one claim per target (`<field>.<type>`), gathered in code-unit order, the order the export writes them in.
+  for (const field of RDF_TYPE_RELATION_FIELDS) {
+    const targets = [...fields.keys()].filter(f => f.startsWith(`${field}.`)).map(f => f.slice(field.length + 1)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    if (targets.length > 0) def[field] = targets;
+  }
   const rules: Record<string, unknown> = {};
   for (const [field, { value }] of fields) if (field.startsWith('rules.')) rules[field.slice('rules.'.length)] = value;
   if (Object.keys(rules).length > 0) def['rules'] = rules;
