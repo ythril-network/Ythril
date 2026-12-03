@@ -247,8 +247,8 @@ import { isRetypeCancelled, saveWithRetype } from './retype-flow';
                       <td><app-properties-view [properties]="edge.properties" [schema]="store.edgeSchema(edge.label)" /></td>
                       <td><app-timestamp [value]="edge.createdAt"/></td>
                       <td style="white-space:nowrap;">
-                        <button class="icon-btn" [attr.title]="'common.viewInGraph' | transloco" [attr.aria-label]="'common.viewInGraph' | transloco" (click)="viewInGraph.emit(edge.from)"><ph-icon name="graph" [size]="16"/></button>
-                        <button class="icon-btn" [attr.title]="'common.viewDetails' | transloco" [attr.aria-label]="'common.viewDetails' | transloco" (click)="drawerState.open('edge', edge)"><ph-icon name="eye" [size]="16"/></button>
+                        <button class="icon-btn" [attr.title]="'common.viewInGraph' | transloco" [attr.aria-label]="'common.viewInGraphOf' | transloco: { name: edge.fromName || edge.from }" (click)="viewInGraph.emit(edge.from)"><ph-icon name="graph" [size]="16"/></button>
+                        <button class="icon-btn" [attr.title]="'common.viewDetails' | transloco" [attr.aria-label]="'common.viewDetailsOf' | transloco: { name: (edge.fromName || edge.from) + ' ' + edge.label + ' ' + (edge.toName || edge.to) }" (click)="drawerState.open('edge', edge)"><ph-icon name="eye" [size]="16"/></button>
                         @if (isView()) {
                           <!-- a personal view never writes: no delete -->
                         } @else if (recordList.confirmDeleteId() === edge._id) {
@@ -258,7 +258,7 @@ import { isRetypeCancelled, saveWithRetype } from './retype-flow';
                             <button class="btn btn-sm btn-secondary" (click)="cancelDelete()">{{ 'common.no' | transloco }}</button>
                           </span>
                         } @else {
-                          <button class="icon-btn danger" [attr.aria-label]="'brain.edges.deleteAriaLabel' | transloco" (click)="requestDelete(edge._id)"><ph-icon name="x" [size]="16"/></button>
+                          <button class="icon-btn danger" [attr.aria-label]="'brain.edges.deleteAriaLabel' | transloco: { name: (edge.fromName || edge.from) + ' ' + edge.label + ' ' + (edge.toName || edge.to) }" (click)="requestDelete(edge._id)"><ph-icon name="x" [size]="16"/></button>
                         }
                       </td>
                     </tr>

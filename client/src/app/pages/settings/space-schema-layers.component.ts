@@ -60,8 +60,8 @@ export function proposalFor(c: Clash, targetLayer: Record<string, unknown>): Rec
             <div style="display:flex; align-items:center; gap:8px; padding:3px 0;">
               <span class="num" style="width:18px; color:var(--text-muted);">{{ i + 1 }}</span>
               <span style="flex:1;">{{ labelOf(l) }}</span>
-              <button class="btn-ghost btn btn-sm" [disabled]="i === 0" (click)="move(i, -1)" [attr.aria-label]="'spaces.schema.layers.up' | transloco">↑</button>
-              <button class="btn-ghost btn btn-sm" [disabled]="i === order().length - 1" (click)="move(i, 1)" [attr.aria-label]="'spaces.schema.layers.down' | transloco">↓</button>
+              <button class="btn-ghost btn btn-sm" [disabled]="i === 0" (click)="move(i, -1)" [attr.aria-label]="'spaces.schema.layers.up' | transloco: { name: labelOf(l) }">↑</button>
+              <button class="btn-ghost btn btn-sm" [disabled]="i === order().length - 1" (click)="move(i, 1)" [attr.aria-label]="'spaces.schema.layers.down' | transloco: { name: labelOf(l) }">↓</button>
             </div>
           }
           @if (dirty()) {

@@ -34,7 +34,7 @@ export interface MemoryIdTarget { linkFacts: string[]; }
     @if (target().linkFacts.length) {
       <div class="entity-multi">
         @for (id of target().linkFacts; track id) {
-          <span class="chip" [title]="id"><span class="chip-name">{{ picker.memoryRefTitle(id) }}</span><button type="button" class="chip-remove" (mousedown)="picker.removeMemoryRef(target(), id)"><ph-icon name="x" [size]="12"/></button></span>
+          <span class="chip" [title]="id"><span class="chip-name">{{ picker.memoryRefTitle(id) }}</span><button type="button" class="chip-remove" [attr.aria-label]="'common.removeNamed' | transloco: { name: picker.memoryRefTitle(id) }" (mousedown)="$event.preventDefault()" (click)="picker.removeMemoryRef(target(), id)"><ph-icon name="x" [size]="12"/></button></span>
         }
       </div>
     }
@@ -43,7 +43,7 @@ export interface MemoryIdTarget { linkFacts: string[]; }
       @if (picker.memPickResults().length) {
         <div class="mem-pick-menu">
           @for (mem of picker.memPickResults(); track mem._id) {
-            <button type="button" class="mem-pick-item" (mousedown)="picker.addMemoryRef(target(), mem)">{{ mem.fact.slice(0, 90) }}{{ mem.fact.length > 90 ? '…' : '' }}</button>
+            <button type="button" class="mem-pick-item" (mousedown)="$event.preventDefault()" (click)="picker.addMemoryRef(target(), mem)">{{ mem.fact.slice(0, 90) }}{{ mem.fact.length > 90 ? '…' : '' }}</button>
           }
         </div>
       }

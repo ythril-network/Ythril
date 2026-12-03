@@ -126,18 +126,18 @@ import { holdUnsavedEdits } from '../../core/unsaved-edits';
                 @if (editingId() === t.id) {
                   <span style="display:inline-flex;align-items:center;gap:6px;">
                     <input type="text" [(ngModel)]="editLabelValue" maxlength="200" style="width:190px;"
-                      [attr.aria-label]="'tokens.action.editLabelAriaLabel' | transloco"
+                      [attr.aria-label]="'tokens.action.editLabelAriaLabel' | transloco: { name: t.name }"
                       (keydown.enter)="editLabelSave.emit(t)" (keydown.escape)="editLabelCancel.emit()" />
-                    <button class="icon-btn" [attr.title]="'common.save' | transloco" [attr.aria-label]="'common.save' | transloco"
+                    <button class="icon-btn" [attr.title]="'common.save' | transloco" [attr.aria-label]="'tokens.action.saveLabelOf' | transloco: { name: t.name }"
                       (click)="editLabelSave.emit(t)" [disabled]="!editLabelValue().trim()"><ph-icon name="check" [size]="14"/></button>
-                    <button class="icon-btn" [attr.title]="'common.cancel' | transloco" [attr.aria-label]="'common.cancel' | transloco"
+                    <button class="icon-btn" [attr.title]="'common.cancel' | transloco" [attr.aria-label]="'tokens.action.cancelLabelOf' | transloco: { name: t.name }"
                       (click)="editLabelCancel.emit()"><ph-icon name="x" [size]="14"/></button>
                   </span>
                 } @else {
                   <span class="token-status-dot" [class.dot-active]="!expired(t)" [class.dot-expired]="expired(t)"></span>
                   {{ t.name }}
                   <button class="icon-btn" style="margin-left:4px;" [attr.title]="'tokens.action.editLabelTitle' | transloco"
-                    [attr.aria-label]="'tokens.action.editLabelAriaLabel' | transloco" (click)="editLabelStart.emit(t)"><ph-icon name="pencil-simple" [size]="13"/></button>
+                    [attr.aria-label]="'tokens.action.editLabelAriaLabel' | transloco: { name: t.name }" (click)="editLabelStart.emit(t)"><ph-icon name="pencil-simple" [size]="13"/></button>
                   @if (t.id === selfTokenId()) { <span style="margin-left:6px;font-size:0.75rem;color:var(--text-muted);">{{ 'tokens.table.currentSession' | transloco }}</span> }
                   @if (t.peerInstanceId) { <span class="badge badge-gray" style="margin-left:6px;" [attr.title]="'tokens.badge.peerTitle' | transloco">{{ 'tokens.badge.peer' | transloco }}</span> }
                   @if (t.approvedByTokenId) { <span class="badge badge-gray" style="margin-left:6px;" [attr.title]="t.approvedByTokenId">{{ 'tokens.badge.approvedBy' | transloco: { id: t.approvedByTokenId.slice(0, 8) } }}</span> }
@@ -150,8 +150,8 @@ import { holdUnsavedEdits } from '../../core/unsaved-edits';
                   <span class="no-rights" [attr.title]="'tokens.rights.none' | transloco">{{ 'tokens.rights.none' | transloco }}</span>
                 }
                 <button class="icon-btn" type="button" style="margin-left:4px;vertical-align:middle;"
-                        [attr.aria-label]="'tokens.rights.edit' | transloco"
-                        [attr.title]="'tokens.rights.edit' | transloco"
+                        [attr.aria-label]="'tokens.rights.edit' | transloco: { name: t.name }"
+                        [attr.title]="'tokens.rights.edit' | transloco: { name: t.name }"
                         (click)="editRights.emit(t)">
                   <ph-icon name="pencil-simple" [size]="13"/>
                 </button>
@@ -188,8 +188,8 @@ import { holdUnsavedEdits } from '../../core/unsaved-edits';
                 <app-token-quota-cell [perToken]="t.rateLimitPerMinute" [effective]="t.rateLimitEffective" />
               </td>
               <td style="white-space:nowrap; display:flex; gap:6px; align-items:center;">
-                <button class="icon-btn" [attr.title]="'tokens.action.rotateTitle' | transloco" [attr.aria-label]="'tokens.action.rotateAriaLabel' | transloco" (click)="rotate.emit(t)"><ph-icon name="arrows-clockwise" [size]="14"/></button>
-                <button class="icon-btn danger" [attr.title]="'tokens.action.revokeTitle' | transloco" [attr.aria-label]="'tokens.action.revokeAriaLabel' | transloco" (click)="revoke.emit(t)"><ph-icon name="x" [size]="14"/></button>
+                <button class="icon-btn" [attr.title]="'tokens.action.rotateTitle' | transloco" [attr.aria-label]="'tokens.action.rotateAriaLabel' | transloco: { name: t.name }" (click)="rotate.emit(t)"><ph-icon name="arrows-clockwise" [size]="14"/></button>
+                <button class="icon-btn danger" [attr.title]="'tokens.action.revokeTitle' | transloco" [attr.aria-label]="'tokens.action.revokeAriaLabel' | transloco: { name: t.name }" (click)="revoke.emit(t)"><ph-icon name="x" [size]="14"/></button>
               </td>
             </tr>
           } @empty {

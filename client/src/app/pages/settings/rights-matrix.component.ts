@@ -66,7 +66,7 @@ const EMPTY = (): WireRungs => Object.fromEntries(RIGHT_AREAS.map(a => [a, 'none
                    half is a click, because a 37-route list is not a tooltip. -->
               <button class="area-info" type="button"
                       [attr.title]="'tokens.rights.area.' + a + '.desc' | transloco"
-                      [attr.aria-label]="'tokens.rights.explain' | transloco"
+                      [attr.aria-label]="'tokens.rights.explain' | transloco: { name: ('tokens.rights.area.' + a | transloco) }"
                       [attr.aria-expanded]="explaining() === a"
                       (click)="toggleExplain(a)">?</button>
             </th>
@@ -80,7 +80,7 @@ const EMPTY = (): WireRungs => Object.fromEntries(RIGHT_AREAS.map(a => [a, 'none
             {{ 'tokens.rights.spaceAdmin' | transloco }}
             <button class="area-info" type="button"
                     [attr.title]="'tokens.rights.spaceAdmin.desc' | transloco"
-                    [attr.aria-label]="'tokens.rights.explain' | transloco"
+                    [attr.aria-label]="'tokens.rights.explain' | transloco: { name: ('tokens.rights.spaceAdmin' | transloco) }"
                     [attr.aria-expanded]="explaining() === 'spaceAdmin'"
                     (click)="toggleExplain('spaceAdmin')">?</button>
           </th>
@@ -97,13 +97,13 @@ const EMPTY = (): WireRungs => Object.fromEntries(RIGHT_AREAS.map(a => [a, 'none
             </td>
           }
           <td class="admincol">
-            <app-space-admin-toggle [on]="floorIsAdmin()" [readonlyView]="readonlyView() || !!rights().instanceAdmin"
+            <app-space-admin-toggle [on]="floorIsAdmin()" [space]="'tokens.rights.allSpaces' | transloco" [readonlyView]="readonlyView() || !!rights().instanceAdmin"
                                     (changed)="setFloorAdmin($event)"/>
           </td>
         </tr>
         @for (s of spaces(); track s) {
           <tr>
-            <td class="l">{{ s }}</td>
+            <th scope="row" class="l">{{ s }}</th>
             @for (a of areas; track a) {
               <td>
                 <app-rung-picker [value]="cellShown(s, a)" [area]="a" [floor]="floorOf(a)"
@@ -112,7 +112,7 @@ const EMPTY = (): WireRungs => Object.fromEntries(RIGHT_AREAS.map(a => [a, 'none
               </td>
             }
             <td class="admincol">
-              <app-space-admin-toggle [on]="isSpaceAdmin(s)" [readonlyView]="readonlyView()"
+              <app-space-admin-toggle [on]="isSpaceAdmin(s)" [space]="s" [readonlyView]="readonlyView()"
                                       (changed)="setSpaceAdmin(s, $event)"/>
             </td>
           </tr>

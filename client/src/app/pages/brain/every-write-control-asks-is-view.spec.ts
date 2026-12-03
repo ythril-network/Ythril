@@ -12,8 +12,12 @@
  * reindex, newFolder/createFolder) - or that writes through `saveWithRetype(` (the retype flow's callers). Each of them must read
  * the flag by name (`isView`), comments stripped so a comment promising it does not count.
  *
- * A component reached ONLY through a parent that already hides it on a view may be listed in `GATED_BY_PARENT` with that parent;
- * the gate then holds the parent to the flag and checks the parent really renders it. The list is empty: nothing has been argued.
+ * A component reached ONLY through parents that already hide it on a view may be listed in `GATED_BY_PARENT` with those parents;
+ * the gate then holds each parent to the flag, and the parents to every tracked source that renders the component, so a new parent
+ * that does not ask fails here.
+ *
+ * The reference fields' chip removers bound `(mousedown)` alone until Q-944, which this gate does not read, so it never saw them; with
+ * the `(click)` that makes them work from the keyboard they are found, and they are gated by the forms that render them.
  *
  * ## Seen red at 18e8d598
  *
@@ -24,8 +28,21 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { CLIENT_ROOT, trackedAppSources } from '../../testing/tracked-sources';
 
-/** Component file (relative to client/) -> the parent that hides it on a view, with why. Empty until one is argued. */
-const GATED_BY_PARENT: Record<string, { parent: string; why: string }> = {};
+/** Component file (relative to client/) -> every parent that renders it, each hiding it on a view, with why. */
+const REF_FIELD_WHY = 'a reference field edits the draft of the form around it (its chip remover takes a link out of that draft) and is rendered only inside forms that are absent on a view';
+const GATED_BY_PARENT: Record<string, { parents: string[]; why: string }> = {
+  'src/app/pages/brain/chrono-ref-field.component.ts': {
+    parents: ['src/app/pages/files/file-meta-editor.component.ts'], why: REF_FIELD_WHY,
+  },
+  'src/app/pages/brain/entity-ref-field.component.ts': {
+    parents: ['src/app/pages/brain/chrono-tab.component.ts', 'src/app/pages/brain/facts-tab.component.ts', 'src/app/pages/brain/record-drawer.component.ts', 'src/app/pages/files/file-meta-editor.component.ts'],
+    why: REF_FIELD_WHY,
+  },
+  'src/app/pages/brain/fact-ref-field.component.ts': {
+    parents: ['src/app/pages/brain/chrono-tab.component.ts', 'src/app/pages/brain/record-drawer.component.ts', 'src/app/pages/files/file-meta-editor.component.ts'],
+    why: REF_FIELD_WHY,
+  },
+};
 
 const WRITE_NAME = String.raw`(?:save|create|delete|remove|update|retype|merge|upload|rename|move|wipe|import|dismiss|unlink|restore|convert|reindex|newFolder)\w*`;
 
@@ -40,7 +57,7 @@ function templateOf(src: string): string {
 /** The write handlers a template binds, as written. */
 function writeBindings(template: string): string[] {
   const out: string[] = [];
-  for (const m of template.matchAll(/\((?:click|ngSubmit|submit|change|keydown\.enter)\)="([^"]*)"/g)) {
+  for (const m of template.matchAll(/\((?:click|mousedown|ngSubmit|submit|change|keydown\.enter)\)="([^"]*)"/g)) {
     // `save()`, `state.save()`, `createFolder.emit()`: a write named directly, through a member, or as an output.
     if (new RegExp(String.raw`(?:^|[^\w.$])(?:[\w$]+\.)*${WRITE_NAME}(?:\.emit)?\s*\(`, 'i').test(m[1]!)) out.push(m[1]!.trim());
   }
@@ -74,9 +91,11 @@ describe('every write control asks isView (Q-531)', () => {
       .filter(d => {
         const gated = GATED_BY_PARENT[d.file];
         if (!gated) return true;
-        const parent = stripComments(readFileSync(resolve(CLIENT_ROOT, gated.parent), 'utf8'));
         const selector = /selector\s*:\s*'([^']+)'/.exec(d.src)?.[1] ?? '\u0000';
-        return !(/\bisView\b/.test(parent) && parent.includes(`<${selector}`));
+        const sources = new Map(trackedAppSources().map(f => [f, stripComments(readFileSync(resolve(CLIENT_ROOT, f), 'utf8'))]));
+        const rendering = [...sources].filter(([, src]) => src.includes(`<${selector}`)).map(([f]) => f).sort();
+        if (rendering.join() !== [...gated.parents].sort().join()) return true;
+        return !gated.parents.every(p => /\bisView\b/.test(sources.get(p) ?? ''));
       })
       .map(d => `${d.file} (writes through ${d.why})`);
     expect(missing, 'components that render a write control without asking isView').toEqual([]);

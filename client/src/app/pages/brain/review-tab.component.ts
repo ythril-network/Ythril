@@ -329,7 +329,7 @@ import { duplicatesScanNotices } from './review-scan-notices';
                   }
                 </div>
                 <button type="button" class="dup-refusal-close" data-testid="merge-refusal-dismiss"
-                  [attr.aria-label]="'duplicates.mergeRefusedDismiss' | transloco" [attr.title]="'duplicates.mergeRefusedDismiss' | transloco"
+                  [attr.aria-label]="'duplicates.mergeRefusedDismiss' | transloco: { a: d.aSummary, b: d.bSummary }" [attr.title]="'duplicates.mergeRefusedDismiss' | transloco: { a: d.aSummary, b: d.bSummary }"
                   (click)="dismissMergeRefusal(d)"><ph-icon name="x" [size]="14"/></button>
               </div>
             }

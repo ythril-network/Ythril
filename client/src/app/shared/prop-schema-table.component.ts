@@ -58,7 +58,7 @@ export interface PropSchemaRow {
               </td>
               <td>
                 <div style="display:flex;gap:4px;justify-content:flex-end;">
-                  <button class="icon-btn danger" type="button" (click)="removeRow(p.key); $event.stopPropagation()" [attr.title]="'common.remove' | transloco"><ph-icon name="x" [size]="14"/></button>
+                  <button class="icon-btn danger" type="button" (click)="removeRow(p.key); $event.stopPropagation()" [attr.title]="'common.remove' | transloco" [attr.aria-label]="'common.removeNamed' | transloco: { name: p.key }"><ph-icon name="x" [size]="14"/></button>
                 </div>
               </td>
             </tr>
@@ -115,7 +115,7 @@ export interface PropSchemaRow {
                           <label>{{ 'spaces.schema.propDetail.enumValues' | transloco }} <span style="font-size:11px;font-weight:normal;color:var(--text-muted);">{{ 'spaces.schema.propDetail.enumHint' | transloco }}</span></label>
                           <div class="chip-wrap">
                             @for (ev of (p.s.enum ?? []); track ev) {
-                              <span class="chip">{{ ev }}<button type="button" class="chip-rm" (click)="removeEnumVal(p, ev)"><ph-icon name="x" [size]="12"/></button></span>
+                              <span class="chip">{{ ev }}<button type="button" class="chip-rm" [attr.aria-label]="'common.removeNamed' | transloco: { name: ev }" (click)="removeEnumVal(p, ev)"><ph-icon name="x" [size]="12"/></button></span>
                             }
                             <input type="text" class="chip-field" [(ngModel)]="p._enumInput"
                               [placeholder]="'spaces.schema.propDetail.enumPlaceholder' | transloco"

@@ -171,7 +171,7 @@ describe('EdgesTabComponent', () => {
     const seen: string[] = [];
     c.viewInGraph.subscribe(id => seen.push(id));
     // Test transloco echoes the key back.
-    const btn = fixture.nativeElement.querySelector('button[aria-label="common.viewInGraph"]');
+    const btn = fixture.nativeElement.querySelector('button[aria-label="common.viewInGraphOf"]');
     expect(btn, 'the button must render in the row').toBeTruthy();
     btn.click();
     expect(seen).toEqual(['ent-from']);

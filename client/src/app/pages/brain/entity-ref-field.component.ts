@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
+import { TranslocoPipe } from '@jsverse/transloco';
 import { EntitySearchComponent } from '../../shared/entity-search.component';
 import { PhIconComponent } from '../../shared/ph-icon.component';
 import { EntityRefPicker, EntityIdTarget } from './entity-ref-picker.service';
@@ -22,13 +23,13 @@ import { BRAIN_CHIP_STYLES } from './brain-form.styles';
   selector: 'app-entity-ref-field',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [EntitySearchComponent, PhIconComponent],
+  imports: [EntitySearchComponent, PhIconComponent, TranslocoPipe],
   styles: [BRAIN_CHIP_STYLES],
   template: `
     @if (picker.entityChips(target().linkEntities).length) {
       <div class="entity-multi">
         @for (chip of picker.entityChips(target().linkEntities); track chip.id) {
-          <span class="chip" [title]="chip.id"><span class="chip-name">{{ chip.name }}</span><button type="button" class="chip-remove" (mousedown)="picker.removeEntityId(target(), chip.id)"><ph-icon name="x" [size]="12"/></button></span>
+          <span class="chip" [title]="chip.id"><span class="chip-name">{{ chip.name }}</span><button type="button" class="chip-remove" [attr.aria-label]="'common.removeNamed' | transloco: { name: chip.name }" (mousedown)="$event.preventDefault()" (click)="picker.removeEntityId(target(), chip.id)"><ph-icon name="x" [size]="12"/></button></span>
         }
       </div>
     }

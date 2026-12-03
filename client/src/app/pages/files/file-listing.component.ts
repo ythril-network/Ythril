@@ -84,7 +84,7 @@ export interface FileRow {
               <td class="name-cell">
                 @if (row.renaming) {
                   <form class="rename-form" (ngSubmit)="renameConfirm.emit(row.entry)">
-                    <input type="text" [(ngModel)]="renameValue" name="rn" [attr.aria-label]="'files.renameEntryAriaLabel' | transloco" style="width:200px" />
+                    <input type="text" [(ngModel)]="renameValue" name="rn" [attr.aria-label]="'files.renameEntryAriaLabel' | transloco: { name: row.entry.name }" style="width:200px" />
                     <button class="btn-primary btn btn-sm" type="submit">{{ 'common.save' | transloco }}</button>
                     <button class="btn-ghost btn btn-sm" type="button" (click)="renameCancel.emit()">{{ 'common.cancel' | transloco }}</button>
                   </form>
@@ -130,7 +130,7 @@ export interface FileRow {
                       type="button"
                       class="btn-ghost btn btn-sm"
                       (click)="download.emit(row.entry)"
-                      [attr.aria-label]="'files.downloadAriaLabel' | transloco"
+                      [attr.aria-label]="'files.downloadAriaLabel' | transloco: { name: row.entry.name }"
                     ><ph-icon name="download-simple" [size]="16"/></button>
                   }
                   @if (row.canRequeue && !isView()) {
@@ -145,7 +145,7 @@ export interface FileRow {
                       [disabled]="row.requeueing"
                       (click)="requeue.emit(row.entry)"
                       [attr.title]="'brain.fileMeta.retryEmbedding' | transloco"
-                      [attr.aria-label]="'files.reembedAriaLabel' | transloco"
+                      [attr.aria-label]="'files.reembedAriaLabel' | transloco: { name: row.entry.name }"
                     ><ph-icon name="arrows-clockwise" [size]="16"/></button>
                   }
                   <!-- Rename is a pencil, not the word: it sat as the one text button among icons, so it
@@ -154,7 +154,7 @@ export interface FileRow {
                   @if (!isView()) {
                     <button class="btn-ghost btn btn-sm" (click)="renameStart.emit(row.entry)"
                       [attr.title]="'files.rename' | transloco"
-                      [attr.aria-label]="'files.renameEntryAriaLabel' | transloco"
+                      [attr.aria-label]="'files.renameEntryAriaLabel' | transloco: { name: row.entry.name }"
                     ><ph-icon name="pencil-simple" [size]="16"/></button>
                     <button class="icon-btn danger" type="button" [disabled]="row.deleting" (click)="remove.emit(row.entry)"
                       [attr.title]="'files.deleteEntryAriaLabel' | transloco: { name: row.entry.name }"

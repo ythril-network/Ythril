@@ -387,7 +387,7 @@ import { PluralPipe } from '../../core/plural.pipe';
                              from here without going back to a list. -->
                         @if (graphTargetOf(g.hits[0]); as target) {
                           <button class="icon-btn" style="margin-left:auto;" [attr.title]="'common.viewInGraph' | transloco"
-                            [attr.aria-label]="'common.viewInGraph' | transloco" (click)="viewInGraph.emit(target)"><ph-icon name="graph" [size]="16"/></button>
+                            [attr.aria-label]="'common.viewInGraphOf' | transloco: { name: graphNameOf(g.hits[0]) ?? target }" (click)="viewInGraph.emit(target)"><ph-icon name="graph" [size]="16"/></button>
                         }
                       </div>
                       <app-json-tree [value]="g.hits[0]" [openTo]="1" />
@@ -856,6 +856,13 @@ export class QueryTabComponent {
    * tab makes, so the button means the same thing in both places. Memories, chrono entries and file chunks
    * have no node, and get no button rather than one that lands on an empty graph.
    */
+  /** What the "view in graph" button names: the entity's name, or the edge's label. */
+  graphNameOf(hit: RecallResult): string | null {
+    const rec = recordOf(hit);
+    const name = hit.type === 'entity' ? rec['name'] : hit.type === 'edge' ? rec['label'] : undefined;
+    return typeof name === 'string' && name.length > 0 ? name : null;
+  }
+
   graphTargetOf(hit: RecallResult): string | null {
     // The record's own id or edge end (Q-87) — read off the hit these were undefined, so "view in graph" never showed.
     const rec = recordOf(hit);

@@ -12,7 +12,7 @@ import { PhIconComponent } from './ph-icon.component';
       @for (tag of value; track tag) {
         <span class="tag-pill">
           {{ tag }}
-          <button type="button" class="tag-remove" (click)="remove(tag); $event.stopPropagation()" [attr.aria-label]="'tagInput.removeAriaLabel' | transloco"><ph-icon name="x" [size]="12"/></button>
+          <button type="button" class="tag-remove" (click)="remove(tag); $event.stopPropagation()" [attr.aria-label]="'tagInput.removeAriaLabel' | transloco: { name: tag }"><ph-icon name="x" [size]="12"/></button>
         </span>
       }
       <div class="tag-input-inner" style="position:relative; flex:1; min-width:80px;">

@@ -54,10 +54,12 @@ import { TranslocoPipe } from '@jsverse/transloco';
       <button type="button" [class.on]="!on()" [disabled]="readonlyView()"
               [attr.aria-pressed]="!on()"
               [attr.title]="'tokens.rights.spaceAdmin.off' | transloco"
+              [attr.aria-label]="'tokens.rights.spaceAdmin.offFor' | transloco: { name: space() }"
               (click)="changed.emit(false)">&ndash;</button>
       <button type="button" [class.on]="on()" [disabled]="readonlyView()"
               [attr.aria-pressed]="on()"
               [attr.title]="'tokens.rights.spaceAdmin.on' | transloco"
+              [attr.aria-label]="'tokens.rights.spaceAdmin.onFor' | transloco: { name: space() }"
               (click)="changed.emit(true)">A</button>
     </div>
   `,
@@ -67,6 +69,8 @@ export class SpaceAdminToggleComponent {
   on = input.required<boolean>();
   /** The same read-only posture the rung pickers take, so one disabled matrix is uniformly disabled. */
   readonlyView = input(false);
+  /** The space this row grants, so each button of the column names its row ("Administer <space>"), not only its state. */
+  space = input.required<string>();
   /** True to grant space admin, false to clear the row. The matrix writes all four areas in ONE emit. */
   changed = output<boolean>();
 }
