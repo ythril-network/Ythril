@@ -176,6 +176,23 @@ describe('the conflict tools answer what the routes answer, from the same acts (
       assert.match(row.conflictPath, /\.conflict-peer\.txt$/);
     });
 
+    it('holds a large list to the MCP answer budget: whole rows, a prefix, `truncated`, and `total` still the whole count (round 2)', async () => {
+      const { defaultBudgetChars } = await import('../../server/dist/brain/result-budget.js');
+      // Newer than every seeded row, so the first rows listed are these.
+      const at = (n) => new Date(Date.UTC(2030, 0, 1) + n * 1000).toISOString();
+      await acts.door.coll(S, 'conflicts').insertMany(Array.from({ length: 400 }, (_, i) => ({
+        _id: `big-${String(i).padStart(3, '0')}`, spaceId: S, originalPath: `folder/${'long-name-'.repeat(8)}${i}.txt`,
+        conflictPath: `folder/${'long-name-'.repeat(8)}${i}.conflict-peer.txt`, peerInstanceId: 'a-peer', peerInstanceLabel: 'A peer', detectedAt: at(1000 - i),
+      })));
+      const r = await call('list_conflicts', { space: S }, READER());
+      const body = r.structuredContent;
+      const expectedPrefix = Array.from({ length: body.conflicts.length }, (_, i) => `big-${String(i).padStart(3, '0')}`);
+      assert.deepEqual({ truncated: body.truncated, total: body.total, returnedIsRowCount: body.returned === body.conflicts.length, cut: body.conflicts.length < 400,
+        ids: body.conflicts.map(c => c.id) },
+      { truncated: true, total: 402, returnedIsRowCount: true, cut: true, ids: expectedPrefix });
+      assert.ok(JSON.stringify(body).length <= defaultBudgetChars('mcp') / 2, `the answer holds ${JSON.stringify(body).length} characters, over its share of MCP's ${defaultBudgetChars('mcp')}`);
+    });
+
     it('refuses a named space the token cannot reach with 403, as the route does', async () => {
       const reader = rights({ [S]: { dataQuality: 'read' } });
       assert.deepEqual(await refusalOf('list_conflicts', { space: T }, reader),
@@ -304,6 +321,18 @@ describe('the conflict tools answer what the routes answer, from the same acts (
       assert.match(text, /Resolved 1 of 26 conflicts; 25 failed/, 'the text does not name the counts');
     });
 
+    it('holds a bulk answer of 2000 failures to the MCP answer budget: whole entries, the count of all of them, and `failedTruncated` (round 2)', async () => {
+      const { defaultBudgetChars } = await import('../../server/dist/brain/result-budget.js');
+      const ids = Array.from({ length: 2000 }, (_, i) => `ghost-${String(i).padStart(4, '0')}`);
+      const r = await call('bulk_resolve_conflicts', { ids, action: 'keep-local' }, WRITER());
+      const body = r.structuredContent;
+      assert.deepEqual({ resolved: body.resolved, failedTotal: body.failedTotal, failedTruncated: body.failedTruncated, cut: body.failed.length < 2000,
+        ids: body.failed.map(f => f.id) },
+      { resolved: 0, failedTotal: 2000, failedTruncated: true, cut: true, ids: ids.slice(0, body.failed.length) });
+      assert.ok(JSON.stringify(body).length <= defaultBudgetChars('mcp') / 2, `the answer holds ${JSON.stringify(body).length} characters, over its share of MCP's ${defaultBudgetChars('mcp')}`);
+      assert.match(r.content[0].text, /Resolved 0 of 2000 conflicts; 2000 failed/, 'the text counts the failures kept, not the failures there were');
+    });
+
     it('refuses a save\'s target before any id, as the route does', async () => {
       await acts.conflicts.seed({ id: 'b-save' });
       assert.deepEqual(await refusalOf('bulk_resolve_conflicts', { ids: ['b-save'], action: 'save-to-space', targetSpaceId: 'elsewhere' }, WRITER()),
@@ -327,6 +356,25 @@ describe('the conflict tools answer what the routes answer, from the same acts (
         all: all.structuredContent.violations.map(v => v._id), returned: all.structuredContent.returned, truncated: all.structuredContent.truncated,
         skipped: skipped.structuredContent.violations.map(v => v._id),
       }, { all: ['v-t1', 'v-s1', 'v-s2'], returned: 3, truncated: false, skipped: ['v-s1', 'v-s2'] });
+    });
+
+    it('list_link_violations pages two spaces without dropping or repeating a row: A holds more than a page, B holds older ones (round 2)', { timeout: 120_000 }, async () => {
+      for (const sp of [S, T]) await acts.door.coll(sp, 'link_violations').deleteMany({});
+      const at = (n) => new Date(Date.UTC(2026, 9, 1) + n * 1000).toISOString();
+      const inA = Array.from({ length: 2100 }, (_, i) => violation(S, `va-${String(i).padStart(4, '0')}`, at(100_000 + i)));
+      const inB = Array.from({ length: 50 }, (_, i) => violation(T, `vb-${String(i).padStart(4, '0')}`, at(i)));
+      for (let from = 0; from < inA.length; from += 1000) await acts.door.coll(S, 'link_violations').insertMany(inA.slice(from, from + 1000));
+      await acts.door.coll(T, 'link_violations').insertMany(inB);
+      const newestFirst = [...inA, ...inB].sort((x, y) => y.detectedAt.localeCompare(x.detectedAt)).map(v => v._id);
+      const pages = [];
+      for (let skip = 0, guard = 0; guard < 10; guard++) {
+        const r = (await call('list_link_violations', skip ? { skip } : {}, READER())).structuredContent;
+        pages.push({ ids: r.violations.map(v => v._id), returned: r.returned, truncated: r.truncated });
+        if (!r.truncated) break;
+        skip += r.returned;
+      }
+      assert.deepEqual(pages.map(p => [p.returned, p.truncated]), [[2000, true], [150, false]], 'the pages are not a full page and the rest');
+      assert.deepEqual(pages.flatMap(p => p.ids), newestFirst, 'a row was dropped or repeated across the pages, or the pages are out of order');
     });
 
     it('list_link_violations refuses a skip that is not a whole number with 400', async () => {
