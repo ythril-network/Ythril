@@ -27,19 +27,24 @@
  *   and concurrently (at most one lands).
  * - symmetric: a reverse write lands on the stored edge with the same command count as the same-direction write; two directions in one
  *   bulk body store one edge (U9).
- * - the answers: `normalisedFrom` on the REST create, on the bulk `normalised` rows, and on the inline answer of `applyConnections`.
+ * - the answers: `normalisedFrom` on the REST create and MCP `save_edge`, on the bulk `normalised` rows, on the inline answer of
+ *   `applyConnections`, on every record door that applies inline edges (REST and MCP, create and update: `normalised: [{edge,
+ *   normalisedFrom}]`, absent when nothing was normalised), and on a relabel onto the inverse name (MCP `update_edge`, REST PATCH).
+ * - rows stored under an inverse name before the declaration (S5): the dry run (MCP and REST) and the arrival recorder judge each one as
+ *   the declared edge, its ends AND end kinds swapped and its functional subject the declared one; an unrelated edit of such a row that
+ *   breaks the declared rule is not refused and leaves it as stored.
  * - a sync arrival under the inverse name is stored as sent (green on the base by design: it pins that the normalisation stays off sync).
  *
- * Not here: RDF import and SPARQL update (they reach `planEdge`, which the identity-site gate pins as `planner`), the MCP tool answer's
- * `normalisedFrom` (S5's file), the record doors' own answers of the inline `normalisedFrom` (outside this slice's files; the answer of
- * `applyConnections` is asserted instead), and an edge with a unit era (the converge rows already fail when `meantEdgesFor` does not
- * normalise: it throws for any stored edge it was not made for, era or none).
+ * Not here: RDF import and SPARQL update (they reach `planEdge`, which the identity-site gate pins as `planner`), and an edge with a unit
+ * era (the converge rows already fail when `meantEdgesFor` does not normalise: it throws for any stored edge it was not made for, era or
+ * none).
  *
  * ## Seen red at 93b28802d
  *
  * Every row but the sync arrival: the unchanged planner stores `Fluffy ownedBy Mia` under the label `ownedBy` (a second identity), so each
  * door's store holds the inverse row and no declared one; the reverse symmetric write mints a second edge; the PATCH stores `ownedBy`;
  * the answers carry no `normalisedFrom`; the endpoint and functional refusals do not fire (the inverse name declares no rule).
+ * The S5 rows (MCP `save_edge`'s answer, the record doors, the relabel answer, the legacy rows): seen red at 11e6ad35f (see the commit).
  *
  * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then
  *      node --test testing/standalone/an-edge-written-under-an-inverse-name-is-the-declared-edge-db.test.js
@@ -65,6 +70,7 @@ const BOB = 'dddddddd-0000-4000-8000-00000000b0b0';
 const FLUFFY = 'dddddddd-0000-4000-8000-0000000f1f1f';
 const REX = 'dddddddd-0000-4000-8000-00000000e4e4';
 const NOTE = 'dddddddd-0000-4000-8000-0000000fac71';
+const EVENT = 'dddddddd-0000-4000-8000-00000000c4c4';
 
 /** The schema every space declares: `owns` with an inverse name and endpoints, `keeps` functional with one, `cites` with one, `marriedTo` symmetric. */
 const typeSchemas = () => ({
@@ -75,6 +81,8 @@ const typeSchemas = () => ({
     keeps: { inverseOf: 'keptBy', functional: true },
     cites: { inverseOf: 'citedBy' },
     marriedTo: { symmetric: true },
+    // The legacy-row rows: a rule on the `to` end only, so a fact at the declared `from` is judged by its kind, never looked up as an entity.
+    about: { inverseOf: 'subjectOf', endpoints: { to: ['Pet'] } },
   },
 });
 
@@ -115,6 +123,7 @@ async function seed(space) {
     build.entity(space, REX, 3, { name: 'Rex', type: 'Pet' }),
   ]);
   await door.coll(space, 'facts').insertOne(build.fact(space, NOTE, 3, { fact: 'a note', type: 'note' }));
+  await door.coll(space, 'chrono').insertOne(build.chrono(space, EVENT, 3, { title: 'an event' }));
 }
 
 /** Every edge stored in the space, as `{ _id, from, to, label, fromKind?, toKind? }`, sorted by id: identities, never a count. */
@@ -154,7 +163,7 @@ const DOORS = {
   },
   'MCP save_edge': async (space, e) => {
     const r = await mcp('save_edge', { space, ...e });
-    return { refused: r.isError || r.status >= 400, normalisedFrom: 'not-asserted', text: r.text };
+    return { refused: r.isError || r.status >= 400, normalisedFrom: r.body?.normalisedFrom, text: r.text };
   },
   'REST POST /bulk (edges)': async (space, e) => {
     const r = await rest('POST', `/api/brain/spaces/${space}/bulk`, { edges: [e] });
@@ -314,6 +323,146 @@ describe('the inline answer says which edge was normalised', { skip }, () => {
     assert.deepEqual(done.normalised, [{ edge: 0, normalisedFrom: { label: 'ownedBy', from: FLUFFY, to: MIA } }]);
     assert.deepEqual(await edgesIn(STRICT), [declared(MIA, FLUFFY, 'owns'), declared(FLUFFY, BOB, 'marriedTo')]
       .sort((a, b) => (a._id < b._id ? -1 : 1)));
+  });
+});
+
+/**
+ * Every record door that applies inline `edges`, REST and MCP, create and update: `(space, edges) => { status, id, normalised, text }`,
+ * `normalised` being what the door's answer says. Found by reality, not by a list the code keeps: each is a route or tool that takes
+ * `edges` on a record write (`applyConnections`' callers at 11e6ad35f, twelve).
+ */
+const RECORD_DOORS = {
+  'REST POST /entities': async (space, edges) => restRecord('POST', `/api/brain/spaces/${space}/entities`, { name: 'Tom', type: 'Person', edges }),
+  'REST PATCH /entities/:id': async (space, edges) => restRecord('PATCH', `/api/brain/spaces/${space}/entities/${FLUFFY}`, { tags: ['t'], edges }),
+  'REST POST /facts': async (space, edges) => restRecord('POST', `/api/brain/spaces/${space}/facts`, { fact: 'a second note', type: 'note', edges }),
+  'REST PATCH /facts/:id': async (space, edges) => restRecord('PATCH', `/api/brain/spaces/${space}/facts/${NOTE}`, { tags: ['t'], edges }),
+  'REST POST /chrono': async (space, edges) => restRecord('POST', `/api/brain/spaces/${space}/chrono`, { title: 'a second event', type: 'event', startsAt: '2026-09-01T00:00:00.000Z', edges }),
+  'REST PATCH /chrono/:id': async (space, edges) => restRecord('PATCH', `/api/brain/spaces/${space}/chrono/${EVENT}`, { tags: ['t'], edges }),
+  'MCP save_entity': async (space, edges) => mcpRecord('save_entity', { space, name: 'Tom', type: 'Person', edges }),
+  'MCP update_entity': async (space, edges) => mcpRecord('update_entity', { space, id: FLUFFY, tags: ['t'], edges }),
+  'MCP save_fact': async (space, edges) => mcpRecord('save_fact', { space, fact: 'a second note', type: 'note', edges }),
+  'MCP update_fact': async (space, edges) => mcpRecord('update_fact', { space, id: NOTE, tags: ['t'], edges }),
+  'MCP save_chrono': async (space, edges) => mcpRecord('save_chrono', { space, title: 'a second event', type: 'event', startsAt: '2026-09-01T00:00:00.000Z', edges }),
+  'MCP update_chrono': async (space, edges) => mcpRecord('update_chrono', { space, id: EVENT, tags: ['t'], edges }),
+};
+
+async function restRecord(method, path, body) {
+  const r = await rest(method, path, body);
+  return { ok: r.status < 300, id: r.body?._id, normalised: r.body?.normalised, text: r.text };
+}
+
+async function mcpRecord(name, args) {
+  const r = await mcp(name, args);
+  return { ok: !r.isError && r.status < 300, id: r.body?._id, normalised: r.body?.normalised, text: r.text };
+}
+
+describe('every record door answers which inline edge was normalised, REST and MCP alike', { skip }, () => {
+  for (const [name, write] of Object.entries(RECORD_DOORS)) {
+    it(`${name}: edges[1] sent as citedBy is answered as normalised, edges[0] (declared) is not`, async () => {
+      await seed(STRICT);
+      const a = await write(STRICT, [{ to: BOB, label: 'cites' }, { to: MIA, label: 'citedBy' }]);
+      assert.equal(a.ok, true, `refused: ${a.text.slice(0, 400)}`);
+      assert.ok(typeof a.id === 'string', `the answer names no record: ${a.text.slice(0, 300)}`);
+      assert.deepEqual(a.normalised, [{ edge: 1, normalisedFrom: { label: 'citedBy', from: a.id, to: MIA } }],
+        `the door does not say which inline edge it stored under its declared form: ${a.text.slice(0, 400)}`);
+    });
+  }
+
+  it('a record write whose inline edges are all declared answers no normalised field', async () => {
+    await seed(STRICT);
+    const a = await RECORD_DOORS['REST PATCH /entities/:id'](STRICT, [{ to: BOB, label: 'cites' }]);
+    assert.equal(a.ok, true, a.text);
+    assert.equal(a.normalised, undefined, `an empty normalised list was answered: ${a.text.slice(0, 300)}`);
+  });
+});
+
+describe('a relabel onto the inverse name answers what it was sent as', { skip }, () => {
+  for (const [name, relabel] of [
+    ['MCP update_edge', (space, id) => mcp('update_edge', { space, id, label: 'keptBy' })],
+    ['REST PATCH /edges/:id', (space, id) => rest('PATCH', `/api/brain/spaces/${space}/edges/${id}`, { label: 'keptBy' })],
+  ]) {
+    it(`${name}: Mia keeps Bob relabelled keptBy answers normalisedFrom Mia keptBy Bob`, async () => {
+      await seed(STRICT);
+      const made = await rest('POST', `/api/brain/spaces/${STRICT}/edges`, { from: MIA, to: BOB, label: 'keeps' });
+      assert.equal(made.status, 201, made.text);
+      const r = await relabel(STRICT, made.body._id);
+      assert.ok(r.status < 300 && r.isError !== true, r.text);
+      assert.deepEqual(r.body?.normalisedFrom, { label: 'keptBy', from: MIA, to: BOB }, `the relabel does not say it was normalised: ${r.text.slice(0, 400)}`);
+      assert.deepEqual(await edgesIn(STRICT), [declared(BOB, MIA, 'keeps')]);
+    });
+  }
+
+  it('MCP update_edge: a relabel onto a declared label answers no normalisedFrom', async () => {
+    await seed(STRICT);
+    const made = await rest('POST', `/api/brain/spaces/${STRICT}/edges`, { from: MIA, to: NOTE, toKind: 'fact', label: 'cites' });
+    assert.equal(made.status, 201, made.text);
+    const r = await mcp('update_edge', { space: STRICT, id: made.body._id, description: 'unrelated' });
+    assert.equal(r.isError, false, r.text);
+    assert.equal(r.body?.normalisedFrom, undefined, r.text);
+  });
+});
+
+/**
+ * Rows stored under an inverse name before it was declared (an older peer's, a restore): kept as stored, and judged under the declared
+ * reading. `Mia ownedBy Fluffy` is `Fluffy owns Mia`, a Pet owning a Person, which `owns` (Person to Pet) breaks at both ends; `Rex ownedBy
+ * Bob` is `Bob owns Rex` and breaks nothing. `Mia subjectOf the note` (to a fact) is `the note about Mia`: `about` admits a Pet at `to`, and
+ * Mia is a Person; the note is a fact at the declared `from`, so the kinds must swap with the ends or the person is looked for among facts.
+ * `Fluffy keptBy Mia` and `Rex keptBy Mia` are two `keeps` from Mia, which `keeps` (functional) breaks.
+ */
+const LEGACY = {
+  wrongOwner: { id: 'legacy-wrong-owner', from: MIA, to: FLUFFY, label: 'ownedBy' },
+  rightOwner: { id: 'legacy-right-owner', from: REX, to: BOB, label: 'ownedBy' },
+  factEnded: { id: 'legacy-fact-ended', from: MIA, to: NOTE, toKind: 'fact', label: 'subjectOf' },
+  keptOne: { id: 'legacy-kept-one', from: FLUFFY, to: MIA, label: 'keptBy' },
+  keptTwo: { id: 'legacy-kept-two', from: REX, to: MIA, label: 'keptBy' },
+};
+const legacyDoc = (space, { id, ...e }) => build.edge(space, id, 4, e);
+/** A finding as `{ id: [code:end] }`, sorted: which row breaks what, never a count. */
+const shapeOf = (rows) => rows.map(v => `${v.code ?? v.reason}:${v.params?.end ?? v.field}`).sort();
+
+describe('a row stored under an inverse name before the declaration is judged as the declared edge', { skip }, () => {
+  /** What the stored-data dry run says, by row id. */
+  const dryRun = async (answer) => Object.fromEntries((answer.violations ?? []).filter(v => v.collection === 'edges').map(v => [v._id, shapeOf(v.violations)]));
+  const expected = {
+    [LEGACY.wrongOwner.id]: ['endpoint_type:from', 'endpoint_type:to'],
+    [LEGACY.factEnded.id]: ['endpoint_type:to'],
+    [LEGACY.keptOne.id]: ['functional:functional'],
+    [LEGACY.keptTwo.id]: ['functional:functional'],
+  };
+
+  for (const [name, run] of [
+    ['MCP schema_validate', async (space) => (await mcp('schema_validate', { space })).body],
+    ['REST POST /api/spaces/:id/validate-schema', async (space) => (await rest('POST', `/api/spaces/${space}/validate-schema`, {})).body],
+  ]) {
+    it(`${name}: the dry run judges each legacy row with its ends and end kinds swapped`, async () => {
+      await seed(STRICT);
+      await door.coll(STRICT, 'edges').insertMany(Object.values(LEGACY).map(e => legacyDoc(STRICT, e)));
+      const answer = await run(STRICT);
+      assert.deepEqual(await dryRun(answer), expected, `the dry run judged the legacy rows as stored: ${JSON.stringify(answer).slice(0, 600)}`);
+    });
+  }
+
+  it('an arrival under an inverse name is recorded against the declared edge, ends and kinds swapped, the page counted per declared subject', async () => {
+    await seed(STRICT);
+    const recording = await import('../../server/dist/sync/arrival-recording.js');
+    const docs = Object.values(LEGACY).map(e => legacyDoc(STRICT, e));
+    const watch = await recording.watchArrivals(STRICT, 'edges', docs, 'push');
+    const recorded = watch === null ? new Map() : recording.recordedOf(watch, docs, 'push');
+    const got = Object.fromEntries(docs.map(d => [d._id, shapeOf(recorded.get(d) ?? [])]).filter(([, rows]) => rows.length > 0));
+    // The page's earlier edge at a subject counts as held: of the two `keeps` from Mia, the second carries the row.
+    assert.deepEqual(got, {
+      [LEGACY.wrongOwner.id]: ['endpoint_type:from', 'endpoint_type:to'],
+      [LEGACY.factEnded.id]: ['endpoint_type:to'],
+      [LEGACY.keptTwo.id]: ['functional:functional'],
+    });
+  });
+
+  it('an unrelated edit of a legacy row that breaks the declared rule is not refused, and leaves it as stored', async () => {
+    await seed(STRICT);
+    await door.coll(STRICT, 'edges').insertOne(legacyDoc(STRICT, LEGACY.wrongOwner));
+    const r = await mcp('update_edge', { space: STRICT, id: LEGACY.wrongOwner.id, description: 'unrelated' });
+    assert.equal(r.isError, false, `a violation the row already had refused an unrelated edit: ${r.text.slice(0, 400)}`);
+    assert.deepEqual(await edgesIn(STRICT), [{ _id: LEGACY.wrongOwner.id, from: MIA, to: FLUFFY, label: 'ownedBy' }]);
   });
 });
 
