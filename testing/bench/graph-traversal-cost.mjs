@@ -20,7 +20,8 @@
  *    label, outbound, inbound and both, at depth 1, 2 and 3, from a fixed set of starting entities per label, `--runs` timed walks each
  *    after a warm-up pass;
  *  - recall's walk with fixed seeds: `traverseFromSeeds` over five seeds, and `rowGraphWalker` over one 16-row window (what a recall
- *    with `traverse` does after ranking; ranking needs a model and a vector index and would drown the signal), depth 1 to 3;
+ *    with `traverse` does after ranking; ranking needs a model and a vector index and would drown the signal), depth 1 to 3; the same
+ *    16 rows walked one by one (`per seed`) are the window's own baseline, and a row's nodes are counted at every depth of its graph;
  *  - the Mongo commands each walk sends, counted by driver command monitoring (a counted pass of its own, never inside a timed run), and
  *    reported per hop: commands divided by the edge reads, one per hop the walk took.
  *
@@ -297,6 +298,13 @@ async function measure(group, key, starts, walkOf, runs) {
   return [key, { group, nodes, edgeReads, kinds, commands: commands.length, commandsPerHop: edgeReads ? commands.length / edgeReads : 0, samples }];
 }
 
+/**
+ * Every node of a row's graph, at every depth. A row's `nodes` holds only its first hop; the deeper hops hang under
+ * `_graph`. Counting the first hop alone read a walk that found more at each depth as one that found nothing new
+ * (bundle-274 clean bench, 2026-12-03).
+ */
+const nodesIn = (nodes) => nodes.reduce((n, node) => n + 1 + (node._graph ? nodesIn(node._graph) : 0), 0);
+
 const cases = {};
 /** Rows a `rowGraphWalker` window answered `incomplete`, summed over a case's walks; reset before each of those cases. */
 let incompleteRows = 0;
@@ -327,21 +335,24 @@ for (const set of LABEL_SETS.filter((s) => RECALL_SET_NAMES.includes(s.name))) {
       const walked = await traverseFromSeeds(SPACE, seeds.slice(i * RECALL_SEEDS, (i + 1) * RECALL_SEEDS), depth, RECALL_LIMIT, narrowing);
       return walked.neighbours.length;
     }, runsArg));
-    incompleteRows = 0;
-    const walked = await measure('recall walk', `rowGraphWalker ${set.name} depth ${depth}`, 1, async () => {
-      const walk = rowGraphWalker({ memberIds: [SPACE], maxDepth: depth, narrowing, deadline: () => DEADLINE_MS, seeds: rows });
-      let found = 0;
-      for (let r = 0; r < rows.length; r++) {
-        const g = await walk(rows[r], r === 0);
-        // A row past the walk's ceiling comes back `incomplete` with no nodes: counted apart, so a ceiling hit reads as one.
-        if (g.nodes) found += g.nodes.length;
-        else incompleteRows++;
-      }
-      return found;
-    }, MIN_RUNS);
-    // The warm-up pass, the counted pass and the timed walks each walked the window once.
-    walked[1].incompleteRows = incompleteRows / (MIN_RUNS + 2);
-    record(walked);
+    // The window, and the same rows each walked alone: the per-seed walk is the window's own baseline, on the same answer.
+    for (const [mode, windowed] of [['window', true], ['per seed', false]]) {
+      incompleteRows = 0;
+      const walked = await measure('recall walk', `rowGraphWalker ${mode} ${set.name} depth ${depth}`, 1, async () => {
+        const walk = rowGraphWalker({ memberIds: [SPACE], maxDepth: depth, narrowing, deadline: () => DEADLINE_MS, ...(windowed ? { seeds: rows } : {}) });
+        let found = 0;
+        for (let r = 0; r < rows.length; r++) {
+          const g = await walk(rows[r], r === 0);
+          // A row past the walk's ceiling comes back `incomplete` with no nodes: counted apart, so a ceiling hit reads as one.
+          if (g.nodes) found += nodesIn(g.nodes);
+          else incompleteRows++;
+        }
+        return found;
+      }, MIN_RUNS);
+      // The warm-up pass, the counted pass and the timed walks each walked the window once.
+      walked[1].incompleteRows = incompleteRows / (MIN_RUNS + 2);
+      record(walked);
+    }
   }
 }
 

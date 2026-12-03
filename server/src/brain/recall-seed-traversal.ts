@@ -195,7 +195,9 @@ export async function readFrontierEdges(
   // unbounded, one hub read its whole edge set per hop, and the node cap counts hydrated rows rather than
   // documents. The rule belongs on BOTH paths — these two have drifted before, twenty lines apart, which is
   // why `frontierEdgeQuery` exists at all. The CALLER passes the probe; a shared read passes its window's sum.
-  if (limit !== undefined) cursor.limit(limit);
+  // The whole bound in the first batch, as `readByIds` does: the default first batch is 101 rows, so a hop past it paid a
+  // `getMore` round trip of its own (bundle-274 bench probe, one per hop).
+  if (limit !== undefined) cursor.limit(limit).batchSize(limit);
   return await cursor.toArray() as RankedEdge[];
 }
 

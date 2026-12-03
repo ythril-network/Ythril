@@ -223,7 +223,8 @@ export async function traverseGraph(
       const hopBudget = Math.max(0, limit - resultNodes.length);
       const q = frontierEdgeQuery(mid, frontier, resolved);
       const edges = (await col<EdgeDoc>(spaceCollection(mid, 'edges'))
-        .find(asFilter<EdgeDoc>(q), { projection: NEVER_RETURNED_PROJECTION })
+        // The whole budget in the first batch: past the default 101 rows a hop paid a `getMore` round trip of its own.
+        .find(asFilter<EdgeDoc>(q), { projection: NEVER_RETURNED_PROJECTION, batchSize: hopBudget + 1 })
         .limit(hopBudget + 1).toArray() as EdgeDoc[]).map(e => answeredEdge(e, resolved));
       if (edges.length > hopBudget) {
         // A capped scan is a truncation even when the answer never fills up: the budget was spent on documents
