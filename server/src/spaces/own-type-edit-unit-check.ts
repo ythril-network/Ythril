@@ -11,25 +11,19 @@
  * door to this function, `unitStampPrice` or the mark refusal.
  */
 import type { Response } from 'express';
-import type { KnowledgeType, SpaceConfig, SpaceMeta } from '../config/types.js';
+import type { SpaceConfig } from '../config/types.js';
+import { referencesOf, type AppliedReference } from './library-references.js';
 import { carriesRefusalOfOwnTypeEdit, unitStampsOfOwnTypeEdit } from './meta-update.js';
 import { unitStampPrice } from './schema-convert-acts.js';
 import { schemaConvertCallerOf } from './schema-convert-terms.js';
 import { countUnitStamps, unitStampAnswer } from './unit-stamp-count.js';
-
-/** The library references a group's entries put in a space's own definitions, as a map of types to write over them. */
-function referencesOf(applied: readonly { knowledgeType: string; typeName: string; entryName: string }[]): NonNullable<SpaceMeta['typeSchemas']> {
-  const types: Record<string, Record<string, unknown>> = {};
-  for (const a of applied) types[a.knowledgeType as KnowledgeType] = { ...types[a.knowledgeType], [a.typeName]: { $ref: `library:${a.entryName}` } };
-  return types as NonNullable<SpaceMeta['typeSchemas']>;
-}
 
 /**
  * Ask the refusal, the price and the count of the references `applied` lays over `space`'s own definitions, as the caller of `req`. A refusal is answered
  * on `res` and answers `null`; otherwise the answer's own part (`convert.unitStamps` and the out-of-bounds warnings, empty when no unit changes).
  */
 export async function unitCheckOfOwnTypeEdit(
-  res: Response, space: SpaceConfig, applied: readonly { knowledgeType: string; typeName: string; entryName: string }[], req: { authToken?: unknown; ip?: string },
+  res: Response, space: SpaceConfig, applied: readonly AppliedReference[], req: { authToken?: unknown; ip?: string },
 ): Promise<Record<string, unknown> | null> {
   const types = referencesOf(applied);
   const caller = schemaConvertCallerOf(req);
