@@ -91,6 +91,10 @@ export interface TypeSchemaState {
   inverseOf?: string;
   symmetric?: boolean;
   transitive?: boolean;
+  /** Q-770: an entity, fact or chrono type's place in the type hierarchy, carried rather than edited (no control yet: C3), for the same reason. */
+  subTypeOf?: string[];
+  equivalentTo?: string[];
+  disjointWith?: string[];
   /**
    * How long records of this type are kept — the SCHEMA tier of record > schema > space.
    *
@@ -192,6 +196,10 @@ export function typeStateFromSchema(raw: unknown): TypeSchemaState {
   };
   const endpoints = isPlainObject(raw['endpoints']) ? raw['endpoints'] : null;
   const names = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((n): n is string => typeof n === 'string') : undefined);
+  const listOf = (key: string): string[] | undefined => {
+    const list = names(raw[key]);
+    return list && list.length > 0 ? [...list] : undefined;
+  };
   const from = endpoints ? names(endpoints['from']) : undefined;
   const to = endpoints ? names(endpoints['to']) : undefined;
   const props = isPlainObject(raw['propertySchemas']) ? raw['propertySchemas'] : {};
@@ -210,6 +218,10 @@ export function typeStateFromSchema(raw: unknown): TypeSchemaState {
     inverseOf: typeof raw['inverseOf'] === 'string' ? raw['inverseOf'] : undefined,
     symmetric: typeof raw['symmetric'] === 'boolean' ? raw['symmetric'] : undefined,
     transitive: typeof raw['transitive'] === 'boolean' ? raw['transitive'] : undefined,
+    // Copies, so editing the state never writes into the space it was opened from.
+    subTypeOf: listOf('subTypeOf'),
+    equivalentTo: listOf('equivalentTo'),
+    disjointWith: listOf('disjointWith'),
     // Spread preserves every field of a property, including `$ref`.
     propertySchemas: Object.entries(props).map(([key, ps]) => ({ key, s: { ...(ps as PropertySchema) }, _enumInput: '' })),
     rules: ruleRowsFromWire(raw['rules']),
@@ -258,7 +270,9 @@ export function typeSchemaFromState(
   { withRetention = true }: { withRetention?: boolean } = {},
 ): TypeSchema {
   // `iri` (Q-748) is typed here and not in `api.types.ts`, whose size is frozen; the wire carries it like every other field.
-  const ts: TypeSchema & { iri?: string; inverseOf?: string; symmetric?: boolean; transitive?: boolean } = {};
+  const ts: TypeSchema & {
+    iri?: string; inverseOf?: string; symmetric?: boolean; transitive?: boolean; subTypeOf?: string[]; equivalentTo?: string[]; disjointWith?: string[];
+  } = {};
   // Trimmed and omitted when empty, like every other optional here: an empty string would store a
   // description that says nothing and read as one somebody wrote.
   if (state.description.trim()) ts.description = state.description.trim();
@@ -310,6 +324,12 @@ export function typeSchemaFromState(
     if (state.inverseOf) ts.inverseOf = state.inverseOf;
     if (state.symmetric !== undefined) ts.symmetric = state.symmetric;
     if (state.transitive !== undefined) ts.transitive = state.transitive;
+  }
+  // Q-770: the type hierarchy, carried as stated on the kinds that hold it (the API refuses it on an edge type).
+  if (kt !== 'edge') {
+    if (state.subTypeOf?.length) ts.subTypeOf = [...state.subTypeOf];
+    if (state.equivalentTo?.length) ts.equivalentTo = [...state.equivalentTo];
+    if (state.disjointWith?.length) ts.disjointWith = [...state.disjointWith];
   }
   // Q-748: the type's RDF address, on every kind; carried, so a save of another field never renames the type in an export.
   if (state.iri) ts.iri = state.iri;

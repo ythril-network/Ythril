@@ -553,7 +553,10 @@ export const schema_updateTool: ToolHandler = {
           + 'which changes every address the space gave out: on a space in no network at once; on a shared space it opens a `space_rebase` '
           + 'vote counted like a deletion and lands at the vote\'s deadline (send it alone; one at a time: while one is held, another is '
           + 'refused with `rdf_rebase_pending`). A base another space of this instance already holds with RDF on is refused with `409 rdf_base_shared`, and so is a base that starts '
-          + 'another such space\'s base or is started by it (`409 rdf_base_nested`); nothing is saved (also for a rebase onto it): send another base. Same as `meta.rdf` on `PATCH /api/spaces/:id`; '
+          + 'another such space\'s base or is started by it (`409 rdf_base_nested`); nothing is saved (also for a rebase onto it): send another base. '
+          + 'While on, the space has the edge labels `sameAs` and `differentFrom` without declaring them, and its types may declare `subTypeOf`, '
+          + '`equivalentTo` and `disjointWith`; switching off is refused (`422 rdf_switch_off_refused`, `causes`) while those relations or edges remain. '
+          + 'Same as `meta.rdf` on `PATCH /api/spaces/:id`; '
           + 'needs the schema `admin` rung.',
         properties: {
           enabled: { type: 'boolean', description: 'Switch the space\'s RDF names on or off; off keeps the base for when it is switched on again.' },

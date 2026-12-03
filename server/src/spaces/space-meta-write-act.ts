@@ -34,6 +34,8 @@ import {
   planSpaceMetaUpdate, applySpaceMetaUpdate, networkWriteNotice, convertNotice, type MetaUpdateOutcome, type MetaUpdatePlan, type WriteCaller,
 } from './meta-update.js';
 import { isPlainObject } from '../util/plain-object.js';
+import { RDF_SWITCH_OFF_REFUSED } from '@ythril-network/schema/internal';
+import { rdfSwitchOffEdgeRefusal } from './rdf-switch-off.js';
 import { schemaConvertPrice, unitStampPrice } from './schema-convert-acts.js';
 import { spaceWriteClosedAnswer } from './space-write-gate.js';
 import { schemaRoomRefusal } from './schema-room.js';
@@ -118,6 +120,14 @@ export async function writeSpaceMeta(input: SpaceMetaWriteInput): Promise<SpaceM
 
   const space = getConfig().spaces.find(s => s.id === spaceId);
   const decision = planSpaceMetaUpdate({ spaceId, space, body, ifMatch: input.ifMatch, caller: caller.record });
+  // Q-769: a switch of RDF off is refused while the space uses it, in one shape naming every cause: the planner names the declarations, and
+  // the stored fixed edges are counted here, where the store is asked, whether or not the planner found declarations.
+  const switchOff = decision.ok ? (decision.plan.rdfSwitchOff ? [] : null)
+    : decision.refusal.body.code === RDF_SWITCH_OFF_REFUSED ? [...(decision.refusal.body.causes?.declarations ?? [])] : null;
+  if (switchOff !== null) {
+    const blocked = await rdfSwitchOffEdgeRefusal(spaceId, switchOff);
+    if (blocked) return { kind: 'refused', status: blocked.status, body: blocked.body };
+  }
   if (!decision.ok) return { kind: 'refused', status: decision.refusal.status, body: decision.refusal.body };
   const { plan } = decision;
   // A save that carries `convertRecords` starts the Convert act's mass rewrite, so it pays the act's price (`schemaConvertPrice`, the one

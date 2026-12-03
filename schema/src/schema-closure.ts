@@ -14,6 +14,7 @@
  * left unresolved declares nothing here. The labels the server writes itself (`reserved`) are the caller's to hand in.
  */
 import type { TypeSchema } from './vocabulary.js';
+import { RDF_TYPE_RELATION_FIELDS } from './rdf-fixed-definitions.js';
 
 /** What one label reads as: the stored label it is, whether it is that label's inverse name, and the stored label's flags. */
 export interface LabelReading {
@@ -189,5 +190,340 @@ export function labelReadings(
     symmetricLabels: () => symmetric,
     ignored,
   };
+}
+
+// ── Type relations (Q-770): `subTypeOf`, `equivalentTo`, `disjointWith` ──────────────────────────────────────────────────────────────────
+
+/** The kinds whose types may declare a relation: an edge label's hierarchy is DEC-75-2 (row E1), not this. */
+export const RELATION_KINDS: readonly string[] = Object.freeze(['entity', 'fact', 'chrono']);
+
+/** Why a relation contradicts. */
+export type TypeRelationReason =
+  | 'edge-scoped' | 'rdf-off' | 'self' | 'missing' | 'other-kind' | 'cycle' | 'disjoint-with-equivalent' | 'disjoint-with-related'
+  | 'shared-subtype' | 'redefined-type' | 'redefined-pattern' | 'redefined-carries' | 'enum-widens' | 'enum-empty' | 'parents-disagree';
+
+/**
+ * One contradicting relation: the type that makes it, the field (a relation field, or `propertySchemas.<p>` for a property the hierarchy
+ * gives two meanings), why, the other type it names when it names one, and the sentence a refusal says (naming both).
+ */
+export interface TypeRelationIssue {
+  readonly kind: string;
+  readonly type: string;
+  readonly field: string;
+  readonly reason: TypeRelationReason;
+  readonly name?: string;
+  readonly message: string;
+}
+
+/** The reasons a LAYER cannot judge alone: the target may come with another layer or the own definitions, and the switch is another field. */
+const NOT_A_LAYERS_TO_JUDGE: ReadonlySet<TypeRelationReason> = new Set(['missing', 'other-kind', 'rdf-off']);
+
+/** The name an issue drops or ignores: `<kind>:<type>.<field>`. */
+export const relationPlace = (issue: Pick<TypeRelationIssue, 'kind' | 'type' | 'field'>): string => `${issue.kind}:${issue.type}.${issue.field}`;
+
+type Defs = Readonly<Record<string, unknown>>;
+const objectOf = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? v as Record<string, unknown> : {});
+const namesIn = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string'))] : []);
+const relationOf = (schema: unknown, field: string): string[] => namesIn(objectOf(schema)[field]);
+const sorted = (xs: Iterable<string>): string[] => [...xs].sort();
+const quoteAll = (xs: Iterable<string>): string => sorted(xs).map(q).join(', ');
+
+/** The relations the types of one kind declare (targets that exist and are not the type itself), and every type on a subTypeOf cycle. */
+interface KindGraph {
+  readonly map: Defs;
+  readonly parents: ReadonlyMap<string, readonly string[]>;
+  readonly equivalents: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly onCycle: ReadonlySet<string>;
+}
+
+function kindGraph(map: Defs, keep: (type: string, field: string) => boolean): KindGraph {
+  const parents = new Map<string, string[]>();
+  const equivalents = new Map<string, Set<string>>();
+  const link = (a: string, b: string): void => {
+    (equivalents.get(a) ?? equivalents.set(a, new Set()).get(a)!).add(b);
+    (equivalents.get(b) ?? equivalents.set(b, new Set()).get(b)!).add(a);
+  };
+  for (const [t, s] of Object.entries(map)) {
+    const exists = (x: string): boolean => x !== t && Object.hasOwn(map, x);
+    if (keep(t, 'subTypeOf')) parents.set(t, relationOf(s, 'subTypeOf').filter(exists));
+    if (keep(t, 'equivalentTo')) for (const e of relationOf(s, 'equivalentTo').filter(exists)) link(t, e);
+  }
+  const onCycle = new Set<string>();
+  for (const start of parents.keys()) if (reachedBy(parents, start).has(start)) onCycle.add(start);
+  return { map, parents, equivalents, onCycle };
+}
+
+/** Every type the parent links lead to from `t`, the links of a cycle walked too (each type once). */
+function reachedBy(parents: ReadonlyMap<string, readonly string[]>, t: string): Set<string> {
+  const out = new Set<string>();
+  const stack = [...(parents.get(t) ?? [])];
+  while (stack.length > 0) {
+    const n = stack.pop()!;
+    if (out.has(n)) continue;
+    out.add(n);
+    stack.push(...(parents.get(n) ?? []));
+  }
+  return out;
+}
+
+/** `t` and every type equivalent to it, transitively. */
+function classOf(g: KindGraph, t: string): Set<string> {
+  const out = new Set([t]);
+  const stack = [t];
+  while (stack.length > 0) for (const e of g.equivalents.get(stack.pop()!) ?? []) if (!out.has(e)) { out.add(e); stack.push(e); }
+  return out;
+}
+
+/** Every ancestor of `t` (the parents of its class, their classes, and so on), never `t`'s own class; a type on a cycle ends the walk. */
+function ancestorsIn(g: KindGraph, t: string): Set<string> {
+  const own = classOf(g, t);
+  const out = new Set<string>();
+  const stack = [...own];
+  const walked = new Set<string>();
+  while (stack.length > 0) {
+    const n = stack.pop()!;
+    if (walked.has(n)) continue;
+    walked.add(n);
+    if (g.onCycle.has(n)) continue;
+    for (const p of g.parents.get(n) ?? []) for (const c of classOf(g, p)) if (!out.has(c) && !own.has(c)) { out.add(c); stack.push(c); }
+  }
+  return out;
+}
+
+const propertyOf = (schema: unknown, p: string): Record<string, unknown> | undefined => {
+  const props = objectOf(objectOf(schema)['propertySchemas']);
+  return Object.hasOwn(props, p) ? objectOf(props[p]) : undefined;
+};
+const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** How a declarer says a property, in the words of the reason it disagrees for. */
+function saidBy(reason: TypeRelationReason, ps: Record<string, unknown>): string {
+  switch (reason) {
+    case 'redefined-type': return `as ${String(ps['type'])}`;
+    case 'redefined-pattern': return `with pattern ${q(String(ps['pattern']))}`;
+    case 'redefined-carries': return `carrying ${JSON.stringify(ps['carries'])}`;
+    default: return `with enum ${JSON.stringify(ps['enum'])}`;
+  }
+}
+
+/**
+ * The property conflicts of one type's effective schema: the type, then each ancestor and equivalent sorted, each property compared with
+ * its first declarer. `[property, reason, first declarer, later declarer]`.
+ */
+function propertyConflicts(g: KindGraph, t: string): Array<[string, TypeRelationReason, string, string]> {
+  const chain = [t, ...sorted(new Set([...ancestorsIn(g, t), ...classOf(g, t)].filter(x => x !== t)))];
+  const first = new Map<string, string>();
+  const out: Array<[string, TypeRelationReason, string, string]> = [];
+  for (const owner of chain) {
+    for (const p of Object.keys(objectOf(objectOf(g.map[owner])['propertySchemas']))) {
+      const at = first.get(p);
+      if (at === undefined) { first.set(p, owner); continue; }
+      const a = propertyOf(g.map[at], p)!, b = propertyOf(g.map[owner], p)!;
+      const ea = Array.isArray(a['enum']) ? a['enum'] as unknown[] : undefined, eb = Array.isArray(b['enum']) ? b['enum'] as unknown[] : undefined;
+      const reason: TypeRelationReason | undefined =
+        a['type'] !== undefined && b['type'] !== undefined && a['type'] !== b['type'] ? 'redefined-type'
+        : typeof a['pattern'] === 'string' && typeof b['pattern'] === 'string' && a['pattern'] !== b['pattern'] ? 'redefined-pattern'
+        : a['carries'] !== undefined && b['carries'] !== undefined && !sameJson(a['carries'], b['carries']) ? 'redefined-carries'
+        : ea && eb && !ea.some(v => eb.includes(v)) ? 'enum-empty'
+        : ea && eb && ea.some(v => !eb.includes(v)) ? 'enum-widens'
+        : undefined;
+      if (reason) out.push([p, reason, at, owner]);
+    }
+  }
+  return out;
+}
+
+/**
+ * Every contradiction of the type relations in `typeSchemas` (every kind; a caller resolves each `$ref` first, or it declares nothing), with
+ * RDF `rdfEnabled`. Decided from the map alone and free of key order: every type on a cycle is named, and a property conflict is named at
+ * the type that declares the property or, declaring none, at the type whose parents first disagree. The save doors refuse what it finds
+ * (`typeSchemasRefusal`), the arrival reader drops what a layer holds alone ({@link withoutContradictoryRelations}), and {@link typeClosure}
+ * ignores and names whatever reaches an effective meta.
+ */
+export function typeRelationIssues(typeSchemas: Readonly<Record<string, unknown>> | undefined, rdfEnabled: boolean): TypeRelationIssue[] {
+  const issues: TypeRelationIssue[] = [];
+  const maps = objectOf(typeSchemas);
+  for (const [kind, defs] of Object.entries(maps)) {
+    for (const [type, schema] of Object.entries(objectOf(defs))) {
+      if (typeof objectOf(schema)['$ref'] === 'string') continue;
+      const where = `${kind} ${q(type)}`;
+      for (const field of RDF_TYPE_RELATION_FIELDS) {
+        const targets = relationOf(schema, field);
+        if (targets.length === 0) continue;
+        if (!RELATION_KINDS.includes(kind)) {
+          issues.push({ kind, type, field, reason: 'edge-scoped',
+            message: `${where} declares ${field}: an edge label's hierarchy is not declared this way (DEC-75-2, row E1), only an entity, fact or chrono type's` });
+          continue;
+        }
+        if (!rdfEnabled) {
+          issues.push({ kind, type, field, reason: 'rdf-off',
+            message: `${where} declares ${field} ${quoteAll(targets)} while the space has RDF off: a type relation is an RDF declaration, so switch RDF on first or remove it` });
+          continue;
+        }
+        for (const t of sorted(targets)) {
+          if (t === type) {
+            issues.push({ kind, type, field, reason: 'self', name: t, message: `${where} declares ${field} ${q(t)}, itself: remove it` });
+          } else if (!Object.hasOwn(objectOf(defs), t)) {
+            const other = RELATION_KINDS.find(k => k !== kind && Object.hasOwn(objectOf(maps[k]), t));
+            issues.push(other
+              ? { kind, type, field, reason: 'other-kind', name: t,
+                message: `${where} declares ${field} ${q(t)}, which is a ${other} type, not a ${kind} type: a relation joins types of one kind` }
+              : { kind, type, field, reason: 'missing', name: t, message: `${where} declares ${field} ${q(t)}, which this space has no ${kind} type of` });
+          }
+        }
+      }
+    }
+  }
+  const flagged = new Set(issues.map(relationPlace));
+  for (const kind of RELATION_KINDS) {
+    const map = objectOf(maps[kind]);
+    const g = kindGraph(map, (type, field) => !flagged.has(relationPlace({ kind, type, field })));
+    const where = (t: string): string => `${kind} ${q(t)}`;
+    for (const t of sorted(g.onCycle)) {
+      const ring = sorted([...g.onCycle].filter(o => o !== t && reachedBy(g.parents, o).has(t) && reachedBy(g.parents, t).has(o)));
+      issues.push({ kind, type: t, field: 'subTypeOf', reason: 'cycle', name: ring[0],
+        message: `${where(t)} is on a subTypeOf cycle with ${quoteAll(ring)}: types that are each other's subtypes are one type, so declare equivalentTo instead` });
+    }
+    const below = (t: string): Set<string> => new Set(Object.keys(map).filter(x => classOf(g, x).has(t) || ancestorsIn(g, x).has(t)));
+    for (const [t, schema] of Object.entries(map)) {
+      if (flagged.has(relationPlace({ kind, type: t, field: 'disjointWith' }))) continue;
+      for (const d of sorted(relationOf(schema, 'disjointWith').filter(x => x !== t && Object.hasOwn(map, x)))) {
+        if (classOf(g, t).has(d)) {
+          issues.push({ kind, type: t, field: 'disjointWith', reason: 'disjoint-with-equivalent', name: d,
+            message: `${where(t)} declares disjointWith ${q(d)}, which it is equivalent to: a type cannot share no member with itself` });
+        } else if (ancestorsIn(g, t).has(d) || ancestorsIn(g, d).has(t)) {
+          const [sub, sup] = ancestorsIn(g, t).has(d) ? [t, d] : [d, t];
+          issues.push({ kind, type: t, field: 'disjointWith', reason: 'disjoint-with-related', name: d,
+            message: `${where(t)} declares disjointWith ${q(d)}, but ${q(sub)} is a subtype of ${q(sup)}: every ${q(sub)} is a ${q(sup)}, so the two cannot be disjoint` });
+        } else {
+          const shared = [...below(t)].filter(x => below(d).has(x));
+          if (shared.length > 0) {
+            issues.push({ kind, type: t, field: 'disjointWith', reason: 'shared-subtype', name: d,
+              message: `${where(t)} declares disjointWith ${q(d)}, but ${quoteAll(shared)} ${shared.length === 1 ? 'is a subtype' : 'are subtypes'} of both: disjoint types share no member` });
+          }
+        }
+      }
+    }
+    for (const t of sorted(Object.keys(map))) {
+      const strict = [...ancestorsIn(g, t)];
+      for (const [p, reason, at, owner] of propertyConflicts(g, t)) {
+        const declares = propertyOf(map[t], p) !== undefined;
+        // Named where the conflict begins: at the type that declares the property, or, declaring none, where no ancestor already holds it.
+        if (!declares && strict.some(a => propertyConflicts(g, a).some(([ap]) => ap === p))) continue;
+        const said = (o: string): string => saidBy(reason, propertyOf(map[o], p)!);
+        issues.push(declares
+          ? { kind, type: t, field: `propertySchemas.${p}`, reason, name: owner,
+            message: `${where(t)} declares property ${q(p)} ${said(t)}, and ${q(owner)}, which it inherits, declares it ${said(owner)}: a subtype may narrow a property, never redefine it` }
+          : { kind, type: t, field: `propertySchemas.${p}`, reason: 'parents-disagree', name: at,
+            message: `${where(t)} inherits property ${q(p)} ${said(at)} from ${q(at)} and ${said(owner)} from ${q(owner)}: declare it one way in both` });
+      }
+    }
+  }
+  return issues;
+}
+
+/**
+ * `typeSchemas` with every relation field an issue `admit`s removed, until {@link typeRelationIssues} finds none it admits, and each field
+ * removed, named. A property conflict takes the `subTypeOf` and `equivalentTo` of the type it is named at, so the type stands with its own
+ * properties. Bounded: each round removes at least one of the relation fields the map holds.
+ */
+function withoutRelations(
+  typeSchemas: Readonly<Record<string, unknown>> | undefined, rdfEnabled: boolean, admit: (issue: TypeRelationIssue) => boolean,
+): { typeSchemas: Record<string, unknown>; dropped: string[] } {
+  let maps: Record<string, unknown> = { ...objectOf(typeSchemas) };
+  const dropped = new Set<string>();
+  for (;;) {
+    const fresh: Array<{ kind: string; type: string; field: string }> = [];
+    const note = (at: { kind: string; type: string; field: string }): void => {
+      if (dropped.has(relationPlace(at))) return;
+      dropped.add(relationPlace(at));
+      fresh.push(at);
+    };
+    for (const issue of typeRelationIssues(maps, rdfEnabled)) {
+      if (!admit(issue)) continue;
+      if ((RDF_TYPE_RELATION_FIELDS as readonly string[]).includes(issue.field)) { note(issue); continue; }
+      for (const field of ['subTypeOf', 'equivalentTo']) {
+        if (relationOf(objectOf(maps[issue.kind])[issue.type], field).length > 0) note({ kind: issue.kind, type: issue.type, field });
+      }
+    }
+    if (fresh.length === 0) break;
+    const next: Record<string, unknown> = { ...maps };
+    for (const { kind, type, field } of fresh) {
+      const defs: Record<string, unknown> = { ...objectOf(next[kind]) };
+      const def: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(objectOf(defs[type]))) if (k !== field) def[k] = v;
+      defs[type] = def;
+      next[kind] = defs;
+    }
+    maps = next;
+  }
+  return { typeSchemas: maps, dropped: sorted(dropped) };
+}
+
+/**
+ * `typeSchemas` without the relation fields a LAYER contradicts alone, for the arrival reader before its strict parse, and their names:
+ * every reason but a missing or other-kind target and RDF off, which a layer cannot judge (the target may come with another layer or the
+ * own definitions, and the switch is the space's). Judged with RDF on, so the switch of the space it lands in decides nothing here.
+ */
+export function withoutContradictoryRelations(typeSchemas: Readonly<Record<string, unknown>> | undefined): { typeSchemas: Record<string, unknown>; dropped: string[] } {
+  return withoutRelations(typeSchemas, true, issue => !NOT_A_LAYERS_TO_JUDGE.has(issue.reason));
+}
+
+/** What the type relations of one meta read as. Every list is sorted, so no answer depends on key order. */
+export interface TypeClosure {
+  /** Every ancestor of `t` (through equivalents too); `[]` for a type with none, or one the space does not declare. */
+  ancestorsOf(kind: string, t: string): readonly string[];
+  /** Every type `t` is an ancestor of. */
+  subtypesOf(kind: string, t: string): readonly string[];
+  /** Every type equivalent to `t`, declared on either side. */
+  equivalentsOf(kind: string, t: string): readonly string[];
+  /** What "a `t`" selects: `t`, its equivalents and every subtype of either. */
+  readingOf(kind: string, t: string): readonly string[];
+  /** Whether a declared disjointness holds between `a` and `b` (either side, through equivalents and ancestors). */
+  disjoint(kind: string, a: string, b: string): boolean;
+  /** Each relation the closure ignores, as `kind:Type.field`: what {@link typeRelationIssues} flags in this meta. */
+  readonly ignored: readonly string[];
+}
+
+/**
+ * The type closure of `typeSchemas` (refs resolved) with RDF `rdfEnabled`. TOLERANT: a relation the table flags (a cycle two layers made
+ * together, a missing target, RDF off) is ignored and named, never thrown, and comes back to life when what it lacked arrives.
+ */
+export function typeClosure(typeSchemas: Readonly<Record<string, unknown>> | undefined, rdfEnabled: boolean): TypeClosure {
+  const kept = withoutRelations(typeSchemas, rdfEnabled, () => true);
+  const graphs = new Map(RELATION_KINDS.map(k => [k, kindGraph(objectOf(kept.typeSchemas[k]), () => true)]));
+  const memo = new Map<string, readonly string[]>();
+  const cached = (key: string, make: () => Iterable<string>): readonly string[] => {
+    const held = memo.get(key);
+    if (held) return held;
+    const out = Object.freeze(sorted(make()));
+    memo.set(key, out);
+    return out;
+  };
+  const known = (kind: string, t: string): KindGraph | undefined => {
+    const g = graphs.get(kind);
+    return g && Object.hasOwn(g.map, t) ? g : undefined;
+  };
+  const ancestorsOf = (kind: string, t: string): readonly string[] =>
+    cached(`a\u0000${kind}\u0000${t}`, () => { const g = known(kind, t); return g ? ancestorsIn(g, t) : []; });
+  const equivalentsOf = (kind: string, t: string): readonly string[] =>
+    cached(`e\u0000${kind}\u0000${t}`, () => { const g = known(kind, t); return g ? [...classOf(g, t)].filter(x => x !== t) : []; });
+  const subtypesOf = (kind: string, t: string): readonly string[] => cached(`s\u0000${kind}\u0000${t}`, () => {
+    const g = known(kind, t);
+    return g ? Object.keys(g.map).filter(x => !classOf(g, t).has(x) && ancestorsIn(g, x).has(t)) : [];
+  });
+  const readingOf = (kind: string, t: string): readonly string[] => cached(`r\u0000${kind}\u0000${t}`, () => {
+    const out = new Set([t, ...equivalentsOf(kind, t)]);
+    for (const x of [...out]) for (const s of subtypesOf(kind, x)) out.add(s);
+    return out;
+  });
+  const disjoint = (kind: string, a: string, b: string): boolean => {
+    const g = known(kind, a);
+    if (!g || !known(kind, b)) return false;
+    const as = new Set([...classOf(g, a), ...ancestorsIn(g, a)]), bs = new Set([...classOf(g, b), ...ancestorsIn(g, b)]);
+    const declares = (xs: Set<string>, ys: Set<string>): boolean => [...xs].some(x => relationOf(g.map[x], 'disjointWith').some(d => ys.has(d)));
+    return declares(as, bs) || declares(bs, as);
+  };
+  return { ancestorsOf, subtypesOf, equivalentsOf, readingOf, disjoint, ignored: Object.freeze(kept.dropped) };
 }
 

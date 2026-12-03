@@ -197,6 +197,16 @@ export interface TypeSchema {
   /** Q-765: a chain of this label implies the label end to end (`partOf`). Not with `functional`. Edge-only. */
   transitive?: boolean;
   /**
+   * Q-770: the types of the same kind this one is a subtype of (`rdfs:subClassOf`), named as the space names them (its `typeSchemas` keys).
+   * Entity, fact and chrono types only, and only while the space has RDF on. A cycle, the type itself, a missing or other-kind target and a
+   * child property redefined with another `type` are refused at schema save (`typeRelationIssues`, `schema-closure.ts`).
+   */
+  subTypeOf?: string[];
+  /** Q-770: the types of the same kind this one is equivalent to (`owl:equivalentClass`), read both ways. As `subTypeOf`. */
+  equivalentTo?: string[];
+  /** Q-770: the types of the same kind no record may be at once with this one (`owl:disjointWith`). Refused where the hierarchy contradicts it. */
+  disjointWith?: string[];
+  /**
    * F-46: rules every record of this type must satisfy — a CEL expression over the record's view (`self`) and the message a
    * violation carries, by rule name. Part of the type: replaced with it. Checked when saved and evaluated by `spaces/schema-rules.ts`.
    */

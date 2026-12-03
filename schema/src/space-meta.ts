@@ -26,7 +26,7 @@ import { takeBackLibraryDefinition, currentSchemaLibrary, type SchemaLibraryEntr
 import { SPACE_PURPOSE_MAX, SCHEMA_DESCRIPTION_MAX, PROPERTY_DESCRIPTION_MAX } from './limits.js';
 import { hasReDoSRisk, REDOS_REFUSAL } from './redos.js';
 import { isObjectInternalKey } from './object-internal-keys.js';
-import { typeDeclarationIssues, labelDeclarationIssues, declarationPlace } from './schema-closure.js';
+import { typeDeclarationIssues, labelDeclarationIssues, declarationPlace, typeRelationIssues, withoutContradictoryRelations } from './schema-closure.js';
 import { NAME_QUOTED, peerText, refusalOfParse, type ParseIssueLike, type ParseRefusal } from './text.js';
 import { META_FIELD_KINDS, MAX_UNKNOWN_NAMES, PER_TYPE_META_FIELD, boundedNames } from './meta-fields.js';
 import { isPlainObject, setOwn } from './plain-object.js';
@@ -137,6 +137,17 @@ export const PropertySchemaZ = z.object({
  * `fact:note` today gets told the grammar is reserved instead of silently declaring an entity type called
  * "fact:note" that nothing will ever match.
  */
+/** How many types one relation field may name. */
+export const TYPE_RELATION_TARGETS_MAX = 32;
+
+/**
+ * Q-770: one relation field (`subTypeOf`, `equivalentTo`, `disjointWith`): type keys of the same kind, each once, none naming an object's
+ * internals (the closure walks them as map keys).
+ */
+const TypeRelationListZ = z.array(
+  z.string().min(1).max(TYPE_NAME_MAX).refine(n => !isObjectInternalKey(n), { message: 'a type relation may not name an object\'s internals' }),
+).min(1).max(TYPE_RELATION_TARGETS_MAX).refine(list => new Set(list).size === list.length, { message: 'a type relation names each type once' });
+
 export const EndpointMemberZ = z.string().min(1).max(200).refine(
   (v) => {
     const colon = v.indexOf(':');
@@ -280,6 +291,13 @@ export const TypeSchemaZ = z.preprocess(takeBackLibraryDefinition, z.union([
     inverseOf: z.string().min(1).max(TYPE_NAME_MAX).refine(n => !isObjectInternalKey(n), { message: 'inverseOf may not name an object\'s internals' }).optional(),
     symmetric: z.boolean().optional(),
     transitive: z.boolean().optional(),
+    /*
+     * Q-770: the type hierarchy, a type key each. Entity, fact and chrono only (COLLECTION_SCOPED_FIELDS); a type naming itself is refused in
+     * TypeSchemasZ, everything across types at the save doors (`typeSchemasRefusal`), never here: a stored meta is parsed by this body.
+     */
+    subTypeOf: TypeRelationListZ.optional(),
+    equivalentTo: TypeRelationListZ.optional(),
+    disjointWith: TypeRelationListZ.optional(),
     // F-46: the type's own CEL rules, by name. Part of the type, so replaced with it; what each may be is judged in TypeSchemasZ.
     rules: rulesMapOf(TypeRuleZ, MAX_RULES_PER_TYPE).optional(),
     // Q-748: the type's address in an RDF export (a class, or an edge label's property); absent, the space's vocab names it.
@@ -327,8 +345,8 @@ if (!InlineTypeSchemaZ?.shape?.namingPattern) {
 const COLLECTION_SCOPED_FIELDS: ReadonlyArray<{
   /** Dotted path within one type object. */
   path: string;
-  /** The one knowledge type it means anything on. */
-  only: KnowledgeType;
+  /** The knowledge types it means anything on. */
+  only: KnowledgeType | readonly KnowledgeType[];
   /** Why it is scoped, in the refusal message. */
   why: string;
 }> = [
@@ -358,6 +376,12 @@ const COLLECTION_SCOPED_FIELDS: ReadonlyArray<{
     only: 'edge',
     why: 'it says a chain of one relationship implies it end to end, and only an edge links one record to another',
   },
+  // Q-770: the type hierarchy is a record type's; an edge label's hierarchy is DEC-75-2 (row E1), not these fields.
+  ...(['subTypeOf', 'equivalentTo', 'disjointWith'] as const).map(path => ({
+    path,
+    only: ['entity', 'fact', 'chrono'] as const,
+    why: 'it places a record type in the type hierarchy, and an edge label\'s hierarchy is not declared this way (DEC-75-2, row E1)',
+  })),
   {
     path: 'retention.contentDays',
     only: 'chrono',
@@ -421,11 +445,13 @@ export function isDeclarableTypeName(name: unknown): name is string {
 export function collectionScopeIssues(collection: string, schema: unknown): { path: string[]; message: string }[] {
   const issues: { path: string[]; message: string }[] = [];
   for (const field of COLLECTION_SCOPED_FIELDS) {
-    if (field.only === collection) continue;
+    const only: readonly string[] = typeof field.only === 'string' ? [field.only] : field.only;
+    if (only.includes(collection)) continue;
     if (atPath(schema, field.path) === undefined) continue;
+    const named = only.length === 1 ? only[0]! : `${only.slice(0, -1).join(', ')} or ${only[only.length - 1]!}`;
     issues.push({
       path: field.path.split('.'),
-      message: `${field.path} may only be set on an ${field.only} type, and this is under ${collection}: ${field.why}.`,
+      message: `${field.path} may only be set on an ${named} type, and this is under ${collection}: ${field.why}.`,
     });
   }
   return issues;
@@ -447,6 +473,10 @@ export const TypeSchemasZ = z.object(
       }
       // Q-765: the label declarations one type contradicts alone. Across labels is the save doors' (`typeSchemasRefusal`): a stored meta parses here.
       for (const issue of typeDeclarationIssues(collection, schema, typeName)) {
+        ctx.addIssue({ code: 'custom', path: [collection, typeName, issue.field], message: issue.message });
+      }
+      // Q-770: a type naming itself in a relation is the one relation contradiction a type decides alone; the rest are the save doors'.
+      for (const issue of typeRelationIssues({ [collection]: { [typeName]: schema } }, true).filter(i => i.reason === 'self')) {
         ctx.addIssue({ code: 'custom', path: [collection, typeName, issue.field], message: issue.message });
       }
     }
@@ -896,12 +926,22 @@ export type PeerMetaParse =
   | { ok: false; message: string; failed: string[] };
 
 /**
- * `incoming` without the edge-label declarations that contradict (`labelDeclarationIssues`), each named `edge:<label>.<field>` (Q-765).
- * Before the strict parse, which refuses a known field that is wrong and so would refuse the layer whole for one contradiction: the FIELD
- * goes, the rest of its type and every other type stays. Every claimant of a twice-claimed name goes, so the result is free of key order.
- * `incoming` is not changed; a value that is not a meta is handed on for the parse to refuse.
+ * `incoming` without the declarations it contradicts ALONE, each named: the edge-label declarations (`labelDeclarationIssues`,
+ * `edge:<label>.<field>`, Q-765) and the type relations a layer can judge (`withoutContradictoryRelations`, `<kind>:<Type>.<field>`, Q-770:
+ * a missing or other-kind target and RDF off are kept, for the closure to ignore and name until what they lack arrives). Before the strict
+ * parse, which refuses a known field that is wrong and so would refuse the layer whole for one contradiction: the FIELD goes, the rest of
+ * its type and every other type stays. Free of key order. `incoming` is not changed; a value that is not a meta is handed on for the parse.
  */
-export function withoutContradictoryLabelDeclarations(incoming: unknown, reserved: ReadonlySet<string>): { meta: unknown; dropped: string[] } {
+export function withoutContradictoryDeclarations(incoming: unknown, reserved: ReadonlySet<string>): { meta: unknown; dropped: string[] } {
+  const labels = withoutContradictoryLabelDeclarations(incoming, reserved);
+  if (!isPlainObject(labels.meta) || !isPlainObject(labels.meta[PER_TYPE_META_FIELD])) return labels;
+  const relations = withoutContradictoryRelations(labels.meta[PER_TYPE_META_FIELD] as Obj);
+  if (relations.dropped.length === 0) return labels;
+  return { meta: { ...labels.meta, [PER_TYPE_META_FIELD]: relations.typeSchemas }, dropped: [...labels.dropped, ...relations.dropped] };
+}
+
+/** The edge-label half of {@link withoutContradictoryDeclarations}. */
+function withoutContradictoryLabelDeclarations(incoming: unknown, reserved: ReadonlySet<string>): { meta: unknown; dropped: string[] } {
   if (!isPlainObject(incoming)) return { meta: incoming, dropped: [] };
   const types = incoming[PER_TYPE_META_FIELD];
   const edges = isPlainObject(types) ? types['edge'] : undefined;
@@ -926,7 +966,7 @@ export function withoutContradictoryLabelDeclarations(incoming: unknown, reserve
  * name).
  */
 export function readPeerMeta(incoming: unknown, options: { reserved?: ReadonlySet<string> } = {}): PeerMetaParse {
-  const { meta, dropped } = withoutContradictoryLabelDeclarations(incoming, options.reserved ?? new Set());
+  const { meta, dropped } = withoutContradictoryDeclarations(incoming, options.reserved ?? new Set());
   const parsed = parseSpaceMeta(meta, { tolerant: true });
   // The names are a peer's labels: bounded and cleaned as every other name from a peer is (`unknownFields` carries them to the answers).
   return parsed.ok ? { ...parsed, contradictory: boundedNames(dropped) } : parsed;

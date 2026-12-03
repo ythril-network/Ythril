@@ -28,6 +28,10 @@ export interface SchemaLibraryEntryLike {
   name: string;
   knowledgeType: KnowledgeType;
   schema: Omit<TypeSchema, '$ref'>;
+  /** The type name a group apply files the entry under; with `schemaGroup`, how a refusal names the group that supplies a type (Q-770). */
+  typeName?: string;
+  /** The group the entry belongs to, when it belongs to one. */
+  schemaGroup?: string;
 }
 
 /** The entries a parse reads, asked for at the moment of the parse. */

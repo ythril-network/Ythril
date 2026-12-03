@@ -10,13 +10,18 @@
 export * from './index.js';
 export {
   findBrokenLibraryRefs, findWrongKindLibraryRefs, brokenRefsError, wrongKindRefsError, withoutBrokenLibraryRefs,
-  readPeerMeta, readStoredMeta, withoutContradictoryLabelDeclarations, withTypeSchemas, derivedFromStored, placeUnder, TYPE_NAME_MAX, isDeclarableTypeName,
+  readPeerMeta, readStoredMeta, withoutContradictoryDeclarations, withTypeSchemas, derivedFromStored, placeUnder, TYPE_NAME_MAX, isDeclarableTypeName,
 } from './space-meta.js';
 export type { PeerMetaParse } from './space-meta.js';
-export { typeSchemasRefusal, type TypeSchemasRefusalOptions } from './validate.js';
+export {
+  typeSchemasRefusal, rdfSwitchOffRefusal, RDF_SWITCH_OFF_REFUSED,
+  type TypeSchemasRefusalOptions, type TypeSchemasRefusal, type RdfSwitch, type RdfSwitchOffCauses,
+} from './validate.js';
 export {
   labelReadings, typeDeclarationIssues, labelDeclarationIssues, declarationPlace,
+  typeRelationIssues, typeClosure, relationPlace, withoutContradictoryRelations, RELATION_KINDS,
   type LabelReadings, type LabelReading, type LabelDeclarationIssue, type LabelDeclarationReason,
+  type TypeRelationIssue, type TypeRelationReason, type TypeClosure,
 } from './schema-closure.js';
 export { mergeMetaFields, mergeTypeDefinition, eachTypeDefinition, boundedNames } from './meta-fields.js';
 export { recordRenames, recordedRenameSteps, sameStepSource, RENAMED_FROM_MAX, type RecordedRename, type RenameMeta } from './renamed-from.js';

@@ -24,7 +24,7 @@ import { boundedNames } from './meta-fields.js';
 import { ownValue } from '../util/plain-object.js';
 import { libraryEntryNameOf } from './library-ref-name.js';
 import { schemaViolation, refusedInEveryMode, type SchemaViolation } from './schema-violation-codes.js';
-import { companionOf, companionsOf, companionViolations, type CompanionViolation } from '@ythril-network/schema';
+import { companionOf, companionsOf, companionViolations, withRdfFixedDefinitions, isFixedDefinition, type CompanionViolation } from '@ythril-network/schema';
 import { quantitiesInUsualUnit } from './quantities-in-usual-unit.js';
 import { judgesKeys, validationRefuses } from './validation-mode.js';
 import { SERVER_WRITTEN_EDGE_LABELS } from './reserved-edge-names.js';
@@ -100,6 +100,13 @@ export function resolveTypeSchema(schema: TypeSchema | undefined, named = true):
  * passing meta to the validate functions, so validation operates on fully-resolved schemas.
  */
 export function resolveMetaRefs(meta: SpaceMeta): SpaceMeta {
+  // Q-769: the fixed definitions of a space with RDF on, merged AFTER the refs are resolved and after the early return below (a space with
+  // RDF on and no `typeSchemas` at all has them too); any other meta is handed back as it was, byte for byte.
+  return withRdfFixedDefinitions(withLibraryRefsResolved(meta));
+}
+
+/** `meta` with each `$ref` type resolved from the library (see {@link resolveMetaRefs}). */
+function withLibraryRefsResolved(meta: SpaceMeta): SpaceMeta {
   if (!meta.typeSchemas) return meta;
 
   let changed = false;
@@ -173,7 +180,10 @@ const viewOf = (kind: ViewKind, record: RecordView): RecordView => (isRecordView
  */
 export function kindHasAllowlist(typeSchemas: Readonly<Record<string, unknown>> | undefined, kind: string): boolean {
   const declared = typeSchemas?.[kind];
-  return typeof declared === 'object' && declared !== null && Object.keys(declared).length > 0;
+  // Q-769: a fixed definition of an RDF space is no type of the space's OWN: counted, it would close the edge labels of a space that declared
+  // none the moment RDF is switched on. It is admitted by construction, as the labels the server writes are.
+  return typeof declared === 'object' && declared !== null
+    && Object.entries(declared).some(([name, def]) => !isFixedDefinition(kind, name, def));
 }
 
 /**

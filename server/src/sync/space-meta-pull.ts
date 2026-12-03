@@ -29,6 +29,8 @@ import { isDeepStrictEqual } from 'node:util';
 import type { NetworkConfig, NetworkMember } from '../config/types.js';
 import { getConfig } from '../config/loader.js';
 import { readPeerMeta, withoutBrokenLibraryRefs } from '../spaces/body-schemas.js';
+import { typeClosure, rdfIsOn } from '@ythril-network/schema/internal';
+import { getSpaceMeta } from '../spaces/schema-validation.js';
 import { storeNetworkLayer } from '../spaces/effective-meta.js';
 import { reservedEdgeNames } from '../spaces/reserved-edge-names.js';
 import { log, peerList, peerText } from '../util/log.js';
@@ -158,7 +160,7 @@ export function takeNetworkLayer(networkId: string, spaceId: string, incoming: u
     if (!read.ok) return { changed: false, refused: true, why: read.message };
     // Q-765: an edge-label declaration that contradicts is dropped (the field, not the type) before the parse, and named here.
     if (read.contradictory.length) {
-      log.warn(`Schema from ${peerText(from)} for '${peerText(spaceId)}': left out ${peerList(read.contradictory, ', ')}, edge-label declarations that contradict each other or a label; the rest is merged`);
+      log.warn(`Schema from ${peerText(from)} for '${peerText(spaceId)}': left out ${peerList(read.contradictory, ', ')}, edge-label declarations or type relations that contradict each other or a label; the rest is merged`);
     }
     // Q-60: a type naming a library entry this instance lacks is left out, and only it. The sender inlines every
     // reference it can resolve, so what remains is one the sender could not resolve either; refusing the whole
@@ -170,6 +172,13 @@ export function takeNetworkLayer(networkId: string, spaceId: string, incoming: u
     // Kept as this network's layer; the effective meta is rebuilt from own ⊕ layers in precedence.
     const changed = storeNetworkLayer(networkId, spaceId, kept.meta, [...read.unknown, ...read.contradictory]);
     if (changed) log.info(`Schema for '${peerText(spaceId)}' merged from ${peerText(from)} (network ${peerText(networkId)})`);
+    // Q-770: a relation the layer holds whose target is missing (or whose space has RDF off) is kept, not dropped: it heals when the target
+    // arrives. Until then the space's closure ignores it, and it is named here, read from what the space now runs.
+    const effective = changed ? getSpaceMeta(spaceId) : undefined;
+    const ignored = effective ? typeClosure(effective.typeSchemas, rdfIsOn(effective)).ignored : [];
+    if (ignored.length) {
+      log.warn(`Schema for '${peerText(spaceId)}' from ${peerText(from)}: kept but ignored ${peerList(ignored, ', ')}, type relations whose target the space lacks or that need RDF on; they apply once it holds them`);
+    }
     // After the layer is stored: a crash between the two leaves the space unseeded, and the heal takes the same layer again.
     if (seeded !== undefined) markLayerSeeded(networkId, spaceId, seeded);
     return { changed, refused: false };
