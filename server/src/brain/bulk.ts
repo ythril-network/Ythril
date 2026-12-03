@@ -41,6 +41,8 @@ import { planFact, factWant, type FactInput } from './write-plan/plan-fact.js';
 import { planEntity, entityWant, type EntityInput } from './write-plan/plan-entity.js';
 import { planChrono, chronoWant, type ChronoInput } from './write-plan/plan-chrono.js';
 import { planEdge, edgeWant, edgeRefusal, meantEdgesFor, type EdgeInput, type EdgeSubject } from './write-plan/plan-edge.js';
+import type { NormalisedFrom } from './write-plan/edge-declared-form.js';
+import { strArray, optStrArray, optProps, bulkTtlDays, TTL_INVALID, TTL_INVALID_MSG } from './bulk-item-fields.js';
 import { readMetaForWrite } from '../spaces/schema-stamp.js';
 
 /** Max items processed per collection in a single bulk call. */
@@ -142,29 +144,17 @@ export interface BulkResult {
    * absent. It is how a caller learns the ids a batch minted without reading them back by text.
    */
   refs: Record<string, ResolvedRef>;
+  /**
+   * Q-767: each edge that landed in its DECLARED form (written under an inverse name, or a symmetric edge written backwards onto the stored
+   * one), with the label and ends it was sent with: a top-level edge by `type: 'edge'` and its `index`, an item's own inline edge by the
+   * item's `type` and `index` and the edge's `edge` index. Absent when no edge was normalised.
+   */
+  normalised?: BulkNormalised[];
 }
 
-function strArray(v: unknown): string[] {
-  return Array.isArray(v) ? v.filter((t): t is string => typeof t === 'string') : [];
-}
-function optStrArray(v: unknown): string[] | undefined {
-  return Array.isArray(v) ? v.filter((t): t is string => typeof t === 'string') : undefined;
-}
-function optProps(v: unknown): Record<string, string | number | boolean> | undefined {
-  return v != null && typeof v === 'object' && !Array.isArray(v)
-    ? (v as Record<string, string | number | boolean>) : undefined;
-}
-/** Sentinel: a per-item `ttlDays` was present but not a valid integer 0..36500 or null. */
-const TTL_INVALID = Symbol('ttl-invalid');
-/** Per-item TTL (F10): a non-negative integer ≤ 36500 sets an expiry, `null` clears it, absent →
- *  undefined (space default); anything else is TTL_INVALID so the item is reported and skipped. */
-function bulkTtlDays(v: unknown): number | null | undefined | typeof TTL_INVALID {
-  if (v === undefined) return undefined;
-  if (v === null) return null;
-  if (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 36500) return v;
-  return TTL_INVALID;
-}
-const TTL_INVALID_MSG = '`ttlDays` must be an integer number of days between 0 and 36500, or null to clear the expiry';
+/** One normalised edge of a batch (`BulkResult.normalised`). */
+export interface BulkNormalised { type: string; index: number; edge?: number; normalisedFrom: NormalisedFrom }
+
 function slice(v: unknown): Record<string, unknown>[] {
   return Array.isArray(v) ? (v as Record<string, unknown>[]) : [];
 }
@@ -392,7 +382,8 @@ export async function bulkWrite(
   const view = new ReadSet(spaceId);
   await view.load(mergeWants([...prepared.map(p => p.want), ...slice(input.edges).map(e => topLevelEdgeWant(spaceId, e))]));
 
-  const run = batchRun(spaceId, view, refs, reject, warn, { inserted, updated, connections, errors }, trusted.instanceWrittenKeys);
+  const normalised: BulkNormalised[] = [];
+  const run = batchRun(spaceId, view, refs, reject, warn, { inserted, updated, connections, errors, normalised }, trusted.instanceWrittenKeys);
   for (const p of prepared) await run.planRecord(p);
   for (const [i, item] of slice(input.edges).entries()) {
     if (unknown.refuses('edges', i)) continue;
@@ -402,7 +393,7 @@ export async function bulkWrite(
   run.nameWhatLanded();
   unknown.finish();
 
-  return { inserted, updated, connections, errors, refs: refs.toJSON() };
+  return { inserted, updated, connections, errors, refs: refs.toJSON(), ...(normalised.length > 0 ? { normalised } : {}) };
 }
 
 /**
@@ -625,11 +616,13 @@ interface Pending {
   inline?: InlineEdges;
   /** The schema-warning rows this entry's plan reported: a re-plan's rows REPLACE them, so a warning is said once, not once per plan. */
   warned: BulkError[];
+  /** An edge planned in its declared form (Q-767): what it was sent as, and (an inline edge) its index in its item's `edges`. */
+  normalisedFrom?: NormalisedFrom; edgeAt?: number;
 }
 
 type Failed = { ok: false; reason: string; violation?: BulkViolation };
-/** What a re-plan answers: a record's planner (`warning`) or the edge planner (`existed`). */
-type Replanned = { plan: WritePlan; warning?: string; existed?: boolean };
+/** What a re-plan answers: a record's planner (`warning`) or the edge planner (`existed`, `normalisedFrom`). */
+type Replanned = { plan: WritePlan; warning?: string; existed?: boolean; normalisedFrom?: NormalisedFrom };
 /** What one item's own inline edges did, gathered while the batch runs and read once it is done (`nameWhatLanded`). */
 interface InlineEdges {
   kind: RefKind;
@@ -650,7 +643,7 @@ function batchRun(
   refs: BatchRefs,
   reject: Reject,
   warn: Warn,
-  out: { inserted: Counts; updated: Counts; connections: { links: number; edges: number }; errors: BulkResult['errors'] },
+  out: { inserted: Counts; updated: Counts; connections: { links: number; edges: number }; errors: BulkResult['errors']; normalised: BulkNormalised[] },
   instanceWrittenKeys: InstanceWrittenKeys | undefined,
 ) {
   let pending: Pending[] = [];
@@ -715,8 +708,8 @@ function batchRun(
     }
     const record = entry;
     for (let i = 0; i < count; i++) {
-      const again: () => Promise<Pending | null> = () => edgeEntry(inlineEdge(p, record, i, type), type, p.index, p.item, null, [], record.inline);
-      await planEdgeItem(inlineEdge(p, record, i, type), type, p.index, p.item, null, [record], record.inline, again);
+      const again: () => Promise<Pending | null> = () => edgeEntry(inlineEdge(p, record, i, type), type, p.index, p.item, null, [], record.inline, i);
+      await planEdgeItem(inlineEdge(p, record, i, type), type, p.index, p.item, null, [record], record.inline, again, i);
     }
   }
 
@@ -813,24 +806,25 @@ function batchRun(
 
   async function planEdgeItem(
     edgeInput: EdgeInput, type: string, index: number, item: unknown, counted: keyof Counts | null, after: Pending[],
-    inline: InlineEdges | undefined, again: () => Promise<Pending | null>,
+    inline: InlineEdges | undefined, again: () => Promise<Pending | null>, edgeAt?: number,
   ): Promise<void> {
     const want = edgeWant(spaceId, edgeInput);
     const t = want.triplets![0]!;
-    // Keyed by the edge's IDENTITY, so an end stated as `entity` and one left unstated are the same target.
+    // Keyed by the edge's IDENTITY (declared, Q-767), so an end stated as `entity` and one left unstated are the same target.
     const target = `edge:${tripletKey(t)}`;
-    await beforeTarget(target, { triplets: [t] });
+    // A symmetric edge's reverse is the same relationship (its want carries both): either orientation pending is committed first (U9).
+    for (const each of want.triplets!) await beforeTarget(`edge:${tripletKey(each)}`, { triplets: [each] });
     // The commit that boundary made settled what this edge waits on, and it landed: planned from its item against the FINAL id.
     // (One that failed stays an `after`, and the flush refuses the edge with its reason.)
     const settled = after.length > 0 && after.every(d => d.result !== undefined) && !failedDependency(after);
-    const entry = settled ? await again() : await edgeEntry(edgeInput, type, index, item, counted, after, inline);
+    const entry = settled ? await again() : await edgeEntry(edgeInput, type, index, item, counted, after, inline, edgeAt);
     if (entry) push({ ...entry, again }, target);
   }
 
   /** Plan one edge against the read set: its pending entry, or null when it is refused (and reported). */
   async function edgeEntry(
     edgeInput: EdgeInput, type: string, index: number, item: unknown, counted: keyof Counts | null, after: Pending[],
-    inline: InlineEdges | undefined,
+    inline: InlineEdges | undefined, edgeAt?: number,
   ): Promise<Pending | null> {
     const want = edgeWant(spaceId, edgeInput);
     await view.load(want);
@@ -839,7 +833,7 @@ function batchRun(
       const planned = await planEdge(spaceId, edgeInput, view);
       return {
         plan: planned.plan, type, index, counted, isUpdate: planned.existed, want, after, warned: out.errors.slice(mark),
-        replan: v => planEdge(spaceId, edgeInput, v),
+        normalisedFrom: planned.normalisedFrom, edgeAt, replan: v => planEdge(spaceId, edgeInput, v),
         ...(counted === null && inline ? { inline } : {}),
       };
     } catch (err) {
@@ -931,7 +925,7 @@ function batchRun(
         const { planned, outcome } = await planAndCommit(spaceId, e.want, e.replan, 1);
         replaceRows(e, mark);
         e.plan = planned.plan;
-        e.isUpdate = planned.existed ?? planned.plan.op === 'converge';
+        e.isUpdate = planned.existed ?? planned.plan.op === 'converge'; e.normalisedFrom = planned.normalisedFrom;
         if (planned.warning) e.warning = planned.warning; else delete e.warning;
         report(e, 'conflict' in outcome ? { ok: false, reason: outcome.reason } : outcome);
       } catch (err) {
@@ -1015,6 +1009,7 @@ function batchRun(
     landedAny = true;
     // A record re-planned after a lost race may have landed under a fresh id (its record was deleted meanwhile): the key names it.
     if (e.key) refs.settle(e.key, e.plan.id);
+    if (e.normalisedFrom) out.normalised.push({ type: e.type, index: e.index, ...(e.edgeAt !== undefined ? { edge: e.edgeAt } : {}), normalisedFrom: e.normalisedFrom });
     if (e.counted === null) { out.connections.edges++; e.inline?.landed.push(e.plan.id); }
     else if (e.isUpdate) out.updated[e.counted]++;
     else out.inserted[e.counted]++;

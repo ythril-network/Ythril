@@ -55,6 +55,7 @@ import { resultingEntityType, EdgeSchemaViolation, type UpdateValidation } from 
 import type { SchemaViolation } from '../spaces/schema-validation.js';
 import { ReadSet, mergeWants } from './write-plan/read-set.js';
 import { edgeWant, edgeRefusal, meantEdgesFor, type EdgeSubject } from './write-plan/plan-edge.js';
+import type { NormalisedFrom } from './write-plan/edge-declared-form.js';
 import { readMetaForWrite } from '../spaces/schema-stamp.js';
 import { primitivePropertyError } from './property-values.js';
 import { reconcileLinks, assertDesiredLinks } from './links.js';
@@ -601,10 +602,12 @@ export async function applyConnections(
   body: unknown,
   author: AuthorRef,
   actor?: WebhookActor,
-): Promise<{ links: number; edges: number; warnings: SchemaViolation[] }> {
+): Promise<{ links: number; edges: number; warnings: SchemaViolation[]; normalised: InlineNormalised[] }> {
   const endLinks = beginPhase('links');
   const asked = connectionsOf(body, from, fromKind);
   const landed: string[] = [];
+  // Q-767: each inline edge stored in its declared form (an inverse name, a symmetric reverse), by its index in `edges`, with what it was sent as.
+  const normalised: InlineNormalised[] = [];
   // What a `warn` space says about the inline edges that landed — each row naming its edge (`edges[1].properties.k`) — so a door can
   // answer it beside the record's own warnings. A space that refuses never gets here with one (the edge was refused before the record).
   const warnings: SchemaViolation[] = [];
@@ -617,17 +620,21 @@ export async function applyConnections(
     for (const [i, e] of asked.edges.entries()) {
       const stored = await upsertEdge(
         spaceId, e.from, e.to, e.label, e.weight, e.type, e.description, e.properties, e.tags,
-        actor, undefined, { ...e.opts, onValidation: check => { warnings.push(...inlineEdgeWarnings(i, check)); } },
+        actor, undefined, { ...e.opts, onValidation: check => { warnings.push(...inlineEdgeWarnings(i, check)); },
+          onNormalised: normalisedFrom => { normalised.push({ edge: i, normalisedFrom }); } },
       );
       landed.push(stored._id);
     }
-    return { links, edges: landed.length, warnings };
+    return { links, edges: landed.length, warnings, normalised };
   } catch (err) {
     throw new ConnectionsNotWritten(writtenRecord(fromKind, from, landed), err);
   } finally {
     endLinks();
   }
 }
+
+/** An inline edge stored in its declared form (Q-767): its index in the body's `edges`, and the label and ends it was sent with. */
+export interface InlineNormalised { edge: number; normalisedFrom: NormalisedFrom }
 
 /**
  * The warnings one inline edge's classification carries, each row naming the edge it is about (`edges[1].properties.k`): the one

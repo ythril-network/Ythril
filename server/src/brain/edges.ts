@@ -23,6 +23,8 @@ import { writeFilterFor, writeOutcome } from './write-precondition.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { planEdge, edgeWant, resolveEdgeEndsForWrite, guardIn, type EdgeInput } from './write-plan/plan-edge.js';
 import { writeRelabel } from './write-plan/guarded-relabel.js';
+import { declaredRelabel, foldDeclaredEnds, withDeclaredEnds, type NormalisedFrom } from './write-plan/edge-declared-form.js';
+import { labelReadingsFor } from '../spaces/schema-closure-memo.js';
 import { FUNCTIONAL_GUARD, UNSET_GUARD } from '../sync/local-only-fields.js';
 import { planAndCommitOne, refuseOversizeRecord } from './write-plan/plan-and-commit.js';
 import { refuseEdgeToGoneEntity } from './gone-entity-references.js';
@@ -93,6 +95,7 @@ export async function upsertEdge(
   opts?: RecordFlags & {
     waitForEmbedding?: boolean;
     onValidation?: (check: UpdateValidation) => void;
+    onNormalised?: (from: NormalisedFrom) => void;
     fromKind?: RefKind;
     toKind?: RefKind;
   },
@@ -107,6 +110,7 @@ export async function upsertEdge(
   refuseOversizeRecord({ kind: 'edge', input }); assertSpaceTakesWrites(spaceId, 'edges');   // before the plan pays for an embedding; the commit asks again per stage
   const done = await planAndCommitOne(spaceId, edgeWant(spaceId, input), view => planEdge(spaceId, input, view));
   const edge = { ...done.plan.result, seq: done.seq } as unknown as EdgeDoc;
+  if (done.normalisedFrom) opts?.onNormalised?.(done.normalisedFrom);   // Q-767: stored in its declared form; the door says what was sent
   // `edge.created` on both branches, as it has always been answered.
   if (actor) emitWebhookEvent({ event: 'edge.created', spaceId, entry: eventEntryOf(edge), ...actor });
   return withoutVector(edge);
@@ -168,12 +172,15 @@ export async function updateEdgeById(
    * collection the new kind names.
    */
   foldEdgeKinds(updates, $set, $unset);
-  const newLabel = updates.label ?? existing.label;
-  let newDesc = updates.description !== undefined ? updates.description : existing.description;
-  let newTags = mergeTagsOrKeep(existing.tags, updates.tags);
   // The meta and the schema stamp in ONE read (Q-736), BEFORE the merge (Q-994): the merge stores a language companion in canonical case
   // under the label the edge is left with; the check, the relabel's guard and the stamp the write lands all come from the same pair.
   const write = readMetaForWrite(spaceId);
+  // Q-767: a patch stating an inverse name is the declared edge read from its other end, ends and kinds swapped in the same write.
+  const relabel = declaredRelabel(labelReadingsFor(write), existing, updates);
+  foldDeclaredEnds(relabel, $set, $unset);
+  const newLabel = relabel.label;
+  let newDesc = updates.description !== undefined ? updates.description : existing.description;
+  let newTags = mergeTagsOrKeep(existing.tags, updates.tags);
   let newProps: Record<string, string | number | boolean> | undefined =
     mergePropertiesOrKeep(existing.properties, updates.properties, write.meta?.typeSchemas?.edge?.[newLabel]) ?? {};
   let newType = updates.type !== undefined ? updates.type : existing.type;
@@ -231,9 +238,8 @@ export async function updateEdgeById(
      * has to be checked against `reports_to`'s ends.
      */
     const resolvedEnds = await resolveEdgeEndsForWrite(spaceId, {
-      from: existing.from, to: existing.to, label: finalLabel,
-      opts: { ...(existing.fromKind ? { fromKind: existing.fromKind } : {}),
-        ...(existing.toKind ? { toKind: existing.toKind } : {}) },
+      from: relabel.from, to: relabel.to, label: finalLabel,
+      opts: { ...(relabel.fromKind ? { fromKind: relabel.fromKind } : {}), ...(relabel.toKind ? { toKind: relabel.toKind } : {}) },
     });
     // Q-1002 Q5: against the edge as it means, so a bound the owed unit exposes is pre-existing, never introduced.
     check = classifyEdgeUpsertAgainst(write.meta, owed.meant as typeof existing,
@@ -248,10 +254,10 @@ export async function updateEdgeById(
    * afresh or drops it IN THE SAME WRITE — on the re-key (`rekeyEdge`) and on the in-place update a peer-authored edge falls back to
    * alike. Stamped when the new label is functional and the space refuses (`guardIn`, the one place that asks, with the meta the check read).
    */
-  const relabelled = updates.label !== undefined && updates.label !== existing.label;
+  const relabelled = newLabel !== existing.label || relabel.swapped;
   const kindChanged = updates.fromKind !== undefined || updates.toKind !== undefined;
-  const functionalGuard = relabelled ? guardIn(write.meta, existing.from, newLabel) : undefined;
-  const relabelTarget = { id: existing._id, from: existing.from, to: existing.to, label: newLabel, fromKind: existing.fromKind, toKind: existing.toKind };
+  const functionalGuard = relabelled ? guardIn(write.meta, relabel.from, newLabel) : undefined;   // the DECLARED subject (Q-767)
+  const relabelTarget = { id: existing._id, from: relabel.from, to: relabel.to, label: newLabel, fromKind: relabel.fromKind, toKind: relabel.toKind };
 
   applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
     { collection: 'edge', existing: existing as unknown as Record<string, unknown> }); // F10
@@ -302,7 +308,7 @@ export async function updateEdgeById(
       async (session) => {
         // The schema stamp rides the re-key: the moved row is `existing` with this patch, exactly what the last classification judged.
         const relabelStamp = stampOp(write, check);
-        const rekeyed = await rekeyEdge(spaceId, existing, { label: newLabel }, { ...carried, ...stampSetOf(relabelStamp) },
+        const rekeyed = await rekeyEdge(spaceId, existing, { from: relabel.from, to: relabel.to, label: newLabel, kinds: relabel }, { ...carried, ...stampSetOf(relabelStamp) },
           [...Object.keys($unset), ...Object.keys(stampUnsetOf(relabelStamp))], session, functionalGuard, { atReadVersion: ifMatchSeq !== undefined, convertedFrom: write });
         // The subject's forks follow it onto the new id by a re-mint, in this transaction; their own label is authored body and stays (Q-624 §7).
         if (rekeyed) await remintForks(spaceId, 'edge', [{ oldSubject: existing._id, newSubject: rekeyed.edge._id }], { session, now });
@@ -374,7 +380,7 @@ export async function updateEdgeById(
 
   // The answer carries the schema stamp as the write left it (`carryStamp`).
   const result = carryStamp({
-    ...existing,
+    ...withDeclaredEnds(existing, relabel),
     label: newLabel,
     tags: newTags,
     updatedAt: now,
