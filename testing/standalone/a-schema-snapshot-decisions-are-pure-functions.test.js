@@ -115,6 +115,20 @@ describe('verifySnapshot: a fetched text is kept only when it is the canonical t
     assert.equal(verify(textOf(contradicting)).ok, true, 'a snapshot of a schema with a contradiction a library edit made was refused, so no peer stores it');
   });
 
+  it('a version read of a text that carries a tolerated single-type contradiction holds the edge type, the contradictory field dropped (F4)', async () => {
+    const { versionMetaOf } = await import('../../server/dist/spaces/schema-version-text.js');
+    const contradicting = { edge: { owns: { inverseOf: 'ownedBy', symmetric: true, functional: true }, plain: {} } };
+    const text = textOf(contradicting);
+    assert.equal(verify(text).ok, true, 'premise: the text verifies');
+    const read = versionMetaOf(text);
+    assert.deepEqual(read?.meta.typeSchemas.edge?.owns, { inverseOf: 'ownedBy', functional: true }, 'the version read lost the edge type, or kept the contradictory field');
+    assert.deepEqual(read?.meta.typeSchemas.edge?.plain, {}, 'the version read lost another edge type');
+    // A field the label readings ignore changes no meaning, so the read leaves nothing unread and no record is marked unread for it.
+    assert.deepEqual([...read.unread], [], 'the version read named the type as unread');
+    assert.equal(read.reach.all, false);
+    assert.equal(read.reach.kinds.size, 0, 'the records of the edge type were marked unread');
+  });
+
   it('refuses a text its fingerprint does not name: refused_hash', () => {
     assert.deepEqual(verify(textOf(GOOD), fp('0')), { ok: false, outcome: 'refused_hash' });
   });

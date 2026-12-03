@@ -65,4 +65,18 @@ describe('a SPARQL Update meets a stored edge under every spelling of its relati
       assert.equal(await d.col(d.spaceCollection(SP, 'edges')).countDocuments({}), 2, 'an edge was removed');
     });
   }
+
+  /*
+   * S3, decided by reading: a removal reaches the record it NAMES, never the other rows of its relationship. A duplicate that reached the
+   * owner's data stays (D-75), and a record is deleted by deleting its own address: the other row has an address and statements of its own, which
+   * this Update did not remove. The spellings are for the statement that names no stored row of its own spelling (above).
+   */
+  it('S3: DELETE WHERE of the declared row\'s address, with the relationship also stored under the inverse name, deletes that row only', async () => {
+    await seed();
+    await d.seed(SP, 'edge', [edgeDoc('k-legacy', 'fluffy', 'mia', 'ownedBy')]);
+    const a = await d.sparqlUpdate('rest', key, SP, `DELETE WHERE { <${at('edge', 'k-owns')}> ?p ?o }`);
+    assert.equal(a.status, 200, `${a.door} ${a.status} ${a.code} ${(a.text ?? '').slice(0, 300)}`);
+    const left = (await d.col(d.spaceCollection(SP, 'edges')).find({}).toArray()).map(e => e._id).sort();
+    assert.deepEqual(left, ['k-legacy', 'k-wed'], 'the removal reached a row it did not name, or did not delete the one it did');
+  });
 });
