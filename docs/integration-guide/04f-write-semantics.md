@@ -417,6 +417,34 @@ vector **and the lexical text of its previous content** until that job has run, 
 re-embed it). That is the window an update and a peer's arrival already have, a few seconds on a live worker. A record whose job could
 not be queued is found by [`POST /api/spaces/:id/reembed`](06-spaces-api.md#re-embed-backfill), which queues an updated record as well as one with no vector.
 
+### An edge written under an inverse name is stored as the declared edge
+
+One relationship is one stored edge. When an edge label declares `inverseOf` (`owns` declares `inverseOf: "ownedBy"`), an
+edge written under the inverse name is stored as the declared edge: `Fluffy ownedBy Mia` is stored as `Mia owns Fluffy`,
+its ends swapped, their `fromKind`/`toKind` swapped with them, and its id the one `Mia owns Fluffy` has. Writing it again,
+in either spelling, lands on that one edge. A label declared `symmetric` (`marriedTo`) works the same way backwards: once
+`Mia marriedTo Bob` is stored, a write of `Bob marriedTo Mia` lands on it; the first write's direction is the one kept.
+
+This holds on every door that creates an edge: `POST /edges` and MCP `save_edge`, the `edges` of a bulk write and of
+its items, the inline `edges` of an entity, fact or chrono write, RDF import and SPARQL update. Nothing is refused for
+the inverse name, in any `validationMode`. The rules are those of the declared edge: `owns`'s `endpoints` judge
+`Mia owns Fluffy` (a `Person` to a `Pet`), and a `functional` label counts an inverse write against the declared
+subject, so under a functional `keeps` with `inverseOf: "keptBy"`, `Rex keptBy Mia` is a second edge kept by Mia.
+
+The answer says what it did, with the label and ends as you sent them:
+
+```json
+{ "_id": "a9b72daf-…", "from": "<Mia>", "to": "<Fluffy>", "label": "owns", "normalisedFrom": { "label": "ownedBy", "from": "<Fluffy>", "to": "<Mia>" } }
+```
+
+`POST /edges` carries `normalisedFrom` beside the edge. A bulk write answers a `normalised` list, present only when an
+edge was normalised: `{ "type": "edge", "index": 0, "normalisedFrom": … }` for a top-level edge, and the item's
+`type` and `index` with the edge's own `edge` index for an item's inline edge.
+
+`PATCH /edges/:id` with `label` set to an inverse name moves the edge onto the declared one: patching a stored
+`Mia owns Fluffy` to `label: "ownedBy"` stores `Fluffy owns Mia`. A patch that does not name a label keeps the edge as
+stored. An edge that arrives from a peer under an inverse name is stored as the peer sent it.
+
 ### What a read never sends, and what you can drop
 
 **The embedding vector is never returned — by any endpoint, on either door, and there is no parameter that

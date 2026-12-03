@@ -50,6 +50,8 @@ import { isWrittenHere } from '../sync/written-here.js';
 import { edgeIdFor } from './edge-id.js';
 import { withoutVector } from './read-projection.js';
 import type { EdgeDoc } from '../config/types.js';
+import type { RefKind } from '../config/types-knowledge.js';
+import { storedEdgeKind } from './entity-refs.js';
 import { removeWithTombstones, stampTombstones } from './tombstones.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { rekeyedRow, FUNCTIONAL_GUARD, CONVERTED } from '../sync/local-only-fields.js';
@@ -154,7 +156,7 @@ export function edgeIdentityTakenAnswer(err: unknown): { status: 409; body: { er
 export async function rekeyEdge(
   spaceId: string,
   existing: EdgeDoc,
-  next: { from?: string; to?: string; label?: string },
+  next: EdgeNext,
   alsoSet: Record<string, unknown> = {},
   alsoUnset: readonly string[] = [],
   session?: ClientSession,
@@ -180,7 +182,17 @@ export class EdgeMovedSinceRead extends Error {
 /** One edge a `rekeyEdges` call is asked to move: the stored document, and the identity to move it onto. */
 export interface EdgeMove {
   existing: EdgeDoc;
-  next: { from?: string; to?: string; label?: string };
+  next: EdgeNext;
+}
+
+/**
+ * The identity a re-key moves an edge onto: each part absent keeps the stored one. `kinds`, when given, are the end kinds of the moved row,
+ * BOTH sides (absent is an entity end): a relabel onto an inverse name swaps the ends and their kinds together (Q-767), and an id derived
+ * from the stored kinds with swapped ends is another edge's (probe-id-and-older-reader.mjs).
+ */
+export interface EdgeNext {
+  from?: string; to?: string; label?: string;
+  kinds?: { readonly fromKind?: RefKind | undefined; readonly toKind?: RefKind | undefined };
 }
 
 /**
@@ -226,8 +238,9 @@ export async function rekeyEdges(
     const label = next.label ?? existing.label;
     // The kinds come from the STORED edge: a rekey moves an endpoint or renames a label, and neither changes
     // what kind of record an endpoint is. Omitting them here would derive the pre-M-3 id and rekey every
-    // widened edge onto a collision.
-    const newId = edgeIdFor(from, to, label, existing.fromKind, existing.toKind);
+    // widened edge onto a collision. Unless the move states them (`next.kinds`): a relabel that swaps the ends swaps their kinds (Q-767).
+    const kinds = next.kinds ? { fromKind: storedEdgeKind(next.kinds.fromKind), toKind: storedEdgeKind(next.kinds.toKind) } : undefined;
+    const newId = edgeIdFor(from, to, label, kinds ? kinds.fromKind : existing.fromKind, kinds ? kinds.toKind : existing.toKind);
     // The common case by far is an ordinary field patch. Delete-and-inserting one would write a tombstone and
     // briefly remove the edge from every peer for a description edit.
     if (newId === existing._id) return null;
@@ -264,7 +277,7 @@ export async function rekeyEdges(
      */
     // Only a row written HERE moves: the one predicate (`sync/written-here.ts`), delivery first, so a peer's row that names this instance as author stays put.
     if (!moveForeign && !isWrittenHere(existing)) return null;
-    return { existing, from, to, label, newId };
+    return { existing, from, to, label, newId, kinds };
   });
   const moving = planned.filter((m): m is NonNullable<typeof m> => m !== null);
   if (moving.length === 0) return planned.map(() => null);
@@ -310,11 +323,13 @@ export async function rekeyEdges(
       // Under the position just taken: when the meta the caller's value came from is not the one in force now, every moved row states its value from
       // the one that is (the sweep ended before this landed, and nothing else would heal it).
       const inForce = convertedFrom === undefined ? undefined : convertedInForce(spaceId)(convertedFrom);
-      const stored = moving.map(({ existing, newId, from, to, label }, i) => {
+      const stored = moving.map(({ existing, newId, from, to, label, kinds }, i) => {
         // `rekeyedRow`: a row under a NEW id is a record written here, so it is stamped as nobody's delivery — the
         // upstream that delivered the OLD row has no claim on what this instance made of it (`sync/local-only-fields.ts`) — and it carries
         // none of the old row's position: the landing's own (`patches[i]`: version, position, written here) is the patch.
         const doc = rekeyedRow({ ...existing, ...alsoSet }, { _id: newId, from, to, label, updatedAt: now, ...convertedCarried(existing, alsoSet, label), ...patches[i]! }) as unknown as EdgeDoc;
+        // Stated kinds are the moved row's, an entity end stored absent: the id above was derived from them.
+        if (kinds) { delete doc.fromKind; delete doc.toKind; Object.assign(doc, kinds.fromKind ? { fromKind: kinds.fromKind } : {}, kinds.toKind ? { toKind: kinds.toKind } : {}); }
         // The write guard (`Q-439`), AFTER the drop `rekeyedRow` made: the OLD marker named the old `(from, label)` and is gone, and
         // a move onto a label that is functional in a strict space is stamped for its NEW one. Never through `alsoSet`, which the
         // drop would erase too. A merge passes no guard: it reports a functional breach and must never fail on the guard.

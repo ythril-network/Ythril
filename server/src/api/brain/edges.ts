@@ -14,6 +14,7 @@ import { answerUnknownWriteFields, atLeastOneFieldRefusal, carriesAnyAcceptedFie
 import { globalRateLimit } from '../../rate-limit/middleware.js';
 import { deleteEdge, upsertEdge, getEdgeById, updateEdgeById } from '../../brain/edges.js';
 import { edgeIdentityTakenAnswer } from '../../brain/edge-rekey.js';
+import type { NormalisedFrom } from '../../brain/write-plan/edge-declared-form.js';
 import { validateDeleteFields } from '../../brain/delete-fields.js';
 import { isStrictLinkage } from '../../spaces/space-lookup.js';
 import { findFirstAcrossMembers } from '../../spaces/across-members.js';
@@ -124,6 +125,7 @@ edgesRouter.post('/spaces/:spaceId/edges', globalRateLimit, requireSpaceAuth, de
    * response keeps its exact shape without a second `findEdgeByTriplet`.
    */
   let check: UpdateValidation | undefined;
+  let normalisedFrom: NormalisedFrom | undefined;
   let edge;
   try {
     const supCreate = parseRecordSuppression(req.body);
@@ -145,6 +147,7 @@ edgesRouter.post('/spaces/:spaceId/edges', globalRateLimit, requireSpaceAuth, de
         ...(fromKind !== undefined ? { fromKind: fromKind as RefKind } : {}),
         ...(toKind !== undefined ? { toKind: toKind as RefKind } : {}),
         onValidation: c => { check = c; },
+        onNormalised: n => { normalisedFrom = n; },
       },
     );
   } catch (err) {
@@ -153,6 +156,8 @@ edgesRouter.post('/spaces/:spaceId/edges', globalRateLimit, requireSpaceAuth, de
     throw err;
   }
   const result: Record<string, unknown> = { ...edge };
+  // Q-767: stored as the declared edge (an inverse name, a symmetric reverse): the label and ends this request sent.
+  if (normalisedFrom) result['normalisedFrom'] = normalisedFrom;
   // The schema warnings a `warn` space produces; the unknown-field rows are put in front of them by the answer's decoration.
   Object.assign(result, writeWarningFields(check?.warnings ?? []));
   res.status(201).json(result);

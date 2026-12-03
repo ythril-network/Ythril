@@ -45,6 +45,9 @@ import { ReadSet, type ForkRows, type ReadWant, type Triplet } from './read-set.
 import type { WritePlan } from './types.js';
 import { trustFor, sourceAddressesOnInsert, sourceAddressesOnConverge, type PlanTrust } from './trust.js';
 import { convergeResult, finishInsert, foldRemovals, vectorBeforeWrite, type FoldedRemovals } from './plan-steps.js';
+import { labelReadingsFor } from '../../spaces/schema-closure-memo.js';
+import type { LabelReadings } from '@ythril-network/schema/internal';
+import { declaredEdge, convergedEdge, convergedInBody, tripletOf, tripletsToRead, type NormalisedFrom } from './edge-declared-form.js';
 
 export interface EdgeInput {
   from: string;
@@ -59,6 +62,8 @@ export interface EdgeInput {
   opts?: RecordFlags & {
     waitForEmbedding?: boolean;
     onValidation?: (check: UpdateValidation) => void;
+    /** Q-767: told the label and ends the write was SENT with, when it was stored in its declared form (an inverse name, a symmetric reverse). */
+    onNormalised?: (from: NormalisedFrom) => void;
     fromKind?: RefKind;
     toKind?: RefKind;
   };
@@ -81,6 +86,8 @@ export interface EdgePlanned {
   plan: WritePlan;
   /** Whether the triplet was stored before this write — what a batch counts as updated. */
   existed: boolean;
+  /** Q-767: the label and ends as sent, when the edge planned is its declared form (an inverse name, a symmetric reverse). */
+  normalisedFrom?: NormalisedFrom;
 }
 
 /**
@@ -104,9 +111,12 @@ export interface EdgeSubject { id: string; type: string | null; minted: boolean 
  * With a `subject`, the subject's own end is neither read nor looked up: the caller already says what it is, and for a
  * `minted` one nothing stored can match its triplet or share its functional label.
  */
-export function edgeWant(spaceId: string, input: EdgeInput, subject?: EdgeSubject, trust?: PlanTrust): ReadWant {
-  const { from, to, label } = input;
+export function edgeWant(spaceId: string, sent: EdgeInput, subject?: EdgeSubject, trust?: PlanTrust): ReadWant {
   const planMeta = edgeTrust(spaceId, trust)?.planMeta;
+  // Q-767: the want reads what the plan will judge, the DECLARED edge (an inverse name swapped), and for a symmetric label its reverse too.
+  const readings = labelReadingsFor(readMetaForWrite(spaceId, planMeta));
+  const input = declaredEdge(readings, sent).input;
+  const { from, to, label } = input;
   // The want asks what the plan will ask: under a plan schema, whether the label is one-only is the plan schema's answer.
   const functional = planMeta ? functionalIn(readMetaForWrite(spaceId, planMeta).meta, label) : isFunctionalLabel(spaceId, label);
   const fromKind = input.opts?.fromKind;
@@ -121,10 +131,10 @@ export function edgeWant(spaceId: string, input: EdgeInput, subject?: EdgeSubjec
   return {
     records: entityEnds.length > 0 ? { entity: entityEnds } : {},
     ...(Object.keys(exist).length > 0 ? { exist } : {}),
-    ...(subject?.minted ? {} : {
-      triplets: [{ from, to, label, fromKind, toKind }],
-      ...(functional ? { functional: [{ from, label }] } : {}),
-    }),
+    // The declared triplet first (a batch keys its pending target by it), the reverse beside it in the same `$or`: no read is added.
+    ...(subject?.minted ? {} : { triplets: tripletsToRead(readings, input) }),
+    // A minted subject has no stored edges, unless the declared edge runs INTO it (an inverse name): its subject is then a stored record.
+    ...(functional && !(subject?.minted && from === subject.id) ? { functional: [{ from, label }] } : {}),
   };
 }
 
@@ -316,6 +326,10 @@ export interface EdgeAllowed {
   write: MetaForWrite;
   /** The removals the write asked, applied to the stored edge's merged fields: the record the check judged is the one the planner writes. */
   folded: FoldedRemovals;
+  /** Q-767: the write in the form it was judged and is stored in (declared, converged onto a stored or same-body symmetric reverse). */
+  input: EdgeInput;
+  /** The label and ends as this refusal was handed them, when `input` differs from them. */
+  normalisedFrom?: NormalisedFrom;
 }
 
 /**
@@ -348,9 +362,19 @@ export interface EdgeAllowed {
  * planner writes all come from it, never from a second read here (Q-736, Q1).
  */
 export function edgeRefusal(
-  spaceId: string, input: EdgeInput, view: ReadSet, subject: EdgeSubject | undefined, sameBody: readonly EdgeInput[],
+  spaceId: string, sent: EdgeInput, view: ReadSet, subject: EdgeSubject | undefined, sameBody: readonly EdgeInput[],
   write: MetaForWrite, meant: MeantEdges,
 ): EdgeAllowed {
+  // Q-767: the DECLARED edge is judged and stored (an inverse name swapped), converged onto a stored symmetric reverse (`storedEdgeOf`) or
+  // onto one that passed earlier in this body (U9); the body's earlier edges are counted in their declared form too.
+  const readings = labelReadingsFor(write);
+  const declared = declaredEdge(readings, sent);
+  const passed = sameBody.map(e => tripletOf(declaredEdge(readings, e).input));
+  if (subject?.minted) view.mint(subject.id);
+  const found = storedEdgeOf(view, declared.input, readings);
+  const inBody = found.existing ? undefined : convergedInBody(readings, found.input, passed);
+  const input = inBody?.input ?? found.input;
+  const normalisedFrom = declared.normalisedFrom ?? found.normalisedFrom ?? inBody?.normalisedFrom;
   const { from, to, label, properties, opts } = input;
   if (isStrictLinkage(spaceId)) {
     for (const [id, kind, field] of [[from, edgeEndpointKind(opts?.fromKind), 'from'], [to, edgeEndpointKind(opts?.toKind), 'to']] as const) {
@@ -360,10 +384,9 @@ export function edgeRefusal(
       if (dangling) throw new EdgeSchemaViolation(danglingReferenceCheck(spaceId, field, kind, id));
     }
   }
-  if (subject?.minted) view.mint(subject.id);
   // An edge this batch deletes and writes again is the same record (its identity is its triplet): converged onto the deleted one, and the
   // group drops the delete (`commitWriteGroup`), never two plans of one id.
-  const existing = storedEdgeOf(view, input);
+  const existing = found.existing;
   // Q-1002 (Q5): the stored edge as it MEANS (its era's units written beside its unit-less quantities) is what the write is folded over and judged
   // against, so a bound its stamp exposes is pre-existing and never read in the usual unit now. The raw edge is handed back: the planner owes its units.
   const before = existing ? meant(existing) : null;
@@ -375,7 +398,6 @@ export function edgeRefusal(
    */
   const withDefaults = existing ? properties : applyPropertyDefaults(write.meta?.typeSchemas?.edge?.[label], properties);
   const functional = functionalIn(write.meta, label);
-  const passed = sameBody.map(e => ({ from: e.from, to: e.to, label: e.label, fromKind: e.opts?.fromKind, toKind: e.opts?.toKind }));
   const ends = resolvedEnds(view, input, functional, subject, passed);
   // The removals, after the merge: what the edge is LEFT with, and what the converge sets and unsets (`foldRemovals`).
   const folded = foldRemovals('edge', existing, existing ? {
@@ -396,13 +418,18 @@ export function edgeRefusal(
     : classifyEdgeUpsertAgainst(write.meta, existing,
       { label, description: input.description, tags: existing === null && input.replaceTags ? [...input.replaceTags] : input.tags, properties: withDefaults }, ends, input.instanceWrittenKeys);
   if (check.blocked) throw new EdgeSchemaViolation(check);
-  return { existing, withDefaults, check, write, folded };
+  return { existing, withDefaults, check, write, folded, input, ...(normalisedFrom ? { normalisedFrom } : {}) };
 }
 
-/** The stored edge `input` names (its triplet and end kinds), or the one this batch deleted under it, as the read set holds it. */
-function storedEdgeOf(view: ReadSet, input: EdgeInput): EdgeDoc | null {
-  const triplet = { from: input.from, to: input.to, label: input.label, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind };
-  return view.triplet(triplet) ?? view.deletedTriplet(triplet);
+/**
+ * The stored edge a DECLARED `input` lands on (its triplet and end kinds, or the one this batch deleted under it), as the read set holds it,
+ * and the input in that edge's orientation: a symmetric write backwards converges onto the stored reverse (`convergedEdge`). The one lookup
+ * `meantEdgesFor` and `edgeRefusal` both make, so the era read and the refusal always name the same row (R3 pick A).
+ */
+function storedEdgeOf(
+  view: ReadSet, input: EdgeInput, readings: LabelReadings,
+): { input: EdgeInput; existing: EdgeDoc | null; normalisedFrom?: NormalisedFrom } {
+  return convergedEdge(view, input, readings);
 }
 
 /**
@@ -420,7 +447,9 @@ export async function meantEdgesFor(
 ): Promise<MeantEdges> {
   // A minted subject has no stored edges (the refusal mints it the same way): its triplets were never loaded and need no read.
   if (subject?.minted) view.mint(subject.id);
-  const stored = inputs.map(i => storedEdgeOf(view, i)).filter((e): e is EdgeDoc => e !== null);
+  // Q-767: each input in its declared form, converged as the refusal will converge it, so the row read here is the row it judges.
+  const readings = labelReadingsFor(write);
+  const stored = inputs.map(i => storedEdgeOf(view, declaredEdge(readings, i).input, readings).existing).filter((e): e is EdgeDoc => e !== null);
   const eraOf = stored.length === 0 ? undefined : await eraResolverFor(spaceId, write, 'edge', stored, UNFINISHED_RUN);
   const read = new Set(stored);
   return (existing) => {
@@ -458,13 +487,18 @@ function edgeTrust(spaceId: string, trust: PlanTrust | undefined): PlanTrust | u
 }
 
 /** `trust`: the plan schema a trusted in-process caller hands the planner, never a request (`trust.ts`). */
-export async function planEdge(spaceId: string, input: EdgeInput, view: ReadSet, trust?: PlanTrust): Promise<EdgePlanned> {
-  const { from, to, label, weight, type, description, tags, ttlDays, opts } = input;
+export async function planEdge(spaceId: string, sent: EdgeInput, view: ReadSet, trust?: PlanTrust): Promise<EdgePlanned> {
   // The meta and the schema stamp in ONE read (Q-736): the refusal judges with it, and the guard and the stamp below come from it.
   const trusted = edgeTrust(spaceId, trust);
   const write = readMetaForWrite(spaceId, trusted?.planMeta);
-  // The refusal first: nothing below is decided, noted or embedded for an edge the space does not allow.
-  const { existing, withDefaults, check, folded } = edgeRefusal(spaceId, input, view, undefined, [], write, await meantEdgesFor(spaceId, write, view, [input]));
+  // Q-767: the DECLARED edge is what is planned, its id the declared write's (ends and end kinds swapped for an inverse name).
+  const declared = declaredEdge(labelReadingsFor(write), sent);
+  // The refusal first: nothing below is decided, noted or embedded for an edge the space does not allow. It hands back the input as judged
+  // (converged onto a stored symmetric reverse), which is the edge planned below.
+  const allowed = edgeRefusal(spaceId, declared.input, view, undefined, [], write, await meantEdgesFor(spaceId, write, view, [declared.input]));
+  const { existing, withDefaults, check, folded, input } = allowed;
+  const normalisedFrom = declared.normalisedFrom ?? allowed.normalisedFrom;
+  const { from, to, label, weight, type, description, tags, ttlDays, opts } = input;
   opts?.onValidation?.(check);
 
   const now = new Date().toISOString();
@@ -523,7 +557,7 @@ export async function planEdge(spaceId: string, input: EdgeInput, view: ReadSet,
         enqueue: !vector && !suppressed,
         minted: false, dupeRules: false,
       },
-      existed: true,
+      existed: true, ...(normalisedFrom ? { normalisedFrom } : {}),
     };
   }
 
@@ -564,6 +598,6 @@ export async function planEdge(spaceId: string, input: EdgeInput, view: ReadSet,
       enqueue: !vector && !suppressed,
       minted: true, dupeRules: false,
     },
-    existed: false,
+    existed: false, ...(normalisedFrom ? { normalisedFrom } : {}),
   };
 }
