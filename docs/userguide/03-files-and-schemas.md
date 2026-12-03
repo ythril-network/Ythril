@@ -382,7 +382,8 @@ One relationship is one link, whichever end you stand on. An edge label can say 
 Nothing is refused for using the inverse name: the label's rules about its ends and about one-or-many judge the link
 as it is stored. A declaration that contradicts itself — an inverse name that is already a label, two labels
 claiming the same inverse, an inverse name on a symmetric label, a transitive label that is also one-per-subject —
-is refused when you save the schema.
+is refused when you save the schema. The schema editor carries these three fields along but has no control of its own
+for them yet: set them with `schema_update` or the schema API.
 
 **Links stored before the declaration stay as they are.** A link saved as *Fluffy ownedBy Mia* before `owns`
 declared its inverse is not rewritten. It is found under both names, and **Validate** judges it as *Mia owns

@@ -22,7 +22,8 @@ type in one space, not to a shape any number of spaces reference — and nothing
 is read, so a window stored here would never fire. The refusal says so rather than accepting and ignoring it.
 
 **An entry's `schema` is read out of the inline type body, so it takes every other field an inline type takes** —
-`description`, `whenDuePasses`, `suppressEmbeddings`, `endpoints`, `functional`, `propertySchemas`, `namingPattern`
+`description`, `whenDuePasses`, `suppressEmbeddings`, `endpoints`, `functional`, `inverseOf`, `symmetric`, `transitive` (the last four edge-only; see
+[Edge Labels Read From Both Ends](06h-edge-label-readings.md)), `propertySchemas`, `namingPattern`
 and [`rules`](06a-schema-api.md#rules) — and meets every refusal an inline type meets: the ReDoS and length checks on a
 pattern, the limits and the save-time check on a rule. **It is checked against the collection it is filed under**
 (`knowledgeType`): `endpoints` on an `entity` entry is refused, because every space referencing it would run a
@@ -175,7 +176,7 @@ restating `tier`, `owner`, the `namingPattern`, the description or the type name
 |---|---|
 | `schema.propertySchemas` | **merged per key.** A named property is REPLACED as a whole definition — naming it is how you change it, and deep-merging into it would make removing a constraint impossible |
 | `schema.namingPattern` | replaced when present, preserved when absent. One value and one whole list; merging a list would leave no way to remove a single tag |
-| every other `schema` key (`description`, `suppressEmbeddings`, `whenDuePasses`, `endpoints`, `functional`, `rules`) | replaced as a whole when present, preserved when absent. The merge reads the keys the body accepts, so a key the body takes is never accepted and then dropped (`suppressEmbeddings`, `endpoints` and `functional` were) |
+| every other `schema` key (`description`, `suppressEmbeddings`, `whenDuePasses`, `endpoints`, `functional`, `inverseOf`, `symmetric`, `transitive` (edge only, [06h](06h-edge-label-readings.md)), `rules`) | replaced as a whole when present, preserved when absent. The merge reads the keys the body accepts, so a key the body takes is never accepted and then dropped (`suppressEmbeddings`, `endpoints` and `functional` were) |
 | `knowledgeType`, `typeName`, `published` | replaced when present |
 | `description`, `schemaGroup`, `sourceUrl`, `sourceCatalog` | `null` clears, a value sets, absent preserves — the same three-way contract `PUT` honours |
 | `deleteFields` | dot paths to remove, any path inside the entry's `schema`: `propertySchemas.<key>`, `propertySchemas`, `namingPattern`, `rules.<name>`, `rules`, `endpoints.from`, `functional`, … Applied **after** the merge, so one request can replace one property and drop another |
