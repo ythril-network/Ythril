@@ -632,28 +632,20 @@ interface TypeSchema {
                                                   //   record > schema > space. `contentDays` is chrono-only
                                                   //   and is rejected elsewhere. See 04-brain-api.md.
   propertySchemas?: Record<string, PropertySchema>;
-  suppressEmbeddings?: boolean;                   // skip embedding this type. Absent = NOT STATED, falls
-                                                  //   through to the space setting — it does not mean false.
-                                                  //   Does NOT backfill when switched off (see below).
-  whenDuePasses?: 'overdue' | 'nothing';          // CHRONO only, rejected elsewhere. What a passed due
-                                                  //   moment MEANS for this type. Absent = today's
-                                                  //   behaviour (`overdue`). `nothing` returns the STORED
-                                                  //   status, for records of events that happened rather
-                                                  //   than deadlines. schema > space. See 04c-chrono-api.md.
+  suppressEmbeddings?: boolean;                   // skip embedding this type. Absent = NOT STATED, falls through to the space setting —
+                                                  //   it does not mean false. Does NOT backfill when switched off (see below).
+  whenDuePasses?: 'overdue' | 'nothing';          // CHRONO only, rejected elsewhere. What a passed due moment MEANS for this type. Absent = today's
+                                                  //   behaviour (`overdue`). `nothing` returns the STORED status, for records of events that happened
+                                                  //   rather than deadlines. schema > space. See 04c-chrono-api.md.
   endpoints?: { from?: string[]; to?: string[] };  // EDGE only — what kind of entity may sit at each end.
                                                   //   Each side independently optional; absent = any. Members
                                                   //   are entity type names, plus `UNTYPED`. Two arrays mean
                                                   //   the CROSS PRODUCT. See below.
   functional?: boolean;                           // EDGE only — at most one edge with this label per subject,
                                                   //   i.e. one edge per `(from, label)`, whatever its `to`. Absent = many.
-  inverseOf?: string;                             // EDGE only — the name this label reads as from its other end
-                                                  //   (`owns` declares `ownedBy`). Not a label of the schema, nor one
-                                                  //   the server writes, nor one another label claims. Exported as `owl:inverseOf`.
-  symmetric?: boolean;                            // EDGE only — the label reads the same from both ends. Not with
-                                                  //   `inverseOf`; `endpoints.from` and `.to` must name the same types.
-                                                  //   Exported as `owl:SymmetricProperty`.
-  transitive?: boolean;                           // EDGE only — a chain of this label implies the label end to end.
-                                                  //   Not with `functional`. Exported as `owl:TransitiveProperty`.
+  inverseOf?: string;                             // EDGE only — the name this label reads as from its other end (`owns`: `ownedBy`); no label of the schema. Exports as `owl:inverseOf`.
+  symmetric?: boolean;                            // EDGE only — reads the same from both ends; not with `inverseOf`, and `endpoints.from` equals `.to`. Exports as `owl:SymmetricProperty`.
+  transitive?: boolean;                           // EDGE only — a chain of this label implies the label end to end; not with `functional`. Exports as `owl:TransitiveProperty`.
   rules?: Record<string, { rule: string; message: string }>;  // the type's own CEL rules, by name; part of the
                                                   //   type, so replaced with it. Checked when saved.
 }
