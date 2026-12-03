@@ -9,6 +9,12 @@
  * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then
  *      node --test testing/standalone/a-write-the-bound-ended-never-lands-when-the-command-is-late-part-2-db.test.js
  * (requires a prior `npm run build` in server/)
+ *
+ * ## Its time alone
+ *
+ * Alone it takes 40 s (measured 2026-12-03). In a database job it runs beside the other files of its shard on one Mongo, and
+ * the recorded median of 60.4 s is that crowding. Measured twice on its own database (35 s and 40 s, the slower kept), with
+ * two other sessions' runs booked on the machine at the time.
  */
 import { describe, it, before, after } from 'node:test';
 import { lateCommandExperiment } from './_write-landing-experiment.mjs';
