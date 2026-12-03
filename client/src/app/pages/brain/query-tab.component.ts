@@ -850,19 +850,23 @@ export class QueryTabComponent {
   }
 
   /**
+   * What the "view in graph" button names: the entity's name, or for an edge the name of the entity it starts
+   * from, because that is the node the click opens (`graphTargetOf`; the edges tab names it the same way). Null
+   * when the hit carries no name, and the button then names the id it opens.
+   */
+  graphNameOf(hit: RecallResult): string | null {
+    const rec = recordOf(hit);
+    const name = hit.type === 'entity' ? rec['name'] : hit.type === 'edge' ? rec['fromName'] : undefined;
+    return typeof name === 'string' && name.length > 0 ? name : null;
+  }
+
+  /**
    * The graph node a recall hit corresponds to, or null when it has none.
    *
    * An entity IS a node. An edge is shown by focusing the entity it starts from — the same choice the edges
    * tab makes, so the button means the same thing in both places. Memories, chrono entries and file chunks
    * have no node, and get no button rather than one that lands on an empty graph.
    */
-  /** What the "view in graph" button names: the entity's name, or the edge's label. */
-  graphNameOf(hit: RecallResult): string | null {
-    const rec = recordOf(hit);
-    const name = hit.type === 'entity' ? rec['name'] : hit.type === 'edge' ? rec['label'] : undefined;
-    return typeof name === 'string' && name.length > 0 ? name : null;
-  }
-
   graphTargetOf(hit: RecallResult): string | null {
     // The record's own id or edge end (Q-87) — read off the hit these were undefined, so "view in graph" never showed.
     const rec = recordOf(hit);

@@ -25,6 +25,8 @@ export interface JsonRow {
   open: boolean;
   /** The value itself, so a copy action does not have to walk the path again. */
   value: unknown;
+  /** True on the line that only closes a container (`}` or `]`): it holds no value, so it has nothing to copy. */
+  closing: boolean;
 }
 
 const kindOf = (v: unknown): JsonKind => {
@@ -139,7 +141,7 @@ const entriesOf = (v: unknown, kind: JsonKind): Array<[string, unknown]> =>
       @if (r.container) {
         <button type="button" class="jt-toggle" (click)="toggle(r)"
           [attr.aria-expanded]="r.open"
-          [attr.aria-label]="(r.open ? 'Collapse ' : 'Expand ') + (r.key ?? 'root')">
+          [attr.aria-label]="(r.open ? 'jsonTree.collapseOf' : 'jsonTree.expandOf') | transloco: { name: r.key ?? ('jsonTree.root' | transloco) }">
           <ph-icon [name]="r.open ? 'caret-down' : 'caret-right'" [size]="12" />
         </button>
       } @else {
@@ -162,9 +164,11 @@ const entriesOf = (v: unknown, kind: JsonKind): Array<[string, unknown]> =>
         <span [class]="'jt-' + r.kind">{{ r.text }}</span>
       }
 
-      <button type="button" class="jt-copy" (click)="copy(r)" [attr.title]="(copied() === r.path ? 'jsonTree.copied' : 'jsonTree.copy') | transloco" [attr.aria-label]="'jsonTree.copyOf' | transloco: { name: r.key ?? r.path }">
-        <ph-icon [name]="copied() === r.path ? 'check' : 'copy'" [size]="11" />
-      </button>
+      @if (!r.closing) {
+        <button type="button" class="jt-copy" (click)="copy(r)" [attr.title]="(copied() === r.path ? 'jsonTree.copied' : 'jsonTree.copy') | transloco" [attr.aria-label]="'jsonTree.copyOf' | transloco: { name: r.key ?? ('jsonTree.root' | transloco) }">
+          <ph-icon [name]="copied() === r.path ? 'check' : 'copy'" [size]="11" />
+        </button>
+      }
     </div>
   }
 } @else {
@@ -213,13 +217,14 @@ export class JsonTreeComponent {
         container,
         open,
         value: val,
+        closing: false,
       });
       if (!open) return;
       for (const [k, v] of entries) walk(v, k, `${path}/${k}`, depth + 1);
       // The closing brace, as its own row, so a long object reads as a block rather than trailing off.
       out.push({
         path: `${path}#close`, depth, key: null, kind,
-        size: 0, text: kind === 'array' ? ']' : '}', container: false, open: false, value: undefined,
+        size: 0, text: kind === 'array' ? ']' : '}', container: false, open: false, value: undefined, closing: true,
       });
     };
     walk(this.value(), this.name(), '', 0);

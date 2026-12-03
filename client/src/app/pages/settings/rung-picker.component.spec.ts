@@ -114,6 +114,26 @@ describe('RungPickerComponent', () => {
     expect(emitted).toEqual([]);
   });
 
+  it('names each rung by its area and the rung, not by the glyph it shows (Q-944)', () => {
+    // The glyphs are "—", "R", "W" and "A": a screen reader read the first as a dash and the others as bare letters.
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      imports: [RungPickerComponent, getTranslocoModule({
+        translation: { en: {
+          'tokens.rights.cellName': '{{area}}: {{rung}}', 'tokens.rights.area.files': 'Files',
+          'tokens.rights.rung.none.name': 'no access', 'tokens.rights.rung.read.name': 'read',
+          'tokens.rights.rung.write.name': 'write', 'tokens.rights.rung.admin.name': 'admin',
+        } },
+      })],
+    });
+    const f = TestBed.createComponent(RungPickerComponent);
+    f.componentRef.setInput('value', 'read');
+    f.componentRef.setInput('area', 'files');
+    f.detectChanges();
+    const names = [...(f.nativeElement as HTMLElement).querySelectorAll('button')].map(b => b.getAttribute('aria-label'));
+    expect(names).toEqual(['Files: no access', 'Files: read', 'Files: write', 'Files: admin']);
+  });
+
   it('exposes pressed state for assistive tech', () => {
     const el = render('read');
     expect(buttons(el).map(b => b.getAttribute('aria-pressed'))).toEqual(['true', 'true', 'false', 'false']);

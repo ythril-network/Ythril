@@ -1,9 +1,10 @@
-import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, Injector, inject, input } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { EntitySearchComponent } from '../../shared/entity-search.component';
 import { PhIconComponent } from '../../shared/ph-icon.component';
 import { EntityRefPicker, EntityIdTarget } from './entity-ref-picker.service';
 import { BRAIN_CHIP_STYLES } from './brain-form.styles';
+import { focusAfterChipRemoved } from './chip-focus';
 
 /**
  * The entity-chip field: linked-entity chips + an inline entity autocomplete, in one element.
@@ -28,8 +29,8 @@ import { BRAIN_CHIP_STYLES } from './brain-form.styles';
   template: `
     @if (picker.entityChips(target().linkEntities).length) {
       <div class="entity-multi">
-        @for (chip of picker.entityChips(target().linkEntities); track chip.id) {
-          <span class="chip" [title]="chip.id"><span class="chip-name">{{ chip.name }}</span><button type="button" class="chip-remove" [attr.aria-label]="'common.removeNamed' | transloco: { name: chip.name }" (mousedown)="$event.preventDefault()" (click)="picker.removeEntityId(target(), chip.id)"><ph-icon name="x" [size]="12"/></button></span>
+        @for (chip of picker.entityChips(target().linkEntities); track chip.id; let at = $index) {
+          <span class="chip" [title]="chip.id"><span class="chip-name">{{ chip.name }}</span><button type="button" class="chip-remove" [attr.aria-label]="'common.removeNamed' | transloco: { name: chip.name }" (mousedown)="$event.preventDefault()" (click)="remove(chip.id, at)"><ph-icon name="x" [size]="12"/></button></span>
         }
       </div>
     }
@@ -41,4 +42,12 @@ export class EntityRefFieldComponent {
   /** The caller's form object; picking appends to its `linkEntities`. */
   readonly target = input.required<EntityIdTarget>();
   readonly spaceId = input.required<string>();
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+
+  /** Takes the chip out, then keeps the focus in the field (the removed button, which held it, is gone). */
+  protected remove(id: string, at: number): void {
+    this.picker.removeEntityId(this.target(), id);
+    focusAfterChipRemoved(this.host.nativeElement, at, this.injector);
+  }
 }

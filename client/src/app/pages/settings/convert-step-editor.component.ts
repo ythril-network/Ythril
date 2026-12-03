@@ -110,7 +110,7 @@ const widthOf = (value: string): number => Math.min(Math.max(value.length + 6, 1
                       @if (p.to === '') { <option value="" selected></option> }
                       @for (v of valueOptions(m, p.to); track v) { <option [value]="v" [selected]="v === p.to">{{ v }}</option> }
                     </select>
-                    <button class="icon-btn" type="button" [attr.aria-label]="'conversion.editor.removeValue' | transloco: { name: p.from }" [title]="'conversion.editor.removeValue' | transloco: { name: p.from }" (click)="removeValue(i, k)"><ph-icon name="x" [size]="12"/></button>
+                    <button class="icon-btn" type="button" [attr.aria-label]="(p.from ? 'conversion.editor.removeValue' : 'common.removeRow') | transloco: { name: p.from, number: k + 1 }" [title]="(p.from ? 'conversion.editor.removeValue' : 'common.removeRow') | transloco: { name: p.from, number: k + 1 }" (click)="removeValue(i, k)"><ph-icon name="x" [size]="12"/></button>
                   }
                 </div>
                 <button class="btn btn-ghost btn-sm" type="button" [attr.aria-label]="'conversion.editor.addValue' | transloco" [disabled]="m.pairs.length >= valuesMax" (click)="addValue(i)">{{ 'conversion.editor.addValue' | transloco }}</button>

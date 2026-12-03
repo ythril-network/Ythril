@@ -156,6 +156,21 @@ describe('the embedding page', () => {
     expect(ctx.fixture.nativeElement.querySelector('.danger-note')).toBeTruthy();
   });
 
+  it('names each remover by its row: an origin by its text, a new empty row by its number (Q-944)', () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      imports: [EmbeddingComponent, getTranslocoModule({ translation: { en: { 'common.removeNamed': 'Remove {{name}}', 'common.removeRow': 'Remove row {{number}}' } } })],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    });
+    const fixture = TestBed.createComponent(EmbeddingComponent);
+    TestBed.inject(HttpTestingController).expectOne('/api/admin/embed-config')
+      .flush({ allowedOrigins: ['https://a.example.com'], resolved: ['https://a.example.com'], invalid: [] });
+    fixture.componentInstance.addOrigin();
+    fixture.detectChanges();
+    const names = [...fixture.nativeElement.querySelectorAll('button.rm')].map((b: Element) => b.getAttribute('aria-label'));
+    expect(names, 'a blank row read "Remove " with nothing after it').toEqual(['Remove https://a.example.com', 'Remove row 2']);
+  });
+
   it('survives a load failure without leaving the page blank and silent', () => {
     ctx.http.expectOne('/api/admin/embed-config').error(new ProgressEvent('network'));
     expect(ctx.cmp.problem()).toBeTruthy();

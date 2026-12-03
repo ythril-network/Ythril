@@ -243,6 +243,16 @@ describe('QueryTabComponent — recall parameter coverage', () => {
     expect(c.graphTargetOf({ type: 'edge', record: { from: 'e2', _id: 'edge1' } } as never)).toBe('e2');
   });
 
+  it('graphNameOf names the button by the node it opens: an entity by its name, an edge by the entity it starts from', () => {
+    const c = create().componentInstance;
+    expect(c.graphNameOf({ type: 'entity', record: { _id: 'e1', name: 'Ada' } } as never)).toBe('Ada');
+    // The click opens the edge's from node, so the name is that node's: the edge's own label ("knows") named a node it does not open.
+    expect(c.graphNameOf({ type: 'edge', record: { _id: 'x1', from: 'e2', fromName: 'Ada', label: 'knows' } } as never)).toBe('Ada');
+    // No resolved name: null, and the template falls back to the from id the click opens.
+    expect(c.graphNameOf({ type: 'edge', record: { _id: 'x1', from: 'e2', label: 'knows' } } as never)).toBe(null);
+    expect(c.graphNameOf({ type: 'fact', record: { _id: 'm1' } } as never)).toBe(null);
+  });
+
   it('graphTargetOf refuses a hit with no node, so no button is offered', () => {
     const c = create().componentInstance;
     expect(c.graphTargetOf({ type: 'fact', record: { _id: 'm1' } } as never)).toBe(null);

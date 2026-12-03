@@ -76,6 +76,7 @@ const LABEL: Record<Rung, string> = { none: '—', read: 'R', write: 'W', admin:
               [disabled]="s.clamped || readonlyView()"
               [attr.aria-pressed]="s.filled"
               [attr.title]="s.title"
+              [attr.aria-label]="s.name"
               (click)="pick(s.rung)">{{ s.label }}</button>
     }
   `,
@@ -135,6 +136,8 @@ export class RungPickerComponent {
       const filled = i <= held;
       return {
         rung, label: LABEL[rung], clamped, filled,
+        // The accessible name: the glyph above is "—", "R", "W" or "A", which a screen reader reads as a dash or a bare letter.
+        name: this.cellName(rung),
         // The colour comes from the SELECTED rung, not from each segment's own level, so a filled bar reads
         // as one block at one level rather than a gradient nobody asked for.
         classes: `${filled ? `on r${held}` : ''}${clamped ? ' clamped' : ''}`,
@@ -147,6 +150,13 @@ export class RungPickerComponent {
       };
     });
   });
+
+  /** "Files: read": the area and the rung, which the glyph on the button does not say. Only the rung when the area is not wired. */
+  private cellName(rung: Rung): string {
+    const word = this.say(`tokens.rights.rung.${rung}.name`);
+    const a = this.area();
+    return a ? this.say('tokens.rights.cellName', { area: this.say(`tokens.rights.area.${a}`), rung: word }) : word;
+  }
 
   /**
    * What this rung GRANTS in this area, in the words the glyph tooltip already uses.

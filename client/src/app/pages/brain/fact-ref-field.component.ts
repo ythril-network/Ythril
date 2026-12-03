@@ -1,8 +1,9 @@
-import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, Injector, inject, input } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { PhIconComponent } from '../../shared/ph-icon.component';
 import { EntityRefPicker } from './entity-ref-picker.service';
 import { BRAIN_CHIP_STYLES } from './brain-form.styles';
+import { focusAfterChipRemoved } from './chip-focus';
 
 /** A memory-linking target: the create/drawer form object whose `linkFacts` this field mutates. */
 export interface MemoryIdTarget { linkFacts: string[]; }
@@ -33,8 +34,8 @@ export interface MemoryIdTarget { linkFacts: string[]; }
   template: `
     @if (target().linkFacts.length) {
       <div class="entity-multi">
-        @for (id of target().linkFacts; track id) {
-          <span class="chip" [title]="id"><span class="chip-name">{{ picker.memoryRefTitle(id) }}</span><button type="button" class="chip-remove" [attr.aria-label]="'common.removeNamed' | transloco: { name: picker.memoryRefTitle(id) }" (mousedown)="$event.preventDefault()" (click)="picker.removeMemoryRef(target(), id)"><ph-icon name="x" [size]="12"/></button></span>
+        @for (id of target().linkFacts; track id; let at = $index) {
+          <span class="chip" [title]="id"><span class="chip-name">{{ picker.memoryRefTitle(id) }}</span><button type="button" class="chip-remove" [attr.aria-label]="'common.removeNamed' | transloco: { name: picker.memoryRefTitle(id) }" (mousedown)="$event.preventDefault()" (click)="remove(id, at)"><ph-icon name="x" [size]="12"/></button></span>
         }
       </div>
     }
@@ -54,4 +55,12 @@ export class FactRefFieldComponent {
   readonly picker = inject(EntityRefPicker);
   /** The caller's form object; adding/removing edits its `linkFacts`. */
   readonly target = input.required<MemoryIdTarget>();
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+
+  /** Takes the chip out, then keeps the focus in the field (the removed button, which held it, is gone). */
+  protected remove(id: string, at: number): void {
+    this.picker.removeMemoryRef(this.target(), id);
+    focusAfterChipRemoved(this.host.nativeElement, at, this.injector);
+  }
 }

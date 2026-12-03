@@ -154,3 +154,36 @@ describe('expand and collapse all', () => {
       'closing a node after expandAll did nothing — the floor is overriding the reader').toBe(false);
   });
 });
+
+describe('what the buttons of a row are called (Q-944)', () => {
+  // A screen reader hears these names, not the icons: the root has no key, and the closing brace is a row of its own.
+  const names = (fixture: { nativeElement: unknown }, selector: string): string[] =>
+    [...(fixture.nativeElement as HTMLElement).querySelectorAll(selector)].map(el => el.getAttribute('aria-label') ?? '');
+
+  it('en: the root is called root, each key by its own name, and a closing brace has nothing to copy', () => {
+    const fixture = mount({ a: { b: 1 } }, 5);
+    expect(names(fixture, '.jt-toggle')).toEqual(['Collapse root', 'Collapse a']);
+    expect(names(fixture, '.jt-copy'), 'one copy button per value, none on a `}` line').toEqual(
+      ['Copy the value of root', 'Copy the value of a', 'Copy the value of b']);
+  });
+
+  it('a root that was given a name is called by it', () => {
+    const fixture = mount({ a: 1 }, 5);
+    fixture.componentRef.setInput('name', 'hit');
+    fixture.detectChanges();
+    expect(names(fixture, '.jt-toggle')).toEqual(['Collapse hit']);
+    expect(names(fixture, '.jt-copy')[0]).toBe('Copy the value of hit');
+  });
+
+  it('a closed row says Expand, an open one Collapse', () => {
+    expect(names(mount({ a: { b: 1 } }, 0), '.jt-toggle')).toEqual(['Expand root']);
+  });
+
+  it('pl: every name is Polish, root included', () => {
+    const fixture = mount({ a: { b: 1 } }, 5, 'pl');
+    const all = [...names(fixture, '.jt-toggle'), ...names(fixture, '.jt-copy')];
+    expect(all.length).toBe(5);
+    for (const name of all) expect(name, `an English word in ${JSON.stringify(name)}`).not.toMatch(/\b(Collapse|Expand|root|Copy)\b/);
+    expect(names(fixture, '.jt-toggle')[0]).toBe('Zwiń „korzeń”');
+  });
+});

@@ -1,8 +1,9 @@
-import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, Injector, inject, input } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { PhIconComponent } from '../../shared/ph-icon.component';
 import { EntityRefPicker } from './entity-ref-picker.service';
 import { BRAIN_CHIP_STYLES } from './brain-form.styles';
+import { focusAfterChipRemoved } from './chip-focus';
 
 /** A chrono-linking target: the form object whose `linkChronos` this field mutates. */
 export interface ChronoIdTarget { linkChronos: string[]; }
@@ -28,8 +29,8 @@ export interface ChronoIdTarget { linkChronos: string[]; }
   template: `
     @if (target().linkChronos.length) {
       <div class="entity-multi">
-        @for (id of target().linkChronos; track id) {
-          <span class="chip" [title]="id"><span class="chip-name">{{ picker.chronoRefTitle(id) }}</span><button type="button" class="chip-remove" [attr.aria-label]="'common.removeNamed' | transloco: { name: picker.chronoRefTitle(id) }" (mousedown)="$event.preventDefault()" (click)="picker.removeChronoRef(target(), id)"><ph-icon name="x" [size]="12"/></button></span>
+        @for (id of target().linkChronos; track id; let at = $index) {
+          <span class="chip" [title]="id"><span class="chip-name">{{ picker.chronoRefTitle(id) }}</span><button type="button" class="chip-remove" [attr.aria-label]="'common.removeNamed' | transloco: { name: picker.chronoRefTitle(id) }" (mousedown)="$event.preventDefault()" (click)="remove(id, at)"><ph-icon name="x" [size]="12"/></button></span>
         }
       </div>
     }
@@ -49,4 +50,12 @@ export class ChronoRefFieldComponent {
   readonly picker = inject(EntityRefPicker);
   /** The caller's form object; adding/removing edits its `linkChronos`. */
   readonly target = input.required<ChronoIdTarget>();
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+
+  /** Takes the chip out, then keeps the focus in the field (the removed button, which held it, is gone). */
+  protected remove(id: string, at: number): void {
+    this.picker.removeChronoRef(this.target(), id);
+    focusAfterChipRemoved(this.host.nativeElement, at, this.injector);
+  }
 }
