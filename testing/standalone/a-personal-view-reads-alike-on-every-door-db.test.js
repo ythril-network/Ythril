@@ -41,6 +41,7 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { mountedRoutes } from './_routes.mjs';
 import { openViewDoors, viewOf, rowsOf, viewMembersOf } from './_view-doors.mjs';
+import { ITERATES_IN_HANDLER } from './_act-priced-tools.mjs';
 
 // The recall and similar case asks whether the view RESOLVES, not whether a model ranks: the harness forbids the model download
 // and points the cache at a path that never exists, so recall answers "unavailable" at once (SEED_LOCATED accepts it).
@@ -269,6 +270,8 @@ describe('a personal view reads alike on every door and writes nowhere (Q-531)',
       const row = TOOL_RIGHTS.find(r => r.tool === t.name);
       if (row) return row.needs !== 'read';
       if (t.admin || t.spaceAdmin || t.createsSpaces) return true;
+      // Priced by the act it calls (bundle-20, `_act-priced-tools.mjs`): a write door when the tool says it mutates.
+      if (Object.hasOwn(ITERATES_IN_HANDLER, t.name)) return t.mutating === true;
       unclassified.push(t.name);
       return false;
     });
