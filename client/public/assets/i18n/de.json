@@ -1978,7 +1978,7 @@
   "schemaLib.shipped.conversation.condition": "Erkrankung",
   "schemaLib.shipped.conversation.object": "Gegenstand",
   "schemaLib.shipped.conversation.organization": "Organisation",
-  "schemaLib.shipped.conversation.person": "Person",
+  "schemaLib.shipped.conversation.person": "Mensch",
   "schemaLib.shipped.conversation.place": "Ort",
   "schemaLib.shipped.conversation.project": "Projekt",
   "schemaLib.shipped.conversation.work": "Werk",
