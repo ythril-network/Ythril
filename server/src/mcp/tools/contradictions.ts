@@ -13,7 +13,7 @@
  *
  * ## The parts a translator forgets
  *
- *  - The caller carries the token's rights, id and label into the act (`reviewCallerOf`, `review-tool.ts`, shared by every review tool): the label is `resolvedBy`, both reach the
+ *  - The caller carries the token's rights, id and label into the act (`callerOfToolCall`, `review-tool.ts`, shared by every review tool): the label is `resolvedBy`, both reach the
  *    webhooks of what a resolve writes.
  *  - `scan_contradictions` spends a model over whole spaces: `heavy`, and a personal token on an instance that asks a second factor is refused in
  *    the one step-up sentence (`mfaStepUpRefusalFor`), before any work, as the route asks for the code.
@@ -27,15 +27,12 @@ import {
 import { HTTP, MAX_REVIEW_ID_LENGTH, REVIEW_LIST_DEFAULT_LIMIT, REVIEW_LIST_MAX_LIMIT, REVIEW_LIST_MAX_SKIP } from '../../review/review-answer.js';
 import { mfaStepUpRefusalFor } from '../../auth/mfa-asked.js';
 import { ToolRefusal } from '../../util/errors.js';
-import { reviewCallerOf, reviewResultOf, parameterOf } from './review-tool.js';
+import { callerOfToolCall, reviewResultOf, parameterOf, spaceParameterOf } from './review-tool.js';
 
 const ID_PROPERTY = {
   type: 'string', minLength: 1, maxLength: MAX_REVIEW_ID_LENGTH,
   description: 'The candidate\'s id (`id` of a `list_contradictions` row).',
 } as const;
-
-/** `space` as the queue's tools name it: the one the call narrows to, bounded as the acts bound it. */
-const spaceProperty = (s: ToolSchemas, what: string) => ({ ...s.optionalSpace, maxLength: MAX_REVIEW_ID_LENGTH, description: what });
 
 const STATUSES = ['open', 'dismissed', 'resolved', 'all'] as const;
 const RESOLUTIONS = ['edited', 'linked', 'superseded'] as const;
@@ -45,16 +42,17 @@ export const list_contradictionsTool: ToolHandler = {
   description: 'List the contradiction review queue: pairs of records that disagree, found by the sweep. Each row is `{ id, spaceId, type, aId, bId, '
     + 'aSummary?, bSummary?, basis, confidence, fields?, truncated?, status, resolution?, resolvedBy?, supersededId?, notes?, resolving?, detectedAt, updatedAt }`: '
     + '`basis` is `structured-field` (deterministic: the records set the same single-valued property to different values, `fields` lists them) or `nli` '
-    + '(a model\'s opinion, with its `confidence`). The two summaries are the records\' text, shown only where the token may read knowledge in the pair\'s space. '
+    + '(a model\'s opinion, with its `confidence`). The two summaries and `fields` (the two records\' values) are the records\' content, shown only where the token may read knowledge in the pair\'s space. '
     + 'Lists every space the token may read the queue of (`dataQuality: read`), or the one `space` names; a space the token may not read the queue of is refused (403). '
     + `\`status\` narrows to ${STATUSES.map(s => `'${s}'`).join(', ')} (default 'open'), highest confidence first. The answer carries the page's \`total\`, \`skip\`, \`limit\` `
-    + 'and `nliConfigured`: whether a model judges at all (an empty list says nothing about pairs a missing model never judged). Same parameters and answers as `GET /api/contradictions`.',
+    + 'and `nliConfigured`: whether a model judges at all (an empty list says nothing about pairs a missing model never judged). When more remain the answer carries `nextSkip`; a list longer than the skip cap says `capped: true` at its last reachable page and has no `nextSkip` (narrow with `space` or `status` to see the rest). Same parameters and answers as `GET /api/contradictions`.',
   mutating: false,
   inputSchema: (s: ToolSchemas) => ({
     type: 'object',
     properties: {
-      space: spaceProperty(s, 'Only this space\'s queue. Omit for every space you may read the queue of.'),
-      // No JSON Schema enum: the act refuses a status outside the set in the route's own sentence, on both doors.
+      space: spaceParameterOf(s, 'Only this space\'s queue. Omit for every space you may read the queue of.'),
+      // No JSON Schema enum: a status outside the set is read as `open` by the act, on both doors (as the route has always read it), and a tool
+      // that refused it by schema would answer what the route does not.
       status: { type: 'string', description: `Which candidates: ${STATUSES.join(', ')} (default open).` },
       limit: parameterOf(ListContradictionsParams, 'limit', `Candidates to return, 1 to ${REVIEW_LIST_MAX_LIMIT} (default ${REVIEW_LIST_DEFAULT_LIMIT}).`),
       skip: parameterOf(ListContradictionsParams, 'skip', `Candidates to skip before the page, 0 to ${REVIEW_LIST_MAX_SKIP}: how you reach past the first page when \`total\` says there are more.`),
@@ -63,7 +61,7 @@ export const list_contradictionsTool: ToolHandler = {
     additionalProperties: false,
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    return reviewResultOf(await listContradictionsAct(reviewCallerOf(ctx), {
+    return reviewResultOf(await listContradictionsAct(callerOfToolCall(ctx), {
       space: ctx.args['space'] as string | undefined, status: ctx.args['status'], limit: ctx.args['limit'], skip: ctx.args['skip'],
     }));
   },
@@ -80,7 +78,7 @@ export const scan_contradictionsTool: ToolHandler = {
   heavy: true,
   inputSchema: (s: ToolSchemas) => ({
     type: 'object',
-    properties: { space: spaceProperty(s, 'Only this space. Omit for every space you may write the queue of.') },
+    properties: { space: spaceParameterOf(s, 'Only this space. Omit for every space you may write the queue of.') },
     required: [],
     additionalProperties: false,
   }),
@@ -88,7 +86,7 @@ export const scan_contradictionsTool: ToolHandler = {
     // The second factor, answered honestly and first: the route asks a personal token for its code and this door has no channel for one.
     const stepUp = mfaStepUpRefusalFor(ctx.callerRecord, 'Scanning for contradictions', { route: 'POST /api/contradictions/scan' });
     if (stepUp) throw new ToolRefusal(HTTP.FORBIDDEN, stepUp);
-    return reviewResultOf(await scanContradictionsAct(reviewCallerOf(ctx), { space: ctx.args['space'] as string | undefined }));
+    return reviewResultOf(await scanContradictionsAct(callerOfToolCall(ctx), { space: ctx.args['space'] as string | undefined }));
   },
 };
 
@@ -116,7 +114,7 @@ export const resolve_contradictionTool: ToolHandler = {
     additionalProperties: false,
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    return reviewResultOf(await resolveContradictionAct(reviewCallerOf(ctx), {
+    return reviewResultOf(await resolveContradictionAct(callerOfToolCall(ctx), {
       id: ctx.args['id'] as string, resolution: ctx.args['resolution'] as never, winner: ctx.args['winner'] as never,
     }));
   },
@@ -131,7 +129,7 @@ export const dismiss_contradictionTool: ToolHandler = {
   mutating: true,
   inputSchema: () => ({ type: 'object', properties: { id: ID_PROPERTY }, required: ['id'], additionalProperties: false }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    return reviewResultOf(await dismissContradictionAct(reviewCallerOf(ctx), { id: ctx.args['id'] as string }));
+    return reviewResultOf(await dismissContradictionAct(callerOfToolCall(ctx), { id: ctx.args['id'] as string }));
   },
 };
 
@@ -143,6 +141,6 @@ export const reopen_contradictionTool: ToolHandler = {
   mutating: true,
   inputSchema: () => ({ type: 'object', properties: { id: ID_PROPERTY }, required: ['id'], additionalProperties: false }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    return reviewResultOf(await reopenContradictionAct(reviewCallerOf(ctx), { id: ctx.args['id'] as string }));
+    return reviewResultOf(await reopenContradictionAct(callerOfToolCall(ctx), { id: ctx.args['id'] as string }));
   },
 };

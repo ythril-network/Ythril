@@ -31,10 +31,10 @@ import {
 import { HTTP, type ReviewAnswer } from '../../review/review-answer.js';
 import { peerText, NAME_QUOTED } from '../../util/log.js';
 import { MAX_CONFLICT_IDS } from '../../util/request-bounds.js';
-import { reviewCallerOf, reviewResultOf, parameterOf } from './review-tool.js';
+import { callerOfToolCall, reviewResultOf, parameterOf, spaceParameterOf, budgetedRows } from './review-tool.js';
 import type { ToolContext, ToolHandler, ToolResult, ToolSchemas } from './types.js';
 
-/** How many rows or failures the text of an answer names; `structuredContent` carries every one. */
+/** How many rows or failures the text of an answer names; `structuredContent` carries the rows the answer budget holds (`budgetedRows`). */
 const TEXT_ROWS = 20;
 
 /** A value from the queue (an id, a path, a peer's label, an error sentence) as it may stand in a line of text. */
@@ -62,12 +62,12 @@ export const list_conflictsTool: ToolHandler = {
     + 'metadata that lost (`kind: \'metadata\'`, with `losing` and, where you may read the files, the `current` row). Each row is `{ id, spaceId, kind, originalPath, '
     + 'peerInstanceId, peerInstanceLabel, detectedAt, ... }`. The answer is `{ conflicts, returned, truncated, total }`: `total` counts every conflict of the spaces read, '
     + '`truncated` says the page does not hold them all (narrow with `space`, or size the page with `limit`; 0 answers the total alone). Same answer as `GET /api/conflicts`. '
-    + 'The text names the first rows; `structuredContent` carries every one.',
+    + 'The page holds as many whole rows as fit the answer budget (`truncated` says when it holds fewer than `total`; narrow with `space`). The text names the first rows; `structuredContent` carries the page.',
   mutating: false,
   inputSchema: (s: ToolSchemas) => ({
     type: 'object',
     properties: {
-      space: { ...s.optionalSpace, description: 'Only the conflicts of this space (a space you cannot read the queue of is refused, 403). Omit for every space you may read.' },
+      space: spaceParameterOf(s, 'Only the conflicts of this space (a space you cannot read the queue of is refused, 403). Omit for every space you may read.'),
       limit: parameterOf(ListConflictsParams, 'limit', `Conflicts to return, 0 to ${MAX_CONFLICT_IDS} (default ${MAX_CONFLICT_IDS}); 0 answers \`total\` alone.`),
     },
     required: [],
@@ -76,7 +76,9 @@ export const list_conflictsTool: ToolHandler = {
   async handle(ctx: ToolContext): Promise<ToolResult> {
     const spaceId = typeof ctx.args['space'] === 'string' && ctx.args['space'] !== '' ? ctx.args['space'] : undefined;
     const params: ListConflictsInput = { ...(spaceId !== undefined ? { spaceId } : {}), ...(ctx.args['limit'] !== undefined ? { limit: ctx.args['limit'] } : {}) };
-    return reviewResultOf(await listConflictsAct(reviewCallerOf(ctx), params), (body) => {
+    // Held to the MCP answer budget: the rows that fit, whole, and `truncated` when some did not (`returned` is then the rows kept).
+    const answer = budgetedRows(ctx, await listConflictsAct(callerOfToolCall(ctx), params), 'conflicts', (kept) => ({ returned: kept, truncated: true }));
+    return reviewResultOf(answer, (body) => {
       const rows = body['conflicts'] as Record<string, unknown>[];
       const head = `Conflicts: ${body['total']} in all, ${body['returned']} returned${body['truncated'] === true ? ' (not all of them)' : ''}.`;
       const shown = rows.slice(0, TEXT_ROWS).map(conflictLine);
@@ -98,7 +100,7 @@ export const get_conflictTool: ToolHandler = {
     additionalProperties: false,
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    return reviewResultOf(await getConflictAct(reviewCallerOf(ctx), { id: ctx.args['id'] as string }), (body) => conflictLine(body));
+    return reviewResultOf(await getConflictAct(callerOfToolCall(ctx), { id: ctx.args['id'] as string }), (body) => conflictLine(body));
   },
 };
 
@@ -121,7 +123,7 @@ export const resolve_conflictTool: ToolHandler = {
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
     const { id, action, rename, targetSpaceId } = ctx.args;
-    return reviewResultOf(await resolveConflictAct(reviewCallerOf(ctx), { id, action, rename, targetSpaceId } as z.input<typeof ResolveConflictParams>),
+    return reviewResultOf(await resolveConflictAct(callerOfToolCall(ctx), { id, action, rename, targetSpaceId } as z.input<typeof ResolveConflictParams>),
       (body) => `Resolved conflict '${said(id)}' with ${said(action)}${body['resolved'] === 'nothing-to-place' ? ' (there was nothing to place)' : ''}.`);
   },
 };
@@ -131,7 +133,7 @@ export const bulk_resolve_conflictsTool: ToolHandler = {
   description: `Resolve up to ${MAX_CONFLICT_IDS} sync conflicts with one \`action\` (the same choices as \`resolve_conflict\`). ${RESOLVE_RIGHTS} `
     + 'Each id is resolved on its own: a conflict that cannot be resolved (unknown, not yours to change, a refused path) is its own entry in `failed`, '
     + '`{ id, error, code?, status?, path? }`, and the others are resolved. The answer is `{ resolved, failed }`. A save\'s target is refused before any id, as one request (403). '
-    + `The text names the counts and the first ${TEXT_ROWS} failures; \`structuredContent\` carries every one. Same as \`POST /api/conflicts/bulk-resolve\`.`,
+    + `The text names the counts and the first ${TEXT_ROWS} failures; \`structuredContent\` carries as many entries as fit the answer budget (\`failedTotal\` counts every failure and \`failedTruncated\` says some are not listed). Same as \`POST /api/conflicts/bulk-resolve\`.`,
   mutating: true,
   inputSchema: (_s: ToolSchemas) => ({
     type: 'object',
@@ -146,12 +148,16 @@ export const bulk_resolve_conflictsTool: ToolHandler = {
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
     const { ids, action, rename, targetSpaceId } = ctx.args;
-    return reviewResultOf(await bulkResolveConflictsAct(reviewCallerOf(ctx), { ids, action, rename, targetSpaceId } as z.input<typeof BulkResolveConflictsParams>), (body) => {
+    // `failed` is held to the MCP answer budget (up to 2000 entries otherwise): `failedTotal` counts every failure, `failedTruncated` says some are not listed.
+    const answer = budgetedRows(ctx, await bulkResolveConflictsAct(callerOfToolCall(ctx), { ids, action, rename, targetSpaceId } as z.input<typeof BulkResolveConflictsParams>),
+      'failed', (_kept, all) => ({ failedTotal: all, failedTruncated: true }));
+    return reviewResultOf(answer, (body) => {
       const failed = body['failed'] as { id: string; error: string; status?: number; code?: string }[];
+      const failedCount = typeof body['failedTotal'] === 'number' ? body['failedTotal'] : failed.length;
       const resolved = body['resolved'] as number;
-      const head = `Resolved ${resolved} of ${resolved + failed.length} conflicts; ${failed.length} failed.`;
+      const head = `Resolved ${resolved} of ${resolved + failedCount} conflicts; ${failedCount} failed.`;
       const lines = failed.slice(0, TEXT_ROWS).map(f => `- ${said(f.id)}: ${said(f.error)}${f.status !== undefined ? ` (${f.status})` : ''}`);
-      const more = failed.length > TEXT_ROWS ? [`...and ${failed.length - TEXT_ROWS} more failures in structuredContent`] : [];
+      const more = failedCount > TEXT_ROWS ? [`...and ${failedCount - TEXT_ROWS} more failures${failed.length < failedCount ? ' (not all listed in structuredContent: `failedTruncated`)' : ' in structuredContent'}`] : [];
       return [head, ...lines, ...more].join('\n');
     });
   },
@@ -161,7 +167,7 @@ export const list_link_violationsTool: ToolHandler = {
   name: 'list_link_violations',
   description: 'List the link violations of every space you may read the data-quality queue of, newest first: documents a sync delivered that break strict linkage, each '
     + '`{ _id, spaceId, docId, docType, field, reason, peerInstanceId, detectedAt }`. The answer is `{ violations, returned, truncated }`; `truncated` says there are more '
-    + 'than this page holds: read on with `skip`. Same answer as `GET /api/conflicts/link-violations`. The text names the first rows; `structuredContent` carries every one.',
+    + 'than this page holds: read on with `skip` (past the `returned` rows you have). The page holds as many whole rows as fit the answer budget, so it can be shorter than the REST page. The text names the first rows; `structuredContent` carries the page.',
   mutating: false,
   inputSchema: (_s: ToolSchemas) => ({
     type: 'object',
@@ -171,7 +177,9 @@ export const list_link_violationsTool: ToolHandler = {
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
     const params: z.input<typeof ListLinkViolationsParams> = ctx.args['skip'] !== undefined ? { skip: ctx.args['skip'] as number } : {};
-    return reviewResultOf(await listLinkViolationsAct(reviewCallerOf(ctx), params), (body) => {
+    // A page is as many whole rows as the MCP answer budget holds (up to 2000 otherwise); `returned` is the rows kept, and `skip` past them reads on.
+    const answer = budgetedRows(ctx, await listLinkViolationsAct(callerOfToolCall(ctx), params), 'violations', (kept) => ({ returned: kept, truncated: true }));
+    return reviewResultOf(answer, (body) => {
       const rows = body['violations'] as Record<string, unknown>[];
       const head = `Link violations: ${body['returned']} returned${body['truncated'] === true ? ' (more follow: skip past these)' : ''}.`;
       const shown = rows.slice(0, TEXT_ROWS).map(v => `- ${said(v['_id'])} in '${said(v['spaceId'])}': ${said(v['docType'])} ${said(v['docId'])}, ${said(v['field'])}: ${said(v['reason'])}`);
@@ -193,7 +201,7 @@ export const delete_link_violationTool: ToolHandler = {
     additionalProperties: false,
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    const answer = await deleteLinkViolationAct(reviewCallerOf(ctx), { id: ctx.args['id'] as string });
+    const answer = await deleteLinkViolationAct(callerOfToolCall(ctx), { id: ctx.args['id'] as string });
     // A `204` has no body: it says one row was dismissed, which is the structured answer beside the text.
     const dismissed: ReviewAnswer = answer.status < HTTP.BAD_REQUEST ? { status: answer.status, body: { dismissed: 1 } } : answer;
     return reviewResultOf(dismissed, () => `Dismissed link violation '${said(ctx.args['id'])}'.`);
@@ -207,6 +215,6 @@ export const clear_link_violationsTool: ToolHandler = {
   mutating: true,
   inputSchema: (_s: ToolSchemas) => ({ type: 'object', properties: {}, required: [], additionalProperties: false }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    return reviewResultOf(await clearLinkViolationsAct(reviewCallerOf(ctx)), (body) => `Dismissed ${body['dismissed']} link violation(s).`);
+    return reviewResultOf(await clearLinkViolationsAct(callerOfToolCall(ctx)), (body) => `Dismissed ${body['dismissed']} link violation(s).`);
   },
 };

@@ -190,7 +190,7 @@ describe('the conflict tools answer what the routes answer, from the same acts (
       assert.deepEqual({ truncated: body.truncated, total: body.total, returnedIsRowCount: body.returned === body.conflicts.length, cut: body.conflicts.length < 400,
         ids: body.conflicts.map(c => c.id) },
       { truncated: true, total: 402, returnedIsRowCount: true, cut: true, ids: expectedPrefix });
-      assert.ok(JSON.stringify(body).length <= defaultBudgetChars('mcp') / 2, `the answer holds ${JSON.stringify(body).length} characters, over its share of MCP's ${defaultBudgetChars('mcp')}`);
+      assert.ok(JSON.stringify(body.conflicts).length <= defaultBudgetChars('mcp') / 2, `the rows hold ${JSON.stringify(body.conflicts).length} characters, over their share of MCP's ${defaultBudgetChars('mcp')}`);
     });
 
     it('refuses a named space the token cannot reach with 403, as the route does', async () => {
@@ -329,7 +329,7 @@ describe('the conflict tools answer what the routes answer, from the same acts (
       assert.deepEqual({ resolved: body.resolved, failedTotal: body.failedTotal, failedTruncated: body.failedTruncated, cut: body.failed.length < 2000,
         ids: body.failed.map(f => f.id) },
       { resolved: 0, failedTotal: 2000, failedTruncated: true, cut: true, ids: ids.slice(0, body.failed.length) });
-      assert.ok(JSON.stringify(body).length <= defaultBudgetChars('mcp') / 2, `the answer holds ${JSON.stringify(body).length} characters, over its share of MCP's ${defaultBudgetChars('mcp')}`);
+      assert.ok(JSON.stringify(body.failed).length <= defaultBudgetChars('mcp') / 2, `the failures hold ${JSON.stringify(body.failed).length} characters, over their share of MCP's ${defaultBudgetChars('mcp')}`);
       assert.match(r.content[0].text, /Resolved 0 of 2000 conflicts; 2000 failed/, 'the text counts the failures kept, not the failures there were');
     });
 
@@ -367,14 +367,16 @@ describe('the conflict tools answer what the routes answer, from the same acts (
       await acts.door.coll(T, 'link_violations').insertMany(inB);
       const newestFirst = [...inA, ...inB].sort((x, y) => y.detectedAt.localeCompare(x.detectedAt)).map(v => v._id);
       const pages = [];
-      for (let skip = 0, guard = 0; guard < 10; guard++) {
+      // A page is as many whole rows as the MCP answer budget holds, so the walk follows `skip += returned` until a page is not truncated.
+      for (let skip = 0, guard = 0; guard < 400; guard++) {
         const r = (await call('list_link_violations', skip ? { skip } : {}, READER())).structuredContent;
         pages.push({ ids: r.violations.map(v => v._id), returned: r.returned, truncated: r.truncated });
         if (!r.truncated) break;
+        assert.ok(r.returned > 0, 'a truncated page held no row: the walk would not move');
         skip += r.returned;
       }
-      assert.deepEqual(pages.map(p => [p.returned, p.truncated]), [[2000, true], [150, false]], 'the pages are not a full page and the rest');
       assert.deepEqual(pages.flatMap(p => p.ids), newestFirst, 'a row was dropped or repeated across the pages, or the pages are out of order');
+      assert.equal(pages.at(-1).truncated, false, 'the walk did not reach the end of the list');
     });
 
     it('list_link_violations refuses a skip that is not a whole number with 400', async () => {
@@ -407,8 +409,8 @@ describe('the conflict tools answer what the routes answer, from the same acts (
     it('hands the act a caller carrying the token\'s id and label from the context, and its rights', async () => {
       const r = WRITER();
       // The caller builder every review tool shares (review-tool.ts, bundle-20 slice 5).
-      const { reviewCallerOf } = await import('../../server/dist/mcp/tools/review-tool.js');
-      assert.deepEqual(reviewCallerOf(contextOf(tools['resolve_conflict'], {}, r)), { rights: r, tokenId: TOKEN_ID, tokenLabel: TOKEN_LABEL });
+      const { callerOfToolCall } = await import('../../server/dist/mcp/tools/review-tool.js');
+      assert.deepEqual(callerOfToolCall(contextOf(tools['resolve_conflict'], {}, r)), { rights: r, tokenId: TOKEN_ID, tokenLabel: TOKEN_LABEL });
     });
 
     it('answers a call of a connection without a rights matrix as a token that holds nothing: 200 with nothing, or the 404', async () => {

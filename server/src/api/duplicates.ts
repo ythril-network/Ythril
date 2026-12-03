@@ -10,14 +10,12 @@ import { Router } from 'express';
 import { requireAuth, denyReadOnly, requireAuthMfa } from '../auth/middleware.js';
 import { globalRateLimit } from '../rate-limit/middleware.js';
 import { sendCaughtFailure } from './send-failure.js';
-import { reviewCallerOf, sendReviewAnswer } from './review-door.js';
+import { reviewCallerOf, sendReviewAnswer, queryString } from './review-door.js';
 import {
   listDuplicatesAct, dismissDuplicateAct, reopenDuplicateAct, mergeDuplicateAct, scanDuplicatesAct,
 } from '../review/duplicate-acts.js';
 
 export const duplicatesRouter = Router();
-
-const queryString = (raw: unknown): string | undefined => (typeof raw === 'string' ? raw : undefined);
 
 // GET /api/duplicates?status=open&space=<id> — list candidate pairs across accessible spaces.
 duplicatesRouter.get('/', globalRateLimit, requireAuth, async (req, res) => {

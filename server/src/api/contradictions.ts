@@ -9,14 +9,12 @@ import { Router } from 'express';
 import { requireAuth, denyReadOnly, requireAuthMfa } from '../auth/middleware.js';
 import { globalRateLimit } from '../rate-limit/middleware.js';
 import { sendCaughtFailure } from './send-failure.js';
-import { reviewCallerOf, sendReviewAnswer } from './review-door.js';
+import { reviewCallerOf, sendReviewAnswer, queryString } from './review-door.js';
 import {
   listContradictionsAct, dismissContradictionAct, reopenContradictionAct, resolveContradictionAct, scanContradictionsAct,
 } from '../review/contradiction-acts.js';
 
 export const contradictionsRouter = Router();
-
-const queryString = (raw: unknown): string | undefined => (typeof raw === 'string' ? raw : undefined);
 
 // GET /api/contradictions?status=open&space=<id>
 contradictionsRouter.get('/', globalRateLimit, requireAuth, async (req, res) => {

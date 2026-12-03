@@ -45,14 +45,18 @@ export class ContradictionsApi {
    * `nliConfigured` comes back with the list because an empty list has more than one meaning, and the
    * view cannot tell them apart on its own — see the note on the server route.
    */
-  listContradictions(status: 'open' | 'dismissed' | 'resolved' | 'all' = 'open', space?: string): Observable<{ contradictions: ContradictionRecord[]; nliConfigured: boolean }> {
-    // The WHOLE list, every page (Q-127): the review tab filters and sorts it in the browser.
+  listContradictions(status: 'open' | 'dismissed' | 'resolved' | 'all' = 'open', space?: string): Observable<{ contradictions: ContradictionRecord[]; nliConfigured: boolean; capped?: boolean }> {
+    // The WHOLE list, every page (Q-127): the review tab filters and sorts it in the browser. A list longer than the server's skip cap ends at
+    // a page that says `capped` and sends no `nextSkip`: the walk stops there, and `capped` says the list held more than was read.
     return readEveryPage(skip => {
       const params = new URLSearchParams({ status });
       if (space) params.set('space', space);
       if (skip) params.set('skip', String(skip));
-      return this.http.get<{ contradictions: ContradictionRecord[]; nliConfigured: boolean; nextSkip?: number }>(`/api/contradictions?${params.toString()}`);
-    }).pipe(map(pages => ({ contradictions: pages.flatMap(p => p.contradictions), nliConfigured: pages[0]!.nliConfigured })));
+      return this.http.get<{ contradictions: ContradictionRecord[]; nliConfigured: boolean; nextSkip?: number; capped?: boolean }>(`/api/contradictions?${params.toString()}`);
+    }).pipe(map(pages => ({
+      contradictions: pages.flatMap(p => p.contradictions), nliConfigured: pages[0]!.nliConfigured,
+      ...(pages.some(p => p.capped === true) ? { capped: true } : {}),
+    })));
   }
 
   dismissContradiction(id: string): Observable<{ status: string }> {

@@ -16,8 +16,8 @@
  * recorded no write, and a claim's record of what it wrote is never lost to a release that could not undo it.
  */
 import { z } from 'zod';
-import { spacesWhereTokenMay, holdsRung, mayReadArea } from '../auth/reachable-spaces.js';
-import { findWhereTokenMay, findWhereTokenMayActOn } from '../auth/find-where-token-may.js';
+import { spacesWhereTokenMay, holdsRung } from '../auth/reachable-spaces.js';
+import { findWhereTokenMayActOn } from '../auth/find-where-token-may.js';
 import { col, asFilter, asUpdate } from '../db/mongo.js';
 import { pairContentHash } from '../brain/dupe-scanner.js';
 import { scanSpace, SCAN_STEP } from '../brain/contradiction-scanner.js';
@@ -39,7 +39,7 @@ import { spaceCollection } from '../db/space-collection.js';
 import { CHOSEN_VERSION_ROWS } from '../brain/chosen-versions.js';
 import { pageMemberList, resolveListPaging } from '../brain/list-page.js';
 import { defaultBudgetChars } from '../brain/result-budget.js';
-import { type ReviewCaller, type ReviewAnswer, MAX_REVIEW_ID_LENGTH, writerOf, HTTP, REVIEW_LIST_DEFAULT_LIMIT, REVIEW_LIST_MAX_LIMIT, REVIEW_LIST_MAX_SKIP, REVIEW_LIST_CEILING } from './review-answer.js';
+import { type ReviewCaller, type ReviewAnswer, MAX_REVIEW_ID_LENGTH, writerOf, HTTP, REVIEW_LIST_DEFAULT_LIMIT, REVIEW_LIST_MAX_LIMIT, REVIEW_LIST_MAX_SKIP, REVIEW_LIST_CEILING, withSkipCap, mayReadAreaOf } from './review-answer.js';
 import { refusalOfParse } from '../util/log.js';
 import { unreachableSpaceAnswer } from './conflict-acts.js';
 
@@ -59,8 +59,8 @@ const NOT_FOUND = 'Contradiction candidate not found';
 const NOT_DISMISSED = 'Dismissed contradiction candidate not found';
 
 /**
- * A candidate as listed. Its summaries are the two records' text, KNOWLEDGE content, so they are shown only to a token that may read
- * knowledge in the candidate's space (M5): the queue itself is read at `dataQuality`.
+ * A candidate as listed. Its summaries and the `fields` it names (the two records' values) are KNOWLEDGE content, so they are shown only to a
+ * token that may read knowledge in the candidate's space (M5): the queue itself is read at `dataQuality`.
  */
 function toRecord(c: ContradictionCandidateDoc, showContent: boolean) {
   return {
@@ -73,8 +73,9 @@ function toRecord(c: ContradictionCandidateDoc, showContent: boolean) {
     ...(showContent ? { bSummary: c.bSummary } : {}),
     basis: c.basis,
     confidence: c.confidence,
-    // Present only for a structured verdict — this is what lets the UI name the disagreement instead of just asserting one.
-    ...(c.fields ? { fields: c.fields } : {}),
+    // Present only for a structured verdict — this is what lets the UI name the disagreement instead of just asserting one. The values are
+    // the two records' own, KNOWLEDGE content, shown with the summaries (M5).
+    ...(showContent && c.fields ? { fields: c.fields } : {}),
     // A confident verdict on the first page of a long record reads exactly like a confident verdict on the record, so the reviewer is
     // told which one they are looking at.
     ...(c.truncated ? { truncated: true } : {}),
@@ -136,11 +137,10 @@ export async function listContradictionsAct(caller: ReviewCaller, params: ListCo
     ceiling: REVIEW_LIST_CEILING,
   });
   if (!page.ok) return { status: HTTP.BAD_REQUEST, body: { error: page.error } };
-  const reads = new Map<string, boolean>();
-  const mayRead = (spaceId: string) => reads.get(spaceId) ?? reads.set(spaceId, mayReadArea(caller.rights, spaceId, 'knowledge')).get(spaceId)!;
+  const mayRead = mayReadAreaOf(caller, 'knowledge');
   // `nliConfigured` rides along because the client has to explain an EMPTY list, and it cannot tell "nothing disagrees" from "the judge
   // never ran" without knowing this. It is NOT "is detection running": the structured pass runs with no model at all.
-  return { status: HTTP.OK, body: { contradictions: page.rows.map(c => toRecord(c, mayRead(c.spaceId))), ...page.fields, nliConfigured: nliConfigured() } };
+  return { status: HTTP.OK, body: { contradictions: page.rows.map(c => toRecord(c, mayRead(c.spaceId))), ...withSkipCap(page.fields), nliConfigured: nliConfigured() } };
 }
 
 /** The parameters of dismiss and reopen: the candidate's id. */
@@ -168,30 +168,36 @@ export async function dismissContradictionAct(caller: ReviewCaller, params: z.in
   const parsed = ContradictionIdParams.safeParse(params);
   if (!parsed.success) return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
   const { id } = parsed.data;
-  const found = await findWhereTokenMay<ContradictionCandidateDoc>(caller.rights, 'dataQuality', 'write', 'contradictionCandidates', id);
-  if (!found) return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
-  const { doc, spaceId } = found;
-  const coll = collectionFor(spaceId);
-  const dismissedContentHash = await pairContentHash(spaceId, doc.type, doc.aId, doc.bId);
-  const released = await coll.findOneAndUpdate(
-    asFilter<ContradictionCandidateDoc>({ _id: id, status: { $ne: 'resolved' }, ...releasableBy(caller.rights, spaceId) }),
-    // A dismiss releases a resolve's claim (L3): the pair is judged no disagreement, so no choice about it stands, and what the claim
-    // recorded it wrote is undone.
-    asUpdate<ContradictionCandidateDoc>({ $set: { status: 'dismissed', dismissedContentHash, updatedAt: new Date().toISOString() }, $unset: { resolving: '' } }),
-    { returnDocument: 'before' },
-  ) as ContradictionCandidateDoc | null;
-  if (!released) {
-    const now = await coll.findOne(asFilter<ContradictionCandidateDoc>({ _id: id }), { projection: { status: 1, resolution: 1 } });
-    if (now?.status === 'resolved') {
-      return { status: HTTP.CONFLICT, body: {
-        error: `this contradiction is already resolved (as '${now.resolution}'); a resolved finding cannot be dismissed`,
-        code: 'alreadyResolved', retryable: false, resolution: now.resolution,
-      } };
+  // Every space where the token writes the queue and the id is stored, as a reopen walks them (an id may live in two spaces, and a refusal in
+  // the first, a resolved candidate or a claim the token may not undo, must not hide a second where it may dismiss). A refusal is answered
+  // only once no space dismissed: `409` when a candidate it met was resolved, else `404`.
+  let resolved: { resolution?: string } | null = null;
+  for (const spaceId of spacesWhereTokenMay(caller.rights, 'dataQuality', 'write')) {
+    const coll = collectionFor(spaceId);
+    const doc = await coll.findOne(asFilter<ContradictionCandidateDoc>({ _id: id }));
+    if (!doc) continue;
+    const dismissedContentHash = await pairContentHash(spaceId, doc.type, doc.aId, doc.bId);
+    const released = await coll.findOneAndUpdate(
+      asFilter<ContradictionCandidateDoc>({ _id: id, status: { $ne: 'resolved' }, ...releasableBy(caller.rights, spaceId) }),
+      // A dismiss releases a resolve's claim (L3): the pair is judged no disagreement, so no choice about it stands, and what the claim
+      // recorded it wrote is undone.
+      asUpdate<ContradictionCandidateDoc>({ $set: { status: 'dismissed', dismissedContentHash, updatedAt: new Date().toISOString() }, $unset: { resolving: '' } }),
+      { returnDocument: 'before' },
+    ) as ContradictionCandidateDoc | null;
+    if (released) {
+      const notes = await releaseClaim(caller, spaceId, released);
+      return { status: HTTP.OK, body: { status: 'dismissed', ...(notes.length > 0 ? { notes } : {}) } };
     }
-    return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
+    const now = await coll.findOne(asFilter<ContradictionCandidateDoc>({ _id: id }), { projection: { status: 1, resolution: 1 } });
+    if (now?.status === 'resolved') resolved ??= { resolution: now.resolution };
   }
-  const notes = await releaseClaim(caller, spaceId, released);
-  return { status: HTTP.OK, body: { status: 'dismissed', ...(notes.length > 0 ? { notes } : {}) } };
+  if (resolved) {
+    return { status: HTTP.CONFLICT, body: {
+      error: `this contradiction is already resolved (as '${resolved.resolution}'); a resolved finding cannot be dismissed`,
+      code: 'alreadyResolved', retryable: false, resolution: resolved.resolution,
+    } };
+  }
+  return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
 }
 
 /**

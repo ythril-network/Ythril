@@ -11,7 +11,7 @@ import { col, asDoc } from '../db/mongo.js';
 import type { ConflictDoc } from '../config/types.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { sendCaughtFailure } from './send-failure.js';
-import { reviewCallerOf, sendReviewAnswer } from './review-door.js';
+import { reviewCallerOf, sendReviewAnswer, queryString } from './review-door.js';
 import {
   listConflictsAct, getConflictAct, resolveConflictAct, bulkResolveConflictsAct,
   listLinkViolationsAct, deleteLinkViolationAct, clearLinkViolationsAct,
@@ -26,7 +26,7 @@ const asNumber = (raw: unknown): unknown => (typeof raw === 'string' && /^\s*\d+
 conflictsRouter.get('/', globalRateLimit, requireAuth, async (req, res) => {
   try {
     sendReviewAnswer(res, await listConflictsAct(reviewCallerOf(req), {
-      spaceId: typeof req.query['spaceId'] === 'string' ? req.query['spaceId'] : undefined, limit: req.query['limit'],
+      spaceId: queryString(req.query['spaceId']), limit: req.query['limit'],
     }));
   } catch (err) {
     sendCaughtFailure(res, `GET /api/conflicts`, err);

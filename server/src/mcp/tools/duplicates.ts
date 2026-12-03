@@ -18,12 +18,12 @@
  *
  * The duplicates scan (`POST /api/duplicates/scan`) has no tool: it waits on decision D-95 (a scan can automerge entities without knowledge write).
  */
-import type { ToolHandler, ToolContext, ToolResult } from './types.js';
+import type { ToolHandler, ToolContext, ToolResult, ToolSchemas } from './types.js';
 import {
   listDuplicatesAct, mergeDuplicateAct, dismissDuplicateAct, reopenDuplicateAct, ListDuplicatesParams, DuplicateIdParams,
 } from '../../review/duplicate-acts.js';
 import { REVIEW_LIST_DEFAULT_LIMIT, REVIEW_LIST_MAX_LIMIT, REVIEW_LIST_MAX_SKIP } from '../../review/review-answer.js';
-import { reviewCallerOf, reviewResultOf, parameterOf } from './review-tool.js';
+import { callerOfToolCall, reviewResultOf, parameterOf, spaceParameterOf } from './review-tool.js';
 
 const ID_PARAMETER = parameterOf(DuplicateIdParams, 'id',
   'The candidate pair\'s id: the `id` of a `list_duplicates` row.');
@@ -41,15 +41,16 @@ export const list_duplicatesTool: ToolHandler = {
     + 'one space you name. Each row is `{ id, spaceId, type, aId, aSummary, bId, bSummary, score, status, resolution?, negationAsymmetry?, contradiction?, detectedAt, '
     + 'updatedAt }`: `type` says what the pair is (`entity` pairs can be merged), `score` how alike the two are, `negationAsymmetry` appears when exactly one side '
     + 'carries a negation the other lacks (a reason to read the pair, never a verdict), and `contradiction` says whether the contradiction queue has judged the same pair '
-    + '(`checked: false` with a reason when nobody has: not the same as "checked, no disagreement"). `status` selects `open` (the default), `dismissed` or `all`. '
+    + '(`checked: false` with a reason when nobody has: not the same as "checked, no disagreement"). `aSummary`, `bSummary` and `negationAsymmetry` are the records\' text and a cue read off it: they are shown only where you may read knowledge in the pair\'s space. `status` selects `open` (the default), `dismissed` or `all`. '
     + 'Highest score first. The page is `limit` rows (100 by default, 500 at most; more is refused) from `skip`, and the answer carries `total`, `truncated` and, '
-    + 'when more remain, `nextSkip`. A named `space` you may not read the queue of is refused (403).',
+    + 'when more remain, `nextSkip`; a list longer than the skip cap says `capped: true` at its last reachable page and has no `nextSkip` (narrow with `space` or `status` to see the rest). '
+    + 'A named `space` you may not read the queue of is refused (403).',
   mutating: false,
-  inputSchema: () => ({
+  inputSchema: (s: ToolSchemas) => ({
     type: 'object',
     properties: {
       status: { type: 'string', description: 'Which pairs: `open` (the default), `dismissed` or `all`.' },
-      space: parameterOf(ListDuplicatesParams, 'space', 'Only the pairs of this space. Omit it to list every space you may read the duplicate queue of.'),
+      space: spaceParameterOf(s, 'Only the pairs of this space. Omit it to list every space you may read the duplicate queue of.'),
       limit: parameterOf(ListDuplicatesParams, 'limit', `Rows to return, 1 to ${REVIEW_LIST_MAX_LIMIT} (${REVIEW_LIST_DEFAULT_LIMIT} by default; more is refused, not served smaller).`),
       skip: parameterOf(ListDuplicatesParams, 'skip', `Rows to skip before the page, 0 to ${REVIEW_LIST_MAX_SKIP}, highest score first: how you reach past the first page when \`total\` says there are more.`),
     },
@@ -57,7 +58,7 @@ export const list_duplicatesTool: ToolHandler = {
     additionalProperties: false,
   }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    return reviewResultOf(await listDuplicatesAct(reviewCallerOf(ctx), {
+    return reviewResultOf(await listDuplicatesAct(callerOfToolCall(ctx), {
       status: ctx.args['status'], space: ctx.args['space'] as string | undefined, limit: ctx.args['limit'], skip: ctx.args['skip'],
     }));
   },
@@ -73,7 +74,7 @@ export const merge_duplicateTool: ToolHandler = {
   mutating: true,
   inputSchema: idOnly,
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    return reviewResultOf(await mergeDuplicateAct(reviewCallerOf(ctx), { id: ctx.args['id'] as string }));
+    return reviewResultOf(await mergeDuplicateAct(callerOfToolCall(ctx), { id: ctx.args['id'] as string }));
   },
 };
 
@@ -85,7 +86,7 @@ export const dismiss_duplicateTool: ToolHandler = {
   mutating: true,
   inputSchema: idOnly,
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    return reviewResultOf(await dismissDuplicateAct(reviewCallerOf(ctx), { id: ctx.args['id'] as string }));
+    return reviewResultOf(await dismissDuplicateAct(callerOfToolCall(ctx), { id: ctx.args['id'] as string }));
   },
 };
 
@@ -96,6 +97,6 @@ export const reopen_duplicateTool: ToolHandler = {
   mutating: true,
   inputSchema: idOnly,
   async handle(ctx: ToolContext): Promise<ToolResult> {
-    return reviewResultOf(await reopenDuplicateAct(reviewCallerOf(ctx), { id: ctx.args['id'] as string }));
+    return reviewResultOf(await reopenDuplicateAct(callerOfToolCall(ctx), { id: ctx.args['id'] as string }));
   },
 };

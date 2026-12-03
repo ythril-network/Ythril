@@ -9,7 +9,8 @@
  * and a body, and each door only translates. Store failures are THROWN, never caught here: REST answers them through its failure sender
  * and MCP through its own, each the one place its door says a store failure.
  */
-import type { TokenRights } from '../config/rights-shape.js';
+import type { TokenRights, SpaceArea } from '../config/rights-shape.js';
+import { mayReadArea } from '../auth/reachable-spaces.js';
 
 /** Who acts: the token's rights, and its id and label, which a write carries to its webhooks and a resolve to `resolvedBy`. */
 export interface ReviewCaller {
@@ -45,6 +46,28 @@ export const REVIEW_LIST_DEFAULT_LIMIT = 100;
 export const REVIEW_LIST_MAX_LIMIT = 500;
 export const REVIEW_LIST_MAX_SKIP = 10_000;
 export const REVIEW_LIST_CEILING = 5_000;
+
+/**
+ * Whether the caller may read `area` in a space, asked once per space for a whole list. A list shows another area's content (a pair's text,
+ * a record's values, a file's metadata) only to a token that may read that area there (M5); every list asks through this, so the one
+ * rule has one spelling and no list shows content of an area it forgot to ask.
+ */
+export function mayReadAreaOf(caller: ReviewCaller, area: SpaceArea):(spaceId: string) => boolean {
+  const asked = new Map<string, boolean>();
+  return (spaceId) => asked.get(spaceId) ?? asked.set(spaceId, mayReadArea(caller.rights, spaceId, area)).get(spaceId)!;
+}
+
+/**
+ * A list page's fields with the skip cap applied to the position they continue at: a `nextSkip` past {@link REVIEW_LIST_MAX_SKIP} is a
+ * position the list refuses (`400`), so it is not sent. The page says `capped: true` instead (`truncated` stays true), and a reader that
+ * follows `nextSkip` until none ends there rather than on a refusal. A page whose `nextSkip` is in range is returned as it was.
+ */
+export function withSkipCap(fields: Record<string, unknown>): Record<string, unknown> {
+  const next = fields['nextSkip'];
+  if (typeof next !== 'number' || next <= REVIEW_LIST_MAX_SKIP) return fields;
+  const { nextSkip: _past, ...rest } = fields;
+  return { ...rest, capped: true };
+}
 
 /** The token's identity as a write carries it to webhooks (`tokenId`, `tokenLabel`): the caller's, never the request's. */
 export const writerOf = (caller: ReviewCaller): { tokenId?: string; tokenLabel?: string } => ({ tokenId: caller.tokenId, tokenLabel: caller.tokenLabel });
