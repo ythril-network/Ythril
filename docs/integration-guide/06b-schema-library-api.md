@@ -248,7 +248,7 @@ Injects a `$ref` into the target space's `typeSchemas` for every library entry i
 
 An apply that changes a type's usual unit is asked what `PUT /api/spaces/:id/schema` asks ([changing a usual unit](06g-languages-and-quantities.md#changing-a-usual-unit)): a unit of another kind is a `400` `usual_unit_not_comparable`, the rewrite is priced as the Convert act is (`429` past the allowance), and the answer carries `convert.unitStamps`.
 
-An entry's type relations (`subTypeOf`, `equivalentTo`, `disjointWith`, [Type relations](06a-schema-api.md#type-relations-subtypeof-equivalentto-disjointwith))
+An entry's type relations (`subTypeOf`, `equivalentTo`, `disjointWith`, [Type Relations](06i-type-relations.md))
 name types the way a space names them, so one group's `Cat` may be a subtype of another group's `Animal`. An entry is saved without
 judging its targets; the apply judges them on the space. Applying `pets` (`Cat subTypeOf Animal`) to a space with no `Animal` answers
 `422` naming `Cat`, `Animal` and the group that supplies it: `library group "zoo" supplies "Animal"; apply it first`. A single `$ref` PUT
