@@ -201,7 +201,8 @@ export function productionRetryPollDeps(): RetryPollDeps {
  *
  * **What bounds a tick.** The job's tick runs inside the housekeeping bound, so every database operation here ends at
  * `housekeepingOpMs()`. A delivery is not a database operation and carries its own timeout (`DELIVERY_TIMEOUT_MS`, an abort
- * signal on the request). The one wait with no signal is the DNS lookup inside `ssrfSafeFetch`, which is its own ticket.
+ * signal on the request), and `ssrfSafeFetch` hands the same signal to the DNS lookup before each hop (`boundedLookup`, Q-366), so a
+ * resolver that never answers ends the delivery at that timeout too.
  *
  * One job failing (a database error after its row was removed, an unexpected throw in delivery) is said and the others of the
  * tick go on; a failure before any job is read (the queue itself) is the interval job's: `Webhook retry poll failed: …`.
