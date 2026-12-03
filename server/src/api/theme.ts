@@ -11,8 +11,9 @@ themeRouter.use(globalRateLimit);
  * Public endpoint — no auth required.
  * Returns the optional external CSS theme URL so the SPA can inject it before login,
  * plus the operator-approved embed origins so the SPA knows which cross-origin hosts
- * may push `ythril:theme` postMessages. The list is empty unless explicitly opted into
- * (see `embedding.allowedOrigins`), in which case only same-origin theming is honoured.
+ * may push `ythril:theme` and `ythril:help` postMessages (the theme and the help default).
+ * The list is empty unless explicitly opted into (see `embed.allowedOrigins`); while it is
+ * empty only the instance's own origin may theme it or set its help default.
  */
 themeRouter.get('/', (_req, res) => {
   if (isFirstRun()) {

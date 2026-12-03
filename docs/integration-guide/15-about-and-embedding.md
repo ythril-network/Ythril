@@ -245,7 +245,7 @@ texture over text costs legibility and every layer is another composite.
 
 ### Enabling cross-origin embedding (opt-in)
 
-By default Ythril may only be framed and themed by its own origin. There are two ways to list a **different** origin, and they enforce the same rule.
+By default Ythril may only be framed, themed and have its help default set by its own origin. There are two ways to list a **different** origin, and they enforce the same rule.
 
 #### From the admin UI — Settings → Embedding
 

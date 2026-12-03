@@ -3,15 +3,16 @@
  *
  * Cross-origin embedding is OFF by default. An operator opts in by listing exact
  * origins under `embed.allowedOrigins` in config.json, which grants those
- * origins two rights together:
+ * origins three rights together:
  *
- *   1. permission to frame Ythril  (CSP `frame-ancestors`), and
- *   2. permission to push runtime theme tokens (`ythril:theme` postMessage).
+ *   1. permission to frame Ythril  (CSP `frame-ancestors`),
+ *   2. permission to push runtime theme tokens (`ythril:theme` postMessage), and
+ *   3. permission to set whether help explanations start open (`ythril:help` postMessage).
  *
- * Both are deliberately gated behind the SAME list: an origin you trust to render
- * Ythril inside its chrome is exactly the origin you trust to restyle it. Framing is
- * a clickjacking primitive and theming can be used to spoof UI, so the integrator is
- * accepting responsibility for every origin they add here.
+ * All three are deliberately gated behind the SAME list: an origin you trust to render
+ * Ythril inside its chrome is exactly the origin you trust to restyle it and to open its
+ * help. Framing is a clickjacking primitive and theming can be used to spoof UI, so the
+ * integrator is accepting responsibility for every origin they add here.
  *
  * Validation is strict and fail-closed — an entry that is not an exact, scheme-
  * qualified, path-less origin is dropped with a warning rather than being coerced:
