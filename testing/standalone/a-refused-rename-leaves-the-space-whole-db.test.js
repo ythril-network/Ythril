@@ -24,6 +24,11 @@
  * And when the move back is itself refused, the answer names the collection that stays under the new name and says to repeat
  * the rename, which then completes.
  *
+ * ## Its time alone
+ *
+ * Alone it takes 26 s (measured 2026-12-03). In a database job it runs beside the other files of its shard on one Mongo, and a
+ * recorded run reads more than that: the time of the crowd, not of this file.
+ *
  * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then
  *      node --test testing/standalone/a-refused-rename-leaves-the-space-whole-db.test.js
  * (requires a prior `npm run build` in server/)
