@@ -61,7 +61,7 @@ import {
   parseTypeSchema, withTypeSchemas,
   DeleteSpaceBody, RenameSpaceBody, ReorderSpacesBody, PutSchemaBody,
 } from '../spaces/body-schemas.js';
-import { reservedEdgeNames } from '../spaces/schema-validation.js';
+import { reservedEdgeNames } from '../spaces/reserved-edge-names.js';
 import { requireSettingsFields, singleTypeEditBody } from '../auth/require-settings-fields.js';
 import { termClashRefusalOfOwnTypeEdit, carriesRefusalOfOwnTypeEdit } from '../spaces/meta-update.js';
 import { writeSpaceMeta } from '../spaces/space-meta-write-act.js';

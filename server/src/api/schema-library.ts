@@ -45,7 +45,7 @@ import {
   InlineTypeSchemaZ, LIBRARY_SCHEMA_KEYS, libraryDeletePathProblem, parseInlineDefinition, withTypeSchemas, typeSchemasRefusal,
   type ParsedLibraryEntry,
 } from '../spaces/body-schemas.js';
-import { reservedEdgeNames } from '../spaces/schema-validation.js';
+import { reservedEdgeNames } from '../spaces/reserved-edge-names.js';
 import { TYPE_NAME_MAX } from '@ythril-network/schema/internal';
 import type { SchemaCatalog, KnowledgeType } from '../config/types.js';
 import { KNOWLEDGE_TYPES } from '../config/types.js';
@@ -463,6 +463,9 @@ schemaLibraryRouter.post('/export-space', globalRateLimit, requireAdminMfa, (req
 //  for every library entry that belongs to the specified group.
 //  Existing type definitions for matching names are overwritten.
 
+/** The status a schema the save doors refuse is answered with (a `$ref` or a label declaration, `typeSchemasRefusal`), as at every other door. */
+const SCHEMA_REFUSED_STATUS = 422;
+
 export const ApplyGroupBodyZ = z.object({
   spaceId: z.string().min(1).max(200),
   /** Q-748: rename the RDF terms of the space on purpose (the apply is refused 409 `rdf_term_rename` without it). */
@@ -513,7 +516,7 @@ schemaLibraryRouter.post('/groups/:group/apply', globalRateLimit, requireAdminMf
   // Q-765 (P9): the refusal every save door asks, on the space's map with the group's references in it. The references resolve by
   // construction; an entry's `inverseOf` naming a label the space already has would not, and is refused before anything is priced.
   const declared = typeSchemasRefusal(typeSchemas, { reserved: reservedEdgeNames(), before: existingMeta.typeSchemas });
-  if (declared) { res.status(422).json({ error: declared.message }); return; }
+  if (declared) { res.status(SCHEMA_REFUSED_STATUS).json({ error: declared.message }); return; }
   // Q-1002 (review of E1, F6): a usual unit that changes through the references is asked what `PUT /schema` asks: the refusal, the price, the count.
   const unitAnswer = await unitCheckOfOwnTypeEdit(res, space, applied, req); if (!unitAnswer) return;
 

@@ -16,7 +16,7 @@
  */
 import { labelReadings, type LabelReadings } from '@ythril-network/schema/internal';
 import { LruMap } from '../util/lru-map.js';
-import { reservedEdgeNames } from './schema-validation.js';
+import { reservedEdgeNames } from './reserved-edge-names.js';
 import type { MetaForWrite } from './schema-stamp.js';
 
 /** Schema versions whose readings are kept, least recently read dropped first: the bound the space-shape cache keeps (`space-shape.ts`). */

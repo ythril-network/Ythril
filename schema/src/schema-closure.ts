@@ -140,7 +140,7 @@ export function labelDeclarationIssues(
     }
   }
   for (const [inv, labels] of claimants) {
-    if (labels.length < 2) continue;
+    if (labels.length <= 1) continue;
     const all = labels.map(q).join(' and ');
     for (const label of labels) {
       issues.push({ label, field: 'inverseOf', reason: 'claimed-twice',

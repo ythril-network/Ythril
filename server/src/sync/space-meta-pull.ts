@@ -30,7 +30,7 @@ import type { NetworkConfig, NetworkMember } from '../config/types.js';
 import { getConfig } from '../config/loader.js';
 import { readPeerMeta, withoutBrokenLibraryRefs } from '../spaces/body-schemas.js';
 import { storeNetworkLayer } from '../spaces/effective-meta.js';
-import { reservedEdgeNames } from '../spaces/schema-validation.js';
+import { reservedEdgeNames } from '../spaces/reserved-edge-names.js';
 import { log, peerList, peerText } from '../util/log.js';
 import { boundedJson } from '../util/bounded-read.js';
 import { isDirectionalNetwork, isUpstreamPeer } from '../networks/network-spaces.js';

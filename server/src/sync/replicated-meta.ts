@@ -35,7 +35,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { SpaceMeta } from '../config/types.js';
 import { readPeerMeta, readStoredMeta, stripServerOwnedMeta } from '../spaces/body-schemas.js';
-import { reservedEdgeNames } from '../spaces/schema-validation.js';
+import { reservedEdgeNames } from '../spaces/reserved-edge-names.js';
 import { eachTypeDefinition, mergeMetaFields, mergeTypeDefinition, PER_TYPE_META_FIELD } from '../spaces/meta-fields.js';
 import { isPlainObject, ownValue } from '../util/plain-object.js';
 import { settleRdf } from '../spaces/rdf-settle.js';
