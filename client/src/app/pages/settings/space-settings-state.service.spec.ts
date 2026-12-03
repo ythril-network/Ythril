@@ -124,6 +124,35 @@ describe('an edge label\'s ends and cardinality survive being opened', () => {
   });
 });
 
+describe('an edge label\'s inverse name, symmetry and transitivity survive being opened and saved', () => {
+  /*
+   * Q-765: `inverseOf`, `symmetric` and `transitive` are declared through the API and have no control in the editor yet. The serialiser
+   * rebuilds a type from scratch, so a field the state does not hold is DELETED by the next save of any type: an operator who edits one
+   * description would erase `owns`' inverse, and every traversal and write reading `ownedBy` would stop finding it. Both directions,
+   * against one fixture, as the edge-ends case above; `false` is a statement and survives as one.
+   */
+  const declared = space({
+    id: 'work',
+    meta: { typeSchemas: { edge: {
+      owns: { inverseOf: 'ownedBy', transitive: false, description: 'who owns what' },
+      knows: { symmetric: true, transitive: true },
+      plain: {},
+    } } },
+  } as Partial<Space>);
+
+  it('loads the three and writes them back after another field of the type is edited', () => {
+    const c = make();
+    c.openSettings(declared);
+    c.typeState('edge', 'owns').description = 'who owns what, edited';
+    const out = c.buildMeta().typeSchemas!.edge! as Record<string, Record<string, unknown>>;
+    expect(out['owns']).toEqual({ inverseOf: 'ownedBy', transitive: false, description: 'who owns what, edited' });
+    expect(out['knows']).toEqual({ symmetric: true, transitive: true });
+    expect(out['plain']).not.toHaveProperty('inverseOf');
+    expect(out['plain']).not.toHaveProperty('symmetric');
+    expect(out['plain']).not.toHaveProperty('transitive');
+  });
+});
+
 describe('SpaceSettingsState — openSettings populates every tab', () => {
   const rich = space({
     id: 'work', label: 'Work', maxGiB: 7, recordTtlDays: 90,
