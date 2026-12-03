@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripComments } from './_strip-comments.mjs';
 import { bodyOf } from './_structural-window.mjs';
+import { escapeRegExp } from '../../scripts/_shared/escape-regexp.mjs';
 
 const read = (p) => stripComments(readFileSync(p, 'utf8'));
 
@@ -25,14 +26,12 @@ const READS = [
   ['server/src/brain/traverse-graph.ts', 'traverseGraph', 'hopBudget + 1'],
 ];
 
-const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 describe('a walk hop reads its edges in one batch', () => {
   for (const [file, fn, bound] of READS) {
     it(`${fn} asks for its whole bound in the first batch`, () => {
       const body = bodyOf(read(file), fn);
-      assert.match(body, new RegExp(`\\.limit\\(${escaped(bound)}\\)`), `${fn} no longer bounds its edge read by ${bound}`);
-      assert.match(body, new RegExp(`batchSize(?:\\(|:\\s*)${escaped(bound)}\\b`),
+      assert.match(body, new RegExp(`\\.limit\\(${escapeRegExp(bound)}\\)`), `${fn} no longer bounds its edge read by ${bound}`);
+      assert.match(body, new RegExp(`batchSize(?:\\(|:\\s*)${escapeRegExp(bound)}\\b`),
         `${fn} reads up to ${bound} edges but leaves the first batch at the driver's 101 rows, so a larger hop pays a getMore`);
     });
   }
