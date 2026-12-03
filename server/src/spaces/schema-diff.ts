@@ -51,6 +51,9 @@ export const SCHEMA_DIFF_CLASSES: Readonly<Record<string, Readonly<Record<string
     whenDuePasses: 'lifecycle', endpoints: 'nested', functional: 'structural', rules: 'nested',
     // Q-748: the type's RDF address; changing it renames the term in every export, so it is shown as a change of shape.
     iri: 'structural',
+    // Q-765: how an edge label reads from its other end (an inverse name, the same from both ends, a chain read through); a change moves what a
+    // traversal or a write under the other name finds, so it is shown as a change of shape.
+    inverseOf: 'structural', symmetric: 'structural', transitive: 'structural',
     // Q-1009: the type's earlier names. History, not shape: the rename it records is named in `renames`, and the type added and removed are structural.
     renamedFrom: 'wording',
   },
