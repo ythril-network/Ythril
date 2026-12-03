@@ -368,16 +368,36 @@ const defaultLookup: DnsLookup = async (hostname) => {
 };
 
 /**
+ * Resolve `hostname` with `lookup`, settling no later than `signal` aborts, whatever the resolver does (Q-366).
+ *
+ * `dns.lookup` takes no signal and cannot be cancelled, so a resolver that never answers held every caller past its own deadline: a
+ * webhook delivery past its timeout, and the retry poll's every queued retry behind it. Racing the lookup against the signal ends the
+ * wait at the caller's deadline with the signal's own reason (the `AbortError` the fetch would give), so the caller records a timeout,
+ * not an SSRF refusal. An already aborted signal rejects before the resolver is asked. The resolver's promise is left to settle in the
+ * background, and the abort listener is removed as soon as the lookup settles. No signal: the lookup as it is.
+ */
+export function boundedLookup(lookup: DnsLookup, hostname: string, signal?: AbortSignal | null): Promise<LookupAddress[]> {
+  if (!signal) return lookup(hostname);
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<LookupAddress[]>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    lookup(hostname).then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
+/**
  * Assert that a URL is safe to fetch, resolving DNS and validating every
  * resolved address against the block ranges. Throws `SsrfBlockedError` when the
  * URL is unsafe or resolves to a blocked address.
  *
  * @param opts.lookup  Injectable DNS resolver (for testing / custom resolvers).
+ * @param opts.signal  The caller's deadline: the lookup ends when it aborts, rejecting with its reason ({@link boundedLookup}).
  * @returns the parsed URL and the resolved addresses (empty for IP literals).
  */
 export async function assertUrlSafeResolved(
   raw: string,
-  opts: { lookup?: DnsLookup; allowPrivate?: boolean } = {},
+  opts: { lookup?: DnsLookup; allowPrivate?: boolean; signal?: AbortSignal | null } = {},
 ): Promise<{ url: URL; addresses: string[] }> {
   const allowPrivate = opts.allowPrivate ?? false;
   if (!isPeerUrlSafe(raw, allowPrivate)) {
@@ -393,7 +413,7 @@ export async function assertUrlSafeResolved(
   if (isIpLiteral(host)) return { url, addresses: [host] };
 
   const lookup = opts.lookup ?? defaultLookup;
-  const results = await lookup(host);
+  const results = await boundedLookup(lookup, host, opts.signal);
   if (!results || results.length === 0) {
     throw refuse(`Blocked SSRF target (DNS returned no records): ${host}`,
       'the hostname did not resolve — this is a DNS failure, not a policy decision');
@@ -566,7 +586,8 @@ export async function ssrfSafeFetch(
   const safeInit = await normaliseBody(bodyFactory ? { ...init, body: undefined } as RequestInit : init as RequestInit);
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
-    const { addresses } = await assertUrlSafeResolved(current, { lookup: opts.lookup, allowPrivate: opts.allowPrivate });
+    // The request's own signal bounds each hop's lookup too, so a resolver that never answers ends at the caller's deadline (Q-366).
+    const { addresses } = await assertUrlSafeResolved(current, { lookup: opts.lookup, allowPrivate: opts.allowPrivate, signal: init.signal });
 
     // A fresh body for THIS hop, and the duplex undici asks of a stream — set here so no caller has to remember it.
     const hopInit: RequestInit = bodyFactory
