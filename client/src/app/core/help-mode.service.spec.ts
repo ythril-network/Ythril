@@ -7,7 +7,7 @@
  * a host value never writes the reader's key, `default` from the host clears the host value, and a value that is not exactly
  * `shown`, `hidden` or `default` changes nothing at all.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { HelpModeService, parseHelpState, type HelpState } from './help-mode.service';
 
@@ -167,11 +167,81 @@ describe('HelpModeService', () => {
     });
 
     it('never writes the reader\'s key', () => {
-      boot();
+      const svc = boot();
+      // The handler must have run, or an empty key proves nothing: each message moves the host value it carries.
       post('shown');
+      expect(svc.hostValue(), 'the message was handled').toBe('shown');
+      expect(svc.openByDefault()).toBe(true);
       post('hidden');
+      expect(svc.hostValue(), 'the message was handled').toBe('hidden');
       post('default');
+      expect(svc.hostValue(), 'the message was handled').toBeNull();
       expect(localStorage.getItem(PREF_KEY)).toBeNull();
+    });
+
+    it('a message that repeats the host value writes nothing to the tab\'s storage', () => {
+      const svc = boot();
+      post('shown');
+      expect(sessionStorage.getItem(HOST_KEY)).toBe('shown');
+      const set = vi.spyOn(Storage.prototype, 'setItem');
+      try {
+        post('shown');
+        post('shown');
+        expect(set, 'a host that repeats itself does not hammer the storage').not.toHaveBeenCalled();
+        post('hidden');
+        expect(svc.hostValue(), 'a different value still goes through').toBe('hidden');
+        expect(set).toHaveBeenCalledTimes(1);
+        expect(sessionStorage.getItem(HOST_KEY)).toBe('hidden');
+      } finally { set.mockRestore(); }
+    });
+  });
+
+  describe('a second tab of the same browser', () => {
+    // What the other tab did to the browser's storage, then the event the browser fires here.
+    const fromOtherTab = (key: string | null, newValue: string | null, storageArea: Storage = localStorage) => {
+      if (storageArea === localStorage) {
+        if (key === null) localStorage.clear();
+        else if (newValue === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, newValue);
+      }
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea }));
+    };
+
+    it('follows the reader\'s choice made in another tab, and its removal', () => {
+      const svc = boot();
+      expect(svc.openByDefault()).toBe(false);
+      fromOtherTab(PREF_KEY, 'shown');
+      expect(svc.preference()).toBe('shown');
+      expect(svc.openByDefault(), 'the toggles of this tab follow').toBe(true);
+      fromOtherTab(PREF_KEY, 'hidden');
+      expect(svc.preference()).toBe('hidden');
+      fromOtherTab(PREF_KEY, null);
+      expect(svc.preference(), 'Default in the other tab is Default here').toBeNull();
+    });
+
+    it('a cleared storage means no choice, and an unknown stored value is no choice', () => {
+      const svc = boot();
+      svc.setPreference('shown');
+      fromOtherTab(null, null);
+      expect(svc.preference()).toBeNull();
+      svc.setPreference('shown');
+      fromOtherTab(PREF_KEY, 'SHOWN');
+      expect(svc.preference()).toBeNull();
+    });
+
+    it('ignores another key, and a change in the tab\'s own session storage', () => {
+      const svc = boot();
+      svc.setPreference('hidden');
+      fromOtherTab('ythril.sidebar', 'shown');
+      fromOtherTab(PREF_KEY, 'shown', sessionStorage);
+      expect(svc.preference()).toBe('hidden');
+    });
+
+    it('stops listening when the service is destroyed', () => {
+      const svc = boot();
+      TestBed.resetTestingModule();
+      fromOtherTab(PREF_KEY, 'shown');
+      expect(svc.preference()).toBeNull();
     });
   });
 });
