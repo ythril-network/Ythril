@@ -46,6 +46,7 @@ import {
   type ParsedLibraryEntry,
 } from '../spaces/body-schemas.js';
 import { reservedEdgeNames } from '../spaces/reserved-edge-names.js';
+import { withReferences } from '../spaces/library-references.js';
 import { TYPE_NAME_MAX } from '@ythril-network/schema/internal';
 import type { SchemaCatalog, KnowledgeType } from '../config/types.js';
 import { KNOWLEDGE_TYPES } from '../config/types.js';
@@ -496,17 +497,8 @@ schemaLibraryRouter.post('/groups/:group/apply', globalRateLimit, requireAdminMf
 
   // Build updated typeSchemas by injecting $ref entries
   const existingMeta = space.meta ?? {};
-  const typeSchemas = { ...existingMeta.typeSchemas };
-
-  const applied: { knowledgeType: string; typeName: string; entryName: string }[] = [];
-
-  for (const entry of groupEntries) {
-    const kt = entry.knowledgeType;
-    const ktMap = { ...(typeSchemas[kt] ?? {}) };
-    ktMap[entry.typeName] = { $ref: `library:${entry.name}` };
-    typeSchemas[kt] = ktMap;
-    applied.push({ knowledgeType: kt, typeName: entry.typeName, entryName: entry.name });
-  }
+  const applied = groupEntries.map(entry => ({ knowledgeType: entry.knowledgeType, typeName: entry.typeName, entryName: entry.name }));
+  const typeSchemas = withReferences(existingMeta.typeSchemas, applied);
   // Room for the schema with the group's references in it (Q-981): one stored document and the storage quota, as every schema write asks.
   const room = await schemaRoomRefusal(existingMeta, { ...existingMeta, typeSchemas });
   if (room) { res.status(room.status).json(room.body); return; }
@@ -525,12 +517,8 @@ schemaLibraryRouter.post('/groups/:group/apply', globalRateLimit, requireAdminMf
   // Q-52: a networked space's schema is the network's to decide, as on PATCH — this answers 202 with the round.
   const voted = await voteOnSchemaEditIfNetworked(spaceId, typeSchemas, 'replace', req.authToken as WriteCaller);
   if (voted) { res.status(voted.status).json(voted.body); return; }
-  const updated = commitOwnMetaEdit(spaceId, base => {
-    const own = { ...base.typeSchemas };
-    for (const a of applied) own[a.knowledgeType as keyof typeof own] = { ...(own[a.knowledgeType as keyof typeof own] ?? {}), [a.typeName]: { $ref: `library:${a.entryName}` } };
-    // Parsed like every other write of a type schema: the map is the own definitions' types and `$ref`s to entries of the right kind.
-    return withTypeSchemas(base, own);
-  });
+  // Parsed like every other write of a type schema: the map is the own definitions' types and `$ref`s to entries of the right kind.
+  const updated = commitOwnMetaEdit(spaceId, base => withTypeSchemas(base, withReferences(base.typeSchemas, applied)));
 
   if (!updated) {
     sendLostSpace(req, res, spaceId);
