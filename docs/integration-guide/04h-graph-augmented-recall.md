@@ -24,6 +24,13 @@ do. Pass an object instead to walk the graph the way `POST /traverse` always cou
 | `edgeLabels` | no | every label | Follow only these. An empty array means no narrowing, not "match nothing" — the same reading `POST /traverse` takes |
 | `direction` | no | `both` | `outbound`, `inbound` or `both`. A bare number means `both`. **It narrows stored edges only** — see below |
 
+**A declared label is followed from both ends.** When the space schema gives a label an inverse name (`inverseOf`) or makes it
+`symmetric`, the walk reads the meaning, not the stored spelling: `{"depth": 1, "edgeLabels": ["ownedBy"], "direction": "outbound"}`
+on a matched pet reaches its owner where only `owner owns pet` is stored, at no extra read per hop. That edge answers under the name
+you asked: its `direction` in `_graph` is relative to `ownedBy`, and it carries `storedAs: {label, from, to}`, the row as stored. A
+symmetric edge, a walk with no `edgeLabels`, or one asking both names answers as stored. The same reading as `POST /traverse`
+([Graph API](04b-graph-api.md)).
+
 **Why this matters more than it sounds.** On any graph where a few nodes hold most of the edges — a person, a
 project, a recurring topic — one unnarrowed hop off such a node can reach so much that the match is left out as
 too large to walk whole. Narrowing is how you ask for the neighbourhood you meant, and get it whole.

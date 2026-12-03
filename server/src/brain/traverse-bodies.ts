@@ -74,7 +74,14 @@ export function shapeTraverseBodies(
     const doc = edgeDocs.get(e._id);
     if (!doc) return e; // a link-derived edge has no stored document
     const body = shaped(doc, 'edge');
-    return { ...body, _id: e._id, from: e.from, to: e.to, label: e.label } as unknown as TraverseEdge;
+    // The walk's envelope over the stored body: an edge answered under an inverse name (Q-766) keeps its asked ends, its stored form in
+    // `storedAs`, and the stored kinds swapped with its ends, so no field of the body still reads the stored direction.
+    if (!e.storedAs) return { ...body, _id: e._id, from: e.from, to: e.to, label: e.label } as unknown as TraverseEdge;
+    const { fromKind, toKind, ...rest } = body;
+    return {
+      ...rest, ...(toKind !== undefined ? { fromKind: toKind } : {}), ...(fromKind !== undefined ? { toKind: fromKind } : {}),
+      _id: e._id, from: e.from, to: e.to, label: e.label, storedAs: e.storedAs,
+    } as unknown as TraverseEdge;
   });
   return { ...result, nodes, edges };
 }

@@ -40,11 +40,13 @@
  *
  * ## And declared labels (Q-766)
  *
- * Both spaces declare `next` with the inverse name `prev` and `chord` symmetric, and the graph holds rows stored under `prev` (written
- * before the declaration). The matrix walks them under the inverse name, the symmetric label and both together, on both index layouts: a
- * walk resolves its narrowing once, reads one `$or` of at most two index-led branches, and hands each row its share answered under the
- * asked name. The floor holds that the declared rows really answered an edge under its inverse name and read a symmetric edge backwards.
- * Seen red on the code before Q-766: `the declared rows never answered an edge under its inverse name`.
+ * Two more spaces, one per index layout, hold the same graph and declare `next` with the inverse name `prev` and `chord` symmetric; the
+ * graph holds rows stored under `prev` (written before the declaration). The matrix walks them under the inverse name, the symmetric label
+ * and both together: a walk resolves its narrowing once, reads one `$or` of at most two index-led branches, and hands each row its share
+ * answered under the asked name. Two branches with different label sets are NOT read in `$or` order (Mongo sorts the branches of its
+ * canonical query), so there only the sorted walk is the reference and the window is held to it. The floor holds that the declared rows
+ * really answered an edge under its inverse name and read a symmetric edge backwards. Seen red on the code before Q-766: `the declared
+ * rows never answered an edge under its inverse name`.
  *
  * Seen red: with `edgeReadOrder` reduced to key order alone (the record-id tie removed), windows differed from
  * the reference on every both-way case (`ent-040 walked in a window of 3 is not its own walk`); with the
@@ -82,6 +84,12 @@ const SPACE = 'walk';
 const ALT = 'walkalt';
 /** What both spaces declare (Q-766): an inverse name, and a symmetric label. */
 const DECLARED_META = Object.freeze({ typeSchemas: { edge: { next: { inverseOf: 'prev' }, chord: { symmetric: true } } } });
+/** The same graph in two spaces that declare `DECLARED_META`, one per index layout, so the undeclared spaces keep their rows as they were. */
+const DECL = 'walkdecl';
+const DECL_ALT = 'walkdeclalt';
+/** Each space's layout: the `{to}` index it is built with, and whether its unsorted reads are held to the stated order. */
+const LAYOUTS = [[SPACE, { to: 1 }], [ALT, { to: 1, from: -1 }], [DECL, { to: 1 }], [DECL_ALT, { to: 1, from: -1 }]];
+const OTHER_INDEX = new Set([ALT, DECL_ALT]);
 let mongo, seedWalk, rowsMod, inStep, bounds, frontierMod, projectionMod, frontierLinks, adjacency;
 
 /** A seeded generator, so the graph is the same graph on every run and every machine. */
@@ -206,11 +214,15 @@ const SEEDS = [
 ];
 const seedsIn = (spaceId) => SEEDS.map(_id => ({ _id, spaceId }));
 
-/** The narrowings that read a declaration (Q-766): the inverse name, the symmetric label, and both with plain labels. */
+/**
+ * The narrowings walked in the declaring spaces (Q-766): the inverse name, the symmetric label, both with plain labels, and a one-way walk
+ * with no labels (which reads the symmetric label backwards too).
+ */
 const DECLARED_NARROWINGS = [
   { edgeLabels: ['prev'], direction: 'outbound' },
   { edgeLabels: ['chord'], direction: 'inbound' },
   { edgeLabels: ['prev', 'chord', 'next', 'a'] },
+  { direction: 'outbound' },
 ];
 const NARROWINGS = [
   undefined,
@@ -220,7 +232,6 @@ const NARROWINGS = [
   { includeChrono: true, includeMemories: true, includeFiles: true },
   { includeMemories: false },
   { includeChrono: true, includeFiles: true, direction: 'outbound', edgeLabels: ['rel', 'next', 'chrono.entityIds', 'file.entityIds'] },
-  ...DECLARED_NARROWINGS,
 ];
 const DEPTHS = [1, 2, 5];
 const WINDOWS = [1, 3, 16];
@@ -278,8 +289,10 @@ describe('a window of rows walked in step is each row\'s own walk', { skip }, ()
     fs.writeFileSync(CONFIG_PATH, JSON.stringify({
       instanceId: 'row-walk-test', instanceLabel: 'test', tokens: [], networks: [],
       spaces: [
-        { id: SPACE, label: 'Walk', builtIn: true, folders: [], completeLinkage: true, meta: structuredClone(DECLARED_META) },
-        { id: ALT, label: 'Walk, other index', builtIn: true, folders: [], completeLinkage: true, meta: structuredClone(DECLARED_META) },
+        { id: SPACE, label: 'Walk', builtIn: true, folders: [], completeLinkage: true },
+        { id: ALT, label: 'Walk, other index', builtIn: true, folders: [], completeLinkage: true },
+        { id: DECL, label: 'Walk, declared', builtIn: true, folders: [], completeLinkage: true, meta: structuredClone(DECLARED_META) },
+        { id: DECL_ALT, label: 'Walk, declared, other index', builtIn: true, folders: [], completeLinkage: true, meta: structuredClone(DECLARED_META) },
       ],
     }, null, 2), { mode: 0o600 });
     (await import('../../server/dist/config/loader.js')).loadConfig();
@@ -294,14 +307,14 @@ describe('a window of rows walked in step is each row\'s own walk', { skip }, ()
 
     // The indexes the walk reads through, as `initSpace` builds them — the ORDER a read returns is theirs.
     const db = mongo.getDb();
-    for (const [space, to] of [[SPACE, { to: 1 }], [ALT, { to: 1, from: -1 }]]) {
+    for (const [space, to] of LAYOUTS) {
       await db.collection(`${space}_edges`).createIndex({ from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 }, { unique: true });
       await db.collection(`${space}_edges`).createIndex(to);
       for (const ix of adjacency.LINK_INDEXES) await db.collection(`${space}_links`).createIndex(ix.keys, ix.unique ? { unique: true } : {});
     }
 
     const g = buildGraph();
-    for (const space of [SPACE, ALT]) {
+    for (const [space] of LAYOUTS) {
       for (const [name, docs] of Object.entries({ entities: g.entities, facts: g.facts, chrono: g.chrono, files: g.files, edges: g.edges, links: g.links })) {
         await mongo.col(`${space}_${name}`).insertMany(shuffle(docs.map(d => ({ ...d, spaceId: space }))));
       }
@@ -323,12 +336,26 @@ describe('a window of rows walked in step is each row\'s own walk', { skip }, ()
   });
 
   /** Every raw walk, both ways, and every reason the reference gave — the floor under the matrix. */
-  const seen = { walks: 0, windows: 0, reasons: new Map(), altReordered: 0, answeredInverse: 0, symmetricBackwards: 0 };
+  const seen = {
+    walks: 0, windows: 0, reasons: new Map(), altReordered: 0, answeredInverse: 0, symmetricBackwards: 0, twoLabelSetReads: 0,
+  };
 
   /**
-   * Walk every seed of `space` alone (the reference), with the reads as shipped, and in every window. In the
-   * production-indexed space the shipped walk must BE the reference; in the other one it is counted where it
-   * is not, and only the window is held to the reference.
+   * Whether the database reads this space's resolved read in the stated order on the production indexes: one clause, or two with one label
+   * set (today's shapes). Two branches with different label sets are not read in `$or` order: Mongo's canonical form sorts the branches
+   * (U6, Q-766: a labelled `{to}` branch came back before an unlabelled `{from}` one), so only the sorted walk is the reference there.
+   */
+  function readsInStatedOrder(space, narrowing) {
+    const [a, b] = frontierMod.resolveNarrowing(space, narrowing).clauses;
+    if (b === undefined) return true;
+    const set = (c) => JSON.stringify(c.labels === null ? null : [...c.labels].sort());
+    return set(a) === set(b);
+  }
+
+  /**
+   * Walk every seed of `space` alone (the reference), with the reads as shipped, and in every window. In a
+   * production-indexed space whose read has today's shape the shipped walk must BE the reference; elsewhere it is
+   * counted where it is not, and only the window is held to the reference.
    */
   async function differential(space, rowNodes, narrowing, depth) {
     const seeds = seedsIn(space);
@@ -337,9 +364,11 @@ describe('a window of rows walked in step is each row\'s own walk', { skip }, ()
     for (const s of seeds) reference.push(await seedWalk.traverseFromSeeds(space, [s._id], depth, limit, narrowing));
 
     const asShipped = readsAsShipped();
+    const literal = !OTHER_INDEX.has(space) && readsInStatedOrder(space, narrowing);
+    if (!readsInStatedOrder(space, narrowing)) seen.twoLabelSetReads++;
     for (const [i, s] of seeds.entries()) {
       const shipped = await seedWalk.traverseFromSeeds(space, [s._id], depth, limit, narrowing, undefined, asShipped);
-      if (space === ALT) { if (!isDeepStrictEqual(reference[i], shipped)) seen.altReordered++; continue; }
+      if (!literal) { if (space === ALT && !isDeepStrictEqual(reference[i], shipped)) seen.altReordered++; continue; }
       assert.deepEqual(reference[i], shipped,
         `${s._id}: the per-seed walk is no longer the walk that shipped — the read-order sort changed an answer`);
     }
@@ -397,10 +426,18 @@ describe('a window of rows walked in step is each row\'s own walk', { skip }, ()
             () => differential(SPACE, rowNodes, narrowing, depth));
         }
       }
-      for (const narrowing of [undefined, { direction: 'inbound' }, ...DECLARED_NARROWINGS]) {
+      for (const narrowing of [undefined, { direction: 'inbound' }]) {
         for (const depth of DEPTHS) {
           it(`other edge index — ceiling ${rowNodes}, depth ${depth}, narrowing ${describeNarrowing(narrowing)}`,
             () => differential(ALT, rowNodes, narrowing, depth));
+        }
+      }
+      for (const space of [DECL, DECL_ALT]) {
+        for (const narrowing of DECLARED_NARROWINGS) {
+          for (const depth of DEPTHS) {
+            it(`declared labels, ${space} — ceiling ${rowNodes}, depth ${depth}, narrowing ${describeNarrowing(narrowing)}`,
+              () => differential(space, rowNodes, narrowing, depth));
+          }
         }
       }
     }
@@ -426,6 +463,7 @@ describe('a window of rows walked in step is each row\'s own walk', { skip }, ()
     // Otherwise the declared narrowings pass for the easy reason: a walk that reads the asked labels literally agrees with itself too.
     assert.ok(seen.answeredInverse > 0, 'the declared rows never answered an edge under its inverse name');
     assert.ok(seen.symmetricBackwards > 0, 'the declared rows never read a symmetric edge from its other end');
+    assert.ok(seen.twoLabelSetReads > 0, 'no declared row read two branches with different label sets, the shape the sort exists for');
   });
 
   /** Every row the answer builder would receive, until the walker stops the answer. */

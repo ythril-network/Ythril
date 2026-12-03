@@ -48,7 +48,7 @@ import {
 } from './walk-reads.js';
 import { docsFromCollection, type LinkEnd, type LinkClass } from './link-adjacency.js';
 import { STORED_LINK_READS } from './link-frontier.js';
-import type { TraverseNarrowing } from './frontier-query.js';
+import { answeredEdge, type AnsweredEdge, type ResolvedNarrowing } from './frontier-query.js';
 import type { EdgeDoc } from '../config/types.js';
 
 /**
@@ -64,8 +64,8 @@ export function newRecordCache(): RecordCache {
 
 interface Waiting<R> { step: number; resolve(value: R): void; reject(err: unknown): void }
 
-type EdgeAsk = Waiting<EdgeDoc[]> & {
-  op: 'edges'; spaceId: string; frontier: readonly string[]; narrowing: TraverseNarrowing | undefined;
+type EdgeAsk = Waiting<AnsweredEdge[]> & {
+  op: 'edges'; spaceId: string; frontier: readonly string[]; resolved: ResolvedNarrowing;
   limit: number; timeLeft: TimeLeft;
 };
 type LinkAsk = Waiting<LinkEnd[]> & {
@@ -81,9 +81,9 @@ type Question = Ask extends infer A ? A extends Ask ? Omit<A, 'step' | 'resolve'
 
 /** Which asks one query can answer together. */
 function groupOf(ask: Ask): string {
-  if (ask.op === 'edges') {
-    return `edges|${ask.spaceId}|${JSON.stringify([ask.narrowing?.direction ?? 'both', ask.narrowing?.edgeLabels ?? []])}`;
-  }
+  // The RESOLVED key, not the ask (Q-766): two rows share an edge read only when they resolved alike, so a walk that resolved under another
+  // schema version, or another member's declarations, is never handed a read made for different clauses.
+  if (ask.op === 'edges') return `edges|${ask.spaceId}|${ask.resolved.key}`;
   if (ask.op === 'records') return `records|${ask.question}`;
   return `${ask.op}|${ask.spaceId}`;
 }
@@ -111,21 +111,23 @@ function leastTimeLeft(clocks: ReadonlyArray<TimeLeft | undefined>): number | un
 async function answerEdges(asks: EdgeAsk[]): Promise<void> {
   const first = asks[0]!;
   const readAlone = (a: EdgeAsk) => alone(a, () =>
-    perSeedReads.edgesTouching(a.spaceId, a.frontier, a.narrowing, a.limit, a.timeLeft));
+    perSeedReads.edgesTouching(a.spaceId, a.frontier, a.resolved, a.limit, a.timeLeft));
   if (asks.length === 1) return readAlone(first);
-  const direction = first.narrowing?.direction ?? 'both';
+  // One group is one resolved key, so every ask in it reads, filters and answers through the same clauses.
+  const resolved = first.resolved;
   const bound = asks.reduce((n, a) => n + a.limit, 0);
   const union = [...new Set(asks.flatMap(a => a.frontier))];
   // The bound is the sum of the rows' own, with the probe: a full read cannot say whether any share is whole.
-  const rows = await readFrontierEdges(first.spaceId, union, first.narrowing, bound + 1,
+  const rows = await readFrontierEdges(first.spaceId, union, resolved, bound + 1,
     leastTimeLeft(asks.map(a => a.timeLeft)));
   const whole = rows.length <= bound;
+  // Every share sorted before any is handed out: handing out drops the read-order key another share's sort still needs.
   const shares = asks.map((a): RankedEdge[] | null => {
     if (!whole) return null;
     const frontier = new Set(a.frontier);
-    const share = rows.filter(e => edgeTouchesFrontier(e, frontier, direction));
+    const share = rows.filter(e => edgeTouchesFrontier(e, frontier, resolved));
     // Past its own limit, which documents this row's capped read keeps is the index's choice for ITS frontier.
-    return share.length > a.limit ? null : share.sort(edgeReadOrder(frontier, direction));
+    return share.length > a.limit ? null : share.sort(edgeReadOrder(frontier, resolved));
   });
   for (const e of rows) withoutRecordId(e);
   const handedOut = new Set<object>();
@@ -136,7 +138,8 @@ async function answerEdges(asks: EdgeAsk[]): Promise<void> {
   await Promise.all(asks.map((a, i) => {
     const share = shares[i];
     if (share === null || share === undefined) return readAlone(a);
-    a.resolve(share.map(own));
+    // Owned first, answered after: an answered copy shares the stored row's nested values, so the row it copies must be this ask's own.
+    a.resolve(share.map(e => answeredEdge(own(e), resolved)));
     return undefined;
   }));
 }
@@ -245,9 +248,9 @@ export function walkInStep<T>(
     const records = (question: string, read: RecordAsk['read'], ids: readonly string[], step: number,
       timeLeft?: TimeLeft) => ask<object[]>({ op: 'records', question, read, ids, timeLeft }, step);
     return {
-      edgesTouching: (spaceId, frontier, narrowing, limit, timeLeft) => {
+      edgesTouching: (spaceId, frontier, resolved, limit, timeLeft) => {
         hop++;
-        return ask<EdgeDoc[]>({ op: 'edges', spaceId, frontier, narrowing, limit, timeLeft }, STEP_OF.edges);
+        return ask<AnsweredEdge[]>({ op: 'edges', spaceId, frontier, resolved, limit, timeLeft }, STEP_OF.edges);
       },
       linksPointingAt: (spaceId, ids, limit) =>
         ask<LinkEnd[]>({ op: 'linksPointingAt', spaceId, ids, limit }, STEP_OF.linksPointingAt),
