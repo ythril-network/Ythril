@@ -55,6 +55,10 @@ export const NEW_TYPE_FIELDS: Readonly<Record<string, string>> = Object.freeze({
   inverseOf: '7.0.0',
   symmetric: '7.0.0',
   transitive: '7.0.0',
+  // Q-770: a record type's place in the type hierarchy ships in the same release.
+  subTypeOf: '7.0.0',
+  equivalentTo: '7.0.0',
+  disjointWith: '7.0.0',
 });
 
 /**
