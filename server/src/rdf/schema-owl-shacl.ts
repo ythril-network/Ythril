@@ -130,6 +130,9 @@ export const SCHEMA_FIELD_EXPORT: Readonly<Record<SchemaFieldPath, Readonly<Reco
     propertySchemas: { owl: ['the property terms'], shacl: ['sh:property'] },
     endpoints: { shacl: ['sh:or', 'sh:class'], annotation: ['ythril:endpointFrom', 'ythril:endpointTo'] },
     functional: { owl: ['owl:FunctionalProperty'], shacl: ['sh:maxCount'] },
+    inverseOf: { owl: ['owl:inverseOf'] },
+    symmetric: { owl: ['owl:SymmetricProperty'] },
+    transitive: { owl: ['owl:TransitiveProperty'] },
     retention: { annotation: ['ythril:retentionDays', 'ythril:retentionContentDays'] },
     suppressEmbeddings: { annotation: ['ythril:suppressEmbeddings'] },
     whenDuePasses: { annotation: ['ythril:whenDuePasses'] },
@@ -556,11 +559,25 @@ function endpointOr(out: Out, classes: readonly IriTerm[]): Term {
 
 interface TypeFacts { node: IriTerm; term: IriTerm; requiredEdgeProperties: IriTerm[]; edgeClass: IriTerm | undefined }
 
+/**
+ * What an edge label says of how it reads (Q-765), each in OWL's own term: one-only is `owl:FunctionalProperty`, `symmetric` is
+ * `owl:SymmetricProperty`, `transitive` is `owl:TransitiveProperty`, and `inverseOf` is `owl:inverseOf` from the label's property to the
+ * property the inverse name gives (the space's own address for an edge of that name; the name is no label of the space, a declaration that
+ * names one is refused when the schema is saved, so it is a term of its own and is not declared here).
+ */
+function edgeReadings(out: Out, space: Space, def: Bag, term: IriTerm): void {
+  if (own(def, 'functional') === true) out.add(term, RDF_TYPE, OWL('FunctionalProperty'));
+  if (own(def, 'symmetric') === true) out.add(term, RDF_TYPE, OWL('SymmetricProperty'));
+  if (own(def, 'transitive') === true) out.add(term, RDF_TYPE, OWL('TransitiveProperty'));
+  const inverse = textOf(own(def, 'inverseOf'));
+  if (inverse !== undefined) out.add(term, OWL('inverseOf'), space.term('edge', inverse));
+}
+
 /** The class (or, for an edge, the property) the type is, as the space's own term. */
 function typeAxioms(out: Out, space: Space, kind: KnowledgeType, type: string, def: Bag, term: IriTerm): void {
   const edge = kind === 'edge';
   out.add(term, RDF_TYPE, edge ? OWL('ObjectProperty') : OWL('Class'));
-  if (edge && own(def, 'functional') === true) out.add(term, RDF_TYPE, OWL('FunctionalProperty'));
+  if (edge) edgeReadings(out, space, def, term);
   out.add(term, RDFS('isDefinedBy'), iri(space.ontology));
   out.add(term, RDFS('label'), plain(type));
   out.say(term, RDFS('comment'), own(def, 'description'));

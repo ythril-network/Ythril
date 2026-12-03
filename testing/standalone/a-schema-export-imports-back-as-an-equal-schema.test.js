@@ -47,8 +47,22 @@ const FULL = (() => {
   // Q-1009: a type's and a property's earlier names come back in their order, newest first.
   meta.typeSchemas.entity.gadget.renamedFrom = ['device', 'widget'];
   meta.typeSchemas.entity.person.propertySchemas.score.renamedFrom = ['rating', 'grade'];
+  // Q-765: an edge label's readings, all three fields in one schema (an inverse name beside a symmetric label and a transitive one), and
+  // two labels that each declare their own inverse name, neither of which is a label key (a declared label's key as an inverse name is refused).
+  Object.assign(meta.typeSchemas.edge, {
+    owns: { inverseOf: 'ownedBy', description: 'One person owns another' },
+    manages: { inverseOf: 'managedBy' },
+    part_of: { inverseOf: 'has_part', transitive: true },
+    friend_of: { symmetric: true, endpoints: { from: ['person'], to: ['person'] } },
+  });
   return meta;
 })();
+
+/** The three fields of an edge label's reading (Q-765): OWL states them (`owl:inverseOf`, `owl:SymmetricProperty`, `owl:TransitiveProperty`), no shape does. */
+const OWL_ONLY_LABEL_FIELDS = ['inverseOf', 'symmetric', 'transitive'];
+/** The schema a read from the shapes alone gives: `types` without what only the OWL axioms carry. */
+const withoutOwlOnly = (types) => Object.fromEntries(Object.entries(types).map(([name, def]) => [name, Object.fromEntries(Object.entries(def).filter(([field]) => !OWL_ONLY_LABEL_FIELDS.includes(field)))]));
+const shapesOnly = (typeSchemas) => Object.fromEntries(Object.entries(typeSchemas).map(([kind, types]) => [kind, withoutOwlOnly(types)]));
 
 /** What the export does not carry, written out (amendment A13): a list in this test, never read from the reader. */
 const NOT_CARRIED_TYPE_LEVEL = [
@@ -70,9 +84,31 @@ describe('a schema this product exports reads back as an equal schema', () => {
     it(`the ${kind} types come back equal from the shapes`, () => {
       const answer = read(exported(FULL), { from: ['shacl'] });
       assert.deepEqual(answer.refusals, []);
-      assert.deepEqual(answer.typeSchemas[kind], FULL.typeSchemas[kind]);
+      assert.deepEqual(answer.typeSchemas[kind], withoutOwlOnly(FULL.typeSchemas[kind]));
     });
   }
+
+  it('an edge label\'s inverse name, symmetric and transitive come back from the OWL axioms alone, and from no shape', () => {
+    const fromAxioms = read(exported(FULL), { from: ['declared'] });
+    assert.deepEqual(fromAxioms.refusals, []);
+    for (const label of ['owns', 'manages', 'part_of', 'friend_of']) {
+      for (const field of OWL_ONLY_LABEL_FIELDS) {
+        assert.equal(fromAxioms.typeSchemas.edge[label]?.[field], FULL.typeSchemas.edge[label][field], `${label}.${field} from the OWL axioms`);
+      }
+    }
+    const fromShapes = read(exported(FULL), { from: ['shacl'] });
+    for (const def of Object.values(fromShapes.typeSchemas.edge)) for (const field of OWL_ONLY_LABEL_FIELDS) assert.ok(!Object.hasOwn(def, field), `a shape read gave ${field}`);
+  });
+
+  it('an inverse name that is no edge of the space\'s vocabulary is named, not kept', () => {
+    const quads = exported(FULL);
+    const foreign = { kind: 'iri', value: 'http://schema.org/isOwnedBy' };
+    const planted = quads.map(q => (q.predicate.value.endsWith('#inverseOf') && q.object.value.endsWith('/ownedBy') ? { ...q, object: foreign } : q));
+    const answer = read(planted, { from: ['declared'] });
+    assert.deepEqual(answer.refusals, []);
+    assert.equal(answer.typeSchemas.edge.owns?.inverseOf, undefined);
+    assert.ok(answer.notTaken.some(n => n.constraint === 'owl:inverseOf' && n.why === 'no-field'), 'the foreign inverse is not named');
+  });
 
   it('the whole schema comes back equal from the shapes and the OWL axioms together', () => {
     const answer = read(exported(FULL), { from: ['declared', 'shacl'] });
@@ -138,7 +174,7 @@ describe('what the export does not carry', () => {
       const expected = clone(FULL);
       row.reads(expected);
       assert.notDeepEqual(stated.typeSchemas, expected.typeSchemas, 'the row states nothing the read back differs in');
-      assert.deepEqual(read(exported(stated), { from: ['shacl'] }).typeSchemas, expected.typeSchemas);
+      assert.deepEqual(read(exported(stated), { from: ['shacl'] }).typeSchemas, shapesOnly(expected.typeSchemas));
     });
   }
 
@@ -200,6 +236,11 @@ describe('OWL alone reads back what OWL carries', () => {
       edge: {
         knows: { description: 'One person knows another', propertySchemas: { since: {}, strength: { type: 'number', minimum: 0, maximum: 1 } } },
         reports_to: { functional: true },
+        // Q-765: the readings are OWL's own terms, so OWL alone carries them.
+        owns: { description: 'One person owns another', inverseOf: 'ownedBy' },
+        manages: { inverseOf: 'managedBy' },
+        part_of: { inverseOf: 'has_part', transitive: true },
+        friend_of: { symmetric: true },
       },
     });
   });

@@ -184,7 +184,19 @@ function readRange(ctx: ReadContext, stmt: Stmt, props: readonly PropDraft[]): v
 
 // -- reading -----------------------------------------------------------------------------------------------------------------------------
 
-/** The statements about a class or an edge label that read as claims: its comment, its one-only mark; the rest named. */
+/**
+ * `owl:inverseOf` of an edge label: the name the other property's address gives under the space's own vocabulary is the label's `inverseOf`.
+ * An address that is no edge of the space's vocabulary (a foreign property, a record type, a property of a type) names no inverse name a
+ * schema holds, so it is named, never guessed at.
+ */
+function readInverse(ctx: ReadContext, draft: TypeDraft, stmt: Stmt): void {
+  const other = objectIri(stmt);
+  const read = other === null ? undefined : readTerm(ctx, other);
+  if (read?.how === 'derived' && read.kind === 'edge' && read.type !== null && read.prop === undefined) draft.claim('inverseOf', read.type, stmt, 'declared');
+  else ctx.ledger.name(stmt, 'no-field', 'the other end of an inverse is read only as an edge label under the space\'s own vocabulary: any other term names no inverse name a schema holds');
+}
+
+/** The statements about a class or an edge label that read as claims: its comment, its one-only mark, its readings; the rest named. */
 function readTypeAxioms(ctx: ReadContext, draft: TypeDraft): void {
   const { ledger } = ctx;
   const label = draft.kind === 'edge';
@@ -196,6 +208,10 @@ function readTypeAxioms(ctx: ReadContext, draft: TypeDraft): void {
       if (CLASS_TYPES.includes(object ?? '') && !label) draft.structural('(declaration)', stmt, 'declared');
       else if (object === OWL('ObjectProperty') && label) draft.structural('(declaration)', stmt, 'declared');
       else if (object === OWL('FunctionalProperty') && label) draft.claim('functional', true, stmt, 'declared');
+      else if (object === OWL('SymmetricProperty') && label) draft.claim('symmetric', true, stmt, 'declared');
+      else if (object === OWL('TransitiveProperty') && label) draft.claim('transitive', true, stmt, 'declared');
+    } else if (predicate === OWL('inverseOf') && label) {
+      readInverse(ctx, draft, stmt);
     } else if (predicate === RDFS('isDefinedBy')) {
       ledger.name(stmt, 'export-description', 'which ontology a term belongs to is the export\'s own statement about itself: no field holds it');
     } else if (predicate === RDFS('comment')) {

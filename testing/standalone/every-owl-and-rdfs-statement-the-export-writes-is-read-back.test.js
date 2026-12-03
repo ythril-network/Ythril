@@ -43,6 +43,11 @@ const META_WITH_SPACE = {
   rules: { cap: { rule: 'true', message: 'always', kinds: ['entity'] } },
 };
 META_WITH_SPACE.typeSchemas.edge.likes = { iri: 'http://schema.org/likes', description: 'One person likes another' };
+// Q-765: an edge label's three readings, each a statement the export writes.
+Object.assign(META_WITH_SPACE.typeSchemas.edge, {
+  owns: { inverseOf: 'ownedBy', transitive: true },
+  friend_of: { symmetric: true, endpoints: { from: ['person'], to: ['person'] } },
+});
 
 /**
  * What the export's statements are read as, by the role of their subject. `role statement` is the key: `rdf:type` is keyed with its object
@@ -70,6 +75,9 @@ const ROWS = {
   'datatype-property ythril:mergeFn': { field: 'mergeFn' },
   'object-property rdf:type owl:ObjectProperty': { field: '(declaration)' },
   'object-property rdf:type owl:FunctionalProperty': { field: 'functional' },
+  'object-property rdf:type owl:SymmetricProperty': { field: 'symmetric' },
+  'object-property rdf:type owl:TransitiveProperty': { field: 'transitive' },
+  'object-property owl:inverseOf': { field: 'inverseOf' },
   'object-property rdfs:isDefinedBy': { why: 'export-description' },
   'object-property rdfs:label': { field: '(name)' },
   'object-property rdfs:comment': { field: 'description' },
@@ -222,9 +230,21 @@ describe('what a foreign ontology states beyond the export', () => {
     });
   }
 
-  it('a property type that no field holds (inverse-functional, symmetric) is named beside the property that is taken', () => {
-    const answer = read([...base, Q(ex('knows'), 'rdf:type', 'owl:ObjectProperty'), Q(ex('knows'), 'rdf:type', 'owl:SymmetricProperty'), Q(ex('knows'), 'rdf:type', 'owl:InverseFunctionalProperty')], { from: ['declared'] });
-    assert.deepEqual(named(answer, 'rdf:type').map(n => n.object).sort(), ['owl:InverseFunctionalProperty', 'owl:SymmetricProperty']);
+  it('a property type that no field holds (inverse-functional, irreflexive) is named beside the property that is taken', () => {
+    const answer = read([...base, Q(ex('knows'), 'rdf:type', 'owl:ObjectProperty'), Q(ex('knows'), 'rdf:type', 'owl:IrreflexiveProperty'), Q(ex('knows'), 'rdf:type', 'owl:InverseFunctionalProperty')], { from: ['declared'] });
+    assert.deepEqual(named(answer, 'rdf:type').map(n => n.object).sort(), ['owl:InverseFunctionalProperty', 'owl:IrreflexiveProperty']);
+  });
+
+  it('owl:SymmetricProperty and owl:TransitiveProperty on an object property are a symmetric and a transitive label (Q-765)', () => {
+    const answer = read([...base, Q(ex('knows'), 'rdf:type', 'owl:ObjectProperty'), Q(ex('knows'), 'rdf:type', 'owl:SymmetricProperty'), Q(ex('knows'), 'rdf:type', 'owl:TransitiveProperty')], { from: ['declared'] });
+    assert.deepEqual(answer.typeSchemas.edge, { knows: { iri: ex('knows'), symmetric: true, transitive: true } });
+    assert.deepEqual(named(answer, 'rdf:type'), []);
+  });
+
+  it('owl:inverseOf from an edge label to an edge of the space\'s own vocabulary is the label\'s inverse name (Q-765)', () => {
+    const answer = read([...base, Q(`${VOCAB}edge/owns`, 'rdf:type', 'owl:ObjectProperty'), Q(`${VOCAB}edge/owns`, 'owl:inverseOf', `${VOCAB}edge/ownedBy`)], { from: ['declared'] });
+    assert.deepEqual(answer.typeSchemas.edge, { owns: { inverseOf: 'ownedBy' } });
+    assert.deepEqual(named(answer, 'owl:inverseOf'), []);
   });
 
   it('a range that is a restriction of the decimals is read as a number with its bounds', () => {
