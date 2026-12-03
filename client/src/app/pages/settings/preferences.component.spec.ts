@@ -127,6 +127,52 @@ describe('PreferencesComponent — help explanations', () => {
     expect(radios(fixture.nativeElement).map(r => r.checked)).toEqual([false, false, true]);
   });
 
+  const hint = (el: HTMLElement) => el.querySelector('.help-groups .hint')?.textContent?.trim();
+
+  it('under Default the hint names the host page\'s value when it gave one, and says what Default means once the reader chose', () => {
+    sessionStorage.setItem('ythril.help.host', 'shown');
+    const { fixture } = make();
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const [def, shown] = radios(el);
+    expect(hint(el), 'no reader choice and a host value: the hint names it').toBe('prefs.help.host.shown');
+
+    shown!.click();
+    fixture.detectChanges();
+    expect(hint(el), 'the reader chose: the host\'s value no longer applies, so the default hint').toBe('prefs.help.default.hint');
+
+    def!.click();
+    fixture.detectChanges();
+    expect(hint(el), 'back to Default: the host value again').toBe('prefs.help.host.shown');
+  });
+
+  it('with no host value the hint says what Default means', () => {
+    const { fixture } = make();
+    fixture.detectChanges();
+    expect(hint(fixture.nativeElement)).toBe('prefs.help.default.hint');
+  });
+
+  it('every hint is tied to the radios it explains: aria-describedby names the hint\'s id', () => {
+    const { fixture } = make();
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const pairs: Array<[string, string]> = [['.help-mode', '.help-groups .hint'], ['.date-style', '.date-groups .hint'], ['.date-zone', '.date-groups .hint']];
+    for (const [group, hintSel] of pairs) {
+      const id = el.querySelector(hintSel)?.id;
+      expect(id, `${hintSel} has an id`).toBeTruthy();
+      expect(el.querySelector(group)?.getAttribute('aria-describedby'), `${group} points at its hint`).toBe(id);
+    }
+  });
+
+  it('the radios follow a choice made in another tab', () => {
+    const { fixture } = make();
+    fixture.detectChanges();
+    localStorage.setItem('ythril.help', 'hidden'); // what the other tab did
+    window.dispatchEvent(new StorageEvent('storage', { key: 'ythril.help', newValue: 'hidden', storageArea: localStorage }));
+    fixture.detectChanges();
+    expect(radios(fixture.nativeElement).map(r => r.checked)).toEqual([false, false, true]);
+  });
+
   it('picking Start open opens every toggle and keeps the choice; picking Default removes it', () => {
     const { fixture } = make();
     fixture.detectChanges();
