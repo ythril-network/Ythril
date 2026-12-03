@@ -50,6 +50,7 @@
  * - **A form accepted by default.** Anything the walk does not recognise is `unsupported-form`, never accepted.
  */
 import { formOf } from '../sparql-form.js';
+import { languageKeyOf } from '../literals.js';
 import { literalValueOf } from './literal-values.js';
 
 /** What the router knows of the query door: how many members it reads, and whether the query is a CONSTRUCT view's. */
@@ -313,7 +314,10 @@ function termOf(t: Node): PlanTerm {
   if (t['termType'] === 'Variable') return { kind: 'var', name: nameOf(t) };
   if (t['termType'] === 'NamedNode') return { kind: 'iri', value: nameOf(t) };
   const datatype = t['datatype'];
-  return { kind: 'literal', value: nameOf(t), datatype: isNode(datatype) ? String(datatype['value']) : '', language: typeof t['language'] === 'string' ? t['language'] : '' };
+  // The language as the index keys it (`languageKeyOf`: lower case, the base direction after two hyphens): a constant `"x"@ar--rtl` is n3's
+  // language `ar` and direction `rtl`, and the stored form is the one key.
+  const language = languageKeyOf(typeof t['language'] === 'string' ? t['language'] : undefined, typeof t['direction'] === 'string' ? t['direction'] : undefined);
+  return { kind: 'literal', value: nameOf(t), datatype: isNode(datatype) ? String(datatype['value']) : '', language };
 }
 
 /** Every variable name an expression mentions. */
