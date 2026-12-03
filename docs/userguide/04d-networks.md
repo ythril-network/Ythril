@@ -38,7 +38,7 @@ only another member's list names — typically on a network whose members joined
 member's word must not let it in. Accept it and the two connect on the next sync.
 
 **Adding a space to a network.** The card's Spaces list has an **Add space** picker offering your spaces the
-network does not carry yet, where your position allows it: the publisher of a pub/sub network, the root of a tree or
+network does not carry yet (by name, or by space ID for a space with none), where your position allows it: the publisher of a pub/sub network, the root of a tree or
 a club's organiser, which all add it at once, or any member of a closed or democratic network, where it opens a vote
 that appears under **Open votes** for every member. It needs the Networks right at admin on every space already in
 the network and at write on the one you add (or administering all of them); a network that no longer carries any
@@ -258,7 +258,7 @@ Click **✓ Yes** to approve, or **✗ Veto** to block the round — a veto name
 
 **A vote closes at its deadline, and this instance ends it by itself.** At the deadline instant a vote is still open; after it, the vote leaves **Open votes** within about a minute even if nobody touches the network, no vote on it is taken, and it ends as *Expired* unless a veto was cast, which ends it as *Vetoed*. If you vote just after the deadline, the page says so ("Voting on … closed at …. Your vote was not counted.") with the deadline in your own date format, and refreshes the list. After a vote that is taken, the page says either that your vote is recorded or, when yours ended the vote, how it ended.
 
-**Recent decisions** sits on every network card, under the open votes, and is there when none is open. It lists how this instance's recent votes ended, newest first: the kind of vote, what it was about, the change it proposed, when it concluded, the tally and how many members could vote, and the outcome as a label — **Passed**, **Vetoed**, **Expired** (the deadline came without a veto and without enough yes) or **Ended (reason not recorded)** for a vote that ended before this list existed. It shows the latest few and says how many exist; the newest 50 per network are kept. It is this instance's own record: it is kept only here, it goes when the network is deleted or you are removed from it, and it is never sent to another member, so two members can differ in what they remember.
+**Recent decisions** sits on every network card, under the open votes, and is there when none is open. It lists how this instance's recent votes ended, newest first: the kind of vote, what it was about, the change it proposed, when it concluded, the tally and how many members could vote, and the outcome as a label — **Passed**, **Vetoed**, **Expired** (the deadline came without a veto and without enough yes) or **Ended (reason not recorded)** for a vote that ended before this list existed. It shows the latest few (the API's `limit` says how many) and says how many exist; the newest 50 per network are kept. It is this instance's own record: it is kept only here, it goes when the network is deleted or you are removed from it, and it is never sent to another member, so two members can differ in what they remember.
 
 **A vote to delete or empty a space acts only if it passes.** A round that reaches its deadline without enough yes expires and the space is kept on every member. A member acts on such a vote only for a space its network actually carries, and only once — a vote cannot reach a space the network does not share.
 
