@@ -27,7 +27,9 @@
  * `hop-constant IRI: the star path answers (200)`, its Server-Timing naming no `star` phase (the router refused the shape). The S11a cases
  * (the row bound passed to the evaluator) on 6d0e96496: the row-bound case (plain, DISTINCT, ORDER BY and OFFSET at bound n - 1 and n)
  * passed before, as it must (the walk's stop changes no answer); the case over both the row bound and the read cap fails at `on refuses
- * for the row bound, as off does: 413 ... sparql_too_much_read` (the star path bound the whole answer and met the cap first).
+ * for the row bound, as off does: 413 ... sparql_too_much_read` (the star path bound the whole answer and met the cap first). The S11b1
+ * case (odd terms, an unbound cell, the byte meter and the row bound, answered from term ids) on 3f408cc27: fails at its first line, `the
+ * door counts the answers it metered and wrote from term ids (sparqlStarIdCounts)`; the other cases pass with the odd terms planted.
  *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/the-star-path-never-changes-an-answer-through-the-door-db.test.js
@@ -35,7 +37,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
-import { openStarSpace, plantStringTwins, STRING_TWINS, RDFS_LABEL, RDF_TYPE, termText, sameAnswer, unsliced, seeded, bsbmTemplates, bsbmDraw, bsbmFacts } from './_star-evaluator.mjs';
+import { openStarSpace, plantStringTwins, STRING_TWINS, plantOddTerms, ODD_TERMS, ODD_NOTE, bindingBytes, RDFS_LABEL, RDF_TYPE, termText, sameAnswer, unsliced, seeded, bsbmTemplates, bsbmDraw, bsbmFacts } from './_star-evaluator.mjs';
 import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, refusalCases } from './_star-path.mjs';
 import { starQueries, vocabularyOf } from '../../benchmarks/rdf/star-queries.mjs';
 
@@ -120,7 +122,8 @@ async function statementsOf() {
   const out = [];
   for (const q of await sp.d.col(`${S}_rdf_quads`).find({}).sort({ _id: 1 }).toArray()) {
     const [subject, predicate, object] = [q.s, q.p, q.o].map(termOf);
-    if (subject && predicate && object) out.push({ subject, predicate, object });
+    // The odd terms (S11b1) stay out of the generated corpus: it is drawn as it was before they were planted.
+    if (subject && predicate && object && predicate.value !== ODD_NOTE) out.push({ subject, predicate, object });
   }
   return out;
 }
@@ -130,6 +133,7 @@ describe('the star path never changes an answer through the door', { skip }, () 
     sp = await openStarSpace('q961-differential', S);
     // Planted before any snapshot loads, so the snapshot holds them as the existing engine reads them.
     await plantStringTwins(sp, STRING_TWINS);
+    await plantOddTerms(sp, ODD_TERMS);
     facts = await bsbmFacts(sp, S);
   });
   after(async () => { await sp?.d.close(); });
@@ -322,6 +326,43 @@ describe('the star path never changes an answer through the door', { skip }, () 
     } finally {
       setSparql(sp.d, { maxIndexRowsRead: undefined });
     }
+  });
+
+  it('S11b1: answers metered and written from term ids answer alike: odd terms, an unbound cell, the byte meter and the row bound', async () => {
+    const i = sp.iri;
+    const { sparqlStarIdCounts } = await import('../../server/dist/rdf/sparql-answer.js');
+    assert.equal(typeof sparqlStarIdCounts, 'function', 'the door counts the answers it metered and wrote from term ids (sparqlStarIdCounts)');
+    const notes = `SELECT ?s ?v WHERE { ?s <${ODD_NOTE}> ?v }`;
+    const distinct = `SELECT DISTINCT ?v WHERE { ?s <${ODD_NOTE}> ?v }`;
+    setStarPath(sp.d, 'off');
+    const bytes = bindingBytes((await sp.d.sparqlPost(sp.readKey, S, notes)).body);
+    const n = (await sp.d.sparqlPost(sp.readKey, S, notes)).body.results.bindings.length;
+    const d = (await sp.d.sparqlPost(sp.readKey, S, distinct)).body.results.bindings.length;
+    assert.ok(d < n, `DISTINCT counts a twin once (${d} of ${n})`);
+    const before = sparqlStarIdCounts();
+    const res = await differential([
+      { label: 'odd terms', text: notes },
+      { label: 'an unbound cell', text: `SELECT ?s ?t ?v WHERE { ?s <${i.productType}> ?t . OPTIONAL { ?s <${ODD_NOTE}> ?v } }` },
+      { label: `row bound ${n}`, text: notes, opts: { params: { limit: n } } },
+      { label: `row bound ${n - 1}`, text: notes, opts: { params: { limit: n - 1 } } },
+      { label: `DISTINCT, row bound ${d}`, text: distinct, opts: { params: { limit: d } } },
+      { label: `DISTINCT, row bound ${d - 1}`, text: distinct, opts: { params: { limit: d - 1 } } },
+    ]);
+    assert.equal(res.refused, 2, `the two answers past their bound refused alike (${res.refused})`);
+    let refused = 0;
+    for (const max of [bytes, bytes - 1]) {
+      try {
+        setSparql(sp.d, { maxResultBytes: max });
+        refused += (await differential([{ label: `the byte meter at ${max} of ${bytes} bytes`, text: notes }])).refused;
+      } finally {
+        setSparql(sp.d, { maxResultBytes: undefined });
+      }
+    }
+    assert.equal(refused, 1, 'one byte under the answer refused alike, at its bytes answered alike');
+    const after = sparqlStarIdCounts();
+    // The wait for a current snapshot asks star queries of its own, so these are at least the cases' eight answers and five bodies.
+    assert.ok(after.metered - before.metered >= 8, `every answer of the star path was metered on term ids (${after.metered - before.metered})`);
+    assert.ok(after.written - before.written >= 5, `every body the star path answered was written from term ids (${after.written - before.written})`);
   });
 
   it('a row cap, the index read cap and the deadline refuse with the same status, body and Retry-After', async () => {

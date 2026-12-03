@@ -176,11 +176,12 @@ const evaluateFailed = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
  * The snapshot's answer to a ready query within `deadline`, reading at most `cap` statements: `null` when the evaluator cannot answer it
  * exactly (the existing engine answers). A refusal (the deadline, the cap) is thrown, as the existing engine's is; any other failure is
  * logged once per space and window (its class, never its message) and answers `null`. `bound`, the door's row bound: an unordered answer
- * is bound up to bound + 1 rows, enough for the door to refuse it (`evaluate.ts` `EvaluateOptions.bound`).
+ * is bound up to bound + 1 rows, enough for the door to refuse it (`evaluate.ts` `EvaluateOptions.bound`). `ids`: a SELECT is answered as
+ * term ids beside the snapshot's dictionary, no name read (`EvaluateOptions.ids`, S11b1).
  */
-export async function answerStar(r: StarReady, deadline: number, cap: number, bound?: number): Promise<StarAnswer | null> {
+export async function answerStar(r: StarReady, deadline: number, cap: number, bound?: number, ids = false): Promise<StarAnswer | null> {
   try {
-    return await evaluateStar(r.plan, r.snapshot, { files: r.member.files, deadline, cap, ...(bound !== undefined ? { bound } : {}) });
+    return await evaluateStar(r.plan, r.snapshot, { files: r.member.files, deadline, cap, ids, ...(bound !== undefined ? { bound } : {}) });
   } catch (err) {
     if (sparqlRefusalOf(err)) throw err;
     if (!(err instanceof StarUnsupported)) {
