@@ -47,6 +47,10 @@ const TYPE_FIELDS = {
   whenDuePasses: { class: 'reported', sample: 'nothing', kind: 'chrono' },
   endpoints: { class: 'reported', sample: { from: ['person'] }, kind: 'edge' },
   functional: { class: 'reported', sample: true, kind: 'edge' },
+  // Q-765: how an edge label reads from its other end. TypeScript types a record's properties, and none of these is one: reported.
+  inverseOf: { class: 'reported', sample: 'ownedBy', kind: 'edge' },
+  symmetric: { class: 'reported', sample: true, kind: 'edge' },
+  transitive: { class: 'reported', sample: true, kind: 'edge' },
   rules: { class: 'reported', sample: { named: { rule: 'true', message: 'always' } } },
   // Q-748: the type's RDF address. TypeScript has no place for it, so the converter reports it as it reports every type field it does not
   // carry (design r4 §4.3 said "irrelevant"; the converter classifies type fields by the shape, and reporting is what it promises).
