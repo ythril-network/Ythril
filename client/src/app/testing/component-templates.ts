@@ -70,3 +70,64 @@ export function formElements(t: ComponentTemplate): TemplateElement[] {
   const tag = /<(input|textarea|select|[a-z][a-z0-9]*(?:-[a-z0-9]+)+)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
   return [...t.text.matchAll(tag)].map(m => ({ name: m[1]!, attrs: m[2]!, line: t.startLine + lineAt(t.text, m.index!) - 1 }));
 }
+
+/** A button of a template: a `<button>`, or any element with `role="button"`, with its content up to its own closing tag. */
+export interface TemplateButton extends TemplateElement {
+  /** The markup between the opening tag and its matching closing tag (empty for a self-closing element). */
+  body: string;
+  /** The `@for` block the button sits in, if any (the innermost one's header, e.g. `@for (t of tags; track t)`). */
+  inFor: string | null;
+}
+
+/** The index ranges of every `@for (...) { ... }` body of a template, with its header. Braces are counted; quoted `{` in a binding pairs up. */
+function forBlocks(text: string): { from: number; to: number; header: string }[] {
+  const out: { from: number; to: number; header: string }[] = [];
+  for (const m of text.matchAll(/@for\s*\(/g)) {
+    let i = m.index! + m[0].length;
+    for (let depth = 1; i < text.length && depth > 0; i++) depth += text[i] === '(' ? 1 : text[i] === ')' ? -1 : 0;
+    const header = text.slice(m.index!, i);
+    while (i < text.length && /\s/.test(text[i]!)) i++;
+    if (text[i] !== '{') continue;
+    const from = i;
+    for (let depth = 0; i < text.length; i++) {
+      if (text[i] === '{') depth++;
+      else if (text[i] === '}' && --depth === 0) break;
+    }
+    out.push({ from, to: i, header });
+  }
+  return out;
+}
+
+/**
+ * Every button of a template: each `<button>` and each element carrying `role="button"`, with its attributes (quoted values kept, so a `>`
+ * inside a binding does not end the tag), its body up to the matching closing tag (nested elements of the same name counted), and the
+ * innermost `@for` around it.
+ */
+export function buttonElements(t: ComponentTemplate): TemplateButton[] {
+  const out: TemplateButton[] = [];
+  const fors = forBlocks(t.text);
+  const open = /<([a-z][a-z0-9]*(?:-[a-z0-9]+)*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
+  for (const m of t.text.matchAll(open)) {
+    const name = m[1]!;
+    let attrs = m[2]!;
+    if (name !== 'button' && !/(^|\s)role\s*=\s*["']button["']/.test(attrs)) continue;
+    const selfClosing = attrs.trimEnd().endsWith('/');
+    if (selfClosing) attrs = attrs.trimEnd().slice(0, -1);
+    const start = m.index! + m[0].length;
+    let body = '';
+    if (!selfClosing) {
+      const same = new RegExp(`<${name}\\b((?:[^>"']|"[^"]*"|'[^']*')*)>|</${name}\\s*>`, 'g');
+      same.lastIndex = start;
+      let depth = 1;
+      let end = t.text.length;
+      for (let n = same.exec(t.text); n; n = same.exec(t.text)) {
+        if (n[0].startsWith('</')) { if (--depth === 0) { end = n.index; break; } }
+        else if (!n[1]!.trimEnd().endsWith('/')) depth++;
+      }
+      body = t.text.slice(start, end);
+    }
+    const around = fors.filter(f => f.from < m.index! && m.index! < f.to).sort((a, b) => b.from - a.from)[0];
+    out.push({ name, attrs, body, line: t.startLine + lineAt(t.text, m.index!) - 1, inFor: around?.header ?? null });
+  }
+  return out;
+}
