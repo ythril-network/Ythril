@@ -318,7 +318,7 @@ Accepted values: `1`, `true`, `yes`. Anything else (or an absent param) renders 
 
 ## Help explanations from the host
 
-Every **?** button in Ythril opens a short explanation of the thing beside it. They start closed. A host page can make them start open instead (for a portal whose readers are new to Ythril), at start-up or while the frame is running:
+Every question-mark button in Ythril opens a short explanation of the thing beside it. They start closed. A host page can make them start open instead (for a portal whose readers are new to Ythril), at start-up or while the frame is running:
 
 ```html
 <iframe src="https://your-ythril-host/brain?embedded=1&help=shown"></iframe>
