@@ -1,0 +1,188 @@
+/**
+ * An edge label's declarations (`inverseOf`, `symmetric`, `transitive`, Q-765) are refused at every schema save door when they contradict
+ * themselves or each other, with the reason, and nothing is stored.
+ *
+ * ## What it prevents
+ *
+ * The readings later traversals and writes take from these fields (`labelReadings`, `schema/src/schema-closure.ts`) are one meaning per
+ * label. A contradiction that reaches a stored schema (an inverse name that is also a label, a name two labels claim, an inverse that is
+ * also symmetric) makes a label read two ways, and a door that saves one unchecked hands that ambiguity to every later read and write.
+ *
+ * ## What holds
+ *
+ * - The contradiction table (the 16 cases of `probe-contradictions.mjs`): each case gives exactly its reasons, read through
+ *   `labelDeclarationIssues`, and `typeSchemasRefusal` refuses a case iff it has a reason, naming the labels involved.
+ * - The strict body (`TypeSchemasZ`) refuses the ONE-TYPE contradictions with their reason and accepts the cross-label ones (a stored meta is
+ *   parsed by it, so a cross-label refusal there would refuse a whole stored meta), and refuses the three fields off an edge type, with the why.
+ * - A `$ref` edge entry is judged by its library definition.
+ * - Every save door (space PATCH, `schema_update`, `PUT .../schema`, the single-type PUT judged on the merged map, space creation, both dry
+ *   runs) and the schema library's group apply refuse a contradiction and store nothing; a reserved label (`supersedes`, a synthetic link
+ *   label) is refused as an inverse name.
+ *
+ * Run: node --test testing/standalone/an-edge-label-declaration-is-refused-when-it-contradicts-itself.test.js   (after the schema and server builds)
+ */
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { tempInstanceDir, callRoute } from './_vote-round-instance.mjs';
+import { bootSchemaInstance, INLINE_DOORS, CREATE_DOOR, VALIDATE_DOORS } from './_schema-doors.mjs';
+
+const RESERVED = new Set(['supersedes']);
+
+/** The probe's table: name, edge map, the reasons it must give (order-free). */
+const CASES = [
+  ['plain inverse', { owns: { inverseOf: 'ownedBy' } }, []],
+  ['inverse names itself', { knows: { inverseOf: 'knows' } }, ['self']],
+  ['inverse names an existing label', { owns: { inverseOf: 'ownedBy' }, ownedBy: {} }, ['names-a-label']],
+  ['both directions declared', { owns: { inverseOf: 'ownedBy' }, ownedBy: { inverseOf: 'owns' } }, ['names-a-label', 'names-a-label']],
+  ['claimed by two labels', { owns: { inverseOf: 'heldBy' }, keeps: { inverseOf: 'heldBy' } }, ['claimed-twice', 'claimed-twice']],
+  ['inverse plus symmetric', { owns: { inverseOf: 'ownedBy', symmetric: true } }, ['inverse-and-symmetric']],
+  ['transitive plus functional', { partOf: { transitive: true, functional: true } }, ['transitive-and-functional']],
+  ['symmetric, unequal endpoints', { knows: { symmetric: true, endpoints: { from: ['Person'], to: ['Pet'] } } }, ['unequal-endpoints']],
+  ['symmetric, one end only', { knows: { symmetric: true, endpoints: { from: ['Person'] } } }, ['unequal-endpoints']],
+  ['symmetric, equal endpoints (order differs)', { knows: { symmetric: true, endpoints: { from: ['A', 'B'], to: ['B', 'A'] } } }, []],
+  ['symmetric + transitive (sameAs shape)', { sameAs: { symmetric: true, transitive: true } }, []],
+  ['inverse + transitive', { partOf: { inverseOf: 'hasPart', transitive: true } }, []],
+  ['inverse + functional', { owns: { inverseOf: 'ownedBy', functional: true } }, []],
+  ['inverse names a server-written label', { supersededBy: { inverseOf: 'supersedes' } }, ['reserved']],
+  ['server-written label declares an inverse', { supersedes: { inverseOf: 'supersededBy' } }, []],
+  ['$ref label is not judged without its library', { owns: { $ref: 'library:owns' } }, []],
+];
+/** The reasons one type alone decides, which the strict body refuses. */
+const ONE_TYPE = new Set(['self', 'inverse-and-symmetric', 'transitive-and-functional', 'unequal-endpoints']);
+
+let schema;
+before(async () => {
+  schema = await import('../../schema/dist/internal.js');
+});
+
+describe('the contradiction table', () => {
+  for (const [name, edges, want] of CASES) {
+    it(`${name}: ${want.length === 0 ? 'no reason' : want.join(', ')}`, () => {
+      assert.equal(typeof schema.labelDeclarationIssues, 'function', 'labelDeclarationIssues is not exported by the schema package');
+      const got = schema.labelDeclarationIssues(edges, RESERVED).map(i => i.reason).sort();
+      assert.deepEqual(got, [...want].sort());
+    });
+  }
+
+  for (const [name, edges, want] of CASES.filter(([, edges]) => !Object.values(edges).some(d => d.$ref))) {
+    it(`typeSchemasRefusal ${want.length === 0 ? 'accepts' : 'refuses'}: ${name}`, () => {
+      assert.equal(typeof schema.typeSchemasRefusal, 'function', 'typeSchemasRefusal is not exported by the schema package');
+      const refusal = schema.typeSchemasRefusal({ edge: edges }, { library: [], reserved: RESERVED });
+      if (want.length === 0) { assert.equal(refusal, null, `refused a valid declaration: ${refusal?.message}`); return; }
+      assert.ok(refusal, `accepted a contradiction (${want.join(', ')})`);
+      for (const label of Object.keys(edges)) assert.match(refusal.message, new RegExp(`"${label}"`), `the refusal does not name "${label}"`);
+    });
+  }
+
+  it('the strict body refuses exactly the one-type contradictions, each with its reason, and never a cross-label one', () => {
+    for (const [name, edges, want] of CASES.filter(([, edges]) => !Object.values(edges).some(d => d.$ref))) {
+      const parsed = schema.TypeSchemasZ.safeParse({ edge: edges });
+      const oneType = want.filter(r => ONE_TYPE.has(r));
+      if (oneType.length === 0) {
+        assert.ok(parsed.success, `${name}: the strict body refused it: ${parsed.error?.issues?.map(i => i.message).join('; ')}`);
+      } else {
+        assert.ok(!parsed.success, `${name}: the strict body accepted a one-type contradiction (${oneType.join(', ')})`);
+        const text = parsed.error.issues.map(i => i.message).join(' ');
+        assert.match(text, /inverseOf|symmetric|transitive/, `${name}: the refusal names no declaration: ${text}`);
+      }
+    }
+  });
+
+  it('an inverse naming itself is told to declare symmetric', () => {
+    const parsed = schema.TypeSchemasZ.safeParse({ edge: { knows: { inverseOf: 'knows' } } });
+    assert.ok(!parsed.success);
+    assert.match(parsed.error.issues.map(i => i.message).join(' '), /symmetric: true/);
+  });
+
+  for (const field of [['inverseOf', 'ownedBy'], ['symmetric', true], ['transitive', true]]) {
+    for (const kind of ['entity', 'fact', 'chrono']) {
+      it(`${field[0]} on a ${kind} type is refused with the why`, () => {
+        const parsed = schema.TypeSchemasZ.safeParse({ [kind]: { T: { [field[0]]: field[1] } } });
+        assert.ok(!parsed.success, `${field[0]} on ${kind} was accepted`);
+        const text = parsed.error.issues.map(i => i.message).join(' ');
+        assert.match(text, new RegExp(`${field[0]} may only be set on an edge type`), text);
+      });
+    }
+  }
+
+  it('a $ref edge entry is judged by its library definition', () => {
+    const library = [{ name: 'owns-entry', knowledgeType: 'edge', schema: { inverseOf: 'ownedBy' } }];
+    const refusal = schema.typeSchemasRefusal({ edge: { owns: { $ref: 'library:owns-entry' }, ownedBy: {} } }, { library, reserved: RESERVED });
+    assert.ok(refusal, 'a $ref entry declaring an inverse that names an existing label was accepted');
+    assert.match(refusal.message, /"owns"/);
+    assert.match(refusal.message, /"ownedBy"/);
+  });
+
+  it('a contradiction already in the schema before the write is not this write\'s to answer for', () => {
+    const before = { edge: { owns: { inverseOf: 'heldBy' }, keeps: { inverseOf: 'heldBy' } } };
+    const after = { edge: { ...before.edge, plain: {} } };
+    assert.equal(schema.typeSchemasRefusal({ edge: { plain: {} } }, { library: [], reserved: RESERVED, after, before }), null);
+    const worse = { edge: { ...before.edge, ownedBy: {}, has: { inverseOf: 'ownedBy' } } };
+    assert.ok(schema.typeSchemasRefusal({ edge: { has: worse.edge.has } }, { library: [], reserved: RESERVED, after: worse, before }),
+      'a new contradiction beside an old one was accepted');
+  });
+});
+
+const dir = tempInstanceDir('ythril-label-declarations-');
+const SPACE = 'pets';
+const AT = '2026-01-01T00:00:00.000Z';
+const OWNS_ENTRY = Object.freeze({
+  name: 'owns-entry', knowledgeType: 'edge', typeName: 'owns', schemaGroup: 'ownership', schema: { inverseOf: 'ownedBy' }, createdAt: AT, updatedAt: AT,
+});
+const META = Object.freeze({ typeSchemas: { entity: { Person: {}, Pet: {} }, edge: { ownedBy: {} } } });
+
+describe('every schema save door refuses a contradicting declaration and stores nothing', () => {
+  let inst, schemaLibraryRouter, linkLabels;
+  before(async () => {
+    inst = await bootSchemaInstance(dir, {
+      spaces: [
+        { id: SPACE, label: 'Pets', folders: [], meta: structuredClone(META) },
+        { id: 'general', label: 'General', builtIn: true, folders: [] },
+      ],
+      library: [OWNS_ENTRY],
+    });
+    ({ schemaLibraryRouter } = await import('../../server/dist/api/schema-library.js'));
+    ({ ALL_LINK_LABELS: linkLabels } = await import('../../server/dist/brain/traverse-graph.js'));
+  });
+  after(() => inst?.close());
+  beforeEach(() => inst.reset());
+
+  // The space already holds `ownedBy`; the meta names `owns` first, so the single-type PUT writes `owns` and is judged on the merged map.
+  const CONTRADICTION = { typeSchemas: { edge: { owns: { inverseOf: 'ownedBy' }, ownedBy: {} } } };
+  for (const door of [...INLINE_DOORS, CREATE_DOOR, ...VALIDATE_DOORS]) {
+    it(`${door}: an inverse name that is already a label is refused, naming both, and nothing is stored`, async () => {
+      const before = inst.heldTypes(SPACE);
+      const out = await inst.doors[door](SPACE, structuredClone(CONTRADICTION));
+      assert.equal(out.refused, true, `${door} accepted it (${out.status})`);
+      assert.equal(out.status, 422, `${door}: ${out.text}`);
+      assert.match(out.text, /\bowns\b/, out.text);
+      assert.match(out.text, /\bownedBy\b/, out.text);
+      assert.deepEqual(inst.heldTypes(SPACE), before, `${door} stored something`);
+      assert.equal(inst.loader.getConfig().spaces.some(s => s.id === `${SPACE}-new`), false, `${door} created a space`);
+    });
+  }
+
+  it('the group apply refuses a group entry whose inverse names a label the space has, and commits nothing', async () => {
+    const before = inst.heldTypes(SPACE);
+    const out = await callRoute(schemaLibraryRouter, 'post', '/groups/:group/apply',
+      { params: { group: 'ownership' }, body: { spaceId: SPACE }, authToken: { rights: { instanceAdmin: true, perSpace: {} } } });
+    assert.equal(out.status, 422, JSON.stringify(out.body));
+    assert.match(JSON.stringify(out.body), /owns.*ownedBy|ownedBy.*owns/);
+    assert.deepEqual(inst.heldTypes(SPACE), before, 'the group apply stored the contradiction');
+  });
+
+  it('a reserved label is refused as an inverse name: supersedes, and every synthetic link label', async () => {
+    assert.ok(linkLabels.length >= 6, 'the link labels did not load');
+    for (const reserved of ['supersedes', ...linkLabels]) {
+      const out = await inst.doors['put-schema'](SPACE, { typeSchemas: { ...META.typeSchemas, edge: { ownedBy: {}, x: { inverseOf: reserved } } } });
+      assert.equal(out.status, 422, `${reserved}: ${out.text}`);
+      assert.match(out.text, new RegExp(reserved.replace('.', '\\.')));
+    }
+  });
+
+  it('a valid declaration is stored by the save door', async () => {
+    const out = await inst.doors['put-single-type'](SPACE, { typeSchemas: { edge: { owns: { inverseOf: 'ownerOf', transitive: false } } } });
+    assert.equal(out.refused, false, out.text);
+    assert.deepEqual(inst.heldTypes(SPACE).edge.owns, { inverseOf: 'ownerOf', transitive: false });
+  });
+});
