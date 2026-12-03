@@ -12,17 +12,26 @@
  * 3. **Deadline.** A deadline already passed refuses with `sparql_timeout` (503) before any row; a deadline that passes while the evaluator
  *    walks refuses with it too, after some rows and before the last; the evaluator yields to the event loop while it walks.
  * 4. **Row cap.** A query that reads more statements than its cap refuses with `sparql_too_much_read` (413), as the stored-index path does.
+ * 5. **No await per subject** (S11a). A star whose filters read no decoded term tests each row as it is bound and awaits only a test that
+ *    answers with a promise: its promises grow by far less than one per candidate subject (measured by an async hook, beside the
+ *    evaluator's own count of filter stages).
+ * 6. **The row bound** (S11a). Given the door's row bound and no ORDER BY, the walk stops once the answer holds bound + 1 rows, counted
+ *    after DISTINCT (distinct rows, never raw ones) and after OFFSET (offset + bound + 1): enough for the door to refuse it, and only those
+ *    rows decoded. At a bound that holds the answer it answers whole. Under ORDER BY it binds every candidate.
  *
  * ## Seen red
  *
  * On e45dd64f6 (no evaluator), the space seeded and indexed: every case fails at the import of `server/dist/rdf/star/evaluate.js`
- * (ERR_MODULE_NOT_FOUND).
+ * (ERR_MODULE_NOT_FOUND). Rules 5 and 6 on 6d0e96496: `the walk made 11.00 promises per extra candidate subject (12178 over 1097
+ * subjects, 438 over 30), not under a quarter`; `the walk bound 160 of 160 subjects, not bound + 1`; `the walk stopped early (160 of 160
+ * subjects)` (DISTINCT); the ORDER BY case passed before (it guards that the stop is never taken there).
  *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/the-star-evaluator-stops-early-decodes-once-and-holds-its-bounds-db.test.js
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHook } from 'node:async_hooks';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openStarSpace, snapshotOf, comunica, evaluated, evaluatorModule, sameAnswer, unsliced } from './_star-evaluator.mjs';
 
@@ -116,4 +125,81 @@ describe('the star evaluator stops early, decodes once, and holds its deadline a
     assert.equal(err.code, 'sparql_too_much_read', `the refusal: ${err.code} ${err.message}`);
     assert.equal(err.status, 413);
   });
+
+  it('a star with no filter awaits no filter stage per subject: its promises grow by far less than one per candidate', async () => {
+    const { evaluateStar } = await evaluatorModule();
+    const { planOf } = await import('./_star-evaluator.mjs');
+    const big = await planOf(`SELECT ?s ?t WHERE { ?s <${iri.type}> ?t }`);
+    const small = await planOf(`SELECT ?s ?t WHERE { ?s <${iri.type}> ?t . ?s <${iri.productType}> <${iri.types[0]}> }`);
+    const run = (plan) => evaluateStar(plan, snap, { files: false, cap: 1_000_000, deadline: Date.now() + 60_000 });
+    await run(big); // compiles the filters and warms the snapshot's columns
+    await run(small);
+    const a = await promisesDuring(() => run(big));
+    const b = await promisesDuring(() => run(small));
+    const [n, m] = [a.answer.stats.examined, b.answer.stats.examined];
+    assert.ok(n - m > 200, `the wide star binds over 200 more subjects than the narrow one (${n} against ${m})`);
+    const perSubject = (a.promises - b.promises) / (n - m);
+    assert.ok(perSubject < 0.25, `the walk made ${perSubject.toFixed(2)} promises per extra candidate subject (${a.promises} over ${n} subjects, ${b.promises} over ${m}), not under a quarter`);
+    assert.ok(a.answer.stats.flushes <= Math.ceil(n / 1_024) + 1, `${a.answer.stats.flushes} filter stages over ${n} candidates, at most ${Math.ceil(n / 1_024) + 1}`);
+  });
+
+  // The row bound (S11a): `bound` is the door's row bound; without ORDER BY the walk stops once the answer holds bound + 1 rows after
+  // DISTINCT and OFFSET, enough for the door to refuse it, and decodes only those.
+  const days = () => `SELECT ?r ?d WHERE { ?r <${iri.reviewDay}> ?d }`;
+
+  it('past the row bound the walk stops at bound + 1 answer rows; at a bound that holds the answer it answers whole', async () => {
+    const whole = await evaluated(snap, days());
+    assert.equal(whole.stats.examined, whole.rows.length, 'each review states one day (one row per subject)');
+    assert.ok(whole.rows.length > 50, `the answer holds over 50 rows (${whole.rows.length})`);
+    const cut = await evaluated(snap, days(), { bound: 10 });
+    assert.equal(cut.stats.examined, 11, `the walk bound ${cut.stats.examined} of ${whole.stats.examined} subjects, not bound + 1`);
+    assert.equal(cut.stats.rows, 11, `rows bound: ${cut.stats.rows}`);
+    assert.equal(cut.rows.length, 11, 'the answer holds bound + 1 rows, enough for the door to refuse it');
+    assert.ok(cut.stats.decoded <= 22, `names decoded for the bound + 1 rows only (${cut.stats.decoded})`);
+    const pool = whole.rows.map(r => JSON.stringify(r));
+    for (const r of cut.rows) assert.ok(pool.includes(JSON.stringify(r)), `the row ${JSON.stringify(r)} is one of the whole answer`);
+    for (const bound of [whole.rows.length, whole.rows.length - 1]) {
+      const held = await evaluated(snap, days(), { bound });
+      assert.equal(held.rows.length, whole.rows.length, `bound ${bound}: every row of the answer (${held.rows.length} of ${whole.rows.length})`);
+      sameAnswer(held, whole, `bound ${bound}`);
+    }
+  });
+
+  it('with DISTINCT the stop counts distinct answer rows, never raw rows; with OFFSET it is offset + bound + 1', async () => {
+    const distinct = `SELECT DISTINCT ?d WHERE { ?r <${iri.reviewDay}> ?d }`;
+    const whole = await evaluated(snap, distinct);
+    assert.ok(whole.stats.examined > whole.rows.length + 20, `the bag holds duplicates (${whole.stats.examined} subjects, ${whole.rows.length} distinct days)`);
+    const cut = await evaluated(snap, distinct, { bound: 10 });
+    assert.ok(cut.stats.examined < whole.stats.examined, `the walk stopped early (${cut.stats.examined} of ${whole.stats.examined} subjects)`);
+    assert.equal(cut.rows.length, 11, 'bound + 1 distinct rows');
+    assert.equal(new Set(cut.rows.map(r => JSON.stringify(r))).size, 11, 'the 11 rows are distinct');
+    // A stop that counted raw rows would end at bound + 1 subjects and cut the answer short of its distinct rows.
+    const held = await evaluated(snap, distinct, { bound: whole.rows.length });
+    sameAnswer(held, whole, 'DISTINCT at a bound of its distinct rows');
+
+    const offset = await evaluated(snap, `${days()} OFFSET 5`, { bound: 10 });
+    assert.equal(offset.stats.examined, 16, `with OFFSET 5 the walk bound ${offset.stats.examined} subjects, not offset + bound + 1`);
+    assert.equal(offset.rows.length, 11, 'bound + 1 rows after the offset');
+  });
+
+  it('with ORDER BY the walk never stops at the bound: the whole answer is ordered first', async () => {
+    const whole = await evaluated(snap, `${days()} ORDER BY ?d`);
+    const bounded = await evaluated(snap, `${days()} ORDER BY ?d`, { bound: 10 });
+    assert.equal(bounded.stats.examined, whole.stats.examined, 'every candidate bound');
+    assert.deepEqual(bounded.rows.map(r => r[1]), whole.rows.map(r => r[1]), 'the whole answer, in order');
+  });
 });
+
+/** The promises created while `fn` runs (every async call and every await of a promise makes at least one), and its answer. */
+async function promisesDuring(fn) {
+  let promises = 0;
+  const hook = createHook({ init(_id, type) { if (type === 'PROMISE') promises++; } });
+  hook.enable();
+  let answer;
+  try {
+    answer = await fn();
+  } finally {
+    hook.disable();
+  }
+  return { promises, answer };
+}

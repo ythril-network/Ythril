@@ -513,7 +513,7 @@ export async function answerSparql(input: SparqlQueryInput, p: PreparedSparql): 
     /** The snapshot answered or refused: the path decided the query, and says so in the `star` phase. */
     let decided = false;
     try {
-      const answer = await answerStar(ready, deadline, cap).catch((err: unknown) => { decided = true; throw err; });
+      const answer = await answerStar(ready, deadline, cap, p.bound).catch((err: unknown) => { decided = true; throw err; });
       if (answer === null) return null;
       decided = true;
       if (input.signal?.aborted) throw new CallerGone();
