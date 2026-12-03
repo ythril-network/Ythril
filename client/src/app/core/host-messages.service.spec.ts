@@ -79,6 +79,24 @@ describe('HostMessagesService', () => {
     expect(got).toEqual({ a: [], b: [] });
   });
 
+  it('a second registration of a type replaces the first', () => {
+    const second: Array<Record<string, unknown>> = [];
+    svc.on('f47:a', (d) => second.push(d));
+    post(window.location.origin, { type: 'f47:a', n: 1 });
+    expect(second, 'the later handler hears it').toEqual([{ type: 'f47:a', n: 1 }]);
+    expect(got['a'], 'the earlier one no longer does').toEqual([]);
+  });
+
+  it('after the injector is destroyed no handler hears a message', () => {
+    post(window.location.origin, { type: 'f47:a', n: 1 });
+    expect(got['a'], 'heard while alive (the control)').toEqual([{ type: 'f47:a', n: 1 }]);
+    TestBed.resetTestingModule();
+    post(window.location.origin, { type: 'f47:a', n: 2 });
+    post(window.location.origin, { type: 'f47:b', n: 3 });
+    expect(got['a']).toEqual([{ type: 'f47:a', n: 1 }]);
+    expect(got['b']).toEqual([]);
+  });
+
   it('a listed origin is refused before the list arrives, heard after, and refused again once the list drops it', () => {
     post(PORTAL, { type: 'f47:a', n: 1 });
     expect(got['a'], 'fail-closed until the operator\'s list is known').toEqual([]);

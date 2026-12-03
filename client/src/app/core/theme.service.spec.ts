@@ -68,6 +68,16 @@ describe('ThemeService — runtime theme messages', () => {
     expect(prop('--f47-b')).toBe('');
   });
 
+  // A change from before F-47: the old listener took any origin the operator listed, "null" included, and a sandboxed frame or
+  // a file has that origin whatever it is. Every such sender shares it, so listing it trusted anyone; it is refused now.
+  it('the opaque origin "null" restyles nothing, even when the operator listed it', async () => {
+    await answer(['null', PORTAL]);
+    post(PORTAL, { type: 'ythril:theme', tokens: { '--f47-d': 'blue' } });
+    expect(prop('--f47-d'), 'the list is in force (the control)').toBe('blue');
+    post('null', { type: 'ythril:theme', tokens: { '--f47-e': 'red' } });
+    expect(prop('--f47-e')).toBe('');
+  });
+
   it('a message of another type restyles nothing', async () => {
     await answer([]);
     post(window.location.origin, { type: 'ythril:help', tokens: { '--f47-c': 'red' }, state: 'shown' });
