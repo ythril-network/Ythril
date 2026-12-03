@@ -26,7 +26,7 @@
 import { performance } from 'node:perf_hooks';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  ruleEngine, ENGINE_INPUT_CAPS, compileRule, rulesIn, namesKinds, spaceRuleKinds, LONGEST_CHECKED_STRING,
+  ruleEngine, ENGINE_INPUT_CAPS, compileRule, rulesIn, namesKinds, spaceRuleKinds, LONGEST_CHECKED_STRING, effectiveTypeSchemas, rdfIsOn,
   type CompiledRule, type Refs, type StoredRule,
 } from '@ythril-network/schema/internal';
 import { KNOWLEDGE_TYPES } from '../config/types-knowledge.js';
@@ -389,7 +389,9 @@ export async function checkStoredRules(): Promise<{ invalid: number; engine: boo
   for (const space of getConfig().spaces) {
     const meta = withLibraryDefinitions(space.meta ?? {});
     ruleCount += Object.keys(isPlainObject(meta.rules) ? meta.rules : {}).length;
-    for (const types of Object.values(meta.typeSchemas ?? {})) {
+    // Q-772: a type's inherited rules compile against ITS declared set (a program per descendant), so the cache is sized by the rules each
+    // type is held to, its ancestors' and equivalents' counted under it.
+    for (const types of Object.values(effectiveTypeSchemas(meta.typeSchemas, rdfIsOn(meta)) ?? {})) {
       for (const t of Object.values(types ?? {})) ruleCount += Object.keys(isPlainObject((t as Record<string, unknown>)['rules']) ? (t as Record<string, Record<string, unknown>>)['rules']! : {}).length;
     }
     const dead = invalidRulesOf(meta);

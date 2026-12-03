@@ -518,6 +518,8 @@ Each space can define a schema in its `meta` block that governs what data is acc
 
 **Every write validates the record as it will be.** A `PATCH` (and the matching `update_*` MCP tool)
 validates the **merged** result — the stored record with your patch applied — not the patch on its own.
+A record of a type with ancestors or equivalents (RDF on) is judged by its type's effective definition, theirs folded in
+([Type Relations](06i-type-relations.md#what-a-record-of-a-subtype-is-held-to)).
 Validating the fragment would fail every partial update that does not restate every required property, so
 the answer would be meaningless. In `strict` mode a violating update is refused with `422` (the same body on a create is a `400`):
 
@@ -724,7 +726,8 @@ the record routes, `save_*` and `update_*`, the bulk items, the inline `edges` o
 extraction. What it does **not** do:
 
 - **A type that declares no property is open**, on both doors: absent `propertySchemas`, or `{}`, accepts any key. A
-  `null` value is an absent key.
+  `null` value is an absent key. A subtype's list is its effective one: its own properties and every ancestor's and
+  equivalent's ([Type Relations](06i-type-relations.md#what-a-record-of-a-subtype-is-held-to)).
 - **A key the record already stores is never refused.** Only a write that *adds* a key is. Changing a stored key's
   value, or editing any other field of a record that carries stored undeclared keys, is not the write's fault
   (the P-6 split above), so a schema that is tightened later does not freeze the records written before it.

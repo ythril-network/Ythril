@@ -527,3 +527,127 @@ export function typeClosure(typeSchemas: Readonly<Record<string, unknown>> | und
   return { ancestorsOf, subtypesOf, equivalentsOf, readingOf, disjoint, ignored: Object.freeze(kept.dropped) };
 }
 
+// ── The effective schema of a type (Q-772): its own definition and every ancestor's and equivalent's, as a conjunction ────────────────────
+
+/** What each folded type took from another, by the folded object: see {@link inheritedFromOf}. */
+const INHERITED = new WeakMap<object, Readonly<Record<string, string>>>();
+
+/**
+ * Where each inherited constraint of a folded type came from, by place: `<property>` for a property the type does not declare itself,
+ * `<property>.<field>` for a field of a property it declares (`legs.required`), `namingPattern`. `undefined` for a type that inherits
+ * nothing (it is handed back as its own object). A refusal names the ancestor from it ("required by Animal").
+ */
+export function inheritedFromOf(schema: unknown): Readonly<Record<string, string>> | undefined {
+  return typeof schema === 'object' && schema !== null ? INHERITED.get(schema) : undefined;
+}
+
+/** The property fields a fold combines: each other field is the nearest declarer's. */
+const COMBINED = new Set(['required', 'enum', 'minimum', 'maximum']);
+
+/**
+ * The types `t` inherits from (`others`: its ancestors and equivalents), nearest first: a breadth-first walk over the `subTypeOf` and
+ * `equivalentTo` links (an equivalent read both ways), one level at a time, each level sorted, so no answer depends on key order.
+ */
+function nearestFirst(map: Defs, t: string, others: ReadonlySet<string>): string[] {
+  const out: string[] = [];
+  const seen = new Set([t]);
+  let level = [t];
+  while (level.length > 0) {
+    const next = new Set<string>();
+    for (const x of level) {
+      const linked = [...relationOf(map[x], 'subTypeOf'), ...relationOf(map[x], 'equivalentTo'),
+        ...[...others].filter(o => relationOf(map[o], 'equivalentTo').includes(x))];
+      for (const y of linked) if (others.has(y) && !seen.has(y)) next.add(y);
+    }
+    level = sorted(next);
+    for (const y of level) { seen.add(y); out.push(y); }
+  }
+  // A member the links do not reach (none does, the closure is made of them) still folds, last and in order.
+  return [...out, ...sorted([...others].filter(o => !seen.has(o)))];
+}
+
+/** `own` folded with `chain` (nearest first): see {@link effectiveTypeSchemas}. */
+function folded(own: Record<string, unknown>, chain: ReadonlyArray<readonly [string, Record<string, unknown>]>): Record<string, unknown> {
+  const from: Record<string, string> = {};
+  const props: Record<string, Record<string, unknown>> = {};
+  const ownProps = objectOf(own['propertySchemas']);
+  for (const [p, ps] of Object.entries(ownProps)) props[p] = { ...objectOf(ps) };
+  for (const [owner, schema] of chain) {
+    for (const [p, raw] of Object.entries(objectOf(schema['propertySchemas']))) {
+      const ps = objectOf(raw);
+      const held = props[p];
+      if (held === undefined) {
+        props[p] = { ...ps };
+        from[p] ??= owner;
+        continue;
+      }
+      const took = (field: string): void => { if (Object.hasOwn(ownProps, p)) from[`${p}.${field}`] ??= owner; };
+      if (ps['required'] === true && held['required'] !== true) { held['required'] = true; took('required'); }
+      if (Array.isArray(ps['enum'])) {
+        const theirs = ps['enum'] as unknown[];
+        const before = Array.isArray(held['enum']) ? held['enum'] as unknown[] : undefined;
+        const narrowed = before === undefined ? [...theirs] : before.filter(v => theirs.includes(v));
+        if (before === undefined || narrowed.length < before.length) { held['enum'] = narrowed; took('enum'); }
+      }
+      if (typeof ps['minimum'] === 'number' && !(typeof held['minimum'] === 'number' && held['minimum'] >= ps['minimum'])) { held['minimum'] = ps['minimum']; took('minimum'); }
+      if (typeof ps['maximum'] === 'number' && !(typeof held['maximum'] === 'number' && held['maximum'] <= ps['maximum'])) { held['maximum'] = ps['maximum']; took('maximum'); }
+      for (const [field, v] of Object.entries(ps)) {
+        if (COMBINED.has(field) || held[field] !== undefined) continue;
+        held[field] = v;
+        took(field);
+      }
+    }
+  }
+  const out: Record<string, unknown> = { ...own };
+  if (Object.keys(props).length > 0) out['propertySchemas'] = props;
+  const rules: Record<string, unknown> = { ...objectOf(own['rules']) };
+  for (const [owner, schema] of chain) {
+    // Under `<owner>.<rule>`: a rule name holds no dot (`RULE_NAME_PATTERN`), so an inherited rule never meets an own one.
+    for (const [name, r] of Object.entries(objectOf(schema['rules']))) rules[`${owner}.${name}`] ??= r;
+  }
+  if (Object.keys(rules).length > 0) out['rules'] = rules;
+  if (typeof own['namingPattern'] !== 'string') {
+    const named = chain.find(([, s]) => typeof s['namingPattern'] === 'string');
+    if (named) { out['namingPattern'] = named[1]['namingPattern']; from['namingPattern'] = named[0]; }
+  }
+  INHERITED.set(out, Object.freeze(from));
+  return out;
+}
+
+/**
+ * The type schemas of a space as its records are held to them (Q-772): under each entity, fact and chrono type that has ancestors or
+ * equivalents in {@link typeClosure} (refs resolved, RDF `rdfEnabled`), its own definition folded with theirs, nearest first, as a
+ * conjunction:
+ * - `propertySchemas`: every property of every one of them; `required` united, `enum` intersected, `minimum` and `maximum` tightened, every
+ *   other field (`type`, `pattern`, `default`, `mergeFn`, `iri`, `carries`) the nearest declarer's;
+ * - `rules`: its own, and each one's under `<Type>.<rule>`;
+ * - `namingPattern`: its own, else the nearest declarer's.
+ *
+ * Not inherited, as OWL subclassing constrains membership only: `retention`, `whenDuePasses`, `suppressEmbeddings`, `description`, the type's
+ * `iri` and `renamedFrom` (its storage and presentation policy). An ancestor's own schema is unchanged by its subtypes. What each folded type
+ * took from where is {@link inheritedFromOf}.
+ *
+ * Pure and in memory. A relation the closure ignores (a cycle, a missing target, RDF off) folds nothing, so a space with RDF off, or with no
+ * relation, gets `typeSchemas` itself back; a type with nothing to inherit keeps its own object.
+ */
+export function effectiveTypeSchemas<T extends Readonly<Record<string, unknown>> | undefined>(typeSchemas: T, rdfEnabled: boolean): T {
+  if (!rdfEnabled || typeSchemas === undefined) return typeSchemas;
+  const closure = typeClosure(typeSchemas, rdfEnabled);
+  let out: Record<string, unknown> | undefined;
+  for (const kind of RELATION_KINDS) {
+    const map = objectOf(typeSchemas[kind]);
+    let kindOut: Record<string, unknown> | undefined;
+    for (const [t, schema] of Object.entries(map)) {
+      const others = new Set([...closure.ancestorsOf(kind, t), ...closure.equivalentsOf(kind, t)]);
+      if (others.size === 0 || typeof objectOf(schema)['_unresolvedRef'] === 'string') continue;
+      const chain = nearestFirst(map, t, others)
+        .map(o => [o, objectOf(map[o])] as const)
+        .filter(([, s]) => typeof s['_unresolvedRef'] !== 'string');
+      kindOut ??= { ...map };
+      kindOut[t] = folded(objectOf(schema), chain);
+    }
+    if (kindOut) (out ??= { ...typeSchemas })[kind] = kindOut;
+  }
+  return (out ?? typeSchemas) as T;
+}
+

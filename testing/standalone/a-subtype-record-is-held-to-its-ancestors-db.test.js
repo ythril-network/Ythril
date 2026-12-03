@@ -161,12 +161,14 @@ describe('a subtype record is held to its ancestors on every door (real routes, 
       const proposed = metaOf(DRY, 'strict', 'related');
       const a = await d.rest(admin.key, 'POST', `/api/spaces/${DRY}/validate-schema`, { meta: proposed });
       assert.equal(a.status, 200, a.text.slice(0, 600));
-      const found = (a.body?.violations ?? []).flatMap(c => c.violations ?? []).find(v => v._id === id);
+      // One row per record that breaks the schema: `{ collection, _id, violations }`.
+      const found = (a.body?.violations ?? []).find(v => v._id === id);
       assert.ok(found, `the stored Cat is not reported: ${a.text.slice(0, 800)}`);
       assert.ok(found.violations.some(r => r.field === 'properties.legs' && r.inheritedFrom === 'Animal'), JSON.stringify(found));
       assert.equal(JSON.stringify(await d.door.coll(DRY, 'entities').findOne({ _id: id })), before_, 'the dry run rewrote the record');
       const flat = await d.rest(admin.key, 'POST', `/api/spaces/${DRY}/validate-schema`, {});
-      assert.ok(!(flat.body?.violations ?? []).flatMap(c => c.violations ?? []).some(v => v._id === id), 'the stored schema already refuses the Cat: the case proves nothing');
+      assert.equal(flat.status, 200, flat.text.slice(0, 600));
+      assert.ok(!(flat.body?.violations ?? []).some(v => v._id === id), 'the stored schema already refuses the Cat: the case proves nothing');
     });
   });
 

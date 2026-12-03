@@ -723,13 +723,25 @@ PATCH /api/brain/spaces/:spaceId/files?path=…
 **MCP tools:** all five — `update_fact`, `update_entity`, `update_edge`, `update_chrono` and
 `update_file_meta` — accept a `deleteFields` array with the same semantics.
 
+### A record of a subtype is held to its ancestors
+
+With RDF on, a type that declares `subTypeOf` or `equivalentTo` ([Type Relations](06i-type-relations.md)) is written as its own
+definition **and** every ancestor's and equivalent's together: a `Cat` (`subTypeOf: ["Animal"]`) must carry `Animal`'s required
+`legs`, gets `Animal`'s defaults, is held to `Animal`'s rules and naming pattern, and may carry `Animal`'s properties without them
+being undeclared keys. Every door that writes a record holds it so, in the space's `validationMode`: the record routes,
+`save_*` and `update_*`, bulk items, inline `edges`, a merge, an RDF import and a SPARQL update. An arriving record is recorded,
+never refused. A `required` row the type inherits names where it comes from: `"inheritedFrom": "Animal"`.
+
+An edge label's `endpoints` naming a type admit its subtypes and equivalents too: `endpoints.from: ["Animal"]` admits a `Cat`.
+Declaring a relation rewrites no stored record: the [dry run](06a-schema-api.md#validate-schema-dry-run) lists the stored ones it breaks.
+
 ### Schema violation codes
 
 Every schema violation the server reports is a row `{ field, value?, reason, code, params }`: `reason` is the English
 sentence it always was, and **`code` and `params` say the same thing for a program**, so a screen words it in its own
 language and falls back to `reason` for a code it does not know. The sentence is built from the code and params by one
-function, so the two never disagree. A row about an undeclared key also carries `declared`, and a rule that could not
-judge the record carries `outcome`, as before ([Schema Validation](06a-schema-api.md#schema-validation)).
+function, so the two never disagree. A row about an undeclared key also carries `declared`, a rule that could not
+judge the record carries `outcome`, and a `required` row a subtype inherits carries `inheritedFrom`, as before ([Schema Validation](06a-schema-api.md#schema-validation)).
 
 It is the same row on every door, REST and MCP alike: a refusal's `introduced`, `preExisting` and `violations`, a write's
 `warnings`, a bulk item's `violation` and `warning` ([Bulk Write](04d-brain-ops-api.md#bulk-write)), a merge preview's
