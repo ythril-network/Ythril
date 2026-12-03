@@ -136,7 +136,8 @@ export function labelDeclarationIssues(
       issues.push({ label, field: 'inverseOf', reason: 'reserved',
         message: `edge ${q(label)} declares inverseOf ${q(inv)}, a label the server writes itself: it cannot also be read as ${q(label)} backwards` });
     } else {
-      claimants.set(inv, [...(claimants.get(inv) ?? []), label]);
+      const held = claimants.get(inv);
+      if (held) held.push(label); else claimants.set(inv, [label]);
     }
   }
   for (const [inv, labels] of claimants) {
