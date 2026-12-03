@@ -78,7 +78,7 @@ nothing and answers `200` with `scannedSpaces: 0`.
 These routes name no space: each one looks the candidate up only in the spaces where the token holds the rung in
 the Auth column, so a candidate in any other space is `404`, never `403`.
 
-**Paged, and it says so** (`Q-127`): `limit` (default 100, held to 500) and `skip`, and every answer carries `count` (rows in this page), `total` (every matching candidate across the spaces), `limit`, `skip`, `truncated` and `nextSkip` exactly when there are more — the fields every paged list answers with. It used to stop at 500 with nothing saying so. Across several spaces `skip + limit` is held to 5000 and refused past it; page one space for a deeper sweep. `maxChars` / `maxBytes` bound the body. The web UI reads every page.
+**Paged, and it says so** (`Q-127`): `limit` (default 100, held to 500) and `skip`, and every answer carries `count` (rows in this page), `total` (every matching candidate across the spaces), `limit`, `skip`, `truncated` and `nextSkip` exactly when there are more — the fields every paged list answers with. It used to stop at 500 with nothing saying so. Across several spaces `skip + limit` is held to 5000 and refused past it; page one space for a deeper sweep. `maxChars` / `maxBytes` bound the body. `skip` goes to 10 000: a list that would go on past it answers its last reachable page with **`capped: true`** and no `nextSkip` (`truncated` stays true), so a reader that follows `nextSkip` ends there instead of on a `400`; narrow with `space` or `status` for the rest. A pair's `aSummary`, `bSummary` and `negationAsymmetry` are knowledge content: they are answered only to a token that may read knowledge in the pair's space. The web UI reads every page.
 
 A candidate is `{ id, spaceId, type, aId, aSummary, bId, bSummary, score, status, resolution?, contradiction, negationAsymmetry?, detectedAt, updatedAt }`. The web UI (a space's **Brain → Review** tab) lists that space's candidates with dismiss / merge / re-rate actions, a **search box** (handy for a large dismissed pile), and a "Scan now" button.
 
@@ -129,8 +129,9 @@ end the request: every other space is still scanned, the answer is `200`, and **
   `scanned` and the rest of the counts are over those spaces only.
 - A store that is **not answering** (a timeout, or no connection) still ends the request — the next space would wait the same
   time — and answers the retryable `503` with `Retry-After`, as every route does. A space left unscanned by it is not listed.
-- There is no MCP tool for either scan (a scan is an operator action, started from the Brain's Review tab or this API), so this
-  field has no MCP twin.
+- There is no MCP tool for the duplicates scan (it waits on a decision: a scan can merge entities without `knowledge: write`;
+  start it from the Brain's Review tab or this API), so `POST /api/duplicates/scan`'s answer has no MCP twin. `scan_contradictions`
+  answers the same fields (`scannedSpaces`, `scanned`, `pairs`, `indexHeld`, `failedSpaces`).
 
 #### A scan that held a type
 
