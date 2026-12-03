@@ -62,7 +62,8 @@ import {
   budgetCeilingZ, budgetFields, budgetMeter, carriagesFor, defaultBudgetChars, resolveBudget, type CeilingRefusal, type ResolvedBudget,
 } from '../brain/result-budget.js';
 import { parseSpaceMeta, readStoredMeta, typeSchemasRefusal, type TypeSchemasZ } from './body-schemas.js';
-import { violationsOfRecord, resolveMetaRefs, endsNotResolved, reservedEdgeNames, type SchemaViolation } from './schema-validation.js';
+import { violationsOfRecord, resolveMetaRefs, endsNotResolved, type SchemaViolation } from './schema-validation.js';
+import { reservedEdgeNames } from './reserved-edge-names.js';
 import { validateStoredEdges, STORED_EDGE_PROJECTION, type StoredEdge, type StaleGuard } from './validate-stored-edges.js';
 import {
   VALIDATE_AGAINST, currentJudge, stampJudge, type RecordJudge, type ValidateAgainst, type ValidateSkipped,

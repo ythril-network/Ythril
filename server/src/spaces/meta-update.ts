@@ -34,7 +34,8 @@
 import { localToRemote } from '../sync/space-map.js';
 import { replicatedMetaOf, effectiveMeta } from '../sync/replicated-meta.js';
 import { layersFor } from './network-layers.js';
-import { inlineResolvableRefs, reservedEdgeNames } from './schema-validation.js';
+import { inlineResolvableRefs } from './schema-validation.js';
+import { reservedEdgeNames } from './reserved-edge-names.js';
 import {
   conversionStepIssues, CONVERSION_STEPS_MAX, recordRenames, recordedRenameSteps, sameStepSource, unitStampsOf,
   type ConvertRecords, type RecordedRename, type RenameMeta,
