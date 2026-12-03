@@ -20,6 +20,13 @@
  *    rows decoded. At a bound that holds the answer it answers whole. Under ORDER BY it binds every candidate.
  * 7. **Term ids** (S11b1). Asked for ids (`ids: true`, the door's ask), it reads no name: the answer's rows are term ids beside the
  *    snapshot's own dictionary, an unbound cell below zero, and `stats.decoded` still counts the distinct terms the answer names.
+ * 8. **The columnar loop** (S11b2). A plain star (one branch, star patterns alone, no filter, OPTIONAL or ORDER BY) is answered by the
+ *    columnar loop (`stats.columnar`), with the general loop's rows in its order and its counts (the same query with a filter that keeps
+ *    every row is the general loop's), as Comunica answers it, over a bag and under DISTINCT; asked for ids, the ids name those rows.
+ *    Every other shape (a filter, OPTIONAL, UNION, ORDER BY, a hop, an anchored pattern) is the general loop's. The loop keeps the stop
+ *    at bound + 1 rows (offset + bound + 1, distinct rows under DISTINCT), answers or refuses `sparql_too_much_read` at each cap as the
+ *    general loop does, reads the clock as often and is refused `sparql_timeout` at the same reading; without the files right it reads
+ *    no file statement, as the general loop reads none.
  *
  * ## Seen red
  *
@@ -27,7 +34,9 @@
  * (ERR_MODULE_NOT_FOUND). Rules 5 and 6 on 6d0e96496: `the walk made 11.00 promises per extra candidate subject (12178 over 1097
  * subjects, 438 over 30), not under a quarter`; `the walk bound 160 of 160 subjects, not bound + 1`; `the walk stopped early (160 of 160
  * subjects)` (DISTINCT); the ORDER BY case passed before (it guards that the stop is never taken there). Rule 7 on 3f408cc27: `no read of
- * names (1 batched reads)`.
+ * names (1 batched reads)`. Rule 8 on b6091c66f: `a bag (a subject once per feature): the columnar loop answered (columnar: undefined)`;
+ * `a filter: the general loop answered (columnar: undefined)`; `the columnar loop answered` (the stops); `files false: the columnar loop
+ * answered` (rights).
  *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/the-star-evaluator-stops-early-decodes-once-and-holds-its-bounds-db.test.js
@@ -36,7 +45,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHook } from 'node:async_hooks';
 import { mongoSkipReason } from './_mongo-harness.mjs';
-import { openStarSpace, snapshotOf, comunica, evaluated, evaluatorModule, sameAnswer, unsliced, planOf, termText } from './_star-evaluator.mjs';
+import { openStarSpace, snapshotOf, comunica, evaluated, evaluatorModule, sameAnswer, unsliced, planOf, termText, generalTwin, RDFS_LABEL, RDF_TYPE } from './_star-evaluator.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'q961-eval-bounds';
@@ -222,6 +231,124 @@ describe('the star evaluator stops early, decodes once, and holds its deadline a
     const bounded = await evaluated(snap, `${days()} ORDER BY ?d`, { bound: 10 });
     assert.equal(bounded.stats.examined, whole.stats.examined, 'every candidate bound');
     assert.deepEqual(bounded.rows.map(r => r[1]), whole.rows.map(r => r[1]), 'the whole answer, in order');
+  });
+
+  // S11b2: the columnar loop. `generalTwin` adds a filter that keeps every row, so the same query leaves the loop's shape.
+  const plainStars = () => [
+    ['a bag (a subject once per feature)', `SELECT ?p WHERE { ?p <${iri.feature}> ?f }`, 'p'],
+    ['two bindings and a constant', `SELECT ?p ?f ?l WHERE { ?p <${iri.feature}> ?f . ?p <${RDFS_LABEL}> ?l . ?p <${iri.productType}> <${iri.types[0]}> }`, 'p'],
+    ['DISTINCT over one column', `SELECT DISTINCT ?p WHERE { ?p <${iri.feature}> ?f }`, 'p'],
+    ['DISTINCT over two columns', `SELECT DISTINCT ?t ?f WHERE { ?p <${iri.productType}> ?t . ?p <${iri.feature}> ?f }`, 'p'],
+    ['OFFSET and LIMIT', `SELECT ?p ?f WHERE { ?p <${iri.feature}> ?f } OFFSET 7 LIMIT 13`, 'p'],
+  ];
+
+  it('S11b2: a plain star is answered by the columnar loop, row for row and read for read as the general loop, as ids too', async () => {
+    const { evaluateStar } = await evaluatorModule();
+    for (const [label, text, v] of plainStars()) {
+      const ours = await evaluated(snap, text);
+      const general = await evaluated(snap, generalTwin(text, v));
+      assert.equal(ours.stats.columnar, true, `${label}: the columnar loop answered (columnar: ${ours.stats.columnar})`);
+      assert.equal(general.stats.columnar, false, `${label}: the twin with a filter took the general loop`);
+      assert.deepEqual(ours.rows, general.rows, `${label}: the rows, in order`);
+      for (const k of ['examined', 'rows', 'read', 'work', 'decoded']) assert.equal(ours.stats[k], general.stats[k], `${label}: stats.${k}`);
+      if (/\bOFFSET\b/.test(text)) {
+        // An unordered slice is a slice of each engine's own order: each row is one of Comunica's whole answer, each as often at most.
+        const pool = (await comunica(sp.d, sp.readKey, S, unsliced(text))).rows.map(r => JSON.stringify(r));
+        for (const r of ours.rows) {
+          const at = pool.indexOf(JSON.stringify(r));
+          assert.ok(at >= 0, `${label}: the row ${JSON.stringify(r)} is one of Comunica's whole answer`);
+          pool.splice(at, 1);
+        }
+      } else {
+        sameAnswer(ours, await comunica(sp.d, sp.readKey, S, text), label);
+      }
+      const ids = await evaluateStar(await planOf(text), snap, { files: false, cap: 1_000_000, deadline: Date.now() + 60_000, ids: true });
+      const width = ids.variables.length;
+      const fromIds = Array.from({ length: ids.ids.rows }, (_, r) => Array.from({ length: width }, (_, c) => {
+        const id = ids.ids.cells[r * width + c];
+        return termText(id >= 0 ? snap.dictionary.termOf(id) : undefined);
+      }));
+      assert.deepEqual(fromIds, ours.rows, `${label}: the ids name the rows`);
+      assert.equal(ids.stats.columnar, true, `${label}: asked for ids, the columnar loop answered`);
+    }
+    const bag = await evaluated(snap, plainStars()[0][1]);
+    const distinct = await evaluated(snap, plainStars()[2][1]);
+    assert.ok(new Set(bag.rows.map(r => r[0])).size < bag.rows.length, 'the bag repeats a subject');
+    assert.equal(distinct.rows.length, new Set(bag.rows.map(r => r[0])).size, 'DISTINCT keeps each subject once');
+  });
+
+  it('S11b2: a plan outside the shape takes the general loop: a filter, OPTIONAL, UNION, ORDER BY, a hop, an anchored pattern', async () => {
+    const outside = [
+      ['a filter', `SELECT ?r ?d WHERE { ?r <${iri.reviewDay}> ?d FILTER (?d > 10) }`],
+      ['OPTIONAL', `SELECT ?r ?d ?x WHERE { ?r <${iri.reviewDay}> ?d OPTIONAL { ?r <${iri.rating1}> ?x } }`],
+      ['UNION', `SELECT ?p ?v WHERE { { ?p <${iri.num1}> ?v } UNION { ?p <${iri.num2}> ?v } }`],
+      ['ORDER BY', `${days()} ORDER BY ?d`],
+      ['a hop', `SELECT ?r ?who ?friend WHERE { ?r <${iri.reviewer}> ?who . ?who <${iri.knows}> ?friend }`],
+      ['an anchored pattern', `SELECT ?p ?f WHERE { <${sp.at('prod-0')}> <${iri.feature}> ?f . ?p <${iri.feature}> ?f }`],
+    ];
+    for (const [label, text] of outside) {
+      const ours = await evaluated(snap, text);
+      assert.equal(ours.stats.columnar, false, `${label}: the general loop answered (columnar: ${ours.stats.columnar})`);
+      assert.ok(ours.rows.length > 0, `${label}: the query has rows`);
+      const theirs = await comunica(sp.d, sp.readKey, S, label === 'ORDER BY' ? unsliced(text) : text);
+      sameAnswer(ours, theirs, label);
+    }
+  });
+
+  it('S11b2: the columnar loop keeps the stop, the read cap and the deadline\'s cadence of the general loop', async () => {
+    const whole = await evaluated(snap, days());
+    const cut = await evaluated(snap, days(), { bound: 10 });
+    assert.equal(cut.stats.columnar, true, 'the columnar loop answered');
+    assert.equal(cut.stats.examined, 11, `at row bound 10 it binds 11 rows (${cut.stats.examined} subjects)`);
+    assert.equal(cut.rows.length, 11, 'bound + 1 rows');
+    const offset = await evaluated(snap, `${days()} OFFSET 5`, { bound: 10 });
+    assert.equal(offset.stats.examined, 16, `with OFFSET 5 the stop is offset + bound + 1 (${offset.stats.examined})`);
+    const distinctText = `SELECT DISTINCT ?d WHERE { ?r <${iri.reviewDay}> ?d }`;
+    const distinct = await evaluated(snap, distinctText, { bound: 10 });
+    assert.equal(distinct.stats.columnar, true, 'DISTINCT: the columnar loop answered');
+    assert.equal(new Set(distinct.rows.map(r => JSON.stringify(r))).size, 11, 'under DISTINCT it counts 11 distinct rows');
+    assert.deepEqual(distinct.rows, (await evaluated(snap, generalTwin(distinctText, 'r'), { bound: 10 })).rows, 'DISTINCT: the general loop\'s rows');
+    assert.ok(whole.stats.examined > 16, 'the answer is longer than the stops');
+
+    const wide = `SELECT ?p ?f ?g WHERE { ?p <${iri.feature}> ?f . ?p <${iri.feature}> ?g }`;
+    const all = await evaluated(snap, wide);
+    assert.equal(all.stats.columnar, true, 'the wide star takes the columnar loop');
+    for (const cap of [all.stats.read, all.stats.read - 1, 10]) {
+      const outcome = async (text) => evaluated(snap, text, { cap }).then(a => `answered ${a.rows.length}`, e => `${e.status} ${e.code} ${e.message}`);
+      const [ours, general] = [await outcome(wide), await outcome(generalTwin(wide, 'p'))];
+      assert.equal(ours, general, `cap ${cap} of ${all.stats.read}: refused or answered as the general loop`);
+      assert.equal(ours.startsWith('answered'), cap === all.stats.read, `cap ${cap}: ${ours}`);
+    }
+    // The deadline is read by the same clock at the same work: as often in a whole run, and refused at the same reading.
+    const clocked = async (text, past) => {
+      let reads = 0;
+      const deadline = Date.now() + 60_000;
+      const now = () => (++reads > past ? deadline + 1 : Date.now());
+      const outcome = await evaluated(snap, text, { now, deadline }).then(a => `answered ${a.rows.length}`, e => e.code);
+      return { reads, outcome };
+    };
+    const [ours, general] = [await clocked(wide, Infinity), await clocked(generalTwin(wide, 'p'), Infinity)];
+    assert.ok(ours.reads > 3, `the clock is read during the walk (${ours.reads})`);
+    assert.deepEqual(ours, general, 'the clock is read as often as the general loop reads it');
+    const late = [await clocked(wide, 3), await clocked(generalTwin(wide, 'p'), 3)];
+    assert.deepEqual(late[0], late[1], 'past the deadline at the same reading, refused alike');
+    assert.equal(late[0].outcome, 'sparql_timeout', 'refused sparql_timeout');
+  });
+
+  it('S11b2: without the files right the columnar loop reads the K layer alone, as the general loop does', async () => {
+    assert.ok(sp.fileRows.length > 0, 'the space has statements only file records state');
+    const fileOnly = `SELECT ?f ?v WHERE { ?f <${sp.keyOf(sp.fileRows[0].p).slice(1)}> ?v }`;
+    const typed = `SELECT ?s ?t WHERE { ?s <${RDF_TYPE}> ?t }`;
+    for (const text of [fileOnly, typed]) {
+      for (const files of [false, true]) {
+        const ours = await evaluated(snap, text, { files });
+        const general = await evaluated(snap, generalTwin(text, text === typed ? 's' : 'f'), { files });
+        assert.equal(ours.stats.columnar, true, `files ${files}: the columnar loop answered`);
+        assert.deepEqual(ours.rows, general.rows, `files ${files}: the general loop's rows\n${text}`);
+      }
+    }
+    assert.equal((await evaluated(snap, fileOnly, { files: false })).rows.length, 0, 'nothing of a file statement without the files right');
+    assert.ok((await evaluated(snap, fileOnly, { files: true })).rows.length > 0, 'the file statements with it');
   });
 });
 

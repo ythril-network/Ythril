@@ -318,6 +318,12 @@ export async function evaluated(snap, text, opts = {}) {
   return { ...answer, rows: answer.rows.map(r => r.map(termText)) };
 }
 
+/**
+ * `text` with `FILTER (bound(?variable))` added at the end of its group (S11b2): a filter that keeps every row and reads no decoded term,
+ * so the plan leaves the columnar loop's shape and the general loop answers the same rows, in the same order, with the same reads.
+ */
+export const generalTwin = (text, variable) => text.replace(/\}(?=[^}]*$)/, ` FILTER (bound(?${variable})) }`);
+
 const sortedRows = (rows) => rows.map(r => JSON.stringify(r)).sort();
 
 /** The query text without its LIMIT and OFFSET: Comunica's whole ordered answer, which a tie-aware comparison reads. */
