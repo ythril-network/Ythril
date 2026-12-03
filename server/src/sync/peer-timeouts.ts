@@ -56,6 +56,12 @@ export const JOIN_HANDSHAKE_TIMEOUT_MS = 15_000;
 /** Redeeming an invite key at the publisher: one POST, given the control plane's default budget. */
 export const INVITE_REDEEM_TIMEOUT_MS = 30_000;
 
+/** The time a joiner gives all of its schema fetches from the inviting member together (`sync/join-layers.ts`); what it cuts off the first sync cycle takes. */
+export const JOIN_LAYERS_DEADLINE_MS = 15_000;
+
+/** The whole file-stamp report's budget across every peer and page; an `AbortSignal` over every request carries it, below any HTTP timeout. */
+export const FILE_STAMP_REPORT_DEADLINE_MS = 60_000;
+
 /** How long one member notice may take: a wake-up is not worth waiting longer for, and `peerSafeFetch`'s own default is longer. */
 export const NOTIFY_SEND_TIMEOUT_MS = 5_000;
 
