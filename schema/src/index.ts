@@ -37,6 +37,10 @@ export {
   type ParsedTypeSchema, type ParsedSpaceMeta, type MetaParse, type MetaParseOptions, type WrongKindLibraryRef,
 } from './space-meta.js';
 export { validateSpaceMeta, libraryRefRefusal, type ValidateSpaceMetaOptions } from './validate.js';
+// Q-769/Q-770: what the RDF switch gives a space, and the type fields that only mean something with it on.
+export {
+  RDF_FIXED_DEFINITIONS, RDF_FIXED_LABELS, RDF_TYPE_RELATION_FIELDS, withRdfFixedDefinitions, isFixedDefinition, rdfIsOn, type TypeRelationField,
+} from './rdf-fixed-definitions.js';
 // The body a schema save's `convertRecords` takes (Q-745): named, because a server or an app that accepts it must parse it with the one body. The
 // checks, the canonical text and what a step makes of a record are the server's (`./internal`).
 export { ConvertRecordsZ, type ConvertRecords } from './conversion-steps.js';

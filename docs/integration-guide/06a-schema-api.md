@@ -646,6 +646,9 @@ interface TypeSchema {
   inverseOf?: string;                             // EDGE only — the name this label reads as from its other end (`owns`: `ownedBy`); no label of the schema. Exports as `owl:inverseOf`.
   symmetric?: boolean;                            // EDGE only — reads the same from both ends; not with `inverseOf`, and `endpoints.from` equals `.to`. Exports as `owl:SymmetricProperty`.
   transitive?: boolean;                           // EDGE only — a chain of this label implies the label end to end; not with `functional`. Exports as `owl:TransitiveProperty`.
+  subTypeOf?: string[];                           // ENTITY, FACT, CHRONO only, RDF on — the type keys this type is a subtype of. See "Type relations".
+  equivalentTo?: string[];                        // ENTITY, FACT, CHRONO only, RDF on — the type keys it is equivalent to, read both ways.
+  disjointWith?: string[];                        // ENTITY, FACT, CHRONO only, RDF on — the type keys no record may be at once with it.
   rules?: Record<string, { rule: string; message: string }>;  // the type's own CEL rules, by name; part of the
                                                   //   type, so replaced with it. Checked when saved.
 }
@@ -765,6 +768,25 @@ extraction. What it does **not** do:
 adds another one*, never the records themselves. Before upgrading a space, `POST /validate-schema` on the upgraded
 instance lists every stored record with an undeclared key (`field: "properties.<key>"`, with `declared`), and a `warn`
 space shows the same rows on every write. Declare the keys you mean to keep.
+
+### Type relations (`subTypeOf`, `equivalentTo`, `disjointWith`)
+
+With RDF on (`meta.rdf.enabled`, [RDF names](06f-exports.md#rdf-names-metardf-and-iri)), an entity, fact or chrono type can place itself in a
+hierarchy: `subTypeOf` (`rdfs:subClassOf`), `equivalentTo` (`owl:equivalentClass`, read both ways) and `disjointWith` (`owl:disjointWith`).
+Each is a list of the space's own type keys of the same kind; a library type is named by the key the space files it under. A type may
+have several parents.
+
+```json
+{ "typeSchemas": { "entity": { "Animal": {}, "Cat": { "subTypeOf": ["Animal"], "disjointWith": ["Dog"] }, "Dog": { "subTypeOf": ["Animal"] } } } }
+```
+
+Every schema save door refuses, `422`, naming both types, a relation that contradicts: a cycle (each type on it is named; declare
+`equivalentTo` instead), the type itself, a target the space lacks or of another kind, a disjointness with an equivalent, an ancestor, a
+descendant or a type that shares a subtype, and a property a subtype redefines with another `type`, `pattern`, `carries` or a wider
+`enum` (two parents that disagree are refused the same way). The fields are refused on an edge type and while RDF is off. A rule of a
+subtype may read a property it inherits, and the rules that apply to it count its ancestors' rules. A peer's layer is never refused whole
+for a relation: a contradiction the layer holds alone is dropped and named; a missing target, or RDF off, is kept, ignored and named in
+the log until the target arrives.
 
 ### Rules
 

@@ -47,7 +47,7 @@ import {
 } from '../spaces/body-schemas.js';
 import { reservedEdgeNames } from '../spaces/reserved-edge-names.js';
 import { withReferences } from '../spaces/library-references.js';
-import { TYPE_NAME_MAX } from '@ythril-network/schema/internal';
+import { TYPE_NAME_MAX, rdfIsOn } from '@ythril-network/schema/internal';
 import type { SchemaCatalog, KnowledgeType } from '../config/types.js';
 import { KNOWLEDGE_TYPES } from '../config/types.js';
 import { libraryUsages } from '../spaces/library-usages.js';
@@ -516,7 +516,9 @@ schemaLibraryRouter.post('/groups/:group/apply', globalRateLimit, requireAdminMf
   if (rdfRefused) { res.status(rdfRefused.status).json(rdfRefused.body); return; }
   // Q-765 (P9): the refusal every save door asks, on the space's map with the group's references in it. The references resolve by
   // construction; an entry's `inverseOf` naming a label the space already has would not, and is refused before anything is priced.
-  const declared = typeSchemasRefusal(typeSchemas, { reserved: reservedEdgeNames(), before: existingMeta.typeSchemas });
+  // Q-770: a relation of a group's entry names a type the way the space names it, so a missing parent is refused here, naming the group that supplies it.
+  const declared = typeSchemasRefusal(typeSchemas,
+    { reserved: reservedEdgeNames(), before: existingMeta.typeSchemas, rdf: { before: rdfIsOn(existingMeta), after: rdfIsOn(existingMeta) } });
   if (declared) { res.status(SCHEMA_REFUSED_STATUS).json({ error: declared.message }); return; }
   // Q-1002 (review of E1, F6): a usual unit that changes through the references is asked what `PUT /schema` asks: the refusal, the price, the count.
   const unitAnswer = await unitCheckOfOwnTypeEdit(res, space, applied, req); if (!unitAnswer) return;

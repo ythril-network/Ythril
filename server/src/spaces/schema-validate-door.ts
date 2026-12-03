@@ -62,6 +62,7 @@ import {
   budgetCeilingZ, budgetFields, budgetMeter, carriagesFor, defaultBudgetChars, resolveBudget, type CeilingRefusal, type ResolvedBudget,
 } from '../brain/result-budget.js';
 import { parseSpaceMeta, readStoredMeta, typeSchemasRefusal, type TypeSchemasZ } from './body-schemas.js';
+import { rdfIsOn } from '@ythril-network/schema/internal';
 import { violationsOfRecord, resolveMetaRefs, endsNotResolved, type SchemaViolation } from './schema-validation.js';
 import { reservedEdgeNames } from './reserved-edge-names.js';
 import { validateStoredEdges, STORED_EDGE_PROJECTION, type StoredEdge, type StaleGuard } from './validate-stored-edges.js';
@@ -292,7 +293,9 @@ export async function beginSchemaValidate(input: {
     // of another kind, is refused here at 422 in the save's words — a dry run that passed what the save refuses would answer wrongly.
     // Q-765: and the edge-label declarations, as the save judges them.
     const refRefusal = typeSchemasRefusal(proposed.meta.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined,
-      { reserved: reservedEdgeNames(), before: space.meta?.typeSchemas });
+      // A proposed meta that does not say the switch is judged by the space's (a dry run proposes a schema, not a setting).
+      { reserved: reservedEdgeNames(), before: space.meta?.typeSchemas,
+        rdf: { before: rdfIsOn(space.meta), after: proposed.meta.rdf !== undefined ? rdfIsOn(proposed.meta) : rdfIsOn(space.meta) } });
     if (refRefusal) return { status: 422, error: refRefusal.message };
     meta = proposed.meta as SpaceMeta;
     // A check runs the proposed rules on the event loop, a sample off the heavy-call rail and the walk over thousands of records, so

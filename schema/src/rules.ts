@@ -450,6 +450,15 @@ export function rulesIn(map: unknown): [string, StoredRule][] {
 }
 const declaredOf = (schema: Record<string, unknown>): Map<string, PropertySchema> =>
   new Map(Object.entries(isPlainObject(schema['propertySchemas']) ? schema['propertySchemas'] as Record<string, PropertySchema> : {}));
+/**
+ * Q-770: whether a type inherits properties (`subTypeOf` or `equivalentTo` non-empty). Its rules may read what it inherits, which one type
+ * alone cannot see, so the "reads a property this type does not declare" row is judged at the save doors on the effective set
+ * (`typeSchemasRefusal`), not by the type body.
+ */
+const inherits = (schema: Record<string, unknown>): boolean =>
+  ['subTypeOf', 'equivalentTo'].some(f => Array.isArray(schema[f]) && (schema[f] as unknown[]).length > 0);
+/** The declared set a type's own rules are judged against here: its own, or none (judged later) for a type that inherits. */
+const ownDeclared = (schema: Record<string, unknown>): Map<string, PropertySchema> | null => (inherits(schema) ? null : declaredOf(schema));
 export const namesKinds = (r: StoredRule): boolean => Array.isArray(r.kinds) && r.kinds.length > 0;
 export const spaceRuleKinds = (r: StoredRule): ViewKind[] => (namesKinds(r) ? ALL_KINDS.filter(k => r.kinds!.includes(k)) : [...ALL_KINDS]);
 /** How a space rule is judged at save: for the kinds it names, or — naming none — for every kind whose view has what it reads. */
@@ -458,12 +467,15 @@ const spaceScope = (r: StoredRule): RuleScope => ({ level: 'space', kinds: space
 /**
  * The refusals for one inline type's own rules, filed under `collection`: each rule the instance cannot apply, and the price of the set
  * over the budget. Paths are relative to the type (`['rules', name]`). Nothing while a stored meta is being read.
+ *
+ * `declared`: the properties the rules may read, when the caller knows more than the type (the save doors hand a subtype its effective set,
+ * Q-770); absent, the type's own, and none checked for a type that inherits (its set is the save doors' to judge).
  */
-export function typeRuleIssues(collection: string, schema: unknown): RuleIssue[] {
+export function typeRuleIssues(collection: string, schema: unknown, declared?: ReadonlyMap<string, PropertySchema>): RuleIssue[] {
   if (storedReads > 0 || !isPlainObject(schema) || typeof schema['$ref'] === 'string') return [];
   const kind = collection as ViewKind;
   if (!ALL_KINDS.includes(kind)) return [];
-  const scope: RuleScope = { level: 'type', kinds: [kind], declared: declaredOf(schema) };
+  const scope: RuleScope = { level: 'type', kinds: [kind], declared: declared ?? ownDeclared(schema) };
   const issues: RuleIssue[] = [];
   let cost = 0;
   for (const [name, r] of rulesIn(schema['rules'])) {
@@ -549,7 +561,7 @@ export function applicableRuleIssues(meta: unknown, only?: ChangedRuleParts): Ru
           + `at most ${MAX_APPLICABLE_RULES} rules may apply to one record` });
         continue;
       }
-      const scope: RuleScope = { level: 'type', kinds: [kind], declared: declaredOf(schema) };
+      const scope: RuleScope = { level: 'type', kinds: [kind], declared: ownDeclared(schema) };
       const ownVerdicts = own.map(([, r]) => judge(r.rule, scope));
       if (ownVerdicts.some(v => !v.ok)) continue;
       if (ownVerdicts.reduce((c, v) => c + v.cost, spaceCost) > COST_BUDGET) {

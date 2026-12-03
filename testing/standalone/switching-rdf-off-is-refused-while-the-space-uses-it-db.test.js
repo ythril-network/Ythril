@@ -56,7 +56,9 @@ describe('switching RDF off is refused while the space uses it', { skip }, () =>
       await seedEdges([['sameAs', 1], ['sameAs', 2], ['differentFrom', 3], ['knows', 4]]);
       const out = await inst.doors[door](SPACE, structuredClone(OFF));
       assert.equal(out.status, 422, `${door}: ${out.text}`);
-      assert.match(out.text, /rdf_switch_off_refused/);
+      // REST's body and MCP's structured content carry the same shape: the code and each cause.
+      assert.equal(out.body?.code, 'rdf_switch_off_refused', `${door}: ${out.text}`);
+      assert.deepEqual(out.body?.causes, { declarations: ['entity:Cat.subTypeOf'], storedEdges: { sameAs: 2, differentFrom: 1 } });
       assert.match(out.text, /entity:Cat\.subTypeOf/);
       assert.match(out.text, /2 sameAs edges/);
       assert.match(out.text, /1 differentFrom edge\b/);
@@ -70,7 +72,7 @@ describe('switching RDF off is refused while the space uses it', { skip }, () =>
       assert.equal(out.status, 422, `${door}: ${out.text}`);
       assert.match(out.text, /2 differentFrom edges/);
       assert.doesNotMatch(out.text, /subTypeOf/);
-      if (door === 'space-patch') assert.deepEqual(out.body.causes, { declarations: [], storedEdges: { sameAs: 0, differentFrom: 2 } });
+      assert.deepEqual(out.body?.causes, { declarations: [], storedEdges: { sameAs: 0, differentFrom: 2 } });
       assert.equal(inst.heldMeta(SPACE).rdf?.enabled, true);
     });
   }

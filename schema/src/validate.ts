@@ -16,7 +16,12 @@ import { withSchemaLibrary, currentSchemaLibrary, type SchemaLibraryEntryLike } 
 import {
   parseSpaceMeta, findBrokenLibraryRefs, brokenRefsError, findWrongKindLibraryRefs, wrongKindRefsError, type MetaParse, TypeSchemasZ,
 } from './space-meta.js';
-import { labelDeclarationIssues, type LabelDeclarationIssue } from './schema-closure.js';
+import {
+  labelDeclarationIssues, typeRelationIssues, typeClosure, relationPlace, RELATION_KINDS, type LabelDeclarationIssue, type TypeRelationIssue,
+} from './schema-closure.js';
+import { withRdfFixedDefinitions, RDF_FIXED_LABELS, RDF_TYPE_RELATION_FIELDS } from './rdf-fixed-definitions.js';
+import { typeRuleIssues, rulesIn, MAX_APPLICABLE_RULES } from './rules.js';
+import type { PropertySchema, TypeSchema } from './vocabulary.js';
 import { libraryEntryNameOf } from './library-ref-name.js';
 import type { z } from 'zod';
 
@@ -50,60 +55,231 @@ export function libraryRefRefusal(
 
 type TypeSchemaMap = z.infer<typeof TypeSchemasZ> | Readonly<Record<string, Readonly<Record<string, unknown>> | undefined>> | undefined;
 
+/** The RDF switch a save is judged by: as the space had it before the write, and as the write leaves it. */
+export interface RdfSwitch { readonly before: boolean; readonly after: boolean }
+
 /** How {@link typeSchemasRefusal} reads. */
 export interface TypeSchemasRefusalOptions {
   /** The library entries the `$ref`s are read against and resolved from; absent, the library a parse would read now. */
   library?: readonly SchemaLibraryEntryLike[];
   /** The edge labels the server writes itself: no inverse may name one. */
   reserved?: ReadonlySet<string>;
-  /** The whole map as the write leaves it, when the write names only part of it (a merge, one type): the label declarations are judged on it. */
+  /** The whole map as the write leaves it, when the write names only part of it (a merge, one type): the declarations are judged on it. */
   after?: TypeSchemaMap;
   /** The map before the write: a contradiction it already held is not this write's (a library edit or two merged layers made it, U8). */
   before?: TypeSchemaMap;
+  /**
+   * REQUIRED, so every door says it (Q-769/Q-770): the type relations are refused while RDF is off, an own `sameAs` while it is on, and
+   * `before` is judged under the switch BEFORE the write, so a write that switches RDF off cannot excuse its own refusal.
+   */
+  rdf: RdfSwitch;
 }
 
-/** The edge map of `typeSchemas` with each `$ref` replaced by its library definition (a `$ref` to no entry declares nothing). */
-function resolvedEdges(typeSchemas: TypeSchemaMap, library: readonly SchemaLibraryEntryLike[]): Record<string, unknown> | undefined {
-  const edges = (typeSchemas as Readonly<Record<string, Readonly<Record<string, unknown>> | undefined>> | undefined)?.['edge'];
-  if (!edges) return undefined;
-  const out: Record<string, unknown> = {};
-  for (const [label, schema] of Object.entries(edges)) {
-    const ref = typeof schema === 'object' && schema !== null ? (schema as { $ref?: unknown }).$ref : undefined;
-    const name = libraryEntryNameOf(ref);
-    out[label] = name === undefined ? schema : (library.find(e => e.name === name)?.schema ?? {});
+/** What blocks switching RDF off (Q-769, owner 2026-12-03): the relation declarations, `kind:Type.field`, and the fixed edges stored per label. */
+export interface RdfSwitchOffCauses {
+  readonly declarations: readonly string[];
+  /** Counted by the server, which holds the edges; absent where no store was asked (the package's offline check). */
+  readonly storedEdges?: Readonly<Record<string, number>>;
+}
+
+/** The code of the one refusal shape a switch-off takes, whatever blocks it. */
+export const RDF_SWITCH_OFF_REFUSED = 'rdf_switch_off_refused';
+
+/** A save refusal: the message, the failing parts and, for a switch-off, its code and causes. */
+export interface TypeSchemasRefusal {
+  message: string;
+  failed: string[];
+  code?: typeof RDF_SWITCH_OFF_REFUSED;
+  causes?: RdfSwitchOffCauses;
+}
+
+const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
+const q = (name: string): string => JSON.stringify(name);
+
+/**
+ * The one refusal of switching RDF off while the space uses it (Q-769): each relation declaration by type and field, each fixed label's
+ * stored edges by count, and how to clear each; `null` when nothing blocks it. A client shows it as an expected answer, so its shape is
+ * the same whichever cause, or both, stands.
+ */
+export function rdfSwitchOffRefusal(causes: RdfSwitchOffCauses): TypeSchemasRefusal | null {
+  const declarations = [...causes.declarations];
+  const edges = Object.entries(causes.storedEdges ?? {}).filter(([, n]) => n > 0);
+  if (declarations.length === 0 && edges.length === 0) return null;
+  const parts: string[] = [];
+  if (declarations.length > 0) parts.push(`the type relations ${declarations.join(', ')} are declared (remove them first: they mean nothing with RDF off)`);
+  if (edges.length > 0) {
+    const one = edges.length === 1 && edges[0]![1] === 1;
+    parts.push(`${edges.map(([label, n]) => plural(n, `${label} edge`)).join(' and ')} ${one ? 'is' : 'are'} stored (delete them first: the label is RDF's)`);
+  }
+  return {
+    message: `RDF cannot be switched off while the space uses it: ${parts.join('; ')}.`,
+    failed: [...declarations.map(d => `${d} — declared`), ...edges.map(([label, n]) => `edge:${label} — ${n} stored`)],
+    code: RDF_SWITCH_OFF_REFUSED,
+    causes: { declarations, ...(causes.storedEdges ? { storedEdges: { ...causes.storedEdges } } : {}) },
+  };
+}
+
+type ResolvedMap = Record<string, Record<string, unknown>>;
+
+/** Each kind's map of `typeSchemas` with every `$ref` replaced by its library definition (a `$ref` to no entry declares nothing). */
+function resolvedMap(typeSchemas: TypeSchemaMap, library: readonly SchemaLibraryEntryLike[]): ResolvedMap | undefined {
+  if (!typeSchemas) return undefined;
+  const out: ResolvedMap = {};
+  for (const [kind, defs] of Object.entries(typeSchemas as Readonly<Record<string, Readonly<Record<string, unknown>> | undefined>>)) {
+    if (!defs) continue;
+    const kindOut: Record<string, unknown> = {};
+    for (const [name, schema] of Object.entries(defs)) {
+      const ref = typeof schema === 'object' && schema !== null ? (schema as { $ref?: unknown }).$ref : undefined;
+      const entry = libraryEntryNameOf(ref);
+      kindOut[name] = entry === undefined ? schema : (library.find(e => e.name === entry)?.schema ?? {});
+    }
+    out[kind] = kindOut;
+  }
+  return out;
+}
+
+/** The library entry a type of `map` references, when it references one. */
+function entryOf(map: TypeSchemaMap, kind: string, type: string, library: readonly SchemaLibraryEntryLike[]): SchemaLibraryEntryLike | undefined {
+  const def = (map as Readonly<Record<string, Readonly<Record<string, unknown>> | undefined>> | undefined)?.[kind]?.[type];
+  const name = libraryEntryNameOf(typeof def === 'object' && def !== null ? (def as { $ref?: unknown }).$ref : undefined);
+  return name === undefined ? undefined : library.find(e => e.name === name);
+}
+
+/**
+ * A relation's sentence where the library can say more: a type that came from a group names its group, and a missing target names every
+ * group of the library that supplies a type of that name and kind (Q-770: `pets`' `Cat` under `zoo`'s `Animal`), so the operator learns
+ * which group to apply first. Built here, in the one refusal, so every door that judges a `$ref` says it.
+ */
+function relationMessage(issue: TypeRelationIssue, map: TypeSchemaMap, library: readonly SchemaLibraryEntryLike[]): string {
+  if (issue.reason !== 'missing' || issue.name === undefined) return issue.message;
+  const target = issue.name;
+  const group = entryOf(map, issue.kind, issue.type, library)?.schemaGroup;
+  const suppliers = [...new Set(library.filter(e => e.knowledgeType === issue.kind && e.typeName === target && typeof e.schemaGroup === 'string')
+    .map(e => e.schemaGroup!))].sort();
+  const head = `${issue.kind} ${q(issue.type)}${group ? ` (library group ${q(group)})` : ''} declares ${issue.field} ${q(target)}, which this space has no ${issue.kind} type of`;
+  return suppliers.length === 0 ? `${head}: declare ${q(target)} first`
+    : `${head}: library group ${suppliers.map(q).join(' or ')} supplies ${q(target)}; apply it first`;
+}
+
+/** Every relation declaration of a map, `kind:Type.field`, sorted: what switching RDF off would leave meaning nothing. */
+function relationDeclarations(map: ResolvedMap): string[] {
+  const out: string[] = [];
+  for (const kind of RELATION_KINDS) {
+    for (const [type, schema] of Object.entries(map[kind] ?? {})) {
+      for (const field of RDF_TYPE_RELATION_FIELDS) {
+        const v = typeof schema === 'object' && schema !== null ? (schema as Record<string, unknown>)[field] : undefined;
+        if (Array.isArray(v) && v.length > 0) out.push(`${kind}:${type}.${field}`);
+      }
+    }
+  }
+  return out.sort();
+}
+
+/** The edge map of a resolved map as the space reads it: with the fixed definitions while RDF is on (Q-769). */
+const readEdges = (map: ResolvedMap | undefined, rdfOn: boolean): Record<string, unknown> | undefined =>
+  withRdfFixedDefinitions({ rdf: { enabled: rdfOn }, typeSchemas: { edge: (map?.['edge'] ?? {}) as Record<string, TypeSchema> } }).typeSchemas?.edge;
+
+/**
+ * The label-declaration refusal (Q-765): the edge labels of `after` whose `inverseOf`, `symmetric` or `transitive` contradict, each `$ref`
+ * judged by its library definition and, with RDF on, the fixed definitions merged in (Q-769: no inverse may name `sameAs`), less any
+ * contradiction `before` already held. And, with RDF on after the write, an own definition of a fixed label: both orders (declaring it while
+ * on, switching on while it is declared) are this one check on the state the write leaves.
+ */
+function labelDeclarationRefusal(after: ResolvedMap, before: ResolvedMap | undefined, rdf: RdfSwitch, reserved: ReadonlySet<string>): TypeSchemasRefusal | null {
+  const key = (i: LabelDeclarationIssue): string => `${i.label}\u0000${i.field}\u0000${i.reason}\u0000${i.name ?? ''}`;
+  const held = new Set(labelDeclarationIssues(readEdges(before, rdf.before), reserved).map(key));
+  const issues = labelDeclarationIssues(readEdges(after, rdf.after), reserved).filter(i => !held.has(key(i)));
+  const messages = issues.map(i => i.message);
+  const failed = issues.map(i => `edge:${i.label} — ${i.field}`);
+  if (rdf.after) {
+    for (const label of RDF_FIXED_LABELS) {
+      const own = after['edge']?.[label];
+      if (own === undefined) continue;
+      const before_ = before?.['edge']?.[label];
+      if (rdf.before && before_ !== undefined && JSON.stringify(before_) === JSON.stringify(own)) continue;
+      messages.push(`'${label}' is a fixed definition of a space with RDF on: remove the space's own '${label}' or leave RDF off.`);
+      failed.push(`edge:${label} — fixed definition`);
+    }
+  }
+  return messages.length === 0 ? null : { message: [...new Set(messages)].join(' '), failed: [...new Set(failed)] };
+}
+
+/** The rule refusals of each type that inherits, judged against what it inherits (see {@link typeRelationRefusal}). */
+function inheritedRuleIssues(map: ResolvedMap): Array<{ message: string; failed: string }> {
+  const closure = typeClosure(map, true);
+  const out: Array<{ message: string; failed: string }> = [];
+  for (const kind of RELATION_KINDS) {
+    const defs = map[kind] ?? {};
+    for (const [type, schema] of Object.entries(defs)) {
+      const others = [...closure.ancestorsOf(kind, type), ...closure.equivalentsOf(kind, type)];
+      if (others.length === 0) continue;
+      const declared = new Map<string, PropertySchema>();
+      for (const owner of [type, ...others]) {
+        const props = (defs[owner] as { propertySchemas?: Record<string, PropertySchema> } | undefined)?.propertySchemas ?? {};
+        for (const [p, ps] of Object.entries(props)) if (!declared.has(p)) declared.set(p, ps);
+      }
+      const where = `the ${kind} type ${q(type)}`;
+      for (const issue of typeRuleIssues(kind, schema, declared)) out.push({ message: `${where}: ${issue.message}.`, failed: `${kind}:${type} — rules` });
+      const own = rulesIn((schema as { rules?: unknown } | undefined)?.rules).length;
+      const inherited = others.reduce((n, o) => n + rulesIn((defs[o] as { rules?: unknown } | undefined)?.rules).length, 0);
+      if (own + inherited > MAX_APPLICABLE_RULES) {
+        out.push({ message: `${own + inherited} rules apply to ${where} (its own ${own} and ${inherited} it inherits from ${others.map(q).join(', ')}): `
+          + `at most ${MAX_APPLICABLE_RULES} rules may apply to one record.`, failed: `${kind}:${type} — rules` });
+      }
+    }
   }
   return out;
 }
 
 /**
- * The label-declaration refusal (Q-765): the edge labels of `after` whose `inverseOf`, `symmetric` or `transitive` contradict, each `$ref`
- * judged by its library definition, less any contradiction `before` already held. `{ message, failed }`, or `null`.
+ * The type-relation refusal (Q-770): what `typeRelationIssues` finds in `after` under `rdf.after`, less what `before` held under `rdf.before`;
+ * and, with RDF on, the rules of each type that inherits, judged against what it inherits (a rule may read an inherited property, and the
+ * rules that apply to it count its ancestors' and equivalents').
  */
-function labelDeclarationRefusal(
-  after: TypeSchemaMap, before: TypeSchemaMap, library: readonly SchemaLibraryEntryLike[], reserved: ReadonlySet<string>,
-): { message: string; failed: string[] } | null {
-  const key = (i: LabelDeclarationIssue): string => `${i.label}\u0000${i.field}\u0000${i.reason}\u0000${i.name ?? ''}`;
-  const held = new Set(labelDeclarationIssues(resolvedEdges(before, library), reserved).map(key));
-  const issues = labelDeclarationIssues(resolvedEdges(after, library), reserved).filter(i => !held.has(key(i)));
-  if (issues.length === 0) return null;
-  const messages = [...new Set(issues.map(i => i.message))];
-  return { message: messages.join(' '), failed: [...new Set(issues.map(i => `edge:${i.label} — ${i.field}`))] };
+function typeRelationRefusal(
+  after: ResolvedMap, before: ResolvedMap | undefined, rdf: RdfSwitch, named: TypeSchemaMap, library: readonly SchemaLibraryEntryLike[],
+): TypeSchemasRefusal | null {
+  const key = (i: TypeRelationIssue): string => `${relationPlace(i)}\u0000${i.reason}\u0000${i.name ?? ''}`;
+  const held = new Set(before ? typeRelationIssues(before, rdf.before).map(key) : []);
+  const issues = typeRelationIssues(after, rdf.after).filter(i => !held.has(key(i)));
+  const messages = issues.map(i => `${relationMessage(i, named, library)}.`);
+  const failed = issues.map(i => `${i.kind}:${i.type} — ${i.field}`);
+  if (rdf.after) {
+    const heldRules = new Set(before && rdf.before ? inheritedRuleIssues(before).map(r => r.message) : []);
+    for (const issue of inheritedRuleIssues(after).filter(r => !heldRules.has(r.message))) {
+      messages.push(issue.message);
+      failed.push(issue.failed);
+    }
+  }
+  return messages.length === 0 ? null : { message: [...new Set(messages)].join(' '), failed: [...new Set(failed)] };
 }
 
 /**
- * The refusal every door that stores or dry-runs a type schema asks (Q-765): the `$ref` refusal ({@link libraryRefRefusal}) of what the
- * write names, then the label-declaration refusal of the map the write leaves. One call, so a door cannot ask the first half and skip the
- * second (`every-schema-save-door-asks-the-label-declaration-refusal.test.js`): the cross-label contradictions are not the strict body's to
- * refuse, since a stored meta is parsed by that body, so a door that skips this stores one that nothing refuses later.
+ * The refusal every door that stores or dry-runs a type schema asks (Q-765, Q-769, Q-770): the `$ref` refusal ({@link libraryRefRefusal})
+ * of what the write names; then, on the map the write leaves with every kind's `$ref`s resolved, a switch-off while relations are declared
+ * (the one shape, {@link rdfSwitchOffRefusal}), the label declarations (with the fixed definitions while RDF is on, and an own definition of a
+ * fixed label refused), and the type relations. One call, so a door cannot ask one part and skip another
+ * (`every-schema-save-door-asks-the-label-declaration-refusal.test.js`): the cross-type contradictions are not the strict body's to refuse,
+ * since a stored meta is parsed by that body, so a door that skips this stores one that nothing refuses later.
  *
  * `written` is what the write names (a whole map, a merge fragment, one type); `options.after` is the whole map it leaves, when that differs.
  */
-export function typeSchemasRefusal(written: TypeSchemaMap, options: TypeSchemasRefusalOptions = {}): { message: string; failed: string[] } | null {
+export function typeSchemasRefusal(written: TypeSchemaMap, options: TypeSchemasRefusalOptions): TypeSchemasRefusal | null {
   const refs = libraryRefRefusal(written, options.library);
   if (refs) return refs;
-  const after = options.after ?? written;
-  if (!after) return null;
-  return labelDeclarationRefusal(after, options.before, options.library ?? currentSchemaLibrary(), options.reserved ?? new Set());
+  const library = options.library ?? currentSchemaLibrary();
+  const named = options.after ?? written;
+  const after = resolvedMap(named, library) ?? {};
+  const before = resolvedMap(options.before, library);
+  const { rdf } = options;
+  if (rdf.before && !rdf.after) {
+    const switchOff = rdfSwitchOffRefusal({ declarations: relationDeclarations(after) });
+    if (switchOff) return switchOff;
+  }
+  const parts = [labelDeclarationRefusal(after, before, rdf, options.reserved ?? new Set()), typeRelationRefusal(after, before, rdf, named, library)]
+    .filter((p): p is TypeSchemasRefusal => p !== null);
+  if (parts.length === 0) return null;
+  return { message: parts.map(p => p.message).join(' '), failed: parts.flatMap(p => p.failed) };
 }
 
 /** How {@link validateSpaceMeta} reads. */
@@ -131,7 +307,9 @@ export function validateSpaceMeta(meta: unknown, options: ValidateSpaceMetaOptio
   return withSchemaLibrary(library, () => {
     const parsed = parseSpaceMeta(meta, { tolerant: options.tolerant === true });
     if (!parsed.ok) return parsed;
-    const refusal = typeSchemasRefusal(parsed.meta.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined, { library });
+    // Offline there is no "before": the meta is judged as a space that holds it with its own switch.
+    const on = parsed.meta.rdf?.enabled === true;
+    const refusal = typeSchemasRefusal(parsed.meta.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined, { library, rdf: { before: on, after: on } });
     return refusal ? { ok: false, ...refusal } : parsed;
   });
 }

@@ -33,7 +33,7 @@
  * Imports `getConfig` and the two ref resolvers in one direction: `schema-validation.ts` imports nothing from here, so `getSpaceMeta` is untouched
  * and no import cycle forms.
  */
-import { schemaFingerprintTextOf, SCHEMA_FINGERPRINT_FIELD, isSchemaFingerprint, type LabelReadings } from '@ythril-network/schema/internal';
+import { schemaFingerprintTextOf, SCHEMA_FINGERPRINT_FIELD, isSchemaFingerprint, withRdfFixedDefinitions, type LabelReadings } from '@ythril-network/schema/internal';
 import { labelReadingsFor } from './schema-closure-memo.js';
 import type { KnowledgeType, SpaceMeta, TypeSchema } from '../config/types.js';
 import {
@@ -122,7 +122,9 @@ function stampOf(stored: SpaceMeta | undefined): Stamp {
   const held = memo.get(stored);
   if (held && held.refs.every(([schema, resolved]) => resolveTypeSchema(schema) === resolved)) return held.stamp;
   const refs = refsOf(stored);
-  const stamp = stampOfText(schemaFingerprintTextOf(inlineResolvableRefs(stored)));
+  // Q-769: the text is the schema the space's records are judged by, so a space with RDF on has the fixed definitions in it (merged after the
+  // send form, which never carries them): its fingerprint moves exactly when the switch does, and a space never switched keeps today's.
+  const stamp = stampOfText(schemaFingerprintTextOf(withRdfFixedDefinitions(inlineResolvableRefs(stored))));
   memo.set(stored, { refs, stamp });
   return stamp;
 }

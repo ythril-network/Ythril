@@ -23,6 +23,7 @@
 import type { SpaceConfig, SpaceMeta } from '../config/types.js';
 import { refusalOfParse } from '../util/log.js';
 import type { z } from 'zod';
+import { rdfIsOn } from '@ythril-network/schema/internal';
 import { slugify } from './_shared.js';
 import { createSpace, type SpaceCreator } from './lifecycle.js';
 import {
@@ -101,7 +102,9 @@ export async function planSpaceCreate(body: unknown, caller?: { rights?: TokenRi
   // authored. The check must stay AHEAD of the create, or a rejected schema leaves a space behind.
   // A reference to an entry of another kind would carry fields that never apply (`Q-215`): refused too, by the same one refusal.
   // Q-765: and the edge-label declarations of the new space's map, by the same one refusal.
-  const refRefusal = typeSchemasRefusal(requestMeta?.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined, { reserved: reservedEdgeNames() });
+  // A new space has no switch before it: the meta it arrives with is judged with its own (Q-769/Q-770).
+  const refRefusal = typeSchemasRefusal(requestMeta?.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined,
+    { reserved: reservedEdgeNames(), rdf: { before: false, after: rdfIsOn(requestMeta) } });
   if (refRefusal) return { ok: false, refusal: { status: 422, body: { error: refRefusal.message } } };
 
   // New user-created spaces default to a fully-strict schema posture (owner decision 2026-07-25):
