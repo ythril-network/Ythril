@@ -51,6 +51,10 @@ export const NEW_TYPE_FIELDS: Readonly<Record<string, string>> = Object.freeze({
   iri: '6.6.0',
   // Q-1009: a renamed type's earlier names, in the same unreleased minor.
   renamedFrom: '6.6.0',
+  // Q-765: an edge label's inverse name, symmetric and transitive marks ship in 7.0.0.
+  inverseOf: '7.0.0',
+  symmetric: '7.0.0',
+  transitive: '7.0.0',
 });
 
 /**
