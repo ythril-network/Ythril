@@ -82,7 +82,6 @@ export const SNAPSHOT_FETCHES_PER_TURN = 4;
 /** The step a failure of the fetch is reported under. */
 export const SCHEMA_SNAPSHOT_FETCH_STEP = declareStep('Schema snapshot fetch');
 
-
 /** The most owed fingerprints one turn looks at for the held check. */
 const HELD_CHECK_WINDOW = 64;
 
