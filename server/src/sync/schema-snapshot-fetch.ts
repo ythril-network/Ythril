@@ -64,6 +64,7 @@ import { reportSpaceFailure } from '../util/space-failure.js';
 import { SAY_ONCE_WINDOW_MS, warnOnce } from '../util/warn-once.js';
 import { refusalOf, transferRefusal, turnSignal, type ExchangeTurn } from './held-answer.js';
 import { peerSafeFetch, transferInit } from './peer-fetch.js';
+import { SCHEMA_SNAPSHOT_TIMEOUT_MS } from './peer-timeouts.js';
 import { peerRunsAtLeast, reportedVersion } from './peer-floor.js';
 import { BACKOFF_FIRST_MS, dropOwedSchemaSnapshot, forgetOwedSchemaSnapshot, noteNotHeld, owedTo } from './schema-snapshot-owed.js';
 
@@ -81,11 +82,6 @@ export const SNAPSHOT_FETCHES_PER_TURN = 4;
 /** The step a failure of the fetch is reported under. */
 export const SCHEMA_SNAPSHOT_FETCH_STEP = declareStep('Schema snapshot fetch');
 
-/**
- * The budget of one snapshot request, body included: a snapshot is at most 10 MiB, so the control plane's ten seconds is too short for a slow link and the
- * file transfer's ten minutes is far too long for a text. The explicit signal wins over `peerSafeFetch`'s own budget, so it carries the same bound.
- */
-const SNAPSHOT_TIMEOUT_MS = 2 * 60_000;
 
 /** The most owed fingerprints one turn looks at for the held check. */
 const HELD_CHECK_WINDOW = 64;
@@ -201,7 +197,9 @@ async function askMemberFor(a: SnapshotFetch, fp: string, memberKey: string, tur
   let resp: Response;
   try {
     resp = await peerSafeFetch(`${member.url}/api/sync/schema-snapshot?${q}`,
-      { ...transferInit(a.requestInit()), signal: turnSignal(AbortSignal.timeout(SNAPSHOT_TIMEOUT_MS), turn) }, { timeoutMs: SNAPSHOT_TIMEOUT_MS });
+      { ...transferInit(a.requestInit()), signal: turnSignal(AbortSignal.timeout(SCHEMA_SNAPSHOT_TIMEOUT_MS), turn) },
+      // The explicit signal wins over `peerSafeFetch`'s own budget, so it carries the same bound.
+      { timeoutMs: SCHEMA_SNAPSHOT_TIMEOUT_MS });
   } catch (err) {
     // The turn was cut (an act on the space, shutdown): the member did not fail. Otherwise it is unreachable, and the next fingerprint would wait too.
     if (!turn.mayContinue() || isShuttingDown()) return 'stop';

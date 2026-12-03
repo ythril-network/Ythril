@@ -20,6 +20,7 @@ import { ssrfSafeFetch, isPeerUrlSafe } from '../util/ssrf.js';
 import { getConfig } from '../config/loader.js';
 import { log, peerText } from '../util/log.js';
 import { warnOnce } from '../util/warn-once.js';
+import { PEER_TIMEOUT_MS } from './peer-timeouts.js';
 import { requireEncryptedTransport, allowInsecurePeersRaw, isPeerSchemeAllowed } from '../config/transport-security.js';
 
 /** Whether sync peers may use private/reserved (non-crown-jewel) addresses. */
@@ -36,25 +37,6 @@ export function isPeerUrlAllowed(url: string): boolean {
 // Warn at most once per plaintext peer host, so a pre-existing `http://` peer (added before the
 // https-default, without opting in) nags rather than spams every sync cycle.
 const plaintextWarnings = warnOnce<string>();
-
-/**
- * Default budget for a CONTROL-PLANE peer call — members, votes, tombstones, manifests, record
- * batches. All bounded payloads, so a request still running after this is not slow, it is stuck.
- *
- * Deliberately longer than a UI-facing timeout: sync runs in the background, a peer may be mid-GC or
- * behind a slow link, and killing a working transfer is worse than waiting a bit.
- */
-export const PEER_TIMEOUT_MS = 30_000;
-
-/**
- * Budget for a whole-FILE transfer.
- *
- * `AbortSignal.timeout` covers the entire operation including reading the body, so the control-plane
- * value would abort any file large enough to take 30 s — turning a missing timeout into a broken sync,
- * which is a worse bug than the one being fixed. Ten minutes still bounds a hang; it just does not
- * pretend a 2 GB file over a slow link is a stall.
- */
-export const PEER_TRANSFER_TIMEOUT_MS = 10 * 60_000;
 
 /**
  * A request init for a WHOLE-FILE transfer: the caller's headers without its control-plane deadline.

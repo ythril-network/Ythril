@@ -29,7 +29,8 @@ import {
   LEGACY_FILE_TOMBSTONE_LIMIT,
 } from '../files/tombstones.js';
 import { applyPeerFileTombstones } from '../files/peer-tombstone-apply.js';
-import { peerSafeFetch, transferInit, PEER_TRANSFER_TIMEOUT_MS } from './peer-fetch.js';
+import { peerSafeFetch, transferInit } from './peer-fetch.js';
+import { PEER_TRANSFER_TIMEOUT_MS } from './peer-timeouts.js';
 import { recordFileTombstoneAck, ackedPositionFrom } from './file-tombstone-ack.js';
 import { decideFilePull, decideFilePush, conflictCopyPath, isInstanceLocalFile } from './file-conflict.js';
 import { recordFileConflict, recordSyncBase, syncBasePath } from './file-agreement.js';
