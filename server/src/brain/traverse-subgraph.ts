@@ -34,7 +34,7 @@
  * that freezes it says why: new behaviour goes BESIDE a god-file, or every change lands in the same place
  * for ever.
  */
-import type { EdgeDoc } from '../config/types.js';
+import type { AnsweredEdge, StoredAs } from './frontier-query.js';
 
 /** One relationship in a walk's answer: its identity, its two ends and its label. */
 export interface TraverseEdge {
@@ -42,6 +42,11 @@ export interface TraverseEdge {
   from: string;
   to: string;
   label: string;
+  /**
+   * Present when the edge answers under the asked name, which reads its stored label backwards (an inverse name, Q-766): the stored label
+   * and ends. `from`, `to` and `label` above are then the asked reading. Absent: the edge is as stored.
+   */
+  storedAs?: StoredAs;
 }
 
 /**
@@ -52,7 +57,7 @@ export interface TraverseEdge {
  */
 export interface SubgraphEdges {
   /** Every edge a hop read. Called with the hop's whole batch, before anything decides what to expand. */
-  saw(edges: readonly EdgeDoc[]): void;
+  saw(edges: readonly AnsweredEdge[]): void;
   /** A node that made it into the answer. An edge is reported only when both of its ends have. */
   reached(id: string): void;
   /** The edges among the reached nodes, each once. */
@@ -60,13 +65,13 @@ export interface SubgraphEdges {
 }
 
 export function subgraphEdges(): SubgraphEdges {
-  const stored = new Map<string, EdgeDoc>();
+  const stored = new Map<string, AnsweredEdge>();
   const emitted = new Set<string>();
   return {
     saw: (edges) => { for (const e of edges) stored.set(e._id, e); },
     reached: (id) => { emitted.add(id); },
     among: () => [...stored.values()]
       .filter(e => emitted.has(e.from) && emitted.has(e.to))
-      .map(e => ({ _id: e._id, from: e.from, to: e.to, label: e.label })),
+      .map(e => ({ _id: e._id, from: e.from, to: e.to, label: e.label, ...(e.storedAs ? { storedAs: e.storedAs } : {}) })),
   };
 }

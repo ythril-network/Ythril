@@ -233,13 +233,19 @@ describe('an inverse or symmetric label is read from both ends of the one stored
         const resolved = frontier.resolveNarrowing('pets', { edgeLabels, direction });
         assert.equal(resolved.clauses.length, branches);
         const query = frontier.frontierEdgeQuery('pets', ['fluffy', 'bo', 'n-1', 'm-2'], resolved);
-        const plan = await mongo.col('pets_edges').find(query).explain('queryPlanner');
+        const plan = await mongo.col('pets_edges').find(query).explain('executionStats');
         const { keys, stages } = scansOf(plan);
-        assert.ok(!stages.includes('COLLSCAN'), `a branch scans the collection: ${JSON.stringify(plan.queryPlanner.winningPlan)}`);
-        assert.ok(keys.length >= branches, `${keys.length} index scan(s) for ${branches} branch(es): ${stages.join(' > ')}`);
+        const shown = `${stages.join(' > ')} on ${JSON.stringify(keys)}`;
+        assert.ok(!stages.includes('COLLSCAN'), `a branch scans the collection: ${shown}`);
+        assert.ok(keys.length >= branches, `${keys.length} index scan(s) for ${branches} branch(es): ${shown}`);
+        // The cost that matters: a branch led by the label alone would read every edge under it (300 noise rows here). U6 measured that the
+        // planner leads each populated branch with `from` or `to`, and takes a label-led index only for a label with no rows, reading none.
+        const { totalKeysExamined, totalDocsExamined } = plan.executionStats;
+        assert.ok(totalDocsExamined <= 10 && totalKeysExamined <= 20,
+          `the read examined ${totalKeysExamined} keys and ${totalDocsExamined} documents for a frontier of four: ${shown}`);
         for (const k of keys) {
           const lead = Object.keys(k)[0];
-          assert.ok(lead === 'from' || lead === 'to', `a branch planned on ${JSON.stringify(k)}, not a from- or to-led index`);
+          if (lead !== 'from' && lead !== 'to') assert.equal(totalDocsExamined, 0, `a populated branch planned on ${JSON.stringify(k)}: ${shown}`);
         }
       });
     }

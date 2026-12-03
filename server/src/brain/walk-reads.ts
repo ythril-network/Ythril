@@ -28,6 +28,7 @@
  */
 import { readRowsById, type TimeLeft } from '../db/read-by-id.js';
 import type { EdgeDoc } from '../config/types.js';
+import { answeredEdge, clauseOf, type AnsweredEdge, type ResolvedNarrowing } from './frontier-query.js';
 
 /** Milliseconds a read may still take, from the walk's deadline — the by-id reader's own type, named here too. */
 export type { TimeLeft };
@@ -113,34 +114,41 @@ export function byStoredId(a: { _id: string }, b: { _id: string }): number {
   return keyOrder(a._id, b._id);
 }
 
-/** Which way a walk reads edges. Absent is `both`, as `frontierEdgeQuery` reads it. */
-export type EdgeDirection = 'outbound' | 'inbound' | 'both';
-
-/** Whether an edge is one this frontier's edge read returns — the predicate `frontierEdgeQuery` states. */
-export function edgeTouchesFrontier(edge: EdgeDoc, frontier: ReadonlySet<string>, direction: EdgeDirection): boolean {
-  if (direction === 'outbound') return frontier.has(edge.from);
-  if (direction === 'inbound') return frontier.has(edge.to);
-  return frontier.has(edge.from) || frontier.has(edge.to);
+/** Whether an edge is one this frontier's edge read returns — the predicate `frontierEdgeQuery` states (`clauseOf`). */
+export function edgeTouchesFrontier(edge: EdgeDoc, frontier: ReadonlySet<string>, resolved: ResolvedNarrowing): boolean {
+  return clauseOf(edge, frontier, resolved) >= 0;
 }
 
 /**
  * The order a frontier's edge read returns edges in — see the module docblock. Needs each edge's `$recordId`
  * for the one tie the key cannot break: several edges into one node read through `{to}`.
+ *
+ * Keyed first on the clause an edge is read through (`clauseOf`, the `from` side first), then on that side's index order. On a read of
+ * today's shape (one clause, or both sides under one label set) this is the order of the outbound half, then the inbound one, as before.
+ * Two branches with different label sets (Q-766) are not read in `$or` order: Mongo sorts the branches of its canonical query. The walk
+ * sorts what it reads either way, so the stated order is the walk's, whatever the database returned (U6).
  */
-export function edgeReadOrder(frontier: ReadonlySet<string>, direction: EdgeDirection) {
-  /** 0: read through the `{from, …}` key. 1: read through `{to}`. */
-  const half = (e: EdgeDoc): 0 | 1 => direction === 'inbound' ? 1
-    : direction === 'outbound' ? 0 : frontier.has(e.from) ? 0 : 1;
+export function edgeReadOrder(frontier: ReadonlySet<string>, resolved: ResolvedNarrowing) {
+  const clause = (e: EdgeDoc): number => clauseOf(e, frontier, resolved);
   return (a: RankedEdge, b: RankedEdge): number => {
-    const ha = half(a);
-    const hb = half(b);
-    if (ha !== hb) return ha - hb;
-    if (ha === 0) {
+    const ca = clause(a);
+    const cb = clause(b);
+    if (ca !== cb) return ca - cb;
+    if (resolved.clauses[ca]?.side === 'from') {
       return keyOrder(a.from, b.from) || keyOrder(a.to, b.to) || keyOrder(a.label, b.label)
         || keyOrder(a.fromKind, b.fromKind) || keyOrder(a.toKind, b.toKind) || recordIdOrder(a, b);
     }
     return keyOrder(a.to, b.to) || recordIdOrder(a, b);
   };
+}
+
+/**
+ * What a frontier's edge read hands the walk: the rows in their read order (sorted on the STORED form, which is what the index read),
+ * the read-order key dropped, each answered under the asked name (`answeredEdge`). The per-seed read's one step; the shared window read
+ * sorts every share before it hands any out (`walk-in-step.ts`), because dropping the key from one share would unkey another's sort.
+ */
+export function answeredShare(rows: RankedEdge[], frontier: ReadonlySet<string>, resolved: ResolvedNarrowing): AnsweredEdge[] {
+  return rows.sort(edgeReadOrder(frontier, resolved)).map(e => answeredEdge(withoutRecordId(e), resolved));
 }
 
 /** Drop the read-order key the edge read asked for, so no answer carries it. Mutates, and returns, `edge`. */

@@ -27,10 +27,12 @@ import {
 } from './link-frontier.js';
 import { docsFromCollection } from './link-adjacency.js';
 import {
-  readRecordsById, edgeReadOrder, byStoredId, withoutRecordId,
+  readRecordsById, answeredShare, byStoredId,
   type RankedEdge, type RecordsById, type TimeLeft,
 } from './walk-reads.js';
-import { frontierEdgeQuery, type TraverseNarrowing } from './frontier-query.js';
+import {
+  frontierEdgeQuery, neighbourOf, resolveNarrowing, type AnsweredEdge, type ResolvedNarrowing, type TraverseNarrowing,
+} from './frontier-query.js';
 import { edgeEndpointKind } from './entity-refs.js';
 import { endpointRecordsByKind } from './edge-endpoint-names.js';
 import type { RefKind } from '../config/types-knowledge.js';
@@ -145,11 +147,11 @@ export interface SeedTraverseNeighbor {
  * usually agree.
  */
 export interface WalkReads extends LinkReads {
-  /** The edges touching `frontier`, narrowed, at most `limit`, in `edgeReadOrder`. */
+  /** The edges touching `frontier` under the walk's resolved narrowing, at most `limit`, in `edgeReadOrder`, answered as asked. */
   edgesTouching(
-    spaceId: string, frontier: readonly string[], narrowing: TraverseNarrowing | undefined, limit: number,
+    spaceId: string, frontier: readonly string[], resolved: ResolvedNarrowing, limit: number,
     timeLeft: TimeLeft,
-  ): Promise<EdgeDoc[]>;
+  ): Promise<AnsweredEdge[]>;
   /** Records of one collection by id, in `_id` order. */
   recordsById: RecordsById;
 }
@@ -160,7 +162,7 @@ export interface WalkReads extends LinkReads {
  * seed's frontier, `walk-in-step.ts` for a window's.
  */
 export async function readFrontierEdges(
-  spaceId: string, frontier: readonly string[], narrowing: TraverseNarrowing | undefined,
+  spaceId: string, frontier: readonly string[], resolved: ResolvedNarrowing,
   limit: number | undefined, maxTimeMS: number | undefined,
 ): Promise<RankedEdge[]> {
   // An EDGE is a searchable record with a vector of its own, and this query fetched it whole: the edge
@@ -186,7 +188,7 @@ export async function readFrontierEdges(
   const cursor = col<EdgeDoc>(spaceCollection(spaceId, 'edges'))
     // The deadline is an option of the read, not a call on its cursor: a scope's bound lowers only a `maxTimeMS` it can
     // see in the options, and the driver drops a chained one when it applies an injected `timeoutMS` (Q-358).
-    .find(asFilter<EdgeDoc>(frontierEdgeQuery(spaceId, [...frontier], narrowing)), maxTimeMS !== undefined ? { maxTimeMS } : {})
+    .find(asFilter<EdgeDoc>(frontierEdgeQuery(spaceId, [...frontier], resolved)), maxTimeMS !== undefined ? { maxTimeMS } : {})
     .project(NEVER_RETURNED_PROJECTION)
     .showRecordId(true);
   // Bounded for the same reason as the standalone walk's, and with the same `+ 1` truncation probe (W-11):
@@ -205,9 +207,8 @@ export async function readFrontierEdges(
  * changes nothing — it is what makes the per-seed and the shared walk agree whatever the planner does.
  */
 export const perSeedReads: WalkReads = {
-  async edgesTouching(spaceId, frontier, narrowing, limit, timeLeft) {
-    const edges = await readFrontierEdges(spaceId, frontier, narrowing, limit, timeLeft());
-    return edges.sort(edgeReadOrder(new Set(frontier), narrowing?.direction ?? 'both')).map(withoutRecordId);
+  async edgesTouching(spaceId, frontier, resolved, limit, timeLeft) {
+    return answeredShare(await readFrontierEdges(spaceId, frontier, resolved, limit, timeLeft()), new Set(frontier), resolved);
   },
   recordsById: async <T extends { _id: string }>(
     collection: string, ids: readonly string[], extra?: Record<string, unknown>, timeLeft?: TimeLeft,
@@ -250,6 +251,8 @@ export async function traverseFromSeeds(
   /** The deadline as a query's own `maxTimeMS`, or none. Throws once nothing is left. */
   const timeLeft: () => number | undefined = deadline ? timeLeftUntil(deadline, () => new WalkDeadlineExceeded()) : () => undefined;
   const entities = spaceCollection(spaceId, 'entities');
+  // The asked labels resolved against this space's declarations ONCE, before any read (Q-766): every hop reads through the same clauses.
+  const resolved = resolveNarrowing(spaceId, narrowing);
 
   // Set by either link scan when it stopped reading rather than running out of matches. Carried out rather
   // than returned early: unlike the standalone traversal this one has a pre-pass whose results are still
@@ -337,7 +340,7 @@ export async function traverseFromSeeds(
   while (frontier.length > 0 && depth < maxDepth) {
     const hopBudget = Math.max(0, limit - results.length);
     // One seed's edges, bounded with the `+ 1` truncation probe (W-11) — see `readFrontierEdges`.
-    const edges = await reads.edgesTouching(spaceId, frontier, narrowing, hopBudget + 1, timeLeft);
+    const edges = await reads.edgesTouching(spaceId, frontier, resolved, hopBudget + 1, timeLeft);
     if (edges.length > hopBudget) {
       capped = true;
       edges.length = hopBudget;
@@ -369,11 +372,11 @@ export async function traverseFromSeeds(
         }
         continue;
       }
-      // Same-level edge (both ends already in the frontier) — introduces no new node.
-      if (frontierSet.has(edge.from) && frontierSet.has(edge.to)) continue;
-      const frontierEnd = frontierSet.has(edge.from) ? edge.from : edge.to;
-      const neighborId = frontierEnd === edge.from ? edge.to : edge.from;
-      neighborKinds.set(neighborId, edgeEndpointKind(frontierEnd === edge.from ? edge.toKind : edge.fromKind));
+      // Same-level edge (both ends already in the frontier) — introduces no new node. `neighbourOf` is the one rule (Q-766).
+      const neighbour = neighbourOf(edge, frontierSet);
+      if (neighbour === null) continue;
+      const { id: neighborId, via: frontierEnd } = neighbour;
+      neighborKinds.set(neighborId, edgeEndpointKind(neighbour.kind));
       const routeToFrontier = idPathTo.get(frontierEnd) ?? [frontierEnd];
       /*
        * AN EDGE BACK TO A NODE ALREADY ON THIS ROUTE is not a route (Q-126). A frontier node's edge to its own

@@ -11,7 +11,7 @@ import { col, asFilter } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { NEVER_RETURNED_PROJECTION } from './read-projection.js';
 import { linkClassFor, LINK_CLASSES } from './link-adjacency.js';
-import { frontierEdgeQuery } from './frontier-query.js';
+import { answeredEdge, frontierEdgeQuery, neighbourOf, resolveNarrowing } from './frontier-query.js';
 import { linkedRecordsAtFrontier, recordDisplayName, recordDisplayType }
   from './link-frontier.js';
 import { neighbourNodes, startNode } from './edge-endpoint-names.js';
@@ -196,10 +196,13 @@ export async function traverseGraph(
   if (started) subgraph.reached(startId);
   if (started && resultNodes.push(started) >= limit) return answer(true);
 
+  // The asked labels resolved PER MEMBER, once, before the hop loop (Q-766): each member reads them by its own declarations, from the memo.
+  const memberReads = memberIds.map(mid => ({ mid, resolved: resolveNarrowing(mid, { edgeLabels, direction }) }));
+
   while (frontier.length > 0 && currentDepth < maxDepth) {
     // Batch-fetch all edges for the current frontier across all member spaces
     const adjacentEdges: EdgeDoc[] = [];
-    for (const mid of memberIds) {
+    for (const { mid, resolved } of memberReads) {
       /*
        * BOUNDED, and the bound is documents rather than nodes (W-11).
        *
@@ -218,10 +221,10 @@ export async function traverseGraph(
        * kind of rule and belongs on both.
        */
       const hopBudget = Math.max(0, limit - resultNodes.length);
-      const q = frontierEdgeQuery(mid, frontier, { edgeLabels, direction });
-      const edges = await col<EdgeDoc>(spaceCollection(mid, 'edges'))
+      const q = frontierEdgeQuery(mid, frontier, resolved);
+      const edges = (await col<EdgeDoc>(spaceCollection(mid, 'edges'))
         .find(asFilter<EdgeDoc>(q), { projection: NEVER_RETURNED_PROJECTION })
-        .limit(hopBudget + 1).toArray() as EdgeDoc[];
+        .limit(hopBudget + 1).toArray() as EdgeDoc[]).map(e => answeredEdge(e, resolved));
       if (edges.length > hopBudget) {
         // A capped scan is a truncation even when the answer never fills up: the budget was spent on documents
         // that are then discarded, so "it did not fill up" says nothing about whether it is complete.
@@ -246,25 +249,12 @@ export async function traverseGraph(
      */
     const neighborKinds: (RefKind | undefined)[] = [];
     for (const edge of adjacentEdges) {
-      let neighborId: string;
-      let neighborKind: RefKind | undefined;
-      if (direction === 'outbound') {
-        neighborId = edge.to;
-        neighborKind = edge.toKind;
-      } else if (direction === 'inbound') {
-        neighborId = edge.from;
-        neighborKind = edge.fromKind;
-      } else {
-        // For 'both', skip if both ends are in the current frontier (same-level connection)
-        if (frontierSet.has(edge.from) && frontierSet.has(edge.to)) continue;
-        const takeTo = frontierSet.has(edge.from);
-        neighborId = takeTo ? edge.to : edge.from;
-        neighborKind = takeTo ? edge.toKind : edge.fromKind;
-      }
-      if (visited.has(neighborId)) continue;
-      visited.add(neighborId);
-      newNeighborIds.push(neighborId);
-      neighborKinds.push(neighborKind);
+      // The end not on the frontier, whatever the direction (`neighbourOf`, Q-766); a same-level edge or a self-loop adds no node.
+      const neighbour = neighbourOf(edge, frontierSet);
+      if (neighbour === null || visited.has(neighbour.id)) continue;
+      visited.add(neighbour.id);
+      newNeighborIds.push(neighbour.id);
+      neighborKinds.push(neighbour.kind);
     }
 
     // Linked records that point AT the current frontier. A link is an inbound edge in everything but
