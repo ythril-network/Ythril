@@ -21,6 +21,30 @@ Named volumes persist across upgrades. The server applies any pending MongoDB in
 
 **Breaking changes**, when they occur, will be listed in `CHANGELOG.md` with migration steps.
 
+**After upgrading, an edge label can declare an inverse name, `symmetric` or `transitive`, and nothing changes until a
+schema declares one.** Once `owns` declares `inverseOf: "ownedBy"`
+([Schema API](06a-schema-api.md#how-an-edge-label-reads-from-both-ends)):
+
+- A write of `Fluffy ownedBy Mia`, on every door, is stored as the one edge `Mia owns Fluffy`, under that edge's id; the
+  answer carries `normalisedFrom` (an edge write, a relabel) or `normalised` (a record's inline `edges`, a bulk write).
+  A symmetric label written backwards lands on the edge already stored. Nothing is refused for the inverse name.
+- A traversal or a recall expansion asking `ownedBy` finds that edge from Fluffy, answered under `ownedBy` with
+  `storedAs` naming the stored row; a symmetric label is read from either end.
+- `graph_traverse` asking only transitive labels, with no `maxDepth`, walks to depth 10 (not 3) and answers
+  `transitiveDepth: true`; `limit` still bounds it.
+- A row stored under `ownedBy` before the declaration is kept as stored, found under both names, and judged as the
+  declared edge by the dry run (`schema_validate`) and by what arrivals record; an edit that leaves its label alone is
+  not refused for a break it already had.
+
+| Change | An older peer receiving it | An older peer sending it |
+|---|---|---|
+| A schema carrying `inverseOf`, `symmetric` or `transitive` | Keeps the space and drops the three keys, so it reads every label as stored | Sends no declaration |
+| A write under an inverse name | Receives the declared edge, as any edge | Its write of `Fluffy ownedBy Mia` arrives as sent and is kept: two rows for one relationship, found once by a walk and both listed by the dry run |
+| A rollback to a build without the declarations | Keeps the space and drops the keys; a schema saved on it loses them | Not applicable |
+
+A 7.0.0 network admits no older peer, so the two middle cells arise only on a single instance rolled back, or from a
+backup restored.
+
 **After upgrading, a review act asks the write right of what it changes, and some review answers change.** Resolving a
 contradiction and merging a duplicate need `knowledge: write`, resolving a file conflict (one or in bulk, every action)
 `files: write`, in the record's space, beside `dataQuality: write`; dismissing or reopening a contradiction an unfinished

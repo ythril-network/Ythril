@@ -367,6 +367,28 @@ combinations under the lists, because a pair of lists side by side reads like pa
 **no type at all** is a choice in both lists, not the absence of one: an entity may genuinely carry no type,
 and permitting that is a decision you can make.
 
+### An edge label can be read from both ends
+
+One relationship is one link, whichever end you stand on. An edge label can say how it reads backwards:
+
+- **An inverse name.** *"`owns` read backwards is `ownedBy`."* Then *Fluffy ownedBy Mia* and *Mia owns Fluffy* are the
+  same link. Writing either stores the one link *Mia owns Fluffy*, and the answer tells you it was turned round
+  (`normalisedFrom`, or `normalised` for links sent with a record). Asking for `ownedBy` from Fluffy finds Mia.
+- **Symmetric.** *"`marriedTo` reads the same both ways."* Writing *Bob marriedTo Mia* when *Mia marriedTo Bob* is
+  already stored lands on that one link, and either person finds the other.
+- **Transitive.** *"`partOf` holds along a chain."* A walk over transitive labels alone goes as deep as a walk can
+  (ten steps) instead of three, unless you set the depth, and says that it did.
+
+Nothing is refused for using the inverse name: the label's rules about its ends and about one-or-many judge the link
+as it is stored. A declaration that contradicts itself — an inverse name that is already a label, two labels
+claiming the same inverse, an inverse name on a symmetric label, a transitive label that is also one-per-subject —
+is refused when you save the schema.
+
+**Links stored before the declaration stay as they are.** A link saved as *Fluffy ownedBy Mia* before `owns`
+declared its inverse is not rewritten. It is found under both names, and **Validate** judges it as *Mia owns
+Fluffy*: by `owns`'s rules, its ends read from the other side. Editing it without changing its label is never
+refused for a break it already had.
+
 ### What a value carries
 
 A property's details open with **What a value carries**, one of three:
