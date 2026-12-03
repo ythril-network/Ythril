@@ -37,6 +37,8 @@ export interface RouteResult {
   readonly tracks: number[];
   /** The far joins that want each top or bottom edge (`box|T` or `box|B`): the first turns its corridor must hold. */
   readonly exitWant: Map<string, number>;
+  /** The keys of the joins left out because more than the cap were given (the ones after the cap, in the order given): they have no path. */
+  readonly skipped: string[];
 }
 
 type Edge = 'L' | 'R' | 'T' | 'B';
@@ -89,6 +91,12 @@ const WALK_SEED = 20261202, WALK_STEPS = 300;
 const NEAR_L1 = 2;
 /** A join of a box to itself is a loop this many cells wide and tall; the first track of the gap on its right is kept for it from the box's top down this many cells. */
 const LOOP_CELLS = 2, LOOP_ROWS = 4;
+/**
+ * The most joins routed in full. Choosing a route per join weighs it against every other join, in rounds, so the work grows with the square of
+ * the joins: a hub of 299 neighbours all joined (44,850 joins) would hang the tab. Joins past this many, in the order given, get no route and
+ * are named in `skipped`; a plane that dense is not one a reader follows line by line.
+ */
+export const MAX_ROUTED_EDGES = 300;
 
 const byKey = (p: { key: string }, q: { key: string }): number => (p.key < q.key ? -1 : p.key > q.key ? 1 : 0);
 
@@ -98,27 +106,41 @@ function simplifyPts(p: RoutePoint[]): RoutePoint[] {
 }
 
 /**
- * Routes `edges` between `boxes` (name to rectangle; the boxes stand in columns: equal x means one column, all of one width) on a grid of
- * `cell` px inside a drawing of `width` x `height`. `opts.quick` skips the port search and the walk. A join of a box to itself is drawn as a
- * small loop on its right side.
+ * Routes `allEdges` between `boxes` (name to rectangle; the boxes stand in columns: equal x means one column, the boxes of a column of one width)
+ * on a grid of `cell` px inside a drawing of `width` x `height`. `opts.quick` skips the port search and the walk; `opts.maxEdges` (default
+ * {@link MAX_ROUTED_EDGES}) is how many of the joins, in the order given, are routed: the rest are named in `skipped`. A join of a box to itself
+ * is drawn as a small loop on its right side. Throws when a box is too small to hold one port.
  */
-export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: readonly RouteEdge[], sideOf: SideOf, width: number, height: number, cell = DEFAULT_CELL, opts: { quick?: boolean } = {}): RouteResult {
+export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly RouteEdge[], sideOf: SideOf, width: number, height: number, cell = DEFAULT_CELL, opts: { quick?: boolean; maxEdges?: number } = {}): RouteResult {
   const PICK_NEAR = 3, PICK_EDGE = 2, RUNS = 2, RUNS_REPAIR = 4;
   const CELL = cell, INF = 1e9, SAME = 1000, SLACK = 3, quick = !!opts.quick;
+  const limit = opts.maxEdges ?? MAX_ROUTED_EDGES, edges = allEdges.slice(0, limit), skipped = allEdges.slice(limit).map((e) => e.key);
   const box = (n: string): RouteBox => { const b = boxes.get(n); if (!b) throw new Error(`routeOrthogonal: no box ${n}`); return b; };
   const names = [...boxes.keys()];
   const paths = new Map<string, RoutePoint[]>();
-  if (!names.length) return { paths, tracks: [], exitWant: new Map() };
+  if (!names.length) return { paths, tracks: [], exitWant: new Map(), skipped };
   const colXs = [...new Set(names.map((n) => box(n).x))].sort((a, b) => a - b);
-  const BW = box(names[0]).w;
+  // the gap right of a column starts where its widest box ends
+  const colW = colXs.map((x) => Math.max(...names.filter((n) => box(n).x === x).map((n) => box(n).w)));
   const colOf = (n: string) => colXs.indexOf(box(n).x);
   const colBoxes = colXs.map((x) => names.filter((n) => box(n).x === x).map((n) => box(n)));
   // a row is free in a column when no box of the column covers it (a box blocks its rows from its top to its bottom, both included)
   const clearIn = (c: number, y: number) => colBoxes[c].every((b) => y < b.y || y > b.y + b.h);
   const clearCols = (y: number, c0: number, c1: number) => { for (let c = c0; c <= c1; c++) if (!clearIn(c, y)) return false; return true; };
   const loopNames = new Set(edges.filter((e) => e.src === e.tgt).map((e) => e.src));
-  const bandOf = (name: string, side: Edge) => { const b = box(name), first = b.y + CELL * (1 + (side === 'R' && loopNames.has(name) ? 3 : 0)), list: number[] = []; for (let y = first; y <= b.y + b.h - CELL; y += CELL) list.push(y); return list; };
-  const bandX = (name: string) => { const b = box(name), list: number[] = []; for (let x = b.x + CELL; x <= b.x + b.w - CELL; x += CELL) list.push(x); return list; };
+  // the port rows of a side: a cell in from each end, and a box with a loop on its right side keeps its top rows for the loop, unless that leaves it no row
+  const bandOf = (name: string, side: Edge) => {
+    const b = box(name), rows = (first: number) => { const list: number[] = []; for (let y = first; y <= b.y + b.h - CELL; y += CELL) list.push(y); return list; };
+    const beside = rows(b.y + CELL * (1 + (side === 'R' && loopNames.has(name) ? 3 : 0))), list = beside.length ? beside : rows(b.y + CELL);
+    if (!list.length) throw new Error(`routeOrthogonal: box ${name} is ${b.h} px tall, too short to hold a port`);
+    return list;
+  };
+  const bandX = (name: string) => {
+    const b = box(name), list: number[] = [];
+    for (let x = b.x + CELL; x <= b.x + b.w - CELL; x += CELL) list.push(x);
+    if (!list.length) throw new Error(`routeOrthogonal: box ${name} is ${b.w} px wide, too narrow to hold a port`);
+    return list;
+  };
   const sideX = (en: End) => { const b = box(en.name); return en.side === 'R' ? b.x + b.w : b.x; };
   const lexLess = (p: number[], q: number[]) => { for (let i = 0; i < p.length; i++) if (p[i] !== q[i]) return p[i] < q[i]; return false; };
   // the free corridor next to a top or bottom edge: the rows between the box and the nearest box of its column above (below) it, a cell clear of both
@@ -180,7 +202,7 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
     for (const list of want.values()) {
       const cap = list[0].l.cor.length;
       if (list.length <= cap) continue;
-      const give = list.map((x) => [T0(x), x] as const).sort((p, q) => q[0] - p[0] || (p[1].key < q[1].key ? -1 : 1)).slice(0, list.length - cap).map((x) => x[1]);
+      const give = list.map((x) => [T0(x), x] as const).sort((p, q) => q[0] - p[0] || byKey(p[1], q[1])).slice(0, list.length - cap).map((x) => x[1]);
       for (const it of give) { it.far = false; it.l.exit = false; it.l.side = sideOf(it.l.name, it.r.name); it.l.x = undefined; }
     }
   }
@@ -233,7 +255,7 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
     let changed = false;
     for (const sd of exitList) {
       const sign = sd.edge === 'T' ? 1 : -1, n = sd.ends.length, K = sd.band.length;
-      const ord = [...sd.ends].sort((p, q) => sign * (p.other.y - q.other.y) || farDist(q) - farDist(p) || (p.it.key < q.it.key ? -1 : 1));
+      const ord = [...sd.ends].sort((p, q) => sign * (p.other.y - q.other.y) || farDist(q) - farDist(p) || byKey(p.it, q.it));
       const step = n === 1 ? 0 : Math.max(1, Math.min(2, Math.floor((K - 1) / (n - 1))));
       const first = Math.floor((K - 1) / 2 - ((n - 1) * step) / 2);
       ord.forEach((en, i) => {
@@ -260,7 +282,7 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
     for (let g = a; g < b; g++) if (clearCols(ys, a + 1, g) && clearCols(yt, g + 1, b - 1)) return CORNERS_Z;
     return CORNERS_ZZ; // a free row above every box always joins the two gaps next to the ends
   }
-  const orderOf = (sd: SideGroup) => [...sd.ends].sort((p, q) => p.other.y - q.other.y || farDist(p) - farDist(q) || (p.it.key < q.it.key ? -1 : 1));
+  const orderOf = (sd: SideGroup) => [...sd.ends].sort((p, q) => p.other.y - q.other.y || farDist(p) - farDist(q) || byKey(p.it, q.it));
   // a side takes, of the patterns the rule allows, the one with the fewest corners (optimistic: a row both ends can share counts as straight)
   function chooseSide(sd: SideGroup, optimistic: boolean): boolean {
     const ord = orderOf(sd);
@@ -419,7 +441,7 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
   // a gap holds one track per cell between its two columns: its verticals that overlap in height need a track each
   let ver = 0, builtVer = -1;
   const byGap = new Map<number, [Item, VSeg][]>();
-  const capOf = (g: number) => Math.round(((g + 1 < colXs.length ? colXs[g + 1] : width) - colXs[g] - BW) / CELL) - 1;
+  const capOf = (g: number) => Math.round(((g + 1 < colXs.length ? colXs[g + 1] : width) - colXs[g] - colW[g]) / CELL) - 1;
   // the verticals of the other joins that overlap v in its gap, as a load; one over the cap is a breach no route may take
   function overload(J: Item, gj: Geom): number {
     let c = 0;
@@ -442,7 +464,7 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
     it.geoms.forEach((g, i) => { if (g.len < it.geoms[bi].len) bi = i; });
     it.cur = bi;
   }
-  const bySpan = [...items].sort((p, q) => q.r.col - q.l.col - (p.r.col - p.l.col) || (p.key < q.key ? -1 : 1));
+  const bySpan = [...items].sort((p, q) => q.r.col - q.l.col - (p.r.col - p.l.col) || byKey(p, q));
   function chooseOpt(it: Item): boolean {
     if (it.opts.length <= 1) return false;
     let best = -1, bc = Infinity;
@@ -589,7 +611,7 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
     const placeCost = (ord: PlacedSeg[], s: PlacedSeg, p: number) => { let c = 0; for (let k = 0; k < ord.length; k++) c += k < p ? C[ord[k].i][s.i] : C[s.i][ord[k].i]; return c; };
     const bestPos = (ord: PlacedSeg[], s: PlacedSeg): [number, number] => { let bp = 0, bc = Infinity; for (let p = 0; p <= ord.length; p++) { const c = placeCost(ord, s, p); if (c < bc) { bc = c; bp = p; } } return [bp, bc]; };
     let ord: PlacedSeg[] = [];
-    for (const s of [...segs].sort((p, q) => p.v.y0 - q.v.y0 || p.v.y1 - q.v.y1 || (p.J.key < q.J.key ? -1 : 1))) ord.splice(bestPos(ord, s)[0], 0, s);
+    for (const s of [...segs].sort((p, q) => p.v.y0 - q.v.y0 || p.v.y1 - q.v.y1 || byKey(p.J, q.J))) ord.splice(bestPos(ord, s)[0], 0, s);
     for (let pass = 0; pass < ORDER_PASSES; pass++) {
       let moved = false;
       for (const s of [...ord]) {
@@ -599,7 +621,7 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
       if (!moved) break;
     }
     // tracks: each segment the first track right of every earlier one it overlaps; a loop on the left box keeps the first two cells
-    const x0 = colXs[g] + BW, x1 = g + 1 < colXs.length ? colXs[g + 1] : width;
+    const x0 = colXs[g] + colW[g], x1 = g + 1 < colXs.length ? colXs[g + 1] : width;
     const placed: { y0: number; y1: number; t: number }[] = [];
     for (const b of colBoxes[g]) for (const nm of loopNames) if (boxes.get(nm) === b) placed.push({ y0: b.y, y1: b.y + LOOP_ROWS * CELL, t: 1 });
     for (const s of ord) {
@@ -629,16 +651,47 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, edges: rea
     const line = simplifyPts(pts.map(([x, y]) => ({ x, y })));
     paths.set(it.key, it.srcIsL ? line : line.reverse());
   }
-  return { paths, tracks, exitWant };
+  return { paths, tracks, exitWant, skipped };
 }
+
+/** A join of two types on a focus plane: `key` is `a|b` with the two names sorted (a pair listed from either end, or twice, is one join), `a` is where its points start. */
+export interface PlaneJoin { readonly key: string; readonly a: string; readonly b: string }
 
 /** The lines of a focus plane, routed: the boxes as the router saw them and each line's points, in the plane's coordinates. */
 export interface RoutedPlane {
-  /** Each box of the plane (the selected type included) on the router's grid, relative to the selection's centre. */
+  /**
+   * Each box of the plane (the selected type included) on the router's grid, relative to the selection's centre. The grid is not the drawing: a
+   * line's ends stand on the boxes the plan draws (`plan.plane.boxes`, `plan.plane.selected`), which these differ from by a couple of px.
+   */
   readonly boxes: ReadonlyMap<string, RouteBox>;
-  /** The lines routed: every pair of two different types that both stand on the plane; `a` is where its points start. */
-  readonly edges: readonly { readonly key: string; readonly a: string; readonly b: string }[];
+  /** The lines routed: every join of two different types that both stand on the plane, the selection's joins first, then by key. */
+  readonly edges: readonly PlaneJoin[];
+  /** The joins of the plane past {@link MAX_ROUTED_EDGES}, which get no line: a plane that dense is drawn without them, and says how many. */
+  readonly unrouted: readonly PlaneJoin[];
   readonly paths: ReadonlyMap<string, RoutePoint[]>;
+}
+
+/** Half the router's cell: how far outside its box a line that had to be moved along a face turns away from it, px. */
+const TURN_OFF_FACE = 4;
+
+/**
+ * Moves one end of a line from its face of the router's grid box onto the same face of the box as drawn: along the line's own first (last)
+ * segment, which stays straight. When the drawn face is shorter than the grid's (a card of no height) and the end would stand off it, the line
+ * turns twice just outside the face to meet it on the face, so the end always lies on the drawn box.
+ */
+function dockEnd(pts: RoutePoint[], atStart: boolean, grid: RouteBox, drawn: RouteBox): RoutePoint[] {
+  const at = atStart ? 0 : pts.length - 1, e = pts[at], next = pts[atStart ? 1 : at - 1];
+  const horizontal = next.y === e.y; // a left or right face is met by a horizontal segment, a top or bottom face by a vertical one
+  const [along, across] = horizontal ? [e.x, e.y] : [e.y, e.x];
+  const [gridFrom, gridLength, drawnFrom, drawnLength] = horizontal ? [grid.x, grid.w, drawn.x, drawn.w] : [grid.y, grid.h, drawn.y, drawn.h];
+  const [acrossFrom, acrossLength] = horizontal ? [drawn.y, drawn.h] : [drawn.x, drawn.w];
+  const nearSide = Math.abs(along - gridFrom) <= Math.abs(along - (gridFrom + gridLength));
+  const face = nearSide ? drawnFrom : drawnFrom + drawnLength;
+  const onFace = Math.min(Math.max(across, acrossFrom), acrossFrom + acrossLength);
+  const at2 = (a: number, c: number): RoutePoint => (horizontal ? { x: a, y: c } : { x: c, y: a });
+  const turn = (nearSide ? Math.min(along, face) - TURN_OFF_FACE : Math.max(along, face) + TURN_OFF_FACE);
+  const docked = onFace === across ? [at2(face, across)] : [at2(face, onFace), at2(turn, onFace), at2(turn, across)];
+  return atStart ? [...docked, ...pts.slice(1)] : [...pts.slice(0, -1), ...docked.reverse()];
 }
 
 /** The router's grid on a focus plane, px. */
@@ -647,31 +700,45 @@ const PLANE_CELL = 8;
 /**
  * Routes the lines between the selection and its neighbours, and between two neighbours, on the focus plane in its own 2D coordinates. The
  * plane's boxes are put on the router's grid: centres on the cell step by a sign-symmetric rounding (so mirror boxes stay mirror boxes), heights
- * down to a whole 16 px, one width for all. A pair's key is `a|b` with the two names as the pair lists them.
+ * to the nearest whole 16 px (at least 32), each box at its own width. Then each line's two ends are moved onto the boxes as the plan draws
+ * them, so no line ends off its card. Joins are keyed by their sorted ends, deduplicated, and listed with the selection's first.
  */
 export function routeFocusPlane(plan: FocusPlan, pairs: readonly (readonly [string, string])[]): RoutedPlane {
   const sr = (v: number) => Math.sign(v) * Math.round(Math.abs(v)), q8 = (v: number) => Math.sign(v) * Math.round(Math.abs(v) / PLANE_CELL) * PLANE_CELL;
-  const h16 = (h: number) => Math.max(32, Math.floor(h / 16) * 16);
+  // nearest, not down: the grid box then lies within 8 px of the drawn card's top and bottom (with the centre's rounding), so a port row is on the card and a corridor row off it
+  const h16 = (h: number) => Math.max(32, Math.round(h / 16) * 16);
   const all = [...(plan.plane.selected ? [plan.plane.selected] : []), ...plan.plane.boxes];
-  if (!all.length) return { boxes: new Map(), edges: [], paths: new Map() };
-  const wq = 2 * Math.round(all[all.length - 1].w / 2);
-  const cen = new Map(all.map((o) => [o.name, { cx: sr(o.x), cy: q8(o.y), h: h16(o.h) }] as const));
+  if (!all.length) return { boxes: new Map(), edges: [], unrouted: [], paths: new Map() };
+  const cen = new Map(all.map((o) => [o.name, { cx: sr(o.x), cy: q8(o.y), w: 2 * Math.round(o.w / 2), h: h16(o.h) }] as const));
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const c of cen.values()) {
-    x0 = Math.min(x0, c.cx - wq * HALF);
-    x1 = Math.max(x1, c.cx + wq * HALF);
+    x0 = Math.min(x0, c.cx - c.w * HALF);
+    x1 = Math.max(x1, c.cx + c.w * HALF);
     y0 = Math.min(y0, c.cy - c.h * HALF);
     y1 = Math.max(y1, c.cy + c.h * HALF);
   }
   // the router draws in a frame whose top left is (0, 0): a margin of 16 px left and 24 px above the boxes
   const ox = 16 - x0, oy = 24 - y0, grid = new Map<string, RouteBox>();
-  for (const [n, c] of cen) grid.set(n, { x: c.cx - wq * HALF + ox, y: c.cy - c.h * HALF + oy, w: wq, h: c.h });
-  const edges = pairs.filter(([a, b]) => a !== b && grid.has(a) && grid.has(b)).map(([a, b]) => ({ key: `${a}|${b}`, a, b }));
+  for (const [n, c] of cen) grid.set(n, { x: c.cx - c.w * HALF + ox, y: c.cy - c.h * HALF + oy, w: c.w, h: c.h });
+  const selected = plan.plane.selected?.name, joins = new Map<string, PlaneJoin>();
+  for (const [p, q] of pairs) {
+    if (p === q || !grid.has(p) || !grid.has(q)) continue;
+    const [a, b] = p < q ? [p, q] : [q, p], key = `${a}|${b}`;
+    if (!joins.has(key)) joins.set(key, { key, a, b });
+  }
+  const ofSelection = (j: PlaneJoin) => (j.a === selected || j.b === selected ? 0 : 1);
+  const listed = [...joins.values()].sort((j, k) => ofSelection(j) - ofSelection(k) || byKey(j, k));
   const xs = [...new Set([...grid.values()].map((b) => b.x))].sort((a, b) => a - b), colOf = (n: string) => xs.indexOf(grid.get(n)!.x);
   const sideOf: SideOf = (n, other) => (colOf(other) < colOf(n) ? 'L' : 'R');
-  const routed = routeOrthogonal(grid, edges.map((e) => ({ key: e.key, src: e.a, tgt: e.b })), sideOf, x1 - x0 + 48, y1 - y0 + 48, PLANE_CELL);
+  const routed = routeOrthogonal(grid, listed.map((e) => ({ key: e.key, src: e.a, tgt: e.b })), sideOf, x1 - x0 + 48, y1 - y0 + 48, PLANE_CELL);
   const back = (p: RoutePoint): RoutePoint => ({ x: p.x - ox, y: p.y - oy });
   const boxes = new Map([...grid].map(([n, b]) => [n, { ...b, x: b.x - ox, y: b.y - oy }] as const));
-  const paths = new Map([...routed.paths].map(([k, pts]) => [k, pts.map(back)] as const));
-  return { boxes, edges, paths };
+  const drawn = new Map(all.map((o) => [o.name, { x: o.x - o.w * HALF, y: o.y - o.h * HALF, w: o.w, h: o.h }] as const));
+  const edges = listed.filter((e) => routed.paths.has(e.key)), unrouted = listed.filter((e) => !routed.paths.has(e.key));
+  const paths = new Map<string, RoutePoint[]>();
+  for (const e of edges) {
+    const line = routed.paths.get(e.key)!.map(back);
+    paths.set(e.key, dockEnd(dockEnd(line, true, boxes.get(e.a)!, drawn.get(e.a)!), false, boxes.get(e.b)!, drawn.get(e.b)!));
+  }
+  return { boxes, edges, unrouted, paths };
 }
