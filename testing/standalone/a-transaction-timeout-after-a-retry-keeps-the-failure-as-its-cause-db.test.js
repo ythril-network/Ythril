@@ -313,8 +313,13 @@ describe('a transaction timeout after a retry keeps the failure that made it ret
   });
 });
 
-/** How long before its limit runs out by OUR clock the server's end of a statement is given: a server clock that runs ahead. */
-const EARLY_MS = 100;
+/**
+ * How long before its limit runs out by OUR clock the server's end of a statement is given: a server clock that runs ahead.
+ * 400 ms, not 100: on a loaded CI runner the timer that gives the end fired more than 100 ms late, after our clock had read the
+ * deadline, and the retry row failed its own fixture check (bundle-20 Full run 47011502509, shard 1). The margin only moves the
+ * moment of the end inside the deadline; what each row asserts about the answer is unchanged.
+ */
+const EARLY_MS = 400;
 
 /** The collection the callback's statement writes to in the callback rows; nothing of it lands (the transaction is aborted). */
 const CALLBACK_PROBE = 'txn_timeout_callback_probe';
