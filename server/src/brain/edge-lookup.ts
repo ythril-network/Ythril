@@ -24,6 +24,8 @@ import type { EdgeDoc } from '../config/types.js';
 import type { RefKind } from '../config/types-knowledge.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { CHOSEN_VERSION_ROWS } from './chosen-versions.js';
+import { spellingsOf } from './write-plan/edge-declared-form.js';
+import type { LabelReadings } from '@ythril-network/schema/internal';
 
 /**
  * The stored edge with this identity, or `null`.
@@ -48,6 +50,22 @@ export async function findEdgeByTriplet(
 ): Promise<EdgeDoc | null> {
   return await col<EdgeDoc>(spaceCollection(spaceId, 'edges'))
     .findOne(asFilter<EdgeDoc>({ spaceId, ...tripletClause({ from, to, label, fromKind, toKind }) } as never),
+      { projection: NEVER_RETURNED_PROJECTION }) as EdgeDoc | null;
+}
+
+/**
+ * The stored edge that is the relationship `t` names under ANY of its spellings (the declared triplet, a symmetric reverse, a row stored under
+ * the inverse name: `spellingsOf`), other than `exceptId` (the edge asking, which is not its own duplicate), or `null`. One read, one `$or` of
+ * the exact clauses `findEdgeByTriplet` reads by, so each clause is one index key. The finder a relabel and every other writer that
+ * asks "is this relationship already stored" uses, so none can look under one spelling only.
+ */
+export async function findSpelledEdge(
+  spaceId: string, readings: LabelReadings, t: { from: string; to: string; label: string; fromKind?: RefKind | undefined; toKind?: RefKind | undefined },
+  exceptId?: string,
+): Promise<EdgeDoc | null> {
+  const clauses = spellingsOf(readings, t).map(s => tripletClause({ ...s, fromKind: s.fromKind, toKind: s.toKind } as Parameters<typeof tripletClause>[0]));
+  return await col<EdgeDoc>(spaceCollection(spaceId, 'edges'))
+    .findOne(asFilter<EdgeDoc>({ spaceId, $or: clauses, ...(exceptId !== undefined ? { _id: { $ne: exceptId } } : {}) } as never),
       { projection: NEVER_RETURNED_PROJECTION }) as EdgeDoc | null;
 }
 

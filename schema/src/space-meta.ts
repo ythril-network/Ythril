@@ -928,7 +928,8 @@ function withoutContradictoryLabelDeclarations(incoming: unknown, reserved: Read
 export function readPeerMeta(incoming: unknown, options: { reserved?: ReadonlySet<string> } = {}): PeerMetaParse {
   const { meta, dropped } = withoutContradictoryLabelDeclarations(incoming, options.reserved ?? new Set());
   const parsed = parseSpaceMeta(meta, { tolerant: true });
-  return parsed.ok ? { ...parsed, contradictory: dropped } : parsed;
+  // The names are a peer's labels: bounded and cleaned as every other name from a peer is (`unknownFields` carries them to the answers).
+  return parsed.ok ? { ...parsed, contradictory: boundedNames(dropped) } : parsed;
 }
 
 /**

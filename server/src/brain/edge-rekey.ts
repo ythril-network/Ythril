@@ -54,7 +54,7 @@ import type { RefKind } from '../config/types-knowledge.js';
 import { storedEdgeKind } from './entity-refs.js';
 import { removeWithTombstones, stampTombstones } from './tombstones.js';
 import { spaceCollection } from '../db/space-collection.js';
-import { rekeyedRow, FUNCTIONAL_GUARD, CONVERTED } from '../sync/local-only-fields.js';
+import { rekeyedRow, CONVERTED, WRITE_GUARD_FIELDS, type EdgeGuards } from '../sync/local-only-fields.js';
 import { admitSpaceWrite, assertSpaceTakesWrites } from '../spaces/space-write-gate.js';
 import { convertedInForce } from '../spaces/schema-stamp.js';
 import { convertedOp, convertedSetOf, type StampedMeta } from './converted-values.js';
@@ -143,7 +143,7 @@ export function edgeIdentityTakenAnswer(err: unknown): { status: 409; body: { er
  *                  `ttlDays: null`, and the pre-3.1 suppression key — and the TTL case is the one that loses
  *                  data: the owner is told with a 200 that the edge no longer expires, and the sweep removes
  *                  it on the original schedule.
- * @param functionalGuard the write guard the moved row is stamped with — the value `guardFor` computed for its NEW subject
+ * @param guards the write guards the moved row is stamped with (`guardsIn`) for its NEW identity: the functional and the symmetric one — the value `guardFor` computed for its NEW subject
  *                   (`brain/write-plan/plan-edge.ts`), which this never derives: the key and the condition for having one live in
  *                   that one function. `undefined`: the row carries no guard (the old one is dropped whatever the caller says).
  *                   A caller that passes one moves a single edge, by label.
@@ -160,10 +160,10 @@ export async function rekeyEdge(
   alsoSet: Record<string, unknown> = {},
   alsoUnset: readonly string[] = [],
   session?: ClientSession,
-  functionalGuard?: string,
+  guards?: EdgeGuards,
   { atReadVersion = false, convertedFrom }: { atReadVersion?: boolean; convertedFrom?: StampedMeta } = {},
 ): Promise<EdgeRekey | null> {
-  const [moved] = await rekeyEdges(spaceId, [{ existing, next }], alsoSet, alsoUnset, session, functionalGuard, { atReadVersion, ...(convertedFrom ? { convertedFrom } : {}) });
+  const [moved] = await rekeyEdges(spaceId, [{ existing, next }], alsoSet, alsoUnset, session, guards, { atReadVersion, ...(convertedFrom ? { convertedFrom } : {}) });
   return moved ?? null;
 }
 
@@ -224,7 +224,7 @@ export async function rekeyEdges(
   alsoSet: Record<string, unknown> = {},
   alsoUnset: readonly string[] = [],
   session?: ClientSession,
-  functionalGuard?: string,
+  guards?: EdgeGuards,
   { moveForeign = false, atReadVersion = false, convertedFrom }: { moveForeign?: boolean; atReadVersion?: boolean; convertedFrom?: StampedMeta } = {},
 ): Promise<Array<EdgeRekey | null>> {
   // Refused before the plan is read; the write below is admitted and counted again, at the instant it is made.
@@ -333,7 +333,11 @@ export async function rekeyEdges(
         // The write guard (`Q-439`), AFTER the drop `rekeyedRow` made: the OLD marker named the old `(from, label)` and is gone, and
         // a move onto a label that is functional in a strict space is stamped for its NEW one. Never through `alsoSet`, which the
         // drop would erase too. A merge passes no guard: it reports a functional breach and must never fail on the guard.
-        if (functionalGuard !== undefined) doc[FUNCTIONAL_GUARD] = functionalGuard;
+        // `_functionalGuard` and `_symmetricGuard`, as `guardsIn` decided them; a key that is no write guard is a caller's bug, never stamped.
+        if (guards !== undefined) {
+          for (const field of Object.keys(guards)) if (!WRITE_GUARD_FIELDS.has(field)) throw new Error(`rekeyEdges: '${field}' is not a write guard field`);
+          Object.assign(doc, guards);
+        }
         // BEFORE the write, never on the copy that is returned. Removing them from the response alone is what made
         // a GET immediately contradict the 200 that created the row.
         for (const key of alsoUnset) delete (doc as unknown as Record<string, unknown>)[key];

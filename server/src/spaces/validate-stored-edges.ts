@@ -1,6 +1,6 @@
 import { readStoredById } from '../db/read-by-id.js';
-import { validateEdge, SERVER_WRITTEN_EDGE_LABELS } from './schema-validation.js';
-import { labelReadings } from '@ythril-network/schema/internal';
+import { validateEdge } from './schema-validation.js';
+import { labelReadingsOfEdgeTypes } from './schema-closure-memo.js';
 import { declaredEdge } from '../brain/write-plan/edge-declared-form.js';
 import type { RefKind } from '../config/types-knowledge.js';
 import { recordViewOf } from '../brain/record-view.js';
@@ -152,7 +152,7 @@ function judgeEdgeGroup(meta: SpaceMeta, docs: readonly StoredEdge[], typeOf: Re
   // merge and this report agree on "another edge". A row too malformed to name an edge is not counted.
   // Q-767: a row stored under an inverse name counts at the subject of the edge it declares (`Fluffy keptBy Mia` is one of Mia's `keeps`);
   // `validateEdge` reads its end types from the other side itself.
-  const readings = labelReadings(meta.typeSchemas?.edge ?? {}, SERVER_WRITTEN_EDGE_LABELS);
+  const readings = labelReadingsOfEdgeTypes(meta.typeSchemas?.edge);
   const subjectOf = (e: StoredEdge & { from: string; label: string; to: string }): SubjectEdge => {
     const kinds = { ...(e.fromKind ? { fromKind: e.fromKind as RefKind } : {}), ...(e.toKind ? { toKind: e.toKind as RefKind } : {}) };
     const { input } = declaredEdge(readings, { from: e.from, to: e.to, label: e.label, opts: kinds });

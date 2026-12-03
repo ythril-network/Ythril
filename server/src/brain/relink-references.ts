@@ -42,7 +42,10 @@ import { spaceCollection } from '../db/space-collection.js';
 import { CHOSEN_VERSION_ROWS } from './chosen-versions.js';
 import { remintForks, type ForkRepoint } from './forks.js';
 import { rekeyedRow, UNSET_GUARD } from '../sync/local-only-fields.js';
-import { UNSTAMP } from '../spaces/schema-stamp.js';
+import { UNSTAMP, readMetaForWrite } from '../spaces/schema-stamp.js';
+import { labelReadingsFor } from '../spaces/schema-closure-memo.js';
+import { spellingsOf } from './write-plan/edge-declared-form.js';
+import type { LabelReadings } from '@ythril-network/schema/internal';
 import type { RefKind } from '../config/types-knowledge.js';
 import type { EdgeDoc, LinkDoc } from '../config/types.js';
 
@@ -115,16 +118,18 @@ const IDENTITIES_PER_READ = 200;
  */
 async function storedEdgeIdentities(
   edgeColl: ReturnType<typeof col<EdgeDoc>>, spaceId: string,
-  relinked: ReadonlyArray<{ edge: EdgeDoc; from: string; to: string }>, session: ClientSession,
+  relinked: ReadonlyArray<{ edge: EdgeDoc; from: string; to: string }>, session: ClientSession, readings: LabelReadings,
 ): Promise<Set<string>> {
   // The dedupe the collision rule rests on: one key per identity, however many stored edges hold it.
   const keys: Set<string> = new Set();
   for (let i = 0; i < relinked.length; i += IDENTITIES_PER_READ) {
-    const tuples = relinked.slice(i, i + IDENTITIES_PER_READ).map(r => ({
-      label: r.edge.label,
-      ...endIsRecord('from', r.from, edgeEndpointKind(r.edge.fromKind)),
-      ...endIsRecord('to', r.to, edgeEndpointKind(r.edge.toKind)),
-    }));
+    // Every spelling of each relationship the relink produces (`spellingsOf`): the survivor may hold it as the symmetric reverse or under the
+    // inverse name, and a duplicate kept beside it would be the relationship stored twice.
+    const tuples = relinked.slice(i, i + IDENTITIES_PER_READ).flatMap(r => spellingsOf(readings, postRelink(r)).map(s => ({
+      label: s.label,
+      ...endIsRecord('from', s.from, edgeEndpointKind(s.fromKind)),
+      ...endIsRecord('to', s.to, edgeEndpointKind(s.toKind)),
+    })));
     const found = await edgeColl
       .find(asFilter<EdgeDoc>({ spaceId, $or: tuples, ...CHOSEN_VERSION_ROWS }),
         { session, projection: { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 } })
@@ -133,6 +138,10 @@ async function storedEdgeIdentities(
   }
   return keys;
 }
+
+/** The triplet a relinked edge would hold: its new ends, its label and the kinds it carries. */
+const postRelink = (r: { edge: EdgeDoc; from: string; to: string }) =>
+  ({ from: r.from, to: r.to, label: r.edge.label, fromKind: r.edge.fromKind, toKind: r.edge.toKind });
 
 /** What the edge half wrote, for the steps that run once the transaction has committed. */
 export interface EdgeRelink {
@@ -163,14 +172,15 @@ export async function relinkEdgesOfRecord(
    * moment a label holds the separator). And only the identities the relink PRODUCES are looked up — at most the caller's bound — never the survivor's
    * whole edge set (bundle-30 I8): a survivor hub of eighty thousand edges was read inside the transaction, past the one batch a read there may take.
    */
-  const survivorKeys = await storedEdgeIdentities(edgeColl, spaceId, relinked, session);
+  const readings = labelReadingsFor(readMetaForWrite(spaceId));
+  const survivorKeys = await storedEdgeIdentities(edgeColl, spaceId, relinked, session, readings);
   const duplicates: EdgeDoc[] = [];
   const toRelink: typeof relinked = [];
   for (const r of relinked) {
     const postKey = edgeIdFor(r.from, r.to, r.edge.label, r.edge.fromKind, r.edge.toKind);
-    // A survivor edge holds this identity, or an absorbed edge relinked earlier in this loop now does: the absorbed one is a duplicate, deleted with
-    // its tombstone rather than relinked into the unique index.
-    if (survivorKeys.has(postKey)) duplicates.push(r.edge);
+    // A survivor edge holds this relationship under any spelling, or an absorbed edge relinked earlier in this loop now does: the absorbed one is a
+    // duplicate, deleted with its tombstone rather than relinked into the unique index (or beside a spelling the index cannot see).
+    if (spellingsOf(readings, postRelink(r)).some(s => survivorKeys.has(edgeIdFor(s.from, s.to, s.label, s.fromKind, s.toKind)))) duplicates.push(r.edge);
     else { toRelink.push(r); survivorKeys.add(postKey); }
   }
 

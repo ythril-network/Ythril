@@ -51,6 +51,8 @@ import { edgeLabelOf, groupSubjectOf, recordKey, tripletKey, type MintedRecord, 
 import { addressNames, recordOfAddress, type AddressNames } from './term-reverse.js';
 import { recordIri, resolveTermIri, type RecordKind } from './term-iri.js';
 import { iri, type Quad, type Term } from './literals.js';
+import { spellingsOf } from '../brain/write-plan/edge-declared-form.js';
+import { labelReadingsOfEdgeTypes } from '../spaces/schema-closure-memo.js';
 import { fromRdfJs, type RdfJsLike } from './rdf-js-terms.js';
 import type { ReadRecord } from './quad-source.js';
 import { IMPORT_REASONS, type ImportMode } from './import-reasons.js';
@@ -239,7 +241,7 @@ export type PlannedChangeSet =
   | { kind: 'stale'; record: { kind: string; id: string } | null };
 
 /** The stored records a change set names, with the edges its relation statements assert, and the keys of the records it names by address. */
-async function storedNamed(spaceId: string, names: AddressNames, quads: readonly Quad[]): Promise<{ stored: Map<string, StoredRecord>; named: ReadonlySet<string> }> {
+async function storedNamed(spaceId: string, meta: SpaceMeta, names: AddressNames, quads: readonly Quad[]): Promise<{ stored: Map<string, StoredRecord>; named: ReadonlySet<string> }> {
   const wants: Array<{ kind: RecordKind; id: string }> = [];
   const seen = new Set<string>();
   for (const q of quads) {
@@ -263,10 +265,18 @@ async function storedNamed(spaceId: string, names: AddressNames, quads: readonly
   }
   if (triplets.length > 0) {
     const view = new ReadSet(spaceId);
-    await view.load({ triplets });
-    for (const t of triplets) {
-      const doc = view.triplet(t);
-      if (doc !== null) stored.set(recordKey('edge', String(doc._id)), { doc: doc as unknown as StoredRecord['doc'] });
+    // Each statement's relationship under EVERY spelling (`spellingsOf`): `<Fluffy> ownedBy <Mia>` names the stored `Mia owns Fluffy`, and a symmetric
+    // statement the stored reverse, so removing or restating it meets the stored edge (pre-ship R5).
+    const readings = labelReadingsOfEdgeTypes(meta.typeSchemas?.edge);
+    const spelled = triplets.map(t => spellingsOf(readings, t) as Array<typeof t>);
+    await view.load({ triplets: spelled.flat() });
+    for (const spellings of spelled) {
+      for (const t of spellings) {
+        const doc = view.triplet(t);
+        if (doc === null) continue;
+        stored.set(recordKey('edge', String(doc._id)), { doc: doc as unknown as StoredRecord['doc'] });
+        break;
+      }
     }
   }
   return { stored, named: seen };
@@ -308,7 +318,7 @@ export async function planChangeSet(
   const names = addressNames(meta);
   const removed = changes.removed.map(modelQuad);
   const inserted = changes.inserted.map(modelQuad);
-  const { stored, named } = await storedNamed(spaceId, names, [...removed, ...inserted]);
+  const { stored, named } = await storedNamed(spaceId, meta, names, [...removed, ...inserted]);
 
   // A record the evaluation read at one version and the store now holds at another, or read, named by the change set and gone: what it
   // concluded is stale. Judged here, so a removal the record does not hold is, below, only ever a no-op.

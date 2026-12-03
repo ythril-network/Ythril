@@ -1420,6 +1420,11 @@ export interface EdgeDoc extends StampSkewable, SchemaStamped, ForkMarked {
    * exported or taken from an arrival.
    */
   _functionalGuard?: string;
+  /**
+   * The write guard of a symmetric label (`SYMMETRIC_GUARD`): `symmetricPairKey` of the edge's ends, kinds and label, the same for both directions
+   * of one relationship, carried only while `from`, `to`, the kinds and `label` are unchanged. Local, as `_functionalGuard` is.
+   */
+  _symmetricGuard?: string;
 }
 
 /**

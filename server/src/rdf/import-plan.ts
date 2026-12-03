@@ -35,6 +35,9 @@ import { planEntity, entityWant, type EntityInput } from '../brain/write-plan/pl
 import { planFact, factWant, type FactInput } from '../brain/write-plan/plan-fact.js';
 import { planChrono, chronoWant, type ChronoInput } from '../brain/write-plan/plan-chrono.js';
 import { planEdge, edgeWant, type EdgeInput } from '../brain/write-plan/plan-edge.js';
+import { declaredEdge, tripletsToRead } from '../brain/write-plan/edge-declared-form.js';
+import { labelReadingsFor } from '../spaces/schema-closure-memo.js';
+import { readMetaForWrite, type MetaForWrite } from '../spaces/schema-stamp.js';
 import { dryPlan, type DryItem, type DryPlanResult, type DryRefusal } from '../brain/write-plan/dry-plan.js';
 import { RequestRefusal } from '../util/errors.js';
 import { commitPlans } from '../brain/write-plan/commit.js';
@@ -222,14 +225,21 @@ export interface DryWindow {
  * record as planned. A record that is no converge (an insert of a new record) answers `null`; an edge is looked up by its triplet, since an edge
  * written as new can be an edge that is stored. The link rows of a fact or chrono entry are read with it.
  */
-async function convergesBefore(view: ReadSet, ops: readonly RecordOp[], items: readonly DryItem[]): Promise<Array<ConvergeBefore | null>> {
+async function convergesBefore(view: ReadSet, ops: readonly RecordOp[], items: readonly DryItem[], planMeta: object): Promise<Array<ConvergeBefore | null>> {
+  // The readings the items' wants were made under: an edge is looked up under every spelling of its relationship (`tripletsToRead`), which is
+  // what its want loaded, so an inverse-name statement of a stored edge is that edge and not a new one.
+  const readings = labelReadingsFor(readMetaForWrite(view.spaceId, planMeta as MetaForWrite));
   const links = ops.flatMap(op => (op.op === 'converge' && (op.kind === 'fact' || op.kind === 'chrono') ? [{ fromKind: op.kind as RefKind, id: op.id }] : []));
   await view.load(mergeWants([...items.map(i => i.want), ...(links.length > 0 ? [{ links }] : [])]));
   return ops.map((op): ConvergeBefore | null => {
     if (op.kind === 'edge') {
       const f = op.fields;
-      const doc = view.triplet({ from: f.from, to: f.to, label: f.label, fromKind: f.fromKind, toKind: f.toKind });
-      return doc === null ? null : { doc: doc as unknown as Readonly<Record<string, unknown>> };
+      const { input } = declaredEdge(readings, { from: f.from, to: f.to, label: f.label, opts: { fromKind: f.fromKind, toKind: f.toKind } });
+      for (const t of tripletsToRead(readings, input)) {
+        const doc = view.triplet(t);
+        if (doc !== null) return { doc: doc as unknown as Readonly<Record<string, unknown>> };
+      }
+      return null;
     }
     if (op.op !== 'converge') return null;
     const doc = view.stored(op.kind, op.id, 'unresolved');
@@ -249,7 +259,7 @@ async function convergesBefore(view: ReadSet, ops: readonly RecordOp[], items: r
  */
 async function planWindow(spaceId: string, ops: readonly RecordOp[], view: ReadSet, planMeta: object): Promise<DryPlanResult & { unchanged: boolean[]; items: DryItem[] }> {
   const items = ops.map(op => opItem(spaceId, op, planMeta));
-  const before = await convergesBefore(view, ops, items);
+  const before = await convergesBefore(view, ops, items, planMeta);
   const planned = await dryPlan(items, view);
   return { ...planned, items, unchanged: planned.plans.map((plan, i) => plan !== null && changesNothing(before[i] ?? null, plan)) };
 }

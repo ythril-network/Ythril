@@ -170,8 +170,9 @@ describe('a relabel decides the functional guard for the declared subject', () =
 
   it('the guard is never decided on the stored edge\'s from', () => {
     const body = INDEX.bodies.get(KEY)?.body ?? '';
-    assert.ok(/\bguardIn\s*\(/.test(body), 'updateEdgeById no longer decides a guard: re-anchor this check');
-    assert.doesNotMatch(body, /\bguardIn\s*\(\s*[^,()]+,\s*existing\.from\b/,
+    // `guardsIn` (pre-ship R1) decides both guards, the functional and the symmetric one, from the declared edge `{ from, to, label, ... }`.
+    assert.ok(/\bguardsIn\s*\(/.test(body), 'updateEdgeById no longer decides a guard: re-anchor this check');
+    assert.doesNotMatch(body, /\bguardsIn\s*\([^)]*\bfrom:\s*existing\.from\b/,
       'the guard of a relabel is decided for existing.from, which a relabel onto an inverse name no longer has as its subject');
   });
 });

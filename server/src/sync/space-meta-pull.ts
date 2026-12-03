@@ -168,7 +168,7 @@ export function takeNetworkLayer(networkId: string, spaceId: string, incoming: u
       log.warn(`Schema from ${peerText(from)} for '${peerText(spaceId)}': left out ${peerList(kept.dropped, ', ')}, which reference schema library entries neither side holds; the rest is merged`);
     }
     // Kept as this network's layer; the effective meta is rebuilt from own ⊕ layers in precedence.
-    const changed = storeNetworkLayer(networkId, spaceId, kept.meta, read.unknown);
+    const changed = storeNetworkLayer(networkId, spaceId, kept.meta, [...read.unknown, ...read.contradictory]);
     if (changed) log.info(`Schema for '${peerText(spaceId)}' merged from ${peerText(from)} (network ${peerText(networkId)})`);
     // After the layer is stored: a crash between the two leaves the space unseeded, and the heal takes the same layer again.
     if (seeded !== undefined) markLayerSeeded(networkId, spaceId, seeded);

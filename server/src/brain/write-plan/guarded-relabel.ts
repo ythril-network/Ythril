@@ -23,7 +23,8 @@
  *
  * Anything that is not a duplicate key is thrown as it came: a store that is down is the door's 503, not a conflict.
  */
-import { findEdgeByTriplet } from '../edge-lookup.js';
+import { findSpelledEdge } from '../edge-lookup.js';
+import type { LabelReadings } from '@ythril-network/schema/internal';
 import { EdgeIdentityTaken } from '../edge-rekey.js';
 import { isDuplicateKey } from '../../db/write-errors.js';
 import type { RefKind } from '../../config/types-knowledge.js';
@@ -38,6 +39,8 @@ export interface RelabelTarget {
   label: string;
   fromKind?: RefKind | undefined;
   toKind?: RefKind | undefined;
+  /** The label readings the target was declared under: what `findSpelledEdge` names the relationship's other spellings by. */
+  readings: LabelReadings;
 }
 
 /**
@@ -64,8 +67,9 @@ export async function writeRelabel<T>(
     }
   }
   await reclassify();
-  const taken = await findEdgeByTriplet(spaceId, target.from, target.to, target.label, target.fromKind, target.toKind);
-  if (taken && taken._id !== target.id) throw new EdgeIdentityTaken(taken._id, target.from, target.to, target.label);
+  // The relationship under ANY spelling (`findSpelledEdge`): the winner of a race may hold it as its symmetric reverse or under the inverse name.
+  const taken = await findSpelledEdge(spaceId, target.readings, target, target.id);
+  if (taken) throw new EdgeIdentityTaken(taken._id, target.from, target.to, target.label);
   try {
     return await write();
   } catch (err) {

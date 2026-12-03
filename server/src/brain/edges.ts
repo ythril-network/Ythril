@@ -1,5 +1,6 @@
 import { type RecordFlags } from './record-flag.js';
-import { rekeyEdge, embedQueueWorkFor, type EdgeRekey } from './edge-rekey.js';
+import { rekeyEdge, embedQueueWorkFor, EdgeIdentityTaken, type EdgeRekey } from './edge-rekey.js';
+import { findSpelledEdge } from './edge-lookup.js';
 import { brainWriteSeqTotal } from '../metrics/registry.js';
 import { col, asFilter, asUpdate } from '../db/mongo.js';
 import { writeAtReadVersion } from './write-at-read-version.js';
@@ -21,11 +22,11 @@ import type { EdgeDoc } from '../config/types.js';
 import type { RefKind } from '../config/types-knowledge.js';
 import { writeFilterFor, writeOutcome } from './write-precondition.js';
 import { spaceCollection } from '../db/space-collection.js';
-import { planEdge, edgeWant, resolveEdgeEndsForWrite, guardIn, type EdgeInput } from './write-plan/plan-edge.js';
+import { planEdge, edgeWant, resolveEdgeEndsForWrite, guardsIn, type EdgeInput } from './write-plan/plan-edge.js';
 import { writeRelabel } from './write-plan/guarded-relabel.js';
-import { declaredRelabel, foldDeclaredEnds, withDeclaredEnds, type NormalisedFrom } from './write-plan/edge-declared-form.js';
+import { declaredRelabel, foldDeclaredEnds, withDeclaredEnds, spellingsOf, type NormalisedFrom } from './write-plan/edge-declared-form.js';
 import { labelReadingsFor } from '../spaces/schema-closure-memo.js';
-import { FUNCTIONAL_GUARD, UNSET_GUARD } from '../sync/local-only-fields.js';
+import { FUNCTIONAL_GUARD, UNSET_GUARD, type EdgeGuards } from '../sync/local-only-fields.js';
 import { planAndCommitOne, refuseOversizeRecord } from './write-plan/plan-and-commit.js';
 import { refuseEdgeToGoneEntity } from './gone-entity-references.js';
 import { atReadSeq } from '../db/at-read-seq.js';
@@ -256,8 +257,18 @@ export async function updateEdgeById(
    */
   const relabelled = newLabel !== existing.label || relabel.swapped;
   const kindChanged = updates.fromKind !== undefined || updates.toKind !== undefined;
-  const functionalGuard = relabelled ? guardIn(write.meta, relabel.from, newLabel) : undefined;   // the DECLARED subject (Q-767)
-  const relabelTarget = { id: existing._id, from: relabel.from, to: relabel.to, label: newLabel, fromKind: relabel.fromKind, toKind: relabel.toKind };
+  const readings = labelReadingsFor(write);
+  // The guards of the DECLARED edge (Q-767): the functional subject's and, for a symmetric label, the pair's (R1), both restamped in the write.
+  const guards: EdgeGuards = relabelled
+    ? guardsIn(write.meta, readings, { from: relabel.from, to: relabel.to, label: newLabel, fromKind: relabel.fromKind, toKind: relabel.toKind }) : {};
+  const functionalGuard = guards[FUNCTIONAL_GUARD];
+  const relabelTarget = { id: existing._id, from: relabel.from, to: relabel.to, label: newLabel, fromKind: relabel.fromKind, toKind: relabel.toKind, readings };
+  // One stored edge per relationship (A1, R2): a relabel never leaves it stored twice. The relationship the edge is relabelled INTO may already be
+  // stored as its symmetric reverse or under the inverse name (a spelling the id check below cannot see): the one answer an exact collision gets.
+  if (relabelled && spellingsOf(readings, relabelTarget).length > 1) {
+    const taken = await findSpelledEdge(spaceId, readings, relabelTarget, existing._id);
+    if (taken) throw new EdgeIdentityTaken(taken._id, relabel.from, relabel.to, newLabel);
+  }
 
   applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
     { collection: 'edge', existing: existing as unknown as Record<string, unknown> }); // F10
@@ -308,8 +319,8 @@ export async function updateEdgeById(
       async (session) => {
         // The schema stamp rides the re-key: the moved row is `existing` with this patch, exactly what the last classification judged.
         const relabelStamp = stampOp(write, check);
-        const rekeyed = await rekeyEdge(spaceId, existing, { from: relabel.from, to: relabel.to, label: newLabel, kinds: relabel }, { ...carried, ...stampSetOf(relabelStamp) },
-          [...Object.keys($unset), ...Object.keys(stampUnsetOf(relabelStamp))], session, functionalGuard, { atReadVersion: ifMatchSeq !== undefined, convertedFrom: write });
+        const rekeyed = await rekeyEdge(spaceId, existing, { from: relabel.from, to: relabel.to, label: newLabel, ...(relabel.swapped ? { kinds: relabel } : {}) }, { ...carried, ...stampSetOf(relabelStamp) },
+          [...Object.keys($unset), ...Object.keys(stampUnsetOf(relabelStamp))], session, guards, { atReadVersion: ifMatchSeq !== undefined, convertedFrom: write });
         // The subject's forks follow it onto the new id by a re-mint, in this transaction; their own label is authored body and stays (Q-624 §7).
         if (rekeyed) await remintForks(spaceId, 'edge', [{ oldSubject: existing._id, newSubject: rekeyed.edge._id }], { session, now });
         return rekeyed;
@@ -347,8 +358,12 @@ export async function updateEdgeById(
   // previously succeeded is now rejected.
   // A relabel that stayed in place (a peer-authored edge): the guard follows the label in the same write — set for the new subject,
   // or dropped when the label no longer carries one (`_functionalGuard` is `WRITE_GUARD_FIELDS`' field).
-  if (relabelled && functionalGuard !== undefined) $set[FUNCTIONAL_GUARD] = functionalGuard;
-  else if (relabelled) Object.assign($unset, UNSET_GUARD);
+  // The same for the symmetric pair's (`_symmetricGuard`): both guards are dropped, then each the new edge carries is set.
+  if (relabelled) {
+    Object.assign($unset, UNSET_GUARD);
+    for (const field of Object.keys(guards)) delete $unset[field];
+    Object.assign($set, guards);
+  }
   let seq = 0;
   // Admitted and counted from its own check (`admitSpaceWrite`), each time it is attempted; a relabel that moved the edge was counted by `rekeyEdges`.
   const writeInPlace = () => admitSpaceWrite(spaceId, 'edges', () => writeAtReadVersion<EdgeDoc>(spaceId, 'edges', id, ifMatchSeq, async (at) => {

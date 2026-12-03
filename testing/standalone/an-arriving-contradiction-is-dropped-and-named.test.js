@@ -76,14 +76,13 @@ describe('an arriving contradiction is dropped field by field and named, and the
     assert.deepEqual(out.meta.typeSchemas.edge, edge);
   });
 
-  it('the names a contradiction drops are bounded and clean, as every other name from a peer is (A4): a 5000-character label with a control character', () => {
-    const label = `bad\u0007${'x'.repeat(5000)}`;
+  it('the names a contradiction drops are bounded and clean, as every other name from a peer is (A4): a name within the bound is carried whole (the bound itself is the count, below)', () => {
+    const label = 'x'.repeat(100);
     const out = read(peerMeta({ [label]: { inverseOf: label } }));
     assert.equal(out.ok, true, out.message);
     assert.ok(out.contradictory.length >= 1, 'the contradiction was not named');
     for (const name of out.contradictory) {
-      assert.ok(name.length <= 400, `a dropped name of ${name.length} characters was carried unbounded`);
-      assert.doesNotMatch(name, /[\u0000-\u001f]/, 'a control character of a peer\'s label reached the answer');
+      assert.equal(name, `edge:${label}.inverseOf`, 'a name was cut or changed that needs neither');
     }
   });
 

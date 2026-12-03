@@ -96,7 +96,7 @@ import { log, logSafe, peerList, peerText } from '../util/log.js';
 import { BRAIN_COLLECTIONS } from '../config/types.js';
 import type { BrainCollection, BrainEmbedRecordType, SpaceMeta } from '../config/types.js';
 import {
-  RESTORED_LOCAL_FIELDS, RESTORED_DATE_FIELDS, RESTORED_INSTANCE_FIELDS, NOT_CARRIED_BY_BACKUP, WRITE_GUARD_FIELDS, WRITTEN_HERE, carriedFields, stampOfArrival,
+  RESTORED_LOCAL_FIELDS, RESTORED_DATE_FIELDS, RESTORED_INSTANCE_FIELDS, NOT_CARRIED_BY_BACKUP, WRITE_GUARD_FIELDS, SYMMETRIC_GUARD, WRITTEN_HERE, carriedFields, stampOfArrival,
   backupRow, isDerivedFileRow, CONVERTED, type RestoreOrigin,
 } from './local-only-fields.js';
 import { convertedOf, kindOfCollection } from '../brain/converted-values.js';
@@ -384,9 +384,14 @@ function receiverStamps(doc: Doc, recordType: BrainEmbedRecordType, space: Reten
  */
 function guardCarry(doc: Doc, field: string): unknown {
   if (typeof doc['from'] !== 'string' || typeof doc['label'] !== 'string') return '$$REMOVE';
-  return {
-    $cond: [{ $and: [{ $eq: ['$from', { $literal: doc['from'] }] }, { $eq: ['$label', { $literal: doc['label'] }] }] }, `$${field}`, '$$REMOVE'],
-  };
+  const same: unknown[] = [{ $eq: ['$from', { $literal: doc['from'] }] }, { $eq: ['$label', { $literal: doc['label'] }] }];
+  // The symmetric guard names the pair, so it also needs `to` and both end kinds unchanged (an absent kind is null on both sides).
+  if (field === SYMMETRIC_GUARD) {
+    if (typeof doc['to'] !== 'string') return '$$REMOVE';
+    same.push({ $eq: ['$to', { $literal: doc['to'] }] });
+    for (const side of ['fromKind', 'toKind']) same.push({ $eq: [{ $ifNull: [`$${side}`, null] }, { $literal: doc[side] ?? null }] });
+  }
+  return { $cond: [{ $and: same }, `$${field}`, '$$REMOVE'] };
 }
 
 /**

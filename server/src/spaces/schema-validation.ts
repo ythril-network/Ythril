@@ -27,7 +27,8 @@ import { schemaViolation, refusedInEveryMode, type SchemaViolation } from './sch
 import { companionOf, companionsOf, companionViolations, type CompanionViolation } from '@ythril-network/schema';
 import { quantitiesInUsualUnit } from './quantities-in-usual-unit.js';
 import { judgesKeys, validationRefuses } from './validation-mode.js';
-import { labelReadings } from '@ythril-network/schema/internal';
+import { SERVER_WRITTEN_EDGE_LABELS } from './reserved-edge-names.js';
+import { labelReadingsOfEdgeTypes } from './schema-closure-memo.js';
 
 // What the mode means is said once, in the leaf (Q-995); re-exported for the readers that have always named it from here.
 export { judgesKeys, validationRefuses } from './validation-mode.js';
@@ -250,10 +251,9 @@ export function validateEntity(meta: SpaceMeta, record: RecordView, instanceWrit
  * Keep this list minimal and keep it here rather than importing from the writers: a value that decides what a
  * schema permits should not be reachable only through the module that happens to write it.
  */
-export const SERVER_WRITTEN_EDGE_LABELS: ReadonlySet<string> = new Set([
-  // Written by the contradiction-resolution path when a reviewer picks a winner (`api/contradictions.ts`).
-  'supersedes',
-]);
+export { SERVER_WRITTEN_EDGE_LABELS };
+// The list itself is declared in `reserved-edge-names.ts` (a leaf below this module, so the label-readings memo this validator reads through
+// does not import it back): `an-extraction-is-checked-before-anything-is-written` compares that declaration with the harness's copy.
 
 /**
  * What the CALLER resolved about an edge's endpoints, so this function can stay pure and synchronous.
@@ -318,7 +318,7 @@ export function validateEdge(
   // Q-765: a declared inverse name is a label of the schema too (the write is stored as the declared edge). Asked only when the label is
   // not a key, so a label the schema names costs no reading.
   const reading = edge.label && edgeSchemas && !SERVER_WRITTEN_EDGE_LABELS.has(edge.label) && !Object.prototype.hasOwnProperty.call(edgeSchemas, edge.label)
-    ? labelReadings(edgeSchemas, SERVER_WRITTEN_EDGE_LABELS).of(edge.label) : undefined;
+    ? labelReadingsOfEdgeTypes(edgeSchemas).of(edge.label) : undefined;
   // Edge label allowlist
   if (edge.label && edgeSchemas && kindHasAllowlist(meta.typeSchemas, 'edge')) {
     if (!SERVER_WRITTEN_EDGE_LABELS.has(edge.label) && !Object.prototype.hasOwnProperty.call(edgeSchemas, edge.label) && reading === undefined) {
@@ -516,7 +516,7 @@ export function buildSchemaSummary(meta: SpaceMeta): string {
     // U5 (Q-765): an inverse name is a label an agent may write and ask for, so it is named beside the label it reads backwards.
     // The server-written labels only: this module is below the link reader (`reserved-edge-names.ts` adds its labels), and a link label
     // named as an inverse never reaches a stored schema through a save door or an arrival.
-    const readings = labelReadings(resolveMetaRefs(meta).typeSchemas?.edge, SERVER_WRITTEN_EDGE_LABELS);
+    const readings = labelReadingsOfEdgeTypes(resolveMetaRefs(meta).typeSchemas?.edge);
     const labels = Object.keys(ts.edge).map(label => {
       const inverse = readings.inverseNameOf(label);
       const flags = [inverse !== undefined ? `inverse: ${inverse}` : '', readings.of(label)?.symmetric ? 'symmetric' : '',

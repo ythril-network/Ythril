@@ -58,7 +58,7 @@ export interface ReadWant {
   exist?: Partial<Record<RefKind, readonly string[]>>;
   triplets?: readonly Triplet[];
   /** Subjects whose edges under a functional label are counted. */
-  functional?: ReadonlyArray<{ from: string; label: string }>;
+  functional?: ReadonlyArray<{ from: string; label: string; /** The label's inverse name: rows stored under it before the declaration count at their declared subject (A1). */ alsoUnder?: string }>;
   /** Entity names whose existing copies the insert warning counts. */
   nameTypes?: ReadonlyArray<{ name: string; type: string }>;
   /**
@@ -185,11 +185,20 @@ export class ReadSet {
       && !this.mintedIds.has(s.from));
     for (const chunk of inChunks(subjectsWanted, CHUNK)) {
       // A fork edge under the label is not a second edge from the subject (`CHOSEN_VERSION_ROWS`, Q-624).
+      // A row stored under the inverse name (`Fluffy keptBy Mia`) is one of the declared subject's (`Mia keeps Fluffy`), read in the same `$or`.
       const found = await edges().find(asFilter<EdgeDoc>({
-        $or: chunk.map(s => ({ from: s.from, label: s.label })), ...CHOSEN_VERSION_ROWS,
+        $or: chunk.flatMap(s => [{ from: s.from, label: s.label }, ...(s.alsoUnder !== undefined ? [{ to: s.from, label: s.alsoUnder }] : [])]),
+        ...CHOSEN_VERSION_ROWS,
       } as never), { projection: { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 } }).toArray() as EdgeDoc[];
+      const declaredOf = new Map(chunk.flatMap(s => (s.alsoUnder !== undefined ? [[s.alsoUnder, s.label] as const] : [])));
       for (const s of chunk) this.loadedSubjects.add(functionalSubjectKey(s.from, s.label));
-      for (const e of found) this.subjectEdges.add(e);
+      for (const e of found) {
+        const stored = declaredOf.get(e.label);
+        // The row as the declared edge it is: ends and end kinds swapped, the stored label.
+        if (stored === undefined) { this.subjectEdges.add(e); continue; }
+        const { fromKind, toKind, ...rest } = e;
+        this.subjectEdges.add({ ...rest, from: e.to, to: e.from, label: stored, ...(toKind ? { fromKind: toKind } : {}), ...(fromKind ? { toKind: fromKind } : {}) } as EdgeDoc);
+      }
     }
 
     const namesWanted = (want.nameTypes ?? []).filter(n => !this.nameTypeCounts.has(nameTypeKey(n.name, n.type)));

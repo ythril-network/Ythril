@@ -15,7 +15,7 @@
  *   nothing because of it.
  * - {@link snapshotSweepPlan}: a version a stored record carries, or one a kept version links, being removed by the sweep (bundle-266, Q-739).
  */
-import { isSchemaFingerprint, schemaFingerprintTextOf, isPlainObject } from '@ythril-network/schema/internal';
+import { isSchemaFingerprint, schemaFingerprintTextOf, isPlainObject, labelDeclarationIssues } from '@ythril-network/schema/internal';
 import { readPeerMeta } from './body-schemas.js';
 import type { SnapshotLinks } from './schema-stamp.js';
 import { JSON_BODY_MAX_BYTES } from '../config/body-limits.js';
@@ -93,9 +93,29 @@ export function verifySnapshot(text: string, fp: string): { ok: true } | { ok: f
   const body = snapshotBodyOf(text);
   if (!body) return refused;
   if (Object.keys(body).some(k => !SNAPSHOT_TEXT_KEYS.has(k))) return refused;
-  const read = readPeerMeta({ typeSchemas: body['typeSchemas'] ?? {}, rules: body['rules'] ?? {} });
+  const typeSchemas = body['typeSchemas'] ?? {};
+  const read = readPeerMeta({ typeSchemas, rules: body['rules'] ?? {} });
   if (!read.ok) return refused;
-  return schemaFingerprintTextOf(read.meta) === text ? { ok: true } : refused;
+  // A tolerated contradiction (U8: a library edit made it) is IN the sender's text, and the tolerant reader dropped it: put back, from the text,
+  // each field it dropped, so the canonical text compared is the one the sender wrote. Only the fields the reader named are restored.
+  return schemaFingerprintTextOf(withDroppedFieldsRestored(read.meta, typeSchemas)) === text ? { ok: true } : refused;
+}
+
+/**
+ * `meta` (read by the tolerant reader) with the edge-label declarations that reader dropped as contradictory (`labelDeclarationIssues`, the
+ * table the reader drops by) put back from the text's own `typeSchemas`: the meta as the sender wrote it, for the canonical-text comparison.
+ */
+function withDroppedFieldsRestored<M extends { typeSchemas?: unknown }>(meta: M, written: unknown): M {
+  const sent = isPlainObject(written) ? written['edge'] : undefined;
+  const kept = (meta.typeSchemas as { edge?: Record<string, Record<string, unknown>> } | undefined)?.edge;
+  if (!isPlainObject(sent) || kept === undefined) return meta;
+  const edge: Record<string, Record<string, unknown>> = Object.fromEntries(Object.entries(kept).map(([k, v]) => [k, { ...v }]));
+  for (const issue of labelDeclarationIssues(sent)) {
+    const was = sent[issue.label];
+    const into = edge[issue.label];
+    if (isPlainObject(was) && into !== undefined && Object.hasOwn(was, issue.field)) into[issue.field] = was[issue.field];
+  }
+  return { ...meta, typeSchemas: { ...(meta.typeSchemas as object), edge } };
 }
 
 /** The fingerprints in `carried` that `held` has no snapshot of, each once, in the order they were first carried. Never changes `held`. */

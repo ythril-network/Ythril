@@ -41,7 +41,13 @@ export interface ResolvedNarrowing {
 
 /** The index of the first clause `edge` matches on this frontier, or -1: the predicate `frontierEdgeQuery` states, in memory. */
 export function clauseOf(edge: EdgeDoc, frontier: ReadonlySet<string>, resolved: ResolvedNarrowing): number {
-  return resolved.clauses.findIndex(c => frontier.has(edge[c.side]) && (c.labels === null || c.labels.includes(edge.label)));
+  // A plain loop, not `findIndex` with a closure: asked once per row of every frontier read, so the closure was the walk's own cost.
+  const { clauses } = resolved;
+  for (let i = 0; i < clauses.length; i++) {
+    const c = clauses[i]!;
+    if (frontier.has(edge[c.side]) && (c.labels === null || c.labels.includes(edge.label))) return i;
+  }
+  return -1;
 }
 
 /**

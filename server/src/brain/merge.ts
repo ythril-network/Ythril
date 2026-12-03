@@ -32,6 +32,8 @@ import { edgeIdFor } from './edge-id.js';
 import type { EdgeRekey } from './edge-rekey.js';
 import { relinkEdgesOfRecord, relinkLinksOfRecord, settleRekeyedEmbeds, edgesOfRecord, relationshipEdgesOfRecord, linksOfRecord } from './relink-references.js';
 import { endsOfRecord, relinkedEnds } from './edge-ends-of-record.js';
+import { spellingsOf } from './write-plan/edge-declared-form.js';
+import { labelReadingsFor } from '../spaces/schema-closure-memo.js';
 import { settleReferencesToRemovedEntity } from './gone-entity-references.js';
 import { embeddingSuppressedFor } from './suppress-embeddings.js';
 import { validateEdge } from '../spaces/schema-validation.js';
@@ -458,6 +460,7 @@ async function detectDuplicateEdges(
     .toArray() as EdgeDoc[];
 
   const warnings: DuplicateEdgeWarning[] = [];
+  const readings = labelReadingsFor(readMetaForWrite(spaceId));
 
   // Build a set of (from, to, label) triplets from survivor edges
   const survivorTriplets = new Map<string, string>(); // triplet key → edge ID
@@ -472,8 +475,9 @@ async function detectDuplicateEdges(
     const { from: newFrom, to: newTo } = relinkedEnds(e, absorbedId, survivorId, 'entity');
     // Relinking substitutes one ENTITY id for another, so the kinds are unchanged by it and travel with the
     // edge. Dropping them would report two edges that differ only in endpoint kind as duplicates of each other.
-    const key = edgeIdFor(newFrom, newTo, e.label, e.fromKind, e.toKind);
-    const survivorEdgeId = survivorTriplets.get(key);
+    // Under any spelling of the relationship (`spellingsOf`): the survivor may hold it as the symmetric reverse or under the inverse name.
+    const survivorEdgeId = spellingsOf(readings, { from: newFrom, to: newTo, label: e.label, fromKind: e.fromKind, toKind: e.toKind })
+      .map(s => survivorTriplets.get(edgeIdFor(s.from, s.to, s.label, s.fromKind, s.toKind))).find(id => id !== undefined);
     if (survivorEdgeId) {
       warnings.push({
         survivorEdgeId,

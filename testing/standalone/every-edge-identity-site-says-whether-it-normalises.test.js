@@ -78,7 +78,6 @@ const SITES = {
 
   // ── stored-form: an identity as it is stored ───────────────────────────────────────────────────────────────────────
   'server/src/brain/edge-rekey.ts:rekeyEdges': { word: 'stored-form', why: 'the id of a stored row moved onto the ends and label its caller states (the caller normalised them)' },
-  'server/src/brain/write-plan/guarded-relabel.ts:writeRelabel': { word: 'stored-form', why: 'looks up the relabel target updateEdgeById already declared' },
   'server/src/brain/write-plan/edge-declared-form.ts:<module>': { word: 'stored-form', why: 'the key of a triplet the read set holds (tripletKey, structurally), compared for a same-body reverse; the normaliser itself' },
   'server/src/brain/write-plan/read-set.ts:<module>': { word: 'stored-form', why: 'the key of a loaded or planned row (tripletKey) and the exact-triplet clause of a want the planner normalised' },
   'server/src/brain/functional-subject.ts:identityOf': { word: 'stored-form', why: 'the identity of a loaded row, for the functional count' },

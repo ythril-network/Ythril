@@ -46,6 +46,8 @@ export interface LabelDeclarationIssue {
   readonly label: string;
   readonly field: 'inverseOf' | 'symmetric' | 'transitive';
   readonly reason: LabelDeclarationReason;
+  /** The inverse name the contradiction names, when it names one: a contradiction swapped for another of the same label and field is a new one. */
+  readonly name?: string;
   readonly message: string;
 }
 
@@ -75,7 +77,9 @@ function declaredOf(schema: unknown): Declared {
 /** Two endpoint lists name the same members; one side absent counts as unequal (a symmetric edge read backwards must still fit). */
 function sameMembers(a: unknown, b: unknown): boolean {
   if (!Array.isArray(a) || !Array.isArray(b)) return false;
-  const x = new Set(a), y = new Set(b);
+  // `entity:Person` and `Person` are one member (the reserved prefix; `endpointAllows` in the server's validator reads it the same way).
+  const bare = (v: unknown): unknown => (typeof v === 'string' && v.startsWith('entity:') ? v.slice('entity:'.length) : v);
+  const x = new Set(a.map(bare)), y = new Set(b.map(bare));
   return x.size === y.size && [...x].every(v => y.has(v));
 }
 
@@ -130,10 +134,10 @@ export function labelDeclarationIssues(
     const inv = d.inverseOf;
     if (inv === undefined || inv === label) continue;
     if (Object.hasOwn(edgeTypes, inv)) {
-      issues.push({ label, field: 'inverseOf', reason: 'names-a-label',
+      issues.push({ label, field: 'inverseOf', reason: 'names-a-label', name: inv,
         message: `edge ${q(label)} declares inverseOf ${q(inv)}, which is already an edge label of this schema: one relationship is one label read from both ends, so declare it on one of the two` });
     } else if (reserved.has(inv)) {
-      issues.push({ label, field: 'inverseOf', reason: 'reserved',
+      issues.push({ label, field: 'inverseOf', reason: 'reserved', name: inv,
         message: `edge ${q(label)} declares inverseOf ${q(inv)}, a label the server writes itself: it cannot also be read as ${q(label)} backwards` });
     } else {
       const held = claimants.get(inv);
@@ -144,7 +148,7 @@ export function labelDeclarationIssues(
     if (labels.length <= 1) continue;
     const all = labels.map(q).join(' and ');
     for (const label of labels) {
-      issues.push({ label, field: 'inverseOf', reason: 'claimed-twice',
+      issues.push({ label, field: 'inverseOf', reason: 'claimed-twice', name: inv,
         message: `edges ${all} each declare inverseOf ${q(inv)}: an inverse name reads as one label backwards, so only one of them may claim it` });
     }
   }
@@ -187,10 +191,3 @@ export function labelReadings(
   };
 }
 
-/** What `label` reads as under `meta`'s edge types (resolved `$ref`s), or `undefined`. */
-export function labelReading(
-  meta: { readonly typeSchemas?: { readonly edge?: Readonly<Record<string, TypeSchema | undefined>> } } | undefined, label: string,
-  reserved?: ReadonlySet<string>,
-): LabelReading | undefined {
-  return labelReadings(meta?.typeSchemas?.edge, reserved).of(label);
-}

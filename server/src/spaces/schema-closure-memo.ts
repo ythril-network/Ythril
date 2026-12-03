@@ -44,5 +44,23 @@ export function labelReadingsFor(write: ReadingsSource): LabelReadings {
   return readings;
 }
 
+/** The readings of a schema with no edge types: one shared answer. */
+const NO_EDGE_TYPES = labelReadings(undefined, new Set());
+/**
+ * The readings of an edge-type map by its identity (a meta object lives for its schema version and is replaced, never edited, when the schema
+ * changes), for the callers that hold a meta and no fingerprint: the validator, the stored-edge report, the schema summary. The same reserved
+ * names as {@link labelReadingsFor}, so one label never reads two ways. A map built fresh per call (a `$ref` resolved) misses and is computed.
+ */
+const byEdgeTypes = new WeakMap<object, LabelReadings>();
+export function labelReadingsOfEdgeTypes(edgeTypes: Parameters<typeof labelReadings>[0]): LabelReadings {
+  if (edgeTypes === undefined) return NO_EDGE_TYPES;
+  const held = byEdgeTypes.get(edgeTypes);
+  if (held) return held;
+  builds++;
+  const readings = labelReadings(edgeTypes, reservedEdgeNames());
+  byEdgeTypes.set(edgeTypes, readings);
+  return readings;
+}
+
 /** How many times the readings were computed. For the test that holds the memo to computing once per schema version. */
 export function _closureBuildCount(): number { return builds; }
