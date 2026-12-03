@@ -36,6 +36,25 @@ The three fields are refused on an edge type (an edge label's hierarchy is not d
 with a parent or an equivalent may read a property it inherits, and the rules that apply to it count its ancestors' and equivalents'
 rules against the limit of rules that apply to one record ([Rules](06a-schema-api.md#rules)).
 
+## What a record of a subtype is held to
+
+A record is judged by its type's **effective** definition: its own, and every ancestor's and equivalent's, as a conjunction.
+
+| Field | In the effective definition |
+|---|---|
+| `propertySchemas` | every property of every one of them; `required` if any requires it, `enum` the values all allow, the tighter `minimum` and `maximum`; `type`, `pattern`, `default`, `mergeFn`, `iri`, `carries` from the nearest that declares them |
+| `rules` | its own, and each ancestor's or equivalent's under `<Type>.<rule>` (a row's `field` is `rules.Animal.has-legs`) |
+| `namingPattern` | its own, else the nearest ancestor's |
+| `retention`, `whenDuePasses`, `suppressEmbeddings`, `description`, `iri`, `renamedFrom` | its own only: how a type is kept and shown, not what its records must be |
+
+So a `Cat` missing `Animal`'s required `legs` is refused in `strict` and reported in `warn`, its `required` row carrying
+`"inheritedFrom": "Animal"`; a `Cat` gets `Animal`'s defaults; a type that declares no property of its own is a closed list when an
+ancestor declares one ([Property keys a type does not declare](06a-schema-api.md#property-keys-a-type-does-not-declare)). An ancestor is
+never changed by its subtypes. An edge label's `endpoints` naming a type admit its subtypes and equivalents; a member naming another kind
+(`edge:<label>`) is compared as written. Every write door holds this ([Write semantics](04f-write-semantics.md#a-record-of-a-subtype-is-held-to-its-ancestors));
+nothing stored is rewritten, and the [dry run](06a-schema-api.md#validate-schema-dry-run) lists the stored records a declaration breaks.
+A relation the space ignores (RDF off, a missing target) gives nothing.
+
 ## From a peer
 
 A peer's layer is never refused whole for a relation. A contradiction the layer holds alone is dropped and named in the log; a target

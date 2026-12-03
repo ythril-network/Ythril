@@ -8,7 +8,7 @@
  */
 import { UUID_V4_RE } from '../brain/entity-refs.js';
 import { recordViewOf } from '../brain/record-view.js';
-import { validateEntity, validateEdge, validationRefuses, endsNotResolved, INSTANCE_WRITTEN_PROPERTY_KEYS, type SchemaViolation } from '../spaces/schema-validation.js';
+import { validateEntity, validateEdge, validationRefuses, resolveMetaRefs, endsNotResolved, INSTANCE_WRITTEN_PROPERTY_KEYS, type SchemaViolation } from '../spaces/schema-validation.js';
 import type { KnowledgeType, SpaceMeta, ValidationMode } from '../config/types.js';
 
 /** A Schema Library entry, as `schemas/` and `benchmarks/space/schema.json` hold them. */
@@ -146,11 +146,14 @@ export function validateExtraction(extraction: any, schemaEntries: SchemaEntry[]
    * is held in every mode, as the enum check always was. The keys the extractor itself writes are exempt, as they are at the write
    * (`INSTANCE_WRITTEN_PROPERTY_KEYS`).
    */
-  const propertyMeta: SpaceMeta = { validationMode: 'strict', typeSchemas: {} };
+  const proposed: SpaceMeta = { validationMode: 'strict', typeSchemas: {} };
   for (const e of schemaEntries) {
     const kind = e.knowledgeType as KnowledgeType;
-    ((propertyMeta.typeSchemas ??= {})[kind] ??= {})[e.typeName] = e.schema;
+    ((proposed.typeSchemas ??= {})[kind] ??= {})[e.typeName] = e.schema;
   }
+  // Made effective as every validator's meta is (Q-772): the proposal has no RDF switch, so a relation an entry names folds nothing and the
+  // object comes back as built; the validator's guard is satisfied by the one maker, not by an exception for this site.
+  const propertyMeta = resolveMetaRefs(proposed);
   const sayProperties = (at: string, who: string, rows: SchemaViolation[]) => {
     for (const row of rows) {
       if (!row.field.startsWith('properties.')) continue;

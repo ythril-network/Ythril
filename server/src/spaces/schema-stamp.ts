@@ -35,7 +35,7 @@
  */
 import { schemaFingerprintTextOf, SCHEMA_FINGERPRINT_FIELD, isSchemaFingerprint, withRdfFixedDefinitions, type LabelReadings } from '@ythril-network/schema/internal';
 import { labelReadingsFor } from './schema-closure-memo.js';
-import type { KnowledgeType, SpaceMeta, TypeSchema } from '../config/types.js';
+import type { KnowledgeType, SpaceMeta } from '../config/types.js';
 import {
   convertedKeyOf, convertedOp, convertedOpOfUpdated, foldConvertedOp, foldConvertedIfMoved, type StampedMeta, type ConvertedOp, type LandedEra,
 } from '../brain/converted-values.js';
@@ -43,7 +43,7 @@ import { eraPlannedUnder, type EraOf } from './quantities-in-usual-unit.js';
 import { useHeldSnapshots } from './unitless-unit.js';
 import { owedUnitSet } from '../brain/unit-stamp-on-touch.js';
 import { getConfig } from '../config/loader.js';
-import { inlineResolvableRefs, resolveMetaRefs, resolveTypeSchema } from './schema-validation.js';
+import { inlineResolvableRefs, resolveMetaRefs, libraryRefsOf, refsUnchanged, type HeldLibraryRefs } from './schema-validation.js';
 import { servedMetaFor } from '../sync/replicated-meta.js';
 import { layersFor } from './network-layers.js';
 import { findSpace } from './space-lookup.js';
@@ -92,7 +92,7 @@ export type StampOp = { readonly $set: { readonly [SCHEMA_FINGERPRINT_FIELD]: st
 
 interface Memo {
   /** Each stored `$ref` type and the library definition it resolved to when the stamp was made. */
-  readonly refs: ReadonlyArray<readonly [TypeSchema, TypeSchema | undefined]>;
+  readonly refs: HeldLibraryRefs;
   readonly stamp: Stamp;
 }
 
@@ -107,21 +107,15 @@ const stampOfText = (text: string): Stamp => Object.freeze({ fp: sha256Hex(text)
 const EMPTY: Stamp = stampOfText(schemaFingerprintTextOf(undefined));
 export { EMPTY as EMPTY_SCHEMA_STAMP };
 
-/** The stored `$ref` types of a meta, each with what it resolves to now. */
-function refsOf(stored: SpaceMeta): Array<readonly [TypeSchema, TypeSchema | undefined]> {
-  const out: Array<readonly [TypeSchema, TypeSchema | undefined]> = [];
-  for (const types of Object.values(stored.typeSchemas ?? {})) {
-    for (const schema of Object.values(types ?? {}) as TypeSchema[]) if (schema?.$ref) out.push([schema, resolveTypeSchema(schema)]);
-  }
-  return out;
-}
-
-/** The stamp of a STORED meta object (an effective meta, a stored layer, an own meta): memoised on the object and checked against the library. */
+/**
+ * The stamp of a STORED meta object (an effective meta, a stored layer, an own meta): memoised on the object and checked against the library
+ * per `$ref` (`refsUnchanged`, the one check the effective meta's memo makes too).
+ */
 function stampOf(stored: SpaceMeta | undefined): Stamp {
   if (!stored) return EMPTY;
   const held = memo.get(stored);
-  if (held && held.refs.every(([schema, resolved]) => resolveTypeSchema(schema) === resolved)) return held.stamp;
-  const refs = refsOf(stored);
+  if (held && refsUnchanged(held.refs)) return held.stamp;
+  const refs = libraryRefsOf(stored);
   // Q-769: the text is the schema the space's records are judged by, so a space with RDF on has the fixed definitions in it (merged after the
   // send form, which never carries them): its fingerprint moves exactly when the switch does, and a space never switched keeps today's.
   const stamp = stampOfText(schemaFingerprintTextOf(withRdfFixedDefinitions(inlineResolvableRefs(stored))));

@@ -145,6 +145,11 @@ export interface SchemaViolation {
    * (`core/refusal-text.ts` `outcomeOf`) by what it is without reading the prose of its reason.
    */
   outcome?: 'could_not_evaluate' | 'too_large';
+  /**
+   * Only on a `required` row whose requirement the record's type INHERITS (Q-772): the ancestor or equivalent type that declares it, so a
+   * `Cat` refused for `legs` names `Animal`. A row the type's own declaration makes carries none.
+   */
+  inheritedFrom?: string;
 }
 
 // ── The words ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -259,6 +264,7 @@ export interface ViolationAt {
   value: unknown;
   declared?: string[];
   outcome?: SchemaViolation['outcome'];
+  inheritedFrom?: string;
 }
 
 /**
@@ -272,6 +278,7 @@ export function schemaViolation<C extends SchemaViolationCode>(code: C, params: 
     field: at.field, value: at.value, reason: schemaViolationText(code, params), code, params: params as unknown as ViolationParams,
     ...(at.declared ? { declared: at.declared } : {}),
     ...(at.outcome ? { outcome: at.outcome } : {}),
+    ...(at.inheritedFrom ? { inheritedFrom: at.inheritedFrom } : {}),
   };
 }
 

@@ -24,7 +24,8 @@ import { boundedNames } from './meta-fields.js';
 import { ownValue } from '../util/plain-object.js';
 import { libraryEntryNameOf } from './library-ref-name.js';
 import { schemaViolation, refusedInEveryMode, type SchemaViolation } from './schema-violation-codes.js';
-import { companionOf, companionsOf, companionViolations, withRdfFixedDefinitions, isFixedDefinition, type CompanionViolation } from '@ythril-network/schema';
+import { companionOf, companionsOf, companionViolations, withRdfFixedDefinitions, isFixedDefinition, rdfIsOn, RDF_TYPE_RELATION_FIELDS, KNOWLEDGE_TYPES, type CompanionViolation } from '@ythril-network/schema';
+import { effectiveTypeSchemas, inheritedFromOf, typeClosure, type TypeClosure } from '@ythril-network/schema/internal';
 import { quantitiesInUsualUnit } from './quantities-in-usual-unit.js';
 import { judgesKeys, validationRefuses } from './validation-mode.js';
 import { SERVER_WRITTEN_EDGE_LABELS } from './reserved-edge-names.js';
@@ -100,9 +101,102 @@ export function resolveTypeSchema(schema: TypeSchema | undefined, named = true):
  * passing meta to the validate functions, so validation operates on fully-resolved schemas.
  */
 export function resolveMetaRefs(meta: SpaceMeta): SpaceMeta {
+  // Q-772: memoised on the meta object, checked against the library per `$ref` exactly as the stamp is (`refsUnchanged`): `getSpaceMeta` runs
+  // per result row on some read paths, and the fold must not be paid per row.
+  const held = EFFECTIVE_MEMO.get(meta);
+  if (held && refsUnchanged(held.refs)) return held.effective;
+  const refs = libraryRefsOf(meta);
+  const effective = effectiveOf(meta);
+  EFFECTIVE_MEMO.set(meta, { refs, effective });
+  return effective;
+}
+
+/** Each meta {@link resolveMetaRefs} made, by the meta it was made from, with the `$ref` resolutions it was made with. */
+const EFFECTIVE_MEMO = new WeakMap<object, { readonly refs: HeldLibraryRefs; readonly effective: SpaceMeta }>();
+/** Every meta {@link resolveMetaRefs} handed out: what a validator asks before it judges by a meta that declares a type relation. */
+const EFFECTIVE = new WeakSet<object>();
+let effectiveBuilds = 0;
+/** How many effective metas this process has made: the proof that two reads of an unchanged space fold once. */
+export function effectiveMetaBuildCount(): number { return effectiveBuilds; }
+
+/** The effective meta of `meta`, made now; see {@link resolveMetaRefs}. Marked, and frozen whenever it is not `meta` itself. */
+function effectiveOf(meta: SpaceMeta): SpaceMeta {
+  effectiveBuilds++;
   // Q-769: the fixed definitions of a space with RDF on, merged AFTER the refs are resolved and after the early return below (a space with
   // RDF on and no `typeSchemas` at all has them too); any other meta is handed back as it was, byte for byte.
-  return withRdfFixedDefinitions(withLibraryRefsResolved(meta));
+  const resolved = withRdfFixedDefinitions(withLibraryRefsResolved(meta));
+  // Q-772: each type with ancestors or equivalents folded with them, over the RESOLVED map (a `$ref` ancestor contributes its definition).
+  const typeSchemas = effectiveTypeSchemas(resolved.typeSchemas, rdfIsOn(resolved));
+  if (resolved === meta && typeSchemas === meta.typeSchemas) {
+    // The stored object IS its effective meta (no `$ref`, RDF not on, nothing folded): handed back as it is, never frozen, since a config
+    // write still edits it.
+    EFFECTIVE.add(meta);
+    return meta;
+  }
+  // Frozen, the top and each kind map (copied first, so no object the stored meta holds is frozen): a caller that writes into the
+  // effective meta throws, instead of corrupting the one every later read of this schema version is handed.
+  const kinds = typeSchemas === undefined ? undefined
+    : Object.freeze(Object.fromEntries(Object.entries(typeSchemas).map(([k, m]) => [k, m && Object.freeze({ ...m })]))) as SpaceMeta['typeSchemas'];
+  const effective = Object.freeze({ ...resolved, ...(kinds === undefined ? {} : { typeSchemas: kinds }) });
+  EFFECTIVE.add(effective);
+  return effective;
+}
+
+/** The stored `$ref` types of a meta, each with what it resolves to now: what a memo of the meta is checked against ({@link refsUnchanged}). */
+export type HeldLibraryRefs = ReadonlyArray<readonly [TypeSchema, TypeSchema | undefined]>;
+
+/** The `$ref` types `stored` holds, each with the library definition it resolves to now. */
+export function libraryRefsOf(stored: SpaceMeta): HeldLibraryRefs {
+  const out: Array<readonly [TypeSchema, TypeSchema | undefined]> = [];
+  for (const types of Object.values(stored.typeSchemas ?? {})) {
+    for (const schema of Object.values(types ?? {}) as TypeSchema[]) if (schema?.$ref) out.push([schema, resolveTypeSchema(schema)]);
+  }
+  return out;
+}
+
+/**
+ * Whether every `$ref` a memo was made with still resolves to the same library definition. The one check of a memo of a stored meta (the
+ * stamp's, the effective meta's): a library edit of an entry a space links makes both again, and neither can forget to ask.
+ */
+export function refsUnchanged(held: HeldLibraryRefs): boolean {
+  return held.every(([schema, resolved]) => resolveTypeSchema(schema) === resolved);
+}
+
+/** Whether `meta` declares a type relation (`subTypeOf`, `equivalentTo`, `disjointWith`) on any type: memoised on the object. */
+const DECLARES_RELATION = new WeakMap<object, boolean>();
+function declaresRelation(meta: SpaceMeta): boolean {
+  const known = DECLARES_RELATION.get(meta);
+  if (known !== undefined) return known;
+  const declares = Object.values(meta.typeSchemas ?? {}).some(types => Object.values(types ?? {})
+    .some(t => RDF_TYPE_RELATION_FIELDS.some(f => Array.isArray((t as Record<string, unknown> | undefined)?.[f]) && ((t as Record<string, unknown[]>)[f]!).length > 0)));
+  DECLARES_RELATION.set(meta, declares);
+  return declares;
+}
+
+/**
+ * The guard behind every validator (Q-772): a meta that declares a type relation is judged only as {@link resolveMetaRefs} made it, with
+ * each type folded with its ancestors. Handed the stored meta, a validator would hold a `Cat` to `Cat` alone, so it throws instead. A meta
+ * with no relation (a plain object a gate or a proposal builds) passes as before.
+ */
+function assertEffective(meta: SpaceMeta, validator: string): void {
+  if (EFFECTIVE.has(meta) || !declaresRelation(meta)) return;
+  throw new TypeError(`${validator}: handed a meta that is not effective; take it from resolveMetaRefs`);
+}
+
+/** The type closure of an effective meta, memoised on it: what an endpoint admits, and what a type reads as (Q-771) per member. */
+const CLOSURES = new WeakMap<object, TypeClosure>();
+const NO_CLOSURE: TypeClosure = typeClosure(undefined, false);
+/**
+ * The type relations of `meta` (an effective meta, from {@link resolveMetaRefs}) as {@link typeClosure} reads them: ancestors, subtypes,
+ * equivalents, `readingOf` and disjointness, made once per meta object. A meta that declares no relation answers the empty closure.
+ */
+export function typeClosureOf(meta: SpaceMeta): TypeClosure {
+  if (!declaresRelation(meta)) return NO_CLOSURE;
+  const held = CLOSURES.get(meta);
+  if (held) return held;
+  const made = typeClosure(meta.typeSchemas, rdfIsOn(meta));
+  CLOSURES.set(meta, made);
+  return made;
 }
 
 /** `meta` with each `$ref` type resolved from the library (see {@link resolveMetaRefs}). */
@@ -193,6 +287,7 @@ export function validateEntity(meta: SpaceMeta, record: RecordView, instanceWrit
   const entity = viewOf('entity', record);
   const violations: SchemaViolation[] = [];
   if (!meta) return violations;
+  assertEffective(meta, 'validateEntity');
 
   const entitySchemas = meta.typeSchemas?.entity;
 
@@ -307,11 +402,23 @@ const UNTYPED = 'UNTYPED';
  * `entity:person` and `person` are the same member — the prefix is reserved so the vocabulary can widen if
  * fact or chrono links ever become edges, and accepting it now makes that widening a no-op for anyone already
  * writing it.
+ *
+ * Q-772: a listed TYPE admits its subtypes and equivalents too (OWL domain and range: every `Cat` is an `Animal`), as `closure` reads them.
+ * Only a type-name member is widened: a member of another kind (`edge:<label>`, D-80) is no entity type and is compared as written.
  */
-function endpointAllows(allowed: readonly string[], type: string | null): boolean {
+function endpointAllows(allowed: readonly string[], type: string | null, closure: () => TypeClosure): boolean {
   const wanted = type ?? UNTYPED;
-  return allowed.some(a => (a.startsWith('entity:') ? a.slice('entity:'.length) : a) === wanted);
+  if (allowed.some(a => (a.startsWith('entity:') ? a.slice('entity:'.length) : a) === wanted)) return true;
+  if (type === null) return false;
+  const types = allowed.filter(a => a.startsWith('entity:') || !namesAnotherKind(a)).map(a => (a.startsWith('entity:') ? a.slice('entity:'.length) : a));
+  if (types.length === 0) return false;
+  const c = closure();
+  const wider = new Set([...c.ancestorsOf('entity', type), ...c.equivalentsOf('entity', type)]);
+  return types.some(t => wider.has(t));
 }
+
+/** Whether an `endpoints` member names a record of another kind (`edge:owns`): never an entity type, so never widened to subtypes. */
+const namesAnotherKind = (member: string): boolean => KNOWLEDGE_TYPES.some(k => k !== 'entity' && member.startsWith(`${k}:`));
 
 export function validateEdge(
   meta: SpaceMeta,
@@ -322,6 +429,7 @@ export function validateEdge(
   const edge = viewOf('edge', record);
   const violations: SchemaViolation[] = [];
   if (!meta) return violations;
+  assertEffective(meta, 'validateEdge');
 
   const edgeSchemas = meta.typeSchemas?.edge;
 
@@ -358,10 +466,12 @@ export function validateEdge(
   if (labelSchema) {
     const ends = labelSchema.endpoints;
     const label = declaredLabel ?? '';
-    if (ends?.from && declaredEnds.fromType !== undefined && !endpointAllows(ends.from, declaredEnds.fromType)) {
+    // The declared form first (an inverse name already read as its stored label), then subtype admission by the effective meta's closure.
+    const closure = (): TypeClosure => typeClosureOf(meta);
+    if (ends?.from && declaredEnds.fromType !== undefined && !endpointAllows(ends.from, declaredEnds.fromType, closure)) {
       violations.push(schemaViolation('endpoint_type', { label, end: 'from', allowedValues: [...ends.from] }, { field: 'fromType', value: declaredEnds.fromType }));
     }
-    if (ends?.to && declaredEnds.toType !== undefined && !endpointAllows(ends.to, declaredEnds.toType)) {
+    if (ends?.to && declaredEnds.toType !== undefined && !endpointAllows(ends.to, declaredEnds.toType, closure)) {
       violations.push(schemaViolation('endpoint_type', { label, end: 'to', allowedValues: [...ends.to] }, { field: 'toType', value: declaredEnds.toType }));
     }
     const others = resolved.otherEdgesFromSubject ?? 0;
@@ -406,6 +516,7 @@ export function validateEdge(
 export function validateFact(meta: SpaceMeta, record: RecordView, instanceWrittenKeys: readonly string[] = []): SchemaViolation[] {
   const fact = viewOf('fact', record);
   if (!meta) return [];
+  assertEffective(meta, 'validateFact');
   const violations: SchemaViolation[] = [];
 
   const factSchemas = meta.typeSchemas?.fact;
@@ -443,6 +554,7 @@ export function getAllowedChronoTypes(meta: SpaceMeta | undefined): Set<string> 
 export function validateChrono(meta: SpaceMeta, record: RecordView, instanceWrittenKeys: readonly string[] = []): SchemaViolation[] {
   const chrono = viewOf('chrono', record);
   if (!meta) return [];
+  assertEffective(meta, 'validateChrono');
   const violations: SchemaViolation[] = [];
 
   const chronoSchemas = meta.typeSchemas?.chrono;
@@ -697,6 +809,7 @@ function validatePropertiesAgainstSchema(
   // The quantities in their usual unit, read once and only when a bound compares one.
   let usual: Map<string, number> | undefined;
   const usualUnitOf = (): Map<string, number> => (usual ??= new Map(Object.entries(quantitiesInUsualUnit(typeSchema, props).converted)));
+  const inherited = inheritedFromOf(typeSchema);
 
   for (const [key, schema] of Object.entries(typeSchema.propertySchemas)) {
     // An own property's value (`ownValue`): a key named like something on `Object.prototype` is not on a record because the prototype has it.
@@ -705,7 +818,9 @@ function validatePropertiesAgainstSchema(
     // Required check (inline flag on PropertySchema)
     if (schema.required) {
       if (val === undefined || val === null || val === '') {
-        violations.push(schemaViolation('required', { missingProperty: key }, { field: `properties.${key}`, value: val ?? null }));
+        // Q-772: a requirement the type inherits names the ancestor that makes it, so a `Cat` refused for `legs` reads "required by Animal".
+        const by = inherited?.[`${key}.required`] ?? inherited?.[key];
+        violations.push(schemaViolation('required', { missingProperty: key }, { field: `properties.${key}`, value: val ?? null, ...(by ? { inheritedFrom: by } : {}) }));
         continue; // skip further checks for missing required field
       }
     }

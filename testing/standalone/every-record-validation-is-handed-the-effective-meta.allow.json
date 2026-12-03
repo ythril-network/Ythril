@@ -1,3 +1,16 @@
 {
-  "entries": []
+  "entries": [
+    {
+      "file": "server/src/spaces/schema-validate-door.ts",
+      "function": "walkStored",
+      "reason": "the stored-data check judges each record by judge.metaOf(), a method of the RecordJudge built in schema-validate-against.ts: currentJudge is handed the door's resolveMetaRefs(meta), stampJudge makes each version's meta by compileRulesInto(resolveMetaRefs(...)); a method call on an object is not traced by this gate",
+      "reviewBy": "2027-06-01"
+    },
+    {
+      "file": "server/src/spaces/validate-stored-edges.ts",
+      "function": "validateStoredEdges",
+      "reason": "the stored edges are grouped by the meta their metaOf callback answers, the same judge.metaOf of the stored-data check (schema-validate-against.ts), whose metas resolveMetaRefs made; a callback's value is not traced by this gate",
+      "reviewBy": "2027-06-01"
+    }
+  ]
 }
