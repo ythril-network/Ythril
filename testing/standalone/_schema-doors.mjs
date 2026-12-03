@@ -21,9 +21,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { removeInstanceDir, bootInstance, callRoute } from './_vote-round-instance.mjs';
+import { waitForValue } from '../_shared/wait-for.mjs';
 
 const RIGHTS = { instanceAdmin: true, perSpace: {} };
 const AUTH = { rights: RIGHTS };
+/** The document beside the run's, in the space's run collection, that marks the unit stamps a change owes until their start has written the run (`owed-unit-stamps.ts`). */
+const OWED_STAMPS_ID = 'owedStamps';
 let tokens = 0;
 /** A token id no other call of this process uses: each write door's call is priced on its own heavy-call rail. */
 const ownToken = () => `schema-door-${++tokens}`;
@@ -61,6 +64,10 @@ export async function bootSchemaInstance(dir, { spaces, library = [], networks =
   const mcpCtx = (spaceId, args, rights = RIGHTS) => ({
     callSpace: spaceId, callSpaces: [spaceId], accessibleSpaceIds: [spaceId], viewReads: new Map(), args: { space: spaceId, ...args }, rights,
   });
+
+  const { col } = await import('../../server/dist/db/mongo.js');
+  const { spaceCollection } = await import('../../server/dist/db/space-collection.js');
+  const runDocOf = (spaceId) => col(spaceCollection(spaceId, 'schemaConvertRun')).findOne({ _id: 'run' });
 
   /** @type {SchemaInstance} */
   const instance = {
@@ -104,6 +111,21 @@ export async function bootSchemaInstance(dir, { spaces, library = [], networks =
     heldMeta: (spaceId) => structuredClone(loader.getConfig().spaces.find(s => s.id === spaceId)?.meta ?? {}),
     heldEntries: () => structuredClone(loader.getSchemaLibrary()),
     heldEntry: (name) => structuredClone(loader.getSchemaLibrary().find(e => e.name === name)),
+    runGeneration: async (spaceId) => (await runDocOf(spaceId))?.generation ?? 0,
+    async runOfChangeEnded(spaceId, generationBefore) {
+      const { startSchemaConvertInTurn } = await import('../../server/dist/sync/governance.js');
+      const ended = async () => {
+        const run = await runDocOf(spaceId);
+        if (!run || run.generation <= generationBefore || run.state === 'running') return null;
+        return await col(spaceCollection(spaceId, 'schemaConvertRun')).findOne({ _id: OWED_STAMPS_ID }) ? null : run;
+      };
+      return waitForValue(async () => {
+        if (!await ended()) return null;
+        // A start the change queued takes its turn before this empty one (a turn per space, in the order asked), so none is still to write a run.
+        await startSchemaConvertInTurn({ spaceId, types: [], steps: [], source: { kind: 'write' } });
+        return ended();
+      }, 15_000, 50, undefined, { what: `the run of the change made in '${spaceId}' (a run above generation ${generationBefore}) to be written and to end` });
+    },
     reset() {
       for (const s of loader.getConfig().spaces) {
         s.meta = structuredClone(metaSeed.get(s.id) ?? {});
@@ -137,6 +159,8 @@ const SAMPLE = Object.freeze({ kind: 'entity', record: { name: 'sample', type: '
  * @property {(spaceId: string) => any} heldMeta
  * @property {() => any[]} heldEntries
  * @property {(name: string) => any} heldEntry
+ * @property {(spaceId: string) => Promise<number>} runGeneration  the generation of the space's run document (0 when it has none): read before a change, it names the run the change starts
+ * @property {(spaceId: string, generationBefore: number) => Promise<object>} runOfChangeEnded  resolves with the run a change accepted in the space started (a generation above `generationBefore`), once it has ended
  * @property {() => void} reset
  * @property {() => void} close
  */
