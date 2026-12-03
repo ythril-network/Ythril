@@ -28,6 +28,11 @@ import { readMetaForWrite } from '../spaces/schema-stamp.js';
 import { labelReadingsFor } from '../spaces/schema-closure-memo.js';
 import type { EdgeDoc } from '../config/types.js';
 import type { RefKind } from '../config/types-knowledge.js';
+import type { EdgeClause, ResolvedNarrowing } from './resolved-narrowing.js';
+
+// The pure half lives in a leaf the edge readers import without reaching the schema (see `resolved-narrowing.ts`); named here too.
+export { answeredEdge, clauseOf } from './resolved-narrowing.js';
+export type { AnsweredEdge, EdgeClause, ResolvedNarrowing, StoredAs } from './resolved-narrowing.js';
 
 /**
  * How a traversal narrows: which edge labels it follows and which way.
@@ -80,34 +85,6 @@ export function frontierEdgeQuery(
     $or: [{ [first.side]: { $in: frontier }, ...labelOf(first) }, { [second.side]: { $in: frontier }, ...labelOf(second) }],
     ...CHOSEN_VERSION_ROWS,
   };
-}
-
-/** One side of a resolved read: edges whose `side` is on the frontier, under `labels` (`null`: every label). */
-export interface EdgeClause {
-  readonly side: 'from' | 'to';
-  readonly labels: readonly string[] | null;
-}
-
-/** The stored form of an edge answered under another name: its stored label and ends. */
-export interface StoredAs {
-  readonly label: string;
-  readonly from: string;
-  readonly to: string;
-}
-
-/** An edge as a walk is handed it: the stored edge, or the edge under the asked name with `storedAs` beside it. */
-export type AnsweredEdge = EdgeDoc & { storedAs?: StoredAs };
-
-/**
- * A narrowing resolved against one space's label readings: the clauses of its read (one or two, at most one per side, the `from` side
- * first, which is the order the walk sorts its reads in: `edgeReadOrder`), the stored labels answered under an asked name (`answerAs`), and a key two
- * resolutions share exactly when they read and answer alike. Only {@link resolveNarrowing} makes one.
- */
-export interface ResolvedNarrowing {
-  readonly spaceId: string;
-  readonly clauses: readonly EdgeClause[];
-  readonly answerAs: ReadonlyMap<string, string>;
-  readonly key: string;
 }
 
 /** The resolutions `resolveNarrowing` made: a hand-built one could name clauses no reading gives. */
@@ -168,11 +145,6 @@ export function resolveNarrowing(spaceId: string, narrowing: TraverseNarrowing |
   return resolved;
 }
 
-/** The index of the first clause `edge` matches on this frontier, or -1: the predicate {@link frontierEdgeQuery} states, in memory. */
-export function clauseOf(edge: EdgeDoc, frontier: ReadonlySet<string>, resolved: ResolvedNarrowing): number {
-  return resolved.clauses.findIndex(c => frontier.has(edge[c.side]) && (c.labels === null || c.labels.includes(edge.label)));
-}
-
 /**
  * The neighbour an edge leads to from this frontier: the end NOT on it, with that end's declared kind and the frontier end it leaves
  * from. `null` when both ends are on the frontier (a same-level edge or a self-loop), which introduces no new node.
@@ -186,23 +158,6 @@ export function neighbourOf(
   const fromOn = frontier.has(edge.from);
   if (fromOn && frontier.has(edge.to)) return null;
   return fromOn ? { id: edge.to, kind: edge.toKind, via: edge.from } : { id: edge.from, kind: edge.fromKind, via: edge.to };
-}
-
-/**
- * The edge as the walk answers it: under the asked name when that name reads the stored label backwards (`answerAs`), its ends and their
- * kinds swapped and `storedAs` naming the stored row; otherwise the stored edge itself. A copy, never the stored object changed.
- */
-export function answeredEdge<E extends EdgeDoc>(edge: E, resolved: ResolvedNarrowing): E & { storedAs?: StoredAs } {
-  const asked = resolved.answerAs.get(edge.label);
-  if (asked === undefined) return edge;
-  const out: E & { storedAs?: StoredAs } = {
-    ...edge, label: asked, from: edge.to, to: edge.from, storedAs: { label: edge.label, from: edge.from, to: edge.to },
-  };
-  delete out.fromKind;
-  delete out.toKind;
-  if (edge.toKind !== undefined) out.fromKind = edge.toKind;
-  if (edge.fromKind !== undefined) out.toKind = edge.fromKind;
-  return out;
 }
 
 /** Whether a walk over `memberIds` asking `edgeLabels` follows only transitive labels: every asked label reads transitive in every member. */

@@ -1,0 +1,62 @@
+/**
+ * The shape of a resolved narrowing (Q-766), and the two pure questions every edge read asks of one: which clause an edge is read
+ * through, and how an edge answers under the asked name.
+ *
+ * ## Why its own module
+ *
+ * `frontier-query.ts` resolves a narrowing against a space's schema, so it reads the schema (`schema-stamp.ts`). `walk-reads.ts` only
+ * matches and answers edges, and modules inside the server's largest import cycle read through it (the by-id reads, the endpoint names):
+ * importing the resolver there pulled the walk's reads into that cycle. This leaf imports types only, so a reader of edges asks these two
+ * questions without reaching the schema. `frontier-query.ts` re-exports both; resolving stays there, and only it makes a narrowing.
+ */
+import type { EdgeDoc } from '../config/types.js';
+
+/** One side of a resolved read: edges whose `side` is on the frontier, under `labels` (`null`: every label). */
+export interface EdgeClause {
+  readonly side: 'from' | 'to';
+  readonly labels: readonly string[] | null;
+}
+
+/** The stored form of an edge answered under another name: its stored label and ends. */
+export interface StoredAs {
+  readonly label: string;
+  readonly from: string;
+  readonly to: string;
+}
+
+/** An edge as a walk is handed it: the stored edge, or the edge under the asked name with `storedAs` beside it. */
+export type AnsweredEdge = EdgeDoc & { storedAs?: StoredAs };
+
+/**
+ * A narrowing resolved against one space's label readings: the clauses of its read (one or two, at most one per side, the `from` side
+ * first, which is the order the walk sorts its reads in: `edgeReadOrder`), the stored labels answered under an asked name (`answerAs`),
+ * and a key two resolutions share exactly when they read and answer alike. Only `resolveNarrowing` (`frontier-query.ts`) makes one.
+ */
+export interface ResolvedNarrowing {
+  readonly spaceId: string;
+  readonly clauses: readonly EdgeClause[];
+  readonly answerAs: ReadonlyMap<string, string>;
+  readonly key: string;
+}
+
+/** The index of the first clause `edge` matches on this frontier, or -1: the predicate `frontierEdgeQuery` states, in memory. */
+export function clauseOf(edge: EdgeDoc, frontier: ReadonlySet<string>, resolved: ResolvedNarrowing): number {
+  return resolved.clauses.findIndex(c => frontier.has(edge[c.side]) && (c.labels === null || c.labels.includes(edge.label)));
+}
+
+/**
+ * The edge as the walk answers it: under the asked name when that name reads the stored label backwards (`answerAs`), its ends and their
+ * kinds swapped and `storedAs` naming the stored row; otherwise the stored edge itself. A copy, never the stored object changed.
+ */
+export function answeredEdge<E extends EdgeDoc>(edge: E, resolved: ResolvedNarrowing): E & { storedAs?: StoredAs } {
+  const asked = resolved.answerAs.get(edge.label);
+  if (asked === undefined) return edge;
+  const out: E & { storedAs?: StoredAs } = {
+    ...edge, label: asked, from: edge.to, to: edge.from, storedAs: { label: edge.label, from: edge.from, to: edge.to },
+  };
+  delete out.fromKind;
+  delete out.toKind;
+  if (edge.toKind !== undefined) out.fromKind = edge.toKind;
+  if (edge.fromKind !== undefined) out.toKind = edge.fromKind;
+  return out;
+}
