@@ -17,6 +17,9 @@ export interface GroupNamespace { prefix: string; iri: string }
 
 /** One schema group as `GET /api/schema-library/groups` lists it. */
 export interface SchemaLibraryGroup { name: string; count: number; namespace?: GroupNamespace }
+
+/** `GET /api/schema-library`: the entries, and beside them what is derived about them. Optional fields: an older server sends neither. */
+export interface SchemaLibraryList { entries: SchemaLibraryEntry[]; usageCounts?: Record<string, number>; shipped?: string[] }
 /** How one version stands for a type against the current one; anything else the server answers is read as `unclassified`. */
 export type TypeStanding = 'current' | 'older' | 'notHeld' | 'unclassified';
 
@@ -219,9 +222,12 @@ export class SchemaApi {
 
   // ── Schema Library ─────────────────────────────────────────────────────────
 
-  /** Every entry, and how many space types reference each (`usageCounts`, by entry name — Q-112). */
-  listSchemaLibrary(): Observable<{ entries: SchemaLibraryEntry[]; usageCounts?: Record<string, number> }> {
-    return this.http.get<{ entries: SchemaLibraryEntry[]; usageCounts?: Record<string, number> }>('/api/schema-library');
+  /**
+   * Every entry, how many space types reference each (`usageCounts`, by entry name — Q-112), and which of them the product ships
+   * (`shipped`, names — Q-950), both beside the entries so no entry carries a derived field back on a write.
+   */
+  listSchemaLibrary(): Observable<SchemaLibraryList> {
+    return this.http.get<SchemaLibraryList>('/api/schema-library');
   }
 
   createSchemaLibraryEntry(body: Omit<SchemaLibraryEntry, 'createdAt' | 'updatedAt'>): Observable<{ entry: SchemaLibraryEntry }> {

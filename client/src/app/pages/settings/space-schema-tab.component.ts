@@ -37,6 +37,7 @@ import { KnowledgeType, KNOWLEDGE_TYPES, PropertySchema, SchemaLibraryEntry, Spa
 import { ErrorStateComponent } from '../../shared/error-state.component';
 import { StatusPillComponent, type StatusVariant } from '../../shared/status-pill.component';
 import { httpErrorReason } from '../../core/http-error';
+import { libraryEntryDisplayName, type NamedLibraryEntry } from '../../core/library-entry-display-name';
 import { saveBlob } from '../../core/authenticated-download';
 
 import { SCHEMA_MD_STYLES } from './schema-styles';
@@ -424,7 +425,7 @@ const suggestedAddAsName = (name: string): string => name + '-2';
           @for (entry of g.entries; track entry.name) {
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-surface);">
               <div>
-                <div style="font-weight:600;font-size:13px;font-family:var(--font-mono);">{{ entry.name }}</div>
+                <div style="font-weight:600;font-size:13px;font-family:var(--font-mono);">{{ libEntryDisplayName(entry) }}</div>
                 <div style="font-size:11px;color:var(--text-muted);">{{ entry.knowledgeType }} · {{ entry.typeName }}</div>
                 @if (entry.description) { <div style="font-size:11px;color:var(--text-secondary);">{{ entry.description }}</div> }
               </div>
@@ -758,6 +759,13 @@ export class SpaceSchemaTabComponent implements OnInit {
   libPickerError      = signal<string | null>(null);
 
   libPickerEntries    = signal<SchemaLibraryEntry[]>([]);
+  /** The names of the shipped entries the library holds (the list answer's `shipped`, Q-950): the picker offers those under a translated name. */
+  readonly libPickerShipped = signal<ReadonlySet<string>>(new Set());
+
+  /** The name a person reads for a library entry in the picker (Q-950). */
+  libEntryDisplayName(entry: NamedLibraryEntry): string {
+    return libraryEntryDisplayName(entry, this.libPickerShipped(), this.transloco);
+  }
 
   /** All schema-library entries by name — used to show a linked type's properties read-only and to
    *  resolve its schema when unlinking (turning the $ref into an inline, editable copy). */
@@ -1300,7 +1308,8 @@ export class SpaceSchemaTabComponent implements OnInit {
     this.libPickerError.set(null);
     this.showLibPickerDialog.set(true);
     this.schemaApi.listSchemaLibrary().subscribe({
-      next: ({ entries }) => {
+      next: ({ entries, shipped }) => {
+        this.libPickerShipped.set(new Set(shipped ?? []));
         this.libPickerEntries.set(entries.filter(e => e.knowledgeType === kt));
         this.libPickerLoading.set(false);
       },
@@ -1332,7 +1341,7 @@ export class SpaceSchemaTabComponent implements OnInit {
     this.libPickerError.set(null);
     this.showLibPickerDialog.set(true);
     this.schemaApi.listSchemaLibrary().subscribe({
-      next: ({ entries }) => { this.libPickerEntries.set(entries); this.libPickerLoading.set(false); },
+      next: ({ entries, shipped }) => { this.libPickerShipped.set(new Set(shipped ?? [])); this.libPickerEntries.set(entries); this.libPickerLoading.set(false); },
       error: (err) => {
         this.libPickerEntries.set([]);
         this.libPickerError.set(httpErrorReason(err));

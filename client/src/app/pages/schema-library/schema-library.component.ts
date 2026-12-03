@@ -36,6 +36,8 @@ import { emptyTypeSchemaState, typeSchemaFromState, typeStateFromSchema, type Ty
 import { RuleRowsComponent } from '../../shared/rule-rows.component';
 import { RULE_LIMITS } from '../../shared/rule-limits';
 import { PluralText } from '../../core/plural-text.service';
+import { ActiveLanguage } from '../../core/active-language';
+import { libraryEntryDisplayName, type NamedLibraryEntry } from '../../core/library-entry-display-name';
 import { SchemaLibraryNamespaceComponent } from './schema-library-namespace.component';
 
 // ── Local form state ────────────────────────────────────────────────────────
@@ -159,6 +161,7 @@ export function entriesFromTypeSchemas(
     .entry-card:hover { border-color: var(--accent); }
     .entry-main { flex:1; min-width:0; }
     .entry-name { font-weight:600; font-size:14px; color:var(--text-primary); font-family:var(--font-mono); overflow-wrap:anywhere; min-width:0; }
+    .entry-stored-name { font-size:11px; color:var(--text-muted); font-family:var(--font-mono); overflow-wrap:anywhere; }
     .entry-meta { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:4px; }
     .entry-description { font-size:12px; color:var(--text-secondary); margin-top:4px; word-break:break-word; }
     .entry-actions { display:flex; gap:6px; flex-shrink:0; }
@@ -260,8 +263,9 @@ export function entriesFromTypeSchemas(
               <div class="entry-main">
                 <div class="entry-title-row">
                   <span class="badge-kt">{{ entry.knowledgeType }}</span>
-                  <span class="entry-name">{{ entry.name }}</span>
+                  <span class="entry-name">{{ entryDisplayName(entry) }}</span>
                 </div>
+                @if (shipped().has(entry.name)) { <div class="entry-stored-name">{{ entry.name }}</div> }
                 <div class="entry-meta">
                   @if (propCount(entry) > 0) {
                     <span class="prop-badge">{{ propCount(entry) }} prop{{ propCount(entry) !== 1 ? 's' : '' }}</span>
@@ -383,7 +387,7 @@ export function entriesFromTypeSchemas(
               @for (e of b.entries; track e.name) {
                 <div class="catalog-entry-row">
                   <div style="flex:1;min-width:0;">
-                    <span style="font-weight:600;font-size:13px;font-family:var(--font-mono);">{{ e.name }}</span>
+                    <span style="font-weight:600;font-size:13px;font-family:var(--font-mono);">{{ entryDisplayName(e) }}</span>
                     <span class="badge-kt" style="margin-left:8px;">{{ e.knowledgeType }}</span>
                     <span class="badge-type" style="margin-left:4px;">{{ e.typeName }}</span>
                     @if (e.description) { <span style="font-size:12px;color:var(--text-muted);margin-left:8px;">{{ e.description }}</span> }
@@ -661,6 +665,10 @@ export class SchemaLibraryComponent implements OnInit {
   /** Failure reason for the library list load; null when it loaded (U3). */
   loadError       = signal<string | null>(null);
   usageCounts     = signal<Record<string, number>>({});
+  /** The names of the shipped entries the library holds (the list answer's `shipped`, Q-950): those are shown under a translated name. */
+  shipped         = signal<ReadonlySet<string>>(new Set());
+  /** The page's language, read by the search so a translated name is matched in the language on screen. */
+  private readonly language = inject(ActiveLanguage).language;
   loading         = signal(true);
   saving          = signal(false);
   showDialog      = signal(false);
@@ -758,8 +766,10 @@ export class SchemaLibraryComponent implements OnInit {
     if (kt) result = result.filter(e => e.knowledgeType === kt);
     if (g) result = result.filter(e => e.schemaGroup === g);
     if (!q) return result;
+    this.language(); // the translated names below are the language's on screen: a switch runs the search again
     return result.filter(e =>
       e.name.toLowerCase().includes(q) ||
+      this.entryDisplayName(e).toLowerCase().includes(q) ||
       e.typeName.toLowerCase().includes(q) ||
       (e.description ?? '').toLowerCase().includes(q) ||
       (e.schemaGroup ?? '').toLowerCase().includes(q),
@@ -837,14 +847,20 @@ export class SchemaLibraryComponent implements OnInit {
     this.schemaApi.listSchemaLibrary().pipe(
       finalize(() => this.loading.set(false)),
     ).subscribe({
-      next: ({ entries, usageCounts }) => {
+      next: ({ entries, usageCounts, shipped }) => {
         this.entries.set(entries);
         // The counts arrive WITH the list (Q-112) — it used to be one /usages request per entry, forkJoined.
         this.usageCounts.set(usageCounts ?? {});
+        this.shipped.set(new Set(shipped ?? []));
       },
       // Distinguish a failed load from a genuinely empty library (U3).
       error: (e) => { this.entries.set([]); this.loadError.set(httpErrorReason(e)); },
     });
+  }
+
+  /** The name a person reads for an entry: a shipped entry's translated name, else its stored name (Q-950). */
+  entryDisplayName(entry: NamedLibraryEntry): string {
+    return libraryEntryDisplayName(entry, this.shipped(), this.transloco);
   }
 
   propCount(entry: SchemaLibraryEntry): number {

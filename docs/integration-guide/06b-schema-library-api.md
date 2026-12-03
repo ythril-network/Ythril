@@ -71,13 +71,18 @@ Authorization: Bearer <token>
 **Response** `200`:
 
 ```json
-{ "entries": [ { "name": "person", ... } ], "usageCounts": { "person": 3 } }
+{ "entries": [ { "name": "person", ... } ], "usageCounts": { "person": 3 }, "shipped": ["conversation.event", "conversation.person"] }
 ```
 
 `usageCounts` says, per entry name, how many space type definitions reference it — the length of the
 `…/usages` list below, counted by the same rule, for every entry at once. It sits beside `entries` rather than
 on each one because an entry is also what a write takes back. Use it to show counts; use `…/usages` when you
 need to know which spaces.
+
+`shipped` lists, sorted, the names of the entries this release of Ythril ships (the `conversation` group) that the library
+holds, edited or not. The web client shows those under a translated name; every other entry, and every lookup, `$ref`,
+`library:<name>` reference, import and MCP tool, uses the stored `name` unchanged. Like `usageCounts`, it sits beside
+`entries` and never on one.
 
 #### Get a single entry
 

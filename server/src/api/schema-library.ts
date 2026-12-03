@@ -51,6 +51,7 @@ import { TYPE_NAME_MAX } from '@ythril-network/schema/internal';
 import type { SchemaCatalog, KnowledgeType } from '../config/types.js';
 import { KNOWLEDGE_TYPES } from '../config/types.js';
 import { libraryUsages } from '../spaces/library-usages.js';
+import { shippedLibraryEntries } from '../config/shipped-library-entries.js';
 import { announceSpaceMetaStored } from '../spaces/meta-stored-listeners.js';
 // A save changes what every space linking the entry validates against, so its fingerprint: each keeps its new version (Q-735).
 import { keepSnapshotsOfSpacesLinking } from '../spaces/schema-snapshot-store.js';
@@ -256,9 +257,14 @@ export const CatalogBodyZ = z.object({
 schemaLibraryRouter.get('/', globalRateLimit, requireAuth, (_req, res) => {
   // `usageCounts` beside the entries rather than on them: an entry is also what a client sends back on a write,
   // and a derived count on it would be a field the write has to refuse or strip (Q-112).
+  // `shipped` beside them for the same reason (Q-950): the names of the entries this build ships that the library holds, so a client can
+  // show those under a translated name. Names are the library's keys and seeding adds only a name it lacks, so an entry carrying a shipped
+  // name IS the shipped entry, edited or not.
   const used = libraryUsages(getConfig().spaces);
   const entries = getSchemaLibrary();
-  res.json({ entries, usageCounts: Object.fromEntries(entries.map(e => [e.name, used.get(e.name)?.length ?? 0])) });
+  const held = new Set(entries.map(e => e.name));
+  const shipped = shippedLibraryEntries().map(e => e.name).filter(name => held.has(name)).sort();
+  res.json({ entries, usageCounts: Object.fromEntries(entries.map(e => [e.name, used.get(e.name)?.length ?? 0])), shipped });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
