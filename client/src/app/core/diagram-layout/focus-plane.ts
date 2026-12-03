@@ -16,7 +16,7 @@
  * A focus that depends on the page: the geometry is a pure function of the homes, the pairs, the card sizes, the view size and the look, so
  * the desktop view and the phone view draw the same plane and a spec can prove it.
  */
-import { DEFAULT_CARD_WIDTH, rotateToScene, rotateToView, type Vec3 } from './placement-3d';
+import { AXIS_X, AXIS_Y, AXIS_Z, DEFAULT_CARD_WIDTH, rotateToScene, rotateToView, type Vec3 } from './placement-3d';
 
 /** The look settings the focus reads, with the owner's tuned defaults. */
 export interface FocusLook {
@@ -84,6 +84,14 @@ export interface FocusPlan {
 }
 
 const MIN_FONT = 11.5, NEAR = 300, RING_GAP = 80, RAD = Math.PI / 180;
+/** Half a length: a box's centre is half its width from its edge, and a gap is shared by the two boxes either side of it. */
+const HALF = 0.5;
+/** A column with an even count has no middle box level with the selection, so the inner column gives one up. */
+const EVEN_MODULUS = 2;
+/** The least and the most columns a side of the plane is split into; a layout with more columns takes over only when it gains `COLUMN_GAIN` of zoom. */
+const MIN_COLUMNS = 2, MAX_COLUMNS = 5, COLUMN_GAIN = 0.02;
+/** The zoom the plane is drawn at lies between these (the mockup's zoom limits); the fit is a bisection of `BISECT_STEPS` halvings. */
+const ZOOM_MIN = 0.05, ZOOM_MAX = 2.5, BISECT_STEPS = 18;
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
 /** The neighbours of every type, by the pairs (a type joined to itself is not its own neighbour). */
@@ -136,7 +144,7 @@ export function focusPlane(input: FocusInput): FocusPlan {
     const m = list.length;
     if (!m) return [];
     let inner = Math.ceil(m / c);
-    if (c > 1 && inner % 2 === 0 && inner > 1) inner--;
+    if (c > 1 && inner % EVEN_MODULUS === 0 && inner > 1) inner--;
     inner = Math.min(inner, m);
     const others = c - 1, out: Entry[][] = [];
     const byX = list.slice().sort((a, b) => Math.abs(a.x) - Math.abs(b.x) || a.y - b.y);
@@ -151,12 +159,12 @@ export function focusPlane(input: FocusInput): FocusPlan {
     const pg = Math.max(g + pad, 100); // a pair: the gap between its two boxes, room for the line and its count
     const innerX = isPair ? BW + pg / 2 + BW / 2 + g + pad : (BOX_W / 2) * cn + ((BOX_W / 2) * cs * ss) / sp + g + pad;
     const out: Placed[] = [];
-    pairBoxes.forEach((e, i) => out.push({ e, x: (i ? 1 : -1) * (BW / 2 + pg / 2), y: 0 }));
+    pairBoxes.forEach((e, i) => out.push({ e, x: (i ? 1 : -1) * (BW * HALF + pg * HALF), y: 0 }));
     sides.forEach((side, si) => {
       colsOf(side, c).forEach((col, ci) => {
         const x = ci === 0 ? innerX : innerX + ci * (BW + g + pad);
         const hmax = Math.max(...col.map((e) => e.h)) * cn, pitch = hmax + g + pad;
-        col.forEach((e, i) => out.push({ e, x: si === 0 ? -x : x, y: (i - (col.length - 1) / 2) * pitch }));
+        col.forEach((e, i) => out.push({ e, x: si === 0 ? -x : x, y: (i - (col.length - 1) * HALF) * pitch }));
       });
     });
     // the zoom at which this layout fits: the 8 corners of the selected box and of every plane box, in perspective, against the view less the margin
@@ -168,22 +176,22 @@ export function focusPlane(input: FocusInput): FocusPlan {
         ex = Math.max(ex, Math.abs(x)); ey0 = Math.min(ey0, y); ey1 = Math.max(ey1, y);
       }
     };
-    if (!isPair) corners(vs[0], vs[1], vs[2], BOX_W / 2, selH / 2, cs);
-    for (const o of out) corners(vs[0] + o.x, vs[1] + o.y, zp, BOX_W / 2, o.e.h / 2, cn);
+    if (!isPair) corners(vs[AXIS_X], vs[AXIS_Y], vs[AXIS_Z], BOX_W * HALF, selH * HALF, cs);
+    for (const o of out) corners(vs[0] + o.x, vs[1] + o.y, zp, BOX_W * HALF, o.e.h * HALF, cn);
     const mx = (L.focusMargin / 100) * VW, my = (L.focusMargin / 100) * VH;
     const zf = Math.min((VW / 2 - mx - 1) / ex, ey0 < 0 ? (VH / 2 - my - 1) / -ey0 : Infinity, ey1 > 0 ? (VH / 2 - my - 1) / ey1 : Infinity);
     return { out, zoom: zf, cn, cs };
   };
   // the largest zoom at which the layout made for that zoom still fits: bisection between 0.05 and 2.5
   const solve = (c: number) => {
-    const top = build(c, 2.5);
-    if (top.zoom >= 2.5) return { ...top, zoom: 2.5 };
-    let lo = 0.05, hi = 2.5;
-    for (let it = 0; it < 18; it++) { const mid = (lo + hi) / 2; if (build(c, mid).zoom >= mid) lo = mid; else hi = mid; }
+    const top = build(c, ZOOM_MAX);
+    if (top.zoom >= ZOOM_MAX) return { ...top, zoom: ZOOM_MAX };
+    let lo = ZOOM_MIN, hi = ZOOM_MAX;
+    for (let it = 0; it < BISECT_STEPS; it++) { const mid = (lo + hi) * HALF; if (build(c, mid).zoom >= mid) lo = mid; else hi = mid; }
     return { ...build(c, lo), zoom: lo };
   };
   let best = solve(1);
-  for (let c = 2; c <= 5; c++) { const r = solve(c); if (r.zoom > best.zoom + 0.02) best = r; }
+  for (let c = MIN_COLUMNS; c <= MAX_COLUMNS; c++) { const r = solve(c); if (r.zoom > best.zoom + COLUMN_GAIN) best = r; }
 
   const positions = new Map<string, Vec3>();
   for (const { e, x, y } of best.out) positions.set(e.name, rotateToScene([vs[0] + x, vs[1] + y, zp], cam.turn, cam.tilt));
@@ -193,7 +201,7 @@ export function focusPlane(input: FocusInput): FocusPlan {
   for (const n of nbSet) for (const m of nbOf.get(n) ?? []) if (!core.includes(m) && !nbSet.has(m)) ring.add(m);
   const zFront = zp - RING_GAP, z2 = new Map<string, number>();
   let zMin2 = Infinity;
-  for (const n of [...ring].sort()) { const z = Math.min(view(n)[2] - second, zFront); z2.set(n, z); zMin2 = Math.min(zMin2, z); }
+  for (const n of [...ring].sort()) { const z = Math.min(view(n)[AXIS_Z] - second, zFront); z2.set(n, z); zMin2 = Math.min(zMin2, z); }
   for (const n of input.homes.keys()) {
     if (positions.has(n)) continue;
     if (n === name && !isPair) { positions.set(n, [...home(n)] as Vec3); continue; }
