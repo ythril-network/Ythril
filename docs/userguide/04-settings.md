@@ -568,8 +568,9 @@ Your current session token is marked **(current session)** in the list.
 ## Settings — Preferences
 
 **Settings → Preferences** holds the choices that belong to you in this browser rather than to the instance:
-the interface language, how dates and times are shown, and your second factor (see the next section). The first
-two are kept in this browser only — another browser, or a private window, starts from the defaults.
+the interface language, how dates and times are shown, whether help explanations start open, and your second
+factor (see the next section). The first three are kept in this browser only — another browser, or a private
+window, starts from the defaults.
 
 ### Language
 
@@ -598,6 +599,19 @@ ISO 8601 in UTC, and this setting only decides how it reads on your screen.
 Each format option shows the current moment in that format, in the zone you have chosen, so you can see what
 picking it does before you pick it. **Hover over any date** to see its exact value, as the ISO 8601 UTC timestamp
 that is stored.
+
+### Help explanations
+
+Many fields and sections carry a **?** button that opens a short explanation. This card decides how they start:
+
+- **Default** — closed. When Ythril is embedded in another page, that page may open them instead; the card then
+  says so.
+- **Start open** — every explanation starts open, wherever Ythril runs.
+- **Start closed** — every explanation starts closed, even when the embedding page asks for them open.
+
+A **?** you open or close by hand stays that way until this setting changes; changing it resets every open **?**
+on the screen. The rights matrix in the token dialogs is the one exception: its column headers keep one
+explanation open at a time, because several open at once would push the table off the screen.
 
 ---
 

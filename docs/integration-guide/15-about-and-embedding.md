@@ -177,9 +177,10 @@ Only `--`-prefixed CSS custom properties are accepted. Standard CSS properties (
 >   the frame has navigated gives you a window still at the parent's origin. So this error can ALSO mean the
 >   frame had not loaded yet — wait for the iframe's `load` event before posting.
 >
-> **And `load` is necessary but not sufficient.** The SPA registers its `message` listener after its own
-> `/api/theme` fetch settles, so a token pushed in the same tick as `load` can arrive before anything is
-> listening and is simply lost — there is no queue and no error. `postMessage` is the RUNTIME-UPDATE path;
+> **And `load` is necessary but not sufficient.** The SPA registers its `message` listener at start-up, but
+> it trusts a cross-origin sender only once its own `/api/theme` fetch has answered with the allowlist, so a
+> token pushed in the same tick as `load` can arrive before your origin is trusted and is simply dropped —
+> there is no queue and no error. `postMessage` is the RUNTIME-UPDATE path;
 > for the first paint use `cssUrl` on `/api/theme`, which the SPA fetches itself and applies before
 > rendering. If you must push the initial tokens this way, send them again a moment later rather than
 > assuming the first one landed.
@@ -273,10 +274,11 @@ Equivalent, and still the right choice for a provisioned or infra-managed deploy
 }
 ```
 
-A listed origin is granted **both** rights together, because they are the same trust decision:
+A listed origin is granted **all three** rights together, because they are the same trust decision:
 
-1. it may **iframe** Ythril — the origin is added to the CSP `frame-ancestors` directive; and
-2. it may **push theme tokens** via `ythril:theme` `postMessage`.
+1. it may **iframe** Ythril — the origin is added to the CSP `frame-ancestors` directive;
+2. it may **push theme tokens** via `ythril:theme` `postMessage`; and
+3. it may **set whether help explanations start open** via `ythril:help` `postMessage` (see [Help explanations from the host](#help-explanations-from-the-host)).
 
 **You are accepting responsibility for every origin you list.** Framing a page is a clickjacking primitive, and restyling it can be used to spoof the UI — only list hosts you control. Entries are validated strictly and fail closed:
 
@@ -313,5 +315,30 @@ Load the app with `?embedded=1` to hide the shell topbar:
 Navigation is unaffected — it lives in the sidebar, not the topbar. The flag is read once at startup and persists across in-app navigation (Angular drops unknown query params on route changes, so it is cached rather than re-read). **It also survives a sign-in inside the frame**: the identity provider's callback is a new document without the parameter, so the flag is kept in the tab's `sessionStorage` and read from there. That storage is per tab and per origin, so a direct visit in another tab shows the full shell; `?embedded=0` clears it.
 
 Accepted values: `1`, `true`, `yes`. Anything else (or an absent param) renders the normal shell.
+
+## Help explanations from the host
+
+Every **?** button in Ythril opens a short explanation of the thing beside it. They start closed. A host page can make them start open instead (for a portal whose readers are new to Ythril), at start-up or while the frame is running:
+
+```html
+<iframe src="https://your-ythril-host/brain?embedded=1&help=shown"></iframe>
+```
+
+```js
+iframe.contentWindow.postMessage({ type: 'ythril:help', state: 'shown' }, new URL(iframe.src).origin);
+```
+
+| value | effect |
+|---|---|
+| `shown` | explanations start open |
+| `hidden` | explanations start closed |
+| `default` | forgets the host's value; explanations start closed |
+
+- **The reader's own choice wins.** A reader who picked "Start open" or "Start closed" under Settings → Preferences keeps it; the host's value applies only to readers who left that setting on "Default". The card then says that the page Ythril is embedded in sets it.
+- **The host's value is per tab.** Like `?embedded=`, it is kept in the tab's `sessionStorage`, survives a sign-in inside the frame and in-app navigation, and is never written to the reader's own preference.
+- **Anything else is ignored**: a value outside the three above, or a message whose `state` is missing or not a string, changes nothing.
+- **The message follows the theme message's rules**: same origin, or an origin on the embedding allowlist, and only once `/api/theme` has answered. For the first paint use the URL parameter; the message is the runtime switch.
+- An explanation the reader opened or closed by hand stays that way until the value changes; a change of the value resets every open **?**.
+- The rights matrix in the token dialogs under Settings → Tokens is the one exception: its column headers keep one explanation open at a time, because several open at once would push the table off the screen.
 
 ---
