@@ -28,7 +28,7 @@
  */
 import { readRowsById, type TimeLeft } from '../db/read-by-id.js';
 import type { EdgeDoc } from '../config/types.js';
-import { answeredEdge, clauseOf, type AnsweredEdge, type ResolvedNarrowing } from './frontier-query.js';
+import { answeredEdge, clauseOf, type AnsweredEdge, type ResolvedNarrowing } from './resolved-narrowing.js';
 
 /** Milliseconds a read may still take, from the walk's deadline — the by-id reader's own type, named here too. */
 export type { TimeLeft };
