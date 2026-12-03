@@ -55,7 +55,7 @@ import { resultingEntityType, EdgeSchemaViolation, type UpdateValidation } from 
 import type { SchemaViolation } from '../spaces/schema-validation.js';
 import { ReadSet, mergeWants } from './write-plan/read-set.js';
 import { edgeWant, edgeRefusal, meantEdgesFor, type EdgeSubject } from './write-plan/plan-edge.js';
-import type { NormalisedFrom } from './write-plan/edge-declared-form.js';
+import type { InlineNormalised } from './normalised-answer.js';
 import { readMetaForWrite } from '../spaces/schema-stamp.js';
 import { primitivePropertyError } from './property-values.js';
 import { reconcileLinks, assertDesiredLinks } from './links.js';
@@ -633,8 +633,8 @@ export async function applyConnections(
   }
 }
 
-/** An inline edge stored in its declared form (Q-767): its index in the body's `edges`, and the label and ends it was sent with. */
-export interface InlineNormalised { edge: number; normalisedFrom: NormalisedFrom }
+/** An inline edge stored in its declared form (Q-767), declared beside the answer every record door gives it (`normalised-answer.ts`). */
+export type { InlineNormalised } from './normalised-answer.js';
 
 /**
  * The warnings one inline edge's classification carries, each row naming the edge it is about (`edges[1].properties.k`): the one

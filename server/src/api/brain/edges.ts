@@ -14,7 +14,9 @@ import { answerUnknownWriteFields, atLeastOneFieldRefusal, carriesAnyAcceptedFie
 import { globalRateLimit } from '../../rate-limit/middleware.js';
 import { deleteEdge, upsertEdge, getEdgeById, updateEdgeById } from '../../brain/edges.js';
 import { edgeIdentityTakenAnswer } from '../../brain/edge-rekey.js';
-import type { NormalisedFrom } from '../../brain/write-plan/edge-declared-form.js';
+import { relabelSentAs, type NormalisedFrom } from '../../brain/write-plan/edge-declared-form.js';
+import { readMetaForWrite } from '../../spaces/schema-stamp.js';
+import { labelReadingsFor } from '../../spaces/schema-closure-memo.js';
 import { validateDeleteFields } from '../../brain/delete-fields.js';
 import { isStrictLinkage } from '../../spaces/space-lookup.js';
 import { findFirstAcrossMembers } from '../../spaces/across-members.js';
@@ -314,7 +316,9 @@ edgesRouter.patch('/spaces/:spaceId/edges/:id', globalRateLimit, requireSpaceAut
       // The `warnings` array an update response did not have — see the facts route, where the
       // reasoning is written out. A warn-mode space reported on a create and said nothing on an edit.
       const updateWarnings = updateCheck?.warnings ?? [];
-      res.json(updateWarnings.length > 0 ? { ...updated, ...writeWarningFields(updateWarnings) } : updated);
+      // Q-767: a relabel onto an inverse name is stored as the declared edge, its ends swapped; the answer says what was asked (as `update_edge`).
+      const normalisedFrom = relabelSentAs(labelReadingsFor(readMetaForWrite(mid)), updates.label, updated);
+      res.json({ ...updated, ...(normalisedFrom ? { normalisedFrom } : {}), ...(updateWarnings.length > 0 ? writeWarningFields(updateWarnings) : {}) });
       return;
     }
     // See the note in entities.ts: with a precondition in play, a write that matched nothing is a 412

@@ -16,6 +16,7 @@ import { resolveMetaRefs, getSpaceMeta } from '../../spaces/schema-validation.js
 import { parseRecordSuppression } from '../../brain/suppress-embeddings.js';
 import { parseRecordSuperseded } from '../../brain/record-flag.js';
 import { connectionSchemas, applyConnections, assertConnections, connectionSubject } from '../../brain/write-connections.js';
+import { inlineNormalisedFields, inlineNormalisedLines } from '../../brain/normalised-answer.js';
 import { MAX_TAGS, MAX_DELETE_FIELDS } from '../../util/request-bounds.js';
 import { NotFoundError, notFoundSentence } from '../../util/errors.js';
 
@@ -144,10 +145,10 @@ export const save_entityTool: ToolHandler = {
     // Schema warnings, taken from the classification the writer handed back rather than re-derived — which
     // would be a second lookup per write and the second copy of the rule this change exists to remove.
     const schemaWarnings = schemaWarningAnswer(entMeta, entCheck as UpdateValidation | undefined, connected.warnings);
-    for (const line of schemaWarnings.lines) msg += `\n${line}`;
+    for (const line of [...inlineNormalisedLines(connected.normalised), ...schemaWarnings.lines]) msg += `\n${line}`;
     return {
       content: [{ type: 'text' as const, text: msg }],
-      structuredContent: { ...entity, ...(warning ? { warning } : {}), ...schemaWarnings.structured },
+      structuredContent: { ...entity, ...(warning ? { warning } : {}), ...inlineNormalisedFields(connected.normalised), ...schemaWarnings.structured },
     };
   },
 };
@@ -312,8 +313,9 @@ export const update_entityTool: ToolHandler = {
     // writer handed back (create says the same, `schemaWarningAnswer`).
     const schemaWarnings = schemaWarningAnswer(getSpaceMeta(updatedEnt.spaceId), updCheck as UpdateValidation | undefined, connected.warnings);
     return {
-      content: [{ type: 'text' as const, text: [`Entity '${updatedEnt.name}' (${updatedEnt.type}) updated (ID ${updatedEnt._id}, seq ${updatedEnt.seq}).`, ...schemaWarnings.lines].join('\n') }],
-      structuredContent: { ...updatedEnt, ...schemaWarnings.structured },
+      content: [{ type: 'text' as const, text: [`Entity '${updatedEnt.name}' (${updatedEnt.type}) updated (ID ${updatedEnt._id}, seq ${updatedEnt.seq}).`,
+        ...inlineNormalisedLines(connected.normalised), ...schemaWarnings.lines].join('\n') }],
+      structuredContent: { ...updatedEnt, ...inlineNormalisedFields(connected.normalised), ...schemaWarnings.structured },
     };
   },
 };

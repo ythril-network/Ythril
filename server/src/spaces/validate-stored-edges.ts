@@ -1,10 +1,13 @@
 import { readStoredById } from '../db/read-by-id.js';
-import { validateEdge } from './schema-validation.js';
+import { validateEdge, SERVER_WRITTEN_EDGE_LABELS } from './schema-validation.js';
+import { labelReadings } from '@ythril-network/schema/internal';
+import { declaredEdge } from '../brain/write-plan/edge-declared-form.js';
+import type { RefKind } from '../config/types-knowledge.js';
 import { recordViewOf } from '../brain/record-view.js';
 import type { SpaceMeta } from '../config/types.js';
 import type { SchemaViolation } from './schema-validation.js';
 import { spaceCollection } from '../db/space-collection.js';
-import { SubjectEdges, guardNamesItsEdge } from '../brain/functional-subject.js';
+import { SubjectEdges, guardNamesItsEdge, type SubjectEdge } from '../brain/functional-subject.js';
 
 /** One stored edge, as much of it as validation reads. */
 export interface StoredEdge {
@@ -147,17 +150,23 @@ function judgeEdgeGroup(meta: SpaceMeta, docs: readonly StoredEdge[], typeOf: Re
    */
   // The one counting definition (`brain/functional-subject.ts`): a subject's other edges by identity, so the planner, the
   // merge and this report agree on "another edge". A row too malformed to name an edge is not counted.
-  const subjectEdges = new SubjectEdges(docs.filter((e): e is StoredEdge & { from: string; label: string; to: string } =>
-    !!e.from && !!e.label && typeof e.to === 'string'));
+  // Q-767: a row stored under an inverse name counts at the subject of the edge it declares (`Fluffy keptBy Mia` is one of Mia's `keeps`);
+  // `validateEdge` reads its end types from the other side itself.
+  const readings = labelReadings(meta.typeSchemas?.edge ?? {}, SERVER_WRITTEN_EDGE_LABELS);
+  const subjectOf = (e: StoredEdge & { from: string; label: string; to: string }): SubjectEdge => {
+    const kinds = { ...(e.fromKind ? { fromKind: e.fromKind as RefKind } : {}), ...(e.toKind ? { toKind: e.toKind as RefKind } : {}) };
+    const { input } = declaredEdge(readings, { from: e.from, to: e.to, label: e.label, opts: kinds });
+    return { from: input.from, label: input.label, to: input.to, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind };
+  };
+  const named = (e: StoredEdge): e is StoredEdge & { from: string; label: string; to: string } => !!e.from && !!e.label && typeof e.to === 'string';
+  const subjectEdges = new SubjectEdges(docs.filter(named).map(subjectOf));
 
   for (const doc of docs) {
     const v = validateEdge(meta, recordViewOf('edge', doc), {
       ...(doc.from && typeOf.has(doc.from) ? { fromType: typeOf.get(doc.from) } : {}),
       ...(doc.to && typeOf.has(doc.to) ? { toType: typeOf.get(doc.to) } : {}),
       // An edge is not its own duplicate: `others` excludes its own identity.
-      ...(doc.from && doc.label && typeof doc.to === 'string'
-        ? { otherEdgesFromSubject: subjectEdges.others({ from: doc.from, label: doc.label, to: doc.to, fromKind: doc.fromKind, toKind: doc.toKind }) }
-        : {}),
+      ...(named(doc) ? { otherEdgesFromSubject: subjectEdges.others(subjectOf(doc)) } : {}),
     });
     if (v.length) out.push({ collection: 'edges', _id: String(doc._id), violations: v });
   }

@@ -136,6 +136,19 @@ export function declaredRelabel(
 }
 
 /**
+ * What a relabel answers it normalised: the label the patch asked and the ends it asked it on, when that label is an inverse name and the
+ * stored edge is therefore its declared form (`stored`, as the write left it, its ends swapped back). `undefined` for any other patch. Read
+ * from the readings, never from a difference between the asked and the stored label, so a label the write spells otherwise is not taken
+ * for a normalisation.
+ */
+export function relabelSentAs(
+  readings: LabelReadings, askedLabel: string | undefined, stored: Pick<EdgeDoc, 'from' | 'to'>,
+): NormalisedFrom | undefined {
+  if (askedLabel === undefined || readings.of(askedLabel)?.flipped !== true) return undefined;
+  return { label: askedLabel, from: stored.to, to: stored.from };
+}
+
+/**
  * Fold a swapped relabel's ends and kinds into an update's `$set`/`$unset` (the in-place write of a peer-authored edge, and what a
  * re-key carries): both ends set, both kinds restated so a side that became an entity end is unset (`foldEdgeKinds`).
  */

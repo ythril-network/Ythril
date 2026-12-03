@@ -4,6 +4,12 @@ import { TTL_DAYS_SCHEMA, SUPPRESS_EMBEDDINGS_SCHEMA, SUPERSEDED_SCHEMA, ttlDays
 import { validateDeleteFields } from '../../brain/delete-fields.js';
 import { deleteEdge, getEdgeById, updateEdgeById, upsertEdge } from '../../brain/edges.js';
 import { traverseGraph } from '../../brain/traverse-graph.js';
+import { transitiveWalk } from '../../brain/frontier-query.js';
+import { readMetaForWrite } from '../../spaces/schema-stamp.js';
+import { labelReadingsFor } from '../../spaces/schema-closure-memo.js';
+import { relabelSentAs } from '../../brain/write-plan/edge-declared-form.js';
+import type { NormalisedFrom } from '../../brain/write-plan/edge-declared-form.js';
+import { normalisedLine } from '../../brain/normalised-answer.js';
 import { readEditAudit } from '../../brain/edit-audit.js';
 // The shared write gate, imported rather than reimplemented — see the note in memory.ts.
 import { type UpdateValidation } from '../../brain/write-validation.js';
@@ -32,6 +38,7 @@ export const save_edgeTool: ToolHandler = {
   description: 'Create or update a directed relationship between two entities.\n\n'
     + 'IDENTITY IS THE TRIPLET `(from, to, label)` — there is no id anywhere in the call, so EVERY repeat of the same triplet is an update of the existing edge and nothing in the arguments suggests it. Properties merge over what is stored; an absent `properties` means "leave them alone", not "clear them". Change the label and you have a second, different edge rather than a renamed one.\n\n'
     + 'DIRECTION IS PART OF THE MEANING. `from`/`to` are not interchangeable, and `depends_on` reversed is a different claim about the world. A traversal follows them separately (`direction: outbound|inbound|both`), so a reversed edge is not merely untidy — it is unreachable from the side that should have found it.\n\n'
+    + 'AN INVERSE NAME WRITES THE DECLARED EDGE. Where the space declares `owns` with `inverseOf: ownedBy`, `Fluffy ownedBy Mia` IS `Mia owns Fluffy`: it is stored as that one edge, under the id that write would have, and the answer carries `normalisedFrom` (the label and ends you sent) beside the stored `label`, `from` and `to`. A symmetric label written backwards lands on the edge already stored. Nothing is refused for the inverse name: the label\'s endpoint and functional rules judge the declared edge. It costs no extra read; a traversal asking either name finds the one edge.\n\n'
     + 'Both endpoints must name records that exist when the space uses strict linkage — entities by default, or a fact, chrono entry or file when `fromKind`/`toKind` says so; that is a refusal, not a dangling edge. So is an entity end that was deleted or merged while the edge was being written (`409` `endpoint_removed`; the edge was taken back, so read the graph again before retrying). And an edge IS a searchable record: it carries its own embedding and competes with knowledge for a recall\'s result slots, which is why `recall` has a `types` filter.\n\n'
     + 'A LABEL CAN DICTATE WHAT SITS AT EACH END, AND HOW MANY. A space may declare that `reports_to` runs from a person to a person, and that a person reports to at most one manager; this write is REFUSED when it breaks either, with `fromType`, `toType` or `functional` as the violation field and the admitted types in the reason. Read `typeSchemas.edge` from `space_meta` before inventing a label, or expect the refusal to teach you the model one edge at a time. A subject holds at most ONE edge under a functional label, whatever its `to`; "another edge" means a different `to` or end kind. Re-writing the same edge is never a cardinality breach — an edge is not its own duplicate. Writers that run at the same time cannot both win: in a strict space the loser is refused exactly as a sequential second write is, and only one that keeps losing answers a conflict (409). An endpoint that resolves to nothing is not a type breach, because a space may permit dangling references.\n\n'
     + 'IF THE SPACE VALIDATES: `introduced` are violations this write caused and are what refuses it; `preExisting` were already stored, are reported, and do NOT block. Branch on `introduced`.\n\n'
@@ -139,6 +146,8 @@ export const save_edgeTool: ToolHandler = {
     if (!susCreate.ok) throw new Error(susCreate.error);
     // A refusal (`EdgeSchemaViolation`, a `SchemaViolationError`) is answered by `callTool` — the structured 422 every
     // refused record write gets, `violations` as data and not as a tail on the sentence.
+    // Q-767: what the write was sent as, when it was stored as its declared edge (an inverse name, a symmetric reverse).
+    let normalisedFrom: NormalisedFrom | undefined;
     const edge = await upsertEdge(callSpace, from, to, label, weight, edgeType, description, edgeProps, edgeTags, ctx.actor, edgeTtlDays,
       {
         ...(a['waitForEmbedding'] === true ? { waitForEmbedding: true } : {}),
@@ -147,13 +156,15 @@ export const save_edgeTool: ToolHandler = {
         ...(a['fromKind'] !== undefined ? { fromKind } : {}),
         ...(a['toKind'] !== undefined ? { toKind } : {}),
         onValidation: c => { edgeCheck = c; },
+        onNormalised: n => { normalisedFrom = n; },
       });
     const schemaWarnings = schemaWarningAnswer(edgeMeta, edgeCheck as UpdateValidation | undefined);
     let edgeMsg = `Edge '${label}' (${from} → ${to}) upserted (ID ${edge._id}).`;
+    if (normalisedFrom) edgeMsg += `\n${normalisedLine(normalisedFrom, edge)}`;
     for (const line of schemaWarnings.lines) edgeMsg += `\n${line}`;
     return {
       content: [{ type: 'text' as const, text: edgeMsg }],
-      structuredContent: { ...edge, ...schemaWarnings.structured },
+      structuredContent: { ...edge, ...(normalisedFrom ? { normalisedFrom } : {}), ...schemaWarnings.structured },
     };
   },
 };
@@ -182,7 +193,7 @@ export const update_edgeTool: ToolHandler = {
     + 'connects.\n\n'
     + 'PARAMETERS:\n'
     + '- `id` — the edge\'s `_id`, as `graph_traverse`, `filter` and `recall`\'s `_graph` report it. Required.\n'
-    + '- `label` — the relationship\'s name, replaced when sent. Re-embeds, AND CHANGES THE `_id`: since 3.6 an edge id is derived from `(from, to, label)` so two peers creating one relationship agree on its id without talking, and a label is part of that identity. The result carries the NEW `_id` and the old one 404s — read it back rather than reusing the id you sent. Every other field patches in place. The same happens to an edge whose endpoint moves in an entity merge.\n'
+    + '- `label` — the relationship\'s name, replaced when sent. Re-embeds, AND CHANGES THE `_id`: since 3.6 an edge id is derived from `(from, to, label)` so two peers creating one relationship agree on its id without talking, and a label is part of that identity. The result carries the NEW `_id` and the old one 404s — read it back rather than reusing the id you sent. A declared inverse name (`ownedBy` of `owns`) stores the declared edge instead, its ends swapped, and the answer carries `normalisedFrom` (the label and ends you asked for). Every other field patches in place. The same happens to an edge whose endpoint moves in an entity merge.\n'
     + '- `type` — replaced when sent. The edge property `type` is free text and nothing validates it; what a space '
     + 'declares and validates for an edge is keyed by its `label`.\n'
     + '- `weight` — 0 to 1. Ranking uses it; traversal does not filter on it.\n'
@@ -314,12 +325,20 @@ export const update_edgeTool: ToolHandler = {
     if (updatedEdge) { const s = audit.snapshots(updatedEdge); ctx.recordChanges?.(s.before, s.after); }
     if (!updatedEdge) throw new NotFoundError(notFoundSentence('Edge', id));
     const schemaWarnings = schemaWarningAnswer(getSpaceMeta(updatedEdge.spaceId), updCheck);
+    // Q-767: a relabel onto an inverse name is stored as the declared edge, its ends swapped; the answer says what was asked.
+    const normalisedFrom = relabelSentAs(labelReadingsFor(readMetaForWrite(updatedEdge.spaceId)), updates.label, updatedEdge);
     return {
-      content: [{ type: 'text' as const, text: [`Edge '${updatedEdge.label}' updated (ID ${updatedEdge._id}, seq ${updatedEdge.seq}).`, ...schemaWarnings.lines].join('\n') }],
-      structuredContent: { ...updatedEdge, ...schemaWarnings.structured },
+      content: [{ type: 'text' as const, text: [`Edge '${updatedEdge.label}' updated (ID ${updatedEdge._id}, seq ${updatedEdge.seq}).`,
+        ...(normalisedFrom ? [normalisedLine(normalisedFrom, updatedEdge)] : []), ...schemaWarnings.lines].join('\n') }],
+      structuredContent: { ...updatedEdge, ...(normalisedFrom ? { normalisedFrom } : {}), ...schemaWarnings.structured },
     };
   },
 };
+
+/** The deepest walk `graph_traverse` takes: its schema's maximum, and the depth a walk over transitive labels alone goes to (Q-766). */
+const MAX_DEPTH = 10;
+/** The depth a walk takes when none is stated and its labels are not all transitive. */
+const DEFAULT_DEPTH = 3;
 
 export const graph_traverseTool: ToolHandler = {
   name: 'graph_traverse',
@@ -330,7 +349,7 @@ export const graph_traverseTool: ToolHandler = {
     + '• This returns a flat node list with a depth on each; `recall` nests its walk under the match that reached it.\n\n'
     + 'It is also blind to meaning, which is the point: a node reached in three hops is reached whether or not it resembles anything, and nothing here is embedded or ranked. A record retired from semantic ranking is reached exactly as any other.\n\n'
     + 'AN EDGE TO A FACT, CHRONO ENTRY OR FILE IS FOLLOWED, and no flag governs it. An edge declares the KIND at each end, so `supersedes` between two facts is a real stored edge — before 5.0 the walk looked every neighbour up among entities and dropped the rest in silence, so such an edge was stored and reached by nothing. The include flags below are about IMPLICIT links (a record naming this one), of which a busy node has thousands; an edge exists only because somebody drew it, so there are exactly as many as were meant. This also means a walk can START from a fact or a chrono entry, not only an entity.\n\n'
-    + 'THE RESPONSE: `nodes` — each with `id`, `name`, `type`, `kind` ("entity", or the collection it lives in when it is a chrono entry, fact or file — reached either through an explicit edge or through one of the include flags) and the `depth` it was found at, `startId` itself at depth 0. `edges` — EVERY relationship among the records in `nodes`, unless `includeEdges` is false: a self-loop is listed, and a pair joined by two differently-labelled edges is listed twice. Before 5.0 this held one edge per node reached, whichever was read first, so a self-loop never appeared at all and the second edge between a pair vanished with `truncated: false` — which means nothing was cut for size. `truncated` — true when the answer is partial, for either of two reasons reported apart: `limitReached` (the walk hit `limit`; raise it to walk further) or a page cut by the byte budget (`nextSkip` present; send it back as `skip`). Nodes come WHOLE, in hop order, each page carrying the edges from its nodes back to nodes already delivered, so every edge arrives exactly once across the pages. `count` is every node the walk found, `returned` this page\'s. A PARTIAL graph answers a smaller question than it was asked — an impact assessment run on one looks complete and is not — which is why it is worth reading.',
+    + 'THE RESPONSE: `nodes` — each with `id`, `name`, `type`, `kind` ("entity", or the collection it lives in when it is a chrono entry, fact or file — reached either through an explicit edge or through one of the include flags) and the `depth` it was found at, `startId` itself at depth 0. `edges` — EVERY relationship among the records in `nodes`, unless `includeEdges` is false: a self-loop is listed, and a pair joined by two differently-labelled edges is listed twice. Before 5.0 this held one edge per node reached, whichever was read first, so a self-loop never appeared at all and the second edge between a pair vanished with `truncated: false` — which means nothing was cut for size. `truncated` — true when the answer is partial, for either of two reasons reported apart: `limitReached` (the walk hit `limit`; raise it to walk further) or a page cut by the byte budget (`nextSkip` present; send it back as `skip`). Nodes come WHOLE, in hop order, each page carrying the edges from its nodes back to nodes already delivered, so every edge arrives exactly once across the pages. `count` is every node the walk found, `returned` this page\'s. A PARTIAL graph answers a smaller question than it was asked — an impact assessment run on one looks complete and is not — which is why it is worth reading. `transitiveDepth: true` says the walk went past the default depth because every asked label is transitive (see `maxDepth`).',
   spaceRequired: true,
   inputSchema: (s: ToolSchemas) => ({
           type: 'object',
@@ -341,14 +360,15 @@ export const graph_traverseTool: ToolHandler = {
               type: 'string',
               enum: ['outbound', 'inbound', 'both'],
               default: 'outbound',
-              description: 'Follow edges from the node (outbound), to the node (inbound), or both directions. Default: outbound. It narrows STORED EDGES ONLY. A link is a record with a from and a to since 4.0, but which way it runs is fixed by the KINDS at its ends, not by the data: a fact names entities and entities name nothing, so there is no second direction to choose. includeChrono/includeMemories/includeFiles reach the records naming this entity whatever direction says. The traverse expansion inside recall behaves identically.',
+              description: 'Follow edges from the node (outbound), to the node (inbound), or both directions. Default: outbound. It narrows STORED EDGES ONLY. '
+                + 'It is relative to the label you ASK: where the space declares an inverse name (`owns` with `inverseOf: ownedBy`), `ownedBy` outbound from a pet reaches its owner along the one stored `owns` edge, and the answered edge reads under `ownedBy` with `storedAs` naming the stored row; a symmetric label is followed from either end in every direction. A link is a record with a from and a to since 4.0, but which way it runs is fixed by the KINDS at its ends, not by the data: a fact names entities and entities name nothing, so there is no second direction to choose. includeChrono/includeMemories/includeFiles reach the records naming this entity whatever direction says. The traverse expansion inside recall behaves identically.',
             },
             edgeLabels: {
               type: 'array', maxItems: MAX_EDGE_LABELS,
               items: { type: 'string' },
               description: 'Filter traversal to specific edge labels only. Omit to traverse all labels.',
             },
-            maxDepth: { type: 'number', minimum: 1, maximum: 10, default: 3, description: 'Maximum hops from startId, 1–10; outside that is refused, never clamped. Default 3.' },
+            maxDepth: { type: 'number', minimum: 1, maximum: MAX_DEPTH, default: DEFAULT_DEPTH, description: `Maximum hops from startId, 1–${MAX_DEPTH}; outside that is refused, never clamped. Default ${DEFAULT_DEPTH}, except when every label in \`edgeLabels\` is declared transitive in the space's schema (\`partOf\`, or its inverse name): the walk then follows the chain to ${MAX_DEPTH} hops, still bounded by \`limit\`, and the answer carries \`transitiveDepth: true\`. A stated maxDepth always wins.` },
             limit: { type: 'number', minimum: 1, maximum: 1000, default: 100, description: 'How many nodes the WALK may visit, 1–1000; outside that is refused, never clamped. Default 100. A walk that hit it answers `limitReached: true` — a partial graph that only a larger `limit` reaches. What the walk found then pages under the byte budget (`skip`, `nextSkip`).' },
             ...pageBudgetSchema('node'),
             includeChrono: { type: 'boolean', default: true, description: 'Follow chrono-to-entity links inbound, so chrono entries about a node are reached too. Chrono nodes carry kind:"chrono"; entity nodes are unchanged. Set false for entity-only results.' },
@@ -377,10 +397,16 @@ export const graph_traverseTool: ToolHandler = {
     const edgeLabels = Array.isArray(a['edgeLabels'])
       ? (a['edgeLabels'] as unknown[]).filter((l): l is string => typeof l === 'string')
       : undefined;
-    const maxDepth = typeof a['maxDepth'] === 'number' ? Math.min(Math.max(1, a['maxDepth']), 10) : 3;
     const limit = typeof a['limit'] === 'number' ? Math.min(Math.max(1, a['limit']), 1000) : 100;
 
     const memberIds = readSpacesOfCall(ctx, callSpace);
+    /*
+     * Q-766: a walk asking ONLY transitive labels (in every member) with no `maxDepth` walks to the cap, since the chain is what such a label
+     * means; `limit` and the hop budget still bound it. The answer says so (`transitiveDepth`), never silently. A stated depth always wins.
+     */
+    const transitiveDepth = typeof a['maxDepth'] !== 'number' && transitiveWalk(memberIds, edgeLabels);
+    const maxDepth = typeof a['maxDepth'] === 'number' ? Math.min(Math.max(1, a['maxDepth']), MAX_DEPTH)
+      : transitiveDepth ? MAX_DEPTH : DEFAULT_DEPTH;
     // One language per marked property (Q-998), read before the walk: a `lang` that cannot be read is refused without reading the space.
     const lang = langOf(a);
     // Same default and same opt-out as REST — a rule that reaches one door and not the other is the defect
@@ -400,12 +426,13 @@ export const graph_traverseTool: ToolHandler = {
       }),
     });
     if (!paged.ok) throw new Error(paged.error);
+    const body = transitiveDepth ? { ...paged.body, transitiveDepth: true } : paged.body;
     return {
       content: [{
         type: 'text' as const,
-        text: JSON.stringify(paged.body),
+        text: JSON.stringify(body),
       }],
-      structuredContent: { ...paged.body },
+      structuredContent: { ...body },
     };
   },
 };

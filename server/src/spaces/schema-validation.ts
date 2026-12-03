@@ -315,16 +315,26 @@ export function validateEdge(
 
   const edgeSchemas = meta.typeSchemas?.edge;
 
+  // Q-765: a declared inverse name is a label of the schema too (the write is stored as the declared edge). Asked only when the label is
+  // not a key, so a label the schema names costs no reading.
+  const reading = edge.label && edgeSchemas && !SERVER_WRITTEN_EDGE_LABELS.has(edge.label) && !Object.prototype.hasOwnProperty.call(edgeSchemas, edge.label)
+    ? labelReadings(edgeSchemas, SERVER_WRITTEN_EDGE_LABELS).of(edge.label) : undefined;
   // Edge label allowlist
   if (edge.label && edgeSchemas && kindHasAllowlist(meta.typeSchemas, 'edge')) {
-    // Q-765: a declared inverse name is a label of the schema too (the write is stored as the declared edge). Asked only when the label is
-    // not a key, so a label the schema names costs no reading.
-    if (!SERVER_WRITTEN_EDGE_LABELS.has(edge.label)
-      && !Object.prototype.hasOwnProperty.call(edgeSchemas, edge.label)
-      && labelReadings(edgeSchemas, SERVER_WRITTEN_EDGE_LABELS).of(edge.label) === undefined) {
+    if (!SERVER_WRITTEN_EDGE_LABELS.has(edge.label) && !Object.prototype.hasOwnProperty.call(edgeSchemas, edge.label) && reading === undefined) {
       violations.push(schemaViolation('type_not_allowed', { allowlist: 'edgeLabels', allowedValues: Object.keys(edgeSchemas) }, { field: 'label', value: edge.label }));
     }
   }
+
+  /*
+   * Q-767: a row STORED under an inverse name (an older peer's, or written before the declaration) is kept as stored and judged as the
+   * declared edge: under the stored label's rules, with its ends read from the other side. `resolved` describes the ends as the row stores
+   * them (its `from`, its `to`), so the types swap here, once, for every caller; the functional count is the declared subject's
+   * (`resolveEdgeEndsOfPage` and the dry run count it there). A write never reaches here under an inverse name: it is normalised first.
+   */
+  const flipped = reading?.flipped === true;
+  const declaredLabel = flipped ? reading.stored : edge.label;
+  const declaredEnds: ResolvedEdgeEnds = flipped ? { ...resolved, fromType: resolved.toType, toType: resolved.fromType } : resolved;
 
   /*
    * The endpoint types and the cardinality, both of which need what the CALLER resolved.
@@ -334,15 +344,15 @@ export function validateEdge(
    * re-run to discover the other, which is the same reasoning the write path already uses for `from`/`to`
    * existence.
    */
-  const labelSchema = edge.label ? edgeSchemas?.[edge.label] : undefined;
+  const labelSchema = declaredLabel ? edgeSchemas?.[declaredLabel] : undefined;
   if (labelSchema) {
     const ends = labelSchema.endpoints;
-    const label = edge.label ?? '';
-    if (ends?.from && resolved.fromType !== undefined && !endpointAllows(ends.from, resolved.fromType)) {
-      violations.push(schemaViolation('endpoint_type', { label, end: 'from', allowedValues: [...ends.from] }, { field: 'fromType', value: resolved.fromType }));
+    const label = declaredLabel ?? '';
+    if (ends?.from && declaredEnds.fromType !== undefined && !endpointAllows(ends.from, declaredEnds.fromType)) {
+      violations.push(schemaViolation('endpoint_type', { label, end: 'from', allowedValues: [...ends.from] }, { field: 'fromType', value: declaredEnds.fromType }));
     }
-    if (ends?.to && resolved.toType !== undefined && !endpointAllows(ends.to, resolved.toType)) {
-      violations.push(schemaViolation('endpoint_type', { label, end: 'to', allowedValues: [...ends.to] }, { field: 'toType', value: resolved.toType }));
+    if (ends?.to && declaredEnds.toType !== undefined && !endpointAllows(ends.to, declaredEnds.toType)) {
+      violations.push(schemaViolation('endpoint_type', { label, end: 'to', allowedValues: [...ends.to] }, { field: 'toType', value: declaredEnds.toType }));
     }
     const others = resolved.otherEdgesFromSubject ?? 0;
     if (labelSchema.functional && others > 0) {
@@ -350,7 +360,7 @@ export function validateEdge(
     }
   }
 
-  const typeSchema = edge.label ? edgeSchemas?.[edge.label] : undefined;
+  const typeSchema = labelSchema;
   violations.push(...checkUnresolvedRef(typeSchema));
   if (!typeSchema?._unresolvedRef) {
     violations.push(...validatePropertiesAgainstSchema(meta, typeSchema, edge.properties, instanceWrittenKeys));

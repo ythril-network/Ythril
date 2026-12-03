@@ -22,6 +22,7 @@ import { connectionRefusalAnswer, writeWarningFields, type UpdateValidation } fr
 import { parseRecordSuppression } from '../../brain/suppress-embeddings.js';
 import { parseRecordSuperseded } from '../../brain/record-flag.js';
 import { assertConnections, connectionSubject, applyConnections } from '../../brain/write-connections.js';
+import { inlineNormalisedFields } from '../../brain/normalised-answer.js';
 import { sendCaughtFailure } from '../send-failure.js';
 
 export const entitiesRouter = Router();
@@ -142,7 +143,7 @@ entitiesRouter.post('/spaces/:spaceId/entities', globalRateLimit, requireSpaceAu
   // The schema warnings a `warn` space produces, plus the keys this route did not understand — one
   // array, one shape. A second channel for the second kind would be worse than the silence it replaces.
     const warnings = [...(check?.warnings ?? []), ...connected.warnings];
-    Object.assign(result, writeWarningFields(warnings));
+    Object.assign(result, inlineNormalisedFields(connected.normalised), writeWarningFields(warnings));
     // Advisory, never blocking: the write already happened. An agent correcting an outdated fact must be
     // able to contradict the record it supersedes — the point is that it is TOLD, not that it is stopped.
     if (similar && similar.length > 0) result['similar'] = similar;
@@ -368,7 +369,7 @@ entitiesRouter.patch('/spaces/:spaceId/entities/:id', globalRateLimit, requireSp
        */
       const connected = await applyConnections(updated.spaceId, updated._id, 'entity', req.body, updated.author, webhookToken(req));
       const updateWarnings = [...(updateCheck?.warnings ?? []), ...connected.warnings];
-      res.json(updateWarnings.length > 0 ? { ...updated, ...writeWarningFields(updateWarnings) } : updated);
+      res.json({ ...updated, ...inlineNormalisedFields(connected.normalised), ...(updateWarnings.length > 0 ? writeWarningFields(updateWarnings) : {}) });
       return;
     }
     // The record was there a moment ago and the write matched nothing, so the precondition is what

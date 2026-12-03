@@ -234,17 +234,22 @@ export async function resolveEdgeEndsOfPage(spaceId: string, edges: readonly Edg
     return schema?.functional === true || schema?.endpoints !== undefined;
   };
   const kindOf = (kind: unknown): RefKind | undefined => (typeof kind === 'string' ? kind as RefKind : undefined);
-  const judged: Array<{ at: number; input: Pick<EdgeInput, 'from' | 'to' | 'label' | 'opts'>; functional: boolean }> = [];
+  const readings = labelReadingsFor(readMetaForWrite(spaceId));
+  const judged: Array<{ at: number; input: Pick<EdgeInput, 'from' | 'to' | 'label' | 'opts'>; functional: boolean; flipped: boolean }> = [];
   edges.forEach((e, at) => {
     const { from, to, label } = e;
-    if (typeof from !== 'string' || typeof to !== 'string' || typeof label !== 'string' || !governed(label)) return;
+    if (typeof from !== 'string' || typeof to !== 'string' || typeof label !== 'string') return;
     const fromKind = kindOf(e.fromKind);
     const toKind = kindOf(e.toKind);
+    /*
+     * Q-767: a row stored under an inverse name is judged as the declared edge: the stored label's rules, its ends AND end kinds swapped
+     * (a fact at the declared `from` is never looked for among entities), its functional subject the declared one. The ends answered are
+     * the row's own (`storedOrientation`), which `validateEdge` reads from the other side for such a row.
+     */
+    const declared = declaredEdge(readings, { from, to, label, opts: { ...(fromKind ? { fromKind } : {}), ...(toKind ? { toKind } : {}) } });
+    if (!governed(declared.input.label)) return;
     const fork = typeof e.forkOf === 'string';
-    judged.push({
-      at, functional: !fork && isFunctionalLabel(spaceId, label),
-      input: { from, to, label, opts: { ...(fromKind ? { fromKind } : {}), ...(toKind ? { toKind } : {}) } },
-    });
+    judged.push({ at, functional: !fork && isFunctionalLabel(spaceId, declared.input.label), input: declared.input, flipped: declared.normalisedFrom !== undefined });
   });
   const out: ResolvedEdgeEnds[] = edges.map(() => ({}));
   if (judged.length === 0) return out;
@@ -259,10 +264,11 @@ export async function resolveEdgeEndsOfPage(spaceId: string, edges: readonly Edg
 
   const earlier = new Map<string, Triplet[]>();
   let n = 0;
-  for (const { at, input, functional } of judged) {
+  for (const { at, input, functional, flipped } of judged) {
     const key = functionalSubjectKey(input.from, input.label);
     const before = earlier.get(key) ?? [];
-    out[at] = resolvedEnds(view, input, functional, undefined, before, forkEnds);
+    const ends = resolvedEnds(view, input, functional, undefined, before, forkEnds);
+    out[at] = flipped ? storedOrientation(ends) : ends;
     if (functional) {
       const triplet: Triplet = { from: input.from, to: input.to, label: input.label, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind };
       if (before.length === 0) earlier.set(key, before);
@@ -271,6 +277,12 @@ export async function resolveEdgeEndsOfPage(spaceId: string, edges: readonly Edg
     if (++n % ENDS_YIELD_EVERY === 0) await yieldToEventLoop();
   }
   return out;
+}
+
+/** The ends of a declared edge answered for the row stored under its inverse name: the end types swapped back to the row's `from` and `to`. */
+function storedOrientation(ends: ResolvedEdgeEnds): ResolvedEdgeEnds {
+  const { fromType, toType, ...rest } = ends;
+  return { ...rest, ...(toType !== undefined ? { fromType: toType } : {}), ...(fromType !== undefined ? { toType: fromType } : {}) };
 }
 
 /**

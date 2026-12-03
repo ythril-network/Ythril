@@ -22,6 +22,7 @@ import { connectionRefusalAnswer, writeWarningFields, type UpdateValidation } fr
 import { parseRecordSuppression } from '../../brain/suppress-embeddings.js';
 import { parseRecordSuperseded } from '../../brain/record-flag.js';
 import { assertConnections, connectionSubject, applyConnections } from '../../brain/write-connections.js';
+import { inlineNormalisedFields, type InlineNormalised } from '../../brain/normalised-answer.js';
 import { readEditAudit } from '../../brain/edit-audit.js';
 
 export const chronoRouter = Router();
@@ -103,8 +104,8 @@ chronoRouter.post('/spaces/:spaceId/chrono', globalRateLimit, requireSpaceAuth, 
   // The check moved into `createChrono`, so no caller can reach the collection around it — three copies of
   // this rule existed for create and two for update. The response shape is preserved by catching the refusal.
   let check: UpdateValidation | undefined;
-  /** The warnings of the inline edges that landed beside the record (`applyConnections`). */
-  let connectionWarnings: SchemaViolation[] = [];
+  /** What the inline edges that landed beside the record say (`applyConnections`): their warnings, and which were normalised (Q-767). */
+  let connected: { warnings: SchemaViolation[]; normalised: InlineNormalised[] } = { warnings: [], normalised: [] };
 
   const ttlErr = ttlDaysError(req.body);
   if (ttlErr) { res.status(400).json({ error: ttlErr }); return; }
@@ -146,7 +147,7 @@ chronoRouter.post('/spaces/:spaceId/chrono', globalRateLimit, requireSpaceAuth, 
      * Links REPLACE per class and edges UPSERT — both semantics live in `applyConnections`, so no door has to
      * restate them and no two doors can disagree about them.
      */
-    connectionWarnings = (await applyConnections(spaceId, entry._id, 'chrono', req.body, entry.author, webhookToken(req))).warnings;
+    connected = await applyConnections(spaceId, entry._id, 'chrono', req.body, entry.author, webhookToken(req));
   } catch (err) {
     const refused = connectionRefusalAnswer(err, 'create');
     if (refused) { res.status(refused.status).json(refused.body); return; }
@@ -155,8 +156,8 @@ chronoRouter.post('/spaces/:spaceId/chrono', globalRateLimit, requireSpaceAuth, 
 
   const result: Record<string, unknown> = { ...entry };
   // The schema warnings a `warn` space produces; the unknown-field rows are put in front of them by the answer's decoration.
-  const warnings = [...(check?.warnings ?? []), ...connectionWarnings];
-  Object.assign(result, writeWarningFields(warnings));
+  const warnings = [...(check?.warnings ?? []), ...connected.warnings];
+  Object.assign(result, inlineNormalisedFields(connected.normalised), writeWarningFields(warnings));
   res.status(201).json(result);
 });
 
@@ -303,7 +304,7 @@ chronoRouter.patch('/spaces/:spaceId/chrono/:id', globalRateLimit, requireSpaceA
      */
     const connected = await applyConnections(updated.spaceId, updated._id, 'chrono', req.body, updated.author, webhookToken(req));
     const updateWarnings = [...(updateCheck?.warnings ?? []), ...connected.warnings];
-    res.json(updateWarnings.length > 0 ? { ...updated, ...writeWarningFields(updateWarnings) } : updated);
+    res.json({ ...updated, ...inlineNormalisedFields(connected.normalised), ...(updateWarnings.length > 0 ? writeWarningFields(updateWarnings) : {}) });
     return;
   }
   // `prior` proves the entry was there when this handler read it, so a write that matched nothing was

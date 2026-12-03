@@ -36,6 +36,7 @@ import { validateDeleteFields } from '../../brain/delete-fields.js';
 import { parseRecordSuppression } from '../../brain/suppress-embeddings.js';
 import { parseRecordSuperseded } from '../../brain/record-flag.js';
 import { connectionSchemas, applyConnections, assertConnections, connectionSubject } from '../../brain/write-connections.js';
+import { inlineNormalisedFields, inlineNormalisedLines } from '../../brain/normalised-answer.js';
 import { MAX_TAGS, MAX_DELETE_FIELDS } from '../../util/request-bounds.js';
 import { NotFoundError, notFoundSentence } from '../../util/errors.js';
 
@@ -208,8 +209,8 @@ export const save_chronoTool: ToolHandler = {
     // From the classification the writer handed back, not re-derived — a second call would be a second
     // lookup per write and the second copy of the rule.
     const schemaWarnings = schemaWarningAnswer(chronoMeta, chronoCheck as UpdateValidation | undefined, connected.warnings);
-    for (const line of schemaWarnings.lines) text += `\n${line}`;
-    return { content: [{ type: 'text' as const, text }], structuredContent: { ...entry, ...schemaWarnings.structured } };
+    for (const line of [...inlineNormalisedLines(connected.normalised), ...schemaWarnings.lines]) text += `\n${line}`;
+    return { content: [{ type: 'text' as const, text }], structuredContent: { ...entry, ...inlineNormalisedFields(connected.normalised), ...schemaWarnings.structured } };
   },
 };
 
@@ -449,8 +450,9 @@ export const update_chronoTool: ToolHandler = {
     // `entry.spaceId` rather than `callSpace`: the space the record was written in, read from the record.
     const connected = await applyConnections(entry.spaceId, entry._id, 'chrono', a, entry.author, ctx.actor);
     const schemaWarnings = schemaWarningAnswer(getSpaceMeta(entry.spaceId), updCheck, connected.warnings);
-    return { content: [{ type: 'text' as const, text: [`Chrono entry '${entry.title}' updated (seq ${entry.seq}).`, ...schemaWarnings.lines].join('\n') }],
-      structuredContent: { ...entry, ...schemaWarnings.structured } };
+    return { content: [{ type: 'text' as const, text: [`Chrono entry '${entry.title}' updated (seq ${entry.seq}).`,
+      ...inlineNormalisedLines(connected.normalised), ...schemaWarnings.lines].join('\n') }],
+      structuredContent: { ...entry, ...inlineNormalisedFields(connected.normalised), ...schemaWarnings.structured } };
   },
 };
 

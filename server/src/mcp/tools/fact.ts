@@ -23,6 +23,7 @@ import { TTL_DAYS_SCHEMA, SUPPRESS_EMBEDDINGS_SCHEMA, SUPERSEDED_SCHEMA, ttlDays
 import { parseRecordSuppression } from '../../brain/suppress-embeddings.js';
 import { parseRecordSuperseded } from '../../brain/record-flag.js';
 import { connectionSchemas, applyConnections, assertConnections, connectionSubject } from '../../brain/write-connections.js';
+import { inlineNormalisedFields, inlineNormalisedLines } from '../../brain/normalised-answer.js';
 import { MAX_TAGS, MAX_DELETE_FIELDS, MAX_FACT_LENGTH, MAX_FACT_LENGTH_TEXT } from '../../util/request-bounds.js';
 import { factTextOverCap } from '../../brain/record-checks.js';
 import { NotFoundError, notFoundSentence } from '../../util/errors.js';
@@ -180,13 +181,13 @@ export const save_factTool: ToolHandler = {
     // that already happened.)
     // Schema warnings (reuse violations from pre-write check)
     const schemaWarnings = schemaWarningAnswer(remMeta, remCheck as UpdateValidation | undefined, connected.warnings);
-    warnings.push(...schemaWarnings.lines);
+    warnings.push(...inlineNormalisedLines(connected.normalised), ...schemaWarnings.lines);
     const remText = `Stored fact (seq ${mem.seq}, ID ${mem._id}).`
       + (remQuota.softBreached ? `\n⚠️ Storage warning: ${remQuota.warning}` : '')
       + (warnings.length > 0 ? `\n${warnings.join('\n')}` : '');
     return {
       content: [{ type: 'text' as const, text: remText }],
-      structuredContent: { ...mem, ...schemaWarnings.structured },
+      structuredContent: { ...mem, ...inlineNormalisedFields(connected.normalised), ...schemaWarnings.structured },
     };
   },
 };
@@ -368,8 +369,9 @@ export const update_factTool: ToolHandler = {
     const connected = await applyConnections(updated.spaceId, updated._id, 'fact', a, updated.author, ctx.actor);
     const schemaWarnings = schemaWarningAnswer(getSpaceMeta(updated.spaceId), updCheck, connected.warnings);
     return {
-      content: [{ type: 'text' as const, text: [`Fact updated (ID ${updated._id}, seq ${updated.seq}).`, ...schemaWarnings.lines].join('\n') }],
-      structuredContent: { ...updated, ...schemaWarnings.structured },
+      content: [{ type: 'text' as const, text: [`Fact updated (ID ${updated._id}, seq ${updated.seq}).`,
+        ...inlineNormalisedLines(connected.normalised), ...schemaWarnings.lines].join('\n') }],
+      structuredContent: { ...updated, ...inlineNormalisedFields(connected.normalised), ...schemaWarnings.structured },
     };
   },
 };
