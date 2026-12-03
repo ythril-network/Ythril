@@ -141,7 +141,8 @@ async function resolveMetadataConflict(doc: MetadataConflictDoc, spaceId: string
  * What conflicts are listed and read as: each kind's own fields, and the `kind` both carry. A METADATA conflict also carries `current`, the authored metadata
  * of the row that stands now (read once for the page, from the file rows by id), because what it asks of a reader is a choice between two versions and a reader
  * cannot choose between one. A file that is gone has no `current`; nor does a token that may not read the space's files (M5): `current` is a file's
- * metadata, another area's content, and the queue is read at `dataQuality`.
+ * metadata, another area's content, and the queue is read at `dataQuality`. The same holds for `losing`, the metadata the file lost: it is the
+ * file's description, tags and properties.
  */
 async function conflictViews(rights: TokenRights | undefined, spaceId: string, docs: readonly AnyConflictDoc[]): Promise<Array<Record<string, unknown>>> {
   const showCurrent = mayReadArea(rights, spaceId, 'files');
@@ -152,7 +153,7 @@ async function conflictViews(rights: TokenRights | undefined, spaceId: string, d
     const common = { id: c._id, spaceId: c.spaceId, originalPath: c.originalPath, peerInstanceId: c.peerInstanceId, peerInstanceLabel: c.peerInstanceLabel, detectedAt: c.detectedAt };
     if (c.kind !== 'metadata') return { ...common, kind: 'copy', conflictPath: c.conflictPath };
     const { _id: _omit, ...current } = rows.get(c.originalPath) ?? {};
-    return { ...common, kind: 'metadata', losing: c.losing, seq: c.seq, ...(rows.has(c.originalPath) ? { current } : {}) };
+    return { ...common, kind: 'metadata', ...(showCurrent ? { losing: c.losing } : {}), seq: c.seq, ...(rows.has(c.originalPath) ? { current } : {}) };
   });
 }
 
@@ -465,23 +466,22 @@ export async function listLinkViolationsAct(caller: ReviewCaller, params: z.inpu
   if (!parsed.success) return { status: HTTP.BAD_REQUEST, body: refusalOfParse(parsed.error) };
   const skip = parsed.data.skip ?? 0;
   const spaces = spacesWhereTokenMay(caller.rights, 'dataQuality', 'read');
-  const perSpace = PER_SPACE_CAP + skip;
-  const results: LinkViolationDoc[] = [];
-  let truncated = false;
+  // The page is the rows `skip` to `skip + MAX_TOTAL` of ALL the spaces' rows, newest first. Each space is read to the end of the page
+  // (`skip + MAX_TOTAL` rows, the ones of it that could be in the page), and the spaces are merged in the one order before the slice: a
+  // read cut shorter, or stopped when the first spaces filled it, drops the rows of the later spaces and repeats others across pages.
+  const reach = skip + MAX_TOTAL;
+  const merged: LinkViolationDoc[] = [];
   for (const spaceId of spaces) {
-    const docs = await col<LinkViolationDoc>(spaceCollection(spaceId, 'linkViolations'))
+    merged.push(...await col<LinkViolationDoc>(spaceCollection(spaceId, 'linkViolations'))
       .find({})
-      .sort({ detectedAt: -1 })
-      .limit(perSpace + 1)
-      .toArray() as LinkViolationDoc[];
-    if (docs.length > perSpace) { truncated = true; docs.length = perSpace; }
-    results.push(...docs);
-    if (results.length >= MAX_TOTAL + skip) { truncated = true; break; }
+      .sort({ detectedAt: -1, _id: 1 })
+      .limit(reach + 1)
+      .toArray() as LinkViolationDoc[]);
   }
-  results.sort((a, b) => b.detectedAt.localeCompare(a.detectedAt));
-  const page = results.slice(skip, skip + MAX_TOTAL);
-  if (results.length > skip + page.length) truncated = true;
-  return { status: HTTP.OK, body: { violations: page, returned: page.length, truncated } };
+  // The store's own tie-break (`_id`, in code-unit order) so the merge and each space's read cut agree on which equal-time row comes first.
+  merged.sort((a, b) => b.detectedAt.localeCompare(a.detectedAt) || (a._id < b._id ? -1 : a._id > b._id ? 1 : 0));
+  const page = merged.slice(skip, reach);
+  return { status: HTTP.OK, body: { violations: page, returned: page.length, truncated: merged.length > reach } };
 }
 
 /** `DELETE /api/conflicts/link-violations/:id`'s parameters. */

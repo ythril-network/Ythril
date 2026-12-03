@@ -10,14 +10,17 @@ import type { DuplicateRecord } from './api.types';
 export class DuplicatesApi {
   private http = inject(HttpClient);
 
-  /** The WHOLE list, every page (Q-127): the review tab filters and sorts it in the browser. */
-  listDuplicates(status: 'open' | 'dismissed' | 'all' = 'open', space?: string): Observable<{ duplicates: DuplicateRecord[] }> {
+  /**
+   * The WHOLE list, every page (Q-127): the review tab filters and sorts it in the browser. A list longer than the server's skip cap ends at
+   * a page that says `capped` and sends no `nextSkip`: the walk stops there, and `capped` says the list held more than was read.
+   */
+  listDuplicates(status: 'open' | 'dismissed' | 'all' = 'open', space?: string): Observable<{ duplicates: DuplicateRecord[]; capped?: boolean }> {
     return readEveryPage(skip => {
       const params = new URLSearchParams({ status });
       if (space) params.set('space', space);
       if (skip) params.set('skip', String(skip));
-      return this.http.get<{ duplicates: DuplicateRecord[]; nextSkip?: number }>(`/api/duplicates?${params.toString()}`);
-    }).pipe(map(pages => ({ duplicates: pages.flatMap(p => p.duplicates) })));
+      return this.http.get<{ duplicates: DuplicateRecord[]; nextSkip?: number; capped?: boolean }>(`/api/duplicates?${params.toString()}`);
+    }).pipe(map(pages => ({ duplicates: pages.flatMap(p => p.duplicates), ...(pages.some(p => p.capped === true) ? { capped: true } : {}) })));
   }
 
   dismissDuplicate(id: string): Observable<{ status: string }> {

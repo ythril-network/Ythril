@@ -302,16 +302,18 @@ describe('a review tool is refused a change its token may not make, through the 
     assert.equal((await state()).contradictions.find(c => c[0] === CONTRA)?.[1], 'resolved');
   });
 
-  it('a bulk resolve of 2000 ids answers every failure in structuredContent and names the first 20 in its text', async () => {
+  it('a bulk resolve of 2000 ids answers the failures the answer budget holds in structuredContent, counts all 2000, and names the first 20 in its text', async () => {
     const ids = Array.from({ length: 2000 }, (_, i) => `rtr-missing-${String(i).padStart(4, '0')}`);
     const a = await call('bulk_resolve_conflicts', { ids, action: 'keep-local' }, rights({ [S]: { dataQuality: 'write', files: 'write' } }));
     assert.equal(a.status, 200, a.text);
-    assert.deepEqual({ resolved: a.body.resolved, failed: a.body.failed.length, statuses: [...new Set(a.body.failed.map(f => f.status))] },
-      { resolved: 0, failed: 2000, statuses: [404] });
+    // The budget (round 2) holds `failed` to whole entries in order; the count of every failure and the cut are said beside it.
+    assert.deepEqual({ resolved: a.body.resolved, failedTotal: a.body.failedTotal, failedTruncated: a.body.failedTruncated, cut: a.body.failed.length < 2000,
+      listed: a.body.failed.map(f => f.id), statuses: [...new Set(a.body.failed.map(f => f.status))] },
+    { resolved: 0, failedTotal: 2000, failedTruncated: true, cut: true, listed: ids.slice(0, a.body.failed.length), statuses: [404] });
     const lines = a.text.split('\n');
     assert.equal(lines[0], 'Resolved 0 of 2000 conflicts; 2000 failed.');
     assert.deepEqual(lines.slice(1, 21).map(l => l.split(':')[0]), ids.slice(0, 20).map(id => `- ${id}`));
     assert.equal(lines.length, 22, 'the text names more than the first 20 failures');
-    assert.match(lines[21], /1980 more failures in structuredContent/);
+    assert.match(lines[21], /1980 more failures \(not all listed in structuredContent/);
   });
 });

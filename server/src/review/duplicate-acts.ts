@@ -23,7 +23,7 @@ import { spaceCollection } from '../db/space-collection.js';
 import { pageMemberList, resolveListPaging } from '../brain/list-page.js';
 import { defaultBudgetChars } from '../brain/result-budget.js';
 import { notFoundSentence } from '../util/errors.js';
-import { type ReviewCaller, type ReviewAnswer, MAX_REVIEW_ID_LENGTH, writerOf, HTTP, REVIEW_LIST_DEFAULT_LIMIT, REVIEW_LIST_MAX_LIMIT, REVIEW_LIST_MAX_SKIP, REVIEW_LIST_CEILING } from './review-answer.js';
+import { type ReviewCaller, type ReviewAnswer, MAX_REVIEW_ID_LENGTH, writerOf, HTTP, REVIEW_LIST_DEFAULT_LIMIT, REVIEW_LIST_MAX_LIMIT, REVIEW_LIST_MAX_SKIP, REVIEW_LIST_CEILING, withSkipCap, mayReadAreaOf } from './review-answer.js';
 import { refusalOfParse } from '../util/log.js';
 import { unreachableSpaceAnswer } from './conflict-acts.js';
 
@@ -146,20 +146,25 @@ type ContradictionSignal =
   | { checked: true; found: false }
   | { checked: true; found: true; basis: 'structured-field' | 'nli'; confidence: number; status: string; id: string };
 
-function toRecord(c: DupeCandidateDoc, contradiction?: ContradictionSignal) {
+/**
+ * A candidate as listed. Its summaries are the two records' text, KNOWLEDGE content, so they are shown only to a token that may read
+ * knowledge in the candidate's space (M5): the queue itself is read at `dataQuality`. The negation cue is computed from the summaries, so
+ * it is shown with them: a cue shown alone tells a reader whether the text holds a negation word.
+ */
+function toRecord(c: DupeCandidateDoc, showContent: boolean, contradiction?: ContradictionSignal) {
   return {
     id: c._id,
     spaceId: c.spaceId,
     type: c.type,
     aId: c.aId,
-    aSummary: c.aSummary,
+    ...(showContent ? { aSummary: c.aSummary } : {}),
     bId: c.bId,
-    bSummary: c.bSummary,
+    ...(showContent ? { bSummary: c.bSummary } : {}),
     score: c.score,
     status: c.status,
     ...(c.resolution ? { resolution: c.resolution } : {}),
     // A cue, not a verdict — absent when false so it cannot be read as a judgement on every pair.
-    ...(negationAsymmetry(c.aSummary, c.bSummary) ? { negationAsymmetry: true } : {}),
+    ...(showContent && negationAsymmetry(c.aSummary, c.bSummary) ? { negationAsymmetry: true } : {}),
     ...(contradiction ? { contradiction } : {}),
     detectedAt: c.detectedAt,
     updatedAt: c.updatedAt,
@@ -215,7 +220,8 @@ export async function listDuplicatesAct(caller: ReviewCaller, params: ListDuplic
   for (const spaceId of new Set(page.rows.map(r => r.spaceId))) {
     signals.set(spaceId, await contradictionSignalsFor(spaceId, page.rows.filter(r => r.spaceId === spaceId)));
   }
-  return { status: HTTP.OK, body: { duplicates: page.rows.map(c => toRecord(c, signals.get(c.spaceId)?.get(pairKey(c)))), ...page.fields } };
+  const mayRead = mayReadAreaOf(caller, 'knowledge');
+  return { status: HTTP.OK, body: { duplicates: page.rows.map(c => toRecord(c, mayRead(c.spaceId), signals.get(c.spaceId)?.get(pairKey(c)))), ...withSkipCap(page.fields) } };
 }
 
 /** The parameters of dismiss, reopen and merge: the candidate's id. */
