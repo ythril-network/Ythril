@@ -55,7 +55,7 @@ import { onTripleIndexReplaced } from '../triple-index/index-replaced.js';
 import { starPlanOf, type StarPlan } from './plan.js';
 import { evaluateStar, StarUnsupported, type StarAnswer } from './evaluate.js';
 import { SnapshotCache, configuredSnapshotLimits } from './limits.js';
-import { starVerdict } from './verdict-mirror.js';
+import { starVerdict, type StoreJudgement } from './verdict-mirror.js';
 import { nominalBackoffMs } from '../../util/backoff.js';
 import type { StarSnapshot } from './snapshot.js';
 
@@ -85,6 +85,8 @@ export interface StarQuery {
   constructView: boolean;
   /** Epoch milliseconds. */
   deadline: number;
+  /** The query's judgement of the store, shared with its holders lookup (`verdict-mirror.ts`); without it the verdict judges alone. */
+  judged?: StoreJudgement;
 }
 
 /** A query the snapshot may answer: its plan, the snapshot, the member, and the build and counter both stand at. */
@@ -106,7 +108,7 @@ export async function readyStar(q: StarQuery, timedAs: boolean): Promise<StarRea
   const decided = timed(timedAs, 'plan', () => starPlanOf(q.algebra, { members: q.members.length, constructView: q.constructView }));
   if ('refused' in decided) return { fallback: 'refused' };
   const member = q.members[0]!;
-  const verdict = await timed(timedAs, 'verdict', () => starVerdict(member.space, member.meta, q.deadline));
+  const verdict = await timed(timedAs, 'verdict', () => starVerdict(member.space, member.meta, q.deadline, q.judged));
   if (verdict.read !== 'index') {
     if (GONE.has(verdict.why)) snapshots.drop(member.space);
     return { fallback: 'index' };

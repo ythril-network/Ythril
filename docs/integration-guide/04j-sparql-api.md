@@ -155,6 +155,7 @@ never a short `200`.
 | `sparql.maxIndexRowsRead` | 4 000 000 | Statements one query may read from its spaces' triple indexes, every pattern together; by default 20 times `sparql.maxRecordsRead`, from 1 000 to 200 000 000. |
 | `sparql.memoryPerSpaceBytes` | 805 306 368 (768 MiB) | Reserved; no query reads it yet. From 1 MiB to 64 GiB. |
 | `sparql.memoryTotalBytes` | 1 073 741 824 (1 GiB) | Reserved; no query reads it yet. From 1 MiB to 64 GiB. |
+| `sparql.heldHoldersBytes` | 268 435 456 (256 MiB) | Bytes of memory the star path may spend on held source-address holders (the records that hold each address a query names, kept while the store takes no write to the space), over all spaces together; past it the least recently used are dropped and read again on the next ask. A changed value takes effect on reload. From 1 MiB to 64 GiB. |
 | `sparql.starPath` | `off` | Reserved; leave it `off`. One of `off`, `shadow`, `on`. |
 
 An answer is read while the records change: it is not a point-in-time snapshot, so a record written while the query runs may or may not be in it.

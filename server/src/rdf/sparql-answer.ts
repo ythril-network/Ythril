@@ -44,6 +44,7 @@ import { rdfMembers, type RdfMembers } from './rdf-members.js';
 import { beginPhase, timePhase, currentPhaseTimer } from '../http/phase-timer.js';
 import { ByteMeter, rowBytes } from './answer-size.js';
 import { readyStar, answerStar, shadowCompared, starPathMode, type StarReady } from './star/engine.js';
+import { storeJudgement, heldHoldersReader, type StoreJudgement } from './star/verdict-mirror.js';
 import type { StarAnswer } from './star/evaluate.js';
 import { fromRdfJs, type RdfJsLike } from './rdf-js-terms.js';
 import type { RdfFormat } from './serialize.js';
@@ -377,6 +378,7 @@ export async function answerSparql(input: SparqlQueryInput, p: PreparedSparql): 
   let result: SparqlResult | null = null;
   let onAbort: (() => void) | null = null;
   let canonical: Promise<SparqlAlgebra> | null = null;
+  let judged: StoreJudgement | null = null;
   const tooMany = (): SparqlAnswerRefusal => refuseRun(refusal(SPARQL_TOO_LARGE, SPARQL_TOO_MANY_RESULTS,
     `The answer holds more than ${p.bound} ${p.form === 'select' ? 'rows' : 'statements'} (sparql.maxResults, or the limit you sent), so none of it is answered: narrow the query or add LIMIT`));
   try {
@@ -385,11 +387,14 @@ export async function answerSparql(input: SparqlQueryInput, p: PreparedSparql): 
     // Q-961 S2: `sparql.starPath` (`star/engine.ts`). `off` asks nothing; `on` answers from a current snapshot when one may answer;
     // `shadow` answers from the engine below and compares the snapshot's answer after it.
     const mode = starPathMode();
+    // Q-961 S9a: with the path on or shadow, the query judges each member's store once (one oplog read), and its holders lookup and its
+    // verdict both read through that judgement; `off` reads the holders as before.
+    if (mode !== 'off') judged = storeJudgement();
     // A failure of the path's own verdict leaves the query to the engine (which meets the same store); only `on`'s deadline ends it here.
     // The path plans the algebra the engine runs: a source address a record holds is that record's address first (Q-967), one lookup for both.
     const star = mode === 'off' ? null
       : await canonicalOf(deadline)
-        .then(algebra => readyStar({ algebra, members: p.scope.members, constructView: input.construct !== undefined, deadline }, mode === 'on'))
+        .then(algebra => readyStar({ algebra, members: p.scope.members, constructView: input.construct !== undefined, deadline, ...(judged ? { judged } : {}) }, mode === 'on'))
         .catch((err: unknown) => { if (mode === 'on' && sparqlRefusalOf(err)) throw err; return null; });
     if (mode === 'on' && star !== null && !('fallback' in star)) {
       const fromStar = await answerFromStar(star, deadline, maxIndexRowsRead, maxResultBytes);
@@ -439,7 +444,7 @@ export async function answerSparql(input: SparqlQueryInput, p: PreparedSparql): 
 
   /** The query's algebra with the source addresses records hold replaced (Q-967), looked up once per query: the engine's and the star path's. */
   function canonicalOf(deadline: number): Promise<SparqlAlgebra> {
-    canonical ??= canonicalSourceAddresses(p.algebra, p.scope.members, { deadline });
+    canonical ??= canonicalSourceAddresses(p.algebra, p.scope.members, { deadline, ...(judged ? { holders: heldHoldersReader(judged) } : {}) });
     return canonical;
   }
 

@@ -29,7 +29,7 @@ process.env['CONFIG_PATH'] = CONFIG_PATH;
 process.env['DATA_ROOT'] = path.join(tmpDir, 'data');
 
 const GOOD = { timeoutMs: 20_000, maxRecordsRead: 50_000, maxResults: 500, maxResultBytes: 2_097_152, maxRecordsChanged: 200, maxIndexRowsRead: 600_000,
-  memoryPerSpaceBytes: 33_554_432, memoryTotalBytes: 134_217_728 };
+  memoryPerSpaceBytes: 33_554_432, memoryTotalBytes: 134_217_728, heldHoldersBytes: 16_777_216 };
 const base = { instanceId: 'sparql-limits-test', instanceLabel: 'test', tokens: [], networks: [], spaces: [{ id: 'general', label: 'General', folders: [] }] };
 const write = (sparql) => fs.writeFileSync(CONFIG_PATH, JSON.stringify({ ...base, ...(sparql === undefined ? {} : { sparql }) }, null, 2), { mode: 0o600 });
 
@@ -44,6 +44,8 @@ const BAD = {
   // Q-961: the memory one space's in-memory index copy, and all of them, may hold.
   memoryPerSpaceBytes: { zero: 0, 'below a mebibyte': 1_048_575, 'past 64 gibibytes': 68_719_476_737, fraction: 1_048_576.5, string: '268435456' },
   memoryTotalBytes: { zero: 0, 'below a mebibyte': 1_048_575, 'past 64 gibibytes': 68_719_476_737, fraction: 1_048_576.5, string: '1073741824' },
+  // Q-961 S9a: the memory the star door's held source-address holders may weigh, over all spaces.
+  heldHoldersBytes: { zero: 0, 'below a mebibyte': 1_048_575, 'past 64 gibibytes': 68_719_476_737, fraction: 1_048_576.5, string: '268435456' },
 };
 
 let loader, limits;
