@@ -9,7 +9,7 @@
  *
  * ## What it holds
  *
- * Each of `docs/integration-guide/03-auth-and-limits.md`, `10-mfa-and-conflicts.md` and `docs/userguide/04-settings.md` has a paragraph
+ * Each of `docs/integration-guide/03-auth-and-limits.md`, `10-mfa-and-conflicts.md` and `docs/userguide/04c-preferences-and-mfa.md` has a paragraph
  * about the lockout (one that says lock/locked/lockout or `MFA_LOCKED` and speaks of a code, MFA or the second factor) that
  * states the count (the failure maximum, as a digit or a word, beside "wrong" or "failed" or "incorrect") and the window (the window in
  * minutes, as a digit or a word, with "minute"). No lockout paragraph states a different count of wrong codes. The user guide no longer
@@ -29,7 +29,7 @@ import { readFileSync } from 'node:fs';
 const PAGES = [
   'docs/integration-guide/03-auth-and-limits.md',
   'docs/integration-guide/10-mfa-and-conflicts.md',
-  'docs/userguide/04-settings.md',
+  'docs/userguide/04c-preferences-and-mfa.md',
 ];
 const WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty', 'thirty'];
 const number = '(\\d+|' + WORDS.join('|') + ')';
@@ -64,6 +64,6 @@ describe('the lockout numbers in the docs are the constants', () => {
   }
 
   it('the user guide no longer says the entered code is cached so you are not asked again', () => {
-    assert.doesNotMatch(readFileSync('docs/userguide/04-settings.md', 'utf8'), /cached for 15 minutes so you are not asked again/i);
+    assert.doesNotMatch(readFileSync('docs/userguide/04c-preferences-and-mfa.md', 'utf8'), /cached for 15 minutes so you are not asked again/i);
   });
 });
