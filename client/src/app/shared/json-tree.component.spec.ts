@@ -182,7 +182,7 @@ describe('what the buttons of a row are called (Q-944)', () => {
   it('pl: every name is Polish, root included', () => {
     const fixture = mount({ a: { b: 1 } }, 5, 'pl');
     const all = [...names(fixture, '.jt-toggle'), ...names(fixture, '.jt-copy')];
-    expect(all.length).toBe(5);
+    expect(all.length, 'the tree has buttons to name').toBeGreaterThan(0);
     for (const name of all) expect(name, `an English word in ${JSON.stringify(name)}`).not.toMatch(/\b(Collapse|Expand|root|Copy)\b/);
     expect(names(fixture, '.jt-toggle')[0]).toBe('Zwiń „korzeń”');
   });

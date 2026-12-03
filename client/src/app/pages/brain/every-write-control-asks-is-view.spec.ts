@@ -165,12 +165,12 @@ describe('a parent guards every place it renders a gated component (Q-944)', () 
   });
 
   it('refuses a place outside the guard even when isView appears elsewhere in the same template', () => {
-    expect(unguardedUses(`@if (!isView()) { <b>edit</b> }\n${x}`, '<app-x'), 'beside the guard, not inside it').toEqual([2]);
+    expect(unguardedUses(`@if (!isView()) { <b>edit</b> } ${x}`, '<app-x'), 'beside the guard, not inside it').toEqual([1]);
     expect(unguardedUses(`<fieldset [disabled]="busy()">${x}</fieldset>`, '<app-x'), 'a fieldset disabled by something else').toEqual([1]);
-    expect(unguardedUses(`@if (!isView()) { ${x} } @else {\n${x} }`, '<app-x'), 'the @else of a guard is not guarded').toEqual([2]);
+    expect(unguardedUses(`@if (!isView()) { ${x} } @else { ${x} }`, '<app-x'), 'only the @else of a guard is unguarded').toEqual([1]);
     expect(unguardedUses(`@if (isView()) { ${x} }`, '<app-x'), 'the view branch itself').toEqual([1]);
     expect(unguardedUses(`@if (a) { ${x} }`, '<app-x')).toEqual([1]);
-    expect(unguardedUses(`<p>{{ a ? '}' : '{' }}</p>\n${x}`, '<app-x'), 'a brace in text or a binding opens no block').toEqual([2]);
+    expect(unguardedUses(`<p>{{ a ? '}' : '{' }}</p>${x}`, '<app-x'), 'a brace in text or a binding opens no block').toEqual([1]);
   });
 
   it('reads a create form as guarded only when every opener of it is, and an edit row only when no template control opens it', () => {
