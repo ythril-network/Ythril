@@ -966,9 +966,10 @@ export interface Config extends ConfigLimits {
    * frame it (`frame-ancestors 'self'`) and only same-origin `ythril:theme`
    * postMessages are honoured.
    *
-   * Listing an origin here grants that origin BOTH rights at once:
-   *  - it may embed Ythril in an iframe (added to CSP `frame-ancestors`), and
-   *  - it may push runtime theme tokens via `postMessage`.
+   * Listing an origin here grants that origin ALL THREE rights at once:
+   *  - it may embed Ythril in an iframe (added to CSP `frame-ancestors`),
+   *  - it may push runtime theme tokens via `postMessage` (`ythril:theme`), and
+   *  - it may set whether help explanations start open via `postMessage` (`ythril:help`).
    *
    * Entries must be exact, scheme-qualified origins with no path/query/fragment —
    * e.g. `https://portal.example.com`. `https:` is required (except http on

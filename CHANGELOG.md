@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Help:** Settings → Preferences → Help explanations decides whether the explanations behind the **?** buttons start open, per browser. A page Ythril is embedded in can open them with `?help=shown` or the `ythril:help` message, for readers who left the setting on Default; the reader's own choice wins.
 - **Operations:** `ythril_embed_jobs{lane,status}` and `ythril_embed_job_claim_age_seconds{lane}` show whether writes wait behind a reindex.
 - **Operations:** every answer carries `Server-Timing` per phase, one refused before routing (a body that is not JSON, one over the size limit) too; MCP tool results carry it in `_meta` under `ythril/server-timing`.
 - **Operations:** new metrics `ythril_cache_lookups_total{cache,result}` and `ythril_cache_entries{cache}` count the lookups and entries of the recall, SPARQL planning-count and RDF schema caches.
@@ -225,6 +226,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Embedding:** `?embedded=1` on a link that first lands on the sign-in page is kept through the sign-in, as the integration guide said; it was read only after the redirect had dropped it.
+- **Start-up:** the web app starts when the browser blocks site storage; reading the saved language threw before the first page.
 - **Data model:** an edge to a fact, chrono entry or file that exists no longer counts as dangling. The new `danglingByKind` splits the count by the kind of record that is gone, and the panel names that kind.
 - **Tokens:** a peer token whose handshake expired unfinished is revoked at start and at the peer's next handshake, as 5.6.1 said.
 - **Recall:** finds a record you just saved at once, without `waitForEmbedding`; a failed or empty recall stops its text search, which ends at `maxTimeMS`.
