@@ -42,7 +42,7 @@ process.env['CONFIG_PATH'] = path.join(tmpDir, 'config.json');
 
 const DECLARED = Object.freeze({ typeSchemas: { edge: { owns: { inverseOf: 'ownedBy' }, knows: { symmetric: true } } } });
 /** The same records in every space; `pets` declares, `bare` does not, `plain` holds rows of its own, `shift` changes its schema mid-test. */
-const SPACES = ['pets', 'bare', 'plain', 'shift'];
+const SPACES = ['pets', 'bare', 'plain', 'shift', 'flip'];
 
 const entity = (spaceId, _id) => ({ _id, spaceId, name: _id, type: 'thing', tags: [] });
 const edge = (spaceId, _id, from, label, to) => ({ _id, spaceId, from, to, label, tags: [], description: `${from} ${label} ${to}` });
@@ -79,6 +79,7 @@ describe('an inverse or symmetric label is read from both ends of the one stored
         { id: 'bare', label: 'Bare', folders: [] },
         { id: 'plain', label: 'Plain', folders: [] },
         { id: 'shift', label: 'Shift', folders: [] },
+        { id: 'flip', label: 'Flip', folders: [] },
       ],
     }, null, 2), { mode: 0o600 });
     mongo = await openTestMongo(SUITE, { query: '&monitorCommands=true' });
@@ -104,6 +105,12 @@ describe('an inverse or symmetric label is read from both ends of the one stored
     await mongo.col('plain_edges').insertMany([
       edge('plain', 'plain-x-ownedby', 'fluffy', 'ownedBy', 'bob'),
       edge('plain', 'plain-x-owns', 'carl', 'owns', 'fluffy'),
+    ]);
+    // `flip`: a chain stored under the inverse name (c1 to c4), and one declared row into c2 that only a re-resolution under the declaration would read.
+    await mongo.col('flip_entities').insertMany(['c1', 'c2', 'c3', 'c4', 'zz'].map(id => entity('flip', id)));
+    await mongo.col('flip_edges').insertMany([
+      edge('flip', 'flip-c12', 'c1', 'ownedBy', 'c2'), edge('flip', 'flip-c23', 'c2', 'ownedBy', 'c3'),
+      edge('flip', 'flip-c34', 'c3', 'ownedBy', 'c4'), edge('flip', 'flip-zz', 'zz', 'owns', 'c2'),
     ]);
     mongo.getMongo().on('commandStarted', (ev) => {
       if (!counting || ev.databaseName !== DB) return;
@@ -197,6 +204,35 @@ describe('an inverse or symmetric label is read from both ends of the one stored
     } finally {
       delete space.meta;
     }
+  });
+
+  it('a walk resolves its labels once, before the hop loop: a schema that changes between hops does not change the walk\'s clauses (C1)', async () => {
+    const narrowing = { edgeLabels: ['ownedBy'], direction: 'outbound' };
+    const space = lookup.findSpace('flip');
+    let reads = 0;
+    // The schema is replaced after the first hop's read: a walk that resolves again per hop reads `zz owns c2` into the second.
+    const flipping = { ...seedWalk.perSeedReads, edgesTouching: async (...args) => {
+      const edges = await seedWalk.perSeedReads.edgesTouching(...args);
+      if (++reads === 1) space.meta = structuredClone(DECLARED);
+      return edges;
+    } };
+    try {
+      const walked = await seedWalk.traverseFromSeeds('flip', ['c1'], 3, 10, narrowing, undefined, flipping);
+      assert.ok(reads >= 3, `the walk made ${reads} edge read(s) over three hops`);
+      assert.deepEqual(walked.neighbours.map(n => n._id).sort(), ['c2', 'c3', 'c4'], 'a hop read a clause its walk did not start with');
+    } finally {
+      delete space.meta;
+    }
+  });
+
+  it('a recall with several seeds resolves the narrowing once per space, not once per seed (B2)', async () => {
+    assert.equal(typeof frontier._resolutionsMade, 'function', 'frontier-query exposes no resolution counter');
+    const rowGraphs = await import('../../server/dist/brain/row-graphs.js');
+    const seeds = ['mia', 'fluffy', 'rex', 'tom', 'ann'].map(_id => ({ _id, spaceId: 'pets' }));
+    const walker = rowGraphs.rowGraphWalker({ memberIds: ['pets'], maxDepth: 2, narrowing: { edgeLabels: ['owns'], direction: 'both' }, deadline: () => 60_000, seeds });
+    const before = frontier._resolutionsMade();
+    for (const [i, seed] of seeds.entries()) await walker(seed, i === 0);
+    assert.equal(frontier._resolutionsMade() - before, 1, 'the narrowing was resolved again for a seed of the same space');
   });
 
   it('a walk sends the same commands with and without declarations: no extra round trip per hop, no read for a flag', async () => {

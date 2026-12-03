@@ -1,0 +1,68 @@
+/**
+ * A SPARQL Update reads a relationship under any of its spellings as the one stored edge (D-75, bundle-274 pre-ship finding R5).
+ *
+ * ## The rule
+ *
+ * `owns` declares `inverseOf: 'ownedBy'` and `marriedTo` is symmetric, so the statements `<Fluffy> ownedBy <Mia>` and `<Mia> owns <Fluffy>` state
+ * ONE relationship, and so do `<Bob> marriedTo <Mia>` and `<Mia> marriedTo <Bob>`. The stored edge was found by the statement's own spelling, so
+ * a statement in the other spelling met no stored edge: removing it was a silent no-op beside the same removal in the declared spelling, which is
+ * refused with `edge-ends-change` (an edge's asserted triple is never removed by its statement: the edge is deleted by deleting its record).
+ *
+ * ## What holds
+ *
+ * `DELETE DATA` of the inverse-name statement and of the reversed symmetric statement is answered as the declared statement is (422
+ * `sparql_update_refused`, reason `edge-ends-change`), and the stored edge stays. The declared statement is the pinned control.
+ *
+ * The RDF import's half is `one-relationship-is-one-stored-edge-over-rdf-import-db.test.js` (two harnesses cannot share a process).
+ *
+ * Seen red at 00eb5afa4: see the commit message of the test commit.
+ *
+ * Run: a Mongo the harness accepts, npm run build:server, then
+ *      node --test testing/standalone/one-relationship-is-one-stored-edge-over-sparql-update-db.test.js
+ */
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mongoSkipReason } from './_mongo-harness.mjs';
+import { openSparqlDoors, rdfMeta, baseOf } from './_sparql-doors.mjs';
+
+const skip = await mongoSkipReason();
+const SP = 'orsparql';
+const STAMP = '2026-03-04T05:06:07.000Z';
+const SCHEMAS = { entity: { person: {}, pet: {} }, edge: { owns: { inverseOf: 'ownedBy' }, marriedTo: { symmetric: true } } };
+const at = (kind, id) => `${baseOf(SP)}${kind}/${id}`;
+const vocab = (rest) => `${baseOf(SP)}vocab/${rest}`;
+const entity = (id, name, type) => ({ _id: id, spaceId: SP, name, type, properties: {}, seq: 1, createdAt: STAMP, updatedAt: STAMP });
+const edgeDoc = (id, from, to, label) => ({ _id: id, spaceId: SP, from, to, label, seq: 1, createdAt: STAMP, updatedAt: STAMP });
+
+describe('a SPARQL Update meets a stored edge under every spelling of its relationship (R5)', { skip }, () => {
+  let d, key;
+  before(async () => {
+    d = await openSparqlDoors({ suite: 'or-sparql', spaces: [{ id: SP, meta: rdfMeta(SP, { typeSchemas: SCHEMAS }) }] });
+    await (await import('../../server/dist/brain/links-conversion.js')).convertAndMarkSpaces([{ id: SP }]);
+    key = (await d.mint('or-sparql-admin', {}, { admin: true })).key;
+  });
+  after(async () => { await d?.close(); });
+
+  const seed = async () => {
+    await d.col(d.spaceCollection(SP, 'entities')).deleteMany({});
+    await d.col(d.spaceCollection(SP, 'edges')).deleteMany({});
+    await d.seed(SP, 'entity', [entity('mia', 'Mia', 'person'), entity('fluffy', 'Fluffy', 'pet'), entity('bob', 'Bob', 'person')]);
+    await d.seed(SP, 'edge', [edgeDoc('k-owns', 'mia', 'fluffy', 'owns'), edgeDoc('k-wed', 'mia', 'bob', 'marriedTo')]);
+  };
+  const remove = (s, label, o) => d.sparqlUpdate('rest', key, SP, `DELETE DATA { <${at('entity', s)}> <${vocab(`edge/${label}`)}> <${at('entity', o)}> }`);
+
+  for (const [name, subject, label, object] of [
+    ['the declared statement (the pinned control)', 'mia', 'owns', 'fluffy'],
+    ['the inverse-name statement', 'fluffy', 'ownedBy', 'mia'],
+    ['the reversed symmetric statement', 'bob', 'marriedTo', 'mia'],
+  ]) {
+    it(`DELETE DATA of ${name} is refused as an edge's asserted triple, and the edge stays`, async () => {
+      await seed();
+      const a = await remove(subject, label, object);
+      assert.equal(a.status, 422, `${a.door} ${a.status} ${a.code} ${(a.text ?? '').slice(0, 300)}`);
+      assert.equal(a.code, 'sparql_update_refused');
+      assert.ok((a.body?.reasons ?? []).some(r => r.code === 'edge-ends-change'), `no reason names the edge: ${(a.text ?? '').slice(0, 300)}`);
+      assert.equal(await d.col(d.spaceCollection(SP, 'edges')).countDocuments({}), 2, 'an edge was removed');
+    });
+  }
+});

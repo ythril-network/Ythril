@@ -83,9 +83,9 @@ const SITES = {
   'server/src/brain/write-plan/read-set.ts:<module>': { word: 'stored-form', why: 'the key of a loaded or planned row (tripletKey) and the exact-triplet clause of a want the planner normalised' },
   'server/src/brain/functional-subject.ts:identityOf': { word: 'stored-form', why: 'the identity of a loaded row, for the functional count' },
   'server/src/brain/link-id.ts:<module>': { word: 'stored-form', why: 'the id derivation of links, beside the edge one; never a write of an edge' },
-  'server/src/brain/merge.ts:detectDuplicateEdges': { word: 'stored-form', why: 'ids of stored rows a merge would collide' },
-  'server/src/brain/relink-references.ts:relinkEdgesOfRecord': { word: 'stored-form', why: 'a merge relink re-keys stored rows onto a new end; their label is the stored one' },
-  'server/src/brain/relink-references.ts:storedEdgeIdentities': { word: 'stored-form', why: 'ids of stored rows' },
+  'server/src/brain/merge.ts:detectDuplicateEdges': { word: 'normalises-here', why: 'a relinked edge collides with the survivor\'s under any spelling of its relationship (spellingsOf)' },
+  'server/src/brain/relink-references.ts:relinkEdgesOfRecord': { word: 'normalises-here', why: 'a relinked edge is a duplicate when the survivor holds its relationship under any spelling (spellingsOf); the rest are re-keyed as stored' },
+  'server/src/brain/relink-references.ts:storedEdgeIdentities': { word: 'normalises-here', why: 'reads the rows of every spelling of each identity a relink produces (spellingsOf)' },
   'server/src/brain/forks.ts:resolveOrphan': { word: 'stored-form', why: 'an orphan fork edge kept under its own stored identity' },
   'server/src/db/rekey-memory-kind-to-fact.ts:rekeyMemoryKindToFact': { word: 'stored-form', why: 'boot migration of stored rows' },
   'server/src/sync/upsert-plan.ts:uniqueKey': { word: 'stored-form', why: 'a sync arrival is stored as the peer sent it (my instance is my data)' },
@@ -173,6 +173,26 @@ describe('every edge identity site says whether it normalises', () => {
     const silent = Object.entries(SITES).filter(([, v]) => v.word === 'normalises-here')
       .filter(([k]) => { const b = INDEX.bodies.get(k); return !b || !callsTheDeclaredForm(INDEX, b.file, b.body); }).map(([k]) => k);
     assert.deepEqual(silent, [], 'these claim to normalise and call nothing of edge-declared-form.ts');
+  });
+});
+
+/**
+ * The finders of a stored edge by a triplet that are not the planner (pre-ship R1 to R5, A1): each asks THE one function that names the triplets a
+ * relationship is stored under (`spellingsOf`, which `tripletsToRead` is made of), so a relationship stored under the inverse name, or as the
+ * symmetric reverse, is the edge found, whichever door looks. A finder not listed here is found by `every edge identity site is claimed`.
+ */
+const FINDERS = [
+  'server/src/brain/edges.ts:updateEdgeById', 'server/src/brain/merge.ts:detectDuplicateEdges', 'server/src/brain/relink-references.ts:storedEdgeIdentities',
+  'server/src/rdf/import-plan.ts:convergesBefore', 'server/src/rdf/sparql-update-plan.ts:storedNamed', 'server/src/brain/write-plan/guarded-relabel.ts:writeRelabel',
+];
+describe('every finder of a stored edge asks for every spelling of its relationship', () => {
+  it('each calls spellingsOf, tripletsToRead or convergedEdge of edge-declared-form.ts', () => {
+    const asks = new Set(['spellingsOf', 'tripletsToRead', 'convergedEdge', 'findSpelledEdge']);
+    const silent = FINDERS.filter(k => {
+      const b = INDEX.bodies.get(k);
+      return !b || ![...callsIn(b.body, { closures: true })].some(n => asks.has(n) && INDEX.resolve(b.file, n) !== undefined);
+    });
+    assert.deepEqual(silent, [], 'these find a stored edge by one spelling of its triplet (or are not found)');
   });
 });
 
