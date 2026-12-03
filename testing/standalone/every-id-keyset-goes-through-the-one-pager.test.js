@@ -53,7 +53,7 @@ const EXEMPT = {
   'server/src/sync/positions-owed.ts:chunksBySeq': 'the `_id` is the TIE under another primary key (a row\'s version, `seq`): the carry reads rows in `(seq, _id)` order through `tieThenRange`, and `_id` only breaks a tie inside one version',
   // Q-945: a count of the rows a run has not passed, never a page.
   'server/src/spaces/schema-convert-run.ts:schemaConvertLeftSpec': 'it selects the rows after a conversion run\'s stored cursor for the status to COUNT (one `countDocuments` with a bound), so it reads no page, holds no sort or limit and continues nothing; the cursor is the one the run\'s own pages through `idKeysetPage` left',
-  'server/src/spaces/space-act-runner.ts:deleteInBatches':'it re-reads from the start until the filter matches nothing, deleting each batch it read, so it has no cursor: a batch whose delete was ended is read again rather than passed',
+  'server/src/spaces/space-act-runner.ts:deleteInBatches': 'it re-reads from the start until the filter matches nothing, deleting each batch it read, so it has no cursor: a batch whose delete was ended is read again rather than passed',
 };
 
 /** Fewer `scripts/` files than this and the listing, not the code, is broken. */
