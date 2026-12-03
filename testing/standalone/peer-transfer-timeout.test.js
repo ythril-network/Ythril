@@ -27,7 +27,7 @@ import { readFileSync } from 'node:fs';
 let PEER_TIMEOUT_MS, PEER_TRANSFER_TIMEOUT_MS;
 
 before(async () => {
-  ({ PEER_TIMEOUT_MS, PEER_TRANSFER_TIMEOUT_MS } = await import('../../server/dist/sync/peer-fetch.js'));
+  ({ PEER_TIMEOUT_MS, PEER_TRANSFER_TIMEOUT_MS } = await import('../../server/dist/sync/peer-timeouts.js'));
 });
 
 // File sync moved out of the engine into its own module (Q-68); the whole-file calls live there.

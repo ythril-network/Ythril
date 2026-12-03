@@ -22,6 +22,7 @@ import { applyDecidedOwnMetaEdit, storeNetworkLayer } from '../spaces/effective-
 import { carriedLocalId } from './space-map.js';
 import { buildBraintreeAncestors } from '../util/braintree.js';
 import { sendNotice } from '../networks/notify-members.js';
+import { MEMBER_REMOVED_TIMEOUT_MS } from './peer-timeouts.js';
 import { actsLocallyOn } from '../networks/network-role.js';
 import { pubsubDecider, roundKindNeverOpenedOn } from '../networks/round-decider.js';
 import { parseMetaRound, type MetaRoundParse, type MetaRoundProposal } from './meta-round-merge.js';
@@ -715,6 +716,3 @@ export function sendMemberRemovedNotify(
     })
     .catch(err => log.warn(`member_removed notify to ${peerText(subjectInstanceId)}: ${peerText(err)}`));
 }
-
-/** How long the ejected member is given to take the notice: it is told once and never again, so longer than a wake-up. */
-const MEMBER_REMOVED_TIMEOUT_MS = 10_000;

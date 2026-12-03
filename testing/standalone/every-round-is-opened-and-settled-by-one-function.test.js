@@ -168,7 +168,9 @@ describe('a round that may pass at open is told to the members from ONE table (d
   it('the module exists, names its timeout, and every event it says wakes a receiver is in the receiver\'s sync trigger — and no other', () => {
     assert.ok(fs.existsSync(MODULE), `${MODULE} does not exist: the three copies of "tell the members to pull" are still three`);
     const src = blanked.get(MODULE) ?? '';
-    assert.match(src, /export\s+const\s+NOTIFY_SEND_TIMEOUT_MS\s*=\s*5_?000\b/);
+    // The budget is a named export of the peer budgets module (Q-318), and this module sends with it.
+    assert.match(src, /timeoutMs:\s*number\s*=\s*NOTIFY_SEND_TIMEOUT_MS\b/);
+    assert.match(blanked.get('server/src/sync/peer-timeouts.ts') ?? '', /export\s+const\s+NOTIFY_SEND_TIMEOUT_MS\s*=\s*5_?000\b/);
     const rows = [...src.matchAll(/event:\s*'(\w+)'[^}]*?wakes:\s*(true|false)/g)].map(m => ({ event: m[1], wakes: m[2] === 'true' }));
     assert.ok(rows.length >= 4, `only ${rows.length} event row(s) found in the table: the four events the design lists are the floor`);
     const receiver = blanked.get('server/src/api/notify.ts');

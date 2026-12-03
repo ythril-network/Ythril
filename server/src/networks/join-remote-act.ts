@@ -28,6 +28,7 @@ import { log, peerText, refusalOfParse, NAME_QUOTED } from '../util/log.js';
 import type { NetworkConfig, NetworkMember } from '../config/types.js';
 import { mergePeerRoster } from './member-introductions.js';
 import { peerSafeFetch } from '../sync/peer-fetch.js';
+import { INVITE_REDEEM_TIMEOUT_MS, JOIN_HANDSHAKE_TIMEOUT_MS } from '../sync/peer-timeouts.js';
 import { BCRYPT_ROUNDS, SSRF_SAFE_URL } from '../api/networks/_shared.js';
 import type { NetworkActResult } from './network-acts.js';
 import { isDirectionalNetwork, widenPeerTokensOf } from './network-spaces.js';
@@ -143,7 +144,7 @@ export async function joinRemoteAct(caller: Caller, input: unknown): Promise<Net
         instanceUrl: myUrl,
         rsaPublicKeyPem: bPubKeyPem,
       }),
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(JOIN_HANDSHAKE_TIMEOUT_MS),
     });
   } catch (err) {
     log.warn(`join-remote: could not reach ${peerText(inviteUrl)}: ${peerText(err)}`);
@@ -272,7 +273,7 @@ export async function joinRemoteAct(caller: Caller, input: unknown): Promise<Net
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ handshakeId, encryptedTokenForA }),
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(JOIN_HANDSHAKE_TIMEOUT_MS),
     });
   } catch (err) {
     await revokeToken(tokenForARecord.id);
@@ -435,7 +436,7 @@ export async function joinByInviteKeyAct(caller: Caller, input: unknown): Promis
   try {
     r = await peerSafeFetch(redeemUrl, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ inviteKey }), signal: AbortSignal.timeout(30_000),
+      body: JSON.stringify({ inviteKey }), signal: AbortSignal.timeout(INVITE_REDEEM_TIMEOUT_MS),
     });
   } catch (err) {
     log.warn(`join-by-key: could not reach ${peerText(redeemUrl)}: ${peerText(err)}`);

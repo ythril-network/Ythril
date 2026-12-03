@@ -8,7 +8,7 @@
 import type { Config, SpaceActEntry, SpaceActKind, SpaceActRound, SpaceActSet, SpaceActState, SpaceConfig } from '../config/types.js';
 import type { BrainCollection } from '../config/types-knowledge.js';
 import { housekeepingOpMs } from '../db/write-bound.js';
-import { PEER_TRANSFER_TIMEOUT_MS } from '../sync/peer-fetch.js';
+import { PEER_TRANSFER_TIMEOUT_MS } from '../sync/peer-timeouts.js';
 import { SPACE_ACT_COMPLETED_OPERATION } from '../networks/round-audit.js';
 
 /** What a caller asks the runner to do. */

@@ -21,10 +21,8 @@
 import { getConfig, getSecrets } from '../config/loader.js';
 import type { VoteRoundType } from '../config/types.js';
 import { peerSafeFetch } from '../sync/peer-fetch.js';
+import { NOTIFY_SEND_TIMEOUT_MS } from '../sync/peer-timeouts.js';
 import { log, peerText } from '../util/log.js';
-
-/** How long one notice may take: a wake-up is not worth waiting longer for, and `peerSafeFetch`'s own default is a transfer's. */
-export const NOTIFY_SEND_TIMEOUT_MS = 5_000;
 
 /**
  * Every notice this instance sends a member, and whether the receiver runs a sync cycle on it. The receiver's trigger set
