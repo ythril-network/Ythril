@@ -68,6 +68,9 @@ const LOCAL_VALUES = {
   // Q-439: an edge's write guard. Its value is the record's own subject key, filled in per record by `localFor`: the
   // arrival carries it only while it names the stored edge's from and label, so a made-up value is rightly dropped.
   _functionalGuard: 'per-record',
+  // Bundle-274 (the symmetric pair): the other write guard, the key of the edge's unordered pair of ends, kinds and label, filled in per record by
+  // `localFor`: the arrival carries it only while the ends, their kinds and the label are the stored ones.
+  _symmetricGuard: 'per-record',
   // Bundle-81: where THIS instance stored the stored copy (a position in the clock band, microseconds, and the version it was taken for) and
   // that it wrote that copy itself. An arrival is neither carried nor dropped like the rest: it LANDS, so the replacing copy takes a fresh
   // position for ITS version and is not written here (`LANDED`, below).
@@ -87,16 +90,17 @@ const LOCAL_VALUES = {
 };
 
 /**
- * The local-only fields to seed on one stored record. The write guard exists only on an edge and only as the key of that
- * edge's own `(from, label)`, the one value an arrival that keeps both carries; on any other kind it is left out.
+ * The local-only fields to seed on one stored record. A write guard exists only on an edge and only as the key of that edge's own
+ * subject (`_functionalGuard`: `(from, label)`; `_symmetricGuard`: the pair of ends, their kinds and the label), the one value an arrival
+ * that keeps those carries; on any other kind it is left out.
  */
 function localFor(doc) {
   const out = {};
   for (const f of LOCAL_ONLY) {
-    if (f !== '_functionalGuard') { out[f] = LOCAL_VALUES[f]; continue; }
-    if (typeof doc.from === 'string' && typeof doc.label === 'string') {
-      out[f] = `${doc.from.length}:${doc.from}${doc.label.length}:${doc.label}`;
-    }
+    if (f !== '_functionalGuard' && f !== '_symmetricGuard') { out[f] = LOCAL_VALUES[f]; continue; }
+    if (typeof doc.from !== 'string' || typeof doc.label !== 'string') continue;
+    if (f === '_functionalGuard') out[f] = `${doc.from.length}:${doc.from}${doc.label.length}:${doc.label}`;
+    else if (typeof doc.to === 'string') out[f] = symmetricPairKey(doc);
   }
   return out;
 }
@@ -121,7 +125,7 @@ const DELIVERER = 'push-door-peer';
 /** The families a push REPLACES (file metadata merges with `$set` and keeps its own fields by construction). */
 const REPLACED = Object.entries(FAMILIES).filter(([k]) => k !== 'filemeta').map(([key, f]) => ({ key, ...f }));
 
-let door, LOCAL_ONLY;
+let door, LOCAL_ONLY, symmetricPairKey;
 
 describe('a push keeps the receiver\'s own fields, space id and retention', { skip }, () => {
   before(async () => {
@@ -140,6 +144,7 @@ describe('a push keeps the receiver\'s own fields, space id and retention', { sk
         spaceMap: { [ALIAS_REMOTE]: ALIAS_LOCAL }, members: [], votingDeadlineHours: 24 }],
     });
     derivedLink = await derivedLinkBuilder();
+    ({ symmetricPairKey } = await import('../../server/dist/brain/symmetric-pair.js'));
     const localOnly = await import('../../server/dist/sync/local-only-fields.js');
     LOCAL_ONLY = localOnly.LOCAL_ONLY_FIELDS;
     LANDED = localOnly.isLandingStamped;

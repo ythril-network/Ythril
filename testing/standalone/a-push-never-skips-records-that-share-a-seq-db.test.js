@@ -47,7 +47,7 @@ const S = 'tiepush';
 const PUSH_BATCH = 200;
 const families = await replicatedFixtureFamilies();
 
-let door, LOCAL_ONLY_FIELDS, ME;
+let door, LOCAL_ONLY_FIELDS, WRITE_GUARD_FIELDS, ME;
 
 /** A value for each local-only field, so a record carries every one of them as a stored record does. */
 const LOCAL_VALUE = {
@@ -62,6 +62,8 @@ const LOCAL_VALUE = {
   retiredBy: 'bytes-lost',
   // Q-439: an edge's write guard - this instance's lock on a functional subject, never sent.
   _functionalGuard: '4:from5:label',
+  // Bundle-274: the symmetric pair's write guard - the same lock on a pair of ends, never sent.
+  _symmetricGuard: 'pair-key',
   // bundle-81: where this instance stored the record and whether it wrote it — its own, never sent.
   pos: 1_700_000_000_000_000, posAtSeq: 1, writtenHere: true,
   // Q-624 (design rev 4 section 9a): a decision owed here, the fifth local-only class: who resolved this fork elsewhere behind a tombstone this
@@ -75,8 +77,8 @@ const LOCAL_VALUE = {
 async function seedLocal(family, docs) {
   // A write guard is unique per edge (its index refuses two edges holding one), so a run seeded with one fixture value
   // gets it suffixed with each record's id; it is still seeded on every record, which is what the wire check needs.
-  await door.mongo.col(`${S}_${family.collection}`).insertMany(docs.map(d => (
-    typeof d._functionalGuard === 'string' ? { ...d, _functionalGuard: `${d._functionalGuard}:${d._id}` } : { ...d })));
+  const suffixed = (d) => Object.fromEntries(Object.entries(d).map(([k, v]) => [k, WRITE_GUARD_FIELDS.has(k) && typeof v === 'string' ? `${v}:${d._id}` : v]));
+  await door.mongo.col(`${S}_${family.collection}`).insertMany(docs.map(suffixed));
   await door.raiseVersionTo(S, docs.reduce((m, d) => Math.max(m, d.seq), 0));
 }
 
@@ -89,7 +91,7 @@ const watermark = () => readMark(door, 'pushed', S) ?? 0;
 describe('a push never skips a record that shares its seq', { skip }, () => {
   before(async () => {
     door = await openPullDoor({ suite: 'tiepush', spaces: [S], direction: 'push' });
-    ({ LOCAL_ONLY_FIELDS } = await import('../../server/dist/sync/local-only-fields.js'));
+    ({ LOCAL_ONLY_FIELDS, WRITE_GUARD_FIELDS } = await import('../../server/dist/sync/local-only-fields.js'));
     deriveLinkIds(families, (await import('../../server/dist/brain/link-id.js')).linkIdFor);   // the planner refuses any other link id (Q-222)
     ME = { instanceId: door.instanceId, instanceLabel: 'Receiver' };
   });

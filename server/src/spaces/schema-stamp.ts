@@ -33,7 +33,8 @@
  * Imports `getConfig` and the two ref resolvers in one direction: `schema-validation.ts` imports nothing from here, so `getSpaceMeta` is untouched
  * and no import cycle forms.
  */
-import { schemaFingerprintTextOf, SCHEMA_FINGERPRINT_FIELD, isSchemaFingerprint } from '@ythril-network/schema/internal';
+import { schemaFingerprintTextOf, SCHEMA_FINGERPRINT_FIELD, isSchemaFingerprint, type LabelReadings } from '@ythril-network/schema/internal';
+import { labelReadingsFor } from './schema-closure-memo.js';
 import type { KnowledgeType, SpaceMeta, TypeSchema } from '../config/types.js';
 import {
   convertedKeyOf, convertedOp, convertedOpOfUpdated, foldConvertedOp, foldConvertedIfMoved, type StampedMeta, type ConvertedOp, type LandedEra,
@@ -156,6 +157,17 @@ export function readMetaForWrite(spaceId: string, planned?: object): MetaForWrit
   const write: MetaForWrite = { meta: stored ? resolveMetaRefs(stored) : undefined, stamp: stampOf(stored) };
   spaceOfWrite.set(write, spaceId);
   return write;
+}
+
+/**
+ * How the schema of `spaceId` reads its edge labels (an inverse name, a symmetric label) now, for a caller that only RESOLVES spellings and judges
+ * nothing against the schema. An UNSTAMP writer (`brain/relink-references.ts`) removes the stamp and validates nothing, so it must not hold the pair
+ * {@link readMetaForWrite} hands a writer (`every-record-writer-stamps-unstamps-or-keeps-the-schema-fingerprint` reads a held pair as a writer that
+ * validates and forgets to stamp); the one question it has of the schema is how a label is spelled, and this answers it. The readings are
+ * memoised per schema version (`labelReadingsFor`); neither half of the pair read here is kept.
+ */
+export function labelReadingsOfSpace(spaceId: string): LabelReadings {
+  return labelReadingsFor(readMetaForWrite(spaceId));
 }
 
 /** The pairs {@link planMetaFor} made, each with the space it was proposed for: a pair of no known provenance is refused by its users. */
