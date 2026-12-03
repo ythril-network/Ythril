@@ -71,12 +71,28 @@ export function formElements(t: ComponentTemplate): TemplateElement[] {
   return [...t.text.matchAll(tag)].map(m => ({ name: m[1]!, attrs: m[2]!, line: t.startLine + lineAt(t.text, m.index!) - 1 }));
 }
 
-/** A button of a template: a `<button>`, or any element with `role="button"`, with its content up to its own closing tag. */
+/**
+ * Every opening tag of a template, whatever its name. For a rule about an attribute that any element can carry (an event binding), where
+ * `buttonElements` would see only the buttons.
+ */
+export function allElements(t: ComponentTemplate): TemplateElement[] {
+  const tag = /<([a-z][a-z0-9]*(?:-[a-z0-9]+)*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
+  return [...t.text.matchAll(tag)].map(m => ({ name: m[1]!, attrs: m[2]!, line: t.startLine + lineAt(t.text, m.index!) - 1 }));
+}
+
+/** The element says it is a button: `role="button"`, or the same bound as a literal (`[attr.role]="'button'"`). */
+function hasButtonRole(attrs: string): boolean {
+  return /(^|\s)(?:role\s*=\s*(?:"button"|'button')|\[(?:attr\.)?role\]\s*=\s*(?:"\s*'button'\s*"|'\s*"button"\s*'))/.test(attrs);
+}
+
+/** A button of a template: a `<button>`, or any element with `role="button"` (also bound as `[attr.role]="'button'"`), with its content up to its own closing tag. */
 export interface TemplateButton extends TemplateElement {
   /** The markup between the opening tag and its matching closing tag (empty for a self-closing element). */
   body: string;
   /** The `@for` block the button sits in, if any (the innermost one's header, e.g. `@for (t of tags; track t)`). */
   inFor: string | null;
+  /** Every `@for` header around the button, the innermost first (a name may read an outer loop's item). */
+  forHeaders: string[];
 }
 
 /** The index ranges of every `@for (...) { ... }` body of a template, with its header. Braces are counted; quoted `{` in a binding pairs up. */
@@ -110,7 +126,7 @@ export function buttonElements(t: ComponentTemplate): TemplateButton[] {
   for (const m of t.text.matchAll(open)) {
     const [, name = '', openAttrs = ''] = m;
     let attrs = openAttrs;
-    if (name !== 'button' && !/(^|\s)role\s*=\s*["']button["']/.test(attrs)) continue;
+    if (name !== 'button' && !hasButtonRole(attrs)) continue;
     const selfClosing = attrs.trimEnd().endsWith('/');
     if (selfClosing) attrs = attrs.trimEnd().slice(0, -1);
     const start = m.index! + m[0].length;
@@ -126,8 +142,8 @@ export function buttonElements(t: ComponentTemplate): TemplateButton[] {
       }
       body = t.text.slice(start, end);
     }
-    const around = fors.filter(f => f.from < m.index! && m.index! < f.to).sort((a, b) => b.from - a.from)[0];
-    out.push({ name, attrs, body, line: t.startLine + lineAt(t.text, m.index!) - 1, inFor: around?.header ?? null });
+    const around = fors.filter(f => f.from < m.index! && m.index! < f.to).sort((a, b) => b.from - a.from);
+    out.push({ name, attrs, body, line: t.startLine + lineAt(t.text, m.index!) - 1, inFor: around[0]?.header ?? null, forHeaders: around.map(f => f.header) });
   }
   return out;
 }
