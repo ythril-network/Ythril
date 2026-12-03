@@ -66,6 +66,9 @@ Facts are the core knowledge unit — plain-language statements you want to reme
 
 Click **Save**. The fact is indexed immediately and available for search.
 
+The dialog has no expiry field. A fact's own expiry is set through the API on the write (`ttlDays`); without one,
+the type's and the space's retention windows apply (see [Space settings](04-settings.md#space-settings)).
+
 **Searching:** The top search bar is **Semantic** (meaning-based) — type and it returns a ranked, non-paginated set. Plain-text (substring) search is in the column headers: use the **freetext box under the Fact column** (see Filtering). Clearing the top bar restores the normal paginated list.
 
 **Filtering:** Each column that can be filtered has its control docked directly under the column header — a **freetext box** under the main text column (Name / Relation / Fact) that matches a substring of the row's text, a type/kind dropdown under the **Type**/**Kind** column, and a tag box under the **Tags** column. Clicking a tag or entity badge on a row still fills the matching filter (the active entity filter shows as a chip above the table, with **×** to clear). Filtering happens on the server across the whole list, and clears back to everything when you empty the control.
