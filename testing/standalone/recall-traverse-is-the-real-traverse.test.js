@@ -54,10 +54,17 @@ describe('ONE query builder, so the two traversals cannot drift again', () => {
   });
 
   it('it honours direction and edge labels', () => {
+    /*
+     * Two halves since Q-766: `resolveNarrowing` turns the asked labels and direction into clauses (an inverse name or a symmetric label
+     * reads the other side too), and `frontierEdgeQuery` writes those clauses as the predicate. The direction is the resolver's; the label
+     * filter is the builder's. A builder that still read `direction` itself would be reading the ask literally again.
+     */
+    const resolver = bodyOf(EDGES, 'resolveNarrowing');
+    assert.match(resolver, /'outbound'/, 'no outbound branch');
+    assert.match(resolver, /'inbound'/, 'no inbound branch');
     const body = bodyOf(EDGES, 'frontierEdgeQuery');
-    assert.match(body, /'outbound'/, 'no outbound branch');
-    assert.match(body, /'inbound'/, 'no inbound branch');
     assert.match(body, /label: \{ \$in:/, 'no label filter — this is the half recall was missing');
+    assert.doesNotMatch(body, /direction/, 'the builder reads the asked direction itself rather than the resolved clauses');
   });
 
   it('NEITHER traversal builds its own frontier predicate any more', () => {
@@ -75,6 +82,26 @@ describe('ONE query builder, so the two traversals cannot drift again', () => {
     const inlineOr = [...withoutBuilder.matchAll(/\$or:\s*\[\s*\{\s*from:\s*\{\s*\$in:/g)];
     assert.equal(inlineOr.length, 0,
       `${inlineOr.length} frontier predicate(s) built outside the shared builder — that is the split returning`);
+  });
+
+  it('ONE neighbour rule: the end not on the frontier, chosen in `neighbourOf` and nowhere else (Q-766)', () => {
+    /*
+     * With an inverse name or a symmetric label, an outbound walk reads edges whose `to` is on the frontier, so "outbound means `edge.to`"
+     * picks the frontier node itself. The rule that holds for every resolved read is direction-free: the neighbour is the end not on the
+     * frontier. Both walks wrote their own copy of a neighbour choice (`traverse-graph.ts` by direction, `recall-seed-traversal.ts` by
+     * frontier membership); a copy left outside `neighbourOf` is the drift this file exists to stop.
+     */
+    const rule = bodyOf(EDGES, 'neighbourOf');
+    assert.match(rule, /\.has\(edge\.from\)/, '`neighbourOf` does not decide by which end is on the frontier');
+    const ruleAt = EDGES.indexOf(rule);
+    const outside = EDGES.slice(0, ruleAt) + EDGES.slice(ruleAt + rule.length);
+    const choices = [...outside.matchAll(/\?\s*edge\.(?:to|from)\s*:\s*edge\.(?:to|from)\b/g)].map(m => m[0]);
+    assert.deepEqual(choices, [], 'a neighbour is chosen between edge.from and edge.to outside `neighbourOf`');
+    const byDirection = [...outside.matchAll(/\b\w+\s*=\s*edge\.(?:to|from)\s*;/g)].map(m => m[0]);
+    assert.deepEqual(byDirection, [], 'a neighbour is taken from one end of the edge by direction, outside `neighbourOf`');
+    for (const walk of ['traverseGraph', 'traverseFromSeeds']) {
+      assert.match(bodyOf(EDGES, walk), /neighbourOf\(/, `${walk} does not choose its neighbours through \`neighbourOf\``);
+    }
   });
 });
 
