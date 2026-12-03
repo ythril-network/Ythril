@@ -11,8 +11,9 @@
  *
  * ## What holds
  *
- * - The probe's twenty rows (`E:/TMP/Ythril/scratch/b275/probe-type-closure.mjs`): each gives its reason, and `typeSchemasRefusal` refuses a
- *   row iff it has one, naming both types; the same rows in reversed key order give the same issues and the same refusal.
+ * - The probe's rows (`E:/TMP/Ythril/scratch/b275/probe-type-closure.mjs`), and the cycles that run through an equivalence (review F5): each
+ *   gives its reason, and `typeSchemasRefusal` refuses a row iff it has one, naming both types; the same rows in reversed key order give the
+ *   same issues and the same refusal.
  * - The strict body refuses the three fields on an edge type with the reason, and a type naming itself; while RDF is off the save refuses them
  *   naming the switch.
  * - A rule of a subtype may read an inherited property (judged at the save against the effective declared set, not the type's own), and the
@@ -59,6 +60,13 @@ const CASES = [
     C: { subTypeOf: ['P', 'Q'] } }), ['parents-disagree'], ['C', 'P', 'Q']],
   ['an equivalent redefining a property', E({ A: { equivalentTo: ['B'], propertySchemas: { x: { type: 'number' } } }, B: { propertySchemas: { x: { type: 'string' } } } }),
     ['redefined-type', 'redefined-type'], ['A', 'B']],
+  // Slice 1 review F5: a strict cycle that runs through an equivalence is a cycle of the equivalence classes, and was walked past.
+  ['a cycle through an equivalence (A below B below C, C equivalent to A)', E({ A: { subTypeOf: ['B'] }, B: { subTypeOf: ['C'] }, C: { equivalentTo: ['A'] } }),
+    ['cycle', 'cycle', 'cycle'], ['A', 'B', 'C']],
+  ['a cycle through an equivalence, the other shape (A below B, B equivalent to C, C below A)', E({ A: { subTypeOf: ['B'] }, B: { equivalentTo: ['C'] }, C: { subTypeOf: ['A'] } }),
+    ['cycle', 'cycle', 'cycle'], ['A', 'B', 'C']],
+  ['below a type that is also its equivalent (redundant, no cycle)', E({ A: { subTypeOf: ['B'] }, B: { equivalentTo: ['A'] } }), [], []],
+  ['a chain beside an equivalence (no cycle)', E({ A: { subTypeOf: ['B'] }, B: { subTypeOf: ['C'] }, C: {}, D: { equivalentTo: ['A'] } }), [], []],
 ];
 
 const reasonsOf = (map) => schema.typeRelationIssues(map, true).map(i => i.reason).sort();

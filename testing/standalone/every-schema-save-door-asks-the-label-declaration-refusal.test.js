@@ -51,8 +51,8 @@ const PLANNERS = Object.freeze([
 
 /** Callers of the commit that need not ask, each with its reason. */
 const EXEMPT = Object.freeze({
-  'server/src/api/spaces.ts:DELETE /api/spaces/:id/meta/typeSchemas/:knowledgeType/:typeName':
-    'a removal cannot add a contradiction: every issue is a declaration that exists, and removing a type only removes declarations',
+  // The type DELETE is not exempt (Q-770, slice 1 review F4): removing a type removes a declaration, and with it the target of every
+  // relation that named it, which is a contradiction (`missing`) the save refuses. It asks the refusal as every other door does.
   'server/src/spaces/meta-update.ts:applySpaceMetaUpdate':
     'the layered edit commits the merged meta of a plan planSpaceMetaUpdate made, which asked the refusal on that same merged map',
 });

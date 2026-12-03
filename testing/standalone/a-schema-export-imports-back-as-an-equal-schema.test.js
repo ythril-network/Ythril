@@ -261,3 +261,42 @@ describe('OWL alone reads back what OWL carries', () => {
     assert.equal(answer.counts.statements, answer.counts.taken + answer.counts.notTaken + answer.counts.outside, 'a statement is neither taken nor named nor outside');
   });
 });
+
+describe('a type relation round trips: a target with its own address, and a list as the store holds it (slice 1 review F6, F7)', () => {
+  const OWN_IRI = 'https://example.org/vocab/Gadget';
+  const withOwnAddress = () => { const m = clone(FULL); m.typeSchemas.entity.gadget.iri = OWN_IRI; return m; };
+  /** The schema as the store holds it: parsed by the strict body every door and every arrival goes through. */
+  const stored = (typeSchemas) => schemaPackage.TypeSchemasZ.parse(clone(typeSchemas));
+
+  it('a relation to a type that has its own iri comes back to that type, from the axioms and from both sources', () => {
+    const m = withOwnAddress();
+    for (const from of [['declared'], ['declared', 'shacl']]) {
+      const answer = read(exported(m), { from });
+      assert.deepEqual(answer.refusals, []);
+      assert.deepEqual(answer.typeSchemas.entity.robot.subTypeOf, ['gadget'], `robot.subTypeOf, read from ${from.join(' and ')}`);
+      assert.deepEqual(answer.typeSchemas.entity.person.disjointWith, ['gadget', 'robot'], `person.disjointWith, read from ${from.join(' and ')}`);
+    }
+    assert.deepEqual(read(exported(m), { from: ['declared', 'shacl'] }).typeSchemas, m.typeSchemas);
+  });
+
+  it('the strict body stores a relation list in one order, so two members that declare one set agree', () => {
+    const a = stored({ entity: { gadget: {}, robot: {}, person: { disjointWith: ['robot', 'gadget'] } } });
+    const b = stored({ entity: { gadget: {}, robot: {}, person: { disjointWith: ['gadget', 'robot'] } } });
+    assert.deepEqual(a, b, 'one set of types is two stored schemas');
+  });
+
+  it('a list declared unsorted comes back as the store holds it, through the export, Turtle and JSON-LD', async () => {
+    // The fixture's base space, which the store would hold (FULL's rules read fields no entity has, and are refused by the strict body).
+    const m = clone(META);
+    m.typeSchemas.entity.gadget = { iri: OWN_IRI };
+    m.typeSchemas.entity.person.disjointWith = ['robot', 'gadget'];
+    m.typeSchemas.entity.robot.subTypeOf = ['person', 'gadget'];
+    const held = stored(m.typeSchemas);
+    assert.deepEqual(m.typeSchemas.entity.robot.subTypeOf, ['person', 'gadget'], 'the fixture is not unsorted');
+    const heldMeta = { ...m, typeSchemas: held };
+    assert.deepEqual(read(exported(heldMeta), { from: ['declared', 'shacl'] }).typeSchemas, held);
+    for (const format of ['turtle', 'jsonld']) {
+      assert.deepEqual(read(await throughText(heldMeta, format), { from: ['declared', 'shacl'] }).typeSchemas, held, format);
+    }
+  });
+});
