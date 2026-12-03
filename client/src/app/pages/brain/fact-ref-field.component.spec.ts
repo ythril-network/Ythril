@@ -16,6 +16,7 @@ import { EntityRefPicker } from './entity-ref-picker.service';
 import { BrainStore } from './brain-store.service';
 import { FactRefFieldComponent } from './fact-ref-field.component';
 import { isOnPush } from '../../testing/onpush';
+import { removeChipAt, chipIds, focusedChip } from '../../testing/chip-removal';
 
 function make(target: { linkFacts: string[] }) {
   TestBed.resetTestingModule();
@@ -66,5 +67,17 @@ describe('FactRefFieldComponent', () => {
     make(target);
     TestBed.inject(EntityRefPicker).removeMemoryRef(target, 'm1');
     expect(target.linkFacts).toEqual(['m2']);
+  });
+
+  it('after a remover takes its chip out, focus goes to the next chip, then the previous one, then the search (never to the page)', async () => {
+    const target = { linkFacts: ['x1', 'x2', 'x3'] };
+    const f = make(target);
+    await removeChipAt(f, 1);
+    expect(chipIds(f)).toEqual(['x1', 'x3']);
+    expect(focusedChip(), 'the middle chip went: the next one takes the focus').toBe('x3');
+    await removeChipAt(f, 1);
+    expect(focusedChip(), 'the last chip went: the one before it takes the focus').toBe('x1');
+    await removeChipAt(f, 0);
+    expect(focusedChip(), 'the only chip went: the search input takes the focus').toBe('<input>');
   });
 });

@@ -25,6 +25,20 @@
 import { describe, it, expect } from 'vitest';
 import { dictionary } from './i18n-dictionary';
 
+/**
+ * A Polish negation of a state keeps its verb (Q-944): "Not an administrator of X" is "Nie jest administratorem X". "Nie administrator X" is
+ * the English word order in Polish words, which a reader of Polish hears as broken. Derived from en: every value that starts "Not an administrator".
+ */
+describe('a negated state keeps its verb in Polish', () => {
+  it('"Not an administrator ..." reads "Nie jest administratorem ..."', () => {
+    const en = dictionary('en');
+    const pl = dictionary('pl');
+    const keys = Object.keys(en).filter(k => /^Not an administrator\b/.test(String(en[k])));
+    expect(keys.length, 'the derivation found no such value, so it is broken').toBeGreaterThanOrEqual(2);
+    for (const k of keys) expect(String(pl[k]), k).toMatch(/^Nie jest administratorem /);
+  });
+});
+
 /** English imperative → the verbs (lower-cased stems) that perform it, per locale. */
 const ACTIONS: Record<string, { de: RegExp; pl: RegExp }> = {
   clear: {

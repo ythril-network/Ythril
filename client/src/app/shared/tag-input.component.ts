@@ -1,4 +1,4 @@
-import { Component, Input, Output, EventEmitter, signal, computed, ElementRef, ViewChild } from '@angular/core';
+import { Component, Input, Output, EventEmitter, signal, ElementRef, ViewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { PhIconComponent } from './ph-icon.component';
@@ -27,11 +27,18 @@ import { PhIconComponent } from './ph-icon.component';
           (focus)="open.set(true)"
           (blur)="onBlur()"
           autocomplete="off"
+          role="combobox"
+          aria-autocomplete="list"
+          [attr.aria-expanded]="open() && filtered().length > 0"
+          [attr.aria-controls]="listId"
+          [attr.aria-activedescendant]="activeId()"
         />
         @if (open() && filtered().length) {
-          <div class="tag-dropdown">
-            @for (s of filtered(); track s) {
-              <div class="tag-option" (mousedown)="addTag(s)">{{ s }}</div>
+          <div class="tag-dropdown" role="listbox" [id]="listId">
+            @for (s of filtered(); track s; let i = $index) {
+              <!-- The mousedown only keeps the focus in the input, so the blur does not close the list before the click lands. -->
+              <div class="tag-option" role="option" [id]="listId + '-' + i" [attr.aria-selected]="i === active()" [class.active]="i === active()"
+                   (mousedown)="$event.preventDefault()" (click)="addTag(s)">{{ s }}</div>
             }
           </div>
         }
@@ -107,10 +114,13 @@ import { PhIconComponent } from './ph-icon.component';
       border-bottom: 1px solid var(--border);
     }
     .tag-option:last-child { border-bottom: none; }
-    .tag-option:hover { background: var(--bg-elevated); }
+    .tag-option:hover, .tag-option.active { background: var(--bg-elevated); }
   `]
 })
 export class TagInputComponent {
+  private static nextId = 0;
+  /** Ties the input to its list for `aria-controls` and `aria-activedescendant`; two inputs on one page must not share it. */
+  readonly listId = `tag-input-list-${TagInputComponent.nextId++}`;
   @Input() value: string[] = [];
   @Output() valueChange = new EventEmitter<string[]>();
   @Input() suggestions: string[] = [];
@@ -121,13 +131,23 @@ export class TagInputComponent {
 
   query = '';
   open = signal(false);
+  /** The suggestion the arrow keys are on, or -1 for none (Enter then takes the typed text). */
+  active = signal(-1);
 
-  filtered = computed(() => {
+  /**
+   * A method, not a `computed`: it reads the plain fields `query`, `value` and `suggestions`, so a `computed` over them had no signal to
+   * depend on and kept the list of its first read.
+   */
+  filtered(): string[] {
     const q = this.query.toLowerCase().trim();
     return this.suggestions
       .filter(s => !this.value.includes(s) && (!q || s.toLowerCase().includes(q)))
       .slice(0, 8);
-  });
+  }
+
+  activeId(): string | null {
+    return this.open() && this.active() >= 0 && this.active() < this.filtered().length ? `${this.listId}-${this.active()}` : null;
+  }
 
   focusInput(): void {
     this.inp?.nativeElement.focus();
@@ -135,10 +155,19 @@ export class TagInputComponent {
 
   onInput(): void {
     this.open.set(true);
+    this.active.set(-1);
   }
 
   onKey(e: KeyboardEvent): void {
-    if (e.key === 'Enter' || e.key === ',') {
+    const options = this.filtered();
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!this.open()) { this.open.set(true); return; }
+      this.active.update(a => (e.key === 'ArrowDown' ? Math.min(a + 1, options.length - 1) : Math.max(a - 1, -1)));
+    } else if (e.key === 'Enter' && this.open() && this.active() >= 0 && this.active() < options.length) {
+      e.preventDefault();
+      this.addTag(options[this.active()]!);
+    } else if (e.key === 'Enter' || e.key === ',') {
       e.preventDefault();
       const val = this.query.trim().replace(/,$/, '');
       if (val) this.addTag(val);
@@ -161,6 +190,7 @@ export class TagInputComponent {
     if (!t || this.value.includes(t)) { this.query = ''; return; }
     this.valueChange.emit([...this.value, t]);
     this.query = '';
+    this.active.set(-1);
     this.open.set(false);
   }
 

@@ -77,3 +77,59 @@ describe('EntitySearchComponent — a semantic hit', () => {
     expect(f.componentInstance.results().map(e => [e._id, e.name, e.type])).toEqual([['ent-1', 'Ada Lovelace', 'person']]);
   });
 });
+
+// Q-944: a result bound `(mousedown)` alone did nothing from the keyboard. They are options in a listbox the input owns, moved with the
+// arrow keys and taken with Enter; a click takes one, and the mousedown only keeps the focus in the input.
+describe('EntitySearchComponent — the results are options a keyboard reaches', () => {
+  const ada = { _id: 'e1', spaceId: 'work', name: 'Ada', type: 'person', tags: [], properties: {}, createdAt: '', updatedAt: '', seq: 0 };
+  const bob = { ...ada, _id: 'e2', name: 'Bob' };
+
+  function open() {
+    const f = make({ mode: 'picker' });
+    const picked: string[] = [];
+    f.componentInstance.selected.subscribe(e => picked.push(e._id));
+    f.componentInstance.results.set([ada, bob]);
+    f.componentInstance.focused.set(true);
+    f.detectChanges();
+    const el = f.nativeElement as HTMLElement;
+    const input = el.querySelector('input[role="combobox"]') as HTMLInputElement | null;
+    return {
+      f, picked, el, input,
+      options: () => [...el.querySelectorAll<HTMLElement>('[role="option"]')],
+      key: (k: string, type: 'keydown' | 'keyup' = 'keydown') => { input!.dispatchEvent(new KeyboardEvent(type, { key: k, bubbles: true, cancelable: true })); f.detectChanges(); },
+    };
+  }
+
+  it('a click takes the option, a mousedown only keeps the focus in the input', () => {
+    const { f, picked, options, el } = open();
+    expect(el.querySelector('[role="listbox"]'), 'a listbox holds the options').not.toBeNull();
+    expect(options().map(o => o.querySelector('.item-name')?.textContent)).toEqual(['Ada', 'Bob']);
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    options()[1]!.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    expect(picked, 'a mousedown alone takes nothing').toEqual([]);
+    options()[1]!.click();
+    f.detectChanges();
+    expect(picked).toEqual(['e2']);
+  });
+
+  it('the arrow keys move the active option, the input names it, and Enter takes it', () => {
+    const { picked, options, input, key } = open();
+    expect(input, 'the input is the combobox that owns the list').not.toBeNull();
+    key('ArrowDown');
+    key('ArrowDown');
+    expect(options().map(o => o.getAttribute('aria-selected'))).toEqual(['false', 'true']);
+    expect(input!.getAttribute('aria-activedescendant')).toBe(options()[1]!.id);
+    key('ArrowUp');
+    expect(options().map(o => o.getAttribute('aria-selected'))).toEqual(['true', 'false']);
+    key('ArrowDown');
+    key('Enter', 'keyup');
+    expect(picked).toEqual(['e2']);
+  });
+
+  it('Enter with no option chosen still takes the first result', () => {
+    const { picked, key } = open();
+    key('Enter', 'keyup');
+    expect(picked).toEqual(['e1']);
+  });
+});

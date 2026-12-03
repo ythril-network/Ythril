@@ -58,6 +58,7 @@ const WORDS: Record<string, string> = {
   'conversion.editor.typeToSplit': 'ED-TYPE-TO-SPLIT',
   'conversion.editor.addValue': 'ED-ADD-VALUE',
   'conversion.editor.removeValue': 'ED-REMOVE-VALUE',
+  'common.removeRow': 'ED-REMOVE-ROW {{number}}',
   'spaces.schema.renameError.empty': 'ED-ERR-EMPTY',
   'spaces.schema.renameError.exists': 'ED-ERR-EXISTS',
 };
@@ -118,6 +119,14 @@ describe('the step editor', () => {
     select.dispatchEvent(new Event('change', { bubbles: true }));
   };
   const lastEmitted = (): EditStep[] => emitted[emitted.length - 1]!;
+
+  describe('a value row of a map (Q-944)', () => {
+    it('is removed by a button that names the value, and a new empty row by its number', () => {
+      const host = mount([{ ...map, pairs: [{ from: 'active', to: 'current' }, { from: '', to: '' }] }]);
+      const labels = [...host.querySelectorAll('.cv-map .icon-btn')].map(b => b.getAttribute('aria-label'));
+      expect(labels, 'the empty row read as the same name as no name at all').toEqual(['ED-REMOVE-VALUE', 'ED-REMOVE-ROW 2']);
+    });
+  });
 
   describe('rename a property (E1)', () => {
     it('shows the verb, "on <type>", the old name, "to" and the new name, each control with its own name', () => {

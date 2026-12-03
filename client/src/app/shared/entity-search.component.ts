@@ -135,7 +135,7 @@ import { TranslocoPipe } from '@jsverse/transloco';
       border-bottom: 1px solid var(--border);
     }
     .dropdown-item:last-child { border-bottom: none; }
-    .dropdown-item:hover { background: var(--bg-elevated); }
+    .dropdown-item:hover, .dropdown-item.active { background: var(--bg-elevated); }
 
     .item-name {
       font-size: 13px;
@@ -202,7 +202,14 @@ import { TranslocoPipe } from '@jsverse/transloco';
         (ngModelChange)="onInput($event)"
         (focus)="focused.set(true)"
         (blur)="schedulClose()"
-        (keyup.enter)="selectFirst()"
+        (keydown.arrowdown)="moveActive(1, $event)"
+        (keydown.arrowup)="moveActive(-1, $event)"
+        (keyup.enter)="selectActive()"
+        role="combobox"
+        aria-autocomplete="list"
+        [attr.aria-expanded]="focused() && results().length > 0"
+        [attr.aria-controls]="listId"
+        [attr.aria-activedescendant]="activeId()"
         [attr.aria-label]="placeholder | transloco"
         autocomplete="off"
       />
@@ -218,14 +225,16 @@ import { TranslocoPipe } from '@jsverse/transloco';
     </div>
 
     @if (focused() && (results().length > 0 || loading())) {
-      <div class="dropdown">
+      <div class="dropdown" role="listbox" [id]="listId">
         @if (loading()) {
           <div class="spinner-wrap"><div class="spinner"></div></div>
         } @else if (results().length === 0) {
           <div class="dropdown-empty">{{ 'entitySearch.noResults' | transloco }}</div>
         } @else {
-          @for (ent of results(); track ent._id) {
-            <div class="dropdown-item" (mousedown)="pick(ent)">
+          @for (ent of results(); track ent._id; let i = $index) {
+            <!-- The mousedown only keeps the focus in the input, so the blur does not close the list before the click lands. -->
+            <div class="dropdown-item" role="option" [id]="listId + '-' + i" [attr.aria-selected]="i === active()" [class.active]="i === active()"
+                 (mousedown)="$event.preventDefault()" (click)="pick(ent)">
               <span class="item-name">{{ ent.name }}</span>
               <div class="item-meta">
                 @if (ent.type) { <span class="item-type">{{ ent.type }}</span> }
@@ -268,6 +277,12 @@ export class EntitySearchComponent implements OnInit, OnDestroy, OnChanges {
   results = signal<Entity[]>([]);
   focused = signal(false);
   loading = signal(false);
+  /** The result the arrow keys are on, or -1 for none (Enter then takes the first). */
+  active = signal(-1);
+
+  private static nextId = 0;
+  /** Ties the input to its list for `aria-controls` and `aria-activedescendant`; two searches on one page must not share it. */
+  readonly listId = `entity-search-list-${EntitySearchComponent.nextId++}`;
 
   private query = signal('');
   private input$ = new Subject<string>();
@@ -330,6 +345,7 @@ export class EntitySearchComponent implements OnInit, OnDestroy, OnChanges {
         }),
       ).subscribe(res => {
         this.results.set(res.entities);
+        this.active.set(-1);
         this.loading.set(false);
       }),
     );
@@ -368,14 +384,27 @@ export class EntitySearchComponent implements OnInit, OnDestroy, OnChanges {
     if (q.trim()) this.input$.next(q);
   }
 
-  selectFirst(): void {
-    const first = this.results()[0];
-    if (first) this.pick(first);
+  moveActive(step: 1 | -1, e: Event): void {
+    const count = this.results().length;
+    if (!this.focused() || count === 0) return;
+    e.preventDefault();
+    this.active.update(a => (step === 1 ? Math.min(a + 1, count - 1) : Math.max(a - 1, -1)));
+  }
+
+  activeId(): string | null {
+    return this.focused() && this.active() >= 0 && this.active() < this.results().length ? `${this.listId}-${this.active()}` : null;
+  }
+
+  /** Enter takes the option the arrow keys are on, else the first result. */
+  selectActive(): void {
+    const chosen = this.results()[Math.max(this.active(), 0)];
+    if (chosen) this.pick(chosen);
   }
 
   pick(ent: Entity): void {
     this.selected.emit(ent);
     this.results.set([]);
+    this.active.set(-1);
     this.focused.set(false);
     if (this.mode === 'picker') {
       // Keep display value controlled by parent — clear internal query
