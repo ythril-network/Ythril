@@ -79,6 +79,7 @@ const SITES = {
   // ── stored-form: an identity as it is stored ───────────────────────────────────────────────────────────────────────
   'server/src/brain/edge-rekey.ts:rekeyEdges': { word: 'stored-form', why: 'the id of a stored row moved onto the ends and label its caller states (the caller normalised them)' },
   'server/src/brain/write-plan/guarded-relabel.ts:writeRelabel': { word: 'stored-form', why: 'looks up the relabel target updateEdgeById already declared' },
+  'server/src/brain/write-plan/edge-declared-form.ts:<module>': { word: 'stored-form', why: 'the key of a triplet the read set holds (tripletKey, structurally), compared for a same-body reverse; the normaliser itself' },
   'server/src/brain/write-plan/read-set.ts:<module>': { word: 'stored-form', why: 'the key of a loaded or planned row (tripletKey) and the exact-triplet clause of a want the planner normalised' },
   'server/src/brain/functional-subject.ts:identityOf': { word: 'stored-form', why: 'the identity of a loaded row, for the functional count' },
   'server/src/brain/link-id.ts:<module>': { word: 'stored-form', why: 'the id derivation of links, beside the edge one; never a write of an edge' },
@@ -101,12 +102,15 @@ function identitySites(index) {
   }
   const sites = new Map();
   for (const [file, src] of index.sources) {
+    // The import and re-export statements, whole (from the keyword to the module string): a name there is not a use.
+    const declarations = [...src.matchAll(/\b(?:import|export)\s+(?:type\s+)?\{[^}]*\}\s*from\s*['"][^'"]+['"]/g)]
+      .map(m => [m.index, m.index + m[0].length]);
     for (const name of IDENTITY_FUNCTIONS) {
       const target = index.resolve(file, name);
       // Not imported here (or this is its own module): a local of the same name, or the definition.
       if (!target || target.split(':')[0] === file) continue;
       for (const m of src.matchAll(new RegExp(String.raw`(?<![\w$.])${name}(?![\w$])`, 'g'))) {
-        if (/\bimport\s*(type\s*)?\{[^}]*$/.test(src.slice(Math.max(0, m.index - 400), m.index))) continue;
+        if (declarations.some(([start, end]) => start <= m.index && m.index < end)) continue;
         const at = (spans.get(file) ?? []).filter(s => s.start <= m.index && m.index < s.end)
           .sort((a, b) => (a.end - a.start) - (b.end - b.start))[0];
         const key = at ? at.key : `${file}:<module>`;

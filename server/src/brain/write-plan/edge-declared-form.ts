@@ -26,8 +26,19 @@
 import type { LabelReadings } from '@ythril-network/schema/internal';
 import type { EdgeDoc } from '../../config/types.js';
 import type { RefKind } from '../../config/types-knowledge.js';
-import { foldEdgeKinds, storedEdgeKind } from '../entity-refs.js';
-import { tripletKey, type ReadSet, type Triplet } from './read-set.js';
+import { edgeEndpointKind, foldEdgeKinds, storedEdgeKind } from '../entity-refs.js';
+import { edgeIdFor } from '../edge-id.js';
+
+/*
+ * The read set is named by the two lookups this module asks of it, never imported: `read-set.ts` sits in the server's largest import cycle,
+ * and a leaf the planner imports must stay outside it (check-i-architecture-dependency-direction).
+ */
+/** An edge identity as the read set keys it (`read-set.ts`'s `Triplet`, structurally). */
+export interface Triplet { from: string; to: string; label: string; fromKind?: RefKind | undefined; toKind?: RefKind | undefined }
+/** What this module asks of a read set: the stored edge of an identity, and the one this batch deleted under it. */
+interface StoredEdges { triplet(t: Triplet): EdgeDoc | null; deletedTriplet(t: Triplet): EdgeDoc | null }
+/** A triplet's key: the edge's own id, as `read-set.ts`'s `tripletKey` derives it. */
+const tripletKey = (t: Triplet): string => edgeIdFor(t.from, t.to, t.label, t.fromKind, t.toKind);
 
 /** The label and ends an edge write was SENT with, when it was stored in another form: what an answer says it normalised. */
 export interface NormalisedFrom { readonly label: string; readonly from: string; readonly to: string }
@@ -80,7 +91,7 @@ export function tripletsToRead(readings: LabelReadings, input: EdgeEnds): Triple
  * read set must hold what {@link tripletsToRead} names (the planner's `edgeWant` asks it), so no read is added.
  */
 export function convergedEdge<I extends EdgeEnds>(
-  view: ReadSet, input: I, readings: LabelReadings,
+  view: StoredEdges, input: I, readings: LabelReadings,
 ): { input: I; existing: EdgeDoc | null; normalisedFrom?: NormalisedFrom } {
   const [own, back] = tripletsToRead(readings, input);
   const existing = view.triplet(own!) ?? view.deletedTriplet(own!);
@@ -133,7 +144,7 @@ export function foldDeclaredEnds(relabel: DeclaredRelabel, $set: Record<string, 
   $set['from'] = relabel.from;
   $set['to'] = relabel.to;
   for (const side of ['fromKind', 'toKind'] as const) { delete $set[side]; delete $unset[side]; }
-  foldEdgeKinds({ fromKind: relabel.fromKind ?? 'entity', toKind: relabel.toKind ?? 'entity' }, $set, $unset);
+  foldEdgeKinds({ fromKind: edgeEndpointKind(relabel.fromKind), toKind: edgeEndpointKind(relabel.toKind) }, $set, $unset);
 }
 
 /** An answer built from the stored edge, with a swapped relabel's ends and kinds: what the in-place write left. */
