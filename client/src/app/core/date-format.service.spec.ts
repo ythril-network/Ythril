@@ -57,6 +57,53 @@ describe('DateFormatService', () => {
     expect(svc.preference()).toEqual({ style: 'dmy24', zone: 'utc' });
   });
 
+  // Characterization (F-47): each storage case of the read at construction and the write in setPreference, pinned before both
+  // move onto a shared guarded-storage module.
+  it('reads a stored preference at construction', () => {
+    localStorage.setItem(DATE_FORMAT_STORAGE_KEY, JSON.stringify({ style: 'iso', zone: 'utc' }));
+    expect(TestBed.inject(DateFormatService).preference()).toEqual({ style: 'iso', zone: 'utc' });
+  });
+
+  it('a stored value it does not expect is the default, and stays stored until the next choice', () => {
+    for (const stored of ['not json', '{"style":"bogus","zone":"utc"}', '{"style":"iso"}', '[]', 'null', '']) {
+      localStorage.setItem(DATE_FORMAT_STORAGE_KEY, stored);
+      TestBed.resetTestingModule(); configure();
+      expect(TestBed.inject(DateFormatService).preference(), `stored ${JSON.stringify(stored)}`).toEqual({ style: 'auto', zone: 'local' });
+      expect(localStorage.getItem(DATE_FORMAT_STORAGE_KEY), 'reading never rewrites it').toBe(stored);
+    }
+  });
+
+  it('a stored preference with extra fields keeps only style and zone', () => {
+    localStorage.setItem(DATE_FORMAT_STORAGE_KEY, JSON.stringify({ style: 'dmy24', zone: 'local', extra: 1 }));
+    const svc = TestBed.inject(DateFormatService);
+    expect(svc.preference()).toEqual({ style: 'dmy24', zone: 'local' });
+    svc.setPreference({ style: 'iso', zone: 'utc', extra: 2 } as never);
+    expect(localStorage.getItem(DATE_FORMAT_STORAGE_KEY)).toBe('{"style":"iso","zone":"utc"}');
+  });
+
+  it('a store that throws on read only still keeps the next choice', () => {
+    localStorage.setItem(DATE_FORMAT_STORAGE_KEY, JSON.stringify({ style: 'iso', zone: 'utc' }));
+    const realGet = Storage.prototype.getItem;
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key: string) {
+      if (key === DATE_FORMAT_STORAGE_KEY) throw new Error('blocked');
+      return realGet.call(this, key);
+    });
+    const svc = TestBed.inject(DateFormatService);
+    expect(svc.preference(), 'the stored choice could not be read').toEqual({ style: 'auto', zone: 'local' });
+    svc.setPreference({ style: 'iso', zone: 'local' });
+    vi.restoreAllMocks();
+    expect(localStorage.getItem(DATE_FORMAT_STORAGE_KEY)).toBe('{"style":"iso","zone":"local"}');
+  });
+
+  it('a store that throws on write only applies the choice and leaves the old stored value', () => {
+    localStorage.setItem(DATE_FORMAT_STORAGE_KEY, JSON.stringify({ style: 'iso', zone: 'utc' }));
+    const svc = TestBed.inject(DateFormatService);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+    expect(() => svc.setPreference({ style: 'dmy24', zone: 'local' })).not.toThrow();
+    expect(svc.preference()).toEqual({ style: 'dmy24', zone: 'local' });
+    expect(localStorage.getItem(DATE_FORMAT_STORAGE_KEY)).toBe('{"style":"iso","zone":"utc"}');
+  });
+
   it('<app-timestamp> follows the preference without being re-created, and hovers the UTC instant', async () => {
     const svc = TestBed.inject(DateFormatService);
     svc.setPreference({ style: 'iso', zone: 'utc' });

@@ -6,7 +6,7 @@
  * and never a collapse of anything that was open.
  */
 import { TestBed } from '@angular/core/testing';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { of } from 'rxjs';
 import { FilesApi } from '../../core/files-api.service';
 import { FileTreeStore } from './file-tree.store';
@@ -91,5 +91,64 @@ describe('FileTreeStore.removeByPath', () => {
     store.removeByPath('/docs');
     expect(node('/docs')).toBeUndefined();
     expect(node('/docs-archive'), 'the sibling with a longer name stays').toBeDefined();
+  });
+});
+
+/**
+ * Characterization (F-47): the sidebar's remembered open/closed state, in every storage case, as it is before the read and the
+ * write move onto a shared guarded-storage module. Unlike the other storage sites, this one has NO guard today: a store that
+ * throws makes construction and `toggleSidebar` throw. Those cases are pinned as they are, and marked surprising.
+ */
+describe('FileTreeStore sidebar storage, as it is before F-47', () => {
+  const KEY = 'ythril.sidebar';
+  function create() {
+    const listed: string[] = [];
+    const api = { listFiles: (_space: string, path: string) => { listed.push(path); return of({ entries: [] }); } };
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ providers: [FileTreeStore, { provide: FilesApi, useValue: api }] });
+    return { store: TestBed.inject(FileTreeStore), listed };
+  }
+
+  beforeEach(() => localStorage.removeItem(KEY));
+  afterEach(() => { vi.restoreAllMocks(); localStorage.removeItem(KEY); });
+
+  it('nothing stored is an open sidebar', () => {
+    expect(create().store.sidebarOpen()).toBe(true);
+  });
+
+  it('only the exact stored string "closed" closes it: "open", "Closed", "false" and "" are open', () => {
+    localStorage.setItem(KEY, 'closed');
+    expect(create().store.sidebarOpen()).toBe(false);
+    for (const stored of ['open', 'Closed', 'false', '']) {
+      localStorage.setItem(KEY, stored);
+      expect(create().store.sidebarOpen(), `stored ${JSON.stringify(stored)}`).toBe(true);
+    }
+  });
+
+  it('toggling writes "closed" and "open", and loads the root only when opening an empty tree', () => {
+    const { store, listed } = create();
+    store.toggleSidebar('work');
+    expect(store.sidebarOpen()).toBe(false);
+    expect(localStorage.getItem(KEY)).toBe('closed');
+    expect(listed).toEqual([]);
+    store.toggleSidebar('work');
+    expect(store.sidebarOpen()).toBe(true);
+    expect(localStorage.getItem(KEY)).toBe('open');
+    expect(listed).toEqual(['/']);
+  });
+
+  it('SURPRISING: a store that throws on read makes construction throw (the read is unguarded)', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
+    expect(() => create()).toThrow('blocked');
+  });
+
+  it('SURPRISING: a store that throws on write makes toggleSidebar throw after the signal flipped, and skips the root load', () => {
+    localStorage.setItem(KEY, 'closed');
+    const { store, listed } = create();
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+    expect(() => store.toggleSidebar('work')).toThrow('quota');
+    expect(store.sidebarOpen(), 'the sidebar opened before the write threw').toBe(true);
+    expect(listed, 'the load after the write never ran').toEqual([]);
+    expect(localStorage.getItem(KEY)).toBe('closed');
   });
 });
