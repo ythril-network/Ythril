@@ -247,6 +247,15 @@ export class TermDictionary implements StarDictionary {
     return this.text.toString('utf8', this.offsets[id]!, this.offsets[id + 1]!);
   }
 
+  /**
+   * The keys' UTF-8 bytes, read only: the key of an id the dictionary holds is at `[keyFrom(id), keyFrom(id + 1))`. For a reader that measures
+   * or copies a key's bytes without decoding it to a string (`answer-bytes.ts`).
+   */
+  get keyBytes(): Buffer { return this.text; }
+
+  /** Where the key of `id` starts in {@link keyBytes}; `id` from 0 to {@link size}, the key of `size - 1` ending at `keyFrom(size)`. */
+  keyFrom(id: number): number { return this.offsets[id]!; }
+
   /** The id of `key`, or -1 when the dictionary holds none. */
   idOf(key: string): number {
     if (this.scratch.length < key.length * UTF8_MAX_PER_UNIT) this.scratch = new Uint8Array(key.length * UTF8_MAX_PER_UNIT);

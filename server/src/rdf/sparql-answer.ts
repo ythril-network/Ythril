@@ -49,6 +49,7 @@ import { readyStar, answerStar, shadowCompared, starPathMode, type StarReady } f
 import { storeJudgement, heldHoldersReader, type StoreJudgement } from './star/verdict-mirror.js';
 import type { StarAnswer } from './star/evaluate.js';
 import { IdTerms, meteredRows, CELL_IRI, CELL_PLAIN, CELL_TAGGED, CELL_TYPED, type StarIds } from './star/answer-bytes.js';
+import { idBody } from './star/answer-body.js';
 import { fromRdfJs, type RdfJsLike } from './rdf-js-terms.js';
 import type { RdfFormat } from './serialize.js';
 import { chooseRdfFormat, rdfContentType, RDF_FORMAT_NOT_ACCEPTABLE } from './export-format.js';
@@ -257,8 +258,12 @@ let reusedCount = 0;
 
 let idMetered = 0;
 let idWritten = 0;
-/** How many star answers the door metered on term ids, and how many bodies it wrote from them, since the process started (for the specs). */
-export const sparqlStarIdCounts = (): { metered: number; written: number } => ({ metered: idMetered, written: idWritten });
+let idBytes = 0;
+/**
+ * How many star answers the door metered on term ids, how many bodies it wrote from them, and how many of those it handed to the response
+ * as the bytes the id writer built (S11b3), since the process started (for the specs).
+ */
+export const sparqlStarIdCounts = (): { metered: number; written: number; bytes: number } => ({ metered: idMetered, written: idWritten, bytes: idBytes });
 
 /** How many texts the door has parsed and how many asks it answered from a held parse, since the process started (for the specs). */
 export const sparqlParseCounts = (): { parsed: number; reused: number } => ({ parsed: parsedCount, reused: reusedCount });
@@ -538,7 +543,7 @@ export async function answerSparql(input: SparqlQueryInput, p: PreparedSparql): 
       // not at all; such an answer is decoded and collected as before, so its body stays the one the door wrote.
       if (ids !== null && [...vars, ...answer.variables].every(v => !ODD_KEY.test(v))) {
         idMetered++;
-        const terms = new IdTerms(ids.dictionary);
+        const terms = new IdTerms(ids.dictionary, Math.min(ids.rows, p.bound + 1) * answer.variables.length);
         meteredRows(ids, answer.variables.length, terms, p.bound, maxResultBytes);
         if (ids.rows > p.bound) return tooMany();
         return answeredWith(idCollected(vars, { variables: answer.variables, ids, terms }), ids.rows);
@@ -621,9 +626,9 @@ function idCollected(vars: string[], fromIds: SparqlIdRows): SparqlCollected {
 const JSON_ESCAPED = /["\\\u0000-\u001f\ud800-\udfff]/;
 const jsonText = (s: string): string => (JSON_ESCAPED.test(s) ? JSON.stringify(s) : `"${s}"`);
 
-/** One cell's term as `jsonTerm` and `JSON.stringify` write it, from its slot. */
+/** One cell's term as `jsonTerm` and `JSON.stringify` write it, from its slot: a cell `idBody` does not copy as stored bytes. */
 function jsonCell(terms: IdTerms, slot: number): string {
-  const value = jsonText(terms.values[slot]!);
+  const value = jsonText(terms.valueOf(slot));
   switch (terms.shapes[slot]) {
     case CELL_IRI: return `{"type":"uri","value":${value}}`;
     case CELL_PLAIN: return `{"type":"literal","value":${value}}`;
@@ -640,7 +645,7 @@ const cellTagged = { type: 'literal' as const, value: '', 'xml:lang': '' };
 const cellTyped = { type: 'literal' as const, value: '', datatype: '' };
 /** One cell's term as the CSV and TSV writers read a `JsonTerm`, from its slot. */
 function termCell(terms: IdTerms, slot: number): JsonTerm {
-  const value = terms.values[slot]!;
+  const value = terms.valueOf(slot);
   switch (terms.shapes[slot]) {
     case CELL_IRI: cellUri.value = value; return cellUri;
     case CELL_PLAIN: cellPlain.value = value; return cellPlain;
@@ -652,44 +657,20 @@ function termCell(terms: IdTerms, slot: number): JsonTerm {
 
 /**
  * The body of a SELECT collected as term ids, in `type`: byte for byte what {@link renderCollected} writes from the decoded rows. JSON
- * keys each row's bound cells in the evaluator's variable order (the order `starRow` sets them); CSV and TSV read the answer's `vars`
- * through the same `csvField`, `csvValue` and `tsvTerm`.
+ * keys each row's bound cells in the evaluator's variable order (the order `starRow` sets them); CSV and TSV read the answer's `vars`.
+ * Written as bytes by `idBody` (S11b3); a cell it does not copy as stored bytes is written by the same `csvField`, `csvValue` and
+ * `tsvTerm`, or `jsonCell`, once per slot.
  */
-function bodyFromIds(type: ResultType, vars: string[], a: SparqlIdRows): string {
+function bodyFromIds(type: ResultType, vars: string[], a: SparqlIdRows): Buffer {
   idWritten++;
-  const { variables, ids, terms } = a;
-  const width = variables.length;
-  const { cells } = ids;
-  if (type === 'text/csv' || type === 'text/tab-separated-values') {
-    const csv = type === 'text/csv';
-    const at = vars.map(v => variables.indexOf(v));
-    const [sep, end] = csv ? [',', '\r\n'] : ['\t', '\n'];
-    let body = csv ? vars.map(csvField).join(',') : vars.map(v => `?${v}`).join('\t');
-    for (let r = 0; r < ids.rows; r++) {
-      body += end;
-      for (let j = 0; j < at.length; j++) {
-        if (j > 0) body += sep;
-        const id = at[j]! < 0 ? -1 : cells[r * width + at[j]!]!;
-        const t = id < 0 ? undefined : termCell(terms, terms.slotOf(id));
-        body += csv ? csvField(csvValue(t)) : tsvTerm(t);
-      }
-    }
-    return `${body}${end}`;
+  const { terms } = a;
+  if (type === 'text/csv') {
+    return idBody({ form: 'csv', head: vars.map(csvField).join(','), vars, textOf: s => csvField(csvValue(termCell(terms, s))) }, a);
   }
-  const keys = variables.map(v => `${JSON.stringify(v)}:`);
-  let body = `{"head":{"vars":${JSON.stringify(vars)}},"results":{"bindings":[`;
-  for (let r = 0; r < ids.rows; r++) {
-    body += r > 0 ? ',{' : '{';
-    let first = true;
-    for (let c = 0; c < width; c++) {
-      const id = cells[r * width + c]!;
-      if (id < 0) continue;
-      body += `${first ? '' : ','}${keys[c]!}${jsonCell(terms, terms.slotOf(id))}`;
-      first = false;
-    }
-    body += '}';
+  if (type === 'text/tab-separated-values') {
+    return idBody({ form: 'tsv', head: vars.map(v => `?${v}`).join('\t'), vars, textOf: s => tsvTerm(termCell(terms, s)) }, a);
   }
-  return `${body}]}}`;
+  return idBody({ form: 'json', head: `{"head":{"vars":${JSON.stringify(vars)}},"results":{"bindings":[`, vars, textOf: s => jsonCell(terms, s) }, a);
 }
 
 /** The most of an error class's name a failure repeats: a class name is an identifier, and anything else is not one. */
@@ -715,16 +696,21 @@ export class CallerGone extends Error {
   constructor() { super('The caller went away before the answer was collected'); this.name = 'CallerGone'; }
 }
 
+/** A written answer: a text, or the bytes the id writer built (S11b3), which the door sends as they are. */
+export type RenderedSparql = RenderedAnswer | { contentType: string; body: Buffer };
+
 /** Write a collected answer in the negotiated format (`p.resultType` or `p.graphFormat`). */
-export function renderSparql(p: PreparedSparql, c: SparqlCollected): RenderedAnswer | SparqlAnswerRefusal {
+export function renderSparql(p: PreparedSparql, c: SparqlCollected): RenderedSparql | SparqlAnswerRefusal {
   return timePhase('render', () => renderCollected(p, c));
 }
 
-function renderCollected(p: PreparedSparql, c: SparqlCollected): RenderedAnswer | SparqlAnswerRefusal {
+function renderCollected(p: PreparedSparql, c: SparqlCollected): RenderedSparql | SparqlAnswerRefusal {
   if ('quads' in c) return renderGraph(p.graphFormat ?? 'turtle', c.quads);
   const type = p.resultType ?? JSON_TYPE;
   if (c.form === 'select' && c.fromIds) {
-    return { contentType: type === JSON_TYPE || type === 'application/json' ? JSON_TYPE : `${type}; charset=utf-8`, body: bodyFromIds(type, c.vars, c.fromIds) };
+    const body = bodyFromIds(type, c.vars, c.fromIds);
+    if (Buffer.isBuffer(body)) idBytes++;
+    return { contentType: type === JSON_TYPE || type === 'application/json' ? JSON_TYPE : `${type}; charset=utf-8`, body };
   }
   if (type === 'text/csv') return { contentType: 'text/csv; charset=utf-8', body: c.form === 'ask' ? askLines(c.boolean) : csvOf(c.vars, c.rows) };
   if (type === 'text/tab-separated-values') return { contentType: 'text/tab-separated-values; charset=utf-8', body: c.form === 'ask' ? askLines(c.boolean) : tsvOf(c.vars, c.rows) };

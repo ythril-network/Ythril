@@ -197,11 +197,14 @@ export async function plantStringTwins(sp, statements) {
 /** The predicate the odd terms are stated under (S11b1): no record states it, so a generated corpus can leave it out by its address. */
 export const ODD_NOTE = 'http://example.org/q961/s11b1#note';
 const XSD_INTEGER = 'http://www.w3.org/2001/XMLSchema#integer';
+/** U+2028, which JSON writes as it is (built from its code, as no source file holds it raw). */
+export const LINE_SEPARATOR = String.fromCharCode(0x2028);
 
 /**
  * Terms a door writes with care (S11b1), each `[record id, object key]` as `termKey` writes it: a plain, a typed and a tagged literal, a
  * tag with a region, a quote and a backslash, control characters, non-ASCII text, a lone surrogate, a custom datatype with a comma, an IRI
- * every TSV escape meets, and twins: one value plain and typed `xsd:string`, one value plain and typed `xsd:integer`.
+ * every TSV escape meets, and twins: one value plain and typed `xsd:string`, one value plain and typed `xsd:integer`. Since S11b3 also the
+ * cells the byte writer copies or escapes (the comment above them).
  */
 export const ODD_TERMS = Object.freeze([
   ['prod-20', `L${JSON.stringify(['plain words', '', ''])}`],
@@ -220,6 +223,15 @@ export const ODD_TERMS = Object.freeze([
   // Over a MiB of UTF-8 in 600 000 characters: the least `sparql.maxResultBytes` (1 MiB) is met by bytes, never by characters; its key
   // is stored by its hash and held whole in `v`.
   ['prod-33', `L${JSON.stringify(['é'.repeat(600_000), '', 'fr'])}`],
+  // S11b3, the cells the byte writer copies or escapes: characters of two, three and four UTF-8 bytes, a comma and U+2028 (which JSON
+  // writes as it is) in a plain and a typed literal; an IRI with a quote, a backslash and a tab; an IRI with a comma and non-ASCII text;
+  // a value with a comma, a quote and a line break; a tag n3 rewrites (`en-GB`), so its term is decoded.
+  ['prod-34', `L${JSON.stringify([`ß, 日 and 😀${LINE_SEPARATOR}apart`, '', ''])}`],
+  ['prod-35', `L${JSON.stringify(['x, ß 日 😀', 'http://example.org/dt#custom', ''])}`],
+  ['prod-36', 'Ihttp://example.org/odd#q"b\\s\tt'],
+  ['prod-37', 'Ihttp://example.org/odd#é,日😀'],
+  ['prod-38', `L${JSON.stringify(['one, "two"\r\nthree', '', ''])}`],
+  ['prod-39', `L${JSON.stringify(['an upper region', '', 'en-GB'])}`],
 ]);
 
 /**
