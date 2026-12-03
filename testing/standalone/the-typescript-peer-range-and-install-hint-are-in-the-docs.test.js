@@ -16,7 +16,7 @@
  *
  * - `schema/package.json` declares a `typescript` peer range of the form `>=<floor>`, with no upper bound.
  * - `schema/src/from-typescript.ts` words its install error with `npm install typescript@<the alias's major>` and names the `typescript` option.
- * - `schema/README.md`, `docs/integration-guide/06a-schema-api.md` and `docs/dependencies.md` each carry the range exactly as the manifest has it, state no
+ * - `schema/README.md`, `docs/integration-guide/06j-typescript-types.md` and `docs/dependencies.md` each carry the range exactly as the manifest has it, state no
  *   ceiling beside it, and carry the hint.
  * - The reader is proven on planted values: a doc that kept a ceiling, a moved floor, and a hint of another major are each named.
  *
@@ -27,7 +27,8 @@ import assert from 'node:assert/strict';
 import { escapeRegExp } from '../../scripts/_shared/escape-regexp.mjs';
 import { readFileSync } from 'node:fs';
 
-const DOCS = ['schema/README.md', 'docs/integration-guide/06a-schema-api.md', 'docs/dependencies.md'];
+// The guide's TypeScript section left 06a for its own chapter at 06a's line ceiling (bundle-275); the gate follows the text.
+const DOCS = ['schema/README.md', 'docs/integration-guide/06j-typescript-types.md', 'docs/dependencies.md'];
 const ENTRY = 'schema/src/from-typescript.ts';
 
 /** The install hint the tested alias implies: `typescript@<major>` from a `npm:typescript@^<major>` spec; `null` for anything else. */
