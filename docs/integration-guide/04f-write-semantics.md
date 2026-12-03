@@ -437,12 +437,14 @@ The answer says what it did, with the label and ends as you sent them:
 { "_id": "a9b72daf-…", "from": "<Mia>", "to": "<Fluffy>", "label": "owns", "normalisedFrom": { "label": "ownedBy", "from": "<Fluffy>", "to": "<Mia>" } }
 ```
 
-`POST /edges` carries `normalisedFrom` beside the edge. A bulk write answers a `normalised` list, present only when an
+`POST /edges` and MCP `save_edge` carry `normalisedFrom` beside the edge. A bulk write answers a `normalised` list, present only when an
 edge was normalised: `{ "type": "edge", "index": 0, "normalisedFrom": … }` for a top-level edge, and the item's
-`type` and `index` with the edge's own `edge` index for an item's inline edge.
+`type` and `index` with the edge's own `edge` index for an item's inline edge. A record write with inline `edges`
+(an entity, fact or chrono entry, created or updated, REST or MCP) answers `normalised: [{ "edge": 1, "normalisedFrom": … }]`
+the same way, present only when an inline edge was normalised.
 
-`PATCH /edges/:id` with `label` set to an inverse name moves the edge onto the declared one: patching a stored
-`Mia owns Fluffy` to `label: "ownedBy"` stores `Fluffy owns Mia`. A patch that does not name a label keeps the edge as
+`PATCH /edges/:id` (and MCP `update_edge`) with `label` set to an inverse name moves the edge onto the declared one: patching a stored
+`Mia owns Fluffy` to `label: "ownedBy"` stores `Fluffy owns Mia`, and the answer carries `normalisedFrom` with the label you asked. A patch that does not name a label keeps the edge as
 stored. An edge that arrives from a peer under an inverse name is stored as the peer sent it.
 
 ### What a read never sends, and what you can drop
