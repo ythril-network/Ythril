@@ -26,7 +26,10 @@ import { takeBackLibraryDefinition, currentSchemaLibrary, type SchemaLibraryEntr
 import { SPACE_PURPOSE_MAX, SCHEMA_DESCRIPTION_MAX, PROPERTY_DESCRIPTION_MAX } from './limits.js';
 import { hasReDoSRisk, REDOS_REFUSAL } from './redos.js';
 import { isObjectInternalKey } from './object-internal-keys.js';
-import { typeDeclarationIssues, labelDeclarationIssues, declarationPlace, typeRelationIssues, withoutContradictoryRelations } from './schema-closure.js';
+import {
+  typeDeclarationIssues, labelDeclarationIssues, declarationPlace, typeRelationIssues, withoutContradictoryRelations, RELATION_KINDS,
+} from './schema-closure.js';
+import { RDF_TYPE_RELATION_FIELDS } from './rdf-fixed-definitions.js';
 import { NAME_QUOTED, peerText, refusalOfParse, type ParseIssueLike, type ParseRefusal } from './text.js';
 import { META_FIELD_KINDS, MAX_UNKNOWN_NAMES, PER_TYPE_META_FIELD, boundedNames } from './meta-fields.js';
 import { isPlainObject, setOwn } from './plain-object.js';
@@ -377,9 +380,9 @@ const COLLECTION_SCOPED_FIELDS: ReadonlyArray<{
     why: 'it says a chain of one relationship implies it end to end, and only an edge links one record to another',
   },
   // Q-770: the type hierarchy is a record type's; an edge label's hierarchy is DEC-75-2 (row E1), not these fields.
-  ...(['subTypeOf', 'equivalentTo', 'disjointWith'] as const).map(path => ({
+  ...RDF_TYPE_RELATION_FIELDS.map(path => ({
     path,
-    only: ['entity', 'fact', 'chrono'] as const,
+    only: RELATION_KINDS as readonly KnowledgeType[],
     why: 'it places a record type in the type hierarchy, and an edge label\'s hierarchy is not declared this way (DEC-75-2, row E1)',
   })),
   {

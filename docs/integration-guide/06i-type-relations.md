@@ -1,0 +1,46 @@
+# Type Relations
+
+With RDF on (`meta.rdf.enabled`, [RDF names](06f-exports.md#rdf-names-metardf-and-iri)), an entity, fact or chrono type of a
+[space schema](06a-schema-api.md) can place itself in a hierarchy with three fields of its type definition:
+
+```typescript
+interface TypeSchema {
+  // ...the fields of Space Schemas & Validation, and:
+  subTypeOf?: string[];     // ENTITY, FACT, CHRONO only, RDF on — the type keys this type is a subtype of (`rdfs:subClassOf`).
+  equivalentTo?: string[];  // ENTITY, FACT, CHRONO only, RDF on — the type keys it is equivalent to (`owl:equivalentClass`), read both ways.
+  disjointWith?: string[];  // ENTITY, FACT, CHRONO only, RDF on — the type keys no record may be at once with it (`owl:disjointWith`).
+}
+```
+
+Each is a short list of the space's own type keys of the same kind, each once; a library type is named by the key the space files
+it under ([Schema groups](06b-schema-library-api.md#schema-groups)). A type may have several parents.
+
+```json
+{ "typeSchemas": { "entity": { "Animal": {}, "Cat": { "subTypeOf": ["Animal"], "disjointWith": ["Dog"] }, "Dog": { "subTypeOf": ["Animal"] } } } }
+```
+
+## What a save refuses
+
+Every schema save door (`PATCH /api/spaces/:id`, MCP `schema_update`, `PUT /api/spaces/:id/schema`, the single-type PUT, space creation,
+the dry run, a library group apply) refuses `422`, naming both types, a relation that contradicts:
+
+- a cycle of `subTypeOf` (each type on it is named; types that are each other's subtypes are one type, so declare `equivalentTo`);
+- the type itself, a target the space lacks, or a target of another kind;
+- `disjointWith` an equivalent, an ancestor or a descendant, or a type that shares a subtype with it;
+- a property a subtype declares with another `type`, `pattern` or `carries` than an ancestor or equivalent, or with `enum` values the
+  ancestor's lacks; two parents that disagree on a property are refused the same way.
+
+The three fields are refused on an edge type (an edge label's hierarchy is not declared this way) and while RDF is off. A rule of a type
+with a parent or an equivalent may read a property it inherits, and the rules that apply to it count its ancestors' and equivalents'
+rules against the limit of rules that apply to one record ([Rules](06a-schema-api.md#rules)).
+
+## From a peer
+
+A peer's layer is never refused whole for a relation. A contradiction the layer holds alone is dropped and named in the log; a target
+the layer lacks, or RDF off, is kept, ignored and named until the target arrives (from another layer or the space's own definitions),
+and then applies with no resend.
+
+## Switching RDF off
+
+Switching RDF off is refused `422 rdf_switch_off_refused` while a relation is declared or `sameAs`/`differentFrom` edges are stored,
+with `causes: { declarations, storedEdges }` ([RDF names](06f-exports.md#rdf-names-metardf-and-iri)).
