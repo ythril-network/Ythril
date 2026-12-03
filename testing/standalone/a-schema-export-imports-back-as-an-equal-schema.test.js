@@ -55,11 +55,18 @@ const FULL = (() => {
     part_of: { inverseOf: 'has_part', transitive: true },
     friend_of: { symmetric: true, endpoints: { from: ['person'], to: ['person'] } },
   });
+  // Q-770: a record type's relations, all three, one with two targets (written back in code-unit order).
+  meta.typeSchemas.entity.robot.subTypeOf = ['gadget'];
+  meta.typeSchemas.entity.individual = { equivalentTo: ['person'] };
+  meta.typeSchemas.entity.person.disjointWith = ['gadget', 'robot'];
   return meta;
 })();
 
-/** The three fields of an edge label's reading (Q-765): OWL states them (`owl:inverseOf`, `owl:SymmetricProperty`, `owl:TransitiveProperty`), no shape does. */
-const OWL_ONLY_LABEL_FIELDS = ['inverseOf', 'symmetric', 'transitive'];
+/**
+ * The fields OWL states and no shape does: an edge label's reading (Q-765: `owl:inverseOf`, `owl:SymmetricProperty`, `owl:TransitiveProperty`)
+ * and a record type's relations (Q-770: `rdfs:subClassOf`, `owl:equivalentClass`, `owl:disjointWith`).
+ */
+const OWL_ONLY_LABEL_FIELDS = ['inverseOf', 'symmetric', 'transitive', 'subTypeOf', 'equivalentTo', 'disjointWith'];
 /** The schema a read from the shapes alone gives: `types` without what only the OWL axioms carry. */
 const withoutOwlOnly = (types) => Object.fromEntries(Object.entries(types).map(([name, def]) => [name, Object.fromEntries(Object.entries(def).filter(([field]) => !OWL_ONLY_LABEL_FIELDS.includes(field)))]));
 const shapesOnly = (typeSchemas) => Object.fromEntries(Object.entries(typeSchemas).map(([kind, types]) => [kind, withoutOwlOnly(types)]));
@@ -213,6 +220,7 @@ describe('OWL alone reads back what OWL carries', () => {
       entity: {
         person: {
           description: 'A person we know',
+          disjointWith: ['gadget', 'robot'],
           propertySchemas: {
             name: { type: 'string', description: 'The full name' },
             age: { type: 'number', minimum: 0, maximum: 150, description: 'Age in years' },
@@ -228,8 +236,10 @@ describe('OWL alone reads back what OWL carries', () => {
             mass: { type: 'number', carries: { kind: 'quantity', unit: 'kg' } },
           },
         },
-        robot: {},
+        // Q-770: a record type's relations are OWL's own terms (rdfs:subClassOf, owl:equivalentClass, owl:disjointWith), so OWL alone carries them.
+        robot: { subTypeOf: ['gadget'] },
         gadget: { description: 'A thing that is not embedded' },
+        individual: { equivalentTo: ['person'] },
       },
       fact: { note: { propertySchemas: { weight: { type: 'number' } } } },
       chrono: { meeting: { propertySchemas: { room: { type: 'string' } } } },

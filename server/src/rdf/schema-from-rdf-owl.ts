@@ -28,6 +28,7 @@ import {
 import {
   draftOf, nameKey, readCarries, readTerm, refuseWith, type PropDraft, type ReadContext, type TypeDraft,
 } from './schema-from-rdf-drafts.js';
+import { TYPE_RELATION_TERMS } from './schema-owl-shacl.js';
 
 const CLASS_TYPES: readonly string[] = [OWL('Class'), RDFS('Class')];
 const NUMBER_DATATYPES: readonly string[] = [XSD('decimal'), XSD('double'), XSD('float')];
@@ -196,6 +197,24 @@ function readInverse(ctx: ReadContext, draft: TypeDraft, stmt: Stmt): void {
   else ctx.ledger.name(stmt, 'no-field', 'the other end of an inverse is read only as an edge label under the space\'s own vocabulary: any other term names no inverse name a schema holds');
 }
 
+/** Each type relation by the term the export writes it as (`TYPE_RELATION_TERMS`, Q-770). */
+const RELATION_BY_PREDICATE: ReadonlyMap<string, string> = new Map(Object.entries(TYPE_RELATION_TERMS).map(([field, term]) => [term.value, field]));
+
+/**
+ * `rdfs:subClassOf`, `owl:equivalentClass` or `owl:disjointWith` of a class: the class the object's address gives under the space's own
+ * vocabulary, of the same kind, is a target of the type's `field`, one claim per target (`<field>.<type>`, gathered into the list when the
+ * definition is built). Any other object (a foreign class, an edge label, a restriction) names no type a schema holds, so it is named.
+ */
+function readRelation(ctx: ReadContext, draft: TypeDraft, stmt: Stmt, field: string): void {
+  const other = objectIri(stmt);
+  const read = other === null ? undefined : readTerm(ctx, other);
+  if (read?.how === 'derived' && read.kind === draft.kind && read.type !== null && read.prop === undefined) {
+    draft.claim(`${field}.${read.type}`, read.type, stmt, 'declared');
+  } else {
+    ctx.ledger.name(stmt, 'no-field', 'a type relation is read only to a class of the same kind under the space\'s own vocabulary: any other term names no type a schema holds');
+  }
+}
+
 /** The statements about a class or an edge label that read as claims: its comment, its one-only mark, its readings; the rest named. */
 function readTypeAxioms(ctx: ReadContext, draft: TypeDraft): void {
   const { ledger } = ctx;
@@ -212,6 +231,8 @@ function readTypeAxioms(ctx: ReadContext, draft: TypeDraft): void {
       else if (object === OWL('TransitiveProperty') && label) draft.claim('transitive', true, stmt, 'declared');
     } else if (predicate === OWL('inverseOf') && label) {
       readInverse(ctx, draft, stmt);
+    } else if (!label && RELATION_BY_PREDICATE.has(predicate)) {
+      readRelation(ctx, draft, stmt, RELATION_BY_PREDICATE.get(predicate)!);
     } else if (predicate === RDFS('isDefinedBy')) {
       ledger.name(stmt, 'export-description', 'which ontology a term belongs to is the export\'s own statement about itself: no field holds it');
     } else if (predicate === RDFS('comment')) {

@@ -133,10 +133,10 @@ export const SCHEMA_FIELD_EXPORT: Readonly<Record<SchemaFieldPath, Readonly<Reco
     inverseOf: { owl: ['owl:inverseOf'] },
     symmetric: { owl: ['owl:SymmetricProperty'] },
     transitive: { owl: ['owl:TransitiveProperty'] },
-    // Q-770: the export of the hierarchy is D-75's D1 (design b275, "Export interim"): until it lands, these three are not written.
-    subTypeOf: { reason: 'Not exported yet: D-75 row D1 maps it to rdfs:subClassOf with the term table (design bundle-275, Export interim).' },
-    equivalentTo: { reason: 'Not exported yet: D-75 row D1 maps it to owl:equivalentClass with the term table (design bundle-275, Export interim).' },
-    disjointWith: { reason: 'Not exported yet: D-75 row D1 maps it to owl:disjointWith with the term table (design bundle-275, Export interim).' },
+    // Q-770: a record type's place in the hierarchy, to the class each target type key gives.
+    subTypeOf: { owl: ['rdfs:subClassOf'] },
+    equivalentTo: { owl: ['owl:equivalentClass'] },
+    disjointWith: { owl: ['owl:disjointWith'] },
     retention: { annotation: ['ythril:retentionDays', 'ythril:retentionContentDays'] },
     suppressEmbeddings: { annotation: ['ythril:suppressEmbeddings'] },
     whenDuePasses: { annotation: ['ythril:whenDuePasses'] },
@@ -191,6 +191,11 @@ function unresolvedRefOf(def: Bag): string | undefined {
 const RDF_TYPE = stdIri('rdf', 'type');
 const RDFS = (local: string): IriTerm => stdIri('rdfs', local);
 const OWL = (local: string): IriTerm => stdIri('owl', local);
+
+/** The term each type relation of a record type is written as (Q-770), read back by the schema import (`schema-from-rdf-owl.ts`). */
+export const TYPE_RELATION_TERMS: Readonly<Record<'subTypeOf' | 'equivalentTo' | 'disjointWith', IriTerm>> = Object.freeze({
+  subTypeOf: RDFS('subClassOf'), equivalentTo: OWL('equivalentClass'), disjointWith: OWL('disjointWith'),
+});
 const SH = (local: string): IriTerm => stdIri('sh', local);
 const XSD = (local: string): IriTerm => stdIri('xsd', local);
 const YTHRIL = (local: string): IriTerm => iri(ythrilIri(local));
@@ -577,11 +582,27 @@ function edgeReadings(out: Out, space: Space, def: Bag, term: IriTerm): void {
   if (inverse !== undefined) out.add(term, OWL('inverseOf'), space.term('edge', inverse));
 }
 
+/**
+ * The relations a record type declares (Q-770), each in the standard's own term to the class the target type is under the same kind:
+ * `subTypeOf` is `rdfs:subClassOf`, `equivalentTo` `owl:equivalentClass`, `disjointWith` `owl:disjointWith`. The targets are the space's own
+ * type keys, so each is the class that key gives; the import reads it back through {@link TYPE_RELATION_TERMS}.
+ */
+function classRelations(out: Out, space: Space, kind: KnowledgeType, def: Bag, term: IriTerm): void {
+  for (const [field, predicate] of Object.entries(TYPE_RELATION_TERMS)) {
+    const targets = own(def, field);
+    if (!Array.isArray(targets)) continue;
+    for (const target of [...new Set(targets.filter((t): t is string => typeof t === 'string'))].sort(byCode)) {
+      out.add(term, predicate, space.term(kind, target));
+    }
+  }
+}
+
 /** The class (or, for an edge, the property) the type is, as the space's own term. */
 function typeAxioms(out: Out, space: Space, kind: KnowledgeType, type: string, def: Bag, term: IriTerm): void {
   const edge = kind === 'edge';
   out.add(term, RDF_TYPE, edge ? OWL('ObjectProperty') : OWL('Class'));
   if (edge) edgeReadings(out, space, def, term);
+  else classRelations(out, space, kind, def, term);
   out.add(term, RDFS('isDefinedBy'), iri(space.ontology));
   out.add(term, RDFS('label'), plain(type));
   out.say(term, RDFS('comment'), own(def, 'description'));
