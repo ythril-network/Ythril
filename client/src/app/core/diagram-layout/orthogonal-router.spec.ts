@@ -245,7 +245,12 @@ describe('routeFocusPlane', () => {
     const plane = () => focusPlane({ homes: new Map(names.map((n, i) => [n, placed[i]] as const)), heights: new Map(names.map((n, i) => [n, heights[i]] as const)), pairs: allJoined, selection: { kind: 'type', name: 'Hub' }, view: VIEW, cardWidth: CARD });
 
     it(`routes the first ${MAX_ROUTED_EDGES} joins, the selection's first, names every other join as not routed, and answers within ${DENSE_BOUND_MS} ms (a miss is tried once more before it counts)`, () => {
-      const p = plane(), timeOnce = () => { const t0 = performance.now(); const r = routeFocusPlane(p, allJoined); return { r, ms: performance.now() - t0 }; };
+      const p = plane();
+      const timeOnce = () => {
+        const t0 = performance.now();
+        const r = routeFocusPlane(p, allJoined);
+        return { r, ms: performance.now() - t0 };
+      };
       let run = timeOnce();
       if (run.ms > DENSE_BOUND_MS) { console.log(`dense plane: first run ${run.ms.toFixed(0)} ms over the ${DENSE_BOUND_MS} ms bound, tried once more`); run = timeOnce(); }
       const { r, ms } = run;
