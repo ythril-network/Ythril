@@ -59,8 +59,6 @@ export const rotateToView = (p: Vec3, turn: number, tilt: number): Vec3 => rx(ry
 /** View to scene: the inverse of {@link rotateToView}. */
 export const rotateToScene = (v: Vec3, turn: number, tilt: number): Vec3 => ry(rx(v, tilt), -turn);
 
-interface Rect { x: number; y: number; w: number; h: number }
-
 /**
  * One centre per type, in the order of `model.names`. Pure and deterministic: the same model and options give the same output.
  * Throws when a pair names a type that is not in `names`, or the heights do not match the names.
