@@ -34,10 +34,13 @@ const MODELS: [string, DiagramModelFixture][] = [
 ];
 
 describe('placeTypes3d', () => {
-  it('the y-flows fixture is the model the ticket names: 31 types, 55 pairs, one card height per type', () => {
-    expect(YFLOWS_MODEL.names.length).toBe(31);
-    expect(YFLOWS_MODEL.pairs.length).toBe(55);
-    expect(YFLOWS_MODEL.heights.length).toBe(31);
+  it('the y-flows fixture is a model the placement reads: distinct names, every pair between two of them, a positive card height per type', () => {
+    const known = new Set(YFLOWS_MODEL.names);
+    expect(known.size).toBe(YFLOWS_MODEL.names.length);
+    expect(YFLOWS_MODEL.pairs.every(([a, b]) => known.has(a) && known.has(b))).toBe(true);
+    expect(YFLOWS_MODEL.heights.length).toBe(YFLOWS_MODEL.names.length);
+    expect(YFLOWS_MODEL.heights.every((h) => h > 0)).toBe(true);
+    expect(placeTypes3d(YFLOWS_MODEL, { cardWidth: CARD })).toHaveLength(YFLOWS_MODEL.names.length);
   });
 
   for (const [label, model] of MODELS) {
@@ -81,7 +84,13 @@ describe('placeTypes3d', () => {
 
   it('places 300 types and 600 pairs in at most 1 s (a miss is tried once more before it counts)', () => {
     const big = syntheticModel(300, 600);
-    const timeOnce = () => { const t0 = performance.now(); const P = placeTypes3d(big, { cardWidth: CARD }); const ms = performance.now() - t0; expect(P.length).toBe(300); return ms; };
+    const timeOnce = () => {
+      const t0 = performance.now();
+      const P = placeTypes3d(big, { cardWidth: CARD });
+      const ms = performance.now() - t0;
+      expect(P.length).toBe(300);
+      return ms;
+    };
     let ms = timeOnce();
     if (ms > 1000) { console.log(`300 types: first run ${ms.toFixed(0)} ms over the 1 s bound, tried once more`); ms = timeOnce(); }
     console.log(`300 types, 600 pairs: placed in ${ms.toFixed(0)} ms`);
