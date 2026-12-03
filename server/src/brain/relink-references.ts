@@ -42,8 +42,7 @@ import { spaceCollection } from '../db/space-collection.js';
 import { CHOSEN_VERSION_ROWS } from './chosen-versions.js';
 import { remintForks, type ForkRepoint } from './forks.js';
 import { rekeyedRow, UNSET_GUARD } from '../sync/local-only-fields.js';
-import { UNSTAMP, readMetaForWrite } from '../spaces/schema-stamp.js';
-import { labelReadingsFor } from '../spaces/schema-closure-memo.js';
+import { UNSTAMP, labelReadingsOfSpace } from '../spaces/schema-stamp.js';
 import { spellingsOf } from './write-plan/edge-declared-form.js';
 import type { LabelReadings } from '@ythril-network/schema/internal';
 import type { RefKind } from '../config/types-knowledge.js';
@@ -172,7 +171,7 @@ export async function relinkEdgesOfRecord(
    * moment a label holds the separator). And only the identities the relink PRODUCES are looked up — at most the caller's bound — never the survivor's
    * whole edge set (bundle-30 I8): a survivor hub of eighty thousand edges was read inside the transaction, past the one batch a read there may take.
    */
-  const readings = labelReadingsFor(readMetaForWrite(spaceId));
+  const readings = labelReadingsOfSpace(spaceId);
   const survivorKeys = await storedEdgeIdentities(edgeColl, spaceId, relinked, session, readings);
   const duplicates: EdgeDoc[] = [];
   const toRelink: typeof relinked = [];

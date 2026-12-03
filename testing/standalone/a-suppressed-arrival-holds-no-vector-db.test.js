@@ -71,6 +71,8 @@ const LOCAL_VALUES = {
   // The write guard (`Q-439`): this instance's lock on an edge's subject. A literal, because the table is about whether it
   // CROSSES an arrival, not about what it is a function of.
   _functionalGuard: 'a-subject-key-this-instance-stamped',
+  // Bundle-274: the symmetric pair's write guard, held the same way and for the same reason (a literal: the table asks whether it CROSSES).
+  _symmetricGuard: 'a-pair-key-this-instance-stamped',
   // Bundle-81: where this instance stored the copy, and that it wrote it. An arrival LANDS afresh (`LANDED`), so neither survives it.
   pos: 1_700_000_000_000_000,
   posAtSeq: 5,
@@ -87,10 +89,10 @@ const LOCAL_VALUES = {
  * `(from, label)` for it to be a function of. The stored copy of any other family is seeded without it, and the arrival is
  * not expected to keep it.
  */
-const ONLY_ON = { _functionalGuard: 'edges' };
+const ONLY_ON = { _functionalGuard: 'edges', _symmetricGuard: 'edges' };
 const heldBy = (fam, field) => !(field in ONLY_ON) || ONLY_ON[field] === fam.collection;
-/** The write guard crosses a peer's replace — suppressed or not — because suppression is not a change of subject; a restore takes nothing. */
-const GUARD_FIELD = '_functionalGuard';
+/** The write guards (`WRITE_GUARD_FIELDS`, read from the module in `before`) cross a peer's replace — suppressed or not — because suppression is not a change of subject; a restore takes nothing. */
+let GUARD_FIELDS = new Set();
 /** Local-only fields a peer's arrival replaces by its own delivery instead of carrying across: what a "keeps" check leaves out. */
 const BY_THE_ARRIVAL = new Set(['deliveredBy']);
 /** The ones a landing stamps afresh (`isLandingStamped`, read from the module in `before`): the position taken for the arriving version, and not written here. */
@@ -163,6 +165,7 @@ describe('a suppressed arrival holds no vector (Q-230)', { skip }, () => {
     LOCAL_ONLY = localOnly.LOCAL_ONLY_FIELDS;
     LANDED = localOnly.isLandingStamped;
     CONVERTED = localOnly.CONVERTED_FIELDS;
+    GUARD_FIELDS = localOnly.WRITE_GUARD_FIELDS;
   });
   after(async () => { await door?.close(); });
 
@@ -192,10 +195,12 @@ describe('a suppressed arrival holds no vector (Q-230)', { skip }, () => {
           const kept = DERIVED.filter(f => f in after && (f !== 'matchedText' || after[f] === LOCAL_VALUES.matchedText));
           if (kept.length) wrong.push(`${fam.key}: kept ${kept.join(', ')} from the content it replaced`);
           // What a suppressed arrival DOES keep of the write guard: it is not derived from content, so only a restore drops it.
-          if (heldBy(fam, GUARD_FIELD)) {
-            const expected = via === 'import' ? undefined : LOCAL_VALUES[GUARD_FIELD];
-            if (after[GUARD_FIELD] !== expected) wrong.push(`${fam.key}: the write guard is ${JSON.stringify(after[GUARD_FIELD])}, expected ${JSON.stringify(expected)}`);
-          } else if (GUARD_FIELD in after) wrong.push(`${fam.key}: carries a write guard, which only an edge has`);
+          for (const guard of GUARD_FIELDS) {
+            if (heldBy(fam, guard)) {
+              const expected = via === 'import' ? undefined : LOCAL_VALUES[guard];
+              if (after[guard] !== expected) wrong.push(`${fam.key}: the write guard ${guard} is ${JSON.stringify(after[guard])}, expected ${JSON.stringify(expected)}`);
+            } else if (guard in after) wrong.push(`${fam.key}: carries the write guard ${guard}, which only an edge has`);
+          }
           if (fam.key === 'filemeta') {
             const chunks = await door.coll(space, 'files').find({ parentFileId: id }).toArray();
             const vectored = chunks.filter(c => 'embedding' in c || 'embeddingModel' in c).map(c => c._id);

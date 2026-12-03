@@ -96,14 +96,17 @@ async function thinGuards(spaceId: string, field: GuardField): Promise<number> {
 }
 
 /**
- * Build every index of {@link EDGE_GUARD_INDEXES} on a space's edges. Idempotent: an index already there is a no-op.
+ * Build the indexes of {@link EDGE_GUARD_INDEXES} on a space's edges: every one, or only the one over `only` (the per-space declaration builds
+ * each guard index as a unit of its own, so a store that refuses one must not stop the other being built). Idempotent: an index already there
+ * is a no-op.
  *
  * A build that fails on a duplicate marker thins the markers ({@link thinGuards}, counted and reported) and is tried once more;
  * a second refusal, and every other failure, propagates to the caller.
  */
-export async function ensureEdgeGuardIndex(spaceId: string): Promise<void> {
+export async function ensureEdgeGuardIndex(spaceId: string, only?: GuardField): Promise<void> {
   const edges = col(spaceCollection(spaceId, 'edges'));
   for (const ix of EDGE_GUARD_INDEXES) {
+    if (only !== undefined && ix.field !== only) continue;
     try {
       await edges.createIndex(ix.keys, ix.options);
     } catch (err) {

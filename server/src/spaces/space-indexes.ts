@@ -60,6 +60,7 @@ import { SEQ_CARRYING } from '../util/seq.js';
 import { COLLECTION_SUFFIX } from '../config/types-knowledge.js';
 import { buildKeysetIndex, type KeysetBuild } from './keyset-indexes.js';
 import { EDGE_GUARD_INDEXES, ensureEdgeGuardIndex } from './edge-guard-index.js';
+import type { GuardField } from '../brain/guard-names-its-edge.js';
 import {
   EDGE_IDENTITY_INDEX, EDGE_FROM_INDEX, ensurePartialEdgeIdentity, buildPartialEdgeIdentity, confirmPartialEdgeIdentity, dropFullEdgeIdentity,
   edgeIdentityState, edgesHoldNoRow, someEdgeIdentityStands,
@@ -96,6 +97,8 @@ export interface SpaceIndex {
   readonly bootSafe?: boolean;
   /** The index is built by a builder of its own rather than by a plain `createIndex`. */
   readonly builder?: 'keyset' | 'guard' | 'edge-identity';
+  /** For a `guard` index: the write guard it is over, so it is built (and fails) as a unit of its own, never with the other guard's. */
+  readonly guard?: GuardField;
   /** For a `best-effort` index: what the space does while it is missing, in the warning's words. */
   readonly withoutIt?: string;
   /** The index keeps the TTL sweep's queries cheap: built again by the sweep until it stands ({@link ensureTtlIndexes}). */
@@ -273,7 +276,7 @@ export const SPACE_INDEXES: readonly SpaceIndex[] = Object.freeze([
    * planner's count still refuses a second edge under the label. A RESTORED edge arrives without its marker by design (`Q-439`,
    * `sync/arrivals.ts`), so the guard covers a subject once its edge is rewritten; the write-time count refuses meanwhile.
    */
-  ...EDGE_GUARD_INDEXES.map((ix): SpaceIndex => ({ part: 'edges', keys: ix.keys, options: ix.options, policy: 'report', bootSafe: false, builder: 'guard' })),
+  ...EDGE_GUARD_INDEXES.map((ix): SpaceIndex => ({ part: 'edges', keys: ix.keys, options: ix.options, policy: 'report', bootSafe: false, builder: 'guard', guard: ix.field })),
   // `{ from: 1 }` above serves `from` and leaves `to` unindexed: "which entities does the graph touch" scanned
   // the inbound half. Completeness' unlinked-entity join asks it per entity; traversal per hop.
   plain('edges', { to: 1 }),
@@ -373,7 +376,7 @@ export async function buildSpaceIndex(
   spaceId: string, ix: SpaceIndex, hooks: { onKeysetBuild?: () => void } = {},
 ): Promise<KeysetBuild | undefined> {
   if (ix.builder === 'keyset') return buildKeysetIndex(spaceId, { part: ix.part, keys: ix.keys as Readonly<Record<string, 1>> }, { onBuild: hooks.onKeysetBuild });
-  if (ix.builder === 'guard') { await ensureEdgeGuardIndex(spaceId); return undefined; }
+  if (ix.builder === 'guard') { await ensureEdgeGuardIndex(spaceId, ix.guard); return undefined; }
   if (ix.builder === 'edge-identity') { await buildEdgeIdentityIndex(spaceId); return undefined; }
   const collName = spaceCollection(spaceId, ix.part);
   await buildDeclaredIndexOn(spaceId, ix);
