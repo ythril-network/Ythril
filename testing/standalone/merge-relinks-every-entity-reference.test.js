@@ -305,7 +305,8 @@ describe('executeMerge relinks every collection that can reference an entity', (
       'the merge writer does not relink the edges and then the links through the shared relink');
     const edgeWriter = bodyOf(relink, 'relinkEdgesOfRecord');
     const linkWriter = bodyOf(relink, 'relinkLinksOfRecord');
-    assert.match(edgeWriter, /if \(survivorKeys\.has\(\w+\)\) duplicates\.push\(/,
+    // Under ANY spelling of the relationship (`spellingsOf`, pre-ship R4): the survivor may hold it as the symmetric reverse or under the inverse name.
+    assert.match(edgeWriter, /if \(spellingsOf\(readings, postRelink\(\w+\)\)\.some\(s => survivorKeys\.has\([^\n]*\)\) duplicates\.push\(/,
       'an absorbed edge whose relinked identity the survivor already holds is not routed to the duplicates, so it '
       + 'is relinked into the unique identity index and the merge fails on it, or holds the survivor twice');
     assert.match(edgeWriter, /else\s*\{[^}]*\btoRelink\.push\([^}]*\bsurvivorKeys\.add\(/,
