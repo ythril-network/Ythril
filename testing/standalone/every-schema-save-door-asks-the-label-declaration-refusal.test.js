@@ -120,9 +120,11 @@ function refusalCalls(raw) {
   const calls = [];
   for (const [file, text] of raw) {
     const src = blankComments(text);
+    // The declaration is not a call: its name's offset, found by the declaration's own shape.
+    const declared = new Set([...src.matchAll(new RegExp(`\\bfunction\\s+(${REFUSAL})\\(`, 'g'))].map(d => d.index + d[0].indexOf(REFUSAL)));
     const re = new RegExp(`\\b${REFUSAL}\\(`, 'g');
     for (let m = re.exec(src); m; m = re.exec(src)) {
-      if (/function\s+$/.test(src.slice(Math.max(0, m.index - 20), m.index))) continue; // the declaration, not a call
+      if (declared.has(m.index)) continue;
       let depth = 0, end = m.index + m[0].length - 1;
       for (; end < src.length; end++) {
         if (src[end] === '(') depth++;

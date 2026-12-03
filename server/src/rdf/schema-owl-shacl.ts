@@ -133,6 +133,10 @@ export const SCHEMA_FIELD_EXPORT: Readonly<Record<SchemaFieldPath, Readonly<Reco
     inverseOf: { owl: ['owl:inverseOf'] },
     symmetric: { owl: ['owl:SymmetricProperty'] },
     transitive: { owl: ['owl:TransitiveProperty'] },
+    // Q-770: the export of the hierarchy is D-75's D1 (design b275, "Export interim"): until it lands, these three are not written.
+    subTypeOf: { reason: 'Not exported yet: D-75 row D1 maps it to rdfs:subClassOf with the term table (design bundle-275, Export interim).' },
+    equivalentTo: { reason: 'Not exported yet: D-75 row D1 maps it to owl:equivalentClass with the term table (design bundle-275, Export interim).' },
+    disjointWith: { reason: 'Not exported yet: D-75 row D1 maps it to owl:disjointWith with the term table (design bundle-275, Export interim).' },
     retention: { annotation: ['ythril:retentionDays', 'ythril:retentionContentDays'] },
     suppressEmbeddings: { annotation: ['ythril:suppressEmbeddings'] },
     whenDuePasses: { annotation: ['ythril:whenDuePasses'] },
