@@ -38,6 +38,14 @@
  * window must still equal the reference row for row: that is the rule that a row whose share would fill its
  * cap is read alone.
  *
+ * ## And declared labels (Q-766)
+ *
+ * Both spaces declare `next` with the inverse name `prev` and `chord` symmetric, and the graph holds rows stored under `prev` (written
+ * before the declaration). The matrix walks them under the inverse name, the symmetric label and both together, on both index layouts: a
+ * walk resolves its narrowing once, reads one `$or` of at most two index-led branches, and hands each row its share answered under the
+ * asked name. The floor holds that the declared rows really answered an edge under its inverse name and read a symmetric edge backwards.
+ * Seen red on the code before Q-766: `the declared rows never answered an edge under its inverse name`.
+ *
  * Seen red: with `edgeReadOrder` reduced to key order alone (the record-id tie removed), windows differed from
  * the reference on every both-way case (`ent-040 walked in a window of 3 is not its own walk`); with the
  * capped-share fallback in `answerEdges` removed, the other-index space differed on its capped inbound rows;
@@ -72,6 +80,8 @@ process.env['CONFIG_PATH'] = CONFIG_PATH;
 const SPACE = 'walk';
 /** The same graph under a different edge index, so its reads come back in an order `walk-reads.ts` does not state. */
 const ALT = 'walkalt';
+/** What both spaces declare (Q-766): an inverse name, and a symmetric label. */
+const DECLARED_META = Object.freeze({ typeSchemas: { edge: { next: { inverseOf: 'prev' }, chord: { symmetric: true } } } });
 let mongo, seedWalk, rowsMod, inStep, bounds, frontierMod, projectionMod, frontierLinks, adjacency;
 
 /** A seeded generator, so the graph is the same graph on every run and every machine. */
@@ -138,6 +148,10 @@ function buildGraph() {
   // A ring, with chords (same-level edges) and several edges between one pair, both ways.
   for (let i = 0; i < 6; i++) edge(`ent-r${i}`, `ent-r${(i + 1) % 6}`, 'next');
   edge('ent-r0', 'ent-r3', 'chord');
+  edge('ent-r4', 'ent-r1', 'chord');
+  // Rows stored under the inverse name `prev` before `next` declared it: read as `prev` and, asked as `next`, answered backwards.
+  edge('ent-r3', 'ent-r2', 'prev');
+  edge('ent-r0', 'ent-loop', 'prev');
   edge('ent-r1', 'ent-r2', 'a');
   edge('ent-r1', 'ent-r2', 'b');
   edge('ent-r2', 'ent-r1', 'a');
@@ -192,6 +206,12 @@ const SEEDS = [
 ];
 const seedsIn = (spaceId) => SEEDS.map(_id => ({ _id, spaceId }));
 
+/** The narrowings that read a declaration (Q-766): the inverse name, the symmetric label, and both with plain labels. */
+const DECLARED_NARROWINGS = [
+  { edgeLabels: ['prev'], direction: 'outbound' },
+  { edgeLabels: ['chord'], direction: 'inbound' },
+  { edgeLabels: ['prev', 'chord', 'next', 'a'] },
+];
 const NARROWINGS = [
   undefined,
   { direction: 'outbound' },
@@ -200,6 +220,7 @@ const NARROWINGS = [
   { includeChrono: true, includeMemories: true, includeFiles: true },
   { includeMemories: false },
   { includeChrono: true, includeFiles: true, direction: 'outbound', edgeLabels: ['rel', 'next', 'chrono.entityIds', 'file.entityIds'] },
+  ...DECLARED_NARROWINGS,
 ];
 const DEPTHS = [1, 2, 5];
 const WINDOWS = [1, 3, 16];
@@ -219,9 +240,11 @@ function readsAsShipped() {
       const ms = timeLeft();
       // The deadline rides in the options argument, as in the code it mirrors (Q-358): a chained `maxTimeMS` is dropped by
       // the driver when a scope injects `timeoutMS`, so the as-shipped read carries it where the bound can see it.
-      return await mongo.col(`${spaceId}_edges`)
+      const rows = await mongo.col(`${spaceId}_edges`)
         .find(frontierMod.frontierEdgeQuery(spaceId, [...frontier], narrowing), ms !== undefined ? { maxTimeMS: ms } : {})
         .project(never).limit(limit).toArray();
+      // Unsorted, as shipped, and answered under the asked name as every read the walk is handed is (Q-766).
+      return frontierMod.answeredEdge ? rows.map(e => frontierMod.answeredEdge(e, narrowing)) : rows;
     },
     async recordsById(collection, ids, extra, timeLeft) {
       timeLeft?.();
@@ -255,8 +278,8 @@ describe('a window of rows walked in step is each row\'s own walk', { skip }, ()
     fs.writeFileSync(CONFIG_PATH, JSON.stringify({
       instanceId: 'row-walk-test', instanceLabel: 'test', tokens: [], networks: [],
       spaces: [
-        { id: SPACE, label: 'Walk', builtIn: true, folders: [], completeLinkage: true },
-        { id: ALT, label: 'Walk, other index', builtIn: true, folders: [], completeLinkage: true },
+        { id: SPACE, label: 'Walk', builtIn: true, folders: [], completeLinkage: true, meta: structuredClone(DECLARED_META) },
+        { id: ALT, label: 'Walk, other index', builtIn: true, folders: [], completeLinkage: true, meta: structuredClone(DECLARED_META) },
       ],
     }, null, 2), { mode: 0o600 });
     (await import('../../server/dist/config/loader.js')).loadConfig();
@@ -300,7 +323,7 @@ describe('a window of rows walked in step is each row\'s own walk', { skip }, ()
   });
 
   /** Every raw walk, both ways, and every reason the reference gave — the floor under the matrix. */
-  const seen = { walks: 0, windows: 0, reasons: new Map(), altReordered: 0 };
+  const seen = { walks: 0, windows: 0, reasons: new Map(), altReordered: 0, answeredInverse: 0, symmetricBackwards: 0 };
 
   /**
    * Walk every seed of `space` alone (the reference), with the reads as shipped, and in every window. In the
@@ -350,6 +373,13 @@ describe('a window of rows walked in step is each row\'s own walk', { skip }, ()
 
     for (const walk of reference) {
       seen.walks++;
+      for (const n of walk.neighbours) {
+        for (const e of n.edges) {
+          if (e.storedAs !== undefined && e.label === 'prev') seen.answeredInverse++;
+          // A symmetric edge leaving its parent on an inbound-only walk: the reverse row the declaration adds.
+          if (e.label === 'chord' && narrowing?.direction === 'inbound' && e.from === n.parentId) seen.symmetricBackwards++;
+        }
+      }
       const why = rowsMod.whyRowIsShort(walk, rowNodes) ?? (walk.neighbours.length > 0 ? 'whole' : 'empty');
       seen.reasons.set(why, (seen.reasons.get(why) ?? 0) + 1);
     }
@@ -367,7 +397,7 @@ describe('a window of rows walked in step is each row\'s own walk', { skip }, ()
             () => differential(SPACE, rowNodes, narrowing, depth));
         }
       }
-      for (const narrowing of [undefined, { direction: 'inbound' }]) {
+      for (const narrowing of [undefined, { direction: 'inbound' }, ...DECLARED_NARROWINGS]) {
         for (const depth of DEPTHS) {
           it(`other edge index — ceiling ${rowNodes}, depth ${depth}, narrowing ${describeNarrowing(narrowing)}`,
             () => differential(ALT, rowNodes, narrowing, depth));
@@ -390,6 +420,12 @@ describe('a window of rows walked in step is each row\'s own walk', { skip }, ()
     }
     assert.equal(seen.windows, seen.walks * WINDOWS.length, 'a window walk was skipped');
     assert.ok(seen.walks >= SEEDS.length * (NARROWINGS.length + 2) * DEPTHS.length * CEILINGS.length);
+  });
+
+  it('the declared rows answered an edge under its inverse name and read a symmetric edge backwards (Q-766)', () => {
+    // Otherwise the declared narrowings pass for the easy reason: a walk that reads the asked labels literally agrees with itself too.
+    assert.ok(seen.answeredInverse > 0, 'the declared rows never answered an edge under its inverse name');
+    assert.ok(seen.symmetricBackwards > 0, 'the declared rows never read a symmetric edge from its other end');
   });
 
   /** Every row the answer builder would receive, until the walker stops the answer. */
