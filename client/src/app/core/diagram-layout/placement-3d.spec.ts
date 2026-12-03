@@ -82,6 +82,55 @@ describe('placeTypes3d', () => {
     });
   }
 
+  describe('the same schema with its types listed in another order', () => {
+    const STRIDE = 7, OFFSET = 3;
+    const model = syntheticModel(60, 120);
+    const centresByName = (m: DiagramModelFixture) => new Map(placeTypes3d(m, { cardWidth: CARD }).map((p, i) => [m.names[i], p] as const));
+    const permuted = (m: DiagramModelFixture, order: readonly number[]): DiagramModelFixture => ({ names: order.map((i) => m.names[i]), pairs: m.pairs, heights: order.map((i) => m.heights[i]) });
+    const base = centresByName(model);
+    const orders: [string, number[]][] = [
+      ['reversed', model.names.map((_, i) => model.names.length - 1 - i)],
+      ['strided', model.names.map((_, i) => (i * STRIDE + OFFSET) % model.names.length)],
+    ];
+
+    for (const [label, order] of orders) {
+      it(`${label}: every type gets the centre it gets in the original order`, () => {
+        expect(new Set(order).size).toBe(model.names.length);
+        const again = centresByName(permuted(model, order));
+        expect([...again.keys()].sort()).toEqual([...base.keys()].sort());
+        for (const [name, centre] of base) expect(again.get(name)).toEqual(centre);
+      });
+    }
+
+    it('the y-flows types listed in reverse stand where they stand listed as the fixture lists them', () => {
+      const order = YFLOWS_MODEL.names.map((_, i) => YFLOWS_MODEL.names.length - 1 - i);
+      const reversed = centresByName(permuted(YFLOWS_MODEL, order));
+      for (const [name, centre] of centresByName(YFLOWS_MODEL)) expect(reversed.get(name)).toEqual(centre);
+    });
+
+    it('a join listed twice or from both ends changes no centre', () => {
+      const twice = { ...model, pairs: [...model.pairs, ...model.pairs.map(([a, b]) => [b, a] as const)] };
+      for (const [name, centre] of base) expect(centresByName(twice).get(name)).toEqual(centre);
+    });
+  });
+
+  describe('a model the placement cannot place', () => {
+    const two = (heights: number[]) => ({ names: ['A', 'B'], pairs: [['A', 'B'] as const], heights });
+    it.each([['NaN', NaN], ['negative', -1], ['infinite', Infinity]])('refuses a card height that is %s', (_, h) => {
+      expect(() => placeTypes3d(two([h, 40]), { cardWidth: CARD })).toThrow(/height/);
+    });
+    it('refuses a height that is bad even when there is one type, or none are joined', () => {
+      expect(() => placeTypes3d({ names: ['A'], pairs: [], heights: [NaN] })).toThrow(/height/);
+      expect(() => placeTypes3d({ names: ['A', 'B'], pairs: [], heights: [10, -5] })).toThrow(/height/);
+    });
+    it.each([['NaN', NaN], ['zero', 0], ['negative', -208], ['infinite', Infinity]])('refuses a card width that is %s', (_, w) => {
+      expect(() => placeTypes3d(two([40, 40]), { cardWidth: w })).toThrow(/cardWidth/);
+    });
+    it('still places a card of no height at all', () => {
+      expect(placeTypes3d(two([0, 0]), { cardWidth: CARD }).every((p) => p.every(Number.isFinite))).toBe(true);
+    });
+  });
+
   it('places 300 types and 600 pairs in at most 1 s (a miss is tried once more before it counts)', () => {
     const big = syntheticModel(300, 600);
     const timeOnce = () => {

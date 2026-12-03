@@ -90,22 +90,42 @@ export const rotateToView = (p: Vec3, turn: number, tilt: number): Vec3 => rx(ry
 /** View to scene: the inverse of {@link rotateToView}. */
 export const rotateToScene = (v: Vec3, turn: number, tilt: number): Vec3 => ry(rx(v, tilt), -turn);
 
+const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 /**
- * One centre per type, in the order of `model.names`. Pure and deterministic: the same model and options give the same output.
- * Throws when a pair names a type that is not in `names`, or the heights do not match the names.
+ * One centre per type, in the order of `model.names`. Pure and deterministic: the same model and options give the same output, and the same
+ * schema gives each type the same centre whatever order its names are listed in (the placement runs on the names sorted, and the centres are
+ * handed back in the caller's order).
+ * Throws when a pair names a type that is not in `names`, the heights do not match the names, a height is not a finite number of at least 0, or
+ * `cardWidth` is not a finite number above 0.
  */
 export function placeTypes3d(model: TypeModel, options: PlacementOptions = {}): Vec3[] {
   const names = model.names, n = names.length, heights = model.heights;
   if (heights.length !== n) throw new Error(`placeTypes3d: ${n} names but ${heights.length} heights`);
   const BOX_W = options.cardWidth ?? DEFAULT_CARD_WIDTH;
+  if (!Number.isFinite(BOX_W) || BOX_W <= 0) throw new Error(`placeTypes3d: cardWidth must be a finite number above 0, not ${BOX_W}`);
+  heights.forEach((h, i) => { if (!Number.isFinite(h) || h < 0) throw new Error(`placeTypes3d: the card height of ${names[i]} must be a finite number of at least 0, not ${h}`); });
   if (n === 0) return [];
   if (n === 1) return [[0, 0, 0]];
+  const order = names.map((_, i) => i).sort((i, j) => byName(names[i], names[j]) || i - j);
+  const sorted = placeInNameOrder(order.map((i) => names[i]), model.pairs, order.map((i) => heights[i]), BOX_W);
+  const out = new Array<Vec3>(n);
+  order.forEach((original, k) => { out[original] = sorted[k]; });
+  return out;
+}
+
+/** The placement proper, for names already in sorted order: every loop below runs in the order of the data, so that order is the names'. */
+function placeInNameOrder(names: readonly string[], pairs: TypeModel['pairs'], heights: readonly number[], BOX_W: number): Vec3[] {
+  const n = names.length;
   const idx = new Map(names.map((x, i) => [x, i] as const));
   const adj: number[][] = names.map(() => []);
-  for (const [a, b] of model.pairs) {
+  const joined = new Set<number>();
+  for (const [a, b] of pairs) {
     const ia = idx.get(a), ib = idx.get(b);
     if (ia === undefined || ib === undefined) throw new Error(`placeTypes3d: the pair ${a} / ${b} names a type that is not in the model`);
-    if (ia === ib) continue;
+    const key = Math.min(ia, ib) * n + Math.max(ia, ib);
+    if (ia === ib || joined.has(key)) continue; // a join listed twice, or from both ends, is one join
+    joined.add(key);
     adj[ia].push(ib);
     adj[ib].push(ia);
   }
