@@ -5,8 +5,17 @@
  * doors and to the label-readings memo. The link labels are read from their leaf (`brain/link-labels.ts`), never from the link reader,
  * whose database graph would pull every door that asks into one import cycle.
  */
-import { SERVER_WRITTEN_EDGE_LABELS } from './schema-validation.js';
 import { LINK_TARGETS, linkLabelOf, type LinkFromKind } from '../brain/link-labels.js';
+
+/**
+ * Edge labels the SERVER itself writes, which an allowlist permits without naming them (the rule is spelled at `schema-validation.ts`, which
+ * re-exports this name). Declared here, a leaf, so the label-readings memo can reserve them without importing the validator that reads the memo.
+ * Keep this list minimal.
+ */
+export const SERVER_WRITTEN_EDGE_LABELS: ReadonlySet<string> = new Set([
+  // Written by the contradiction-resolution path when a reviewer picks a winner (`api/contradictions.ts`).
+  'supersedes',
+]);
 
 let reserved: ReadonlySet<string> | undefined;
 

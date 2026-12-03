@@ -15,7 +15,7 @@ export {
 export type { PeerMetaParse } from './space-meta.js';
 export { typeSchemasRefusal, type TypeSchemasRefusalOptions } from './validate.js';
 export {
-  labelReadings, labelReading, typeDeclarationIssues, labelDeclarationIssues, declarationPlace,
+  labelReadings, typeDeclarationIssues, labelDeclarationIssues, declarationPlace,
   type LabelReadings, type LabelReading, type LabelDeclarationIssue, type LabelDeclarationReason,
 } from './schema-closure.js';
 export { mergeMetaFields, mergeTypeDefinition, eachTypeDefinition, boundedNames } from './meta-fields.js';

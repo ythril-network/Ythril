@@ -140,6 +140,10 @@ function declaredTerms(meta: SpaceMeta): Map<string, TermOwner[]> {
       for (const prop of Object.keys(def?.propertySchemas ?? {})) {
         if (prop !== '') add(resolveTermIri(meta, kind, type, prop), { kind, type, prop });
       }
+      // A declared inverse name (`owns` read backwards is `ownedBy`) is an edge label a statement may use (pre-ship R5): a statement under it is the
+      // declared edge turned round, and the write path stores it as that edge.
+      const inverse = kind === 'edge' ? (def as { inverseOf?: unknown } | undefined)?.inverseOf : undefined;
+      if (typeof inverse === 'string' && inverse !== '' && !Object.hasOwn(types, inverse)) add(resolveTermIri(meta, kind, inverse), { kind, type: inverse });
     }
   }
   return index;

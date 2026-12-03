@@ -53,7 +53,7 @@
 import { traverseFromSeeds, WalkDeadlineExceeded, type SeedTraverse, type WalkReads } from './recall-seed-traversal.js';
 import { walkInStep, newRecordCache } from './walk-in-step.js';
 import { nestNeighbours, type GraphNode } from './recall-graph.js';
-import type { TraverseNarrowing } from './frontier-query.js';
+import { resolveNarrowing, type ResolvedNarrowing, type TraverseNarrowing } from './frontier-query.js';
 import { walkBounds } from './search-bounds.js';
 import { isMaxTimeExpired } from '../db/max-time.js';
 
@@ -129,6 +129,13 @@ export function rowGraphWalker(opts: {
   const ahead = new Map<string, Promise<SeedTraverse>>();
   const cache = newRecordCache();
   const walkable = (s: WalkSeed): boolean => opts.maxDepth >= 1 && allowed.has(s.spaceId);
+  /** The narrowing resolved once per space for the whole call: every row of a space walks the same clauses, and resolving reads the schema. */
+  const resolvedBySpace = new Map<string, ResolvedNarrowing>();
+  const resolvedFor = (spaceId: string): ResolvedNarrowing => {
+    let r = resolvedBySpace.get(spaceId);
+    if (r === undefined) { r = resolveNarrowing(spaceId, opts.narrowing); resolvedBySpace.set(spaceId, r); }
+    return r;
+  };
 
   /** Walk the window starting at `from`, one step per space, each row's walk held until its row is asked for. */
   const walkWindow = (from: number, rowNodes: number): void => {
@@ -142,7 +149,7 @@ export function rowGraphWalker(opts: {
     }
     for (const group of bySpace.values()) {
       const walks = walkInStep(group.map(s => (reads: WalkReads) =>
-        traverseFromSeeds(s.spaceId, [s._id], opts.maxDepth, rowNodes + 1, opts.narrowing, opts.deadline, reads)), cache);
+        traverseFromSeeds(s.spaceId, [s._id], opts.maxDepth, rowNodes + 1, opts.narrowing, opts.deadline, reads, resolvedFor(s.spaceId))), cache);
       group.forEach((s, i) => {
         const w = walks[i]!;
         // Held, not awaited: a row the answer never reaches must not surface its failure as an unhandled one.
@@ -160,7 +167,7 @@ export function rowGraphWalker(opts: {
     const held = ahead.get(key);
     if (held) { ahead.delete(key); return held; }
     // One node MORE than the ceiling is the probe: exactly the ceiling is a complete row.
-    return traverseFromSeeds(seed.spaceId, [seed._id], opts.maxDepth, rowNodes + 1, opts.narrowing, opts.deadline);
+    return traverseFromSeeds(seed.spaceId, [seed._id], opts.maxDepth, rowNodes + 1, opts.narrowing, opts.deadline, undefined, resolvedFor(seed.spaceId));
   };
 
   return async (seed, first) => {

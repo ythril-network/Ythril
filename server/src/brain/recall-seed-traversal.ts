@@ -246,13 +246,15 @@ export async function traverseFromSeeds(
   deadline?: () => number,
   /** Where every read goes — see `WalkReads`. Absent, each is its own query. */
   reads: WalkReads = perSeedReads,
+  /** The narrowing already resolved for this space (a caller walking many seeds of one space resolves it once, `rowGraphWalker`); absent, resolved here. */
+  alreadyResolved?: ResolvedNarrowing,
 ): Promise<SeedTraverse> {
   if (seedIds.length === 0 || maxDepth < 1 || limit < 1) return { neighbours: [], scanCapped: false };
   /** The deadline as a query's own `maxTimeMS`, or none. Throws once nothing is left. */
   const timeLeft: () => number | undefined = deadline ? timeLeftUntil(deadline, () => new WalkDeadlineExceeded()) : () => undefined;
   const entities = spaceCollection(spaceId, 'entities');
   // The asked labels resolved against this space's declarations ONCE, before any read (Q-766): every hop reads through the same clauses.
-  const resolved = resolveNarrowing(spaceId, narrowing);
+  const resolved = alreadyResolved ?? resolveNarrowing(spaceId, narrowing);
 
   // Set by either link scan when it stopped reading rather than running out of matches. Carried out rather
   // than returned early: unlike the standalone traversal this one has a pre-pass whose results are still

@@ -123,7 +123,7 @@ const ASSISTANT_SPEAKER = /^\s*(assistant|ai|bot|chatbot|agent|model|system)\s*$
 /**
  * The edge label that says one claim replaced another.
  *
- * A second copy of `SERVER_WRITTEN_EDGE_LABELS` in `server/src/spaces/schema-validation.ts`, and it is a
+ * A second copy of `SERVER_WRITTEN_EDGE_LABELS` in `server/src/spaces/reserved-edge-names.ts`, and it is a
  * copy on purpose: this module runs in the benchmark harness, which must not depend on a server build
  * having happened. `an-extraction-is-checked-before-anything-is-written.test.js` reads both and compares
  * them, so the copy cannot drift without a gate failing — which is the only thing that makes a second copy

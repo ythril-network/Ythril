@@ -62,6 +62,9 @@ interface EdgeIndexDeclaration {
  */
 export const EDGE_GUARD_INDEXES: readonly EdgeIndexDeclaration[] = [
   { keys: { _functionalGuard: 1 }, options: { unique: true, partialFilterExpression: { _functionalGuard: { $type: 'string' } } } },
+  // The symmetric pair (pre-ship R1): the two directions of one symmetric relationship share one value, so a second concurrent insert is refused.
+  // No thinning pass reads it: only an edge a planner stamped holds one, and a restore carries none (`NOT_CARRIED_BY_BACKUP`).
+  { keys: { _symmetricGuard: 1 }, options: { unique: true, partialFilterExpression: { _symmetricGuard: { $type: 'string' } } } },
 ];
 
 /** What the thinning reads of an edge: the guard, and the subject it should name. */

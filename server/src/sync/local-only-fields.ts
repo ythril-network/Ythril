@@ -9,6 +9,19 @@ import { SPILL_PATH_RE, spillIdFromPath } from '../brain/spill-path.js';
 export const FUNCTIONAL_GUARD = '_functionalGuard' as const;
 
 /**
+ * The write guard of a SYMMETRIC edge (pre-ship R1): `symmetricPairKey(from, to, label, kinds)` (`brain/symmetric-pair.ts`), the same value for the
+ * two directions of one relationship, so the unique partial index on it refuses the second of two local writers racing `Mia marriedTo Bob` and
+ * `Bob marriedTo Mia` (the planner's read cannot see a row nobody has committed yet). Local to this instance as `_functionalGuard` is, and for
+ * the same reason (a lock in THIS instance's index, not a fact about the record: a peer's would name a pair under another store). It is never
+ * hashed (the hash leaves every local-only field out, `brain/merkle.ts`) and never replicated, so two peers writing the two directions at once
+ * still each store one, which `docs/integration-guide/04f-write-semantics.md` states. Classified in {@link WRITE_GUARD_FIELDS}.
+ */
+export const SYMMETRIC_GUARD = '_symmetricGuard' as const;
+
+/** The write guards an edge row carries, by field: at most the functional guard and the symmetric one. */
+export type EdgeGuards = Partial<Record<typeof FUNCTIONAL_GUARD | typeof SYMMETRIC_GUARD, string>>;
+
+/**
  * The name of the bit that says THIS instance wrote a record (`sync/written-here.ts`'s predicate stamps it): spelled once, as the guard is,
  * so no writer, projection or filter can drift from the field the push selection reads. A local write sets it in its landing patch
  * (`withLandingStamp`); it is restored with a backup's raw load and stamped fresh on every other landing.
@@ -117,6 +130,8 @@ export const LOCAL_ONLY_FIELDS: ReadonlySet<string> = new Set([
   // The write guard (`Q-439`): `functionalSubjectKey(from, label)` on an edge a strict space inserted under a functional label,
   // the value the unique partial index refuses a second writer on. A peer's would name a subject under THIS instance's index.
   FUNCTIONAL_GUARD,
+  // The write guard of a symmetric edge (`brain/symmetric-pair.ts`): the unordered pair and label, the value the second index refuses a second writer on.
+  SYMMETRIC_GUARD,
   // The position (`pos`) this instance took the record at when it landed, and the version that position was taken for (`posAtSeq`):
   // where the record sits in THIS instance's stream, which no peer can know (`POSITION_FIELDS`, bundle-81).
   'pos', 'posAtSeq',
@@ -151,7 +166,7 @@ export const LOCAL_ONLY_FIELDS: ReadonlySet<string> = new Set([
  * A writer that changes `from` or `label` — or replaces the whole document — must say what it does with it (drop, restamp,
  * carry only while both are unchanged): `every-edge-writer-says-what-it-does-with-the-functional-guard` holds each one to it.
  */
-export const WRITE_GUARD_FIELDS: ReadonlySet<string> = new Set([FUNCTIONAL_GUARD]);
+export const WRITE_GUARD_FIELDS: ReadonlySet<string> = new Set([FUNCTIONAL_GUARD, SYMMETRIC_GUARD]);
 
 /**
  * The local-only fields that are the RECORD's own state on this instance rather than something this instance

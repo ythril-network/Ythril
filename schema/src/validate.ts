@@ -82,7 +82,7 @@ function resolvedEdges(typeSchemas: TypeSchemaMap, library: readonly SchemaLibra
 function labelDeclarationRefusal(
   after: TypeSchemaMap, before: TypeSchemaMap, library: readonly SchemaLibraryEntryLike[], reserved: ReadonlySet<string>,
 ): { message: string; failed: string[] } | null {
-  const key = (i: LabelDeclarationIssue): string => `${i.label}\u0000${i.field}\u0000${i.reason}`;
+  const key = (i: LabelDeclarationIssue): string => `${i.label}\u0000${i.field}\u0000${i.reason}\u0000${i.name ?? ''}`;
   const held = new Set(labelDeclarationIssues(resolvedEdges(before, library), reserved).map(key));
   const issues = labelDeclarationIssues(resolvedEdges(after, library), reserved).filter(i => !held.has(key(i)));
   if (issues.length === 0) return null;

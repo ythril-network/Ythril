@@ -129,7 +129,13 @@ export function edgeTouchesFrontier(edge: EdgeDoc, frontier: ReadonlySet<string>
  * sorts what it reads either way, so the stated order is the walk's, whatever the database returned (U6).
  */
 export function edgeReadOrder(frontier: ReadonlySet<string>, resolved: ResolvedNarrowing) {
-  const clause = (e: EdgeDoc): number => clauseOf(e, frontier, resolved);
+  // Each row's clause once per sort, never once per comparison (twice per comparison was 10 to 14 % of a windowed walk, Q-768).
+  const clauses = new WeakMap<object, number>();
+  const clause = (e: EdgeDoc): number => {
+    let c = clauses.get(e);
+    if (c === undefined) { c = clauseOf(e, frontier, resolved); clauses.set(e, c); }
+    return c;
+  };
   return (a: RankedEdge, b: RankedEdge): number => {
     const ca = clause(a);
     const cb = clause(b);
@@ -148,7 +154,10 @@ export function edgeReadOrder(frontier: ReadonlySet<string>, resolved: ResolvedN
  * sorts every share before it hands any out (`walk-in-step.ts`), because dropping the key from one share would unkey another's sort.
  */
 export function answeredShare(rows: RankedEdge[], frontier: ReadonlySet<string>, resolved: ResolvedNarrowing): AnsweredEdge[] {
-  return rows.sort(edgeReadOrder(frontier, resolved)).map(e => answeredEdge(withoutRecordId(e), resolved));
+  rows.sort(edgeReadOrder(frontier, resolved));
+  // No name is answered under another (no label declared, or none asked backwards): the rows are the stored ones, only their key dropped.
+  if (resolved.answerAs.size === 0) return rows.map(withoutRecordId);
+  return rows.map(e => answeredEdge(withoutRecordId(e), resolved));
 }
 
 /** Drop the read-order key the edge read asked for, so no answer carries it. Mutates, and returns, `edge`. */

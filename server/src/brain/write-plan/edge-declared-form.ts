@@ -78,11 +78,32 @@ export function declaredEdge<I extends EdgeEnds>(readings: LabelReadings, input:
   return { input: reversed(input, reading.stored), normalisedFrom: sentAs(input) };
 }
 
-/** The triplets a write of `input` (declared) must read to find the edge it lands on: its own, and its reverse for a symmetric label. */
+/**
+ * EVERY triplet one relationship can be stored under, `t` first: THE one answer to "where else is this edge", asked by every finder of a stored
+ * edge (the planner's read, the relabel, a merge and its relink, SPARQL and the RDF import), so none can forget a spelling.
+ *
+ * Owner, D-75: one stored edge per relationship, and a duplicate that reached his data stays. A relationship is stored as (1) the declared
+ * triplet; (2) for a symmetric label its reverse (`Bob marriedTo Mia` for `Mia marriedTo Bob`); (3) for a label with an inverse name, a row
+ * stored under that name before the declaration (`Fluffy ownedBy Mia` for `Mia owns Fluffy`: ends and kinds swapped, label the inverse).
+ * `t` may itself be any of them: it is first normalised to the declared triplet, so the answer is the same set whichever spelling asks.
+ * A label the readings neither declare nor name as an inverse has one spelling, `t`.
+ */
+export function spellingsOf(readings: LabelReadings, t: Triplet): Triplet[] {
+  const reading = readings.of(t.label);
+  const declared: Triplet = reading?.flipped ? { ...reverseTriplet(t), label: reading.stored } : t;
+  const out: Triplet[] = [t];
+  const seen = new Set([tripletKey(t)]);
+  const add = (x: Triplet): void => { const k = tripletKey(x); if (!seen.has(k)) { seen.add(k); out.push(x); } };
+  add(declared);
+  if (readings.of(declared.label)?.symmetric === true) add(reverseTriplet(declared));
+  const inverse = readings.inverseNameOf(declared.label);
+  if (inverse !== undefined) add({ ...reverseTriplet(declared), label: inverse });
+  return out;
+}
+
+/** The triplets a write of `input` (declared) must read to find the edge it lands on: its own, then every other spelling of its relationship. */
 export function tripletsToRead(readings: LabelReadings, input: EdgeEnds): Triplet[] {
-  const own = tripletOf(input);
-  const back = reverseTriplet(own);
-  return readings.of(input.label)?.symmetric === true && tripletKey(back) !== tripletKey(own) ? [own, back] : [own];
+  return spellingsOf(readings, tripletOf(input));
 }
 
 /**
@@ -93,11 +114,15 @@ export function tripletsToRead(readings: LabelReadings, input: EdgeEnds): Triple
 export function convergedEdge<I extends EdgeEnds>(
   view: StoredEdges, input: I, readings: LabelReadings,
 ): { input: I; existing: EdgeDoc | null; normalisedFrom?: NormalisedFrom } {
-  const [own, back] = tripletsToRead(readings, input);
+  const [own, ...others] = tripletsToRead(readings, input);
   const existing = view.triplet(own!) ?? view.deletedTriplet(own!);
-  if (existing || back === undefined) return { input, existing };
-  const reverse = view.triplet(back) ?? view.deletedTriplet(back);
-  return reverse ? { input: reversed(input, input.label), existing: reverse, normalisedFrom: sentAs(input) } : { input, existing: null };
+  if (existing) return { input, existing };
+  for (const spelled of others) {
+    const found = view.triplet(spelled) ?? view.deletedTriplet(spelled);
+    // The write takes the stored row's orientation and, for a row under the inverse name, its label: it is judged as that row.
+    if (found) return { input: reversed(input, spelled.label), existing: found, normalisedFrom: sentAs(input) };
+  }
+  return { input, existing: null };
 }
 
 /**
@@ -105,8 +130,9 @@ export function convergedEdge<I extends EdgeEnds>(
  * {@link convergedEdge} cannot see it) takes that edge's orientation, so the body counts and writes one relationship once.
  */
 export function convergedInBody<I extends EdgeEnds>(readings: LabelReadings, input: I, sameBody: readonly Triplet[]): Declared<I> {
-  const [, back] = tripletsToRead(readings, input);
-  if (back === undefined || !sameBody.some(t => tripletKey(t) === tripletKey(back))) return { input };
+  if (readings.of(input.label)?.symmetric !== true) return { input };
+  const back = reverseTriplet(tripletOf(input));
+  if (!sameBody.some(t => tripletKey(t) === tripletKey(back))) return { input };
   return { input: reversed(input, input.label), normalisedFrom: sentAs(input) };
 }
 

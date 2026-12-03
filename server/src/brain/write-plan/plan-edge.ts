@@ -24,7 +24,8 @@ import { derivedFieldsForWrite } from '../derived-text-on-write.js';
 import { stampExpiryOnCreate, applyExpiryToUpdate } from '../ttl.js';
 import { getSpaceMeta, applyPropertyDefaults, validationRefuses, type ResolvedEdgeEnds } from '../../spaces/schema-validation.js';
 import { functionalSubjectKey } from '../functional-subject.js';
-import { FUNCTIONAL_GUARD } from '../../sync/local-only-fields.js';
+import { FUNCTIONAL_GUARD, SYMMETRIC_GUARD, type EdgeGuards } from '../../sync/local-only-fields.js';
+import { symmetricGuardOf, type PairEdge } from '../symmetric-pair.js';
 import { isStrictLinkage } from '../../spaces/space-lookup.js';
 import {
   classifyEdgeUpsertAgainst, danglingReferenceCheck, EdgeSchemaViolation, recordAfterPatch, type UpdateValidation,
@@ -134,7 +135,7 @@ export function edgeWant(spaceId: string, sent: EdgeInput, subject?: EdgeSubject
     // The declared triplet first (a batch keys its pending target by it), the reverse beside it in the same `$or`: no read is added.
     ...(subject?.minted ? {} : { triplets: tripletsToRead(readings, input) }),
     // A minted subject has no stored edges, unless the declared edge runs INTO it (an inverse name): its subject is then a stored record.
-    ...(functional && !(subject?.minted && from === subject.id) ? { functional: [{ from, label }] } : {}),
+    ...(functional && !(subject?.minted && from === subject.id) ? { functional: [{ from, label, ...(readings.inverseNameOf(label) !== undefined ? { alsoUnder: readings.inverseNameOf(label)! } : {}) }] } : {}),
   };
 }
 
@@ -175,6 +176,17 @@ export function guardFor(spaceId: string, from: string, label: string): string |
  */
 export function guardIn(meta: SpaceMeta | undefined, from: string, label: string): string | undefined {
   return functionalIn(meta, label) && validationRefuses(meta) ? functionalSubjectKey(from, label) : undefined;
+}
+
+/**
+ * Every write guard an edge is stored with, decided in ONE place: the functional guard (`guardIn`: a functional label in a space that refuses)
+ * and the symmetric one (`symmetricGuardOf`: a symmetric label, in every mode). An insert stamps the result, a relabel restamps it in the same
+ * write, and a writer that keeps one of the two and forgets the other is the defect `every-edge-writer-says-what-it-does-with-the-functional-guard` holds.
+ */
+export function guardsIn(meta: SpaceMeta | undefined, readings: LabelReadings, e: PairEdge): EdgeGuards {
+  const functional = guardIn(meta, e.from, e.label);
+  const symmetric = symmetricGuardOf(readings, e);
+  return { ...(functional !== undefined ? { [FUNCTIONAL_GUARD]: functional } : {}), ...(symmetric !== undefined ? { [SYMMETRIC_GUARD]: symmetric } : {}) };
 }
 
 /**
@@ -582,7 +594,7 @@ export async function planEdge(spaceId: string, sent: EdgeInput, view: ReadSet, 
    * REFUSES — a `warn` or `off` space lets a second edge through, and a marker would turn that into a duplicate-key error
    * nobody can explain. "Refuses" is `validationRefuses`, the predicate `applyValidation` asks, never a spelling of its own.
    */
-  const functionalGuard = guardIn(write.meta, from, label);
+  const guards = guardsIn(write.meta, labelReadingsFor(write), { from, to, label, fromKind, toKind });
   const doc: EdgeDoc = {
     _id: edgeIdFor(from, to, label, opts?.fromKind, opts?.toKind),
     spaceId, from, to,
@@ -598,7 +610,8 @@ export async function planEdge(spaceId: string, sent: EdgeInput, view: ReadSet, 
     ...(effectiveProps !== undefined ? { properties: effectiveProps } : {}),
     author: authorRef(),
     createdAt: now, updatedAt: now, seq: 0, ...sourceAddressesOnInsert(trusted),
-    ...(functionalGuard !== undefined ? { [FUNCTIONAL_GUARD]: functionalGuard } : {}),
+    // `_functionalGuard` and `_symmetricGuard`, whichever the label and the space ask for (`guardsIn`).
+    ...guards,
     ...derived.set,
   };
   // `doc.label`, NOT `doc.type` — an edge has both, and the schema is keyed by label.

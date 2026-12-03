@@ -87,6 +87,10 @@ export function frontierEdgeQuery(
   };
 }
 
+let resolutions = 0;
+/** How many narrowings were resolved. For the test that holds a recall's rows to resolving once per space, not once per row. */
+export function _resolutionsMade(): number { return resolutions; }
+
 /** The resolutions `resolveNarrowing` made: a hand-built one could name clauses no reading gives. */
 const made = new WeakSet<object>();
 
@@ -104,6 +108,7 @@ function sameLabels(a: readonly string[] | null, b: readonly string[] | null): b
  * exactly the read it made before. The readings come from the per-schema-version memo: no document is read here.
  */
 export function resolveNarrowing(spaceId: string, narrowing: TraverseNarrowing | undefined): ResolvedNarrowing {
+  resolutions++;
   const readings = labelReadingsFor(readMetaForWrite(spaceId));
   const direction = narrowing?.direction ?? 'both';
   const sides: Array<'from' | 'to'> = direction === 'outbound' ? ['from'] : direction === 'inbound' ? ['to'] : ['from', 'to'];
