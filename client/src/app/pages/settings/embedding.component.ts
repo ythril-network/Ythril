@@ -23,8 +23,8 @@ import { holdUnsavedEdits } from '../../core/unsaved-edits';
  *
  * Listing an origin grants three things TOGETHER — framing (a clickjacking primitive), runtime theming (a
  * UI-spoofing one) and the help default (`ythril:help`) — and it is a deliberate design that they share one list:
- * an origin you trust to render Ythril inside its chrome is exactly the origin you trust to restyle it. An operator adding a line to a text box has to
- * be told that, at the moment they do it.
+ * an origin you trust to render Ythril inside its chrome is exactly the origin you trust to restyle it. An operator
+ * adding a line to a text box has to be told that, at the moment they do it.
  *
  * ## Nothing here validates an origin
  *

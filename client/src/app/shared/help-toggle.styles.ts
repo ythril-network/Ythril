@@ -1,7 +1,8 @@
 /**
  * The app's "?" help: a small round button (`.area-info`) that opens an explanation box (`.explain`) beneath its owner; whether
- * the box starts open is the app-wide help default (HelpModeService, F-47), not this file's concern. First written in the rights matrix; a type's history (Q-744) uses it in its dialog, the drawer's Type definition row and
- * the "Not defined in this space" pane, so the look is one constant the five sites import rather than five copies that drift.
+ * the box starts open is the app-wide help default (HelpModeService, F-47), not this file's concern. First written in the
+ * rights matrix; a type's history (Q-744) uses it in its dialog, the drawer's Type definition row and the "Not defined in
+ * this space" pane, so the look is one constant the five sites import rather than five copies that drift.
  *
  * NOTE: no backticks anywhere in this file, comments included. It is one template literal.
  */
