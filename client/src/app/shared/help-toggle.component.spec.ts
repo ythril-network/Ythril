@@ -61,6 +61,21 @@ describe('HelpToggleComponent — follows the app-wide help default', () => {
     expect(isOpen(c), '7 a toggle created after the change starts open').toBe(true);
   });
 
+  // In the seven steps a click always lands where the next default goes, so a toggle that kept its click would show the same as
+  // one that took the default: toggle a cannot fail steps 3 and 5. Clicking it back to where it started makes the reset visible.
+  it('a toggle clicked back to the default it started from still takes the next default', () => {
+    const help = TestBed.inject(HelpModeService);
+    const a = make();
+    click(a); click(a);
+    expect(isOpen(a), 'two clicks leave it where the default put it').toBe(false);
+    help.setPreference('shown');
+    expect(isOpen(a), 'the default opened: a, though clicked, opens').toBe(true);
+    click(a); click(a);
+    expect(isOpen(a)).toBe(true);
+    help.setPreference('hidden');
+    expect(isOpen(a), 'the default closed: a closes').toBe(false);
+  });
+
   it('a reader who chose open finds every toggle open on a fresh page', () => {
     localStorage.setItem('ythril.help', 'shown');
     expect(isOpen(make())).toBe(true);
