@@ -9,4 +9,7 @@ import data from './router-js-phase-plane.fixture.json';
 export const ROUTER_JS_PHASE_PLANE: {
   readonly boxes: Readonly<Record<string, { readonly x: number; readonly y: number; readonly w: number; readonly h: number }>>;
   readonly routes: Readonly<Record<string, readonly (readonly [number, number])[]>>;
-} = data as { boxes: Record<string, { x: number; y: number; w: number; h: number }>; routes: Record<string, [number, number][]> };
+} = data as unknown as {
+  readonly boxes: Readonly<Record<string, { readonly x: number; readonly y: number; readonly w: number; readonly h: number }>>;
+  readonly routes: Readonly<Record<string, readonly (readonly [number, number])[]>>;
+};

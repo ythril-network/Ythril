@@ -14,4 +14,4 @@ export interface DiagramModelFixture {
   readonly heights: readonly number[];
 }
 
-export const YFLOWS_MODEL: DiagramModelFixture = data as DiagramModelFixture;
+export const YFLOWS_MODEL: DiagramModelFixture = data as unknown as DiagramModelFixture;
