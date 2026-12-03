@@ -1,5 +1,7 @@
 # Type Relations
 
+> Part of the [Ythril Integration Guide](../integration-guide.md). The rest of a space's schema is on [Space Schemas & Validation](06a-schema-api.md).
+
 With RDF on (`meta.rdf.enabled`, [RDF names](06f-exports.md#rdf-names-metardf-and-iri)), an entity, fact or chrono type of a
 [space schema](06a-schema-api.md) can place itself in a hierarchy with three fields of its type definition:
 

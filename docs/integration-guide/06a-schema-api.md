@@ -498,31 +498,7 @@ versioned with the release it was cut from; its README lists every export. It is
 
 ### Generate TypeScript types for a space's properties
 
-`typesOfSpaceMeta(meta, { library })` from `@ythril-network/schema` writes a space's type schemas as a TypeScript source, for an app
-that reads and writes the space's records with types.
-
-```ts
-import { typesOfSpaceMeta } from '@ythril-network/schema';
-
-const { source, untranslated } = typesOfSpaceMeta(metaAnswer, { library: entriesMyRefsName });
-```
-
-- **What it writes**: per type `<Kind><Name>Properties`, the properties a create carries (a required property without a
-  default is required, no undeclared key), and `<Kind><Name>StoredProperties`, what a stored record may hold (every member
-  `unknown`, any other key allowed, among them keys the instance writes). `SpaceTypes[kind][typeName]` gives both as
-  `{ properties, stored }`. A patch is `Partial<...>` of the create type. An entity's untyped property is
-  `string | number | boolean`; a fact's, an edge's or a chrono entry's is `unknown`.
-- **Required members hold under `strict` only.** The types state the `strict` contract; under `warn` or `off` the server
-  accepts writes the types refuse, and a stored record may lack a required key.
-- **A snapshot**: regenerate the source after a schema change or a `validationMode` change.
-- **Which package**: convert with the package of the server the meta was read from, or a newer one. A field a newer server added is stripped and reported, not translated.
-- **What it takes**: the `GET /api/spaces/:id/meta` answer or the MCP `space_meta` answer as it is (`spaceId`, `stats` and
-  the server-owned fields are ignored; a library type is read from the definition beside its `$ref`), or a meta the app
-  holds. `library` resolves a bare `$ref` and confirms an expanded one's kind.
-- **What it reports**: it never refuses as a whole. A type the parse refuses is skipped, and everything the source does not
-  carry (CEL rules, naming patterns, retention, endpoints, unresolved or wrong-kind `$ref`s, renamed identifiers, an enum
-  longer than the package's bound, written as its base type) is an `untranslated` entry `{ reason, kind?, type?, field?, detail? }`. The reasons are a fixed list the package exports; its README names it and the bound.
-- **Reading it back**: `spaceMetaFromTypeScript(source)` from `@ythril-network/schema/from-typescript` reads a space's type schemas back out of the source `typesOfSpaceMeta` writes: `{ ok: true, meta, notRead }`, or a refusal of up to ten named reasons for any member it cannot say exactly. It compiles with the app's own `typescript` (an optional peer, `>=5.4` with no ceiling, so an app on a newer one still installs the package; without a usable one it rejects naming `npm install typescript@6` and the `typescript` option) and reads nothing but the source and the compiler's lib. `notRead` names, by path, what the source cannot carry (a date's kind, a pattern, a bound, a default, a description): a write replaces each type whole, so merge the result over the stored meta first. The package's README has the export table and every reason ([Read a space meta from TypeScript](https://github.com/ythril-network/Ythril/blob/main/schema/README.md#read-a-space-meta-from-typescript)).
+`typesOfSpaceMeta` and `spaceMetaFromTypeScript` from `@ythril-network/schema`: [TypeScript Types for a Space](06j-typescript-types.md).
 
 ### Schema Validation
 
@@ -646,6 +622,9 @@ interface TypeSchema {
   inverseOf?: string;                             // EDGE only — the name this label reads as from its other end (`owns`: `ownedBy`); no label of the schema. Exports as `owl:inverseOf`.
   symmetric?: boolean;                            // EDGE only — reads the same from both ends; not with `inverseOf`, and `endpoints.from` equals `.to`. Exports as `owl:SymmetricProperty`.
   transitive?: boolean;                           // EDGE only — a chain of this label implies the label end to end; not with `functional`. Exports as `owl:TransitiveProperty`.
+  subTypeOf?: string[];                           // ENTITY, FACT, CHRONO only, RDF on — the type keys it is a subtype of. See Type Relations (06i).
+  equivalentTo?: string[];                        // ENTITY, FACT, CHRONO only, RDF on — the type keys it is equivalent to, read both ways.
+  disjointWith?: string[];                        // ENTITY, FACT, CHRONO only, RDF on — the type keys no record may be at once with it.
   rules?: Record<string, { rule: string; message: string }>;  // the type's own CEL rules, by name; part of the
                                                   //   type, so replaced with it. Checked when saved.
 }
