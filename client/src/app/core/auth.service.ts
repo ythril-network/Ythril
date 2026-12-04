@@ -1,4 +1,4 @@
-import { Injectable, signal, computed } from '@angular/core';
+import { DestroyRef, Injectable, signal, computed } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
@@ -76,12 +76,33 @@ export class AuthService {
     if (this._token() && readStored('local', OIDC_ISSUER_KEY)) {
       this.scheduleOidcSilentRefresh();
     }
+    this.clearLayoutsWhenAnotherTabSignsOut();
   }
 
-  /** Store token in localStorage and memory */
+  /**
+   * A sign-out in another tab empties the Graph tab's stored layouts here too (Q-1075). The layouts' abort lives in each tab's own store, and
+   * no tab hears of another's `logout()`: a layout still running here would otherwise write itself into the cleared store afterwards. The other
+   * tab removes the token key (or clears the whole storage) and the browser tells this one by a `storage` event.
+   */
+  private clearLayoutsWhenAnotherTabSignsOut(): void {
+    if (typeof window === 'undefined') return;
+    const onStorage = (e: StorageEvent): void => {
+      if (e.key === TOKEN_KEY ? e.newValue === null : e.key === null) this.graphLayouts.clear().catch(() => undefined);
+    };
+    window.addEventListener('storage', onStorage);
+    inject(DestroyRef).onDestroy(() => window.removeEventListener('storage', onStorage));
+  }
+
+  /**
+   * Store token in localStorage and memory. A sign-in that holds no session in this tab (a first sign-in, or one after a session that ended
+   * without `logout()`: the token removed some other way) empties the Graph tab's stored layouts: they are the last person's, and the next must
+   * not draw them. A sign-in that replaces a held token (a silent refresh) leaves them.
+   */
   login(token: string): void {
+    const signedOut = this._token() === null;
     writeStored('local', TOKEN_KEY, token);
     this._token.set(token);
+    if (signedOut) this.graphLayouts.clear().catch(() => undefined);
   }
 
   /**
