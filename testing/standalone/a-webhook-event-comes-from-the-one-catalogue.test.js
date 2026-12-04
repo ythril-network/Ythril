@@ -26,6 +26,7 @@
 import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { stripComments } from './_strip-comments.mjs';
 
 const GROUPS = ['crud', 'data_quality', 'networks', 'testing'];
 const KINDS = ['needs_attention', 'for_the_record'];
@@ -52,6 +53,11 @@ const rows = () => {
   assert.ok(Array.isArray(catalogue.WEBHOOK_EVENT_CATALOGUE), 'event-catalogue.ts exports no WEBHOOK_EVENT_CATALOGUE array');
   return catalogue.WEBHOOK_EVENT_CATALOGUE;
 };
+
+/** The string literals of `source` shaped like an event id (`a.b`, `a.b_c.d`), comments stripped first so a comment explaining one is no list. */
+function eventLiterals(source) {
+  return [...stripComments(source).matchAll(/(['"`])([a-z_]+(?:\.[a-z_]+)+)\1/g)].map(m => m[2]);
+}
 
 /** The guide's "Event Types" table as [id, group, kind] rows, read from the section and nowhere else. */
 function guideTable() {
@@ -90,8 +96,21 @@ describe('one webhook event catalogue', () => {
     }
   });
 
-  it('ALL_WEBHOOK_EVENTS is the catalogue\'s ids, no more and no fewer', () => {
-    assert.deepEqual([...types.ALL_WEBHOOK_EVENTS].sort(), rows().map(r => r.id).sort());
+  it('types.ts keeps no event-id list of its own: ALL_WEBHOOK_EVENTS is read from the catalogue, so it cannot drift from it', () => {
+    // A list built from the catalogue and compared with the catalogue agrees with itself whatever types.ts holds, so the question is asked
+    // of the source: no string literal shaped like an event id. The shape is the id grammar of the first case, not the catalogue's own ids.
+    const typesSource = readFileSync('server/src/webhooks/types.ts', 'utf8');
+    assert.ok(typesSource.includes('ALL_WEBHOOK_EVENTS'), 'server/src/webhooks/types.ts no longer defines ALL_WEBHOOK_EVENTS: re-point this gate');
+    assert.deepEqual(eventLiterals(typesSource), [], 'types.ts holds a literal event id: a second list the catalogue does not own');
+    assert.ok(types.ALL_WEBHOOK_EVENTS.size > 0, 'ALL_WEBHOOK_EVENTS is empty');
+  });
+
+  it('the gate above refuses a planted list of the catalogue\'s ids in types.ts, and reads a comment that names one as no list', () => {
+    const ids = rows().map(r => r.id);
+    const typesSource = readFileSync('server/src/webhooks/types.ts', 'utf8');
+    const planted = `${typesSource}\nexport const COPY: ReadonlySet<string> = new Set<string>([${ids.map(id => `'${id}'`).join(', ')}]);\n`;
+    assert.deepEqual(eventLiterals(planted).sort(), [...ids].sort(), 'a planted list was not read back whole');
+    assert.deepEqual(eventLiterals(`${typesSource}\n// was 'fact.created' and 'file.deleted' once\n/* 'bulk.write' */\n`), [], 'a comment naming an id was read as a list');
   });
 
   it('the lookup the dispatcher uses answers a known id and throws for an id the catalogue does not hold', () => {

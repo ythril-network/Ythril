@@ -35,6 +35,7 @@ import { randomUUID } from 'node:crypto';
 import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
 import { removeInstanceDir } from './_vote-round-instance.mjs';
 import { M1, tempInstance, networkOf, boot, databaseTakesCollections } from './_round-open-fixtures.mjs';
+import { captureWebhooks } from './_webhook-capture.mjs';
 
 const dir = tempInstance('ythril-note-webhook-');
 const skip = await mongoSkipReason();
@@ -84,5 +85,18 @@ describe('a note about a space this instance lacks fires no webhook', { skip }, 
     const { heard } = await subscriber();
     await receive(note([]));
     assert.deepEqual([...heard].sort(), ['general', 'other']);
+  });
+
+  it('the delivered body names the network the note came through (Q-147), beside the space it is about', async () => {
+    const dispatcher = await import('../../server/dist/webhooks/dispatcher.js');
+    const store = await import('../../server/dist/webhooks/store.js');
+    await subscriber();
+    const rig = await captureWebhooks({ dispatcher, store });
+    try {
+      await receive(note(['other']));
+      const [body] = await rig.seen('change_note.received');
+      assert.deepEqual(body.network, { id: 'net-1', label: 'Net net-1' }, 'the change note\'s body carries no network');
+      assert.equal(body.spaceId, 'other');
+    } finally { await rig.stop(); }
   });
 });

@@ -41,7 +41,7 @@ const dir = tempInstance('ythril-q147-sync-');
 const skip = await mongoSkipReason();
 
 describe('sync cycles and file conflicts raise their webhooks', { skip }, () => {
-  let dispatcher, store, engine, catalogue, cycleOutcome, fileAgreement, rig;
+  let dispatcher, store, engine, catalogue, cycleOutcome, fileAgreement, history, rig;
   before(async () => {
     const mongo = await openTestMongo('q147_sync');
     await databaseTakesCollections(mongo);
@@ -50,9 +50,10 @@ describe('sync cycles and file conflicts raise their webhooks', { skip }, () => 
     engine = await import('../../server/dist/sync/engine.js');
     cycleOutcome = await import('../../server/dist/sync/cycle-outcome.js');
     fileAgreement = await import('../../server/dist/sync/file-agreement.js');
+    history = await import('../../server/dist/sync/history.js');
     catalogue = await import('../../server/dist/webhooks/event-catalogue.js').catch(() => null);
   });
-  afterEach(async () => { dispatcher?.setNetworkEmitFaultForTest?.(null); await rig?.stop(); rig = null; });
+  afterEach(async () => { dispatcher?.setNetworkEmitFaultForTest?.(null); dispatcher?.setEmitObserverForTest?.(null); await rig?.stop(); rig = null; });
   after(async () => { await closeTestMongo(); removeInstanceDir(dir); });
 
   const row = (id) => { assert.ok(catalogue, 'webhooks/event-catalogue.js is not built'); return catalogue.catalogueRow(id); };
@@ -123,6 +124,41 @@ describe('sync cycles and file conflicts raise their webhooks', { skip }, () => 
       { path: 'docs/a.md', conflictPath: 'docs/a.conflict-m1.md', peer: { instanceId: M1, label: 'ma1' }, networks: [{ id: 'net-tokenless', label: 'Net net-tokenless' }] },
     );
     assert.match(body.entry.detectedAt, /^\d{4}-\d{2}-\d{2}T/);
+  });
+
+  // ── Q-147 fix round ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  it('the cycle\'s completedAt is the one its history row records, not the moment the event was built', async () => {
+    await start();
+    await engine.runSyncForNetwork('net-empty');
+    const [body] = await rig.seen('sync.cycle.completed');
+    const [stored] = await history.getSyncHistory('net-empty', 1);
+    assert.ok(stored, 'the premise failed: the cycle wrote no history row');
+    assert.equal(body.entry.completedAt, stored.completedAt, 'the event\'s completedAt differs from the history row\'s');
+  });
+
+  it('a file conflict hands the networks that carry its space to the queue, so a network filter can match it', async () => {
+    await start();
+    assert.equal(typeof dispatcher.setEmitObserverForTest, 'function', 'the dispatcher has no seam to read what the queue was handed');
+    const seen = [];
+    dispatcher.setEmitObserverForTest(e => seen.push(e));
+    await fileAgreement.recordFileConflict('notes', 'docs/c.md', 'docs/c.conflict-m1.md', { instanceId: M1, label: 'ma1' });
+    await rig.seen('sync.file_conflict.created');
+    assert.deepEqual(seen.filter(e => e.event === 'sync.file_conflict.created').map(e => e.networkIds), [['net-tokenless']]);
+  });
+
+  it('what a peer wrote into a label is cut to 200 characters: the network\'s, a member\'s and a conflict peer\'s', async () => {
+    const long = (c) => c.repeat(5000);
+    await boot(dir, { networks: [networkOf('club', [M1], { id: 'net-long', spaces: ['notes'], extra: { label: long('N') }, memberExtra: { label: long('M') } })], peerTokens: {} });
+    rig = await captureWebhooks({ dispatcher, store });
+    await engine.runSyncForNetwork('net-long');
+    const [cycle] = await rig.seen('sync.cycle.failed');
+    assert.equal(cycle.network.label, 'N'.repeat(200), 'the cycle\'s network label was not cut');
+    assert.equal(cycle.entry.members[0].label, 'M'.repeat(200), 'a cycle member\'s label was not cut');
+    await fileAgreement.recordFileConflict('notes', 'docs/d.md', 'docs/d.conflict-m1.md', { instanceId: M1, label: long('P') });
+    const [conflict] = await rig.seen('sync.file_conflict.created');
+    assert.equal(conflict.entry.peer.label, 'P'.repeat(200), 'the conflict peer\'s label was not cut');
+    assert.equal(conflict.entry.networks[0].label, 'N'.repeat(200), 'a conflict\'s network label was not cut');
   });
 
   it('a network emit that throws inside the dispatcher reaches neither the cycle nor the conflict, and is counted', async () => {
