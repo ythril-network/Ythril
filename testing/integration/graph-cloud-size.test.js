@@ -7,8 +7,8 @@
  *
  * ## Its time alone
  *
- * Alone it takes 55 s at 2 CPUs (measured 2026-12-04, with the stack up, the host shared with other runs; 63 s with 4 bulk calls in flight and 95 s
- * with one). Its margin under the per-file budget is thin: the writes, eight bulk calls at a time, are nearly all of it.
+ * Alone it takes 55 s (measured 2026-12-04). That was at 2 CPUs with the stack up and the host shared with other runs; 63 s with 4 bulk calls in
+ * flight and 95 s with one. Its margin under the per-file budget is thin: the writes, eight bulk calls at a time, are nearly all of it.
  *
  * Run: node --test testing/integration/graph-cloud-size.test.js
  */
