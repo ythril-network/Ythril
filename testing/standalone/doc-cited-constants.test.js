@@ -146,6 +146,13 @@ const absentBytesRows = [
 const CITED = [
   ...absentBytesRows,
   {
+    what: 'the most types one type relation list names',
+    source: 'schema/src/space-meta.ts',
+    code: /export const TYPE_RELATION_TARGETS_MAX = ([0-9_]+);/,
+    doc: 'docs/integration-guide.md',
+    text: (v) => new RegExp(`at most ${v} \\(\`TYPE_RELATION_TARGETS_MAX\``),
+  },
+  {
     what: 'sync peer request timeout',
     source: 'server/src/sync/peer-timeouts.ts',
     code: /const FETCH_TIMEOUT_MS = ([0-9_]+);/,

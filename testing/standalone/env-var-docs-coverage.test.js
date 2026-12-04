@@ -88,6 +88,7 @@ const NOT_A_SETTING = new Map([
   ['EGRESS_SLOTS', 'a TypeScript constant the egress matrix is checked against'],
   ['FETCH_TIMEOUT_MS', 'a sync-engine constant, not settable'],
   ['BATCH_FETCH_TIMEOUT_MS', 'a sync-engine constant, not settable'],
+  ['TYPE_RELATION_TARGETS_MAX', 'a TypeScript constant of schema/src/space-meta.ts: the most types one type relation list names, named in 06i and 06a as the source of the limit, and held by doc-cited-constants'],
   ['REPLICATED_FAMILIES', 'a TypeScript constant: the order a sender pushes record families, named in sync-protocol.md as its source'],
   ['SCHEMA_VIOLATION_CODES', 'a TypeScript constant of spaces/schema-violation-codes.ts: the list of schema violation codes, named in 04f-write-semantics.md as the source of its table'],
   // The local-only field classes, each named in sync-protocol.md by the constant of sync/local-only-fields.ts (or brain/recall-shape.ts) that lists it.
