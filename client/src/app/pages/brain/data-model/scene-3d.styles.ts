@@ -45,7 +45,8 @@ export const SCENE_3D_STYLES = `
   .pt { flex: none; max-width: 40%; color: var(--text-muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .more, .note { display: block; font: italic 11.5px/15px var(--font-mono); color: var(--text-muted); }
   .note.warn { color: var(--warning); }
-  .trace.self { position: absolute; right: -14px; top: -14px; width: 28px; height: 28px; box-sizing: border-box; border-radius: 50%; border: 1px solid var(--text-secondary); }
+  .trace.self { position: absolute; left: auto; right: -14px; top: -14px; width: 28px; height: 28px; box-sizing: border-box; border-radius: 50%; border: 1px solid var(--text-secondary);
+    background: none; transform: translateZ(calc(var(--d, 24px) / 2 + 2px)); }
 
   .lines { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
   .trace { position: absolute; left: 0; top: 0; transform-origin: 0 50%; background: var(--lc, var(--text-secondary)); border-radius: 1px; }
