@@ -93,6 +93,7 @@ describe('the Data model tab (C1)', () => {
     fixture.detectChanges();
     expect(toggle!.getAttribute('aria-expanded')).toBe('true');
     expect(help()!.hidden).toBe(false);
-    expect(help()!.textContent?.trim()).toBe('brain.dataModel.help');
+    // what the view is, then how to move in it (row C3)
+    expect([...help()!.querySelectorAll('p')].map((p) => p.textContent?.trim())).toEqual(['brain.dataModel.help', 'brain.dataModel.cameraHelp']);
   });
 });
