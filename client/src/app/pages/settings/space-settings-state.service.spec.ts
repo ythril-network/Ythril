@@ -984,7 +984,7 @@ describe('Q-770: a type a relation names is followed by a rename and dropped by 
     expect(s.typeState('entity', 'Cat').disjointWith).toEqual(['Creature', 'Plant']);
     expect(s.typeState('entity', 'Dog').disjointWith).toEqual(['Creature']);
     expect(s.typeState('fact', 'Note').subTypeOf, 'a fact type named Animal is another type').toEqual(['Animal']);
-    expect(s.buildMeta().typeSchemas!.entity!['Cat'].subTypeOf).toEqual(['Creature', 'Pet']);
+    expect((s.buildMeta().typeSchemas!.entity!['Cat'] as { subTypeOf?: string[] }).subTypeOf).toEqual(['Creature', 'Pet']);
   });
 
   it('a rename of a type no relation names changes no list, and adds none', () => {
@@ -1003,7 +1003,7 @@ describe('Q-770: a type a relation names is followed by a rename and dropped by 
     expect(s.typeState('entity', 'Dog').disjointWith).toBeUndefined();
     expect(s.typeState('fact', 'Note').subTypeOf).toEqual(['Animal']);
     expect(s.relationsDropped()).toEqual({ kind: 'entity', type: 'Animal', from: ['Cat', 'Dog'] });
-    expect(s.buildMeta().typeSchemas!.entity!['Cat'].equivalentTo).toBeUndefined();
+    expect((s.buildMeta().typeSchemas!.entity!['Cat'] as { equivalentTo?: string[] }).equivalentTo).toBeUndefined();
   });
 
   it('a remove nothing names says nothing, and a new open starts with no note', () => {
