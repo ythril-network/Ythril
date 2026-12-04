@@ -77,7 +77,7 @@ export class DataModelTabComponent implements AfterViewInit {
 
   private readonly api = inject(BrainApi);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
-  private readonly scene = viewChild(Scene3dComponent);
+  protected readonly scene = viewChild(Scene3dComponent);
   protected readonly model = signal<ErModel | null>(null);
   protected readonly failed = signal(false);
   protected readonly helpOpen = signal(false);
