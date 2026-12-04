@@ -30,7 +30,12 @@ import { quantitiesInUsualUnit } from './quantities-in-usual-unit.js';
 import { judgesKeys, validationRefuses } from './validation-mode.js';
 import { SERVER_WRITTEN_EDGE_LABELS } from './reserved-edge-names.js';
 import { labelReadingsOfEdgeTypes } from './schema-closure-memo.js';
-import type { TypeHierarchy } from './type-reading.js';
+
+/**
+ * What {@link buildSchemaSummary} reads of a `TypeHierarchy` (`type-reading.ts`): each type's direct `parents`, per kind. Named structurally and
+ * never imported, so this module stays out of a cycle with `type-reading.ts`, which imports it.
+ */
+export type SummaryHierarchy = { readonly [kind: string]: unknown };
 
 // What the mode means is said once, in the leaf (Q-995); re-exported for the readers that have always named it from here.
 export { judgesKeys, validationRefuses } from './validation-mode.js';
@@ -651,12 +656,13 @@ export function violationsOfRecord(meta: SpaceMeta, kind: ViewKind, record: obje
  * `hierarchy` is the one the meta answers as `typeHierarchy` (`hierarchyOf`, `type-reading.ts`), handed in rather than walked here: a second
  * walk of the relations could name parents the answer beside it does not. Required, so a caller cannot leave the parents out unseen.
  */
-export function buildSchemaSummary(meta: SpaceMeta, hierarchy: TypeHierarchy | undefined): string {
+export function buildSchemaSummary(meta: SpaceMeta, hierarchy: SummaryHierarchy | undefined): string {
   const parts: string[] = [];
   const effective = resolveMetaRefs(meta);
   const ts = effective.typeSchemas;
   const typesOf = (kind: 'entity' | 'fact' | 'chrono'): string => Object.keys(ts?.[kind] ?? {}).map(type => {
-    const parents = hierarchy?.[kind]?.[type]?.parents ?? [];
+    const places = hierarchy?.[kind] as Readonly<Record<string, { readonly parents?: readonly string[] }>> | undefined;
+    const parents = places?.[type]?.parents ?? [];
     return parents.length > 0 ? `${type} (subTypeOf ${parents.join(', ')})` : type;
   }).join(', ');
   if (ts?.entity && Object.keys(ts.entity).length > 0) {
