@@ -59,6 +59,11 @@ describe('the detector finds a path of the machine in every spelling it is writt
     'a lower-case drive': 'const work = "e:/tmp/x";',
     'an environment variable set to any drive path': 'process.env.CONFIG_PATH = \'D:/work/config\';',
     'an environment variable with ||=': 'process.env["DATA_ROOT"] ||= "F:\\\\data";',
+    // Review Pb, pinned: the rule is the shape of the string, not what follows it. A traversal string that opens on a drive-root TMP folder names that
+    // folder (and a test that needs a parser's row picks a root no machine has, such as `Z:/nowhere/../x`); a process setting is a root a machine may
+    // lack even when it is written as data (the exemption is for a string handed to a parser, which an assignment to `process.env` is not).
+    'a traversal string that opens on a drive-root TMP folder': 'const row = \'c:/tmp/../x\';',
+    'an environment variable set to a Windows path, as data': 'process.env.PARSED_PATH = \'C:\\\\Windows\\\\x\';',
   };
   for (const [name, text] of Object.entries(MUST_BE_FOUND)) {
     it(name, () => assert.equal(machinePaths(text).length, 1, text));
@@ -66,7 +71,7 @@ describe('the detector finds a path of the machine in every spelling it is writt
 
   const MUST_BE_LEFT_ALONE = {
     'a folder the system makes': 'process.env[\'DATA_ROOT\'] ??= join(tmpdir(), \'ythril-summary-gate\');',
-    'a Windows path a parser must refuse (data, not a location)': 'const hostile = [\'C:\\\\Windows\\\\x\', \'C:/x\'];',
+    'a Windows path a parser must refuse (data, not a location)': 'const hostile = [\'C:\\\\Windows\\\\x\', \'C:/x\', \'Z:/nowhere/../x\'];',
     'a path in a comment': src('// the scratch tree is \'E:/TMP/Ythril/data\'', 'const x = 1;'),
     'a path in a block comment': '/* process.env[\'DATA_ROOT\'] ??= \'E:/TMP/x\' */ const x = 1;',
     'a URL': 'const u = \'https://example.org/TMP/x\';',

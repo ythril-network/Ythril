@@ -67,7 +67,7 @@ describe('the closure entry stays a leaf', () => {
     }
   });
 
-  it('a literal import() and a literal require() of a relative file are followed like a static import', () => {
+  it('a literal import() of a relative file is followed like a static import, and a require() of one is named, never followed', () => {
     const copy = mkdtempSync(join(tmpdir(), 'ythril-leaf-follow-'));
     try {
       for (const file of LEAF) cpSync(join(DIST, file), join(copy, file));
@@ -76,6 +76,47 @@ describe('the closure entry stays a leaf', () => {
       const { files, bare } = importGraph(join(copy, 'closure.js'));
       assert.ok(files.some(f => f.endsWith('extra.js')), `a template literal without a substitution is a literal: ${files.join(', ')}`);
       assert.deepEqual(bare, [], 'a literal relative import() was read as a package');
+
+      // A require() is not followed (a built ES module has none): it is named, so the gate that holds `bare` to [] is red for it.
+      writeFileSync(join(copy, 'other.js'), 'export const other = 1;\n');
+      appendFileSync(join(copy, 'schema-closure.js'), '\nconst viaRequire = require("./other.js");\n');
+      const required = importGraph(join(copy, 'closure.js'));
+      assert.ok(!required.files.some(f => f.endsWith('other.js')), `a require() was followed: ${required.files.join(', ')}`);
+      assert.ok(required.bare.some(b => b.spec === 'require("./other.js")'), `the require() is not named: ${JSON.stringify(required.bare)}`);
+    } finally {
+      rmSync(copy, { recursive: true, force: true });
+    }
+  });
+
+  // Review P2: the specifier's class left `$` out of every quote, so `from './a$b.js'` was read by neither pattern. A `$` can only open a substitution in a
+  // backtick string; a quote's own class stops at that quote.
+  it('mutation: a static import or re-export whose path holds a $ is read, a relative one followed and a package named', () => {
+    const copy = mkdtempSync(join(tmpdir(), 'ythril-leaf-dollar-'));
+    try {
+      for (const file of LEAF) cpSync(join(DIST, file), join(copy, file));
+      writeFileSync(join(copy, 'a$b.js'), 'export const dollar = 1;\n');
+      appendFileSync(join(copy, 'schema-closure.js'), '\nimport { dollar } from "./a$b.js";\nexport * from \'pkg$x\';\nimport quoted from \'it"s\';\n');
+      const { files, bare } = importGraph(join(copy, 'closure.js'));
+      assert.ok(files.some(f => f.endsWith('a$b.js')), `a relative path with a $ was not followed: ${files.join(', ')}`);
+      assert.ok(bare.some(b => b.spec === 'pkg$x'), `a package with a $ was not named: ${JSON.stringify(bare)}`);
+      assert.ok(bare.some(b => b.spec === 'it"s'), `a path holding the other quote was not named: ${JSON.stringify(bare)}`);
+    } finally {
+      rmSync(copy, { recursive: true, force: true });
+    }
+  });
+
+  // Review Pc: the calls pattern read `import (` and `require(` inside a string, so a leaf message that says either turned the gate red; and a call inside
+  // a template's substitution is code, which must still be read.
+  it('the words import( and require( inside a string are not a call, and a call inside a template substitution is', () => {
+    const copy = mkdtempSync(join(tmpdir(), 'ythril-leaf-strings-'));
+    try {
+      for (const file of LEAF) cpSync(join(DIST, file), join(copy, file));
+      appendFileSync(join(copy, 'schema-closure.js'),
+        '\nexport const said = ["use import(x) here", \'or require(y) there\', `an import (z) and a require(w)`];\n');
+      assert.deepEqual(importGraph(join(copy, 'closure.js')).bare, [], 'a message that names import( or require( turned the gate red');
+      appendFileSync(join(copy, 'schema-closure.js'), '\nexport const hidden = `text ${await import(name)} more`;\n');
+      const { bare } = importGraph(join(copy, 'closure.js'));
+      assert.ok(bare.some(b => b.spec === 'import(<computed>)'), `a call in a template substitution was not read: ${JSON.stringify(bare)}`);
     } finally {
       rmSync(copy, { recursive: true, force: true });
     }
