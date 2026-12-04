@@ -1,0 +1,204 @@
+/**
+ * Where the Data model tab's 3D scene draws each box and each line before any camera move or selection (D-96, row C2): the placement, the
+ * opening view and the projection of the green-lit mockup.
+ *
+ * ## What it answers
+ *
+ * `placeScene`: a point in the volume for every node drawn in the cloud (the shipped layout engine's `placeTypes3d`, kind boxes and placeholder
+ * endpoints placed with the types, times the look's spread). `openingView`: of the candidate turns and tilts, the one whose framing makes the
+ * boxes cover each other least, framed to fit the viewport with the fit margin. `drawScene`: for that camera, each box's screen centre, depth,
+ * perspective scale, text-floor scale, drawn size, opacity and face colours, and each line cut where it leaves its two drawn boxes, with its
+ * count at its middle.
+ *
+ * ## What it prevents
+ *
+ * A picture the tests cannot see: the browser does the 3D drawing from the transforms the component writes, and this module computes the same
+ * projection in numbers (a point at view depth z is drawn at scale `DIST / (DIST - z)`, times the zoom), so a box's size, its fade and a line's
+ * ends are asserted without a browser.
+ */
+import { placeTypes3d, rotateToView, type Vec3 } from '../../../core/diagram-layout';
+import {
+  AWAY_ALPHA, AWAY_DARKER, BOX_W, FIT_MARGIN, FIT_PASSES, FRONT_ALPHA_BASE, FRONT_ALPHA_GLASS, GLASS_TO_ALPHA, KIND_MIN_OPACITY, LABEL_MIN_SHARE,
+  LOOK, MIN_FONT, OPEN_MIN_TURN, OPEN_TILT_FROM, OPEN_TILT_STEP, OPEN_TILT_TO, OPEN_TURN_FROM, OPEN_TURN_STEP, OPEN_TURN_TO, OPEN_ZOOM_MAX,
+  OPEN_ZOOM_MIN, PERSPECTIVE_BASE, TEXT_FLOOR_AIM, TEXT_FLOOR_MAX, TINT_LIGHTNESS, TINT_SATURATION,
+} from './look-defaults';
+import type { SceneModel, SceneNode } from './er-scene-model';
+
+/** The camera: turn about the vertical axis and tilt, degrees; zoom; pan of the view centre, px. */
+export interface Camera { readonly turn: number; readonly tilt: number; readonly zoom: number; readonly px: number; readonly py: number }
+export interface Viewport { readonly width: number; readonly height: number }
+
+/** The camera distance, px: a point at view depth z is drawn at scale `DIST / (DIST - z)`. */
+export const DIST = PERSPECTIVE_BASE / LOOK.perspective;
+/** A depth nearer the camera than this share of its distance is drawn as if it were there (the scale stays finite). */
+const NEAR_LIMIT = 0.92;
+/** A face is lit at most this much over full light. */
+const LIGHT_MAX = 1.7;
+/** A count label is drawn at the line's scale, between the text floor (over this font size) and this most. */
+const LABEL_FONT = 11, LABEL_SCALE_MAX = 1.6;
+const RAD = Math.PI / 180;
+const HALF = 0.5;
+const X = 0, Y = 1, Z = 2;
+
+const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+export const perspectiveScale = (z: number): number => DIST / (DIST - Math.min(z, NEAR_LIMIT * DIST));
+/** How much a card is scaled up about its centre so its smallest text is not drawn under the text floor. */
+const textFloorScale = (zoom: number, s: number): number => clamp((LOOK.textFloor * TEXT_FLOOR_AIM / MIN_FONT) / (zoom * s), 1, TEXT_FLOOR_MAX);
+
+/** The nodes drawn in the cloud: everything not on the shelf. */
+export const cloudOf = (scene: SceneModel): SceneNode[] => scene.nodes.filter((n) => !scene.shelf.includes(n.id));
+
+/** A point for every node of the cloud, by the layout engine, times the spread. Deterministic: the same model gives the same points. */
+export function placeScene(scene: SceneModel): Map<string, Vec3> {
+  const cloud = cloudOf(scene), ids = new Set(cloud.map((n) => n.id));
+  const pairs = scene.pairs.filter((p) => !p.self && ids.has(p.a) && ids.has(p.b)).map((p) => [p.a, p.b] as const);
+  const points = placeTypes3d({ names: cloud.map((n) => n.id), pairs, heights: cloud.map((n) => n.height) }, { cardWidth: BOX_W });
+  return new Map(cloud.map((n, i) => [n.id, points[i]!.map((v) => v * LOOK.spread) as Vec3]));
+}
+
+interface Rect { x: number; y: number; w: number; h: number }
+
+/** The screen rectangle, relative to the view centre without pan, of a box seen from (turn, tilt) at a zoom: the bounds of its corners (its middle plane only, with `mid`). */
+function rectOf(p: Vec3, height: number, turn: number, tilt: number, zoom: number, mid: boolean): Rect {
+  const v0 = rotateToView(p, turn, tilt), comp = textFloorScale(zoom, perspectiveScale(v0[Z]));
+  const hw = BOX_W * HALF * comp, hh = height * HALF * comp, hd = LOOK.depth * HALF * comp;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of mid ? [0] : [-1, 1]) {
+    const z = v0[Z] + sz * hd, s = perspectiveScale(z), x = (v0[X] + sx * hw) * s * zoom, y = (v0[Y] + sy * hh) * s * zoom;
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+  }
+  return { x: (x0 + x1) * HALF, y: (y0 + y1) * HALF, w: x1 - x0, h: y1 - y0 };
+}
+
+const coverOf = (a: Rect, b: Rect): number => {
+  const ox = Math.min(a.x + a.w * HALF, b.x + b.w * HALF) - Math.max(a.x - a.w * HALF, b.x - b.w * HALF);
+  const oy = Math.min(a.y + a.h * HALF, b.y + b.h * HALF) - Math.max(a.y - a.h * HALF, b.y - b.h * HALF);
+  return ox > 0 && oy > 0 ? ox * oy / Math.min(a.w * a.h, b.w * b.h) : 0;
+};
+
+/** The framing of a view: the zoom that fits every box with the margin (within the zoom bounds), the pan that centres them, and how much boxes cover each other. */
+function framing(boxes: readonly { p: Vec3; h: number }[], turn: number, tilt: number, view: Viewport): { cam: Camera; worst: number; sum: number } {
+  const bounds = (zoom: number, mid: boolean): Rect[] => boxes.map((b) => rectOf(b.p, b.h, turn, tilt, zoom, mid));
+  const extent = (R: Rect[]): [number, number, number, number] => [
+    Math.min(...R.map((r) => r.x - r.w * HALF)), Math.max(...R.map((r) => r.x + r.w * HALF)), Math.min(...R.map((r) => r.y - r.h * HALF)), Math.max(...R.map((r) => r.y + r.h * HALF)),
+  ];
+  const room = { w: Math.max(1, view.width - 2 * FIT_MARGIN), h: Math.max(1, view.height - 2 * FIT_MARGIN) };
+  let zoom = 1;
+  for (let i = 0; i < FIT_PASSES; i++) {
+    const [x0, x1, y0, y1] = extent(bounds(zoom, false));
+    zoom = clamp(zoom * Math.min(room.w / Math.max(x1 - x0, 1), room.h / Math.max(y1 - y0, 1)), OPEN_ZOOM_MIN, OPEN_ZOOM_MAX);
+  }
+  // the last pass can still overflow by the text floor's scale, which changes with the zoom: shrink until every box is inside
+  let [x0, x1, y0, y1] = extent(bounds(zoom, false));
+  for (let i = 0; i < FIT_PASSES && (x1 - x0 > room.w || y1 - y0 > room.h); i++) {
+    zoom *= Math.min(room.w / (x1 - x0), room.h / (y1 - y0));
+    [x0, x1, y0, y1] = extent(bounds(zoom, false));
+  }
+  const M = bounds(zoom, true);
+  let worst = 0, sum = 0;
+  for (let i = 0; i < M.length; i++) for (let k = i + 1; k < M.length; k++) { const f = coverOf(M[i]!, M[k]!); worst = Math.max(worst, f); sum += f; }
+  return { cam: { turn, tilt, zoom, px: -(x0 + x1) * HALF, py: -(y0 + y1) * HALF }, worst, sum };
+}
+
+/** The opening view: of the candidate turns and tilts, the one whose boxes cover each other least (worst overlap in whole percent, then the sum), framed to fit. */
+export function openingView(scene: SceneModel, home: ReadonlyMap<string, Vec3>, view: Viewport): Camera {
+  const boxes = cloudOf(scene).map((n) => ({ p: home.get(n.id)!, h: n.height }));
+  const PERCENT = 100;
+  let best: { cam: Camera; key: [number, number] } | null = null;
+  for (let turn = OPEN_TURN_FROM; turn <= OPEN_TURN_TO; turn += OPEN_TURN_STEP) {
+    if (Math.abs(turn) < OPEN_MIN_TURN) continue;
+    for (let tilt = OPEN_TILT_FROM; tilt <= OPEN_TILT_TO; tilt += OPEN_TILT_STEP) {
+      const f = framing(boxes, turn, tilt, view), key: [number, number] = [Math.round(f.worst * PERCENT), f.sum];
+      if (!best || key[0] < best.key[0] || (key[0] === best.key[0] && key[1] < best.key[1])) best = { cam: f.cam, key };
+    }
+  }
+  return best?.cam ?? { turn: OPEN_TURN_FROM, tilt: OPEN_TILT_FROM, zoom: 1, px: 0, py: 0 };
+}
+
+export type FaceName = 'front' | 'fill' | 'back' | 'left' | 'right' | 'top' | 'bottom';
+/** Each face of a box and its outward normal; `fill` is the slab's body behind the text, facing the viewer like the front. */
+export const FACES: readonly (readonly [FaceName, Vec3])[] = [
+  ['front', [0, 0, 1]], ['fill', [0, 0, 1]], ['back', [0, 0, -1]], ['left', [-1, 0, 0]], ['right', [1, 0, 0]], ['top', [0, -1, 0]], ['bottom', [0, 1, 0]],
+];
+
+export interface DrawnBox {
+  readonly node: SceneNode;
+  /** The point in the volume, the screen centre, the view depth, the perspective scale and the text-floor scale. */
+  readonly p: Vec3; readonly sx: number; readonly sy: number; readonly z: number; readonly s: number; readonly comp: number;
+  /** The drawn size on screen (the box's middle plane), px, and its opacity. */
+  readonly w: number; readonly h: number; readonly op: number;
+  /** The colour of each face, as CSS. */
+  readonly faces: Readonly<Record<FaceName, string>>;
+  /** Relationships of the type with itself, 0 when none. */
+  readonly selfCount: number;
+}
+export interface DrawnLine {
+  readonly key: string; readonly a: string; readonly b: string; readonly count: number; readonly link?: string;
+  readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number; readonly mx: number; readonly my: number;
+  readonly op: number; readonly labelOp: number; readonly labelScale: number;
+  /** The two drawn boxes touch, so no line is drawn between them. */
+  readonly hidden: boolean;
+}
+
+/** The tint as RGB, 0 to 255, from a hue, saturation and lightness. */
+function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  const HUE_SECTOR = 30, WHEEL = 12, G_OFFSET = 8, B_OFFSET = 4, KNEE = 3, TOP = 9, FULL = 255;
+  const a = s * Math.min(l, 1 - l), f = (n: number): number => { const k = (n + h / HUE_SECTOR) % WHEEL; return (l - a * Math.max(-1, Math.min(k - KNEE, TOP - k, 1))) * FULL; };
+  return [f(0), f(G_OFFSET), f(B_OFFSET)];
+}
+const TINT = hslToRgb(LOOK.tint, TINT_SATURATION, TINT_LIGHTNESS);
+const LIGHT: Vec3 = [Math.sin(LOOK.lightAround * RAD) * Math.cos(LOOK.lightUp * RAD), -Math.sin(LOOK.lightUp * RAD), Math.cos(LOOK.lightAround * RAD) * Math.cos(LOOK.lightUp * RAD)];
+const dot = (a: Vec3, b: Vec3): number => a[X] * b[X] + a[Y] * b[Y] + a[Z] * b[Z];
+
+/** The colour of each face of a box at view position v: lit by the one light, darker and clearer where the face looks away from the eye; a kind box is unfilled. */
+function faceColours(v: Vec3, height: number, comp: number, kind: boolean): Record<FaceName, string> {
+  const eye: Vec3 = [-v[X], -v[Y], DIST - v[Z]], base = 1 - LOOK.glass * GLASS_TO_ALPHA;
+  const half: Record<FaceName, number> = { front: LOOK.depth * HALF, fill: LOOK.depth * HALF, back: LOOK.depth * HALF, left: BOX_W * HALF, right: BOX_W * HALF, top: height * HALF, bottom: height * HALF };
+  const out = {} as Record<FaceName, string>;
+  const ALPHA_STEPS = 50;
+  for (const [name, n] of FACES) {
+    const facing = dot(n, eye) > half[name] * comp, lit = name === 'fill' ? 0 : Math.max(0, dot(n, LIGHT));
+    const b = clamp(LOOK.ambient + LOOK.lightStrength * lit, 0, LIGHT_MAX) * (facing ? 1 : AWAY_DARKER);
+    const a = kind ? 0 : Math.round((name === 'front' ? FRONT_ALPHA_BASE + FRONT_ALPHA_GLASS * (1 - LOOK.glass) : base) * (facing ? 1 : AWAY_ALPHA) * ALPHA_STEPS) / ALPHA_STEPS;
+    out[name] = `rgba(${Math.round(Math.min(TINT[0] * b, 255))}, ${Math.round(Math.min(TINT[1] * b, 255))}, ${Math.round(Math.min(TINT[2] * b, 255))}, ${a})`;
+  }
+  return out;
+}
+
+/** Every box and line of the cloud as the camera sees it in a viewport. */
+export function drawScene(scene: SceneModel, home: ReadonlyMap<string, Vec3>, cam: Camera, view: Viewport): { boxes: DrawnBox[]; lines: DrawnLine[] } {
+  const cx = view.width * HALF + cam.px, cy = view.height * HALF + cam.py;
+  const self = new Map(scene.pairs.filter((p) => p.self).map((p) => [p.a, p.count]));
+  const placed = cloudOf(scene).map((node) => {
+    const p = home.get(node.id)!, v = rotateToView(p, cam.turn, cam.tilt), s = perspectiveScale(v[Z]), comp = textFloorScale(cam.zoom, s);
+    return { node, p, v, s, comp, sx: cx + v[X] * s * cam.zoom, sy: cy + v[Y] * s * cam.zoom, z: v[Z], w: BOX_W * comp * s * cam.zoom, h: node.height * comp * s * cam.zoom };
+  });
+  const typeDepths = placed.filter((b) => b.node.kind !== 'kind').map((b) => b.z);
+  const zmin = typeDepths.length ? Math.min(...typeDepths) : 0, span = Math.max((typeDepths.length ? Math.max(...typeDepths) : 1) - zmin, 1);
+  const depthShare = (z: number): number => clamp((z - zmin) / span, 0, 1);
+  const boxes: DrawnBox[] = placed.map((b) => {
+    const fade = LOOK.farOpacity + (LOOK.nearOpacity - LOOK.farOpacity) * depthShare(b.z);
+    return {
+      node: b.node, p: b.p, sx: b.sx, sy: b.sy, z: b.z, s: b.s, comp: b.comp, w: b.w, h: b.h,
+      op: b.node.kind === 'kind' ? Math.max(fade, KIND_MIN_OPACITY) : fade,
+      faces: faceColours(b.v, b.node.height, b.comp, b.node.kind === 'kind'), selfCount: self.get(b.node.id) ?? 0,
+    };
+  });
+  const byId = new Map(boxes.map((b) => [b.node.id, b]));
+  const lines: DrawnLine[] = [];
+  for (const pair of scene.pairs) {
+    const A = byId.get(pair.a), B = byId.get(pair.b);
+    if (pair.self || !A || !B) continue;
+    const dx = B.sx - A.sx, dy = B.sy - A.sy;
+    const cut = (box: DrawnBox): number => Math.min(Math.abs(dx) > 0 ? box.w * HALF / Math.abs(dx) : Infinity, Math.abs(dy) > 0 ? box.h * HALF / Math.abs(dy) : Infinity);
+    const ta = cut(A), tb = cut(B), hidden = ta + tb >= 1;
+    const x1 = A.sx + dx * ta, y1 = A.sy + dy * ta, x2 = B.sx - dx * tb, y2 = B.sy - dy * tb;
+    const zMid = (A.z + B.z) * HALF, o = 1 - LOOK.lineFade + LOOK.lineFade * depthShare(zMid);
+    lines.push({
+      key: pair.key, a: pair.a, b: pair.b, count: pair.count, ...(pair.link ? { link: pair.link } : {}),
+      x1, y1, x2, y2, mx: (x1 + x2) * HALF, my: (y1 + y2) * HALF, op: o, labelOp: Math.max(o, LABEL_MIN_SHARE),
+      labelScale: clamp(cam.zoom * perspectiveScale(zMid), LOOK.textFloor * TEXT_FLOOR_AIM / LABEL_FONT, LABEL_SCALE_MAX), hidden,
+    });
+  }
+  return { boxes, lines };
+}

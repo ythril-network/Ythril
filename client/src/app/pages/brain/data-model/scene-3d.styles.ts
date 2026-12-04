@@ -1,0 +1,61 @@
+/**
+ * Styles of the Data model tab's 3D scene, ported from the green-lit mockup (D-96): the scene is one CSS 3D space (the camera is the transform of
+ * the world, the perspective sits on the scene), a type is a glass slab of seven faces with its text on a plane just behind the front face, and the
+ * lines and their counts are drawn over it. Every number of the look is in look-defaults.ts; the colours are the app's tokens.
+ *
+ * NB: never put a backtick in a comment in here: it ends the template literal.
+ */
+export const SCENE_3D_STYLES = `
+  :host { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; position: relative; }
+  .scene { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden; background: var(--bg-primary); user-select: none; }
+  .world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-style: preserve-3d; pointer-events: none; }
+
+  .card { position: absolute; transform-style: preserve-3d; pointer-events: none; }
+  .fc { position: absolute; left: 0; top: 0; width: 100%; height: 100%; box-sizing: border-box; backface-visibility: visible;
+    background-color: var(--fc); border: 1px solid rgba(255, 255, 255, 0); }
+  .fc[data-face="front"], .fc[data-face="back"], .fc[data-face="fill"] { border-radius: 6px; }
+  .fc[data-face="front"] { transform: translateZ(calc(var(--d) / 2)); background-image: linear-gradient(135deg, rgba(255, 255, 255, var(--sheen)), rgba(255, 255, 255, 0) 45%); }
+  .fc[data-face="back"] { transform: translateZ(calc(var(--d) / -2)); }
+  .fc[data-face="right"] { left: calc(100% - var(--d) / 2); width: var(--d); transform: rotateY(90deg); }
+  .fc[data-face="left"] { left: calc(var(--d) / -2); width: var(--d); transform: rotateY(90deg); }
+  .fc[data-face="top"] { top: calc(var(--d) / -2); height: var(--d); transform: rotateX(90deg); }
+  .fc[data-face="bottom"] { top: calc(100% - var(--d) / 2); height: var(--d); transform: rotateX(90deg); }
+  .card.undeclared .fc[data-face="front"], .card.endpoint .fc[data-face="front"] { border-color: rgba(210, 153, 34, .6); border-style: dashed; }
+  .card.kindbox .fc[data-face="front"] { border-style: dashed; border-color: var(--kc, var(--text-muted)); background-image: none; }
+  .card.kindbox .head { background: color-mix(in srgb, var(--kc, #fff) 18%, transparent); }
+  .card.kindbox .nm { color: var(--kc, var(--text-primary)); }
+
+  .plane { border: 0; transform: translateZ(calc(var(--d) / 2 - min(10px, calc(var(--d) * 0.3)))); }
+  .face { display: block; position: relative; width: 100%; height: 100%; color: var(--text-primary); border-radius: var(--radius-md); overflow: hidden; text-shadow: 0 1px 2px rgba(0, 0, 0, .55); }
+  .head { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px 0 14px; background: rgba(255, 255, 255, .06); }
+  .nm { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .selfj { flex: none; font: 11.5px var(--font-mono); color: var(--text-secondary); border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; line-height: 14px; }
+  .cnt { flex: none; font: 12px var(--font-mono); color: var(--text-secondary); }
+  .pen { flex: none; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm);
+    background: var(--bg-overlay); color: var(--text-secondary); cursor: pointer; pointer-events: auto; }
+  .pen:hover { color: var(--text-primary); }
+  .pen:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .rows { display: block; padding: 8px 12px 0 14px; }
+  .row { display: flex; align-items: baseline; gap: 4px; height: 15px; font: 11.5px/15px var(--font-mono); }
+  .pn { flex: 1 1 auto; min-width: 0; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rq { flex: none; color: var(--accent); }
+  .en { flex: none; font-size: 11.5px; line-height: 13px; padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; background: rgba(33, 38, 45, .7); color: var(--text-secondary); }
+  .pt { flex: none; max-width: 40%; color: var(--text-muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .more, .note { display: block; font: italic 11.5px/15px var(--font-mono); color: var(--text-muted); }
+  .note.warn { color: var(--warning); }
+  .trace.self { position: absolute; right: -14px; top: -14px; width: 28px; height: 28px; box-sizing: border-box; border-radius: 50%; border: 1px solid var(--text-secondary); }
+
+  .lines { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
+  .trace { position: absolute; left: 0; top: 0; transform-origin: 0 50%; background: var(--lc, var(--text-secondary)); border-radius: 1px; }
+  .trace[data-link="facts"] { --lc: var(--success); } .trace[data-link="chrono"] { --lc: #22b8cf; } .trace[data-link="files"] { --lc: #f778ba; }
+  .lbl { position: absolute; left: 0; top: 0; transform-origin: 0 0; font: 11px var(--font-mono); color: var(--text-secondary); white-space: nowrap;
+    background: rgba(13, 17, 23, .8); padding: 0 3px; border-radius: 3px; }
+  .lbl[data-link="facts"] { color: var(--success); } .lbl[data-link="chrono"] { color: #22b8cf; } .lbl[data-link="files"] { color: #f778ba; }
+
+  .shelf { position: absolute; left: 12px; bottom: 12px; z-index: 2; display: flex; flex-direction: column-reverse; align-items: flex-start; gap: 6px; max-width: min(520px, calc(100% - 24px)); }
+  .shelf-toggle { font: inherit; font-size: 12.5px; color: var(--text-primary); background: rgba(28, 33, 40, .97); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 5px 10px; cursor: pointer; text-align: left; }
+  .shelf-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .shelf-box { max-height: min(260px, 50vh); overflow: auto; background: rgba(28, 33, 40, .97); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-md); padding: 8px 10px; }
+  .shelf ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 8px; }
+  .shelf-chip { font-size: 11.5px; font-family: var(--font-mono); color: var(--text-muted); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px 8px; }
+`;
