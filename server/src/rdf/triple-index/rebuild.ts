@@ -237,10 +237,8 @@ export async function swapTripleIndexBuild(build: TripleIndexBuild): Promise<voi
       await stillHeld();
       await buildSpaceIndex(spaceId, ix);
     }
-    await inBoundedTransaction(async (session) => {
-      await fenceTripleIndexBuild(spaceId, buildId, build.leaseMs, session);
-      await setBuiltStatus(spaceId, buildId, 'ready', session);
-    });
+    // Fenced in its own transaction, which announces its counter after the commit (`applied.ts`).
+    await setBuiltStatus(spaceId, buildId, 'ready', build.leaseMs);
   } catch (err) {
     await dropBuildCollections(build);
     // A build that stopped after its state was written may have renamed between the renames of the build that took its row over (review

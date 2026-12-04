@@ -57,6 +57,10 @@ const READER = 'server/src/db/read-by-id.ts';
  * function that defines them.
  */
 const ALLOWED = new Map([
+  // Q-961 S13a: the quad rows an apply moved, read back in its transaction to announce their final counts.
+  ['server/src/rdf/triple-index/store.ts:rowsAfter',
+    'the counts of the quad rows an apply just moved (`<space>_rdf_quads`, binary statement ids, a thousand per find with its own limit,'
+    + ' inside the apply\'s transaction): a quad row is no record, its id is no string, and an absent row is announced as deleted.'],
   // bundle-273 (Q-764 S3): the triple index's dictionary, read by term id.
   ['server/src/rdf/triple-index/read.ts:<module>',
     'the terms of a query\'s index rows, by their dictionary ids (`<space>_rdf_terms`, integer ids, a thousand per find, cached for the query):'

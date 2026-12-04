@@ -51,6 +51,7 @@ import { spaceCollection } from '../../db/space-collection.js';
 import { readTripleIndexState } from '../triple-index/store.js';
 import type { TermRow } from '../triple-index/terms.js';
 import { Bitmap } from './bitmap.js';
+import { statementLayer, LAYER } from './layer.js';
 import { COLUMN_DATATYPES, literalValueOf, type LiteralValue } from './literal-values.js';
 import { DictionaryBuilder, DICTIONARY_BYTES_PER_TERM, type TermDictionary } from './dictionary.js';
 
@@ -464,8 +465,8 @@ export async function loadStarSnapshot(spaceId: string, admit: SnapshotAdmission
   await eachPageByRawId<QuadRow>(quads, {}, { _id: 1, s: 1, p: 1, o: 1, nK: 1, nF: 1 }, pageRows, (page) => {
     for (const row of page) {
       rowsRead++;
-      const layer = row.nK > 0 ? 1 : row.nF > 0 ? 2 : 0;
-      if (layer === 0) continue;
+      const layer = statementLayer(row.nK, row.nF);
+      if (layer === LAYER.NONE) continue;
       s.push(row.s); p.push(row.p); o.push(row.o); layerOf.push(layer);
     }
   });
@@ -512,9 +513,9 @@ export async function loadStarSnapshot(spaceId: string, admit: SnapshotAdmission
   termOfSid.forEach((term, sid) => { sidOfTerm[term] = sid; });
 
   const counts = { k: 0, f: 0 };
-  for (const l of layerOf) if (l === 1) counts.k++; else counts.f++;
-  const k = await buildLayer(1);
-  const f = await buildLayer(2);
+  for (const l of layerOf) if (l === LAYER.K) counts.k++; else counts.f++;
+  const k = await buildLayer(LAYER.K);
+  const f = await buildLayer(LAYER.F);
   // The state's write counter (`writes`, bundle-378): a row without one (written before the counter existed) records null, never a number.
   const seq: unknown = state.writes;
   return new StarSnapshot(spaceId, state.buildId ?? null, typeof seq === 'number' ? seq : null, rowsRead, Date.now() - started,
