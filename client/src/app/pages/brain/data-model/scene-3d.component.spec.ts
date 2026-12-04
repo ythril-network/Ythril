@@ -12,6 +12,7 @@ import { getTranslocoModule } from '../../../testing/transloco-testing';
 import { Scene3dComponent } from './scene-3d.component';
 import { yflowsErModel, LONELY_TYPE } from './er-model.fixture';
 import { YFLOWS_MODEL } from '../../../core/diagram-layout/yflows-model.fixture';
+import { rotateToView } from '../../../core/diagram-layout';
 
 const VIEW_W = 1280, VIEW_H = 760;
 let restore: (() => void) | null = null;
@@ -121,5 +122,32 @@ describe('the 3D scene (C2)', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
     const chips = [...el.querySelectorAll<HTMLElement>('.shelf .shelf-chip')].map((c) => c.dataset['node']);
     expect(chips.sort()).toEqual(['kind:chrono', LONELY_TYPE].sort());
+  });
+
+  it('draws the lines in depth order with the boxes: a line whose ends are both farther than a box is drawn below that box', () => {
+    const { el } = mount();
+    const world = el.querySelector<HTMLElement>('.world')!;
+    const cam = { turn: Number(world.dataset['turn']), tilt: Number(world.dataset['tilt']) };
+    /** The view depth of a line's middle as its transform places it in the world (the translation of its matrix3d). */
+    const depthOf = (t: HTMLElement): number => {
+      const m = /matrix3d\(([^)]*)\)/.exec(t.style.transform);
+      if (!m) return NaN;
+      const v = m[1]!.split(',').map(Number), TX = 12, TY = 13, TZ = 14;
+      return rotateToView([v[TX]!, v[TY]!, v[TZ]!], cam.turn, cam.tilt)[2];
+    };
+    const boxes = cards(el).filter((c) => c.dataset['type']);
+    let checked = 0;
+    for (const t of [...el.querySelectorAll<HTMLElement>('.trace:not(.self)')].filter((x) => x.dataset['hidden'] !== '1')) {
+      // a line runs on the segment between its two boxes' centres, so it lies wholly between their depths
+      const far = Math.max(num(cardOf(el, t.dataset['a']!), 'depth'), num(cardOf(el, t.dataset['b']!), 'depth'));
+      for (const b of boxes) {
+        if (b.dataset['node'] === t.dataset['a'] || b.dataset['node'] === t.dataset['b'] || !(far < num(b, 'depth'))) continue;
+        checked++;
+        // one 3D space draws the nearer element on top: the line must stand in the world with the boxes, at its own depth
+        expect(world.contains(t), `the line ${t.dataset['pair']} is drawn over the scene, not in its depth`).toBe(true);
+        expect(depthOf(t), `the line ${t.dataset['pair']} stands nearer than ${b.dataset['node']}, though both its ends are farther`).toBeLessThan(num(b, 'depth'));
+      }
+    }
+    expect(checked, 'no line lies wholly behind a box in the opening view').toBeGreaterThan(0);
   });
 });
