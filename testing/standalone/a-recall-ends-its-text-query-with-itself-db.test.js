@@ -85,13 +85,20 @@ describe('a recall ends its text query with itself', { skip }, () => {
   });
 
   it('a recall with an empty pool ends the text query it never reads', async () => {
-    const { answer, finds } = await textFindsDuring(() => r.recallAs('tok-3', admin, { space: E, query: 'widget empty probe' }));
-    assert.equal(answer.failed, false, answer.text.slice(0, 300));
-    assert.ok(finds.length > 0, 'the recall sent no text query, so the case below proves nothing');
-    for (const f of finds) {
-      assert.ok(f.options.signal, `the text query on ${f.collection} has no signal, so nothing can end it`);
-      assert.equal(f.options.signal.aborted, true, 'the text query was left running although the recall had nothing to fuse it into');
-    }
+    // The text query waits on a document count before it is sent, and a recall over an empty pool ends within milliseconds of beginning, so
+    // its searches are held until the text query was sent (bounded): racing it, the recall ended first and the case read no query at all
+    // (Full run 47351818591, shard 0).
+    const sentBefore = r.textFinds.length;
+    r.beforeSearching = () => holdsWithin(() => r.textFinds.length > sentBefore, TEXT_QUERY_SENT_MS, POLL_MS);
+    try {
+      const { answer, finds } = await textFindsDuring(() => r.recallAs('tok-3', admin, { space: E, query: 'widget empty probe' }));
+      assert.equal(answer.failed, false, answer.text.slice(0, 300));
+      assert.ok(finds.length > 0, 'the recall sent no text query, so the case below proves nothing');
+      for (const f of finds) {
+        assert.ok(f.options.signal, `the text query on ${f.collection} has no signal, so nothing can end it`);
+        assert.equal(f.options.signal.aborted, true, 'the text query was left running although the recall had nothing to fuse it into');
+      }
+    } finally { r.beforeSearching = null; }
   });
 
   it('a recall that fuses its text query answers the record the text finds, and its query is not harmed by ending after the answer', async () => {

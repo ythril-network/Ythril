@@ -76,20 +76,38 @@ export async function startCountingEmbedder() {
   };
 }
 
-/** Note each `$text` find the server's driver is sent, in order, with the options it carried. */
+/** The environment variable that holds every document count a text query waits on for that many ms (see {@link watchTextFinds}). */
+export const TEXT_COUNT_DELAY_ENV = 'YTHRIL_TEST_TEXT_COUNT_DELAY_MS';
+
+/**
+ * Note each `$text` find the server's driver is sent, in order, with the options it carried.
+ *
+ * A text query waits on a document count (`estimatedDocumentCount`) before it is sent, so a recall that ends first sends none. How long that
+ * takes depends on the store, which is the race two cases of `a-recall-ends-its-text-query-with-itself-db` lost on CI (Full runs 46947495474
+ * and 47351818591). `YTHRIL_TEST_TEXT_COUNT_DELAY_MS` makes the count slow, so the race is lost every time and a case that depends on winning
+ * it fails here, not one run in twelve on CI.
+ */
 export function watchTextFinds() {
   const original = Collection.prototype.find;
+  const originalCount = Collection.prototype.estimatedDocumentCount;
   const finds = [];
+  const delayMs = Number(process.env[TEXT_COUNT_DELAY_ENV] ?? 0);
+  if (delayMs > 0) {
+    Collection.prototype.estimatedDocumentCount = async function estimatedDocumentCount(...args) {
+      await new Promise(resolve => setTimeout(resolve, delayMs));
+      return originalCount.apply(this, args);
+    };
+  }
   Collection.prototype.find = function find(filter, ...rest) {
     if (filter && typeof filter === 'object' && '$text' in filter) finds.push({ collection: this.collectionName, options: rest[0] ?? {} });
     return original.call(this, filter, ...rest);
   };
-  return { finds, restore: () => { Collection.prototype.find = original; } };
+  return { finds, restore: () => { Collection.prototype.find = original; Collection.prototype.estimatedDocumentCount = originalCount; } };
 }
 
 /**
  * Open the instance: `spaces` is `{ <id>: [{ id, deg, text }] }`, each record written just now at `deg` degrees from the query axis.
- * @returns `{ mongo, embedder, recallAs, recallDirect, textFinds, metric, close }`
+ * @returns `{ mongo, embedder, recallAs, recallDirect, textFinds, metric, close, beforeSearching }`
  */
 export async function openRecallCaller({ suite, spaces }) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `ythril-${suite}-`));
@@ -118,7 +136,12 @@ export async function openRecallCaller({ suite, spaces }) {
       embedding: unitAt(r.deg, DIMS), embeddingModel: 'stub', seq: i + 1, createdAt: now, updatedAt: now,
     })));
   }
-  const noIndexHits = patchVectorSearch(() => answersNothing());
+  /** `beforeSearching`, when set, is awaited before a vector search answers: a case that must read the text query a recall sent holds the recall's searches until it was. */
+  const hold = { beforeSearching: null };
+  const noIndexHits = patchVectorSearch(() => async (real, cursor) => {
+    if (hold.beforeSearching) await hold.beforeSearching();
+    return answersNothing()(real, cursor);
+  });
   const textFinds = watchTextFinds();
 
   /** One recall as `tokenId` (or no identity, `null`) with `rights`. `text` is the answer; `failed` says whether the call was refused. */
@@ -157,5 +180,8 @@ export async function openRecallCaller({ suite, spaces }) {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* best effort */ }
   }
 
-  return { mongo, embedder, recallAs, recallDirect, textFinds: textFinds.finds, metric, close };
+  return {
+    mongo, embedder, recallAs, recallDirect, textFinds: textFinds.finds, metric, close,
+    get beforeSearching() { return hold.beforeSearching; }, set beforeSearching(fn) { hold.beforeSearching = fn; },
+  };
 }
