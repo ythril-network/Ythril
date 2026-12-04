@@ -14,7 +14,7 @@ import type { ErModel } from '../../../core/er-model.types';
 import { PluralPipe } from '../../../core/plural.pipe';
 import { PhIconComponent } from '../../../shared/ph-icon.component';
 import { sceneModelOf } from './er-scene-model';
-import { DIST, drawScene, openingView, placeScene, type DrawnBox, type DrawnLine, type Viewport } from './scene-geometry';
+import { DIST, drawScene, openingView, placeScene, type Camera, type DrawnBox, type DrawnLine, type FaceName, type Viewport } from './scene-geometry';
 import { BOX_W, KIND_COLOUR, LOOK } from './look-defaults';
 import { SCENE_3D_STYLES } from './scene-3d.styles';
 
@@ -30,6 +30,12 @@ const HALF = 0.5;
 const DEG = 180 / Math.PI;
 const f1 = (v: number): string => v.toFixed(1);
 const f3 = (v: number): string => v.toFixed(3);
+
+/** The world's transform: the camera as one CSS transform (to the view centre and pan, zoom on x and y, tilt, turn). */
+function cameraTransform(c: Camera, size: Viewport): string {
+  const cx = size.width * HALF + c.px, cy = size.height * HALF + c.py;
+  return `translate(${f1(cx)}px, ${f1(cy)}px) scale3d(${c.zoom.toFixed(4)}, ${c.zoom.toFixed(4)}, 1) rotateX(${f3(-c.tilt)}deg) rotateY(${f3(c.turn)}deg)`;
+}
 
 @Component({
   selector: 'app-scene-3d',
@@ -48,20 +54,18 @@ const f3 = (v: number): string => v.toFixed(3);
                [attr.data-sx]="f3(b.sx)" [attr.data-sy]="f3(b.sy)" [attr.data-w]="f3(b.w)" [attr.data-h]="f3(b.h)"
                [attr.data-depth]="f3(b.z)" [attr.data-s]="b.s.toFixed(5)" [attr.data-op]="b.op.toFixed(4)" [attr.data-comp]="b.comp.toFixed(4)"
                [style.width.px]="boxW" [style.height.px]="b.node.height" [style.left.px]="-boxW / 2" [style.top.px]="-b.node.height / 2"
-               [style.transform]="cardTransform(b)" [style.--kc]="b.node.kindKey ? kindColour[b.node.kindKey] : null">
+               [style.visibility]="b.op < invisible ? 'hidden' : null" [style.transform]="cardTransform(b)" [style.--kc]="b.node.kindKey ? kindColour[b.node.kindKey] : null">
             <div class="fc" data-face="front" aria-hidden="true" [style.--fc]="b.faces.front" [style.opacity]="b.op"></div>
-            <div class="fc" data-face="back" aria-hidden="true" [style.--fc]="b.faces.back" [style.opacity]="b.op"></div>
-            <div class="fc" data-face="left" aria-hidden="true" [style.--fc]="b.faces.left" [style.opacity]="b.op"></div>
-            <div class="fc" data-face="right" aria-hidden="true" [style.--fc]="b.faces.right" [style.opacity]="b.op"></div>
-            <div class="fc" data-face="top" aria-hidden="true" [style.--fc]="b.faces.top" [style.opacity]="b.op"></div>
-            <div class="fc" data-face="bottom" aria-hidden="true" [style.--fc]="b.faces.bottom" [style.opacity]="b.op"></div>
+            @for (f of sideFaces; track f) {
+              <div class="fc" [attr.data-face]="f" aria-hidden="true" [style.--fc]="b.faces[f]" [style.display]="b.faces[f] ? null : 'none'" [style.opacity]="b.op"></div>
+            }
+            @if (b.selfCount) { <span class="trace self" aria-hidden="true" [attr.data-pair]="b.node.id + '|' + b.node.id" [style.opacity]="b.op"></span> }
             <div class="plane fc" data-face="fill" [style.--fc]="b.faces.fill" [style.opacity]="b.op">
-              <div class="face" role="group" [attr.aria-label]="labelOf(b.node.id, b.node.kindKey) + ', ' + (b.node.count | plural:'brain.dataModel.records')">
+              <div class="face" role="group" [attr.aria-label]="b.node.count | plural:'brain.dataModel.records':{ name: labelOf(b.node.id, b.node.kindKey) }">
                 <span class="head">
                   <span class="nm" [attr.title]="labelOf(b.node.id, b.node.kindKey)">{{ labelOf(b.node.id, b.node.kindKey) }}</span>
                   @if (b.selfCount) {
                     <span class="selfj" aria-hidden="true" [attr.title]="b.selfCount | plural:'brain.dataModel.selfJoin'">↻{{ b.selfCount }}</span>
-                    <span class="trace self" aria-hidden="true" [attr.data-pair]="b.node.id + '|' + b.node.id"></span>
                   }
                   <span class="cnt">{{ b.node.count }}</span>
                   @if (canEdit() && b.node.kind === 'type') {
@@ -130,6 +134,13 @@ export class Scene3dComponent implements AfterViewInit {
   protected readonly kindColour = KIND_COLOUR;
   protected readonly lineWidth = Math.max(LOOK.lineWidth, MIN_LINE_PX);
   protected readonly sheen = String(Math.round((SHEEN_BASE + SHEEN_PER_LIGHT * Math.min(SHEEN_LIGHT_MAX, LOOK.lightStrength)) * 100) / 100);
+  /** The faces of the slab besides the front and the body behind the text, each drawn only while it faces the eye. */
+  protected readonly sideFaces: readonly FaceName[] = ['back', 'left', 'right', 'top', 'bottom'];
+  /**
+   * A box faded below this opacity is hidden outright: Edge drew the farthest box (opacity 0, the look's far opacity) as a pale slab, its faces'
+   * opacity 0 not honoured inside the 3D context.
+   */
+  protected readonly invisible = 0.005;
   protected readonly f1 = f1;
   protected readonly f3 = f3;
 
@@ -139,10 +150,7 @@ export class Scene3dComponent implements AfterViewInit {
   protected readonly drawn = computed(() => drawScene(this.scene(), this.home(), this.cam(), this.size()));
   protected readonly shelf = computed(() => this.scene().shelf);
   protected readonly origin = computed(() => `${f1(this.size().width * HALF + this.cam().px)}px ${f1(this.size().height * HALF + this.cam().py)}px`);
-  protected readonly worldTransform = computed(() => {
-    const c = this.cam(), cx = this.size().width * HALF + c.px, cy = this.size().height * HALF + c.py;
-    return `translate(${f1(cx)}px, ${f1(cy)}px) scale3d(${c.zoom.toFixed(4)}, ${c.zoom.toFixed(4)}, 1) rotateX(${f3(-c.tilt)}deg) rotateY(${f3(c.turn)}deg)`;
-  });
+  protected readonly worldTransform = computed(() => cameraTransform(this.cam(), this.size()));
 
   ngAfterViewInit(): void { this.measure(); }
 

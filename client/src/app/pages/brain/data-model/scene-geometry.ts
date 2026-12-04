@@ -192,8 +192,8 @@ export interface DrawnBox {
   readonly p: Vec3; readonly sx: number; readonly sy: number; readonly z: number; readonly s: number; readonly comp: number;
   /** The drawn size on screen (the box's middle plane), px, and its opacity. */
   readonly w: number; readonly h: number; readonly op: number;
-  /** The colour of each face, as CSS. */
-  readonly faces: Readonly<Record<FaceName, string>>;
+  /** The colour of each face, as CSS; null for a face that looks away from the eye and is not drawn. */
+  readonly faces: Readonly<Record<FaceName, string | null>>;
   /** Relationships of the type with itself, 0 when none. */
   readonly selfCount: number;
 }
@@ -216,15 +216,18 @@ const LIGHT: Vec3 = [Math.sin(LOOK.lightAround * RAD) * Math.cos(LOOK.lightUp * 
 const dot = (a: Vec3, b: Vec3): number => a[X] * b[X] + a[Y] * b[Y] + a[Z] * b[Z];
 
 /** The colour of each face of a box at view position v: lit by the one light, darker and clearer where the face looks away from the eye; a kind box is unfilled. */
-function faceColours(v: Vec3, height: number, comp: number, kind: boolean): Record<FaceName, string> {
+function faceColours(v: Vec3, height: number, comp: number, kind: boolean): Record<FaceName, string | null> {
   const eye: Vec3 = [-v[X], -v[Y], DIST - v[Z]], base = 1 - LOOK.glass * GLASS_TO_ALPHA;
   const half: Record<FaceName, number> = { front: LOOK.depth * HALF, fill: LOOK.depth * HALF, back: LOOK.depth * HALF, left: BOX_W * HALF, right: BOX_W * HALF, top: height * HALF, bottom: height * HALF };
-  const out = {} as Record<FaceName, string>;
+  const out = {} as Record<FaceName, string | null>;
   const ALPHA_STEPS = 50;
   for (const [name, n] of FACES) {
     const facing = dot(n, eye) > half[name] * comp, lit = name === 'fill' ? 0 : Math.max(0, dot(n, LIGHT));
     const b = clamp(LOOK.ambient + LOOK.lightStrength * lit, 0, LIGHT_MAX) * (facing ? 1 : AWAY_DARKER);
     const a = kind ? 0 : Math.round((name === 'front' ? FRONT_ALPHA_BASE + FRONT_ALPHA_GLASS * (1 - LOOK.glass) : base) * (facing ? 1 : AWAY_ALPHA) * ALPHA_STEPS) / ALPHA_STEPS;
+    // As the mockup draws them: a side or back face that looks away from the eye is not drawn (through near-opaque glass it would show as a pale
+    // slab beside the box); the front and the body behind the text always are.
+    if (!facing && name !== 'front' && name !== 'fill') { out[name] = null; continue; }
     out[name] = `rgba(${Math.round(Math.min(TINT[0] * b, 255))}, ${Math.round(Math.min(TINT[1] * b, 255))}, ${Math.round(Math.min(TINT[2] * b, 255))}, ${a})`;
   }
   return out;
