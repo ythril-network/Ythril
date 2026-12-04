@@ -28,6 +28,7 @@ import { openTestMongo, closeTestMongo } from './_mongo-harness.mjs';
 import { queryAxis, unitAt, createSpaceCollections } from './_vector-harness.mjs';
 import { patchVectorSearch, answersNothing } from './_mongot-refusals.mjs';
 import { listenOnLoopback } from '../_shared/local-server.mjs';
+import { elapse } from '../_shared/sleep.mjs';
 
 const DIMS = 8;
 
@@ -94,7 +95,7 @@ export function watchTextFinds() {
   const delayMs = Number(process.env[TEXT_COUNT_DELAY_ENV] ?? 0);
   if (delayMs > 0) {
     Collection.prototype.estimatedDocumentCount = async function estimatedDocumentCount(...args) {
-      await new Promise(resolve => setTimeout(resolve, delayMs));
+      await elapse(delayMs, 'simulated latency: the store answers the text query\'s document count slowly, on purpose');
       return originalCount.apply(this, args);
     };
   }
