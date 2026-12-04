@@ -29,10 +29,10 @@ import { SchemaViolationError, EdgeSchemaViolation, countSchemaRefusal, boundedR
 import type { SchemaViolation } from '../spaces/schema-validation.js';
 import { writtenRecord, type WrittenRecord } from './connections-not-written.js';
 import type { DesiredLinks } from './links.js';
-import { ReadSet, mergeWants, tripletKey, type ReadWant, type Triplet } from './write-plan/read-set.js';
+import { ReadSet, ReadSetMiss, mergeWants, tripletKey, type ReadWant, type Triplet } from './write-plan/read-set.js';
 import { commitPlans } from './write-plan/commit.js';
 import { planAndCommit } from './write-plan/plan-and-commit.js';
-import { dependencyFailed, type CommitOutcome, type WritePlan } from './write-plan/types.js';
+import { dependencyFailed, WriteConflict, type CommitOutcome, type WritePlan } from './write-plan/types.js';
 import { isWriteTimeout } from '../db/write-timeout.js';
 import { phraseWriteFailure } from '../db/write-errors.js';
 import { isSpaceNotWritable } from '../spaces/space-write-gate.js';
@@ -1049,5 +1049,8 @@ function itemReason(err: unknown): ItemReason {
     countSchemaRefusal('bulk', err);
     return { reason: `schema_violation: ${at}${introduced.map(v => v.reason).join('; ')}${inheritedNote(introduced)}`, violation };
   }
+  // A schema save landed between the item's read and its plan: the stale read is the single doors' write conflict (`planAndCommit`), in the same
+  // words, never the read set's own sentence, which says nothing a caller can act on.
+  if (err instanceof ReadSetMiss) return { reason: new WriteConflict('edge', tripletKey(err.edge)).message };
   return { reason: err instanceof Error ? err.message : String(err) };
 }
