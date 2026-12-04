@@ -246,6 +246,8 @@ export const TokenExpiresAt = z.string().datetime().nullish();
 
 /** A changed expiry on a peer-bound token: the body is well formed and names a field this token does not let a caller set (Q-122). */
 const PEER_EXPIRY_REFUSED_STATUS = 400;
+/** A rights matrix naming a space id this instance does not carry: a body the caller can correct (Q-121). */
+const UNKNOWN_SPACE_STATUS = 400;
 /** The token vanished between the lookup and a write (a revoke in between). */
 const TOKEN_GONE_STATUS = 404;
 
@@ -340,7 +342,7 @@ tokensRouter.get('/', requireAdminOrSpaceAdmin, (req, res) => {
   // matrix and nothing else. A space-admin floor keeps seeing instance-admin and peer-bound rows it may not manage: the canary
   // operator's daily token inventory reads them, and seeing a row is not managing it.
   const callerAuthority = tokenAuthorityFor(req.authToken);
-  const all = listTokens().map(t => withLastUseAddressFor(req.authToken as Parameters<typeof withLastUseAddressFor>[0], withReadOnlyAlias(t)));
+  const all = listTokens().map(withReadOnlyAlias).map(t => withLastUseAddressFor(req.authToken as Parameters<typeof withLastUseAddressFor>[0], t));
   const visible = callerAuthority
     ? all.filter(t => {
       if (t.schemaLibrary) return true;
@@ -503,7 +505,7 @@ tokensRouter.post('/', authRateLimit, requireAdminOrSpaceAdminMfa, async (req, r
   // space ids this instance carries outside its scope (the answer differed between a carried and an uncarried id).
   const unknownSpaces = unknownSpacesRefusal(effective as TokenRights);
   if (unknownSpaces) {
-    res.status(400).json({ error: unknownSpaces });
+    res.status(UNKNOWN_SPACE_STATUS).json({ error: unknownSpaces });
     return;
   }
 
@@ -767,7 +769,7 @@ tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
   // token exactly as it was rather than renamed-but-not-exempted.
   const unknownSpaces = unknownSpacesRefusal(rights as TokenRights | undefined);
   if (unknownSpaces) {
-    res.status(400).json({ error: unknownSpaces });
+    res.status(UNKNOWN_SPACE_STATUS).json({ error: unknownSpaces });
     return;
   }
 

@@ -28,7 +28,7 @@ import {
 import { RenameSpaceBody } from './body-schemas.js';
 import { assertNotRetiredSpaceId, ReservedSpaceIdError, unknownSpaceSentence } from './unknown-space.js';
 import { renameSpaceInViews } from '../config/views.js';
-import { moveSpaceInToken } from '../config/migrate-dangling-token-spaces.js';
+import { moveSpaceInToken } from '../config/move-space-in-token.js';
 import { builtInRefusal } from './built-in-space.js';
 import type { NetworkRefusalCode } from '../networks/refusal-codes.js';
 import { refusalText, isStoreSide } from '../brain/store-failure.js';

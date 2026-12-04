@@ -28,6 +28,11 @@ import { stripComments } from './_strip-comments.mjs';
 const FOLDER = 'client/src/app/core/diagram-layout';
 /** Packages a file of the folder may import: the test runner, in a spec only. */
 const PACKAGES_IN_SPECS = new Set(['vitest']);
+/**
+ * The client's test helpers, which a spec only may import like the test runner: they run in the test process, never in the app or its
+ * worker (the CPU-time reader the layout and parse budgets use, client/src/app/testing/thread-cpu-time.ts, reads /proc).
+ */
+const HELPERS_IN_SPECS = 'client/src/app/testing/';
 
 /**
  * Every module specifier a source of the folder names: `import … from`, `export … from`, a bare `import '…'`, a dynamic `import('…')` (a template
@@ -62,7 +67,8 @@ function importsOutsideTheFolder(files, folder = FOLDER, allowed = []) {
       if (spec.includes('${')) out.push(`${file}: ${spec}`); // a template with a hole names no path that can be checked
       else if (spec.startsWith('.')) {
         const target = posix.normalize(posix.join(posix.dirname(file), spec));
-        if (![`${folder}/`, ...allowed].some((prefix) => target.startsWith(prefix))) out.push(`${file}: ${spec}`);
+        const helper = file.endsWith('.spec.ts') && target.startsWith(HELPERS_IN_SPECS);
+        if (!helper && ![`${folder}/`, ...allowed].some((prefix) => target.startsWith(prefix))) out.push(`${file}: ${spec}`);
       } else if (!(file.endsWith('.spec.ts') && PACKAGES_IN_SPECS.has(spec))) out.push(`${file}: ${spec}`);
     }
   }

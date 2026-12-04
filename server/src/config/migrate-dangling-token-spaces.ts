@@ -21,43 +21,13 @@
  * migrations (server/src/index.ts; never on a reload, whose file may omit a space the reload then keeps), changes only ids no space in
  * config carries, and writes only when it changed a token. It is idempotent: a second boot finds nothing and writes nothing.
  */
-import type { Config, TokenRecord } from './types.js';
+import type { Config } from './types.js';
 import { carriedSpaceIds, spaceIdsNamedBy } from './carried-space-ids.js';
+import { moveSpaceInToken } from './move-space-in-token.js';
 import { log } from '../util/log.js';
 
-/**
- * Move every mention of `fromId` in `token` to `toId`, or remove it when `toId` is `null` (the space left config). Returns whether the
- * token changed.
- *
- * A rename never overwrites a row already at `toId` (that would widen or narrow the token silently; the rename route refuses a
- * `toId` that exists, but a resumed rename reaches here too): the old row is then left where it is, and the boot cleanup strips it
- * once the old id names nothing.
- */
-export function moveSpaceInToken(token: TokenRecord, fromId: string, toId: string | null): boolean {
-  let changed = false;
-  const perSpace = token.rights?.perSpace;
-  // `hasOwn`, never `!== undefined`: an id is any `^[a-z0-9-]+$` word, `constructor` included, and an inherited property is no row.
-  if (perSpace && Object.hasOwn(perSpace, fromId)) {
-    if (toId === null) {
-      delete perSpace[fromId];
-      changed = true;
-    } else if (!Object.hasOwn(perSpace, toId)) {
-      perSpace[toId] = perSpace[fromId]!;
-      delete perSpace[fromId];
-      changed = true;
-    }
-  }
-  // The space-admin list names spaces too (Q-58): left on the old id, a renamed space lost its named administrators, and a deleted one
-  // handed its administration to whatever space is created next under the id. Rewritten, never duplicated; emptied, never removed.
-  const sa = token.rights?.spaceAdmin;
-  if (sa && Array.isArray(sa.spaces) && sa.spaces.includes(fromId)) {
-    sa.spaces = toId === null || sa.spaces.includes(toId)
-      ? sa.spaces.filter(s => s !== fromId)
-      : sa.spaces.map(s => (s === fromId ? toId : s));
-    changed = true;
-  }
-  return changed;
-}
+// The walk itself lives in move-space-in-token.ts, which imports nothing, so its callers in import cycles do not pull this module in.
+export { moveSpaceInToken };
 
 /**
  * Strip from every token the ids this instance does not carry (`carriedSpaceIds`: the configured spaces, the built-in `general` and

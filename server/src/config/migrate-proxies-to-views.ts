@@ -23,7 +23,7 @@ import type { Config, TokenRecord, ViewRecord } from './types.js';
 import { isInstanceAdmin } from '../auth/instance-admin.js';
 import { takeSpaceOutOfNetwork } from '../networks/take-space-out-of-network.js';
 import { freeViewName, liveOwnerKeys, viewIdOf } from './view-shape.js';
-import { moveSpaceInToken } from './migrate-dangling-token-spaces.js';
+import { moveSpaceInToken } from './move-space-in-token.js';
 
 /** What a run did, for the boot log and the durable report. */
 export interface ProxyMigrationResult {

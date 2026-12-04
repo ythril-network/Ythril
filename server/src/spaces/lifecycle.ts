@@ -30,7 +30,7 @@ import { withIdClaimedForCreate } from './space-id-claim.js';
 import { configuredSpaceIds } from './space-lookup.js';
 import { assertNotRetiredSpaceId, unknownSpaceSentence } from './unknown-space.js';
 import { dropSpaceFromViews } from '../config/views.js';
-import { moveSpaceInToken } from '../config/migrate-dangling-token-spaces.js';
+import { moveSpaceInToken } from '../config/move-space-in-token.js';
 import { removeTree } from '../files/remove-tree.js';
 import { unlabelAllFaces } from '../brain/entities.js';
 import { forgetMerkleLeaves } from '../brain/merkle.js';

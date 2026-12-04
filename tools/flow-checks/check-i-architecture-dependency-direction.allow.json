@@ -110,8 +110,8 @@
   },
   {
     "id": "cycles:client/src/app:modules",
-    "max": 9,
-    "reason": "the modules in any cyclic set of the client total nine today (three sets of three); the total may not grow while each is split",
+    "max": 7,
+    "reason": "the modules in any cyclic set of the client total seven today (lowered from nine when the probe measured seven, 2026-12-04); the total may not grow while each is split",
     "reviewBy": "2027-02-18"
   },
   {
