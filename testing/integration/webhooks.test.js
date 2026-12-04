@@ -218,3 +218,54 @@ describe('Webhook dispatch — real match + sign + deliver + log', () => {
     }
   });
 });
+
+describe('Webhook event catalogue and network events (Q-147)', () => {
+  let hookSync;
+  let networkId;
+
+  before(async () => {
+    token = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
+  });
+
+  after(async () => {
+    if (hookSync) await del(INSTANCES.a, token, `/api/admin/webhooks/${hookSync}`).catch(() => {});
+    if (networkId) await del(INSTANCES.a, token, `/api/networks/${networkId}`).catch(() => {});
+  });
+
+  it('GET /api/admin/webhooks/events lists every event with its group, display name, description and kind', async () => {
+    const r = await get(INSTANCES.a, token, '/api/admin/webhooks/events');
+    assert.equal(r.status, 200, `GET /events: ${r.status} ${JSON.stringify(r.body)}`);
+    const events = r.body.events ?? [];
+    const ids = events.map(e => e.id);
+    for (const id of ['fact.created', 'test.ping', 'sync.cycle.failed', 'sync.cycle.partial', 'sync.cycle.completed', 'sync.file_conflict.created',
+      'network.member.joined', 'network.member.left', 'network.member.ejected', 'vote.round.opened', 'vote.round.concluded']) {
+      assert.ok(ids.includes(id), `GET /events does not list ${id}`);
+    }
+    for (const e of events) {
+      assert.ok(['crud', 'data_quality', 'networks', 'testing'].includes(e.group), `${e.id}: group ${e.group}`);
+      assert.ok(['needs_attention', 'for_the_record'].includes(e.kind), `${e.id}: kind ${e.kind}`);
+      assert.ok(e.displayName && e.description, `${e.id}: display name and description`);
+    }
+  });
+
+  it('a real sync cycle delivers sync.cycle.completed to a subscription that names it, recorded against the network and no space', async () => {
+    const n = await post(INSTANCES.a, token, '/api/networks', { label: `q147-${RUN}`, type: 'club', spaces: ['general'] });
+    assert.equal(n.status, 201, `create network: ${JSON.stringify(n.body)}`);
+    networkId = n.body.id;
+    const h = await post(INSTANCES.a, token, '/api/admin/webhooks', {
+      url: `${SINK}?w=sync`, secret: 'whsec_sync_12345', events: ['sync.cycle.completed', 'sync.cycle.partial', 'sync.cycle.failed'],
+    });
+    assert.equal(h.status, 201, `create sync hook: ${JSON.stringify(h.body)}`);
+    hookSync = h.body.id;
+    const s = await post(INSTANCES.a, token, `/api/networks/${networkId}/sync`, {});
+    assert.ok(s.status < 300, `trigger sync: ${s.status} ${JSON.stringify(s.body)}`);
+    let delivery;
+    await waitFor(async () => {
+      const r = await get(INSTANCES.a, token, `/api/admin/webhooks/${hookSync}/deliveries`);
+      delivery = (r.body.deliveries ?? []).find(d => d.event === 'sync.cycle.completed');
+      return Boolean(delivery);
+    }, 20_000, 500, 'no sync.cycle.completed delivery was recorded: the cycle raised no event, or it did not reach the subscription');
+    assert.equal(delivery.networkId, networkId, 'the delivery row does not name the network');
+    assert.equal('spaceId' in delivery, false, `a network event's delivery row names a space: ${JSON.stringify(delivery.spaceId)}`);
+  });
+});

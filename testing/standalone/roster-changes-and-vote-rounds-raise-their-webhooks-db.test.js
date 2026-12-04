@@ -1,0 +1,151 @@
+/**
+ * A member joining, leaving or being ejected, and a vote round opening or concluding, raise their webhooks from the one place each
+ * happens (Q-147).
+ *
+ * ## What was true before
+ *
+ * Roster changes were pushes and splices at nine sites, vote rounds were opened in `round-local-state.ts` and recorded concluded in
+ * `round-outcomes.ts`, and none of them told a webhook: an operator could not alert on an ejected member or a vote waiting for them.
+ *
+ * ## What holds now
+ *
+ * - `admitToRoster` adds a member and raises `network.member.joined`; `takeOffRoster` removes one and raises `network.member.left` or
+ *   `network.member.ejected` by its cause; a parent recorded by a re-parent is admitted silently (it is no join). Each entry carries the
+ *   member's id and label and how it happened (`via`), and no URL or token hash.
+ * - A real site goes through it: removing a member of a club by the operator's act raises `ejected` via `admin`.
+ * - `openRoundHere` and `adoptPeerRound` raise `vote.round.opened` (with `proposedHere` true for ours, false for an adopted one);
+ *   `recordRoundOutcome` raises `vote.round.concluded` once per round, with its outcome: a second record of the same round raises nothing.
+ * - Each envelope carries the catalogue's four fields and `network`, and no `spaceId`.
+ * - An emit that throws inside the dispatcher reaches none of them: the member is still added and removed, the round still stored and
+ *   recorded.
+ *
+ * ## Seen red
+ *
+ * On 2d9b14d72 `networks/roster.ts` does not exist and no round or member event is raised.
+ *
+ * Run: node --test testing/standalone/roster-changes-and-vote-rounds-raise-their-webhooks-db.test.js
+ * (requires a prior server build and the test MongoDB)
+ */
+import { describe, it, before, after, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
+import { removeInstanceDir } from './_vote-round-instance.mjs';
+import { M1, M2, M3, member, tempInstance, networkOf, boot, databaseTakesCollections } from './_round-open-fixtures.mjs';
+import { captureWebhooks, networkEnvelope } from './_webhook-capture.mjs';
+
+const dir = tempInstance('ythril-q147-roster-');
+const skip = await mongoSkipReason();
+const NET = { id: 'net-1', label: 'Net net-1' };
+
+describe('roster changes and vote rounds raise their webhooks', { skip }, () => {
+  let dispatcher, store, catalogue, roster, rounds, outcomes, memberActs, loader, rig;
+  before(async () => {
+    const mongo = await openTestMongo('q147_roster');
+    await databaseTakesCollections(mongo);
+    dispatcher = await import('../../server/dist/webhooks/dispatcher.js');
+    store = await import('../../server/dist/webhooks/store.js');
+    rounds = await import('../../server/dist/networks/round-local-state.js');
+    outcomes = await import('../../server/dist/networks/round-outcomes.js');
+    memberActs = await import('../../server/dist/networks/member-acts.js');
+    catalogue = await import('../../server/dist/webhooks/event-catalogue.js').catch(() => null);
+    roster = await import('../../server/dist/networks/roster.js').catch(err => ({ missing: err }));
+  });
+  afterEach(async () => { dispatcher?.setNetworkEmitFaultForTest?.(null); await rig?.stop(); rig = null; });
+  after(async () => { await closeTestMongo(); removeInstanceDir(dir); });
+
+  const row = (id) => { assert.ok(catalogue, 'webhooks/event-catalogue.js is not built'); return catalogue.catalogueRow(id); };
+  const need = (name) => { assert.equal(typeof roster[name], 'function', `networks/roster.ts exports no ${name}: ${roster.missing?.message ?? ''}`); return roster[name]; };
+  const start = async () => {
+    loader = await boot(dir, { networks: [networkOf('club', [M1, M2])], spaces: ['notes'] });
+    rig = await captureWebhooks({ dispatcher, store });
+    return loader.getConfig().networks.find(n => n.id === NET.id);
+  };
+  const future = () => new Date(Date.now() + 3_600_000).toISOString();
+  const round = (over = {}) => ({
+    roundId: `r-${Math.random().toString(36).slice(2)}`, type: 'remove', subjectInstanceId: M2, subjectLabel: 'ma2', subjectUrl: '',
+    openedAt: new Date().toISOString(), deadline: future(), votes: [], ...over,
+  });
+
+  it('admitting a member raises network.member.joined with the member and how it came, and no credential', async () => {
+    const net = await start();
+    need('admitToRoster')(net, member(M3), 'admin');
+    assert.ok(net.members.some(m => m.instanceId === M3), 'the member was not added');
+    const [body] = await rig.seen('network.member.joined');
+    networkEnvelope(assert, body, row('network.member.joined'), NET);
+    assert.deepEqual(body.entry.member, { instanceId: M3, label: 'ma3' });
+    assert.equal(body.entry.via, 'admin');
+    assert.match(body.entry.at, /^\d{4}-\d{2}-\d{2}T/);
+    assert.equal(JSON.stringify(body).includes('example.com') || 'tokenHash' in body.entry.member, false, 'the entry carries the member\'s URL or token hash');
+  });
+
+  it('a parent recorded by a re-parent is admitted without a join event', async () => {
+    const net = await start();
+    need('admitToRoster')(net, member(M3), 'reparent');
+    assert.ok(net.members.some(m => m.instanceId === M3), 'the parent was not recorded');
+    await rig.settle('notes');
+    assert.deepEqual(rig.of('network.member.joined'), [], 'a re-parent was announced as a join');
+  });
+
+  it('taking a member off raises left or ejected by its cause, and the member is gone', async () => {
+    const net = await start();
+    const takeOff = need('takeOffRoster');
+    takeOff(net, M1, 'left', 'notice');
+    takeOff(net, M2, 'ejected', 'round');
+    assert.deepEqual(net.members.map(m => m.instanceId), []);
+    const [left] = await rig.seen('network.member.left');
+    const [ejected] = await rig.seen('network.member.ejected');
+    networkEnvelope(assert, left, row('network.member.left'), NET);
+    networkEnvelope(assert, ejected, row('network.member.ejected'), NET);
+    assert.deepEqual([left.entry.member.instanceId, left.entry.via], [M1, 'notice']);
+    assert.deepEqual([ejected.entry.member.instanceId, ejected.entry.via], [M2, 'round']);
+  });
+
+  it('the operator removing a club member goes through the roster and raises ejected via admin', async () => {
+    await start();
+    const res = memberActs.removeMemberAct(NET.id, M1);
+    assert.equal(res.status, 204, JSON.stringify(res));
+    const [body] = await rig.seen('network.member.ejected');
+    assert.deepEqual([body.entry.member.instanceId, body.entry.via], [M1, 'admin']);
+  });
+
+  it('opening a round here and adopting a peer\'s raise vote.round.opened, telling ours from adopted', async () => {
+    const net = await start();
+    const ours = rounds.openRoundHere(net, round());
+    const theirs = rounds.adoptPeerRound(net, round({ subjectInstanceId: M1, subjectLabel: 'ma1', proposedHere: true }));
+    const bodies = await rig.seen('vote.round.opened', 2);
+    for (const b of bodies) networkEnvelope(assert, b, row('vote.round.opened'), NET);
+    const byId = new Map(bodies.map(b => [b.entry.roundId, b.entry]));
+    assert.deepEqual(
+      { type: byId.get(ours.roundId)?.type, subject: byId.get(ours.roundId)?.subject, proposedHere: byId.get(ours.roundId)?.proposedHere },
+      { type: 'remove', subject: { instanceId: M2, label: 'ma2' }, proposedHere: true },
+    );
+    assert.equal(byId.get(theirs.roundId)?.proposedHere, false, 'an adopted round was announced as proposed here');
+    for (const e of byId.values()) for (const k of ['openedAt', 'deadline']) assert.match(e[k], /^\d{4}-\d{2}-\d{2}T/, `entry.${k}`);
+  });
+
+  it('recording a round\'s outcome raises vote.round.concluded once, with the outcome', async () => {
+    const net = await start();
+    const r = round({ concluded: true, outcome: 'vetoed', concludedAt: new Date().toISOString() });
+    outcomes.recordRoundOutcome(net, r, Date.now());
+    outcomes.recordRoundOutcome(net, r, Date.now());
+    const [body] = await rig.seen('vote.round.concluded');
+    await rig.settle('notes');
+    assert.equal(rig.of('vote.round.concluded').length, 1, 'a round recorded twice was announced twice');
+    networkEnvelope(assert, body, row('vote.round.concluded'), NET);
+    assert.deepEqual([body.entry.roundId, body.entry.type, body.entry.outcome], [r.roundId, 'remove', 'vetoed']);
+    assert.match(body.entry.concludedAt, /^\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it('an emit that throws inside the dispatcher reaches no roster or round caller', async () => {
+    const net = await start();
+    assert.equal(typeof dispatcher.setNetworkEmitFaultForTest, 'function', 'the dispatcher has no seam to make its network emit throw');
+    dispatcher.setNetworkEmitFaultForTest(() => { throw new Error('emit fault'); });
+    need('admitToRoster')(net, member(M3), 'admin');
+    need('takeOffRoster')(net, M1, 'ejected', 'admin');
+    const opened = rounds.openRoundHere(net, round());
+    outcomes.recordRoundOutcome(net, { ...opened, concluded: true, outcome: 'passed', concludedAt: new Date().toISOString() }, Date.now());
+    assert.deepEqual(net.members.map(m => m.instanceId).sort(), [M2, M3].sort());
+    assert.ok(net.pendingRounds.includes(opened), 'the round was not stored');
+    assert.ok(net.roundOutcomes.some(e => e.roundId === opened.roundId), 'the outcome was not recorded');
+  });
+});
