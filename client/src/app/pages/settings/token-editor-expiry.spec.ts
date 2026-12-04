@@ -13,12 +13,14 @@
  *  3. **A picked date sends the ISO value create sends for it** (`new Date('YYYY-MM-DD').toISOString()`).
  *  4. **Only a change is sent**: an untouched expiry is absent from the body, so a stored time of day is not rewritten to midnight.
  *  5. **The unsaved-edits guard counts a changed expiry**, so closing after changing only the date asks first.
+ *  6. **A past date is refused**: the input's `min` is today, and the server's past-date refusal (the edit refuses one; revoke ends
+ *     a token now) is shown verbatim with the dialog left open.
  *
  * Run: npx vitest run src/app/pages/settings/token-editor-expiry.spec.ts
  */
 import { TestBed } from '@angular/core/testing';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { AuthApi } from '../../core/auth-api.service';
 import { getTranslocoModule } from '../../testing/transloco-testing';
 import { TokenRightsDialogComponent } from './token-rights-dialog.component';
@@ -109,6 +111,35 @@ describe('the token editor: expiry', () => {
     const { c, updateSpy } = make({ expiresAt: '2027-03-15T17:45:00.000Z' });
     c.save();
     expect('expiresAt' in sentBody(updateSpy)).toBe(false);
+  });
+
+  it('the date input refuses a past date: its min is today', async () => {
+    const { fixture } = make({ expiresAt: '2027-03-15T00:00:00.000Z' });
+    await fixture.whenStable();
+    expect(dateInput(fixture).getAttribute('min')).toBe(new Date().toISOString().slice(0, 10));
+  });
+
+  it('the server\'s past-date refusal is shown verbatim and the dialog stays open', async () => {
+    const text = 'expiresAt: is in the past; an edit cannot end a token now, revoke it instead';
+    const updateSpy = vi.fn().mockReturnValue(throwError(() => ({ status: 400, error: { error: text } })));
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      imports: [TokenRightsDialogComponent, getTranslocoModule()],
+      providers: [{ provide: AuthApi, useValue: { updateToken: updateSpy } as any }],
+    });
+    const fixture = TestBed.createComponent(TokenRightsDialogComponent);
+    fixture.componentRef.setInput('token', { id: 't1', name: 'CI', rights: RIGHTS, expiresAt: '2027-03-15T00:00:00.000Z' });
+    fixture.componentRef.setInput('availableSpaces', []);
+    fixture.detectChanges();
+    const c = fixture.componentInstance as any;
+    const closed: unknown[] = [];
+    c.close.subscribe(() => closed.push(1));
+    await pickDate(fixture, '2001-01-01');
+    c.save();
+    fixture.detectChanges();
+    expect(updateSpy.mock.calls[0][1].expiresAt).toBe('2001-01-01T00:00:00.000Z');
+    expect(fixture.nativeElement.querySelector('.form-error')?.textContent).toContain(text);
+    expect(closed).toHaveLength(0);
   });
 
   it('the unsaved-edits guard counts a changed expiry', async () => {
