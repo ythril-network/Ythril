@@ -14,7 +14,8 @@
  * - GPU memory kept after the tab is gone: `destroy` deletes every buffer, program and vertex array the renderer made (the shaders go once their
  *   program is linked), and a draw after it does nothing.
  * - Positions read for the wrong cloud: positions whose length is not three per record throw instead of drawing a part of the cloud; so do
- *   alphas that are not one per record and one per edge (`setAlpha`, Q-1076: a pick fades the rest, and a faded dot is no longer picked).
+ *   alphas that are not one per record and one per edge (`setAlpha`, Q-1076: a pick fades the rest, and a faded dot is picked after an opaque one).
+ * - A blank canvas after the browser takes the context away: the `webglcontextlost` event calls the `onContextLost` the tab gave, so it says so.
  */
 import { DIM } from '../diagram-layout/placement-3d';
 import type { GraphCloud } from './cloud';
@@ -61,7 +62,13 @@ function rgbOf(hex: string): [number, number, number] {
   const n = parseInt(hex.slice(1), HEX_RADIX);
   return [((n >> RED_SHIFT) & BYTE) / BYTE, ((n >> GREEN_SHIFT) & BYTE) / BYTE, (n & BYTE) / BYTE];
 }
+/** The accent the picked and the hovered dot are drawn in (mockup C), their size factors, and the least alpha a hovered dot is lifted to. */
+export const ACCENT_COLOUR = '#ceff80';
+export const PICKED_SIZE_FACTOR = 1.5;
+export const HOVER_SIZE_FACTOR = 1.6;
+export const HOVER_MIN_ALPHA = 0.95;
 const PALETTE_RGB = TYPE_PALETTE.map(rgbOf);
+const ACCENT_RGB = rgbOf(ACCENT_COLOUR);
 const OTHER_RGB = rgbOf(OTHER_TYPE_COLOUR);
 
 /** The canvas has no WebGL2 context (`no-context`), or the GPU would not compile or link the cloud's shaders (`shader`). */
@@ -77,6 +84,9 @@ export interface CloudCanvas {
   width: number;
   height: number;
   getContext(id: 'webgl2', options?: WebGLContextAttributes): WebGL2RenderingContext | null;
+  /** An `HTMLCanvasElement` has them: the renderer tells its tab when the browser takes the context away. */
+  addEventListener?(type: 'webglcontextlost', listener: (event: Event) => void): void;
+  removeEventListener?(type: 'webglcontextlost', listener: (event: Event) => void): void;
 }
 
 export interface CloudRenderer {
@@ -88,8 +98,10 @@ export interface CloudRenderer {
   draw(camera: OrbitCamera): void;
   /** The record whose dot is under `x`, `y` (CSS pixels from the view's top left) seen by `camera`, or -1. */
   pick(camera: OrbitCamera, x: number, y: number): number;
-  /** Draw each dot at `dots[i]` and each line at `edges[e]` (a pick fading the rest); a dot under the pick threshold is no longer picked. */
+  /** Draw each dot at `dots[i]` and each line at `edges[e]` (a pick fading the rest); a faded dot is picked after an opaque one (`pickDot`). */
   setAlpha(dots: Float32Array, edges: Float32Array): void;
+  /** The picked record and the hovered one (-1 for none) are drawn in the accent colour and larger (mockup C); the hovered one is lifted out of a fade. */
+  setEmphasis(picked: number, hovered: number): void;
   /** Every dot as it is drawn seen by `camera`: `PROJECTED` numbers per record (`projectDots`), for the labels. */
   project(camera: OrbitCamera): Float32Array;
   /** Delete everything the renderer made on the GPU; it draws nothing after. */
@@ -99,7 +111,7 @@ export interface CloudRenderer {
 const CONTEXT_OPTIONS: WebGLContextAttributes = Object.freeze({ antialias: true, premultipliedAlpha: false, powerPreference: 'high-performance' });
 
 /** Draw `cloud` on `canvas` at `positions` (three per record). Throws {@link WebGl2UnavailableError} when it cannot draw at all. */
-export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, positions: Float32Array): CloudRenderer {
+export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, positions: Float32Array, onContextLost?: () => void): CloudRenderer {
   const n = cloud.ids.length, m = cloud.src.length;
   checkPositions(positions, n);
   const gl = canvas.getContext('webgl2', CONTEXT_OPTIONS);
@@ -158,11 +170,24 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
   };
 
   const dots = Float32Array.from(positions);
+  // `alpha` and `size` are what a dot is drawn at; `baseAlpha` is what a pick set (what the pick rule reads), `baseSize` its size by degree
   const colour = new Float32Array(n * RGB), alpha = new Float32Array(n).fill(BASE_DOT_ALPHA), size = new Float32Array(n);
+  const baseAlpha = new Float32Array(n).fill(BASE_DOT_ALPHA), baseSize = new Float32Array(n);
+  const typeColour = (i: number): readonly number[] => PALETTE_RGB[cloud.type[i]] ?? OTHER_RGB;
   for (let i = 0; i < n; i++) {
-    colour.set(PALETTE_RGB[cloud.type[i]] ?? OTHER_RGB, i * RGB);
-    size[i] = dotSize(cloud.degree[i]);
+    colour.set(typeColour(i), i * RGB);
+    baseSize[i] = dotSize(cloud.degree[i]);
+    size[i] = baseSize[i];
   }
+  let picked = -1, hovered = -1;
+  /** Dot `i` as it is drawn now: the picked or hovered one in the accent, larger; a hovered faded one lifted so it reads as the one a click would take. */
+  const paint = (i: number): void => {
+    if (i < 0 || i >= n) return;
+    const emphasised = i === picked || i === hovered;
+    colour.set(emphasised ? ACCENT_RGB : typeColour(i), i * RGB);
+    size[i] = baseSize[i] * (i === hovered ? HOVER_SIZE_FACTOR : i === picked ? PICKED_SIZE_FACTOR : 1);
+    alpha[i] = i === hovered ? Math.max(HOVER_MIN_ALPHA, baseAlpha[i]) : baseAlpha[i];
+  };
   const ends = new Float32Array(m * ENDS * DIM), lineColour = new Float32Array(m * ENDS * RGBA);
   const lineAlpha = baseEdgeAlpha(m);
   for (let v = 0; v < m * ENDS; v++) { lineColour.set(EDGE_GREY, v * RGBA); lineColour[v * RGBA + RGB] = lineAlpha; }
@@ -179,14 +204,14 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
     const lineProgram = program(LINE_VERTEX_SHADER, LINE_FRAGMENT_SHADER);
     const pointArray = vertexArray();
     const dotBuffer = buffer(POINT_ATTRIBUTES.position, dots, DIM);
-    buffer(POINT_ATTRIBUTES.colour, colour, RGB);
+    const colourBuffer = buffer(POINT_ATTRIBUTES.colour, colour, RGB);
     const alphaBuffer = buffer(POINT_ATTRIBUTES.alpha, alpha, 1);
-    buffer(POINT_ATTRIBUTES.size, size, 1);
+    const sizeBuffer = buffer(POINT_ATTRIBUTES.size, size, 1);
     const lineArray = vertexArray();
     const endBuffer = buffer(LINE_ATTRIBUTES.position, ends, DIM);
     const lineColourBuffer = buffer(LINE_ATTRIBUTES.colour, lineColour, RGBA);
     gl.bindVertexArray(null);
-    return { pointProgram, lineProgram, pointArray, lineArray, dotBuffer, endBuffer, alphaBuffer, lineColourBuffer };
+    return { pointProgram, lineProgram, pointArray, lineArray, dotBuffer, endBuffer, alphaBuffer, lineColourBuffer, colourBuffer, sizeBuffer };
   };
   const builtOrReleased = (): ReturnType<typeof build> => {
     try {
@@ -196,7 +221,7 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
       throw e;
     }
   };
-  const { pointProgram, lineProgram, pointArray, lineArray, dotBuffer, endBuffer, alphaBuffer, lineColourBuffer } = builtOrReleased();
+  const { pointProgram, lineProgram, pointArray, lineArray, dotBuffer, endBuffer, alphaBuffer, lineColourBuffer, colourBuffer, sizeBuffer } = builtOrReleased();
   const pointMatrix = gl.getUniformLocation(pointProgram, UNIFORMS.viewProjection);
   const pointScale = gl.getUniformLocation(pointProgram, UNIFORMS.pointScale);
   const lineMatrix = gl.getUniformLocation(lineProgram, UNIFORMS.viewProjection);
@@ -208,6 +233,9 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
   let cssWidth = Math.max(1, canvas.width), cssHeight = Math.max(1, canvas.height), ratio = 1;
   let destroyed = false;
   const upload = (b: WebGLBuffer, data: Float32Array): void => { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data); };
+  // a context the browser took away (a GPU reset, too many contexts) draws nothing from here on: the tab is told, and says so
+  const contextLost = (e: Event): void => { e.preventDefault(); onContextLost?.(); };
+  canvas.addEventListener?.('webglcontextlost', contextLost);
 
   return {
     resize(width: number, height: number, pixelRatio: number): void {
@@ -242,14 +270,25 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
       gl.bindVertexArray(null);
     },
     pick(camera: OrbitCamera, x: number, y: number): number {
-      return pickDot(projectDots(dots, size, camera, cssWidth, cssHeight), alpha, x, y);
+      return pickDot(projectDots(dots, size, camera, cssWidth, cssHeight), baseAlpha, x, y);
+    },
+    setEmphasis(nextPicked: number, nextHovered: number): void {
+      if (destroyed) return;
+      const touched = [picked, hovered, nextPicked, nextHovered];
+      picked = nextPicked; hovered = nextHovered;
+      for (const i of touched) paint(i);
+      upload(colourBuffer, colour);
+      upload(sizeBuffer, size);
+      upload(alphaBuffer, alpha);
     },
     setAlpha(dotAlpha: Float32Array, edgeAlpha: Float32Array): void {
       if (destroyed) return;
       if (dotAlpha.length !== n || edgeAlpha.length !== m) {
         throw new RangeError(`graph cloud: ${dotAlpha.length} dot and ${edgeAlpha.length} edge alphas for ${n} records and ${m} edges`);
       }
-      alpha.set(dotAlpha);
+      baseAlpha.set(dotAlpha);
+      alpha.set(baseAlpha);
+      paint(picked); paint(hovered);
       for (let e = 0; e < m; e++) {
         const a = edgeAlpha[e];
         // a lit line takes the colour of the record it starts at, as mockup C draws a picked neighbourhood
@@ -269,6 +308,7 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
     destroy(): void {
       if (destroyed) return;
       destroyed = true;
+      canvas.removeEventListener?.('webglcontextlost', contextLost);
       release();
     },
   };
