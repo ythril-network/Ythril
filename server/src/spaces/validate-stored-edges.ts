@@ -7,7 +7,8 @@ import { recordViewOf } from '../brain/record-view.js';
 import type { SpaceMeta } from '../config/types.js';
 import type { SchemaViolation } from './schema-validation.js';
 import { spaceCollection } from '../db/space-collection.js';
-import { SubjectEdges, guardNamesItsEdge, type SubjectEdge } from '../brain/functional-subject.js';
+import { edgeCardinalityOf, endCountsOf, type SubjectEdge } from '../brain/functional-subject.js';
+import { GUARD_FIELDS, guardFieldNamesItsEdge, type GuardField } from '../brain/guard-names-its-edge.js';
 
 /** One stored edge, as much of it as validation reads. */
 export interface StoredEdge {
@@ -20,7 +21,8 @@ export interface StoredEdge {
   description?: string;
   tags?: string[];
   properties?: Record<string, unknown>;
-  _functionalGuard?: unknown;
+  /** Each write guard the row holds (`WRITE_GUARDS`), as stored. */
+  [guard: string]: unknown;
 }
 
 /** What the dry run reports for one document. */
@@ -43,25 +45,25 @@ export interface StoredEdgeFindings {
 }
 
 /**
- * What the dry run reads of a stored edge. EXPLICIT, and it names the guard: the marker is withheld from every answer
- * (`NEVER_RETURNED_FIELDS`), so a read that wants it says so, and this is one of the two readers that do. Everything else
- * is what `validateEdge` and the subject count read — the description and tags included, because a rule reads them (F-46) and a view
- * built from a projection that left them out would make every such rule silently judge an empty field.
+ * What the dry run reads of a stored edge. EXPLICIT, and it names the guards: a marker is withheld from every answer
+ * (`NEVER_RETURNED_FIELDS`), so a read that wants them says so, and this is one of the readers that do; every guard of the one table
+ * (`GUARD_FIELDS`, Q-773). Everything else is what `validateEdge` and the end counts read — the description and tags included, because a rule
+ * reads them (F-46) and a view built from a projection that left them out would make every such rule silently judge an empty field.
  */
-export const STORED_EDGE_PROJECTION = {
-  _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, description: 1, tags: 1, properties: 1, _functionalGuard: 1,
-} as const;
+export const STORED_EDGE_PROJECTION: Readonly<Record<string, 1>> = {
+  _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, description: 1, tags: 1, properties: 1,
+  ...Object.fromEntries(GUARD_FIELDS.map((f: GuardField) => [f, 1])),
+};
 
 /**
- * Is this edge's write guard one it should not hold? A guard is `functionalSubjectKey(from, label)` or absent, so one that
- * is a string and is anything else is a PHANTOM: it holds a subject's unique slot for an edge that is not under it. Reported
- * as its own list and never as a schema violation — the schema did not break, an index entry outlived its edge — so
- * `violations` means what it meant before the guard existed.
+ * Does this edge hold a write guard it should not? Each guard is the function of its row its table row says, or absent, so one that is a
+ * string and is anything else is a PHANTOM: it holds a unique slot for a relationship that is not there. Every guard is judged (an
+ * inverse-functional phantom as a functional one); the edge is listed once. Reported as its own list and never as a schema violation — the
+ * schema did not break, an index entry outlived its edge — so `violations` means what it meant before the guards existed.
  */
 function staleGuardOf(e: StoredEdge): StaleGuard | null {
-  const guard = e._functionalGuard;
-  if (typeof guard !== 'string') return null;
-  return guardNamesItsEdge(e) ? null : { _id: String(e._id), label: typeof e.label === 'string' ? e.label : '' };
+  const phantom = GUARD_FIELDS.some(f => typeof e[f] === 'string' && !guardFieldNamesItsEdge(f, e));
+  return phantom ? { _id: String(e._id), label: typeof e.label === 'string' ? e.label : '' } : null;
 }
 
 /**
@@ -159,14 +161,18 @@ function judgeEdgeGroup(meta: SpaceMeta, docs: readonly StoredEdge[], typeOf: Re
     return { from: input.from, label: input.label, to: input.to, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind };
   };
   const named = (e: StoredEdge): e is StoredEdge & { from: string; label: string; to: string } => !!e.from && !!e.label && typeof e.to === 'string';
-  const subjectEdges = new SubjectEdges(docs.filter(named).map(subjectOf));
+  // Q-773: at the subject and at the object, and both ends for a symmetric functional label (`edgeCardinalityOf`); each excludes the edge itself.
+  const counts = endCountsOf(docs.filter(named).map(subjectOf));
+  const rulesOf = (label: string) => ({
+    functional: true, inverseFunctional: true, symmetric: readings.of(label)?.symmetric === true,
+  });
 
   for (const doc of docs) {
+    const counted = named(doc) ? subjectOf(doc) : undefined;
     const v = validateEdge(meta, recordViewOf('edge', doc), {
       ...(doc.from && typeOf.has(doc.from) ? { fromType: typeOf.get(doc.from) } : {}),
       ...(doc.to && typeOf.has(doc.to) ? { toType: typeOf.get(doc.to) } : {}),
-      // An edge is not its own duplicate: `others` excludes its own identity.
-      ...(named(doc) ? { otherEdgesFromSubject: subjectEdges.others(subjectOf(doc)) } : {}),
+      ...(counted ? edgeCardinalityOf(counts, counted, rulesOf(counted.label)) : {}),
     });
     if (v.length) out.push({ collection: 'edges', _id: String(doc._id), violations: v });
   }

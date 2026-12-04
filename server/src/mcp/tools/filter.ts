@@ -94,7 +94,7 @@ export const queryTool: ToolHandler = {
             },
             projection: {
               type: 'object',
-              description: 'Fields to include (1) or exclude (0); the non-`_id` keys decide which, and `_id` alone decides it only when it is the only key, so `{_id: 1}` answers each row\'s `_id` and nothing else. A field no read sends (the vector `embedding`, `deliveredBy`, an edge\'s write guard `_functionalGuard`) is dropped from a projection that names it, never honoured: an inclusion left with nothing to include answers `_id` alone. Worth using rather than skipping: a bare query over a dozen records with full bodies is the cheapest way to overrun a token budget, and a projection of the four fields you actually branch on turns that into a page you can read.',
+              description: 'Fields to include (1) or exclude (0); the non-`_id` keys decide which, and `_id` alone decides it only when it is the only key, so `{_id: 1}` answers each row\'s `_id` and nothing else. A field no read sends (the vector `embedding`, `deliveredBy`, an edge\'s write guards) is dropped from a projection that names it, never honoured: an inclusion left with nothing to include answers `_id` alone. Worth using rather than skipping: a bare query over a dozen records with full bodies is the cheapest way to overrun a token budget, and a projection of the four fields you actually branch on turns that into a page you can read.',
             },
             /*
              * `minimum` and NO `maximum`, and the asymmetry is deliberate. The MCP dispatcher enforces this

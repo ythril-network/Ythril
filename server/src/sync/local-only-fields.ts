@@ -18,8 +18,19 @@ export const FUNCTIONAL_GUARD = '_functionalGuard' as const;
  */
 export const SYMMETRIC_GUARD = '_symmetricGuard' as const;
 
-/** The write guards an edge row carries, by field: at most the functional guard and the symmetric one. */
-export type EdgeGuards = Partial<Record<typeof FUNCTIONAL_GUARD | typeof SYMMETRIC_GUARD, string>>;
+/**
+ * The write guard of an INVERSE-FUNCTIONAL label (Q-773): `functionalSubjectKey(to, label)`, the object's key, so the unique partial index on it
+ * refuses the second of two local writers racing `Bob owns Fluffy` and `Mia owns Fluffy`. A field of its own: the functional key of `Fluffy owns X`
+ * is the same string as the inverse-functional key of `X owns Fluffy`, so one shared field would refuse unrelated edges. Local, as the others.
+ * Classified in {@link WRITE_GUARD_FIELDS}; what it is a function of is a row of `brain/guard-names-its-edge.ts`.
+ */
+export const INVERSE_FUNCTIONAL_GUARD = '_inverseFunctionalGuard' as const;
+
+/** A write guard's field. */
+export type GuardField = typeof FUNCTIONAL_GUARD | typeof SYMMETRIC_GUARD | typeof INVERSE_FUNCTIONAL_GUARD;
+
+/** The write guards an edge row carries, by field. */
+export type EdgeGuards = Partial<Record<GuardField, string>>;
 
 /**
  * The name of the bit that says THIS instance wrote a record (`sync/written-here.ts`'s predicate stamps it): spelled once, as the guard is,
@@ -132,6 +143,8 @@ export const LOCAL_ONLY_FIELDS: ReadonlySet<string> = new Set([
   FUNCTIONAL_GUARD,
   // The write guard of a symmetric edge (`brain/symmetric-pair.ts`): the unordered pair and label, the value the second index refuses a second writer on.
   SYMMETRIC_GUARD,
+  // The write guard of an inverse-functional label (Q-773): the object's key, the value the third index refuses a second writer on.
+  INVERSE_FUNCTIONAL_GUARD,
   // The position (`pos`) this instance took the record at when it landed, and the version that position was taken for (`posAtSeq`):
   // where the record sits in THIS instance's stream, which no peer can know (`POSITION_FIELDS`, bundle-81).
   'pos', 'posAtSeq',
@@ -166,7 +179,7 @@ export const LOCAL_ONLY_FIELDS: ReadonlySet<string> = new Set([
  * A writer that changes `from` or `label` — or replaces the whole document — must say what it does with it (drop, restamp,
  * carry only while both are unchanged): `every-edge-writer-says-what-it-does-with-the-functional-guard` holds each one to it.
  */
-export const WRITE_GUARD_FIELDS: ReadonlySet<string> = new Set([FUNCTIONAL_GUARD, SYMMETRIC_GUARD]);
+export const WRITE_GUARD_FIELDS: ReadonlySet<string> = new Set([FUNCTIONAL_GUARD, SYMMETRIC_GUARD, INVERSE_FUNCTIONAL_GUARD]);
 
 /**
  * The local-only fields that are the RECORD's own state on this instance rather than something this instance

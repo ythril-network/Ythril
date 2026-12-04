@@ -410,6 +410,17 @@ violation, the one a write made afterwards gets, with nothing written. Only a wr
 the subject keeps changing under it, answers `409` as above. Writing the same edge twice is not a loss — both writers
 converge on the one edge.
 
+**An `inverseFunctional` label holds one edge per object, the same way.** `owns` with `inverseFunctional: true` lets a
+pet have one owner: a second `X owns Fluffy` (or a row stored under the inverse name, `Fluffy ownedBy X`) is refused in
+`strict` with `inverse_functional` (`label`, `count`; field `inverseFunctional`), reported in `warn`, and two writers
+racing into one object are decided as above, the loser refused (`ythril_inverse_functional_race_lost_total`). The
+merge, the dry run and arrivals report it as they report `functional`; an arrival is recorded, never refused.
+
+**A symmetric `functional` label holds one edge per end, by count.** `marriedTo` (symmetric, functional): after
+`Bob marriedTo Mia`, a write of `Ann marriedTo Bob` is refused at Bob. **The concurrent case is not closed:** two
+writers racing `Ann marriedTo Bob` and `Bob marriedTo Cid` each count Bob free and can both store an edge, because each
+write's guard names a different pair. The dry run (`validate-schema`) reports the result; delete one of the two.
+
 **A converge keeps the previous lexical text until its embedding job runs.** Rewriting an existing fact, entity, chrono entry or edge
 by its id (or its triplet) without `waitForEmbedding` stores the new content and queues a job, and the record keeps the
 vector **and the lexical text of its previous content** until that job has run, so the two always describe the same words
@@ -464,9 +475,9 @@ stored. An edge that arrives from a peer under an inverse name is stored as the 
 asks for it.** `POST /api/filter` merges a mandatory exclusion into whatever projection you send and strips an
 explicit `"embedding": 1` out of it, so the vector cannot be opted back in; every read of a record collection
 projects it out before the document leaves the database. If you have been hunting for a flag to switch it off,
-this is why you could not find one. **`deliveredBy` and an edge's write guard (`_functionalGuard`) are withheld the
-same way**: the first names the peer that delivered a record, the second is this instance's own lock on a functional
-label's subject, so no read, webhook or live-view event carries either, and a `projection` that names one is not
+this is why you could not find one. **`deliveredBy` and an edge's write guards (`_functionalGuard`, `_symmetricGuard`,
+`_inverseFunctionalGuard`) are withheld the same way**: the first names the peer that delivered a record, the others are
+this instance's own locks on an edge's ends, so no read, webhook or live-view event carries either, and a `projection` that names one is not
 honoured. **A filter that names one is refused**: a predicate naming a withheld field as a field key, or as a
 `"$field"` path inside `$expr`, is a `400` naming it, and only `{"<field>": {"$exists": true}}` (or `false`) is
 accepted on one. Expression routes that reach a field without a field key (`$$ROOT`, `$$CURRENT`, `$getField`,
@@ -764,6 +775,7 @@ rules. The list is `SCHEMA_VIOLATION_CODES` in
 | `naming_pattern_not_evaluated` | `type`, `pattern` | Ythril: the pattern was not run | `naming pattern for type 'person' not evaluated, so nothing was checked: (a+)+ — …` |
 | `endpoint_type` | `label`, `end`, `allowedValues` | Ythril: an edge label's `endpoints` | `'employs' declares its from endpoint as one of: org` |
 | `functional` | `label`, `count` | Ythril: a `functional` label | `'employs' is declared functional: one subject may have at most one. 1 other edge(s) …` |
+| `inverse_functional` | `label`, `count` | OWL 2 InverseFunctionalObjectProperty | `'owns' is declared inverseFunctional: one object may have at most one. 1 other edge(s) …` |
 | `required` | `missingProperty` | JSON Schema `required` | `required property 'id' is missing or empty` |
 | `additional_properties` | `additionalProperty` | JSON Schema `additionalProperties: false` | `property 'statuz' is not declared on this type` |
 | `type` | `type`, `got` | JSON Schema `type` (`date` is a text) | `expected type 'number', got 'string'` |

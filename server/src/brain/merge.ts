@@ -53,7 +53,8 @@ import { writeTombstone, stampTombstones } from './tombstones.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { derivedFieldsForWrite } from './derived-text-on-write.js';
 import { enqueueEmbedJob, EMBED_PRIORITY } from './embed-queue.js';
-import { SubjectEdges } from './functional-subject.js';
+import { edgeCardinalityOf, endCountsOf } from './functional-subject.js';
+import { labelReadingsOfEdgeTypes } from '../spaces/schema-closure-memo.js';
 import { atReadSeq } from '../db/at-read-seq.js';
 import { isObjectInternalKey } from '../util/object-internal-keys.js';
 import { admitSpaceWrite } from '../spaces/space-write-gate.js';
@@ -122,11 +123,11 @@ export interface EndpointRuleWarning {
    * `both` is a self-loop on the absorbed entity, where the relink moves the whole edge.
    */
   end: 'from' | 'to' | 'both';
-  /** `fromType`, `toType` or `functional` — the same field names the write path refuses with. */
+  /** `fromType`, `toType`, `functional` or `inverseFunctional` — the same field names the write path refuses with. */
   field: string;
   /** What the label admits, in the same words a refused write would give. */
   reason: string;
-  /** The violation's code (`endpoint_type` or `functional`) and its params, as a refused write's row carries them (Q-943). */
+  /** The violation's code (`endpoint_type`, `functional` or `inverse_functional`) and its params, as a refused write's row carries them (Q-943). */
   code: SchemaViolation['code'];
   params: SchemaViolation['params'];
 }
@@ -414,7 +415,9 @@ async function detectEndpointRuleBreaks(
   // The edge as it will be AFTER the relink, counted by identity (`SubjectEdges`, `functional-subject.ts`): two rows that
   // relink onto the same (from, to, label) are one edge afterwards, which is what `duplicateEdgeWarnings` is separately about.
   const afterRelink = (e: EdgeDoc) => ({ ...relinkedEnds(e, absorbedId, survivor._id, 'entity'), label: e.label, fromKind: e.fromKind, toKind: e.toKind });
-  const subjectEdges = new SubjectEdges([...survivorEdges, ...moving].map(afterRelink));
+  // Q-773: at the object too (`inverseFunctional`), and both ends for a symmetric functional label (`edgeCardinalityOf`).
+  const counts = endCountsOf([...survivorEdges, ...moving].map(afterRelink));
+  const readings = labelReadingsOfEdgeTypes(edgeSchemas);
 
   const out: EndpointRuleWarning[] = [];
   for (const e of moving) {
@@ -426,15 +429,17 @@ async function detectEndpointRuleBreaks(
      * unmoved end cannot produce a row — which is the whole reason the resolved-ends object distinguishes
      * `undefined` (not looked) from `null` (looked, untyped).
      */
+    // Each count is of the OTHER edges at the moved end, so the edge being examined is excluded: `functional` where the subject moves (either
+    // end for a symmetric label), `inverseFunctional` where the object moves.
+    const symmetric = readings.of(e.label)?.symmetric === true;
     const resolved: ResolvedEdgeEnds = {
       ...(isFrom ? { fromType: survivor.type ?? null } : {}),
       ...(isTo ? { toType: survivor.type ?? null } : {}),
+      ...edgeCardinalityOf(counts, afterRelink(e), { functional: isFrom || symmetric, inverseFunctional: isTo, symmetric }),
     };
-    // `functional` counts the OTHER edges from the subject, so the edge being examined is excluded.
-    if (isFrom) resolved.otherEdgesFromSubject = subjectEdges.others(afterRelink(e));
 
     for (const v of validateEdge(meta ?? {}, recordViewOf('edge', e), resolved)) {
-      if (v.field !== 'fromType' && v.field !== 'toType' && v.field !== 'functional') continue;
+      if (v.field !== 'fromType' && v.field !== 'toType' && v.field !== 'functional' && v.field !== 'inverseFunctional') continue;
       out.push({ edgeId: e._id, label: e.label, end, field: v.field, reason: v.reason, code: v.code, params: v.params });
     }
   }

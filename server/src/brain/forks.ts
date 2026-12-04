@@ -55,7 +55,7 @@ import { withLandingStamp, localRow } from '../sync/record-position-stream.js';
 import { FORKING_FAMILIES, MAX_FORKS_PER_RECORD, MAX_FORK_DEPTH, forkIdFor, forkRowVerdict, type ForkingFamily, type ArrivalDoc } from '../sync/upsert-plan.js';
 import { BODY_FIELDS_OF, authoredContentHash, bodiesDiffer } from '../sync/authored-content.js';
 import { REDACTED_CHRONO_FIELDS } from './redacted-chrono-fields.js';
-import { RESOLVED_ELSEWHERE, FUNCTIONAL_GUARD, rekeyedRow } from '../sync/local-only-fields.js';
+import { RESOLVED_ELSEWHERE, WRITE_GUARD_FIELDS, rekeyedRow } from '../sync/local-only-fields.js';
 import type { ResolvedElsewhereEntry } from '../sync/resolved-elsewhere.js';
 import { instanceLabelOf } from '../sync/instance-label.js';
 import { withEndpointNames } from './edge-endpoint-names.js';
@@ -305,7 +305,7 @@ export async function remintForks(
     await withLandingStamp(spaceId, minted.map(m => localRow(m.newSeq)), async (patches) => {
       // `rekeyedRow` drops the write guard: a fork row is never stamped (`_functionalGuard` locks a SUBJECT's slot), and one that carried its old
       // subject's marker would hold that slot for ever. Dropped again here by name, so the guarantee does not rest on a helper's docblock.
-      const docs = minted.map((m, i) => withoutField(FUNCTIONAL_GUARD, rekeyedRow(m.body, { _id: m.newId, forkOf: m.target, forkAt: m.newSeq, updatedAt: now, ...patches[i]! })));
+      const docs = minted.map((m, i) => withoutFields(WRITE_GUARD_FIELDS, rekeyedRow(m.body, { _id: m.newId, forkOf: m.target, forkAt: m.newSeq, updatedAt: now, ...patches[i]! })));
       for (const chunk of inChunks(docs, ROWS_PER_BULK_COMMAND)) {
         await coll.insertMany(chunk.map(d => asDoc<Record<string, unknown> & { _id: string }>(d as Record<string, unknown> & { _id: string })), { ordered: true, session });
       }
@@ -327,10 +327,13 @@ export async function remintForks(
   return out;
 }
 
-/** A copy of `row` without `field`: every fork-module writer of an edge row inserts it without the write guard (`FUNCTIONAL_GUARD`), by name. */
-function withoutField<T extends object>(field: string, row: T): T {
+/**
+ * A copy of `row` without `fields`: every fork-module writer of an edge row inserts it without any write guard (`WRITE_GUARD_FIELDS`, the class,
+ * so a guard added to it is dropped too). `rekeyedRow` drops them already; this says so where the row is written.
+ */
+function withoutFields<T extends object>(fields: ReadonlySet<string>, row: T): T {
   const out = { ...row } as Record<string, unknown>;
-  delete out[field];
+  for (const f of fields) delete out[f];
   return out as T;
 }
 
@@ -870,7 +873,7 @@ async function resolveOrphan(
       await withLandingStamp(spaceId, [localRow(at!.version)], async ([patch]) => {
         const { forkOf: _f, forkAt: _a, [RESOLVED_ELSEWHERE]: _m, ...plain } = fork;
         // A new row under the identity's own id, WITHOUT `forkOf` and without any write guard (`_functionalGuard`): an orphan kept is never stamped here.
-        await coll.insertOne(asDoc<Record<string, unknown> & { _id: string }>(withoutField(FUNCTIONAL_GUARD, rekeyedRow(plain, { _id: keptId, updatedAt: now, ...unitsSet, ...convertedSetOf(converted), ...patch! })) as Record<string, unknown> & { _id: string }), { session });
+        await coll.insertOne(asDoc<Record<string, unknown> & { _id: string }>(withoutFields(WRITE_GUARD_FIELDS, rekeyedRow(plain, { _id: keptId, updatedAt: now, ...unitsSet, ...convertedSetOf(converted), ...patch! })) as Record<string, unknown> & { _id: string }), { session });
       }, 'fork.resolve.orphan');
     }, { landed: async () => (await coll.countDocuments(asFilter<{ _id: string }>({ _id: keptId }), { limit: 1 })) === 1 });
     await settleRemovedForks(spaceId, kind, [fork._id]);

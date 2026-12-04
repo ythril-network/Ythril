@@ -113,7 +113,8 @@ describe('no source outside the homes names a guard one by one', () => {
     const found = [];
     for (const file of trackedSources(SERVER_CODE_ROOTS, { untracked: true })) {
       if (!/\.ts$/.test(file) || file === CLASSIFICATION || file === TABLE) continue;
-      let src = stripComments(readFileSync(join(REPO_ROOT, file), 'utf8'));
+      // An import is not a use: the constant is named where it decides something.
+      let src = stripComments(readFileSync(join(REPO_ROOT, file), 'utf8')).replace(/^import\s[^;]*;/gm, '');
       const home = HOMES[file];
       if (home?.strip) src = withoutBodyOf(src, home.strip);
       if (constants.test(src)) found.push(`${file}: names ${src.match(constants)[0]}`);

@@ -8,10 +8,16 @@ An edge label can say how it reads from its other end, so one relationship is st
   relationship as `Mia owns Fluffy`. The inverse name is not a key of `typeSchemas.edge`; the edge label allowlist admits it.
 - **`symmetric: true`** makes a label read the same both ways (`marriedTo`); its `endpoints.from` must equal `.to`.
 - **`transitive: true`** says a chain of the label holds end to end (`partOf`); not with `functional`.
+- **`inverseFunctional: true`** allows one edge per object (`owns`: a pet has one owner), refused or reported like
+  `functional` and race-safe the same way ([Write Semantics](04f-write-semantics.md)); not with `transitive`, and not
+  with `symmetric` (a symmetric label's inverse-functional is its functional: declare `functional`).
 
 A declaration that contradicts itself or another label (an inverse name that is a label, claimed by two labels, or a
-reserved name; `inverseOf` with `symmetric`; `transitive` with `functional`) is refused when the schema is saved, and
-dropped and named when it arrives from a peer.
+reserved name; `inverseOf` with `symmetric`; `transitive` with `functional` or `inverseFunctional`; `inverseFunctional`
+with `symmetric`) is refused when the schema is saved, and dropped and named when it arrives from a peer. A
+`functional` or `inverseFunctional` declared on a type named like an inverse name is refused naming the stored label:
+under `keeps` with `inverseOf: "keptBy"`, a functional `keptBy` is an inverse-functional `keeps`, so declare
+`inverseFunctional: true` on `keeps` and remove the type `keptBy`.
 
 What the declarations change, on REST and MCP alike:
 

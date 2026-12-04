@@ -52,6 +52,7 @@ export const SCHEMA_VIOLATION_CODES = {
   naming_pattern_not_evaluated: { params: ['type', 'pattern'], standard: 'product: the naming pattern was not run (too long, or it could backtrack), so nothing was checked' },
   endpoint_type: { params: ['label', 'end', 'allowedValues'], standard: 'product: an edge label\'s `endpoints` admit only these types at the `end` (from or to); UNTYPED stands for an entity without a type' },
   functional: { params: ['label', 'count'], standard: 'product: a `functional` label allows one edge per subject; `count` other edges with it already start there' },
+  inverse_functional: { params: ['label', 'count'], standard: 'product: an `inverseFunctional` label allows one edge per object (OWL 2 InverseFunctionalObjectProperty); `count` other edges with it already end there' },
   required: { params: ['missingProperty'], standard: 'JSON Schema validation `required` (an empty text counts as missing); params as Ajv\'s' },
   additional_properties: { params: ['additionalProperty'], standard: 'JSON Schema `additionalProperties: false` on a type that declares properties; params as Ajv\'s; the row also carries `declared`' },
   type: { params: ['type', 'got'], standard: 'JSON Schema validation `type` (`date` is the product\'s, held as a text); `got` is the JavaScript type of the value' },
@@ -97,6 +98,7 @@ export interface SchemaViolationParamsByCode {
   naming_pattern_not_evaluated: { type: string; pattern: string };
   endpoint_type: { label: string; end: 'from' | 'to'; allowedValues: string[] };
   functional: { label: string; count: number };
+  inverse_functional: { label: string; count: number };
   required: { missingProperty: string };
   additional_properties: { additionalProperty: string };
   type: { type: string; got: string };
@@ -222,6 +224,7 @@ const WORDS: { readonly [C in SchemaViolationCode]: (p: SchemaViolationParamsByC
   naming_pattern_not_evaluated: (p) => `naming pattern for type '${p.type}' not evaluated, so nothing was checked: ${p.pattern} — ${REDOS_REFUSAL}`,
   endpoint_type: (p) => `'${p.label}' declares its ${p.end} endpoint as one of: ${p.allowedValues.join(', ')}`,
   functional: (p) => `'${p.label}' is declared functional: one subject may have at most one. ${p.count} other edge(s) with this label already start here`,
+  inverse_functional: (p) => `'${p.label}' is declared inverseFunctional: one object may have at most one. ${p.count} other edge(s) with this label already end here`,
   required: (p) => `required property '${p.missingProperty}' is missing or empty`,
   additional_properties: (p) => `property '${p.additionalProperty}' is not declared on this type`,
   type: (p) => `expected type '${p.type}', got '${p.got}'`,

@@ -2193,6 +2193,15 @@ export const functionalRaceLostTotal = new Counter({
 });
 functionalRaceLostTotal.labels({ space: '' }).inc(0);
 
+/** The same, for an inverse-functional label (Q-773): two writers of edges INTO one object met on its guard, `(to, label)`. */
+export const inverseFunctionalRaceLostTotal = new Counter({
+  name: 'ythril_inverse_functional_race_lost_total',
+  help: 'Edge writes under an inverse-functional label that lost a race to another writer into the same object, by space',
+  labelNames: ['space'] as const,
+  registers: [register],
+});
+inverseFunctionalRaceLostTotal.labels({ space: '' }).inc(0);
+
 // ── Security posture (observability audit, lens 9) ────────────────────────────
 
 /**

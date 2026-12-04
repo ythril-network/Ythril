@@ -399,6 +399,8 @@ export interface ResolvedEdgeEnds {
    * the edge being written is excluded by the caller, because an edge is not its own duplicate.
    */
   otherEdgesFromSubject?: number;
+  /** Q-773: how many OTHER edges already carry this label into this same object, for `inverseFunctional`; excluded the same way. */
+  otherEdgesToObject?: number;
 }
 
 /** `UNTYPED` in an `endpoints` list means an entity with no `type`. */
@@ -482,6 +484,10 @@ export function validateEdge(
     const others = resolved.otherEdgesFromSubject ?? 0;
     if (labelSchema.functional && others > 0) {
       violations.push(schemaViolation('functional', { label, count: others }, { field: 'functional', value: resolved.otherEdgesFromSubject }));
+    }
+    const into = resolved.otherEdgesToObject ?? 0;
+    if (labelSchema.inverseFunctional && into > 0) {
+      violations.push(schemaViolation('inverse_functional', { label, count: into }, { field: 'inverseFunctional', value: resolved.otherEdgesToObject }));
     }
   }
 

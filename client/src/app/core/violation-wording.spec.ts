@@ -34,6 +34,7 @@ const SAMPLES: Record<string, { params: Record<string, unknown>; reason: string 
   naming_pattern_not_evaluated: { params: { type: 'person', pattern: '(a+)+' }, reason: "naming pattern for type 'person' not evaluated, so nothing was checked: (a+)+" },
   endpoint_type: { params: { label: 'works-at', end: 'to', allowedValues: ['company'] }, reason: "'works-at' declares its to endpoint as one of: company" },
   functional: { params: { label: 'born-in', count: 2 }, reason: "'born-in' is declared functional: one subject may have at most one. 2 other edge(s) with this label already start here" },
+  inverse_functional: { params: { label: 'owns', count: 2 }, reason: "'owns' is declared inverseFunctional: one object may have at most one. 2 other edge(s) with this label already end here" },
   required: { params: { missingProperty: 'text' }, reason: "required property 'text' is missing or empty" },
   additional_properties: { params: { additionalProperty: 'nickname' }, reason: "property 'nickname' is not declared on this type" },
   type: { params: { type: 'number', got: 'string' }, reason: "expected type 'number', got 'string'" },

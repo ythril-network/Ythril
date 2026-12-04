@@ -34,7 +34,7 @@ import {
   SchemaViolationError, type UpdateValidation,
 } from './write-validation.js';
 import { resolveEdgeEndsForWrite } from './write-plan/plan-edge.js';
-import { FUNCTIONAL_GUARD, SYMMETRIC_GUARD } from '../sync/local-only-fields.js';
+import { WRITE_GUARD_FIELDS } from '../sync/local-only-fields.js';
 import type { BrainCollection } from '../config/types.js';
 
 /** A stored row of any forking family, as the keep reads and returns it. */
@@ -84,7 +84,7 @@ export async function writeKeptBody(
   for (const f of BODY_FIELDS_OF[family] ?? []) {
     // An edge's identity is never written, so the parent edge's own write guard (`_functionalGuard`, a function of from and label) is carried: it
     // still names the edge, and it is never touched here (it is no body field).
-    if (blank.includes(f) || (family === 'edges' && (EDGE_IDENTITY_FIELDS as readonly string[]).includes(f)) || f === FUNCTIONAL_GUARD || f === SYMMETRIC_GUARD) continue;
+    if (blank.includes(f) || (family === 'edges' && (EDGE_IDENTITY_FIELDS as readonly string[]).includes(f)) || WRITE_GUARD_FIELDS.has(f)) continue;
     if (kept[f] !== undefined) $set[f] = kept[f];
     // A field an absent key does not state (`sourceAddresses`) is never removed because the kept side lacks it: the comparison reads the two as one
     // body, and the removal would replicate as a copy without the key, which every other member reads as "keep what you hold".

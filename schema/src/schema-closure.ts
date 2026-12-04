@@ -23,6 +23,8 @@ export interface LabelReading {
   readonly flipped: boolean;
   readonly symmetric: boolean;
   readonly transitive: boolean;
+  /** Q-773: one edge per object under the stored label; read backwards (an inverse name), the stored label's `functional`. */
+  readonly inverseFunctional: boolean;
 }
 
 /** The readings of one edge-type map. */
@@ -39,12 +41,14 @@ export interface LabelReadings {
 
 /** Why a declaration contradicts. */
 export type LabelDeclarationReason =
-  | 'self' | 'names-a-label' | 'reserved' | 'claimed-twice' | 'inverse-and-symmetric' | 'transitive-and-functional' | 'unequal-endpoints';
+  | 'self' | 'names-a-label' | 'reserved' | 'claimed-twice' | 'inverse-and-symmetric' | 'transitive-and-functional' | 'unequal-endpoints'
+  | 'transitive-and-inverse-functional' | 'inverse-functional-and-symmetric' | 'functional-on-inverse-name';
 
 /** One contradicting declaration: the label that makes it, the field to refuse or drop, why, and the sentence a refusal says. */
 export interface LabelDeclarationIssue {
   readonly label: string;
-  readonly field: 'inverseOf' | 'symmetric' | 'transitive';
+  /** The field refused or dropped. `functional` is the union's for a row that refuses it (D-80's edge-end row), none yet. */
+  readonly field: 'inverseOf' | 'symmetric' | 'transitive' | 'inverseFunctional' | 'functional';
   readonly reason: LabelDeclarationReason;
   /** The inverse name the contradiction names, when it names one: a contradiction swapped for another of the same label and field is a new one. */
   readonly name?: string;
@@ -57,6 +61,7 @@ interface Declared {
   readonly symmetric: boolean;
   readonly transitive: boolean;
   readonly functional: boolean;
+  readonly inverseFunctional: boolean;
   readonly endpoints: { readonly from?: unknown; readonly to?: unknown } | undefined;
   readonly isRef: boolean;
 }
@@ -69,6 +74,7 @@ function declaredOf(schema: unknown): Declared {
     symmetric: o['symmetric'] === true,
     transitive: o['transitive'] === true,
     functional: o['functional'] === true,
+    inverseFunctional: o['inverseFunctional'] === true,
     endpoints: typeof ends === 'object' && ends !== null ? ends as { from?: unknown; to?: unknown } : undefined,
     isRef: typeof o['$ref'] === 'string',
   };
@@ -110,6 +116,15 @@ export function typeDeclarationIssues(collection: string, schema: unknown, name?
     issues.push({ label, field: 'transitive', reason: 'transitive-and-functional',
       message: `edge ${shown} declares both transitive and functional: a functional label holds one edge per subject, and a transitive one implies an edge to every step of the chain` });
   }
+  // Q-773: inverse-functional is functional read from the other end, so OWL 2's reason (§11.2: a simple property only) holds for it too.
+  if (d.transitive && d.inverseFunctional) {
+    issues.push({ label, field: 'transitive', reason: 'transitive-and-inverse-functional',
+      message: `edge ${shown} declares both transitive and inverseFunctional: an inverse-functional label holds one edge per object, and a transitive one implies an edge from every step of the chain` });
+  }
+  if (d.symmetric && d.inverseFunctional) {
+    issues.push({ label, field: 'inverseFunctional', reason: 'inverse-functional-and-symmetric',
+      message: `edge ${shown} declares both symmetric and inverseFunctional: a symmetric label reads the same from both ends, so its inverse-functional is its functional: declare functional` });
+  }
   if (d.symmetric && d.endpoints !== undefined && !sameMembers(d.endpoints.from, d.endpoints.to)) {
     issues.push({ label, field: 'symmetric', reason: 'unequal-endpoints',
       message: `edge ${shown} declares symmetric with endpoints.from and endpoints.to that differ: a symmetric edge read from its other end must fit both, so the two lists must name the same types` });
@@ -134,7 +149,14 @@ export function labelDeclarationIssues(
     issues.push(...typeDeclarationIssues('edge', schema, label));
     const inv = d.inverseOf;
     if (inv === undefined || inv === label) continue;
-    if (Object.hasOwn(edgeTypes, inv)) {
+    const named = Object.hasOwn(edgeTypes, inv) ? declaredOf(edgeTypes[inv]) : undefined;
+    if (named && !named.isRef && (named.functional || named.inverseFunctional)) {
+      // Q-773: an inverse name is never a key of its own, so this is the one shape in which a cardinality is declared "on" it: name the stored
+      // label, the one place the rule can be declared, and the rule it is there.
+      const [said, means] = named.functional ? ['functional', 'inverseFunctional'] : ['inverse-functional', 'functional'];
+      issues.push({ label, field: 'inverseOf', reason: 'functional-on-inverse-name', name: inv,
+        message: `${q(inv)} is the inverse name of ${q(label)}: a ${said} ${q(inv)} is a${means === 'functional' ? '' : 'n'} ${means === 'functional' ? 'functional' : 'inverse-functional'} ${q(label)}; declare ${means}: true on ${q(label)} and remove the type ${q(inv)}` });
+    } else if (Object.hasOwn(edgeTypes, inv)) {
       issues.push({ label, field: 'inverseOf', reason: 'names-a-label', name: inv,
         message: `edge ${q(label)} declares inverseOf ${q(inv)}, which is already an edge label of this schema: one relationship is one label read from both ends, so declare it on one of the two` });
     } else if (reserved.has(inv)) {
@@ -171,17 +193,20 @@ export function labelReadings(
   const readings = new Map<string, LabelReading>();
   const inverseOf = new Map<string, string>();
   const symmetric: string[] = [];
+  const functionalLabels = new Set<string>();
   for (const [label, schema] of Object.entries(edgeTypes ?? {})) {
     const d = declaredOf(schema);
     const keep = (field: LabelDeclarationIssue['field']): boolean => !dropped.has(declarationPlace({ label, field }));
     const sym = d.symmetric && keep('symmetric');
     const trans = d.transitive && keep('transitive');
-    readings.set(label, { stored: label, flipped: false, symmetric: sym, transitive: trans });
+    const invFunctional = d.inverseFunctional && keep('inverseFunctional');
+    readings.set(label, { stored: label, flipped: false, symmetric: sym, transitive: trans, inverseFunctional: invFunctional });
+    if (d.functional) functionalLabels.add(label);
     if (sym) symmetric.push(label);
     if (d.inverseOf !== undefined && keep('inverseOf')) inverseOf.set(label, d.inverseOf);
   }
   for (const [stored, inv] of inverseOf) {
-    readings.set(inv, { stored, flipped: true, symmetric: false, transitive: readings.get(stored)?.transitive ?? false });
+    readings.set(inv, { stored, flipped: true, symmetric: false, transitive: readings.get(stored)?.transitive ?? false, inverseFunctional: functionalLabels.has(stored) });
   }
   const ignored = Object.freeze([...dropped]);
   return {
