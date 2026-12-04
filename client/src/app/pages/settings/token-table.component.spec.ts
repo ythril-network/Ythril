@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { of } from 'rxjs';
 import { AuthApi } from '../../core/auth-api.service';
 import { SpacesApi } from '../../core/spaces-api.service';
@@ -28,9 +28,9 @@ import type { TokenRecord } from '../../core/api.types';
  * `<app-own-token-rights/>`, which reads the caller's own record, and a stub without it fails every case here
  * with a message about the panel rather than about the table.
  */
-function render(tokens: TokenRecord[]) {
+function render(tokens: TokenRecord[], translation: Record<string, string> = {}) {
   TestBed.configureTestingModule({
-    imports: [TokensComponent, getTranslocoModule()],
+    imports: [TokensComponent, getTranslocoModule({ translation: { en: translation } })],
     providers: [
       { provide: AuthApi, useValue: {
         getMe: () => of({ admin: true, id: 'self', name: 'self' }),
@@ -169,5 +169,83 @@ describe('an empty table says which kind of empty it is', () => {
      */
     const { el } = render([]);
     expect(el.querySelector('tbody td')?.getAttribute('colspan')).toBe('8');
+  });
+});
+
+/**
+ * One place edits a token: its row opens the editor dialog (Q-120).
+ *
+ * The dialog already sends the label, rights, rate limit and second factor in one request, so the row's pencils and its
+ * inline label field were a second, partial way to do the same. Driven from the DOM through the page, so the row's
+ * event has to reach `editRightsFor` and not only leave the table.
+ */
+describe('a token row opens the token editor (Q-120)', () => {
+  const two = () => [tok({ id: 'a', name: 'alpha' }), tok({ id: 'b', name: 'beta' })];
+  const rowOf = (el: HTMLElement, name: string) =>
+    [...el.querySelectorAll<HTMLTableRowElement>('tbody tr')].find(r => r.textContent?.includes(name))!;
+  const key = (target: Element, k: string) => {
+    const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true });
+    target.dispatchEvent(e);
+    return e;
+  };
+
+  it('a click anywhere on a row opens the editor on that token', () => {
+    const { fixture, c, el } = render(two());
+    (rowOf(el, 'beta').querySelector('td:nth-child(4)') as HTMLElement).click();
+    fixture.detectChanges();
+    expect(c.editRightsFor()?.id, 'the clicked row is the token the editor opens on').toBe('b');
+    expect(el.querySelector('app-token-rights-dialog'), 'and the dialog is on the page').not.toBeNull();
+  });
+
+  it('Enter and Space on the focused row open it, and Space does not scroll the page', () => {
+    const { fixture, c, el } = render(two());
+    key(rowOf(el, 'alpha'), 'Enter');
+    fixture.detectChanges();
+    expect(c.editRightsFor()?.id, 'Enter').toBe('a');
+
+    c.editRightsFor.set(null);
+    fixture.detectChanges();
+    const space = key(rowOf(el, 'beta'), ' ');
+    fixture.detectChanges();
+    expect(c.editRightsFor()?.id, 'Space').toBe('b');
+    expect(space.defaultPrevented, 'Space must not also scroll the page').toBe(true);
+  });
+
+  it('rotate and revoke run their own action and never open the editor, by click or by key', () => {
+    const { fixture, c, el } = render(two());
+    const rotate = vi.spyOn(c, 'regenerate').mockResolvedValue(undefined);
+    const revoke = vi.spyOn(c, 'revoke').mockResolvedValue(undefined);
+    const row = rowOf(el, 'alpha');
+    const [rotateBtn, revokeBtn] = [...row.querySelectorAll<HTMLButtonElement>('td:last-child button')];
+
+    rotateBtn!.click();
+    key(rotateBtn!, 'Enter');
+    revokeBtn!.click();
+    key(revokeBtn!, ' ');
+    fixture.detectChanges();
+    expect(rotate).toHaveBeenCalledTimes(1);
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(c.editRightsFor(), 'no action button opens the editor').toBeNull();
+
+    // The same row does open on a click outside its buttons, so the null above is the buttons' doing.
+    (row.querySelector('td') as HTMLElement).click();
+    fixture.detectChanges();
+    expect(c.editRightsFor()?.id).toBe('a');
+  });
+
+  it('a row carries no edit pencil and no inline label field', () => {
+    const { el } = render(two());
+    expect(el.querySelectorAll('tbody ph-icon[name="pencil-simple"]').length, 'no pencil in any row').toBe(0);
+    expect(el.querySelectorAll('tbody input').length, 'no inline field in any row').toBe(0);
+    expect([...el.querySelectorAll('tbody tr')].map(r => r.querySelectorAll('button').length),
+      'only rotate and revoke are buttons in a row').toEqual([2, 2]);
+  });
+
+  it('a row is a keyboard button named for its token', () => {
+    const { el } = render(two(), { 'tokens.action.openEditorOf': 'Edit token {{name}}' });
+    const row = rowOf(el, 'beta');
+    expect(row.getAttribute('tabindex')).toBe('0');
+    expect(row.getAttribute('role')).toBe('button');
+    expect(row.getAttribute('aria-label')).toBe('Edit token beta');
   });
 });
