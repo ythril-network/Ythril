@@ -958,3 +958,62 @@ describe('what a type\'s suppression was when last saved (the type editor\'s rem
     expect(s.savedTypeSuppress('fact', 'plain')).toBe(true);
   });
 });
+
+describe('Q-770: a type a relation names is followed by a rename and dropped by a remove (final check V2)', () => {
+  /** Cat names Animal in all three lists, a second entity type names it in one, and a fact type of the same name is a different type. */
+  const relations = () => {
+    const s = make();
+    s.openSettings(space());
+    s.schTypeSchemas = {
+      entity: {
+        Animal: emptyTypeSchemaState(),
+        Cat: emptyTypeSchemaState({ subTypeOf: ['Animal', 'Pet'], equivalentTo: ['Animal'], disjointWith: ['Animal', 'Plant'] }),
+        Dog: emptyTypeSchemaState({ disjointWith: ['Animal'] }),
+        Plant: emptyTypeSchemaState(),
+      },
+      fact: { Animal: emptyTypeSchemaState(), Note: emptyTypeSchemaState({ subTypeOf: ['Animal'] }) },
+    } as never;
+    return s;
+  };
+
+  it('a rename swaps the name in subTypeOf, equivalentTo and disjointWith of every type of the kind, and only of that kind', () => {
+    const s = relations();
+    expect(s.renameType('entity', 'Animal', 'Creature')).toBe(null);
+    expect(s.typeState('entity', 'Cat').subTypeOf).toEqual(['Creature', 'Pet']);
+    expect(s.typeState('entity', 'Cat').equivalentTo).toEqual(['Creature']);
+    expect(s.typeState('entity', 'Cat').disjointWith).toEqual(['Creature', 'Plant']);
+    expect(s.typeState('entity', 'Dog').disjointWith).toEqual(['Creature']);
+    expect(s.typeState('fact', 'Note').subTypeOf, 'a fact type named Animal is another type').toEqual(['Animal']);
+    expect(s.buildMeta().typeSchemas!.entity!['Cat'].subTypeOf).toEqual(['Creature', 'Pet']);
+  });
+
+  it('a rename of a type no relation names changes no list, and adds none', () => {
+    const s = relations();
+    expect(s.renameType('entity', 'Plant', 'Flora')).toBe(null);
+    expect(s.typeState('entity', 'Cat').disjointWith).toEqual(['Animal', 'Flora']);
+    expect(s.typeState('entity', 'Dog').subTypeOf, 'a list the type never had stays absent').toBeUndefined();
+  });
+
+  it('a remove drops the name from the three lists, and the draft names every type it was dropped from', () => {
+    const s = relations();
+    s.removeType('entity', 'Animal');
+    expect(s.typeState('entity', 'Cat').subTypeOf).toEqual(['Pet']);
+    expect(s.typeState('entity', 'Cat').equivalentTo, 'an emptied list is not sent').toBeUndefined();
+    expect(s.typeState('entity', 'Cat').disjointWith).toEqual(['Plant']);
+    expect(s.typeState('entity', 'Dog').disjointWith).toBeUndefined();
+    expect(s.typeState('fact', 'Note').subTypeOf).toEqual(['Animal']);
+    expect(s.relationsDropped()).toEqual({ kind: 'entity', type: 'Animal', from: ['Cat', 'Dog'] });
+    expect(s.buildMeta().typeSchemas!.entity!['Cat'].equivalentTo).toBeUndefined();
+  });
+
+  it('a remove nothing names says nothing, and a new open starts with no note', () => {
+    const s = relations();
+    s.removeType('entity', 'Plant');
+    expect(s.relationsDropped()).toEqual({ kind: 'entity', type: 'Plant', from: ['Cat'] });
+    s.removeType('entity', 'Dog');
+    expect(s.relationsDropped(), 'Dog is named by nobody').toBeNull();
+    s.removeType('entity', 'Animal');
+    s.openSettings(space());
+    expect(s.relationsDropped()).toBeNull();
+  });
+});

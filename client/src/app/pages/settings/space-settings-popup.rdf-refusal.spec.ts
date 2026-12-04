@@ -18,7 +18,7 @@ import { ConfirmDialogService } from '../../core/confirm-dialog.service';
 import type { Space } from '../../core/api.types';
 import { getTranslocoModule } from '../../testing/transloco-testing';
 import { SpaceSettingsPopupComponent } from './space-settings-popup.component';
-import { SpaceSettingsState } from './space-settings-state.service';
+import { SpaceSettingsState, emptyTypeSchemaState } from './space-settings-state.service';
 import { SpacesStore } from './spaces-store.service';
 
 const EN: Record<string, string> = JSON.parse(readFileSync(resolve(__dirname, '../../../../public/assets/i18n/en.json'), 'utf8'));
@@ -69,5 +69,42 @@ describe('the Settings dialog\'s Save words the RDF refusals in the RDF family',
 
   it('a refusal that is not an RDF code keeps its own words', () => {
     expect(save({ status: 409, error: { error: 'x', code: 'space_being_wiped' } })).toBe(EN['networks.refusal.space_being_wiped']);
+  });
+});
+
+describe('the switch-off refusal is an expected answer: worded from its causes, shown as advice and not as an error (final check V1)', () => {
+  const english = 'RDF cannot be switched off while the space uses it: the type relations entity:Cat.subTypeOf are declared (remove them first)';
+  const refusal = { status: 422, error: { error: english, code: 'rdf_switch_off_refused', causes: { declarations: ['entity:Cat.subTypeOf'], storedEdges: { sameAs: 2, differentFrom: 0 } } } };
+
+  function switchOffSave() {
+    const { f, state } = mount(refusal);
+    state.schTypeSchemas = { entity: { Cat: emptyTypeSchemaState({ subTypeOf: ['Animal'] }), Animal: emptyTypeSchemaState() } } as never;
+    state.rdfForm = { enabled: false, base: 'https://rdf.example.org/ld/', vocab: '' };
+    state.stForm.purpose = 'a changed purpose';
+    f.componentInstance.saveSettings();
+    f.detectChanges();
+    return { f, state };
+  }
+
+  it('says each cause in the shipped words, with the other side of the relation from the draft, in the footer\'s info alert', () => {
+    const { f, state } = switchOffSave();
+    const advice = (f.nativeElement as HTMLElement).querySelector('[data-testid="rdf-switch-off-refusal"]');
+    expect(advice, 'no advice shown').not.toBeNull();
+    expect(advice!.classList.contains('alert-info')).toBe(true);
+    const text = advice!.textContent ?? '';
+    expect(text).toContain('Cat is a kind of Animal');
+    expect(text).toContain('sameAs');
+    expect(text).not.toContain('entity:Cat.subTypeOf');
+    expect(text).not.toContain('RDF cannot be switched off while the space uses it:');
+    expect(state.settingsError(), 'an expected answer is no error').toBe('');
+    expect((f.nativeElement as HTMLElement).querySelector('.alert-error')).toBeNull();
+  });
+
+  it('is gone on the next Save, and a refusal that is an error still shows as one', () => {
+    const { f, state } = switchOffSave();
+    state.settingsAdvice.set('');
+    f.detectChanges();
+    expect((f.nativeElement as HTMLElement).querySelector('[data-testid="rdf-switch-off-refusal"]')).toBeNull();
+    expect(save({ status: 409, error: { error: 'x', code: 'rdf_base_shared' } })).toBe(EN['rdf.refusal.rdf_base_shared']);
   });
 });
