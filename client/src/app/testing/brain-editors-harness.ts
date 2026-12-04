@@ -18,6 +18,8 @@
  */
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import type { Type } from '@angular/core';
 import { vi } from 'vitest';
 import { of, throwError, type Observable } from 'rxjs';
@@ -270,7 +272,8 @@ export function mountDrawer(editor: DrawerEditor, translation?: Record<string, s
   TestBed.resetTestingModule();
   TestBed.configureTestingModule({
     imports: [RecordDrawerComponent, getTranslocoModule(translation ? { translation: { en: translation } } : {})],
-    providers: [RecordDrawerState, BrainStore, EntityRefPicker, { provide: BrainApi, useValue: api }],
+    // The drawer reads the open record's relations through the filter door (Q-949); the testing backend holds those reads unanswered.
+    providers: [provideHttpClient(), provideHttpClientTesting(), RecordDrawerState, BrainStore, EntityRefPicker, { provide: BrainApi, useValue: api }],
   });
   const fixture = TestBed.createComponent(RecordDrawerComponent);
   fixture.detectChanges();

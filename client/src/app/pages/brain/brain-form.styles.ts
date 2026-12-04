@@ -88,3 +88,38 @@ export const BRAIN_DRAWER_STYLES = `
     .drawer textarea { resize: vertical; }
     .drawer select { cursor: pointer; }
 `;
+
+/** The drawer's Relations section (Q-949): the record's relations in and out, or an edge's two ends, as the green-lit mockup draws them. */
+export const RECORD_RELATIONS_STYLES = `
+    .rel-section { margin-bottom: 16px; }
+    .rel-heading {
+      display: flex; align-items: baseline; gap: 6px; margin: 0 0 8px;
+      font-size: 10px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: .05em;
+    }
+    .rel-count { font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+    .rel-group { margin-bottom: 12px; }
+    .rel-group:last-child { margin-bottom: 0; }
+    .rel-group-title { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+    .rel-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-muted); border-radius: var(--radius-sm); background: var(--bg-surface); }
+    .rel-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 4px 6px; border-bottom: 1px solid var(--border-muted); min-height: 34px; font-size: 13px; }
+    .rel-row:last-child { border-bottom: none; }
+    .rel-label {
+      flex-shrink: 0; padding: 1px 8px; border-radius: 10px; font-family: var(--font-mono, monospace); font-size: 11.5px; font-weight: 500;
+      background: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border); line-height: 1.5; cursor: pointer;
+    }
+    .rel-label:hover { color: var(--text-primary); border-color: var(--text-muted); }
+    .rel-arrow { color: var(--text-muted); flex-shrink: 0; }
+    .rel-name {
+      min-width: 0; max-width: 100%; padding: 2px 4px; background: none; border: none; color: var(--text-primary); font-size: 13px; font-weight: 400;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; text-align: left; border-radius: var(--radius-sm); cursor: pointer;
+    }
+    .rel-name:hover { color: var(--accent); background: var(--bg-elevated); text-decoration: underline; }
+    span.rel-name { cursor: default; }
+    span.rel-name:hover { color: var(--text-primary); background: none; text-decoration: none; }
+    .rel-kind { flex-shrink: 0; margin-left: auto; font-size: 11px; color: var(--text-muted); }
+    .rel-gone { flex-basis: 100%; font-size: 12px; color: var(--error); }
+    .rel-none { margin: 0; padding: 2px 0 0; font-size: 12px; color: var(--text-muted); }
+    .rel-empty { margin: 0; padding: 5px 8px; font-size: 13px; color: var(--text-muted); border: 1px dashed var(--border-muted); border-radius: var(--radius-sm); }
+    .rel-more { margin-top: 6px; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); }
+    .rel-self { width: 52px; flex-shrink: 0; color: var(--text-muted); font-style: italic; }
+`;

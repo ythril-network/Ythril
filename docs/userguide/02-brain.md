@@ -77,6 +77,8 @@ the type's and the space's retention windows apply (see [Space settings](04-sett
 the entity and edge tabs use. Every field you can set when creating a fact can be changed there, including
 tags, linked entities and properties.
 
+**Relations:** below the fields, the drawer of an entity, fact or chrono entry lists its relations under **Starts here** and **Ends here**, ten at a time (**Show 10 more**); the other record's name opens it and the label opens the relation, and a record without any says *No relation starts or ends at this record.* An edge's drawer lists its two ends instead.
+
 **Deleting:** Each row has a **✕** button. A small inline confirmation appears — click **Yes** to confirm, **No** to cancel.
 
 **Conflict copies:** when two connected brains change the same record (a fact, an entity, a chrono entry or an edge) differently

@@ -44,8 +44,8 @@ const EN: Record<string, string> = {
   'brain.drawer.relations.ends': 'Ends',
   'brain.drawer.relations.edgeNote': 'A relation has no relations of its own; nothing can start or end at it. Its two ends open from here.',
   'brain.drawer.relations.gone': 'This record no longer exists.',
-  'common.form.from': 'From',
-  'common.form.to': 'To',
+  'brain.drawer.relations.from': 'From',
+  'brain.drawer.relations.to': 'To',
 };
 
 interface Mounted { fixture: ComponentFixture<RecordDrawerComponent>; state: RecordDrawerState; ctl: HttpTestingController; host: HTMLElement }
