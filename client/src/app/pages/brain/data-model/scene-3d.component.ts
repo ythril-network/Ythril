@@ -107,7 +107,7 @@ interface BoxMove { readonly from: ReadonlyMap<string, Vec3>; readonly to: Reado
     <div class="scene" #scene tabindex="0" role="group" [attr.aria-label]="'brain.dataModel.sceneKeys' | transloco"
          [style.perspective.px]="dist" [style.perspective-origin]="origin()"
          (pointerdown)="onDown($event)" (pointermove)="onMove($event)" (pointerup)="onUp($event)" (pointercancel)="onUp($event)"
-         (wheel)="onWheel($event)" (contextmenu)="$event.preventDefault()">
+         (wheel)="onWheel($event)" (scroll)="keepStill()" (contextmenu)="$event.preventDefault()">
       <!-- the picture's own name: on an element of its own, because an image role makes everything inside it presentational, buttons included -->
       <div class="picture" role="img" [attr.aria-label]="'brain.dataModel.sceneLabel' | transloco"></div>
       <div class="world" [style.transform]="worldTransform()" [attr.data-turn]="cam().turn" [attr.data-tilt]="cam().tilt" [attr.data-zoom]="scaleText(cam().zoom)"
@@ -492,6 +492,12 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   protected onWheel(e: WheelEvent): void {
     e.preventDefault();
     this.setCam(wheeled(this.cam(), e, this.zoomFloor()));
+  }
+
+  /** The scene never scrolls: a focus move onto a box outside its box may scroll the hidden overflow, and the world would stand shifted with no way back. */
+  protected keepStill(): void {
+    const s = this.sceneEl().nativeElement;
+    if (s.scrollTop || s.scrollLeft) { s.scrollTop = 0; s.scrollLeft = 0; }
   }
 
   /** The camera keys and Escape, unless the reader is typing in a field or working elsewhere on the page. */
