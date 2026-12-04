@@ -28,7 +28,7 @@
  * collection out. (A `$lookup` whose `from` is the edges collection is a fifth form; no function of the tree spells one today,
  * and the case below holds the matcher to it.)
  *
- * It CARRIES the clause when its body names an export of `chosen-versions.ts`, or calls one of the four builders. The exports
+ * It CARRIES the clause when its body names an export of `chosen-versions.ts`, or calls one of the builders (`BUILDERS`). The exports
  * are read from the module, so a renamed clause cannot hide.
  *
  * The granularity is the function, as the files gate states: naming the clause inside the function counts. A finer gate would
@@ -65,6 +65,8 @@ const CLAUSE_MODULE = 'server/src/brain/chosen-versions.ts';
 const BUILDERS = [
   'server/src/brain/edge-lookup.ts:tripletClause',
   'server/src/brain/frontier-query.ts:frontierEdgeQuery',
+  // Q-774: the either-side read `frontierEdgeQuery` writes a one-label-set walk with, in the resolver's leaf, which the identity walk reads by.
+  'server/src/brain/resolved-narrowing.ts:eitherSideEdgeQuery',
   'server/src/brain/relink-references.ts:storedEdgeIdentities',
   'server/src/brain/relink-references.ts:relationshipEdgesOfRecord',
 ];
@@ -207,7 +209,7 @@ function clauseExports() {
   return names;
 }
 
-/** The names a reader may carry the clause by: the module's exports and the four builders' own names. */
+/** The names a reader may carry the clause by: the module's exports and the builders' own names. */
 const BUILDERS_NAMED = BUILDERS.map(b => b.split(':')[1]);
 const carriers = (exportsOfModule) => [...exportsOfModule, ...BUILDERS_NAMED];
 
