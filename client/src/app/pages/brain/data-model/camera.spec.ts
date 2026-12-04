@@ -93,7 +93,8 @@ describe('the camera (C3)', () => {
     expect(camOf(el).zoom).toBeCloseTo(ZOOM_MAX, ZOOM_DIGITS);
     wheel(el, HUGE_DELTA, true);
     fixture.detectChanges();
-    expect(camOf(el).zoom).toBeCloseTo(ZOOM_MIN, ZOOM_DIGITS);
+    // the floor is the bound, or the opening view's zoom where a large model needed less, so the first move never jumps nearer
+    expect(camOf(el).zoom).toBeCloseTo(Math.min(ZOOM_MIN, expectedScene().open.zoom), ZOOM_DIGITS);
     expect(camOf(el).fly, 'Ctrl and the wheel flew').toBe(fly);
   });
 
