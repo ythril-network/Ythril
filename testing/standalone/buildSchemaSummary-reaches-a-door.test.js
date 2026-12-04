@@ -16,10 +16,11 @@
  *
  * Run: node --test testing/standalone/buildSchemaSummary-reaches-a-door.test.js   (reads server/src; the planted case needs the server build)
  */
-import { describe, it, before } from 'node:test';
+import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { tempInstanceDir, removeInstanceDir } from './_vote-round-instance.mjs';
 import { indexSources, toolHandlerRoot, routeHandlerRoots, walkFrom, callsIn } from './_call-graph.mjs';
 import { mountedRoutes } from './_routes.mjs';
 import { trackedSources, REPO_ROOT, SERVER_CODE_ROOTS } from './_sources.mjs';
@@ -53,7 +54,13 @@ describe('buildSchemaSummary reaches a door', () => {
   it('every caller hands it the hierarchy hierarchyOf answers, never a walk of its own', () => {
     assert.ok(CALLERS.length > 0, 'no body calls buildSchemaSummary');
     for (const c of CALLERS) {
-      assert.match(c.body, /buildSchemaSummary\(\s*[\w.]+\s*,\s*hierarchyOf\(/, `${c.key} calls buildSchemaSummary without the hierarchy hierarchyOf answers`);
+      // The hierarchy is handed in as `hierarchyOf(...)` itself, or as a name this body bound from `hierarchyOf(...)` (built once, handed to the
+      // summary and to the answer beside it: Q-775 review F4).
+      const second = c.body.match(/buildSchemaSummary\(\s*[\w.]+\s*,\s*(hierarchyOf\(|(\w+)\s*\))/);
+      assert.ok(second, `${c.key} calls buildSchemaSummary without the hierarchy hierarchyOf answers`);
+      if (second[2] !== undefined) {
+        assert.match(c.body, new RegExp(`\\bconst\\s+${second[2]}\\s*=\\s*hierarchyOf\\(`), `${c.key} hands buildSchemaSummary '${second[2]}', which is not bound from hierarchyOf`);
+      }
     }
   });
 
@@ -65,9 +72,11 @@ describe('buildSchemaSummary reaches a door', () => {
 });
 
 describe('the summary prints the parents of the hierarchy it is handed', () => {
-  let validation;
+  let validation, dir;
+  after(() => removeInstanceDir(dir));
   before(async () => {
-    process.env['DATA_ROOT'] ??= 'E:/TMP/Ythril/data/summary-gate-unused';
+    // The root the server modules read when they load: a folder of this run's own, never a path of the machine the test was written on.
+    dir = tempInstanceDir('ythril-summary-gate-');
     validation = await import('../../server/dist/spaces/schema-validation.js');
   });
 

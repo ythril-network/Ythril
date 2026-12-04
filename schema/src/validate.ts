@@ -16,7 +16,7 @@ import { withSchemaLibrary, currentSchemaLibrary, type SchemaLibraryEntryLike } 
 import {
   parseSpaceMeta, findBrokenLibraryRefs, brokenRefsError, findWrongKindLibraryRefs, wrongKindRefsError, type MetaParse, TypeSchemasZ,
 } from './space-meta.js';
-import { labelDeclarationIssues, type LabelDeclarationIssue, type LabelDeclarationReason } from './schema-closure.js';
+import { labelDeclarationIssues, typeDeclarationIssues, type LabelDeclarationIssue, type LabelDeclarationReason } from './schema-closure.js';
 import {
   typeRelationIssues, typeClosure, relationPlace, declaredRelationFields, RELATION_KINDS, type TypeRelationIssue, type TypeRelationReason,
 } from './type-closure.js';
@@ -264,6 +264,28 @@ export function ownFixedLabelsOf(typeSchemas: TypeSchemaMap): string[] {
 const readEdges = (map: ResolvedMap | undefined, rdfOn: boolean): Record<string, unknown> | undefined =>
   withRdfFixedDefinitions({ rdf: { enabled: rdfOn }, typeSchemas: { edge: (map?.['edge'] ?? {}) as Record<string, TypeSchema> } }).typeSchemas?.edge;
 
+/** One issue as the wire says it (the label that makes it, the field, why, and the name it names): the one place an issue becomes a cause. */
+const labelCauseOf = (i: LabelDeclarationIssue, label: string = i.label): LabelDeclarationCause =>
+  ({ label, field: i.field, reason: i.reason, ...(i.name === undefined ? {} : { other: i.name }) });
+
+/**
+ * What a schema-library entry contradicts alone, refused as every save door refuses a label declaration: `label_declaration_refused`, each cause
+ * by id (Q-775 review F1). The entry's `schema` is the one definition; `typeName` is the label it would be a type of, which the causes name. A
+ * name an entry cannot know is not judged here: "names itself" is judged where the entry is referenced, under that space's key, and the
+ * cross-label contradictions are judged by {@link typeSchemasRefusal} when a group is applied. `null` when the entry contradicts nothing, and
+ * for any kind but an edge (only an edge has these fields).
+ */
+export function entryDeclarationRefusal(kind: string, typeName: string, schema: unknown): TypeSchemasRefusal | null {
+  const issues = typeDeclarationIssues(kind, schema);
+  if (issues.length === 0) return null;
+  return {
+    message: [...new Set(issues.map(i => i.message))].join(' '),
+    failed: [...new Set(issues.map(i => `edge:${typeName} — ${i.field}`))],
+    code: LABEL_DECLARATION_REFUSED,
+    causes: { labels: issues.map(i => labelCauseOf(i, typeName)) },
+  };
+}
+
 /**
  * The label-declaration refusal (Q-765): the edge labels of `after` whose `inverseOf`, `symmetric` or `transitive` contradict, each `$ref`
  * judged by its library definition and, with RDF on, the fixed definitions merged in (Q-769: no inverse may name `sameAs`), less any
@@ -279,7 +301,7 @@ function labelDeclarationRefusal(
   const messages = issues.map(i => i.message);
   const failed = issues.map(i => `edge:${i.label} — ${i.field}`);
   // The causes are the issues themselves, by id: the sentence above is the server's English, the client words these.
-  const labels = issues.map((i): LabelDeclarationCause => ({ label: i.label, field: i.field, reason: i.reason, ...(i.name === undefined ? {} : { other: i.name }) }));
+  const labels = issues.map(i => labelCauseOf(i));
   let onlyLabels = true;
   if (rdf.after) {
     for (const label of RDF_FIXED_LABELS) {

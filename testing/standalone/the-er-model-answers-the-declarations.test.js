@@ -20,15 +20,18 @@
  *
  * Run: node --test testing/standalone/the-er-model-answers-the-declarations.test.js   (after the schema and server builds)
  */
-import { describe, it, before } from 'node:test';
+import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { tempInstanceDir, removeInstanceDir } from './_vote-round-instance.mjs';
 
 const ROOT = process.cwd();
-let er, validation;
+let er, validation, dir;
+after(() => removeInstanceDir(dir));
 before(async () => {
-  process.env['DATA_ROOT'] ??= 'E:/TMP/Ythril/data/er-declarations-unused';
+  // The root the server modules read when they load: a folder of this run's own, never a path of the machine the test was written on.
+  dir = tempInstanceDir('ythril-er-declarations-');
   validation = await import('../../server/dist/spaces/schema-validation.js');
   er = await import('../../server/dist/brain/er-model.js');
 });

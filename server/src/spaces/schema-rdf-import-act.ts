@@ -320,7 +320,7 @@ let doorHeld = false;
 const writeBodyOf = (p: SchemaProposal): Record<string, unknown> => ({ meta: { typeSchemas: p.changed }, typeSchemasMode: 'merge' });
 
 /** A refusal of the planner or of the settings write, as the door's (`proposed` is carried on a networked refusal). */
-function chainRefusal(status: number, body: { error: string; code?: string }, proposed: SchemaRdfImportBody): SchemaRdfImportRefusal {
+function chainRefusal(status: number, body: { error: string; code?: string; [k: string]: unknown }, proposed: SchemaRdfImportBody): SchemaRdfImportRefusal {
   if (status === HTTP.PRECONDITION_FAILED) {
     return refusal(HTTP.PRECONDITION_FAILED, SCHEMA_RDF_CHANGED, `The space's schema changed while the file was read; ${NOTHING_BUILT}: send the file again`);
   }
@@ -329,7 +329,9 @@ function chainRefusal(status: number, body: { error: string; code?: string }, pr
   const closed = status === HTTP.CONFLICT && typeof body.code === 'string' ? body : null;
   if (closed) return refusal(status, closed.code!, closed.error);
   return refusal(HTTP.UNPROCESSABLE, SCHEMA_RDF_REFUSED, `The schema the file builds is refused by the space's rules; ${NOTHING_BUILT}`, {
-    reasons: [{ code: body.code ?? 'invalid-schema', message: peerText(body.error, { max: REASON_TEXT_MAX }) }], reasonCount: 1,
+    // The causes of a label declaration or a type relation travel in the row, by id (Q-775 review F2): the editor words them, the sentence is English.
+    reasons: [{ code: body.code ?? 'invalid-schema', message: peerText(body.error, { max: REASON_TEXT_MAX }), ...(body.causes === undefined ? {} : { causes: body.causes }) }],
+    reasonCount: 1,
   });
 }
 
@@ -400,7 +402,7 @@ export async function judgeSchemaProposal(
   if (fields.length > 0) return rungRefusal(fields);
   const space = getConfig().spaces.find(s => s.id === spaceId);
   const verdict = planSpaceMetaUpdate({ spaceId, space, body: writeBodyOf(proposal), ifMatch: String(proposal.version), caller: writeCallerOf(caller) });
-  if (!verdict.ok) return chainRefusal(verdict.refusal.status, verdict.refusal.body as { error: string; code?: string }, proposed());
+  if (!verdict.ok) return chainRefusal(verdict.refusal.status, verdict.refusal.body as { error: string; code?: string; [k: string]: unknown }, proposed());
   const mergedMeta = verdict.plan.mergedMeta as SpaceMeta | undefined;
   // Where the write would be a vote (no merged meta), the proposal is asked of the round's own door, as a networked PATCH is: when proposed.
   const room = mergedMeta === undefined ? null : await schemaRoomRefusal(space?.meta, mergedMeta);

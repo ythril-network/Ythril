@@ -38,7 +38,7 @@ for (const cmd of ['oxigraph-down', 'ythril-down']) {
   });
 
   test(`${cmd} with --work is past the guard`, () => {
-    const r = run(cmd, '--size', '1000', '--work', 'E:/TMP/Ythril/data/b358-guard-probe-bench');
+    const r = run(cmd, '--size', '1000', '--work', join(NO_DOCKER, 'b358-guard-probe-bench'));
     assert.doesNotMatch(r.stderr, /refuses to run without/);
   });
 

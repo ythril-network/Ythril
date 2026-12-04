@@ -146,8 +146,8 @@ describe('a refused type relation answers a code and causes on every door', { sk
           const answer = await inst.doors[door](SPACE, metaFor(door, row.typeSchemas));
           assert.equal(answer.status, 422, `${door} answered ${answer.status}: ${answer.text.slice(0, 400)}`);
           assert.equal(answer.body?.code, LABEL_CODE, `${door} carries no label code: ${answer.text.slice(0, 400)}`);
-          assert.match(String(answer.body?.error), row.sentence, `${door}: the sentence is gone: ${answer.text.slice(0, 400)}`);
-          // The single-type door writes the first label of the map only, so it names that label's causes.
+          // The single-type door writes the first label of the map only, so it names that label's sentence and causes.
+          assert.match(String(answer.body?.error), door === 'put-single-type' ? OWN_ROW.sentence : row.sentence, `${door}: the sentence is gone: ${answer.text.slice(0, 400)}`);
           const want = door === 'put-single-type' ? row.want.filter(c => c.label === row.want[0].label) : row.want;
           assert.deepEqual(sortedLabels(answer.body?.causes?.labels), sortedLabels(want), `${door}: ${answer.text.slice(0, 400)}`);
           assert.equal(answer.body?.issues, undefined, `${door}: a schema refusal carries \`issues\`, which the client reads as zod issues`);

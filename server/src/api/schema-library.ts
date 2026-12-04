@@ -33,7 +33,7 @@ import { voteOnSchemaEditIfNetworked, type WriteCaller } from '../spaces/meta-up
 import { unitCheckOfOwnTypeEdit } from '../spaces/own-type-edit-unit-check.js';
 import { carriesChangeRefusalOfEntry } from '../spaces/carries-change.js';
 import { commitOwnMetaEdit } from '../spaces/effective-meta.js';
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import { isDeepStrictEqual } from 'node:util';
 import { boundedJson } from '../util/bounded-read.js';
 import { requireAuth, requireAdminMfa, acceptSchemaLibraryToken } from '../auth/middleware.js';
@@ -43,7 +43,7 @@ import { isSsrfSafeUrl, ssrfSafeFetch } from '../util/ssrf.js';
 import { z } from 'zod';
 import {
   InlineTypeSchemaZ, LIBRARY_SCHEMA_KEYS, libraryDeletePathProblem, parseInlineDefinition, withTypeSchemas, typeSchemasRefusal, typeSchemasRefusalBody,
-  type ParsedLibraryEntry,
+  entryDeclarationRefusal, type ParsedLibraryEntry,
 } from '../spaces/body-schemas.js';
 import { reservedEdgeNames } from '../spaces/reserved-edge-names.js';
 import { withReferences } from '../spaces/library-references.js';
@@ -158,6 +158,21 @@ export const LibraryTypeSchemaZ = z.object({
 
 /** One entry's schema, parsed with the collection the entry is filed under — what every door of the library stores. */
 const parseLibraryEntrySchema = (kind: KnowledgeType, schema: unknown) => parseInlineDefinition(LibraryTypeSchemaZ, kind, schema);
+
+/** The status a schema the save doors refuse is answered with (a `$ref` or a label declaration, `typeSchemasRefusal`), as at every other door. */
+const SCHEMA_REFUSED_STATUS = 422;
+
+/**
+ * Answers a library save whose entry contradicts itself (an inverse name beside `symmetric`, and the rest of what one label decides alone) as every
+ * save door answers a label declaration: 422, `label_declaration_refused` and each cause by id (Q-775 review F1), and says it did. THE one asker of
+ * the three saves of an entry (POST, PUT, PATCH), so a fourth cannot answer a bare `{ error }` the client could not word.
+ */
+function answeredIfEntryContradicts(res: Response, kind: KnowledgeType, typeName: string, schema: unknown): boolean {
+  const refusal = entryDeclarationRefusal(kind, typeName, schema);
+  if (!refusal) return false;
+  res.status(SCHEMA_REFUSED_STATUS).json(typeSchemasRefusalBody(refusal));
+  return true;
+}
 
 /** Name must be URL-safe and reasonably short. Allows uppercase, dots, dashes, underscores. */
 const LIBRARY_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}$/;
@@ -410,6 +425,12 @@ schemaLibraryRouter.post('/export-space', globalRateLimit, requireAdminMfa, (req
         skipped.push({ type: `${kt}:${peerText(typeName, { max: 200 })}`, reason: peerText(checked.message, { max: 300 }) });
         continue;
       }
+      // A type that contradicts itself would be refused by the entry's own save: left out, saying why (the sentence; a skip has no causes).
+      const contradicts = entryDeclarationRefusal(kt, typeName, checked.schema);
+      if (contradicts) {
+        skipped.push({ type: `${kt}:${peerText(typeName, { max: 200 })}`, reason: peerText(contradicts.message, { max: 300 }) });
+        continue;
+      }
       if (retention !== undefined) retentionDropped.push(`${kt}:${peerText(typeName, { max: 200 })}`);
 
       const safeName = typeName.toLowerCase().replace(/[^a-z0-9_.-]/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 80);
@@ -472,9 +493,6 @@ schemaLibraryRouter.post('/export-space', globalRateLimit, requireAdminMfa, (req
 //  Creates `$ref: "library:<name>"` entries in the target space's typeSchemas
 //  for every library entry that belongs to the specified group.
 //  Existing type definitions for matching names are overwritten.
-
-/** The status a schema the save doors refuse is answered with (a `$ref` or a label declaration, `typeSchemasRefusal`), as at every other door. */
-const SCHEMA_REFUSED_STATUS = 422;
 
 export const ApplyGroupBodyZ = z.object({
   spaceId: z.string().min(1).max(200),
@@ -581,6 +599,7 @@ schemaLibraryRouter.post('/', globalRateLimit, requireAdminMfa, (req, res) => {
     res.status(400).json({ error: checked.message });
     return;
   }
+  if (answeredIfEntryContradicts(res, knowledgeType, typeName, checked.schema)) return;
   const schema = checked.schema;
 
   const now = new Date().toISOString();
@@ -636,6 +655,7 @@ schemaLibraryRouter.put('/:name', globalRateLimit, requireAdminMfa, (req, res) =
     res.status(400).json({ error: checked.message });
     return;
   }
+  if (answeredIfEntryContradicts(res, knowledgeType, typeName, checked.schema)) return;
   const schema = checked.schema;
   const stranded = existingIdx === -1 ? undefined : kindChangeRefusal(name, knowledgeType);
   if (stranded) {
@@ -788,6 +808,7 @@ schemaLibraryRouter.patch('/:name', globalRateLimit, requireAdminMfa, (req, res)
       res.status(400).json({ error: checked.message });
       return;
     }
+    if (answeredIfEntryContradicts(res, finalKind, patch.typeName ?? existing.typeName, checked.schema)) return;
     nextSchema = checked.schema;
   }
   const stranded = finalKind !== existing.knowledgeType ? kindChangeRefusal(name, finalKind) : undefined;

@@ -26,7 +26,7 @@ import { takeBackLibraryDefinition, currentSchemaLibrary, type SchemaLibraryEntr
 import { SPACE_PURPOSE_MAX, SCHEMA_DESCRIPTION_MAX, PROPERTY_DESCRIPTION_MAX } from './limits.js';
 import { hasReDoSRisk, REDOS_REFUSAL } from './redos.js';
 import { isObjectInternalKey } from './object-internal-keys.js';
-import { typeDeclarationIssues, labelDeclarationIssues, declarationPlace } from './schema-closure.js';
+import { labelDeclarationIssues, declarationPlace } from './schema-closure.js';
 import { typeRelationIssues, withoutContradictoryRelations, RELATION_KINDS } from './type-closure.js';
 import { RDF_TYPE_RELATION_FIELDS } from './rdf-fixed-definitions.js';
 import { NAME_QUOTED, peerText, refusalOfParse, type ParseIssueLike, type ParseRefusal } from './text.js';
@@ -483,10 +483,8 @@ export const TypeSchemasZ = z.object(
       for (const issue of typeRuleIssues(collection, schema)) {
         ctx.addIssue({ code: 'custom', path: [collection, typeName, ...issue.path], message: issue.message });
       }
-      // Q-765: the label declarations one type contradicts alone. Across labels is the save doors' (`typeSchemasRefusal`): a stored meta parses here.
-      for (const issue of typeDeclarationIssues(collection, schema, typeName)) {
-        ctx.addIssue({ code: 'custom', path: [collection, typeName, issue.field], message: issue.message });
-      }
+      // The label declarations a type contradicts (alone or across labels) are NOT judged here: zod issues carry no code a client words them by, and a
+      // stored meta parses by this body. Every save door asks `typeSchemasRefusal` (`label_declaration_refused`, each cause by id; Q-775 review F1).
       // Q-770: a type naming itself in a relation is the one relation contradiction a type decides alone; the rest are the save doors'.
       for (const issue of typeRelationIssues({ [collection]: { [typeName]: schema } }, true).filter(i => i.reason === 'self')) {
         ctx.addIssue({ code: 'custom', path: [collection, typeName, issue.field], message: issue.message });
@@ -1076,9 +1074,7 @@ export function parseInlineDefinition(body: z.ZodType, kind: KnowledgeType, sche
   if (!result.success) return { ok: false, message: refusalOfParse(result.error, { unionBranch: branchAboutTheField }).error };
   const scope = collectionScopeIssues(kind, result.data);
   if (scope.length > 0) return { ok: false, message: scope.map(i => i.message).join(' ') };
-  // Q-765: what one entry contradicts alone (its label is a referencing space's key, so "names itself" is judged where it is referenced).
-  const declared = typeDeclarationIssues(kind, result.data);
-  if (declared.length > 0) return { ok: false, message: declared.map(i => i.message).join(' ') };
+  // What one entry contradicts alone is the library doors' to refuse with its causes (`entryDeclarationRefusal`, Q-775 review F1), not a message here.
   // F-46: the entry's rules are judged for the collection it is filed under, as an inline type's are.
   const rules = typeRuleIssues(kind, result.data);
   if (rules.length > 0) return { ok: false, message: refusalOfParse(ruleIssuesError(rules)).error };

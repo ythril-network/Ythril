@@ -18,12 +18,15 @@
  *
  * Run: node --test testing/standalone/a-type-reading-keeps-nothing-for-an-undeclared-type-and-lists-direct-links.test.js   (after the schema and server builds)
  */
-import { describe, it, before } from 'node:test';
+import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { tempInstanceDir, removeInstanceDir } from './_vote-round-instance.mjs';
 
-let reading, validation;
+let reading, validation, dir;
+after(() => removeInstanceDir(dir));
 before(async () => {
-  process.env['DATA_ROOT'] ??= 'E:/TMP/Ythril/data/typereading-unused';
+  // The root the server modules read when they load: a folder of this run's own, never a path of the machine the test was written on.
+  dir = tempInstanceDir('ythril-type-reading-');
   validation = await import('../../server/dist/spaces/schema-validation.js');
   reading = await import('../../server/dist/spaces/type-reading.js');
 });

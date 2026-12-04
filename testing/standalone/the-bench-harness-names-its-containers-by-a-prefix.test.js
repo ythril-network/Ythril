@@ -13,6 +13,8 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import * as env from '../../benchmarks/rdf/env.mjs';
 import { ythrilNames, ythrilNetwork } from '../../benchmarks/rdf/ythril.mjs';
 import { oxigraphNames } from '../../benchmarks/rdf/oxigraph.mjs';
@@ -25,8 +27,8 @@ describe('the bench harness names its containers by a prefix', () => {
     assert.equal(typeof env.namePrefixOf, 'function', 'env.mjs answers the prefix of a run');
     assert.equal(env.namePrefixOf({}, env.DEFAULT_WORK), 'b271');
     assert.equal(env.namePrefixOf({ 'name-prefix': 'q763' }, env.DEFAULT_WORK), 'q763');
-    assert.equal(env.namePrefixOf({}, 'E:/TMP/Ythril/data/b273-bench'), 'b273');
-    assert.equal(env.namePrefixOf({}, 'E:/TMP/Ythril/data/Embed Meaning'), 'embed-meaning');
+    assert.equal(env.namePrefixOf({}, join(tmpdir(), 'b273-bench')), 'b273');
+    assert.equal(env.namePrefixOf({}, join(tmpdir(), 'Embed Meaning')), 'embed-meaning');
     assert.throws(() => env.namePrefixOf({ 'name-prefix': 'Bad_Name' }, env.DEFAULT_WORK), /prefix/);
   });
 

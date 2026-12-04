@@ -294,8 +294,8 @@ describe('the client command writes its report where the results folder is', () 
   });
 
   it('replaces only the report path with the absolute one, quoted, forward slashes, when the folder is moved', () => {
-    const moved = reader.clientCommandWritingTo(COMMAND, 'E:\\TMP\\Ythril\\log\\test-results\\client.json', DEFAULT_REPORT);
-    assert.equal(moved, COMMAND.replace('../test-results/client.json', '"E:/TMP/Ythril/log/test-results/client.json"'));
+    const moved = reader.clientCommandWritingTo(COMMAND, 'D:\\runs\\log\\test-results\\client.json', DEFAULT_REPORT);
+    assert.equal(moved, COMMAND.replace('../test-results/client.json', '"D:/runs/log/test-results/client.json"'));
   });
 
   it('refuses a command with no --outputFile, moved or not, rather than run it and write the report nowhere', () => {
