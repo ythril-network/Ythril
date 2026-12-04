@@ -64,8 +64,10 @@ const MAX_OPENING_CHARS = 300;
 /**
  * Raised from 250 by the owner on 2026-12-01 ("A": raise until 7.0.0 is cut) for the 7.0 knowledge work (Q-1014): `[Unreleased]`
  * carries every Plan of the major. The 7.0.0 cut (Q-1010) brings it back to 250.
+ * Raised again, from 320, by the owner on 2026-12-04 ("raise until 7.0 cut"): main's `[Unreleased]` had reached 320, so
+ * every bundle with a changelog line failed here. The same cut brings it back to 250.
  */
-const SECTION_MAX_LINES = 320;
+const SECTION_MAX_LINES = 340;
 /** A `**Subject:**` lead names a product area; longer than this, it is a sentence in bold. */
 const SUBJECT_MAX_CHARS = 39;
 /**
@@ -73,8 +75,10 @@ const SUBJECT_MAX_CHARS = 39;
  * is 6.0, whose cut archives every 5.x section (the-changelog-holds-one-major) and brings this ceiling back down.
  * Raised again, from 140 000, by the owner on 2026-12-01 ("A") for the 7.0 knowledge work (Q-1014); the 7.0.0 cut (Q-1010)
  * archives every 6.x section and brings it back to 140 000.
+ * Raised again, from 156 000, by the owner on 2026-12-04 ("raise until 7.0 cut"): main stood 2 bytes under it. The same cut
+ * brings it back to 140 000.
  */
-const FILE_MAX_BYTES = 156000;
+const FILE_MAX_BYTES = 162000;
 
 /** The table a release's breaking changes go in. */
 const TABLE_HEADER = '| Changes on upgrade | Action |';
