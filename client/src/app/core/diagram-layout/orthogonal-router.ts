@@ -701,7 +701,10 @@ const PLANE_CELL = 8;
  * Routes the lines between the selection and its neighbours, and between two neighbours, on the focus plane in its own 2D coordinates. The
  * plane's boxes are put on the router's grid: centres on the cell step by a sign-symmetric rounding (so mirror boxes stay mirror boxes), heights
  * to the nearest whole 16 px (at least 32), each box at its own width. Then each line's two ends are moved onto the boxes as the plan draws
- * them, so no line ends off its card. Joins are keyed by their sorted ends, deduplicated, and listed with the selection's first.
+ * them, so no line ends off its card. Joins are keyed by their sorted ends (`a|b`, `a` the lesser name), deduplicated, and listed with the selection's
+ * first. The key is not a direction: the router is given `a` as the source and `b` as the target, and on every y-flows plane (the spec in
+ * orthogonal-router.spec.ts) every path starts at `a`; the router's own left-to-right orientation (`it.l`, `it.r`) is by column, not by name, so a
+ * caller that needs the start reads it from the path's first point rather than from the key (the scene does).
  */
 export function routeFocusPlane(plan: FocusPlan, pairs: readonly (readonly [string, string])[]): RoutedPlane {
   const sr = (v: number) => Math.sign(v) * Math.round(Math.abs(v)), q8 = (v: number) => Math.sign(v) * Math.round(Math.abs(v) / PLANE_CELL) * PLANE_CELL;
