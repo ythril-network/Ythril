@@ -7,8 +7,9 @@
  *
  * ## Its time alone
  *
- * Alone it takes 55 s (measured 2026-12-04). That was at 2 CPUs with the stack up and the host shared with other runs; 63 s with 4 bulk calls in
- * flight and 95 s with one. Its margin under the per-file budget is thin: the writes, eight bulk calls at a time, are nearly all of it.
+ * Alone it takes 35 s (measured 2026-12-04). That was at 2 CPUs with the stack up and the host shared with other runs, where the file took 55 s to
+ * 67 s when each edge was an item of its own. The edges are the time: written inside the record they leave, one bulk call plans them in about a
+ * third of the time, and records of a group go in eight calls at a time. A third of the per-file budget stays free.
  *
  * Run: node --test testing/integration/graph-cloud-size.test.js
  */
@@ -32,7 +33,7 @@ const BIG_RECORDS = 20_000;
 const BIG_EDGES_PER_RECORD = 1.6;
 /** The mean name length of the y-flows export the budget was set on (31.8 characters). */
 const YFLOWS_MEAN_NAME = 31.8;
-/** What one bulk array takes (`BULK_MAX_PER_TYPE`). */
+/** What one bulk array takes (`BULK_MAX_PER_TYPE`): the records of a call. */
 const BULK_BATCH = 500;
 
 /** Bulk calls in flight at once: the writes are independent, and one after another they were most of the file's time. */
@@ -40,14 +41,6 @@ const IN_FLIGHT = 8;
 
 let token;
 const created = [];
-
-/** `0, step, 2 * step ...` below `total`. */
-const range = (total, step) => Array.from({ length: Math.ceil(total / step) }, (_, i) => i * step);
-
-/** `work` over `items`, `IN_FLIGHT` at a time; the first failure fails the whole. */
-async function inGroups(items, work) {
-  for (let i = 0; i < items.length; i += IN_FLIGHT) await Promise.all(items.slice(i, i + IN_FLIGHT).map(work));
-}
 
 before(() => {
   token = fs.readFileSync(path.join(CONFIGS, 'a', 'token.txt'), 'utf8').trim();
@@ -64,31 +57,36 @@ describe('the size budget', () => {
     await probe.makeSpace(token, created, BIG);
     const typeNames = ['Phase', 'Gate', 'Work-Item', 'Check-Item', 'Jev-Decision', 'Question', 'Convention', 'Assignment', 'Flow', 'Pitfall'];
     const labels = ['contains', 'follows', 'checks', 'refers-to', 'watch-for', 'calls', 'measured-by', 'resolves'];
-    const recordIds = new Array(BIG_RECORDS);
-    await inGroups(range(BIG_RECORDS, BULK_BATCH), async (start) => {
-      const entities = [];
-      for (let i = start; i < Math.min(start + BULK_BATCH, BIG_RECORDS); i++) {
-        const type = typeNames[i % typeNames.length];
-        entities.push({ $ref: `r${i}`, name: `synthetic ${type.toLowerCase()} record ${String(i).padStart(6, '0')}`, type, suppressEmbeddings: true });
-      }
-      const body = await probe.bulk(token, BIG, { entities });
-      for (let i = start; i < start + entities.length; i++) recordIds[i] = body.refs[`r${i}`].id;
-    });
     let seed = 20261204;
     const next = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return Math.floor((seed / 4294967296) * n); };
     const edgeCount = Math.round(BIG_RECORDS * BIG_EDGES_PER_RECORD);
-    // the edges are drawn first, in one order, so a run draws the same graph whatever the order the calls land in
-    const batches = range(edgeCount, BULK_BATCH).map((start) => {
-      const edges = [];
-      for (let e = start; e < Math.min(start + BULK_BATCH, edgeCount); e++) {
-        const a = next(BIG_RECORDS);
-        let b = next(BIG_RECORDS);
-        if (b === a) b = (a + 1) % BIG_RECORDS;
-        edges.push({ from: recordIds[a], to: recordIds[b], label: labels[e % labels.length], suppressEmbeddings: true });
-      }
-      return edges;
-    });
-    await inGroups(batches, (edges) => probe.bulk(token, BIG, { edges }));
+    // One bulk path: a record is written with the edges that leave it (an item's own `edges`, which the server plans in about a third of the time
+    // of an edge item of its own, and no second pass over the ids), to records written by an earlier group of calls: an edge names a record that
+    // exists, and the ids the server gave are in hand once a group has answered. The calls of a group are independent and in flight together.
+    // The first group has no earlier record to join, so the records of the later groups carry all the edges: 2 each at 20k records and 1.6 per record.
+    const calls = Math.ceil(BIG_RECORDS / BULK_BATCH);
+    const first = Math.min(IN_FLIGHT, calls) * BULK_BATCH;
+    const carriers = BIG_RECORDS - first;
+    const ids = new Array(BIG_RECORDS);
+    let edgesDrawn = 0;
+    for (let g = 0; g * IN_FLIGHT < calls; g++) {
+      const group = Array.from({ length: Math.min(IN_FLIGHT, calls - g * IN_FLIGHT) }, (_, k) => g * IN_FLIGHT + k);
+      // drawn in one order before the group's calls are made, so a run draws the same graph whatever the order the calls land in
+      const bodies = group.map((c) => Array.from({ length: Math.min(BULK_BATCH, BIG_RECORDS - c * BULK_BATCH) }, (_, k) => {
+        const i = c * BULK_BATCH + k, type = typeNames[i % typeNames.length];
+        const edges = [];
+        if (i >= first) {
+          const j = i - first, owed = Math.round(((j + 1) * edgeCount) / carriers) - Math.round((j * edgeCount) / carriers);
+          for (let e = 0; e < owed; e++) edges.push({ to: ids[next(g * IN_FLIGHT * BULK_BATCH)], label: labels[edgesDrawn++ % labels.length], suppressEmbeddings: true });
+        }
+        return { $ref: `r${i}`, name: `synthetic ${type.toLowerCase()} record ${String(i).padStart(6, '0')}`, type, edges, suppressEmbeddings: true };
+      }));
+      await Promise.all(bodies.map(async (entities) => {
+        const answer = await probe.bulk(token, BIG, { entities });
+        for (const item of entities) ids[Number(item.$ref.slice(1))] = answer.refs[item.$ref].id;
+      }));
+    }
+    assert.equal(edgesDrawn, edgeCount, 'the calls carry the 1.6 edges per record the budget was set on');
     const r = await probe.cloud(token, BIG);
     assert.equal(r.status, 200, r.text.slice(0, 500));
     assert.equal(r.body.ids.length, BIG_RECORDS);
