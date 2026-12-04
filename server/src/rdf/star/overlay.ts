@@ -29,6 +29,8 @@
  *   rows hold (`layerOf` of the base), never by the page that read it, and a term row the base dictionary already holds (read after the
  *   pages) is skipped by the tail. Below S1 the rows hold no one state: a counter there answers `older`.
  * - **Bounded.** Past {@link OVERLAY_MAX_STATEMENTS} changed statements the overlay closes, and the next load replaces it.
+ * - **Folded long before (S13d).** Its size and estimated bytes ({@link StarOverlay.statements}, {@link StarOverlay.bytes}) decide when it
+ *   is folded into a new snapshot (`fold.ts`), which takes {@link StarOverlay.foldInput} at its head; the snapshot cache counts its bytes.
  */
 import type { TripleIndexApplied } from '../triple-index/applied.js';
 import { statementLayer, LAYER } from './layer.js';
@@ -53,6 +55,10 @@ export type OverlayClosed = 'gap' | 'term' | 'full' | 'no-counter' | 'silent';
 export type NoView = 'closed' | 'ahead' | 'older';
 
 interface Change extends ChangedStatement { writes: number }
+
+/** The bytes one change is counted at (an object of six fields and its slot in the list), and one new subject (two map entries). */
+const OVERLAY_BYTES_PER_CHANGE = 64;
+const OVERLAY_BYTES_PER_SUBJECT = 48;
 
 /** One snapshot's overlay: the module docblock gives the rules. */
 export class StarOverlay {
@@ -80,6 +86,26 @@ export class StarOverlay {
 
   /** The last counter taken. */
   get head(): number { return this.headAt; }
+
+  /** S13d: how many changed statements it holds (what `fold.ts` folds at). */
+  get statements(): number { return this.changes.length; }
+
+  /**
+   * S13d: the bytes it holds, estimated: its changes, its tail's terms and its new subjects. The snapshot cache counts them beside the
+   * snapshot's (`limits.ts`), and a fold is admitted with them.
+   */
+  get bytes(): number {
+    return this.changes.length * OVERLAY_BYTES_PER_CHANGE + this.tail.bytes + this.subjects.length * OVERLAY_BYTES_PER_SUBJECT;
+  }
+
+  /**
+   * S13d: what a fold of the overlay at its head takes (`fold.ts`): the head, the latest change of each statement whose layer it changed,
+   * the tail's terms and the new subjects' terms in number order. Copied now: the overlay goes on taking applies while the fold runs.
+   */
+  foldInput(): { writes: number; changes: ChangedStatement[]; terms: ReturnType<DictionaryTail['termsUpTo']>; subjects: number[] } {
+    const changes = [...latestOf(this.changes, this.changes.length)].filter(c => c.was !== c.now);
+    return { writes: this.headAt, changes, terms: this.tail.termsUpTo(this.tail.length), subjects: this.subjects.termsUpTo(this.subjects.length) };
+  }
 
   /** Why the overlay serves nothing, or `null` while it serves. */
   get closed(): OverlayClosed | null { return this.why; }

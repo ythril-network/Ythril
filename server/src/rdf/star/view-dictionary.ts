@@ -40,6 +40,9 @@ const XSD_STRING = 'http://www.w3.org/2001/XMLSchema#string';
 const RDF_LANG_STRING = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString';
 const COLUMN = new Set(COLUMN_DATATYPES);
 const NO_TWIN = -1;
+/** S13d: the bytes a tail term is counted at beyond its key (its record, its buffer's header, two map entries), and a string's per character. */
+const TAIL_BYTES_PER_TERM = 160;
+const UTF16_BYTES = 2;
 
 /** One term an apply after the base inserted. */
 interface TailTerm {
@@ -77,6 +80,15 @@ export class DictionaryTail {
   /** How many terms the tail holds. */
   get length(): number { return this.terms.length; }
 
+  /** S13d: the bytes the tail holds, estimated (each key twice, as a string and its bytes, and a record and two map entries). */
+  get bytes(): number { return this.keyBytes + this.terms.length * TAIL_BYTES_PER_TERM; }
+  private keyBytes = 0;
+
+  /** S13d: the first `n` terms' ids, keys and values, in id order: what a fold adds to the dictionary it builds (`fold.ts`). */
+  termsUpTo(n: number): Array<{ id: number; key: string; literal: ColumnLiteral | null }> {
+    return this.terms.slice(0, n).map(t => ({ id: t.id, key: t.key, literal: t.literal }));
+  }
+
   /** Take the term rows one apply at counter `writes` inserted, in order; false when one breaks a rule (the overlay closes). */
   add(rows: readonly TermRow[], writes: number): boolean {
     for (const row of rows) {
@@ -104,7 +116,9 @@ export class DictionaryTail {
         }
       }
       const at = this.terms.length;
-      this.terms.push({ id: row._id, key, bytes: Buffer.from(key, 'utf8'), kind, language, datatype, literal, twin, writes });
+      const bytes = Buffer.from(key, 'utf8');
+      this.keyBytes += key.length * UTF16_BYTES + bytes.length;
+      this.terms.push({ id: row._id, key, bytes, kind, language, datatype, literal, twin, writes });
       this.byKey.set(key, at);
       if (twin >= 0 && !this.laterTwin.has(twin)) this.laterTwin.set(twin, at);
     }
@@ -174,6 +188,9 @@ export class NewSubjects {
   constructor(private readonly baseCount: number) {}
 
   get length(): number { return this.terms.length; }
+
+  /** S13d: the terms of the first `n` new subjects, in number order: the subjects a fold numbers past the base's (`fold.ts`). */
+  termsUpTo(n: number): number[] { return this.terms.slice(0, n); }
 
   /** The number of new subject `term`, given one when it has none (named at counter `writes`). */
   numbered(term: number, writes: number): number {

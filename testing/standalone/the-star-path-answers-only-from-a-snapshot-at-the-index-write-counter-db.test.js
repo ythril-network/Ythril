@@ -35,6 +35,10 @@
  * load and its overlay as the engine answers; on 5d355e083 it fails at `no snapshot loaded while writes landed answered: held none, 393
  * writes, star false` (every load the counter moved under was refused).
  *
+ * S13d, the fold: writes past 8 192 statements fold the held snapshot in the background (no read waits, the folded snapshot holds the
+ * same build at a counter the writes reached), and each read after it answers from the folded snapshot and its overlay as the engine
+ * does; on 7886be650 it fails at `the engine counts the folds it ran (starFolds)`.
+ *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/the-star-path-answers-only-from-a-snapshot-at-the-index-write-counter-db.test.js
  */
@@ -263,6 +267,57 @@ describe('the star path answers only from a snapshot at the index write counter'
       } finally { setStarPath(sp.d, 'on'); }
     }
     assert.ok(rowsOf(await answered(sp.d, sp.readKey, S, labels)).length >= 1, 'the new entities are in the answer');
+  });
+
+  it('S13d: writes past 8 192 statements fold the held snapshot in the background, and every read answers from the folded snapshot and its overlay as the engine does', async () => {
+    const { heldStarSnapshot, starOverlayAnswers, starSnapshotLoading, starFolds } = await starEngine();
+    const { waitForValue } = await import('../_shared/wait-for.mjs');
+    assert.equal(typeof starFolds, 'function', 'the engine counts the folds it ran (starFolds)');
+    const base = await untilSnapshotCurrent(sp.d, S, ask);
+    const folds = starFolds();
+    const num1 = `I${sp.iri.num1}`;
+    const label = `I${RDFS_LABEL}`;
+    const value = (await recordStatements(sp.d, S, 'entity', 'prod-0')).find(st => st[1] === num1)[2];
+    const literal = (text) => `L${JSON.stringify([text, '', ''])}`;
+    const product = (n) => `I${sp.at('prod-0').replace(/prod-0$/, `q961-s13d-${n}`)}`;
+    // 9 600 statements in 16 applies of 100 new products, each a type, a number the space holds and four labels.
+    for (let a = 0; a < 16; a++) {
+      await applyRecords(sp.d, S, Array.from({ length: 100 }, (_, x) => {
+        const n = a * 100 + x;
+        const s = product(n);
+        return { kind: 'entity', id: `q961-s13d-${n}`, statements: [[s, `I${sp.iri.productType}`, `I${sp.iri.types[n % 3]}`], [s, num1, value],
+          ...[0, 1, 2, 3].map(j => [s, label, literal(`q961 s13d product ${n} ${j}`)])] };
+      }));
+    }
+    let seen = 'nothing held';
+    const folded = await waitForValue(async () => {
+      await ask();
+      const held = heldStarSnapshot(S);
+      seen = held === undefined ? 'none' : `at ${held.seq}, folded from ${String(held.foldedFrom)}, ${starFolds() - folds} folds`;
+      return starSnapshotLoading(S) === undefined && held !== undefined && held !== base && typeof held.foldedFrom === 'number' ? held : undefined;
+    }, 60_000, 50, () => `no fold swapped a snapshot in: held ${seen}`);
+    assert.ok(starFolds() > folds, 'the engine ran a fold');
+    assert.equal(folded.buildId, base.buildId, 'the folded snapshot is of the build the snapshot was loaded from');
+    assert.ok(folded.seq > base.seq, 'and stands at a counter the writes reached');
+    // One write after the fold, so a read stands past the folded snapshot's counter and is answered by it and its overlay.
+    await rewriteRecord(sp.d, S, 'entity', 'prod-1', sts => sts.map(st => (st[1] === num1 ? [st[0], st[1], value] : st)));
+    const texts = [`SELECT ?p ?v WHERE { ?p <${sp.iri.num1}> ?v . FILTER (?v > 200) }`,
+      `SELECT ?s ?l WHERE { ?s <${RDFS_LABEL}> ?l . FILTER (STRSTARTS(?l, "q961 s13d product 15")) }`,
+      `SELECT ?s ?l WHERE { ?s <${sp.iri.productType}> <${sp.iri.types[1]}> . ?s <${RDFS_LABEL}> ?l } ORDER BY ?l LIMIT 7`];
+    for (const text of texts) {
+      const writes = await writesOf(sp.d, S);
+      const before = starOverlayAnswers();
+      const ours = await answered(sp.d, sp.readKey, S, text);
+      assert.ok(answeredByStar(ours), `the star path answers at ${writes}: ${ours.headers['server-timing']}`);
+      assert.equal(starOverlayAnswers() - before, 1, 'from the folded snapshot and its overlay (starOverlayAnswers)');
+      assert.equal(heldStarSnapshot(S) === folded, true, 'the folded snapshot is still held');
+      setStarPath(sp.d, 'off');
+      try {
+        const theirs = await answered(sp.d, sp.readKey, S, text);
+        assert.equal(await writesOf(sp.d, S), writes, 'no write between the two answers');
+        assert.deepEqual(rowsOf(ours).map(String).sort(), rowsOf(theirs).map(String).sort(), `the rows the engine answers at counter ${writes}`);
+      } finally { setStarPath(sp.d, 'on'); }
+    }
   });
 
   it('a stale mark, a swap and a change of form each drop the snapshot at once', async () => {

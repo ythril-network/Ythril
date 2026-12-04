@@ -195,6 +195,26 @@ export class DictionaryBuilder {
   }
 
   done(): TermDictionary {
+    const table = this.table();
+    table.place(0, table.size);
+    return table.dictionary();
+  }
+
+  /**
+   * {@link DictionaryBuilder.done}, placing the ids in the key table {@link PLACE_CHUNK} at a time with `pause()` awaited between chunks
+   * (S13d: a snapshot load or fold holds the event loop for one chunk, not for the whole table; 545 000 terms took about 40 ms at once).
+   */
+  async doneYielding(pause: () => Promise<void>): Promise<TermDictionary> {
+    const table = this.table();
+    for (let from = 0; from < table.size; from += PLACE_CHUNK) {
+      table.place(from, Math.min(table.size, from + PLACE_CHUNK));
+      await pause();
+    }
+    return table.dictionary();
+  }
+
+  /** The arrays of the dictionary, an empty key table, how to place ids `[from, to)` in it, and the dictionary once all are placed. */
+  private table(): { size: number; place(from: number, to: number): void; dictionary(): TermDictionary } {
     const size = this.offsets.length;
     const offsets = new Uint32Array(size + 1);
     offsets.set(this.offsets.data.subarray(0, size));
@@ -206,17 +226,24 @@ export class DictionaryBuilder {
     while (slotCount < this.count * SLOTS_PER_KEY) slotCount *= GROWTH;
     const slots = new Int32Array(slotCount).fill(EMPTY_SLOT);
     const mask = slotCount - 1;
-    for (let id = 0; id < size; id++) {
-      if (kinds[id] === TERM_NONE) continue;
-      let at = hashes[id]! & mask;
-      while (slots[at] !== EMPTY_SLOT) at = (at + 1) & mask;
-      slots[at] = id;
-    }
     const narrow = (g: GrowU32): Uint16Array => Uint16Array.from(g.data.subarray(0, g.length));
-    return new TermDictionary(bytes, offsets, slots, hashes, kinds, narrow(this.langs), this.langCodes.names, narrow(this.types),
-      this.typeCodes.names, this.count);
+    return {
+      size,
+      place: (from, to) => {
+        for (let id = from; id < to; id++) {
+          if (kinds[id] === TERM_NONE) continue;
+          let at = hashes[id]! & mask;
+          while (slots[at] !== EMPTY_SLOT) at = (at + 1) & mask;
+          slots[at] = id;
+        }
+      },
+      dictionary: () => new TermDictionary(bytes, offsets, slots, hashes, kinds, narrow(this.langs), this.langCodes.names, narrow(this.types),
+        this.typeCodes.names, this.count),
+    };
   }
 }
+/** Ids {@link DictionaryBuilder.doneYielding} places in its key table between two pauses. */
+const PLACE_CHUNK = 65_536;
 
 /** The index of `id` in the sorted `ids`, or -1 when it is not there. */
 function sortedIndex(ids: Uint32Array, id: number): number {

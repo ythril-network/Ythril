@@ -17,6 +17,9 @@
  *   is dropped, then the next, until the estimate fits.
  * - **Measure after loading.** The snapshot's own measured size replaces the estimate; a snapshot whose measured size passes the per-space
  *   limit is refused as `space-limit-measured` and not kept, and the snapshots held are held to the total at their measured sizes.
+ * - **The overlay counts, and a fold is admitted too** (S13d). A snapshot's write overlay is held here beside it, and its estimated bytes
+ *   count with the snapshot's. A fold of the two (`fold.ts`) is admitted at its estimate before it builds anything, held to both limits
+ *   as a load is, the snapshot and overlay it replaces counted out; one load or fold per space runs at a time.
  *
  * ## The byte cost of a row
  *
@@ -34,6 +37,8 @@
 import { getConfig } from '../../config/loader.js';
 import { sparqlLimits } from '../../config/sparql-limits.js';
 import { loadStarSnapshot, type SnapshotLoadOptions, type StarSnapshot } from './snapshot.js';
+import { StarOverlay } from './overlay.js';
+import { foldSnapshot, FoldAbandoned, type FoldRun } from './fold.js';
 
 /** The estimated bytes one row of `rdf_quads` costs in a snapshot. */
 export const BYTES_PER_ROW = 48;
@@ -70,8 +75,11 @@ export function configuredSnapshotLimits(): SnapshotLimits {
 export class SnapshotCache {
   /** Insertion order is read order: a read moves its snapshot to the end. */
   private readonly held = new Map<string, StarSnapshot>();
+  /** S13d: the write overlay held beside a snapshot (`overlay.ts`), by space; only one over the snapshot held. */
+  private readonly overlays = new Map<string, StarOverlay>();
+  /** The load or fold running, by space: at most one of either. */
   private readonly loading = new Map<string, Promise<StarSnapshot>>();
-  /** Bytes admitted for loads still running, by space. */
+  /** Bytes admitted for loads and folds still running, by space. */
   private readonly reserved = new Map<string, number>();
 
   constructor(private readonly limits: () => SnapshotLimits = configuredSnapshotLimits) {}
@@ -83,20 +91,68 @@ export class SnapshotCache {
     return snap;
   }
 
-  /** Drop the snapshot of `spaceId`, if one is held. */
-  drop(spaceId: string): void { this.held.delete(spaceId); }
+  /** Drop the snapshot of `spaceId` and its overlay, if one is held. */
+  drop(spaceId: string): void { this.held.delete(spaceId); this.overlays.delete(spaceId); }
 
-  /** The load of `spaceId` running now, or `undefined` (S2: the star path starts at most one, and a spec waits on it). */
+  /** S13d: hold `overlay` beside the snapshot it was made over, which must be the one held for `spaceId`; it replaces the one held before. */
+  holdOverlay(spaceId: string, overlay: StarOverlay): void {
+    if (this.held.get(spaceId) !== overlay.base) throw new Error(`the overlay of space '${spaceId}' is over a snapshot the cache does not hold`);
+    this.overlays.set(spaceId, overlay);
+  }
+
+  /** S13d: the overlay held beside `spaceId`'s snapshot, or `undefined`. */
+  overlayOf(spaceId: string): StarOverlay | undefined { return this.overlays.get(spaceId); }
+
+  /** The load or fold of `spaceId` running now, or `undefined` (S2: the star path starts at most one, and a spec waits on it). */
   loadingOf(spaceId: string): Promise<StarSnapshot> | undefined { return this.loading.get(spaceId); }
 
   /** The spaces whose snapshots are held, least recently read first. */
   spaces(): IterableIterator<string> { return this.held.keys(); }
 
-  /** The measured bytes of every snapshot held. */
+  /** The measured bytes of every snapshot held, and the estimated bytes of the overlay held beside each (S13d). */
   residentBytes(): number {
     let n = 0;
-    for (const snap of this.held.values()) n += snap.bytes;
+    for (const [space, snap] of this.held) n += snap.bytes + (this.overlays.get(space)?.bytes ?? 0);
     return n;
+  }
+
+  /** The bytes `spaceId`'s snapshot and overlay hold. */
+  private bytesOf(spaceId: string): number { return (this.held.get(spaceId)?.bytes ?? 0) + (this.overlays.get(spaceId)?.bytes ?? 0); }
+
+  /**
+   * S13d: fold the overlay held beside `spaceId`'s snapshot into a new snapshot (`fold.ts`), unless a load or fold of it runs (that one is
+   * answered). Admitted against both limits before anything is built, the snapshot and overlay it replaces counted out and any other
+   * space's snapshot giving way as for a load; swapped in by one assignment with a new overlay that takes the applies heard meanwhile.
+   * `opts.betweenSteps`: for the specs.
+   */
+  fold(spaceId: string, opts: Pick<FoldRun, 'betweenSteps'> = {}): Promise<StarSnapshot> {
+    const running = this.loading.get(spaceId);
+    if (running) return running;
+    const base = this.held.get(spaceId);
+    const overlay = this.overlays.get(spaceId);
+    if (base === undefined || overlay?.base !== base) return Promise.reject(new FoldAbandoned(spaceId, 'no snapshot is held with an overlay'));
+    const p = foldSnapshot(overlay, {
+      ...opts,
+      admit: (bytes) => {
+        const { spaceBytes, totalBytes } = this.limits();
+        if (bytes > spaceBytes) throw new SnapshotRefused(spaceId, 'space-limit', bytes, spaceBytes);
+        if (bytes > totalBytes) throw new SnapshotRefused(spaceId, 'total-limit', bytes, totalBytes);
+        const others = (): number => this.residentBytes() - this.bytesOf(spaceId) + this.reservedBytes();
+        this.evictUntil(totalBytes - bytes - this.reservedBytes() + this.bytesOf(spaceId), spaceId);
+        if (others() + bytes > totalBytes) throw new SnapshotRefused(spaceId, 'total-limit', others() + bytes, totalBytes);
+        this.reserved.set(spaceId, bytes);
+      },
+      swap: (snapshot) => {
+        const { spaceBytes } = this.limits();
+        if (snapshot.bytes > spaceBytes) throw new SnapshotRefused(spaceId, 'space-limit-measured', snapshot.bytes, spaceBytes);
+        if (this.held.get(spaceId) !== base || this.overlays.get(spaceId) !== overlay) throw new FoldAbandoned(spaceId, 'its snapshot was dropped or replaced');
+        // One assignment each: a read finds the old snapshot and overlay or the new ones, never one of each.
+        this.held.set(spaceId, snapshot);
+        this.overlays.set(spaceId, new StarOverlay(snapshot));
+      },
+    }).finally(() => { this.loading.delete(spaceId); this.reserved.delete(spaceId); });
+    this.loading.set(spaceId, p);
+    return p;
   }
 
   private reservedBytes(): number {
@@ -122,7 +178,7 @@ export class SnapshotCache {
     const { spaceBytes, totalBytes } = this.limits();
     this.reserved.delete(spaceId);
     if (snap.bytes > spaceBytes) throw new SnapshotRefused(spaceId, 'space-limit-measured', snap.bytes, spaceBytes);
-    this.held.delete(spaceId);
+    this.drop(spaceId);
     this.evictUntil(totalBytes - snap.bytes);
     this.held.set(spaceId, snap);
     return snap;
@@ -134,7 +190,7 @@ export class SnapshotCache {
     if (estimate > spaceBytes) throw new SnapshotRefused(spaceId, 'space-limit', estimate, spaceBytes);
     if (estimate > totalBytes) throw new SnapshotRefused(spaceId, 'total-limit', estimate, totalBytes);
     // The space's own older snapshot is replaced by this one.
-    this.held.delete(spaceId);
+    this.drop(spaceId);
     this.evictUntil(totalBytes - estimate - this.reservedBytes());
     this.reserved.set(spaceId, estimate);
   }
@@ -151,11 +207,11 @@ export class SnapshotCache {
     this.reserved.set(spaceId, estimate);
   }
 
-  /** Drop the least recently read snapshots until what is held is at most `bytes`. */
-  private evictUntil(bytes: number): void {
+  /** Drop the least recently read snapshots (and their overlays), `keep`'s never, until what is held is at most `bytes`. */
+  private evictUntil(bytes: number, keep?: string): void {
     for (const [space] of this.held) {
       if (this.residentBytes() <= bytes) return;
-      this.held.delete(space);
+      if (space !== keep) this.drop(space);
     }
   }
 }

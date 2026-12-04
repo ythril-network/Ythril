@@ -52,6 +52,10 @@
  * typed products, feature edges deleted), then the refusal case and the Q1 and Q5 draws run again from that load and its overlay. On
  * 5d355e083 it fails at `no snapshot loaded while writes landed answered: held none, 1167 writes, star false`.
  *
+ * S13d (design e10 through the door): over 8 192 statements written (new products tied on the ORDER BY label, numbers and labels changed,
+ * feature edges deleted) fold the snapshot; the refusal case, the edge cases and the Q1 and Q5 draws then run again from the folded
+ * snapshot and its overlay. On 7886be650 it fails at `the engine counts the folds it ran (starFolds)`.
+ *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/the-star-path-never-changes-an-answer-through-the-door-db.test.js
  */
@@ -661,5 +665,54 @@ describe('the star path never changes an answer through the door', { skip }, () 
     } finally { overlay = null; }
     const { heldStarSnapshot } = await starEngine();
     assert.equal(heldStarSnapshot(S) === got.snapshot, true, 'no load ran while the cases were answered again');
+  });
+
+  it('S13d: after writes that fold the snapshot, the refusals, the edge cases and the BSBM draws answer alike from the folded snapshot and its overlay', async () => {
+    const { waitForValue } = await import('../_shared/wait-for.mjs');
+    const { heldStarSnapshot, starSnapshotLoading, starFolds } = await starEngine();
+    assert.equal(typeof starFolds, 'function', 'the engine counts the folds it ran (starFolds)');
+    const i = sp.iri;
+    const num1 = `I${i.num1}`;
+    const LABEL = `I${RDFS_LABEL}`;
+    setStarPath(sp.d, 'on');
+    const base = await untilSnapshotCurrent(sp.d, S, ask);
+    const folds = starFolds();
+    const values = [];
+    for (let n = 0; n < 10; n++) values.push((await recordStatements(sp.d, S, 'entity', `prod-${40 + n}`)).find(st => st[1] === num1)[2]);
+    const labels = [];
+    for (let n = 0; n < 10; n++) labels.push((await recordStatements(sp.d, S, 'entity', `prod-${60 + n}`)).find(st => st[1] === LABEL)[2]);
+    // Over 8 192 statements in applies of 100 new products: a type, a number the space holds, a label another product holds (a tie under
+    // the ORDER BY the rank walk reads) and four new labels; then numbers and labels of base products changed, and feature edges deleted.
+    const product = (n) => `I${sp.at('prod-0').replace(/prod-0$/, `q961-s13d-${n}`)}`;
+    for (let a = 0; a < 14; a++) {
+      await applyRecords(sp.d, S, Array.from({ length: 100 }, (_, x) => {
+        const n = a * 100 + x;
+        const s = product(n);
+        return { kind: 'entity', id: `q961-s13d-${n}`, statements: [[s, `I${i.productType}`, `I${i.types[n % 3]}`], [s, num1, values[n % 10]], [s, LABEL, labels[n % 10]],
+          ...[0, 1, 2, 3].map(j => [s, LABEL, `L${JSON.stringify([`q961 s13d product ${n} ${j}`, '', ''])}`])] };
+      }));
+    }
+    for (let n = 0; n < 6; n++) {
+      await rewriteRecord(sp.d, S, 'entity', `prod-${70 + n}`, sts => sts.map(st => (st[1] === num1 ? [st[0], st[1], values[(n + 3) % 10]] : st[1] === LABEL && st[0] === `I${sp.at(`prod-${70 + n}`)}` ? [st[0], st[1], labels[n]] : st)));
+    }
+    const edges = (await sp.d.col(`${S}_rdf_records`).find({ _id: /^edge:pf-/ }, { projection: { _id: 1 } }).skip(40).limit(5).toArray()).map(e => e._id.slice('edge:'.length));
+    for (const edge of edges) await applyRecords(sp.d, S, [{ kind: 'edge', id: edge, statements: [] }]);
+    let seen = 'nothing held';
+    const folded = await waitForValue(async () => {
+      await ask();
+      const held = heldStarSnapshot(S);
+      seen = held === undefined ? 'none' : `at ${held.seq}, folded from ${String(held.foldedFrom)}, ${starFolds() - folds} folds`;
+      return starSnapshotLoading(S) === undefined && held !== undefined && held !== base && typeof held.foldedFrom === 'number' ? held : undefined;
+    }, 60_000, 50, () => `no fold swapped a snapshot in: held ${seen}`);
+    assert.ok(starFolds() > folds, 'the engine ran a fold');
+    // One write after the fold, so the index stands past the folded snapshot's counter as `current` asks.
+    await rewriteRecord(sp.d, S, 'entity', 'prod-77', sts => sts.map(st => (st[1] === num1 ? [st[0], st[1], values[9]] : st)));
+    overlay = { base: folded };
+    try {
+      for (const [name, fn] of cases.filter(([n]) => n.startsWith('a row cap') || n.startsWith('the edge cases') || n.startsWith('Q1:') || n.startsWith('Q5:'))) {
+        try { await fn(); } catch (e) { e.message = `after the S13d fold, ${name}: ${e.message}`; throw e; }
+      }
+    } finally { overlay = null; }
+    assert.equal(heldStarSnapshot(S) === folded, true, 'no load or fold ran while the cases were answered again');
   });
 });
