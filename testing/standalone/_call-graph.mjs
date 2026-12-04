@@ -611,9 +611,26 @@ export function indexSources(rawSources, { functionFloor = 500, label = 'the giv
    * `writers.bulk(…)`), and the default it falls back to is a top-level object in the same file. Same file
    * only: widening it to the tree would make every `.get(` reach every object with a `get`.
    */
-  const sameFileMethods = (file, prop) => [...objects.values()]
-    .filter(o => o.file === file && bodies.has(`${file}:${o.name}.${prop}`))
+  const sameFileMethods = (file, prop) => objectsIn(file)
+    .filter(o => bodies.has(`${file}:${o.name}.${prop}`))
     .map(o => `${file}:${o.name}.${prop}`);
+
+  /**
+   * The top-level objects of `file`, in index order. Grouped once, and again only when the object set changes size: `sameFileMethods` is
+   * asked once per unresolved member call of every body a walk visits, and filtering every object of the tree each time was a seventh
+   * of the time a door walk took (b276).
+   */
+  let grouped = { size: -1, byFile: new Map() };
+  const objectsIn = file => {
+    if (grouped.size !== objects.size) {
+      grouped = { size: objects.size, byFile: new Map() };
+      for (const o of objects.values()) {
+        if (!grouped.byFile.has(o.file)) grouped.byFile.set(o.file, []);
+        grouped.byFile.get(o.file).push(o);
+      }
+    }
+    return grouped.byFile.get(file) ?? [];
+  };
 
   return { files, bodies, imports, namespaces, objects, sources, resolve, resolveMember, sameFileMethods };
 }
@@ -659,21 +676,24 @@ export function walkFrom(index, roots, { closures = false, edges } = {}) {
     parent.set(next, from);
     queue.push(next);
   };
-  while (queue.length > 0) {
-    const key = queue.shift();
+  // A head index, not `shift()`: the queue holds thousands of keys and a shift moves them all. The order is the same.
+  for (let head = 0; head < queue.length; head++) {
+    const key = queue[head];
     if (seen.has(key)) continue;
     seen.add(key);
     const entry = index.bodies.get(key);
-    for (const name of callsIn(entry.body, { closures })) visit(key, index.resolve(entry.file, name));
+    const scans = scansOf(entry);
+    const { calls, members } = closures ? scans.closures : scans.plain;
+    for (const name of calls) visit(key, index.resolve(entry.file, name));
     if (edges) for (const next of edges(entry)) visit(key, next);
-    for (const [obj, prop] of memberCallsIn(entry.body, { closures })) {
+    for (const [obj, prop] of members) {
       const member = index.resolveMember(entry.file, obj, prop);
       visit(key, member);
       if (!member && closures) for (const m of index.sameFileMethods(entry.file, prop)) visit(key, m);
     }
     if (!closures) continue;
     // What a request CAUSES includes what it hands on: a named function, or an object of them.
-    for (const name of referencesIn(entry.body)) {
+    for (const name of scans.references) {
       visit(key, index.resolve(entry.file, name));
       const imported = index.imports.get(entry.file)?.get(name);
       const obj = imported ? index.objects.get(`${imported.file}:${imported.exported}`) : index.objects.get(`${entry.file}:${name}`);
@@ -681,6 +701,32 @@ export function walkFrom(index, roots, { closures = false, edges } = {}) {
     }
   }
   return { seen, parent };
+}
+
+const SCANS = new WeakMap();
+
+/**
+ * What a walk reads of one body: the names it calls, the member calls it makes and the names it hands on, in the two modes a walk
+ * asks (`plain` cuts nested closures, `closures` keeps them). Each is a function of the body's text alone, so it is scanned once per
+ * body and not once per walk: a door walk visits thousands of bodies, a gate walks every door, and the doors share most of them
+ * (the scans were 12 of the 25 s that `every-properties-writer-validates-companions` spent in its walks, b276). Kept per entry object
+ * and checked against its body text, so an entry replaced by a copy with another body is scanned afresh; the lookup of what a name
+ * resolves to is NOT kept, because it depends on the index and a caller adds synthetic bodies to it.
+ */
+function scansOf(entry) {
+  let s = SCANS.get(entry);
+  if (!s || s.body !== entry.body) {
+    // Each scan on its first ask: a boot walk never reads the closure modes and a plain walk never reads the references.
+    const mode = closures => ({ calls: [...callsIn(entry.body, { closures })], members: memberCallsIn(entry.body, { closures }) });
+    s = {
+      body: entry.body,
+      get plain() { return (this._plain ??= mode(false)); },
+      get closures() { return (this._closures ??= mode(true)); },
+      get references() { return (this._references ??= [...referencesIn(entry.body)]); },
+    };
+    SCANS.set(entry, s);
+  }
+  return s;
 }
 
 /**
