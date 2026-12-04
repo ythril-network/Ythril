@@ -17,9 +17,9 @@
  *
  * ## Why a boot step may do this
  *
- * Tokens are local config and never replicate, so no peer writes the old shape back. The cleanup runs from `loadConfig` (boot only,
- * never `reloadConfig`, whose file may omit a space the reload then keeps), changes only ids no space in config carries, and writes
- * only when it changed a token. It is idempotent: a second boot finds nothing and writes nothing.
+ * Tokens are local config and never replicate, so no peer writes the old shape back. The cleanup runs at boot beside the other token
+ * migrations (server/src/index.ts; never on a reload, whose file may omit a space the reload then keeps), changes only ids no space in
+ * config carries, and writes only when it changed a token. It is idempotent: a second boot finds nothing and writes nothing.
  */
 import type { Config, TokenRecord } from './types.js';
 import { log } from '../util/log.js';
@@ -82,5 +82,15 @@ export function stripDanglingTokenSpaces(config: Pick<Config, 'spaces' | 'tokens
     log.info(`Removed the ids of spaces that no longer exist from ${changed.length} token(s): ${changed.join(', ')}. `
       + 'A space created later under such an id is no longer reached by those tokens.');
   }
+  return changed;
+}
+
+/**
+ * The boot step (server/src/index.ts, after `loadConfig`, never on a reload): strip, and call `save` only when a token changed, so a
+ * boot with nothing dangling writes nothing. The write guard is here rather than at the call so no caller can save unconditionally.
+ */
+export function stripDanglingTokenSpacesOnBoot<C extends Pick<Config, 'spaces' | 'tokens'>>(config: C, save: (config: C) => void): string[] {
+  const changed = stripDanglingTokenSpaces(config);
+  if (changed.length > 0) save(config);
   return changed;
 }
