@@ -242,6 +242,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Translations:** German and Polish now use one word for a label, a tag and storage. German says "Label" instead of "Etikett", "Tags" instead of "Schlagworte" and "Speicher" instead of "Lagerung". Polish says "tag" instead of "etykietka" and "Pamięć" instead of "Składowanie" or "Magazyn". Every Polish Refresh button says "Odśwież", no longer the infinitive "Odświeżać".
 - **About:** the Components card checks the contradiction judge (NLI) by asking its endpoint for its models, cached 10 s and bounded at 3 s, instead of showing a configured judge as unknown, and amber, for ever; a judge with a URL but no model now reads as not configured.
 - **Writes:** when the database fails part-way through a large write that the server sends in parts, the failure it records now says which parts had already landed, instead of reading as if nothing had; the answer a caller gets is unchanged.
 - **Webhooks:** a delivery whose DNS lookup never answers fails at its 10 s timeout and is retried, no longer holding every queued retry behind it. Peer, OIDC and model requests also end at their own timeout when DNS hangs.
