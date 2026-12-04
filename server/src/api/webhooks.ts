@@ -80,10 +80,16 @@ function parsedWithKnownIds<S extends z.ZodType<IdLists>>(
   res: Response, schema: S, body: unknown, held?: Pick<WebhookSubscription, 'spaces' | 'networks'>,
 ): z.output<S> | null {
   const parsed = schema.safeParse(body);
-  const unknown = parsed.success ? unknownIdIssues(parsed.data, held) : [];
-  if (parsed.success && unknown.length === 0) return parsed.data;
-  res.status(400).json(refusalOfParse(parsed.success ? { issues: unknown } : parsed.error));
+  const refusal = parsed.success ? refusalOfUnknownIds(parsed.data, held) : refusalOfParse(parsed.error);
+  if (parsed.success && refusal === null) return parsed.data;
+  res.status(400).json(refusal);
   return null;
+}
+
+/** `refusalOfParse`'s body for the ids of `body` this instance does not know and `held` does not hold, or null when there are none. */
+function refusalOfUnknownIds(body: IdLists, held?: Pick<WebhookSubscription, 'spaces' | 'networks'>): ReturnType<typeof refusalOfParse> | null {
+  const issues = unknownIdIssues(body, held);
+  return issues.length === 0 ? null : refusalOfParse({ issues });
 }
 
 function unknownIdIssues(body: IdLists, held?: Pick<WebhookSubscription, 'spaces' | 'networks'>): UnknownIdIssue[] {
