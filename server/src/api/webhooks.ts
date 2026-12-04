@@ -24,7 +24,9 @@ import { deliverToWebhook, testPingPayload } from '../webhooks/dispatcher.js';
 import { ALL_WEBHOOK_EVENTS } from '../webhooks/types.js';
 import type { WebhookEventType } from '../webhooks/types.js';
 import { WEBHOOK_EVENT_CATALOGUE, WEBHOOK_EVENT_GROUPS } from '../webhooks/event-catalogue.js';
-import { log, refusalOfParse } from '../util/log.js';
+import type { WebhookSubscription } from '../webhooks/types.js';
+import { getConfig } from '../config/loader.js';
+import { log, peerText, refusalOfParse } from '../util/log.js';
 import { MAX_SPACE_IDS } from '../util/request-bounds.js';
 import { parseLimit } from '../util/pagination.js';
 import { sendCaughtFailure } from './send-failure.js';
@@ -36,12 +38,16 @@ webhooksRouter.use(globalRateLimit, requireAdminMfa);
 
 // ── Validation schemas ──────────────────────────────────────────────────────
 
+/** Network ids one subscription names (Q-148). Each is looked up in this instance's networks before it is stored. */
+const MAX_NETWORK_IDS = 1_000;
+
 export const CreateBody = z.object({
   url: z.string().url()
     .refine(u => u.startsWith('https://'), { message: 'Webhook URL must use HTTPS' })
     .refine(u => isSsrfSafeUrl(u), { message: 'Webhook URL must not target private or reserved IP ranges' }),
   secret: z.string().min(8, 'Secret must be at least 8 characters'),
   spaces: z.array(z.string().min(1)).max(MAX_SPACE_IDS).optional(),
+  networks: z.array(z.string().min(1)).max(MAX_NETWORK_IDS).optional(),
   events: z.array(z.string().refine(e => ALL_WEBHOOK_EVENTS.has(e), { message: 'Invalid event type' })).max(ALL_WEBHOOK_EVENTS.size).optional(),
   enabled: z.boolean().optional(),
 });
@@ -53,9 +59,36 @@ export const UpdateBody = z.object({
     .optional(),
   secret: z.string().min(8, 'Secret must be at least 8 characters').optional(),
   spaces: z.array(z.string().min(1)).max(MAX_SPACE_IDS).optional(),
+  networks: z.array(z.string().min(1)).max(MAX_NETWORK_IDS).optional(),
   events: z.array(z.string().refine(e => ALL_WEBHOOK_EVENTS.has(e), { message: 'Invalid event type' })).max(ALL_WEBHOOK_EVENTS.size).optional(),
   enabled: z.boolean().optional(),
 });
+
+/** The parse issue of one id the instance does not know, shaped as zod's so the refusal is `refusalOfParse`'s one body. */
+interface UnknownIdIssue { code: 'custom'; path: (string | number)[]; message: string }
+
+/**
+ * The ids a body names that this instance does not know and the subscription does not already hold (Q-148, design question 8). An
+ * unknown space id and an unknown network id are refused alike, each issue naming its field, index and id. An id the subscription
+ * already holds is kept: a network this instance has left stays stored (its own-leave event still names it), and an edit that resends
+ * the stored list is not refused for it.
+ */
+function unknownIdIssues(
+  body: { spaces?: string[] | undefined; networks?: string[] | undefined },
+  held?: Pick<WebhookSubscription, 'spaces' | 'networks'>,
+): UnknownIdIssue[] {
+  const config = getConfig();
+  const known = { spaces: new Set(config.spaces.map(s => s.id)), networks: new Set(config.networks.map(n => n.id)) };
+  const noun = { spaces: 'space', networks: 'network' } as const;
+  const issues: UnknownIdIssue[] = [];
+  for (const field of ['spaces', 'networks'] as const) {
+    (body[field] ?? []).forEach((id, i) => {
+      if (known[field].has(id) || (held?.[field] ?? []).includes(id)) return;
+      issues.push({ code: 'custom', path: [field, i], message: `${peerText(id)} is not a ${noun[field]} this instance knows` });
+    });
+  }
+  return issues;
+}
 
 // ── GET /api/admin/webhooks — list all subscriptions ────────────────────────
 
@@ -100,10 +133,16 @@ webhooksRouter.post('/', async (req, res) => {
   }
 
   try {
+    const unknown = unknownIdIssues(parsed.data);
+    if (unknown.length > 0) {
+      res.status(400).json(refusalOfParse({ issues: unknown }));
+      return;
+    }
     const { subscription, id } = await createWebhook({
       url: parsed.data.url,
       secret: parsed.data.secret,
       spaces: parsed.data.spaces,
+      networks: parsed.data.networks,
       events: parsed.data.events as WebhookEventType[] | undefined,
       enabled: parsed.data.enabled,
     });
@@ -123,10 +162,21 @@ webhooksRouter.patch('/:id', async (req, res) => {
   }
 
   try {
+    const held = await getWebhook(req.params['id'] as string);
+    if (!held) {
+      res.status(404).json({ error: 'Webhook not found' });
+      return;
+    }
+    const unknown = unknownIdIssues(parsed.data, held);
+    if (unknown.length > 0) {
+      res.status(400).json(refusalOfParse({ issues: unknown }));
+      return;
+    }
     const updated = await updateWebhook(req.params['id'] as string, {
       url: parsed.data.url,
       secret: parsed.data.secret,
       spaces: parsed.data.spaces,
+      networks: parsed.data.networks,
       events: parsed.data.events as WebhookEventType[] | undefined,
       enabled: parsed.data.enabled,
     });

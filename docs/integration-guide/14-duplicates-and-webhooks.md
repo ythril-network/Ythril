@@ -468,6 +468,8 @@ Base path: `/api/admin/webhooks` — **requires an admin token on all endpoints*
 
 Webhooks allow external systems to receive real-time HTTP POST notifications when write events occur on Ythril spaces. This replaces the need to poll for changes.
 
+Webhooks have no MCP tool: subscriptions are managed through this API and **Settings → Webhooks** only.
+
 > **Delivery & SSRF:** target URLs must be `https://` and are SSRF-validated at creation. At delivery the target is re-resolved, the connection is **pinned to the validated IP** (so a DNS rebind cannot redirect it to an internal host), and redirects are followed manually with each hop re-validated. The redirect-follow cap defaults to 3 and is configurable via `webhookMaxRedirects` in `config.json` (or the `WEBHOOK_MAX_REDIRECTS` env var), clamped to `[0, 20]`.
 
 ### Event Types
@@ -556,9 +558,14 @@ Content-Type: application/json
 |-------|----------|-------------|
 | `url` | ✅ | HTTPS endpoint to receive POST requests |
 | `secret` | ✅ | Shared secret for HMAC-SHA256 signature (min 8 chars) |
-| `spaces` | — | Space ID filter; omit or empty = all spaces. A personal view id is not a space and names none. A subscription that named only ids the 6.0 upgrade retired is disabled, never emptied ([Upgrading](02b-upgrading.md)). A subscription that names spaces receives no network event (`sync.cycle.*`, `network.member.*`, `vote.round.*`), which is about no space |
+| `spaces` | — | Space ID filter; omit or empty = all spaces. A personal view id is not a space and names none. A subscription that named only ids the 6.0 upgrade retired is disabled, never emptied ([Upgrading](02b-upgrading.md)). It governs only events about a space: a subscription that names spaces still receives every network event (`sync.cycle.*`, `network.member.*`, `vote.round.*`) unless `networks` narrows them |
+| `networks` | — | Network ID filter; omit or empty = all networks. It governs only events about a network. An event about both (`change_note.received`, and `sync.file_conflict.created`, which matches if any of its networks is named) must pass both filters; an event about neither (`test.ping`) passes. The id of a network this instance has since left stays stored and reads back |
 | `events` | — | Event type filter; omit or empty = all events, the network events and `sync.cycle.completed` included |
 | `enabled` | — | Default `true`; set `false` to pause without deleting |
+
+An id in `spaces` or `networks` that this instance does not know is refused `400` with the usual `{ error, issues }` body, each issue's
+`path` naming the field and index (`["networks", "1"]`), on create and on update; nothing is stored. On update an id the subscription
+already holds is accepted.
 
 **Response** `201`:
 
@@ -567,6 +574,7 @@ Content-Type: application/json
   "id": "550e8400-e29b-41d4-a716-446655440000",
   "url": "https://n8n.example.com/webhook/ythril-events",
   "spaces": ["dev-lessons", "dev-infrastructure"],
+  "networks": [],
   "events": ["fact.created", "entity.created"],
   "enabled": true,
   "status": "active",
@@ -594,6 +602,7 @@ Authorization: Bearer <admin-token>
       "id": "...",
       "url": "https://...",
       "spaces": [],
+      "networks": [],
       "events": [],
       "enabled": true,
       "status": "active",
@@ -605,6 +614,7 @@ Authorization: Bearer <admin-token>
       "id": "...",
       "url": "https://...",
       "spaces": [],
+      "networks": [],
       "events": [],
       "enabled": true,
       "status": "failing",
@@ -654,7 +664,7 @@ Content-Type: application/json
 }
 ```
 
-All fields are optional. Only provided fields are updated.
+All fields are optional. Only provided fields are updated; `spaces` and `networks`, when given, replace the stored list.
 
 ### Delete Subscription
 

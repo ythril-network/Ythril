@@ -79,7 +79,9 @@ let _cacheLoadedAt = 0;
 async function ensureCache(): Promise<WebhookSubscription[]> {
   if (_cache && Date.now() - _cacheLoadedAt < CACHE_TTL_MS) return _cache;
   const loadedAt = Date.now();
-  _cache = (await col<WebhookSubscription>(COLLECTION).find({}).toArray()) as WebhookSubscription[];
+  // A row stored before Q-148 has no `networks`: it is read as the empty list (every network), so no reader meets an absent filter.
+  _cache = ((await col<WebhookSubscription>(COLLECTION).find({}).toArray()) as WebhookSubscription[])
+    .map(s => (Array.isArray(s.networks) ? s : { ...s, networks: [] }));
   _cacheLoadedAt = loadedAt;
   return _cache;
 }
@@ -142,26 +144,39 @@ export function acceptsDeliveries(sub: Pick<WebhookSubscription, 'enabled' | 'st
 }
 
 /**
- * Returns all enabled, non-failing subscriptions that match a given event+space. An event about no space (a network event, Q-147) matches
- * only a subscription that names no spaces, until the network filter of Q-148 says which subscriptions it reaches.
+ * Does `sub`'s filter take this event (Q-148, design question 6)? Each filter governs only the events that carry what it filters on:
+ * `spaces` an event about a space, `networks` an event about a network (any of them, for a file conflict that names several). An event
+ * about both must pass both; one about neither (`test.ping`) passes. An empty list means all. So a space-only subscription receives every
+ * network event, and a network-only one every record event: neither filter narrows the events of the other's dimension.
  */
+export function filterTakes(
+  sub: Pick<WebhookSubscription, 'spaces' | 'networks' | 'events'>,
+  event: WebhookEventType,
+  spaceId: string | undefined,
+  networkIds: readonly string[],
+): boolean {
+  if (sub.events.length > 0 && !sub.events.includes(event)) return false;
+  if (spaceId !== undefined && sub.spaces.length > 0 && !sub.spaces.includes(spaceId)) return false;
+  const networks = sub.networks ?? [];
+  if (networkIds.length > 0 && networks.length > 0 && !networkIds.some(n => networks.includes(n))) return false;
+  return true;
+}
+
+/** Every enabled, non-failing subscription whose filter takes this event ({@link filterTakes}). */
 export async function getMatchingWebhooks(
   event: WebhookEventType,
   spaceId: string | undefined,
+  networkIds: readonly string[] = [],
 ): Promise<WebhookSubscription[]> {
   const subs = await ensureCache();
-  return subs.filter(s => {
-    if (!acceptsDeliveries(s)) return false;
-    if (s.spaces.length > 0 && (spaceId === undefined || !s.spaces.includes(spaceId))) return false;
-    if (s.events.length > 0 && !s.events.includes(event)) return false;
-    return true;
-  });
+  return subs.filter(s => acceptsDeliveries(s) && filterTakes(s, event, spaceId, networkIds));
 }
 
 export interface CreateWebhookInput {
   url: string;
   secret: string;
   spaces?: string[];
+  networks?: string[];
   events?: WebhookEventType[];
   enabled?: boolean;
 }
@@ -175,6 +190,7 @@ export async function createWebhook(input: CreateWebhookInput): Promise<{ subscr
     url: input.url,
     secret: encryptSecret(input.secret),
     spaces: input.spaces ?? [],
+    networks: input.networks ?? [],
     events: input.events ?? [],
     enabled: input.enabled ?? true,
     createdAt: now,
@@ -195,6 +211,7 @@ export interface UpdateWebhookInput {
   url?: string;
   secret?: string;
   spaces?: string[];
+  networks?: string[];
   events?: WebhookEventType[];
   enabled?: boolean;
 }
@@ -212,6 +229,7 @@ export function webhookUpdateWrite(input: UpdateWebhookInput): UpdateFilter<Webh
   if (input.url !== undefined) $set['url'] = input.url;
   if (input.secret !== undefined) $set['secret'] = encryptSecret(input.secret);
   if (input.spaces !== undefined) $set['spaces'] = input.spaces;
+  if (input.networks !== undefined) $set['networks'] = input.networks;
   if (input.events !== undefined) $set['events'] = input.events;
   if (input.enabled === undefined) return { $set } as UpdateFilter<WebhookSubscription>;
   $set['enabled'] = input.enabled;

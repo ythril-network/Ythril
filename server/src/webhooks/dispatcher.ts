@@ -632,9 +632,10 @@ async function _emitAsync(opts: QueuedEmit, at: string): Promise<void> {
   const { event, spaceId, network, networks, entry, tokenId, tokenLabel } = opts;
   // First, before any lookup: an id the catalogue does not hold is refused here (the queue's reporter says it), never sent bare.
   const fields = catalogueFields(event);
-  emitObserver?.({ event, spaceId, networkIds: [...new Set([...(network ? [network.id] : []), ...(networks ?? []).map(n => n.id)])] });
+  const networkIds = [...new Set([...(network ? [network.id] : []), ...(networks ?? []).map(n => n.id)])];
+  emitObserver?.({ event, spaceId, networkIds });
 
-  const subs = await getMatchingWebhooks(event, spaceId);
+  const subs = await getMatchingWebhooks(event, spaceId, networkIds);
   if (subs.length === 0) return;
 
   const spaceName = spaceId === undefined ? undefined : (getConfig().spaces.find(s => s.id === spaceId)?.label ?? spaceId);

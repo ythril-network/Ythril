@@ -24,8 +24,14 @@ export interface WebhookSubscription {
    * outbound payloads — never returned in GET responses after creation.
    */
   secret: string;
-  /** Space ID filter; empty array = all spaces. */
+  /** Space ID filter; empty array = all spaces. Governs only an event that is about a space (Q-148). */
   spaces: string[];
+  /**
+   * Network ID filter (Q-148); empty array = all networks. Governs only an event that is about a network; an event about both must pass
+   * both filters. A row stored before the field existed is read as `[]` (`ensureCache` in `store.ts`). An id of a network this instance
+   * has left stays: the own-leave event still names it.
+   */
+  networks: string[];
   /** Event type filter; empty array = all events. */
   events: WebhookEventType[];
   enabled: boolean;

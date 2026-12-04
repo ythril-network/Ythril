@@ -813,7 +813,10 @@ All endpoints must be HTTPS and are SSRF-checked (private/reserved addresses are
 - **Create:** `POST /api/admin/webhooks` with a JSON body of:
   - **`url`** — the HTTPS endpoint to notify.
   - **`secret`** — at least 8 characters; used to HMAC-sign each payload so your endpoint can verify it came from Ythril.
-  - **`spaces`** — optional array of space IDs to restrict to (omit/empty = all spaces).
+  - **`spaces`** — optional array of space IDs to restrict to (omit/empty = all spaces). It limits only events about a space.
+  - **`networks`** — optional array of network IDs to restrict to (omit/empty = all networks). It limits only events about a network
+    (sync, member and vote events); an event about both a space and a network must pass both. An ID this instance does not know, space
+    or network, is refused; a network you have since left stays on the webhook.
   - **`events`** — optional array of event types to restrict to (omit/empty = all events).
 - **Delete:** `DELETE /api/admin/webhooks/:id`
 - **Update:** `PATCH /api/admin/webhooks/:id`
