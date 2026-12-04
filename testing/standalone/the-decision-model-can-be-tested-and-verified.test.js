@@ -87,7 +87,7 @@ describe('POST /api/admin/media-config/test-connection takes the decision target
     configure({ baseUrl: local.url, model: 'jev-latest' });
     assert.equal(typeof mediaConfig.testConnection, 'function', 'media-config exports no testConnection for the route to call');
     const r = await mediaConfig.testConnection('decision');
-    assert.equal(r.status, 200, `a loopback decision endpoint is probed, not refused: ${JSON.stringify(r.body)}`);
+    assert.equal(r.refused, undefined, `a loopback decision endpoint is probed, not refused: ${r.refused}`);
     assert.equal(r.body.external, false, 'a loopback endpoint is not external: inference reaches it with a plain fetch');
     assert.ok(seen.length > 0, 'the probe asked the stub nothing');
     assert.deepEqual(seen.filter(s => s.auth !== undefined), [], 'the key went to a host nobody acknowledged');
@@ -99,7 +99,7 @@ describe('POST /api/admin/media-config/test-connection takes the decision target
   it('after the host is acknowledged: the key is sent, and a 403 is the credential rejected', async () => {
     configure({ baseUrl: local.url, model: 'jev-latest', acknowledgedHost: host() });
     const r = await mediaConfig.testConnection('decision');
-    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.refused, undefined, r.refused);
     assert.ok(seen.some(s => s.auth === `Bearer ${FAKE_KEY}`), `the acknowledged probe did not present the key: ${JSON.stringify(seen)}`);
     assert.equal(r.body.verdict, 'auth-rejected');
     assert.notEqual(r.body.keyChecked, false);

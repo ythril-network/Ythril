@@ -19,10 +19,15 @@ export interface TestResult {
   verdict?: 'listed' | 'not-enumerable' | 'auth-rejected' | 'erroring' | 'unreachable';
   /** Whether the endpoint LISTED the model — not whether it serves it. See `classifyStage` on the server. */
   modelEnumerated?: boolean; detail?: string; latencyMs: number;
+  /**
+   * `false` when the probe went WITHOUT the key: the decision slot's key goes only to an acknowledged host (Q-62), so
+   * before that the answer says the host answers and nothing about the key.
+   */
+  keyChecked?: boolean;
 }
 
 /** Targets that can be verified with a real request. Fewer than `TestTarget`: each needs a payload. */
-export type VerifyTarget = 'vision' | 'stt' | 'embedding' | 'assist' | 'assist-fallback';
+export type VerifyTarget = 'vision' | 'stt' | 'embedding' | 'assist' | 'assist-fallback' | 'decision';
 
 /**
  * The result of one real request against a configured model.
@@ -39,7 +44,7 @@ export interface VerifyResult {
   detail?: string;
 }
 
-export type TestTarget = 'vision' | 'stt' | 'assist' | 'assist-fallback' | 'embedding' | 'rerank' | 'nli';
+export type TestTarget = 'vision' | 'stt' | 'assist' | 'assist-fallback' | 'embedding' | 'rerank' | 'nli' | 'decision';
 
 /** Text-embedding config (top-level `config.embedding`, surfaced on this page). Changing
  *  model/dimensions/similarity/prefixScheme re-indexes every vector — the save gates those behind a

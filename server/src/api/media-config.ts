@@ -11,12 +11,11 @@
 import { Router } from 'express';
 import { boundedJson } from '../util/bounded-read.js';
 import { z } from 'zod';
-import { getConfig, saveConfig, getMediaEmbeddingConfig, getSecrets, saveSecrets, getDocAssistApiKey, getDocAssistFallbackApiKey, getNliApiKey, getEmbeddingConfig, getEmbeddingApiKey, getRerankApiKey, getModelSlots } from '../config/loader.js';
+import { getConfig, saveConfig, getMediaEmbeddingConfig, getSecrets, saveSecrets, getDocAssistApiKey, getDocAssistFallbackApiKey, getEmbeddingConfig, getModelSlots } from '../config/loader.js';
 import { DOC_EXTRACTION_MODES_IN, IMAGE_LEVELS, AUDIO_LEVELS, VIDEO_LEVELS, TEXT_LEVELS, normalizeDocExtractionMode } from '../config/types.js';
 import type { MediaLevelCeilings } from '../config/types.js';
 import { requireAdmin, requireAdminMfa } from '../auth/middleware.js';
 import { claudeListRequest, type ChatWire } from '../util/model-chat.js';
-import { assistProbeTarget } from '../config/assist-backend.js';
 import { AssistApiPatch, AssistBudgetPatch, AssistFallbackPatch, refuseAssistFallback, assistFallbackKeyChange, mergeAssistExtras } from '../config/assist-model-patch.js';
 import { globalRateLimit } from '../rate-limit/middleware.js';
 import { isSsrfSafeUrl, ssrfSafeFetch } from '../util/ssrf.js';
@@ -47,6 +46,7 @@ function bounded(path: keyof typeof DUAL_DOOR_BOUNDS) {
 import { mergeEmbeddingPatch } from '../config/embedding-patch.js';
 import { egressConsented, refuseUnacknowledgedEgress } from '../config/egress-consent.js';
 import { DecisionModelPatchSchema, refuseDecisionModelPatch, applyDecisionModelPatch, decisionModelView } from '../config/decision-model.js';
+import { testConnectionTarget } from '../config/test-connection-target.js';
 import { sendCaughtFailure } from './send-failure.js';
 // Re-exported: its unit tests import it from here, where its two callers are.
 export { refuseUnacknowledgedEgress };
@@ -838,7 +838,7 @@ mediaConfigRouter.patch('/', requireAdminMfa, (req, res) => {
 // the media worker reaches them.
 
 export const TestConnectionSchema = z.object({
-  target: z.enum(['vision', 'stt', 'assist', 'embedding', 'nli', 'rerank']),
+  target: z.enum(['vision', 'stt', 'assist', 'embedding', 'nli', 'rerank', 'decision']),
   // `F-33`: on the assist target, test its fallback instead of the primary.
   fallback: z.boolean().optional(),
 }).strict();
@@ -850,55 +850,61 @@ mediaConfigRouter.post('/test-connection', requireAdminMfa, async (req, res) => 
     res.status(400).json({ error: 'Invalid request body', details: refusalOfParse(parsed.error).issues });
     return;
   }
-  const cfg = getMediaEmbeddingConfig();
-  const target = parsed.data.target;
-
-  let baseUrl: string | undefined;
-  let model: string | undefined;
-  let apiKey: string | undefined;
-  let external: boolean;
-  let wire: ChatWire | undefined;
-  if (target === 'vision') {
-    baseUrl = cfg.vision?.baseUrl; model = cfg.vision?.model; apiKey = cfg.vision?.apiKey;
-    external = cfg.visionProvider === 'external';
-  } else if (target === 'stt') {
-    baseUrl = cfg.stt?.baseUrl; model = cfg.stt?.model; apiKey = cfg.stt?.apiKey;
-    external = cfg.sttProvider === 'external';
-  } else if (target === 'nli') {
-    // The contradiction judge. External whenever the endpoint is not the bundled sidecar — the probe
-    // itself lists models and sends no record text, so it is safe to run before anything is classified.
-    baseUrl = cfg.nli?.baseUrl; model = cfg.nli?.model; apiKey = getNliApiKey();
-    external = !!baseUrl && !isLocalModelEndpoint(baseUrl);
-  } else if (target === 'rerank') {
-    // The cross-encoder. Like the NLI probe this only lists models — no query, no passages — so it is
-    // safe to run before anything is ever reranked.
-    baseUrl = cfg.rerank?.baseUrl; model = cfg.rerank?.model; apiKey = getRerankApiKey();
-    external = !!baseUrl && !isLocalModelEndpoint(baseUrl);
-  } else if (target === 'embedding') {
-    const e = getEmbeddingConfig();
-    baseUrl = e.baseUrl; model = e.model; apiKey = getEmbeddingApiKey();
-    external = e.provider === 'external';
-  } else {
-    // The primary, or its fallback (`F-33`) — each over the API it speaks, the Claude API included (`F-33.1`).
-    ({ baseUrl, model, apiKey, wire, external } = assistProbeTarget(!!parsed.data.fallback));
-  }
-
-  if (!baseUrl) {
-    res.status(400).json({ error: `No endpoint is configured for ${target}. Save one first, then test.` });
-    return;
-  }
-  // External endpoints must be public — refuse to probe private/loopback/metadata addresses. Resolved for
-  // THIS target: the probe must agree with what inference will actually be allowed to do, or an operator
-  // who allowed a private address for one slot gets a green test on a call that would then be refused.
-  if (external && !isSsrfSafeUrl(baseUrl, allowPrivateForSlot(target))) {
-    res.status(400).json({ error: `The ${target} endpoint is not a public http(s) URL (SSRF-blocked).${privateAddressHint(target)}` });
-    return;
-  }
-
-  const result = await probeModelEndpoint({ baseUrl, model, apiKey, external, slot: target, ...(wire ? { wire } : {}) })
-    .catch(err => ({ ok: false, reachable: false, verdict: 'unreachable' as const, detail: err instanceof Error ? err.message : String(err), latencyMs: 0 }));
-  res.json({ target, external, model: model ?? null, ...result });
+  const r = await testConnection(parsed.data.target, { fallback: !!parsed.data.fallback });
+  if ('refused' in r) { res.status(400).json({ error: r.refused }); return; }
+  res.json(r.body);
 });
+
+/**
+ * What `POST /api/admin/media-config/test-connection` answers for one target: why it refuses to probe (a `400`), or
+ * the probe's answer.
+ *
+ * Exported so the decision target's key rule is testable without an MFA session. Never throws.
+ */
+export async function testConnection(
+  target: z.infer<typeof TestConnectionSchema>['target'], opts: { fallback?: boolean } = {},
+): Promise<{ refused: string } | { body: Record<string, unknown> }> {
+  // Per target, in config/test-connection-target.ts; on `decision` the key is withheld until its host is acknowledged.
+  const { baseUrl, model, apiKey, external, wire, keyWithheld } = testConnectionTarget(target, opts);
+  if (!baseUrl) {
+    return { refused: `No endpoint is configured for ${target}. Save one first, then test.` };
+  }
+
+  const result = await probeSlotEndpoint({ baseUrl, model, apiKey, external, slot: target, ...(wire ? { wire } : {}) });
+  if ('blocked' in result) return { refused: `The ${target} endpoint ${result.detail}` };
+  // Asked without the key, a 401/403 says the host answers and nothing about the key. Reported as that, not as a
+  // rejected credential the operator would go and change.
+  if (keyWithheld && result.verdict === 'auth-rejected') {
+    return { body: { target, external, model: model ?? null, ...result,
+      ok: true, verdict: 'not-enumerable', keyChecked: false,
+      detail: `the host answered (HTTP ${result.status} at ${result.endpoint}); the key is not sent, so not checked, until the host is acknowledged` } };
+  }
+  return { body: { target, external, model: model ?? null, ...result, ...(keyWithheld ? { keyChecked: false } : {}) } };
+}
+
+/** A probe that was refused before it was sent: the slot may not reach that address. Not a failed probe. */
+export interface BlockedProbe { blocked: true; detail: string }
+
+/**
+ * Probe one model slot's endpoint, with the address guard INSIDE: the one way every caller probes a slot.
+ *
+ * What it prevents: a caller probing a URL its slot may not reach. The pre-check (`isSsrfSafeUrl` under that slot's
+ * `allowPrivateForSlot`) and the catch-to-unreachable were written by hand around `probeModelEndpoint` at the
+ * test-connection route and the board; About and the decision card would have been the third and fourth copies, and a
+ * copy that dropped the pre-check would probe a blocked address, one that dropped the catch would 500 a status page.
+ *
+ * Resolved for THIS slot: the probe must agree with what inference will be allowed to do, or an operator who allowed a
+ * private address for one slot gets a green test on a call that would then be refused. Never throws.
+ */
+export async function probeSlotEndpoint(
+  t: { baseUrl: string; model?: string; apiKey?: string; external: boolean; wire?: ChatWire; slot: EgressSlot },
+): Promise<ProbeResult | BlockedProbe> {
+  if (t.external && !isSsrfSafeUrl(t.baseUrl, allowPrivateForSlot(t.slot))) {
+    return { blocked: true, detail: `is not a public http(s) URL (SSRF-blocked).${privateAddressHint(t.slot)}` };
+  }
+  return probeModelEndpoint(t)
+    .catch((err): ProbeResult => ({ ok: false, reachable: false, verdict: 'unreachable', detail: err instanceof Error ? err.message : String(err), latencyMs: 0 }));
+}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 

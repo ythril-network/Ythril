@@ -26,14 +26,14 @@
 
 import { Router } from 'express';
 import { configuredSpaces } from '../spaces/space-lookup.js';
-import { getConfig, isConfigLoaded, getMediaEmbeddingConfig, getEmbeddingConfig, getEmbeddingApiKey, getDocumentProcessingConfig, getDocAssistApiKey, getDocAssistFallbackApiKey, getFaceRecognitionConfig, getRerankApiKey, getNliApiKey } from '../config/loader.js';
+import { getConfig, isConfigLoaded, getMediaEmbeddingConfig, getEmbeddingConfig, getEmbeddingApiKey, getDocumentProcessingConfig, getDocAssistApiKey, getDocAssistFallbackApiKey, getFaceRecognitionConfig, getRerankApiKey } from '../config/loader.js';
 import { requireAdmin } from '../auth/middleware.js';
 import { globalRateLimit } from '../rate-limit/middleware.js';
-import { isSsrfSafeUrl } from '../util/ssrf.js';
 import {
   allowPrivateForSlot, EGRESS_SLOTS, isLocalModelEndpoint, type EgressSlot,
 } from '../config/model-egress-policy.js';
-import { probeModelEndpoint, type ProbeVerdict } from './media-config.js';
+import { probeSlotEndpoint, type ProbeVerdict } from './media-config.js';
+import { nliProbeTarget } from '../config/nli-probe-target.js';
 import { resolveVlmEndpoint } from '../files/converters/vlm-endpoint.js';
 import { getDb } from '../db/mongo.js';
 import { faceRecognitionAllowed } from '../files/converters/media-level.js';
@@ -212,7 +212,7 @@ export interface StageSpec {
  * that matters here, because "answered with a 404 on the list path" and "did not answer" were both false.
  */
 export type ProbeOutcome =
-  | { blocked: true }
+  | { blocked: true; detail?: string }
   | { reachable: boolean; verdict: ProbeVerdict; status?: number; models?: string[]; detail?: string; latencyMs: number };
 
 /**
@@ -289,7 +289,8 @@ function modelStages(): StageSpec[] {
     // worse ordering; an unreachable judge gives an empty Contradictions list, which is indistinguishable
     // from "nothing contradicts". It was configurable from the first release and never probed, so there
     // was no way to tell those two apart from inside the app.
-    { key: 'nli', label: 'Contradiction judge', model: media.nli?.model, baseUrl: media.nli?.baseUrl, apiKey: getNliApiKey(), external: !!media.nli?.baseUrl && !isLocalModelEndpoint(media.nli.baseUrl) },
+    // Resolved by the one resolver test-connection and About also ask, so its external rule cannot drift.
+    { key: 'nli', label: 'Contradiction judge', ...nliProbeTarget() },
   ];
 }
 
@@ -441,19 +442,14 @@ async function probeModelStages(): Promise<ModelStageStatus[]> {
     const { baseUrl, external, apiKey } = group[0];
     // Every stage in the group resolved to the same permission — it is part of `endpointId`.
     const slot = slotForStage(group[0].key);
-    if (external && !isSsrfSafeUrl(baseUrl!, allowPrivateForSlot(slot))) {
-      results.set(id, { blocked: true });
-      return;
-    }
     // No `model` is passed: one probe serves several stages, so the per-stage match happens in
-    // classifyStage against the returned list.
+    // classifyStage against the returned list. The address guard is inside the probe: a slot that may not
+    // reach the address comes back `blocked`, never fetched.
     //
     // `wire` is what makes the probe agree with inference. Without it every endpoint was tried as
     // `/v1/models` first, which is right for four targets and wrong for the one whose base already
     // carries `/v1` — producing `/v1/v1/models` and a red dot over a working vision pipeline.
-    const res = await probeModelEndpoint({ baseUrl: baseUrl!, apiKey, external, wire: group[0].wire, slot })
-      .catch(err => ({ reachable: false, verdict: 'unreachable' as const, detail: err instanceof Error ? err.message : String(err), latencyMs: 0 }));
-    results.set(id, res);
+    results.set(id, await probeSlotEndpoint({ baseUrl: baseUrl!, apiKey, external, wire: group[0].wire, slot }));
   }));
 
   return stages.map(s => classifyStage(s, results.get(endpointId(s))));

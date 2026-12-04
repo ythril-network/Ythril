@@ -74,6 +74,28 @@ import { MediaProcessingStateService } from './media-processing-state.service';
       </div>
 
       <div footer class="testrow">
+        <button class="btn btn-sm btn-secondary" type="button" (click)="s.testConnection('decision')" [disabled]="s.testOf('decision')?.loading">
+          {{ (s.testOf('decision')?.loading ? 'mediaProcessing.action.testing' : 'mediaProcessing.action.test') | transloco }}
+        </button>
+        @if (s.testOf('decision')?.res; as r) {
+          <app-status-pill [variant]="s.testPillVariant(r)" [dot]="true">{{ s.testPillLabelKey(r) | transloco }}</app-status-pill>
+          <span class="hint" [attr.title]="r.detail || null">{{ r.detail || (r.latencyMs + ' ms') }}</span>
+        }
+        @if (s.verifyOf('decision')?.res; as v) {
+          <app-status-pill [variant]="s.verifyPillVariant(v)" [dot]="true">{{ s.verifyPillLabelKey(v) | transloco }}</app-status-pill>
+          <span class="hint" [attr.title]="v.detail || v.sample || null">{{ v.sample || v.detail || (v.latencyMs + ' ms') }}</span>
+        }
+        <!-- Verify sends a request, so it waits for the acknowledged, saved host. A disabled button takes no focus, so
+             its reason is visible text it names by aria-describedby, not a title only a mouse can read. -->
+        <button class="btn btn-sm btn-secondary" type="button"
+          aria-describedby="decision-verify-why"
+          [disabled]="s.verifyOf('decision')?.loading || !s.decisionVerifiable()"
+          (click)="s.verifyModel('decision')">
+          {{ (s.verifyOf('decision')?.loading ? 'mediaProcessing.verify.running' : 'mediaProcessing.verify.action') | transloco }}
+        </button>
+        <span id="decision-verify-why" class="hint">
+          {{ (s.decisionVerifiable() ? 'mediaProcessing.decision.verifyHint' : 'mediaProcessing.decision.verifyNeedsAck') | transloco }}
+        </span>
         <app-card-save card="decision"/>
       </div>
     </app-model-provider-card>

@@ -123,7 +123,8 @@ describe('outcomes are honest about what was established', () => {
 
 describe('it runs unconfigured targets without a live endpoint', () => {
   // With nothing configured in this process, every target must resolve rather than hang or throw.
-  for (const target of ['vision', 'stt', 'embedding', 'assist']) {
+  // `decision` too (Q-62): with nothing acknowledged it answers `unconfigured` and sends nothing.
+  for (const target of ['vision', 'stt', 'embedding', 'assist', 'decision']) {
     it(`${target} resolves to a structured result`, async () => {
       const r = await verifyTarget(target);
       assert.equal(r.target, target);

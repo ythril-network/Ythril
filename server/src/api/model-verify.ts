@@ -44,6 +44,8 @@ import { log, refusalOfParse } from '../util/log.js';
 import { assistProbeTarget } from '../config/assist-backend.js';
 import { envInt } from '../config/env-num.js';
 import { settledWithin } from '../util/time-bound.js';
+import { pickDecisionBackend, decide, type DecideTransport } from '../extractor/decide.js';
+import { getDecisionModelConfig, getDecisionApiKey } from '../config/decision-model.js';
 
 export const modelVerifyRouter = Router();
 
@@ -100,8 +102,15 @@ export interface VerifyResult {
   detail?: string;
 }
 
+/**
+ * What Verify asks the decision model (`Q-62`): a generated state and one probability question, nothing of the
+ * operator's. A noul needs no no-match option, and its answer is checked by `decide` like every other.
+ */
+const DECISION_STATE = { text: 'ping' };
+const DECISION_QUESTION = { type: 'noul', instructions: 'Is the text in the state the word "ping"?' } as const;
+
 export const VerifySchema = z.object({
-  target: z.enum(['vision', 'stt', 'embedding', 'assist']),
+  target: z.enum(['vision', 'stt', 'embedding', 'assist', 'decision']),
   // `F-33`: on the assist target, exercise its fallback instead of the primary.
   fallback: z.boolean().optional(),
 }).strict();
@@ -118,7 +127,10 @@ async function withBudget<T>(work: Promise<T>): Promise<{ value?: T; timedOut: b
  * Exported so it can be tested without an HTTP round trip. Never throws: a verification that blew up is
  * a `failed` outcome with the reason, not a 500 — the whole point is to report on a broken endpoint.
  */
-export async function verifyTarget(target: z.infer<typeof VerifySchema>['target'], opts: { fallback?: boolean } = {}): Promise<VerifyResult> {
+export async function verifyTarget(
+  target: z.infer<typeof VerifySchema>['target'],
+  opts: { fallback?: boolean; transport?: DecideTransport } = {},
+): Promise<VerifyResult> {
   const started = Date.now();
   const done = (outcome: VerifyOutcome, extra: Partial<VerifyResult> = {}): VerifyResult =>
     ({ target, outcome, latencyMs: Date.now() - started, ...extra });
@@ -127,6 +139,20 @@ export async function verifyTarget(target: z.infer<typeof VerifySchema>['target'
     // Inside the try, deliberately. `getMediaEmbeddingConfig()` throws when config is not loaded, and
     // reading it above meant this function could throw instead of returning a result — which defeats the
     // contract that a diagnostic always reports rather than crashes. Caught by its own test.
+    if (target === 'decision') {
+      // The decision slot ALONE. The extractors fall back to the assist model when it is not consented; Verify of the
+      // decision card must not, or it answers green from an endpoint nobody asked about. A backend only when the slot
+      // is configured and its host acknowledged, so nothing is sent before consent.
+      const backend = pickDecisionBackend({ decision: { ...getDecisionModelConfig(), apiKey: getDecisionApiKey() } });
+      if (!backend) return done('unconfigured', { detail: 'configure the decision model and acknowledge its host first — nothing is sent before then' });
+      const r = await withBudget(decide(backend, DECISION_STATE, { ping: DECISION_QUESTION }, opts.transport));
+      if (r.timedOut) return done('still-loading');
+      const answer = r.value?.answers['ping'];
+      // `decide` marks an answer that does not fit its question invalid rather than throwing: the model answered, wrongly.
+      if (!answer || answer.invalid) return done('failed', { detail: `the model answered, but not validly: ${answer?.invalid ?? 'no answer'}` });
+      return done('ok', { sample: `${r.value!.model}: ${answer.type === 'noul' ? answer.noul : JSON.stringify(answer)}` });
+    }
+
     const media = getMediaEmbeddingConfig();
     if (target === 'embedding') {
       const emb = getEmbeddingConfig();
