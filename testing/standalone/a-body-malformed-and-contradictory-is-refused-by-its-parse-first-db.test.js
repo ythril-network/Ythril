@@ -43,7 +43,7 @@ const TWO_TYPES = { typeSchemas: { edge: { knows: { inverseOf: 'known', symmetri
 const MAP_DOORS = ['space-patch', 'mcp-schema-update', 'put-schema', 'space-create', 'mcp-save-space'];
 /** A space that already holds 40 rules for its entities (each valid alone). */
 const SEEDED = 'seeded';
-const SEEDED_RULES = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`s${i}`, { rule: 'true', message: 'm', kinds: ['entity'] }]));
+const SEEDED_RULES = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`s${i}`, { rule: 'true', message: 'm', kinds: ['entity', 'edge'] }]));
 
 describe('a body both malformed and contradictory is answered by its parse', { skip }, () => {
   let inst;
@@ -121,21 +121,25 @@ describe('a body both malformed and contradictory is answered by its parse', { s
   // The space already HOLDS 40 rules for its entities; the body names 40 more on a type, which no parse of the body alone can count.
   const STORED_MALFORMED = { typeSchemas: { entity: { Many: { rules: rulesOf('t') } } } };
   const STORED_AND_CONTRADICTORY = { typeSchemas: { ...STORED_MALFORMED.typeSchemas, edge: TWO_TYPES.typeSchemas.edge } };
+  // The single-type door takes one type: an edge label that carries the 40 rules, alone and beside its own contradiction.
+  const STORED_ONE_TYPE = { typeSchemas: { edge: { knows: { rules: rulesOf('t') } } } };
+  const STORED_ONE_TYPE_AND_CONTRADICTORY = { typeSchemas: { edge: { knows: { rules: rulesOf('t'), inverseOf: 'known', symmetric: true } } } };
   const storedRefused = [];
-  for (const door of MAP_DOORS.filter(d => d !== 'space-create')) {
+  for (const door of [...MAP_DOORS.filter(d => d !== 'space-create'), 'put-single-type']) {
     it(`${door} answers a body malformed only beside the rules the space holds and contradictory as it answers the malformation alone`, async (t) => {
+      const single = door === 'put-single-type';
       inst.reset();
-      const alone = await inst.doors[door](SEEDED, STORED_MALFORMED);
+      const alone = await inst.doors[door](SEEDED, single ? STORED_ONE_TYPE : STORED_MALFORMED);
       inst.reset();
-      const both = await inst.doors[door](SEEDED, STORED_AND_CONTRADICTORY);
+      const both = await inst.doors[door](SEEDED, single ? STORED_ONE_TYPE_AND_CONTRADICTORY : STORED_AND_CONTRADICTORY);
       if (!alone.refused) { t.skip(`${door} does not refuse the rule count alone`); return; }
       storedRefused.push(door);
       assert.equal(alone.status, 400, `${door} answers ${alone.status} for the rules alone: ${alone.text.slice(0, 200)}`);
       parseRefusal(door, 'a body malformed only beside the stored rules, beside a contradiction', both);
     });
   }
-  it('the table is read: the space PATCH refuses the rule count of a body beside the stored rules', () => {
-    assert.ok(storedRefused.includes('space-patch'), `refused alone by: ${storedRefused.join(', ') || 'no door'}`);
+  it('the table is read: the space PATCH, the whole-map PUT and the single-type PUT refuse the rule count of a body beside the stored rules', () => {
+    for (const door of ['space-patch', 'put-schema', 'put-single-type']) assert.ok(storedRefused.includes(door), `${door} is not among the doors that refuse it alone: ${storedRefused.join(', ') || 'no door'}`);
   });
 
   for (const verb of ['post', 'put', 'patch']) {
