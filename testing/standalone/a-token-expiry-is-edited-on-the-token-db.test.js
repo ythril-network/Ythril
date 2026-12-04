@@ -8,8 +8,9 @@
  *
  * ## What is held, on the real application over loopback with a real bearer
  *
- * - A later date is stored and read back; `null` stores "never"; a date in the past is taken as create takes it, and the token
- *   then no longer authenticates (the edit ends its life).
+ * - A later date is stored and read back; `null` stores "never". A date in the past is refused on the edit by name (it would cut
+ *   every client off at once; revoke is the door for ending a token now), while create keeps taking one; an expired token's stored
+ *   past expiry sent back is an echo and still round-trips.
  * - A malformed date is refused with the body create gives for the same value: one validation for both routes.
  * - The stored value echoed back still round-trips; an echo alone is still "nothing to change".
  * - A peer-bound token's expiry is its network's (`adoptPeerToken` lifts it when the handshake completes; "no caller may lift a peer
@@ -19,7 +20,7 @@
  * ## Seen red
  *
  * On 8d46febfa every edit of `expiresAt` answers 400 "Cannot change `expiresAt` on this route", and the audit allowlist has no
- * `expiresAt`.
+ * `expiresAt`. On 80353e8ca a past date on the edit answers 200 and is stored.
  *
  * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then
  *      node --test testing/standalone/a-token-expiry-is-edited-on-the-token-db.test.js
@@ -89,15 +90,27 @@ describe('PATCH /api/tokens/:id edits a token\'s expiry (real app)', { skip }, (
     assert.equal(res.body.token.expiresAt, null);
   });
 
-  it('a past date is taken as create takes it, and the token stops authenticating', async () => {
+  it('a past date is refused on the edit by name, nothing is written and the token still authenticates; create still takes one', async () => {
+    // Create keeps accepting a past date (testing/integration/auth.test.js mints an expired token on purpose); only the edit refuses it.
     const minted = await call('POST', '/api/tokens', { name: `create-past-${++serial}`, expiresAt: PAST });
     assert.equal(minted.status, 201, `create no longer takes a past date: ${JSON.stringify(minted.body)}`);
-    const { record, plaintext } = await target();
-    assert.equal((await call('GET', '/api/tokens/me', undefined, plaintext)).status, 200, 'control: the target authenticates before the edit');
-    const res = await patch(record.id, { expiresAt: PAST });
-    assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.equal(stored(record.id).expiresAt, PAST);
-    assert.equal((await call('GET', '/api/tokens/me', undefined, plaintext)).status, 401, 'a token whose expiry was set in the past still authenticates');
+    const { record, plaintext } = await target({ expiresAt: '2030-01-01T00:00:00.000Z' });
+    const res = await patch(record.id, { name: 'not-renamed', expiresAt: PAST });
+    assert.equal(res.status, 400, `an edit to a past date was accepted: ${JSON.stringify(res.body)}`);
+    assert.deepEqual(Object.keys(res.body), ['error'], 'the refusal is not the malformed-date body\'s shape');
+    assert.match(String(res.body.error), /^expiresAt: /, 'the refusal does not name the field as the malformed-date refusal does');
+    assert.match(String(res.body.error), /past/i, 'the refusal does not say the date is in the past');
+    assert.match(String(res.body.error), /revoke/i, 'the refusal does not point at revoke, the door for ending a token now');
+    assert.equal(stored(record.id).expiresAt, '2030-01-01T00:00:00.000Z', 'a refused past date was stored');
+    assert.equal(stored(record.id).name, record.name, 'a refused edit renamed the token');
+    assert.equal((await call('GET', '/api/tokens/me', undefined, plaintext)).status, 200, 'the token stopped authenticating after a refused edit');
+  });
+
+  it('an expired token read back still round-trips: its stored past expiry is an echo, not an edit', async () => {
+    const { record } = await target({ expiresAt: PAST });
+    const res = await patch(record.id, { name: 'expired-renamed', expiresAt: PAST });
+    assert.equal(res.status, 200, `an expired token read back no longer round-trips: ${JSON.stringify(res.body)}`);
+    assert.equal(stored(record.id).name, 'expired-renamed');
   });
 
   it('a malformed date is refused with the body create gives for it, and nothing is written', async () => {
