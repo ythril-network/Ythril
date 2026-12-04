@@ -34,6 +34,8 @@ import { REST_SEARCH, MCP_FILTER, doorSource } from '../_shared/search-doors.mjs
 
 const { NEVER_RETURNED_PROJECTION, LIST_WITHHELD_FIELDS } =
   await import('../../server/dist/brain/read-projection.js');
+/** The write guards, from the one per-guard table (Q-773): a guard added there is withheld without an edit here. */
+const { WRITE_GUARDS } = await import('../../server/dist/brain/guard-names-its-edge.js');
 
 /**
  * The files to sweep, from `git ls-files` rather than a hand-kept list or `readdirSync`.
@@ -157,11 +159,14 @@ describe('the vector never leaves the database', () => {
       + 'reader, which is the sweep that was already missed once');
     // The vector, and `deliveredBy` (bundle-51): which peer delivered a record here is local state that names a peer of this
     // instance's network, so no read returns it either. Written out, not derived — a derivation would assert the list equals itself.
-    // And the write guard (`Q-439`): this instance's lock on an edge's subject, withheld from every answer.
+    // And every write guard (`Q-439`, bundle-274, Q-773): this instance's lock on an edge's ends, withheld from every answer; read from the
+    // guard table (`WRITE_GUARDS`), a source of its own beside the class the projection is built from.
     // bundle-70 (Q-337): `bytesAbsentSince`, the absent-bytes sweep's local stamp, is withheld from every answer too.
     // Q-992: `_converted`, a typed record's quantities in this instance's usual units, is order-only like `pos`.
     // Q-941: `embeddingConfiguration`, the configuration that made this instance's vector, is withheld from every answer.
-    assert.deepEqual(NEVER_RETURNED_PROJECTION, { embedding: 0, embeddingConfiguration: 0, deliveredBy: 0, _functionalGuard: 0, _symmetricGuard: 0, posAtSeq: 0, writtenHere: 0, bytesAbsentSince: 0, pos: 0, _converted: 0 });
+    assert.ok(WRITE_GUARDS && Object.keys(WRITE_GUARDS).length >= 3, 'guard-names-its-edge exports no WRITE_GUARDS table with the three guards');
+    const guards = Object.fromEntries(Object.keys(WRITE_GUARDS).map(f => [f, 0]));
+    assert.deepEqual(NEVER_RETURNED_PROJECTION, { embedding: 0, embeddingConfiguration: 0, deliveredBy: 0, ...guards, posAtSeq: 0, writtenHere: 0, bytesAbsentSince: 0, pos: 0, _converted: 0 });
   });
 
   it('an EXCLUSION projection, so a new record field is never silently absent from the API', () => {

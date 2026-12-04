@@ -41,8 +41,13 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { ts, parseSource, lineOf } from '../_shared/syntax-tree.mjs';
 import { serverProgram } from '../_shared/server-program.mjs';
+import { REPO_ROOT, trackedSources } from './_sources.mjs';
+import { stripComments } from './_strip-comments.mjs';
+import { bodyOf } from './_structural-window.mjs';
 
 /** The validator entry points, each with the position of its ends argument. */
 const ENDS_SLOT = Object.freeze({ validateEdge: 2, violationsOfRecord: 3 });
@@ -273,5 +278,64 @@ describe('every edge validation is handed its ends or says why', () => {
     const bad = found.sites.filter(s => s.verdict !== null);
     assert.deepEqual(bad.map(s => `${bySite(s)}: ${s.verdict}`), [], 'a call asks the validator about an edge and hands it no ends: '
       + 'the rules `endpoints` and `functional` are then never checked there, and nothing says so. Resolve them, or `endsNotResolved(\'<why>\')`');
+  });
+});
+
+/*
+ * Q-773 (D-75 C1): a site that COUNTS hands both ends' counts, through the one helper `edgeCardinalityOf` (brain/functional-subject.ts).
+ *
+ * `validateEdge` judges `functional` from `otherEdgesFromSubject` and `inverseFunctional` from `otherEdgesToObject`, and an absent count is
+ * "not looked", never a violation. Four sites count (the planner's read set and the arrival page, both through `resolvedEnds`; the stored-edge
+ * dry run; the merge's relink warning), and each spelled `otherEdgesFromSubject` by hand: a site that kept doing so would report every
+ * inverse-functional label as clean. The helper builds both counts, the symmetric one-per-end union included (B-773-4).
+ *
+ * The SITES are derived: every server file whose code sets an end count (an object member or an assignment) or calls the helper must be a row,
+ * and each row's function calls the helper and sets no count by hand. A row whose function no longer counts fails (stale).
+ *
+ * Seen red at 523e8489c: "resolvedEnds hands its counts to validateEdge without edgeCardinalityOf" (and judgeEdgeGroup, detectEndpointRuleBreaks).
+ * Mutation after the change: hand `otherEdgesFromSubject: subjectEdges.others(...)` in judgeEdgeGroup beside the helper's result: red.
+ */
+describe('every edge validation that counts hands both ends through edgeCardinalityOf', () => {
+  const HELPER_HOME = 'server/src/brain/functional-subject.ts';
+  const SHAPE_HOME = 'server/src/spaces/schema-validation.ts';
+  /** `path: [functions]`, each a function that counts the edges at an end and hands the counts to `validateEdge`. */
+  const SITES = {
+    // The read set's planner count and the arrival page's both resolve here (`resolveEdgeEndsOfPage` calls it per edge).
+    'server/src/brain/write-plan/plan-edge.ts': ['resolvedEnds'],
+    'server/src/spaces/validate-stored-edges.ts': ['judgeEdgeGroup'],
+    'server/src/brain/merge.ts': ['detectEndpointRuleBreaks'],
+  };
+  const SETS_A_COUNT = /\botherEdges(?:FromSubject|ToObject)\s*:(?!\s*number)|\.otherEdges(?:FromSubject|ToObject)\s*=[^=]/;
+  const CALLS_HELPER = /\bedgeCardinalityOf\s*\(/;
+  const read = (file) => stripComments(readFileSync(join(REPO_ROOT, file), 'utf8'));
+
+  it('every file that sets an end count or asks the helper is a row', () => {
+    const unclaimed = [];
+    for (const file of trackedSources(['server/src'], { untracked: true })) {
+      if (!file.endsWith('.ts') || file === HELPER_HOME || file === SHAPE_HOME) continue;
+      const src = read(file);
+      if ((SETS_A_COUNT.test(src) || CALLS_HELPER.test(src)) && !(file in SITES)) unclaimed.push(file);
+    }
+    assert.deepEqual(unclaimed, [], 'these count the edges at an end with no row here: hand the counts through edgeCardinalityOf and add the row');
+  });
+
+  for (const [file, fns] of Object.entries(SITES)) {
+    for (const fn of fns) {
+      it(`${file}: ${fn} asks edgeCardinalityOf and sets no count by hand`, () => {
+        const body = bodyOf(read(file), fn, `${file}:${fn}`);
+        assert.ok(CALLS_HELPER.test(body), `${fn} hands its counts to validateEdge without edgeCardinalityOf: the object's count (inverseFunctional) can be dropped`);
+        assert.doesNotMatch(body, SETS_A_COUNT, `${fn} sets an end count by hand`);
+      });
+    }
+  }
+
+  it('no other function of a row\'s file sets a count by hand', () => {
+    const wrong = [];
+    for (const [file, fns] of Object.entries(SITES)) {
+      let rest = read(file);
+      for (const fn of fns) rest = rest.replace(bodyOf(rest, fn, `${file}:${fn}`), '');
+      if (SETS_A_COUNT.test(rest)) wrong.push(`${file}: ${rest.match(SETS_A_COUNT)[0]}`);
+    }
+    assert.deepEqual(wrong, []);
   });
 });

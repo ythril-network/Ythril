@@ -153,6 +153,32 @@ describe('an edge label\'s inverse name, symmetry and transitivity survive being
   });
 });
 
+describe('an edge label\'s inverseFunctional survives being opened and saved', () => {
+  /*
+   * Q-773 (D-75 C1): `inverseFunctional` is declared through the API and has no control in the editor yet (C3 adds it). The serialiser
+   * rebuilds a type from scratch, so a field the state does not hold is DELETED by the next save of any type: an operator who edits one
+   * description would erase `ownedBy`'s one-owner rule, and two owners could be stored. `false` is a statement and survives as one.
+   */
+  const declared = space({
+    id: 'pets',
+    meta: { typeSchemas: { edge: {
+      owns: { inverseFunctional: true, description: 'who owns a pet' },
+      keeps: { inverseFunctional: false },
+      plain: {},
+    } } },
+  } as unknown as Partial<Space>);
+
+  it('loads it, false included, and writes it back after another field of the type is edited', () => {
+    const c = make();
+    c.openSettings(declared);
+    c.typeState('edge', 'owns').description = 'who owns a pet, edited';
+    const out = c.buildMeta().typeSchemas!.edge! as Record<string, Record<string, unknown>>;
+    expect(out['owns']).toEqual({ inverseFunctional: true, description: 'who owns a pet, edited' });
+    expect(out['keeps']).toEqual({ inverseFunctional: false });
+    expect(out['plain']).not.toHaveProperty('inverseFunctional');
+  });
+});
+
 describe('a type\'s subTypeOf, equivalentTo and disjointWith survive being opened and saved', () => {
   /*
    * Q-770: the type relations are declared through the API and have no control in the editor yet (C3 adds them). The serialiser rebuilds a

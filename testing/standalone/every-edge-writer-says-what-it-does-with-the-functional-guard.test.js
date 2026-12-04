@@ -39,13 +39,28 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { moduleIndex, callsIn } from './_call-graph.mjs';
 import { recordWrites } from './_record-writes.mjs';
-import { SERVER_CODE_ROOTS } from './_sources.mjs';
+import { SERVER_CODE_ROOTS, REPO_ROOT } from './_sources.mjs';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const COMMIT = 'server/src/brain/write-plan/commit.ts';
 const HANDLED = new Set(['stamp', 'drop', 'carry-if-unchanged']);
 const WORDS = new Set([...HANDLED, 'none-by-design']);
 /** What a handling body names: the marker itself, or the class that carries it. */
-const NAMES_THE_MARKER = /\b_?functionalGuard\b|\bWRITE_GUARD_FIELDS\b|\bFUNCTIONAL_GUARD\b|\bUNSET_GUARD\b/;
+const NAMES_THE_MARKER = /\b_?functionalGuard\b|\bWRITE_GUARD_FIELDS\b|\bFUNCTIONAL_GUARD\b|\bUNSET_GUARD\b|\bWRITE_GUARDS\b/;
+/** A body that names the guard CLASS (or the one decision of which guards an edge carries) covers every guard, the next one included. */
+const NAMES_THE_CLASS = /\bWRITE_GUARD_FIELDS\b|\bUNSET_GUARD\b|\bguardsIn\b|\bWRITE_GUARDS\b|\bGUARD_FIELDS\b/;
+
+/**
+ * The guards one by one, as the classification declares them (each `export const X = '<field>'` whose field `WRITE_GUARD_FIELDS` holds): read
+ * from its source, so a guard added there is looked for here without an edit (Q-773).
+ */
+function guardConstants() {
+  const src = readFileSync(join(REPO_ROOT, 'server/src/sync/local-only-fields.ts'), 'utf8');
+  const set = /^export\s+const\s+WRITE_GUARD_FIELDS\b[^=]*=\s*new Set\(\[([^\]]*)\]\)/m.exec(src);
+  const members = new Set((set?.[1] ?? '').split(',').map(s => s.trim()).filter(Boolean));
+  return [...src.matchAll(/^export\s+const\s+([A-Z_]+)\s*=\s*'([^']+)'/gm)].filter(m => members.has(m[1])).map(m => ({ constant: m[1], field: m[2] }));
+}
 
 /**
  * Keyed `path:function`. A stale entry fails, so this cannot outlive what it describes.
@@ -142,6 +157,26 @@ describe('every edge writer says what it does with the functional guard', () => 
     assert.deepEqual(silent, [],
       'these claim to handle `_functionalGuard` and their body never names it (nor WRITE_GUARD_FIELDS): a re-keyed or relinked '
       + 'edge keeps a marker that no longer names it, and holds the subject\'s unique slot for ever');
+  });
+
+  /*
+   * Q-773 (D-75 C1): a body that handles the guards ONE BY ONE must handle every one. The check above accepts `FUNCTIONAL_GUARD` alone, so a
+   * writer naming only the functional guard passed while it dropped (or failed to skip) the symmetric and the inverse-functional ones. Seen red
+   * at 523e8489c: the fork module's writers drop `FUNCTIONAL_GUARD` by name and nothing else. Mutation after the change: re-add fork-keep's hand
+   * pair (`f === FUNCTIONAL_GUARD || f === SYMMETRIC_GUARD`) in place of the class, and this goes red on writeKeptBody.
+   */
+  it('a writer that names a guard one by one names every guard, or the class', () => {
+    const guards = guardConstants();
+    assert.ok(guards.length >= 2, `found ${guards.length} guard constants in the classification: the derivation lost them`);
+    const partial = Object.entries(WRITERS)
+      .filter(([, v]) => HANDLED.has(v.marker))
+      .flatMap(([key]) => {
+        const body = INDEX.bodies.get(key)?.body ?? '';
+        if (NAMES_THE_CLASS.test(body)) return [];
+        const named = guards.filter(g => new RegExp(`\\b${g.constant}\\b|\\b${g.field}\\b`).test(body));
+        return named.length > 0 && named.length < guards.length ? [`${key} names ${named.map(g => g.constant).join(', ')} of ${guards.map(g => g.constant).join(', ')}`] : [];
+      });
+    assert.deepEqual(partial, [], 'these handle some write guards by name and not the rest: read WRITE_GUARD_FIELDS, UNSET_GUARD or WRITE_GUARDS, so the next guard is handled too');
   });
 
   it('at least one writer of each handled kind exists (the claim is not vacuous)', () => {
