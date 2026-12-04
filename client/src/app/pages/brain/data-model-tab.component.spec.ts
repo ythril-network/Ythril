@@ -19,6 +19,8 @@ import { stubFrames } from './data-model/scene-test-harness';
 /** Where the tab starts on the page (the app's header, the Brain's space chips and tab strip), and what the page puts below it, px. */
 const TAB_TOP = 150, BELOW = 16;
 const layout = { w: 0, h: 0 };
+/** Where the tab's top stands now: the page's chrome above it can grow after the tab mounted, with no window resize. */
+const place = { top: TAB_TOP };
 /** The tab's host element (TestBed hosts a component in a div of its own, not in an element named by the selector). */
 let tabEl: HTMLElement | null = null;
 const undo: (() => void)[] = [];
@@ -35,13 +37,14 @@ function windowOf(w: number, h: number): void {
 }
 
 function installLayout(): void {
+  place.top = TAB_TOP;
   stub(window, 'innerWidth', () => layout.w);
   stub(window, 'innerHeight', () => layout.h);
   const rect = HTMLElement.prototype.getBoundingClientRect;
   HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement): DOMRect {
     if (this === tabEl) {
       const height = parseFloat(this.style.height) || 0;
-      return { top: TAB_TOP, left: 0, width: layout.w, height, bottom: TAB_TOP + height, right: layout.w, x: 0, y: TAB_TOP, toJSON: () => ({}) } as DOMRect;
+      return { top: place.top, left: 0, width: layout.w, height, bottom: place.top + height, right: layout.w, x: 0, y: place.top, toJSON: () => ({}) } as DOMRect;
     }
     return rect.call(this);
   };
@@ -49,7 +52,7 @@ function installLayout(): void {
   const tabHeight = (): number => (tabEl ? parseFloat(tabEl.style.height) || 0 : 0);
   // The page: everything above the tab, the tab, and what the page puts below it.
   // As a browser reports it: never less than the window's height, however short the content (a page shorter than the window does not scroll).
-  stub(document.documentElement, 'scrollHeight', () => Math.max(layout.h, TAB_TOP + tabHeight() + BELOW));
+  stub(document.documentElement, 'scrollHeight', () => Math.max(layout.h, place.top + tabHeight() + BELOW));
   const bar = (): number => document.querySelector<HTMLElement>('.dm-bar') ? BAR_H : 0;
   stub(HTMLElement.prototype, 'clientWidth', function (this: HTMLElement) { return this.classList?.contains('scene') ? layout.w : 0; } as never);
   stub(HTMLElement.prototype, 'clientHeight', function (this: HTMLElement) { return this.classList?.contains('scene') ? Math.max(0, tabHeight() - bar()) : 0; } as never);
@@ -66,6 +69,8 @@ function mount(): ComponentFixture<DataModelTabComponent> {
   // What the page puts below the tab: its container's bottom padding.
   const page = document.createElement('main');
   page.style.paddingBottom = `${BELOW}px`;
+  // the page's content area scrolls (the shell's main), not the window
+  page.style.overflowY = 'auto';
   page.appendChild(tabEl);
   document.body.appendChild(page);
   fixture.detectChanges();
@@ -132,6 +137,104 @@ describe('the Data model tab fills the window (C2)', () => {
     expect(parseFloat(el.style.height)).toBe(h - TAB_TOP - BELOW);
     expect(el.querySelector<HTMLElement>('.world')!.style.transform, 'the camera did not refit').not.toBe(before);
     expectFramed(el, w, h - TAB_TOP - BELOW - BAR_H);
+  });
+});
+
+/**
+ * The layout observers the page would run, held by the spec: each has its callback and what it watches, and `resized()` fires every live one.
+ * The tab and its scene both make one; the spec reads which elements are watched and whether they are let go.
+ */
+const observers: { cb: () => void; targets: Set<Element>; live: boolean }[] = [];
+function stubResizeObserver(): void {
+  const g = globalThis as unknown as Record<string, unknown>, before = g['ResizeObserver'];
+  observers.length = 0;
+  g['ResizeObserver'] = class {
+    private readonly o: { cb: () => void; targets: Set<Element>; live: boolean };
+    constructor(cb: () => void) { this.o = { cb, targets: new Set(), live: true }; observers.push(this.o); }
+    observe(el: Element): void { this.o.targets.add(el); }
+    unobserve(el: Element): void { this.o.targets.delete(el); }
+    disconnect(): void { this.o.live = false; this.o.targets.clear(); }
+  };
+  undo.push(() => { if (before === undefined) delete g['ResizeObserver']; else g['ResizeObserver'] = before; });
+}
+const resized = (): void => observers.filter((o) => o.live).forEach((o) => o.cb());
+const watched = (): Set<Element> => new Set(observers.filter((o) => o.live).flatMap((o) => [...o.targets]));
+/** Run every animation frame asked for, and those that run asked for (the tab measures, then the scene does). */
+const FRAME_ROUNDS = 3;
+const settleFrames = (frames: { flush: () => number }): void => { for (let i = 0; i < FRAME_ROUNDS; i++) frames.flush(); };
+
+/** A scene shorter than this is no scene: the tab leaves it at least this, and the page scrolls to it below that, px. */
+const MIN_SCENE = 200;
+/** The page's chrome grew by this after the tab mounted, px. */
+const CHROME_GREW = 150;
+
+describe('the Data model tab measures its own top from layout, not from the window (D-96, Q-1052)', () => {
+  beforeEach(() => { TestBed.resetTestingModule(); installLayout(); stubResizeObserver(); });
+  afterEach(() => { while (undo.length) undo.pop()!(); tabEl?.parentElement?.remove(); tabEl = null; });
+
+  it('the tab\'s top moves after mount with no window resize: when the layout observer fires, the height follows and the scene frames in it', () => {
+    windowOf(...WIDE);
+    const frames = stubFrames();
+    undo.push(frames.undo);
+    const fixture = mount();
+    const el = fixture.nativeElement as HTMLElement;
+    settleFrames(frames);
+    const [w, h] = WIDE;
+    expect(parseFloat(el.style.height), 'the tab did not fit its first top').toBe(h - TAB_TOP - BELOW);
+    place.top = TAB_TOP + CHROME_GREW;
+    resized();
+    settleFrames(frames);
+    fixture.detectChanges();
+    expect(parseFloat(el.style.height), 'the tab kept the height of its old top').toBe(h - place.top - BELOW);
+    expectFramed(el, w, h - place.top - BELOW - BAR_H);
+  });
+
+  it('the first frame after the tab is drawn measures its top again: what the page settled after the tab mounted is not missed', () => {
+    windowOf(...WIDE);
+    const frames = stubFrames();
+    undo.push(frames.undo);
+    const fixture = mount();
+    const el = fixture.nativeElement as HTMLElement;
+    place.top = TAB_TOP + CHROME_GREW;
+    settleFrames(frames);
+    fixture.detectChanges();
+    expect(parseFloat(el.style.height), 'the tab never read its top after it was drawn').toBe(WIDE[1] - place.top - BELOW);
+  });
+
+  it('a burst of layout changes is one measure at the next frame', () => {
+    windowOf(...WIDE);
+    const frames = stubFrames();
+    undo.push(frames.undo);
+    const fixture = mount();
+    settleFrames(frames);
+    let reads = 0;
+    const rect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement): DOMRect { if (this === tabEl) reads++; return rect.call(this); };
+    undo.push(() => { HTMLElement.prototype.getBoundingClientRect = rect; });
+    place.top = TAB_TOP + CHROME_GREW;
+    for (let i = 0; i < FRAME_ROUNDS; i++) resized();
+    expect(reads, 'the tab measured before the frame').toBe(0);
+    frames.flush();
+    fixture.detectChanges();
+    expect(reads, 'a burst of layout changes was not one measure').toBe(1);
+  });
+
+  it('watches the tab and the page\'s scroll container, and lets them go when the tab goes', () => {
+    windowOf(...WIDE);
+    const fixture = mount();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(watched().has(el), 'the tab does not watch itself').toBe(true);
+    expect(watched().has(el.parentElement!), 'the tab does not watch the page\'s scroll container').toBe(true);
+    fixture.destroy();
+    expect(watched().size, 'an observer outlives the tab').toBe(0);
+  });
+
+  it('the scene keeps a minimum height of its own, so a crowded page scrolls to it instead of squashing it', () => {
+    windowOf(...WIDE);
+    const el = mount().nativeElement as HTMLElement;
+    for (const target of [el.querySelector<HTMLElement>('app-scene-3d')!, el.querySelector<HTMLElement>('.scene')!]) {
+      expect(Number.parseFloat(getComputedStyle(target).minHeight || '0'), `${target.className || target.tagName} has no minimum height`).toBeGreaterThanOrEqual(MIN_SCENE);
+    }
   });
 });
 
