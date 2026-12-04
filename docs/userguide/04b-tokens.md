@@ -19,6 +19,11 @@ Tokens can also be **space-scoped** — restricted to a specific list of spaces.
 
 **Tokens named `peer:…` belong to other instances in your networks**, and each has exactly one. Joining another network with the same instance hands it a new token, and the one it replaces is revoked at once — an instance keeps only the newest token you gave it, so the older one could never be used again. Instances that had collected several from earlier joins drop the unused ones the next time they start.
 
+**Last used shows where the token was last used from.** Under the date, in small grey text, is the address the
+last request with the token came from. It is the last address only, not a history, and a token never used shows
+none. Behind a reverse proxy it is the client's address only when the instance trusts that proxy (`TRUST_PROXY`);
+otherwise it is the proxy's own. An address you do not recognise on a recent use is the first sign of a leaked token.
+
 ### Finding a token in the list
 
 **Every column sorts except the buttons.** Click a column heading to order the list by it; click the same one

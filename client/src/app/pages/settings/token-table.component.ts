@@ -82,6 +82,9 @@ import type { TokenRecord } from '../../core/api.types';
     .no-rights { margin-left: 8px; font-size: 11px; color: var(--text-muted); font-style: italic;
                  vertical-align: middle; }
 
+    /* The address of the last use, under its date (Q-125): small and muted, a detail of the date rather than a column. */
+    .last-used-ip { display: block; font-size: 11px; color: var(--text-muted); font-family: var(--font-mono); }
+
     /* The row opens the token editor (Q-120), so it reads as clickable: a pointer, a hover tint, and a focus ring a
        keyboard user can see. The ring sits inside the row, so the table wrapper's overflow cannot clip it. */
     .token-row { cursor: pointer; }
@@ -150,6 +153,7 @@ import type { TokenRecord } from '../../core/api.types';
               <td>
                 @if (t.lastUsed) {
                   <app-timestamp [value]="t.lastUsed"/>
+                  @if (t.lastUsedIp) { <span class="last-used-ip" [attr.title]="'tokens.table.lastUsedIp' | transloco">{{ t.lastUsedIp }}</span> }
                 } @else {
                   <span style="font-style:italic;color:var(--text-muted);">{{ 'tokens.table.neverUsed' | transloco }}</span>
                 }

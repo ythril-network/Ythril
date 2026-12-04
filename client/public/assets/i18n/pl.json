@@ -1576,6 +1576,7 @@
   "tokens.table.permission": "Pozwolenie",
   "tokens.table.created": "Stworzony",
   "tokens.table.lastUsed": "Ostatnio używany",
+  "tokens.table.lastUsedIp": "Adres ostatniego użycia",
   "tokens.table.expires": "Wygasa",
   "tokens.table.spaces": "Przestrzenie",
   "tokens.table.currentSession": "(bieżąca sesja)",

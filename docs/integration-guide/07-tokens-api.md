@@ -31,11 +31,12 @@ Returns the effective identity and permissions of the caller token.
   "spaces": ["general", "research"],
   "createdAt": "2026-01-15T10:00:00.000Z",
   "lastUsed": "2026-07-20T09:30:00.000Z",
+  "lastUsedIp": "198.51.100.7",
   "expiresAt": null
 }
 ```
 
-Returns the full stored token record minus its `hash`. Besides the fields above it also includes `peerInstanceId`, `schemaLibrary`, `oauthClientId` and `approvedByTokenId` when those apply to the token. `approvedByTokenId` is on an AI connector's token: the id of the token whose holder approved the connector at the consent step. It is local to this instance (tokens are never replicated) and an id, not a live link: the approving token may since have been revoked, in which case the id resolves to nothing in `GET /api/tokens`, and the connector is not revoked with it. The settings table marks a peer's token (**Peer**) and a connector's token (**Approved by** and the first characters of that id).
+Returns the full stored token record minus its `hash`. `lastUsedIp` is the address of the last request made with the token, set beside `lastUsed`: the last address only, not a history, and absent on a token never used. It is the request's address as this instance resolves it, so behind a proxy it is the client's address only when `TRUST_PROXY` trusts that proxy; otherwise it is the proxy's. Like `lastUsed` it is kept in memory and written with the next configuration save, and it is never replicated. MCP `list_tokens` returns the same field. Besides the fields above it also includes `peerInstanceId`, `schemaLibrary`, `oauthClientId` and `approvedByTokenId` when those apply to the token. `approvedByTokenId` is on an AI connector's token: the id of the token whose holder approved the connector at the consent step. It is local to this instance (tokens are never replicated) and an id, not a live link: the approving token may since have been revoked, in which case the id resolves to nothing in `GET /api/tokens`, and the connector is not revoked with it. The settings table marks a peer's token (**Peer**) and a connector's token (**Approved by** and the first characters of that id).
 
 ---
 
@@ -284,6 +285,7 @@ GET /api/tokens
       "prefix": "ythril_b",
       "createdAt": "2026-03-25T14:00:00.000Z",
       "lastUsed": "2026-03-25T15:30:00.000Z",
+      "lastUsedIp": "198.51.100.7",
       "expiresAt": null,
       "spaces": null,
       "admin": true
@@ -560,8 +562,8 @@ dropped:
 ```
 
 `spaces`, `admin` and `readOnly` are the pre-2.6.0 scope model; their replacement is `rights`. The rest
-(`createdAt`, `lastUsed`, `peerInstanceId`, `schemaLibrary`, `oauthClientId`, `approvedByTokenId`) are set
-when the token is minted and are not editable on any route.
+(`createdAt`, `lastUsed`, `lastUsedIp`, `peerInstanceId`, `schemaLibrary`, `oauthClientId`, `approvedByTokenId`) are set
+by the server, at minting or on use, and are not editable on any route.
 
 A field name this route has never heard of is still a `400` — a mis-spelled `spaceIds` must not be accepted
 and dropped.

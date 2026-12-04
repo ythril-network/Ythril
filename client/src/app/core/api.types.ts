@@ -294,6 +294,8 @@ export interface TokenRecord {
   name: string;
   createdAt: string;
   lastUsed?: string;
+  /** The address of the last use (the server's `req.ip`): the last only, never a history; absent or null until first use. */
+  lastUsedIp?: string | null;
   expiresAt?: string;
   spaces?: string[];
   admin: boolean;

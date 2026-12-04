@@ -462,7 +462,10 @@ export const FROZEN = {
   // 506 -> 490 (Q-730, bundle-322): the file measured 507 over 506 (`fileChangeFeedWindowDays`). The OIDC sign-in types (`OidcClaimRule`,
   // `OidcClaimMapping`, `OidcConfig`) moved WHOLE to `types-oidc.ts`, whose one reader is the sign-in flow; the four fields `FileMetaDoc`
   // gained (Q-797: `_expireAt`, `syncBase`, `suppressEmbeddings`, `authoredKeys`) are in the 490. The ceiling follows the file down.
-  'server/src/config/types.ts': 490,
+  //
+  // 490 -> 479 (Q-125, bundle-33): the file measured 491 over 490 (`TokenRecord.lastUsedIp`). The views migration types
+  // (`UnclaimedViewRecord`, `ViewsMigrationReport`) moved WHOLE to `view-record.ts`, beside `ViewRecord`. The ceiling follows the file down.
+  'server/src/config/types.ts': 479,
   'client/src/app/pages/settings/data.component.ts': 644,
   // RAISED 646 -> 647 by ONE line: the Q-6 narrowing swapped `resolveMemberSpaces` for `memberSpacesForRequest`,
   // and this file no longer needed the old import, so it gained an import line and lost none. Not growth in any

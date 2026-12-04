@@ -106,6 +106,7 @@ export interface OidcTokenRecord {
   name: string;        // derived from JWT preferred_username or email or sub
   createdAt: string;   // JWT iat (or 'oidc')
   lastUsed: null;
+  lastUsedIp: null;
   expiresAt: string | null;  // JWT exp
   admin: boolean;
   readOnly?: boolean;
@@ -436,6 +437,7 @@ export async function validateOidcJwt(bearer: string): Promise<OidcTokenRecord |
       name,
       createdAt,
       lastUsed: null,
+      lastUsedIp: null,
       expiresAt,
       admin: perms.admin,
       readOnly: perms.readOnly,

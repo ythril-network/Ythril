@@ -4,6 +4,8 @@ import { v4 as uuidv4 } from 'uuid';
 import { getConfig, saveConfig, mutateConfig, getSecrets, saveSecrets } from '../config/loader.js';
 import { log, peerText } from '../util/log.js';
 import type { TokenRecord, Config } from '../config/types.js';
+import type { Request } from 'express';
+import { requestAddress } from '../audit/request-address.js';
 import { migrateToken } from './rights-migration.js';
 import { withInstanceAdminGrants } from './instance-admin-grants.js';
 import { resolveLimitFor } from '../rate-limit/per-token.js';
@@ -149,16 +151,22 @@ function healPrefix(record: TokenRecord, prefix: string): void {
   } catch { /* best-effort — will persist on the next config save */ }
 }
 
-/** Update lastUsed timestamp for a token (best-effort, non-blocking).
+/** Update lastUsed timestamp and lastUsedIp address for a token (best-effort, non-blocking).
  *  We update _config in memory only; the value persists to disk with the next
  *  saveConfig() call triggered by any config-mutating operation (network sync,
  *  space changes, etc.).  Not writing here avoids racing with concurrent reads
- *  of the config file (e.g. POST /api/admin/reload-config). */
-export function touchToken(tokenId: string): void {
+ *  of the config file (e.g. POST /api/admin/reload-config).
+ *
+ *  The address is read HERE, from the request, through `requestAddress` (`req.ip`), so no caller can hand in a raw
+ *  `X-Forwarded-For` header: TRUST_PROXY decides whether a proxy's forwarded address is believed, as it does for the
+ *  audit row and the limiter. Only the last address is kept, never a history (Q-125). */
+export function touchToken(tokenId: string, req: Request): void {
   const config = getConfig();
   const idx = config.tokens.findIndex(t => t.id === tokenId);
   if (idx < 0) return;
-  config.tokens[idx]!.lastUsed = new Date().toISOString();
+  const record = config.tokens[idx]!;
+  record.lastUsed = new Date().toISOString();
+  record.lastUsedIp = requestAddress(req);
   // Intentionally NOT calling saveConfig() here — see comment above.
 }
 
