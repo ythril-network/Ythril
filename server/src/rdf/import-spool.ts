@@ -37,7 +37,7 @@ import { StringDecoder } from 'node:string_decoder';
 import type { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import {
-  createChunkedDecryptor, createChunkedEncryptor, deriveKey, isChunkedEnvelope, resolveMasterSecret, CHUNKED_MAX_HEADER_BYTES,
+  createChunkedDecryptor, createChunkedEncryptor, writingKey, isChunkedEnvelope, resolveMasterSecret, CHUNKED_MAX_HEADER_BYTES,
   type DerivedKey, type MasterSecret,
 } from '../config/secretbox.js';
 import { FILE_MODE, mkdirPrivate } from '../util/fs-modes.js';
@@ -133,13 +133,8 @@ function fileIn(folder: ImportFolder, name: string): string {
 
 // ── Lines on disk ─────────────────────────────────────────────────────────────────────────────────────────────
 
-let writerKey: { id: string; dk: DerivedKey } | null = null;
-/** The writer's key, derived once per process and secret (a passphrase costs a scrypt, and a sort writes many files). */
-function keyFor(secret: MasterSecret): DerivedKey {
-  const id = crypto.createHash('sha256').update(secret.kind === 'key' ? secret.key : Buffer.from(secret.passphrase)).update(secret.kind).digest('hex');
-  if (!writerKey || writerKey.id !== id) writerKey = { id, dk: deriveKey(secret) };
-  return writerKey.dk;
-}
+/** The writer's key: the process's one writing key (secretbox.ts `writingKey`; a passphrase costs a scrypt, and a sort writes many files). */
+const keyFor = (secret: MasterSecret): DerivedKey => writingKey(secret);
 
 const WRITE_BATCH_CHARS = 65_536;
 

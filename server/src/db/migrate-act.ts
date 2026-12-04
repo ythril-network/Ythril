@@ -48,7 +48,7 @@ import { AUDIT_COLLECTION, auditEntryOf, internalAuditInput, logInternalAudit } 
 import { MIGRATE_COMPLETED_OPERATION, MIGRATE_FAILED_OPERATION } from '../audit/act-set-operations.js';
 import { getConfig } from '../config/loader.js';
 import { redactUri } from '../config/mongo-uri.js';
-import { resolveMasterSecret, isEnvelope, encryptEnvelope, decryptEnvelope } from '../config/secretbox.js';
+import { resolveMasterSecret, isEnvelope, encryptForWriting, decryptEnvelope } from '../config/secretbox.js';
 import { configuredSpaces } from '../spaces/space-lookup.js';
 import {
   defineSpaceActBody, defineSpaceActSetHooks, registerSpaceActSet, runSpaceAct, instanceWideActStanding, spaceActSetTarget,
@@ -83,7 +83,7 @@ const auditPath = (set: Pick<SpaceActSet, 'id' | 'backupId'>): string => `intern
  */
 export function sealTarget(uri: string): string {
   const secret = resolveMasterSecret();
-  return secret ? encryptEnvelope(uri, secret) : uri;
+  return secret ? encryptForWriting(uri, secret) : uri;
 }
 
 /** The target URI back from its sealed form; THROWS {@link SpaceActInputFailure} when it was sealed under a secret no longer configured. */

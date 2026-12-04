@@ -56,9 +56,15 @@ export function resolveMasterSecret(): MasterSecret | null {
   return null;
 }
 
+let scryptCount = 0;
+
 function scryptKey(passphrase: string, salt: Buffer): Buffer {
+  scryptCount++;
   return crypto.scryptSync(passphrase, salt, 32, SCRYPT_PARAMS);
 }
+
+/** How many scrypt derivations this process has run: a spec counts derivations by call, never by timing. */
+export function scryptRuns(): number { return scryptCount; }
 
 /** True if `raw` is one of our encryption envelopes (unambiguous `ythrilEnc` marker). */
 export function isEnvelope(raw: string): boolean {
@@ -171,6 +177,31 @@ export function decryptWithKey(raw: string, dk: DerivedKey): string {
   }
   return decipherEnvelope(env, dk.key);
 }
+
+let writing: { id: string; dk: DerivedKey } | null = null;
+
+/**
+ * The key every writer in this process encrypts with: derived once per process and secret, again only when the secret changes.
+ *
+ * What it prevents: a writer that derives per write. With a passphrase each derivation is one scrypt on the main thread, and
+ * the state files are saved on every config change and every sync cycle (Q-297); the stored files and the import spool kept a
+ * cache of their own before this one, two copies of the same code. The secret's identity is a SHA-256 of its kind and value, so
+ * a changed secret can never reuse a stale key. Every envelope still records its salt and a fresh 12-byte IV, so files written
+ * this way open with {@link decryptEnvelope}; files written by one process share one salt.
+ */
+export function writingKey(secret: MasterSecret): DerivedKey {
+  const id = crypto.createHash('sha256').update(secret.kind === 'key' ? secret.key : Buffer.from(secret.passphrase)).update(secret.kind).digest('hex');
+  if (!writing || writing.id !== id) writing = { id, dk: deriveKey(secret) };
+  return writing.dk;
+}
+
+/** Encrypt for writing with {@link writingKey}: what every state file and stored file is written through. */
+export function encryptForWriting(plaintext: string, secret: MasterSecret): string {
+  return encryptWithKey(plaintext, writingKey(secret));
+}
+
+/** Forget the writing key. Tests switch secrets inside one process; production never needs this. */
+export function resetWritingKeyForTests(): void { writing = null; }
 
 export function encryptEnvelope(plaintext: string, secret: MasterSecret): string {
   // Delegates, so there is one implementation of the envelope format. Derives per call, which is correct for
