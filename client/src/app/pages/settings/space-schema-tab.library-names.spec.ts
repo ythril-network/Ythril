@@ -11,7 +11,7 @@ import { of } from 'rxjs';
 import { getTranslocoModule } from '../../testing/transloco-testing';
 import { NO_TYPE_READS } from '../../testing/schema-type-reads';
 import { SpaceSchemaTabComponent } from './space-schema-tab.component';
-import { SpaceSettingsState } from './space-settings-state.service';
+import { SpaceSettingsState, emptyTypeSchemaState } from './space-settings-state.service';
 import { SpacesApi } from '../../core/spaces-api.service';
 import { SchemaApi } from '../../core/schema-api.service';
 import { ToastService } from '../../core/toast.service';
@@ -24,9 +24,12 @@ const entry = (name: string, schemaGroup: string, typeName: string): SchemaLibra
 const SHIPPED_ENTRY = entry('conversation.person', 'conversation', 'person');
 const USER_ENTRY = entry('mine.thing', 'mine', 'thing');
 
-function mount() {
+function mount(prepare: (state: SpaceSettingsState) => void = () => {}) {
   TestBed.configureTestingModule({
-    imports: [SpaceSchemaTabComponent, getTranslocoModule({ translation: { en: { 'schemaLib.shipped.conversation.person': 'Readable Person' } } })],
+    imports: [SpaceSchemaTabComponent, getTranslocoModule({ translation: { en: {
+      'schemaLib.shipped.conversation.person': 'Readable Person',
+      'spaces.schema.libRef.linkedHint': 'Linked to {{name}}',
+    } } })],
     providers: [
       SpaceSettingsState,
       { provide: SpacesApi, useValue: {} },
@@ -39,6 +42,7 @@ function mount() {
     ],
   });
   const fixture = TestBed.createComponent(SpaceSchemaTabComponent);
+  prepare(TestBed.inject(SpaceSettingsState));
   fixture.detectChanges();
   return fixture;
 }
@@ -58,6 +62,20 @@ describe('the apply-from-library picker names a shipped entry so a person can re
     fixture.componentInstance.triggerImportFromLibraryAny();
     fixture.detectChanges();
     expect(offeredNames(fixture.nativeElement)).toEqual(['Readable Person', 'mine.thing']);
+  });
+
+  it('a type linked to a shipped entry reads the entry\'s readable name in its linked hint, one linked to a user entry its own', () => {
+    const hintOf = (ref: string) => {
+      const fixture = mount(state => {
+        state.schTypeSchemas = { ...state.schTypeSchemas, entity: { Linked: emptyTypeSchemaState({ _libRef: ref }) } };
+        state.selectType('entity', 'Linked');
+      });
+      return [...(fixture.nativeElement as HTMLElement).querySelectorAll('span')]
+        .map(s => s.textContent?.trim() ?? '').find(t => t.startsWith('Linked to '));
+    };
+    expect(hintOf(SHIPPED_ENTRY.name)).toBe('Linked to Readable Person');
+    TestBed.resetTestingModule();
+    expect(hintOf(USER_ENTRY.name)).toBe('Linked to mine.thing');
   });
 
   it('opened from one kind, it offers the shipped entry under its translated name', () => {
