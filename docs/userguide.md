@@ -12,7 +12,7 @@ For setting up a workstation quickly see [workstation-mode-guide.md](workstation
 1. [Logging in](userguide/01-getting-started.md#logging-in)
 2. [Navigation](userguide/01-getting-started.md#navigation)
 3. [Spaces — what they are](userguide/01-getting-started.md#spaces--what-they-are)
-4. [Brain](userguide/02-brain.md#brain) — tabs: Overview (default landing), [Query](userguide/02-brain.md#query), [Graph](userguide/02b-graph.md#graph), [Review](userguide/02c-review.md#brain--review-tab), Entities, Edges, Facts, Chrono, [Files](userguide/03-files-and-schemas.md#files)
+4. [Brain](userguide/02-brain.md#brain) — tabs: Overview (default landing), [Query](userguide/02-brain.md#query), [Graph](userguide/02b-graph.md#graph), Data model, [Review](userguide/02c-review.md#brain--review-tab), Entities, Edges, Facts, Chrono, [Files](userguide/03-files-and-schemas.md#files)
    - [Facts](userguide/02-brain.md#facts)
    - [Entities](userguide/02-brain.md#entities)
    - [Edges](userguide/02-brain.md#edges)

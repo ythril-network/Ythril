@@ -18,7 +18,7 @@ import { formatSize } from '../files/file-format';
  *
  * ## What it prevents
  *
- * - **A pencil nobody can press, or a pencil that does nothing.** The Overview's data model draws a pencil on each type only when told the token may
+ * - **A pencil nobody can press, or a pencil that does nothing.** The Data model tab draws a pencil on each type only when told the token may
  *   change the schema (`canEditSchema`), and reports a press as the type's name. The page bound neither, so the pencil was never drawn. The right is
  *   `holdsSchemaAdmin` on the open space (the Schema tab's own rule), false while the rights are unknown: a control that may fail is not drawn on a guess.
  * - **A type the pop-up cannot show.** A press on a type the schema does not declare yet (the "+") declares it, then selects it: the Schema tab shows only
