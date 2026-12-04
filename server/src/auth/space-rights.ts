@@ -215,6 +215,8 @@ export const ROUTE_RIGHTS: readonly RouteRight[] = [
   // Review's forks (bundle-81): the list is a view of the space's records of the four kinds that fork, so a reader may see it; the resolve rewrites one record and deletes another, so it is a write.
   { route: '/api/brain/spaces/:spaceId/forks', method: 'GET', area: 'knowledge', needs: 'read', scope: 'path' },
   { route: '/api/brain/spaces/:spaceId/forks/:forkId/resolve', method: 'POST', area: 'knowledge', needs: 'write', scope: 'path' },
+  // The whole cloud (Q-1070): every entity and every edge between two of them, the filter door's answer in a compact spelling, so it is read as that door reads them.
+  { route: '/api/brain/spaces/:spaceId/graph-cloud', method: 'GET', area: 'knowledge', needs: 'read', scope: 'path' },
   { route: '/api/brain/spaces/:spaceId/files', method: 'PATCH', area: 'files', needs: 'write', scope: 'path' },
   { route: '/api/files/:spaceId/mkdir', method: 'POST', area: 'files', needs: 'write', scope: 'path' },
   // These three were UNGOVERNED, and invisible to `every-space-route-has-an-area` because the gate strips block

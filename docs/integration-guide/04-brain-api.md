@@ -680,6 +680,33 @@ Both are audited (`fork.list` as a read, `fork.resolve` naming the fork).
 
 ---
 
+### The whole graph cloud in one read
+
+```http
+GET /api/brain/spaces/:spaceId/graph-cloud
+If-None-Match: "<revision>"
+```
+
+Every entity of a space, or of your own personal view, and every edge between two of them, in one compact answer: what the Graph tab draws. The
+records are the ones `filter` returns for the same space or view; the answer only spells them more compactly. `knowledge: read`, the global rate
+limit. REST only for now (`help` lists it under `restOnly`); an agent reads the same records and edges through `filter`.
+
+**Response** `200` `{ space, revision, members, memberRecords, ids, names, types, type, labels, edges, edgeLabel, edgesLeftOut }`:
+
+| Field | |
+|---|---|
+| `members`, `memberRecords` | the spaces read (the space, or the view's members you may read) and how many records each gave; the records of a member follow those of the member before it |
+| `ids`, `names` | one entry per record, in the same order |
+| `types`, `type` | the type table, and each record's index into it (a record with no type has the empty type) |
+| `labels`, `edges`, `edgeLabel` | the label table; `edges` as flat pairs of record indexes (edge `e` runs from `edges[2e]` to `edges[2e+1]`), and each edge's index into `labels` |
+| `edgesLeftOut` | how many edges were left out because an end is not one of the records: a fact, a chrono entry, a file, or an entity outside the read |
+| `revision` | the `ETag`, quoted: equal revisions, equal answers. Any write or arrival in the space, and any delete, changes it |
+
+Send the revision back in `If-None-Match` and an unchanged space answers `304` with no body. A space of more than 250 000 entities or 1 000 000 edges
+is refused (`400`), never cut.
+
+---
+
 ### Import RDF
 
 `POST /api/brain/spaces/:spaceId/import/rdf` (MCP `import_rdf`) writes the records an RDF document states, all or nothing: every statement is checked by the planners these routes use before anything is written, and a strict space refuses the whole file for one statement it cannot hold. A subject under the space's own base updates its stored record; every other subject is a new record with an id this instance mints. `knowledge: write`, for a dry run too. The parameters, the report and its status route are in [Exports → RDF import](06f-exports.md#rdf-import).

@@ -16,6 +16,11 @@
  * - **The size budget (DEC-F48-2).** At 20k records and 1.6 edges per record (the y-flows ratio), names as long as y-flows' on average, the
  *   raw answer is at most 2 MB.
  *
+ * ## Its time alone
+ *
+ * Alone it takes 56 s (measured 2026-12-04). The size budget's 20k records and 32k edges are written through the bulk door, 500 to a call;
+ * that is nearly all of it.
+ *
  * Run: node --test testing/integration/graph-cloud.test.js
  */
 import { describe, it, before, after } from 'node:test';
@@ -44,7 +49,8 @@ const BIG_EDGES_PER_RECORD = 1.6;
 const YFLOWS_MEAN_NAME = 31.8;
 /** What one bulk array takes (`BULK_MAX_PER_TYPE`). */
 const BULK_BATCH = 500;
-const FILTER_PAGE = 5000;
+/** A page of the filter door: through a personal view `skip + limit` is held to 1000 (`PROXY_PAGE_CEILING`). */
+const FILTER_PAGE = 1000;
 
 let token;
 const created = [];
@@ -267,7 +273,7 @@ describe('the size budget', () => {
       const entities = [];
       for (let i = start; i < Math.min(start + BULK_BATCH, BIG_RECORDS); i++) {
         const type = typeNames[i % typeNames.length];
-        entities.push({ $ref: `r${i}`, name: `synthetic ${type.toLowerCase()} record ${String(i).padStart(5, '0')}`, type, suppressEmbeddings: true });
+        entities.push({ $ref: `r${i}`, name: `synthetic ${type.toLowerCase()} record ${String(i).padStart(6, '0')}`, type, suppressEmbeddings: true });
       }
       const body = await bulk(BIG, { entities });
       for (let i = start; i < start + entities.length; i++) recordIds.push(body.refs[`r${i}`].id);

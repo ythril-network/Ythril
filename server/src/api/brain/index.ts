@@ -23,6 +23,7 @@ import { forksRouter } from './forks.js';
 import { rdfExportRouter } from './rdf.js';
 import { rdfImportRouter } from './rdf-import.js';
 import { sparqlRouter } from './sparql.js';
+import { graphCloudRouter } from './graph-cloud.js';
 
 export const brainRouter = Router();
 brainRouter.use(memoriesRouter);
@@ -41,3 +42,4 @@ brainRouter.use(forksRouter);
 brainRouter.use(rdfExportRouter);
 brainRouter.use(rdfImportRouter);
 brainRouter.use(sparqlRouter);
+brainRouter.use(graphCloudRouter);
