@@ -19,6 +19,8 @@ import { readFileSync } from 'node:fs';
 
 const MEDIA_CONFIG = readFileSync('server/src/api/media-config.ts', 'utf8');
 const PIPELINE = readFileSync('server/src/api/pipeline-status.ts', 'utf8');
+const NLI_TARGET = readFileSync('server/src/config/nli-probe-target.ts', 'utf8');
+const TEST_TARGET = readFileSync('server/src/config/test-connection-target.ts', 'utf8');
 const MODELS_TAB = readFileSync('client/src/app/pages/settings/media-processing/models-tab.component.ts', 'utf8');
 const STATE_SVC = readFileSync('client/src/app/pages/settings/media-processing/media-processing-state.service.ts', 'utf8');
 
@@ -71,8 +73,12 @@ describe('NLI is a first-class model surface', () => {
     });
 
     it('its external flag is derived from the endpoint, not assumed', () => {
-      // Assuming `external: false` would skip the SSRF-guarded fetch for a genuinely remote endpoint.
-      assert.match(PIPELINE, /key: 'nli'[^\n]*external: !!media\.nli\?\.baseUrl && !isLocalModelEndpoint\(media\.nli\.baseUrl\)/);
+      // Assuming `external: false` would skip the SSRF-guarded fetch for a genuinely remote endpoint. The target is
+      // resolved once (Q-63), for the board, test-connection and About alike: the board and the route ask the resolver,
+      // and the resolver derives the flag from the endpoint.
+      assert.match(PIPELINE, /key: 'nli', label: 'Contradiction judge', \.\.\.nliProbeTarget\(\)/);
+      assert.match(TEST_TARGET, /target === 'nli'\) return \{ \.\.\.nliProbeTarget\(\)/);
+      assert.match(NLI_TARGET, /external: !!baseUrl && !isLocalModelEndpoint\(baseUrl\)/);
     });
   });
 

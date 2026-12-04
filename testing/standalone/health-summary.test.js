@@ -126,5 +126,9 @@ describe('the reporting/gating boundary', () => {
     assert.match(about, /isRenderAvailable\(\)\.catch\(\(\) => false\)/);
     assert.match(about, /isOfficeRenderAvailable\(\)\.catch\(\(\) => false\)/);
     assert.match(about, /isNlpAvailable\(\)\.catch\(\(\) => false\)/);
+    // The NLI row is probed too (Q-63): its probe tries two list paths at 5 s each, so About races it against its own
+    // 3 s bound and swallows a rejection. The behaviour is driven in about-probes-the-contradiction-judge.test.js.
+    assert.match(about, /settledWithin\(probeSlotEndpoint\([^;]*NLI_PROBE_RACE_MS\)/);
+    assert.match(about, /nliReachable\(\)\.catch\(\(\) => false\)/);
   });
 });

@@ -3,7 +3,12 @@ import fs from 'node:fs';
 import { globalRateLimit } from '../rate-limit/middleware.js';
 import { requireAuth, requireAdmin } from '../auth/middleware.js';
 import { mintSseTicket } from '../auth/sse-ticket.js';
-import { getConfig, getDocumentProcessingConfig, getMediaEmbeddingConfig } from '../config/loader.js';
+import { getConfig, getDocumentProcessingConfig } from '../config/loader.js';
+import { nliProbeTarget } from '../config/nli-probe-target.js';
+import { nliConfigured } from '../brain/nli-client.js';
+import { probeSlotEndpoint } from './media-config.js';
+import { cachedProbe } from '../util/cached-probe.js';
+import { settledWithin } from '../util/time-bound.js';
 import { isRenderAvailable, isOfficeRenderAvailable } from '../files/converters/renderer.js';
 import { isNlpAvailable } from '../extractor/conversation/nlp-client.js';
 import { summariseHealth } from './health-summary.js';
@@ -108,16 +113,14 @@ aboutRouter.get('/logs', requireAdmin, (_req, res) => {
 // a dead render sidecar must degrade a feature, not pull a healthy instance out of the load balancer.
 aboutRouter.get('/health', requireAdmin, async (_req, res) => {
   const docCfg = getDocumentProcessingConfig();
-  // The NLI judge is a media-embedding PROVIDER (same shape as vision/stt), not a field on the
-  // contradiction-scanner block — the scanner consumes it but does not own it.
-  const nli = getMediaEmbeddingConfig().nli;
 
   // Each probe is already cached and timeout-bounded at its source, so this route cannot hang on a
   // sidecar that accepts connections and never answers.
-  const [render, office, nlpUp] = await Promise.all([
+  const [render, office, nlpUp, nli] = await Promise.all([
     isRenderAvailable().catch(() => false),
     isOfficeRenderAvailable().catch(() => false),
     isNlpAvailable().catch(() => false),
+    nliHealthRow(),
   ]);
 
   const renderWanted = docCfg.mode !== 'off';
@@ -144,17 +147,52 @@ aboutRouter.get('/health', requireAdmin, async (_req, res) => {
       reachable: nlpUp,
       impact: 'Conversations cannot be extracted — there is nothing to find their mentions with.',
     },
-    {
-      id: 'nli',
-      label: 'Contradiction judge (NLI)',
-      configured: !!nli?.baseUrl,
-      reachable: null,   // no cheap liveness probe — the endpoint shape varies by provider
-      impact: 'Contradiction findings stay at the structured pass; the NLI cursor parks.',
-    },
+    nli,
   ];
 
   res.json(summariseHealth(components));
 });
+
+/** The prefix of the NLI probe's keys in the shared probe cache; each key carries the base URL, so a changed endpoint is asked at once. */
+export const NLI_PROBE_KEY_PREFIX = 'model:nli:';
+/** As the sidecar rows (`util/sidecar-health.ts`): an answer lives 10 s, and About waits at most 3 s for one. */
+const NLI_PROBE_TTL_MS = 10_000;
+const NLI_PROBE_RACE_MS = 3_000;
+
+/**
+ * Does the contradiction judge's endpoint answer? `Q-63`.
+ *
+ * The shared slot probe (address guard inside) lists its models: `listed` or `not-enumerable` is an endpoint that
+ * answered; auth-rejected, erroring, unreachable or blocked is not. Raced against 3 s, because the probe tries two list
+ * paths at 5 s each and About must not wait ten seconds for one row; cached per base URL, so an About open is not a
+ * probe. Never throws: a probe that failed is `false`.
+ */
+export function nliReachable(): Promise<boolean> {
+  const t = nliProbeTarget();
+  const baseUrl = t.baseUrl;
+  if (!baseUrl) return Promise.resolve(false);
+  return cachedProbe(`${NLI_PROBE_KEY_PREFIX}${baseUrl}`, NLI_PROBE_TTL_MS, async () => {
+    const raced = await settledWithin(probeSlotEndpoint({ ...t, baseUrl, slot: 'nli' }), NLI_PROBE_RACE_MS);
+    if (!raced.finished || 'blocked' in raced.value) return false;
+    return raced.value.verdict === 'listed' || raced.value.verdict === 'not-enumerable';
+  });
+}
+
+/**
+ * The Components card's NLI row. Configured is what the judge's own client needs to call anything — a base URL and a
+ * model (`nliConfigured`); reachable is the probe's answer, null only while nothing is configured.
+ */
+export async function nliHealthRow(): Promise<{ id: string; label: string; configured: boolean; reachable: boolean | null; impact: string }> {
+  let configured = false;
+  try { configured = nliConfigured(); } catch { configured = false; }
+  return {
+    id: 'nli',
+    label: 'Contradiction judge (NLI)',
+    configured,
+    reachable: configured ? await nliReachable().catch(() => false) : null,
+    impact: 'Contradiction findings stay at the structured pass; the NLI cursor parks.',
+  };
+}
 
 // Security posture report (PR-S3). Admin-only — reveals the instance's security configuration.
 aboutRouter.get('/security', requireAdmin, (_req, res) => {

@@ -192,6 +192,11 @@ export class MediaProcessingStateService {
   private decisionEndpointChanged(): boolean {
     return !!this.decisionApiKeyInput || JSON.stringify(this.decisionEndpoint()) !== this.decisionLoaded;
   }
+  /**
+   * May Verify run (Q-62)? It sends a real request, so only once the host is acknowledged — and for the SAVED endpoint,
+   * since the server verifies what is saved: an edited card would report on a different endpoint than the one shown.
+   */
+  decisionVerifiable(): boolean { return this.decisionInUse() && !this.decisionEndpointChanged(); }
 
   /**
    * Consent is due whenever a host is set and not yet acknowledged.
@@ -345,6 +350,8 @@ export class MediaProcessingStateService {
   }
   testPillLabelKey(r: TestResult): string {
     if (r.verdict === 'auth-rejected') return 'mediaProcessing.test.authRejected';
+    // Probed without the key (the decision host is not acknowledged yet): the host answers, the key is untested.
+    if (r.reachable && r.keyChecked === false) return 'mediaProcessing.test.keyNotChecked';
     if (!r.reachable) return 'mediaProcessing.test.unreachable';
     // The endpoint answered and has no model list. Said plainly, because "reachable" beside a 404 in the
     // hint reads like a contradiction — and this is the normal state of a single-route inference server.

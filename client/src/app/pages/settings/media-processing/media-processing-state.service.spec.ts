@@ -1087,8 +1087,9 @@ describe('DecisionModelCardComponent — Test connection and Verify', () => {
   const decisionCfg = (over: Record<string, unknown> = {}) => cfgFixture({
     decisionModel: { baseUrl: 'https://api.typesafe.ai', model: 'jev-latest', locked: false, inUse: false, ...over },
   });
-  const render = (cfg: Record<string, unknown>) => {
+  const render = (cfg: Record<string, unknown>, edit?: (c: MediaProcessingStateService) => void) => {
     const { c, post } = make(cfg);
+    edit?.(c);
     const fixture = TestBed.createComponent(DecisionModelCardComponent);
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
@@ -1133,9 +1134,8 @@ describe('DecisionModelCardComponent — Test connection and Verify', () => {
   });
 
   it('an edited, unsaved endpoint disables Verify again: the server would verify the saved one', () => {
-    const { button, c, fixture } = render(decisionCfg({ acknowledgedHost: 'api.typesafe.ai', inUse: true }));
-    c.decision.model = 'jev-other';
-    fixture.detectChanges();
+    const { button, c } = render(decisionCfg({ acknowledgedHost: 'api.typesafe.ai', inUse: true }), s => { s.decision.model = 'jev-other'; });
+    expect(c.decisionInUse(), 'premise: the host is still acknowledged').toBe(true);
     const verify = button('mediaProcessing.verify.action');
     expect(verify, 'the decision card has a Verify button').toBeTruthy();
     expect(verify!.disabled).toBe(true);
