@@ -36,6 +36,21 @@ the dry run, a library group apply) refuses `422`, naming both types, a relation
   lacks; any two parents that disagree on a property are refused the same way (every pair is compared), and so are enums that share
   no value across all of them. A `pattern` is never a conflict: a value must match the pattern of the type and of each ancestor.
 
+The refusal is one body on every door, so a client words it in the reader's language from ids and codes and never from the sentence:
+
+```json
+{ "error": "entity \"Animal\" is on a subTypeOf cycle with \"Cat\": ...", "code": "type_relation_refused",
+  "causes": { "relations": [{ "kind": "entity", "type": "Animal", "field": "subTypeOf", "reason": "cycle", "other": "Cat" }] } }
+```
+
+`causes.relations` has one row per contradiction the write leaves: the `kind` and `type` that declare it, the `field` (`subTypeOf`,
+`equivalentTo`, `disjointWith`, or `propertySchemas.<property>` for a property the hierarchy gives two meanings), the `reason`, and `other`,
+the type it names when it names one (a cycle names one type of the ring, each type on it its own row). The reasons are `edge-scoped`,
+`rdf-off`, `self`, `missing`, `other-kind`, `cycle`, `disjoint-with-equivalent`, `disjoint-with-related`, `shared-subtype`,
+`redefined-type`, `redefined-pattern`, `redefined-carries`, `enum-widens`, `enum-empty` and `parents-disagree`. A refusal that also holds a
+label declaration or a rule of an inheriting type has no `code`: its `error` says all of it. A contradiction the stored schema already held is
+not the write's, and is not named.
+
 A relation list is a set: it is stored in code-unit order whatever order it was sent in, so a schema exported as RDF and imported reads back
 as the one stored. A network layer that asks RDF off at a space that declares relations or stores `sameAs`/`differentFrom` edges, or on at
 one with its own `sameAs`, is not applied: RDF stays as it was, and the ask is kept as a conflict beside the network until the space can take it.
@@ -61,7 +76,8 @@ A record is judged by its type's **effective** definition: its own, and every an
 | `retention`, `whenDuePasses`, `suppressEmbeddings`, `description`, `iri`, `renamedFrom` | its own only: how a type is kept and shown, not what its records must be |
 
 So a `Cat` missing `Animal`'s required `legs` is refused in `strict` and reported in `warn`, its `required` row carrying
-`"inheritedFrom": "Animal"`; a `Cat` gets `Animal`'s defaults; a type that declares no property of its own is a closed list when an
+`"inheritedFrom": "Animal"`, and the refusal's sentence says it too (`... properties.legs. Required by Animal: legs.`), for a caller who
+reads only the text; a `Cat` gets `Animal`'s defaults; a type that declares no property of its own is a closed list when an
 ancestor declares one ([Property keys a type does not declare](06a-schema-api.md#property-keys-a-type-does-not-declare)). An ancestor is
 never changed by its subtypes. An edge label's `endpoints` naming a type admit its subtypes and equivalents; a member naming another kind
 (`edge:<label>`) is compared as written. Every write door holds this ([Write semantics](04f-write-semantics.md#a-record-of-a-subtype-is-held-to-its-ancestors));

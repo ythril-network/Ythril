@@ -53,8 +53,10 @@ export {
 // The server-only reads (a peer's meta, a stored one, a subset of a parsed one) and the network's drop of unresolvable refs: the
 // package keeps them behind `./internal`, not in an app's API (Q-668). The save doors' refusal is `typeSchemasRefusal` (the `$ref` refusal
 // and the label-declaration refusal in one call, Q-765): the `$ref` half alone is not re-exported, so no door can ask it and skip the other.
+// The body a door answers it with is `typeSchemasRefusalBody` (the sentence, the code and the causes): a door never builds `{ error: refusal.message }`.
 export {
-  typeSchemasRefusal, withoutBrokenLibraryRefs, readPeerMeta, readStoredMeta, withTypeSchemas, derivedFromStored,
+  typeSchemasRefusal, typeSchemasRefusalBody, withoutBrokenLibraryRefs, readPeerMeta, readStoredMeta, withTypeSchemas, derivedFromStored,
+  type RdfSwitchOffCauses, type TypeRelationCauses,
 } from '@ythril-network/schema/internal';
 
 /**

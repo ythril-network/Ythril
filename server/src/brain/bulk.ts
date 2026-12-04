@@ -25,7 +25,7 @@ import { connectionInputError, connectionsOf, connectionSubject, mintedSubject, 
 import { CHRONO_STATUSES } from '../config/types.js';
 import { parseRecordFlags, type RecordFlags } from './record-flag.js';
 import type { ChronoType, ChronoStatus } from '../config/types.js';
-import { SchemaViolationError, EdgeSchemaViolation, countSchemaRefusal, boundedRows, type UpdateValidation } from './write-validation.js';
+import { SchemaViolationError, EdgeSchemaViolation, countSchemaRefusal, boundedRows, inheritedNote, type UpdateValidation } from './write-validation.js';
 import type { SchemaViolation } from '../spaces/schema-validation.js';
 import { writtenRecord, type WrittenRecord } from './connections-not-written.js';
 import type { DesiredLinks } from './links.js';
@@ -1047,7 +1047,7 @@ function itemReason(err: unknown): ItemReason {
     // From the BOUNDED rows the answer carries: a record that introduced a hundred violations is a row of twenty reasons, not a hundred.
     const introduced = violation['introduced'] as SchemaViolation[];
     countSchemaRefusal('bulk', err);
-    return { reason: `schema_violation: ${at}${introduced.map(v => v.reason).join('; ')}`, violation };
+    return { reason: `schema_violation: ${at}${introduced.map(v => v.reason).join('; ')}${inheritedNote(introduced)}`, violation };
   }
   return { reason: err instanceof Error ? err.message : String(err) };
 }

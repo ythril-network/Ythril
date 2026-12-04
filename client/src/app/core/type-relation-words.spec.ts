@@ -27,7 +27,8 @@ const RAW_PLACE = /\b(?:entity|fact|chrono|edge):\w+\.\w+/;
 const CAUSES: ReadonlyArray<{ reason: string; field: string; kind?: string; withOther?: boolean }> = [
   { reason: 'edge-scoped', field: 'subTypeOf', kind: 'edge', withOther: false },
   { reason: 'rdf-off', field: 'equivalentTo', withOther: false },
-  { reason: 'self', field: 'subTypeOf' },
+  // A type naming itself has no other type: the sentence is about the one.
+  { reason: 'self', field: 'subTypeOf', withOther: false },
   { reason: 'missing', field: 'subTypeOf' },
   { reason: 'other-kind', field: 'equivalentTo' },
   { reason: 'cycle', field: 'subTypeOf' },

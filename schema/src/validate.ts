@@ -18,7 +18,7 @@ import {
 } from './space-meta.js';
 import { labelDeclarationIssues, type LabelDeclarationIssue } from './schema-closure.js';
 import {
-  typeRelationIssues, typeClosure, relationPlace, declaredRelationFields, RELATION_KINDS, type TypeRelationIssue,
+  typeRelationIssues, typeClosure, relationPlace, declaredRelationFields, RELATION_KINDS, type TypeRelationIssue, type TypeRelationReason,
 } from './type-closure.js';
 import { withRdfFixedDefinitions, isFixedDefinition, RDF_FIXED_LABELS, rdfIsOn } from './rdf-fixed-definitions.js';
 import { typeRuleIssues, rulesIn, MAX_APPLICABLE_RULES } from './rules.js';
@@ -86,12 +86,45 @@ export interface RdfSwitchOffCauses {
 /** The code of the one refusal shape a switch-off takes, whatever blocks it. */
 export const RDF_SWITCH_OFF_REFUSED = 'rdf_switch_off_refused';
 
-/** A save refusal: the message, the failing parts and, for a switch-off, its code and causes. */
-export interface TypeSchemasRefusal {
-  message: string;
-  failed: string[];
-  code?: typeof RDF_SWITCH_OFF_REFUSED;
-  causes?: RdfSwitchOffCauses;
+/** The code of the refusal of type relations that contradict (a cycle, a disjointness, a dangling target, a target of another kind, ...). */
+export const TYPE_RELATION_REFUSED = 'type_relation_refused';
+
+/**
+ * One refused relation, as the wire says it: the kind, the type that declares it, the field (a relation field, or `propertySchemas.<name>`
+ * for a property the hierarchy gives two meanings), why, and the other type it names when it names one. Ids and codes only: the client words
+ * it in the reader's language (`type-relation-words.ts`), so no sentence rides in it.
+ */
+export interface TypeRelationCause {
+  readonly kind: string;
+  readonly type: string;
+  readonly field: string;
+  readonly reason: TypeRelationReason;
+  readonly other?: string;
+}
+
+/** What `type_relation_refused` names: every relation the write left contradicting, each one cause. */
+export interface TypeRelationCauses {
+  readonly relations: readonly TypeRelationCause[];
+}
+
+/**
+ * A save refusal: the message, the failing parts and, for a switch-off or for relations that contradict, its code and causes. A refusal that
+ * holds anything else beside the relations (a label declaration, a rule) has no code: its prose stands, so a code never hides a part a client
+ * cannot word.
+ */
+export type TypeSchemasRefusal = { message: string; failed: string[] } & (
+  | { code?: undefined; causes?: undefined }
+  | { code: typeof RDF_SWITCH_OFF_REFUSED; causes: RdfSwitchOffCauses }
+  | { code: typeof TYPE_RELATION_REFUSED; causes: TypeRelationCauses }
+);
+
+/**
+ * The body every door answers a refusal of {@link typeSchemasRefusal} with: the sentence as `error`, and the code and causes when the
+ * refusal has them. THE one place a refusal becomes a body (`every-schema-save-door-asks-the-label-declaration-refusal.test.js` holds it),
+ * so a door that wrote `{ error: refusal.message }` by hand, and dropped the code a client words the refusal by, cannot be written.
+ */
+export function typeSchemasRefusalBody(refusal: TypeSchemasRefusal): { error: string; code?: string; causes?: RdfSwitchOffCauses | TypeRelationCauses } {
+  return refusal.code === undefined ? { error: refusal.message } : { error: refusal.message, code: refusal.code, causes: refusal.causes };
 }
 
 const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -262,20 +295,24 @@ function inheritedRuleIssues(map: ResolvedMap): Array<{ message: string; failed:
  */
 function typeRelationRefusal(
   after: ResolvedMap, before: ResolvedMap | undefined, rdf: RdfSwitch, named: TypeSchemaMap, library: readonly SchemaLibraryEntryLike[],
-): TypeSchemasRefusal | null {
+): { message: string; failed: string[]; relations: TypeRelationCause[]; onlyRelations: boolean } | null {
   const key = (i: TypeRelationIssue): string => `${relationPlace(i)}\u0000${i.reason}\u0000${i.name ?? ''}`;
   const held = new Set(before ? typeRelationIssues(before, rdf.before).map(key) : []);
   const issues = typeRelationIssues(after, rdf.after).filter(i => !held.has(key(i)));
   const messages = issues.map(i => `${relationMessage(i, named, library)}.`);
   const failed = issues.map(i => `${i.kind}:${i.type} — ${i.field}`);
+  // The causes are the issues themselves, by id: the sentence above is the server's English, the client words these.
+  const relations = issues.map((i): TypeRelationCause => ({ kind: i.kind, type: i.type, field: i.field, reason: i.reason, ...(i.name === undefined ? {} : { other: i.name }) }));
+  let onlyRelations = true;
   if (rdf.after) {
     const heldRules = new Set(before && rdf.before ? inheritedRuleIssues(before).map(r => r.message) : []);
     for (const issue of inheritedRuleIssues(after).filter(r => !heldRules.has(r.message))) {
       messages.push(issue.message);
       failed.push(issue.failed);
+      onlyRelations = false;
     }
   }
-  return messages.length === 0 ? null : { message: [...new Set(messages)].join(' '), failed: [...new Set(failed)] };
+  return messages.length === 0 ? null : { message: [...new Set(messages)].join(' '), failed: [...new Set(failed)], relations, onlyRelations };
 }
 
 /**
@@ -300,10 +337,15 @@ export function typeSchemasRefusal(written: TypeSchemaMap, options: TypeSchemasR
     const switchOff = rdfSwitchOffRefusal({ declarations: relationDeclarations(after) });
     if (switchOff) return switchOff;
   }
-  const parts = [labelDeclarationRefusal(after, before, rdf, options.reserved ?? new Set()), typeRelationRefusal(after, before, rdf, named, library)]
-    .filter((p): p is TypeSchemasRefusal => p !== null);
+  const labels = labelDeclarationRefusal(after, before, rdf, options.reserved ?? new Set());
+  const relations = typeRelationRefusal(after, before, rdf, named, library);
+  const parts = [labels, relations].filter((p): p is NonNullable<typeof p> => p !== null);
   if (parts.length === 0) return null;
-  return { message: parts.map(p => p.message).join(' '), failed: parts.flatMap(p => p.failed) };
+  const refusal = { message: parts.map(p => p.message).join(' '), failed: parts.flatMap(p => p.failed) };
+  // The code only when the refusal is nothing but relations the client can word; anything beside them keeps its prose.
+  return labels === null && relations !== null && relations.onlyRelations && relations.relations.length > 0
+    ? { ...refusal, code: TYPE_RELATION_REFUSED, causes: { relations: relations.relations } }
+    : refusal;
 }
 
 /** How {@link validateSpaceMeta} reads. */

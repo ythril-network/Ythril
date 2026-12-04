@@ -27,7 +27,8 @@ import { rdfIsOn } from '@ythril-network/schema/internal';
 import { slugify } from './_shared.js';
 import { createSpace, type SpaceCreator } from './lifecycle.js';
 import {
-  CreateSpaceBody, TypeSchemasZ, typeSchemasRefusal, parseSpaceMeta, stripServerOwnedSpace,
+  CreateSpaceBody, TypeSchemasZ, typeSchemasRefusal, typeSchemasRefusalBody, parseSpaceMeta, stripServerOwnedSpace,
+  type RdfSwitchOffCauses, type TypeRelationCauses,
 } from './body-schemas.js';
 import { refuseRemovedDescription } from './spaces.js';
 import { schemaRoomRefusal, type SchemaRoomRefusal } from './schema-room.js';
@@ -50,7 +51,7 @@ const TERM_CLASH_STATUS = 422 as const;
 /** A refusal, carrying the status the contract suite pins. */
 export type SpaceCreateRefusal = {
   status: 400 | typeof RDF_BASE_STANDS_STATUS | 422 | SchemaRoomRefusal['status'];
-  body: { error: string; code?: string; storageExceeded?: true };
+  body: { error: string; code?: string; causes?: RdfSwitchOffCauses | TypeRelationCauses; storageExceeded?: true };
 };
 
 /** Exactly the arguments `createSpace()` takes, with the id resolved and the meta seeded. */
@@ -105,7 +106,7 @@ export async function planSpaceCreate(body: unknown, caller?: { rights?: TokenRi
   // A new space has no switch before it: the meta it arrives with is judged with its own (Q-769/Q-770).
   const refRefusal = typeSchemasRefusal(requestMeta?.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined,
     { reserved: reservedEdgeNames(), rdf: { before: false, after: rdfIsOn(requestMeta) } });
-  if (refRefusal) return { ok: false, refusal: { status: 422, body: { error: refRefusal.message } } };
+  if (refRefusal) return { ok: false, refusal: { status: 422, body: typeSchemasRefusalBody(refRefusal) } };
 
   // New user-created spaces default to a fully-strict schema posture (owner decision 2026-07-25):
   // `validationMode: 'strict'` + `strictLinkage: true`, so a space enforces its schema and referential integrity

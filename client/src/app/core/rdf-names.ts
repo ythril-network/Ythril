@@ -1,5 +1,6 @@
 import type { Network } from './api.types';
 import { voteTally, type VoteRound } from './vote-round-view';
+import { TYPE_RELATION_REFUSED } from './type-relation-words';
 
 /**
  * What the screens show of a space's RDF names (Q-942, layout D "one list of bases"): the base this space holds, every base a network
@@ -212,4 +213,6 @@ export const RDF_REFUSAL_CODES = [
   'space_being_rdf_imported', 'space_being_imported',
   // A switch-off while a relation is declared or a `sameAs` / `differentFrom` edge is stored (Q-769): worded from its `causes`, `rdf-switch-off-words.ts`.
   RDF_SWITCH_OFF_REFUSED,
+  // A save of type relations that contradict (a cycle, a disjointness, a dangling target, ...; drive DR3): worded from its `causes`, `type-relation-words.ts`.
+  TYPE_RELATION_REFUSED,
 ] as const;

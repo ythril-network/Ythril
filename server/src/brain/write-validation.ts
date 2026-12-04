@@ -492,6 +492,27 @@ export function resultingEntityType(stored: { type: string }, patch: { type?: st
 }
 
 /**
+ * What a caller who reads only the sentence learns of an INHERITED row (Q-772, drive DR2): the ancestor that makes the requirement, grouped
+ * by ancestor, `Required by Animal: legs.` for a required property and `Inherited from Animal: $ref.` for any other row an ancestor brought.
+ * `''` when no row is inherited, so an own requirement's sentence is what it always was. The row carries `inheritedFrom` for a caller that
+ * reads the structure; most MCP clients show the text alone, so the text says it too. THE one place the clause is written: the sentence
+ * ({@link describeUpdateViolations}) and a batch row's reason (`itemReason`) both ask it.
+ */
+export function inheritedNote(rows: readonly SchemaViolation[]): string {
+  const required = new Map<string, string[]>();
+  const other = new Map<string, string[]>();
+  for (const v of rows) {
+    if (!v.inheritedFrom) continue;
+    const into = v.code === 'required' ? required : other;
+    const at = v.code === 'required' ? v.field.replace(/^properties\./, '') : v.field;
+    (into.get(v.inheritedFrom) ?? into.set(v.inheritedFrom, []).get(v.inheritedFrom)!).push(at);
+  }
+  const clause = (lead: string) => ([ancestor, fields]: [string, string[]]): string =>
+    ` ${lead} ${peerText(ancestor, { max: NAME_QUOTED })}: ${peerList([...new Set(fields)], ', ', { count: REFUSAL_NAMES_MAX, each: NAME_QUOTED })}.`;
+  return [...[...required].map(clause('Required by')), ...[...other].map(clause('Inherited from'))].join('');
+}
+
+/**
  * The sentence an operator reads.
  *
  * Three distinct situations, because collapsing them is what makes a validation error useless:
@@ -516,7 +537,7 @@ export function describeUpdateViolations(
     : '';
 
   if (introduced.length > 0 && preExisting.length === 0) {
-    return `The change violates this space's schema: ${names(introduced)}.${undeclaredNote}`;
+    return `The change violates this space's schema: ${names(introduced)}.${undeclaredNote}${inheritedNote(introduced)}`;
   }
   if (introduced.length === 0 && preExisting.length > 0) {
     // Reported, not refused (owner ruling P-6 = B). This sentence used to end "so the write is refused until
@@ -527,7 +548,7 @@ export function describeUpdateViolations(
       + 'schema — include those field(s) in a write to repair it.';
   }
   if (introduced.length > 0 && preExisting.length > 0) {
-    return `The change violates this space's schema: ${names(introduced)}.${undeclaredNote} `
+    return `The change violates this space's schema: ${names(introduced)}.${undeclaredNote}${inheritedNote(introduced)} `
       + `Separately, this record was already non-compliant before your change: ${names(preExisting)} — `
       + 'that part is reported rather than refused; include those field(s) in a write to repair them.';
   }

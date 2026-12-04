@@ -38,7 +38,7 @@ import { inlineResolvableRefs } from './schema-validation.js';
 import { reservedEdgeNames } from './reserved-edge-names.js';
 import {
   conversionStepIssues, CONVERSION_STEPS_MAX, recordRenames, recordedRenameSteps, sameStepSource, unitStampsOf, rdfIsOn,
-  type ConvertRecords, type RecordedRename, type RenameMeta, type RdfSwitchOffCauses,
+  type ConvertRecords, type RecordedRename, type RenameMeta, type RdfSwitchOffCauses, type TypeRelationCauses,
 } from '@ythril-network/schema/internal';
 import { countUnitStamps, unitStampNotices, unitStampWarnings, type UnitStampNotice } from './unit-stamp-count.js';
 import { convertRunOfRounds, convertRunOfSave, resolvedForSteps, withCountedStamps, type ConvertStarted } from './meta-update-convert-run.js';
@@ -57,7 +57,7 @@ import { capDocExtractionMode } from '../files/converters/extraction-level.js';
 import { checkMetaPrecondition, preconditionErrorBody } from './meta-precondition.js';
 import { normaliseRecordTtl } from './record-ttl.js';
 import {
-  UpdateSpaceBody, typeSchemasRefusal, parseSpaceMeta,
+  UpdateSpaceBody, typeSchemasRefusal, typeSchemasRefusalBody, parseSpaceMeta,
   stripServerOwnedMeta, stripServerOwnedSpace,
 } from './body-schemas.js';
 import { actsLocallyOn } from '../networks/network-role.js';
@@ -250,8 +250,8 @@ function memberSkewWarnings(skew: readonly MemberSkew[], caller: WriteCaller): R
 export type MetaUpdateRefusal = {
   status: 400 | 404 | 410 | 412 | 422 | RdfRefusalStatus;
   /** `step` is the index of the conversion step a `bad_conversion_step` refusal names (`Q-745`). */
-  /** `causes`: what blocks a switch of RDF off (Q-769, `rdf_switch_off_refused`), each cause named. */
-  body: { error: string; code?: string; expectedVersion?: number; currentVersion?: number; step?: number; causes?: RdfSwitchOffCauses };
+  /** `causes`: what blocks a switch of RDF off (Q-769, `rdf_switch_off_refused`), or the relations that contradict (`type_relation_refused`), each named. */
+  body: { error: string; code?: string; expectedVersion?: number; currentVersion?: number; step?: number; causes?: RdfSwitchOffCauses | TypeRelationCauses };
 };
 
 /** The status of a body the planner refuses for what it says, a conversion step's refusals among them. */
@@ -744,7 +744,7 @@ export function planSpaceMetaUpdate(input: {
     const refRefusal = typeSchemasRefusal(named.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined,
       { reserved: reservedEdgeNames(), after, before: switchesOff ? space.meta?.typeSchemas : base.typeSchemas, rdf: rdfSwitch });
     if (refRefusal) {
-      return { ok: false, refusal: { status: 422, body: { error: refRefusal.message, ...(refRefusal.code ? { code: refRefusal.code, causes: refRefusal.causes } : {}) } } };
+      return { ok: false, refusal: { status: 422, body: typeSchemasRefusalBody(refRefusal) } };
     }
   }
   let mergedMeta: ParsedSpaceMeta | undefined;
