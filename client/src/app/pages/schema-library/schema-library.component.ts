@@ -387,7 +387,7 @@ export function entriesFromTypeSchemas(
               @for (e of b.entries; track e.name) {
                 <div class="catalog-entry-row">
                   <div style="flex:1;min-width:0;">
-                    <span style="font-weight:600;font-size:13px;font-family:var(--font-mono);">{{ entryDisplayName(e) }}</span>
+                    <span style="font-weight:600;font-size:13px;font-family:var(--font-mono);">{{ e.name }}</span>
                     <span class="badge-kt" style="margin-left:8px;">{{ e.knowledgeType }}</span>
                     <span class="badge-type" style="margin-left:4px;">{{ e.typeName }}</span>
                     @if (e.description) { <span style="font-size:12px;color:var(--text-muted);margin-left:8px;">{{ e.description }}</span> }
