@@ -35,7 +35,7 @@ import crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { Readable, Transform } from 'node:stream';
 import {
-  resolveMasterSecret, deriveKey, resetChunkedKeyCache, encryptChunked, isChunkedEnvelope,
+  resolveMasterSecret, writingKey, resetWritingKeyForTests, resetChunkedKeyCache, encryptChunked, isChunkedEnvelope,
   chunkedHeaderLength, chunkedPlaintextSizeFor, createChunkedEncryptor, createChunkedDecryptor, checkChunkedKey,
   ChunkedEnvelopeError, CHUNKED_MAX_HEADER_BYTES, type DerivedKey, type MasterSecret,
 } from '../config/secretbox.js';
@@ -59,22 +59,14 @@ export class StoredFileUnreadable extends Error {
 
 // ── Keys ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-let writer: { id: string; dk: DerivedKey } | null = null;
-const idOf = (s: MasterSecret): string =>
-  crypto.createHash('sha256').update(s.kind === 'key' ? s.key : Buffer.from(s.passphrase)).update(s.kind).digest('hex');
-
 /** The secret in force now, or null. Read from the environment each time, as the state files do. */
 export function activeSecret(): MasterSecret | null { return resolveMasterSecret(); }
 
-/** The writer's key, derived ONCE per process and secret (a passphrase costs a scrypt). */
-function writerKey(secret: MasterSecret): DerivedKey {
-  const id = idOf(secret);
-  if (!writer || writer.id !== id) writer = { id, dk: deriveKey(secret) };
-  return writer.dk;
-}
+/** The writer's key: the process's one writing key (secretbox.ts `writingKey`, derived once per process and secret). */
+const writerKey = (secret: MasterSecret): DerivedKey => writingKey(secret);
 
 /** Forget every derived key. Tests switch secrets inside one process; production never needs this. */
-export function resetStoredKeyCacheForTests(): void { writer = null; resetChunkedKeyCache(); }
+export function resetStoredKeyCacheForTests(): void { resetWritingKeyForTests(); resetChunkedKeyCache(); }
 
 // ── Paths and locks ───────────────────────────────────────────────────────────────────────────────────────────
 

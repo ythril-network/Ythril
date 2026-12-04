@@ -7,7 +7,7 @@ import type { Config, SecretsFile, SchemaLibraryEntry, SchemaCatalog } from './t
 import type { ParsedLibraryEntry } from '../spaces/body-schemas.js';
 import { normalizeDocExtractionMode, normalizeUnknownWriteFields } from './types.js';
 import { warnOnce } from '../util/warn-once.js';
-import { resolveMasterSecret, isEnvelope, encryptEnvelope, decryptEnvelope } from './secretbox.js';
+import { resolveMasterSecret, isEnvelope, encryptForWriting, decryptEnvelope } from './secretbox.js';
 import { envIntOpt } from './env-num.js';
 import { migrateTokenRightsOnBoot } from '../auth/backfill-token-rights.js';
 import { keyedLock } from '../util/keyed-lock.js';
@@ -182,10 +182,10 @@ function decodeStateFile(raw: string, label: string): string {
   }
 }
 
-/** Encrypt for writing when a master secret is configured; otherwise write plaintext. */
+/** Encrypt for writing when a master secret is configured; otherwise write plaintext. The key is the process's one writing key, so a save after the first derives none (Q-297). */
 function encodeStateFile(serialized: string): string {
   const secret = resolveMasterSecret();
-  return secret ? encryptEnvelope(serialized, secret) : serialized;
+  return secret ? encryptForWriting(serialized, secret) : serialized;
 }
 
 /** True when at-rest encryption is currently active (a master secret is configured). */
@@ -212,7 +212,7 @@ export function migrateStateFilesAtRest(): void {
     if (!stateFilePresent(p)) continue;
     const raw = readStateFile(p);
     if (!raw.trim() || isEnvelope(raw)) continue; // empty or already encrypted
-    const enc = encryptEnvelope(raw, secret);
+    const enc = encryptForWriting(raw, secret);
     if (decryptEnvelope(enc, secret) !== raw) {
       throw new Error(`At-rest migration: round-trip verification failed for ${path.basename(p)} — leaving it unchanged`);
     }
