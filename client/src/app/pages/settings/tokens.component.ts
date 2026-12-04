@@ -110,17 +110,12 @@ import type { TokenSortField, SortDir } from './token-table';
           [labelFilter]="labelFilter()"
           [spacesFilter]="spacesFilter()"
           [filtered]="isFiltered()"
-          [editingId]="editingId() ?? ''"
           [selfTokenId]="selfToken()?.id ?? ''"
-          [(editLabelValue)]="editLabelModel"
           (sort)="setSort($event)"
           (labelFilterChange)="labelFilter.set($event)"
           (spacesFilterChange)="spacesFilter.set($event)"
           (clearFilters)="clearFilters()"
-          (editLabelStart)="startEditLabel($event)"
-          (editLabelSave)="saveLabel($event)"
-          (editLabelCancel)="cancelEditLabel()"
-          (editRights)="editRightsFor.set($event)"
+          (open)="editRightsFor.set($event)"
           (rotate)="regenerate($event)"
           (revoke)="revoke($event)"
           (create)="showCreateDialog.set(true)" />
@@ -176,13 +171,6 @@ export class TokensComponent implements OnInit {
   copied = signal(false);
   regenToken = signal('');
   copiedRegen = signal(false);
-  /** Inline label edit: the id of the token whose label is being edited (null = none), + its draft. */
-  editingId = signal<string | null>(null);
-  /*
-   * A signal rather than a plain string, because the table is a child component now and binds it two-way. The
-   * page keeps owning the value — it is what `saveLabel` sends — and only the editing happens elsewhere.
-   */
-  editLabelModel = signal('');
 
   /**
    * Which column the list is ordered by, and which way.
@@ -311,29 +299,6 @@ export class TokensComponent implements OnInit {
     this.authApi.revokeToken(t.id).subscribe({
       next: () => this.tokens.update(list => list.filter(x => x.id !== t.id)),
       error: (err) => this.toast.error(refusalText(this.transloco, err, 'tokens.error.revokeFailed')),
-    });
-  }
-
-  startEditLabel(t: TokenRecord): void {
-    this.editingId.set(t.id);
-    this.editLabelModel.set(t.name);
-  }
-
-  cancelEditLabel(): void {
-    this.editingId.set(null);
-    this.editLabelModel.set('');
-  }
-
-  saveLabel(t: TokenRecord): void {
-    const name = this.editLabelModel().trim();
-    // A blank or unchanged label is a no-op, not a request — just close the editor.
-    if (!name || name === t.name) { this.cancelEditLabel(); return; }
-    this.authApi.renameToken(t.id, name).subscribe({
-      next: ({ token }) => {
-        this.tokens.update(list => list.map(x => x.id === t.id ? { ...x, name: token.name } : x));
-        this.cancelEditLabel();
-      },
-      error: (err) => this.toast.error(refusalText(this.transloco, err, 'tokens.error.renameFailed')),
     });
   }
 

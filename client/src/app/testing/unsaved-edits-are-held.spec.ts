@@ -54,6 +54,7 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
   'src/app/pages/brain/review-unconverted-panel.component.ts': 'a record-type filter and a status filter that narrow the unconverted list; Dismiss, Dismiss all shown and Convert again act at once, each after its own confirmation or lock',
   'src/app/pages/graph/graph-toolbar.component.ts': 'the graph depth slider acts at once on the drawn graph, and the entity finder is a search that reports a pick',
   'src/app/pages/graph/graph-linked-records.component.ts': 'a type filter and a description filter over the linked records of one node; they only narrow what is shown',
+  'src/app/pages/settings/token-table.component.ts': 'the label and spaces search boxes only narrow the token list; a row opens the token editor, whose draft token-rights-dialog.component.ts holds (Q-120)',
   'src/app/pages/settings/audit-log.component.ts': 'filters held until Search is pressed; they only query the log and a navigation loses nothing a user wrote',
   'src/app/pages/settings/preferences.component.ts': 'language buttons and date style/zone radios act at once (setLang, setStyle, setZone), so nothing waits for a save',
   'src/app/pages/files/conflicts.component.ts': 'per-row choices made again in one click (default keep-local) and selection checkboxes; nothing is typed, and each Resolve sends its own choice',
