@@ -478,8 +478,10 @@ The editable fields are **`name`** (1–200 chars, same bound as create), **`rig
 (`inherit` | `exempt` | `required`) and **`rateLimitPerMinute`**: a whole number, or `null` to clear it so the token
 inherits the instance value again, refused with `403` above the instance ceiling and `400` when malformed, as on
 create, and **`expiresAt`**: an ISO 8601 datetime, or `null` for never, validated as on create (a malformed one gets
-the same `400`). A date in the past is accepted, as on create, and the token stops authenticating at once. The
-stored value sent back unchanged is not an edit. A token bound to a network peer (`peerInstanceId`) keeps the expiry
+the same `400`). A date in the past is refused with `400` and a body of the same shape (`{ "error": "expiresAt: is in
+the past; …" }`): it would cut every client off at once, so end a token now with `DELETE` (revoke). Create still
+accepts a past date. The stored value sent back unchanged is not an edit, so an expired token read back
+round-trips. A token bound to a network peer (`peerInstanceId`) keeps the expiry
 its network handshake sets: a different `expiresAt` on one is a `400` naming the field. Send any combination, any
 one of them alone included. The secret is untouched; use regenerate to rotate it. Audited as `token.update`, with
 the second factor, the quota and the expiry recorded on both sides of the diff.

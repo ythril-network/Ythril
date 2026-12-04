@@ -236,8 +236,7 @@ const PEER_BINDING_REFUSED_STATUS = 403;
 /**
  * A token's expiry as a body carries it, on create and on update alike: an ISO 8601 datetime, `null` for never, absent for unchanged
  * (update) or never (create). One schema for both routes, so a value one accepts the other cannot refuse, and a malformed one gets the
- * same refusal body from both (Q-122). A past instant is accepted on both: the token then stops authenticating, which is how an edit
- * ends a token's life without revoking it.
+ * same refusal body from both (Q-122). Create takes a past instant; the edit adds its own past-date refusal (`EditedTokenExpiresAt`).
  */
 export const TokenExpiresAt = z.string().datetime().nullish();
 
@@ -566,6 +565,25 @@ function sameInstant(a: string | null, b: string | null): boolean {
   return Date.parse(a) === Date.parse(b);
 }
 
+/** What the edit's past-date refusal says after the field name `refusalOfParse` puts before it. */
+const PAST_EXPIRY_REFUSAL = 'is in the past; an edit cannot end a token now, because every client holding it would be cut off at once. '
+  + 'Revoke the token to end it now, or pick a later date';
+
+/**
+ * The expiry an EDIT may set: create's schema (`TokenExpiresAt`), and a date in the past refused by name (Q-122).
+ *
+ * A past date on an edit would cut every client holding the token off at once, with no new secret to hand them; revoke is the door
+ * for ending a token now, and it says so. CREATE keeps accepting a past date: minting an already expired token is how
+ * testing/integration/auth.test.js checks an expired token is refused, and a token minted expired has no client to cut off. The refusal
+ * goes through `refusalOfParse` like the malformed-date one, so both are `{ error: "expiresAt: …" }`. An expired token read back and
+ * sent unchanged is an echo, taken out before this schema sees it (see the handler), so the round-trip still passes.
+ */
+export const EditedTokenExpiresAt = TokenExpiresAt.refine(
+  // A value that does not parse is the datetime check's to refuse, alone, so the malformed-date body stays create's.
+  v => v === null || v === undefined || Number.isNaN(Date.parse(v)) || Date.parse(v) >= Date.now(),
+  { message: PAST_EXPIRY_REFUSAL },
+);
+
 export const RenameTokenBody = z.object({
   // Same bound as create's `name`, so a label can't be edited to something the create flow would reject.
   name: z.string().min(1).max(200).optional(),
@@ -601,11 +619,11 @@ export const RenameTokenBody = z.object({
   rateLimitPerMinute: z.number().int().nullable().optional(),
   /**
    * The expiry, editable here as well as at minting (Q-122): an ISO datetime, or `null` for never. It was set at minting only, so
-   * extending or ending a token's life meant revoking it and minting a replacement, rotating a secret every client holds. Create's own
-   * schema (`TokenExpiresAt`), so the two routes refuse the same values with the same body. The stored value sent back is an echo,
+   * extending or shortening a token's life meant revoking it and minting a replacement, rotating a secret every client holds. Create's
+   * schema plus a past-date refusal (`EditedTokenExpiresAt`), so a malformed value gets the same body on both routes. The stored value sent back is an echo,
    * not an edit; a peer-bound token's expiry belongs to its network handshake and a change to it is refused (see the handler).
    */
-  expiresAt: TokenExpiresAt,
+  expiresAt: EditedTokenExpiresAt,
   // ── The rest of the record, accepted ONLY unchanged ──────────────────────────────────────────────
   //
   // These are declared so that echoing back a token you just read does not 400 on the first field the
@@ -615,9 +633,23 @@ export const RenameTokenBody = z.object({
   ...Object.fromEntries(ECHOABLE_FIELDS.map(f => [f, z.unknown()])),
 }).strict();
 
+/**
+ * The body with `expiresAt` taken out when it is the stored expiry sent back: an echo, not an edit. It prevents the past-date refusal
+ * (`EditedTokenExpiresAt`) from refusing an expired token read back and sent unchanged, which would break the round-trip `ECHOABLE`
+ * guarantees. A body that is not an object, a token that does not exist and any other value are passed through for the route to judge.
+ */
+function withoutEchoedExpiry(body: unknown, id: string): unknown {
+  if (!body || typeof body !== 'object' || !Object.prototype.hasOwnProperty.call(body, 'expiresAt')) return body;
+  const sent = (body as Record<string, unknown>)['expiresAt'];
+  const stored = listTokens().find(t => t.id === id);
+  if (!stored || (sent !== null && typeof sent !== 'string') || !sameInstant(sent, stored.expiresAt ?? null)) return body;
+  const { expiresAt: _echo, ...rest } = body as Record<string, unknown>;
+  return rest;
+}
+
 // PATCH /api/tokens/:id — edit a token's name, rights, second-factor exemption, rate-limit quota or expiry — admin + MFA
 tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
-  const parsed = RenameTokenBody.safeParse(stripServerOwnedToken(req.body));
+  const parsed = RenameTokenBody.safeParse(withoutEchoedExpiry(stripServerOwnedToken(req.body), req.params['id'] as string));
   if (!parsed.success) {
     res.status(400).json(refusalOfParse(parsed.error));
     return;
@@ -776,8 +808,8 @@ tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
       return;
     }
   }
-  // The one store for a token's expiry, the one the invite handshake uses: it evicts the token's cached lookups, so an expiry set in
-  // the past takes effect on the token's next request.
+  // The one store for a token's expiry, the one the invite handshake uses: it evicts the token's cached lookups, so a shortened
+  // expiry takes effect on the token's next request.
   if (expiryChanged && !setTokenExpiry(id, expiresAt ?? null)) {
     res.status(TOKEN_GONE_STATUS).json({ error: 'Token not found' });
     return;
