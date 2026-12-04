@@ -8,6 +8,8 @@
  * that words two of the three. The list of fields is one constant here; a place that needs a field's words or its list takes it from it.
  */
 
+import { isPlainObject } from './plain-object';
+
 /** The relation fields of an entity, fact or chrono type, each a list of the same kind's type keys. */
 export const TYPE_RELATION_FIELDS = ['subTypeOf', 'equivalentTo', 'disjointWith'] as const;
 export type TypeRelationField = (typeof TYPE_RELATION_FIELDS)[number];
@@ -42,9 +44,8 @@ export function followRelations(types: Readonly<Record<string, RelationLists>>, 
 }
 
 const hasOwn = (o: object, key: string): boolean => Object.prototype.hasOwnProperty.call(o, key);
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const namesOf = (def: unknown, field: TypeRelationField): readonly string[] => {
-  const list = isObject(def) ? def[field] : undefined;
+  const list = isPlainObject(def) ? def[field] : undefined;
   return Array.isArray(list) ? list.filter((n): n is string => typeof n === 'string') : [];
 };
 
@@ -55,9 +56,9 @@ const namesOf = (def: unknown, field: TypeRelationField): readonly string[] => {
  * not shaped as expected reads as "not wider", never as a failure.
  */
 export function typeReadsWider(typeSchemas: unknown, kind: string, type: string): boolean {
-  if (!type || !isObject(typeSchemas) || !hasOwn(typeSchemas, kind)) return false;
+  if (!type || !isPlainObject(typeSchemas) || !hasOwn(typeSchemas, kind)) return false;
   const types = typeSchemas[kind];
-  if (!isObject(types)) return false;
+  if (!isPlainObject(types)) return false;
   if (hasOwn(types, type) && namesOf(types[type], 'equivalentTo').length > 0) return true;
   return Object.keys(types).some(other => other !== type && (namesOf(types[other], 'subTypeOf').includes(type) || namesOf(types[other], 'equivalentTo').includes(type)));
 }
