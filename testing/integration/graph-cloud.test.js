@@ -19,7 +19,7 @@
  *
  * ## Its time alone
  *
- * Alone it takes 17 s at 2 CPUs (measured 2026-12-04, with the stack up).
+ * Alone it takes 17 s (measured 2026-12-04). That was at 2 CPUs with the stack up.
  *
  * Run: node --test testing/integration/graph-cloud.test.js
  */
