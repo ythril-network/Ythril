@@ -622,7 +622,7 @@ interface TypeSchema {
                                                   //   the CROSS PRODUCT. See below.
   functional?: boolean;                           // EDGE only — at most one edge with this label per subject,
                                                   //   i.e. one edge per `(from, label)`, whatever its `to`. Absent = many.
-  inverseFunctional?: boolean;                    // EDGE only — at most one edge with this label per object, one per `(to, label)` (06h); not with `transitive` or `symmetric`.
+  inverseFunctional?: boolean;                    // EDGE only — at most one edge with this label per object, one per `(to, label)` (06h); not with `transitive` or `symmetric`. Exports as `owl:InverseFunctionalProperty`.
   inverseOf?: string;                             // EDGE only — the name this label reads as from its other end (`owns`: `ownedBy`); no label of the schema. Exports as `owl:inverseOf`.
   symmetric?: boolean;                            // EDGE only — reads the same from both ends; not with `inverseOf`, and `endpoints.from` equals `.to`. Exports as `owl:SymmetricProperty`.
   transitive?: boolean;                           // EDGE only — a chain of this label implies the label end to end; not with `functional`. Exports as `owl:TransitiveProperty`.

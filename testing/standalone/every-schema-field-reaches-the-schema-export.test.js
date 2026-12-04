@@ -90,6 +90,8 @@ const TYPE_SAMPLES = {
   inverseOf: { value: 'ownedBy', kinds: ['edge'] },
   symmetric: { value: true, kinds: ['edge'] },
   transitive: { value: true, kinds: ['edge'] },
+  // Q-773: one edge per object, `owl:InverseFunctionalProperty`.
+  inverseFunctional: { value: true, kinds: ['edge'] },
   // Q-770: a record type's relations, each to another type key of its kind.
   subTypeOf: { value: ['parent'], kinds: ['entity', 'fact', 'chrono'] },
   equivalentTo: { value: ['twin'], kinds: ['entity', 'fact', 'chrono'] },

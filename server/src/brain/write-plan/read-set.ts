@@ -148,6 +148,12 @@ export class ReadSet {
   private readonly objectEdges = new SubjectEdges();
   private readonly loadedObjects = new Set<string>();
   private readonly deletedAtObject = new Map<string, Set<string>>();
+  /**
+   * The labels an object count was asked for: only their edges are held at the object, so a batch with no inverse-functional (or symmetric
+   * functional) label holds nothing more per edge than before (the import charges each planned edge a fixed amount). A label met for the
+   * first time is backfilled from the edges already held ({@link backfillObjects}), so a write noted before the load is still counted.
+   */
+  private readonly objectLabels = new Set<string>();
   /** The declared label of each inverse name a loaded functional subject named (`alsoUnder`): what a row stored under that name is turned into (`declaredForm`). */
   private readonly declaredOfInverse = new Map<string, string>();
   /** The held edges this batch deletes, by identity (`tripletKey`), as they were stored: `deletedTriplet`. Emptied when the identity is written again. */
@@ -228,6 +234,10 @@ export class ReadSet {
 
     // Q-773: the object's edges, the same chunked `$or` mirrored: `(to, label)`, and a row stored under the inverse name by its `from` (`Fluffy
     // ownedBy Bob` is one of Fluffy's `owns`). Served by `{ to: 1 }` and `{ from: 1 }`; asked only for a label that reads inverse-functional.
+    for (const o of want.inverseFunctional ?? []) {
+      if (o.alsoUnder !== undefined) this.declaredOfInverse.set(o.alsoUnder, o.label);
+      if (!this.objectLabels.has(o.label)) { this.objectLabels.add(o.label); this.backfillObjects(o.label); }
+    }
     const objectsWanted = (want.inverseFunctional ?? []).filter(o => !this.loadedObjects.has(inverseFunctionalObjectKey(o.to, o.label))
       && !this.mintedIds.has(o.to));
     for (const chunk of inChunks(objectsWanted, CHUNK)) {
@@ -235,14 +245,12 @@ export class ReadSet {
         $or: chunk.flatMap(o => [{ to: o.to, label: o.label }, ...(o.alsoUnder !== undefined ? [{ from: o.to, label: o.alsoUnder }] : [])]),
         ...CHOSEN_VERSION_ROWS,
       } as never), { projection: { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 } }).toArray() as EdgeDoc[];
-      for (const o of chunk) {
-        this.loadedObjects.add(inverseFunctionalObjectKey(o.to, o.label));
-        if (o.alsoUnder !== undefined) this.declaredOfInverse.set(o.alsoUnder, o.label);
-      }
+      for (const o of chunk) this.loadedObjects.add(inverseFunctionalObjectKey(o.to, o.label));
       for (const e of found) {
         const declared = this.declaredForm(e);
         this.objectEdges.add(mirroredEdge(declared));
-        if (declared !== e && this.deletedDocs.has(tripletKey(e))) this.holdDeletedAtObject(declared);
+        // A delete planned before this object was loaded (its label not yet held at objects): it frees the object.
+        if (this.deletedDocs.has(tripletKey(e))) this.holdDeletedAtObject(declared);
       }
     }
 
@@ -488,8 +496,10 @@ export class ReadSet {
       const declared = this.declaredForm(e);
       this.subjectEdges.add(declared);
       this.holdDeleted(declared);
-      this.objectEdges.add(mirroredEdge(declared));
-      this.holdDeletedAtObject(declared);
+      if (this.objectLabels.has(declared.label)) {
+        this.objectEdges.add(mirroredEdge(declared));
+        this.holdDeletedAtObject(declared);
+      }
     }
     if (kind === 'entity') {
       const k = nameTypeKey(String(doc['name']), String(doc['type']));
@@ -525,7 +535,7 @@ export class ReadSet {
       // read counts what this batch plans from then on. A subject nobody asked about is held too, and read by nobody.
       // The same at its object (Q-773).
       this.subjectEdges.add(e);
-      this.objectEdges.add(mirroredEdge(e));
+      if (this.objectLabels.has(e.label)) this.objectEdges.add(mirroredEdge(e));
     }
     if (kind === 'entity' && inserted) {
       const k = nameTypeKey(String(doc['name']), String(doc['type']));
@@ -539,6 +549,18 @@ export class ReadSet {
     let deleted = this.deletedEdges.get(key);
     if (!deleted) { deleted = new Set(); this.deletedEdges.set(key, deleted); }
     deleted.add(tripletKey(declared));
+  }
+
+  /**
+   * Hold at their objects the edges under `label` this read set already holds (planned, or read by triplet): the ones a load could not find
+   * because they are not stored yet. A stored one the object load reads again is the same identity, held once.
+   */
+  private backfillObjects(label: string): void {
+    for (const e of this.triplets.values()) {
+      if (!e) continue;
+      const declared = this.declaredForm(e);
+      if (declared.label === label) this.objectEdges.add(mirroredEdge(declared));
+    }
   }
 
   /** The same at `declared`'s object: its mirror's identity, under the object's key. */
