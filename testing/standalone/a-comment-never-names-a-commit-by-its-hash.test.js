@@ -3,7 +3,7 @@
  *
  * ## The rule
  *
- * A comment in `client/src`, `server/src`, `testing` or `scripts` never reads `commit <hash>` (seven to forty hex digits, at least one a digit):
+ * A comment in `client/src`, the server's code roots (`server/src` and `schema/src`), `testing` or `scripts` never reads `commit <hash>` (seven to forty hex digits, at least one a digit):
  * it says the reason instead ("a write still landing", "the release before the field"). A branch lands by a rebase merge, which rewrites every
  * hash on it, so a hash in a comment names a commit that no longer exists in the history anyone clones, and the sentence stops saying anything.
  * Code that needs a ref says so in a constant, not a comment.
@@ -23,9 +23,9 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readTrackedTextSources } from './_sources.mjs';
+import { readTrackedTextSources, SERVER_CODE_ROOTS } from './_sources.mjs';
 
-const ROOTS = ['client/src', 'server/src', 'testing', 'scripts'];
+const ROOTS = ['client/src', ...SERVER_CODE_ROOTS, 'testing', 'scripts'];
 
 /**
  * The lines of `files` that are a comment (`//`, `*` or `#` before it) naming a commit by a hash, as `file:line: text`. The pattern is built per
