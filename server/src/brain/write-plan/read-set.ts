@@ -322,10 +322,17 @@ export class ReadSet {
 
   /**
    * Q-774: the identity rows of `edge` (asked in `ReadWant.identity`) over what is held: the walked edges, this batch's planned ones, and
-   * `sameBody`. An end's type is the record this read set holds for it. `[]` for any other label or with RDF off; throws when never asked.
+   * `sameBody`. An end's type is `typeAfterWrite`'s when it names one (the type a record being written WILL have, which this read set never holds:
+   * the subject of an inline edge is read from nowhere, or from the store at its old type), else the record this read set holds for it. `[]` for
+   * any other label or with RDF off; throws when never asked.
    */
-  identityOf(edge: Triplet, meta: SpaceMeta | undefined, sameBody: readonly Triplet[] = []): SchemaViolation[] {
+  identityOf(
+    edge: Triplet, meta: SpaceMeta | undefined, sameBody: readonly Triplet[] = [],
+    typeAfterWrite: (id: string) => string | null | undefined = () => undefined,
+  ): SchemaViolation[] {
     const endType = (id: string): string | null | undefined => {
+      const after = typeAfterWrite(id);
+      if (after !== undefined) return after;
       const r = this.records.get('entity')?.get(id);
       return r === undefined ? undefined : r !== null && typeof r['type'] === 'string' ? r['type'] : null;
     };

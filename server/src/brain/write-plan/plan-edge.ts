@@ -407,7 +407,8 @@ function resolvedEnds(
   // The counts at the subject and the object (Q-773), and at both ends for a symmetric functional label (B-773-4): the one helper's.
   const edge = { from: input.from, to: input.to, label: input.label, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind };
   // Q-774: an identity edge (RDF on) against the identity edges and types held, the body's earlier identity edges included.
-  const identity = view.identityOf(edge, meta, identityBody);
+  // The subject is judged by the type its record will have (`typeOf`), as its `endpoints` rule is, never by the stored one or by none.
+  const identity = view.identityOf(edge, meta, identityBody, id => (id === subject?.id ? subject.type : undefined));
   return Object.assign(out, edgeCardinalityOf(view.endCounts(sameBody), edge, rules), identity.length > 0 ? { identity } : {});
 }
 

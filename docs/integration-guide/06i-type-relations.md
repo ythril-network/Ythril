@@ -145,7 +145,8 @@ either is checked against the identity edges and the types already stored, on ev
 
 The check follows `sameAs` edges from both ends at once, at most 3 steps from each, so a chain of up to 6 edges between the two ends is
 found, and reads at most 200 edges per identity edge written. Past either bound the write is stored with the warning
-`identity_not_checked` (`label`, `bound` `depth` or `documents`, `limit`), which never refuses, in any mode: a `differentFrom` is only
+`identity_not_checked` (`label`, `bound` `depth` or `documents`, `limit`), which never refuses, in any mode, but only when what was read
+before the bound holds nothing against the edge (a contradiction or disjoint types already seen refuse it as above): a `differentFrom` is only
 not checked when neither record's chain ends within the bound (one that ends without meeting the other is certainly not joined to it),
 a `sameAs` when either does not. A bulk's own earlier items count: `sameAs A B` then `differentFrom A B` in one call is refused at the
 second. In `warn` a contradiction is stored and reported; in `off` nothing is said; with RDF off the labels are plain labels.

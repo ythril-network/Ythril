@@ -21,7 +21,8 @@
  * both ends, a chain of up to twice the depth is met in the middle. A node already explored (by an earlier ask of the same read set) is walked
  * through without a read. Then, only for `sameAs`, one read of the `differentFrom` edges at the members (at the two ends when a class is cut
  * short) and one of their types. At most `IDENTITY_WALK.depth` hop finds plus those two reads per load; nothing for any other label, nothing
- * with RDF off. A hop read that overflows the load's shared budget is read again per ask (one hub cuts only its own ask), when several asks are open.
+ * with RDF off. A hop read that overflows the load's shared budget is read again per ask (one hub cuts only its own ask), when several asks are open,
+ * and every later hop of the load reads per ask too (the joint budget is spent by then).
  *
  * What was walked is held ({@link IdentityHeld}) with the batch's own planned identity edges (`noteWritten`, `noteDeleted`), so a bulk's
  * `sameAs A-B` is seen by its `differentFrom A-B`. The judgement ({@link identityViolations}) is pure over what is held, so the write doors, an
@@ -307,10 +308,18 @@ export async function identityOfMerge(
   if (edges.length === 0) return () => ({});
   const held = new IdentityHeld();
   const merged: IdentityAsk = { label: 'sameAs', from: survivorId, to: absorbedId };
+  // As each relinked edge will stand after the merge: its absorbed end is the survivor, of the survivor's type. The ends' own types are noted
+  // first, as `identityOfAsked` notes a write's: the walk reads the types of the members of a class known whole only, so past a hub the ends
+  // would be judged untyped and the edge passed as not checked while their types already say it is disjoint.
+  held.noteType(absorbedId, survivorType);
+  const ends = [...new Set([survivorId, ...edges.flatMap(e => [e.from, e.to])])].filter(n => n !== absorbedId);
+  const stored = await readStoredById<{ type?: unknown }>(spaceCollection(spaceId, 'entities'), ends, { type: 1 });
+  for (const n of ends) {
+    const doc = stored.get(n);
+    if (doc !== undefined) held.noteType(n, typeof doc.type === 'string' ? doc.type : null);
+  }
   await walkIdentity(spaceId, held, [merged, ...edges.map(e => ({ label: e.label as IdentityLabel, from: e.from, to: e.to }))]);
   held.add({ _id: `merge:${absorbedId}`, ...merged });
-  // As each relinked edge will stand after the merge: its absorbed end is the survivor, of the survivor's type.
-  held.noteType(absorbedId, survivorType);
   const closure = typeClosureOf(meta);
   return (doc) => {
     const e = identityRow(meta, doc);
@@ -361,6 +370,8 @@ export async function walkIdentity(spaceId: string, held: IdentityHeld, asks: re
   const budget = IDENTITY_WALK.documents * fresh.length;
   const edges = () => col<EdgeDoc>(spaceCollection(spaceId, 'edges'));
   let read = 0;
+  /** Whether the joint read overflowed once: from then on every hop reads per ask (see the loop). */
+  let perAsk = false;
   // `sameAs` is symmetric with no inverse name (an own definition is no identity label), so both sides read the one label.
   const hopRead = async (nodes: readonly string[], limit: number): Promise<EdgeDoc[]> => {
     const found = await edges().find(asFilter<EdgeDoc>(eitherSideEdgeQuery(spaceId, [...nodes], ['sameAs'])), { projection: EDGE_PROJECTION }).limit(limit + 1).toArray() as EdgeDoc[];
@@ -373,13 +384,19 @@ export async function walkIdentity(spaceId: string, held: IdentityHeld, asks: re
     const frontier = frontierOf(held, starts);
     if (frontier.length === 0) break;
     if (hop === IDENTITY_WALK.depth) { for (const n of frontier) held.cut(n, 'depth'); break; }
-    const left = budget - read;
-    const found = await hopRead(frontier, left);
-    read += found.length;
-    if (found.length <= left) { for (const n of frontier) held.explore(n); continue; }
-    // The joint read overflowed. With one ask open that is its own overflow; with several, one hub must cut only its own ask, so each ask reads its
-    // own frontier under its own share of the budget, and only the asks whose own read overflows are cut (the hub's, never the ordinary neighbour's).
-    if (open.length === 1) { for (const n of frontier) held.cut(n, 'documents'); break; }
+    if (!perAsk) {
+      const left = budget - read;
+      const found = await hopRead(frontier, left);
+      read += found.length;
+      if (found.length <= left) { for (const n of frontier) held.explore(n); continue; }
+      // The joint read overflowed. With one ask open that is its own overflow; with several, one hub must cut only its own ask, so each ask reads its
+      // own frontier under its own share of the budget, and only the asks whose own read overflows are cut (the hub's, never the ordinary neighbour's).
+      if (open.length === 1) { for (const n of frontier) held.cut(n, 'documents'); break; }
+      perAsk = true;
+    }
+    // Once the joint read has overflowed, `read` is past the budget (the fallback's own reads are counted into it), so the joint read's limit is
+    // spent for every later hop: each open ask reads its own frontier under its own bound, a lone one included, never a cut of what another
+    // ask's heavy read used up.
     for (const a of open) {
       const own = frontierOf(held, [a.from, a.to]);
       if (own.length === 0) continue;
