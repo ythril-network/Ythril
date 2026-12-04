@@ -87,6 +87,12 @@ const ACTIONS: Record<string, { de: RegExp; pl: RegExp }> = {
     de: /(hochladen|\blade?n?\b[^.]*\bhoch\b)/i,
     pl: /(prześlij|wgraj)/i,
   },
+  // Q-175: Polish read "Odświeżać" (the dictionary infinitive) on all five Refresh buttons, beside "Zapisz" and "Anuluj". German
+  // "Aktualisieren" is the infinitive a German button uses, so it is right.
+  refresh: {
+    de: /(aktualisier)/i,
+    pl: /(odśwież(?!a))/i,
+  },
 };
 
 describe('action labels are verbs in every locale (Q-115)', () => {
@@ -143,6 +149,19 @@ const PRODUCT_TERMS: { en: RegExp; wrong: { de: RegExp; pl: RegExp } }[] = [
   // To DISMISS an item is to take it off a list (Q-747). The sense of firing a person: German "entlassen" and "kündigen", Polish "dymisja" and
   // "odprawić" (send away). Polish "zwolnić" is not listed: it is the right word for "release" in a value that also says "dismiss".
   { en: /\bdismiss(?:es|ed|ing|al)?\b/i, wrong: { de: /entlass|kündig/i, pl: /dymisj|odprawi/i } },
+  // A LABEL is the name shown for a thing, or an edge's relation name (Q-175). German read "Etikett" (a sticker on a jar) in nine values - the
+  // Spaces and Tokens table heads, the schema's label column and its "+ Etikett hinzufügen" - while about twenty others said "Label". "Bezeichnung"
+  // and "Beschriftung" are right where the English means a display name, so only "Etikett" is listed. Polish "etykieta" is the software word;
+  // "naklejka" (a sticker) is the wrong one.
+  { en: /\blabels?\b/i, wrong: { de: /etikett/i, pl: /naklej/i } },
+  // STORAGE is where an instance keeps its data and files (Q-175). German read "Lagerung" (warehousing) for the Spaces table's Storage column,
+  // where every other value says "Speicher"; Polish read "Składowanie" there and "Magazyn plików" (a warehouse) in the file-system refusal,
+  // where the rest of the file says "pamięć".
+  { en: /\bstorage\b/i, wrong: { de: /\blager/i, pl: /skład|magazyn/i } },
+  // A TAG is a free word on a record (Q-175). German read "Etikett:" for the filter's "tag:" prefix and "Schlagworte" in seven table heads,
+  // while the tag input, the query form and the help say "Tag"; Polish read "etykietka:" for the same prefix, beside "tagi" everywhere else.
+  // A value whose English names both a tag and a label would need "etykieta" for the label; there is none today, and this row would name it.
+  { en: /\btags?\b/i, wrong: { de: /etikett|schlagw/i, pl: /etykiet/i } },
 ];
 /** Keys whose English "space" genuinely means the whitespace character. None today. */
 const WHITESPACE_KEYS: ReadonlySet<string> = new Set<string>();
@@ -186,6 +205,32 @@ describe('product terms are translated as the product noun, not the everyday wor
     expect(row('dismissed').de.test('Der Eintrag wird entlassen')).toBe(true);
     expect(row('dismissed').de.test('Der Eintrag wird verworfen')).toBe(false);
     expect(row('dismissed').pl.test('Odrzuć wpis; zwolnij go')).toBe(false);
+  });
+
+  it('the label, storage and tag rows refuse their wrong words and leave the product words alone (Q-175)', () => {
+    const row = (sample: string) => PRODUCT_TERMS.find(t => t.en.test(sample))!.wrong;
+    expect(row('label').de.test('+ Etikett hinzufügen')).toBe(true);
+    expect(row('label').de.test('+ Label hinzufügen')).toBe(false);
+    expect(row('label').de.test('Bezeichnung')).toBe(false);
+    expect(row('label').pl.test('Nowa naklejka')).toBe(true);
+    expect(row('label').pl.test('Nowa etykieta')).toBe(false);
+    expect(row('storage').de.test('Lagerung')).toBe(true);
+    expect(row('storage').de.test('Speicher')).toBe(false);
+    expect(row('storage').pl.test('Składowanie')).toBe(true);
+    expect(row('storage').pl.test('Magazyn plików serwera')).toBe(true);
+    expect(row('storage').pl.test('Pamięć plików serwera')).toBe(false);
+    expect(row('tags').de.test('Schlagworte')).toBe(true);
+    expect(row('tags').de.test('Etikett:')).toBe(true);
+    expect(row('tags').de.test('Tags')).toBe(false);
+    expect(row('tags').de.test('Montag, drei Tage')).toBe(false);
+    expect(row('tags').pl.test('etykietka:')).toBe(true);
+    expect(row('tags').pl.test('tag:')).toBe(false);
+  });
+
+  it('the refresh action takes the Polish imperative and refuses the infinitive (Q-175)', () => {
+    expect(ACTIONS['refresh']!.pl.test('Odśwież')).toBe(true);
+    expect(ACTIONS['refresh']!.pl.test('Odświeżać')).toBe(false);
+    expect(ACTIONS['refresh']!.de.test('Aktualisieren')).toBe(true);
   });
 });
 
