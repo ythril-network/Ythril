@@ -11,7 +11,10 @@ export type WebhookEventType =
   | 'file.created' | 'file.updated' | 'file.deleted'
   | 'bulk.write'
   | 'link_violation.created'
-  | 'duplicate.detected' | 'change_note.received';
+  | 'duplicate.detected' | 'change_note.received'
+  | 'sync.cycle.failed' | 'sync.cycle.partial' | 'sync.cycle.completed' | 'sync.file_conflict.created'
+  | 'network.member.joined' | 'network.member.left' | 'network.member.ejected'
+  | 'vote.round.opened' | 'vote.round.concluded';
 
 /**
  * Selectable webhook events, grouped by domain for the picker. `test.ping` is deliberately excluded —
@@ -23,7 +26,12 @@ export const WEBHOOK_EVENT_GROUPS: { group: string; events: WebhookEventType[] }
   { group: 'edge', events: ['edge.created', 'edge.updated', 'edge.deleted'] },
   { group: 'chrono', events: ['chrono.created', 'chrono.updated', 'chrono.deleted'] },
   { group: 'file', events: ['file.created', 'file.updated', 'file.deleted'] },
-  { group: 'other', events: ['bulk.write', 'link_violation.created', 'duplicate.detected', 'change_note.received'] },
+  // The network events of Q-147 sit under "Other" until the picker reads the server's catalogue (Q-149, GET /api/admin/webhooks/events).
+  { group: 'other', events: [
+    'bulk.write', 'link_violation.created', 'duplicate.detected', 'change_note.received',
+    'sync.cycle.failed', 'sync.cycle.partial', 'sync.cycle.completed', 'sync.file_conflict.created',
+    'network.member.joined', 'network.member.left', 'network.member.ejected', 'vote.round.opened', 'vote.round.concluded',
+  ] },
 ];
 
 /** A webhook subscription as returned by the API — the shared HMAC secret is never included. */

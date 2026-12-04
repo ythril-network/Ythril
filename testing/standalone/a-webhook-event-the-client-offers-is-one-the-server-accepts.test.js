@@ -29,7 +29,8 @@ function clientPicker() {
   const at = src.indexOf('export const WEBHOOK_EVENT_GROUPS');
   assert.ok(at > -1, 'WEBHOOK_EVENT_GROUPS is gone from webhook.types.ts — re-point this gate');
   const body = src.slice(at, src.indexOf('];', at));
-  return [...body.matchAll(/'([a-z_]+\.[a-z_]+)'/g)].map(m => m[1]);
+  // Any number of dot-separated parts: a two-part pattern read none of the three-part ids (`sync.cycle.failed`, Q-147).
+  return [...body.matchAll(/'([a-z_]+(?:\.[a-z_]+)+)'/g)].map(m => m[1]);
 }
 
 function clientType() {

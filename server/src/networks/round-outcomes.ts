@@ -29,6 +29,7 @@ import type { RecordedOutcomeKind, RoundOutcomeEntry } from '../config/types-net
 import { roundSpaceLocalId } from '../sync/space-map.js';
 import { metaChangeNote } from '../sync/change-notes.js';
 import { roundElectorate } from './round-electorate.js';
+import { announceRoundConcluded } from './round-webhooks.js';
 
 /** How many entries a network keeps. */
 export const ROUND_OUTCOMES_KEPT = 50;
@@ -107,7 +108,10 @@ export function recordRoundOutcome(net: NetworkConfig, round: VoteRound, now: nu
   if (!Array.isArray(net.roundOutcomes)) net.roundOutcomes = [];
   const id = clean(round.roundId, LABEL_CHARS);
   if (net.roundOutcomes.some(e => e.roundId === id)) return;
-  net.roundOutcomes.unshift(entryFor(net, round, now));
+  const entry = entryFor(net, round, now);
+  net.roundOutcomes.unshift(entry);
+  // Q-147: on the branch that inserted only, so a round is announced concluded once. Queued; it never throws into this total step.
+  announceRoundConcluded(net, round, { outcome: entry.outcome, ...(entry.concludedAt ? { concludedAt: entry.concludedAt } : {}) });
   net.roundOutcomes.sort(newestFirst);
   if (net.roundOutcomes.length > ROUND_OUTCOMES_KEPT) net.roundOutcomes.length = ROUND_OUTCOMES_KEPT;
 }

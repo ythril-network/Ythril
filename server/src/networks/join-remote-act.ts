@@ -27,6 +27,7 @@ import { throwIfStoreSide } from '../brain/store-failure.js';
 import { log, peerText, refusalOfParse, NAME_QUOTED } from '../util/log.js';
 import type { NetworkConfig, NetworkMember } from '../config/types.js';
 import { mergePeerRoster } from './member-introductions.js';
+import { admitToRoster } from './roster.js';
 import { peerSafeFetch } from '../sync/peer-fetch.js';
 import { INVITE_REDEEM_TIMEOUT_MS, JOIN_HANDSHAKE_TIMEOUT_MS } from '../sync/peer-timeouts.js';
 import { BCRYPT_ROUNDS, SSRF_SAFE_URL } from '../api/networks/_shared.js';
@@ -354,7 +355,8 @@ export async function joinRemoteAct(caller: Caller, input: unknown): Promise<Net
   if (joiner) net.joinedBy ??= joiner;
 
   if (!net.members.some(m => m.instanceId === applyData.instanceId)) {
-    net.members.push({
+    // Q-147: the inviter goes onto this instance's roster, and the one announced as joined is this instance.
+    admitToRoster(net, {
       instanceId: applyData.instanceId,
       label: applyData.instanceLabel ?? 'remote',
       url: new URL(inviteUrl).origin,
@@ -362,7 +364,7 @@ export async function joinRemoteAct(caller: Caller, input: unknown): Promise<Net
       // The inviter's network type decides it (the stored network may predate this join): a directional member is pulled from.
       direction: isDirectionalNetwork({ type: applyData.networkType as NetworkConfig['type'] }) ? 'pull' : 'both',
       lastSeqReceived: {},
-    });
+    }, 'join', { instanceId: freshCfg.instanceId, label: freshCfg.instanceLabel });
   }
   // Q-154: who admitted this instance, so a voted network trusts that member's roster and no other one's.
   net.admittedVia ??= applyData.instanceId;

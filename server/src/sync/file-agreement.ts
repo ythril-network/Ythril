@@ -22,6 +22,9 @@ import { toDocId } from '../util/paths.js';
 import { assertSpaceTakesWrites, isActRefusal } from '../spaces/space-write-gate.js';
 import { decideFilePull, type FilePullAction } from './file-conflict.js';
 import { LIVE_FILE_ROW } from '../files/live-file-row.js';
+import { getConfig } from '../config/loader.js';
+import { carriedLocalId, localToRemote } from './space-map.js';
+import { emitNetworkWebhookEvent } from '../webhooks/dispatcher.js';
 
 /** A file row with the agreed hash per peer (`syncBase.<peer instance id>`). */
 export type SyncedFileMeta = FileMetaDoc & { syncBase?: Record<string, string> };
@@ -81,4 +84,15 @@ export async function recordFileConflict(
     `FILE_CONFLICT: '${peerText(originalPath)}' from peer '${peerText(peer.label)}' differs from local copy. `
     + `Conflict copy saved as '${peerText(conflictPath)}'. Resolve in Settings → Conflicts.`,
   );
+  // Q-147: one event per conflict, whichever door met it. About the space, as every network that carries it with this peer does (the
+  // push door knows no network); queued, and a throw building it never reaches the door.
+  const carrying = (): { id: string; label: string }[] => getConfig().networks
+    .filter(n => n.members.some(m => m.instanceId === peer.instanceId) && carriedLocalId(n, localToRemote(n, spaceId)) === spaceId)
+    .map(n => ({ id: n.id, label: n.label }));
+  const networks = ((): { id: string; label: string }[] => { try { return carrying(); } catch { return []; } })();
+  emitNetworkWebhookEvent({
+    event: 'sync.file_conflict.created',
+    spaceId,
+    entry: () => ({ path: originalPath, conflictPath, peer: { instanceId: peer.instanceId, label: peer.label }, networks, detectedAt: conflictDoc.detectedAt }),
+  });
 }

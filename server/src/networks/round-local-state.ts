@@ -31,6 +31,7 @@ import { publishesOn } from './network-role.js';
 import { roundKindNeverOpenedOn } from './round-decider.js';
 import { hasRoundShape, canonicalRoundWipeTypes } from './round-shape.js';
 import { DEFAULT_STAMP_SKEW_WARN_MINUTES } from '../brain/stamp-skew.js';
+import { announceRoundOpened } from './round-webhooks.js';
 
 /** The fields that describe this instance, never the network. A peer never sends them and never receives them. */
 export const LOCAL_ROUND_FIELDS = ['appliedHere', 'proposedHere', 'outcome', 'concludedAt', 'notAppliedHere', 'refusedHere', 'actLocalId', 'peersConcluded', 'convertOwed'] as const;
@@ -51,6 +52,7 @@ export function openRoundHere(net: NetworkConfig, round: VoteRound): VoteRound {
   delete round.appliedHere;
   round.proposedHere = true;
   net.pendingRounds.push(round);
+  announceRoundOpened(net, round);
   return round;
 }
 
@@ -108,6 +110,7 @@ export function adoptPeerRound(net: NetworkConfig, peerRound: VoteRound): VoteRo
   // signatures over the round bind the same message for the list as sent and as stored (`util/signing.ts`).
   if (Array.isArray(stored.wipeTypes)) stored.wipeTypes = canonicalRoundWipeTypes(stored.wipeTypes);
   net.pendingRounds.push(stored);
+  announceRoundOpened(net, stored);
   return stored;
 }
 

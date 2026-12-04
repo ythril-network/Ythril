@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import { getConfig, saveConfig, getSecrets, saveSecrets } from '../config/loader.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
+import { admitToRoster } from './roster.js';
 import { SSRF_SAFE_URL } from '../api/networks/_shared.js';
 import type { NetworkActResult } from './network-acts.js';
 
@@ -38,13 +39,13 @@ export function reparentSelfAct(networkId: string, input: unknown): NetworkActRe
   // Upsert the new parent in the local member list so the engine can report status
   const existing = net.members.find(m => m.instanceId === newParentInstanceId);
   if (!existing) {
-    net.members.push({
+    admitToRoster(net, {
       instanceId: newParentInstanceId,
       label: newParentLabel,
       url: newParentUrl,
       tokenHash: '',   // no inbound auth needed on this side — new parent pushes TO us
       direction: 'push',
-    });
+    }, 'reparent');
   }
 
   // Store the outbound token so this engine can call the new parent if needed

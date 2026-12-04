@@ -55,6 +55,7 @@ import { boundedErrorText } from '../util/bounded-read.js';
 import type { NetworkConfig, NetworkMember } from '../config/types.js';
 import type { MemberIntroduction, MemberRemoval } from '../config/types-networks.js';
 import { nominalBackoffMs } from '../util/backoff.js';
+import { admitToRoster, takeOffRoster } from './roster.js';
 
 /** The longest an opener waits before trying a pairing that failed again. The sync cycle is the clock. */
 export const PAIR_RETRY_MS = 5 * 60_000;
@@ -141,7 +142,7 @@ export function mergePeerRoster(
     const idx = net.members.findIndex(m => m.instanceId === r.instanceId);
     if (idx >= 0) {
       if (time(r.removedAt) <= time(net.members[idx]!.admittedAt)) continue;
-      net.members.splice(idx, 1);
+      takeOffRoster(net, r.instanceId, 'ejected', 'introduction');
       out.removed.push(r.instanceId);
       log.info(`Club ${peerText(net.id)}: ${peerText(r.instanceId)} removed here too — ${peerText(fromId)} removed it at ${peerText(r.removedAt)}`);
     }
@@ -223,7 +224,7 @@ export function applyPassedJoin(
   const mayAdmit = !!pm && (net.type === 'braintree'
     ? (!pm.parentInstanceId || pm.parentInstanceId === selfId || (round.proposedHere === true && Boolean(pm.tokenHash)))
     : Boolean(pm.tokenHash));
-  if (mayAdmit) { net.members.push(pm!); return 'admitted'; }
+  if (mayAdmit) { admitToRoster(net, pm!, 'round'); return 'admitted'; }
   return introduceFromPassedJoin(net, selfId, round) ? 'introduced' : null;
 }
 
@@ -261,7 +262,7 @@ async function admitIntroduced(networkId: string, instanceId: string, outboundTo
   const net = cfg.networks.find(n => n.id === networkId);
   const intro = net?.introductions?.find(i => i.instanceId === instanceId);
   if (!net || !intro || net.members.some(m => m.instanceId === instanceId)) return false;
-  net.members.push(memberFrom(intro, tokenHash));
+  admitToRoster(net, memberFrom(intro, tokenHash), 'introduction');
   net.introductions = net.introductions!.filter(i => i.instanceId !== instanceId);
   const secrets = getSecrets();
   secrets.peerTokens[instanceId] = outboundToken;
