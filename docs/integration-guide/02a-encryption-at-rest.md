@@ -16,7 +16,7 @@ transparently:
 | Variable | Meaning |
 |---|---|
 | `YTHRIL_MASTER_KEY` | 32 raw bytes as base64 or 64 hex chars — used directly. Generate: `openssl rand -base64 32`. |
-| `YTHRIL_MASTER_PASSPHRASE` | Any passphrase; a per-file scrypt salt is stored in the encrypted file. Used only if `YTHRIL_MASTER_KEY` is unset. |
+| `YTHRIL_MASTER_PASSPHRASE` | Any passphrase; the key is derived with scrypt once per server process, and its salt is stored in every file encrypted with it. Used only if `YTHRIL_MASTER_KEY` is unset. |
 | `YTHRIL_REQUIRE_ENCRYPTED_AT_REST` (or config `requireEncryptedAtRest`) | Refuse to boot unless a master secret is configured. |
 
 - Files use **AES-256-GCM** (authenticated); a wrong key or a tampered file fails to decrypt and the
