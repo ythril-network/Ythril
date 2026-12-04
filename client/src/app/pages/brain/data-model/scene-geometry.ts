@@ -39,6 +39,8 @@ const LABEL_FONT = 11, LABEL_SCALE_MAX = 1.6;
 const RAD = Math.PI / 180;
 const HALF = 0.5;
 const X = 0, Y = 1, Z = 2;
+/** A colour channel's top value. */
+const FULL_CHANNEL = 255;
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 export const perspectiveScale = (z: number): number => DIST / (DIST - Math.min(z, NEAR_LIMIT * DIST));
@@ -228,7 +230,8 @@ function faceColours(v: Vec3, height: number, comp: number, kind: boolean): Reco
     // As the mockup draws them: a side or back face that looks away from the eye is not drawn (through near-opaque glass it would show as a pale
     // slab beside the box); the front and the body behind the text always are.
     if (!facing && name !== 'front' && name !== 'fill') { out[name] = null; continue; }
-    out[name] = `rgba(${Math.round(Math.min(TINT[0] * b, 255))}, ${Math.round(Math.min(TINT[1] * b, 255))}, ${Math.round(Math.min(TINT[2] * b, 255))}, ${a})`;
+    const channel = (c: number): number => Math.round(Math.min(c * b, FULL_CHANNEL));
+    out[name] = `rgba(${TINT.map(channel).join(', ')}, ${a})`;
   }
   return out;
 }

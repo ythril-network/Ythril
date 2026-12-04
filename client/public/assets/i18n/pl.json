@@ -2809,8 +2809,6 @@
   "brain.dataModel.empty": "Brak typów podmiotów: ta przestrzeń nie zawiera podmiotów i nie deklaruje typów.",
   "brain.dataModel.loadFailed": "Nie udało się wczytać modelu danych",
   "brain.dataModel.kind.facts": "Wspomnienia",
-  "brain.dataModel.kind.chrono": "Chrono",
-  "brain.dataModel.kind.files": "Pliki",
   "brain.dataModel.linkedRecords": "Powiązane rekordy",
   "brain.dataModel.noProps": "brak zadeklarowanych właściwości",
   "brain.dataModel.notDeclared": "brak w schemacie",

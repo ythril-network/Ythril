@@ -2809,8 +2809,6 @@
   "brain.dataModel.empty": "Noch keine Entitätstypen: dieser Space enthält keine Entitäten und deklariert keine Typen.",
   "brain.dataModel.loadFailed": "Datenmodell konnte nicht geladen werden",
   "brain.dataModel.kind.facts": "Erinnerungen",
-  "brain.dataModel.kind.chrono": "Chrono",
-  "brain.dataModel.kind.files": "Dateien",
   "brain.dataModel.linkedRecords": "Verknüpfte Datensätze",
   "brain.dataModel.noProps": "keine Eigenschaften deklariert",
   "brain.dataModel.notDeclared": "nicht im Schema",

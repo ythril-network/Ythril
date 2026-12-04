@@ -28,13 +28,19 @@ const SHEEN_BASE = 0.04, SHEEN_PER_LIGHT = 0.08, SHEEN_LIGHT_MAX = 1.5;
 const MIN_LINE_PX = 0.9;
 const HALF = 0.5;
 const DEG = 180 / Math.PI;
-const f1 = (v: number): string => v.toFixed(1);
-const f3 = (v: number): string => v.toFixed(3);
+/** Digits written for a position (px), an angle or opacity, a scale, and a perspective scale (the specs compare its order across boxes). */
+const POS_DIGITS = 1, FINE_DIGITS = 3, SCALE_DIGITS = 4, PERSPECTIVE_DIGITS = 5;
+/** The sheen is rounded to hundredths. */
+const SHEEN_STEPS = 100;
+const f1 = (v: number): string => v.toFixed(POS_DIGITS);
+const f3 = (v: number): string => v.toFixed(FINE_DIGITS);
+const f4 = (v: number): string => v.toFixed(SCALE_DIGITS);
+const f5 = (v: number): string => v.toFixed(PERSPECTIVE_DIGITS);
 
 /** The world's transform: the camera as one CSS transform (to the view centre and pan, zoom on x and y, tilt, turn). */
 function cameraTransform(c: Camera, size: Viewport): string {
   const cx = size.width * HALF + c.px, cy = size.height * HALF + c.py;
-  return `translate(${f1(cx)}px, ${f1(cy)}px) scale3d(${c.zoom.toFixed(4)}, ${c.zoom.toFixed(4)}, 1) rotateX(${f3(-c.tilt)}deg) rotateY(${f3(c.turn)}deg)`;
+  return `translate(${f1(cx)}px, ${f1(cy)}px) scale3d(${f4(c.zoom)}, ${f4(c.zoom)}, 1) rotateX(${f3(-c.tilt)}deg) rotateY(${f3(c.turn)}deg)`;
 }
 
 @Component({
@@ -46,13 +52,13 @@ function cameraTransform(c: Camera, size: Viewport): string {
   template: `
     <div class="scene" #scene role="img" [attr.aria-label]="'brain.dataModel.sceneLabel' | transloco"
          [style.perspective.px]="dist" [style.perspective-origin]="origin()">
-      <div class="world" [style.transform]="worldTransform()" [attr.data-turn]="cam().turn" [attr.data-tilt]="cam().tilt" [attr.data-zoom]="cam().zoom.toFixed(4)"
+      <div class="world" [style.transform]="worldTransform()" [attr.data-turn]="cam().turn" [attr.data-tilt]="cam().tilt" [attr.data-zoom]="f4(cam().zoom)"
            [style.--d.px]="depth" [style.--sheen]="sheen">
         @for (b of drawn().boxes; track b.node.id) {
           <div class="card" [class.kindbox]="b.node.kind === 'kind'" [class.endpoint]="b.node.kind === 'endpoint'" [class.undeclared]="b.node.kind === 'type' && !b.node.declared"
                [attr.data-node]="b.node.id" [attr.data-type]="b.node.kind === 'type' ? b.node.id : null" [attr.data-kind]="b.node.kindKey ?? null"
                [attr.data-sx]="f3(b.sx)" [attr.data-sy]="f3(b.sy)" [attr.data-w]="f3(b.w)" [attr.data-h]="f3(b.h)"
-               [attr.data-depth]="f3(b.z)" [attr.data-s]="b.s.toFixed(5)" [attr.data-op]="b.op.toFixed(4)" [attr.data-comp]="b.comp.toFixed(4)"
+               [attr.data-depth]="f3(b.z)" [attr.data-s]="f5(b.s)" [attr.data-op]="f4(b.op)" [attr.data-comp]="f4(b.comp)"
                [style.width.px]="boxW" [style.height.px]="b.node.height" [style.left.px]="-boxW / 2" [style.top.px]="-b.node.height / 2"
                [style.visibility]="b.op < invisible ? 'hidden' : null" [style.transform]="cardTransform(b)" [style.--kc]="b.node.kindKey ? kindColour[b.node.kindKey] : null">
             <div class="fc" data-face="front" aria-hidden="true" [style.--fc]="b.faces.front" [style.opacity]="b.op"></div>
@@ -96,10 +102,10 @@ function cameraTransform(c: Camera, size: Viewport): string {
         @for (l of drawn().lines; track l.key) {
           <div class="trace" [attr.data-pair]="l.key" [attr.data-a]="l.a" [attr.data-b]="l.b" [attr.data-link]="l.link ?? null" [attr.data-count]="l.count"
                [attr.data-x1]="f3(l.x1)" [attr.data-y1]="f3(l.y1)" [attr.data-x2]="f3(l.x2)" [attr.data-y2]="f3(l.y2)" [attr.data-hidden]="l.hidden ? '1' : '0'"
-               [style.display]="l.hidden ? 'none' : null" [style.width.px]="lengthOf(l)" [style.height.px]="lineWidth" [style.opacity]="l.op.toFixed(3)"
+               [style.display]="l.hidden ? 'none' : null" [style.width.px]="lengthOf(l)" [style.height.px]="lineWidth" [style.opacity]="f3(l.op)"
                [style.transform]="lineTransform(l)"></div>
           <div class="lbl" [attr.data-pair]="l.key" [attr.data-link]="l.link ?? null" [attr.data-mx]="f3(l.mx)" [attr.data-my]="f3(l.my)"
-               [style.display]="l.hidden ? 'none' : null" [style.opacity]="l.labelOp.toFixed(3)"
+               [style.display]="l.hidden ? 'none' : null" [style.opacity]="f3(l.labelOp)"
                [style.transform]="'translate(' + f1(l.mx) + 'px, ' + f1(l.my) + 'px) scale(' + f3(l.labelScale) + ') translate(-50%, -50%)'">{{ l.count }}</div>
         }
       </div>
@@ -133,7 +139,7 @@ export class Scene3dComponent implements AfterViewInit {
   protected readonly boxW = BOX_W;
   protected readonly kindColour = KIND_COLOUR;
   protected readonly lineWidth = Math.max(LOOK.lineWidth, MIN_LINE_PX);
-  protected readonly sheen = String(Math.round((SHEEN_BASE + SHEEN_PER_LIGHT * Math.min(SHEEN_LIGHT_MAX, LOOK.lightStrength)) * 100) / 100);
+  protected readonly sheen = String(Math.round((SHEEN_BASE + SHEEN_PER_LIGHT * Math.min(SHEEN_LIGHT_MAX, LOOK.lightStrength)) * SHEEN_STEPS) / SHEEN_STEPS);
   /** The faces of the slab besides the front and the body behind the text, each drawn only while it faces the eye. */
   protected readonly sideFaces: readonly FaceName[] = ['back', 'left', 'right', 'top', 'bottom'];
   /**
@@ -143,6 +149,8 @@ export class Scene3dComponent implements AfterViewInit {
   protected readonly invisible = 0.005;
   protected readonly f1 = f1;
   protected readonly f3 = f3;
+  protected readonly f4 = f4;
+  protected readonly f5 = f5;
 
   private readonly scene = computed(() => sceneModelOf(this.model()));
   private readonly home = computed(() => placeScene(this.scene()));
@@ -165,7 +173,8 @@ export class Scene3dComponent implements AfterViewInit {
   /** A box in the world: at its point, turned back by the camera's turn and tilt so it faces the viewer, scaled up by the text floor. */
   protected cardTransform(b: DrawnBox): string {
     const c = this.cam();
-    return `translate3d(${f1(b.p[0])}px, ${f1(b.p[1])}px, ${f1(b.p[2])}px) rotateY(${f3(-c.turn)}deg) rotateX(${f3(c.tilt)}deg) scale3d(${b.comp.toFixed(4)}, ${b.comp.toFixed(4)}, ${b.comp.toFixed(4)})`;
+    const [x, y, z] = b.p, k = f4(b.comp);
+    return `translate3d(${f1(x)}px, ${f1(y)}px, ${f1(z)}px) rotateY(${f3(-c.turn)}deg) rotateX(${f3(c.tilt)}deg) scale3d(${k}, ${k}, ${k})`;
   }
 
   protected lengthOf(l: DrawnLine): number { return Math.hypot(l.x2 - l.x1, l.y2 - l.y1); }
@@ -179,7 +188,9 @@ export class Scene3dComponent implements AfterViewInit {
   protected labelOf(id: string, kind?: string): string {
     if (!kind) return id;
     this.active.revision();
-    return this.transloco.translate(`brain.dataModel.kind.${kind}`, {}, this.active.language());
+    // Chrono and Files are named as their Brain tabs are; Memories has a word of its own (the tab says Facts).
+    const key = kind === 'facts' ? 'brain.dataModel.kind.facts' : kind === 'chrono' ? 'brain.tab.chrono' : 'brain.tab.files';
+    return this.transloco.translate(key, {}, this.active.language());
   }
   protected shelfLabel(id: string): string {
     const node = this.scene().nodes.find((n) => n.id === id);
