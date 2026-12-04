@@ -44,6 +44,9 @@ const EN: Record<string, string> = {
   'brain.drawer.relations.ends': 'Ends',
   'brain.drawer.relations.edgeNote': 'A relation has no relations of its own; nothing can start or end at it. Its two ends open from here.',
   'brain.drawer.relations.gone': 'This record no longer exists.',
+  'brain.drawer.relations.openFailed': 'This record could not be opened.',
+  'brain.drawer.relations.failed': 'Could not read these relations.',
+  'brain.drawer.relations.loading': 'Reading the relations…',
   'brain.drawer.relations.from': 'From',
   'brain.drawer.relations.to': 'To',
 };
@@ -140,7 +143,7 @@ describe('the record drawer lists the relations of the open record (Q-949)', () 
     more!.click();
     const next = filterReqs(m.ctl, 'edges', f => f['to'] === 'bob');
     expect(next.length).toBe(1);
-    expect(next[0]!.request.body).toEqual({ space: 'work', collection: 'edges', filter: { to: 'bob' }, limit: 10, skip: 10 });
+    expect(next[0]!.request.body).toEqual({ space: 'work', collection: 'edges', filter: { to: 'bob', from: { $ne: 'bob' } }, limit: 10, skip: 10 });
     flush(next[0]!, page(10), 33);
     await settle(m.fixture);
     expect([...groups(m.host)[1]!.querySelectorAll('.rel-name')].map(text)).toEqual([...page(0), ...page(10)].map(e => e.fromName));
@@ -227,22 +230,110 @@ describe('the record drawer lists the relations of the open record (Q-949)', () 
     const inRow = into!.querySelector('.rel-row')!;
     expect(inRow.querySelector('.rel-name')!.getAttribute('aria-label')).toBe('Open Clara Jung');
     expect(inRow.querySelector('.rel-label')!.getAttribute('aria-label')).toBe('Open the relation Clara Jung knows Bob Meyer');
-    for (const b of section(m.host)!.querySelectorAll('button')) expect(b.tagName, 'a relation target that is no real button').toBe('BUTTON');
+    const targets = [...section(m.host)!.querySelectorAll('.rel-name, .rel-label')];
+    expect(targets.length, 'name and chip of each of the five rows').toBe(10);
+    expect(targets.filter(t => !(t instanceof HTMLButtonElement)).map(text), 'a relation target drawn as something that is no button').toEqual([]);
   });
 
-  it('on a personal view the section sits outside the disabled fieldset, so its buttons still work', async () => {
+  it('on a personal view the section sits outside the disabled fieldset, so its buttons still work, and every read goes to the view', async () => {
     const m = mount('@lens');
     TestBed.inject(ViewsStore).views.set([VIEW_LENS]);
-    await openBob(m);
+    m.state.open('entity', BOB);
+    await settle(m.fixture);
+    const edgeReads = filterReqs(m.ctl, 'edges');
+    expect(edgeReads.map(r => r.request.body.space), 'a relation read that left the view').toEqual(['@lens', '@lens']);
+    for (const r of edgeReads) flush(r, r.request.body.filter.from === 'bob' ? OUT : IN);
+    await settle(m.fixture);
     expect(m.host.querySelector('fieldset')?.disabled, 'the form is not read-only on a view').toBe(true);
     const s = section(m.host)!;
     expect(s.closest('fieldset, form'), 'the relations sit inside the form').toBeNull();
     const buttons = [...s.querySelectorAll<HTMLButtonElement>('button')];
     expect(buttons.length).toBe(10);
     expect(buttons.filter(b => b.matches(':disabled')).length, 'relation buttons a view cannot press').toBe(0);
-    const reads = filterReqs(m.ctl, 'edges');
-    expect(reads).toEqual([]);
     buttons[1]!.click();
-    expect(filterReqs(m.ctl, 'entities').map(r => r.request.body.space)).toEqual(['@lens']);
+    // One read of the far end by its id alone, on the view: the view's own merge answers, and the client names no member space.
+    expect(filterReqs(m.ctl, 'entities').map(r => [r.request.body.space, r.request.body.filter, r.request.body.limit])).toEqual([['@lens', { _id: 'acme' }, 1]]);
+  });
+
+  it('a read of a row\'s record that answers after the user moved to another record changes nothing', async () => {
+    const m = mount();
+    await openBob(m);
+    groups(m.host)[1]!.querySelector<HTMLButtonElement>('.rel-row .rel-name')!.click();
+    const late = filterReqs(m.ctl, 'entities');
+    expect(late.length).toBe(1);
+    m.state.open('entity', anEntity({ _id: 'dana', name: 'Dana Weiss' }));
+    await settle(m.fixture);
+    expect(late[0]!.cancelled, 'the read for the record the user left is still running').toBe(true);
+    answerGroups(m, 'dana', [], []);
+    expect(m.state.drawerRecord()?.record._id).toBe('dana');
+  });
+
+  it('a read that answers after the drawer closed does not open it again', async () => {
+    const m = mount();
+    await openBob(m);
+    groups(m.host)[0]!.querySelector<HTMLButtonElement>('.rel-row .rel-name')!.click();
+    const late = filterReqs(m.ctl, 'entities');
+    m.state.close();
+    await settle(m.fixture);
+    expect(late[0]!.cancelled, 'the read for the closed drawer is still running').toBe(true);
+    expect(m.state.drawerRecord()).toBeNull();
+  });
+
+  it('a read that is refused or fails says the record could not be opened, never that it no longer exists', async () => {
+    const m = mount();
+    await openBob(m);
+    groups(m.host)[0]!.querySelector<HTMLButtonElement>('.rel-row .rel-name')!.click();
+    filterReqs(m.ctl, 'entities')[0]!.flush({ ok: false, error: 'forbidden' }, { status: 403, statusText: 'Forbidden' });
+    await settle(m.fixture);
+    const row = groups(m.host)[0]!.querySelector('.rel-row')!;
+    expect(text(row)).toContain('This record could not be opened.');
+    expect(text(row), 'a refusal drawn as a deletion').not.toContain('no longer exists');
+    row.querySelector<HTMLButtonElement>('.rel-label')!.click();
+    filterReqs(m.ctl, 'edges', f => f['_id'] !== undefined)[0]!.error(new ProgressEvent('error'));
+    await settle(m.fixture);
+    expect(text(groups(m.host)[0]!.querySelector('.rel-row')), 'a network error drawn as a deletion').not.toContain('no longer exists');
+    expect(m.state.drawerRecord()?.record._id).toBe('bob');
+  });
+
+  it('a failed "Show more" keeps the rows and the button and says so, so it can be tried again', async () => {
+    const m = mount();
+    const page = (from: number) => Array.from({ length: 10 }, (_, i) => anEdge({ _id: `w${from + i}`, from: `p${from + i}`, fromName: `Person ${from + i}`, to: 'bob', label: 'works_at' }));
+    await openBob(m, OUT, page(0), { in: 33 });
+    groups(m.host)[1]!.querySelector<HTMLButtonElement>('.rel-more button')!.click();
+    filterReqs(m.ctl, 'edges', f => f['to'] === 'bob')[0]!.flush({ ok: false, error: 'busy' }, { status: 500, statusText: 'Server Error' });
+    await settle(m.fixture);
+    const into = groups(m.host)[1]!;
+    expect(into.querySelectorAll('.rel-row').length, 'the rows already shown were replaced').toBe(10);
+    expect(text(into.querySelector('[role="alert"]'))).toBe('Could not read these relations.');
+    expect(text(into.querySelector('.rel-more button')), 'no button left to try again').toBe('Show 10 more');
+  });
+
+  it('a group that failed leaves the heading without a count, and the group that answered is still listed', async () => {
+    const m = mount();
+    m.state.open('entity', BOB);
+    await settle(m.fixture);
+    flush(filterReqs(m.ctl, 'edges', f => f['from'] === 'bob')[0]!, OUT);
+    filterReqs(m.ctl, 'edges', f => f['to'] === 'bob')[0]!.flush({ ok: false, error: 'busy' }, { status: 500, statusText: 'Server Error' });
+    await settle(m.fixture);
+    const heading = section(m.host)!.querySelector('.rel-heading')!;
+    expect(text(heading)).toBe('Relations');
+    expect(heading.querySelector('.rel-count'), 'a count that adds one group to nothing').toBeNull();
+    const [out, into] = groups(m.host);
+    expect(out!.querySelectorAll('.rel-row').length).toBe(3);
+    expect(text(into!.querySelector('[role="alert"]'))).toBe('Could not read these relations.');
+    expect(into!.querySelector('.rel-group-title .rel-count'), 'a count for a group that was not read').toBeNull();
+  });
+
+  it('before the relations answer the section says it is reading, with no empty group and no count', async () => {
+    const m = mount();
+    m.state.open('entity', BOB);
+    await settle(m.fixture);
+    expect(text(section(m.host)?.querySelector('.rel-heading'))).toBe('Relations');
+    expect(section(m.host)?.querySelector('.rel-heading .rel-count'), 'a count before there is one').toBeNull();
+    expect(groups(m.host), 'groups drawn with nothing in them').toEqual([]);
+    expect(text(section(m.host)?.querySelector('[role="status"]'))).toBe('Reading the relations…');
+    answerGroups(m, 'bob', OUT, IN);
+    await settle(m.fixture);
+    expect(section(m.host)?.querySelector('[role="status"]'), 'the reading line stayed after the answer').toBeNull();
   });
 });

@@ -342,6 +342,8 @@
   "brain.drawer.relations.edgeNote": "A relation has no relations of its own; nothing can start or end at it. Its two ends open from here.",
   "brain.drawer.relations.gone": "This record no longer exists.",
   "brain.drawer.relations.failed": "Could not read these relations.",
+  "brain.drawer.relations.openFailed": "This record could not be opened.",
+  "brain.drawer.relations.loading": "Reading the relations…",
   "brain.drawer.relations.kind.fact": "memory",
   "brain.drawer.relations.kind.chrono": "chrono",
   "brain.drawer.relations.kind.file": "file",

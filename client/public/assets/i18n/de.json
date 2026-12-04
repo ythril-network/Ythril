@@ -342,6 +342,8 @@
   "brain.drawer.relations.edgeNote": "Eine Beziehung hat selbst keine Beziehungen; nichts kann bei ihr beginnen oder enden. Ihre beiden Enden öffnen sich hier.",
   "brain.drawer.relations.gone": "Dieser Eintrag existiert nicht mehr.",
   "brain.drawer.relations.failed": "Diese Beziehungen konnten nicht gelesen werden.",
+  "brain.drawer.relations.openFailed": "Dieser Eintrag konnte nicht geöffnet werden.",
+  "brain.drawer.relations.loading": "Beziehungen werden gelesen…",
   "brain.drawer.relations.kind.fact": "Erinnerung",
   "brain.drawer.relations.kind.chrono": "Chrono",
   "brain.drawer.relations.kind.file": "Datei",

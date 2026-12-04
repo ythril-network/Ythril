@@ -342,6 +342,8 @@
   "brain.drawer.relations.edgeNote": "Relacja nie ma własnych relacji; nic nie może się przy niej zaczynać ani kończyć. Oba jej końce otwierają się stąd.",
   "brain.drawer.relations.gone": "Ten rekord już nie istnieje.",
   "brain.drawer.relations.failed": "Nie udało się odczytać tych relacji.",
+  "brain.drawer.relations.openFailed": "Nie udało się otworzyć tego rekordu.",
+  "brain.drawer.relations.loading": "Odczytywanie relacji…",
   "brain.drawer.relations.kind.fact": "wspomnienie",
   "brain.drawer.relations.kind.chrono": "wpis chrono",
   "brain.drawer.relations.kind.file": "plik",
