@@ -249,3 +249,31 @@ describe('a token row opens the token editor (Q-120)', () => {
     expect(row.getAttribute('aria-label')).toBe('Edit token beta');
   });
 });
+
+describe('the last-use cell shows the address of the last use (Q-125)', () => {
+  /** The last-use cell of a row: the fourth column, after label, rights and created. */
+  const lastUseCell = (row: Element) => row.querySelectorAll('td')[3] as HTMLElement;
+
+  it('shows the address under the date, in its own muted element', () => {
+    const { el } = render([tok({ lastUsed: '2026-11-30T10:00:00.000Z', lastUsedIp: '198.51.100.7' })],
+      { 'tokens.table.lastUsedIp': 'Address of the last use' });
+    const cell = lastUseCell(el.querySelector('tbody tr')!);
+    const stamp = cell.querySelector('app-timestamp');
+    expect(stamp, 'the date is still shown').not.toBeNull();
+    const ip = cell.querySelector('.last-used-ip') as HTMLElement | null;
+    expect(ip, 'no address element in the last-use cell').not.toBeNull();
+    expect(ip!.textContent!.trim()).toBe('198.51.100.7');
+    expect(ip!.getAttribute('title')).toBe('Address of the last use');
+    // Under the date: the address follows the timestamp in document order.
+    expect(stamp!.compareDocumentPosition(ip!) & Node.DOCUMENT_POSITION_FOLLOWING, 'the address is not after the date').toBeTruthy();
+  });
+
+  it('shows nothing when the token has no address', () => {
+    const { el } = render([tok({ lastUsed: '2026-11-30T10:00:00.000Z' }), tok({ id: 'n', name: 'never', lastUsedIp: null })]);
+    const rows = [...el.querySelectorAll('tbody tr')];
+    expect(rows.length, 'control: both rows render').toBe(2);
+    for (const row of rows) {
+      expect(lastUseCell(row).querySelector('.last-used-ip'), 'an address element without an address').toBeNull();
+    }
+  });
+});
