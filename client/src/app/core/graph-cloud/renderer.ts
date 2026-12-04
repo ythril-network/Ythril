@@ -85,6 +85,10 @@ export interface CloudRenderer {
   draw(camera: OrbitCamera): void;
   /** The record whose dot is under `x`, `y` (CSS pixels from the view's top left) seen by `camera`, or -1. */
   pick(camera: OrbitCamera, x: number, y: number): number;
+  /** Draw each dot at `dots[i]` and each line at `edges[e]` (a pick fading the rest); a dot under the pick threshold is no longer picked. */
+  setAlpha(dots: Float32Array, edges: Float32Array): void;
+  /** Every dot as it is drawn seen by `camera`: `PROJECTED` numbers per record (`projectDots`), for the labels. */
+  project(camera: OrbitCamera): Float32Array;
   /** Delete everything the renderer made on the GPU; it draws nothing after. */
   destroy(): void;
 }
@@ -236,6 +240,12 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
     },
     pick(camera: OrbitCamera, x: number, y: number): number {
       return pickDot(projectDots(dots, size, camera, cssWidth, cssHeight), alpha, x, y);
+    },
+    setAlpha(): void {
+      // stub
+    },
+    project(): Float32Array {
+      return new Float32Array(0);
     },
     destroy(): void {
       if (destroyed) return;

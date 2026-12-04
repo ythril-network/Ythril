@@ -16,72 +16,9 @@ import {
   type CloudCanvas,
 } from './renderer';
 import { LINE_ATTRIBUTES, POINT_ATTRIBUTES } from './shaders';
+import { projectDots } from './pick';
 
-type Kind = 'Buffer' | 'Program' | 'Shader' | 'VertexArray';
-const KINDS: readonly Kind[] = ['Buffer', 'Program', 'Shader', 'VertexArray'];
-
-/** What a fake WebGL2 context has been asked to do and holds now. */
-class GlRecord {
-  readonly made = new Map<Kind, object[]>(KINDS.map((k) => [k, []]));
-  readonly deleted = new Map<Kind, object[]>(KINDS.map((k) => [k, []]));
-  readonly contents = new Map<object, Float32Array>();
-  readonly attributes = new Map<object | null, Map<number, object | null>>();
-  readonly draws: Array<{ mode: number; count: number; vao: object | null }> = [];
-  readonly viewports: number[][] = [];
-  compiles = true;
-  private buffer: object | null = null;
-  private vao: object | null = null;
-
-  call(name: string, args: unknown[]): unknown {
-    const made = /^create(Buffer|Program|Shader|VertexArray)$/.exec(name);
-    if (made) { const o = { kind: made[1], n: this.made.get(made[1] as Kind)?.length }; this.made.get(made[1] as Kind)?.push(o); return o; }
-    const gone = /^delete(Buffer|Program|Shader|VertexArray)$/.exec(name);
-    if (gone) { if (args[0]) this.deleted.get(gone[1] as Kind)?.push(args[0] as object); return undefined; }
-    switch (name) {
-      case 'bindBuffer': this.buffer = args[1] as object | null; return undefined;
-      case 'bindVertexArray': this.vao = args[0] as object | null; return undefined;
-      case 'bufferData': if (this.buffer) this.contents.set(this.buffer, Float32Array.from(args[1] as ArrayLike<number>)); return undefined;
-      case 'bufferSubData': if (this.buffer) this.contents.get(this.buffer)?.set(args[2] as ArrayLike<number>, (args[1] as number) / Float32Array.BYTES_PER_ELEMENT); return undefined;
-      case 'vertexAttribPointer': {
-        const forVao = this.attributes.get(this.vao) ?? new Map<number, object | null>();
-        forVao.set(args[0] as number, this.buffer);
-        this.attributes.set(this.vao, forVao);
-        return undefined;
-      }
-      case 'drawArrays': this.draws.push({ mode: args[0] as number, count: args[2] as number, vao: this.vao }); return undefined;
-      case 'viewport': this.viewports.push(args as number[]); return undefined;
-      case 'getShaderParameter': case 'getProgramParameter': return this.compiles;
-      case 'getShaderInfoLog': case 'getProgramInfoLog': return 'fake: does not compile';
-      case 'getUniformLocation': return {};
-      default: return undefined;
-    }
-  }
-
-  /** What attribute `location` of the vertex array drawn with `mode` reads. */
-  attribute(mode: number, location: number): Float32Array {
-    const draw = this.draws.find((d) => d.mode === mode);
-    const buffer = draw ? this.attributes.get(draw.vao)?.get(location) : undefined;
-    const data = buffer ? this.contents.get(buffer) : undefined;
-    if (!data) throw new Error(`nothing drawn with mode ${mode} reads attribute ${location}`);
-    return data;
-  }
-}
-
-/** A WebGL2 context that records into `rec`: every upper-case name is a distinct enum, every other name a method. */
-function fakeGl(rec: GlRecord): WebGL2RenderingContext {
-  const enums = new Map<string, number>();
-  const ENUM_BASE = 0x1000;
-  return new Proxy({}, {
-    get(_t, name) {
-      if (typeof name !== 'string') return undefined;
-      if (/^[A-Z][A-Z0-9_]*$/.test(name)) {
-        if (!enums.has(name)) enums.set(name, ENUM_BASE + enums.size);
-        return enums.get(name);
-      }
-      return (...args: unknown[]) => rec.call(name, args);
-    },
-  }) as unknown as WebGL2RenderingContext;
-}
+import { GL_KINDS as KINDS, GlRecord, fakeGl } from './fake-webgl2.fixture';
 
 function canvasWith(gl: WebGL2RenderingContext | null): CloudCanvas {
   return { width: 0, height: 0, getContext: () => gl };
@@ -188,6 +125,35 @@ describe('the cloud renderer', () => {
     const cam: OrbitCamera = { ...DEFAULT_CAMERA, target: [0, 0, 0], distance: 400, theta: 0, phi: Math.PI / 2 };
     expect(r.pick(cam, 400, 300)).toBe(0);
     expect(r.pick(cam, 400, 20)).toBe(-1);
+  });
+
+  it('draws dots and lines at the alphas a pick sets, and no longer picks a faded dot (Q-1076)', () => {
+    const { rec, gl, c, pos } = made();
+    const r = createCloudRenderer(canvasWith(gl), c, pos);
+    r.resize(800, 600, 1);
+    const FADED = 0.05, LIT = 0.75;
+    const dots = new Float32Array(RECORDS).fill(FADED);
+    dots[1] = 1;
+    const edges = new Float32Array(c.src.length).fill(FADED);
+    edges[0] = LIT;
+    r.setAlpha(dots, edges);
+    r.draw(DEFAULT_CAMERA);
+    expect(Array.from(rec.attribute(gl.POINTS, POINT_ATTRIBUTES.alpha))).toEqual(Array.from(dots));
+    const colour = rec.attribute(gl.LINES, LINE_ATTRIBUTES.colour);
+    for (let e = 0; e < c.src.length; e++) {
+      expect(colour[e * 8 + 3]).toBeCloseTo(edges[e], 5);
+      expect(colour[e * 8 + 7]).toBeCloseTo(edges[e], 5);
+    }
+    const cam: OrbitCamera = { ...DEFAULT_CAMERA, target: [0, 0, 0], distance: 400, theta: 0, phi: Math.PI / 2 };
+    expect(r.pick(cam, 400, 300), 'the hub under the pointer is faded out').toBe(-1);
+  });
+
+  it('projects every dot as it draws it, for the labels', () => {
+    const { gl, c, pos } = made();
+    const r = createCloudRenderer(canvasWith(gl), c, pos);
+    r.resize(800, 600, 1);
+    const sizes = Float32Array.from(c.degree, (d) => dotSize(d));
+    expect(Array.from(r.project(DEFAULT_CAMERA))).toEqual(Array.from(projectDots(pos, sizes, DEFAULT_CAMERA, 800, 600)));
   });
 
   it('deletes on destroy every buffer, program, shader and vertex array it made, and draws nothing after', () => {
