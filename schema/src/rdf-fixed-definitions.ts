@@ -55,7 +55,7 @@ export function withRdfFixedDefinitions<M extends { readonly rdf?: SpaceMeta['rd
  * Whether `def`, under `kind` and `label`, is the fixed definition: the one the merge put there, or one equal to it by CONTENT, never an own
  * one. By content, not identity: a definition read back from a version text (`versionMetaOf`, the stamp-mode dry run, the version diff) is
  * an object of its own with the fixed content, and counted as an own edge type it closed the allowlist of a space that declared none
- * (slice 1 review F1). The fixed definitions hold plain values only, so each field is compared as it is.
+ * The fixed definitions hold plain values only, so each field is compared as it is.
  */
 export function isFixedDefinition(kind: string, label: string, def: unknown): boolean {
   if (kind !== 'edge' || !Object.hasOwn(RDF_FIXED_DEFINITIONS, label)) return false;

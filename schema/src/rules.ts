@@ -26,6 +26,7 @@
 import { z } from 'zod';
 import type * as CelModule from '@bufbuild/cel';
 import { KNOWLEDGE_TYPES, type PropertySchema } from './vocabulary.js';
+import { declaredRelationFields } from './type-closure.js';
 import { VIEW_FIELDS, type ViewKind } from './view-fields.js';
 import { LruMap } from './lru-map.js';
 import { canonicalJson } from './canonical-json.js';
@@ -455,8 +456,7 @@ const declaredOf = (schema: Record<string, unknown>): Map<string, PropertySchema
  * alone cannot see, so the "reads a property this type does not declare" row is judged at the save doors on the effective set
  * (`typeSchemasRefusal`), not by the type body.
  */
-const inherits = (schema: Record<string, unknown>): boolean =>
-  ['subTypeOf', 'equivalentTo'].some(f => Array.isArray(schema[f]) && (schema[f] as unknown[]).length > 0);
+const inherits = (schema: Record<string, unknown>): boolean => declaredRelationFields(schema, ['subTypeOf', 'equivalentTo']).length > 0;
 /** The declared set a type's own rules are judged against here: its own, or none (judged later) for a type that inherits. */
 const ownDeclared = (schema: Record<string, unknown>): Map<string, PropertySchema> | null => (inherits(schema) ? null : declaredOf(schema));
 export const namesKinds = (r: StoredRule): boolean => Array.isArray(r.kinds) && r.kinds.length > 0;

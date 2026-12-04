@@ -26,9 +26,8 @@ import { takeBackLibraryDefinition, currentSchemaLibrary, type SchemaLibraryEntr
 import { SPACE_PURPOSE_MAX, SCHEMA_DESCRIPTION_MAX, PROPERTY_DESCRIPTION_MAX } from './limits.js';
 import { hasReDoSRisk, REDOS_REFUSAL } from './redos.js';
 import { isObjectInternalKey } from './object-internal-keys.js';
-import {
-  typeDeclarationIssues, labelDeclarationIssues, declarationPlace, typeRelationIssues, withoutContradictoryRelations, RELATION_KINDS,
-} from './schema-closure.js';
+import { typeDeclarationIssues, labelDeclarationIssues, declarationPlace } from './schema-closure.js';
+import { typeRelationIssues, withoutContradictoryRelations, RELATION_KINDS } from './type-closure.js';
 import { RDF_TYPE_RELATION_FIELDS } from './rdf-fixed-definitions.js';
 import { NAME_QUOTED, peerText, refusalOfParse, type ParseIssueLike, type ParseRefusal } from './text.js';
 import { META_FIELD_KINDS, MAX_UNKNOWN_NAMES, PER_TYPE_META_FIELD, boundedNames } from './meta-fields.js';
@@ -150,7 +149,7 @@ export const TYPE_RELATION_TARGETS_MAX = 32;
 const TypeRelationListZ = z.array(
   z.string().min(1).max(TYPE_NAME_MAX).refine(n => !isObjectInternalKey(n), { message: 'a type relation may not name an object\'s internals' }),
 ).min(1).max(TYPE_RELATION_TARGETS_MAX).refine(list => new Set(list).size === list.length, { message: 'a type relation names each type once' })
-  // A set of types, so its ORDER says nothing and is not kept (slice 1 review F7): stored in code-unit order, the order the RDF export writes
+  // A set of types, so its ORDER says nothing and is not kept: stored in code-unit order, the order the RDF export writes
   // and the import reads, so the schema a member exports reads back as the one it holds, and two members that declare one set hold one text.
   .transform(list => [...list].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
 
@@ -382,11 +381,11 @@ const COLLECTION_SCOPED_FIELDS: ReadonlyArray<{
     only: 'edge',
     why: 'it says a chain of one relationship implies it end to end, and only an edge links one record to another',
   },
-  // Q-770: the type hierarchy is a record type's; an edge label's hierarchy is DEC-75-2 (row E1), not these fields.
+  // Q-770: the type hierarchy is a record type's; an edge label's hierarchy is not declared by these fields.
   ...RDF_TYPE_RELATION_FIELDS.map(path => ({
     path,
     only: RELATION_KINDS as readonly KnowledgeType[],
-    why: 'it places a record type in the type hierarchy, and an edge label\'s hierarchy is not declared this way (DEC-75-2, row E1)',
+    why: 'it places a record type in the type hierarchy, and an edge label\'s hierarchy is not declared this way',
   })),
   {
     path: 'retention.contentDays',

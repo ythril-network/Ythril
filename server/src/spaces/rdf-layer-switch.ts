@@ -1,59 +1,64 @@
 /**
- * What this instance knows of the fixed edges a space stores, for the one question a network's layer cannot ask the database: may RDF be
- * switched OFF here (Q-769, slice 1 review F3)?
+ * The count of stored fixed edges a network's layer waits on, for the one question it cannot ask the database: may RDF be switched OFF here
+ * (Q-769)?
  *
  * ## What it prevents
  *
- * A layer carries `rdf.enabled`, and the effective meta is rebuilt synchronously, from the config alone. The switch-off refusal counts the
- * `sameAs` and `differentFrom` edges the space stores, which only the store knows, so a layer's ask for RDF off was applied past them. The
- * count is taken here, detached and bounded to one indexed count per fixed label, and what it found is read synchronously by the recompute
- * (`fixedEdgesHeldOf`): a space not counted yet is read as holding them, so an ask is never applied on a guess, and the count that settles
- * it recomputes the space once, applying the ask when nothing blocks it. A network's layer is re-read every cycle, so a standing offer is
- * counted again (`storeNetworkLayer`) and a switch that stops being blocked applies by itself.
+ * A layer carries `rdf.enabled`, and the effective meta is rebuilt synchronously, from the config alone. The switch-off refusal looks for the
+ * `sameAs` and `differentFrom` edges the space stores, which only the store knows, so a layer's ask for RDF off was once applied past them. The
+ * first answer kept the result in memory, and that memory misled in three ways: a stored edge written after an old "none" was never seen, a
+ * count that failed left the old "none" in place, and after a restart the empty memory read as a cause and turned an applied switch-off back on.
+ * So nothing is kept. The decision never reads an earlier answer: while the asked switch differs from what the space runs, the space keeps what
+ * it runs, and the ask applies only on the answer of a probe made for it, read by the recompute that probe starts.
  *
- * The answer is local state, kept in memory and not written anywhere: a restart reads "not counted" and counts again at the next layer.
+ * A probe is an existence check (`fixedEdgesStored`), detached. One that fails is said once per space and leaves the state and the offer as they
+ * are; the next layer read, or the next recompute that sees the difference, asks again.
  */
 import { log, peerText } from '../util/log.js';
+import { SAY_ONCE_WINDOW_MS, warnOnce } from '../util/warn-once.js';
 
-/** How many fixed edges a space stores under each fixed label. */
-type FixedEdgeCounter = (spaceId: string) => Promise<Record<string, number>>;
+/** Whether the space stores a `sameAs` or `differentFrom` edge, as the store answers now. */
+type FixedEdgeProbe = (spaceId: string) => Promise<boolean>;
 
-const counted = new Map<string, boolean>();
-const running = new Set<Promise<void>>();
-/** The count, or a throw naming what was never wired: an ask for RDF off is then said as not counted and stays refused, never applied on a guess. */
-let counter: FixedEdgeCounter = () => { throw new Error('the count of stored fixed edges was never wired (useFixedEdgeCounter): spaces/rdf-switch-off.ts is not loaded'); };
+const running = new Map<string, Promise<void>>();
+/** One line per space and failure kind: a probe that fails every cycle is one piece of news. */
+const said = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
+/** The probe, or a throw naming what was never wired: an ask for RDF off is then said as not counted and stays refused, never applied on a guess. */
+let probe: FixedEdgeProbe = () => { throw new Error('the probe of stored fixed edges was never wired (useFixedEdgeCounter): spaces/rdf-switch-off.ts is not loaded'); };
 
 /**
- * The count of the stored edges, given by the module that holds the store (`rdf-switch-off.ts`, which registers it as it loads): this module is
- * read by the effective-meta recompute, which sits in the server's largest import cycle, and importing the store here would join the cycle
- * with everything the store imports.
+ * The probe of the stored edges, given by the module that holds the store (`rdf-switch-off.ts`, which registers it as it loads): this module is
+ * read by the effective-meta recompute, which sits in the server's largest import cycle, and importing the store here would join the cycle with
+ * everything the store imports.
  */
-export function useFixedEdgeCounter(count: FixedEdgeCounter): void {
-  counter = count;
-}
-
-/** Whether `spaceId` stored fixed edges when they were last counted, or `undefined` while they have not been. */
-export function fixedEdgesHeldOf(spaceId: string): boolean | undefined {
-  return counted.get(spaceId);
+export function useFixedEdgeCounter(count: FixedEdgeProbe): void {
+  probe = count;
 }
 
 /**
- * Count the fixed edges of `spaceId` (detached) and, when the answer settles, call `then` (the recompute that applies the switch). A failed count
- * is said once per space and leaves the answer as it was: the switch then stays refused as held, never applied on a guess.
+ * Ask whether `spaceId` stores fixed edges now (detached) and call `then` with the answer: the recompute that applies the switch when none is
+ * stored. A probe already running for the space is that question, so no second one starts. A failed probe, or a `then` that throws, is said once
+ * per space and changes nothing.
  */
-export function refreshFixedEdges(spaceId: string, then: () => void): void {
-  const run: Promise<void> = Promise.resolve().then(() => counter(spaceId))
-    .then((edges) => { counted.set(spaceId, Object.values(edges).some(n => n > 0)); })
-    .catch((err: unknown) => {
-      log.warn(`could not count the sameAs and differentFrom edges of space '${peerText(spaceId)}', so a network's ask to switch its RDF off stays refused: ${peerText(err instanceof Error ? err.message : String(err))}`);
-    })
-    .then(() => { if (counted.has(spaceId)) then(); })
-    .catch((err: unknown) => { log.warn(`applying a network's RDF switch to space '${peerText(spaceId)}' failed: ${peerText(err instanceof Error ? err.message : String(err))}`); })
-    .finally(() => { running.delete(run); });
-  running.add(run);
+export function askFixedEdges(spaceId: string, then: (fixedEdgesHeld: boolean) => void): void {
+  if (running.has(spaceId)) return;
+  const run: Promise<void> = Promise.resolve().then(() => probe(spaceId)).then(
+    (held) => {
+      said.forget(`count:${spaceId}`);
+      try {
+        then(held);
+      } catch (err: unknown) {
+        said(`apply:${spaceId}`, () => log.warn(`applying a network's RDF switch to space '${peerText(spaceId)}' failed: ${peerText(err instanceof Error ? err.message : String(err))}`));
+      }
+    },
+    (err: unknown) => {
+      said(`count:${spaceId}`, () => log.warn(`could not count the sameAs and differentFrom edges of space '${peerText(spaceId)}', so a network's ask to switch its RDF off stays refused: ${peerText(err instanceof Error ? err.message : String(err))}`));
+    },
+  ).finally(() => { running.delete(spaceId); });
+  running.set(spaceId, run);
 }
 
-/** Resolves when every count started so far has settled and its recompute ran: what a test of its own layer waits for. */
+/** Resolves when every probe started so far has settled and its recompute ran: what a test of its own layer waits for. */
 export async function edgeChecksSettled(): Promise<void> {
-  while (running.size > 0) await Promise.all([...running]);
+  while (running.size > 0) await Promise.all([...running.values()]);
 }

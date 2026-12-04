@@ -1,7 +1,7 @@
 import { withEndpointNames } from './edge-endpoint-names.js';
 import { attachJobProgress } from '../files/file-job-progress.js';
 import { conveniencePredicate, conveniencesFrom, exactTypeRefusal } from './list-conveniences.js';
-import { typeReadingOf } from '../spaces/type-closure-memo.js';
+import { typeReadingOf } from '../spaces/type-reading.js';
 import { filePathPredicate } from './file-path-arg.js';
 import { checkCallerFilter, composedByServer } from './filter-sanitizer.js';
 import { withDerivedStatusForPage, chronoStatusPredicate } from './chrono.js';

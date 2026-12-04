@@ -271,7 +271,7 @@ export async function translationBy(
     const found = await schemaGroupsOf(groups, blankGroupKey, null, declaringOf(from)) as { keys: Set<string>; notAsked: Set<string> };
     given = { skip: found.keys, notAsked: found.notAsked, leaveOut: new Set() };
   }
-  // The EFFECTIVE meta (slice 2 review G3): a Cat's inherited property is declared on the Cat the translation reads, so its literal is read by
+  // The EFFECTIVE meta: a Cat's inherited property is declared on the Cat the translation reads, so its literal is read by
   // its declared type, its marks and merge functions are found, as the planners that judge the same records read them.
   return { planSchema: structuredClone(merged ?? {}), meta: resolveMetaRefs({ ...meta, typeSchemas: merged } as SpaceMeta), ...given };
 }

@@ -302,7 +302,7 @@ class Run {
         }
       }
       const tctx: QuadsToOpsContext = {
-        // The translation reads the effective meta, the hierarchy folded in (slice 2 review G3); the context's own is the space's resolved one,
+        // The translation reads the effective meta, the hierarchy folded in; the context's own is the space's resolved one,
         // folded once per meta object (`resolveMetaRefs` memoises), never twice.
         names: this.ctx.names, meta: resolveMetaRefs(this.ctx.meta), mode: this.ctx.mode, blankNodes: 'refuse', stored: this.work, minted,
         asserted: this.workAsserted, reified: this.workReified, ...(this.ctx.leaveOut !== undefined ? { leaveOut: this.ctx.leaveOut } : {}),

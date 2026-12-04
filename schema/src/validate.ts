@@ -16,10 +16,11 @@ import { withSchemaLibrary, currentSchemaLibrary, type SchemaLibraryEntryLike } 
 import {
   parseSpaceMeta, findBrokenLibraryRefs, brokenRefsError, findWrongKindLibraryRefs, wrongKindRefsError, type MetaParse, TypeSchemasZ,
 } from './space-meta.js';
+import { labelDeclarationIssues, type LabelDeclarationIssue } from './schema-closure.js';
 import {
-  labelDeclarationIssues, typeRelationIssues, typeClosure, relationPlace, RELATION_KINDS, type LabelDeclarationIssue, type TypeRelationIssue,
-} from './schema-closure.js';
-import { withRdfFixedDefinitions, isFixedDefinition, RDF_FIXED_LABELS, RDF_TYPE_RELATION_FIELDS } from './rdf-fixed-definitions.js';
+  typeRelationIssues, typeClosure, relationPlace, declaredRelationFields, RELATION_KINDS, type TypeRelationIssue,
+} from './type-closure.js';
+import { withRdfFixedDefinitions, isFixedDefinition, RDF_FIXED_LABELS, rdfIsOn } from './rdf-fixed-definitions.js';
 import { typeRuleIssues, rulesIn, MAX_APPLICABLE_RULES } from './rules.js';
 import type { PropertySchema, TypeSchema } from './vocabulary.js';
 import { libraryEntryNameOf } from './library-ref-name.js';
@@ -75,7 +76,7 @@ export interface TypeSchemasRefusalOptions {
   rdf: RdfSwitch;
 }
 
-/** What blocks switching RDF off (Q-769, owner 2026-12-03): the relation declarations, `kind:Type.field`, and the fixed edges stored per label. */
+/** What blocks switching RDF off (Q-769): the relation declarations, `kind:Type.field`, and the fixed edges stored per label. */
 export interface RdfSwitchOffCauses {
   readonly declarations: readonly string[];
   /** Counted by the server, which holds the edges; absent where no store was asked (the package's offline check). */
@@ -166,10 +167,7 @@ function relationDeclarations(map: ResolvedMap): string[] {
   const out: string[] = [];
   for (const kind of RELATION_KINDS) {
     for (const [type, schema] of Object.entries(map[kind] ?? {})) {
-      for (const field of RDF_TYPE_RELATION_FIELDS) {
-        const v = typeof schema === 'object' && schema !== null ? (schema as Record<string, unknown>)[field] : undefined;
-        if (Array.isArray(v) && v.length > 0) out.push(`${kind}:${type}.${field}`);
-      }
+      for (const field of declaredRelationFields(schema)) out.push(`${kind}:${type}.${field}`);
     }
   }
   return out.sort();
@@ -185,7 +183,7 @@ function resolvedOf(typeSchemas: TypeSchemaMap): ResolvedMap | undefined {
 
 /**
  * The relation declarations (`kind:Type.field`, sorted) of a map as the space runs it: what switching RDF off would leave meaning nothing. The
- * one list {@link rdfSwitchOffRefusal} names at a save door and a network's arriving switch is held to (slice 1 review F3).
+ * one list {@link rdfSwitchOffRefusal} names at a save door and a network's arriving switch is held to.
  */
 export function relationDeclarationsOf(typeSchemas: TypeSchemaMap): string[] {
   const map = resolvedOf(typeSchemas);
@@ -334,7 +332,7 @@ export function validateSpaceMeta(meta: unknown, options: ValidateSpaceMetaOptio
     const parsed = parseSpaceMeta(meta, { tolerant: options.tolerant === true });
     if (!parsed.ok) return parsed;
     // Offline there is no "before": the meta is judged as a space that holds it with its own switch.
-    const on = parsed.meta.rdf?.enabled === true;
+    const on = rdfIsOn(parsed.meta);
     const refusal = typeSchemasRefusal(parsed.meta.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined, { library, rdf: { before: on, after: on } });
     return refusal ? { ok: false, ...refusal } : parsed;
   });

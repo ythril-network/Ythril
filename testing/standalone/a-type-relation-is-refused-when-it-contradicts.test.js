@@ -1,6 +1,6 @@
 /**
  * A type's `subTypeOf`, `equivalentTo` and `disjointWith` (Q-770) are refused at schema save when they contradict, naming both types, by one
- * key-order-free table (`typeRelationIssues`, `schema/src/schema-closure.ts`).
+ * key-order-free table (`typeRelationIssues`, `schema/src/type-closure.ts`).
  *
  * ## What it prevents
  *

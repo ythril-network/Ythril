@@ -87,8 +87,8 @@ export function conveniencesAsked(c: ListConveniences): ConvenienceKey[] {
 }
 
 /**
- * What a `type` selects in one space: the type names a record's `type` may hold (Q-771). The type itself first; with a hierarchy, also
- * its equivalents and every subtype of either (`typeReadingOf` in `spaces/type-closure-memo.ts`, asked per member space).
+ * What a `type` selects in one space: the type names a record's `type` may hold (Q-771). The type itself; with a hierarchy, also its
+ * equivalents and every subtype of either, in sorted order (`typeReadingOf` in `spaces/type-reading.ts`, asked per member space).
  */
 export type TypeReading = (type: string) => readonly string[];
 

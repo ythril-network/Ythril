@@ -293,7 +293,7 @@ export async function beginSchemaValidate(input: {
     // of another kind, is refused here at 422 in the save's words — a dry run that passed what the save refuses would answer wrongly.
     // Q-765: and the edge-label declarations, as the save judges them.
     // A proposed meta that does not say the switch is judged by the space's, by the refusal and by the fold alike: one meta, made once (a dry
-    // run proposes a schema, not a setting; slice 2 review G2).
+    // run proposes a schema, not a setting).
     const proposal = withSpacesSwitch(space.meta, proposed.meta as SpaceMeta);
     const refRefusal = typeSchemasRefusal(proposal.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined,
       { reserved: reservedEdgeNames(), before: space.meta?.typeSchemas, rdf: { before: rdfIsOn(space.meta), after: rdfIsOn(proposal) } });

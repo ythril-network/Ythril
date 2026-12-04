@@ -108,13 +108,23 @@ export interface MetaLayer { networkId: string; meta: unknown }
  * default precedence is the order the networks were joined, and the operator may reorder it.
  */
 export function effectiveMeta(own: SpaceMeta | undefined, layers: readonly MetaLayer[], held: HeldSwitchState = {}): SpaceMeta {
+  const lowestFirst = [...layers].reverse();
+  // A layer's ask for the RDF switch is judged against the schema the space runs WHOLE (every layer laid over the own definitions), not the
+  // part merged so far: the lowest network's off would otherwise be applied beside a relation a higher network declares, while the conflict is
+  // recorded against the whole (`spaces/effective-meta.ts`). Made only when a switch differs.
+  let whole: SpaceMeta | undefined;
+  const wholeSchema = (): SpaceMeta => (whole ??= lowestFirst.reduce<SpaceMeta>(
+    (m, l) => mergeMetaFields({ ...m }, readStoredMeta(l.meta).meta, mergeTypesAdditively) as SpaceMeta, { ...(own ?? {}) }));
   let meta: SpaceMeta = { ...(own ?? {}) };
-  for (const layer of [...layers].reverse()) meta = layOverStored(meta, layer.meta, held);
+  for (const layer of lowestFirst) meta = layOverStored(meta, layer.meta, held, wholeSchema);
   return meta;
 }
 
-/** What the instance knows of the space that a layer's ask for the RDF switch is held to besides its schema: whether fixed edges are stored (`undefined`: not counted). */
-export interface HeldSwitchState { fixedEdgesHeld?: boolean | undefined }
+/**
+ * What the instance knows of the space that a layer's ask for the RDF switch is held to besides its schema: whether it runs RDF now (`current`),
+ * and whether fixed edges are stored as a probe made for this decision found (`undefined`: none was made). Neither is kept from an earlier decision.
+ */
+export interface HeldSwitchState { fixedEdgesHeld?: boolean | undefined; current?: boolean | undefined }
 
 /**
  * A layer a store ALREADY HOLDS laid additively over `base` — the one merge of a stored layer, for the effective meta and for what
@@ -125,10 +135,10 @@ export interface HeldSwitchState { fixedEdgesHeld?: boolean | undefined }
  * The RDF setting is settled, never replaced (Q-748): the base `base` holds stays, whatever the layer and its precedence. A base the layer
  * offers that no held round explains is the recompute's to record (`layerRdfConflict`, `spaces/effective-meta.ts`).
  */
-function layOverStored(base: SpaceMeta, stored: unknown, held: HeldSwitchState = {}): SpaceMeta {
+function layOverStored(base: SpaceMeta, stored: unknown, held: HeldSwitchState = {}, wholeSchema?: () => SpaceMeta): SpaceMeta {
   const layer = readStoredMeta(stored).meta;
   const next = mergeMetaFields({ ...base }, layer, mergeTypesAdditively);
-  keepSettledRdf(next, base.rdf, layer['rdf'], held);
+  keepSettledRdf(next, base.rdf, layer['rdf'], held, wholeSchema);
   return next as SpaceMeta;
 }
 
@@ -140,17 +150,19 @@ function layOverStored(base: SpaceMeta, stored: unknown, held: HeldSwitchState =
 export function ownSwitchOf(meta: Pick<SpaceMeta, 'typeSchemas'>, held: HeldSwitchState): () => ArrivingSwitchState {
   return () => ({
     declarations: relationDeclarationsOf(meta.typeSchemas), ownFixed: ownFixedLabelsOf(meta.typeSchemas), fixedEdgesHeld: held.fixedEdgesHeld,
+    current: held.current,
   });
 }
 
 /**
  * Write into `next` the RDF setting a layer leaves (`spaces/rdf-settle.ts`, source `layer`) over `stored`. The one place the two layer
- * merges settle it, so neither can replace the base whole, and neither can switch it past what this instance's own state refuses (F3).
+ * merges settle it, so neither can replace the base whole, and neither can switch it past what this instance's own state refuses.
  */
-function keepSettledRdf(next: Obj, stored: SpaceMeta['rdf'], offered: unknown, held: HeldSwitchState = {}): void {
-  // Both were parsed where they were stored or read (`readStoredMeta`, `readPeerMeta`), so the object is the body's shape.
+function keepSettledRdf(next: Obj, stored: SpaceMeta['rdf'], offered: unknown, held: HeldSwitchState = {}, wholeSchema?: () => SpaceMeta): void {
+  // Both were parsed where they were stored or read (`readStoredMeta`, `readPeerMeta`), so the object is the body's shape. `wholeSchema` (the
+  // effective merge) judges the switch against the whole schema; an arrival, which has no other layer, judges it against `next`.
   const settled = settleRdf(stored, isPlainObject(offered) ? offered as unknown as SpaceMeta['rdf'] : undefined, 'layer',
-    { ownSwitch: ownSwitchOf(next as SpaceMeta, held) });
+    { ownSwitch: () => ownSwitchOf(wholeSchema?.() ?? next as SpaceMeta, held)() });
   const rdf = settled.ok ? settled.rdf : stored;
   if (rdf === undefined) delete next['rdf']; else next['rdf'] = rdf;
 }
