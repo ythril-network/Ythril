@@ -692,8 +692,11 @@ for (const key of Object.keys(SpaceMetaBody.shape)) {
  *
  * `typeHierarchy` joined in Q-771 (bundle-275): per kind, each related type's direct `parents`, `children` and `equivalents`, read from the
  * relations the schema states; a caller states the relations, never the hierarchy built from them.
+ *
+ * `schemaSummary` joined in Q-775 (bundle-276): the compact text of the declarations an agent reads, built from the effective schema; a caller
+ * states the schema, never its summary.
  */
-export const SERVER_OWNED_META_FIELDS = ['version', 'updatedAt', 'previousVersions', 'needsReindex', 'reindexRun', 'actualSchema', 'invalidRules', 'unknownWriteFields', 'rdfBaseConflict', SCHEMA_FINGERPRINT_FIELD, 'typeHierarchy'] as const;
+export const SERVER_OWNED_META_FIELDS = ['version', 'updatedAt', 'previousVersions', 'needsReindex', 'reindexRun', 'actualSchema', 'invalidRules', 'unknownWriteFields', 'rdfBaseConflict', SCHEMA_FINGERPRINT_FIELD, 'typeHierarchy', 'schemaSummary'] as const;
 
 /** Drop the server-owned housekeeping fields from an incoming `meta`, leaving everything else to Zod. */
 export function stripServerOwnedMeta(meta: unknown): unknown {

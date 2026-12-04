@@ -30,6 +30,7 @@ import { quantitiesInUsualUnit } from './quantities-in-usual-unit.js';
 import { judgesKeys, validationRefuses } from './validation-mode.js';
 import { SERVER_WRITTEN_EDGE_LABELS } from './reserved-edge-names.js';
 import { labelReadingsOfEdgeTypes } from './schema-closure-memo.js';
+import type { TypeHierarchy } from './type-reading.js';
 
 // What the mode means is said once, in the leaf (Q-995); re-exported for the readers that have always named it from here.
 export { judgesKeys, validationRefuses } from './validation-mode.js';
@@ -643,32 +644,45 @@ export function violationsOfRecord(meta: SpaceMeta, kind: ViewKind, record: obje
 }
 
 /**
- * Build a compact schema summary string for MCP instructions.
+ * The compact summary of a space's declarations an agent reads (`schemaSummary` on `space_meta` and the meta route, Q-775), over the
+ * EFFECTIVE meta: each type with its direct parents (`Cat (subTypeOf Animal)`), each edge label with its inverse name and flags, the fixed
+ * labels while RDF is on, and the marked properties.
+ *
+ * `hierarchy` is the one the meta answers as `typeHierarchy` (`hierarchyOf`, `type-reading.ts`), handed in rather than walked here: a second
+ * walk of the relations could name parents the answer beside it does not. Required, so a caller cannot leave the parents out unseen.
  */
-export function buildSchemaSummary(meta: SpaceMeta): string {
+export function buildSchemaSummary(meta: SpaceMeta, hierarchy: TypeHierarchy | undefined): string {
   const parts: string[] = [];
-  const ts = meta.typeSchemas;
+  const effective = resolveMetaRefs(meta);
+  const ts = effective.typeSchemas;
+  const typesOf = (kind: 'entity' | 'fact' | 'chrono'): string => Object.keys(ts?.[kind] ?? {}).map(type => {
+    const parents = hierarchy?.[kind]?.[type]?.parents ?? [];
+    return parents.length > 0 ? `${type} (subTypeOf ${parents.join(', ')})` : type;
+  }).join(', ');
   if (ts?.entity && Object.keys(ts.entity).length > 0) {
-    parts.push(`Entity types: ${Object.keys(ts.entity).join(', ')}`);
+    parts.push(`Entity types: ${typesOf('entity')}`);
   }
   if (ts?.edge && Object.keys(ts.edge).length > 0) {
     // U5 (Q-765): an inverse name is a label an agent may write and ask for, so it is named beside the label it reads backwards.
     // The server-written labels only: this module is below the link reader (`reserved-edge-names.ts` adds its labels), and a link label
     // named as an inverse never reaches a stored schema through a save door or an arrival.
-    const readings = labelReadingsOfEdgeTypes(resolveMetaRefs(meta).typeSchemas?.edge);
-    const labels = Object.keys(ts.edge).map(label => {
+    const readings = labelReadingsOfEdgeTypes(ts.edge);
+    const rdfOn = rdfIsOn(effective);
+    const labels = Object.entries(ts.edge).map(([label, def]) => {
       const inverse = readings.inverseNameOf(label);
-      const flags = [inverse !== undefined ? `inverse: ${inverse}` : '', readings.of(label)?.symmetric ? 'symmetric' : '',
-        readings.of(label)?.transitive ? 'transitive' : ''].filter(Boolean);
+      const reading = readings.of(label);
+      const flags = [rdfOn && isFixedDefinition('edge', label, def) ? 'fixed' : '', inverse !== undefined ? `inverse: ${inverse}` : '',
+        reading?.symmetric ? 'symmetric' : '', reading?.transitive ? 'transitive' : '', def?.functional === true ? 'functional' : '',
+        reading?.inverseFunctional ? 'inverse-functional' : ''].filter(Boolean);
       return flags.length > 0 ? `${label} (${flags.join(', ')})` : label;
     });
     parts.push(`Edge labels: ${labels.join(', ')}`);
   }
   if (ts?.fact && Object.keys(ts.fact).length > 0) {
-    parts.push(`Fact types: ${Object.keys(ts.fact).join(', ')}`);
+    parts.push(`Fact types: ${typesOf('fact')}`);
   }
   if (ts?.chrono && Object.keys(ts.chrono).length > 0) {
-    parts.push(`Chrono types: ${Object.keys(ts.chrono).join(', ')}`);
+    parts.push(`Chrono types: ${typesOf('chrono')}`);
   }
   // Q-991: a marked property, as `Product.label (string, several languages)` or `Product.weight (number, quantity in kg)`, so an agent
   // writes `label@de` and `weight@unit` knowing what they mean. Absent when nothing is marked: an unmarked schema reads as before.

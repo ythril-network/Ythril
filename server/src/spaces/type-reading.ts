@@ -17,7 +17,7 @@ import type { SpaceMeta } from '../config/types.js';
 import { RELATION_KINDS } from '@ythril-network/schema/internal';
 import { EXACT_TYPE, type TypeReading } from '../brain/list-conveniences.js';
 import { kindOfCollection } from '../brain/converted-values.js';
-import { getSpaceMeta, typeClosureOf } from './schema-validation.js';
+import { getSpaceMeta, typeClosureOf, buildSchemaSummary } from './schema-validation.js';
 
 /** The readings made per closure and kind, so one call hands every member the same function for the same schema version. */
 const READINGS = new WeakMap<object, Map<string, TypeReading>>();
@@ -44,9 +44,10 @@ export function typeReadingOf(meta: SpaceMeta | undefined, collection: string, e
 
 /**
  * One type's place in its space's hierarchy, as the meta answers it: the links it has itself, never the closure. The ancestors, subtypes and
- * equivalents the closure makes are derived by walking them, and listing those instead is N^2 names on a chain of N types.
+ * equivalents the closure makes are derived by walking them, and listing those instead is N^2 names on a chain of N types. `disjointWith`
+ * (Q-775, O-4 a): the types it is declared disjoint with on either side; a disjointness its ancestors declare is derived the same way.
  */
-export interface TypePlace { parents: readonly string[]; children: readonly string[]; equivalents: readonly string[] }
+export interface TypePlace { parents: readonly string[]; children: readonly string[]; equivalents: readonly string[]; disjointWith: readonly string[] }
 /** A space's hierarchy, keyed per kind (a type name is unique per kind only), and the relations its closure ignores. */
 export type TypeHierarchy = { [kind: string]: { [type: string]: TypePlace } } & { ignored?: readonly string[] };
 
@@ -58,8 +59,10 @@ export function hierarchyOf(meta: SpaceMeta | undefined): TypeHierarchy | undefi
   for (const kind of RELATION_KINDS) {
     const places: Record<string, TypePlace> = {};
     for (const t of Object.keys(meta.typeSchemas?.[kind as keyof NonNullable<SpaceMeta['typeSchemas']>] ?? {})) {
-      const place = { parents: closure.parentsOf(kind, t), children: closure.childrenOf(kind, t), equivalents: closure.equivalentsOf(kind, t) };
-      if (place.parents.length + place.children.length + place.equivalents.length > 0) places[t] = place;
+      const place: TypePlace = {
+        parents: closure.parentsOf(kind, t), children: closure.childrenOf(kind, t), equivalents: closure.equivalentsOf(kind, t), disjointWith: closure.disjointsOf(kind, t),
+      };
+      if (Object.values(place).some(links => links.length > 0)) places[t] = place;
     }
     if (Object.keys(places).length > 0) out[kind] = places;
   }
@@ -80,4 +83,24 @@ export function typeHierarchyAnswer(spaceId: string, memberIds: readonly string[
   const members = memberIds.map(mid => ({ spaceId: mid, hierarchy: hierarchyOf(getSpaceMeta(mid)) }));
   if (members.every(m => m.hierarchy === undefined)) return {};
   return { typeHierarchy: { spaceId, members: members.map(m => ({ spaceId: m.spaceId, ...(m.hierarchy ?? {}) })) } };
+}
+
+/** The summary of one effective meta: its types with their direct parents as {@link hierarchyOf} answers them, so it never walks the meta again. */
+function schemaSummaryOf(meta: SpaceMeta | undefined): string {
+  return meta ? buildSchemaSummary(meta, hierarchyOf(meta)) : '';
+}
+
+/**
+ * The `schemaSummary` of a meta answer (Q-775), to spread into it: the compact text of the declarations an agent reads (`buildSchemaSummary`
+ * over the effective meta), `{}` for a space that declares nothing (its answer is byte-identical), per member on a view like `typeHierarchy`.
+ * Derived and server-owned (`SERVER_OWNED_META_FIELDS`): a GET-then-PATCH strips it.
+ */
+export function schemaSummaryAnswer(spaceId: string, memberIds: readonly string[]): { schemaSummary?: unknown } {
+  if (memberIds.length === 1 && memberIds[0] === spaceId) {
+    const own = schemaSummaryOf(getSpaceMeta(spaceId));
+    return own ? { schemaSummary: own } : {};
+  }
+  const members = memberIds.map(mid => ({ spaceId: mid, summary: schemaSummaryOf(getSpaceMeta(mid)) }));
+  if (members.every(m => m.summary === '')) return {};
+  return { schemaSummary: { spaceId, members: members.map(m => ({ spaceId: m.spaceId, summary: m.summary })) } };
 }

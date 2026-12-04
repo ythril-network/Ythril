@@ -23,34 +23,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { builtinModules } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
-import { stripComments } from './_strip-comments.mjs';
+import { join } from 'node:path';
+import { importGraph, isNodeBuiltin } from './_import-graph.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'schema/dist');
-
-/** Every module specifier the built file at `entry` reaches, followed through relative imports. A pattern built per call. */
-function importGraph(entry) {
-  const files = new Set();
-  const bare = [];
-  const queue = [resolve(entry)];
-  while (queue.length) {
-    const file = queue.shift();
-    if (files.has(file)) continue;
-    files.add(file);
-    const src = stripComments(readFileSync(file, 'utf8'));
-    const specifier = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])([^'"\n]+)\1/g;
-    for (const m of src.matchAll(specifier)) {
-      const spec = m[2];
-      if (spec.startsWith('.')) queue.push(resolve(dirname(file), spec));
-      else bare.push({ spec, file: file.slice(ROOT.length + 1).replace(/\\/g, '/') });
-    }
-  }
-  return { files: [...files], bare };
-}
-
-const isNodeBuiltin = spec => spec.startsWith('node:') || builtinModules.includes(spec.split('/')[0]);
 
 describe('the units entry imports no node module', () => {
   it('the package exports ./units', () => {

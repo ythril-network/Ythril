@@ -47,7 +47,7 @@ import { spaceStamp, readAtStamp, type Stamped } from '../db/space-generation.js
 import { LruMap } from '../util/lru-map.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { COUNTED_FILE_ROW } from '../files/live-file-row.js';
-import { readErShape, joinDeclared, declaredEntityTypes, type ErModel, type ErObserved } from './er-model.js';
+import { readErShape, joinDeclared, declaredEntityTypes, declaredLabelReadings, type ErModel, type ErObserved } from './er-model.js';
 
 /** The record counts a space meta reports. */
 export interface SpaceStats { facts: number; entities: number; edges: number; chrono: number; files: number }
@@ -108,7 +108,7 @@ export async function spaceStatsOf(spaceId: string): Promise<SpaceStats> {
 
 /** A concrete space's actual schema: the observed half, joined with the schema it declares right now. */
 export async function actualSchemaOf(spaceId: string): Promise<ErModel> {
-  return joinDeclared((await shapeOf(spaceId)).observed, declaredEntityTypes(spaceId));
+  return joinDeclared((await shapeOf(spaceId)).observed, declaredEntityTypes(spaceId), declaredLabelReadings(spaceId));
 }
 
 /** Drop what is kept for a space — when it is deleted, so its shape does not outlive it. */

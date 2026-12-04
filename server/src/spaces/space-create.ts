@@ -28,7 +28,7 @@ import { slugify } from './_shared.js';
 import { createSpace, type SpaceCreator } from './lifecycle.js';
 import {
   CreateSpaceBody, TypeSchemasZ, typeSchemasRefusal, typeSchemasRefusalBody, parseSpaceMeta, stripServerOwnedSpace,
-  type RdfSwitchOffCauses, type TypeRelationCauses,
+  type TypeSchemasRefusalCauses,
 } from './body-schemas.js';
 import { refuseRemovedDescription } from './spaces.js';
 import { schemaRoomRefusal, type SchemaRoomRefusal } from './schema-room.js';
@@ -51,7 +51,7 @@ const TERM_CLASH_STATUS = 422 as const;
 /** A refusal, carrying the status the contract suite pins. */
 export type SpaceCreateRefusal = {
   status: 400 | typeof RDF_BASE_STANDS_STATUS | 422 | SchemaRoomRefusal['status'];
-  body: { error: string; code?: string; causes?: RdfSwitchOffCauses | TypeRelationCauses; storageExceeded?: true };
+  body: { error: string; code?: string; causes?: TypeSchemasRefusalCauses; storageExceeded?: true };
 };
 
 /** Exactly the arguments `createSpace()` takes, with the id resolved and the meta seeded. */
