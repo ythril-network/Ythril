@@ -81,8 +81,8 @@ This dialog has no "Library Access" toggle. Library Access tokens (for sharing y
 
 **Editing a token.** Click a token's row to open its editor. It changes the label, the requests per minute, the
 expiry and the rights in one save. **Expires** shows the token's current expiry date; pick another date to extend
-or shorten the token's life, or tick **Never expires**. A date in the past ends the token at once: it stops
-working without being revoked. A token bound to a network peer keeps the expiry its network sets, and the save
+or shorten the token's life, or tick **Never expires**. The date cannot be in the past; to end a token now,
+revoke it. A token bound to a network peer keeps the expiry its network sets, and the save
 says so. The secret is untouched by any of this; use **Rotate** for that.
 
 #### The areas

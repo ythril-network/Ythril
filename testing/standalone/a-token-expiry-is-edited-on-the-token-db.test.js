@@ -97,7 +97,9 @@ describe('PATCH /api/tokens/:id edits a token\'s expiry (real app)', { skip }, (
     const { record, plaintext } = await target({ expiresAt: '2030-01-01T00:00:00.000Z' });
     const res = await patch(record.id, { name: 'not-renamed', expiresAt: PAST });
     assert.equal(res.status, 400, `an edit to a past date was accepted: ${JSON.stringify(res.body)}`);
-    assert.deepEqual(Object.keys(res.body), ['error'], 'the refusal is not the malformed-date body\'s shape');
+    // The malformed-date body's shape (`refusalOfParse`): `error`, and `issues` naming the field.
+    assert.deepEqual(Object.keys(res.body).sort(), ['error', 'issues'], 'the refusal is not the malformed-date body\'s shape');
+    assert.deepEqual(res.body.issues.map(i => i.path), [['expiresAt']], 'the refusal\'s issues do not name the field alone');
     assert.match(String(res.body.error), /^expiresAt: /, 'the refusal does not name the field as the malformed-date refusal does');
     assert.match(String(res.body.error), /past/i, 'the refusal does not say the date is in the past');
     assert.match(String(res.body.error), /revoke/i, 'the refusal does not point at revoke, the door for ending a token now');

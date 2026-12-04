@@ -2947,7 +2947,7 @@
   "tokens.create.rateLimitHint": "Pozostaw puste, aby użyć domyślnej wartości instancji. Dla klienta wykonującego pracę masową ustaw niższą wartość, aby nie wypierał pozostałych.",
   "tokens.edit.expires": "Wygasa",
   "tokens.edit.expiresNever": "Nigdy nie wygasa",
-  "tokens.edit.expiresHint": "Zmień datę, aby wydłużyć lub skrócić ważność tego tokenu bez zmiany jego sekretu. Data z przeszłości kończy go natychmiast.",
+  "tokens.edit.expiresHint": "Zmień datę, aby wydłużyć lub skrócić ważność tego tokenu bez zmiany jego sekretu. Aby zakończyć go teraz, unieważnij go.",
   "tokens.table.quota": "Limit",
   "tokens.filter.labelPlaceholder": "Szukaj etykiety…",
   "tokens.filter.spacesPlaceholder": "Szukaj przestrzeni…",

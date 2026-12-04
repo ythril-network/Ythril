@@ -2947,7 +2947,7 @@
   "tokens.create.rateLimitHint": "Leave blank to use the instance default. Set a lower number for a client doing bulk work, so it cannot crowd out everything else.",
   "tokens.edit.expires": "Expires",
   "tokens.edit.expiresNever": "Never expires",
-  "tokens.edit.expiresHint": "Change the date to extend or shorten this token's life without changing its secret. A date in the past ends it at once.",
+  "tokens.edit.expiresHint": "Change the date to extend or shorten this token's life without changing its secret. To end it now, revoke it.",
   "tokens.table.quota": "Quota",
   "tokens.filter.labelPlaceholder": "Search label…",
   "tokens.filter.spacesPlaceholder": "Search spaces…",

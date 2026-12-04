@@ -45,7 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Tokens:** a token's expiry can be changed after minting, in the token editor (a date or Never expires) and as `expiresAt` on `PATCH /api/tokens/:id`, without rotating its secret; a past date ends the token. A peer token keeps the expiry its network sets.
+- **Tokens:** a token's expiry can be changed after minting, in the token editor (a date or Never expires) and as `expiresAt` on `PATCH /api/tokens/:id`, without rotating its secret; a past date is refused (revoke ends a token now). A peer token keeps the expiry its network sets.
 - **Models:** the Decision model card has Test connection and Verify (`"target": "decision"` on both routes). Test connection sends no key until the host is acknowledged and then says the key was not checked; Verify asks the decision slot alone and sends nothing before the host is acknowledged.
 - **Brain API:** `GET /api/brain/spaces/:spaceId/graph-cloud` gives a space's or view's entities and edges in one ETag-cached read.
 - **Help:** Settings → Preferences → Help explanations decides whether the explanations behind the question-mark buttons start open. An embedding page can open them with `?help=shown` or the `ythril:help` message for readers on Default; the reader's own choice wins.

@@ -110,11 +110,12 @@ function utcDateOf(iso: string): string {
 
         <!-- The expiry, editable here as well as while minting (Q-122): extending or ending a token's life used to mean
              revoking it and minting another, rotating a secret every client holds. The same date input as the create form,
-             plus "never", which sends null. A date in the past ends the token: it stops authenticating at once. -->
+             plus "never", which sends null. A past date is refused here (min is today) and by the server, whose refusal shows
+             verbatim: it would cut every client off at once, and Revoke is the way to end a token now. -->
         <div class="field" style="margin-bottom:14px;">
           <label for="tokenExpiry">{{ 'tokens.edit.expires' | transloco }}</label>
           <input id="tokenExpiry" type="date" class="styled-input" [(ngModel)]="draftExpiry" name="expiry"
-                 [disabled]="draftNever" />
+                 [min]="minExpiry" [disabled]="draftNever" />
           <label style="display:flex;align-items:center;gap:8px;margin-top:6px;">
             <input id="tokenExpiryNever" type="checkbox" [checked]="draftNever"
                    (change)="setNever($any($event.target).checked)" />
@@ -231,6 +232,8 @@ export class TokenRightsDialogComponent {
    */
   draftExpiry = '';
   draftNever = true;
+  /** The earliest date the input offers: today, in UTC like the dates it holds. The server refuses an edit to a past date anyway. */
+  readonly minExpiry = new Date().toISOString().slice(0, ISO_DATE_LENGTH);
 
   setNever(on: boolean): void {
     this.draftNever = on;
