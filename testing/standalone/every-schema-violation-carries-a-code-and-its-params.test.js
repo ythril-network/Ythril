@@ -163,6 +163,27 @@ const CASES = [
     want: { field: 'properties.label@de', code: 'language_repeated', params: { property: 'label', language: 'de', keys: ['label@DE', 'label@de'] }, reason: '"label@DE" and "label@de" are both label in de; keep one.' } },
 ];
 
+// Q-774: the identity rows, raised by the one judgement outside the validator (`identityViolations`) over held identity edges and types.
+const identity = await import(`${DIST}brain/write-plan/identity-checks.js`).catch(() => ({}));
+const IDENTITY_META = { rdf: { enabled: true }, typeSchemas: { entity: { Person: { disjointWith: ['Company'] }, Company: {} } } };
+const judged = (fill, edge) => {
+  if (!identity.IdentityHeld) return [];
+  const held = new identity.IdentityHeld();
+  fill(held);
+  return identity.identityViolations(held, edge, validation.typeClosureOf(IDENTITY_META), IDENTITY_META);
+};
+CASES.push(
+  { name: 'a differentFrom between records a sameAs chain joins (Q-774)', rows: () => judged(h => h.add({ _id: 's1', from: 'a', to: 'b', label: 'sameAs' }), { from: 'a', to: 'b', label: 'differentFrom' }),
+    want: { field: 'identity', code: 'identity_contradiction', params: { label: 'differentFrom', other: 's1', via: 1 },
+      reason: "'differentFrom' tells apart records a sameAs chain of 1 edge(s) makes one thing (through 's1')" } },
+  { name: 'a sameAs across disjoint types (Q-774)', rows: () => judged(h => { h.noteType('p', 'Person'); h.noteType('k', 'Company'); }, { from: 'p', to: 'k', label: 'sameAs' }),
+    want: { field: 'identity', code: 'identity_disjoint_types', params: { fromType: 'Person', toType: 'Company', disjointOf: 'Person' },
+      reason: "'sameAs' would make one thing of a Person and a Company, which Person declares disjoint" } },
+  { name: 'a sameAs past the walk\'s bound: a warning, never a refusal (Q-774)', rows: () => judged(h => { h.reach('x'); h.reach('y'); }, { from: 'x', to: 'y', label: 'sameAs' }),
+    want: { field: 'identity', code: 'identity_not_checked', params: { label: 'sameAs', bound: 'depth', limit: 3 },
+      reason: "'sameAs' was not checked against the identity edges already held: the walk reached its depth bound of 3; the write is stored" } },
+);
+
 const isPlain = (v) => ['string', 'number', 'boolean'].includes(typeof v) || (Array.isArray(v) && v.every(x => typeof x === 'string'));
 const pick = (rows, field, code) => rows.find(r => r.field === field && (r.code === undefined || r.code === code)) ;
 const produced = new Set();
