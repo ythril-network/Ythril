@@ -199,13 +199,17 @@ describe('an RDF switch-off is decided on a count made now', { skip }, () => {
     const declared = indexes.SPACE_INDEXES.find(ix => ix.part === 'edges' && Object.keys(ix.keys).join() === 'label,pos,_id');
     assert.ok(declared, 'the edges declare no {label, pos, _id} index');
     await indexes.buildDeclaredIndexOn('priv', declared);
-    const { filter, projection } = off.FIXED_EDGE_PROBE;
-    const plan = await edgesOf('priv').find(filter, { projection }).limit(1).explain('executionStats');
+    const { labels, projection } = off.FIXED_EDGE_PROBE;
+    const { CHOSEN_VERSION_ROWS } = await import('../../server/dist/brain/chosen-versions.js');
+    const plan = await edgesOf('priv').find({ label: { $in: [...labels] }, ...CHOSEN_VERSION_ROWS }, { projection }).limit(1).explain('executionStats');
     const stages = [...JSON.stringify(plan.queryPlanner.winningPlan).matchAll(/"stage":"([A-Z_]+)"/g)].map(m => m[1]);
     assert.ok(!stages.includes('COLLSCAN'), `the probe scans the collection: ${stages.join('>')}`);
     assert.ok(stages.includes('IXSCAN'), `the probe reads no index: ${stages.join('>')}`);
-    assert.ok(!stages.includes('FETCH'), `the probe fetches documents: ${stages.join('>')}`);
-    assert.equal(plan.executionStats.totalDocsExamined, 0, `${plan.executionStats.totalDocsExamined} documents read to learn whether one edge exists`);
+    assert.ok(plan.executionStats.totalDocsExamined <= 1, `${plan.executionStats.totalDocsExamined} documents read to learn whether one edge exists`);
+    // A fork row of a fixed label is no relationship: stored alone, it is not an edge the space holds.
+    await edgesOf('quiet').insertOne({ _id: 'fork1', from: 'a', to: 'b', label: 'sameAs', forkOf: 'e1', pos: 1 });
+    assert.equal(await off.fixedEdgesStored('quiet'), false, 'a fork row was counted as a stored sameAs');
+    await edgesOf('quiet').deleteMany({});
     assert.equal(await off.fixedEdgesStored('priv'), true);
     assert.equal(await off.fixedEdgesStored('quiet'), false, 'a space with no edge answered that one exists');
   });
