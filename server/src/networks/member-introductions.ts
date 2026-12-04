@@ -142,7 +142,7 @@ export function mergePeerRoster(
     const idx = net.members.findIndex(m => m.instanceId === r.instanceId);
     if (idx >= 0) {
       if (time(r.removedAt) <= time(net.members[idx]!.admittedAt)) continue;
-      takeOffRoster(net, r.instanceId, 'ejected', 'introduction');
+      takeOffRoster(net, r.instanceId, 'ejected', 'removal');
       out.removed.push(r.instanceId);
       log.info(`Club ${peerText(net.id)}: ${peerText(r.instanceId)} removed here too — ${peerText(fromId)} removed it at ${peerText(r.removedAt)}`);
     }

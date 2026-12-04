@@ -110,8 +110,12 @@ export function recordRoundOutcome(net: NetworkConfig, round: VoteRound, now: nu
   if (net.roundOutcomes.some(e => e.roundId === id)) return;
   const entry = entryFor(net, round, now);
   net.roundOutcomes.unshift(entry);
-  // Q-147: on the branch that inserted only, so a round is announced concluded once. Queued; it never throws into this total step.
-  announceRoundConcluded(net, round, { outcome: entry.outcome, ...(entry.concludedAt ? { concludedAt: entry.concludedAt } : {}) });
+  // Q-147: announced once, by the mark on the round itself: the log above is cut to the newest entries, so an outcome it dropped is recorded
+  // again when the prune meets the round, and the log cannot say the round was already announced. Queued; it never throws into this total step.
+  if (round.concludedAnnounced !== true) {
+    round.concludedAnnounced = true;
+    announceRoundConcluded(net, round, { outcome: entry.outcome, ...(entry.concludedAt ? { concludedAt: entry.concludedAt } : {}) });
+  }
   net.roundOutcomes.sort(newestFirst);
   if (net.roundOutcomes.length > ROUND_OUTCOMES_KEPT) net.roundOutcomes.length = ROUND_OUTCOMES_KEPT;
 }

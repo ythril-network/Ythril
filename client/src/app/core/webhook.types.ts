@@ -66,7 +66,10 @@ export interface WebhookDelivery {
   id: string;
   webhookId: string;
   event: WebhookEventType;
-  spaceId: string;
+  /** The space a record event is about; absent on a network event (Q-147), which names `networkId` instead. */
+  spaceId?: string;
+  /** The network a network event is about (Q-147). */
+  networkId?: string;
   timestamp: string;
   responseStatus: number;
   latencyMs: number;

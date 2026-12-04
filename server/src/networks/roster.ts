@@ -12,16 +12,26 @@
  * ## What the event carries
  *
  * The network, the member's id and label, how it happened (`via`) and when; never the member's URL, token or token hash. A parent recorded
- * by a re-parent is admitted without an event: it is a route to a member already in the network, not a join. This instance leaving a
+ * by a re-parent, or the inviter of a join still held by a vote, is admitted without an event: neither is a join. This instance leaving a
  * network, or being ejected from one, removes the whole network rather than a member, and is announced by {@link announceOwnDeparture}
  * before the network is removed. Each event is queued and never awaited, and a throw while building it never reaches the roster change.
  */
 import type { NetworkConfig, NetworkMember } from '../config/types.js';
 import { emitNetworkWebhookEvent } from '../webhooks/dispatcher.js';
+import { eventText } from '../webhooks/event-text.js';
 
-/** How a roster change happened, as the event's `via` says it. */
-export type RosterVia = 'invite' | 'join' | 'admit' | 'introduction' | 'round' | 'admin' | 'notice' | 'self' | 'reparent';
+/**
+ * How a roster change happened, as the event's `via` says it: `removal` is a club member's removal relayed by a peer, `introduction` a
+ * club member a peer introduced.
+ */
+export type RosterVia = 'invite' | 'join' | 'introduction' | 'removal' | 'round' | 'admin' | 'notice' | 'self' | 'reparent' | 'pending';
 export type DepartureCause = 'left' | 'ejected';
+
+/**
+ * The vias that add a member and say nothing. A `reparent` records a route to a member already in the network; a `pending` join adds the
+ * inviter of a network whose members have not yet voted this instance in, so no join has happened to announce.
+ */
+const SILENT_VIAS: ReadonlySet<RosterVia> = new Set<RosterVia>(['reparent', 'pending']);
 
 type Who = { instanceId: string; label: string };
 
@@ -29,17 +39,18 @@ function announce(net: Pick<NetworkConfig, 'id' | 'label'>, event: 'network.memb
   emitNetworkWebhookEvent({
     event,
     network: { id: net.id, label: net.label },
-    entry: () => ({ member: { instanceId: who.instanceId, label: who.label }, via, at: new Date().toISOString() }),
+    entry: () => ({ member: { instanceId: who.instanceId, label: eventText(who.label) }, via, at: new Date().toISOString() }),
   });
 }
 
 /**
- * Add `member` to `net`'s roster and raise `network.member.joined` (none for a `reparent`). `announced` names who joined when it is not
- * the member added: this instance joining a network adds its inviter to its own roster, and the one who joined is this instance.
+ * Add `member` to `net`'s roster and raise `network.member.joined` (none for a silent via, see {@link SILENT_VIAS}). `announced` names who
+ * joined when it is not the member added: this instance joining a network adds its inviter to its own roster, and the one who joined is
+ * this instance.
  */
 export function admitToRoster(net: NetworkConfig, member: NetworkMember, via: RosterVia, announced?: Who): void {
   net.members.push(member);
-  if (via !== 'reparent') announce(net, 'network.member.joined', announced ?? member, via);
+  if (!SILENT_VIAS.has(via)) announce(net, 'network.member.joined', announced ?? member, via);
 }
 
 /** Take the member `instanceId` off `net`'s roster and raise `left` or `ejected` by `cause`. Answers the member removed, or undefined. */
