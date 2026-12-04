@@ -120,6 +120,17 @@ function sig(t: Term): string {
 /** A statement without its graph: the change set holds one graph, the form none. */
 const quadSig = (q: Quad): string => `${sig(q.subject)}${sig(q.predicate)}${sig(q.object)}`;
 const isNode = (t: Term): boolean => t.kind === 'iri' || t.kind === 'blank';
+
+/**
+ * `base` with one more entry, every other key asked of `base` itself. The context's `minted` may mint on ask (the Update planner's `MintedOnAsk`
+ * gives a bare relation its edge id at the first ask of its triplet key), which a copy of its entries loses: the translation of a stored subject
+ * then met a bare relation no id was minted for, and the Update answered 500. It is asked and never iterated, as the translator reads it.
+ */
+class MintedWith extends Map<string, MintedRecord> {
+  constructor(private readonly base: ReadonlyMap<string, MintedRecord>, key: string, record: MintedRecord) { super([[key, record]]); }
+  override get(key: string): MintedRecord | undefined { return super.get(key) ?? this.base.get(key); }
+  override has(key: string): boolean { return this.get(key) !== undefined; }
+}
 const isBag = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const sortedStrings = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string'))].sort() : []);
 
@@ -287,7 +298,7 @@ class Run {
     for (const [set, keys] of [[this.workAsserted, triplets.asserted], [this.workReified, triplets.reified]] as const) {
       for (const k of keys) if (!set.has(k)) { set.add(k); addedTriplets.push([set, k]); }
     }
-    const minted = hide ? new Map([...this.ctx.minted, [g.addressKey, { kind: g.kind, id: g.id }]]) : this.ctx.minted;
+    const minted = hide ? new MintedWith(this.ctx.minted, g.addressKey, { kind: g.kind, id: g.id }) : this.ctx.minted;
     try {
       if (hide) {
         swap(g.key, undefined);

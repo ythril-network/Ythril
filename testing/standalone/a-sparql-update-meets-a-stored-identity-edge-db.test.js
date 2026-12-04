@@ -80,7 +80,8 @@ describe('a SPARQL Update meets a stored identity edge', { skip }, () => {
           await seed(edgeDoc('k1', 'e1', 'e2', stored));
           const a = await run(`INSERT DATA { <${at('entity', 'e1')}> <${label(stated)}> <${at('entity', 'e2')}> }`);
           assert.notEqual(a.status, 200, `a contradiction was stored: ${fmt(a)}`);
-          assert.ok(/identity_contradiction/.test(a.text ?? ''), `no refusal names identity_contradiction: ${fmt(a)}`);
+          const codes = (a.body?.refusals ?? []).flatMap(r => [...(r.violation?.refusing ?? []), ...(r.violation?.introduced ?? []), ...(r.violation?.violations ?? [])].map(v => v.code));
+          assert.ok(codes.includes('identity_contradiction'), `no refusal row is identity_contradiction (rows: ${codes.join(', ')}): ${fmt(a)}`);
           assert.deepEqual(await labelsOf(), [`e1 ${stored} e2`], 'an edge was stored or removed by the refused Update');
         });
       }
