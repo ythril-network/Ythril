@@ -28,6 +28,7 @@ import {
 import { RenameSpaceBody } from './body-schemas.js';
 import { assertNotRetiredSpaceId, ReservedSpaceIdError, unknownSpaceSentence } from './unknown-space.js';
 import { renameSpaceInViews } from '../config/views.js';
+import { moveSpaceInToken } from '../config/migrate-dangling-token-spaces.js';
 import { builtInRefusal } from './built-in-space.js';
 import type { NetworkRefusalCode } from '../networks/refusal-codes.js';
 import { refusalText, isStoreSide } from '../brain/store-failure.js';
@@ -439,20 +440,14 @@ export function applySpaceRenameToConfig(cfg: Config, space: SpaceConfig, oldId:
    * narrowing that token. It cannot happen through the rename route (which refuses a `newId` that exists),
    * but this function is also reached on resume after a crash, so the guard is cheap and the alternative is
    * unreviewable.
+   *
+   * ## One walk with the delete (Q-121)
+   *
+   * The per-token walk (the matrix row, the space-admin list, the collision guard) is `moveSpaceInToken`, the
+   * same one a space leaving config makes with no new id, so a place a token names a space is added once and
+   * both a rename and a delete reach it.
    */
-  for (const tok of cfg.tokens) {
-    const perSpace = tok.rights?.perSpace;
-    if (perSpace && perSpace[oldId] !== undefined && perSpace[newId] === undefined) {
-      perSpace[newId] = perSpace[oldId]!;
-      delete perSpace[oldId];
-    }
-    // The space-admin list names spaces too (Q-58): left on the old id, the renamed space silently lost its
-    // named administrators. Rewritten in place, never duplicated when the new id is already listed.
-    const sa = tok.rights?.spaceAdmin;
-    if (sa?.spaces.includes(oldId)) {
-      sa.spaces = sa.spaces.includes(newId) ? sa.spaces.filter(s => s !== oldId) : sa.spaces.map(s => (s === oldId ? newId : s));
-    }
-  }
+  for (const tok of cfg.tokens) moveSpaceInToken(tok, oldId, newId);
 
   // A personal view that listed the space lists it under its new id.
   renameSpaceInViews(cfg, oldId, newId);
