@@ -24,6 +24,7 @@ import { ssrfSafeFetch } from '../util/ssrf.js';
 import { log, peerText } from '../util/log.js';
 import { publishBrainChange } from '../brain/brain-events.js';
 import type { WebhookEventType, WebhookEventPayload, WebhookDelivery, WebhookSubscription } from './types.js';
+import { catalogueRow } from './event-catalogue.js';
 import { withJitter } from '../util/backoff.js';
 import { intervalJob, type IntervalJob, type IntervalJobDeps } from '../util/interval-job.js';
 import { mapLimit, mapLimitPerKey } from '../util/map-limit.js';
@@ -74,7 +75,9 @@ export interface RetryJob {
   webhookId: string;
   body: string;
   event: WebhookEventType;
-  spaceId: string;
+  /** The space of a record event; absent on a network event, which names `networkId` instead (Q-147). Never `''`. */
+  spaceId?: string;
+  networkId?: string;
   deliveryId: string;
   attempt: number;
   scheduledAt: Date;
@@ -177,10 +180,10 @@ export function productionRetryPollDeps(): RetryPollDeps {
     dueJobs: chooseDueRetries,
     removeJob: async (id) => { await col<RetryJob>(RETRY_COLLECTION).deleteOne({ _id: id } as Filter<RetryJob>); },
     getWebhook: (id) => getWebhookFull(id),
-    deliver: (sub, job) => attemptDelivery(sub, job.body, job.event, job.spaceId, job.deliveryId),
+    deliver: (sub, job) => attemptDelivery(sub, job.body, job.event, job.spaceId, job.deliveryId, job.networkId),
     markSuccess: markWebhookSuccess,
     markFailure: markWebhookFailure,
-    requeue: (job) => writeRetryRow(retryJobFor(job.webhookId, job.body, job.event, job.spaceId, job.deliveryId, job.attempt + 1)),
+    requeue: (job) => writeRetryRow(retryJobFor(job.webhookId, job.body, job.event, { spaceId: job.spaceId, networkId: job.networkId }, job.deliveryId, job.attempt + 1)),
     claimDueProbe,
     deliverProbe: attemptDelivery,
     markProbeRecovered,
@@ -330,6 +333,7 @@ export const PROBES_PER_TICK = 2;
 export function testPingPayload(entry: Record<string, unknown>, actor: WebhookActor = {}, at: Date = new Date()): WebhookEventPayload {
   return {
     event: 'test.ping',
+    ...catalogueFields('test.ping'),
     timestamp: at.toISOString(),
     spaceId: '_test',
     spaceName: '_test',
@@ -435,7 +439,7 @@ function retryJobFor(
   webhookId: string,
   body: string,
   event: WebhookEventType,
-  spaceId: string,
+  about: DeliveryAbout,
   deliveryId: string,
   attempt: number,
 ): RetryJob {
@@ -448,7 +452,7 @@ function retryJobFor(
     webhookId,
     body,
     event,
-    spaceId,
+    ...aboutFields(about),
     deliveryId,
     attempt,
     scheduledAt: new Date(Date.now() + delayMs),
@@ -507,6 +511,8 @@ export type { WebhookActor } from './webhook-actor.js';
 export interface EmitWebhookEventOptions {
   event: WebhookEventType;
   spaceId: string;
+  /** The network an event about a space names too, when it is about the space as that network carries it (`change_note.received`). */
+  network?: { id: string; label: string };
   entry: Record<string, unknown>;
   tokenId?: string;
   tokenLabel?: string;
@@ -529,6 +535,68 @@ export function emitWebhookEvent(opts: EmitWebhookEventOptions): void {
   emitQueue.push({ opts, at: new Date().toISOString() });
 }
 
+/** A network event (Q-147): about `network`, and about `spaceId` too when it concerns one space as the network carries it. */
+export interface EmitNetworkWebhookEventOptions {
+  event: WebhookEventType;
+  /**
+   * Id and label as they are when the event happens: a network left or ejected from is gone from the config by delivery time. Absent
+   * only on an event about a space that names its networks in its entry (a file conflict: the push door knows no network).
+   */
+  network?: { id: string; label: string };
+  spaceId?: string;
+  /** The entry, or a function building it: built inside the guard, so a throw while building it is dropped and counted like any other. */
+  entry: Record<string, unknown> | (() => Record<string, unknown>);
+}
+
+/** Test seam: run inside {@link emitNetworkWebhookEvent}'s guard, so a test can make the emit throw where production code could. */
+let networkEmitFault: (() => void) | null = null;
+export function setNetworkEmitFaultForTest(fault: (() => void) | null): void {
+  networkEmitFault = fault;
+}
+let networkEmitsDroppedCount = 0;
+/** How many network events were dropped because building or queueing them threw; each is said once per window. */
+export function networkEmitsDropped(): number {
+  return networkEmitsDroppedCount;
+}
+
+/**
+ * Emit a network event: a sync cycle's outcome, a file conflict, a roster change or a vote round (Q-147). Never throws and never waits:
+ * it is a push onto the same queue {@link emitWebhookEvent} uses, guarded so a throw while building it reaches no sync cycle, vote or
+ * roster code. Not mirrored onto the per-space live-view bus, which carries record changes of a space.
+ */
+export function emitNetworkWebhookEvent(opts: EmitNetworkWebhookEventOptions): void {
+  try {
+    networkEmitFault?.();
+    const entry = typeof opts.entry === 'function' ? opts.entry() : opts.entry;
+    const network = opts.network ? { id: opts.network.id, label: opts.network.label } : undefined;
+    emitQueue.push({ opts: { event: opts.event, ...(network ? { network } : {}), ...(opts.spaceId ? { spaceId: opts.spaceId } : {}), entry }, at: new Date().toISOString() });
+  } catch (err) {
+    networkEmitsDroppedCount++;
+    sayDeliveryFailureOnce('network-emit', 'all', () => { log.warn(`Webhook network event ${peerText(opts?.event)} dropped: ${peerText(err)}`); });
+  }
+}
+
+/** What an emitted event waits in the queue as: a record event names its space, a network event its network (and perhaps a space). */
+interface QueuedEmit {
+  event: WebhookEventType;
+  spaceId?: string;
+  network?: { id: string; label: string };
+  entry: Record<string, unknown>;
+  tokenId?: string;
+  tokenLabel?: string;
+}
+
+/** What a delivery row and a retry row record the event as being about: its space, or its network. `''` is never stored for either. */
+type DeliveryAbout = { spaceId?: string | undefined; networkId?: string | undefined };
+const aboutFields = (about: DeliveryAbout): DeliveryAbout =>
+  ({ ...(about.spaceId ? { spaceId: about.spaceId } : {}), ...(about.networkId ? { networkId: about.networkId } : {}) });
+
+/** The catalogue's four fields every payload carries. Throws for an id the catalogue does not hold: such an event is refused, never sent. */
+function catalogueFields(event: string): Pick<WebhookEventPayload, 'group' | 'displayName' | 'description' | 'kind'> {
+  const row = catalogueRow(event);
+  return { group: row.group, displayName: row.displayName, description: row.description, kind: row.kind };
+}
+
 /**
  * Emitted events wait here and are resolved ONE AT A TIME, in emit order. Resolving them all at once made a burst move in lockstep: every
  * event of a directory delete was past the subscription lookup in the same instant, so every one of them reached a sink's first-delivery
@@ -536,26 +604,27 @@ export function emitWebhookEvent(opts: EmitWebhookEventOptions): void {
  * and a sink that does not fills its own bound and overflows to the retry queue (Q-469). The cost is bounded by the burst itself: the
  * lookup is the in-memory subscription cache, and the entries queued here were already held by the callers' closures.
  */
-const emitQueue = drainedQueue<{ opts: EmitWebhookEventOptions; at: string }>(
+const emitQueue = drainedQueue<{ opts: QueuedEmit; at: string }>(
   async ([next]) => { await _emitAsync(next!.opts, next!.at); },
   { batchSize: 1, onError: err => { sayDeliveryFailureOnce('emit-error', 'all', () => { log.warn(`Webhook emit error: ${peerText(err)}`); }); } },
 );
 
-async function _emitAsync(opts: EmitWebhookEventOptions, at: string): Promise<void> {
-  const { event, spaceId, entry, tokenId, tokenLabel } = opts;
+async function _emitAsync(opts: QueuedEmit, at: string): Promise<void> {
+  const { event, spaceId, network, entry, tokenId, tokenLabel } = opts;
+  // First, before any lookup: an id the catalogue does not hold is refused here (the queue's reporter says it), never sent bare.
+  const fields = catalogueFields(event);
 
   const subs = await getMatchingWebhooks(event, spaceId);
   if (subs.length === 0) return;
 
-  const cfg = getConfig();
-  const space = cfg.spaces.find(s => s.id === spaceId);
-  const spaceName = space?.label ?? spaceId;
+  const spaceName = spaceId === undefined ? undefined : (getConfig().spaces.find(s => s.id === spaceId)?.label ?? spaceId);
 
   const payload: WebhookEventPayload = {
     event,
+    ...fields,
     timestamp: at, // when it was emitted, not when its turn in the queue came
-    spaceId,
-    spaceName,
+    ...(spaceId !== undefined ? { spaceId, spaceName: spaceName! } : {}),
+    ...(network ? { network } : {}),
     entry,
     ...(tokenId ? { tokenId } : {}),
     ...(tokenLabel ? { tokenLabel } : {}),
@@ -567,7 +636,7 @@ async function _emitAsync(opts: EmitWebhookEventOptions, at: string): Promise<vo
     const full = await getWebhookFull(sub.id);
     if (!full) continue;
 
-    offerFirstDelivery({ sub: full, body, event, spaceId, deliveryId: uuidv4() });
+    offerFirstDelivery({ sub: full, body, event, spaceId, networkId: network?.id, deliveryId: uuidv4() });
   }
 }
 
@@ -597,13 +666,14 @@ interface FirstDelivery {
   sub: WebhookSubscription;
   body: string;
   event: WebhookEventType;
-  spaceId: string;
+  spaceId: string | undefined;
+  networkId?: string | undefined;
   deliveryId: string;
 }
 
 /** What one first delivery reaches. Production is {@link attemptDelivery}; a test hands in a fake (see {@link setFirstDeliveryDepsForTest}). */
 export interface FirstDeliveryDeps {
-  deliver(sub: WebhookSubscription, body: string, event: WebhookEventType, spaceId: string, deliveryId: string): Promise<WebhookDelivery>;
+  deliver(sub: WebhookSubscription, body: string, event: WebhookEventType, spaceId: string | undefined, deliveryId: string, networkId?: string): Promise<WebhookDelivery>;
 }
 
 /** The handed-in delivery, or null for production. */
@@ -700,7 +770,7 @@ const pendingRetryRows = drainedQueue<{ job: RetryJob; overflow: boolean }>(
 
 /** `overflow`: the delivery was refused by its subscription's bound, and is counted as overflowed once its row is written (a shutdown's are not). */
 function persistForRetry(d: FirstDelivery, { overflow }: { overflow: boolean }): void {
-  pendingRetryRows.push({ job: retryJobFor(d.sub.id, d.body, d.event, d.spaceId, d.deliveryId, 2), overflow });
+  pendingRetryRows.push({ job: retryJobFor(d.sub.id, d.body, d.event, { spaceId: d.spaceId, networkId: d.networkId }, d.deliveryId, 2), overflow });
 }
 
 /**
@@ -748,17 +818,17 @@ export async function settledRetryWrites(): Promise<void> {
  * If delivery fails, enqueue for retry instead of sleeping.
  */
 async function deliverFirst(d: FirstDelivery): Promise<void> {
-  const { sub, body, event, spaceId, deliveryId } = d;
+  const { sub, body, event, spaceId, networkId, deliveryId } = d;
   const result = await (firstDeliveryOverride
-    ? firstDeliveryOverride.deliver(sub, body, event, spaceId, deliveryId)
-    : attemptDelivery(sub, body, event, spaceId, deliveryId));
+    ? firstDeliveryOverride.deliver(sub, body, event, spaceId, deliveryId, networkId)
+    : attemptDelivery(sub, body, event, spaceId, deliveryId, networkId));
 
   if (result.success) {
     await markWebhookSuccess(sub.id);
   } else {
     // Enqueue first retry (attempt 2). A write that fails is counted by what the queue holds; one that left no copy goes on to the
     // limiter's reporter, which names it.
-    await writeRetryRow(retryJobFor(sub.id, body, event, spaceId, deliveryId, 2));
+    await writeRetryRow(retryJobFor(sub.id, body, event, { spaceId, networkId }, deliveryId, 2));
     sayDeliveryFailureOnce('first', sub.id, () => { log.warn(`Webhook first delivery failed for ${peerText(sub.id)}: ${peerText(result.error ?? `HTTP ${result.responseStatus}`)} — queued for retry`); });
   }
 }
@@ -799,8 +869,9 @@ async function attemptDelivery(
   sub: WebhookSubscription,
   body: string,
   event: WebhookEventType,
-  spaceId: string,
+  spaceId: string | undefined,
   deliveryId: string,
+  networkId?: string,
 ): Promise<WebhookDelivery> {
   const start = Date.now();
   const signature = computeHmac(sub.secret, body);
@@ -809,7 +880,7 @@ async function attemptDelivery(
     id: deliveryId,
     webhookId: sub.id,
     event,
-    spaceId,
+    ...aboutFields({ spaceId, networkId }),
     timestamp: new Date().toISOString(),
     responseStatus: 0,
     latencyMs: 0,

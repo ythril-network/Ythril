@@ -464,7 +464,7 @@ would also be the same two records named twice under two different headings.
 
 ## Webhooks API
 
-Base path: `/api/admin/webhooks` — **requires an admin token on all endpoints** (`requireAdminMfa`), including the read-only `GET`s (`/`, `/:id`, `/:id/deliveries`). When MFA is enabled, every request must also carry an `X-TOTP-Code: <code>` header, or it returns `403 MFA_REQUIRED`; a wrong code is `403 MFA_INVALID`, and five wrong codes in 15 minutes lock the token (`429 MFA_LOCKED`, `retryable: false`: wait `retryAfterSeconds`, see [the lockout](03-auth-and-limits.md#wrong-second-factor-codes-lock-the-token)).
+Base path: `/api/admin/webhooks` — **requires an admin token on all endpoints** (`requireAdminMfa`), including the read-only `GET`s (`/`, `/events`, `/:id`, `/:id/deliveries`). When MFA is enabled, every request must also carry an `X-TOTP-Code: <code>` header, or it returns `403 MFA_REQUIRED`; a wrong code is `403 MFA_INVALID`, and five wrong codes in 15 minutes lock the token (`429 MFA_LOCKED`, `retryable: false`: wait `retryAfterSeconds`, see [the lockout](03-auth-and-limits.md#wrong-second-factor-codes-lock-the-token)).
 
 Webhooks allow external systems to receive real-time HTTP POST notifications when write events occur on Ythril spaces. This replaces the need to poll for changes.
 
@@ -472,29 +472,46 @@ Webhooks allow external systems to receive real-time HTTP POST notifications whe
 
 ### Event Types
 
-| Event | Fired when |
-|-------|-----------|
-| `fact.created` | A new fact is stored |
-| `fact.updated` | An existing fact is updated |
-| `fact.deleted` | A fact is deleted |
-| `entity.created` | A new entity is created |
-| `entity.updated` | An existing entity is updated (including upsert of existing) |
-| `entity.deleted` | An entity is deleted |
-| `entity.merged` | Two entities are merged (the survivor keeps its id). Payload `entry` = `{ survivor: {record}, absorbedId }` |
-| `edge.created` | A new edge is created |
-| `edge.updated` | An existing edge is updated |
-| `edge.deleted` | An edge is deleted |
-| `link_violation.created` | A strict-linkage reference violation is recorded |
-| `chrono.created` | A new chrono entry is created |
-| `chrono.updated` | A chrono entry is updated |
-| `chrono.deleted` | A chrono entry is deleted |
-| `file.created` | A file is written (new or overwrite) by a person or a token on this instance. **A file a peer delivers — its bytes pushed to this instance's upload door, or pulled by the sync engine — fires nothing** (it used to fire for a push, with the peer's token as the actor) |
-| `file.updated` | A file is moved/renamed. A move whose records did not all follow its bytes is finished by a retry or by housekeeping (`TTL sweep: finishing interrupted file moves`), and the event fires when it is finished, once, with `previousPath` — from whichever of the two finishes it, to the token that asked for the move |
-| `file.deleted` | A file is deleted. **A directory delete fires one for each live file it removed**, with that file's path: never one for a conversion sidecar, a derived record (a chunk or a face) or a file an earlier delete had already flagged, and none when no user made the delete. Each file is announced at most once, and a large directory is a burst (see [Delivery Guarantees](#delivery-guarantees)) |
-| `bulk.write` | A bulk write completed (`POST /bulk` or MCP `save_bulk`). Per-item events are **not** fired for bulk; this one summary carries `entry` = `{ inserted, updated, connections, errorCount }` for a workflow to inspect. It fires whenever the call wrote anything — a batch that only converged on existing records (`updated`) or only attached connections counts. `errorCount` counts every row in `errors`, the unknown-field warning rows included (on a space set to `warn`, an item with an unknown field is stored and still counted there), so a warn batch that names unknown fields raises it. Other writers that land many records at once send the same event, told apart by `entry.source` (below). |
-| `duplicate.detected` | The duplicate scanner found a near-duplicate pair under a `notify` rule (see [Duplicate Scanner](#duplicate-scanner--action-rules)). Payload `entry` = `{ type, score, a: {record}, b: {record} }` |
-| `change_note.received` | A change note arrived from the instance above this one in a network (see [Sync API → A sync can carry a change note](09-sync-api.md#a-sync-can-carry-a-change-note)). Fired once per space the note concerns, or per space the network carries here for a note about the whole network. Payload `entry` = `{ id, networkId, networkLabel, from, author, generated, note, spaces }` |
-| `test.ping` | Synthetic test event sent via the test endpoint, and the probe of a failing subscription, whose `entry` carries `"probe": true` (see [Delivery Guarantees](#delivery-guarantees)). Sent to the one subscription whatever its `events` filter |
+Every event belongs to a **group** and has a **kind**, and every payload carries both, with the event's `displayName` and
+`description` (see [Event Payload](#event-payload)). `GET /api/admin/webhooks/events` lists them all with their words; this table is
+held to that list.
+
+- Groups: `crud` (a record of a space was written), `data_quality` (a space's data needs a look), `networks` (sync, members, votes and
+  what a network carries), `testing` (the test button and the probe).
+- Kinds: `needs_attention` (someone should look) and `for_the_record` (nothing to do).
+
+| Event | Group | Kind | Fired when |
+|-------|-------|------|-----------|
+| `fact.created` | `crud` | `for_the_record` | A new fact is stored |
+| `fact.updated` | `crud` | `for_the_record` | An existing fact is updated |
+| `fact.deleted` | `crud` | `for_the_record` | A fact is deleted |
+| `entity.created` | `crud` | `for_the_record` | A new entity is created |
+| `entity.updated` | `crud` | `for_the_record` | An existing entity is updated (including upsert of existing) |
+| `entity.deleted` | `crud` | `for_the_record` | An entity is deleted |
+| `entity.merged` | `crud` | `for_the_record` | Two entities are merged (the survivor keeps its id). Payload `entry` = `{ survivor: {record}, absorbedId }` |
+| `edge.created` | `crud` | `for_the_record` | A new edge is created |
+| `edge.updated` | `crud` | `for_the_record` | An existing edge is updated |
+| `edge.deleted` | `crud` | `for_the_record` | An edge is deleted |
+| `link_violation.created` | `data_quality` | `needs_attention` | A strict-linkage reference violation is recorded |
+| `chrono.created` | `crud` | `for_the_record` | A new chrono entry is created |
+| `chrono.updated` | `crud` | `for_the_record` | A chrono entry is updated |
+| `chrono.deleted` | `crud` | `for_the_record` | A chrono entry is deleted |
+| `file.created` | `crud` | `for_the_record` | A file is written (new or overwrite) by a person or a token on this instance. **A file a peer delivers — its bytes pushed to this instance's upload door, or pulled by the sync engine — fires nothing** (it used to fire for a push, with the peer's token as the actor) |
+| `file.updated` | `crud` | `for_the_record` | A file is moved/renamed. A move whose records did not all follow its bytes is finished by a retry or by housekeeping (`TTL sweep: finishing interrupted file moves`), and the event fires when it is finished, once, with `previousPath` — from whichever of the two finishes it, to the token that asked for the move |
+| `file.deleted` | `crud` | `for_the_record` | A file is deleted. **A directory delete fires one for each live file it removed**, with that file's path: never one for a conversion sidecar, a derived record (a chunk or a face) or a file an earlier delete had already flagged, and none when no user made the delete. Each file is announced at most once, and a large directory is a burst (see [Delivery Guarantees](#delivery-guarantees)) |
+| `bulk.write` | `crud` | `for_the_record` | A bulk write completed (`POST /bulk` or MCP `save_bulk`). Per-item events are **not** fired for bulk; this one summary carries `entry` = `{ inserted, updated, connections, errorCount }` for a workflow to inspect. It fires whenever the call wrote anything — a batch that only converged on existing records (`updated`) or only attached connections counts. `errorCount` counts every row in `errors`, the unknown-field warning rows included (on a space set to `warn`, an item with an unknown field is stored and still counted there), so a warn batch that names unknown fields raises it. Other writers that land many records at once send the same event, told apart by `entry.source` (below). |
+| `duplicate.detected` | `data_quality` | `needs_attention` | The duplicate scanner found a near-duplicate pair under a `notify` rule (see [Duplicate Scanner](#duplicate-scanner--action-rules)). Payload `entry` = `{ type, score, a: {record}, b: {record} }` |
+| `change_note.received` | `networks` | `for_the_record` | A change note arrived from the instance above this one in a network (see [Sync API → A sync can carry a change note](09-sync-api.md#a-sync-can-carry-a-change-note)). Fired once per space the note concerns, or per space the network carries here for a note about the whole network. Payload `entry` = `{ id, networkId, networkLabel, from, author, generated, note, spaces }` |
+| `sync.cycle.failed` | `networks` | `needs_attention` | A sync cycle of a network ended with no member synced (every member failed, or every one runs a version this one cannot sync with). Payload `entry` = `{ status, triggeredAt, completedAt, pulled, pushed, members: [{ instanceId, label, outcome, reason }], errorCount, held?, declined? }`; `status` is `failed` or `refused`, `pulled` and `pushed` are counted per collection, and each `reason` is one of Ythril's fixed sentences, never an error text |
+| `sync.cycle.partial` | `networks` | `needs_attention` | A sync cycle of a network ended with some members not fully synced (a member failed or refused records, or a transfer continues next cycle). Same `entry` as `sync.cycle.failed`, `status: "partial"`. A cycle stopped by a shutdown raises no event |
+| `sync.cycle.completed` | `networks` | `for_the_record` | A sync cycle of a network ended with every member synced, or with no member to sync. Same `entry`, `status: "success"` |
+| `sync.file_conflict.created` | `networks` | `needs_attention` | A peer's copy of a file differed from this instance's: ours was kept and theirs saved as a conflict copy (resolve it in Settings → Conflicts). Carries `spaceId` and `spaceName`; payload `entry` = `{ path, conflictPath, peer: { instanceId, label }, networks: [{ id, label }], detectedAt }`, `networks` naming every network that carries the space with that peer |
+| `network.member.joined` | `networks` | `for_the_record` | A member joined a network: admitted by an invite, a key, the operator, a passed vote or a club's introduction, or this instance joining one. Payload `entry` = `{ member: { instanceId, label }, via, at }` |
+| `network.member.left` | `networks` | `for_the_record` | A member left a network of its own accord, or this instance left one. Same `entry` |
+| `network.member.ejected` | `networks` | `needs_attention` | A member was removed from a network by the operator, a passed vote or a club's relayed removal, or this instance was ejected from one. Same `entry` |
+| `vote.round.opened` | `networks` | `needs_attention` | A vote round opened on a network, here or by a peer. Payload `entry` = `{ roundId, type, subject: { instanceId?, label?, spaceId? }, openedAt, deadline, proposedHere }` |
+| `vote.round.concluded` | `networks` | `for_the_record` | A vote round on a network concluded here, once per round. Same `entry` as `vote.round.opened`, plus `outcome` (`passed`, `vetoed`, `expired` or `ended`) and `concludedAt` |
+| `test.ping` | `testing` | `for_the_record` | Synthetic test event sent via the test endpoint, and the probe of a failing subscription, whose `entry` carries `"probe": true` (see [Delivery Guarantees](#delivery-guarantees)). Sent to the one subscription whatever its `events` filter |
 
 ### Who sends `bulk.write`: `entry.source`
 
@@ -539,8 +556,8 @@ Content-Type: application/json
 |-------|----------|-------------|
 | `url` | ✅ | HTTPS endpoint to receive POST requests |
 | `secret` | ✅ | Shared secret for HMAC-SHA256 signature (min 8 chars) |
-| `spaces` | — | Space ID filter; omit or empty = all spaces. A personal view id is not a space and names none. A subscription that named only ids the 6.0 upgrade retired is disabled, never emptied ([Upgrading](02b-upgrading.md)) |
-| `events` | — | Event type filter; omit or empty = all events |
+| `spaces` | — | Space ID filter; omit or empty = all spaces. A personal view id is not a space and names none. A subscription that named only ids the 6.0 upgrade retired is disabled, never emptied ([Upgrading](02b-upgrading.md)). A subscription that names spaces receives no network event (`sync.cycle.*`, `network.member.*`, `vote.round.*`), which is about no space |
+| `events` | — | Event type filter; omit or empty = all events, the network events and `sync.cycle.completed` included |
 | `enabled` | — | Default `true`; set `false` to pause without deleting |
 
 **Response** `201`:
@@ -604,6 +621,16 @@ Authorization: Bearer <admin-token>
 A `failing` subscription also carries `nextProbeAt` (when it is next probed, UTC) and `probeAttempts` (probes so far); see
 [Delivery Guarantees](#delivery-guarantees). A subscription marked failing before probing existed has neither and is
 probed on the next tick.
+
+### List Event Types
+
+```http
+GET /api/admin/webhooks/events
+```
+
+Answers `{ groups: [{ id, label }], events: [{ id, group, displayName, description, kind, scope }] }`: every event of the
+[event table](#event-types), with the words a payload carries. `scope` says what the event is about: `space`, `network`, `both`
+(a space as a network carries it) or `direct` (sent to one subscription by the test endpoint or a probe).
 
 ### Get Subscription
 
@@ -690,6 +717,10 @@ X-Ythril-Delivery: <unique delivery UUID>
 ```json
 {
   "event": "entity.created",
+  "group": "crud",
+  "displayName": "Entity created",
+  "description": "A new entity was created.",
+  "kind": "for_the_record",
   "timestamp": "2026-04-11T14:30:00.000Z",
   "spaceId": "dev-infrastructure",
   "spaceName": "Dev Infrastructure",
@@ -705,6 +736,24 @@ X-Ythril-Delivery: <unique delivery UUID>
 
 - `entry` contains the full document for created/updated events, just `{ _id }` for deleted events. It never carries a local-only field: what this instance keeps about a record for itself — its vector and the model that made it, the retention stamps, who delivered the record, an edge's write guard — is not part of the event ([the full list](../sync-protocol.md)).
 - `tokenId` + `tokenLabel` identify which token performed the write.
+- `group`, `displayName`, `description` and `kind` come from the [event table](#event-types) for every event.
+- **Read `group` before `spaceId`.** A record event (`crud`, `data_quality`) carries `spaceId` and `spaceName`. A network event
+  (`sync.cycle.*`, `network.member.*`, `vote.round.*`) carries `network: { id, label }` and **no `spaceId`**; `change_note.received`
+  carries both, and `sync.file_conflict.created` carries the space and names its networks in `entry.networks`. In the delivery log
+  (`GET /:id/deliveries`) a network event's row names its `networkId` and no `spaceId`.
+
+```json
+{
+  "event": "network.member.ejected",
+  "group": "networks",
+  "displayName": "Member ejected",
+  "description": "A member was removed from a network by an admin or a vote.",
+  "kind": "needs_attention",
+  "timestamp": "2026-12-04T09:12:00.000Z",
+  "network": { "id": "...", "label": "Team club" },
+  "entry": { "member": { "instanceId": "...", "label": "laptop" }, "via": "round", "at": "2026-12-04T09:12:00.000Z" }
+}
+```
 
 ### Signature Verification
 

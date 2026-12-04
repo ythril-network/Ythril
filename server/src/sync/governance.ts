@@ -11,6 +11,7 @@
 import { getConfig, saveConfig } from '../config/loader.js';
 import { revokePeerCredentialsIfOrphaned } from '../auth/tokens.js';
 import { log, peerList, peerText, refusalOfParse } from '../util/log.js';
+import { takeOffRoster } from '../networks/roster.js';
 import { convertRecordsSignedByProposer } from '../util/signing.js';
 import { inlineResolvableRefs } from '../spaces/schema-validation.js';
 import { resolvedForSteps } from '../spaces/resolved-for-steps.js';
@@ -136,8 +137,7 @@ export function concludeRoundIfReady(
     // On join round pass: the candidate will call join again and get a 200 with member list
     // On remove round pass: remove the member
     if (round.type === 'remove') {
-      const idx = net.members.findIndex(m => m.instanceId === round.subjectInstanceId);
-      if (idx >= 0) net.members.splice(idx, 1);
+      if (round.subjectInstanceId) takeOffRoster(net, round.subjectInstanceId, 'ejected', 'round');
       // Revoke the ejected peer's credentials once it holds no membership anywhere.
       // Deferred a tick so the caller's saveConfig (and the member_removed notify,
       // which still needs our outbound token) run first.

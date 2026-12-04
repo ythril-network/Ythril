@@ -25,6 +25,7 @@ import { roundIsOpen } from './round-state.js';
 import { roundForOperator } from './vote-acts.js';
 import { joinOutcomesAbout, joinWasDenied } from './round-outcomes.js';
 import { stampAdmission, recordRemoval, acceptIntroduction } from './member-introductions.js';
+import { admitToRoster, takeOffRoster } from './roster.js';
 import { memberView } from './member-view.js';
 
 export const AddMemberBody = z.object({
@@ -83,7 +84,7 @@ export async function addMemberAct(networkId: string, input: unknown): Promise<N
     // subscriber can manually add the publisher.
     if (freshNet.type === 'pubsub' && member.direction === 'both') member.direction = 'push';
     stampAdmission(freshNet, member);
-    freshNet.members.push(member);
+    admitToRoster(freshNet, member, 'admin');
     storePeerToken(instanceId, token);
     saveConfig(freshCfg);
     log.info(`Added member ${peerText(label)} (${peerText(instanceId)}) to network ${peerText(freshNet.id)}`);
@@ -117,7 +118,7 @@ export function removeMemberAct(networkId: string, instanceId: string): NetworkA
 
   if (net.type === 'club' || net.type === 'pubsub') {
     // Club / Pubsub: publisher (owner) removes directly, no vote required
-    net.members.splice(memberIdx, 1);
+    takeOffRoster(net, subject.instanceId, 'ejected', 'admin');
     // Q-135: on a club the removal travels to every member beside the roster, the way the admission did.
     recordRemoval(net, subject.instanceId);
     saveConfig(cfg);
@@ -201,7 +202,7 @@ export async function admitByInviteKeyAct(networkId: string, input: unknown): Pr
         if (!round.pendingMember) {
           return { status: 410, error: 'Join round passed but the member record was not retained — generate a new invite' };
         }
-        freshNet.members.push(round.pendingMember);
+        admitToRoster(freshNet, round.pendingMember, 'round');
         saveConfig(freshCfg);
       }
       return { status: 200, body: { status: 'joined', members: safeMemberList(freshNet, parsed.data.instanceId), networkId: freshNet.id } };
@@ -271,7 +272,7 @@ export async function admitByInviteKeyAct(networkId: string, input: unknown): Pr
   // Pubsub subscribers are always push-only (publisher pushes to them).
   if (freshNet.type === 'pubsub') member.direction = 'push';
   stampAdmission(freshNet, member);
-  freshNet.members.push(member);
+  admitToRoster(freshNet, member, 'join');
   // Pubsub keys are reusable (publishable in docs, QR codes, etc.)
   // All other types consume the key after use to prevent replay.
   if (freshNet.type !== 'pubsub') freshNet.inviteKeyHash = undefined;

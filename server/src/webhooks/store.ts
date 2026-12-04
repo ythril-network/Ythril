@@ -141,15 +141,18 @@ export function acceptsDeliveries(sub: Pick<WebhookSubscription, 'enabled' | 'st
   return sub.enabled === true && sub.status !== 'disabled' && sub.status !== 'failing';
 }
 
-/** Returns all enabled, non-failing subscriptions that match a given event+space. */
+/**
+ * Returns all enabled, non-failing subscriptions that match a given event+space. An event about no space (a network event, Q-147) matches
+ * only a subscription that names no spaces, until the network filter of Q-148 says which subscriptions it reaches.
+ */
 export async function getMatchingWebhooks(
   event: WebhookEventType,
-  spaceId: string,
+  spaceId: string | undefined,
 ): Promise<WebhookSubscription[]> {
   const subs = await ensureCache();
   return subs.filter(s => {
     if (!acceptsDeliveries(s)) return false;
-    if (s.spaces.length > 0 && !s.spaces.includes(spaceId)) return false;
+    if (s.spaces.length > 0 && (spaceId === undefined || !s.spaces.includes(spaceId))) return false;
     if (s.events.length > 0 && !s.events.includes(event)) return false;
     return true;
   });

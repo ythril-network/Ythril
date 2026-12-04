@@ -23,6 +23,7 @@ import {
 import { deliverToWebhook, testPingPayload } from '../webhooks/dispatcher.js';
 import { ALL_WEBHOOK_EVENTS } from '../webhooks/types.js';
 import type { WebhookEventType } from '../webhooks/types.js';
+import { WEBHOOK_EVENT_CATALOGUE, WEBHOOK_EVENT_GROUPS } from '../webhooks/event-catalogue.js';
 import { log, refusalOfParse } from '../util/log.js';
 import { MAX_SPACE_IDS } from '../util/request-bounds.js';
 import { parseLimit } from '../util/pagination.js';
@@ -65,6 +66,13 @@ webhooksRouter.get('/', async (_req, res) => {
   } catch (err) {
     sendCaughtFailure(res, `GET /api/admin/webhooks`, err);
   }
+});
+
+// ── GET /api/admin/webhooks/events — the event catalogue (Q-147) ───────────
+// Before `/:id`, which would read `events` as a subscription id. The catalogue is the one list: the client's picker and the guide read it.
+
+webhooksRouter.get('/events', (_req, res) => {
+  res.json({ groups: WEBHOOK_EVENT_GROUPS, events: WEBHOOK_EVENT_CATALOGUE });
 });
 
 // ── GET /api/admin/webhooks/:id — subscription detail ───────────────────────

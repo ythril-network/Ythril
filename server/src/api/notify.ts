@@ -16,6 +16,7 @@ import { getConfig, saveConfig } from '../config/loader.js';
 import { revokePeerCredentialsIfOrphaned } from '../auth/tokens.js';
 import { peerBoundTo } from '../auth/peer-bound.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
+import { takeOffRoster, announceOwnDeparture } from '../networks/roster.js';
 import { isShuttingDown } from '../lifecycle.js';
 import { NOTIFY_DATA_MAX_BYTES, NOTIFY_RING_MAX_BYTES } from '../util/request-bounds.js';
 
@@ -212,9 +213,7 @@ notifyRouter.post('/', notifyRateLimit, requireAuth, (req, res) => {
     const cfgDep = getConfig();
     const netDep = cfgDep.networks.find(n => n.id === networkId);
     if (netDep) {
-      const depIdx = netDep.members.findIndex(m => m.instanceId === instanceId);
-      if (depIdx >= 0) {
-        netDep.members.splice(depIdx, 1);
+      if (takeOffRoster(netDep, instanceId, 'left', 'notice')) {
         saveConfig(cfgDep);
         log.info(`Departed member ${instanceId} removed from network ${networkId}`);
       }
@@ -235,6 +234,8 @@ notifyRouter.post('/', notifyRateLimit, requireAuth, (req, res) => {
     const netIdx = cfgEject.networks.findIndex(n => n.id === networkId);
     const formerMembers = netIdx >= 0 ? cfgEject.networks[netIdx]!.members.map(m => m.instanceId) : [];
     if (netIdx >= 0) {
+      // Q-147: announced before the network goes, while its label is still here; this instance is the member ejected.
+      announceOwnDeparture(cfgEject.networks[netIdx]!, { instanceId: cfgEject.instanceId, label: cfgEject.instanceLabel }, 'ejected', 'notice');
       cfgEject.networks.splice(netIdx, 1);
     }
     saveConfig(cfgEject);

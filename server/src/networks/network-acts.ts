@@ -34,6 +34,7 @@ import { syncScheduleRefusal } from '../sync/schedule.js';
 import { scheduleSyncForNetwork } from '../sync/scheduler.js';
 import { MIN_PEER_VERSION, peerFloorRefusal } from '../sync/peer-floor.js';
 import { log, peerText, refusalOfParse, NAME_QUOTED } from '../util/log.js';
+import { announceOwnDeparture } from './roster.js';
 import { networkRole } from './network-role.js';
 import { introductionView } from './member-introductions.js';
 import { addSpacesToNetwork } from './network-spaces.js';
@@ -485,7 +486,12 @@ export async function leaveNetworkAct(caller: Caller, id: string): Promise<Netwo
   // Re-read after the awaits above, so a concurrent config write is not clobbered.
   const fresh = getConfig();
   const i = fresh.networks.findIndex(n => n.id === id);
-  if (i >= 0) { fresh.networks.splice(i, 1); saveConfig(fresh); }
+  if (i >= 0) {
+    // Q-147: announced before the network goes, while its label is still here; this instance is the member that left.
+    announceOwnDeparture(fresh.networks[i]!, { instanceId: fresh.instanceId, label: fresh.instanceLabel }, 'left', 'self');
+    fresh.networks.splice(i, 1);
+    saveConfig(fresh);
+  }
   log.info(`Deleted network id=${peerText(net.id)}`);
 
   for (const member of net.members) {

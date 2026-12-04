@@ -7,30 +7,12 @@
 
 // ── Event types ─────────────────────────────────────────────────────────────
 
-export type WebhookEventType =
-  | 'fact.created' | 'fact.updated' | 'fact.deleted'
-  | 'entity.created' | 'entity.updated' | 'entity.deleted' | 'entity.merged'
-  | 'edge.created'   | 'edge.updated'   | 'edge.deleted'
-  | 'chrono.created'  | 'chrono.updated'  | 'chrono.deleted'
-  | 'file.created'    | 'file.updated'    | 'file.deleted'
-  | 'bulk.write'
-  | 'link_violation.created'
-  | 'duplicate.detected'
-  | 'change_note.received'
-  | 'test.ping';
+// The ids are the catalogue's (`event-catalogue.ts`, Q-147): no second list is kept here.
+import { WEBHOOK_EVENT_CATALOGUE, type WebhookEventId, type WebhookEventGroup, type WebhookEventKind } from './event-catalogue.js';
 
-export const ALL_WEBHOOK_EVENTS: ReadonlySet<string> = new Set<WebhookEventType>([
-  'fact.created', 'fact.updated', 'fact.deleted',
-  'entity.created', 'entity.updated', 'entity.deleted', 'entity.merged',
-  'edge.created',   'edge.updated',   'edge.deleted',
-  'chrono.created',  'chrono.updated',  'chrono.deleted',
-  'file.created',    'file.updated',    'file.deleted',
-  'bulk.write',
-  'link_violation.created',
-  'duplicate.detected',
-  'change_note.received',
-  'test.ping',
-]);
+export type WebhookEventType = WebhookEventId;
+
+export const ALL_WEBHOOK_EVENTS: ReadonlySet<string> = new Set<string>(WEBHOOK_EVENT_CATALOGUE.map(r => r.id));
 
 // ── Subscription ────────────────────────────────────────────────────────────
 
@@ -70,7 +52,10 @@ export interface WebhookDelivery {
   id: string;
   webhookId: string;
   event: WebhookEventType;
-  spaceId: string;
+  /** The space the event is about; absent on a network event (Q-147), which names its network instead. */
+  spaceId?: string;
+  /** The network a network event is about (Q-147). */
+  networkId?: string;
   timestamp: string;
   /** HTTP status code returned by the receiver (0 if timeout/error). */
   responseStatus: number;
@@ -82,11 +67,21 @@ export interface WebhookDelivery {
 
 // ── Event payload ───────────────────────────────────────────────────────────
 
+/**
+ * The body every delivery carries. `group`, `displayName`, `description` and `kind` are the catalogue's row for `event`. A record event
+ * carries `spaceId` and `spaceName`; a network event carries `network` and no `spaceId`; an event about a space as a network carries it
+ * may carry both. A receiver reads `group` before it reads `spaceId`.
+ */
 export interface WebhookEventPayload {
   event: WebhookEventType;
+  group: WebhookEventGroup;
+  displayName: string;
+  description: string;
+  kind: WebhookEventKind;
   timestamp: string;
-  spaceId: string;
-  spaceName: string;
+  spaceId?: string;
+  spaceName?: string;
+  network?: { id: string; label: string };
   entry: Record<string, unknown>;
   tokenId?: string;
   tokenLabel?: string;

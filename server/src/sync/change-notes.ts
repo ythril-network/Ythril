@@ -289,7 +289,8 @@ export async function receiveChangeNotes(
     // none of which this instance carries, is stored and listed and tells no space (X10): a subscriber that applied a deletion
     // before its notice arrived would otherwise have told every unrelated space's webhook about a space it no longer has.
     const told = n.spaces.length === 0 ? net.spaces : spaces;
-    for (const spaceId of told) emitWebhookEvent({ event: 'change_note.received', spaceId, entry });
+    // Q-147: about the space as this network carries it, so it names the network too.
+    for (const spaceId of told) emitWebhookEvent({ event: 'change_note.received', spaceId, network: { id: networkId, label: net.label }, entry });
   }
   if (stored) await prune(networkId, 'in');
   return { status: 200, body: { received: parsed.data.notes.length, stored } };

@@ -55,6 +55,7 @@ import { claimedPeerIsProven } from '../auth/peer-identity.js';
 import { announcedSpaces, isDirectionalNetwork, widenPeerTokensOf } from '../networks/network-spaces.js';
 import { buildBraintreeAncestors } from '../util/braintree.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
+import { admitToRoster } from '../networks/roster.js';
 import { SSRF_SAFE_URL, safeMemberList } from './networks/_shared.js';
 import { stampAdmission, isMeshNetwork } from '../networks/member-introductions.js';
 import type { NetworkMember } from '../config/types.js';
@@ -544,7 +545,7 @@ inviteRouter.post('/finalize', authRateLimit, async (req, res) => {
     if (net.type === 'club' || net.type === 'pubsub') {
       // Direct join — documented behavior for these types.
       stampAdmission(net, newMember);
-      net.members.push(newMember);
+      admitToRoster(net, newMember, 'invite');
       log.info(`Invite handshake complete: ${peerText(instanceLabel)} (${peerText(instanceId)}) joined network ${peerText(session.networkId)}`);
       responseStatus = 'joined';
     } else {
