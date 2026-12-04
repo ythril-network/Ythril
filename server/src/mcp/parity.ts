@@ -112,6 +112,13 @@ export const REST_ONLY_CAPABILITIES: readonly RestOnlyCapability[] = [
     wouldBeTool: 'scan_duplicates',
     why: 'waits on D-95: a scan can automerge entities without knowledge write',
   },
+  {
+    capability: 'the whole graph cloud of a space in one compact read',
+    restEndpoint: '/api/brain/spaces/:spaceId/graph-cloud',
+    method: 'GET',
+    wouldBeTool: 'graph_cloud',
+    why: 'Built for the Graph tab to draw a whole space (D-97, Q-1070): ids, names and edges as index pairs, at about 2 MB for 20k records. An agent reads the same records and edges through `filter`, page by page with the fields it asks for; whether a whole-space answer of that size belongs in an agent\'s context is not decided, so no tool is built for it yet.',
+  },
 ] as const;
 
 /**
