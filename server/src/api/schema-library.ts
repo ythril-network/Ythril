@@ -33,7 +33,7 @@ import { voteOnSchemaEditIfNetworked, type WriteCaller } from '../spaces/meta-up
 import { unitCheckOfOwnTypeEdit } from '../spaces/own-type-edit-unit-check.js';
 import { carriesChangeRefusalOfEntry } from '../spaces/carries-change.js';
 import { commitOwnMetaEdit } from '../spaces/effective-meta.js';
-import { Router, type Response } from 'express';
+import { Router } from 'express';
 import { isDeepStrictEqual } from 'node:util';
 import { boundedJson } from '../util/bounded-read.js';
 import { requireAuth, requireAdminMfa, acceptSchemaLibraryToken } from '../auth/middleware.js';
@@ -64,6 +64,7 @@ import { restartSchemaConvertInTurn } from '../sync/governance.js';
 import { schemaRoomRefusal } from '../spaces/schema-room.js';
 import { currentLibraryState, libraryNamespaces, libraryRdfGuard, namespaceOfGroup, spaceEditRdfGuard } from '../spaces/library-terms.js';
 import { deleteNamespace, forgetNamespacesOfEmptyGroups, putNamespace } from './schema-library-namespaces.js';
+import { SCHEMA_REFUSED_STATUS, answeredIfEntryContradicts, kindChangeRefusal } from './schema-library-entry-refusals.js';
 
 export const schemaLibraryRouter = Router();
 
@@ -159,39 +160,11 @@ export const LibraryTypeSchemaZ = z.object({
 /** One entry's schema, parsed with the collection the entry is filed under — what every door of the library stores. */
 const parseLibraryEntrySchema = (kind: KnowledgeType, schema: unknown) => parseInlineDefinition(LibraryTypeSchemaZ, kind, schema);
 
-/** The status a schema the save doors refuse is answered with (a `$ref` or a label declaration, `typeSchemasRefusal`), as at every other door. */
-const SCHEMA_REFUSED_STATUS = 422;
-
-/**
- * Answers a library save whose entry contradicts itself (an inverse name beside `symmetric`, and the rest of what one label decides alone) as every
- * save door answers a label declaration: 422, `label_declaration_refused` and each cause by id (Q-775 review F1), and says it did. THE one asker of
- * the three saves of an entry (POST, PUT, PATCH), so a fourth cannot answer a bare `{ error }` the client could not word.
- */
-function answeredIfEntryContradicts(res: Response, kind: KnowledgeType, typeName: string, schema: unknown): boolean {
-  const refusal = entryDeclarationRefusal(kind, typeName, schema);
-  if (!refusal) return false;
-  res.status(SCHEMA_REFUSED_STATUS).json(typeSchemasRefusalBody(refusal));
-  return true;
-}
-
 /** Name must be URL-safe and reasonably short. Allows uppercase, dots, dashes, underscores. */
 const LIBRARY_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}$/;
 
 /** What a 400 for a name the pattern refuses says — read from the pattern's own meaning, never a second statement of it. */
 const LIBRARY_NAME_REFUSAL = 'Invalid library entry name. It must start with a letter or a digit and contain only letters, digits, dots, dashes and underscores (200 characters at most).';
-
-/**
- * Why an entry cannot be filed under another kind, or `undefined` when it can: a space that references it as a type of its OWN kind
- * would, after the change, take fields that only mean something on another collection (`Q-215`). Named by space, so the operator knows
- * which reference to move first.
- */
-function kindChangeRefusal(name: string, newKind: KnowledgeType): string | undefined {
-  const holding = (libraryUsages(getConfig().spaces).get(name) ?? []).filter(u => u.knowledgeType !== newKind);
-  if (holding.length === 0) return undefined;
-  const spaces = [...new Set(holding.map(u => u.spaceId))];
-  return `Library entry '${name}' is referenced as a ${holding[0]!.knowledgeType} type by ${peerList(spaces, ', ')} and cannot be filed under ${newKind}: `
-    + 'those spaces would run fields that only mean something on another collection. Move the references first.';
-}
 
 export const LibraryEntryBodyZ = z.object({
   name: z.string().min(1).max(200).regex(LIBRARY_NAME_RE, 'name must start with an alphanumeric character and contain only letters, digits, dots, dashes, or underscores'),
@@ -427,10 +400,7 @@ schemaLibraryRouter.post('/export-space', globalRateLimit, requireAdminMfa, (req
       }
       // A type that contradicts itself would be refused by the entry's own save: left out, saying why (the sentence; a skip has no causes).
       const contradicts = entryDeclarationRefusal(kt, typeName, checked.schema);
-      if (contradicts) {
-        skipped.push({ type: `${kt}:${peerText(typeName, { max: 200 })}`, reason: peerText(contradicts.message, { max: 300 }) });
-        continue;
-      }
+      if (contradicts) { skipped.push({ type: `${kt}:${peerText(typeName, { max: 200 })}`, reason: peerText(contradicts.message, { max: 300 }) }); continue; }
       if (retention !== undefined) retentionDropped.push(`${kt}:${peerText(typeName, { max: 200 })}`);
 
       const safeName = typeName.toLowerCase().replace(/[^a-z0-9_.-]/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 80);
