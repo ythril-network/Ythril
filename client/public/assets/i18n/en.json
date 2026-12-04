@@ -2371,7 +2371,7 @@
   "mediaProcessing.test.modelNotEnumerated": "Reachable · model not listed",
   "mediaProcessing.test.noModelList": "Reachable · no model list",
   "mediaProcessing.test.authRejected": "Credential rejected",
-  "mediaProcessing.test.keyNotChecked": "Host answers · key not checked until the host is acknowledged",
+  "mediaProcessing.test.keyNotChecked": "Host answers · key untested",
   "mediaProcessing.health.ok": "working",
   "mediaProcessing.health.degraded": "reachable, but the configured call will fail",
   "mediaProcessing.health.down": "not responding",
