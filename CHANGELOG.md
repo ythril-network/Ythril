@@ -241,6 +241,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Writes:** when the database fails part-way through a large write that the server sends in parts, the failure it records now says which parts had already landed, instead of reading as if nothing had; the answer a caller gets is unchanged.
 - **Webhooks:** a delivery whose DNS lookup never answers fails at its 10 s timeout and is retried, no longer holding every queued retry behind it. Peer, OIDC and model requests also end at their own timeout when DNS hangs.
 - **Schema conversion:** a running conversion's status (REST and MCP) adds up at every read: done plus `left` is the type's record count, `left` being the records after the run's cursor. It includes a record already on the target fingerprint until the run passes it.
 - **Accessibility:** every icon-only button has a name a screen reader says, a list button names its item ("Remove tag urgent"), the chip removers work from the keyboard and pass the focus on, and the entity search and tag input results are options the arrow keys and Enter take.
