@@ -42,22 +42,34 @@ describe('picking', () => {
     expect(pickDot(p, alpha, right.x, right.y + right.radius * 4)).toBe(-1);
   });
 
-  it('does not pick a dot behind a nearer one, even one closer to the pointer on the screen and first in the list', () => {
+  it('picks the dot whose centre is nearest the pointer on the screen, not a nearer-to-the-camera dot a few pixels off (mockup C)', () => {
     const pos = Float32Array.of(0, 0, -150, 2, 0, 150);
     const p = projectDots(pos, Float32Array.of(SIZE, SIZE), CAM, W, H);
     const alpha = Float32Array.of(OPAQUE, OPAQUE);
-    const behind = dot(p, 0);
-    expect(behind.depth).toBeGreaterThan(dot(p, 1).depth);
-    expect(pickDot(p, alpha, behind.x, behind.y)).toBe(1);
+    const behind = dot(p, 0), front = dot(p, 1);
+    expect(behind.depth).toBeGreaterThan(front.depth);
+    expect(Math.hypot(front.x - behind.x, front.y - behind.y), 'the near dot is within reach of the pointer').toBeGreaterThan(3);
+    expect(pickDot(p, alpha, behind.x, behind.y), 'the pointer is on the far dot\'s centre').toBe(0);
+    expect(pickDot(p, alpha, front.x, front.y)).toBe(1);
   });
 
-  it('does not pick a faded dot, and picks the dot behind it instead', () => {
-    const pos = Float32Array.of(0, 0, -150, 0, 0, 150);
+  it('picks an opaque dot before a faded one within reach, and a faded one when no opaque one is, so a click on it moves the pick', () => {
+    const pos = Float32Array.of(0, 0, 0, 5, 0, 0);
     const p = projectDots(pos, Float32Array.of(SIZE, SIZE), CAM, W, H);
     const faded = PICK_ALPHA_MIN / 2;
-    expect(pickDot(p, Float32Array.of(OPAQUE, faded), W / 2, H / 2)).toBe(0);
-    expect(pickDot(p, Float32Array.of(faded, faded), W / 2, H / 2)).toBe(-1);
-    expect(pickDot(p, Float32Array.of(faded, OPAQUE), W / 2, H / 2)).toBe(1);
+    expect(pickDot(p, Float32Array.of(faded, OPAQUE), dot(p, 0).x, dot(p, 0).y), 'the faded dot is under the pointer').toBe(1);
+    expect(pickDot(p, Float32Array.of(OPAQUE, faded), dot(p, 1).x, dot(p, 1).y)).toBe(0);
+    expect(pickDot(p, Float32Array.of(faded, faded), dot(p, 0).x, dot(p, 0).y)).toBe(0);
+    expect(pickDot(p, Float32Array.of(0, 0), dot(p, 0).x, dot(p, 0).y), 'a dot drawn at no alpha is not there').toBe(-1);
+  });
+
+  it('does not pick a dot in front of the near plane, which the renderer clips away', () => {
+    const eyeZ = 400;
+    const nearZ = eyeZ - 1;
+    const inFront = projectDots(Float32Array.of(0, 0, nearZ + 0.5), Float32Array.of(SIZE), CAM, W, H);
+    expect(pickDot(inFront, Float32Array.of(OPAQUE), W / 2, H / 2)).toBe(-1);
+    const beyond = projectDots(Float32Array.of(0, 0, nearZ - 1), Float32Array.of(SIZE), CAM, W, H);
+    expect(pickDot(beyond, Float32Array.of(OPAQUE), W / 2, H / 2)).toBe(0);
   });
 
   it('does not pick a dot behind the camera', () => {

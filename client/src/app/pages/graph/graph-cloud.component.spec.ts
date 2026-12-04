@@ -11,6 +11,7 @@
  * with chosen timestamps, the stage's size. The server is `HttpTestingController`; the layout runs through the tab's runner token, streaming
  * one frame and answering fixed positions, into an in-memory store.
  */
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NgZone, reflectComponentType } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
@@ -24,7 +25,7 @@ import { DEFAULT_CAMERA, FLY_MS, boundingSphere, fitCamera, type OrbitCamera } f
 import type { GraphCloudAnswer } from '../../core/graph-cloud/cloud';
 import type { LayoutRequest } from '../../core/graph-cloud/layout.worker';
 import { PROJECTED, projectDots } from '../../core/graph-cloud/pick';
-import { BASE_DOT_ALPHA, dotSize } from '../../core/graph-cloud/renderer';
+import { ACCENT_COLOUR, BASE_DOT_ALPHA, dotSize } from '../../core/graph-cloud/renderer';
 import { POINT_ATTRIBUTES } from '../../core/graph-cloud/shaders';
 import { GlRecord, fakeGl } from '../../core/graph-cloud/fake-webgl2.fixture';
 import { RecordingLayoutStore } from '../../core/graph-cloud/recording-layout-store.fixture';
@@ -131,7 +132,9 @@ const reducedMotion = (): void => {
   vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce'), addEventListener: () => undefined, removeEventListener: () => undefined }));
 };
 
-function mount(space = 'work', focus?: string, store = new RecordingLayoutStore()): Page {
+type Runner = (req: LayoutRequest, onPositions?: (p: Float32Array) => void) => Promise<Float32Array>;
+
+function mount(space = 'work', focus?: string, store = new RecordingLayoutStore(), runner?: Runner): Page {
   const runs: LayoutRequest[] = [];
   TestBed.resetTestingModule();
   TestBed.configureTestingModule({
@@ -142,7 +145,12 @@ function mount(space = 'work', focus?: string, store = new RecordingLayoutStore(
       { provide: GRAPH_CLOUD_LAYOUT_STORE, useValue: async () => store },
       {
         provide: GRAPH_CLOUD_LAYOUT_RUNNER,
-        useValue: async (req: LayoutRequest, onPositions?: (p: Float32Array) => void) => { runs.push(req); onPositions?.(STREAMED.slice()); return FINAL.slice(); },
+        useValue: async (req: LayoutRequest, onPositions?: (p: Float32Array) => void) => {
+          runs.push(req);
+          if (runner) return runner(req, onPositions);
+          onPositions?.(STREAMED.slice());
+          return FINAL.slice();
+        },
       },
     ],
   });
@@ -166,9 +174,9 @@ function mount(space = 'work', focus?: string, store = new RecordingLayoutStore(
 const settle = async (): Promise<void> => { for (let k = 0; k < SETTLE_TURNS; k++) await new Promise((r) => setTimeout(r)); };
 
 /** A mounted tab whose cloud has loaded and been laid out, one frame drawn. */
-async function loaded(space = 'work', focus?: string, store?: RecordingLayoutStore): Promise<Page> {
-  const page = mount(space, focus, store);
-  page.http.expectOne(urlOf(space)).flush(answer(space));
+async function loaded(space = 'work', focus?: string, store?: RecordingLayoutStore, runner?: Runner, body?: GraphCloudAnswer): Promise<Page> {
+  const page = mount(space, focus, store, runner);
+  page.http.expectOne(urlOf(space)).flush(body ?? answer(space));
   await settle();
   page.frames.run(0);
   page.fixture.detectChanges();
@@ -483,5 +491,241 @@ describe('a pick opens the record panel (B4)', () => {
     expect(panel(page)).not.toBeNull();
     click(page, corner[0], corner[1]);
     expect(panel(page)).toBeNull();
+  });
+});
+
+/** A gate a case opens when it wants a slow part to go on. */
+function gate(): { open: () => void; opened: Promise<void> } {
+  let open: () => void = () => undefined;
+  const opened = new Promise<void>((resolve) => { open = resolve; });
+  return { open, opened };
+}
+const overlay = (p: Page): Element | null => el(p).querySelector('.loading-overlay');
+const notice = (p: Page): string => el(p).querySelector('.cloud-state')?.textContent ?? '';
+const key = (p: Page, k: string): void => { canvas(p).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); };
+const pointer = (p: Page, type: string, id: number, x: number, y: number, button = 0): void => {
+  const ev = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, button });
+  Object.defineProperty(ev, 'pointerId', { value: id });
+  canvas(p).dispatchEvent(ev);
+};
+const panelOf = (p: Page): HTMLElement | null => el(p).querySelector('app-graph-record-panel');
+
+describe('the wait lasts until the first frame is drawn (Q-1075)', () => {
+  it('keeps the wait and the hidden stage while a slow store has not answered, and ends them at the first frame', async () => {
+    const slow = gate();
+    const store = new RecordingLayoutStore();
+    store.get = async () => { await slow.opened; return undefined; };
+    const page = mount('work', undefined, store);
+    page.http.expectOne(urlOf('work')).flush(answer('work'));
+    await settle();
+    page.fixture.detectChanges();
+    expect(overlay(page), 'the read is over, the layout is not').not.toBeNull();
+    expect(canvas(page).style.visibility).toBe('hidden');
+    slow.open();
+    await settle();
+    page.frames.run(0);
+    page.fixture.detectChanges();
+    expect(overlay(page)).toBeNull();
+    expect(canvas(page).style.visibility).toBe('visible');
+  });
+
+  it('keeps it while the first step of a slow layout has not come, and ends it with that step', async () => {
+    const slow = gate();
+    const page = mount('work', undefined, undefined, async (_req, on) => { await slow.opened; on?.(STREAMED.slice()); return FINAL.slice(); });
+    page.http.expectOne(urlOf('work')).flush(answer('work'));
+    await settle();
+    page.fixture.detectChanges();
+    expect(overlay(page)).not.toBeNull();
+    slow.open();
+    await settle();
+    page.frames.run(0);
+    page.fixture.detectChanges();
+    expect(overlay(page)).toBeNull();
+  });
+
+  it('ends it with an error when the layout fails, and the error shows', async () => {
+    const page = mount('work', undefined, undefined, async () => { throw new Error('the layout blew up'); });
+    page.http.expectOne(urlOf('work')).flush(answer('work'));
+    await settle();
+    page.fixture.detectChanges();
+    expect(overlay(page)).toBeNull();
+    expect(notice(page)).toContain('the layout blew up');
+  });
+});
+
+describe('the pointer and the keyboard (Q-1075)', () => {
+  it('a + pressed during the first layout is not undone by the next streamed step', async () => {
+    const next = gate();
+    const page = await loaded('work', undefined, undefined, async (_req, on) => { on?.(STREAMED.slice()); await next.opened; on?.(FINAL.slice()); return FINAL.slice(); });
+    key(page, '+');
+    const zoomed = camera(page).distance;
+    next.open();
+    await settle();
+    page.frames.run(1);
+    expect(camera(page).distance).toBe(zoomed);
+  });
+
+  it('a press of the secondary button neither picks nor clears a pick', async () => {
+    reducedMotion();
+    const page = await loaded();
+    const [x, y] = screenOf(0);
+    pointer(page, 'pointerdown', 1, x, y, 2);
+    pointer(page, 'pointerup', 1, x, y, 2);
+    page.fixture.detectChanges();
+    expect(panelOf(page), 'a right click picks nothing').toBeNull();
+    click(page, x, y);
+    expect(panelOf(page)).not.toBeNull();
+    const [x2, y2] = screenOf(0, camera(page));
+    pointer(page, 'pointerdown', 1, x2, y2, 2);
+    pointer(page, 'pointerup', 1, x2, y2, 2);
+    page.fixture.detectChanges();
+    expect(panelOf(page), 'a right click on the picked dot does not clear the pick').not.toBeNull();
+  });
+
+  it('hover goes when the pointer leaves the canvas, so Enter picks nothing', async () => {
+    const page = await loaded();
+    const [x, y] = screenOf(0);
+    canvas(page).dispatchEvent(new MouseEvent('pointermove', { clientX: x, clientY: y, bubbles: true }));
+    page.frames.run(1);
+    expect(labels(page)).toEqual(['Hub']);
+    canvas(page).dispatchEvent(new MouseEvent('pointerleave'));
+    page.frames.run(2);
+    expect(labels(page)).toEqual([]);
+    key(page, 'Enter');
+    page.fixture.detectChanges();
+    expect(panelOf(page)).toBeNull();
+  });
+
+  it('the canvas takes keys, so it is an interactive element with a name, not an image', async () => {
+    const page = await loaded();
+    expect(canvas(page).getAttribute('role')).not.toBe('img');
+    expect(canvas(page).getAttribute('role')).toBe('application');
+    expect(canvas(page).getAttribute('aria-label')).toMatch(/\p{L}/u);
+  });
+
+  it('a click on a faded record moves the pick to it', async () => {
+    reducedMotion();
+    const page = await loaded();
+    const [x, y] = screenOf(IDS.indexOf('b'));
+    click(page, x, y);
+    page.frames.run(1);
+    expect(dotAlpha(page)[IDS.indexOf('a')]).toBeCloseTo(FADED, 6);
+    const [ax, ay] = screenOf(IDS.indexOf('a'), camera(page));
+    click(page, ax, ay);
+    expect(panelOf(page)?.querySelector('.rec-name')?.textContent?.trim()).toBe('Alpha');
+  });
+
+  it('two pointers moving apart zoom in, as one moves a pinch, and lifting them picks nothing', async () => {
+    const page = await loaded();
+    const start = camera(page).distance;
+    const [x, y] = [300, 300];
+    pointer(page, 'pointerdown', 1, x, y);
+    pointer(page, 'pointerdown', 2, x + 200, y);
+    pointer(page, 'pointermove', 2, x + 400, y);
+    expect(camera(page).distance).toBeCloseTo(start / 2, 3);
+    pointer(page, 'pointermove', 2, x + 200, y);
+    expect(camera(page).distance).toBeCloseTo(start, 3);
+    pointer(page, 'pointerup', 2, x + 200, y);
+    pointer(page, 'pointerup', 1, x, y);
+    page.fixture.detectChanges();
+    expect(panelOf(page)).toBeNull();
+    expect(camera(page).theta, 'a pinch does not also orbit').toBe(startCamera().theta);
+  });
+});
+
+describe('the states the tab says in words (Q-1075)', () => {
+  const emptyAnswer = (): GraphCloudAnswer => ({ ...answer('work'), memberRecords: [0], ids: [], names: [], type: [], edges: [], edgeLabel: [] });
+
+  it('an empty space says it is empty and draws no canvas', async () => {
+    const page = await loaded('work', undefined, undefined, undefined, emptyAnswer());
+    expect(notice(page)).toContain('graph.cloud.empty');
+    expect(overlay(page)).toBeNull();
+    expect(page.rec.draws.length).toBe(0);
+    expect(el(page).querySelector('.cloud-counts')?.textContent?.trim()).toBe('0 records · 0 edges');
+  });
+
+  it('a lost WebGL context says so, with Retry that reads the cloud again', async () => {
+    const page = await loaded();
+    canvas(page).dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+    page.fixture.detectChanges();
+    expect(notice(page)).toContain('graph.cloud.contextLost');
+    expect(canvas(page).style.visibility).toBe('hidden');
+    el(page).querySelector<HTMLButtonElement>('.cloud-state .retry-btn')?.click();
+    page.http.expectOne(urlOf('work'));
+  });
+
+  it('a focus record that is not in the cloud says so, and the cloud is still drawn', async () => {
+    const page = await loaded('work', 'not-there');
+    expect(notice(page)).toContain('graph.cloud.focusMissing');
+    expect(canvas(page).style.visibility).toBe('visible');
+    expect(panelOf(page)).toBeNull();
+  });
+
+  it('in a personal view a focus id held by two member spaces is not guessed: it says so and picks neither', async () => {
+    const twice: GraphCloudAnswer = { ...answer('@reading', ['work', 'home'], [3, 3]), ids: ['hub', 'a', 'b', 'c', 'd', 'hub'] };
+    const page = await loaded('@reading', 'hub', undefined, undefined, twice);
+    expect(notice(page)).toContain('graph.cloud.focusAmbiguous');
+    expect(panelOf(page)).toBeNull();
+    const single = await loaded('@reading', 'a', undefined, undefined, twice);
+    expect(panelOf(single)?.querySelector('.rec-name')?.textContent?.trim()).toBe('Alpha');
+    expect(notice(single)).not.toContain('graph.cloud');
+  });
+
+  it.each(['en', 'de', 'pl'])('every sentence the tab adds is in %s', (lang) => {
+    const words = JSON.parse(readFileSync(`public/assets/i18n/${lang}.json`, 'utf8')) as Record<string, string>;
+    const english = JSON.parse(readFileSync('public/assets/i18n/en.json', 'utf8')) as Record<string, string>;
+    for (const k of ['canvasLabel', 'empty', 'contextLost', 'focusMissing', 'focusAmbiguous', 'whole', 'pullHint']) {
+      expect(words[`graph.cloud.${k}`], `${lang}: graph.cloud.${k}`).toMatch(/\p{L}{3}/u);
+      if (lang !== 'en') expect(words[`graph.cloud.${k}`], `${lang} says graph.cloud.${k} in English`).not.toBe(english[`graph.cloud.${k}`]);
+    }
+  });
+});
+
+describe('help sits behind its toggle (Q-1075)', () => {
+  it('Pull forward carries no explanation of its own; its sentence is in the closed help box', async () => {
+    const page = await loaded();
+    expect(button(page, '.cloud-pull').hasAttribute('title')).toBe(false);
+    const sentences = Array.from(el(page).querySelectorAll('p')).filter((p) => p.textContent?.includes('graph.cloud.pullHint'));
+    expect(sentences).toHaveLength(1);
+    expect(sentences[0].closest('app-help-toggle')).not.toBeNull();
+    expect(sentences[0].closest('[hidden]'), 'closed help shows no explanation').not.toBeNull();
+    const titled = Array.from(el(page).querySelectorAll('[title]'));
+    expect(titled.every((t) => t.closest('app-help-toggle') !== null), 'nothing outside the toggle explains by title').toBe(true);
+  });
+});
+
+describe('framing and the way back (Q-1075, mockup C)', () => {
+  it('a Whole cloud control flies back to the whole cloud after the pick is cleared', async () => {
+    reducedMotion();
+    const page = await loaded();
+    const [x, y] = screenOf(IDS.indexOf('b'));
+    click(page, x, y);
+    page.frames.run(1);
+    click(page, 2, 2);
+    page.frames.run(2);
+    expect(camera(page).distance, 'the camera stays where the pick left it').not.toBeCloseTo(startCamera().distance, 1);
+    const whole = el(page).querySelector<HTMLButtonElement>('.cloud-whole');
+    expect(whole?.textContent).toContain('graph.cloud.whole');
+    whole?.click();
+    page.frames.run(3);
+    expect(camera(page).distance).toBeCloseTo(startCamera().distance, 3);
+    expect(camera(page).target[0]).toBeCloseTo(startCamera().target[0], 3);
+  });
+
+  it('the picked dot, and the hovered one, are drawn in the accent colour', async () => {
+    reducedMotion();
+    const page = await loaded();
+    const colourOf = (i: number): number[] => Array.from(page.rec.attribute(page.gl.POINTS, POINT_ATTRIBUTES.colour)).slice(i * 3, i * 3 + 3);
+    const accent = (ACCENT_COLOUR.match(/[0-9a-f]{2}/gi) ?? []).map((pair) => parseInt(pair, 16) / 255);
+    const isAccent = (i: number): void => colourOf(i).forEach((channel, c) => expect(channel).toBeCloseTo(accent[c], 5));
+    expect(colourOf(IDS.indexOf('a'))).not.toEqual(accent.map((c) => Math.fround(c)));
+    const [x, y] = screenOf(IDS.indexOf('a'));
+    canvas(page).dispatchEvent(new MouseEvent('pointermove', { clientX: x, clientY: y, bubbles: true }));
+    page.frames.run(1);
+    isAccent(IDS.indexOf('a'));
+    const [hx, hy] = screenOf(0);
+    click(page, hx, hy);
+    page.frames.run(2);
+    isAccent(0);
   });
 });

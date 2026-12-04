@@ -8,10 +8,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { RecordingLayoutStore as RecordingStore } from './graph-cloud/recording-layout-store.fixture';
 import { AuthService } from './auth.service';
-import { GRAPH_CLOUD_LAYOUT_STORE, GraphCloudLayouts } from './graph-cloud-layouts.service';
+import { removeStored } from './guarded-storage';
+import { SpacesApi } from './spaces-api.service';
+import { ViewsStore } from './views.store';
+import { GRAPH_CLOUD_LAYOUT_STORE, GraphCloudLayouts, type LayoutStoreFactory } from './graph-cloud-layouts.service';
+import type { LayoutStore } from './graph-cloud/layout-cache';
+import { VIEW_LENS } from '../testing/personal-views';
 
 function configure(store: RecordingStore): void {
   TestBed.resetTestingModule();
@@ -23,7 +28,7 @@ function configure(store: RecordingStore): void {
 /** Lets the promise chains of a fire-and-forget call settle. */
 const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
 
-afterEach(() => TestBed.resetTestingModule());
+afterEach(() => { TestBed.resetTestingModule(); removeStored('local', 'ythril_token'); });
 
 describe('the Graph tab layout store', () => {
   it('hands out the one store the factory makes', async () => {
@@ -77,5 +82,119 @@ describe('signing out', () => {
     TestBed.inject(AuthService).logout();
     await settled();
     expect(store.calls).toEqual([{ call: 'clear', abortedAtCall: [true] }]);
+  });
+});
+
+describe('a sign-out in another tab (Q-1075)', () => {
+  const TOKEN_KEY = 'ythril_token';
+  const removed = (key: string | null = TOKEN_KEY): StorageEvent => new StorageEvent('storage', { key, oldValue: key === null ? null : 'ythril_old', newValue: null });
+
+  it('aborts a layout running here and empties the store when another tab removes the token', async () => {
+    const store = new RecordingStore();
+    configure(store);
+    TestBed.inject(AuthService);
+    const running = TestBed.inject(GraphCloudLayouts).begin('work');
+    store.watched = [running];
+    window.dispatchEvent(removed());
+    await settled();
+    expect(store.calls).toEqual([{ call: 'clear', abortedAtCall: [true] }]);
+  });
+
+  it('does the same when another tab clears the whole storage, and nothing for another key or for a token that was only replaced', async () => {
+    const store = new RecordingStore();
+    configure(store);
+    TestBed.inject(AuthService);
+    window.dispatchEvent(new StorageEvent('storage', { key: 'sidebar', oldValue: 'a', newValue: null }));
+    window.dispatchEvent(new StorageEvent('storage', { key: TOKEN_KEY, oldValue: 'ythril_a', newValue: 'ythril_b' }));
+    await settled();
+    expect(store.calls).toEqual([]);
+    window.dispatchEvent(removed(null));
+    await settled();
+    expect(store.calls.map((c) => c.call)).toEqual(['clear']);
+  });
+});
+
+describe('a sign-in after a session that ended without a sign-out (Q-1075)', () => {
+  it('empties the layouts a person left, so the next person who signs in on this browser starts with none', async () => {
+    const store = new RecordingStore();
+    configure(store);
+    store.kept.set('work', { revision: 'r', salt: 's', digests: ['d'], positions: new Float32Array(3) });
+    TestBed.inject(AuthService).login('ythril_second');
+    await settled();
+    expect(store.calls.map((c) => c.call)).toEqual(['clear']);
+    expect(store.kept.size).toBe(0);
+  });
+
+  it('leaves them while the same session signs in again (a silent refresh holds a token already)', async () => {
+    const store = new RecordingStore();
+    configure(store);
+    const auth = TestBed.inject(AuthService);
+    auth.login('ythril_first');
+    await settled();
+    store.calls.length = 0;
+    auth.login('ythril_refreshed');
+    await settled();
+    expect(store.calls).toEqual([]);
+  });
+});
+
+describe('a store that failed to open (Q-1075)', () => {
+  it('is asked for again on the next use, and a store that opened is kept', async () => {
+    const store = new RecordingStore();
+    let asked = 0;
+    const factory: LayoutStoreFactory = async (): Promise<LayoutStore> => { if (++asked === 1) throw new Error('IndexedDB is blocked'); return store; };
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting(), { provide: GRAPH_CLOUD_LAYOUT_STORE, useValue: factory }] });
+    const layouts = TestBed.inject(GraphCloudLayouts);
+    await expect(layouts.store()).rejects.toThrow('blocked');
+    expect(await layouts.store()).toBe(store);
+    expect(await layouts.store()).toBe(store);
+    expect(asked).toBe(2);
+  });
+});
+
+describe('a scope the reader lost, noticed where it is lost (Q-1075)', () => {
+  function setup(): { store: RecordingStore; http: HttpTestingController } {
+    const store = new RecordingStore();
+    configure(store);
+    return { store, http: TestBed.inject(HttpTestingController) };
+  }
+  const deleted = (store: RecordingStore): string[] => store.calls.map((c) => c.call).filter((c) => c.startsWith('delete:'));
+  const spaceList = (...ids: string[]): { spaces: Array<{ id: string }> } => ({ spaces: ids.map((id) => ({ id })) });
+
+  it("deletes a view's layout when the view is deleted, and its old name's when it is renamed", async () => {
+    const { store, http } = setup();
+    const views = TestBed.inject(ViewsStore);
+    views.views.set([VIEW_LENS, { ...VIEW_LENS, id: '@other', name: 'other' }]);
+    views.remove('@lens').subscribe();
+    http.expectOne((r) => r.method === 'DELETE').flush(null);
+    views.rename('@other', 'renamed').subscribe();
+    http.expectOne((r) => r.method === 'PATCH').flush({ view: { ...VIEW_LENS, id: '@renamed', name: 'renamed' } });
+    await settled();
+    expect(deleted(store)).toEqual(['delete:@lens', 'delete:@other']);
+  });
+
+  it('deletes the layout of a view a later list no longer holds', async () => {
+    const { store, http } = setup();
+    const views = TestBed.inject(ViewsStore);
+    views.load();
+    http.expectOne('/api/views').flush({ views: [VIEW_LENS, { ...VIEW_LENS, id: '@other', name: 'other' }] });
+    views.load();
+    http.expectOne('/api/views').flush({ views: [VIEW_LENS] });
+    await settled();
+    expect(deleted(store)).toEqual(['delete:@other']);
+  });
+
+  it('deletes the layout of a space that drops from the readable spaces list, and of no space that stays', async () => {
+    const { store, http } = setup();
+    const spaces = TestBed.inject(SpacesApi);
+    spaces.listSpaces().subscribe();
+    http.expectOne('/api/spaces').flush(spaceList('work', 'home'));
+    await settled();
+    expect(deleted(store)).toEqual([]);
+    spaces.listSpaces().subscribe();
+    http.expectOne('/api/spaces').flush(spaceList('work'));
+    await settled();
+    expect(deleted(store)).toEqual(['delete:home']);
   });
 });

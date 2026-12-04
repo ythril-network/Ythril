@@ -145,7 +145,32 @@ describe('the cloud renderer', () => {
       expect(colour[e * 8 + 7]).toBeCloseTo(edges[e], 5);
     }
     const cam: OrbitCamera = { ...DEFAULT_CAMERA, target: [0, 0, 0], distance: 400, theta: 0, phi: Math.PI / 2 };
-    expect(r.pick(cam, 400, 300), 'the hub under the pointer is faded out').toBe(-1);
+    expect(r.pick(cam, 400, 300), 'the hub under the pointer is faded, and nothing opaque is within reach of it: a click on it moves the pick').toBe(0);
+    dots[0] = 0;
+    r.setAlpha(dots, edges);
+    expect(r.pick(cam, 400, 300), 'a dot drawn at no alpha is not there').toBe(-1);
+  });
+
+  it('draws the picked and the hovered dot in the accent colour and larger, and puts them back (mockup C)', () => {
+    const { rec, gl, c, pos } = made();
+    const r = createCloudRenderer(canvasWith(gl), c, pos);
+    r.resize(800, 600, 1);
+    r.draw(DEFAULT_CAMERA);
+    const colours = (): number[] => Array.from(rec.attribute(gl.POINTS, POINT_ATTRIBUTES.colour));
+    const sizes = (): number[] => Array.from(rec.attribute(gl.POINTS, POINT_ATTRIBUTES.size));
+    const base = colours(), baseSizes = sizes();
+    r.setEmphasis(3, 5);
+    const lit = colours(), litSizes = sizes();
+    const accent = (i: number): number[] => lit.slice(i * 3, i * 3 + 3);
+    expect(accent(3)).toEqual(accent(5));
+    expect(accent(3)).not.toEqual(base.slice(9, 12));
+    expect(litSizes[3]).toBeGreaterThan(baseSizes[3]);
+    expect(litSizes[5]).toBeGreaterThan(baseSizes[5]);
+    expect(lit.slice(0, 9), 'every other dot keeps its type colour').toEqual(base.slice(0, 9));
+    expect(litSizes[4]).toBe(baseSizes[4]);
+    r.setEmphasis(-1, -1);
+    expect(colours()).toEqual(base);
+    expect(sizes()).toEqual(baseSizes);
   });
 
   it('projects every dot as it draws it, for the labels', () => {

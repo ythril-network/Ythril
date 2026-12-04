@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_CAMERA, MAX_DISTANCE, MIN_DISTANCE, FLY_MS, eyeOf, fitCamera, flyTo, orbit, pan, viewProjection, zoom, type OrbitCamera, type Vec3,
+  DEFAULT_CAMERA, FIT_MARGIN, MAX_DISTANCE, MIN_DISTANCE, FLY_MS, boundingSphere, eyeOf, fitCamera, flyTo, orbit, pan, viewProjection, zoom, type OrbitCamera, type Vec3,
 } from './camera';
 
 const WIDE = { width: 1280, height: 720 };
@@ -98,10 +98,10 @@ describe('pan', () => {
 
 describe('fit to a set', () => {
   for (const view of [WIDE, TALL]) {
-    it(`frames every point of the set with a margin, in a ${view.width} by ${view.height} view`, () => {
+    it(`frames every point of the set but the farthest few with a margin, in a ${view.width} by ${view.height} view`, () => {
       const pos = spread(60);
       const cam = fitCamera(orbit(DEFAULT_CAMERA, 1.1, 0.3), pos, null, view.width, view.height);
-      for (let i = 0; i < 60; i++) {
+      for (let i = 0; i < 59; i++) {
         const p = ndc(cam, view.width, view.height, at(pos, i));
         expect(p.w).toBeGreaterThan(0);
         expect(Math.abs(p.x)).toBeLessThan(1 - FRAME_SLACK);
@@ -109,6 +109,31 @@ describe('fit to a set', () => {
       }
     });
   }
+
+  it('frames the 97th percentile of the distances, so a few far outliers do not shrink the cloud (mockup C)', () => {
+    const pos = spread(100);
+    for (const k of [97, 98, 99]) pos[k * 3] = 2400 + k * 100;
+    const inside = fitCamera(DEFAULT_CAMERA, pos, null, WIDE.width, WIDE.height);
+    const framesAll = boundingSphere(pos, null)?.radius ?? Number.NaN;
+    const exact = (framesAll / Math.sin(DEFAULT_CAMERA.fov / 2)) * FIT_MARGIN;
+    expect(inside.distance, 'the three outliers are left out of the frame').toBeLessThan(exact * 0.6);
+    let framed = 0;
+    for (let i = 0; i < 100; i++) {
+      const p = ndc(inside, WIDE.width, WIDE.height, at(pos, i));
+      if (p.w > 0 && Math.abs(p.x) < 1 && Math.abs(p.y) < 1) framed++;
+    }
+    expect(framed, 'at least 97 of 100 records are in the frame').toBeGreaterThanOrEqual(97);
+  });
+
+  it('frames every record of a small set whole: the percentile leaves out nobody below 34 records', () => {
+    const pos = spread(30);
+    const cam = fitCamera(DEFAULT_CAMERA, pos, null, WIDE.width, WIDE.height);
+    for (let i = 0; i < 30; i++) {
+      const p = ndc(cam, WIDE.width, WIDE.height, at(pos, i));
+      expect(Math.abs(p.x)).toBeLessThan(1);
+      expect(Math.abs(p.y)).toBeLessThan(1);
+    }
+  });
 
   it('frames only the indexes it is given, centred on them', () => {
     const pos = spread(60);
