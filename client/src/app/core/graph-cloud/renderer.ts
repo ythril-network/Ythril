@@ -13,7 +13,8 @@
  *   {@link WebGl2UnavailableError} with its `reason`, so the tab shows its no-WebGL state; what was made before a failed compile is deleted first.
  * - GPU memory kept after the tab is gone: `destroy` deletes every buffer, program and vertex array the renderer made (the shaders go once their
  *   program is linked), and a draw after it does nothing.
- * - Positions read for the wrong cloud: positions whose length is not three per record throw instead of drawing a part of the cloud.
+ * - Positions read for the wrong cloud: positions whose length is not three per record throw instead of drawing a part of the cloud; so do
+ *   alphas that are not one per record and one per edge (`setAlpha`, Q-1076: a pick fades the rest, and a faded dot is no longer picked).
  */
 import { DIM } from '../diagram-layout/placement-3d';
 import type { GraphCloud } from './cloud';
@@ -37,6 +38,8 @@ export const BASE_DOT_ALPHA = 0.9;
 export const BASE_EDGE_ALPHA = 0.11;
 export const DENSE_EDGES = 10_000;
 export const DENSE_EDGE_DIMMING = 0.3;
+/** A line at or above this alpha is lit (inside a picked neighbourhood) and takes its start record's colour instead of the grey. */
+export const HOT_EDGE_ALPHA = 0.3;
 /** A dot's size: a base, and a step per square root of its degree up to a cap, so a hub is a star and a leaf a speck. */
 export const DOT_BASE_SIZE = 6;
 export const DOT_SIZE_PER_ROOT_DEGREE = 4.2;
@@ -177,13 +180,13 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
     const pointArray = vertexArray();
     const dotBuffer = buffer(POINT_ATTRIBUTES.position, dots, DIM);
     buffer(POINT_ATTRIBUTES.colour, colour, RGB);
-    buffer(POINT_ATTRIBUTES.alpha, alpha, 1);
+    const alphaBuffer = buffer(POINT_ATTRIBUTES.alpha, alpha, 1);
     buffer(POINT_ATTRIBUTES.size, size, 1);
     const lineArray = vertexArray();
     const endBuffer = buffer(LINE_ATTRIBUTES.position, ends, DIM);
-    buffer(LINE_ATTRIBUTES.colour, lineColour, RGBA);
+    const lineColourBuffer = buffer(LINE_ATTRIBUTES.colour, lineColour, RGBA);
     gl.bindVertexArray(null);
-    return { pointProgram, lineProgram, pointArray, lineArray, dotBuffer, endBuffer };
+    return { pointProgram, lineProgram, pointArray, lineArray, dotBuffer, endBuffer, alphaBuffer, lineColourBuffer };
   };
   const builtOrReleased = (): ReturnType<typeof build> => {
     try {
@@ -193,7 +196,7 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
       throw e;
     }
   };
-  const { pointProgram, lineProgram, pointArray, lineArray, dotBuffer, endBuffer } = builtOrReleased();
+  const { pointProgram, lineProgram, pointArray, lineArray, dotBuffer, endBuffer, alphaBuffer, lineColourBuffer } = builtOrReleased();
   const pointMatrix = gl.getUniformLocation(pointProgram, UNIFORMS.viewProjection);
   const pointScale = gl.getUniformLocation(pointProgram, UNIFORMS.pointScale);
   const lineMatrix = gl.getUniformLocation(lineProgram, UNIFORMS.viewProjection);
@@ -241,11 +244,27 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
     pick(camera: OrbitCamera, x: number, y: number): number {
       return pickDot(projectDots(dots, size, camera, cssWidth, cssHeight), alpha, x, y);
     },
-    setAlpha(): void {
-      // stub
+    setAlpha(dotAlpha: Float32Array, edgeAlpha: Float32Array): void {
+      if (destroyed) return;
+      if (dotAlpha.length !== n || edgeAlpha.length !== m) {
+        throw new RangeError(`graph cloud: ${dotAlpha.length} dot and ${edgeAlpha.length} edge alphas for ${n} records and ${m} edges`);
+      }
+      alpha.set(dotAlpha);
+      for (let e = 0; e < m; e++) {
+        const a = edgeAlpha[e];
+        // a lit line takes the colour of the record it starts at, as mockup C draws a picked neighbourhood
+        const rgb = a >= HOT_EDGE_ALPHA ? (PALETTE_RGB[cloud.type[cloud.src[e]]] ?? OTHER_RGB) : EDGE_GREY;
+        for (let end = 0; end < ENDS; end++) {
+          const v = (e * ENDS + end) * RGBA;
+          lineColour.set(rgb, v);
+          lineColour[v + RGB] = a;
+        }
+      }
+      upload(alphaBuffer, alpha);
+      upload(lineColourBuffer, lineColour);
     },
-    project(): Float32Array {
-      return new Float32Array(0);
+    project(camera: OrbitCamera): Float32Array {
+      return projectDots(dots, size, camera, cssWidth, cssHeight);
     },
     destroy(): void {
       if (destroyed) return;
