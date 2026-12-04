@@ -85,7 +85,8 @@ describe('granting an exemption still costs a live code', () => {
   it('PATCH calls the same guard create does', () => {
     // The escalation, asserted directly: `requireAdminMfa` is satisfied by an exempt admin token, so without
     // this an exemption grants another exemption and the instance switch protects nothing.
-    assert.match(patchHandler(), /exemptionNeedsLiveCode\(req, res, mfa\)/,
+    // The argument may be the body's `mfa` or, for an expiry change of a token that stays exempt, `'exempt'` (Q-122): `mfa` is still passed.
+    assert.match(patchHandler(), /exemptionNeedsLiveCode\(req, res, [^)]*\bmfa\b[^)]*\)/,
       'PATCH accepts `mfa` without demanding a live code — one exemption can now grant the next');
   });
 
