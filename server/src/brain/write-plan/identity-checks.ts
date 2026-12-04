@@ -138,6 +138,18 @@ export class IdentityHeld {
 
   has(id: string): boolean { return this.edges.has(id); }
   noteType(id: string, type: string | null): void { this.types.set(id, type); }
+
+  /**
+   * Hold `type` as `id`'s for ONE judgement (the type a record being written will have, which a refusal never stores) and give back what releases
+   * it: the type held before (or none) comes back, so a refused item leaves no type noted for the items after it.
+   */
+  holdTypeForJudgement(id: string, type: string | null): () => void {
+    const had = this.types.has(id);
+    const before = this.types.get(id) ?? null;
+    this.types.set(id, type);
+    return () => { if (had) this.types.set(id, before); else this.types.delete(id); };
+  }
+
   asked(a: IdentityAsk): boolean { return this.asks.has(askKey(a)); }
   markAsked(a: IdentityAsk): void { this.asks.add(askKey(a)); }
   /** A node the walk will read (or has read) the identity edges of: until read whole, it is a cut node. */
@@ -258,12 +270,11 @@ export function identityOfAsked(
   if (!held.asked({ label: edge.label, from: edge.from, to: edge.to })) {
     throw new ReadSetMiss(`read set: identity edge ${edge.from} -${edge.label}-> ${edge.to} was never loaded`, { from: edge.from, to: edge.to, label: edge.label });
   }
-  for (const id of [edge.from, edge.to]) {
-    const t = endType(id);
-    if (t !== undefined) held.noteType(id, t);
-  }
-  const releases = sameBody.filter(e => !held.has(e._id)).map(e => held.holdForJudgement(e));
-  try { return identityViolations(held, edge, typeClosureOf(meta), meta); } finally { for (const release of releases) release(); }
+  // The ends' types as this write sees them are held for this judgement only, as `sameBody` is: an item refused for the type it would give a record
+  // leaves the record as it was, and the items after it are judged by what is stored (or written), never by a type nothing stored.
+  const releases = [edge.from, edge.to].flatMap(id => { const t = endType(id); return t === undefined ? [] : [held.holdTypeForJudgement(id, t)]; });
+  releases.push(...sameBody.filter(e => !held.has(e._id)).map(e => held.holdForJudgement(e)));
+  try { return identityViolations(held, edge, typeClosureOf(meta), meta); } finally { for (const release of releases.reverse()) release(); }
 }
 
 /** An edge as a page of stored rows carries it: any field may be absent or not a string. */
