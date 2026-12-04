@@ -38,6 +38,7 @@ import { blankComments } from './_strip-comments.mjs';
 const COMMIT = 'server/src/spaces/effective-meta.ts:commitOwnMetaEdit';
 const REFUSAL = 'typeSchemasRefusal';
 const REF_HALF = 'libraryRefRefusal';
+const BODY = 'typeSchemasRefusalBody';
 const REFUSAL_HOME = 'schema/src/validate.ts:typeSchemasRefusal';
 const GROUP_APPLY = 'server/src/api/schema-library.ts:POST /api/schema-library/groups/:group/apply';
 
@@ -79,6 +80,9 @@ function judge(index) {
       if (!calls.has(REFUSAL) && !(key in EXEMPT)) findings.push(`${key} commits a space's own definitions and never asks ${REFUSAL}`);
     }
     if (calls.has(REF_HALF) && key !== REFUSAL_HOME) findings.push(`${key} asks ${REF_HALF} alone: ask ${REFUSAL}, which is that and the label declarations`);
+    // Drive DR3: what the refusal found is answered through the one body (`{ error, code, causes }`), never `{ error: refusal.message }`, which
+    // drops the code a client words the refusal by. A server unit that asks the refusal and builds its own body is the door that lost it.
+    if (calls.has(REFUSAL) && unit.file.startsWith('server/') && !calls.has(BODY)) findings.push(`${key} asks ${REFUSAL} and never answers it through ${BODY}`);
   }
   for (const planner of PLANNERS) {
     const unit = index.bodies.get(planner);
@@ -109,6 +113,23 @@ describe('every schema save door asks the label-declaration refusal', () => {
     mutated.set('server/src/api/schema-library.ts', src.replaceAll(`${REFUSAL}(`, `${REFUSAL.slice(0, -1)}X(`));
     const out = judge(indexOf(mutated));
     assert.ok(out.findings.some(f => f.startsWith(GROUP_APPLY)), `the mutated group apply was not found: ${out.findings.join('; ')}`);
+  });
+});
+
+describe('every door that asks the refusal answers it through the one body (drive DR3)', () => {
+  const { findings } = judge(indexOf(RAW));
+
+  it('no server unit asks the refusal and builds its own body', () => {
+    assert.deepEqual(findings.filter(f => f.includes(BODY)), []);
+  });
+
+  it('mutation: the group apply answering with its own `{ error }` is found', () => {
+    const file = 'server/src/api/schema-library.ts';
+    const src = RAW.get(file);
+    assert.ok(src.includes(`${BODY}(`), 'the group apply holds no call of the body to mutate');
+    const mutated = new Map(RAW);
+    mutated.set(file, src.replaceAll(`${BODY}(`, `${BODY.slice(0, -1)}X(`));
+    assert.ok(judge(indexOf(mutated)).findings.some(f => f.startsWith(GROUP_APPLY) && f.includes(BODY)), 'the group apply without the body was not found');
   });
 });
 

@@ -53,6 +53,8 @@ const metaOf = (id, mode, cat) => rdfMeta(id, { validationMode: mode, typeSchema
 
 /** Whether a door's answer names `Animal` as where the missing `legs` is required. */
 const namesAnimal = (text) => /"inheritedFrom"\s*:\s*"Animal"/.test(text) || /inheritedFrom: ?'?Animal/.test(text);
+/** The sentence a caller reads when it reads only the text: which ancestor requires the missing field (drive DR2). */
+const REQUIRED_BY_ANIMAL = /required by "?Animal"?/i;
 
 describe('a subtype record is held to its ancestors on every door (real routes, real MongoDB)', { skip, timeout: 300_000 }, () => {
   let d, admin;
@@ -79,6 +81,8 @@ describe('a subtype record is held to its ancestors on every door (real routes, 
       const a = await d.mcp(admin.key, 'save_entity', { space: STRICT, name: 'Mcp Tom', type: 'Cat', properties: { colour: 'black' }, checkDuplicates: false });
       assert.equal(a.isError, true, a.text.slice(0, 400));
       assert.ok(namesAnimal(a.text + JSON.stringify(a.structured)), `the refusal does not name Animal: ${a.text.slice(0, 600)}`);
+      // DR2: most MCP clients show the text alone, so the text names the ancestor that requires `legs`, as the REST body does.
+      assert.match(a.text, REQUIRED_BY_ANIMAL, `the refusal's text does not name Animal: ${a.text.slice(0, 600)}`);
       assert.equal(await named(STRICT, 'Mcp Tom'), null);
     });
 
@@ -86,12 +90,15 @@ describe('a subtype record is held to its ancestors on every door (real routes, 
       const a = await d.rest(admin.key, 'POST', `/api/brain/spaces/${STRICT}/entities`, { name: 'Rest Tom', type: 'Cat', properties: {} });
       assert.ok(a.status >= 400 && a.status < 500, `${a.status} ${a.text.slice(0, 400)}`);
       assert.ok(namesAnimal(a.text), `the refusal does not name Animal: ${a.text.slice(0, 600)}`);
+      // DR2: the rule holds on both doors, the sentence as well as the structured row.
+      assert.match(JSON.parse(a.text).message, REQUIRED_BY_ANIMAL, `the REST message does not name Animal: ${a.text.slice(0, 600)}`);
       assert.equal(await named(STRICT, 'Rest Tom'), null);
     });
 
     it('MCP save_bulk', async () => {
       const a = await d.mcp(admin.key, 'save_bulk', { space: STRICT, entities: [{ name: 'Bulk Tom', type: 'Cat', properties: {} }] });
       assert.ok(namesAnimal(a.text + JSON.stringify(a.structured)), `the bulk answer does not name Animal: ${a.text.slice(0, 600)}`);
+      assert.match(a.text, REQUIRED_BY_ANIMAL, `the bulk answer's text does not name Animal: ${a.text.slice(0, 600)}`);
       assert.equal(await named(STRICT, 'Bulk Tom'), null);
     });
 
