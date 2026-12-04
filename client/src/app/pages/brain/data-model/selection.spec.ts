@@ -47,6 +47,9 @@ function expectRouted(el: HTMLElement, keys: readonly string[]): void {
   expect(routed, 'the lines on the plane are not the routed ones').toEqual([...keys].sort());
   for (const k of keys) {
     const t = traceOf(el, k), pts = JSON.parse(t.dataset['pts']!) as [number, number][];
+    // an opacity on the route's holder makes the browser flatten its pieces into the holder's plane (seen in Edge: the route drawn as slanted dashes)
+    expect(t.style.opacity, `${k}'s holder carries an opacity, which flattens its pieces`).toBe('');
+    expect(t.querySelectorAll('.seg').length, `${k} draws a piece per segment`).toBe(pts.length - 1);
     expect(pts.length, `${k} is a straight line, not a route`).toBeGreaterThanOrEqual(2);
     for (let i = 1; i < pts.length; i++) {
       const [x0, y0] = pts[i - 1]!, [x1, y1] = pts[i]!;
