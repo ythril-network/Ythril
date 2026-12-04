@@ -54,9 +54,6 @@ import { PluralText } from '../../core/plural-text.service';
     @media (min-width: 820px)  { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     @media (min-width: 1280px) { .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 
-    /* The summary spans the full row — it is the heaviest card (six tiles + the storage bar) and
-       reads as the page's headline rather than one tile among equals. */
-
     /* A card is a column: header, then a body that FILLS the stretched height. Without the filling
        body a short card's content floats against a tall border box. */
     .panel { background: var(--bg-surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden;

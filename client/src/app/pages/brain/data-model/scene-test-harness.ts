@@ -12,12 +12,12 @@ import { rotateToScene, rotateToView, type Vec3 } from '../../../core/diagram-la
 import { Scene3dComponent } from './scene-3d.component';
 import { yflowsErModel } from './er-model.fixture';
 import { sceneModelOf } from './er-scene-model';
-import { DIST, openingView, perspectiveScale, placeScene, type Camera, type Viewport } from './scene-geometry';
+import { openingView, perspectiveScale, placeScene, type Camera, type Viewport } from './scene-geometry';
+import { HALF } from './vec3';
 
 /** The size the specs give the scene, px. */
 export const VIEW_W = 1280, VIEW_H = 760;
 export const VIEW: Viewport = { width: VIEW_W, height: VIEW_H };
-const HALF = 0.5;
 
 /** The scene element measures w x h; returns the undo. jsdom defines both on Element.prototype; the stubs shadow them on HTMLElement.prototype. */
 export function stubSceneSize(w: number, h: number): () => void {
@@ -32,6 +32,23 @@ export function stubMotion(reduced: boolean): () => void {
   const w = window as unknown as Record<string, unknown>, before = w['matchMedia'];
   w['matchMedia'] = (query: string) => ({ matches: reduced && query.includes('reduce'), media: query, addEventListener: () => undefined, removeEventListener: () => undefined });
   return () => { if (before === undefined) delete w['matchMedia']; else w['matchMedia'] = before; };
+}
+
+/**
+ * The animation frames are held by the spec: `flush()` runs every callback asked for since the last flush and returns how many ran, `queued()` how
+ * many wait. The scene's own motion is off (`stubMotion(true)`), so what waits here is its per-frame work (size changes, pointer moves). Undo with `undo()`.
+ */
+export function stubFrames(): { flush: () => number; queued: () => number; undo: () => void } {
+  const g = globalThis as unknown as Record<string, unknown>, before = { raf: g['requestAnimationFrame'], caf: g['cancelAnimationFrame'] };
+  const waiting = new Map<number, () => void>();
+  let next = 0;
+  g['requestAnimationFrame'] = (cb: () => void): number => { waiting.set(++next, cb); return next; };
+  g['cancelAnimationFrame'] = (id: number): void => { waiting.delete(id); };
+  return {
+    flush: () => { const run = [...waiting.values()]; waiting.clear(); run.forEach((cb) => cb()); return run.length; },
+    queued: () => waiting.size,
+    undo: () => { g['requestAnimationFrame'] = before.raf; g['cancelAnimationFrame'] = before.caf; },
+  };
 }
 
 export function mountScene(): { fixture: ComponentFixture<Scene3dComponent>; el: HTMLElement } {
@@ -79,4 +96,3 @@ export function pointUnderCentre(c: Camera): Vec3 {
   return rotateToScene([-c.px / c.zoom - (c.fx ?? 0), -c.py / c.zoom - (c.fy ?? 0), -(c.fly ?? 0)], c.turn, c.tilt);
 }
 
-export { DIST };

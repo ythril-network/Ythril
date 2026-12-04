@@ -45,8 +45,11 @@ const UNIT = 220;
 const RAD = Math.PI / 180;
 /** Half a length: the middle of a card, and the share of a push each of the two cards takes. */
 const HALF = 0.5;
-/** No two centres are nearer than this many card widths, with this much slack so the last push does not land on the limit. */
-const MIN_APART_CARDS = 1.4, MIN_APART_SLACK = 1.06;
+/**
+ * No two centres are nearer than this many card widths, with this much slack so the last push does not land on the limit. Exported: the Data model
+ * scene's kind boxes keep the same distance from every box (`pages/brain/data-model/scene-geometry.ts`), from these and not from a copy.
+ */
+export const MIN_APART_CARDS = 1.4, MIN_APART_SLACK = 1.06;
 /** The power iteration starts from `sin(i * SEED_STEP + axis * SEED_AXIS_STEP + 1)`, a fixed vector, so no run draws a random number. */
 const SEED_STEP = 1.7, SEED_AXIS_STEP = 2.3;
 /**
