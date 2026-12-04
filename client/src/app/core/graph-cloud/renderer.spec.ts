@@ -104,7 +104,8 @@ function cloud(): GraphCloud {
 /** Record i on the x axis, 100 apart, record 0 at the origin. */
 const positionsFor = (n: number, step = 100): Float32Array => Float32Array.from({ length: n * 3 }, (_, k) => (k % 3 === 0 ? (k / 3) * step : 0));
 
-const hex = (h: string): number[] => [1, 3, 5].map((at) => parseInt(h.slice(at, at + 2), 16) / 255);
+/** `#rrggbb` as three channels in [0, 1], read pair by pair. */
+const hex = (h: string): number[] => (h.match(/[0-9a-f]{2}/gi) ?? []).map((pair) => parseInt(pair, 16) / 255);
 
 function made(): { rec: GlRecord; gl: WebGL2RenderingContext; c: GraphCloud; pos: Float32Array } {
   const rec = new GlRecord();
