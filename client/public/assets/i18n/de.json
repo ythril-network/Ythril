@@ -3366,6 +3366,7 @@
   "spaces.schema.history.place.endpoints.from": "Erlaubte Enden: von",
   "spaces.schema.history.place.endpoints.to": "Erlaubte Enden: nach",
   "spaces.schema.history.place.functional": "Höchstens eine Kante pro Quelle",
+  "spaces.schema.history.place.inverseFunctional": "Höchstens eine Kante pro Ziel",
   "spaces.schema.history.place.inverseOf": "Name, wenn vom anderen Ende gelesen",
   "spaces.schema.history.place.symmetric": "Von beiden Enden gleich gelesen",
   "spaces.schema.history.place.transitive": "Folgt einer Kette von Kanten",

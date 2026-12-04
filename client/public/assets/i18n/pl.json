@@ -3366,6 +3366,7 @@
   "spaces.schema.history.place.endpoints.from": "Dozwolone końce: od",
   "spaces.schema.history.place.endpoints.to": "Dozwolone końce: do",
   "spaces.schema.history.place.functional": "Najwyżej jedna krawędź na źródło",
+  "spaces.schema.history.place.inverseFunctional": "Najwyżej jedna krawędź na cel",
   "spaces.schema.history.place.inverseOf": "Nazwa przy odczycie z drugiego końca",
   "spaces.schema.history.place.symmetric": "Czytana tak samo z obu końców",
   "spaces.schema.history.place.transitive": "Podąża za łańcuchem krawędzi",
