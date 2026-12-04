@@ -682,7 +682,6 @@
   "brain.facts.empty.noMatchQuery": "No facts on this page match this search.",
   "brain.facts.empty.title": "No facts",
   "brain.facts.empty.body": "Facts will appear here once written by an MCP client.",
-  "brain.filter.tagPrefix": "tag:",
   "brain.filter.entityPrefix": "entity:",
   "brain.filter.clearTagAriaLabel": "Clear tag filter",
   "brain.filter.clearEntityAriaLabel": "Clear entity filter",
