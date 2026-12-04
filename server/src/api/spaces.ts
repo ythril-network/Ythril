@@ -123,9 +123,9 @@ spacesRouter.patch('/:id/rename', globalRateLimit, requireAdminOrSpaceAdminMfaSc
   // One mapping from a failed rename to its status, shared with the `space_rename` tool (Q-139).
   const r = await renameSpaceAct(oldId, parsed.data);
   if (r.status === 200) { res.json({ space: spaceForWire(r.space) }); return; }
-  if (r.status === 503) {
+  if (r.status === UNAVAILABLE) {
     sendRetryAfter(res, r.retryAfterSeconds);
-    res.status(503).json({ error: r.error, code: r.code, retryable: true });
+    res.status(UNAVAILABLE).json({ error: r.error, code: r.code, retryable: true });
     return;
   }
   res.status(r.status).json(r.code ? { error: r.error, code: r.code } : { error: r.error });
@@ -299,7 +299,7 @@ spacesRouter.post('/', globalRateLimit, requireCreateSpacesMfa, async (req, res)
   }
   if (result.outcome === 'retry') {
     sendRetryAfter(res, result.retryAfterSeconds);
-    res.status(503).json({ error: result.error, code: result.code, retryable: true });
+    res.status(UNAVAILABLE).json({ error: result.error, code: result.code, retryable: true });
     return;
   }
   if (result.outcome === 'failed') {
@@ -533,6 +533,8 @@ spacesRouter.get('/:id/completeness', globalRateLimit, requireSpaceAuthScoped('i
 // ── Granular type schema CRUD ─────────────────────────────────────────────────
 
 const VALID_KNOWLEDGE_TYPES = new Set<string>(KNOWLEDGE_TYPES);
+/** The status of a write that is told to be sent again later (a rename or a convert that must wait). */
+const UNAVAILABLE = 503;
 /**
  * The refusal, built from the vocabulary rather than spelling it out.
  *
