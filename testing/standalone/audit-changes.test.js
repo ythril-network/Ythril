@@ -123,7 +123,8 @@ describe('audit changes — every allowlist is actually reachable', () => {
     // second is worse here, because the field is the token's permissions.
     // `mfa` and `rateLimitPerMinute` are in the route's snapshot on both sides (the exemption and the quota are what the route
     // changes beside the name and the rights), so the allowlist names them: an edit of either was stored as no change at all.
-    assert.deepEqual(AUDIT_CHANGE_FIELDS['token.update'], ['name', 'rights', 'mfa', 'rateLimitPerMinute']);
+    // `expiresAt` joined them when PATCH learned to edit the expiry (Q-122): extending or ending a token's life is an edit an auditor reads.
+    assert.deepEqual(AUDIT_CHANGE_FIELDS['token.update'], ['name', 'rights', 'mfa', 'rateLimitPerMinute', 'expiresAt']);
     // Substring, not a regex: the snapshot spans two lines and a pattern that assumed one was the reason
     // this assertion first failed against code that was actually correct.
     const tokenSrc = read('server/src/api/tokens.ts');
