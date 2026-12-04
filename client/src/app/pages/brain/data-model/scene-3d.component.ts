@@ -10,7 +10,7 @@
  * those numbers as data attributes (screen centre, drawn size, depth, scale, opacity; a line's two ends), which is what the specs read.
  */
 import {
-  ChangeDetectionStrategy, Component, ElementRef, HostListener, computed, inject, input, output, signal, viewChild, type AfterViewInit, type OnDestroy,
+  ChangeDetectionStrategy, Component, ElementRef, HostListener, afterRenderEffect, computed, inject, input, output, signal, viewChild, type AfterViewInit, type OnDestroy,
 } from '@angular/core';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { HALF, lerp3, midpoint, type Vec3 } from './vec3';
@@ -262,6 +262,16 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private preZoom: number | null = null;
   /** The zoom the last Zoom to fit needed (see `zoomFloor`). */
   private fitZoom = ZOOM_MIN;
+
+  /**
+   * A box the camera fades out of sight is hidden outright (see `invisible`), and a browser drops focus from a hidden element to the page's body:
+   * focus that was on it (or on its pencil) goes to the scene, which the keyboard reader can still move the camera from.
+   */
+  private readonly keepFocusInView = afterRenderEffect(() => {
+    this.drawn();
+    const card = (document.activeElement as HTMLElement | null)?.closest?.<HTMLElement>('.card');
+    if (card && this.host.nativeElement.contains(card) && card.style.visibility === 'hidden') this.sceneEl().nativeElement.focus({ preventScroll: true });
+  });
 
   ngAfterViewInit(): void {
     this.measure();
