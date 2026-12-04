@@ -30,15 +30,16 @@ import { describe, it, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
 import { removeInstanceDir } from './_vote-round-instance.mjs';
-import { M1, M2, M3, member, tempInstance, networkOf, boot, databaseTakesCollections } from './_round-open-fixtures.mjs';
+import { M1, M2, M3, SELF, ADMIN, member, tempInstance, networkOf, boot, databaseTakesCollections, route } from './_round-open-fixtures.mjs';
 import { captureWebhooks, networkEnvelope } from './_webhook-capture.mjs';
 
 const dir = tempInstance('ythril-q147-roster-');
 const skip = await mongoSkipReason();
 const NET = { id: 'net-1', label: 'Net net-1' };
+const SOLO = { id: 'net-solo', label: 'Net net-solo' };
 
 describe('roster changes and vote rounds raise their webhooks', { skip }, () => {
-  let dispatcher, store, catalogue, roster, rounds, outcomes, memberActs, loader, rig;
+  let dispatcher, store, catalogue, roster, rounds, outcomes, memberActs, networkActs, introductions, governance, retention, notify, loader, rig;
   before(async () => {
     const mongo = await openTestMongo('q147_roster');
     await databaseTakesCollections(mongo);
@@ -47,6 +48,11 @@ describe('roster changes and vote rounds raise their webhooks', { skip }, () => 
     rounds = await import('../../server/dist/networks/round-local-state.js');
     outcomes = await import('../../server/dist/networks/round-outcomes.js');
     memberActs = await import('../../server/dist/networks/member-acts.js');
+    networkActs = await import('../../server/dist/networks/network-acts.js');
+    introductions = await import('../../server/dist/networks/member-introductions.js');
+    governance = await import('../../server/dist/sync/governance.js');
+    retention = await import('../../server/dist/sync/vote-round-retention.js');
+    notify = await import('../../server/dist/api/notify.js');
     catalogue = await import('../../server/dist/webhooks/event-catalogue.js').catch(() => null);
     roster = await import('../../server/dist/networks/roster.js').catch(err => ({ missing: err }));
   });
@@ -56,7 +62,7 @@ describe('roster changes and vote rounds raise their webhooks', { skip }, () => 
   const row = (id) => { assert.ok(catalogue, 'webhooks/event-catalogue.js is not built'); return catalogue.catalogueRow(id); };
   const need = (name) => { assert.equal(typeof roster[name], 'function', `networks/roster.ts exports no ${name}: ${roster.missing?.message ?? ''}`); return roster[name]; };
   const start = async () => {
-    loader = await boot(dir, { networks: [networkOf('club', [M1, M2])], spaces: ['notes'] });
+    loader = await boot(dir, { networks: [networkOf('club', [M1, M2]), networkOf('club', [], { id: SOLO.id })], spaces: ['notes'] });
     rig = await captureWebhooks({ dispatcher, store });
     return loader.getConfig().networks.find(n => n.id === NET.id);
   };
@@ -134,6 +140,86 @@ describe('roster changes and vote rounds raise their webhooks', { skip }, () => 
     networkEnvelope(assert, body, row('vote.round.concluded'), NET);
     assert.deepEqual([body.entry.roundId, body.entry.type, body.entry.outcome], [r.roundId, 'remove', 'vetoed']);
     assert.match(body.entry.concludedAt, /^\d{4}-\d{2}-\d{2}T/);
+  });
+
+  // ── Q-147 fix round: what a pending join, a prune, a relayed removal and a departure say ───────────────────────────────────────────
+
+  it('the inviter of a join still held by a vote goes onto the roster and no network.member.joined is raised', async () => {
+    const net = await start();
+    need('admitToRoster')(net, member(M3), 'pending', { instanceId: SELF, label: 'self' });
+    assert.ok(net.members.some(m => m.instanceId === M3), 'the inviter was not recorded');
+    await rig.settle('notes');
+    assert.deepEqual(rig.of('network.member.joined'), [], 'a join still held by a vote was announced as joined');
+  });
+
+  it('a round pruned after fifty newer outcomes pushed it out of the log is not announced concluded a second time', async () => {
+    const net = await start();
+    const old = round({ concluded: true, outcome: 'passed', concludedAt: new Date(Date.now() - 7_200_000).toISOString(), deadline: new Date(Date.now() - 3_600_000).toISOString() });
+    outcomes.recordRoundOutcome(net, old, Date.now());
+    net.pendingRounds.push(old);
+    for (let i = 0; i < outcomes.ROUND_OUTCOMES_KEPT + 5; i++) {
+      outcomes.recordRoundOutcome(net, round({ concluded: true, outcome: 'vetoed', concludedAt: new Date().toISOString() }), Date.now());
+    }
+    assert.equal(net.roundOutcomes.some(e => e.roundId === old.roundId), false, 'the premise failed: the old outcome is still in the log');
+    await rig.seen('vote.round.concluded', outcomes.ROUND_OUTCOMES_KEPT + 6);
+    assert.equal(retention.pruneExpiredRounds(net, Date.now()), 1, 'the premise failed: the old round was not pruned');
+    await rig.settle('notes');
+    assert.equal(rig.of('vote.round.concluded').filter(b => b.entry.roundId === old.roundId).length, 1, 'a pruned round was announced concluded twice');
+  });
+
+  it('a removal a club member relays is announced ejected via removal, not via introduction', async () => {
+    const net = await start();
+    const out = introductions.mergePeerRoster(net, SELF, M1, [], [{ instanceId: M2, removedAt: new Date().toISOString() }]);
+    assert.deepEqual(out.removed, [M2], 'the premise failed: the relayed removal was not applied');
+    const [body] = await rig.seen('network.member.ejected');
+    assert.deepEqual([body.entry.member.instanceId, body.entry.via], [M2, 'removal']);
+  });
+
+  it('a departure notice raises left via notice for the member that went', async () => {
+    await start();
+    const res = await route(notify.notifyRouter, 'post', '/', { body: { networkId: NET.id, instanceId: M1, event: 'member_departed' }, authToken: { peerInstanceId: M1 } });
+    assert.equal(res.code, 204, JSON.stringify(res.body));
+    const [body] = await rig.seen('network.member.left');
+    networkEnvelope(assert, body, row('network.member.left'), NET);
+    assert.deepEqual([body.entry.member.instanceId, body.entry.via], [M1, 'notice']);
+  });
+
+  it('an ejection notice raises ejected via notice for this instance, with the network as it was', async () => {
+    await start();
+    const res = await route(notify.notifyRouter, 'post', '/', { body: { networkId: NET.id, instanceId: M1, event: 'member_removed' }, authToken: { peerInstanceId: M1 } });
+    assert.equal(res.code, 204, JSON.stringify(res.body));
+    const [body] = await rig.seen('network.member.ejected');
+    networkEnvelope(assert, body, row('network.member.ejected'), NET);
+    assert.deepEqual([body.entry.member.instanceId, body.entry.via], [SELF, 'notice']);
+  });
+
+  it('this instance leaving a network raises left via self, naming this instance and the network it left', async () => {
+    await start();
+    const res = await networkActs.leaveNetworkAct(ADMIN, SOLO.id);
+    assert.ok(res.status < 300, JSON.stringify(res));
+    const [body] = await rig.seen('network.member.left');
+    networkEnvelope(assert, body, row('network.member.left'), SOLO);
+    assert.deepEqual([body.entry.member.instanceId, body.entry.via], [SELF, 'self']);
+  });
+
+  it('a remove round that passes takes its subject off the roster and raises ejected via round', async () => {
+    const net = await start();
+    net.type = 'closed';
+    const r = round({ votes: [{ instanceId: M1, vote: 'yes', castAt: new Date(Date.now() - 120_000).toISOString() }, { instanceId: SELF, vote: 'yes', castAt: new Date(Date.now() - 120_000).toISOString() }] });
+    net.pendingRounds.push(r);
+    assert.equal(governance.concludeRoundIfReady(net, r, Date.now()), true, 'the premise failed: the round did not pass');
+    assert.deepEqual(net.members.map(m => m.instanceId), [M1]);
+    const [body] = await rig.seen('network.member.ejected');
+    assert.deepEqual([body.entry.member.instanceId, body.entry.via], [M2, 'round']);
+  });
+
+  it('what a peer wrote into a label is cut to 200 characters in the event, the network\'s and the member\'s alike', async () => {
+    const net = await start();
+    net.label = 'N'.repeat(5000);
+    need('admitToRoster')(net, member(M3, { label: 'M'.repeat(5000) }), 'admin');
+    const [body] = await rig.seen('network.member.joined');
+    assert.equal(body.network.label, 'N'.repeat(200), 'the network label was not cut');
+    assert.equal(body.entry.member.label, 'M'.repeat(200), 'the member label was not cut');
   });
 
   it('an emit that throws inside the dispatcher reaches no roster or round caller', async () => {

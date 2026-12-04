@@ -269,3 +269,59 @@ describe('Webhook event catalogue and network events (Q-147)', () => {
     assert.equal('spaceId' in delivery, false, `a network event's delivery row names a space: ${JSON.stringify(delivery.spaceId)}`);
   });
 });
+
+describe('A join still held by a vote is not announced as joined (Q-147)', () => {
+  const BDIR = path.join(__dirname, '..', 'sync', 'configs', 'b', 'token.txt');
+  const onA = [];
+  const onB = [];
+  let tokenA, tokenB, hookB;
+
+  before(async () => {
+    tokenA = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
+    tokenB = fs.readFileSync(BDIR, 'utf8').trim();
+    const h = await post(INSTANCES.b, tokenB, '/api/admin/webhooks', { url: `${SINK}?w=joined`, secret: 'whsec_joined_12345', events: ['network.member.joined'] });
+    assert.equal(h.status, 201, `create the joiner's hook: ${JSON.stringify(h.body)}`);
+    hookB = h.body.id;
+  });
+
+  after(async () => {
+    if (hookB) await del(INSTANCES.b, tokenB, `/api/admin/webhooks/${hookB}`).catch(() => {});
+    for (const id of onA) await del(INSTANCES.a, tokenA, `/api/networks/${id}`).catch(() => {});
+    for (const id of onB) await del(INSTANCES.b, tokenB, `/api/networks/${id}`).catch(() => {});
+  });
+
+  /** A closed network on A, and B joining it by invite. `withVoter` adds a second voter first, so the join opens a round and waits. */
+  async function joinOnB(withVoter) {
+    const n = await post(INSTANCES.a, tokenA, '/api/networks', { label: `q147-join-${withVoter ? 'held' : 'open'}-${RUN}`, type: 'closed', spaces: ['general'], votingDeadlineHours: 1 });
+    assert.equal(n.status, 201, `create the network: ${JSON.stringify(n.body)}`);
+    onA.push(n.body.id);
+    if (withVoter) {
+      const m = await post(INSTANCES.a, tokenA, `/api/networks/${n.body.id}/members`, { instanceId: `q147-voter-${RUN}`, label: 'q147 voter', url: 'https://peer.example.com', token: `ythril_q147_voter_${RUN}` });
+      assert.equal(m.status, 201, `a solo closed network admits its first member at once: ${JSON.stringify(m.body)}`);
+    }
+    const gen = await post(INSTANCES.a, tokenA, '/api/invite/generate', { networkId: n.body.id });
+    assert.equal(gen.status, 201, `generate the invite: ${JSON.stringify(gen.body)}`);
+    const joined = await post(INSTANCES.b, tokenB, '/api/networks/join-remote', {
+      handshakeId: gen.body.handshakeId, inviteUrl: 'http://ythril-a:3200/api/invite/apply',
+      rsaPublicKeyPem: gen.body.rsaPublicKeyPem, networkId: n.body.id, myUrl: 'http://ythril-b:3200',
+    });
+    assert.equal(joined.status, 200, `join-remote: ${JSON.stringify(joined.body)}`);
+    onB.push(n.body.id);
+    return { networkId: n.body.id, status: joined.body.status };
+  }
+
+  const joinedDeliveries = async () => (await get(INSTANCES.b, tokenB, `/api/admin/webhooks/${hookB}/deliveries`)).body.deliveries?.filter(d => d.event === 'network.member.joined') ?? [];
+
+  it('a join answered vote_pending sends no network.member.joined, and one answered joined sends one', async () => {
+    const held = await joinOnB(true);
+    assert.equal(held.status, 'vote_pending', `the premise failed: the join was answered ${held.status}`);
+    const open = await joinOnB(false);
+    assert.equal(open.status, 'joined', `the premise failed: the control join was answered ${open.status}`);
+    await waitFor(async () => (await joinedDeliveries()).some(d => d.networkId === open.networkId), 20_000, 500,
+      'the join that was admitted raised no network.member.joined: the event path is silent, so an absence below proves nothing');
+    await elapse(500, 'absence window: after the admitted join was recorded, the held join\'s event, queued before it, may not appear');
+    const ids = (await joinedDeliveries()).map(d => d.networkId);
+    assert.deepEqual(ids.filter(id => id === held.networkId), [], 'a join still held by a vote was announced as joined');
+    assert.deepEqual(ids.filter(id => id === open.networkId).length, 1, 'the admitted join was announced other than once');
+  });
+});
