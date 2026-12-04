@@ -38,6 +38,7 @@ import { MAX_LINKS_PER_KIND } from '../../util/request-bounds.js';
 import type { DesiredLinks } from '../links.js';
 import type { PlanKind } from './types.js';
 import { IdentityHeld, walkIdentity, identityOfAsked, type IdentityAsk } from './identity-checks.js';
+import { turnedRound } from './edge-declared-form.js';
 import type { SchemaViolation } from '../../spaces/schema-violation-codes.js';
 
 /** Any record the store holds, as the read returned it (never-returned fields projected away). */
@@ -138,6 +139,18 @@ function countHeld(held: SubjectEdges, deletedBy: ReadonlyMap<string, Set<string
   const own = edgeIdFor(edge.from, edge.to, edge.label, edge.fromKind, edge.toKind);
   const again = new Set(sameBody.map(e => edgeIdFor(e.from, e.to, e.label, e.fromKind, e.toKind)));
   return others - [...deleted].filter(identity => identity !== own && !again.has(identity)).length;
+}
+
+/**
+ * A count asked of the read set that its load was never asked for: the edge's label gained a rule (`functional`, `inverseFunctional`) after the want
+ * was built from the schema, so the plan, judging by the schema as it now stands, asks for what was not read. A stale read, not a bug of the caller:
+ * the planner's loop answers it as it answers a lost race (`WriteConflict`, 409). `edge` is the edge whose count was asked.
+ */
+export class ReadSetMiss extends Error {
+  constructor(message: string, readonly edge: Triplet) {
+    super(message);
+    this.name = 'ReadSetMiss';
+  }
 }
 
 export class ReadSet {
@@ -471,7 +484,7 @@ export class ReadSet {
   otherEdgesFromSubject(edge: Triplet, sameBody: readonly Triplet[] = []): number {
     // A subject minted by this batch has no stored edges; only this batch's own can count.
     if (!this.loadedSubjects.has(functionalSubjectKey(edge.from, edge.label)) && !this.mintedIds.has(edge.from)) {
-      throw new Error(`read set: functional subject ${edge.from} -${edge.label}-> was never loaded`);
+      throw new ReadSetMiss(`read set: functional subject ${edge.from} -${edge.label}-> was never loaded`, edge);
     }
     /*
      * `sameBody`: the edges of the one write that already passed, which no read set has noted — a refusal records
@@ -488,7 +501,7 @@ export class ReadSet {
    */
   otherEdgesToObject(edge: Triplet, sameBody: readonly Triplet[] = []): number {
     if (!this.loadedObjects.has(inverseFunctionalObjectKey(edge.to, edge.label)) && !this.mintedIds.has(edge.to)) {
-      throw new Error(`read set: inverse-functional object -${edge.label}-> ${edge.to} was never loaded`);
+      throw new ReadSetMiss(`read set: inverse-functional object -${edge.label}-> ${edge.to} was never loaded`, edge);
     }
     return countHeld(this.objectEdges, this.deletedAtObject, mirroredEdge(edge), sameBody.map(mirroredEdge));
   }
@@ -605,9 +618,7 @@ export class ReadSet {
    */
   private declaredForm(e: EdgeDoc): EdgeDoc {
     const label = this.declaredOfInverse.get(e.label);
-    if (label === undefined) return e;
-    const { fromKind, toKind, ...rest } = e;
-    return { ...rest, from: e.to, to: e.from, label, ...(toKind ? { fromKind: toKind } : {}), ...(fromKind ? { toKind: fromKind } : {}) } as EdgeDoc;
+    return label === undefined ? e : turnedRound(e, label);
   }
 
   private existenceOf(kind: RefKind): Map<string, boolean> {

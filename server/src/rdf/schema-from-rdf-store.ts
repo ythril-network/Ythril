@@ -238,15 +238,27 @@ export class Ledger {
 
   /** A taken entry that a mode will not apply is named instead, once per statement. */
   keepAsStored(where: Place, field: string, message: string): number {
+    return this.retire(where, field, 'kept-as-stored', message);
+  }
+
+  /** The taken entries that set `field` of `where`, named not taken instead (`why`): the one move from taken to named. */
+  retire(where: Place, field: string, why: NotTakenWhy, message: string): number {
     let moved = 0;
     for (let n = this.takenHeld.length - 1; n >= 0; n--) {
       const { entry, ids } = this.takenHeld[n]!;
       if (entry.field !== field || entry.where.kind !== where.kind || entry.where.type !== where.type || entry.where.prop !== where.prop) continue;
       this.takenHeld.splice(n, 1);
-      this.namedHeld.push({ entry: { subject: entry.subject, constraint: entry.constraint, object: entry.object, why: 'kept-as-stored', message, where: entry.where }, ids });
+      this.namedHeld.push({ entry: { subject: entry.subject, constraint: entry.constraint, object: entry.object, why, message, where: entry.where }, ids });
       moved++;
     }
     return moved;
+  }
+
+  /** The taken entries that set `field` of `where` set `to` instead: a statement read as another field that holds exactly what it says. */
+  reread(where: Place, field: string, to: string): void {
+    for (const { entry } of this.takenHeld) {
+      if (entry.field === field && entry.where.kind === where.kind && entry.where.type === where.type && entry.where.prop === where.prop) entry.field = to;
+    }
   }
 
   entries(): { taken: TakenEntry[]; notTaken: NotTakenEntry[]; counts: { statements: number; taken: number; notTaken: number; outside: number } } {

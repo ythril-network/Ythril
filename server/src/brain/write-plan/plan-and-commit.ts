@@ -15,7 +15,7 @@
  * rest of a batch written — is one rule, so `planAndCommit` is the one place that decides when a lost race
  * becomes a conflict.
  */
-import { ReadSet, type ReadWant } from './read-set.js';
+import { ReadSet, ReadSetMiss, tripletKey, type ReadWant } from './read-set.js';
 import { commitPlans } from './commit.js';
 import { healStaleMarkers } from './heal-stale-marker.js';
 import { GUARD_FIELDS } from '../guard-names-its-edge.js';
@@ -70,7 +70,12 @@ export async function planAndCommit<R extends { plan: WritePlan }>(
   for (let attempt = 1; ; attempt++) {
     const view = new ReadSet(spaceId);
     await timePhase('read', () => view.load(want));
-    const planned = await timePhase('decide', () => planOne(view));
+    const planned = await timePhase('decide', () => planOne(view)).catch((err: unknown) => {
+      // A schema save landed between the want (what to read) and the plan (what to judge): the plan asked for a count the want did not. The
+      // write is the stale read's own answer, a 409 that says retry, not a 500; asked again, its want is the new schema's.
+      if (err instanceof ReadSetMiss) throw new WriteConflict('edge', tripletKey(err.edge));
+      throw err;
+    });
     const [outcome] = await commitPlans(spaceId, [planned.plan]);
     if (outcome!.ok || !outcome!.stale) return { planned, outcome: outcome! };
     const guards = guardsOf(planned.plan);
