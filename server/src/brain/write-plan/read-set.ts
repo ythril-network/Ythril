@@ -584,9 +584,10 @@ export class ReadSet {
       // Q-774: a planned identity edge joins (or separates) classes for every later identity edge of the batch.
       this.identityHeld.plan(e);
     }
-    // Q-774: a record this batch writes is a class member of the type it will have, for every later identity edge of the batch (a refused item
-    // writes nothing, so it notes nothing).
-    if (kind === 'entity') this.identityHeld.noteType(doc._id, typeof doc['type'] === 'string' ? doc['type'] : null);
+    // Q-774: a STORED record this batch re-types is a class member of the type it will have, for every later identity edge of the batch (a refused
+    // item writes nothing, so it notes nothing). A record the batch mints is no member of a stored class and is not held here: the import keeps
+    // this set for a whole file, and an entry per minted record is heap its memory charge does not name.
+    if (kind === 'entity' && !inserted) this.identityHeld.noteType(doc._id, typeof doc['type'] === 'string' ? doc['type'] : null);
     if (kind === 'entity' && inserted) {
       const k = nameTypeKey(String(doc['name']), String(doc['type']));
       if (this.nameTypeCounts.has(k)) this.nameTypeCounts.set(k, this.nameTypeCounts.get(k)! + 1);
