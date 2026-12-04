@@ -191,6 +191,21 @@ describe('a space that leaves config leaves no token naming it', { skip }, () =>
     assert.equal(ok.status, 201, `a mint naming carried spaces (one the built-in general) was refused: ${JSON.stringify(ok.body)}`);
   });
 
+  it('S2: a space administrator minting outside its scope gets the same refusal for a carried and an uncarried id, so the answer does not say which ids exist', async () => {
+    const { plaintext } = await tokens.createToken({ name: 'keep-admin', rights: rights(['keep'], ['keep']) });
+    const asKeepAdmin = async (ids) => {
+      const r = await fetch(`${server.url}/api/tokens`, {
+        method: 'POST', headers: { Authorization: `Bearer ${plaintext}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: `probe-${ids.join('-')}`, rights: rights(ids, []) }),
+      });
+      return r.status;
+    };
+    const carried = await asKeepAdmin(['rx']);
+    const uncarried = await asKeepAdmin(['nowhere']);
+    assert.equal(carried, 403, `a mint outside the space administrator's scope naming a carried id was answered ${carried}`);
+    assert.equal(uncarried, carried, `a carried id answers ${carried} and an uncarried one ${uncarried}: the status tells a space administrator which ids exist`);
+  });
+
   it('S2: the boot keeps every id this instance carries: the built-in general on a damaged config, a network space, the local side of a spaceMap', async () => {
     const { stripDanglingTokenSpaces } = await walk();
     const config = {
