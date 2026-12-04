@@ -15,6 +15,9 @@ import { OverviewTabComponent } from './overview-tab.component';
 import { ConfirmDialogService } from '../../core/confirm-dialog.service';
 import { elementHolding, truncationAround, declaredNearest } from '../../testing/declared-style';
 import type { Space, SpaceStats , SpaceActivity } from '../../core/api.types';
+import EN_WORDS from '../../../../public/assets/i18n/en.json';
+import DE_WORDS from '../../../../public/assets/i18n/de.json';
+import PL_WORDS from '../../../../public/assets/i18n/pl.json';
 
 const STATS: SpaceStats = { spaceId: 'general', facts: 5, entities: 12, edges: 30, chrono: 3, files: 7 };
 function space(over: Partial<Space> = {}): Space {
@@ -302,21 +305,19 @@ describe('OverviewTabComponent', () => {
     });
   });
 
-  it('ONE card spans the full width — the diagram — and nothing else does', () => {
-    // Uniform card sizing is CSS (jsdom computes no layout, so heights are verified by the E2E
-    // geometry check, not here). What IS pinnable is the structure that layout relies on.
-    //
-    // It was two: the statistics summary and the diagram. The summary is gone and usage became a normal
-    // cell (owner, 2026-08-08), so the diagram is the only thing wide enough to earn the full row. The
-    // COUNT is asserted, not just the diagram's presence — a second span-all card creeping back is what
-    // makes the grid look accidental, and naming only the survivor would not catch it.
+  it('holds no data model: the diagram, its heading and its hint moved to the Data model tab (D-96, C1), and no card spans the full width', () => {
+    // The diagram was the only card wide enough to earn the full row; it has its own Brain tab now, so no
+    // span-all card is left, and the words that only it used are gone from every language.
     const { fixture } = setup({ stats: STATS });
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
-    const spanning = [...el.querySelectorAll('.panel.span-all')];
-    expect(spanning.length).toBe(1);
-    expect(spanning[0]!.querySelector('h3')?.textContent ?? '').toContain('brain.overview.er.title');
-    expect(el.querySelectorAll('.panel').length).toBeGreaterThan(1); // other panels are normal cells
+    expect(el.querySelector('app-er-model-panel'), 'the diagram is still on the Overview').toBeNull();
+    expect(el.querySelectorAll('.panel.span-all').length).toBe(0);
+    expect(el.textContent ?? '').not.toContain('brain.overview.er.');
+    expect(el.querySelectorAll('.panel').length).toBeGreaterThan(1);
+    for (const words of [EN_WORDS, DE_WORDS, PL_WORDS]) {
+      expect(Object.keys(words).filter((k) => k === 'brain.overview.er.title' || k === 'brain.overview.er.hint')).toEqual([]);
+    }
   });
 
   it('Token-access panel is admin-only: hidden when null, lists tokens with level badges when provided', () => {

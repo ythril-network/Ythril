@@ -140,8 +140,11 @@ function mount(over: Setup = {}) {
   fixture.detectChanges();
   fixture.detectChanges();
   const el = fixture.nativeElement as HTMLElement;
-  const pen = (type: string): SVGGElement | null =>
-    Array.from(el.querySelectorAll<SVGGElement>('g.card')).find(g => g.querySelector('.box-name')?.textContent?.trim() === type)?.querySelector('g.pen') ?? null;
+  // The pencil sits on each type's box in the Data model tab (D-96 moved the data model out of the Overview); it opens that tab first.
+  const pen = (type: string): HTMLButtonElement | null => {
+    if (fixture.componentInstance.activeTab() !== 'data-model') { fixture.componentInstance.activeTab.set('data-model'); fixture.detectChanges(); fixture.detectChanges(); }
+    return el.querySelector<HTMLElement>(`app-data-model-tab .card[data-type="${type}"]`)?.querySelector<HTMLButtonElement>('button.pen') ?? null;
+  };
   const reviewCount = (): HTMLElement | null => el.querySelector<HTMLElement>('[data-testid="review-unconverted-open"]');
   return { fixture, c: fixture.componentInstance, el, listUnconverted, dismissOne, dismissShown, pen, reviewCount };
 }
@@ -161,8 +164,8 @@ describe('the Overview pencil on a type of the data model', () => {
     expect(nameOf('person')).toContain('person');
     expect(nameOf('ghost')).toContain('ghost');
     expect(nameOf('person')).not.toBe(nameOf('ghost'));
-    expect(nameOf('person'), 'a declared type is edited').toBe(`${EN['brain.overview.er.editSchema']} person`);
-    expect(nameOf('ghost'), 'an undeclared type is declared').toBe(`${EN['brain.overview.er.declareSchema']} ghost`);
+    expect(nameOf('person'), 'a declared type is edited').toBe(`${EN['brain.dataModel.editSchema']} person`);
+    expect(nameOf('ghost'), 'an undeclared type is declared').toBe(`${EN['brain.dataModel.declareSchema']} ghost`);
   });
 
   it('clicking it opens the settings pop-up on the Schema tab with that type selected (it was dead)', () => {
