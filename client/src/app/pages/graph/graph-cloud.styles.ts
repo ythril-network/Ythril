@@ -19,6 +19,7 @@ export const GRAPH_CLOUD_STYLES = `
     padding: 8px 0;
   }
   .cloud-counts { color: var(--text-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .cloud-note { color: var(--text-muted); font-size: 12px; }
   .cloud-depth-label { color: var(--text-muted); font-size: 12px; }
   .cloud-depth { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
   .cloud-depth button {

@@ -14,8 +14,13 @@
  * A pick also opens the record panel (Q-1077) beside the stage, its header from the cloud; the panel's close clears the pick the same way.
  *
  * What it prevents:
- * - A blank canvas. A slow read says it is waiting and why (`GraphLoadWatch`), gives up after `WAIT_GIVE_UP_MS` with Retry; a refused or
- *   malformed answer is an error with Retry; no WebGL2 is a state message, the counts still shown.
+ * - A blank canvas. A slow read says it is waiting and why (`GraphLoadWatch`), gives up after `WAIT_GIVE_UP_MS` with Retry, and the wait goes on
+ *   until the first frame is drawn or an error shows, so a slow store or a slow first layout step is no blank stage; a refused or malformed
+ *   answer is an error with Retry; no WebGL2, a lost WebGL context and an empty space are state messages, the counts still shown; a focus
+ *   record that is not in the cloud, or whose id two member spaces of a view hold, is said beside the counts and is not guessed.
+ * - A camera undone by the tab: any key, drag, wheel or pinch that moves it stops a streamed layout step from fitting it back. Only the primary
+ *   button picks; two pointers pinch; the hover goes when the pointer leaves; the picked and the hovered dot take the accent; Whole cloud flies
+ *   back to the whole cloud after a deselect.
  * - A frame drawn after the tab is gone: destroy cancels the pending frame, and a frame that still fires returns before it draws or asks again.
  * - A layout kept for a scope the reader lost: a refused read (403, 404) asks `GraphCloudLayouts.forget`, which aborts this scope's running
  *   layout and then deletes its stored one; sign-out clears them all (`AuthService.logout`).
@@ -57,6 +62,9 @@ const KEY_ORBIT = 0.06;
 const KEY_ZOOM = 0.85;
 /** The pointer button that pans (the secondary one), as Shift with the primary does. */
 const PAN_BUTTON = 2;
+/** Only the primary button picks and clears a pick; the secondary one pans, and two pointers down are a pinch. */
+const PRIMARY_BUTTON = 0;
+const PINCH_POINTERS = 2;
 /** The answers that say the reader may not read the scope, or that it is gone: its stored layout goes. */
 const FORBIDDEN = 403;
 const NOT_FOUND = 404;
@@ -88,16 +96,18 @@ interface Pulling { from: number; to: number; start: number; }
           }
         </div>
       }
-      <button type="button" class="btn btn-secondary btn-sm cloud-pull" [attr.aria-pressed]="pulled()" [attr.title]="'graph.cloud.pullHint' | transloco"
-        (click)="togglePull()">{{ 'graph.cloud.pull' | transloco }}</button>
+      <button type="button" class="btn btn-secondary btn-sm cloud-pull" [attr.aria-pressed]="pulled()" (click)="togglePull()">{{ 'graph.cloud.pull' | transloco }}</button>
+      @if (drawn()) { <button type="button" class="btn btn-secondary btn-sm cloud-whole" (click)="whole()">{{ 'graph.cloud.whole' | transloco }}</button> }
+      @if (focusNote(); as note) { <span class="cloud-note" role="status">{{ note | transloco }}</span> }
       <app-help-toggle label="graph.cloud.help.label">
         <p>{{ 'graph.cloud.help.whole' | transloco }}</p>
         <p>{{ 'graph.cloud.help.orbit' | transloco }}</p>
+        <p>{{ 'graph.cloud.pullHint' | transloco }}</p>
       </app-help-toggle>
     </div>
     <div class="cloud-main">
     <div class="cloud-stage" #stage>
-      <canvas #canvas class="cloud-canvas" tabindex="0" role="img"
+      <canvas #canvas class="cloud-canvas" tabindex="0" role="application"
         [attr.aria-label]="'graph.cloud.canvasLabel' | transloco: { counts: counts() ? countsText(counts()!.records, counts()!.edges) : '' }"
         [style.visibility]="drawn() ? 'visible' : 'hidden'"></canvas>
       <div #labels class="cloud-labels" aria-hidden="true"></div>
@@ -119,6 +129,10 @@ interface Pulling { from: number; to: number; start: number; }
         </div>
       } @else if (noWebGl()) {
         <div class="cloud-state cloud-nowebgl" role="status">{{ 'graph.cloud.noWebGl' | transloco }}</div>
+      } @else if (contextLost()) {
+        <div class="cloud-state"><app-error-state [message]="'graph.cloud.contextLost' | transloco" (retry)="load()" /></div>
+      } @else if (emptyCloud()) {
+        <div class="cloud-state cloud-empty" role="status">{{ 'graph.cloud.empty' | transloco }}</div>
       }
     </div>
     @if (picked(); as p) { <app-graph-record-panel class="cloud-panel" [record]="p" (closed)="deselect()" /> }
@@ -147,6 +161,11 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   protected readonly counts = signal<{ records: number; edges: number } | null>(null);
   protected readonly loadError = signal<string | null>(null);
   protected readonly noWebGl = signal(false);
+  /** The browser took the WebGL context away after it was drawing; the space holds no record at all. */
+  protected readonly contextLost = signal(false);
+  protected readonly emptyCloud = signal(false);
+  /** Said beside the counts: the focus record is not in the cloud, or its id is held by two member spaces of the view. */
+  protected readonly focusNote = signal<'graph.cloud.focusMissing' | 'graph.cloud.focusAmbiguous' | null>(null);
   protected readonly drawn = signal(false);
   protected readonly selected = signal(-1);
   protected readonly depth = signal(MIN_DEPTH);
@@ -168,7 +187,10 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   private hover = -1;
   private dirty = false;
   private moved = false;
-  private press: Press | null = null;
+  /** The pointers held down, by id: one orbits or pans, two pinch. `pinch` is the gap between the two last seen; `pinched` is set until all are lifted. */
+  private readonly presses = new Map<number, Press>();
+  private pinch = 0;
+  private pinched = false;
   private pendingFocus: string | null = null;
   private viewReady = false;
   private destroyed = false;
@@ -189,6 +211,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   @Input() set focusEntityId(v: string | undefined) {
     if (!v) return;
     this.pendingFocus = v;
+    this.focusNote.set(null);
     if (this.renderer) this.applyFocus();
   }
 
@@ -226,12 +249,16 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     this.stopLoad();
     this.loadError.set(null);
     this.noWebGl.set(false);
+    this.contextLost.set(false);
+    this.emptyCloud.set(false);
+    this.focusNote.set(null);
     this.counts.set(null);
     this.loadWatch.begin(space);
     const run = this.layouts.begin(space);
     this.run = run;
+    // the wait goes on past the read: it ends at the first frame drawn, or at whatever ends the load without one (`layOut`, `show`)
     this.read = this.http.get<unknown>(cloudUrl(space)).pipe(timeout(WAIT_GIVE_UP_MS)).subscribe({
-      next: (body) => { this.loadWatch.end(); void this.layOut(body, run); },
+      next: (body) => { void this.layOut(body, run); },
       error: (e: unknown) => { this.loadWatch.end(); this.readFailed(space, run, e); },
     });
   }
@@ -259,11 +286,18 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     let cloud: GraphCloud;
     try { cloud = parseGraphCloud(body); } catch (e) {
       this.layouts.end(run);
+      this.loadWatch.end();
       this.loadError.set(e instanceof Error ? e.message : String(e));
       return;
     }
     this.cloud = cloud;
     this.counts.set({ records: cloud.ids.length, edges: cloud.src.length });
+    if (cloud.ids.length === 0) {
+      this.layouts.end(run);
+      this.loadWatch.end();
+      this.emptyCloud.set(true);
+      return;
+    }
     const store = await this.layouts.store().catch(() => undefined);
     try {
       const laid = await layoutCloud(cloud, { store, run: this.runner, signal: run.signal, onPositions: (p) => { if (run === this.run) this.show(p, false); } });
@@ -272,6 +306,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
       if (!run.signal.aborted && run === this.run) this.loadError.set(e instanceof Error ? e.message : String(e));
     } finally {
       this.layouts.end(run);
+      if (run === this.run) this.loadWatch.end();
     }
   }
 
@@ -281,17 +316,19 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     if (!cloud || this.destroyed) return;
     this.base = positions;
     if (!this.renderer) {
-      if (this.noWebGl()) return;
+      if (this.noWebGl() || this.contextLost()) return;
       try {
-        this.renderer = createCloudRenderer(this.canvas().nativeElement, cloud, positions);
+        this.renderer = createCloudRenderer(this.canvas().nativeElement, cloud, positions, () => this.lostContext());
       } catch (e) {
         if (!(e instanceof WebGl2UnavailableError)) throw e;
         this.noWebGl.set(true);
+        this.loadWatch.end();
         return;
       }
       this.alpha = narrowedAlpha(cloud, null);
       this.resize();
       this.drawn.set(true);
+      this.loadWatch.end();
     } else {
       this.renderer.setPositions(this.pull ? pulledPositions(positions, this.pull, this.pullT) : positions);
     }
@@ -304,11 +341,28 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     const id = this.pendingFocus, cloud = this.cloud;
     if (!id || !cloud || !this.renderer) return;
     this.pendingFocus = null;
-    const i = cloud.ids.indexOf(id);
-    if (i >= 0) this.select(i);
+    // an id held by two member spaces of a view cannot be told apart from the id alone: neither is picked, and the tab says so
+    const held = cloud.ids.flatMap((recordId, k) => (recordId === id ? [k] : []));
+    if (held.length === 1) this.select(held[0]);
+    else this.focusNote.set(held.length === 0 ? 'graph.cloud.focusMissing' : 'graph.cloud.focusAmbiguous');
+  }
+
+  /** The browser took the WebGL context: what was drawn is gone, and the tab says so with Retry. */
+  private lostContext(): void {
+    this.renderer?.destroy();
+    this.renderer = null;
+    this.contextLost.set(true);
+    this.drawn.set(false);
+  }
+
+  /** Back to the whole cloud: the pick cleared (and Pull forward undone with it), the camera flown to frame everything. */
+  protected whole(): void {
+    this.deselect();
+    if (this.base) this.flyToFit(this.base, null);
   }
 
   private select(i: number): void {
+    this.focusNote.set(null);
     this.selected.set(i);
     if (this.cloud) this.picked.set(panelRecordOf(this.cloud, i));
     this.narrow();
@@ -330,6 +384,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     this.hood = sel >= 0 ? neighbourhood(cloud, sel, this.depth()) : null;
     this.alpha = narrowedAlpha(cloud, this.hood);
     r.setAlpha(this.alpha.dots, this.alpha.edges);
+    r.setEmphasis(sel, this.hover);
     if (this.hood && this.pulled()) {
       this.pull = pullForwardLayout(cloud, base, this.hood);
       this.startPull(1);
@@ -429,6 +484,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     this.renderer = null;
     this.cloud = null; this.base = null; this.hood = null; this.alpha = null; this.pull = null; this.pullT = 0;
     this.pulling = null; this.flight = null; this.hover = -1; this.moved = false;
+    this.presses.clear(); this.pinch = 0; this.pinched = false;
     this.drawn.set(false);
     this.selected.set(-1);
     this.picked.set(null);
@@ -446,7 +502,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     on('pointerdown', (e) => this.onDown(e));
     on('pointermove', (e) => this.onMove(e));
     on('pointerup', (e) => this.onUp(e));
-    on('pointercancel', () => { this.press = null; });
+    on('pointercancel', (e) => this.lift(e));
+    on('pointerleave', () => this.setHover(-1));
     on('wheel', (e) => { e.preventDefault(); this.flight = null; this.moved = true; this.camera = zoom(this.camera, Math.exp(e.deltaY * ZOOM_PER_WHEEL)); this.dirty = true; }, { passive: false });
     on('keydown', (e) => this.onKey(e));
     if (typeof ResizeObserver === 'function') {
@@ -460,23 +517,57 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     return [e.clientX - box.left, e.clientY - box.top];
   }
 
+  /** The pointer's id; an event without one (a mouse in a test) is pointer 0. */
+  private pointerOf(e: PointerEvent): number {
+    return (e as { pointerId?: number }).pointerId ?? 0;
+  }
+
+  /** The gap between the two pointers held down. */
+  private spread(): number {
+    const [a, b] = [...this.presses.values()];
+    return Math.hypot(a.lastX - b.lastX, a.lastY - b.lastY);
+  }
+
+  /** A pointer is up or cancelled; the last one lifted ends a pinch. */
+  private lift(e: PointerEvent): void {
+    this.presses.delete(this.pointerOf(e));
+    this.pinch = 0;
+    if (this.presses.size === 0) this.pinched = false;
+  }
+
+  private setHover(i: number): void {
+    if (i === this.hover) return;
+    this.hover = i;
+    this.renderer?.setEmphasis(this.selected(), i);
+    this.dirty = true;
+  }
+
   private onDown(e: PointerEvent): void {
     const [x, y] = this.local(e);
-    this.press = { x, y, lastX: x, lastY: y, pans: e.button === PAN_BUTTON || e.shiftKey };
-    const id = (e as { pointerId?: number }).pointerId;
-    if (id !== undefined) this.canvas().nativeElement.setPointerCapture?.(id);
+    const id = this.pointerOf(e);
+    this.presses.set(id, { x, y, lastX: x, lastY: y, pans: e.button === PAN_BUTTON || e.shiftKey });
+    if (this.presses.size === PINCH_POINTERS) { this.pinched = true; this.pinch = this.spread(); }
+    this.canvas().nativeElement.setPointerCapture?.(id);
   }
 
   private onMove(e: PointerEvent): void {
     const [x, y] = this.local(e);
-    const p = this.press;
+    const p = this.presses.get(this.pointerOf(e));
     if (!p) {
-      const over = this.renderer ? this.renderer.pick(this.camera, x, y) : -1;
-      if (over !== this.hover) { this.hover = over; this.dirty = true; }
+      this.setHover(this.renderer ? this.renderer.pick(this.camera, x, y) : -1);
       return;
     }
     const dx = x - p.lastX, dy = y - p.lastY;
     p.lastX = x; p.lastY = y;
+    if (this.presses.size === PINCH_POINTERS) {
+      const gap = this.spread();
+      this.flight = null;
+      this.moved = true;
+      if (this.pinch > 0 && gap > 0) this.camera = zoom(this.camera, this.pinch / gap);
+      this.pinch = gap;
+      this.dirty = true;
+      return;
+    }
     if (Math.hypot(x - p.x, y - p.y) < CLICK_SLOP_PX) return;
     this.flight = null;
     this.moved = true;
@@ -485,9 +576,11 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   }
 
   private onUp(e: PointerEvent): void {
-    const p = this.press;
-    this.press = null;
-    if (!p) return;
+    const p = this.presses.get(this.pointerOf(e));
+    const pinching = this.pinched;
+    this.lift(e);
+    // the lifting of a pinch, and a press of any button but the primary one, is no click: it neither picks nor clears a pick
+    if (!p || pinching || e.button !== PRIMARY_BUTTON) return;
     const [x, y] = this.local(e);
     if (Math.hypot(x - p.x, y - p.y) >= CLICK_SLOP_PX || !this.renderer) return;
     const i = this.renderer.pick(this.camera, x, y);
@@ -497,14 +590,16 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   }
 
   private onKey(e: KeyboardEvent): void {
+    // a key that moves the camera marks it moved, so a streamed layout step does not fit it back (as a drag or the wheel do)
+    const move = (to: (c: OrbitCamera) => OrbitCamera) => (): void => { this.moved = true; this.camera = to(this.camera); };
     const keys: Record<string, () => void> = {
-      ArrowLeft: () => { this.camera = orbit(this.camera, -KEY_ORBIT, 0); },
-      ArrowRight: () => { this.camera = orbit(this.camera, KEY_ORBIT, 0); },
-      ArrowUp: () => { this.camera = orbit(this.camera, 0, -KEY_ORBIT); },
-      ArrowDown: () => { this.camera = orbit(this.camera, 0, KEY_ORBIT); },
-      '+': () => { this.camera = zoom(this.camera, KEY_ZOOM); },
-      '=': () => { this.camera = zoom(this.camera, KEY_ZOOM); },
-      '-': () => { this.camera = zoom(this.camera, 1 / KEY_ZOOM); },
+      ArrowLeft: move((c) => orbit(c, -KEY_ORBIT, 0)),
+      ArrowRight: move((c) => orbit(c, KEY_ORBIT, 0)),
+      ArrowUp: move((c) => orbit(c, 0, -KEY_ORBIT)),
+      ArrowDown: move((c) => orbit(c, 0, KEY_ORBIT)),
+      '+': move((c) => zoom(c, KEY_ZOOM)),
+      '=': move((c) => zoom(c, KEY_ZOOM)),
+      '-': move((c) => zoom(c, 1 / KEY_ZOOM)),
       '0': () => { if (this.base) this.flyToFit(this.base, this.hood?.members ?? null); },
       Escape: () => this.deselect(),
       Enter: () => { if (this.hover >= 0) this.select(this.hover); },
