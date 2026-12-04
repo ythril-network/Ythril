@@ -49,9 +49,18 @@ const NON_COLLECTION_TABS = ['overview', 'query', 'graph', 'data-model', 'review
 export const VIEW_TAB_FACES: readonly { key: BrainTab; label: string; icon: string }[] = [
   { key: 'query', label: 'brain.tab.query', icon: 'magnifying-glass' },
   { key: 'graph', label: 'brain.tab.graph', icon: 'graph' },
-  // `stack`: the space's schema, record types and their relationships (the icon the Overview's data model panel wore); `graph` is the Graph tab's.
-  { key: 'data-model', label: 'brain.tab.dataModel', icon: 'stack' },
+  // `package`: a box, as the record types are drawn. Not `stack` (the Entities tab's) and not `graph` (the Graph tab's): two tabs wearing one icon read as one.
+  { key: 'data-model', label: 'brain.tab.dataModel', icon: 'package' },
 ];
+
+/**
+ * The tabs that read one space and have nothing to read on a personal view: Review (its duplicate pairs are decided by writes a view never makes)
+ * and Data model (the model is a space's schema and records; a view has no space to read it from, so the pane would be blank).
+ */
+const SPACE_ONLY_TABS: readonly string[] = ['review', 'data-model'];
+
+/** Whether a tab is offered, and may be opened by `?tab=`, on the open space or personal view: a view hides the space-only tabs. */
+export const tabOpensOn = (tab: string, isView: boolean): boolean => !(isView && SPACE_ONLY_TABS.includes(tab));
 
 /**
  * Every Brain tab, at runtime.
