@@ -3,6 +3,7 @@ import { HttpClient } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { readStored, removeStored, writeStored } from './guarded-storage';
+import { GraphCloudLayouts } from './graph-cloud-layouts.service';
 
 const TOKEN_KEY = 'ythril_token';
 const OIDC_ISSUER_KEY = 'oidc_issuer_url';
@@ -51,6 +52,7 @@ export interface AuthState {
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   private http = inject(HttpClient);
+  private readonly graphLayouts = inject(GraphCloudLayouts);
 
   // Every storage access in this file goes through guarded-storage: with site data blocked the raw getter threw (the app never
   // started, and a token sign-in failed). Blocked storage reads as no stored session, and a sign-in is kept in memory for the tab.
@@ -121,6 +123,8 @@ export class AuthService {
     this._token.set(null);
     // Reset the enforcement cache so that a re-login is evaluated fresh.
     this._oidcEnforcementPromise = null;
+    // The Graph tab's stored layouts go with the session (Q-1075): running layouts aborted first, then the store emptied.
+    this.graphLayouts.clear().catch(() => undefined);
   }
 
   /**

@@ -75,7 +75,7 @@ import { canWriteAnywhere } from '../../core/token-capability';
 import { lookupForNode, lookupForEdge } from './graph-record-lookup';
 
 @Component({
-  selector: 'app-graph-view',
+  selector: 'app-graph-cytoscape-view',
   standalone: true,
   // OnPush (P5, final slice): the highest-value target — a cytoscape canvas whose 9 event handlers
   // fire OUTSIDE Angular. Audited safe: the four handlers that touch Angular state

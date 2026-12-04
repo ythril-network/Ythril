@@ -33,7 +33,7 @@ import { brainSchemaLinks } from './brain-schema-links';
 import { BrainApi } from '../../core/brain-api.service';
 import { UnsavedEdits, holdUnsavedEdits } from '../../core/unsaved-edits';
 import { AdminApi } from '../../core/admin-api.service';
-import { GraphComponent } from '../graph/graph.component';
+import { GraphCloudComponent } from '../graph/graph-cloud.component';
 import { FileManagerComponent } from '../files/file-manager.component';
 import { PhIconComponent } from '../../shared/ph-icon.component';
 import { ErrorStateComponent } from '../../shared/error-state.component';
@@ -63,7 +63,7 @@ interface SpaceView {
   // or happens in a template event handler, both of which mark the view dirty. That coupling is
   // load-bearing and pinned by the specs (the drawer's own version lives in the drawer component).
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [PluralPipe, ViewsMigrationBannerComponent, UnknownSpaceNoticeComponent, MyViewsComponent, ViewOverviewComponent, ViewReadsFromComponent, CommonModule, FormsModule, GraphComponent, FileManagerComponent, PhIconComponent, RecordDrawerComponent, QueryTabComponent, FactsTabComponent, EntitiesTabComponent, EdgesTabComponent, ChronoTabComponent, OverviewTabComponent, DataModelTabComponent, ReviewTabComponent, ErrorStateComponent, TranslocoPipe, SpaceSettingsPopupComponent],
+  imports: [PluralPipe, ViewsMigrationBannerComponent, UnknownSpaceNoticeComponent, MyViewsComponent, ViewOverviewComponent, ViewReadsFromComponent, CommonModule, FormsModule, GraphCloudComponent, FileManagerComponent, PhIconComponent, RecordDrawerComponent, QueryTabComponent, FactsTabComponent, EntitiesTabComponent, EdgesTabComponent, ChronoTabComponent, OverviewTabComponent, DataModelTabComponent, ReviewTabComponent, ErrorStateComponent, TranslocoPipe, SpaceSettingsPopupComponent],
   providers: [BrainStore, EntityRefPicker, RecordDrawerState, RecordListState, OverviewDataService, SpacesStore, SpaceSettingsState],
   styles: [`
     .space-tabs {
