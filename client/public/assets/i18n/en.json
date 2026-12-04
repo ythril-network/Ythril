@@ -2810,7 +2810,7 @@
   "brain.dataModel.loadFailed": "Could not load the data model",
   "brain.dataModel.resetView": "Reset view",
   "brain.dataModel.zoomToFit": "Zoom to fit",
-  "brain.dataModel.cameraHelp": "Drag to turn the view as far as you like; right-drag or Shift-drag to pan; the wheel flies in and out, Ctrl and the wheel zoom. Keys: [ and ] turn, Page Up and Page Down tilt, Shift and the arrows turn and tilt, Home goes back to the first view. Click a box or a line to bring its neighbours forward; Escape or a click on empty space leaves it.",
+  "brain.dataModel.cameraHelp": "Drag to turn the view as far as you like; right-drag or Shift-drag to pan; the wheel flies in and out, Ctrl and the wheel zoom. Keys: [ and ] turn, Page Up and Page Down tilt, Shift and the arrows turn and tilt, Home goes back to the first view. Click a box or a line to bring its neighbours forward; Escape or a click beside the boxes leaves it.",
   "brain.dataModel.kind.facts": "Memories",
   "brain.dataModel.linkedRecords": "Records linking here",
   "brain.dataModel.noProps": "no properties declared",
