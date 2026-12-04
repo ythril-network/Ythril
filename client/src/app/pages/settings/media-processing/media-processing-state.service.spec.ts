@@ -38,6 +38,7 @@ import { HttpClient } from '@angular/common/http';
 import { getTranslocoModule } from '../../../testing/transloco-testing';
 import { MediaProcessingStateService } from './media-processing-state.service';
 import { ConfirmDialogService } from '../../../core/confirm-dialog.service';
+import { DecisionModelCardComponent } from './decision-model-card.component';
 
 /** The shape GET /api/admin/media-config returns, with keys masked as the server masks them. */
 function cfgFixture(over: Record<string, unknown> = {}) {
@@ -1070,5 +1071,73 @@ describe('MediaProcessingStateService — conversations are consented on their o
     await c.setAssistConversations(true);
     assist.baseUrl = 'https://elsewhere.example/v1';
     expect(c.assistConversationsConsented()).toBe(false);
+  });
+});
+
+/**
+ * The decision card's Test connection and Verify (Q-62), RENDERED.
+ *
+ * The decision model is external by default and needs a key; without these two buttons the first sign of a wrong
+ * key was a failed conversation ingest. Verify sends a real (synthetic) request, so it is enabled only once the host
+ * is acknowledged for the SAVED endpoint — and a disabled button cannot take focus, so the reason is visible text the
+ * button names by `aria-describedby`, never a title only a mouse can read.
+ */
+describe('DecisionModelCardComponent — Test connection and Verify', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+  const decisionCfg = (over: Record<string, unknown> = {}) => cfgFixture({
+    decisionModel: { baseUrl: 'https://api.typesafe.ai', model: 'jev-latest', locked: false, inUse: false, ...over },
+  });
+  const render = (cfg: Record<string, unknown>) => {
+    const { c, post } = make(cfg);
+    const fixture = TestBed.createComponent(DecisionModelCardComponent);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const button = (key: string) =>
+      [...el.querySelectorAll('button')].find(b => (b.textContent ?? '').includes(key)) as HTMLButtonElement | undefined;
+    return { c, post, fixture, el, button };
+  };
+
+  it('renders Test connection and Verify in the card', () => {
+    const { button } = render(decisionCfg({ acknowledgedHost: 'api.typesafe.ai', inUse: true }));
+    expect(button('mediaProcessing.action.test'), 'the decision card has a Test connection button').toBeTruthy();
+    expect(button('mediaProcessing.verify.action'), 'the decision card has a Verify button').toBeTruthy();
+  });
+
+  it('Test connection is enabled before the host is acknowledged, and asks the decision target', () => {
+    const { button, post } = render(decisionCfg());
+    const test = button('mediaProcessing.action.test');
+    expect(test, 'the decision card has a Test connection button').toBeTruthy();
+    expect(test!.disabled).toBe(false);
+    test!.click();
+    expect(post).toHaveBeenCalledWith('/api/admin/media-config/test-connection', { target: 'decision' });
+  });
+
+  it('Verify is disabled until the host is acknowledged, with its reason visible and tied by aria-describedby', () => {
+    const { button, el } = render(decisionCfg());
+    const verify = button('mediaProcessing.verify.action');
+    expect(verify, 'the decision card has a Verify button').toBeTruthy();
+    expect(verify!.disabled, 'Verify sends a request: never before the host is acknowledged').toBe(true);
+    const describedBy = verify!.getAttribute('aria-describedby');
+    expect(describedBy, 'a disabled button names its reason').toBeTruthy();
+    const reason = el.querySelector(`#${describedBy}`);
+    expect(reason?.textContent).toContain('mediaProcessing.decision.verifyNeedsAck');
+  });
+
+  it('Verify is enabled once the host is acknowledged for the saved endpoint, and asks the decision target', () => {
+    const { button, post } = render(decisionCfg({ acknowledgedHost: 'api.typesafe.ai', inUse: true }));
+    const verify = button('mediaProcessing.verify.action');
+    expect(verify, 'the decision card has a Verify button').toBeTruthy();
+    expect(verify!.disabled).toBe(false);
+    verify!.click();
+    expect(post).toHaveBeenCalledWith('/api/admin/media-config/verify', { target: 'decision' });
+  });
+
+  it('an edited, unsaved endpoint disables Verify again: the server would verify the saved one', () => {
+    const { button, c, fixture } = render(decisionCfg({ acknowledgedHost: 'api.typesafe.ai', inUse: true }));
+    c.decision.model = 'jev-other';
+    fixture.detectChanges();
+    const verify = button('mediaProcessing.verify.action');
+    expect(verify, 'the decision card has a Verify button').toBeTruthy();
+    expect(verify!.disabled).toBe(true);
   });
 });
