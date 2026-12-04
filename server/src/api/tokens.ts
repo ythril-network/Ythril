@@ -1,13 +1,17 @@
 ﻿import { Router } from 'express';
 import type { Request, Response } from 'express';
-import { refusalOfParse } from '../util/log.js';
+import { refusalOfParse, peerText } from '../util/log.js';
+import type { TokenRecord } from '../config/types.js';
 import { requireAuth, requireAdminOrSpaceAdmin, requireAdminOrSpaceAdminMfa, isInstanceAdmin } from '../auth/middleware.js';
 import { authRateLimit, globalRateLimit, callerKeyOf } from '../rate-limit/middleware.js';
 import { rateLimitRefusalResponse } from '../rate-limit/per-token.js';
 import { createToken, initialRightsOf, listTokens, revokeToken, regenerateToken, renameToken, setTokenRights, setTokenMfa, setTokenRateLimit, setTokenExpiry } from '../auth/tokens.js';
 import { isMfaEnabled } from '../auth/totp.js';
 import { mfaCodeHolds } from './mfa-code-door.js';
-import { specialPurposeApproverRefusal } from '../auth/peer-bound.js';
+import { peerBoundTo, specialPurposeApproverRefusal } from '../auth/peer-bound.js';
+import { withLastUseAddressFor } from '../auth/last-use-address-view.js';
+import { uncarriedSpaceIdsNamedBy } from '../config/carried-space-ids.js';
+import { getConfig } from '../config/loader.js';
 import { z } from 'zod';
 import { SPACE_AREAS, RUNGS, RUNG_IMPLICATIONS, DERIVED_RUNGS } from '../config/rights-shape.js';
 import { ROUTE_RIGHTS, NOT_AREA_SCOPED } from '../auth/space-rights.js';
@@ -296,12 +300,27 @@ export const CreateTokenBody = z.object({
  */
 function exemptionNeedsLiveCode(req: Request, res: Response, mfa: string | undefined): boolean {
   if (mfa !== 'exempt' || !isMfaEnabled()) return true;
+  // The PATCH handler asks it too when an edit changes the expiry of a token that stays exempt: an exemption is not extended without the second factor.
   const required = {
     error: 'MFA_REQUIRED',
     message: 'Granting an MFA exemption requires a current TOTP code, even from a token that is itself exempt',
   };
   // The same door `enforceMfa` stands at (lock, then code, then the attempt counter); this one answers a refused code with the same body as a missing one.
   return mfaCodeHolds(req, res, callerKeyOf(req), { missing: required, invalid: required });
+}
+
+/**
+ * The refusal for a rights matrix that names a space this instance does not carry, or `undefined` when every id is carried (Q-121).
+ *
+ * A token naming an id nothing carries is a grant for whoever creates a space under it later, and the boot step would strip the id at
+ * the next start. "Carries" is `carriedSpaceIds`, the same set that step keeps, so the two cannot disagree. Asked by create and by edit
+ * before a live code is spent. `rights` is whatever the body parsed to, `undefined` for an edit that sends none.
+ */
+function unknownSpacesRefusal(rights: TokenRights | undefined): string | undefined {
+  const unknown = uncarriedSpaceIdsNamedBy(rights as TokenRecord['rights'], getConfig());
+  if (unknown.length === 0) return undefined;
+  return `rights name ${unknown.length === 1 ? 'a space' : 'spaces'} this instance does not carry: ${unknown.slice(0, 10).map(id => peerText(id)).join(', ')}. `
+    + 'Name only spaces that exist (GET /api/spaces).';
 }
 
 // GET /api/tokens — list tokens (hashes excluded) — admin only
@@ -321,7 +340,7 @@ tokensRouter.get('/', requireAdminOrSpaceAdmin, (req, res) => {
   // matrix and nothing else. A space-admin floor keeps seeing instance-admin and peer-bound rows it may not manage: the canary
   // operator's daily token inventory reads them, and seeing a row is not managing it.
   const callerAuthority = tokenAuthorityFor(req.authToken);
-  const all = listTokens().map(withReadOnlyAlias);
+  const all = listTokens().map(t => withLastUseAddressFor(req.authToken as Parameters<typeof withLastUseAddressFor>[0], withReadOnlyAlias(t)));
   const visible = callerAuthority
     ? all.filter(t => {
       if (t.schemaLibrary) return true;
@@ -391,6 +410,12 @@ tokensRouter.post('/', authRateLimit, requireAdminOrSpaceAdminMfa, async (req, r
   // check below judges that default. They judged only a `rights` the body carried, so leaving the field out skipped the
   // cap and the scope check, and a space administrator minted a write floor on every space (Q-593).
   const effective = rights ?? initialRightsOf(schemaLibrary ? { spaces: [], readOnly: true, schemaLibrary: true } : {});
+
+  const unknownSpaces = unknownSpacesRefusal(effective as TokenRights);
+  if (unknownSpaces) {
+    res.status(400).json({ error: unknownSpaces });
+    return;
+  }
 
   // A token may never mint above itself. Enforced HERE and not only in the UI: the grid is one API call away
   // from being bypassed, and the API is exactly where a token would be used to widen itself.
@@ -706,7 +731,7 @@ tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
   const expiryChanged = expiresAt !== undefined && !sameInstant(expiresAt, previous.expiresAt ?? null);
   // A peer-bound token's expiry is its network's: the handshake mints it with one and `adoptPeerToken` lifts it once the handshake
   // completes, and a pending or adopted peer token edited by hand would outlive or cut short the membership it serves.
-  if (expiryChanged && previous.peerInstanceId) {
+  if (expiryChanged && peerBoundTo(previous)) {
     res.status(PEER_EXPIRY_REFUSED_STATUS).json({
       error: 'Cannot change `expiresAt` of a token bound to a network peer: its network handshake sets that expiry. '
         + 'Revoke the token, or remove the peer from the network, to end it.',
@@ -738,7 +763,16 @@ tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
   // exempt, so without this one exemption could grant another — and editing yourself is a shorter route to
   // that than minting a replacement. Checked before anything is written, so a refused exemption leaves the
   // token exactly as it was rather than renamed-but-not-exempted.
-  if (!exemptionNeedsLiveCode(req, res, mfa)) return;
+  const unknownSpaces = unknownSpacesRefusal(rights as TokenRights | undefined);
+  if (unknownSpaces) {
+    res.status(400).json({ error: unknownSpaces });
+    return;
+  }
+
+  // A new expiry on a token that stays exempt is the exemption's own life being changed: an exempt token that could do it alone would
+  // keep its exemption for ever without the second factor (S1, Q-122). A token this edit makes non-exempt asks nothing.
+  const staysExempt = (mfa ?? previous.mfa) === 'exempt';
+  if (!exemptionNeedsLiveCode(req, res, expiryChanged && staysExempt ? 'exempt' : mfa)) return;
 
   if (rights) {
     // A token may never GRANT above itself, edit or mint. Same rule, same function — a second
@@ -817,7 +851,7 @@ tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
   }
 
   const updated = listTokens().find(t => t.id === id);
-  res.json({ token: updated ? withReadOnlyAlias(updated) : updated });
+  res.json({ token: updated ? withLastUseAddressFor(req.authToken as Parameters<typeof withLastUseAddressFor>[0], withReadOnlyAlias(updated)) : updated });
 });
 
 // POST /api/tokens/:id/regenerate — rotate a token's secret — admin + MFA
