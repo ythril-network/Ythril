@@ -31,7 +31,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import type * as N3 from 'n3';
 import type { SpaceMeta } from '@ythril-network/schema';
-import { ReadSet } from '../brain/write-plan/read-set.js';
+import { ReadSet, ReadSetMiss, tripletKey as edgeIdOfTriplet } from '../brain/write-plan/read-set.js';
 import { trustedPlan, type PlanTrust } from '../brain/write-plan/trust.js';
 import { planEntity, entityWant, type EntityInput } from '../brain/write-plan/plan-entity.js';
 import { planFact, factWant, type FactInput } from '../brain/write-plan/plan-fact.js';
@@ -384,7 +384,15 @@ export async function planChangeSet(
     if (op.op === 'insert' && op.kind !== 'edge') seeds.set(op.id, { kind: op.kind, ...(op.kind === 'entity' ? { type: typeof op.fields.type === 'string' ? op.fields.type : null } : {}) });
   }
   await seedImported(view, writes, seeds);
-  const dry = await dryPlan(items.map(i => i.item), view);
+  let dry: Awaited<ReturnType<typeof dryPlan>>;
+  try {
+    dry = await dryPlan(items.map(i => i.item), view);
+  } catch (err) {
+    // A schema save landed between the plan's read and its judgement (an identity edge or a count the want never named): a stale read, the lost
+    // race every door answers as a conflict (`ReadSetMiss`), never a 500. The Update runs again, and its want is the new schema's.
+    if (err instanceof ReadSetMiss) return { kind: 'stale', record: { kind: 'edge', id: edgeIdOfTriplet(err.edge) } };
+    throw err;
+  }
   for (const r of dry.refusals) {
     const i = items[r.index]!;
     refusals.push({ kind: i.kind, id: i.id, subject: i.address, reason: r.reason, ...(r.code ? { code: r.code } : {}), ...(r.violation ? { violation: r.violation } : {}) });

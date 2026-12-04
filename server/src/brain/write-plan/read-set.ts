@@ -584,6 +584,9 @@ export class ReadSet {
       // Q-774: a planned identity edge joins (or separates) classes for every later identity edge of the batch.
       this.identityHeld.plan(e);
     }
+    // Q-774: a record this batch writes is a class member of the type it will have, for every later identity edge of the batch (a refused item
+    // writes nothing, so it notes nothing).
+    if (kind === 'entity') this.identityHeld.noteType(doc._id, typeof doc['type'] === 'string' ? doc['type'] : null);
     if (kind === 'entity' && inserted) {
       const k = nameTypeKey(String(doc['name']), String(doc['type']));
       if (this.nameTypeCounts.has(k)) this.nameTypeCounts.set(k, this.nameTypeCounts.get(k)! + 1);
