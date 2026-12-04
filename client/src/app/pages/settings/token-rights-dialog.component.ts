@@ -117,13 +117,13 @@ function utcDateOf(iso: string): string {
         <div class="field" style="margin-bottom:14px;">
           <label for="tokenExpiry">{{ 'tokens.edit.expires' | transloco }}</label>
           <input id="tokenExpiry" type="date" class="styled-input" [(ngModel)]="draftExpiry" name="expiry"
-                 [min]="minExpiry" [disabled]="draftNever" />
+                 [min]="minExpiry" [disabled]="draftNever" aria-describedby="tokenExpiryHint" />
           <label style="display:flex;align-items:center;gap:8px;margin-top:6px;">
             <input id="tokenExpiryNever" type="checkbox" [checked]="draftNever"
                    (change)="setNever($any($event.target).checked)" />
             <span>{{ 'tokens.edit.expiresNever' | transloco }}</span>
           </label>
-          <div class="hint">{{ 'tokens.edit.expiresHint' | transloco }}</div>
+          <div class="hint" id="tokenExpiryHint">{{ 'tokens.edit.expiresHint' | transloco }}</div>
         </div>
 
         <label style="display:block;margin-bottom:6px;">{{ 'tokens.create.permission' | transloco }}</label>
