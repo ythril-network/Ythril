@@ -96,6 +96,24 @@ describe('RDF names card, off', () => {
   });
 });
 
+describe('RDF names card after a refused switch-off (drive DR1)', () => {
+  it('reads the stored state again: the switch checked and the pill On, not the refused draft', async () => {
+    const { fixture, q, state } = await setup({ space: ON });
+    const sw = q('rdf-switch') as HTMLInputElement;
+    sw.checked = false;
+    sw.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(q('rdf-pill')?.textContent).toContain(en['rdf.card.pill.off']);
+    state.rdfForm = { enabled: true, base: BASE, vocab: '' };
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(q('rdf-pill')?.textContent).toContain(en['rdf.card.pill.on']);
+    expect((q('rdf-switch') as HTMLInputElement).checked).toBe(true);
+  });
+});
+
 describe('RDF names card, on (a space in no network)', () => {
   it('shows the held base with what it means, the derived vocabulary, the pill On and "Change base…" with its consequence', async () => {
     const { q, el } = await setup({ space: ON });

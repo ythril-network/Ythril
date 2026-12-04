@@ -112,6 +112,16 @@ describe('the switch-off refusal is an expected answer: worded from its causes, 
     expect((f.nativeElement as HTMLElement).querySelector('[data-testid="relations-dropped"]')).toBeNull();
   });
 
+  it('puts the RDF switch back to the stored state, since the server kept RDF on (drive DR1)', () => {
+    const { f, state } = mount(refusal);
+    state.schTypeSchemas = { entity: { Cat: emptyTypeSchemaState({ subTypeOf: ['Animal'] }), Animal: emptyTypeSchemaState() } } as never;
+    state.rdfStored = { enabled: true, base: 'https://rdf.example.org/ld/' } as never;
+    state.rdfForm = { enabled: false, base: 'https://rdf.example.org/ld/', vocab: '' };
+    f.componentInstance.saveSettings();
+    f.detectChanges();
+    expect(state.rdfForm.enabled, 'the switch reads the stored state after the refusal').toBe(true);
+  });
+
   it('is gone on the next Save, and a refusal that is an error still shows as one', () => {
     const { f, state } = switchOffSave();
     state.settingsAdvice.set('');
