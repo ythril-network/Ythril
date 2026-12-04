@@ -19,7 +19,7 @@ export {
 } from './validate.js';
 export {
   labelReadings, typeDeclarationIssues, labelDeclarationIssues, declarationPlace,
-  typeRelationIssues, typeClosure, relationPlace, withoutContradictoryRelations, RELATION_KINDS, effectiveTypeSchemas, inheritedFromOf,
+  typeRelationIssues, typeClosure, relationPlace, withoutContradictoryRelations, RELATION_KINDS, effectiveTypeSchemas, inheritedFromOf, alsoPatternsOf,
   type LabelReadings, type LabelReading, type LabelDeclarationIssue, type LabelDeclarationReason,
   type TypeRelationIssue, type TypeRelationReason, type TypeClosure,
 } from './schema-closure.js';

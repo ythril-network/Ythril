@@ -508,7 +508,7 @@ spacesRouter.get('/:id/meta', globalRateLimit, requireSpaceAuthScoped('id'), asy
   // stored form alone. The one answer, for both doors, is `spaceMetaAnswer` (`Q-95`).
   const q = req.query['resolve'];
   const resolveRefs = q === undefined ? META_RESOLVE_DEFAULT : (q === '1' || q === 'true');
-  res.json(await spaceMetaAnswer({ spaceId: id, space, memberIds: readSpacesOfRequest(req, id), resolveRefs }));
+  res.json(await spaceMetaAnswer({ spaceId: id, space, memberIds: readSpacesOfRequest(req, id), resolveRefs, rights: (req.authToken as { rights?: TokenRights } | undefined)?.rights }));
 });
 
 // GET /api/spaces/:id/completeness — how much of what this space declared it would hold, it holds.

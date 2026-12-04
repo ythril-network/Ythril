@@ -20,6 +20,13 @@
  * definition beside a `$ref` back to the reference. `resolve: false` returns the stored form alone, on both doors.
  */
 import type { SpaceConfig } from '../config/types.js';
+import type { TokenRights } from '../config/rights-shape.js';
+import type { RdfBaseConflict } from '@ythril-network/schema';
+import { getConfig } from '../config/loader.js';
+import { visibleNetworks } from '../auth/network-rights.js';
+import { ownSwitchOf } from '../sync/replicated-meta.js';
+import { arrivingSwitchRefusal } from './rdf-settle.js';
+import { fixedEdgesHeldOf } from './rdf-layer-switch.js';
 import { reindexStateFor } from '../brain/reindex.js';
 import { unknownWriteFieldsToReport } from './spaces.js';
 import { withLibraryDefinitions } from './library-ref-expansion.js';
@@ -80,6 +87,34 @@ export async function spaceStatsAnswer(spaceId: string, memberIds: readonly stri
   };
 }
 
+/**
+ * The base or RDF switch a network offers `spaceId` that this instance did not take (`NetworkConfig.rdfBaseConflicts`), as `GET /api/networks`
+ * answers it (`{ held, offered }`, a switch offer carrying `enabled`), and to the callers who may read the network (`networks: read` on every
+ * space it carries). Each switch offer says why it was not taken (`refusedBecause`, from the causes the save's refusal names), or says
+ * nothing when nothing blocks it any longer: it applies when the layer is read again, or when its owner writes the switch (slice 1 review H2:
+ * a peer's choice this instance cannot apply is something its user decides, never something kept out of sight).
+ */
+export function rdfBaseConflictOfAnswer(spaceId: string, rights: TokenRights | null | undefined): Record<string, unknown> | undefined {
+  const cfg = getConfig();
+  const space = cfg.spaces.find(s => s.id === spaceId);
+  const visible = visibleNetworks({ rights: rights ?? undefined }, cfg.networks.filter(n => n.spaces.includes(spaceId) && n.rdfBaseConflicts?.[spaceId] !== undefined));
+  if (visible.length === 0) return undefined;
+  const switchState = ownSwitchOf(space?.meta ?? {}, { fixedEdgesHeld: fixedEdgesHeldOf(spaceId) });
+  let held: RdfBaseConflict['held'] | undefined;
+  const offered: Record<string, unknown>[] = [];
+  for (const net of visible) {
+    const c = net.rdfBaseConflicts![spaceId]!;
+    const members = new Set(net.members.map(m => m.instanceId));
+    held ??= c.held;
+    for (const o of c.offered) {
+      if (o.memberId !== undefined && !members.has(o.memberId)) continue;
+      const because = o.enabled === undefined ? undefined : arrivingSwitchRefusal(space?.meta?.rdf?.enabled === true, o.enabled, switchState());
+      offered.push({ ...o, ...(because !== undefined ? { refusedBecause: because } : {}) });
+    }
+  }
+  return held !== undefined && offered.length > 0 ? { held, offered } : undefined;
+}
+
 /** What `resolve` is when the caller does not say — the same on both doors: library types carry their definition. */
 export const META_RESOLVE_DEFAULT = true;
 
@@ -95,8 +130,11 @@ export async function spaceMetaAnswer(input: {
   space?: SpaceConfig;
   memberIds: string[];
   resolveRefs: boolean;
+  /** The caller's rights: who may be told of a network's offer ({@link rdfBaseConflictOfAnswer}); none, nobody. */
+  rights?: TokenRights | null | undefined;
 }): Promise<Record<string, unknown>> {
   const { spaceId, space, memberIds, resolveRefs } = input;
+  const rdfBaseConflict = rdfBaseConflictOfAnswer(spaceId, input.rights);
   const rawMeta = space?.meta ?? {};
   const meta = resolveRefs ? withLibraryDefinitions(rawMeta) : rawMeta;
   // History is served by its own endpoint, never inline.
@@ -130,6 +168,8 @@ export async function spaceMetaAnswer(input: {
     // Q-734: the fingerprint of this space's variation (its effective schema), the one its records are stamped with while they conform. Derived,
     // so server-owned on the meta door (`SERVER_OWNED_META_FIELDS`): a GET-then-PATCH strips it rather than refuses it.
     schemaFingerprint: schemaFingerprintOf(space),
+    // Derived and server-owned (`SERVER_OWNED_META_FIELDS`): what a network offers that this instance did not take, for the callers who may read it.
+    ...(rdfBaseConflict ? { rdfBaseConflict } : {}),
     /*
      * WHAT THE SPACE ACTUALLY HOLDS, beside what it declares, in the declared schema's own format so a type the
      * space really holds can be promoted into it. Per member on a proxy, never merged: two types sharing a name

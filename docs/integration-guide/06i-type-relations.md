@@ -31,12 +31,16 @@ the dry run, a library group apply) refuses `422`, naming both types, a relation
 - the type itself, a target the space lacks, or a target of another kind (removing a type that another type's relation names is refused the
   same way, by the type DELETE as by `schema_update` with `typeSchemasMode: "replace"`);
 - `disjointWith` an equivalent, an ancestor or a descendant, or a type that shares a subtype with it;
-- a property a subtype declares with another `type`, `pattern` or `carries` than an ancestor or equivalent, or with `enum` values the
-  ancestor's lacks; two parents that disagree on a property are refused the same way.
+- a property a subtype declares with another `type` or `carries` than an ancestor or equivalent, or with `enum` values the ancestor's
+  lacks; any two parents that disagree on a property are refused the same way (every pair is compared), and so are enums that share
+  no value across all of them. A `pattern` is never a conflict: a value must match the pattern of the type and of each ancestor.
 
 A relation list is a set: it is stored in code-unit order whatever order it was sent in, so a schema exported as RDF and imported reads back
 as the one stored. A network layer that asks RDF off at a space that declares relations or stores `sameAs`/`differentFrom` edges, or on at
 one with its own `sameAs`, is not applied: RDF stays as it was, and the ask is kept as a conflict beside the network until the space can take it.
+The conflict is shown: `GET /api/spaces/:id/meta` and `space_meta` answer it as `rdfBaseConflict` (`{ held, offered }` as `GET /api/networks`
+gives it, a switch offer carrying `enabled` and `refusedBecause`) to a caller who may read the network. Writing the switch (`rdf.enabled`)
+accepts it: refused with the same causes while they hold, applied when they no longer do.
 
 The three fields are refused on an edge type (an edge label's hierarchy is not declared this way) and while RDF is off. A rule of a type
 with a parent or an equivalent may read a property it inherits, and the rules that apply to it count its ancestors' and equivalents'
@@ -48,7 +52,7 @@ A record is judged by its type's **effective** definition: its own, and every an
 
 | Field | In the effective definition |
 |---|---|
-| `propertySchemas` | every property of every one of them; `required` if any requires it, `enum` the values all allow, the tighter `minimum` and `maximum`; `type`, `pattern`, `default`, `mergeFn`, `iri`, `carries` from the nearest that declares them |
+| `propertySchemas` | every property of every one of them; `required` if any requires it, `enum` the values all allow, the tighter `minimum` and `maximum`, every `pattern` (a value must match each); `type`, `default`, `mergeFn`, `iri`, `carries` from the nearest that declares them; never a property's `description` or `renamedFrom` |
 | `rules` | its own, and each ancestor's or equivalent's under `<Type>.<rule>` (a row's `field` is `rules.Animal.has-legs`) |
 | `namingPattern` | its own, else the nearest ancestor's |
 | `retention`, `whenDuePasses`, `suppressEmbeddings`, `description`, `iri`, `renamedFrom` | its own only: how a type is kept and shown, not what its records must be |
