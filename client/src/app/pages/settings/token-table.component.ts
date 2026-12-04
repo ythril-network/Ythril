@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, input, model, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { PhIconComponent } from '../../shared/ph-icon.component';
@@ -12,7 +12,6 @@ import { TimestampComponent } from '../../shared/timestamp.component';
 import { isExpired, isExpiringSoon } from './token-table';
 import type { TokenSortField, SortDir } from './token-table';
 import type { TokenRecord } from '../../core/api.types';
-import { holdUnsavedEdits } from '../../core/unsaved-edits';
 
 /**
  * The Tokens list table — headers, sorting, the two search boxes, and the rows.
@@ -78,11 +77,16 @@ import { holdUnsavedEdits } from '../../core/unsaved-edits';
     .dot-active { background: var(--success); }
     .dot-expired { background: var(--error); }
 
-    /* A token with no rights matrix. Muted and small: it is an absence, not a level — the pen beside it is
-       the thing to act on. Before 3.0.1 this row showed nothing at all and no pen, so a rightless token could
-       be seen and not fixed. */
+    /* A token with no rights matrix. Muted and small: it is an absence, not a level — the row opens the editor
+       that sets one. Before 3.0.1 this row showed nothing at all, so a rightless token could be seen and not fixed. */
     .no-rights { margin-left: 8px; font-size: 11px; color: var(--text-muted); font-style: italic;
                  vertical-align: middle; }
+
+    /* The row opens the token editor (Q-120), so it reads as clickable: a pointer, a hover tint, and a focus ring a
+       keyboard user can see. The ring sits inside the row, so the table wrapper's overflow cannot clip it. */
+    .token-row { cursor: pointer; }
+    .token-row:hover > td { background: var(--bg-hover); }
+    .token-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   `],
   template: `
     <div class="table-wrapper" hscrollTop>
@@ -121,27 +125,19 @@ import { holdUnsavedEdits } from '../../core/unsaved-edits';
         </thead>
         <tbody>
           @for (t of rows(); track t.id) {
-            <tr>
+            <!-- The row is the one way into the token editor (Q-120): a click anywhere on it, or Enter or Space on it once
+                 focused. Space is held from scrolling the page. Rotate and revoke below stop their click and their keys,
+                 so pressing one runs only that action. -->
+            <tr class="token-row" tabindex="0" role="button"
+                [attr.aria-label]="'tokens.action.openEditorOf' | transloco: { name: t.name }"
+                (click)="open.emit(t)" (keydown.enter)="open.emit(t)"
+                (keydown.space)="$event.preventDefault(); open.emit(t)">
               <td style="font-weight:500;">
-                @if (editingId() === t.id) {
-                  <span style="display:inline-flex;align-items:center;gap:6px;">
-                    <input type="text" [(ngModel)]="editLabelValue" maxlength="200" style="width:190px;"
-                      [attr.aria-label]="'tokens.action.editLabelAriaLabel' | transloco: { name: t.name }"
-                      (keydown.enter)="editLabelSave.emit(t)" (keydown.escape)="editLabelCancel.emit()" />
-                    <button class="icon-btn" [attr.title]="'common.save' | transloco" [attr.aria-label]="'tokens.action.saveLabelOf' | transloco: { name: t.name }"
-                      (click)="editLabelSave.emit(t)" [disabled]="!editLabelValue().trim()"><ph-icon name="check" [size]="14"/></button>
-                    <button class="icon-btn" [attr.title]="'common.cancel' | transloco" [attr.aria-label]="'tokens.action.cancelLabelOf' | transloco: { name: t.name }"
-                      (click)="editLabelCancel.emit()"><ph-icon name="x" [size]="14"/></button>
-                  </span>
-                } @else {
-                  <span class="token-status-dot" [class.dot-active]="!expired(t)" [class.dot-expired]="expired(t)"></span>
-                  {{ t.name }}
-                  <button class="icon-btn" style="margin-left:4px;" [attr.title]="'tokens.action.editLabelTitle' | transloco"
-                    [attr.aria-label]="'tokens.action.editLabelAriaLabel' | transloco: { name: t.name }" (click)="editLabelStart.emit(t)"><ph-icon name="pencil-simple" [size]="13"/></button>
-                  @if (t.id === selfTokenId()) { <span style="margin-left:6px;font-size:0.75rem;color:var(--text-muted);">{{ 'tokens.table.currentSession' | transloco }}</span> }
-                  @if (t.peerInstanceId) { <span class="badge badge-gray" style="margin-left:6px;" [attr.title]="'tokens.badge.peerTitle' | transloco">{{ 'tokens.badge.peer' | transloco }}</span> }
-                  @if (t.approvedByTokenId) { <span class="badge badge-gray" style="margin-left:6px;" [attr.title]="t.approvedByTokenId">{{ 'tokens.badge.approvedBy' | transloco: { id: t.approvedByTokenId.slice(0, 8) } }}</span> }
-                }
+                <span class="token-status-dot" [class.dot-active]="!expired(t)" [class.dot-expired]="expired(t)"></span>
+                {{ t.name }}
+                @if (t.id === selfTokenId()) { <span style="margin-left:6px;font-size:0.75rem;color:var(--text-muted);">{{ 'tokens.table.currentSession' | transloco }}</span> }
+                @if (t.peerInstanceId) { <span class="badge badge-gray" style="margin-left:6px;" [attr.title]="'tokens.badge.peerTitle' | transloco">{{ 'tokens.badge.peer' | transloco }}</span> }
+                @if (t.approvedByTokenId) { <span class="badge badge-gray" style="margin-left:6px;" [attr.title]="t.approvedByTokenId">{{ 'tokens.badge.approvedBy' | transloco: { id: t.approvedByTokenId.slice(0, 8) } }}</span> }
               </td>
               <td>
                 @if (t.rights) {
@@ -149,12 +145,6 @@ import { holdUnsavedEdits } from '../../core/unsaved-edits';
                 } @else {
                   <span class="no-rights" [attr.title]="'tokens.rights.none' | transloco">{{ 'tokens.rights.none' | transloco }}</span>
                 }
-                <button class="icon-btn" type="button" style="margin-left:4px;vertical-align:middle;"
-                        [attr.aria-label]="'tokens.rights.edit' | transloco: { name: t.name }"
-                        [attr.title]="'tokens.rights.edit' | transloco: { name: t.name }"
-                        (click)="editRights.emit(t)">
-                  <ph-icon name="pencil-simple" [size]="13"/>
-                </button>
               </td>
               <td><app-timestamp [value]="t.createdAt"/></td>
               <td>
@@ -188,8 +178,10 @@ import { holdUnsavedEdits } from '../../core/unsaved-edits';
                 <app-token-quota-cell [perToken]="t.rateLimitPerMinute" [effective]="t.rateLimitEffective" />
               </td>
               <td style="white-space:nowrap; display:flex; gap:6px; align-items:center;">
-                <button class="icon-btn" [attr.title]="'tokens.action.rotateTitle' | transloco" [attr.aria-label]="'tokens.action.rotateAriaLabel' | transloco: { name: t.name }" (click)="rotate.emit(t)"><ph-icon name="arrows-clockwise" [size]="14"/></button>
-                <button class="icon-btn danger" [attr.title]="'tokens.action.revokeTitle' | transloco" [attr.aria-label]="'tokens.action.revokeAriaLabel' | transloco: { name: t.name }" (click)="revoke.emit(t)"><ph-icon name="x" [size]="14"/></button>
+                <button class="icon-btn" type="button" [attr.title]="'tokens.action.rotateTitle' | transloco" [attr.aria-label]="'tokens.action.rotateAriaLabel' | transloco: { name: t.name }"
+                        (click)="$event.stopPropagation(); rotate.emit(t)" (keydown)="$event.stopPropagation()"><ph-icon name="arrows-clockwise" [size]="14"/></button>
+                <button class="icon-btn danger" type="button" [attr.title]="'tokens.action.revokeTitle' | transloco" [attr.aria-label]="'tokens.action.revokeAriaLabel' | transloco: { name: t.name }"
+                        (click)="$event.stopPropagation(); revoke.emit(t)" (keydown)="$event.stopPropagation()"><ph-icon name="x" [size]="14"/></button>
               </td>
             </tr>
           } @empty {
@@ -228,7 +220,6 @@ export class TokenTableComponent {
   sortDir = input.required<SortDir>();
   labelFilter = input('');
   spacesFilter = input('');
-  editingId = input<string>('');
   selfTokenId = input<string>('');
   /**
    * True when a filter is narrowing the list, so an empty table can say WHICH kind of empty it is.
@@ -239,28 +230,12 @@ export class TokenTableComponent {
    */
   filtered = input(false);
 
-  /** Two-way, so the page keeps owning the value it will send. */
-  editLabelValue = model('');
-
-  constructor() {
-    // The inline label edit: the open editor's text, when it is not blank and differs from the token's own name. The page owns the model
-    // (what Save sends) and ends the edit by clearing `editingId`; this is the one place that sees the editor and the rows together, and
-    // it is destroyed with the page, so the check cannot outlive it.
-    holdUnsavedEdits(() => {
-      const text = this.editLabelValue().trim();
-      const row = this.rows().find(t => t.id === this.editingId());
-      return !!row && text !== '' && text !== row.name;
-    });
-  }
-
   sort = output<string>();
   labelFilterChange = output<string>();
   spacesFilterChange = output<string>();
   clearFilters = output<void>();
-  editLabelStart = output<TokenRecord>();
-  editLabelSave = output<TokenRecord>();
-  editLabelCancel = output<void>();
-  editRights = output<TokenRecord>();
+  /** A row was clicked, or Enter or Space pressed on it: the page opens the token editor on that token. */
+  open = output<TokenRecord>();
   rotate = output<TokenRecord>();
   revoke = output<TokenRecord>();
   create = output<void>();

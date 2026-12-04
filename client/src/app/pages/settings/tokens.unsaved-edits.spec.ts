@@ -1,5 +1,6 @@
 /**
- * The tokens page asks before leaving with an inline label edit, an open create dialog or an open rights dialog that Save has not sent (Q-701).
+ * The tokens page asks before leaving with an open create dialog or an open rights dialog that Save has not sent (Q-701); the row's
+ * inline label field is gone (Q-120), so the label is held by the rights dialog's draft name.
  *
  * Each dialog registers its draft, so a sidebar click or a reload asks; its own close (X, Escape, backdrop) asking first is held in
  * settings-dialogs.dismiss.spec.ts (Q-713).
@@ -26,7 +27,6 @@ function boot<T>(component: Type<T>, inputs: Record<string, unknown> = {}) {
     getMe: () => of({ admin: true }),
     verifyToken: () => of({ id: 'self', name: 'self' }),
     listTokens: () => of({ tokens: [TOKEN] }),
-    renameToken: vi.fn((_id: string, name: string) => of({ token: { ...TOKEN, name } })),
     createToken: vi.fn(() => of({ token: TOKEN, plaintext: 'tok_x' })),
     updateToken: vi.fn(() => of({ token: { ...TOKEN, name: 'saved' } })),
   };
@@ -46,36 +46,12 @@ function boot<T>(component: Type<T>, inputs: Record<string, unknown> = {}) {
   return { c: fixture.componentInstance as any, fixture, authApi, edits: TestBed.inject(UnsavedEdits) };
 }
 
-/** The page owns the label model and the editing id; the table shows them, so the page is rendered after each change. */
-describe('the tokens page holds its inline label edit (Q-701)', () => {
-  it('is clean when untouched, and when the editor is just opened', () => {
+/** The page itself holds no draft since its rows lost the inline label field (Q-120): the label is edited in the rights dialog below. */
+describe('the tokens page holds no draft of its own (Q-120)', () => {
+  it('is clean when untouched, and while the token editor is open and unchanged', () => {
     const { c, fixture, edits } = boot(TokensComponent);
     expect(edits.any()).toBe(false);
-    c.startEditLabel(TOKEN);
-    fixture.detectChanges();
-    expect(edits.any()).toBe(false);
-  });
-
-  it('a changed label is held until it is saved', () => {
-    const { c, fixture, edits } = boot(TokensComponent);
-    c.startEditLabel(TOKEN);
-    c.editLabelModel.set('renamed');
-    fixture.detectChanges();
-    expect(edits.any()).toBe(true);
-    c.saveLabel(TOKEN);
-    fixture.detectChanges();
-    expect(edits.any()).toBe(false);
-  });
-
-  it('a label typed back to the saved name, and a cancelled edit, are clean', () => {
-    const { c, fixture, edits } = boot(TokensComponent);
-    c.startEditLabel(TOKEN);
-    c.editLabelModel.set('renamed');
-    c.editLabelModel.set('one');
-    fixture.detectChanges();
-    expect(edits.any()).toBe(false);
-    c.editLabelModel.set('renamed again');
-    c.cancelEditLabel();
+    c.editRightsFor.set(TOKEN);
     fixture.detectChanges();
     expect(edits.any()).toBe(false);
   });

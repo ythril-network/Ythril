@@ -161,17 +161,19 @@ describe('TokensComponent — permission pill colour semantics (UI-BUNDLE-1)', (
     expect(cell.querySelector('app-rights-glyph'), 'the glyph replaces it').not.toBeNull();
   });
 
-  it('a token with NO matrix still says so, and still offers the pen', () => {
+  it('a token with NO matrix still says so, and its row still opens the editor that grants one', () => {
     // The 3.0.1 bug in one test: glyph and pen were both inside @if (t.rights), so a rightless token showed
     // neither and could not be given a matrix from the UI. The glyph cannot draw one that is not there; the
-    // pen must be there regardless, because granting one is the whole point.
+    // way into the editor must be there regardless, because granting one is the whole point. Since Q-120 that
+    // way is the row itself, not a pen in this cell.
     const { fixture, c } = makeList();
     c.tokens.set([{ spaces: [], id: 't2' } as never]);
     fixture.detectChanges();
     const cell = fixture.nativeElement.querySelector('tbody tr td:nth-child(2)');
     expect(cell.querySelector('app-rights-glyph'), 'nothing to draw').toBeNull();
     expect(cell.querySelector('.no-rights'), 'the absence is stated').not.toBeNull();
-    expect(cell.querySelector('button'), 'the pen is the way to fix it').not.toBeNull();
+    (cell as HTMLElement).click();
+    expect(c.editRightsFor()?.id, 'the row is the way to fix it').toBe('t2');
   });
 });
 
