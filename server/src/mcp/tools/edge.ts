@@ -32,6 +32,7 @@ import { spillResultSet } from '../../brain/graph-spill.js';
 import { pageBudgetSchema } from './_page-budget-schema.js';
 import { MAX_TAGS, MAX_DELETE_FIELDS, MAX_EDGE_LABELS } from '../../util/request-bounds.js';
 import { NotFoundError, notFoundSentence } from '../../util/errors.js';
+import { WALK_BOUNDS } from '../../brain/walk-bounds.js';
 
 export const save_edgeTool: ToolHandler = {
   name: 'save_edge',
@@ -335,10 +336,8 @@ export const update_edgeTool: ToolHandler = {
   },
 };
 
-/** The deepest walk `graph_traverse` takes: its schema's maximum, and the depth a walk over transitive labels alone goes to (Q-766). */
-const MAX_DEPTH = 10;
-/** The depth a walk takes when none is stated and its labels are not all transitive. */
-const DEFAULT_DEPTH = 3;
+// The walk's bounds, from the one table the identity check's walk reads too (`walk-bounds.ts`).
+const { maxDepth: MAX_DEPTH, defaultDepth: DEFAULT_DEPTH, maxLimit: MAX_LIMIT, defaultLimit: DEFAULT_LIMIT } = WALK_BOUNDS;
 
 export const graph_traverseTool: ToolHandler = {
   name: 'graph_traverse',
@@ -369,7 +368,7 @@ export const graph_traverseTool: ToolHandler = {
               description: 'Filter traversal to specific edge labels only. Omit to traverse all labels.',
             },
             maxDepth: { type: 'number', minimum: 1, maximum: MAX_DEPTH, default: DEFAULT_DEPTH, description: `Maximum hops from startId, 1–${MAX_DEPTH}; outside that is refused, never clamped. Default ${DEFAULT_DEPTH}, except when every label in \`edgeLabels\` is declared transitive in the space's schema (\`partOf\`, or its inverse name): the walk then follows the chain to ${MAX_DEPTH} hops, still bounded by \`limit\`, and the answer carries \`transitiveDepth: true\`. A stated maxDepth always wins.` },
-            limit: { type: 'number', minimum: 1, maximum: 1000, default: 100, description: 'How many nodes the WALK may visit, 1–1000; outside that is refused, never clamped. Default 100. A walk that hit it answers `limitReached: true` — a partial graph that only a larger `limit` reaches. What the walk found then pages under the byte budget (`skip`, `nextSkip`).' },
+            limit: { type: 'number', minimum: 1, maximum: MAX_LIMIT, default: DEFAULT_LIMIT, description: `How many nodes the WALK may visit, 1–${MAX_LIMIT}; outside that is refused, never clamped. Default ${DEFAULT_LIMIT}. A walk that hit it answers \`limitReached: true\` — a partial graph that only a larger \`limit\` reaches. What the walk found then pages under the byte budget (\`skip\`, \`nextSkip\`).` },
             ...pageBudgetSchema('node'),
             includeChrono: { type: 'boolean', default: true, description: 'Follow chrono-to-entity links inbound, so chrono entries about a node are reached too. Chrono nodes carry kind:"chrono"; entity nodes are unchanged. Set false for entity-only results.' },
             includeMemories: { type: 'boolean', default: false, description: 'Follow fact-to-entity links inbound, so facts about a node are reached too. Fact nodes carry kind:"fact". Opt-IN rather than on by default, unlike includeChrono: facts are usually the most numerous record type and every node counts against `limit`, so enabling it on a fact-heavy space can truncate away the entities you traversed for. Raise `limit` with it.' },
@@ -397,7 +396,7 @@ export const graph_traverseTool: ToolHandler = {
     const edgeLabels = Array.isArray(a['edgeLabels'])
       ? (a['edgeLabels'] as unknown[]).filter((l): l is string => typeof l === 'string')
       : undefined;
-    const limit = typeof a['limit'] === 'number' ? Math.min(Math.max(1, a['limit']), 1000) : 100;
+    const limit = typeof a['limit'] === 'number' ? Math.min(Math.max(1, a['limit']), MAX_LIMIT) : DEFAULT_LIMIT;
 
     const memberIds = readSpacesOfCall(ctx, callSpace);
     /*

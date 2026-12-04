@@ -118,7 +118,10 @@ const rowsOf = (err) => [...(err?.check?.refusing ?? []), ...(err?.check?.introd
 const identityRows = (rows) => rows.filter(v => String(v.code).startsWith('identity_'));
 /** Write and answer the identity rows of the refusal it threw (`[]` when it was stored, or refused for no identity row). */
 async function refusedWith(write) {
-  try { await write(); return []; } catch (err) { return identityRows(rowsOf(err)).map(v => ({ code: v.code, params: v.params })); }
+  // A row is in `refusing` and in `introduced` both: each row once.
+  try { await write(); return []; } catch (err) {
+    return [...new Map(identityRows(rowsOf(err)).map(v => [JSON.stringify([v.code, v.params]), { code: v.code, params: v.params }])).values()];
+  }
 }
 const hasEdge = async (space, from, label, to) => (await door.coll(space, 'edges').countDocuments({
   $or: [{ from, to, label }, { from: to, to: from, label }] })) > 0;

@@ -1,0 +1,354 @@
+/**
+ * Does this identity edge contradict the identity edges and the types already held? (Q-774, D-75 row C2.)
+ *
+ * ## What it prevents
+ *
+ * With RDF on, `sameAs` says two records are one thing and `differentFrom` that they are not (OWL 2 SameIndividual, DifferentIndividuals), and a
+ * type's `disjointWith` says nothing is both (DisjointClasses). Unchecked, a space holds `A sameAs B` beside `A differentFrom B`, or calls an
+ * Employee the same as a Company its schema declares disjoint, and every reasoner reading it meets a contradiction. So:
+ *
+ * - `sameAs A-B` is refused (`identity_disjoint_types`) when a typed member of A's `sameAs` class and one of B's are of disjoint types, by the
+ *   space's one type closure (`typeClosureOf`), and (`identity_contradiction`) when a `differentFrom` edge spans the two classes;
+ * - `differentFrom A-B` is refused (`identity_contradiction`) when a `sameAs` chain joins A and B;
+ * - past the walk's bound the write passes with `identity_not_checked`, which never refuses (`neverRefuses`). For `differentFrom` one complete
+ *   class is enough (a class that ends without meeting the other is certainly not joined to it); `sameAs` needs both (U-3).
+ *
+ * ## The walk
+ *
+ * ONE joint walk from both ends of every identity edge a load asks about ({@link walkIdentity}): each hop is one query, through
+ * `resolveNarrowing` and `frontierEdgeQuery`, so a fork row is never a class member (`CHOSEN_VERSION_ROWS` is inside the builder). Walking from
+ * both ends, a chain of up to twice the depth is met in the middle. A node already explored (by an earlier ask of the same read set) is walked
+ * through without a read. Then, only for `sameAs`, one read of the `differentFrom` edges at the members and one of their types. At most
+ * `IDENTITY_WALK.depth` hop finds plus those two reads per load; nothing for any other label, nothing with RDF off.
+ *
+ * What was walked is held ({@link IdentityHeld}) with the batch's own planned identity edges (`noteWritten`, `noteDeleted`), so a bulk's
+ * `sameAs A-B` is seen by its `differentFrom A-B`. The judgement ({@link identityViolations}) is pure over what is held, so the write doors, an
+ * arrival, the dry run (over its page) and the merge judge by one function.
+ */
+import { rdfIsOn, isFixedDefinition } from '@ythril-network/schema';
+import type { TypeClosure } from '@ythril-network/schema/internal';
+import { col, asFilter } from '../../db/mongo.js';
+import { spaceCollection } from '../../db/space-collection.js';
+import { readStoredById } from '../../db/read-by-id.js';
+import { frontierEdgeQuery, resolveNarrowing } from '../frontier-query.js';
+import { IDENTITY_WALK } from '../walk-bounds.js';
+import { readMetaForWrite } from '../../spaces/schema-stamp.js';
+import { typeClosureOf } from '../../spaces/schema-validation.js';
+import { schemaViolation, type IdentityEdgeLabel, type IdentityWalkBound, type SchemaViolation } from '../../spaces/schema-violation-codes.js';
+import type { EdgeDoc, SpaceMeta } from '../../config/types.js';
+
+/** The fixed identity labels (RDF on). */
+export type IdentityLabel = IdentityEdgeLabel;
+/** An identity edge a load walks from both ends. */
+export interface IdentityAsk { readonly label: IdentityLabel; readonly from: string; readonly to: string }
+/** An identity edge as held: its id (the `other` a row names), its ends and label. */
+export interface IdentityEdge { readonly _id: string; readonly from: string; readonly to: string; readonly label: string }
+
+/** Whether `label` is a fixed identity label of `meta` (an effective meta): RDF on, and the label's definition the fixed one, never an own one. */
+export function identityLabelIn(meta: SpaceMeta | undefined, label: string): label is IdentityLabel {
+  return rdfIsOn(meta) && (label === 'sameAs' || label === 'differentFrom') && isFixedDefinition('edge', label, meta?.typeSchemas?.edge?.[label]);
+}
+
+/** The read-set want of an identity check: `{ identity: [ask] }` for an identity label of `meta`, else nothing (no read for any other label). */
+export function identityWantIn(meta: SpaceMeta | undefined, label: string, from: string, to: string): { identity?: IdentityAsk[] } {
+  return identityLabelIn(meta, label) ? { identity: [{ label, from, to }] } : {};
+}
+
+/** {@link identityWantIn} with the space's meta as a write reads it. */
+export function identityWant(spaceId: string, label: string, from: string, to: string): { identity?: IdentityAsk[] } {
+  return identityWantIn(readMetaForWrite(spaceId).meta, label, from, to);
+}
+
+const askKey = (a: IdentityAsk): string => [a.label, ...[a.from, a.to].sort()].join('\u0000');
+const worse = (a: IdentityWalkBound | undefined, b: IdentityWalkBound | undefined): IdentityWalkBound | undefined =>
+  (a === 'documents' || b === 'documents' ? 'documents' : a ?? b);
+
+/** A class: each member's distance from the start, and the first edge of its path (the `other` a contradiction names). */
+type Class = Map<string, { dist: number; first: string }>;
+
+/**
+ * What is held about the identity edges: the walked and planned `sameAs` and `differentFrom` edges, the nodes whose edges were read whole, the
+ * nodes a walk reached but stopped at (and why), and the members' types. A node nobody walked or reached (a record minted by the batch) has no
+ * stored identity edge, so it counts as complete.
+ */
+export class IdentityHeld {
+  private readonly edges = new Map<string, IdentityEdge>();
+  private readonly same = new Map<string, Map<string, string>>();
+  private readonly diff = new Map<string, Map<string, string>>();
+  private readonly explored = new Set<string>();
+  private readonly reached = new Set<string>();
+  private readonly cutBy = new Map<string, IdentityWalkBound>();
+  private readonly diffCut = new Set<string>();
+  private readonly diffRead = new Set<string>();
+  private readonly types = new Map<string, string | null>();
+  private readonly asks = new Set<string>();
+
+  /** Hold an identity edge (any other label is ignored). */
+  add(e: IdentityEdge): void {
+    const adj = e.label === 'sameAs' ? this.same : e.label === 'differentFrom' ? this.diff : undefined;
+    if (!adj || this.edges.has(e._id) || e.from === e.to) return;
+    this.edges.set(e._id, e);
+    for (const [a, b] of [[e.from, e.to], [e.to, e.from]] as const) (adj.get(a) ?? adj.set(a, new Map()).get(a)!).set(e._id, b);
+  }
+
+  /** Forget an identity edge (a batch deletes it). */
+  remove(id: string): void {
+    const e = this.edges.get(id);
+    if (!e) return;
+    this.edges.delete(id);
+    for (const adj of [this.same, this.diff]) for (const n of [e.from, e.to]) adj.get(n)?.delete(id);
+  }
+
+  has(id: string): boolean { return this.edges.has(id); }
+  noteType(id: string, type: string | null): void { this.types.set(id, type); }
+  asked(a: IdentityAsk): boolean { return this.asks.has(askKey(a)); }
+  markAsked(a: IdentityAsk): void { this.asks.add(askKey(a)); }
+  /** A node the walk will read (or has read) the identity edges of: until read whole, it is a cut node. */
+  reach(id: string): void { this.reached.add(id); }
+  /** The node's `sameAs` edges were read whole. */
+  explore(id: string): void { this.explored.add(id); this.cutBy.delete(id); }
+  cut(id: string, bound: IdentityWalkBound): void { if (!this.explored.has(id) && this.cutBy.get(id) !== 'documents') this.cutBy.set(id, bound); }
+  isExplored(id: string): boolean { return this.explored.has(id); }
+  sameAsOf(id: string): ReadonlyMap<string, string> { return this.same.get(id) ?? new Map(); }
+  differentOf(id: string): ReadonlyMap<string, string> { return this.diff.get(id) ?? new Map(); }
+  typeOf(id: string): string | null | undefined { return this.types.get(id); }
+  typed(id: string): boolean { return this.types.has(id); }
+  diffWasRead(id: string): boolean { return this.diffRead.has(id); }
+  markDiffRead(id: string, cut: boolean): void { this.diffRead.add(id); if (cut) this.diffCut.add(id); }
+
+  /** Why the node's `sameAs` edges are not known whole, or `undefined` when they are (explored, or never reached: nothing stored). */
+  cutOf(id: string): IdentityWalkBound | undefined {
+    if (this.explored.has(id)) return undefined;
+    return this.cutBy.get(id) ?? (this.reached.has(id) ? 'depth' : undefined);
+  }
+
+  /** Why some member's `differentFrom` edges are not known whole. */
+  diffCutOf(id: string): IdentityWalkBound | undefined { return this.diffCut.has(id) ? 'documents' : undefined; }
+
+  /** The `sameAs` class of `start` over what is held, minus the edges `skip` names. */
+  classOf(start: string, skip: (edgeId: string) => boolean = () => false): Class {
+    const out: Class = new Map([[start, { dist: 0, first: '' }]]);
+    let layer = [start];
+    while (layer.length > 0) {
+      const next: string[] = [];
+      for (const n of layer) {
+        const at = out.get(n)!;
+        for (const [edgeId, other] of this.sameAsOf(n)) {
+          if (skip(edgeId) || out.has(other)) continue;
+          out.set(other, { dist: at.dist + 1, first: at.dist === 0 ? edgeId : at.first });
+          next.push(other);
+        }
+      }
+      layer = next;
+    }
+    return out;
+  }
+
+  /** The worst cut among a class's members, `undefined` when the class is known whole. */
+  cutIn(c: Class, withDiff = false): IdentityWalkBound | undefined {
+    let found: IdentityWalkBound | undefined;
+    for (const n of c.keys()) found = worse(found, worse(this.cutOf(n), withDiff ? this.diffCutOf(n) : undefined));
+    return found;
+  }
+}
+
+/** The direct `sameAs` edges between `x` and `y`: the edge a `sameAs x-y` judgement is about, never its own evidence. */
+const directSameAs = (held: IdentityHeld, x: string, y: string) => (edgeId: string): boolean => held.sameAsOf(x).get(edgeId) === y;
+
+/** The type that declares `a` and `b` disjoint: `a`'s own, an ancestor's or an equivalent's `disjointWith` naming `b`'s; else `b`'s side. */
+function disjointOf(meta: SpaceMeta | undefined, closure: TypeClosure, a: string, b: string): string {
+  const wide = (t: string) => new Set([t, ...closure.equivalentsOf('entity', t), ...closure.ancestorsOf('entity', t)]);
+  const declares = (xs: Set<string>, ys: Set<string>): string | undefined => [...xs].find(x => {
+    const d = (meta?.typeSchemas?.entity?.[x] as { disjointWith?: unknown } | undefined)?.disjointWith;
+    return (Array.isArray(d) ? d : typeof d === 'string' ? [d] : []).some(t => ys.has(String(t)));
+  });
+  return declares(wide(a), wide(b)) ?? declares(wide(b), wide(a)) ?? a;
+}
+
+/**
+ * The rows an identity edge `edge` earns over what `held` holds (pure): `identity_contradiction`, `identity_disjoint_types`, or
+ * `identity_not_checked` where what is held does not decide. `[]` for a clean edge and for any other label.
+ */
+export function identityViolations(held: IdentityHeld, edge: Pick<IdentityEdge, 'from' | 'to' | 'label'>, closure: TypeClosure, meta: SpaceMeta | undefined): SchemaViolation[] {
+  const { from: x, to: y } = edge;
+  if (x === y || (edge.label !== 'sameAs' && edge.label !== 'differentFrom')) return [];
+  const label: IdentityLabel = edge.label;
+  const at = { field: 'identity', value: label };
+  const notChecked = (bound: IdentityWalkBound) => [schemaViolation('identity_not_checked', { label, bound, limit: IDENTITY_WALK[bound] }, at)];
+  if (label === 'differentFrom') {
+    const cx = held.classOf(x);
+    const met = cx.get(y);
+    if (met) return [schemaViolation('identity_contradiction', { label, other: met.first, via: met.dist }, at)];
+    const cutX = held.cutIn(cx);
+    const cutY = cutX && held.cutIn(held.classOf(y));
+    return cutX && cutY ? notChecked(worse(cutX, cutY)!) : [];
+  }
+  const skip = directSameAs(held, x, y);
+  const cx = held.classOf(x, skip);
+  const cy = held.classOf(y, skip);
+  const cut = worse(held.cutIn(cx, true), held.cutIn(cy, true));
+  if (cut) return notChecked(cut);
+  const rows: SchemaViolation[] = [];
+  // The first `differentFrom` from a member of one class to a member of the other, and the chain it closes (through the new `sameAs`).
+  const spanning = [...cx].flatMap(([a, ax]) => [...held.differentOf(a)].map(([edgeId, b]) => ({ edgeId, ax, by: cy.get(b) })))
+    .find(s => s.by !== undefined);
+  if (spanning) rows.push(schemaViolation('identity_contradiction', { label, other: spanning.edgeId, via: spanning.ax.dist + 1 + spanning.by!.dist }, at));
+  const typesOf = (c: Class) => [...new Set([...c.keys()].map(n => held.typeOf(n)).filter((t): t is string => typeof t === 'string'))];
+  const ty = typesOf(cy);
+  for (const s of typesOf(cx)) {
+    const t = ty.find(u => closure.disjoint('entity', s, u));
+    if (t === undefined) continue;
+    rows.push(schemaViolation('identity_disjoint_types', { fromType: s, toType: t, disjointOf: disjointOf(meta, closure, s, t) }, at));
+    break;
+  }
+  return rows;
+}
+
+/**
+ * {@link identityViolations} of an edge a load ASKED about (`ReadWant.identity`), with the same write's earlier identity edges (`sameBody`, not
+ * noted anywhere: a refusal records nothing) held for the judgement only, and the ends' types the caller knows (`endType`). Throws when the edge
+ * was never asked about: answering "clean" for an identity edge nobody walked is the silent wrong answer a read set refuses.
+ */
+export function identityOfAsked(
+  held: IdentityHeld, edge: Pick<IdentityEdge, 'from' | 'to' | 'label'>, meta: SpaceMeta | undefined,
+  sameBody: readonly IdentityEdge[], endType: (id: string) => string | null | undefined,
+): SchemaViolation[] {
+  if (!identityLabelIn(meta, edge.label) || meta === undefined) return [];
+  if (!held.asked({ label: edge.label, from: edge.from, to: edge.to })) throw new Error(`read set: identity edge ${edge.from} -${edge.label}-> ${edge.to} was never loaded`);
+  for (const id of [edge.from, edge.to]) {
+    const t = endType(id);
+    if (t !== undefined) held.noteType(id, t);
+  }
+  const added = sameBody.filter(e => !held.has(e._id));
+  for (const e of added) held.add(e);
+  try { return identityViolations(held, edge, typeClosureOf(meta), meta); } finally { for (const e of added) held.remove(e._id); }
+}
+
+/** An edge as a page of stored rows carries it: any field may be absent or not a string. */
+interface RowOfPage { readonly _id: unknown; readonly from?: unknown; readonly to?: unknown; readonly label?: unknown; readonly forkOf?: unknown }
+
+/** The row as an identity edge of `meta`, or `undefined` (another label, a malformed row, or a fork row: an unchosen version is no class member). */
+function identityRow(meta: SpaceMeta, d: RowOfPage): IdentityEdge | undefined {
+  const { from, to, label } = d;
+  if (typeof from !== 'string' || typeof to !== 'string' || typeof label !== 'string' || typeof d.forkOf === 'string') return undefined;
+  return identityLabelIn(meta, label) ? { _id: String(d._id), from, to, label } : undefined;
+}
+
+/**
+ * The dry run's identity check over ONE page of stored edges, as its functional count is (the page, not the collection: an answer about rows the
+ * caller was shown): every `differentFrom` of the page checked for a `sameAs` join within it, every `sameAs` for a `differentFrom` or disjoint
+ * types across it. `typeOf`: the entity types at the page's ends. Answers each row's `identity` field of `ResolvedEdgeEnds` (`{}` for none).
+ */
+export function identityOfPage(meta: SpaceMeta, docs: readonly RowOfPage[], typeOf: ReadonlyMap<string, string | null>): (doc: RowOfPage) => { identity?: SchemaViolation[] } {
+  if (!rdfIsOn(meta)) return () => ({});
+  const held = new IdentityHeld();
+  for (const d of docs) { const e = identityRow(meta, d); if (e) held.add(e); }
+  for (const [id, t] of typeOf) held.noteType(id, t);
+  const closure = typeClosureOf(meta);
+  return (doc) => {
+    const e = identityRow(meta, doc);
+    const rows = e ? identityViolations(held, e, closure, meta) : [];
+    return rows.length > 0 ? { identity: rows } : {};
+  };
+}
+
+/**
+ * The merge's identity check (`graph_merge`): absorbing a record says it is the survivor (one `sameAs` between them), so each identity edge the
+ * merge relinks is judged with that `sameAs` held, after one walk from both ends of each and of the pair. Answers each moving edge's `identity`.
+ */
+export async function identityOfMerge(
+  spaceId: string, meta: SpaceMeta | undefined, survivorId: string, absorbedId: string, moving: readonly RowOfPage[],
+): Promise<(doc: RowOfPage) => { identity?: SchemaViolation[] }> {
+  if (meta === undefined || !rdfIsOn(meta)) return () => ({});
+  const edges = moving.map(d => identityRow(meta, d)).filter((e): e is IdentityEdge => e !== undefined);
+  if (edges.length === 0) return () => ({});
+  const held = new IdentityHeld();
+  const merged: IdentityAsk = { label: 'sameAs', from: survivorId, to: absorbedId };
+  await walkIdentity(spaceId, held, [merged, ...edges.map(e => ({ label: e.label as IdentityLabel, from: e.from, to: e.to }))]);
+  held.add({ _id: `merge:${absorbedId}`, ...merged });
+  const closure = typeClosureOf(meta);
+  return (doc) => {
+    const e = identityRow(meta, doc);
+    const rows = e ? identityViolations(held, e, closure, meta) : [];
+    return rows.length > 0 ? { identity: rows } : {};
+  };
+}
+
+/** Whether what is held already decides `a`: for `sameAs`, both classes known whole; for `differentFrom`, met or one class known whole. */
+function decided(held: IdentityHeld, a: IdentityAsk): boolean {
+  if (a.label === 'differentFrom') {
+    const cx = held.classOf(a.from);
+    return cx.has(a.to) || !held.cutIn(cx) || !held.cutIn(held.classOf(a.to));
+  }
+  const skip = directSameAs(held, a.from, a.to);
+  return !held.cutIn(held.classOf(a.from, skip)) && !held.cutIn(held.classOf(a.to, skip));
+}
+
+/** The nodes not yet read whole that the starts reach through nodes that were: the next hop's frontier. */
+function frontierOf(held: IdentityHeld, starts: readonly string[]): string[] {
+  const seen = new Set<string>(starts);
+  const out: string[] = [];
+  let layer = [...seen];
+  while (layer.length > 0) {
+    const next: string[] = [];
+    for (const n of layer) {
+      if (!held.isExplored(n)) { out.push(n); continue; }
+      for (const other of held.sameAsOf(n).values()) if (!seen.has(other)) { seen.add(other); next.push(other); }
+    }
+    layer = next;
+  }
+  return out;
+}
+
+const EDGE_PROJECTION = { _id: 1, from: 1, to: 1, label: 1 } as const;
+
+/**
+ * Walk the identity edges at both ends of every ask not walked before, into `held`: at most `IDENTITY_WALK.depth` hop finds for the whole load,
+ * then (for the `sameAs` asks whose classes came out whole) one read of the `differentFrom` edges at their members and one of their types.
+ * `nothingStored(id)`: a record the batch minted, which no stored edge can name, is never read for.
+ */
+export async function walkIdentity(spaceId: string, held: IdentityHeld, asks: readonly IdentityAsk[], nothingStored: (id: string) => boolean = () => false): Promise<void> {
+  const fresh = [...new Map(asks.filter(a => !held.asked(a)).map(a => [askKey(a), a])).values()];
+  if (fresh.length === 0) return;
+  for (const a of fresh) { held.markAsked(a); for (const n of [a.from, a.to]) if (nothingStored(n)) held.explore(n); else held.reach(n); }
+  const starts = [...new Set(fresh.flatMap(a => [a.from, a.to]))];
+  const budget = IDENTITY_WALK.documents * fresh.length;
+  const edges = () => col<EdgeDoc>(spaceCollection(spaceId, 'edges'));
+  let read = 0;
+  for (let hop = 0; hop <= IDENTITY_WALK.depth; hop++) {
+    if (fresh.every(a => decided(held, a))) break;
+    const frontier = frontierOf(held, starts);
+    if (frontier.length === 0) break;
+    if (hop === IDENTITY_WALK.depth) { for (const n of frontier) held.cut(n, 'depth'); break; }
+    const left = budget - read;
+    const found = await edges().find(asFilter<EdgeDoc>(frontierEdgeQuery(spaceId, frontier, resolveNarrowing(spaceId, { edgeLabels: ['sameAs'], direction: 'both' }))),
+      { projection: EDGE_PROJECTION }).limit(left + 1).toArray() as EdgeDoc[];
+    read += found.length;
+    for (const e of found) { held.add(e); held.reach(e.from); held.reach(e.to); }
+    if (found.length > left) { for (const n of frontier) held.cut(n, 'documents'); break; }
+    for (const n of frontier) held.explore(n);
+  }
+  await readSameAsEvidence(spaceId, held, fresh.filter(a => a.label === 'sameAs'), budget);
+}
+
+/** For `sameAs` asks whose classes are known whole: the `differentFrom` edges at their members (one read) and their entity types (one read). */
+async function readSameAsEvidence(spaceId: string, held: IdentityHeld, asks: readonly IdentityAsk[], budget: number): Promise<void> {
+  const whole = asks.map(a => [a, directSameAs(held, a.from, a.to)] as const)
+    .map(([a, skip]) => [held.classOf(a.from, skip), held.classOf(a.to, skip)] as const)
+    .filter(([cx, cy]) => !held.cutIn(cx) && !held.cutIn(cy));
+  const members = [...new Set(whole.flatMap(([cx, cy]) => [...cx.keys(), ...cy.keys()]))];
+  const unread = members.filter(n => !held.diffWasRead(n));
+  if (unread.length > 0) {
+    const found = await col<EdgeDoc>(spaceCollection(spaceId, 'edges')).find(asFilter<EdgeDoc>(frontierEdgeQuery(spaceId, unread,
+      resolveNarrowing(spaceId, { edgeLabels: ['differentFrom'], direction: 'both' }))), { projection: EDGE_PROJECTION }).limit(budget + 1).toArray() as EdgeDoc[];
+    for (const e of found.slice(0, budget)) held.add(e);
+    for (const n of unread) held.markDiffRead(n, found.length > budget);
+  }
+  const untyped = members.filter(n => !held.typed(n));
+  if (untyped.length === 0) return;
+  const types = await readStoredById<{ type?: unknown }>(spaceCollection(spaceId, 'entities'), untyped, { type: 1 });
+  for (const n of untyped) {
+    const doc = types.get(n);
+    held.noteType(n, doc && typeof doc.type === 'string' ? doc.type : null);
+  }
+}

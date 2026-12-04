@@ -43,6 +43,7 @@ import { eraResolverFor, UNFINISHED_RUN } from '../../spaces/unitless-unit.js';
 import type { RefKind } from '../../config/types-knowledge.js';
 import { yieldToEventLoop } from '../../util/yield-to-event-loop.js';
 import { ReadSet, mergeWants, type ForkRows, type ReadWant, type Triplet } from './read-set.js';
+import { identityLabelIn, identityWantIn } from './identity-checks.js';
 import type { WritePlan } from './types.js';
 import { trustFor, sourceAddressesOnInsert, sourceAddressesOnConverge, type PlanTrust } from './trust.js';
 import { convergeResult, finishInsert, foldRemovals, vectorBeforeWrite, type FoldedRemovals } from './plan-steps.js';
@@ -119,7 +120,8 @@ export function edgeWant(spaceId: string, sent: EdgeInput, subject?: EdgeSubject
   const input = declaredEdge(readings, sent).input;
   const { from, to, label } = input;
   // The want asks what the plan will ask: under a plan schema, whether the label is one-only is the plan schema's answer.
-  const functional = planMeta ? functionalIn(readMetaForWrite(spaceId, planMeta).meta, label) : isFunctionalLabel(spaceId, label);
+  const meta = readMetaForWrite(spaceId, planMeta).meta;
+  const functional = planMeta ? functionalIn(meta, label) : isFunctionalLabel(spaceId, label);
   const rules = { ...cardinalityIn(undefined, readings, label), functional };
   const fromKind = input.opts?.fromKind;
   const toKind = input.opts?.toKind;
@@ -137,6 +139,8 @@ export function edgeWant(spaceId: string, sent: EdgeInput, subject?: EdgeSubject
     ...(subject?.minted ? {} : { triplets: tripletsToRead(readings, input) }),
     // A minted subject has no stored edges, unless the declared edge runs INTO it (an inverse name): its subject is then a stored record.
     ...cardinalityWant(readings, { from, to, label }, rules, subject?.minted ? subject.id : undefined),
+    // Q-774: an identity label (RDF on) walks both ends for the identity check, which `resolvedEnds` asks; nothing for any other label.
+    ...identityWantIn(meta, label, from, to),
   };
 }
 
@@ -297,11 +301,11 @@ export async function resolveEdgeEndsOfPage(spaceId: string, edges: readonly Edg
   const meta = getSpaceMeta(spaceId);
   const governed = (label: string): boolean => {
     const schema = meta?.typeSchemas?.edge?.[label];
-    return schema?.functional === true || schema?.inverseFunctional === true || schema?.endpoints !== undefined;
+    return schema?.functional === true || schema?.inverseFunctional === true || schema?.endpoints !== undefined || identityLabelIn(meta, label);
   };
   const kindOf = (kind: unknown): RefKind | undefined => (typeof kind === 'string' ? kind as RefKind : undefined);
   const readings = labelReadingsFor(readMetaForWrite(spaceId));
-  const judged: Array<{ at: number; input: Pick<EdgeInput, 'from' | 'to' | 'label' | 'opts'>; rules: CardinalityRules; flipped: boolean }> = [];
+  const judged: Array<{ at: number; fork: boolean; input: Pick<EdgeInput, 'from' | 'to' | 'label' | 'opts'>; rules: CardinalityRules; flipped: boolean }> = [];
   const NONE: CardinalityRules = { functional: false, inverseFunctional: false, symmetric: false };
   edges.forEach((e, at) => {
     const { from, to, label } = e;
@@ -316,7 +320,7 @@ export async function resolveEdgeEndsOfPage(spaceId: string, edges: readonly Edg
     const declared = declaredEdge(readings, { from, to, label, opts: { ...(fromKind ? { fromKind } : {}), ...(toKind ? { toKind } : {}) } });
     if (!governed(declared.input.label)) return;
     const fork = typeof e.forkOf === 'string';
-    judged.push({ at, rules: fork ? NONE : cardinalityIn(meta, readings, declared.input.label), input: declared.input, flipped: declared.normalisedFrom !== undefined });
+    judged.push({ at, fork, rules: fork ? NONE : cardinalityIn(meta, readings, declared.input.label), input: declared.input, flipped: declared.normalisedFrom !== undefined });
   });
   const out: ResolvedEdgeEnds[] = edges.map(() => ({}));
   if (judged.length === 0) return out;
@@ -327,19 +331,25 @@ export async function resolveEdgeEndsOfPage(spaceId: string, edges: readonly Edg
     ...(edgeEndpointKind(input.opts?.toKind) === 'entity' ? [input.to] : []),
   ]);
   const counted = judged.map(({ input, rules }) => cardinalityWant(readings, input, rules));
-  await view.load(mergeWants([{ records: { entity: entityEnds } }, ...counted]));
+  // Q-774: the page's identity edges (a fork row is no class member, and is not judged) walk both ends in the same load.
+  const identity = judged.filter(j => !j.fork).map(({ input }) => identityWantIn(meta, input.label, input.from, input.to));
+  await view.load(mergeWants([{ records: { entity: entityEnds } }, ...counted, ...identity]));
+  /** The page's earlier identity edges, which an identity edge is judged beside (as a batch's planned ones are). */
+  const earlierIdentity: Triplet[] = [];
 
   // The page's earlier counted edges, under each end they count at (`S` its subject, `O` its object): an edge's same-body edges are those at its
   // own ends, so the work grows with the size of an end and not of the page.
   const earlier = new Map<string, Triplet[]>();
   const listAt = (key: string): Triplet[] => earlier.get(key) ?? [];
   let n = 0;
-  for (const { at, input, rules, flipped } of judged) {
+  for (const { at, fork, input, rules, flipped } of judged) {
     const S = `S${functionalSubjectKey(input.from, input.label)}`;
     const O = `O${inverseFunctionalObjectKey(input.to, input.label)}`;
     const both = rules.functional && rules.symmetric;
     const before = [...listAt(S), ...listAt(O), ...(both ? [...listAt(`O${inverseFunctionalObjectKey(input.from, input.label)}`), ...listAt(`S${functionalSubjectKey(input.to, input.label)}`)] : [])];
-    const ends = resolvedEnds(view, input, rules, undefined, before, forkEnds);
+    // A fork row is judged with no meta for identity (it is no class member); every other identity edge beside the page's earlier ones.
+    const ends = resolvedEnds(view, input, rules, fork ? undefined : meta, undefined, before, forkEnds, earlierIdentity);
+    if (!fork && identityLabelIn(meta, input.label)) earlierIdentity.push({ from: input.from, to: input.to, label: input.label });
     out[at] = flipped ? storedOrientation(ends) : ends;
     if (rules.functional || rules.inverseFunctional) {
       const triplet: Triplet = { from: input.from, to: input.to, label: input.label, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind };
@@ -373,8 +383,8 @@ function storedOrientation(ends: ResolvedEdgeEnds): ResolvedEdgeEnds {
  *   `functional` label can be written once and never touched again.
  */
 function resolvedEnds(
-  view: ReadSet, input: Pick<EdgeInput, 'from' | 'to' | 'label' | 'opts'>, rules: CardinalityRules,
-  subject?: EdgeSubject, sameBody: readonly Triplet[] = [], forkEnds: ForkRows = 'refuse',
+  view: ReadSet, input: Pick<EdgeInput, 'from' | 'to' | 'label' | 'opts'>, rules: CardinalityRules, meta: SpaceMeta | undefined,
+  subject?: EdgeSubject, sameBody: readonly Triplet[] = [], forkEnds: ForkRows = 'refuse', identityBody: readonly Triplet[] = sameBody,
 ): ResolvedEdgeEnds {
   const out: ResolvedEdgeEnds = {};
   // The subject's type is the type its record will HAVE, so it is never read back from the store (which holds the old one).
@@ -393,7 +403,9 @@ function resolvedEnds(
   }
   // The counts at the subject and the object (Q-773), and at both ends for a symmetric functional label (B-773-4): the one helper's.
   const edge = { from: input.from, to: input.to, label: input.label, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind };
-  return Object.assign(out, edgeCardinalityOf(view.endCounts(sameBody), edge, rules));
+  // Q-774: an identity edge (RDF on) against the identity edges and types held, the body's earlier identity edges included.
+  const identity = view.identityOf(edge, meta, identityBody);
+  return Object.assign(out, edgeCardinalityOf(view.endCounts(sameBody), edge, rules), identity.length > 0 ? { identity } : {});
 }
 
 /** What an edge write that was NOT refused leaves its caller: the stored edge it lands on, the properties to store, and the classification. */
@@ -477,7 +489,7 @@ export function edgeRefusal(
    * validation and only on an INSERT.
    */
   const withDefaults = existing ? properties : applyPropertyDefaults(write.meta?.typeSchemas?.edge?.[label], properties);
-  const ends = resolvedEnds(view, input, cardinalityIn(write.meta, readings, label), subject, passed);
+  const ends = resolvedEnds(view, input, cardinalityIn(write.meta, readings, label), write.meta, subject, passed);
   // The removals, after the merge: what the edge is LEFT with, and what the converge sets and unsets (`foldRemovals`).
   const folded = foldRemovals('edge', existing, existing ? {
     ...(input.tags !== undefined ? { tags: mergeTagsOrKeep(existing.tags, input.tags) } : {}),

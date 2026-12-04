@@ -53,6 +53,9 @@ export const SCHEMA_VIOLATION_CODES = {
   endpoint_type: { params: ['label', 'end', 'allowedValues'], standard: 'product: an edge label\'s `endpoints` admit only these types at the `end` (from or to); UNTYPED stands for an entity without a type' },
   functional: { params: ['label', 'count'], standard: 'product: a `functional` label allows one edge per subject; `count` other edges with it already start there' },
   inverse_functional: { params: ['label', 'count'], standard: 'product: an `inverseFunctional` label allows one edge per object (OWL 2 InverseFunctionalObjectProperty); `count` other edges with it already end there' },
+  identity_contradiction: { params: ['label', 'other', 'via'], standard: 'OWL 2 SameIndividual and DifferentIndividuals (with RDF on): the identity edge `label` contradicts the identity edge `other` over a chain of `via` identity edges (a record cannot be both the same as and different from another)' },
+  identity_disjoint_types: { params: ['fromType', 'toType', 'disjointOf'], standard: 'OWL 2 DisjointClasses (with RDF on): `sameAs` would make one thing of a `fromType` and a `toType`, which the type `disjointOf` declares disjoint' },
+  identity_not_checked: { params: ['label', 'bound', 'limit'], standard: 'product: the identity edge `label` was not checked, its walk stopped at a bound (`bound`: depth, documents; `limit` its value); a warning that never refuses, after the `*_not_evaluated` codes', neverRefuses: true },
   required: { params: ['missingProperty'], standard: 'JSON Schema validation `required` (an empty text counts as missing); params as Ajv\'s' },
   additional_properties: { params: ['additionalProperty'], standard: 'JSON Schema `additionalProperties: false` on a type that declares properties; params as Ajv\'s; the row also carries `declared`' },
   type: { params: ['type', 'got'], standard: 'JSON Schema validation `type` (`date` is the product\'s, held as a text); `got` is the JavaScript type of the value' },
@@ -83,7 +86,21 @@ export function refusedInEveryMode(code: SchemaViolationCode): boolean {
   return row?.refusedInEveryMode === true;
 }
 
+/**
+ * Whether a row of `code` never refuses a write, in any mode (Q-774): a warning that a check was NOT made (`identity_not_checked`), which the
+ * write passes with. The mirror of {@link refusedInEveryMode}, read from the same table; `applyValidation` asks it.
+ */
+export function neverRefuses(code: SchemaViolationCode): boolean {
+  const row = SCHEMA_VIOLATION_CODES[code] as { neverRefuses?: boolean } | undefined;
+  return row?.neverRefuses === true;
+}
+
 export type SchemaViolationCode = keyof typeof SCHEMA_VIOLATION_CODES;
+
+/** How far an identity walk went before it stopped: its depth from each end, or the edges it reads. */
+export type IdentityWalkBound = 'depth' | 'documents';
+/** The fixed identity labels a space with RDF on has (`RDF_FIXED_LABELS`). */
+export type IdentityEdgeLabel = 'sameAs' | 'differentFrom';
 
 /** The cause of a rule that could not judge a record. */
 export type RuleNotEvaluatedCause = 'engine_unavailable' | 'type_mismatch' | 'evaluation_error' | 'not_boolean';
@@ -99,6 +116,9 @@ export interface SchemaViolationParamsByCode {
   endpoint_type: { label: string; end: 'from' | 'to'; allowedValues: string[] };
   functional: { label: string; count: number };
   inverse_functional: { label: string; count: number };
+  identity_contradiction: { label: IdentityEdgeLabel; other: string; via: number };
+  identity_disjoint_types: { fromType: string; toType: string; disjointOf: string };
+  identity_not_checked: { label: IdentityEdgeLabel; bound: IdentityWalkBound; limit: number };
   required: { missingProperty: string };
   additional_properties: { additionalProperty: string };
   type: { type: string; got: string };
@@ -225,6 +245,11 @@ const WORDS: { readonly [C in SchemaViolationCode]: (p: SchemaViolationParamsByC
   endpoint_type: (p) => `'${p.label}' declares its ${p.end} endpoint as one of: ${p.allowedValues.join(', ')}`,
   functional: (p) => `'${p.label}' is declared functional: one subject may have at most one. ${p.count} other edge(s) with this label already start here`,
   inverse_functional: (p) => `'${p.label}' is declared inverseFunctional: one object may have at most one. ${p.count} other edge(s) with this label already end here`,
+  identity_contradiction: (p) => (p.label === 'sameAs'
+    ? `'sameAs' would make one thing of records the differentFrom edge '${p.other}' tells apart (over ${p.via} identity edge(s))`
+    : `'${p.label}' tells apart records a sameAs chain of ${p.via} edge(s) makes one thing (through '${p.other}')`),
+  identity_disjoint_types: (p) => `'sameAs' would make one thing of a ${p.fromType} and a ${p.toType}, which ${p.disjointOf} declares disjoint`,
+  identity_not_checked: (p) => `'${p.label}' was not checked against the identity edges already held: the walk reached its ${p.bound} bound of ${p.limit}; the write is stored`,
   required: (p) => `required property '${p.missingProperty}' is missing or empty`,
   additional_properties: (p) => `property '${p.additionalProperty}' is not declared on this type`,
   type: (p) => `expected type '${p.type}', got '${p.got}'`,
