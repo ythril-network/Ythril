@@ -256,10 +256,8 @@ export type MetaUpdateRefusal = {
 
 /** The status of a body the planner refuses for what it says, a conversion step's refusals among them. */
 const BAD_BODY = 400 as const;
-/** The status of a schema whose terms would share one RDF address (Q-748): understood, and not storable. */
+/** The status of a schema the save refuses for what it says (terms sharing one RDF address, Q-748; a relation or a switch the schema contradicts): understood, and not storable. */
 const TERM_CLASH_STATUS = 422 as const;
-/** The status of a schema the save refuses for what it says (a contradicting relation, a switch the space still uses). */
-const SCHEMA_REFUSED_STATUS = 422 as const;
 /** The status a merged meta the store's parse refuses is answered with by the routes that write named types (as the planner answers it). */
 const META_PARSE_REFUSED_STATUS = 400 as const;
 
@@ -746,7 +744,7 @@ export function planSpaceMetaUpdate(input: {
     const refRefusal = typeSchemasRefusal(named.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined,
       { reserved: reservedEdgeNames(), after, before: switchesOff ? space.meta?.typeSchemas : base.typeSchemas, rdf: rdfSwitch });
     if (refRefusal) {
-      return { ok: false, refusal: { status: SCHEMA_REFUSED_STATUS, body: { error: refRefusal.message, ...(refRefusal.code ? { code: refRefusal.code, causes: refRefusal.causes } : {}) } } };
+      return { ok: false, refusal: { status: TERM_CLASH_STATUS, body: { error: refRefusal.message, ...(refRefusal.code ? { code: refRefusal.code, causes: refRefusal.causes } : {}) } } };
     }
   }
   let mergedMeta: ParsedSpaceMeta | undefined;
