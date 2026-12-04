@@ -71,8 +71,10 @@ describe('every record type filters its own description column', () => {
   let conveniencePredicate, convenienceFieldsFor, SEARCHABLE_FIELDS;
 
   before(async () => {
-    ({ conveniencePredicate, convenienceFieldsFor } =
-      await import('../../server/dist/brain/list-conveniences.js'));
+    const m = await import('../../server/dist/brain/list-conveniences.js');
+    // Every type read exactly: these cases are about the description column, not a hierarchy (Q-771).
+    conveniencePredicate = (c, conveniences, base) => m.conveniencePredicate(c, conveniences, base, m.EXACT_TYPE);
+    convenienceFieldsFor = m.convenienceFieldsFor;
     ({ SEARCHABLE_FIELDS } = await import('../../server/dist/brain/text-search.js'));
   });
 
