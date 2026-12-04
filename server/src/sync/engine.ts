@@ -165,7 +165,7 @@ async function _runSyncForNetworkImpl(networkId: string, progress: NetworkCycleP
     ...(declinedBySpace.size > 0 ? { declined: [...declinedBySpace.values()] } : {}),
   }).catch(err => log.error(`Failed to record sync history: ${peerText(err)}`));
   // Q-147: the cycle's webhook, after its row is written; queued, never awaited, and a throw building it never reaches the cycle.
-  announceCycle({ network: { id: networkId, label: net.label }, verdict: verdict.outcome, status, triggeredAt, pulled, pushed, members, errorCount: errors, held: [...heldBySpace.values()], declined: [...declinedBySpace.values()] });
+  announceCycle({ network: { id: networkId, label: net.label }, verdict: verdict.outcome, status, triggeredAt, pulled, pushed, members, errorCount: errors, held: [...heldBySpace.values()], declined: [...declinedBySpace.values()] }, REASONS);
 
   // ── Orphan detection (braintree only) ──────────────────────────────────
   // After the sync loop finishes, check if any member's parentInstanceId points to

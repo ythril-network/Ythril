@@ -14,14 +14,18 @@
  */
 import { emitNetworkWebhookEvent } from '../webhooks/dispatcher.js';
 import type { WebhookEventType } from '../webhooks/types.js';
-import { REASONS, type MemberResult, type SyncVerdict } from './cycle-outcome.js';
-import type { SyncDeclinedSpace, SyncHeldSpace } from './history.js';
+
+// The shapes of `cycle-outcome.ts` and `history.ts` this module reads, written here rather than imported: those modules sit in the
+// engine's import cycle, and importing them would draw this one into it. The engine hands in its own values, `REASONS` included.
+type VerdictWord = 'success' | 'partial' | 'refused' | 'failed' | 'interrupted';
+interface CycleMember { instanceId: string; label: string; outcome: string; reason: string }
+interface SpaceMembers { spaceId: string; members: readonly string[] }
 
 /**
  * The event a verdict raises: success -> completed, partial -> partial, failed and refused -> failed (the status in the entry tells
  * them apart), interrupted -> none, since a shutdown is not a sync result.
  */
-export function cycleWebhookEvent(outcome: SyncVerdict['outcome']): WebhookEventType | null {
+export function cycleWebhookEvent(outcome: VerdictWord): WebhookEventType | null {
   switch (outcome) {
     case 'success': return 'sync.cycle.completed';
     case 'partial': return 'sync.cycle.partial';
@@ -31,17 +35,18 @@ export function cycleWebhookEvent(outcome: SyncVerdict['outcome']): WebhookEvent
   }
 }
 
-const OUR_SENTENCES: ReadonlySet<string> = new Set(Object.values(REASONS));
-
-/** A member's reason as the entry carries it: our sentence when the turn recorded one, else the sentence for its outcome. */
-function fixedReason(m: Pick<MemberResult, 'outcome' | 'reason'>): string {
-  if (OUR_SENTENCES.has(m.reason)) return m.reason;
-  return (REASONS as Record<string, string>)[m.outcome] ?? REASONS.failed;
+/**
+ * A member's reason as the entry carries it: our sentence when the turn recorded one, else the sentence for its outcome, else the one for
+ * `failed`. `reasons` is the closed list of `cycle-outcome.ts`, handed in by the engine.
+ */
+function fixedReason(m: Pick<CycleMember, 'outcome' | 'reason'>, reasons: Readonly<Record<string, string>>): string {
+  if (Object.values(reasons).includes(m.reason)) return m.reason;
+  return reasons[m.outcome] ?? reasons['failed'] ?? '';
 }
 
 export interface FinishedCycle {
   network: { id: string; label: string };
-  verdict: SyncVerdict['outcome'];
+  verdict: VerdictWord;
   /** The word the history row records (`cycleStatusOf`). */
   status: string;
   triggeredAt: string;
@@ -49,14 +54,14 @@ export interface FinishedCycle {
   completedAt?: string;
   pulled: object;
   pushed: object;
-  members: readonly MemberResult[];
+  members: readonly CycleMember[];
   errorCount: number;
-  held?: readonly SyncHeldSpace[];
-  declined?: readonly SyncDeclinedSpace[];
+  held?: readonly SpaceMembers[];
+  declined?: readonly SpaceMembers[];
 }
 
-/** Raise the cycle's event, if its verdict has one. Never throws and never waits. */
-export function announceCycle(c: FinishedCycle): void {
+/** Raise the cycle's event, if its verdict has one, each member's reason one of `reasons`. Never throws and never waits. */
+export function announceCycle(c: FinishedCycle, reasons: Readonly<Record<string, string>>): void {
   const event = cycleWebhookEvent(c.verdict);
   if (!event) return;
   const completedAt = c.completedAt ?? new Date().toISOString();
@@ -69,7 +74,7 @@ export function announceCycle(c: FinishedCycle): void {
       completedAt,
       pulled: c.pulled,
       pushed: c.pushed,
-      members: c.members.map(m => ({ instanceId: m.instanceId, label: m.label, outcome: m.outcome, reason: fixedReason(m) })),
+      members: c.members.map(m => ({ instanceId: m.instanceId, label: m.label, outcome: m.outcome, reason: fixedReason(m, reasons) })),
       errorCount: c.errorCount,
       ...(c.held && c.held.length > 0 ? { held: c.held.map(h => ({ spaceId: h.spaceId, members: [...h.members] })) } : {}),
       ...(c.declined && c.declined.length > 0 ? { declined: c.declined.map(d => ({ spaceId: d.spaceId, members: [...d.members] })) } : {}),
