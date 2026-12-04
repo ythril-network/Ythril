@@ -5,7 +5,7 @@ import type { Edge, Entity } from '../../core/api.types';
 import { BrainApi } from '../../core/brain-api.service';
 import { LatestWins } from '../../core/latest-wins';
 import { PluralPipe } from '../../core/plural.pipe';
-import { RELATIONS_PAGE_SIZE, RelationGroup, relationEndKind, type Relation, type RelationEndKind } from '../../core/record-relations';
+import { RELATIONS_PAGE_SIZE, RelationGroup, recordIsGone, relationEndKind, type Relation, type RelationEndKind } from '../../core/record-relations';
 import { InstantComponent } from '../../shared/instant.component';
 import { FormsModule } from '@angular/forms';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
@@ -259,7 +259,7 @@ import { BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES, RECORD_RELATIONS_STYLES } from 
                       @if (end.kind === 'file') { <span class="rel-name">{{ end.name }}</span> }
                       @else { <button type="button" class="rel-name" [attr.aria-label]="'brain.drawer.relations.openRecord' | transloco: { name: end.name }" (click)="openEnd(end.kind, end.id, dr.record._id + end.key)">{{ end.name }}</button> }
                       @if (end.kind !== 'entity') { <span class="rel-kind">{{ 'brain.drawer.relations.kind.' + end.kind | transloco }}</span> }
-                      @if (gone().has(dr.record._id + end.key)) { <span class="rel-gone" role="status">{{ 'brain.drawer.relations.gone' | transloco }}</span> }
+                      <ng-container [ngTemplateOutlet]="endNote" [ngTemplateOutletContext]="{ $implicit: noteOf(dr.record._id + end.key) }" />
                     </li>
                   }
                 </ul>
@@ -267,13 +267,15 @@ import { BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES, RECORD_RELATIONS_STYLES } from 
               </section>
             } @else {
               <section class="rel-section" aria-labelledby="drw-rel-heading">
-                <h3 class="rel-heading" id="drw-rel-heading">{{ 'brain.drawer.relations.heading' | transloco }} <span class="rel-count">{{ relationsTotal() }}</span></h3>
+                <h3 class="rel-heading" id="drw-rel-heading">{{ 'brain.drawer.relations.heading' | transloco }} @if (relationsTotal() !== null) { <span class="rel-count">{{ relationsTotal() }}</span> }</h3>
                 @if (relationsTotal() === 0) {
                   <p class="rel-empty">{{ 'brain.drawer.relations.empty' | transloco }}</p>
+                } @else if (reading()) {
+                  <p class="rel-none" role="status">{{ 'brain.drawer.relations.loading' | transloco }}</p>
                 } @else {
                   @for (g of groups; track g.direction) {
                     <section class="rel-group" [attr.aria-label]="groupKey(g) | transloco">
-                      <h4 class="rel-group-title"><span aria-hidden="true">{{ g.direction === 'out' ? '→' : '←' }}</span>{{ groupKey(g) | transloco }} <span class="rel-count">{{ g.total() }}</span></h4>
+                      <h4 class="rel-group-title"><span aria-hidden="true">{{ g.direction === 'out' ? '→' : '←' }}</span>{{ groupKey(g) | transloco }} @if (g.total() !== null) { <span class="rel-count">{{ g.total() }}</span> }</h4>
                       @if (g.failed()) {
                         <p class="rel-none" role="alert">{{ 'brain.drawer.relations.failed' | transloco }}</p>
                       } @else if (g.total() === 0) {
@@ -292,7 +294,7 @@ import { BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES, RECORD_RELATIONS_STYLES } from 
                                 <ng-container [ngTemplateOutlet]="chip" [ngTemplateOutletContext]="{ $implicit: r, dr: dr, out: false }" />
                               }
                               @if (r.otherKind !== 'entity') { <span class="rel-kind">{{ 'brain.drawer.relations.kind.' + r.otherKind | transloco }}</span> }
-                              @if (gone().has(r.edge._id + ':end') || gone().has(r.edge._id + ':edge')) { <span class="rel-gone" role="status">{{ 'brain.drawer.relations.gone' | transloco }}</span> }
+                              <ng-container [ngTemplateOutlet]="endNote" [ngTemplateOutletContext]="{ $implicit: noteOf(r.edge._id + ':end', r.edge._id + ':edge') }" />
                             </li>
                           }
                         </ul>
@@ -301,6 +303,7 @@ import { BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES, RECORD_RELATIONS_STYLES } from 
                             <button type="button" class="btn btn-sm btn-secondary" [disabled]="g.loading()" (click)="g.more()">{{ moreCount(g) | plural:'brain.drawer.relations.more' }}</button>
                             <span>{{ g.notShown() | plural:'brain.drawer.relations.notShown' }}</span>
                           </div>
+                          @if (g.moreFailed()) { <p class="rel-none" role="alert">{{ 'brain.drawer.relations.failed' | transloco }}</p> }
                         }
                       }
                     </section>
@@ -308,6 +311,10 @@ import { BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES, RECORD_RELATIONS_STYLES } from 
                 }
               </section>
             }
+            <ng-template #endNote let-note>
+              @if (note === 'gone') { <span class="rel-gone" role="status">{{ 'brain.drawer.relations.gone' | transloco }}</span> }
+              @else if (note === 'openFailed') { <span class="rel-gone" role="alert">{{ 'brain.drawer.relations.openFailed' | transloco }}</span> }
+            </ng-template>
             <ng-template #name let-r>
               @if (r.otherKind === 'file') { <span class="rel-name">{{ r.otherName }}</span> }
               @else { <button type="button" class="rel-name" [attr.aria-label]="'brain.drawer.relations.openRecord' | transloco: { name: r.otherName }" (click)="openEnd(r.otherKind, r.otherId, r.edge._id + ':end')">{{ r.otherName }}</button> }
@@ -446,8 +453,13 @@ export class RecordDrawerComponent {
     const [out, into] = this.groups.map(g => g.total());
     return out == null || into == null ? null : out + into;
   });
-  /** The rows whose target was read and found deleted since (`<edge id>:end`, `<edge id>:edge`, or an edge's id with its end's key). */
-  protected readonly gone = signal<ReadonlySet<string>>(new Set());
+  /** True until every group has answered or failed: the section says it is reading instead of drawing groups with nothing in them. */
+  protected readonly reading = computed(() => this.groups.some(g => g.total() === null && !g.failed()));
+  /**
+   * What reading the record a row opens found (`<edge id>:end`, `<edge id>:edge`, or an edge's id with its end's key): `gone` when the
+   * record was deleted since, `openFailed` when the read itself failed (refused, server error, network), which says nothing about the record.
+   */
+  private readonly notes = signal<ReadonlyMap<string, 'gone' | 'openFailed'>>(new Map());
   /** The read of the record a row opens: one slot, so a second click replaces the first. */
   private readonly opening = new LatestWins(this.destroyRef);
 
@@ -457,7 +469,9 @@ export class RecordDrawerComponent {
       const dr = this.state.drawerRecord();
       const spaceId = this.state.spaceId();
       untracked(() => {
-        this.gone.set(new Set());
+        // A read for the record that was open must not answer into the one open now (or into a closed drawer).
+        this.opening.cancel();
+        this.notes.set(new Map());
         for (const g of this.groups) {
           if (dr && dr.kind !== 'edge') g.load(spaceId, dr.record._id); else g.clear();
         }
@@ -508,9 +522,15 @@ export class RecordDrawerComponent {
     void this.draft.closeIfConfirmed(() => {
       this.opening.run(this.brainApi.getRecord(this.state.spaceId(), kind, id), {
         next: record => this.state.open(kind as 'entity', record as Entity),
-        error: () => this.gone.update(s => new Set([...s, goneKey])),
+        error: err => this.notes.update(m => new Map(m).set(goneKey, recordIsGone(err) ? 'gone' : 'openFailed')),
       });
     });
+  }
+
+  /** What a read of a row's record found, for the first of `keys` that has a note. */
+  protected noteOf(...keys: string[]): 'gone' | 'openFailed' | undefined {
+    for (const k of keys) { const n = this.notes().get(k); if (n) return n; }
+    return undefined;
   }
 
   /** The instance an author wrote from, by the label it carries (an author that predates labels has the id only). */
