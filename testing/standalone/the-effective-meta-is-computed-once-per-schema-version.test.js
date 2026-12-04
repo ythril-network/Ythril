@@ -99,7 +99,7 @@ describe('the fold: a type is its own definition and every ancestor\'s and equiv
     assert.equal(cat.namingPattern, '^[A-Z]');
     assert.equal(cat.retention, undefined, 'retention is the type\'s storage policy, not a constraint on its members');
     assert.deepEqual({ ...schema.inheritedFromOf(cat) }, {
-      'legs.required': 'Animal', 'legs.minimum': 'Animal', 'colour.enum': 'Animal', owner: 'Pet', sound: 'Animal', namingPattern: 'Animal',
+      'legs.required': 'Animal', 'legs.minimum': 'Animal', 'colour.enum': 'Animal', owner: 'Pet', 'owner.required': 'Pet', sound: 'Animal', namingPattern: 'Animal',
     });
   });
 

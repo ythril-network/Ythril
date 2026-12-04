@@ -48,8 +48,16 @@ import { serverProgram } from '../_shared/server-program.mjs';
 
 /** The validator entry points, each with the position of its meta argument. */
 const META_SLOT = Object.freeze({ validateEntity: 0, validateFact: 0, validateChrono: 0, validateEdge: 0, violationsOfRecord: 0 });
-/** The functions that make an effective meta (or a pair holding one as `.meta`). */
-const MAKERS = Object.freeze(['resolveMetaRefs', 'readMetaForWrite', 'planMetaFor', 'getSpaceMeta']);
+/**
+ * The readers of a type's declaration that SHAPE or JUDGE a record without being a validator (slice 2 review G3): the RDF import's translation
+ * reads a property's declared type, its marks (`carries`) and its merge functions through them, so it is held to the same effective meta. Each
+ * is a subject only where it is called in `IN` (the import's translation, `quads-to-ops.ts`): the same readers serve the export, which writes
+ * the space's own definitions and is right to.
+ */
+const READER_SLOT = Object.freeze({ typeSchemaOf: 0, declaredTypeOf: 0 });
+const READER_IN = Object.freeze(['server/src/rdf/quads-to-ops.ts']);
+/** The functions that make an effective meta (or a pair holding one as `.meta`); an interface method of the same name is one too (`translationBy`). */
+const MAKERS = Object.freeze(['resolveMetaRefs', 'readMetaForWrite', 'planMetaFor', 'getSpaceMeta', 'translationBy']);
 /** Calls that hand back the meta they are given, by the position of that argument. */
 const PASS_THROUGH = Object.freeze({ compileRulesInto: 0 });
 
@@ -65,22 +73,35 @@ const ALLOW_FILE = new URL('./every-record-validation-is-handed-the-effective-me
  * @param {import('typescript').SourceFile[]} homes    the sources the validators and the makers are declared in
  * @param {(sf: import('typescript').SourceFile) => string} nameOf  the name findings are reported under
  */
-function metaSites(checker, sources, homes, nameOf) {
-  const subjects = new Map();   // symbol -> { name, index, via }
+function metaSites(checker, sources, homes, nameOf, readerFiles = READER_IN) {
+  const subjects = new Map();   // symbol -> { name, index, via, path, only }
   const makers = new Set();
   const passThrough = new Map();
   for (const home of homes) {
     for (const st of home.statements) {
+      // A maker that is a method of an interface (the RDF import's schema step is reached through one).
+      if (ts.isInterfaceDeclaration(st)) {
+        for (const m of st.members) {
+          if (ts.isMethodSignature(m) && ts.isIdentifier(m.name) && MAKERS.includes(m.name.text)) {
+            const sym = checker.getSymbolAtLocation(m.name);
+            if (sym) makers.add(sym);
+          }
+        }
+        continue;
+      }
       if (!ts.isFunctionDeclaration(st) || !st.name) continue;
       const sym = checker.getSymbolAtLocation(st.name);
       if (!sym) continue;
-      if (st.name.text in META_SLOT) subjects.set(sym, { name: st.name.text, index: META_SLOT[st.name.text], via: null });
+      if (st.name.text in META_SLOT) subjects.set(sym, { name: st.name.text, index: META_SLOT[st.name.text], via: null, path: [], only: null });
+      if (st.name.text in READER_SLOT) subjects.set(sym, { name: st.name.text, index: READER_SLOT[st.name.text], via: null, path: [], only: readerFiles });
       if (MAKERS.includes(st.name.text)) makers.add(sym);
       if (st.name.text in PASS_THROUGH) passThrough.set(sym, PASS_THROUGH[st.name.text]);
     }
   }
-  assert.equal(subjects.size, Object.keys(META_SLOT).length, `the validators' declarations were not all found: ${[...subjects.values()].map(s => s.name)}`);
-  assert.equal(makers.size, MAKERS.length, `the makers' declarations were not all found: ${[...makers].map(s => s.name)}`);
+  const have = (names) => names.filter(n => [...subjects.values()].some(s => s.name === n));
+  assert.equal(have(Object.keys(META_SLOT)).length, Object.keys(META_SLOT).length, `the validators' declarations were not all found: ${[...subjects.values()].map(s => s.name)}`);
+  const makerNames = new Set([...makers].map(s => s.name));
+  assert.ok(MAKERS.filter(n => n !== 'translationBy').every(n => makerNames.has(n)), `the makers' declarations were not all found: ${[...makerNames]}`);
 
   /** The symbol a callee or a name stands for, followed through imports, re-exports and `const alias = other`. */
   const resolveSym = (sym) => {
@@ -91,7 +112,9 @@ function metaSites(checker, sources, homes, nameOf) {
     let sym;
     if (ts.isIdentifier(expr)) sym = checker.getSymbolAtLocation(expr);
     else if (ts.isPropertyAccessExpression(expr)) sym = checker.getSymbolAtLocation(expr.name);
-    else if (ts.isParenthesizedExpression(expr) || ts.isNonNullExpression(expr)) return resolve(expr.expression, depth);
+    // A cast hides nothing: `(validateEntity as Loose)(...)` is the validator (slice 2 review G7: the case was listed and skipped).
+    else if (ts.isParenthesizedExpression(expr) || ts.isNonNullExpression(expr) || ts.isAsExpression(expr) || ts.isSatisfiesExpression(expr)
+      || ts.isTypeAssertionExpression(expr)) return resolve(expr.expression, depth);
     sym = resolveSym(sym);
     if (!sym) return undefined;
     const decl = sym.valueDeclaration;
@@ -146,18 +169,36 @@ function metaSites(checker, sources, homes, nameOf) {
     return { problem: `the meta is a ${ts.SyntaxKind[e.kind]} the gate cannot trace to a maker` };
   };
 
+  /** The right-hand sides of every `x = value` that assigns the variable `sym` declared at `decl` (none for a `const`). */
+  const assignedTo = (sym, decl) => {
+    if (ts.isVariableDeclarationList(decl.parent) && (decl.parent.flags & ts.NodeFlags.Const)) return [];
+    let scope = decl.parent;
+    while (scope && !ts.isSourceFile(scope) && !ts.isFunctionLike(scope)) scope = scope.parent;
+    const out = [];
+    const walk = (n) => {
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left)
+        && resolveSym(checker.getSymbolAtLocation(n.left)) === sym) out.push(n.right);
+      ts.forEachChild(n, walk);
+    };
+    if (scope) walk(scope);
+    return out;
+  };
+
   const judgeSymbol = (raw, path, depth, text = '?') => {
     const sym = resolveSym(raw);
     const decl = sym?.valueDeclaration ?? sym?.declarations?.[0];
     if (!decl) return { problem: `'${text}' has no declaration the gate can follow` };
-    if (ts.isParameter(decl)) return { forwarded: decl };
+    if (ts.isParameter(decl)) return { forwarded: decl, path };
     if (ts.isVariableDeclaration(decl)) {
-      return decl.initializer ? judge(decl.initializer, path, depth + 1) : { problem: `'${text}' is declared without a value the gate can follow` };
+      // Every value the variable holds is judged: its initializer AND each assignment to it in the scope it is declared in (slice 2 review T4:
+      // a reassigned `let meta` escaped the gate, caught only by the runtime guard).
+      const values = [...(decl.initializer ? [decl.initializer] : []), ...assignedTo(sym, decl)];
+      return values.length > 0 ? first(...values.map(v => judge(v, path, depth + 1))) : { problem: `'${text}' is declared without a value the gate can follow` };
     }
     if (ts.isBindingElement(decl)) {
       const key = decl.propertyName && ts.isIdentifier(decl.propertyName) ? decl.propertyName.text : ts.isIdentifier(decl.name) ? decl.name.text : undefined;
       const holder = decl.parent?.parent;
-      if (holder && ts.isParameter(holder)) return { forwarded: holder };
+      if (holder && ts.isParameter(holder)) return { forwarded: holder, path: key ? [key, ...path] : path };
       if (holder && ts.isVariableDeclaration(holder) && holder.initializer && key) return judge(holder.initializer, [key, ...path], depth + 1);
       return { problem: `'${text}' is destructured from something the gate cannot follow` };
     }
@@ -189,9 +230,12 @@ function metaSites(checker, sources, homes, nameOf) {
       const callee = resolve(call.expression);
       const subject = callee && subjects.get(callee);
       if (!subject || seen.has(call)) continue;
+      // A reader (not a validator) is a subject only where it shapes an import's record (`READER_IN`); a function that forwards a meta into it
+      // is a subject everywhere.
+      if (subject.only && !subject.only.includes(nameOf(sf))) continue;
       seen.add(call);
       const arg = call.arguments[subject.index];
-      const v = arg ? judge(arg, []) : { problem: `no meta argument (position ${subject.index + 1})` };
+      const v = arg ? judge(arg, subject.path) : { problem: `no meta argument (position ${subject.index + 1})` };
       const site = { file: nameOf(sf), line: lineOf(sf, call), fn: functionOf(call), callee: subject.name, via: subject.via, verdict: v.problem ?? null };
       if (v.forwarded) {
         // The meta is a parameter of the function this call sits in: that function is a subject, its callers are held to the rule.
@@ -201,7 +245,7 @@ function metaSites(checker, sources, homes, nameOf) {
         if (!sym) {
           site.verdict = 'the meta is a parameter of a function with no name to follow its callers by';
         } else if (!subjects.has(sym)) {
-          subjects.set(sym, { name: sym.name, index: fn.parameters.indexOf(v.forwarded), via: subject.name });
+          subjects.set(sym, { name: sym.name, index: fn.parameters.indexOf(v.forwarded), via: subject.name, path: v.path ?? [], only: null });
           changed = true;
         }
       }
@@ -222,7 +266,7 @@ function snippet(code) {
   host.readFile = (f) => (f === name ? code : undefined);
   const program = ts.createProgram({ rootNames: [name], options, host });
   const file = program.getSourceFile(name);
-  return metaSites(program.getTypeChecker(), [file], [file], () => name);
+  return metaSites(program.getTypeChecker(), [file], [file], () => name, [name]);
 }
 
 const PRELUDE = `
@@ -239,6 +283,8 @@ declare function readMetaForWrite(spaceId: string): Pair;
 declare function planMetaFor(spaceId: string, ts: object): Pair;
 declare function getSpaceMeta(spaceId: string): Meta | undefined;
 declare function compileRulesInto(meta: Meta, programs: object): Meta;
+declare function typeSchemaOf(meta: Meta, kind: string, type: string): object | undefined;
+declare function declaredTypeOf(meta: Meta, kind: string, type: string | null, prop: string): string | undefined;
 `;
 const problemsOf = (code) => snippet(PRELUDE + code).sites.filter(s => s.verdict !== null).map(s => s.verdict);
 
@@ -252,6 +298,10 @@ describe('the rule, on literal snippets', () => {
       function e(meta: Meta, r: object) { return violationsOfRecord(meta, 'entity', r); }
       function f(id: string, r: object) { return e(resolveMetaRefs(cfg.spaces[0]!.meta), r); }
       function g(id: string, r: object, c: boolean) { const m = c ? getSpaceMeta(id) : undefined; return validateEntity(m ?? {}, r); }
+      function h(id: string, r: object) { let m = getSpaceMeta(id) ?? {}; m = resolveMetaRefs(m); return validateEntity(m, r); }
+      function i(ctx: { meta: Meta }) { return typeSchemaOf(ctx.meta, 'entity', 'Cat'); }
+      function j(id: string) { return i({ meta: resolveMetaRefs(cfg.spaces[0]!.meta) }); }
+      function k(m: Meta) { return declaredTypeOf(m, 'entity', null, 'legs'); }
     `), []);
   });
 
@@ -263,10 +313,14 @@ describe('the rule, on literal snippets', () => {
       'a meta built in a variable': 'function f(r: object) { const m: Meta = { typeSchemas: {} }; return validateEdge(m, r); }',
       'an arm of a choice that is the stored meta': 'function f(id: string, r: object, c: boolean) { return validateEntity(c ? getSpaceMeta(id)! : cfg.spaces[0]!.meta, r); }',
       'a call that is no maker': 'declare function other(): Meta; function f(r: object) { return violationsOfRecord(other(), "fact", r); }',
-      'no meta at all': 'function f(r: object) { return (validateEntity as (...a: unknown[]) => string[])(); }',
+      'no meta at all, through a cast of the validator': 'function f(r: object) { return (validateEntity as (...a: unknown[]) => string[])(); }',
+      'a cast of the validator handed the stored meta': 'function f(r: object) { return (validateEntity as (...a: unknown[]) => string[])(cfg.spaces[0]!.meta, r); }',
+      'a let meta reassigned to the stored meta': 'function f(id: string, r: object) { let m = getSpaceMeta(id) ?? {}; m = cfg.spaces[0]!.meta; return validateEntity(m, r); }',
+      'a let meta assigned in a branch': 'function f(r: object, c: boolean) { let m: Meta = resolveMetaRefs(cfg.spaces[0]!.meta); if (c) { m = { typeSchemas: {} }; } return validateFact(m, r); }',
+      'an import reader handed the stored meta through a context':
+        'function f(ctx: { meta: Meta }) { return typeSchemaOf(ctx.meta, "entity", "Cat"); } function g() { return f({ meta: cfg.spaces[0]!.meta }); }',
     };
     for (const [what, code] of Object.entries(cases)) {
-      if (what === 'no meta at all') continue; // an untyped call of no arguments is the compiler's to refuse
       assert.equal(problemsOf(code).length, 1, `${what} was not refused: ${code}`);
     }
     const wrapped = `
@@ -286,7 +340,8 @@ describe('the rule, on literal snippets', () => {
 
 describe('every record validation is handed the effective meta', () => {
   const { checker, serverSources, sourceOf, repoPath } = serverProgram();
-  const HOMES = ['server/src/spaces/schema-validation.ts', 'server/src/spaces/schema-stamp.ts', 'server/src/spaces/schema-rules.ts'];
+  const HOMES = ['server/src/spaces/schema-validation.ts', 'server/src/spaces/schema-stamp.ts', 'server/src/spaces/schema-rules.ts',
+    'server/src/rdf/literals.ts', 'server/src/spaces/rdf-import-files.ts'];
   const found = metaSites(checker, serverSources(), HOMES.map(h => sourceOf.get(h)), (sf) => repoPath(sf.fileName));
   const bySite = (s) => `${s.file}:${s.line} in ${s.fn} (${s.via ? `${s.callee}, forwarded by ${s.via}` : s.callee})`;
   const allow = JSON.parse(readFileSync(ALLOW_FILE, 'utf8')).entries;
@@ -298,6 +353,13 @@ describe('every record validation is handed the effective meta', () => {
     assert.ok(found.sites.length >= SITES_FLOOR, `only ${found.sites.length} call site(s) were derived: the derivation is broken`);
     assert.ok(files.size >= FILES_FLOOR, `the sites sit in only ${files.size} file(s): the derivation is broken`);
     assert.ok(found.subjects.length > Object.keys(META_SLOT).length, 'no forwarding wrapper was derived: the wrapper half of the derivation is broken');
+  });
+
+  it('the RDF import\'s translation is among the sites: both readers of a declaration are called in it, and its meta is traced to a maker (slice 2 review G3)', () => {
+    const readers = found.sites.filter(s => Object.keys(READER_SLOT).includes(s.callee) && s.via === null);
+    assert.deepEqual([...new Set(readers.map(s => s.file))], READER_IN, 'the translation\'s reads of a type\'s declaration were not derived');
+    assert.deepEqual([...new Set(readers.map(s => s.callee))].sort(), Object.keys(READER_SLOT).sort());
+    assert.ok(found.sites.some(s => s.file === 'server/src/spaces/rdf-import-act.ts' && s.verdict === null), 'the translation\'s meta is not traced from the import act to a maker');
   });
 
   it('every site hands a maker\'s meta, or carries an allow entry with its reason', () => {
