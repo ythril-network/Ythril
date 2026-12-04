@@ -73,9 +73,10 @@ export class ViewsMigrationBannerComponent {
 
   constructor() {
     // Read once, when the page learns it is talking to an admin. A failed read leaves the reserved ids, which are all the banner had before.
-    effect(() => {
+    effect((onCleanup) => {
       if (this.retired() === null) return;
-      untracked(() => this.api.migration().subscribe({ next: r => this.report.set(r), error: () => { /* the reserved ids still show */ } }));
+      const read = untracked(() => this.api.migration().subscribe({ next: r => this.report.set(r), error: () => { /* the reserved ids still show */ } }));
+      onCleanup(() => read.unsubscribe()); // a second run (or the banner going) cancels the read, so a slow answer cannot land after it
     });
   }
 
