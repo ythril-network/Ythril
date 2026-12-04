@@ -363,6 +363,15 @@ describe('the Data model tab reads its space (the D-96 review)', () => {
     expect(el.querySelector('.dm-tools'), 'Reset view and Zoom to fit are offered with nothing to frame').toBeNull();
   });
 
+  it('a model with relationships and no types shows the empty text and no camera buttons: the scene is not mounted, so there is nothing to frame', () => {
+    const { fixture, el, reads } = mountReading();
+    reads[0]!.answer.next({ ...modelOf('a', 'x', 0), entityTypes: [], relationships: [{ from: 'A', to: 'B', label: 'knows', count: 2 }] });
+    fixture.detectChanges();
+    expect(el.querySelector('app-scene-3d'), 'the scene is mounted over a model with no types').toBeNull();
+    expect(el.querySelector('.dm-state')!.textContent).toContain('brain.dataModel.empty');
+    expect(el.querySelector('.dm-tools'), 'Reset view and Zoom to fit are offered over the empty text').toBeNull();
+  });
+
   it('when every type sits on the shelf nothing is drawn: no camera buttons and a camera with numbers in it', () => {
     const { fixture, el, reads } = mountReading();
     reads[0]!.answer.next(modelOf('a', 'Idle', 0));

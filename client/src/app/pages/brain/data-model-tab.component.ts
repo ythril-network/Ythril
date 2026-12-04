@@ -92,8 +92,11 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   protected readonly failed = signal<{ reason: string } | null>(null);
   /** Counts the Retry presses: each one reads the model again. */
   private readonly attempt = signal(0);
-  /** Whether the scene draws any box: with none (every type on the shelf) there is nothing for Reset view or Zoom to fit to frame. */
-  protected readonly hasBoxes = computed(() => { const m = this.model(); return !!m && cloudOf(sceneModelOf(m)).length > 0; });
+  /**
+   * Whether the scene is mounted and draws a box: with no scene (a model with no types, whatever its relationships) or none drawn (every type on the
+   * shelf) there is nothing for Reset view or Zoom to fit to frame. The first half is the template's own condition for mounting the scene.
+   */
+  protected readonly hasBoxes = computed(() => { const m = this.model(); return !!m && m.entityTypes.length > 0 && cloudOf(sceneModelOf(m)).length > 0; });
 
   constructor() {
     effect((onCleanup) => {
