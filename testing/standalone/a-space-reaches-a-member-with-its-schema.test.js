@@ -77,6 +77,6 @@ describe('the proposer sees its own passed change', () => {
     const branch = gov.slice(at, gov.indexOf('\n  },', at));
     // The network's own edit, not a door's: `applyDecidedOwnMetaEdit` writes the same own definitions past the import's schema gate (second review F3).
     assert.match(branch, /applyDecidedOwnMetaEdit\(plan\.localSpace, \(\) => plan\.own!\)/);
-    assert.match(branch, /storeNetworkLayer\(net\.id, plan\.localSpace, plan\.layer\)/);
+    assert.match(branch, /storeNetworkLayer\(net\.id, plan\.localSpace, plan\.layer(?:, plan\.layerContradictory \?\? \[\])?\)/);
   });
 });
