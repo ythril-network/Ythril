@@ -10,11 +10,14 @@
  * - `full`: no usable stored layout, more new records than that share, or "Re-arrange" asked: a full run of {@link FULL_LAYOUT_TICKS} ticks.
  *
  * What it prevents:
- * - A layout that fails because storage does. The store is optional to the answer: a store that refuses to read, or to write (a full quota, a
- *   private window, no IndexedDB at all), leaves a fresh or placed layout answered with `stored: false` and the store's reason. This guard is in
- *   here, so no caller can drop it; a stored value of the wrong shape counts as none.
- * - Positions stored under a revision that does not name the cloud. An answer whose revision is empty (a write still landing below the top,
- *   commit daa8ad3a3) is laid out but never stored, and an empty stored revision is never a match.
+ * - A layout that fails or stalls because storage does. The store is optional to the answer: a store that refuses to read, or to write (a full
+ *   quota, a private window, no IndexedDB at all) leaves a fresh or placed layout answered, and `stored` says what the store did and why when it
+ *   did not; a store that never answers is not waited for beyond {@link STORE_WAIT_MS} (the read; the write is not waited for at all). This
+ *   guard is in here, so no caller can drop it; a stored value of the wrong shape counts as none.
+ * - A layout that never draws because its worker never started. The default runner falls back to the main thread for a small cloud and names the
+ *   cause for a large one ({@link layoutWithFallback}).
+ * - Positions stored under a revision that does not name the cloud. An answer whose revision is empty (a write still landing below the top, so
+ *   the server cannot name the state it answers) is laid out but never stored, and an empty stored revision is never a match.
  * - One space's layout drawn for another: the store's key is the cloud's `space`, the space or view the request named.
  * - A browser that keeps what a person was once allowed to see. The store holds, per space or view, the revision, a salt, a digest of each record's
  *   member and id (never the id or the member name itself), and three coordinates per record: no name, no type, no edge. It keeps at most
@@ -23,13 +26,10 @@
  *   layout stays in the browser. A position that is not a finite number makes a stored layout unusable.
  */
 import type { GraphCloud } from './cloud';
-import type { LayoutMessage, LayoutRequest } from './layout.worker';
+import { runLayoutRequest, type LayoutMessage, type LayoutRequest } from './layout.worker';
 import { FORCE_LAYOUT_DEFAULTS } from '../diagram-layout/force-layout-3d';
+import { AXIS_Y as Y, AXIS_Z as Z, DIM } from '../diagram-layout/placement-3d';
 
-/** Coordinates per record. */
-const DIM = 3;
-const Y = 1;
-const Z = 2;
 /** A full run's ticks: the force layout's default, as the mockup ran it. */
 export const FULL_LAYOUT_TICKS = FORCE_LAYOUT_DEFAULTS.ticks;
 /** A local placement's ticks and starting heat: enough for a new record to settle beside its neighbours, too cool to fling it. */
@@ -39,7 +39,7 @@ export const LOCAL_ALPHA = 0.3;
 export const NEW_SHARE_FOR_FULL_RUN = 0.2;
 /** The stream's period, in ticks. */
 export const STREAM_EVERY = 10;
-/** The only seed: the same cloud gives the same picture in every browser. */
+/** The only seed: the same history gives the same picture in one browser engine (trig functions differ across engines, and a placed layout differs from a full run). */
 export const LAYOUT_SEED = FORCE_LAYOUT_DEFAULTS.seed;
 /** A new record starts this far from its neighbours' centre (one link's length), on a direction of its own. */
 const PLACE_DISTANCE = FORCE_LAYOUT_DEFAULTS.linkDistance;
@@ -91,11 +91,22 @@ export interface CloudLayout {
   readonly placed: number;
   /** Stored records the cloud no longer holds. */
   readonly dropped: number;
+  /**
+   * What the store did, once it has: the layout is answered without waiting for the write. Never rejects; it settles at the latest when the wait
+   * for the write ({@link STORE_WAIT_MS}) is over.
+   */
+  readonly stored: Promise<StoreOutcome>;
+}
+
+export interface StoreOutcome {
   /** Whether the layout is now in the store at the cloud's revision. */
   readonly stored: boolean;
   /** Why the store could not be read or written, when it could not. */
-  readonly storeError?: string;
+  readonly error?: string;
 }
+
+/** How long the cache waits for one answer of the store before it goes on without it. */
+export const STORE_WAIT_MS = 3000;
 
 export interface LayoutCloudOptions {
   /** Default: the browser's IndexedDB ({@link indexedDbLayoutStore}). */
@@ -105,7 +116,10 @@ export interface LayoutCloudOptions {
   /** "Re-arrange": a full run whatever the store holds. */
   readonly rearrange?: boolean;
   readonly onPositions?: (positions: Float32Array) => void;
+  /** Aborting it ends the wait for the store's read, and the run. */
   readonly signal?: AbortSignal;
+  /** Default {@link STORE_WAIT_MS}. */
+  readonly storeWaitMs?: number;
 }
 
 /** The two lanes of {@link digestOf}: each an FNV-1a style hash with its own start and its own odd multiplier, so a clash in one is not a clash in both. */
@@ -154,34 +168,50 @@ function usable(value: unknown): StoredLayout | undefined {
 }
 
 /**
- * The start positions of a placement: every known record where it was; each new one beside the records already placed among its neighbours,
- * in passes until none is left that touches a placed one; the rest around the cloud's centre at its mean radius.
+ * The start positions of a placement: every known record where it was; each new one beside the records already placed among its neighbours, in a
+ * walk out from the known records, a frontier (the unplaced records that touch a placed one) at a time, each frontier in index order, so the
+ * result does not depend on anything but the cloud; the rest around the cloud's centre at its mean radius.
+ *
+ * What it prevents: a walk that places one link of a chain per pass and scans every record each pass, which for a chain of new records whose
+ * indexes fall along it costs about its length times the cloud's size, on the main thread, after a write. Here each record joins one frontier, and
+ * each neighbour entry is read a bounded number of times. `steps` counts the records and neighbour entries the walk read, so a spec can bound it
+ * by the cloud and not by a clock.
  */
-function placeNew(cloud: GraphCloud, init: Float32Array, known: Uint8Array, newCount: number): void {
+export function placeNew(cloud: GraphCloud, init: Float32Array, known: Uint8Array, newCount: number): { steps: number } {
+  let steps = 0;
   const n = cloud.ids.length;
-  const placed = known.slice();
+  const placed = known.slice(), queued = new Uint8Array(n);
   let k = 0;
   const direction = (): [number, number, number] => {
     const y = 1 - (SPAN_OF_UNIT_RANGE * (k + HALF)) / newCount, r = Math.sqrt(1 - y * y), phi = k * GOLDEN_ANGLE;
     k++;
     return [r * Math.cos(phi), y, r * Math.sin(phi)];
   };
-  for (let progress = true; progress;) {
-    progress = false;
-    for (let i = 0; i < n; i++) {
-      if (placed[i]) continue;
+  let behind: number[] = [];
+  for (let i = 0; i < n; i++) { steps++; if (placed[i]) behind.push(i); }
+  while (behind.length > 0) {
+    const frontier: number[] = [];
+    for (const u of behind) {
+      for (let q = cloud.neighbourStart[u]; q < cloud.neighbourStart[u + 1]; q++) {
+        steps++;
+        const v = cloud.neighbours[q];
+        if (!placed[v] && !queued[v]) { queued[v] = 1; frontier.push(v); }
+      }
+    }
+    frontier.sort((a, b) => a - b);
+    for (const i of frontier) {
       let sx = 0, sy = 0, sz = 0, c = 0;
       for (let q = cloud.neighbourStart[i]; q < cloud.neighbourStart[i + 1]; q++) {
+        steps++;
         const j = cloud.neighbours[q];
         if (!placed[j]) continue;
         sx += init[j * DIM]; sy += init[j * DIM + Y]; sz += init[j * DIM + Z]; c++;
       }
-      if (c === 0) continue;
       const [dx, dy, dz] = direction();
       init[i * DIM] = sx / c + dx * PLACE_DISTANCE; init[i * DIM + Y] = sy / c + dy * PLACE_DISTANCE; init[i * DIM + Z] = sz / c + dz * PLACE_DISTANCE;
       placed[i] = 1;
-      progress = true;
     }
+    behind = frontier;
   }
   let cx = 0, cy = 0, cz = 0, c = 0;
   for (let i = 0; i < n; i++) if (known[i]) { cx += init[i * DIM]; cy += init[i * DIM + Y]; cz += init[i * DIM + Z]; c++; }
@@ -194,6 +224,7 @@ function placeNew(cloud: GraphCloud, init: Float32Array, known: Uint8Array, newC
     const [dx, dy, dz] = direction();
     init[i * DIM] = cx + dx * radius; init[i * DIM + Y] = cy + dy * radius; init[i * DIM + Z] = cz + dz * radius;
   }
+  return { steps };
 }
 
 let defaultStore: LayoutStore | undefined;
@@ -201,15 +232,17 @@ let defaultStore: LayoutStore | undefined;
 /** The positions of `cloud`: from the store, by placing its new records, or by a full run (see the module's docblock). */
 export async function layoutCloud(cloud: GraphCloud, options: LayoutCloudOptions = {}): Promise<CloudLayout> {
   const store = options.store ?? (defaultStore ??= indexedDbLayoutStore());
-  const run = options.run ?? layoutInWorker;
+  const run = options.run ?? layoutWithFallback;
   const scope = cloud.space, revision = cloud.revision, n = cloud.ids.length;
+  const waitMs = options.storeWaitMs ?? STORE_WAIT_MS;
   let storeError: string | undefined;
 
   let previous: StoredLayout | undefined;
   if (!options.rearrange) {
     try {
-      previous = usable(await store.get(scope));
+      previous = usable(await within(waitMs, `reading the layout of ${scope}`, () => store.get(scope), options.signal));
     } catch (e) {
+      if (options.signal?.aborted) throw options.signal.reason;
       storeError = reason(e);
     }
   }
@@ -251,17 +284,71 @@ export async function layoutCloud(cloud: GraphCloud, options: LayoutCloudOptions
     }
   }
 
-  let stored = path === 'cached';
-  if (!stored && revision !== '') {
-    try {
-      await store.put(scope, { revision, salt, digests, positions });
-      stored = true;
-    } catch (e) {
-      storeError = reason(e);
-    }
+  // the write is not waited for: the positions are answered now, and `stored` says what the store did when it did it
+  let stored: Promise<StoreOutcome>;
+  if (path === 'cached' || revision === '') {
+    stored = Promise.resolve({ stored: path === 'cached', error: storeError });
+  } else {
+    stored = within(waitMs, `storing the layout of ${scope}`, () => store.put(scope, { revision, salt, digests, positions }))
+      .then((): StoreOutcome => ({ stored: true, error: storeError }), (e: unknown): StoreOutcome => ({ stored: false, error: reason(e) }));
   }
-  return { positions, path, placed, dropped, stored, storeError };
+  return { positions, path, placed, dropped, stored };
 }
+
+/**
+ * `work`'s answer, or a rejection once `waitMs` has passed without one, or `signal`'s reason once it aborts: a store that never answers (a database
+ * held by a stuck tab) must not hold the layout. The call runs inside the promise, so a store that throws at once is a rejection too.
+ */
+function within<T>(waitMs: number, what: string, work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (signal?.aborted) { reject(signal.reason); return; }
+    const end = (): void => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); };
+    const onAbort = (): void => { end(); reject(signal?.reason); };
+    const timer = setTimeout(() => { end(); reject(new Error(`the layout store did not answer ${what} within ${waitMs} ms`)); }, waitMs);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    new Promise<T>((r) => r(work())).then((v) => { end(); resolve(v); }, (e: unknown) => { end(); reject(e); });
+  });
+}
+
+/** The worker could not start or died without a word of its own: its script did not load, or it threw before it could answer. */
+export class LayoutWorkerError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'LayoutWorkerError';
+  }
+}
+
+/** Up to this many records, a worker that cannot start is replaced by the same layout on the main thread (a few seconds at most); above it the layout is refused. */
+export const MAIN_THREAD_LAYOUT_LIMIT = 3000;
+
+/** A {@link LayoutRunner} that runs a request on this thread: the worker's own handler, so a run here is the run a worker would have made. */
+function layoutOnMainThread(request: LayoutRequest, onPositions?: (positions: Float32Array) => void, signal?: AbortSignal): Promise<Float32Array> {
+  return new Promise<Float32Array>((resolve, reject) => {
+    if (signal?.aborted) { reject(signal.reason); return; }
+    runLayoutRequest(request, (m) => {
+      if (m.kind === 'positions') onPositions?.(m.positions);
+      else if (m.kind === 'done') resolve(m.positions);
+      else reject(new Error(m.message));
+    });
+  });
+}
+
+/**
+ * The default {@link LayoutRunner}: the Web Worker ({@link layoutInWorker}); when the worker cannot start ({@link LayoutWorkerError}), the same
+ * request on the main thread for a cloud of at most {@link MAIN_THREAD_LAYOUT_LIMIT} records, and above that a rejection that names the cause. A
+ * request the worker refused is not run again here: it would be refused again.
+ */
+export const layoutWithFallback: LayoutRunner = async (request, onPositions, signal) => {
+  try {
+    return await layoutInWorker(request, onPositions, signal);
+  } catch (e) {
+    if (!(e instanceof LayoutWorkerError)) throw e;
+    if (request.count > MAIN_THREAD_LAYOUT_LIMIT) {
+      throw new LayoutWorkerError(`${e.message}; the cloud holds ${request.count} records, more than the ${MAIN_THREAD_LAYOUT_LIMIT} laid out on the main thread instead`);
+    }
+    return layoutOnMainThread(request, onPositions, signal);
+  }
+};
 
 /** A {@link LayoutRunner} that runs each request in its own module Web Worker, ended when the run ends or `signal` aborts. */
 export const layoutInWorker: LayoutRunner = (request, onPositions, signal) => new Promise<Float32Array>((resolve, reject) => {
@@ -276,7 +363,10 @@ export const layoutInWorker: LayoutRunner = (request, onPositions, signal) => ne
     else if (m.kind === 'done') { end(); resolve(m.positions); }
     else { end(); reject(new Error(m.message)); }
   };
-  worker.onerror = (event) => { end(); reject(new Error(`layout worker: ${event.message}`)); };
+  worker.onerror = (event) => {
+    end();
+    reject(new LayoutWorkerError(event.message ? `layout worker failed: ${event.message}` : 'layout worker failed to load or start: the browser gave no reason (its script did not load)'));
+  };
   worker.postMessage(request);
 });
 

@@ -13,7 +13,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseGraphCloud, type GraphCloud, type GraphCloudAnswer } from './cloud';
 import { FakeIndexedDb } from './fake-indexeddb.fixture';
-import { FULL_LAYOUT_TICKS, indexedDbLayoutStore, layoutCloud, MAX_STORED_SCOPES, type LayoutRunner, type LayoutStore, type StoredLayout } from './layout-cache';
+import { cloudOf, SYNTHETIC_SPACE, type Graph } from './synthetic-cloud.fixture';
+import { FULL_LAYOUT_TICKS, indexedDbLayoutStore, layoutCloud, MAIN_THREAD_LAYOUT_LIMIT, MAX_STORED_SCOPES, type CloudLayout, type LayoutCloudOptions, type LayoutRunner, type LayoutStore, type StoredLayout } from './layout-cache';
 import { runLayoutRequest, type LayoutRequest } from './layout.worker';
 
 /** Coordinates per record. */
@@ -28,9 +29,7 @@ const FEW_NEW = 4;
 const MANY_NEW = Math.ceil(RECORDS / 4);
 /** Records removed in the drop case. */
 const GONE = 3;
-const SPACE = 'probe-space';
-
-interface Graph { ids: string[]; edges: Array<[string, string]> }
+const SPACE = SYNTHETIC_SPACE;
 
 function syntheticGraph(): Graph {
   const ids = Array.from({ length: RECORDS }, (_, i) => `r-${i}`);
@@ -51,15 +50,6 @@ function without(g: Graph, drop: ReadonlySet<string>): Graph {
   return { ids: g.ids.filter((id) => !drop.has(id)), edges: g.edges.filter(([a, b]) => !drop.has(a) && !drop.has(b)) };
 }
 
-function cloudOf(g: Graph, revision: string, space = SPACE): GraphCloud {
-  const at = new Map(g.ids.map((id, i) => [id, i]));
-  const answer: GraphCloudAnswer = {
-    space, revision, members: [space], memberRecords: [g.ids.length], ids: g.ids, names: g.ids, types: ['T'], type: g.ids.map(() => 0),
-    labels: ['joins'], edges: g.edges.flatMap(([a, b]) => [at.get(a) ?? -1, at.get(b) ?? -1]), edgeLabel: g.edges.map(() => 0), edgesLeftOut: 0,
-  };
-  return parseGraphCloud(answer);
-}
-
 /** A runner that lays out in this thread through the worker's handler and keeps every request it ran. */
 function counted(): { run: LayoutRunner; requests: LayoutRequest[]; streamed: number[] } {
   const requests: LayoutRequest[] = [], streamed: number[] = [];
@@ -72,6 +62,13 @@ function counted(): { run: LayoutRunner; requests: LayoutRequest[]; streamed: nu
     });
   });
   return { run, requests, streamed };
+}
+
+/** `layoutCloud`, then the store's write: the layout is answered before the write, so a spec that reads the store waits for it. */
+async function layoutKept(cloud: GraphCloud, options: LayoutCloudOptions): Promise<CloudLayout> {
+  const laid = await layoutCloud(cloud, options);
+  await laid.stored;
+  return laid;
 }
 
 /** A store in memory: what IndexedDB holds, keyed the same way. */
@@ -185,7 +182,7 @@ describe('the layout cache', () => {
 
   it('starts a full run on "Re-arrange" even at the stored revision', async () => {
     const store = new MemoryStore();
-    await layoutCloud(cloudOf(full, 'rev-1'), { store, run: counted().run });
+    await layoutKept(cloudOf(full, 'rev-1'), { store, run: counted().run });
     const next = counted();
     const laid = await layoutCloud(cloudOf(full, 'rev-1'), { store, run: next.run, rearrange: true });
     expect(laid.path).toBe('full');
@@ -195,7 +192,7 @@ describe('the layout cache', () => {
   it('never stores positions under an empty revision, and never answers one from the store', async () => {
     const store = new MemoryStore();
     const unsettled = await layoutCloud(cloudOf(full, ''), { store, run: counted().run });
-    expect(unsettled.stored).toBe(false);
+    expect((await unsettled.stored).stored).toBe(false);
     expect(store.puts).toBe(0);
     store.entries.set(SPACE, { revision: '', salt: 's', digests: [], positions: new Float32Array(0) });
     const next = counted();
@@ -218,15 +215,16 @@ describe('the layout cache', () => {
     const laid = await layoutCloud(cloudOf(full, 'rev-1'), { store: new FullStore(), run: run.run });
     expect(laid.path).toBe('full');
     expect(laid.positions.length).toBe(RECORDS * DIM);
-    expect(laid.stored).toBe(false);
-    expect(laid.storeError).toMatch(/QuotaExceededError/);
+    const outcome = await laid.stored;
+    expect(outcome.stored).toBe(false);
+    expect(outcome.error).toMatch(/QuotaExceededError/);
   });
 
   it('falls back to a fresh layout when the store refuses to read and to write', async () => {
     const laid = await layoutCloud(cloudOf(full, 'rev-1'), { store: new RefusingStore(), run: counted().run });
     expect(laid.path).toBe('full');
     expect(laid.positions.length).toBe(RECORDS * DIM);
-    expect(laid.stored).toBe(false);
+    expect((await laid.stored).stored).toBe(false);
   });
 
   it('falls back to a fresh layout through the IndexedDB store where there is no IndexedDB', async () => {
@@ -234,8 +232,9 @@ describe('the layout cache', () => {
     const laid = await layoutCloud(cloudOf(full, 'rev-1'), { store: indexedDbLayoutStore(), run: counted().run });
     expect(laid.path).toBe('full');
     expect(laid.positions.length).toBe(RECORDS * DIM);
-    expect(laid.stored).toBe(false);
-    expect(laid.storeError).toMatch(/IndexedDB/);
+    const outcome = await laid.stored;
+    expect(outcome.stored).toBe(false);
+    expect(outcome.error).toMatch(/IndexedDB/);
   });
 
   it('treats a stored layout of the wrong shape as none, and lays out fresh', async () => {
@@ -255,7 +254,7 @@ describe('a stored layout of positions that are not numbers', () => {
 
   it.each([['NaN', Number.NaN], ['Infinity', Number.POSITIVE_INFINITY], ['-Infinity', Number.NEGATIVE_INFINITY]])('treats %s among the positions as none, and lays out fresh', async (_name, bad) => {
     const store = new MemoryStore();
-    await layoutCloud(cloudOf(full, 'rev-1'), { store, run: counted().run });
+    await layoutKept(cloudOf(full, 'rev-1'), { store, run: counted().run });
     const entry = store.entries.get(SPACE) as StoredLayout;
     entry.positions[PLANTED] = bad;
     const next = counted();
@@ -279,7 +278,7 @@ describe('what the IndexedDB store keeps', () => {
 
   it('holds a digest of each record key and never the member or the id', async () => {
     const { fake, name, store } = fresh();
-    await layoutCloud(cloudOf(full, 'rev-1'), { store, run: counted().run });
+    await layoutKept(cloudOf(full, 'rev-1'), { store, run: counted().run });
     const kept = fake.valuesOf(name, LAYOUTS).get(SPACE) as StoredLayout;
     expect(kept.digests.length).toBe(RECORDS);
     const text = JSON.stringify({ ...kept, positions: undefined });
@@ -310,7 +309,7 @@ describe('what the IndexedDB store keeps', () => {
 
   it('deletes one scope and clears them all', async () => {
     const { fake, name, store } = fresh();
-    for (const scope of ['space-a', 'space-b']) await layoutCloud(cloudOf(full, 'rev-1', scope), { store, run: counted().run });
+    for (const scope of ['space-a', 'space-b']) await layoutKept(cloudOf(full, 'rev-1', scope), { store, run: counted().run });
     expect([...fake.valuesOf(name, LAYOUTS).keys()].sort()).toEqual(['space-a', 'space-b']);
     await store.delete('space-a');
     expect([...fake.valuesOf(name, LAYOUTS).keys()]).toEqual(['space-b']);
@@ -323,11 +322,11 @@ describe('what the IndexedDB store keeps', () => {
   it('keeps at most a few scopes and drops the least recently used first', async () => {
     const { fake, name, store } = fresh();
     const scopes = Array.from({ length: MAX_STORED_SCOPES }, (_, i) => `space-${i}`);
-    for (const scope of scopes) await layoutCloud(cloudOf(full, 'rev-1', scope), { store, run: counted().run });
+    for (const scope of scopes) await layoutKept(cloudOf(full, 'rev-1', scope), { store, run: counted().run });
     expect(fake.valuesOf(name, LAYOUTS).size).toBe(MAX_STORED_SCOPES);
-    const touched = await layoutCloud(cloudOf(full, 'rev-1', scopes[0]), { store, run: counted().run });
+    const touched = await layoutKept(cloudOf(full, 'rev-1', scopes[0]), { store, run: counted().run });
     expect(touched.path).toBe('cached');
-    await layoutCloud(cloudOf(full, 'rev-1', 'space-new'), { store, run: counted().run });
+    await layoutKept(cloudOf(full, 'rev-1', 'space-new'), { store, run: counted().run });
     const left = [...fake.valuesOf(name, LAYOUTS).keys()].sort();
     expect(left.length).toBe(MAX_STORED_SCOPES);
     expect(left).toContain('space-new');
@@ -343,7 +342,7 @@ describe('the IndexedDB store when the browser ends its connection', () => {
 
   it('opens again after the browser closed the connection', async () => {
     const fake = stub(), store = indexedDbLayoutStore('closing-1');
-    await layoutCloud(cloudOf(full, 'rev-1'), { store, run: counted().run });
+    await layoutKept(cloudOf(full, 'rev-1'), { store, run: counted().run });
     fake.connections[0].closeFromOutside();
     const next = counted();
     const again = await layoutCloud(cloudOf(full, 'rev-1'), { store, run: next.run });
@@ -354,7 +353,7 @@ describe('the IndexedDB store when the browser ends its connection', () => {
 
   it('opens again when a transaction throws on a connection that was closed without a word', async () => {
     const fake = stub(), store = indexedDbLayoutStore('closing-2');
-    await layoutCloud(cloudOf(full, 'rev-1'), { store, run: counted().run });
+    await layoutKept(cloudOf(full, 'rev-1'), { store, run: counted().run });
     fake.connections[0].close();
     const again = await layoutCloud(cloudOf(full, 'rev-1'), { store, run: counted().run });
     expect(again.path).toBe('cached');
@@ -363,11 +362,95 @@ describe('the IndexedDB store when the browser ends its connection', () => {
 
   it('closes its connection when another tab asks for an upgrade, and opens again on the next call', async () => {
     const fake = stub(), store = indexedDbLayoutStore('closing-3');
-    await layoutCloud(cloudOf(full, 'rev-1'), { store, run: counted().run });
+    await layoutKept(cloudOf(full, 'rev-1'), { store, run: counted().run });
     fake.connections[0].versionChange();
     expect(fake.connections[0].closed).toBe(true);
     const again = await layoutCloud(cloudOf(full, 'rev-1'), { store, run: counted().run });
     expect(again.path).toBe('cached');
     expect(fake.connections.length).toBe(2);
+  });
+});
+
+/** The longest a spec lets a layout that must not wait on the store take: a wait on the store would run to the test's own end. */
+const NO_WAIT_MS = 5000;
+/** A short wait for a store, and one so long that only the signal can end it. */
+const SHORT_WAIT_MS = 20;
+const LONG_WAIT_MS = 600_000;
+
+describe('a store that never answers', () => {
+  const full = syntheticGraph();
+  /** A call that never settles, as a database held by a stuck tab. */
+  const never = (): Promise<never> => new Promise<never>(() => undefined);
+  class SilentStore implements LayoutStore {
+    get(): Promise<StoredLayout | undefined> { return never(); }
+    put(): Promise<void> { return never(); }
+    delete(): Promise<void> { return never(); }
+    clear(): Promise<void> { return never(); }
+  }
+  class SilentWrite extends MemoryStore {
+    override put(): Promise<void> { return never(); }
+  }
+  class SlowWrite extends MemoryStore {
+    override async put(scope: string, layout: StoredLayout): Promise<void> { await new Promise((r) => setTimeout(r, SHORT_WAIT_MS)); await super.put(scope, layout); }
+  }
+
+  it('lays out without it once the wait for the read is over, and says why it is not stored', async () => {
+    const next = counted();
+    const laid = await layoutCloud(cloudOf(full, 'rev-1'), { store: new SilentStore(), run: next.run, storeWaitMs: SHORT_WAIT_MS });
+    expect(laid.path).toBe('full');
+    expect(laid.positions.length).toBe(RECORDS * DIM);
+    expect(next.requests.length).toBe(1);
+    const outcome = await laid.stored;
+    expect(outcome.stored).toBe(false);
+    expect(outcome.error).toMatch(/did not answer/);
+  }, NO_WAIT_MS);
+
+  it('answers the positions without waiting on a write, and reports the write when it settles', async () => {
+    const slow = new SlowWrite();
+    const laid = await layoutCloud(cloudOf(full, 'rev-1'), { store: slow, run: counted().run, storeWaitMs: LONG_WAIT_MS });
+    expect(slow.entries.size).toBe(0);
+    expect((await laid.stored).stored).toBe(true);
+    expect(slow.entries.get(SPACE)?.revision).toBe('rev-1');
+  }, NO_WAIT_MS);
+
+  it('answers the positions when a write never settles, and reports it not stored when the wait is over', async () => {
+    const laid = await layoutCloud(cloudOf(full, 'rev-1'), { store: new SilentWrite(), run: counted().run, storeWaitMs: SHORT_WAIT_MS });
+    expect(laid.positions.length).toBe(RECORDS * DIM);
+    const outcome = await laid.stored;
+    expect(outcome.stored).toBe(false);
+    expect(outcome.error).toMatch(/did not answer/);
+  }, NO_WAIT_MS);
+
+  it('ends the wait for the read when the signal aborts, and starts no layout', async () => {
+    const controller = new AbortController(), next = counted();
+    setTimeout(() => controller.abort(new Error('left the page')), SHORT_WAIT_MS);
+    await expect(layoutCloud(cloudOf(full, 'rev-1'), { store: new SilentStore(), run: next.run, signal: controller.signal, storeWaitMs: LONG_WAIT_MS }))
+      .rejects.toThrow('left the page');
+    expect(next.requests.length).toBe(0);
+  }, NO_WAIT_MS);
+});
+
+describe('a layout worker that cannot start', () => {
+  /** A worker whose script did not load: the page's `onerror` gets an event with no message. */
+  class BrokenWorker {
+    onmessage: ((event: unknown) => void) | null = null;
+    onerror: ((event: { message: string }) => void) | null = null;
+    postMessage(): void { queueMicrotask(() => this.onerror?.({ message: '' })); }
+    terminate(): void { /* nothing runs */ }
+  }
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('lays a small cloud out on the main thread instead', async () => {
+    vi.stubGlobal('Worker', BrokenWorker);
+    const laid = await layoutCloud(cloudOf(syntheticGraph(), 'rev-1'), { store: new MemoryStore() });
+    expect(laid.path).toBe('full');
+    expect(laid.positions.length).toBe(RECORDS * DIM);
+    expect(laid.positions.every(Number.isFinite)).toBe(true);
+  });
+
+  it('refuses a cloud over the main-thread limit with a message that names the worker failing to load', async () => {
+    vi.stubGlobal('Worker', BrokenWorker);
+    const ids = Array.from({ length: MAIN_THREAD_LAYOUT_LIMIT + 1 }, (_, i) => `r-${i}`);
+    await expect(layoutCloud(cloudOf({ ids, edges: [] }, 'rev-1'), { store: new MemoryStore() })).rejects.toThrow(/layout worker failed to load/);
   });
 });

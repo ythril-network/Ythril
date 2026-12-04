@@ -13,11 +13,9 @@
  *   pair at distance zero is parted by a seeded nudge, never divided by zero.
  * - Records that were placed moving when a few are added: a pinned record keeps its position exactly (the cache's local ticks).
  */
+import { AXIS_Y as Y, AXIS_Z as Z, DIM } from './placement-3d';
+import { seededRandom } from './seeded-random';
 
-/** Coordinates per record: x, y, z. */
-const DIM = 3;
-const Y = 1;
-const Z = 2;
 /** Children per octree cell, and the bit of each axis in a child's index. */
 const OCTANTS = 8;
 const X_BIT = 1, Y_BIT = 2, Z_BIT = 4;
@@ -61,8 +59,6 @@ const MIN_DISTANCE2 = 1;
 const JIGGLE = 1e-6;
 /** A start ball's radius per cube root of the record count. */
 const START_RADIUS_PER_CBRT = 10;
-/** The 32-bit linear congruential generator (Numerical Recipes' constants) behind the seed. */
-const LCG_MULTIPLIER = 1664525, LCG_INCREMENT = 1013904223, LCG_RANGE = 4294967296;
 const TAU = 2 * Math.PI;
 /** A start direction's z is uniform in [-1, 1): a draw in [0, 1) stretched over this span. */
 const SPAN_OF_UNIT_RANGE = 2;
@@ -101,15 +97,6 @@ export interface ForceLayout3d {
   done(): boolean;
   /** Run the remaining ticks (or at most `maxTicks` of them) and answer the positions. */
   run(maxTicks?: number): Float32Array;
-}
-
-/** A generator of numbers in [0, 1) from `seed`: the same seed, the same sequence. */
-function seededRandom(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (Math.imul(s, LCG_MULTIPLIER) + LCG_INCREMENT) >>> 0;
-    return s / LCG_RANGE;
-  };
 }
 
 function checkInput(count: number, src: Int32Array, dst: Int32Array, options: ForceLayout3dOptions): void {
