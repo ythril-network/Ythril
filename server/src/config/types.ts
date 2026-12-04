@@ -1397,22 +1397,14 @@ export interface EdgeDoc extends StampSkewable, SchemaStamped, ForkMarked {
   /** Absolute expiry (F10) — see FactDoc._expireAt. */
   _expireAt?: Date;
   /**
-   * The write guard of a functional label in a strict space (`Q-439`): `functionalSubjectKey(from, label)`, set only on an
-   * INSERT this instance planned and carried only while `from` and `label` are unchanged. The unique partial index on it
-   * is what refuses the second concurrent writer. Local to this instance (`WRITE_GUARD_FIELDS`): never hashed, sent,
-   * exported or taken from an arrival.
+   * The write guards (`WRITE_GUARD_FIELDS`; what each is a function of is its row of `WRITE_GUARDS`, brain/guard-names-its-edge.ts), each the key
+   * a unique partial index refuses the second concurrent writer on, set only on an INSERT this instance planned and carried only while what it
+   * is a function of is unchanged. Local to this instance: never hashed, sent, exported or taken from an arrival.
+   * - `_functionalGuard`: a functional label in a strict space (`Q-439`), `functionalSubjectKey(from, label)`;
+   * - `_symmetricGuard`: a symmetric label, `symmetricPairKey` of the ends, kinds and label (the same for both directions);
+   * - `_inverseFunctionalGuard`: an inverse-functional label in a strict space (Q-773), `functionalSubjectKey(to, label)`.
    */
-  _functionalGuard?: string;
-  /**
-   * The write guard of a symmetric label (`SYMMETRIC_GUARD`): `symmetricPairKey` of the edge's ends, kinds and label, the same for both directions
-   * of one relationship, carried only while `from`, `to`, the kinds and `label` are unchanged. Local, as `_functionalGuard` is.
-   */
-  _symmetricGuard?: string;
-  /**
-   * The write guard of an inverse-functional label (Q-773, `INVERSE_FUNCTIONAL_GUARD`): `functionalSubjectKey(to, label)`, the object's key,
-   * carried only while `to` and `label` are unchanged. Local, as `_functionalGuard` is.
-   */
-  _inverseFunctionalGuard?: string;
+  _functionalGuard?: string; _symmetricGuard?: string; _inverseFunctionalGuard?: string;
 }
 
 /**
