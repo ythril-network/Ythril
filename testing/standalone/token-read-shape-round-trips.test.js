@@ -63,7 +63,8 @@ describe('every field the list route emits is answerable by the edit route', () 
     // `rateLimitPerMinute` joined the editable set for the same reason `mfa` did: a quota that could only be
     // set while minting would mean changing a client's budget required revoking its token and issuing a new
     // one — rotating a secret to change a number. It is a property of the token, so it is edited on the token.
-    const accountedFor = new Set(['hash', 'id', 'prefix', 'name', 'rights', 'mfa', 'rateLimitPerMinute',
+    // `expiresAt` joined the editable set for the same reason (Q-122): ending or extending a token's life is an edit of the token.
+    const accountedFor = new Set(['hash', 'id', 'prefix', 'name', 'rights', 'mfa', 'rateLimitPerMinute', 'expiresAt',
       ...Object.keys(ECHOABLE)]);
     const orphans = fields.filter(f => !accountedFor.has(f));
     assert.deepEqual(orphans, [],
