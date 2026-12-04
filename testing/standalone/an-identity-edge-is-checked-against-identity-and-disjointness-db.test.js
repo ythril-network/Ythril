@@ -691,9 +691,31 @@ describe('Sc: a bulk item whose read never covered its identity edge is the writ
     } finally { ReadSet.prototype.load = load; }
     assert.equal(res.errors.length, 1, JSON.stringify(res.errors));
     assert.doesNotMatch(res.errors[0].reason, /never loaded|read set/, `the internal text reached the caller: ${res.errors[0].reason}`);
-    // The sentence of the conflict the single doors answer (409): the same class, so the same words.
-    const conflict = new WriteConflict('edge', res.errors[0].reason.match(/the edge '([^']*)'/)?.[1] ?? 'no-edge-named').message;
+    // The sentence of the conflict the single doors answer (409): the same class, so the same words, naming the edge THIS test wrote (never the id the answer carries).
+    const conflict = new WriteConflict('edge', edgeIdFor(A[0], A[1], 'sameAs')).message;
     assert.equal(res.errors[0].reason, conflict, res.errors[0].reason);
     assert.equal(await hasEdge(STRICT, A[0], 'sameAs', A[1]), false);
+  });
+});
+
+describe('G1: a bulk item refused for its new type leaves that type noted for no later item (bundle-276 SPARQL fix round)', { skip }, () => {
+  // P1 is a Person, Z a Thing joined to it by a stored `Z sameAs P1`, K1 a Company, P2 a Person.
+  const retype = (type, to) => ({ id: P1, name: 'Pia', type, edges: [{ to, label: 'sameAs' }] });
+
+  it('item 1 re-types the Person to a Company with sameAs to a Person (refused); item 2 `Z sameAs Company` is refused identity_disjoint_types, judged by the Person P1 still is', async () => {
+    await seed(STRICT);
+    await stored(STRICT, [Z, 'sameAs', P1]);
+    const res = await bulkWrite(STRICT, { entities: [retype('Company', P2)], edges: [{ from: Z, to: K1, label: 'sameAs' }] });
+    assert.deepEqual(res.errors.filter(e => e.violation).map(e => [e.type, e.index]).sort(), [['edge', 0], ['entity', 0]], JSON.stringify(res.errors).slice(0, 900));
+    assert.equal(await hasEdge(STRICT, Z, 'sameAs', K1), false, 'a Person and a Company were stored as one thing');
+    assert.equal((await door.coll(STRICT, 'entities').findOne({ _id: P1 })).type, 'Person');
+  });
+
+  it('item 1 re-types the Person to a Company with sameAs to a Company and is stored; item 2 `Z sameAs Person` is refused: the member is a Company now (pin of the accepted item)', async () => {
+    await seed(STRICT);
+    await stored(STRICT, [Z, 'sameAs', P1]);
+    const res = await bulkWrite(STRICT, { entities: [retype('Company', K1)], edges: [{ from: Z, to: P2, label: 'sameAs' }] });
+    assert.equal((await door.coll(STRICT, 'entities').findOne({ _id: P1 })).type, 'Company', JSON.stringify(res.errors).slice(0, 600));
+    assert.equal(await hasEdge(STRICT, Z, 'sameAs', P2), false, `the member re-typed in this bulk was judged by its old type: ${JSON.stringify(res.errors).slice(0, 600)}`);
   });
 });
