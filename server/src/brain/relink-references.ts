@@ -47,7 +47,7 @@ import { spellingsOf } from './write-plan/edge-declared-form.js';
 import { resolveEdgeEndsOfPage } from './write-plan/plan-edge.js';
 import { getSpaceMeta, validateEdge } from '../spaces/schema-validation.js';
 import { recordViewOf } from './record-view.js';
-import { log, peerText } from '../util/log.js';
+import { log, peerList, peerText, NAME_QUOTED } from '../util/log.js';
 import type { LabelReadings } from '@ythril-network/schema/internal';
 import type { RefKind } from '../config/types-knowledge.js';
 import type { EdgeDoc, LinkDoc } from '../config/types.js';
@@ -349,12 +349,12 @@ export async function warnOfRelinkBreaks(spaceId: string, door: string, onto: st
       }
     });
     if (broken.length > 0) {
-      log.warn(`${door}: ${docs.length} edge(s) moved onto '${peerText(onto)}' in '${peerText(spaceId)}' break the space's rules, and were kept as moved: `
-        + `${broken.slice(0, NAMED_BREAKS).map(b => `${b.field}/${b.code} (edge '${peerText(b.edgeId)}')`).join('; ')}${broken.length > NAMED_BREAKS ? `; and ${broken.length - NAMED_BREAKS} more` : ''}`);
+      log.warn(`${peerText(door)}: ${docs.length} edge(s) moved onto '${peerText(onto)}' in '${peerText(spaceId)}' break the space's rules, and were kept as moved: `
+        + peerList(broken.map(b => `${b.field}/${b.code} (edge '${b.edgeId}')`), '; ', { count: NAMED_BREAKS, each: NAME_QUOTED }));
     }
     return broken;
   } catch (err) {
-    log.warn(`${door}: the edges moved onto '${peerText(onto)}' in '${peerText(spaceId)}' could not be judged against the space's rules: ${peerText(err instanceof Error ? err.message : err)}`);
+    log.warn(`${peerText(door)}: the edges moved onto '${peerText(onto)}' in '${peerText(spaceId)}' could not be judged against the space's rules: ${peerText(err instanceof Error ? err.message : err)}`);
     return [];
   }
 }
