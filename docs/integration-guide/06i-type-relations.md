@@ -54,7 +54,7 @@ Edge-label declarations that contradict ([Edge label readings](06h-edge-label-re
 `label_declaration_refused` and `causes.labels`: one row per declaration, `{ "label", "field", "reason", "other" }`, the `field` one of
 `inverseOf`, `symmetric`, `transitive` and `inverseFunctional`, `other` the name it names when it names one. A label that contradicts itself
 (an inverse name beside `symmetric`) is refused the same way as labels that contradict each other, and a malformed shape (a wrong type for a
-field) stays a `400` with the parse issues, which answers first when a body is both. A schema-library entry that contradicts itself is refused `422` with the same code on its `POST`,
+field, or more rules for one record than may apply once the rules the space already holds are counted) stays a `400` with the parse issues, which answers first when a body is both. A schema-library entry that contradicts itself is refused `422` with the same code on its `POST`,
 `PUT` and `PATCH`, its causes naming the entry's `typeName` as the label. The schema-from-RDF import answers the same causes in its reason row
 (`reasons[0].causes`) when its file's schema is refused for a label declaration or a type relation. The reasons are
 `self`, `names-a-label`, `reserved`, `claimed-twice`, `inverse-and-symmetric`, `transitive-and-functional`, `unequal-endpoints`,

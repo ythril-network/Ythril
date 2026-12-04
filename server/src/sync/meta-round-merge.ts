@@ -57,7 +57,7 @@ import type { SpaceMeta } from '../config/types.js';
 import type { RdfBaseConflict } from '@ythril-network/schema';
 import { parseSpaceMeta, withoutContradictoryDeclarations, type ParsedSpaceMeta } from '../spaces/body-schemas.js';
 import { reservedEdgeNames } from '../spaces/reserved-edge-names.js';
-import { boundedNames, metaFieldKind, PER_TYPE_META_FIELD } from '../spaces/meta-fields.js';
+import { boundedNames, metaFieldKind, MAX_UNKNOWN_NAMES, PER_TYPE_META_FIELD } from '../spaces/meta-fields.js';
 import { settleRdf } from '../spaces/rdf-settle.js';
 
 /** The parts of a `VoteRound` this module reads. Kept structural so it is testable without a full round. */
@@ -267,12 +267,23 @@ export function parseMetaRound(current: SpaceMeta | undefined, round: MetaRoundP
   // wrong still refuses the whole round.
   // Q-765, as a peer's meta is read (`readPeerMeta`): a declaration that contradicts is dropped BEFORE the parse, the field and not the round, and
   // named. The strict parse no longer judges it (a save door refuses it, `typeSchemasRefusal`), so a round from another member would store it.
-  const { meta: tolerated, dropped } = withoutContradictoryDeclarations(applied.meta, reservedEdgeNames());
+  // Fix round 3 (Ha): against what `current` holds, a contradiction between a declaration it holds and one the round introduces costs the round's part.
+  const { meta: tolerated, dropped } = withoutContradictoryDeclarations(applied.meta, reservedEdgeNames(), current);
   const parsed = parseSpaceMeta(tolerated, { against: current ?? {}, tolerant: true });
   if (!parsed.ok) return { ok: false, reason: parsed.failed.join('; ') };
   const unknownFields = parsed.unknown.length > 0 ? [...new Set([...applied.unknownFields, ...parsed.unknown])] : applied.unknownFields;
   return { ok: true, meta: parsed.meta, conflicts: applied.conflicts, wholesale: applied.wholesale, unknownFields, contradictory: boundedNames(dropped),
     ...(applied.rdfConflict ? { rdfConflict: applied.rdfConflict } : {}) };
+}
+
+/**
+ * What a layer names as unread after a passed round was stored on it (fix round 3, H1): what it named before (`held`, a pull's record of keys this
+ * release does not know and declarations it left out), then what the round itself left out. A store of the layer replaces the whole list, so a
+ * list of only the round's names erased what the pull recorded. Bounded as every list of peer names is: names that came in are already bounded
+ * one by one, and the list is cut at the same count.
+ */
+export function layerUnreadAfter(held: readonly string[] | undefined, parsed: Extract<MetaRoundParse, { ok: true }>): string[] {
+  return [...new Set([...(held ?? []), ...parsed.unknownFields, ...parsed.contradictory])].slice(0, MAX_UNKNOWN_NAMES);
 }
 
 /**
