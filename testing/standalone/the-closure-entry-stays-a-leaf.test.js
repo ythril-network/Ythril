@@ -14,6 +14,8 @@
  * - `schema/package.json` exports `./closure` with its types and its import.
  * - The built entry's graph is exactly the five files, and it names no bare specifier: no `node:`, no zod, no other package.
  * - The walker is proven on `validate.js`, whose graph reaches zod, so a walker that reads nothing cannot pass.
+ * - A dynamic `import()` the walker cannot read to a name (a template literal with a substitution) and any `require()` are named as bare
+ *   specifiers, so the gate is red for them: a mutation plants both in a copy of the leaf (Q-775 review S1).
  *
  * Run: node --test testing/standalone/the-closure-entry-stays-a-leaf.test.js   (after `npm --prefix schema run build`)
  */

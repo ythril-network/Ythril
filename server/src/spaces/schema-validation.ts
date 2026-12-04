@@ -655,11 +655,13 @@ export function violationsOfRecord(meta: SpaceMeta, kind: ViewKind, record: obje
  *
  * `hierarchy` is the one the meta answers as `typeHierarchy` (`hierarchyOf`, `type-reading.ts`), handed in rather than walked here: a second
  * walk of the relations could name parents the answer beside it does not. Required, so a caller cannot leave the parents out unseen.
+ *
+ * `meta` is read as it is handed in: an effective meta (`getSpaceMeta`, `resolveMetaRefs`). It is never folded again here: the memo is keyed by the
+ * STORED meta, so folding an effective one missed it and made every schema version a second time on every meta read (Q-775 review F4).
  */
 export function buildSchemaSummary(meta: SpaceMeta, hierarchy: SummaryHierarchy | undefined): string {
   const parts: string[] = [];
-  const effective = resolveMetaRefs(meta);
-  const ts = effective.typeSchemas;
+  const ts = meta.typeSchemas;
   const typesOf = (kind: 'entity' | 'fact' | 'chrono'): string => Object.keys(ts?.[kind] ?? {}).map(type => {
     const places = hierarchy?.[kind] as Readonly<Record<string, { readonly parents?: readonly string[] }>> | undefined;
     const parents = places?.[type]?.parents ?? [];
@@ -673,7 +675,7 @@ export function buildSchemaSummary(meta: SpaceMeta, hierarchy: SummaryHierarchy 
     // The server-written labels only: this module is below the link reader (`reserved-edge-names.ts` adds its labels), and a link label
     // named as an inverse never reaches a stored schema through a save door or an arrival.
     const readings = labelReadingsOfEdgeTypes(ts.edge);
-    const rdfOn = rdfIsOn(effective);
+    const rdfOn = rdfIsOn(meta);
     const labels = Object.entries(ts.edge).map(([label, def]) => {
       const inverse = readings.inverseNameOf(label);
       const reading = readings.of(label);
@@ -713,9 +715,7 @@ export function buildSchemaSummary(meta: SpaceMeta, hierarchy: SummaryHierarchy 
   // A value already in config.json is still left untouched rather than deleted. The meta merge reads
   // an absent field as "not stated", so nothing rewrites it away; it is simply inert, and no request
   // can put a new one there.
-  if (parts.length > 0) {
-    parts.push('Call space_meta for full schema and usage notes.');
-  }
+  // No closing line sending the reader to `space_meta`: the summary is part of that answer (Q-775 review S2).
   return parts.join('\n');
 }
 

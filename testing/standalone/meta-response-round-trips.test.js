@@ -102,7 +102,7 @@ describe('the meta response and the PATCH strip agree', () => {
     // would let someone believe they had turned validation on. Every field on the list is derived or server-written, and each says why in
     // `every-space-meta-field-is-accepted-or-server-owned` (`OWNED_BECAUSE`): a field a caller could mean to set never belongs here, whatever the count.
     // 10: `rdfBaseConflict` (slice 2 review H2) is derived, as the others are: what a network offers that this instance did not take.
-    // 11: `typeHierarchy` (Q-771, bundle-275) is derived: the closure of the type relations the schema states.
+    // 11: `typeHierarchy` (Q-771, bundle-275) is derived: the direct links of the type relations the schema states.
     // 12: `schemaSummary` (Q-775, bundle-276) is derived: the compact text of the declarations, built from the effective schema.
     assert.ok(SERVER_OWNED_META_FIELDS.length <= 12,
       `${SERVER_OWNED_META_FIELDS.length} stripped fields is heading towards "accept anything": `

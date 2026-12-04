@@ -34,7 +34,7 @@ import { withLibraryDefinitions } from './library-ref-expansion.js';
 import { actualSchemaOf, spaceStatsOf, type SpaceStats } from '../brain/space-shape.js';
 import { invalidRulesOf } from './schema-rules.js';
 import { schemaFingerprintOf } from './schema-stamp.js';
-import { typeHierarchyAnswer, schemaSummaryAnswer } from './type-reading.js';
+import { typeDeclarationsAnswer } from './type-reading.js';
 import { countRecords, type RecordCounts } from './space-counts.js';
 import { col } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
@@ -177,11 +177,10 @@ export async function spaceMetaAnswer(input: {
     // so server-owned on the meta door (`SERVER_OWNED_META_FIELDS`): a GET-then-PATCH strips it rather than refuses it.
     schemaFingerprint: schemaFingerprintOf(space),
     // Q-771: each type's direct parents, children and equivalents, per kind, only for a space that declares a relation (every other answer is
-    // byte-identical); per member on a view. Derived, so server-owned on the meta door (`SERVER_OWNED_META_FIELDS`).
-    ...typeHierarchyAnswer(spaceId, memberIds),
-    // Q-775: the compact text of the declarations an agent reads (types with their direct parents, labels with their readings, the fixed labels
-    // while RDF is on), over the effective meta; absent for a space that declares nothing, per member on a view. Server-owned, as above.
-    ...schemaSummaryAnswer(spaceId, memberIds),
+    // byte-identical); per member on a view. And Q-775: the compact text of the declarations an agent reads (types with their direct parents,
+    // labels with their readings, the fixed labels while RDF is on), over the effective meta; absent for a space that declares nothing. Both
+    // derived, so server-owned on the meta door (`SERVER_OWNED_META_FIELDS`), and made together: the summary reads the hierarchy built beside it.
+    ...typeDeclarationsAnswer(spaceId, memberIds),
     // Derived and server-owned (`SERVER_OWNED_META_FIELDS`): what a network offers that this instance did not take, for the callers who may read it.
     ...(rdfBaseConflict ? { rdfBaseConflict } : {}),
     /*

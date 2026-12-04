@@ -70,37 +70,33 @@ export function hierarchyOf(meta: SpaceMeta | undefined): TypeHierarchy | undefi
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-/**
- * The `typeHierarchy` of a meta answer (`space_meta`, `GET /api/spaces/:id/meta`), to spread into it: `{}` for a space that declares no
- * relation (so its answer is byte-identical), per member on a view like `actualSchema`. Derived and server-owned
- * (`SERVER_OWNED_META_FIELDS`): a GET-then-PATCH strips it.
- */
-export function typeHierarchyAnswer(spaceId: string, memberIds: readonly string[]): { typeHierarchy?: unknown } {
-  if (memberIds.length === 1 && memberIds[0] === spaceId) {
-    const own = hierarchyOf(getSpaceMeta(spaceId));
-    return own ? { typeHierarchy: own } : {};
-  }
-  const members = memberIds.map(mid => ({ spaceId: mid, hierarchy: hierarchyOf(getSpaceMeta(mid)) }));
-  if (members.every(m => m.hierarchy === undefined)) return {};
-  return { typeHierarchy: { spaceId, members: members.map(m => ({ spaceId: m.spaceId, ...(m.hierarchy ?? {}) })) } };
-}
-
-/** The summary of one effective meta: its types with their direct parents as {@link hierarchyOf} answers them, so it never walks the meta again. */
-function schemaSummaryOf(meta: SpaceMeta | undefined): string {
-  return meta ? buildSchemaSummary(meta, hierarchyOf(meta)) : '';
+/** What one member's effective meta declares: its hierarchy, built once, and the summary that prints the parents of that same hierarchy. */
+function declarationsOf(spaceId: string): { spaceId: string; hierarchy: TypeHierarchy | undefined; summary: string } {
+  const meta = getSpaceMeta(spaceId);
+  const hierarchy = hierarchyOf(meta);
+  return { spaceId, hierarchy, summary: meta ? buildSchemaSummary(meta, hierarchy) : '' };
 }
 
 /**
- * The `schemaSummary` of a meta answer (Q-775), to spread into it: the compact text of the declarations an agent reads (`buildSchemaSummary`
- * over the effective meta), `{}` for a space that declares nothing (its answer is byte-identical), per member on a view like `typeHierarchy`.
- * Derived and server-owned (`SERVER_OWNED_META_FIELDS`): a GET-then-PATCH strips it.
+ * The two derived answers of a meta answer that read a space's declarations (`space_meta`, `GET /api/spaces/:id/meta`), to spread into it:
+ * - `typeHierarchy` (Q-771): each type's direct links as {@link hierarchyOf} answers them, `{}` for a space that declares no relation (so its
+ *   answer is byte-identical);
+ * - `schemaSummary` (Q-775): the compact text of the declarations an agent reads (`buildSchemaSummary` over the effective meta), `{}` for a
+ *   space that declares nothing.
+ * Per member on a view, like `actualSchema`. Both derived and server-owned (`SERVER_OWNED_META_FIELDS`): a GET-then-PATCH strips them.
+ *
+ * ONE function for both, so the hierarchy of a member is built once and handed to the summary instead of being walked a second time, and each
+ * member's effective meta is read once (Q-775 review F4: `the-meta-answer-folds-and-walks-the-hierarchy-once-db.test.js`).
  */
-export function schemaSummaryAnswer(spaceId: string, memberIds: readonly string[]): { schemaSummary?: unknown } {
+export function typeDeclarationsAnswer(spaceId: string, memberIds: readonly string[]): { typeHierarchy?: unknown; schemaSummary?: unknown } {
+  const members = memberIds.map(mid => declarationsOf(mid));
   if (memberIds.length === 1 && memberIds[0] === spaceId) {
-    const own = schemaSummaryOf(getSpaceMeta(spaceId));
-    return own ? { schemaSummary: own } : {};
+    const own = members[0]!;
+    return { ...(own.hierarchy ? { typeHierarchy: own.hierarchy } : {}), ...(own.summary ? { schemaSummary: own.summary } : {}) };
   }
-  const members = memberIds.map(mid => ({ spaceId: mid, summary: schemaSummaryOf(getSpaceMeta(mid)) }));
-  if (members.every(m => m.summary === '')) return {};
-  return { schemaSummary: { spaceId, members: members.map(m => ({ spaceId: m.spaceId, summary: m.summary })) } };
+  return {
+    ...(members.some(m => m.hierarchy !== undefined)
+      ? { typeHierarchy: { spaceId, members: members.map(m => ({ spaceId: m.spaceId, ...(m.hierarchy ?? {}) })) } } : {}),
+    ...(members.some(m => m.summary !== '') ? { schemaSummary: { spaceId, members: members.map(m => ({ spaceId: m.spaceId, summary: m.summary })) } } : {}),
+  };
 }
