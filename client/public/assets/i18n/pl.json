@@ -4010,7 +4010,7 @@
   "rdf.refusal.switchOff.edges": "Zapisane krawędzie {{label}}: {{count}}.",
   "rdf.refusal.switchOff.clearEdges": "Najpierw usuń te krawędzie: ich etykiety należą do nazw RDF. Nic nie zostało zmienione.",
   "rdf.refusal.type_relation_refused": "Te relacje między typami przeczą sobie, więc schematu nie zapisano.",
-  "rdf.refusal.typeRelation.edge-scoped": "{{type}} jest typem krawędzi: tylko typy encji, faktów i wpisów chrono można umieszczać wśród innych typów.",
+  "rdf.refusal.typeRelation.edge-scoped": "{{type}} jest typem krawędzi: tylko typy podmiotów, faktów i wpisów chronologicznych można umieszczać wśród innych typów.",
   "rdf.refusal.typeRelation.rdf-off": "{{type}} umieszcza się wśród innych typów, co wymaga nazw RDF: najpierw włącz nazwy RDF albo usuń relację.",
   "rdf.refusal.typeRelation.self": "{{type}} nie może być powiązany sam ze sobą.",
   "rdf.refusal.typeRelation.missing": "{{type}} odwołuje się do {{other}}, ale ta przestrzeń nie ma takiego typu: najpierw dodaj {{other}} albo usuń relację.",

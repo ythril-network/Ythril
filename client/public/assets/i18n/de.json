@@ -4010,7 +4010,7 @@
   "rdf.refusal.switchOff.edges": "Gespeicherte {{label}}-Kanten: {{count}}.",
   "rdf.refusal.switchOff.clearEdges": "Löschen Sie diese Kanten zuerst: Ihre Bezeichnungen gehören zu den RDF-Namen. Es wurde nichts geändert.",
   "rdf.refusal.type_relation_refused": "Diese Typbeziehungen widersprechen sich, deshalb wurde das Schema nicht gespeichert.",
-  "rdf.refusal.typeRelation.edge-scoped": "{{type}} ist ein Kantentyp: Nur Entitäts-, Fakten- und Chrono-Typen lassen sich in Beziehung zu anderen Typen setzen.",
+  "rdf.refusal.typeRelation.edge-scoped": "{{type}} ist ein Kantentyp: Nur Typen von Entitäten, Fakten und Chronoeinträgen lassen sich unter andere Typen einordnen.",
   "rdf.refusal.typeRelation.rdf-off": "{{type}} ordnet sich anderen Typen zu, was RDF-Namen voraussetzt: RDF-Namen zuerst einschalten oder die Beziehung entfernen.",
   "rdf.refusal.typeRelation.self": "{{type}} kann nicht zu sich selbst in Beziehung stehen.",
   "rdf.refusal.typeRelation.missing": "{{type}} verweist auf {{other}}, aber dieser Space hat keinen solchen Typ: {{other}} zuerst anlegen oder die Beziehung entfernen.",
