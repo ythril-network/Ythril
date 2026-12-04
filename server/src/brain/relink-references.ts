@@ -146,6 +146,8 @@ const postRelink = (r: { edge: EdgeDoc; from: string; to: string }) =>
 export interface EdgeRelink {
   rekeyed: EdgeRekey[];
   deletedDuplicateEdgeIds: string[];
+  /** The ids the moved edges are stored under now (re-keyed and written in place): what `relink-rule-breaks.ts` judges once the transaction has committed. */
+  relinkedIds: string[];
 }
 
 /**
@@ -246,7 +248,8 @@ export async function relinkEdgesOfRecord(
     }
     await remintForks(spaceId, 'edge', [...repoints.values()], { session, now });
   }
-  return { rekeyed: moved.filter((m): m is EdgeRekey => m !== null), deletedDuplicateEdgeIds: duplicates.map(e => e._id) };
+  const rekeyed = moved.filter((m): m is EdgeRekey => m !== null);
+  return { rekeyed, deletedDuplicateEdgeIds: duplicates.map(e => e._id), relinkedIds: [...rekeyed.map(m => m.edge._id), ...inPlace.map(r => r.edge._id)] };
 }
 
 /**

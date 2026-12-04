@@ -107,12 +107,13 @@ export interface WritePlan {
  * A single-record write that could not land because another write kept changing its record — answered 409 on
  * both doors (`app.ts`, `mcp/call-tool.ts`).
  *
- * The commit re-plans a write whose record moved once, against a fresh read; this is the second time. Nothing
- * was written, and retrying is the remedy, which is what 409 says.
+ * Two causes: the commit re-plans a write whose record moved once, against a fresh read, and this is the second time; or the space's schema
+ * was saved between the write's read and its plan (`ReadSetMiss`), so what it read is not what the new schema asks. Nothing was written, and
+ * retrying is the remedy, which is what 409 says.
  */
 export class WriteConflict extends Error {
   constructor(readonly recordKind: PlanKind, readonly recordId: string) {
-    super(`the ${recordKind} '${recordId}' was changed by another write while this one was being applied, twice; `
+    super(`the ${recordKind} '${recordId}' was changed by another write, or the space's schema was saved, while this one was being applied; `
       + 'nothing was written — retry it');
     this.name = 'WriteConflict';
   }
