@@ -2268,7 +2268,7 @@
   "graph.cloud.depth": "Depth of the neighbourhood shown",
   "graph.cloud.help.label": "About the graph",
   "graph.cloud.help.whole": "Every record of the space is a dot, coloured by its type and sized by how many edges it has. Names appear as you zoom in, hover or pick a dot.",
-  "graph.cloud.help.orbit": "Drag to orbit, scroll to zoom, right-drag or Shift-drag to pan. Click a dot to pick it and fade the rest; click empty space or the picked dot to clear the pick.",
+  "graph.cloud.help.orbit": "Drag to orbit, scroll to zoom, right-drag or Shift-drag to pan. Click a dot to pick it and fade the rest; click an empty spot or the picked dot to clear the pick.",
   "auditLog.summary.shown": "Shown",
   "auditLog.summary.clientErrors": "Client errors",
   "auditLog.summary.serverErrors": "Server errors",
