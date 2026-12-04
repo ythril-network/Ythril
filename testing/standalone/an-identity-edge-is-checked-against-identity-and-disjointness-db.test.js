@@ -34,6 +34,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openPushDoor, build } from './_push-door.mjs';
+import { bare } from './_bare.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -90,7 +91,7 @@ async function seed(space) {
     build.entity(space, P1, 3, { name: 'Pia', type: 'Person' }),
     build.entity(space, E1, 3, { name: 'Emil', type: 'Employee' }),
     build.entity(space, K1, 3, { name: 'Konzern', type: 'Company' }),
-    build.entity(space, U1, 3, { name: 'Unknown', type: undefined }),
+    bare(build.entity(space, U1, 3, { name: 'Unknown', type: undefined })),
     build.entity(space, Z, 3, { name: 'Zed', type: 'Thing' }),
     build.entity(space, H, 3, { name: 'Hub', type: 'Thing' }),
     build.entity(space, X, 3, { name: 'Xavier', type: 'Thing' }),
