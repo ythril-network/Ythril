@@ -100,6 +100,18 @@ describe('the switch-off refusal is an expected answer: worded from its causes, 
     expect((f.nativeElement as HTMLElement).querySelector('.alert-error')).toBeNull();
   });
 
+  it('a removed type that relations named says so in the footer, in the shipped words, until the dialog opens again', () => {
+    const { f, state } = mount(refusal);
+    state.schTypeSchemas = { entity: { Cat: emptyTypeSchemaState({ subTypeOf: ['Animal'] }), Animal: emptyTypeSchemaState() } } as never;
+    state.removeType('entity', 'Animal');
+    f.detectChanges();
+    const note = (f.nativeElement as HTMLElement).querySelector('[data-testid="relations-dropped"]');
+    expect(note?.textContent).toContain('Animal was also removed from the relations of Cat');
+    state.openSettings({ id: 'notes', label: 'Notes', maxGiB: 10 } as unknown as Space);
+    f.detectChanges();
+    expect((f.nativeElement as HTMLElement).querySelector('[data-testid="relations-dropped"]')).toBeNull();
+  });
+
   it('is gone on the next Save, and a refusal that is an error still shows as one', () => {
     const { f, state } = switchOffSave();
     state.settingsAdvice.set('');

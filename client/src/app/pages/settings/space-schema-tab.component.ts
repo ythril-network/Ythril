@@ -310,10 +310,6 @@ const suggestedAddAsName = (name: string): string => name + '-2';
       @if (schImportInfo()) {
         <div class="sch-msg ok">{{ schImportInfo() }}</div>
       }
-      <!-- A removed type was named by the relations of other types: they let go of it with it, and the draft says which. -->
-      @if (state.relationsDropped(); as dropped) {
-        <div class="sch-msg ok" role="status" data-testid="relations-dropped">{{ 'spaces.schema.relationsDropped' | transloco: { type: dropped.type, from: dropped.from.join(', ') } }}</div>
-      }
     </div>
 
     <!-- DETAIL: editor for the selected type -->
