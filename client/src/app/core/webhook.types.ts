@@ -38,8 +38,10 @@ export const WEBHOOK_EVENT_GROUPS: { group: string; events: WebhookEventType[] }
 export interface WebhookSubscription {
   id: string;
   url: string;
-  /** Space ID filter; empty = all spaces. */
+  /** Space ID filter; empty = all spaces. Governs only events about a space. */
   spaces: string[];
+  /** Network ID filter (Q-148); empty = all networks. Governs only events about a network. Absent from a server older than Q-148. */
+  networks?: string[];
   /** Event type filter; empty = all events. */
   events: WebhookEventType[];
   enabled: boolean;
