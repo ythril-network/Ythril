@@ -31,7 +31,8 @@ import fs from 'node:fs';
 import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
 import { removeInstanceDir } from './_vote-round-instance.mjs';
 import { listenApp } from '../_shared/in-process-app.mjs';
-import { tempInstance, boot } from './_round-open-fixtures.mjs';
+import { tempInstance, boot, requireExport } from './_round-open-fixtures.mjs';
+import { stripComments } from './_strip-comments.mjs';
 
 const dir = tempInstance('ythril-q121-token-spaces-');
 const skip = await mongoSkipReason();
@@ -140,7 +141,12 @@ describe('a space that leaves config leaves no token naming it', { skip }, () =>
     t.rights.spaceAdmin.spaces.push('ghost');
     fs.writeFileSync(file, JSON.stringify(onDisk), { mode: 0o600 });
 
-    loader.loadConfig();
+    const cleanup = await requireExport('../../server/dist/config/migrate-dangling-token-spaces.js', 'stripDanglingTokenSpacesOnBoot',
+      'the boot step that strips the ids of spaces deleted before this fix');
+    /** What server/src/index.ts does at boot: load, then the cleanup with the loader's own save. */
+    const bootLoad = () => { loader.loadConfig(); return cleanup(loader.getConfig(), loader.saveConfig); };
+
+    assert.deepEqual(bootLoad(), [id], 'the boot step did not report the one token it had to change');
     await namesExactly(id, ['keep'], 'ghost');
     await loader.flushConfig();
     const saved = JSON.parse(fs.readFileSync(file, 'utf8')).tokens.find(x => x.id === id);
@@ -148,9 +154,19 @@ describe('a space that leaves config leaves no token naming it', { skip }, () =>
 
     const textBefore = fs.readFileSync(file, 'utf8');
     const mtimeBefore = fs.statSync(file).mtimeMs;
-    loader.loadConfig();
+    assert.deepEqual(bootLoad(), [], 'a second boot found something to change');
     await loader.flushConfig();
     assert.equal(fs.readFileSync(file, 'utf8'), textBefore, 'a second boot changed config.json');
     assert.equal(fs.statSync(file).mtimeMs, mtimeBefore, 'a second boot wrote config.json with nothing to change');
+  });
+
+  it('the boot runs that step after loading the config, on every start that is not first-run setup', () => {
+    const src = stripComments(fs.readFileSync('server/src/index.ts', 'utf8'));
+    const boot = src.slice(src.indexOf('if (!isFirstRun)'));
+    assert.ok(src.includes('if (!isFirstRun)'), 'the boot block this case reads is gone; read where the boot migrations moved');
+    const load = boot.indexOf('loadConfig()');
+    const step = boot.indexOf('stripDanglingTokenSpacesOnBoot(getConfig(), saveConfig)');
+    assert.ok(step > 0, 'server/src/index.ts does not run the cleanup of dangling token space ids at boot');
+    assert.ok(load >= 0 && load < step, 'the cleanup runs before the config is loaded');
   });
 });
