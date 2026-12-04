@@ -533,9 +533,6 @@ spacesRouter.get('/:id/completeness', globalRateLimit, requireSpaceAuthScoped('i
 // ── Granular type schema CRUD ─────────────────────────────────────────────────
 
 const VALID_KNOWLEDGE_TYPES = new Set<string>(KNOWLEDGE_TYPES);
-/** The status of a schema the save refuses for what it says (a relation to a type that is gone). */
-const SCHEMA_REFUSED = 422;
-
 /**
  * The refusal, built from the vocabulary rather than spelling it out.
  *
@@ -710,7 +707,7 @@ spacesRouter.delete('/:id/meta/typeSchemas/:knowledgeType/:typeName', globalRate
   const leftBehind = withoutType(existingMeta, kt, typeName).typeSchemas;
   const removalRefusal = typeSchemasRefusal({}, { reserved: reservedEdgeNames(), after: leftBehind, before: existingMeta.typeSchemas, rdf: { before: rdfIsOn(existingMeta), after: rdfIsOn(existingMeta) } });
   if (removalRefusal) {
-    res.status(SCHEMA_REFUSED).json({ error: removalRefusal.message });
+    res.status(422).json({ error: removalRefusal.message });
     return;
   }
 
