@@ -91,13 +91,20 @@ describe('the meta response and the PATCH strip agree', () => {
     assert.deepEqual(stripServerOwnedMeta(answer), { purpose: 'p', typeSchemas: {} }, 'the strip left the fingerprint in the body it hands to the parse');
   });
 
+  it('schemaSummary is stripped on the way back in, as the fingerprint is: the summary of the declarations is derived (Q-775)', () => {
+    assert.ok(SERVER_OWNED_META_FIELDS.includes('schemaSummary'), 'the answer carries it but a GET-then-PATCH would be refused for it: strip it on the way in');
+    const answer = { purpose: 'p', typeSchemas: {}, schemaSummary: 'Entity types: Cat (subTypeOf Animal)', schemaFingerprint: 'f'.repeat(64) };
+    assert.deepEqual(stripServerOwnedMeta(answer), { purpose: 'p', typeSchemas: {} }, 'the strip left the summary in the body it hands to the parse');
+  });
+
   it('the strip stays SMALL — it is not a licence to ignore unknown keys', () => {
     // The distinction is the whole design: an echoed-back field costs the caller nothing to drop, while silently ignoring `validationMdoe`
     // would let someone believe they had turned validation on. Every field on the list is derived or server-written, and each says why in
     // `every-space-meta-field-is-accepted-or-server-owned` (`OWNED_BECAUSE`): a field a caller could mean to set never belongs here, whatever the count.
     // 10: `rdfBaseConflict` (slice 2 review H2) is derived, as the others are: what a network offers that this instance did not take.
     // 11: `typeHierarchy` (Q-771, bundle-275) is derived: the closure of the type relations the schema states.
-    assert.ok(SERVER_OWNED_META_FIELDS.length <= 11,
+    // 12: `schemaSummary` (Q-775, bundle-276) is derived: the compact text of the declarations, built from the effective schema.
+    assert.ok(SERVER_OWNED_META_FIELDS.length <= 12,
       `${SERVER_OWNED_META_FIELDS.length} stripped fields is heading towards "accept anything": `
       + SERVER_OWNED_META_FIELDS.join(', '));
   });
