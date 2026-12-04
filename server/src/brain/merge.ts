@@ -32,7 +32,7 @@ import { edgeIdFor } from './edge-id.js';
 import type { EdgeRekey } from './edge-rekey.js';
 import { relinkEdgesOfRecord, relinkLinksOfRecord, settleRekeyedEmbeds, edgesOfRecord, relationshipEdgesOfRecord, linksOfRecord } from './relink-references.js';
 import { endsOfRecord, relinkedEnds } from './edge-ends-of-record.js';
-import { spellingsOf } from './write-plan/edge-declared-form.js';
+import { spellingsOf, declaredRow } from './write-plan/edge-declared-form.js';
 import { labelReadingsFor } from '../spaces/schema-closure-memo.js';
 import { settleReferencesToRemovedEntity } from './gone-entity-references.js';
 import { embeddingSuppressedFor } from './suppress-embeddings.js';
@@ -397,10 +397,13 @@ async function detectEndpointRuleBreaks(
   if (!edgeSchemas || Object.keys(edgeSchemas).length === 0) return [];
 
   const edgeColl = col<EdgeDoc>(spaceCollection(spaceId, 'edges'));
+  // Each row as the declared edge it is (Q-767: a row stored under an inverse name is turned round), as the planner and the dry run judge it: the
+  // count, the end that moves and the rule all read the declared label, so a legacy `Fluffy ownedBy Bob` is `Bob owns Fluffy` here too.
+  const readings = labelReadingsOfEdgeTypes(edgeSchemas);
   // The relationships of the absorbed record, never a fork edge of one: a fork is an unchosen version and breaks no endpoint rule of its own (Q-624).
-  const moving = await edgeColl
+  const moving = (await edgeColl
     .find(relationshipEdgesOfRecord(spaceId, absorbedId, 'entity'), { projection: PLAN_EDGE_PROJECTION })
-    .toArray() as EdgeDoc[];
+    .toArray() as EdgeDoc[]).map(e => declaredRow(readings, e));
   if (moving.length === 0) return [];
 
   /*
@@ -410,15 +413,14 @@ async function detectEndpointRuleBreaks(
    *
    * Counted over the survivor's own edges plus the moving ones, with the relink applied to both ends.
    */
-  const survivorEdges = await edgeColl
+  const survivorEdges = (await edgeColl
     .find(relationshipEdgesOfRecord(spaceId, survivor._id, 'entity'), { projection: PLAN_EDGE_PROJECTION })
-    .toArray() as EdgeDoc[];
+    .toArray() as EdgeDoc[]).map(e => declaredRow(readings, e));
   // The edge as it will be AFTER the relink, counted by identity (`SubjectEdges`, `functional-subject.ts`): two rows that
   // relink onto the same (from, to, label) are one edge afterwards, which is what `duplicateEdgeWarnings` is separately about.
   const afterRelink = (e: EdgeDoc) => ({ ...relinkedEnds(e, absorbedId, survivor._id, 'entity'), label: e.label, fromKind: e.fromKind, toKind: e.toKind });
   // Q-773: at the object too (`inverseFunctional`), and both ends for a symmetric functional label (`edgeCardinalityOf`).
   const counts = endCountsOf([...survivorEdges, ...moving].map(afterRelink));
-  const readings = labelReadingsOfEdgeTypes(edgeSchemas);
   // Q-774: a merge says the two records are one, so each identity edge it relinks is judged with that held (field `identity`).
   const identityOf = await identityOfMerge(spaceId, meta, survivor._id, absorbedId, moving);
 

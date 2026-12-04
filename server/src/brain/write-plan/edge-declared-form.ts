@@ -59,6 +59,22 @@ function reversed<I extends EdgeEnds>(input: I, label: string): I {
   return { ...input, from: input.to, to: input.from, label, opts };
 }
 
+/**
+ * A STORED edge row read from its other end under `label`: its ends and end kinds swapped, every other field as stored. THE one turning of a row that
+ * was stored under an inverse name before the declaration (`Fluffy ownedBy Bob` is `Bob owns Fluffy`), for the read set's count and the merge's alike,
+ * so no two sites key a legacy row differently.
+ */
+export function turnedRound<E extends Pick<EdgeDoc, 'from' | 'to' | 'fromKind' | 'toKind'>>(e: E, label: string): E {
+  const { fromKind, toKind, ...rest } = e;
+  return { ...rest, from: e.to, to: e.from, label, ...(toKind ? { fromKind: toKind } : {}), ...(fromKind ? { toKind: fromKind } : {}) } as unknown as E;
+}
+
+/** A stored row as the declared edge it is: a row stored under an inverse name is turned round ({@link turnedRound}), any other row is itself. */
+export function declaredRow<E extends Pick<EdgeDoc, 'from' | 'to' | 'label' | 'fromKind' | 'toKind'>>(readings: LabelReadings, row: E): E {
+  const reading = readings.of(row.label);
+  return reading?.flipped ? turnedRound(row, reading.stored) : row;
+}
+
 /** The triplet an edge write names, as the read set keys it. */
 export const tripletOf = (input: EdgeEnds): Triplet =>
   ({ from: input.from, to: input.to, label: input.label, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind });

@@ -40,6 +40,8 @@ import {
   type Draft, type Merged, type PropDraft, type ReadContext, type SchemaRefusal, type TypeDraft,
 } from './schema-from-rdf-drafts.js';
 import { buildWhole, firstStoredType, meetStored, normalizedStored, type BuiltType, type SchemaChange, type SchemaMode, type StoredTypeSchemas, type TypeSchemasByKind } from './schema-from-rdf-modes.js';
+import { settleLabelPairings } from './schema-from-rdf-pairings.js';
+import { reservedEdgeNames } from '../spaces/reserved-edge-names.js';
 import { discoverDeclared, readDeclared } from './schema-from-rdf-owl.js';
 import { discoverShapes, readShapes } from './schema-from-rdf-shacl.js';
 import {
@@ -444,6 +446,8 @@ export function schemaFromRdf(quads: Iterable<Quad>, options: SchemaFromRdfOptio
   if (sources.has('declared')) readDeclared(ctx);
   if (sources.has('shacl')) readShapes(ctx);
   const built = buildTypes(ctx);
+  // The edge labels the file built, settled against the table of contradicting declarations: mapped or named, never handed on to be refused whole.
+  settleLabelPairings(built, ledger, reservedEdgeNames());
   ledger.sweep(ctx.owned, leftoverWhy);
 
   const stored = normalizedStored(options.stored);
