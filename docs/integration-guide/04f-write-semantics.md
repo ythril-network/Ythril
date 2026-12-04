@@ -776,6 +776,9 @@ rules. The list is `SCHEMA_VIOLATION_CODES` in
 | `endpoint_type` | `label`, `end`, `allowedValues` | Ythril: an edge label's `endpoints` | `'employs' declares its from endpoint as one of: org` |
 | `functional` | `label`, `count` | Ythril: a `functional` label | `'employs' is declared functional: one subject may have at most one. 1 other edge(s) …` |
 | `inverse_functional` | `label`, `count` | OWL 2 InverseFunctionalObjectProperty | `'owns' is declared inverseFunctional: one object may have at most one. 1 other edge(s) …` |
+| `identity_contradiction` | `label`, `other`, `via` | OWL 2 SameIndividual, DifferentIndividuals ([Identity](06i-type-relations.md#identity-sameas-and-differentfrom)) | `'differentFrom' tells apart records a sameAs chain of 3 edge(s) makes one thing (through '…')` |
+| `identity_disjoint_types` | `fromType`, `toType`, `disjointOf` | OWL 2 DisjointClasses | `'sameAs' would make one thing of a Employee and a Company, which Person declares disjoint` |
+| `identity_not_checked` | `label`, `bound`, `limit` | Ythril: a warning, never a refusal in any mode | `'sameAs' was not checked against the identity edges already held: the walk reached its documents bound of 200; …` |
 | `required` | `missingProperty` | JSON Schema `required` | `required property 'id' is missing or empty` |
 | `additional_properties` | `additionalProperty` | JSON Schema `additionalProperties: false` | `property 'statuz' is not declared on this type` |
 | `type` | `type`, `got` | JSON Schema `type` (`date` is a text) | `expected type 'number', got 'string'` |

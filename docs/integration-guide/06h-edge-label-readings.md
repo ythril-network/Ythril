@@ -12,6 +12,9 @@ An edge label can say how it reads from its other end, so one relationship is st
   `functional` and race-safe the same way ([Write Semantics](04f-write-semantics.md)); not with `transitive`, and not
   with `symmetric` (a symmetric label's inverse-functional is its functional: declare `functional`).
 
+With RDF on, the fixed labels `sameAs` (symmetric and transitive) and `differentFrom` (symmetric) are read the same way, and an edge
+under either is checked against the other and against disjoint types ([Identity](06i-type-relations.md#identity-sameas-and-differentfrom)).
+
 A declaration that contradicts itself or another label (an inverse name that is a label, claimed by two labels, or a
 reserved name; `inverseOf` with `symmetric`; `transitive` with `functional` or `inverseFunctional`; `inverseFunctional`
 with `symmetric`) is refused when the schema is saved, and dropped and named when it arrives from a peer. A

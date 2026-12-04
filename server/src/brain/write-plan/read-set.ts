@@ -33,10 +33,12 @@ import { inChunks } from '../../util/chunks.js';
 import { RequestRefusal } from '../../util/errors.js';
 import { missingRefs } from '../entity-refs.js';
 import { RECORD_COLLECTION, REF_KINDS, type RefKind } from '../../config/types-knowledge.js';
-import type { EdgeDoc, LinkDoc } from '../../config/types.js';
+import type { EdgeDoc, LinkDoc, SpaceMeta } from '../../config/types.js';
 import { MAX_LINKS_PER_KIND } from '../../util/request-bounds.js';
 import type { DesiredLinks } from '../links.js';
 import type { PlanKind } from './types.js';
+import { IdentityHeld, walkIdentity, identityOfAsked, type IdentityAsk } from './identity-checks.js';
+import type { SchemaViolation } from '../../spaces/schema-violation-codes.js';
 
 /** Any record the store holds, as the read returned it (never-returned fields projected away). */
 export type StoredRecord = Record<string, unknown> & { _id: string; seq?: number };
@@ -68,6 +70,8 @@ export interface ReadWant {
    * must take nothing away (an import, amendment A4) can pass the union.
    */
   links?: ReadonlyArray<{ fromKind: RefKind; id: string }>;
+  /** Q-774: identity edges (`sameAs`, `differentFrom`, RDF on) whose ends are walked for the identity check (`identityWant`, identity-checks.ts). */
+  identity?: ReadonlyArray<IdentityAsk>;
 }
 
 /** The kinds a read set can be seeded with: the records an import brings, which an edge or a link can name. */
@@ -100,7 +104,9 @@ export function mergeWants(wants: readonly ReadWant[]): ReadWant {
   const inverseFunctional: NonNullable<ReadWant['inverseFunctional']>[number][] = [];
   const nameTypes: NonNullable<ReadWant['nameTypes']>[number][] = [];
   const links: NonNullable<ReadWant['links']>[number][] = [];
+  const identity: IdentityAsk[] = [];
   for (const w of wants) {
+    identity.push(...(w.identity ?? []));
     for (const [kind, ids] of Object.entries(w.records ?? {}) as Array<[keyof typeof records, readonly string[]]>) {
       records[kind] = [...(records[kind] ?? []), ...ids];
     }
@@ -113,7 +119,8 @@ export function mergeWants(wants: readonly ReadWant[]): ReadWant {
     nameTypes.push(...(w.nameTypes ?? []));
     links.push(...(w.links ?? []));
   }
-  return { records, exist, triplets, functional, ...(inverseFunctional.length > 0 ? { inverseFunctional } : {}), nameTypes, ...(links.length > 0 ? { links } : {}) };
+  return { records, exist, triplets, functional, ...(inverseFunctional.length > 0 ? { inverseFunctional } : {}), nameTypes, ...(links.length > 0 ? { links } : {}),
+    ...(identity.length > 0 ? { identity } : {}) };
 }
 
 /** What a read of a stored record does with a fork row: refuse it (a write's read), or answer it as unresolved (a look). */
@@ -167,6 +174,8 @@ export class ReadSet {
   private readonly linkRows = new Map<string, Map<RefKind, string[]>>();
   /** The owners (`linkOwnerKey`) that hold more link rows than {@link LINK_ROWS_PER_OWNER}: their links are not held, and asking for them is refused. */
   private readonly overLinked = new Set<string>();
+  /** Q-774: the identity edges walked for `ReadWant.identity`, with this batch's planned ones (`noteWritten`, `noteDeleted`). */
+  private readonly identityHeld = new IdentityHeld();
 
   constructor(readonly spaceId: string, private readonly read: RecordsById = readRecordsById) {}
 
@@ -301,6 +310,21 @@ export class ReadSet {
         else fill(own);
       }
     }
+
+    // Q-774: one joint walk from both ends of every identity edge asked (a record this batch minted has no stored edge, and is not read for).
+    if (want.identity?.length) await walkIdentity(this.spaceId, this.identityHeld, want.identity, id => this.mintedIds.has(id));
+  }
+
+  /**
+   * Q-774: the identity rows of `edge` (asked in `ReadWant.identity`) over what is held: the walked edges, this batch's planned ones, and
+   * `sameBody`. An end's type is the record this read set holds for it. `[]` for any other label or with RDF off; throws when never asked.
+   */
+  identityOf(edge: Triplet, meta: SpaceMeta | undefined, sameBody: readonly Triplet[] = []): SchemaViolation[] {
+    const endType = (id: string): string | null | undefined => {
+      const r = this.records.get('entity')?.get(id);
+      return r === undefined ? undefined : r !== null && typeof r['type'] === 'string' ? r['type'] : null;
+    };
+    return identityOfAsked(this.identityHeld, edge, meta, sameBody.map(t => ({ _id: tripletKey(t), from: t.from, to: t.to, label: t.label })), endType);
   }
 
   /**
@@ -493,6 +517,7 @@ export class ReadSet {
       // under the inverse name frees the declared subject it was counted at (F3).
       this.triplets.set(tripletKey(e), null);
       this.deletedDocs.set(tripletKey(e), e);
+      this.identityHeld.remove(String(e._id));
       const declared = this.declaredForm(e);
       this.subjectEdges.add(declared);
       this.holdDeleted(declared);
@@ -536,6 +561,8 @@ export class ReadSet {
       // The same at its object (Q-773).
       this.subjectEdges.add(e);
       if (this.objectLabels.has(e.label)) this.objectEdges.add(mirroredEdge(e));
+      // Q-774: a planned identity edge joins (or separates) classes for every later identity edge of the batch.
+      this.identityHeld.add(e);
     }
     if (kind === 'entity' && inserted) {
       const k = nameTypeKey(String(doc['name']), String(doc['type']));

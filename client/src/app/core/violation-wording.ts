@@ -48,6 +48,9 @@ export const VIOLATION_PARAMS = {
   endpoint_type: { label: 'text', end: ['from', 'to'], allowedValues: 'list' },
   functional: { label: 'text', count: 'number' },
   inverse_functional: { label: 'text', count: 'number' },
+  identity_contradiction: { label: ['sameAs', 'differentFrom'], other: 'text', via: 'number' },
+  identity_disjoint_types: { fromType: 'text', toType: 'text', disjointOf: 'text' },
+  identity_not_checked: { label: ['sameAs', 'differentFrom'], bound: ['depth', 'documents'], limit: 'number' },
   required: { missingProperty: 'text' },
   additional_properties: { additionalProperty: 'text' },
   type: { type: VALUE_TYPE_NAMES, got: FOUND_TYPE_NAMES },
@@ -195,6 +198,15 @@ function sentenceOf(w: Wording, code: Code, p: Params): { key: string; text: str
     }
     case 'functional': return { key: 'violation.code.functional', text: w.count('violation.code.functional', num(p, 'count'), { label: text(p, 'label') }) };
     case 'inverse_functional': return { key: 'violation.code.inverse_functional', text: w.count('violation.code.inverse_functional', num(p, 'count'), { label: text(p, 'label') }) };
+    case 'identity_contradiction': {
+      const key = p['label'] === 'sameAs' ? 'violation.code.identity_contradiction.sameAs' : 'violation.code.identity_contradiction.differentFrom';
+      return { key, text: w.say(key, { label: text(p, 'label'), other: text(p, 'other') }) };
+    }
+    case 'identity_disjoint_types': return { key: 'violation.code.identity_disjoint_types', text: w.say('violation.code.identity_disjoint_types', { fromType: text(p, 'fromType'), toType: text(p, 'toType'), disjointOf: text(p, 'disjointOf') }) };
+    case 'identity_not_checked': {
+      const key = p['bound'] === 'depth' ? 'violation.code.identity_not_checked.depth' : 'violation.code.identity_not_checked.documents';
+      return { key, text: w.say(key, { label: text(p, 'label'), limit: w.number(num(p, 'limit')) }) };
+    }
     case 'required': return { key: 'violation.code.required', text: w.say('violation.code.required', { property: text(p, 'missingProperty') }) };
     case 'additional_properties': return { key: 'violation.code.additional_properties', text: w.say('violation.code.additional_properties', { property: text(p, 'additionalProperty') }) };
     case 'type': return { key: 'violation.code.type', text: w.say('violation.code.type', { type: w.valueType(p['type'] as string), got: w.valueType(p['got'] as string) }) };

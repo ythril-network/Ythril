@@ -23,7 +23,7 @@ import { evaluateRules, LONGEST_CHECKED_STRING } from './schema-rules.js';
 import { boundedNames } from './meta-fields.js';
 import { ownValue } from '../util/plain-object.js';
 import { libraryEntryNameOf } from './library-ref-name.js';
-import { schemaViolation, refusedInEveryMode, type SchemaViolation } from './schema-violation-codes.js';
+import { schemaViolation, refusedInEveryMode, neverRefuses, type SchemaViolation } from './schema-violation-codes.js';
 import { companionOf, companionsOf, companionViolations, withRdfFixedDefinitions, isFixedDefinition, rdfIsOn, type CompanionViolation } from '@ythril-network/schema';
 import { effectiveTypeSchemas, inheritedFromOf, alsoPatternsOf, typeClosure, declaredRelationFields, relationDeclarationsOf, type TypeClosure } from '@ythril-network/schema/internal';
 import { quantitiesInUsualUnit } from './quantities-in-usual-unit.js';
@@ -401,6 +401,11 @@ export interface ResolvedEdgeEnds {
   otherEdgesFromSubject?: number;
   /** Q-773: how many OTHER edges already carry this label into this same object, for `inverseFunctional`; excluded the same way. */
   otherEdgesToObject?: number;
+  /**
+   * Q-774: what the identity check found for a `sameAs` or `differentFrom` edge in a space with RDF on, as rows (`identityViolations`,
+   * brain/write-plan/identity-checks.ts): the caller walked the identity edges, this only reports them. Absent: not looked.
+   */
+  identity?: readonly SchemaViolation[];
 }
 
 /** `UNTYPED` in an `endpoints` list means an entity with no `type`. */
@@ -489,6 +494,7 @@ export function validateEdge(
     if (labelSchema.inverseFunctional && into > 0) {
       violations.push(schemaViolation('inverse_functional', { label, count: into }, { field: 'inverseFunctional', value: resolved.otherEdgesToObject }));
     }
+    violations.push(...(resolved.identity ?? []));
   }
 
   const typeSchema = labelSchema;
@@ -994,7 +1000,7 @@ export function getSpaceMeta(spaceId: string): SpaceMeta | undefined {
 /**
  * Apply schema validation to a write operation: the one verdict.
  *
- * - `strict`: blocked when any row is there; every row is a warning.
+ * - `strict`: blocked when any row is there but one that never refuses (`neverRefuses`: a check that was not made); every row is a warning.
  * - `warn`: blocked only by a row of the every-mode class; every row is a warning.
  * - `off` (or no mode, or no meta): blocked only by a row of the every-mode class; only those rows are warnings.
  *
@@ -1010,7 +1016,8 @@ export function applyValidation(
   violations: SchemaViolation[],
 ): { blocked: boolean; warnings: SchemaViolation[] } {
   if (violations.length === 0) return { blocked: false, warnings: [] };
-  if (validationRefuses(meta)) return { blocked: true, warnings: violations };
+  // A row that says a check was NOT made (`neverRefuses`, Q-774) is a warning in strict too, never a refusal: strict blocks on the others.
+  if (validationRefuses(meta)) return { blocked: violations.some(v => !neverRefuses(v.code)), warnings: violations };
   const everyMode = violations.filter(v => refusedInEveryMode(v.code));
   if (judgesKeys(meta)) return { blocked: everyMode.length > 0, warnings: violations };
   return { blocked: everyMode.length > 0, warnings: everyMode };

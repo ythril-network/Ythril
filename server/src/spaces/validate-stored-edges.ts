@@ -9,6 +9,7 @@ import type { SchemaViolation } from './schema-validation.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { edgeCardinalityOf, endCountsOf, type SubjectEdge } from '../brain/functional-subject.js';
 import { GUARD_FIELDS, guardFieldNamesItsEdge, type GuardField } from '../brain/guard-names-its-edge.js';
+import { identityOfPage } from '../brain/write-plan/identity-checks.js';
 
 /** One stored edge, as much of it as validation reads. */
 export interface StoredEdge {
@@ -51,7 +52,7 @@ export interface StoredEdgeFindings {
  * reads them (F-46) and a view built from a projection that left them out would make every such rule silently judge an empty field.
  */
 export const STORED_EDGE_PROJECTION: Readonly<Record<string, 1>> = {
-  _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, description: 1, tags: 1, properties: 1,
+  _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, description: 1, tags: 1, properties: 1, forkOf: 1,
   ...Object.fromEntries(GUARD_FIELDS.map((f: GuardField) => [f, 1])),
 };
 
@@ -166,6 +167,8 @@ function judgeEdgeGroup(meta: SpaceMeta, docs: readonly StoredEdge[], typeOf: Re
   const rulesOf = (label: string) => ({
     functional: true, inverseFunctional: true, symmetric: readings.of(label)?.symmetric === true,
   });
+  // Q-774: with RDF on, the page's identity edges against each other and the types at their ends (the page, as the count above).
+  const identityOf = identityOfPage(meta, docs, typeOf);
 
   for (const doc of docs) {
     const counted = named(doc) ? subjectOf(doc) : undefined;
@@ -173,6 +176,7 @@ function judgeEdgeGroup(meta: SpaceMeta, docs: readonly StoredEdge[], typeOf: Re
       ...(doc.from && typeOf.has(doc.from) ? { fromType: typeOf.get(doc.from) } : {}),
       ...(doc.to && typeOf.has(doc.to) ? { toType: typeOf.get(doc.to) } : {}),
       ...(counted ? edgeCardinalityOf(counts, counted, rulesOf(counted.label)) : {}),
+      ...identityOf(doc),
     });
     if (v.length) out.push({ collection: 'edges', _id: String(doc._id), violations: v });
   }

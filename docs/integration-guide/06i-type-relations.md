@@ -105,6 +105,30 @@ equivalents only, not the whole closure: walk `parents` or `children` to reach e
 Each list is sorted; a type with no relation is not listed; `ignored` names the relations the space ignores. It is derived, so a meta
 sent back with it is not refused: it is stripped on the way in.
 
+## Identity: sameAs and differentFrom
+
+With RDF on, a space has the edge labels `sameAs` (two records describe one thing) and `differentFrom` (they do not), and an edge under
+either is checked against the identity edges and the types already stored, on every door that writes an edge (`save_edge`, `update_edge`,
+`save_bulk`, an inline edge, the batch import):
+
+- `sameAs A B` is refused when a `differentFrom` edge joins a record that is the same as A to one that is the same as B
+  (`identity_contradiction`: `label`, `other` the `differentFrom` edge's id, `via` the length of the chain), or when one of them and
+  one of the other's are of types a `disjointWith` keeps apart, through subtypes and equivalents (`identity_disjoint_types`:
+  `fromType`, `toType`, `disjointOf` the type that declares it). An untyped record is of no type and keeps nothing apart.
+- `differentFrom A B` is refused when a chain of `sameAs` edges joins A and B (`identity_contradiction`, `other` the chain's first edge).
+
+The check follows `sameAs` edges from both ends at once, at most 3 steps from each, so a chain of up to 6 edges between the two ends is
+found, and reads at most 200 edges per identity edge written. Past either bound the write is stored with the warning
+`identity_not_checked` (`label`, `bound` `depth` or `documents`, `limit`), which never refuses, in any mode: a `differentFrom` is only
+not checked when neither record's chain ends within the bound (one that ends without meeting the other is certainly not joined to it),
+a `sameAs` when either does not. A bulk's own earlier items count: `sameAs A B` then `differentFrom A B` in one call is refused at the
+second. In `warn` a contradiction is stored and reported; in `off` nothing is said; with RDF off the labels are plain labels.
+
+The dry run (`POST /api/spaces/:id/validate-schema`, `schema_validate`) reports both edges of a contradiction it finds within one page of
+stored edges. An identity edge that arrives from a peer is recorded, never refused. `graph_merge` reports, in `endpointRuleWarnings`
+with field `identity`, a contradiction the merge makes: merging two records says they are one, so a `differentFrom` it moves onto a record
+already the same as the other end is named. Nothing is merged or inferred from a `sameAs`: the records stay two records.
+
 ## From a peer
 
 A peer's layer is never refused whole for a relation. A contradiction the layer holds alone is dropped and named in the log; a target

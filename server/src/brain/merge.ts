@@ -54,6 +54,7 @@ import { spaceCollection } from '../db/space-collection.js';
 import { derivedFieldsForWrite } from './derived-text-on-write.js';
 import { enqueueEmbedJob, EMBED_PRIORITY } from './embed-queue.js';
 import { edgeCardinalityOf, endCountsOf } from './functional-subject.js';
+import { identityOfMerge } from './write-plan/identity-checks.js';
 import { labelReadingsOfEdgeTypes } from '../spaces/schema-closure-memo.js';
 import { atReadSeq } from '../db/at-read-seq.js';
 import { isObjectInternalKey } from '../util/object-internal-keys.js';
@@ -123,7 +124,7 @@ export interface EndpointRuleWarning {
    * `both` is a self-loop on the absorbed entity, where the relink moves the whole edge.
    */
   end: 'from' | 'to' | 'both';
-  /** `fromType`, `toType`, `functional` or `inverseFunctional` — the same field names the write path refuses with. */
+  /** `fromType`, `toType`, `functional`, `inverseFunctional` or `identity` (Q-774) — the same field names the write path refuses with. */
   field: string;
   /** What the label admits, in the same words a refused write would give. */
   reason: string;
@@ -418,6 +419,8 @@ async function detectEndpointRuleBreaks(
   // Q-773: at the object too (`inverseFunctional`), and both ends for a symmetric functional label (`edgeCardinalityOf`).
   const counts = endCountsOf([...survivorEdges, ...moving].map(afterRelink));
   const readings = labelReadingsOfEdgeTypes(edgeSchemas);
+  // Q-774: a merge says the two records are one, so each identity edge it relinks is judged with that held (field `identity`).
+  const identityOf = await identityOfMerge(spaceId, meta, survivor._id, absorbedId, moving);
 
   const out: EndpointRuleWarning[] = [];
   for (const e of moving) {
@@ -435,11 +438,11 @@ async function detectEndpointRuleBreaks(
     const resolved: ResolvedEdgeEnds = {
       ...(isFrom ? { fromType: survivor.type ?? null } : {}),
       ...(isTo ? { toType: survivor.type ?? null } : {}),
-      ...edgeCardinalityOf(counts, afterRelink(e), { functional: isFrom || symmetric, inverseFunctional: isTo, symmetric }),
+      ...edgeCardinalityOf(counts, afterRelink(e), { functional: isFrom || symmetric, inverseFunctional: isTo, symmetric }), ...identityOf(e),
     };
 
     for (const v of validateEdge(meta ?? {}, recordViewOf('edge', e), resolved)) {
-      if (v.field !== 'fromType' && v.field !== 'toType' && v.field !== 'functional' && v.field !== 'inverseFunctional') continue;
+      if (!['fromType', 'toType', 'functional', 'inverseFunctional', 'identity'].includes(v.field)) continue;
       out.push({ edgeId: e._id, label: e.label, end, field: v.field, reason: v.reason, code: v.code, params: v.params });
     }
   }
