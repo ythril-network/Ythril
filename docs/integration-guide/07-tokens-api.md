@@ -36,7 +36,7 @@ Returns the effective identity and permissions of the caller token.
 }
 ```
 
-Returns the full stored token record minus its `hash`. `lastUsedIp` is the address of the last request made with the token, set beside `lastUsed`: the last address only, not a history, and absent on a token never used. It is the request's address as this instance resolves it, so behind a proxy it is the client's address only when `TRUST_PROXY` trusts that proxy; otherwise it is the proxy's. Like `lastUsed` it is kept in memory and written with the next configuration save, and it is never replicated. MCP `list_tokens` returns the same field. Besides the fields above it also includes `peerInstanceId`, `schemaLibrary`, `oauthClientId` and `approvedByTokenId` when those apply to the token. `approvedByTokenId` is on an AI connector's token: the id of the token whose holder approved the connector at the consent step. It is local to this instance (tokens are never replicated) and an id, not a live link: the approving token may since have been revoked, in which case the id resolves to nothing in `GET /api/tokens`, and the connector is not revoked with it. The settings table marks a peer's token (**Peer**) and a connector's token (**Approved by** and the first characters of that id).
+Returns the full stored token record minus its `hash`. `lastUsedIp` is the address of the last request made with the token, set beside `lastUsed`: the last address only, not a history, and absent on a token never used. It is the request's address as this instance resolves it, so behind a proxy it is the client's address only when `TRUST_PROXY` trusts that proxy; otherwise it is the proxy's. Like `lastUsed` it is kept in memory and written with the next configuration save, and it is never replicated. MCP `list_tokens` returns the same field. **Whose address a caller reads:** an instance administrator reads every token's; any other caller (a space administrator listing or editing tokens) reads its own token's and `null` for the rest, the instance administrator's included. MCP `list_tokens` is instance-administrator only. Besides the fields above it also includes `peerInstanceId`, `schemaLibrary`, `oauthClientId` and `approvedByTokenId` when those apply to the token. `approvedByTokenId` is on an AI connector's token: the id of the token whose holder approved the connector at the consent step. It is local to this instance (tokens are never replicated) and an id, not a live link: the approving token may since have been revoked, in which case the id resolves to nothing in `GET /api/tokens`, and the connector is not revoked with it. The settings table marks a peer's token (**Peer**) and a connector's token (**Approved by** and the first characters of that id).
 
 ---
 
@@ -302,6 +302,11 @@ config reload that lists it in `removeSpaces`) removes its id from every token's
 that empties stays `[]`: such a token reaches no space and answers `"spaces": []` here, never `null` (every space). Renaming a
 space (`PATCH /api/spaces/:id/rename`) moves both to the new id. MCP `list_tokens` answers the same rights.
 
+**A token names only spaces this instance carries.** `POST /api/tokens` and `PATCH /api/tokens/:id` answer `400` with an `error`
+naming the id when `rights.perSpace` or `rights.spaceAdmin.spaces` names a space that is not configured, is not the built-in
+`general` and is not a space of one of the instance's networks; nothing is written and no code is spent. The first start after
+upgrade keeps the same ids and removes only the others, logging one line per token with the ids it removed.
+
 ---
 
 ### Create a Token
@@ -483,7 +488,7 @@ create, and **`expiresAt`**: an ISO 8601 datetime, or `null` for never, validate
 the same `400`). A date in the past is refused with `400` and a body of the same shape (`{ "error": "expiresAt: is in
 the past; …" }`): it would cut every client off at once, so end a token now with `DELETE` (revoke). Create still
 accepts a past date. The stored value sent back unchanged is not an edit, so an expired token read back
-round-trips. A token bound to a network peer (`peerInstanceId`) keeps the expiry
+round-trips. Changing the expiry of a token with `mfa: "exempt"` asks a current TOTP code when the instance's second factor is on (`403` `MFA_REQUIRED` without one), even from that token itself, as granting the exemption does. A token bound to a network peer (`peerInstanceId`) keeps the expiry
 its network handshake sets: a different `expiresAt` on one is a `400` naming the field. Send any combination, any
 one of them alone included. The secret is untouched; use regenerate to rotate it. Audited as `token.update`, with
 the second factor, the quota and the expiry recorded on both sides of the diff.
