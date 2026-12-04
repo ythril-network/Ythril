@@ -1,5 +1,5 @@
 /**
- * `listChrono`'s filter finds every overdue entry, and no clause silently erases another.
+ * The chrono `status` filter finds every overdue entry, and no clause silently erases another.
  *
  * ## CH-1 — the entries a caller marked were invisible to the filter that names them
  *
@@ -18,34 +18,49 @@
  *
  * ## Why the fix needed an accumulator rather than one more clause
  *
- * Matching both kinds needs an `$or`. `query['$or']` was already taken — by the substring search, assigned
- * with `=` at the bottom of the same function — and `query['$and']` was taken by the tag pair, also with
- * `=`. Three filters, two keys, three assignments. Adding a fourth writer would have made
- * `status: "overdue"` plus `search: "…"` drop one of the two constraints, silently and in the WIDENING
- * direction.
+ * Matching both kinds needs an `$or`, and the substring search is an `$or` too. Assigned to one key, the
+ * later one ERASES the earlier constraint, silently and in the WIDENING direction. So compound clauses
+ * accumulate into one `$and`. The point of these tests is less the `overdue` fix than that combinations
+ * survive: an erased clause throws nothing, logs nothing, and returns MORE rows.
  *
- * So compound clauses accumulate into one `$and` array. The point of these tests is less the `overdue` fix
- * than that combinations survive: an erased clause throws nothing, logs nothing, and returns MORE rows.
+ * ## Exercised, not grepped, on what the door runs
  *
- * ## Exercised, not grepped
- *
- * `buildChronoQuery` was extracted for this — it is pure, so these are real calls with real verdicts and no
- * Docker. A source-reading test could not tell a clause that is built from one that is then overwritten.
+ * These are real calls of `resolvePredicate` (the predicate the `filter` tool reads each member with, on MCP and on `POST /api/filter`)
+ * and of `chronoStatusPredicate` (the clause and its clock decision). They were calls of `buildChronoQuery`, the builder of the chrono
+ * list route; the route was deleted at `B-9` and the builder outlived it with no runtime caller, so it was deleted in bundle-275 (Q-771)
+ * and these cases re-anchored to the door that serves the question now. Its `tags`/`tagsAny`/`after`/`before` cases went with it: no
+ * door takes those arguments.
  *
  * Run: node --test testing/standalone/chrono-list-filter-composes.test.js
  * (requires a prior `npm run build` in server/)
  */
 import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
-let buildChronoQuery, deriveChronoStatus;
+// A config with the one space the cases read (no schema): `resolvePredicate` reads the member's meta for its due-date policy.
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chrono-composes-'));
+fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ instanceId: 'chrono-composes', instanceLabel: 'chrono composes', tokens: [], networks: [],
+  spaces: [{ id: 's1', label: 'S1', folders: [], meta: {} }] }), { mode: 0o600 });
+process.env['CONFIG_PATH'] = path.join(dir, 'config.json');
+
+let resolvePredicate, chronoStatusPredicate, deriveChronoStatus;
 before(async () => {
-  ({ buildChronoQuery } = await import('../../server/dist/brain/chrono.js'));
+  (await import('../../server/dist/config/loader.js')).loadConfig();
+  ({ resolvePredicate } = await import('../../server/dist/brain/list-decorations.js'));
+  ({ chronoStatusPredicate } = await import('../../server/dist/brain/chrono.js'));
   ({ deriveChronoStatus } = await import('../../server/dist/brain/chrono-status.js'));
 });
 
 const NOW = new Date('2026-08-16T12:00:00Z');
-const build = (filter) => buildChronoQuery('s1', filter, NOW);
+/** The predicate the `filter` door reads a member (one with no schema) with, for a derived-status chrono call. */
+function build(filter, args = {}) {
+  const r = resolvePredicate('chrono', { deriveStatus: true, ...args }, filter, 's1');
+  assert.ok(!('error' in r), `refused: ${r.error}`);
+  return r.predicate;
+}
 
 /** Every branch of an `$and` accumulator, flattened, so a test can ask "is this constraint still here". */
 const clauses = (query) => [query, ...(query['$and'] ?? [])];
@@ -53,16 +68,14 @@ const someClause = (query, pred) => clauses(query).some(pred);
 
 describe('status: overdue matches BOTH kinds', () => {
   it('the derived ones — stored upcoming/active, past due', () => {
-    const { query } = build({ status: 'overdue' });
-    const or = query['$and'][0]['$or'];
+    const or = build({ status: 'overdue' })['$or'];
     const derived = or.find(b => b['status']?.['$in']);
     assert.deepEqual(derived['status']['$in'], ['upcoming', 'active']);
     assert.ok(derived['$expr']['$lt'], 'compared against the clock, less-than the due moment');
   });
 
   it('AND an entry a caller stored as overdue — the half that was missing', () => {
-    const { query } = build({ status: 'overdue' });
-    const or = query['$and'][0]['$or'];
+    const or = build({ status: 'overdue' })['$or'];
     assert.ok(or.some(b => b['status'] === 'overdue'),
       'the enum accepts `overdue` on every write door, so a stored one must be findable');
   });
@@ -77,7 +90,7 @@ describe('status: overdue matches BOTH kinds', () => {
 describe('the other status branches are unchanged', () => {
   it('upcoming and active still EXCLUDE the now-overdue ones', () => {
     for (const s of ['upcoming', 'active']) {
-      const { query } = build({ status: s });
+      const query = build({ status: s });
       assert.equal(query['status'], s);
       assert.ok(query['$expr']['$gte'], `${s} must exclude entries whose due moment has passed`);
     }
@@ -87,40 +100,35 @@ describe('the other status branches are unchanged', () => {
     // set-claim: a deliberate SUBSET, not a set -- the two statuses with no clock in them, contrasted
     // with the clocked ones in the case above. Naming all five here would assert the opposite rule.
     for (const s of ['completed', 'cancelled']) {
-      const { query, comparesAgainstTheClock } = build({ status: s });
+      const query = build({ status: s });
       assert.equal(query['status'], s);
       assert.equal(query['$expr'], undefined, 'nothing to derive');
-      assert.equal(comparesAgainstTheClock, false);
+      assert.equal(chronoStatusPredicate(s, NOW).comparesAgainstTheClock, false);
     }
   });
 });
 
 describe('the scan budget follows the DECISION, not the query shape', () => {
   /**
-   * `listChrono` chose its `maxTimeMS` by asking `query['$expr'] ? SHORT : 60_000`. Moving the `overdue`
+   * The list route chose its `maxTimeMS` by asking `query['$expr'] ? SHORT : 60_000`. Moving the `overdue`
    * comparison inside an `$or` removes that top-level key while the per-document evaluation stays — so the
    * budget would have quietly gone back to 60 s on the one filter that got MORE expensive. A guard on the
    * wrong axis: it read the shape instead of the reason.
    */
   it('overdue compares against the clock even though $expr is no longer top-level', () => {
-    const { query, comparesAgainstTheClock } = build({ status: 'overdue' });
-    assert.equal(query['$expr'], undefined, 'it lives inside the $or now — this is the trap');
+    const { clause, comparesAgainstTheClock } = chronoStatusPredicate('overdue', NOW);
+    assert.equal(clause['$expr'], undefined, 'it lives inside the $or now — this is the trap');
     assert.equal(comparesAgainstTheClock, true, 'and the budget must still know that');
   });
 
   it('upcoming/active too', () => {
-    assert.equal(build({ status: 'active' }).comparesAgainstTheClock, true);
-  });
-
-  it('and a filter with no status does not pay for a scan', () => {
-    assert.equal(build({ search: 'x' }).comparesAgainstTheClock, false);
-    assert.equal(build({}).comparesAgainstTheClock, false);
+    assert.equal(chronoStatusPredicate('active', NOW).comparesAgainstTheClock, true);
   });
 });
 
 describe('no clause erases another', () => {
   it('status + search keeps both — the collision the fix would have introduced', () => {
-    const { query } = build({ status: 'overdue', search: 'launch' });
+    const query = build({ status: 'overdue' }, { search: 'launch' });
     assert.ok(someClause(query, c => c['$or']?.some(b => b['status'] === 'overdue')),
       'the status disjunction survived');
     assert.ok(someClause(query, c => c['$or']?.some(b => b['title'] ?? b['description'])),
@@ -128,54 +136,24 @@ describe('no clause erases another', () => {
     assert.equal(query['$and'].length, 2, 'two independent constraints, ANDed');
   });
 
-  it('tags + tagsAny + search keeps all three', () => {
-    const { query } = build({ tags: ['a'], tagsAny: ['b', 'c'], search: 'x' });
-    assert.ok(someClause(query, c => c['tags']?.['$all']), '$all survived');
-    assert.ok(someClause(query, c => c['tags']?.['$in']), '$in survived');
-    assert.ok(someClause(query, c => c['$or']), 'search survived');
-    assert.equal(query['tags'], undefined, 'and the bare key was cleared, not left contradicting the pair');
+  it('status + tag + search keeps all three', () => {
+    const query = build({ status: 'overdue' }, { tag: 'rel', search: 'x' });
+    assert.ok(someClause(query, c => c['$or']?.some(b => b['status'] === 'overdue')), 'status survived');
+    assert.match(JSON.stringify(query), /"tags":\{"\$regex":"rel"/, 'the tag box survived');
+    assert.ok(someClause(query, c => c['$or']?.some(b => b['title'])), 'search survived');
+    assert.equal(query['$and'].length, 3, 'status, tag, search — none dropped');
   });
 
-  it('all four at once', () => {
-    const { query } = build({ status: 'overdue', tags: ['a'], tagsAny: ['b'], search: 'x' });
-    assert.equal(query['$and'].length, 4, 'status, $all, $in, search — none dropped');
-  });
-
-  it('nothing ever assigns a bare top-level $or', () => {
+  it('nothing ever assigns a bare top-level $or beside another clause', () => {
     // The erasure was possible because two writers shared one key. Nothing may write it directly again.
-    for (const f of [{ search: 'x' }, { status: 'overdue' }, { status: 'overdue', search: 'x' }]) {
-      assert.equal(build(f).query['$or'], undefined,
-        `\`${JSON.stringify(f)}\` put an $or at the top level, where the next writer would overwrite it`);
+    for (const [f, a] of [[{}, { search: 'x' }], [{ status: 'overdue' }, { search: 'x' }]]) {
+      assert.equal(build(f, a)['$or'], undefined,
+        `\`${JSON.stringify({ ...f, ...a })}\` put an $or at the top level, where the next writer would overwrite it`);
     }
   });
 
-  it('and a simple filter stays simple — no empty $and', () => {
-    const { query } = build({ type: 'deadline' });
-    assert.equal(query['$and'], undefined, 'an accumulator that always fires makes every query harder to read');
-    assert.equal(query['type'], 'deadline');
-  });
-});
-
-describe('the unrelated filters still land', () => {
-  it('space, type, date range and the single-tag box', () => {
-    const { query } = build({ type: 'event', after: '2026-01-01', before: '2026-12-31', tagLike: 'rel' });
-    assert.equal(query['spaceId'], 's1');
-    assert.equal(query['type'], 'event');
-    assert.equal(query['createdAt']['$gt'], '2026-01-01');
-    assert.equal(query['createdAt']['$lt'], '2026-12-31');
-    /*
-     * The substring tag box narrows `tags`, and since the conveniences moved into
-     * `conveniencePredicate` it does so as a clause under `$and` rather than as a bare key — the module
-     * accumulates so that two conveniences, or a caller's own `$or`, cannot overwrite each other.
-     * Asserted wherever it lands: the rule is that the box narrows tags, not which key holds it.
-     */
-    assert.match(JSON.stringify(query), /"tags":\{"\$regex":"rel"/,
-      `the substring tag box did not narrow tags: ${JSON.stringify(query)}`);
-  });
-
-  it('tagsAny alone stays a bare $in rather than a one-element $and', () => {
-    const { query } = build({ tagsAny: ['b'] });
-    assert.deepEqual(query['tags'], { $in: ['b'] });
-    assert.equal(query['$and'], undefined);
+  it('and a filter with nothing to derive stays the caller\'s, byte for byte — no empty $and', () => {
+    const caller = { type: 'deadline' };
+    assert.deepEqual(build(caller), caller, 'an accumulator that always fires makes every query harder to read');
   });
 });

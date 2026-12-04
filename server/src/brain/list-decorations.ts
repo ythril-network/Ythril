@@ -1,6 +1,7 @@
 import { withEndpointNames } from './edge-endpoint-names.js';
 import { attachJobProgress } from '../files/file-job-progress.js';
-import { conveniencePredicate, conveniencesFrom } from './list-conveniences.js';
+import { conveniencePredicate, conveniencesFrom, exactTypeRefusal } from './list-conveniences.js';
+import { typeReadingOf } from '../spaces/type-closure-memo.js';
 import { filePathPredicate } from './file-path-arg.js';
 import { checkCallerFilter, composedByServer } from './filter-sanitizer.js';
 import { withDerivedStatusForPage, chronoStatusPredicate } from './chrono.js';
@@ -101,8 +102,10 @@ export function derivedStatusPredicate(
  * It also takes the ORDER out of the doors. Conveniences before the derived status is not arbitrary:
  * the status rewrite looks for a top-level `status`, and a convenience can put one there.
  *
- * `spaceId` is the space whose META decides the policy. On a proxy call it is the named space, which
- * is the same one the list route reads.
+ * `spaceId` is the MEMBER space the predicate is for: its meta decides the due-date policy and what `type`
+ * reads as (Q-771). Called once per member, never once for the call: a personal view's id has no meta, so
+ * one call read every member's `whenDuePasses: nothing` type as overdue, and its members each declare
+ * their own hierarchy.
  */
 export function resolvePredicate(
   collection: string,
@@ -160,11 +163,14 @@ export function resolvePredicate(
    * So: derive against what the CALLER wrote, then let the conveniences accumulate around the result. The
    * derived clause is a value in the `$and` like any other, and it keeps its own meaning.
    */
+  const exactTypeAlone = exactTypeRefusal(args);
+  if (exactTypeAlone) return { error: exactTypeAlone };
+  const meta = getSpaceMeta(spaceId);
   const withStatus = args['deriveStatus'] === true
-    ? derivedStatusPredicate(withPath, new Date(), typesWhereDatePassedMeansNothing(getSpaceMeta(spaceId)))
+    ? derivedStatusPredicate(withPath, new Date(), typesWhereDatePassedMeansNothing(meta))
     : { predicate: withPath };
   if ('error' in withStatus) return withStatus;
-  const merged = conveniencePredicate(collection, conveniencesFrom(args), withStatus.predicate);
+  const merged = conveniencePredicate(collection, conveniencesFrom(args), withStatus.predicate, typeReadingOf(meta, collection, args['exactType'] === true));
   if ('error' in merged) return merged;
   return { predicate: composedByServer(merged.predicate) };
 }

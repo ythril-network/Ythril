@@ -60,13 +60,23 @@ const ids = (a) => rowsOf(a).map(r => r._id).sort();
 const typesOf = (a) => [...new Set(rowsOf(a).map(r => `${r.spaceId}:${r.type}`))].sort();
 /** Every stage name of an explain plan, at any depth. */
 const stagesOf = (plan) => [...JSON.stringify(plan).matchAll(/"stage":"([A-Z_]+)"/g)].map(m => m[1]);
-/** Every IXSCAN of an explain plan, with the index it read. */
-const ixscansOf = (plan) => [...JSON.stringify(plan).matchAll(/"stage":"IXSCAN"[^}]*?"indexName":"([^"]+)"/g)].map(m => m[1]);
+/** The index each IXSCAN of an explain plan read, at any depth. */
+function ixscansOf(plan) {
+  const out = [];
+  (function walk(node) {
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if (!node || typeof node !== 'object') return;
+    if (node.stage === 'IXSCAN') out.push(node.indexName);
+    Object.values(node).forEach(walk);
+  })(plan);
+  return out;
+}
 
 describe('a type filter reads its subtypes and equivalents, per member, in one indexed query (Q-771)', { skip, timeout: 300_000 }, () => {
   let d, admin;
-  // Only the fields the cases read: a page of 480 whole rows is cut by MCP's answer budget, and a cut page compares as a difference.
-  const ASKED = { limit: 1000, projection: { type: 1, spaceId: 1 } };
+  // Only the fields the cases read, under a budget that holds the page: MCP's default budget cuts 480 rows, and a cut page compares as a
+  // difference.
+  const ASKED = { limit: 1000, projection: { type: 1, spaceId: 1 }, maxChars: 1_000_000 };
   const doors = {
     mcp: (args) => d.mcp(admin.key, 'filter', { ...ASKED, ...args }),
     rest: (args) => d.rest(admin.key, 'POST', '/api/filter', { ...ASKED, ...args }),

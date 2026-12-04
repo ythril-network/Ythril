@@ -33,6 +33,7 @@ import { withLibraryDefinitions } from './library-ref-expansion.js';
 import { actualSchemaOf, spaceStatsOf, type SpaceStats } from '../brain/space-shape.js';
 import { invalidRulesOf } from './schema-rules.js';
 import { schemaFingerprintOf } from './schema-stamp.js';
+import { typeHierarchyAnswer } from './type-closure-memo.js';
 import { countRecords, type RecordCounts } from './space-counts.js';
 import { col } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
@@ -168,6 +169,9 @@ export async function spaceMetaAnswer(input: {
     // Q-734: the fingerprint of this space's variation (its effective schema), the one its records are stamped with while they conform. Derived,
     // so server-owned on the meta door (`SERVER_OWNED_META_FIELDS`): a GET-then-PATCH strips it rather than refuses it.
     schemaFingerprint: schemaFingerprintOf(space),
+    // Q-771: each type's ancestors, subtypes and equivalents, per kind, only for a space that declares a relation (every other answer is
+    // byte-identical); per member on a view. Derived, so server-owned on the meta door (`SERVER_OWNED_META_FIELDS`).
+    ...typeHierarchyAnswer(spaceId, memberIds),
     // Derived and server-owned (`SERVER_OWNED_META_FIELDS`): what a network offers that this instance did not take, for the callers who may read it.
     ...(rdfBaseConflict ? { rdfBaseConflict } : {}),
     /*

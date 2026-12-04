@@ -65,6 +65,25 @@ never changed by its subtypes. An edge label's `endpoints` naming a type admit i
 nothing stored is rewritten, and the [dry run](06a-schema-api.md#validate-schema-dry-run) lists the stored records a declaration breaks.
 A relation the space ignores (RDF off, a missing target) gives nothing.
 
+## Asking for a type
+
+`filter`'s `type` (MCP and `POST /api/filter`, [Structured query](04d-brain-ops-api.md#structured-query-read-only)) answers the type,
+its equivalents and every subtype of either: `type: "Animal"` answers every `Animal`, `Cat` and `Dog`, as one indexed query. Through a
+personal view each member reads the type by its own schema. `exactType: true` answers the type alone, and so does a raw
+`filter: { "type": "Animal" }`. `recall`'s `type` filter is exact.
+
+[Get Space Meta](06-spaces-api.md#get-space-meta) and `space_meta` answer the closure as `typeHierarchy`, keyed per kind, for a space
+that declares a relation (absent otherwise; per member on a view):
+
+```json
+{ "typeHierarchy": { "entity": { "Animal": { "ancestors": [], "subtypes": ["Cat", "Dog"], "equivalents": [] },
+                                 "Cat": { "ancestors": ["Animal"], "subtypes": [], "equivalents": [] } },
+                     "ignored": ["entity:Bird.subTypeOf"] } }
+```
+
+Each list is sorted; a type with no relation is not listed; `ignored` names the relations the space ignores. It is derived, so a meta
+sent back with it is not refused: it is stripped on the way in.
+
 ## From a peer
 
 A peer's layer is never refused whole for a relation. A contradiction the layer holds alone is dropped and named in the log; a target

@@ -83,7 +83,8 @@ describe('every chrono read path applies it, which is what makes the sentences t
     const all = src();
     const at = all.indexOf('export function chronoStatusPredicate(');
     assert.ok(at > 0, 'chronoStatusPredicate is gone or renamed -- re-anchor this scanner');
-    return all.slice(at, all.indexOf('export function buildChronoQuery(', at));
+    // To the end of its body: the first closing brace at the start of a line after it.
+    return all.slice(at, all.indexOf('\n}', at) + 2);
   };
 
   it('a single-entry get derives', () => {
@@ -111,8 +112,10 @@ describe('every chrono read path applies it, which is what makes the sentences t
       'the page derivation is gone: translating the filter alone would return rows whose status contradicts the filter that found them');
     assert.match(stripComments(readFileSync('server/src/brain/list-decorations.ts', 'utf8')), /asks\.deriveStatus \? withDerivedStatusForPage\(rows\)/,
       'the list door no longer derives a page\'s output');
-    assert.match(s, /chronoStatusPredicate\(filter\.status, now, datePassedExempt\)/,
-      'the list route must build its status clause with the shared predicate, not its own copy');
+    // The list door's status clause (`derivedStatusPredicate`, on the predicate of each member): the deleted list route's builder held it
+    // until bundle-275.
+    assert.match(stripComments(readFileSync('server/src/brain/list-decorations.ts', 'utf8')), /chronoStatusPredicate\(raw, now, datePassedExempt\)/,
+      'the list door must build its status clause with the shared predicate, not its own copy');
 
     const p = pred();
     const at = p.indexOf("status === 'overdue'");

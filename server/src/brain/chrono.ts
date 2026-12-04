@@ -6,7 +6,6 @@ import { writeAtReadVersion } from './write-at-read-version.js';
 import { removeRecords } from './record-removal.js';
 import { refuseForkEdit } from './forks.js';
 import { NEVER_RETURNED_PROJECTION, withoutVector, eventEntryOf } from './read-projection.js';
-import { conveniencePredicate } from './list-conveniences.js';
 import { SimilarMatch } from './recall.js';
 import type { DupeCheckOpts } from './write-options.js';
 import { type ContradictionWarning } from './insert-contradictions.js';
@@ -267,32 +266,6 @@ export async function getChronoById(spaceId: string, id: string): Promise<Chrono
   return entry ? withDerivedStatus(entry) : null;
 }
 
-export interface ChronoFilter {
-  status?: string;
-  type?: string;
-  /** ALL of these tags must be present (AND semantics). */
-  tags?: string[];
-  /** ANY of these tags must be present (OR semantics). */
-  tagsAny?: string[];
-  /**
-   * Single-tag SUBSTRING search, case-insensitive — what the UI's `?tag=` box sends.
-   *
-   * Deliberately separate from `tags`/`tagsAny`, which keep their documented exact AND/OR semantics:
-   * integrations use those to select an exact set, and widening them would silently over-match.
-   */
-  tagLike?: string;
-  /** Per-column description filter: case-insensitive substring on `description` alone. */
-  descriptionLike?: string;
-  /** Per-column properties filter: substring over any VALUE in the bag. Scans; see the helper. */
-  propertiesLike?: string;
-  /** ISO 8601 — return entries with createdAt > after */
-  after?: string;
-  /** ISO 8601 — return entries with createdAt < before */
-  before?: string;
-  /** Case-insensitive substring match on title and description. */
-  search?: string;
-}
-
 /**
  * The predicate for ONE chrono status, with the clock in it where the status is derived.
  *
@@ -316,8 +289,9 @@ export interface ChronoFilter {
  * And all three are conditioned on `whenDuePasses`: a type whose passed date means NOTHING reads as
  * its stored status everywhere, so the clock must not be applied to it.
  *
- * PURE, like `buildChronoQuery`, and for the same reason its docblock gives: what this gets wrong is
- * never an exception, it is a clause that silently stops matching.
+ * PURE, so it is asserted without a database: what this gets wrong is never an exception, it is a clause
+ * that silently stops matching. (`buildChronoQuery`, the list route's builder, outlived the route with no
+ * caller and was deleted in bundle-275; `filter` reaches this through `resolvePredicate`.)
  *
  * Returns ONE clause, safe to AND with anything.
  */
@@ -367,117 +341,6 @@ export function chronoStatusPredicate(
 
   // completed / cancelled — no derivation.
   return { clause: { status }, comparesAgainstTheClock: false };
-}
-
-/**
- * The Mongo filter of a chrono list with a `status`, and whether it compares a stored date against the clock.
- *
- * Exported and pure so it can be asserted without a database. That matters here specifically: what this
- * builder gets wrong is never an exception, it is a clause that silently stops applying — and a suite that
- * needs Docker to see that is a suite nobody runs before pushing.
- */
-export function buildChronoQuery(
-  spaceId: string,
-  filter: ChronoFilter,
-  now: Date,
-  /**
-   * The chrono types whose passed dates mean NOTHING (`F-26`), or `null` when the SPACE tier says nothing
-   * and the set is therefore not enumerable.
-   *
-   * PASSED IN, and that is the whole reason this parameter exists rather than a `getSpaceMeta` call in the
-   * body. This function is exported and PURE so it can be asserted without a database — the docblock above
-   * says so, and `chrono-list-filter-composes.test.js` is built on it. Reading config here made every case
-   * in that suite throw `Config not loaded`, which is the gate doing exactly what its own note promises:
-   * what this builder gets wrong is never an exception at runtime, it is a clause that silently stops
-   * applying, so a suite that needs Docker to see it is a suite nobody runs before pushing.
-   *
-   * Defaulted to "no type is exempt", which is the behaviour every caller had before this existed.
-   */
-  datePassedExempt: readonly string[] | null = [],
-): { query: Record<string, unknown>; comparesAgainstTheClock: boolean } {
-  const query: Record<string, unknown> = { spaceId };
-  // Whether the status filter compares a stored date against the clock, which is a per-document evaluation
-  // rather than an index lookup and therefore wants the shorter scan budget. Tracked as a DECISION rather
-  // than re-derived from `query['$expr']` at the cursor: `overdue` moved its comparison inside an `$or`, so
-  // the top-level key vanished while the scan did not, and the budget would have silently gone back to 60 s.
-  let comparesAgainstTheClock = false;
-  /**
-   * Compound clauses ACCUMULATE here instead of being assigned to `query.$or` / `query.$and` directly.
-   *
-   * Three separate filters wanted one of those two keys and each wrote it with `=`: the tag pair took `$and`,
-   * the substring search took `$or`, and the `overdue` fix below needs an `$or` of its own. Two of those in
-   * one call and the later assignment ERASES the earlier constraint — silently, and in the widening
-   * direction, which is the failure this repo produces most. Accumulating cannot express that mistake.
-   */
-  const and: Record<string, unknown>[] = [];
-
-  // Status filter is `overdue`-aware (C5): `overdue` is normally DERIVED from the due moment, not
-  // stored. The clause itself is `chronoStatusPredicate`, because `filter` needs the same one — see
-  // its docblock. Merged here rather than pushed whole so the query SHAPE this builder has always
-  // produced is byte-identical: `chrono-list-filter-composes.test.js` pins several of those shapes,
-  // and changing them to tidy the merge would be a behaviour change dressed as a refactor.
-  if (filter.status !== undefined) {
-    const st = chronoStatusPredicate(filter.status, now, datePassedExempt);
-    comparesAgainstTheClock = st.comparesAgainstTheClock;
-    const { $or: statusOr, ...scalar } = st.clause as
-      { $or?: Record<string, unknown>[] } & Record<string, unknown>;
-    if (typeof scalar['status'] === 'string') query['status'] = scalar['status'];
-    if (scalar['$expr'] !== undefined) query['$expr'] = scalar['$expr'];
-    if (statusOr) and.push({ $or: statusOr });
-  }
-  if (filter.type !== undefined) query['type'] = filter.type;
-
-  /*
-   * The four common conveniences, assembled by `conveniencePredicate` — the module the `filter` tool and
-   * every list route call — and pushed into the accumulator rather than assigned onto `query`, which is
-   * what the module does for its own clauses too.
-   *
-   * `tagLike` IS WITHHELD when the exact `tags`/`tagsAny` sets are present, and that preserves today's
-   * behaviour exactly rather than improving it here: the two have always been exclusive, resolved by
-   * `query['tags']` being overwritten below. Passing both to the module would AND them, which is
-   * arguably the better answer and is a behaviour change this row does not claim.
-   */
-  const exactTags = (filter.tags?.length ?? 0) > 0 || (filter.tagsAny?.length ?? 0) > 0;
-  const conveniences = {
-    ...(filter.tagLike && !exactTags ? { tag: filter.tagLike } : {}),
-    ...(filter.descriptionLike ? { description: filter.descriptionLike } : {}),
-    ...(filter.propertiesLike ? { properties: filter.propertiesLike } : {}),
-    ...(filter.search ? { search: filter.search } : {}),
-  };
-  const merged = conveniencePredicate('chrono', conveniences, {});
-  // `chrono` has searchable fields, so this cannot fire — thrown rather than ignored so that a future
-  // change removing them is a loud failure instead of a filter that silently matches everything.
-  if ('error' in merged) throw new Error(merged.error);
-  and.push(...((merged.predicate['$and'] as Record<string, unknown>[] | undefined) ?? []));
-
-  // tags ALL (AND): every tag in the array must be present
-  if (filter.tags && filter.tags.length > 0) {
-    query['tags'] = { $all: filter.tags };
-  }
-
-  // tagsAny (OR): at least one tag in the array must be present
-  // If both tags and tagsAny are provided, combine with $and
-  if (filter.tagsAny && filter.tagsAny.length > 0) {
-    if (filter.tags && filter.tags.length > 0) {
-      // Already have an $all constraint on tags — both go through the accumulator
-      and.push({ tags: { $all: filter.tags } }, { tags: { $in: filter.tagsAny } });
-      delete query['tags'];
-    } else {
-      query['tags'] = { $in: filter.tagsAny };
-    }
-  }
-
-  // Date range on createdAt
-  if (filter.after !== undefined || filter.before !== undefined) {
-    const range: Record<string, string> = {};
-    if (filter.after !== undefined) range['$gt'] = filter.after;
-    if (filter.before !== undefined) range['$lt'] = filter.before;
-    query['createdAt'] = range;
-  }
-
-  if (and.length > 0) query['$and'] = and;
-
-  return { query, comparesAgainstTheClock };
 }
 
 /**

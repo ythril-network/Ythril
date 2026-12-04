@@ -164,7 +164,7 @@ and the two are identical by construction. The REST routes with no tool are in
 | | `reopen_contradiction` | `POST /api/reopen_contradiction` · legacy: `POST /api/contradictions/:id/reopen` | write `dataQuality` — and `knowledge: write` to undo an unfinished resolve's edge and mark |
 | **Tools — one shape only** | | | |
 | | `delete_space_data` | `POST /api/delete_space_data` | space-admin · both doors — space-admin of the named space |
-| | `filter` | `POST /api/filter` | read · both doors |
+| | `filter` | `POST /api/filter` | read · both doors — `type` reads per member space, with its subtypes and equivalents unless `exactType` |
 | | `list_dir` | `POST /api/list_dir` | read · both doors |
 | | `space_rdf_index` | `POST /api/space_rdf_index` | read · both doors |
 | | `view_claim` | `POST /api/view_claim` | instance-admin · both doors — REST: `/api/admin/views/claim` |
