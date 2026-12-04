@@ -142,8 +142,8 @@ per failed embedding.
 
 **Test connection** asks "is something there". It cannot answer *does my model work* — an endpoint can be
 reachable, list your model, and still fail on every real request. **Verify** sends one real request and
-tells you what came back. There is a button on the **Vision**, **Speech-to-text**, **Embedding** and
-**Assist** cards.
+tells you what came back. There is a button on the **Vision**, **Speech-to-text**, **Embedding**,
+**Assist** and **Decision model** cards.
 
 **It never sends your data.** The payload is always generated: a 1×1 transparent image, a few
 milliseconds of synthesised silence, or the word `ping`. It goes through the same code path the worker
@@ -200,6 +200,12 @@ the assist model, it sends content off your instance — conversation text, and 
 so saving asks you to **acknowledge the egress** to that host first. An endpoint you have not acknowledged is
 never contacted: the extractors use the **assist model** instead, and if neither is set up they refuse to run
 rather than guess. Saving only the card's call budget asks nothing.
+
+To check the card before a conversation depends on it, use its two buttons. **Test connection** works before you
+acknowledge the host, but sends no key until you do: it then tells you only that the host answers, and says the key
+was not checked. **Verify** asks the saved endpoint one generated question with your key and checks the answer, so it
+is the test that settles whether the key and model work; it stays disabled, with the reason shown beside it, until
+the host is acknowledged and the card is saved.
 
 When the card is read-only, the endpoint is pinned by the `DECISION_URL`, `DECISION_MODEL` or
 `DECISION_API_KEY` environment variables.
