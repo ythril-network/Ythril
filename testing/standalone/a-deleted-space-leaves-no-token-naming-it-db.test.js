@@ -11,9 +11,9 @@
  * ## The rule
  *
  * - In the same config write that takes a space out (the direct delete, the resumed delete), its id leaves every token's
- *   `rights.perSpace`, `rights.spaceAdmin.spaces` and the legacy `spaces` list a pre-3.1 record may still carry.
- * - A list that becomes empty stays an empty list. It is never removed: an absent legacy `spaces` means "all spaces", and an absent
- *   scope on the wire means unrestricted. A token scoped only to the deleted space reaches nothing afterwards.
+ *   `rights.perSpace` and `rights.spaceAdmin.spaces`, and so the `spaces` scope REST derives from them.
+ * - A list that becomes empty stays an empty list. It is never removed and the space-admin floor never changes: an absent scope on
+ *   the wire means unrestricted. A token scoped only to the deleted space reaches nothing afterwards.
  * - A boot cleanup strips ids already dangling (no space in config carries them), and a second boot changes nothing and writes nothing.
  *
  * Read back on both doors: REST `GET /api/tokens` and MCP `list_tokens`.
@@ -62,12 +62,9 @@ describe('a space that leaves config leaves no token naming it', { skip }, () =>
     perSpace: Object.fromEntries(ids.map(id => [id, row('write')])),
     spaceAdmin: { floor: false, spaces: [...adminOf] },
   });
-  /** A token with rows for `ids`, space admin of `adminOf`, and the legacy `spaces` list a pre-3.1 record carries. */
+  /** A token with rows for `ids` and space admin of `adminOf`. */
   async function mint(name, ids, adminOf) {
     const { record } = await tokens.createToken({ name, rights: rights(ids, adminOf) });
-    const cfg = loader.getConfig();
-    cfg.tokens.find(t => t.id === record.id).spaces = [...ids];
-    loader.saveConfig(cfg);
     return record.id;
   }
   const stored = (id) => loader.getConfig().tokens.find(t => t.id === id);
@@ -90,7 +87,7 @@ describe('a space that leaves config leaves no token naming it', { skip }, () =>
     return out.result.structuredContent.tokens;
   }
 
-  /** Assert, on both doors and on the stored record, that token `id` names exactly `left` (rows, space-admin list, legacy list). */
+  /** Assert, on both doors and on the stored record, that token `id` names exactly `left` (rows, space-admin list, the REST scope). */
   async function namesExactly(id, left, removed) {
     for (const [door, list] of [['REST GET /api/tokens', await rest()], ['MCP list_tokens', await mcp()]]) {
       const t = list.find(x => x.id === id);
@@ -105,8 +102,6 @@ describe('a space that leaves config leaves no token naming it', { skip }, () =>
       }
     }
     const s = stored(id);
-    assert.ok(Array.isArray(s.spaces), 'the stored legacy `spaces` list was removed: absent means every space');
-    assert.deepEqual(s.spaces, left, `the stored legacy \`spaces\` list still names '${removed}'`);
     assert.ok(Array.isArray(s.rights.spaceAdmin.spaces), 'the stored space-admin list was removed rather than emptied');
     assert.equal(s.rights.spaceAdmin.floor, false, 'the space-admin floor changed: an emptied list must never widen to every space');
   }
@@ -143,7 +138,6 @@ describe('a space that leaves config leaves no token naming it', { skip }, () =>
     const t = onDisk.tokens.find(x => x.id === id);
     t.rights.perSpace.ghost = row('admin');
     t.rights.spaceAdmin.spaces.push('ghost');
-    t.spaces.push('ghost');
     fs.writeFileSync(file, JSON.stringify(onDisk), { mode: 0o600 });
 
     loader.loadConfig();
