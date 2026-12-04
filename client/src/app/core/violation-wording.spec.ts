@@ -46,6 +46,9 @@ const SAMPLES: Record<string, { params: Record<string, unknown>; reason: string 
   rule: { params: { rule: 'adult', message: 'Age must be 18 or more', hash: 'a1b2c3' }, reason: 'Age must be 18 or more (rule a1b2c3)' },
   rule_not_evaluated: { params: { rule: 'adult', message: 'Age must be 18 or more', hash: 'a1b2c3', cause: 'type_mismatch' }, reason: 'Age must be 18 or more — could not be evaluated on this record (a value of a type the rule does not compare) (rule a1b2c3)' },
   rule_too_large: { params: { rule: 'adult', message: 'Age must be 18 or more', hash: 'a1b2c3', path: 'notes', bound: 'characters', limit: 4096 }, reason: 'Age must be 18 or more — too large to check: self.notes is longer than 4096 characters (rule a1b2c3)' },
+  identity_contradiction: { params: { label: 'sameAs', other: 'e-9', via: 3 }, reason: "'sameAs' would make one thing of records the differentFrom edge 'e-9' tells apart (over 3 identity edge(s))" },
+  identity_disjoint_types: { params: { fromType: 'Employee', toType: 'Company', disjointOf: 'Person' }, reason: "'sameAs' would make one thing of a Employee and a Company, which Person declares disjoint" },
+  identity_not_checked: { params: { label: 'sameAs', bound: 'documents', limit: 200 }, reason: "'sameAs' was not checked against the identity edges already held: the walk reached its documents bound of 200; the write is stored" },
   link_target_removed: { params: { entityId: 'e-1' }, reason: "link_target_removed: the entity 'e-1' was deleted while this record was written, so the link to it was not kept; the record itself is written." },
   reference_not_found: { params: { refField: 'to', refKind: 'entity', space: 'customers', ids: ['e-1', 'e-2'] }, reason: "`to` references 2 entity IDs that do not exist in space 'customers': \"e-1\", \"e-2\". Create the record first, then link it — the write was refused rather than stored with a dead link." },
   conversion_error: { params: { errorKind: 'TypeError' }, reason: 'TypeError' },
@@ -70,6 +73,8 @@ const VARIANTS: Record<string, { code: string; params: Record<string, unknown>; 
   'unit_unknown, components': { code: 'unit_unknown', params: { unit: 'g.g.g.g.g.g.g.g.g', reason: 'components', suggestions: [] }, reason: '"g.g.g.g.g.g.g.g.g" is not read: Ythril reads at most 8 units multiplied or divided in one code.' },
   'unit_unknown, special_alone': { code: 'unit_unknown', params: { unit: 'Cel2', reason: 'special_alone', suggestions: [] }, reason: '"Cel2" is not read: a special unit such as Cel or [pH] stands alone, with no exponent and in no product.' },
   'unit_unknown, not_text': { code: 'unit_unknown', params: { unit: '5', reason: 'not_text', suggestions: [] }, reason: '5 is not a UCUM unit: a unit is written as text, such as g, kg or m.' },
+  'identity_contradiction, differentFrom': { code: 'identity_contradiction', params: { label: 'differentFrom', other: 'e-8', via: 2 }, reason: "'differentFrom' tells apart records a sameAs chain of 2 edge(s) makes one thing (through 'e-8')" },
+  'identity_not_checked, depth': { code: 'identity_not_checked', params: { label: 'differentFrom', bound: 'depth', limit: 3 }, reason: "'differentFrom' was not checked against the identity edges already held: the walk reached its depth bound of 3; the write is stored" },
   'companion_kind_mismatch, languages': { code: 'companion_kind_mismatch', params: { key: 'label@unit', property: 'label', carries: 'languages' }, reason: '"label@unit": label is text in several languages; a language is written as label@de.' },
 };
 
