@@ -20,7 +20,8 @@ type FixedEdgeCounter = (spaceId: string) => Promise<Record<string, number>>;
 
 const counted = new Map<string, boolean>();
 const running = new Set<Promise<void>>();
-let counter: FixedEdgeCounter | undefined;
+/** The count, or a throw naming what was never wired: an ask for RDF off is then said as not counted and stays refused, never applied on a guess. */
+let counter: FixedEdgeCounter = () => { throw new Error('the count of stored fixed edges was never wired (useFixedEdgeCounter): spaces/rdf-switch-off.ts is not loaded'); };
 
 /**
  * The count of the stored edges, given by the module that holds the store (`rdf-switch-off.ts`, which registers it as it loads): this module is
@@ -41,7 +42,7 @@ export function fixedEdgesHeldOf(spaceId: string): boolean | undefined {
  * is said once per space and leaves the answer as it was: the switch then stays refused as held, never applied on a guess.
  */
 export function refreshFixedEdges(spaceId: string, then: () => void): void {
-  const run: Promise<void> = (counter === undefined ? Promise.reject(new Error('no counter of stored edges is registered')) : counter(spaceId))
+  const run: Promise<void> = Promise.resolve().then(() => counter(spaceId))
     .then((edges) => { counted.set(spaceId, Object.values(edges).some(n => n > 0)); })
     .catch((err: unknown) => {
       log.warn(`could not count the sameAs and differentFrom edges of space '${peerText(spaceId)}', so a network's ask to switch its RDF off stays refused: ${peerText(err instanceof Error ? err.message : String(err))}`);
