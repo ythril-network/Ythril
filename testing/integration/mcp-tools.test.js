@@ -749,6 +749,7 @@ describe('MCP recall_global — space-scoped token must only see its own spaces'
   let scopedTokenPlaintext;
   let scopedTokenId;
   const secretFact = `PRIVATE-FACT-OTHER-SPACE-${Date.now()}`;
+  const scopedSpaceId = `scope-leak-${Date.now()}`;
 
   before(async () => {
     tokenA = fs.readFileSync(path.join(CONFIGS, 'a', 'token.txt'), 'utf8').trim();
@@ -759,12 +760,14 @@ describe('MCP recall_global — space-scoped token must only see its own spaces'
       tags: ['scope-leak-test'],
     });
 
-    // Create a space-scoped token scoped to a non-existent space.
-    // In the global MCP endpoint, sessions open for any authenticated token;
-    // access to spaces is enforced at the tool-call level.
+    // Create a token scoped to another space this instance carries (a scratch space made here): a token may no longer name a
+    // space that does not exist (Q-121 refuses it with 400). In the global MCP endpoint, sessions open for any authenticated
+    // token; access to spaces is enforced at the tool-call level.
+    const scratch = await post(INSTANCES.a, tokenA, '/api/spaces', { id: scopedSpaceId, label: 'MCP Scope Leak Test' });
+    assert.equal(scratch.status, 201, `Create scratch space: ${JSON.stringify(scratch.body)}`);
     const tokenRes = await post(INSTANCES.a, tokenA, '/api/tokens', {
       name: `scoped-no-access-${Date.now()}`,
-      rights: legacyRights({ spaces: ['__nonexistent_space__'] })
+      rights: legacyRights({ spaces: [scopedSpaceId] })
     });
     assert.equal(tokenRes.status, 201, `Create scoped token: ${JSON.stringify(tokenRes.body)}`);
     scopedTokenPlaintext = tokenRes.body.plaintext;
@@ -778,6 +781,7 @@ describe('MCP recall_global — space-scoped token must only see its own spaces'
   after(async () => {
     sessionScoped?.close();
     if (scopedTokenId) await del(INSTANCES.a, tokenA, `/api/tokens/${scopedTokenId}`).catch(() => {});
+    await delWithBody(INSTANCES.a, tokenA, `/api/spaces/${scopedSpaceId}`, { confirm: true }).catch(() => {});
   });
 
   it('space-scoped token is rejected when calling a tool on an unauthorized space', async () => {
