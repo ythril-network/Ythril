@@ -703,7 +703,8 @@ limit. REST only for now (`help` lists it under `restOnly`); an agent reads the 
 | `revision` | the `ETag`, quoted: equal revisions, equal answers. A write or arrival of an entity or an edge, and a delete of one, changes it; a write of any other record does not. Empty while a write is still landing in the space: that answer has no revision `ETag` and is `Cache-Control: no-store`, so do not cache or key on it, and ask again |
 
 Send the revision back in `If-None-Match` and an unchanged space answers `304` with no body; the revision costs a count of the entities and of the
-edges per space, so a `304` is cheap but not free. An edge with an end that is a fact, a chrono entry or a file is left out even when that record has an
+edges per space, so a `304` is cheap but not free. `If-None-Match` takes a list, the `*` form, and a weak tag (`W/"<revision>"`) compared by its value.
+Both the `200` and the `304` carry `Cache-Control: private, no-cache`: a cache may keep the answer but asks again each time, and a shared cache keeps none. An edge with an end that is a fact, a chrono entry or a file is left out even when that record has an
 entity's id, and an edge's ends are looked up in the space the edge was written in. A space of more than 250 000 entities or 1 000 000 edges is refused
 (`400`, never with a revision), never cut.
 

@@ -12,14 +12,14 @@
  * - **The revision.** A write changes it, and so does a delete of a record that is not the newest: a delete raises no `seq`, so only the
  *   counts the revision carries can tell it. The same revision is the `ETag`, and a request whose `If-None-Match` holds it answers 304 with
  *   no body.
- * - **Read access.** A token that reaches no knowledge of the space is refused, as the filter door refuses it.
- * - **The size budget (DEC-F48-2).** At 20k records and 1.6 edges per record (the y-flows ratio), names as long as y-flows' on average, the
- *   raw answer is at most 2 MB.
+ * - **Read access.** A token that reaches no knowledge of the space is refused, as the filter door refuses it. A token that reads one member of
+ *   a view and not the other is answered that member's records only: reading a view's members unchecked would leak the other member's.
+ *
+ * The size budget (DEC-F48-2) is `graph-cloud-size.test.js`: its 20k records took most of this file's time and are their own file.
  *
  * ## Its time alone
  *
- * Alone it takes 56 s (measured 2026-12-04). The size budget's 20k records and 32k edges are written through the bulk door, 500 to a call;
- * that is nearly all of it.
+ * Alone it takes 17 s at 2 CPUs (measured 2026-12-04, with the stack up).
  *
  * Run: node --test testing/integration/graph-cloud.test.js
  */
@@ -28,7 +28,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'url';
-import { INSTANCES, post, req, del, delWithBody, readCollection } from '../sync/helpers.js';
+import { INSTANCES, post, patch, del, delWithBody, readCollection } from '../sync/helpers.js';
+import * as probe from '../_shared/graph-cloud-probe.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CONFIGS = path.join(__dirname, '..', 'sync', 'configs');
@@ -36,49 +37,18 @@ const RUN = Date.now();
 
 const SPACE = `graph-cloud-${RUN}`;
 const OTHER = `graph-cloud-other-${RUN}`;
-const BIG = `graph-cloud-big-${RUN}`;
 const VIEW_NAME = `graph-cloud-view-${RUN}`;
 const VIEW = `@${VIEW_NAME}`;
 const FOUR = (r) => ({ knowledge: r, files: r, schema: r, dataQuality: r });
 
-/** DEC-F48-2: the raw answer at 20k records is at most this many bytes. */
-const SIZE_BUDGET_BYTES = 2_000_000;
-const BIG_RECORDS = 20_000;
-const BIG_EDGES_PER_RECORD = 1.6;
-/** The mean name length of the y-flows export the budget was set on (31.8 characters). */
-const YFLOWS_MEAN_NAME = 31.8;
-/** What one bulk array takes (`BULK_MAX_PER_TYPE`). */
-const BULK_BATCH = 500;
 /** A page of the filter door: through a personal view `skip + limit` is held to 1000 (`PROXY_PAGE_CEILING`). */
 const FILTER_PAGE = 1000;
 
 let token;
 const created = [];
-const cloudPath = (space) => `/api/brain/spaces/${encodeURIComponent(space)}/graph-cloud`;
-
-/** The cloud as the route answers it: status, body, the raw text and its `ETag`. */
-async function cloud(space, { as = token, headers = {} } = {}) {
-  const r = await req(INSTANCES.a, as, cloudPath(space), { method: 'GET', headers });
-  const text = await r.text();
-  let body = null;
-  try { body = text ? JSON.parse(text) : null; } catch { body = null; }
-  return { status: r.status, body, text, etag: r.headers.get('etag') };
-}
-
-async function makeSpace(id) {
-  const r = await post(INSTANCES.a, token, '/api/spaces', { id, label: id });
-  assert.equal(r.status, 201, `space create failed: ${JSON.stringify(r.body)}`);
-  created.push(id);
-}
-
-/** One bulk write that must land whole: every item written, none refused. */
-async function bulk(space, body) {
-  const r = await post(INSTANCES.a, token, `/api/brain/spaces/${space}/bulk`, body);
-  // 207 is the bulk door's answer for a batch it took item by item; `errors` says whether any item was refused.
-  assert.ok([200, 201, 207].includes(r.status), `bulk ${space}: ${r.status} ${JSON.stringify(r.body).slice(0, 500)}`);
-  assert.equal(r.body.errors?.length ?? 0, 0, `bulk ${space} refused items: ${JSON.stringify(r.body.errors).slice(0, 500)}`);
-  return r.body;
-}
+const cloud = (space, opts) => probe.cloud(token, space, opts);
+const makeSpace = (id) => probe.makeSpace(token, created, id);
+const bulk = (space, body) => probe.bulk(token, space, body);
 
 /** Every row of one collection through the filter door, paged until `total` is read. */
 async function filterAll(space, collection, projection) {
@@ -261,44 +231,36 @@ describe('read access', () => {
     const reader = await mint('cloud-reader', { [SPACE]: FOUR('read') });
     assert.equal((await cloud(SPACE, { as: reader })).status, 200, 'a knowledge reader is answered');
   });
-});
 
-describe('the size budget', () => {
-  it(`a ${BIG_RECORDS}-record space answers at most ${SIZE_BUDGET_BYTES} bytes raw`, async () => {
-    await makeSpace(BIG);
-    const typeNames = ['Phase', 'Gate', 'Work-Item', 'Check-Item', 'Jev-Decision', 'Question', 'Convention', 'Assignment', 'Flow', 'Pitfall'];
-    const labels = ['contains', 'follows', 'checks', 'refers-to', 'watch-for', 'calls', 'measured-by', 'resolves'];
-    const recordIds = [];
-    for (let start = 0; start < BIG_RECORDS; start += BULK_BATCH) {
-      const entities = [];
-      for (let i = start; i < Math.min(start + BULK_BATCH, BIG_RECORDS); i++) {
-        const type = typeNames[i % typeNames.length];
-        entities.push({ $ref: `r${i}`, name: `synthetic ${type.toLowerCase()} record ${String(i).padStart(6, '0')}`, type, suppressEmbeddings: true });
-      }
-      const body = await bulk(BIG, { entities });
-      for (let i = start; i < start + entities.length; i++) recordIds.push(body.refs[`r${i}`].id);
+  it('answers a view through a token that reads one member and not the other with that member alone', async () => {
+    // The caller's own view of [SPACE, OTHER], made while the token reads both; then the token comes to read SPACE only, as a narrowed token does.
+    const made = await post(INSTANCES.a, token, '/api/tokens', {
+      name: `cloud-narrowed-${RUN}`, rights: { instanceAdmin: false, createSpaces: false, floor: null, perSpace: { [SPACE]: FOUR('read'), [OTHER]: FOUR('read') } },
+    });
+    assert.equal(made.status, 201, `mint: ${JSON.stringify(made.body)}`);
+    const own = made.body.plaintext, tokenId = made.body.token.id;
+    const name = `${VIEW_NAME}-narrowed`;
+    const view = await post(INSTANCES.a, own, '/api/views', { name, members: [SPACE, OTHER] });
+    assert.equal(view.status, 201, JSON.stringify(view.body));
+    try {
+      const both = await cloud(`@${name}`, { as: own });
+      assert.equal(both.status, 200, both.text.slice(0, 300));
+      assert.deepEqual([...both.body.members].sort(), [SPACE, OTHER].sort(), 'while the token reads both, the view answers both');
+      assert.ok(both.body.ids.includes(ids.o1), 'a record of the second member is in the answer while it may be read');
+
+      const narrowed = await patch(INSTANCES.a, token, `/api/tokens/${tokenId}`, {
+        rights: { instanceAdmin: false, createSpaces: false, floor: null, perSpace: { [SPACE]: FOUR('read') } },
+      });
+      assert.equal(narrowed.status, 200, `narrow: ${JSON.stringify(narrowed.body)}`);
+      const only = await cloud(`@${name}`, { as: own });
+      assert.equal(only.status, 200, only.text.slice(0, 300));
+      assert.deepEqual(only.body.members, [SPACE]);
+      assert.ok(only.body.ids.includes(ids.e1), 'the member it reads is answered');
+      assert.ok(!only.body.ids.includes(ids.o1), 'no record of the member it cannot read reached the caller');
+      assert.ok(!only.text.includes(OTHER), 'the member it cannot read is not named');
+      assert.equal(only.body.memberRecords.reduce((a, b) => a + b, 0), only.body.ids.length);
+    } finally {
+      await del(INSTANCES.a, own, `/api/views/${encodeURIComponent(`@${name}`)}`).catch(() => {});
     }
-    let seed = 20261204;
-    const next = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return Math.floor((seed / 4294967296) * n); };
-    const edgeCount = Math.round(BIG_RECORDS * BIG_EDGES_PER_RECORD);
-    for (let start = 0; start < edgeCount; start += BULK_BATCH) {
-      const edges = [];
-      for (let e = start; e < Math.min(start + BULK_BATCH, edgeCount); e++) {
-        const a = next(BIG_RECORDS);
-        let b = next(BIG_RECORDS);
-        if (b === a) b = (a + 1) % BIG_RECORDS;
-        edges.push({ from: recordIds[a], to: recordIds[b], label: labels[e % labels.length], suppressEmbeddings: true });
-      }
-      await bulk(BIG, { edges });
-    }
-    const r = await cloud(BIG);
-    assert.equal(r.status, 200, r.text.slice(0, 500));
-    assert.equal(r.body.ids.length, BIG_RECORDS);
-    assert.equal(r.body.edgeLabel.length, edgeCount);
-    const meanName = r.body.names.reduce((n, s) => n + s.length, 0) / r.body.names.length;
-    assert.ok(meanName >= YFLOWS_MEAN_NAME, `the names are as long as y-flows' on average: ${meanName}`);
-    const bytes = Buffer.byteLength(r.text, 'utf8');
-    console.log(`graph-cloud: ${BIG_RECORDS} records, ${edgeCount} edges answer ${bytes} bytes raw`);
-    assert.ok(bytes <= SIZE_BUDGET_BYTES, `${bytes} bytes is over the ${SIZE_BUDGET_BYTES}-byte budget`);
   });
 });

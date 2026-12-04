@@ -183,7 +183,7 @@ export async function readGraphCloud(space: string, members: readonly string[], 
   const memberIndex: Map<string, number>[] = [];
   for (const member of members) {
     const own = new Map<string, number>();
-    const rows = readRows(spaceCollection(member, 'entities'), 'entities', member, { _id: 1, name: 1, type: 1 },ceilings.records - ids.length + 1, startedAt);
+    const rows = readRows(spaceCollection(member, 'entities'), 'entities', member, { _id: 1, name: 1, type: 1 }, ceilings.records - ids.length + 1, startedAt);
     let given = 0;
     for await (const row of rows) {
       if (ids.length >= ceilings.records) {
