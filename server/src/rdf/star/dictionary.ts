@@ -27,6 +27,7 @@
  * - **A decode for a language or a datatype**: they are read from their codes.
  */
 import type * as RDF from '@rdfjs/types';
+import { inspect } from 'node:util';
 import { termOfKey } from '../triple-index/read.js';
 import { toRdfJsTerm } from '../rdf-js-terms.js';
 
@@ -36,6 +37,28 @@ export interface StarDictionary {
   idsOf(keys: readonly string[]): Promise<Map<string, number>>;
   /** The RDF/JS term of each id. */
   termsOf(ids: readonly number[]): Promise<Map<number, RDF.Term>>;
+}
+
+/** Where a key's UTF-8 bytes are: `bytes[from, to)`, read only. */
+export interface KeySpan { bytes: Buffer; from: number; to: number }
+
+/**
+ * What a star answer reads of the dictionary at its counter (S13b2): the loaded {@link TermDictionary}, or one with a tail of the terms the
+ * writes after it inserted (`view-dictionary.ts`). The evaluator, the filters and the byte writer read only this.
+ */
+export interface TermNames extends StarDictionary {
+  /** One past the highest id. */
+  readonly size: number;
+  keyOf(id: number): string | null;
+  /** Where the key of `id` is, or `null` for an id the dictionary does not hold: a reader copies a key's bytes from here, never by an id's offset. */
+  keySpan(id: number): KeySpan | null;
+  idOf(key: string): number;
+  termOf(id: number): RDF.Term;
+  kindOf(id: number): number;
+  languageOf(id: number): string;
+  datatypeOf(id: number): string;
+  canonicalOf(id: number): number;
+  twinOf(id: number): number;
 }
 
 /** The kind of a term, by its key's first letter. */
@@ -78,7 +101,7 @@ function hashOf(bytes: Uint8Array, from: number, to: number): number {
 }
 
 /** The datatype and language of a literal key `L["value","datatype","language"]`, read from its end (neither holds a quote). */
-function literalParts(key: string): { datatype: string; language: string } {
+export function literalParts(key: string): { datatype: string; language: string } {
   const end = key.length - CLOSING.length;
   const langStart = key.lastIndexOf('"', end - 1) + 1;
   const dtEnd = langStart - BETWEEN.length;
@@ -204,7 +227,7 @@ function sortedIndex(ids: Uint32Array, id: number): number {
 }
 
 /** The dictionary of one space, in memory (the module docblock gives the shape). */
-export class TermDictionary implements StarDictionary {
+export class TermDictionary implements TermNames {
   private readonly text: Buffer;
   private readonly encoder = new TextEncoder();
   private scratch = new Uint8Array(FIRST_BYTES);
@@ -248,13 +271,15 @@ export class TermDictionary implements StarDictionary {
   }
 
   /**
-   * The keys' UTF-8 bytes, read only: the key of an id the dictionary holds is at `[keyFrom(id), keyFrom(id + 1))`. For a reader that measures
-   * or copies a key's bytes without decoding it to a string (`answer-bytes.ts`).
+   * Where the key of `id` is in the keys' UTF-8 bytes (read only), or `null` for an id the dictionary does not hold: for a reader that
+   * measures or copies a key's bytes without decoding it to a string (`answer-bytes.ts`).
    */
-  get keyBytes(): Buffer { return this.text; }
+  keySpan(id: number): KeySpan | null {
+    if (!(id >= 0 && id < this.size) || this.kinds[id] === TERM_NONE) return null;
+    return { bytes: this.text, from: this.offsets[id]!, to: this.offsets[id + 1]! };
+  }
 
-  /** Where the key of `id` starts in {@link keyBytes}; `id` from 0 to {@link size}, the key of `size - 1` ending at `keyFrom(size)`. */
-  keyFrom(id: number): number { return this.offsets[id]!; }
+  [inspect.custom](): string { return `TermDictionary(${this.count} terms, ${this.memoryBytes} bytes)`; }
 
   /** The id of `key`, or -1 when the dictionary holds none. */
   idOf(key: string): number {

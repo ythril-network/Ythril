@@ -21,7 +21,15 @@
  *   range) and answers `between` as the base's less each removed subject that holds no other value of p in range, plus the added subjects.
  * - `subjectsWith(p)`, `pairs(p)`, `single(p)`: rebuilt for a changed predicate from the patched lists, once per view and reader.
  *
- * A predicate no change touched is answered by the base's own structures, so a view costs nothing on it.
+ * A predicate no change touched is answered by the base's own structures, so a view costs nothing on it (its single-valued column is
+ * only grown to the view's subject count, zeros past the base's, when new subjects are numbered).
+ *
+ * ## New subjects and terms (S13b2)
+ *
+ * A subject the base does not number has the number the overlay gave it, past the base's (`view-dictionary.ts` `NewSubjects`): `sidOf`,
+ * `termOf` and `subjectCount` are the view's. A term past the base's dictionary is read from the view's dictionary, whose tail holds the
+ * terms the applies up to W inserted, and its number or time from that tail: `literalOf`, `numericValueOf` and `columnDatatypeOf` are the
+ * view's too, and the patches take their value columns from them.
  *
  * ## What it prevents
  *
@@ -34,7 +42,9 @@
 import { Bitmap } from './bitmap.js';
 import { LAYER, type StatementLayer } from './layer.js';
 import type { StarSnapshot, StarView, SnapshotRead, RangeColumn, TemporalColumn, ColumnLiteral } from './snapshot.js';
-import type { TermDictionary } from './dictionary.js';
+import { inspect } from 'node:util';
+import type { TermDictionary, TermNames } from './dictionary.js';
+import { ViewDictionary, type SubjectsAt } from './view-dictionary.js';
 
 /** A statement the writes after the base changed: its subject's dense number, its predicate and object ids, its layer in the base and at the view's counter. */
 export interface ChangedStatement { sid: number; p: number; o: number; was: StatementLayer; now: StatementLayer }
@@ -123,7 +133,21 @@ export class OverlayView implements StarView {
   private readonly touched = new Set<number>();
   private readonly reads: [SnapshotRead | null, SnapshotRead | null] = [null, null];
 
-  constructor(readonly base: StarSnapshot, readonly seq: number, changes: Iterable<ChangedStatement>) {
+  readonly dictionary: TermNames;
+  private readonly subjects: SubjectsAt;
+  private readonly baseTerms: number;
+  private readonly baseSubjects: number;
+
+  /**
+   * `tails` (S13b2): the dictionary at `seq` (the base's when no apply up to it inserted a term, else one with the tail of those terms) and
+   * the subjects numbered past the base's up to `seq`.
+   */
+  constructor(readonly base: StarSnapshot, readonly seq: number, changes: Iterable<ChangedStatement>,
+    tails: { dictionary: TermDictionary | ViewDictionary; subjects: SubjectsAt }) {
+    this.dictionary = tails.dictionary;
+    this.subjects = tails.subjects;
+    this.baseTerms = base.dictionary.size;
+    this.baseSubjects = base.subjectCount;
     for (const c of changes) {
       if (c.was === c.now) continue;
       this.touched.add(c.p);
@@ -133,7 +157,7 @@ export class OverlayView implements StarView {
         if (before === after) continue;
         let patch = this.patches[at].get(c.p);
         if (!patch) { patch = new PredicatePatch(); this.patches[at].set(c.p, patch); }
-        patch.change(c.sid, c.o, base.literalOf(c.o), after);
+        patch.change(c.sid, c.o, this.literalOf(c.o), after);
         this.moved[at] += after ? 1 : -1;
       }
     }
@@ -142,24 +166,44 @@ export class OverlayView implements StarView {
 
   get spaceId(): string { return this.base.spaceId; }
   get buildId(): string | null { return this.base.buildId; }
-  get dictionary(): TermDictionary { return this.base.dictionary; }
-  get subjectCount(): number { return this.base.subjectCount; }
-  sidOf(termId: number): number { return this.base.sidOf(termId); }
-  termOf(sid: number): number { return this.base.termOf(sid); }
-  literalOf(termId: number): ColumnLiteral | null { return this.base.literalOf(termId); }
-  numericValueOf(termId: number): number { return this.base.numericValueOf(termId); }
-  columnDatatypeOf(termId: number): string | null { return this.base.columnDatatypeOf(termId); }
+  get subjectCount(): number { return this.baseSubjects + this.subjects.count; }
+  sidOf(termId: number): number { const sid = this.base.sidOf(termId); return sid >= 0 ? sid : this.subjects.sidOf(termId); }
+  termOf(sid: number): number {
+    if (sid < this.baseSubjects) return this.base.termOf(sid);
+    const t = this.subjects.termOf(sid);
+    if (t === undefined) throw new RangeError(`the star view of '${this.base.spaceId}' at ${this.seq} has no subject numbered ${sid}`);
+    return t;
+  }
+  /** A term the base holds is read from its literal table; one past it from the dictionary's tail (a new number or time). */
+  literalOf(termId: number): ColumnLiteral | null {
+    if (termId < this.baseTerms) return this.base.literalOf(termId);
+    return this.dictionary instanceof ViewDictionary ? this.dictionary.literalOf(termId) : null;
+  }
+  numericValueOf(termId: number): number {
+    if (termId < this.baseTerms) return this.base.numericValueOf(termId);
+    const lit = this.literalOf(termId);
+    return lit !== null && lit.kind === 'numeric' ? lit.value : NaN;
+  }
+  columnDatatypeOf(termId: number): string | null {
+    return termId < this.baseTerms ? this.base.columnDatatypeOf(termId) : this.literalOf(termId)?.datatype ?? null;
+  }
   statements(files: boolean): number { return this.base.statements(files) + this.moved[files ? 1 : 0]; }
   rankable(p: number): boolean { return !this.touched.has(p); }
 
   read(files: boolean): SnapshotRead {
     const at = files ? 1 : 0;
-    return this.reads[at] ??= patchedRead(this.base, this.base.read(files), this.patches[at]);
+    return this.reads[at] ??= patchedRead(this, this.base.read(files), this.patches[at]);
+  }
+
+  /** One line: an assertion or a log that prints a view never prints the snapshot under it. */
+  [inspect.custom](): string {
+    return `OverlayView(${this.base.spaceId} at ${this.seq} over ${String(this.base.seq)}, ${this.touched.size} predicates changed, `
+      + `${this.subjects.count} new subjects, ${this.dictionary.size - this.baseTerms} new term ids)`;
   }
 }
 
-/** The reads of `base` (`b`, one reader's) patched by `patches` (the module docblock). */
-function patchedRead(base: StarSnapshot, b: SnapshotRead, patches: ReadonlyMap<number, PredicatePatch>): SnapshotRead {
+/** The reads of `view`'s base (`b`, one reader's) patched by `patches` (the module docblock). */
+function patchedRead(view: OverlayView, b: SnapshotRead, patches: ReadonlyMap<number, PredicatePatch>): SnapshotRead {
   const built = new Map<string, unknown>();
   const once = <T>(key: string, make: () => T): T => {
     if (built.has(key)) return built.get(key) as T;
@@ -195,7 +239,7 @@ function patchedRead(base: StarSnapshot, b: SnapshotRead, patches: ReadonlyMap<n
     if (!patch || (patch.added[kind].length === 0 && patch.removed[kind].length === 0)) return from;
     const holds = (sid: number, lo: number, hi: number): boolean => {
       for (const o of objectsView(sid, p)) {
-        const lit = base.literalOf(o);
+        const lit = view.literalOf(o);
         if (columnOf(lit) === kind && lit!.value >= lo && lit!.value <= hi) return true;
       }
       return false;
@@ -236,9 +280,14 @@ function patchedRead(base: StarSnapshot, b: SnapshotRead, patches: ReadonlyMap<n
       return { sids: Uint32Array.from(sids), objects: Uint32Array.from(objects) };
     },
     single: (p) => {
-      if (!patches.has(p)) return b.single(p);
+      if (!patches.has(p)) {
+        const held = b.single(p);
+        // A column the evaluator reads at every sid it holds: with new subjects (none of which has p), grown to the view's count, zeros past the base's.
+        if (held === null || held.length >= view.subjectCount) return held;
+        return once(`1${p}`, () => { const out = new Uint32Array(view.subjectCount); out.set(held); return out; });
+      }
       return once(`1${p}`, (): Uint32Array | null => {
-        const out = new Uint32Array(base.subjectCount);
+        const out = new Uint32Array(view.subjectCount);
         let single = true;
         subjectsWith(p).forEach(sid => {
           const objects = objectsView(sid, p);

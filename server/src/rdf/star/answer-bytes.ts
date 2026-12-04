@@ -24,13 +24,13 @@
  */
 import { ByteMeter, termBytes } from '../answer-size.js';
 import type { RdfJsLike } from '../rdf-js-terms.js';
-import { TERM_IRI, TERM_LITERAL, TERM_NONE, type TermDictionary } from './dictionary.js';
+import { TERM_IRI, TERM_LITERAL, TERM_NONE, type TermNames } from './dictionary.js';
 
 /** A star answer's rows as term ids, row after row, one cell per variable (below 0: unbound), beside the dictionary that names them. */
 export interface StarIds {
   cells: Int32Array;
   rows: number;
-  dictionary: TermDictionary;
+  dictionary: TermNames;
 }
 
 /** The shapes a cell's term is written in. */
@@ -61,15 +61,20 @@ const NO_SLOT = -1;
 const HASH = 0x9e3779b1;
 /** The table of slots doubles when it is half full. */
 const GROWTH = 2;
+/** The text of a slot whose value is read to a string: no bytes are copied from it. */
+const NO_TEXT = Buffer.alloc(0);
 
 /** The terms an answer names, by slot: each id read from its key on first sight. */
 export class IdTerms {
-  /** The dictionary's key bytes, which {@link from} and {@link to} point into. */
-  readonly text: Buffer;
+  /**
+   * Per slot, the key bytes {@link from} and {@link to} point into: the buffer the dictionary's `keySpan` answered for its id (S13b2: the
+   * base's, or a tail term's own), never the base's buffer read at an id it does not hold.
+   */
+  readonly texts: Buffer[] = [];
   readonly shapes: number[] = [];
   /**
-   * Where the value's bytes are in {@link text}, `[from, to)`: an IRI's value; a literal's JSON text with its quotes (it holds no
-   * backslash, so it is the value between two quotes). -1 for a value read to a string ({@link valueOf}).
+   * Where the value's bytes are in the slot's {@link texts}, `[from, to)`: an IRI's value; a literal's JSON text with its quotes (it holds
+   * no backslash, so it is the value between two quotes). -1 for a value read to a string ({@link valueOf}).
    */
   readonly from: number[] = [];
   readonly to: number[] = [];
@@ -84,8 +89,7 @@ export class IdTerms {
   private readonly tails = new Map<string, Buffer>();
 
   /** `cells`: how many cells may be asked, which sizes the table of slots (it grows past it). */
-  constructor(private readonly dictionary: TermDictionary, cells: number) {
-    this.text = dictionary.keyBytes;
+  constructor(private readonly dictionary: TermNames, cells: number) {
     let places = LEAST_PLACES;
     while (places < Math.min(cells, dictionary.size) * PLACES_PER_ID) places *= GROWTH;
     this.placed = new Int32Array(places).fill(NO_SLOT);
@@ -113,7 +117,8 @@ export class IdTerms {
     if (value === undefined) {
       const from = this.from[slot]!;
       const to = this.to[slot]!;
-      value = this.shapes[slot] === CELL_IRI ? this.text.toString('utf8', from, to) : this.text.toString('utf8', from + 1, to - 1);
+      const text = this.texts[slot]!;
+      value = this.shapes[slot] === CELL_IRI ? text.toString('utf8', from, to) : text.toString('utf8', from + 1, to - 1);
       this.values[slot] = value;
     }
     return value;
@@ -138,20 +143,20 @@ export class IdTerms {
   private read(id: number): number {
     const d = this.dictionary;
     const kind = d.kindOf(id);
-    if (kind === TERM_NONE) throw new Error(`term ${id} of the answer is in no dictionary row: the snapshot and the dictionary disagree`);
-    const start = d.keyFrom(id);
-    const end = d.keyFrom(id + 1);
-    if (kind === TERM_IRI) return this.add(CELL_IRI, start + IRI_OPEN, end, '', end - start - IRI_OPEN);
+    const span = kind === TERM_NONE ? null : d.keySpan(id);
+    if (span === null) throw new Error(`term ${id} of the answer is in no dictionary row: the snapshot and the dictionary disagree`);
+    const { bytes: text, from: start, to: end } = span;
+    if (kind === TERM_IRI) return this.add(CELL_IRI, text, start + IRI_OPEN, end, '', end - start - IRI_OPEN);
     if (kind === TERM_LITERAL) {
       const language = d.languageOf(id);
       const datatype = d.datatypeOf(id);
       const open = start + LITERAL_OPEN;
-      const close = this.textEnd(end, datatype, language);
-      if (close - open >= QUOTES && this.text[open] === QUOTE && this.text[close - 1] === QUOTE) {
+      const close = this.textEnd(text, end, datatype, language);
+      if (close - open >= QUOTES && text[open] === QUOTE && text[close - 1] === QUOTE) {
         // A backslash is an escape: the value is the text read by JSON, its bytes are not the stored ones.
         let raw = true;
-        for (let i = open; i < close && raw; i++) raw = this.text[i] !== BACKSLASH;
-        const value = raw ? null : (JSON.parse(this.text.toString('utf8', open, close)) as string);
+        for (let i = open; i < close && raw; i++) raw = text[i] !== BACKSLASH;
+        const value = raw ? null : (JSON.parse(text.toString('utf8', open, close)) as string);
         const bytes = value === null ? close - open - QUOTES : Buffer.byteLength(value, 'utf8');
         let shape = 0;
         let tag = '';
@@ -166,24 +171,24 @@ export class IdTerms {
           shape = CELL_TYPED; tag = datatype; counted = bytes + datatype.length;
         }
         if (shape !== 0) {
-          const slot = this.add(shape, value === null ? open : -1, value === null ? close : -1, tag, counted);
+          const slot = this.add(shape, text, value === null ? open : -1, value === null ? close : -1, tag, counted);
           if (value !== null) this.values[slot] = value;
           return slot;
         }
       }
     }
     const term = d.termOf(id) as unknown as RdfJsLike;
-    const slot = this.add(CELL_DECODED, -1, -1, '', termBytes(term));
+    const slot = this.add(CELL_DECODED, NO_TEXT, -1, -1, '', termBytes(term));
     this.decoded[slot] = term;
     this.values[slot] = term.value;
     return slot;
   }
 
   /**
-   * Where the JSON text of a literal key ending at `end` ends, when the key ends as `termKey` writes one with this datatype and language
-   * (`,"datatype","language"]`); -1 when it does not.
+   * Where the JSON text of a literal key ending at `end` in `text` ends, when the key ends as `termKey` writes one with this datatype and
+   * language (`,"datatype","language"]`); -1 when it does not.
    */
-  private textEnd(end: number, datatype: string, language: string): number {
+  private textEnd(text: Buffer, end: number, datatype: string, language: string): number {
     const name = `${datatype}\u0000${language}`;
     let tail = this.tails.get(name);
     if (tail === undefined) {
@@ -192,13 +197,14 @@ export class IdTerms {
     }
     const at = end - tail.length;
     if (at < 0) return -1;
-    for (let i = 0; i < tail.length; i++) if (this.text[at + i] !== tail[i]) return -1;
+    for (let i = 0; i < tail.length; i++) if (text[at + i] !== tail[i]) return -1;
     return at;
   }
 
-  private add(shape: number, from: number, to: number, tag: string, bytes: number): number {
+  private add(shape: number, text: Buffer, from: number, to: number, tag: string, bytes: number): number {
     const slot = this.shapes.length;
     this.shapes.push(shape);
+    this.texts.push(text);
     this.from.push(from);
     this.to.push(to);
     this.tags.push(tag);
