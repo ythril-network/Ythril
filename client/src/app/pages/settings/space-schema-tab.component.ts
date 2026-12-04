@@ -361,7 +361,7 @@ const suggestedAddAsName = (name: string): string => name + '-2';
         <app-schema-type-editor
           [knowledgeType]="kt"
           [draft]="state.typeState(kt,name)" [savedSuppress]="state.savedTypeSuppress(kt,name)"
-          [libRef]="state.typeLibRef(kt,name)" [libRefName]="linkedEntryName(kt,name)"
+          [libRef]="state.typeLibRef(kt,name)" [libRefName]="libEntryDisplayName({ name: state.typeLibRef(kt,name) ?? '' })"
           [linkedProps]="linkedProps(kt,name)"
           [linkedRules]="linkedRules(kt,name)"
           [applicableRules]="applicableRules(kt)"
@@ -776,10 +776,7 @@ export class SpaceSchemaTabComponent implements OnInit {
     // Load the library once so linked types can render their (read-only) properties and be unlinked
     // into an inline copy without a per-type round-trip.
     this.schemaApi.listSchemaLibrary().subscribe({
-      next: ({ entries, shipped }) => {
-        this.libEntriesByName.set(Object.fromEntries(entries.map(e => [e.name, e])));
-        this.libPickerShipped.set(new Set(shipped ?? []));
-      },
+      next: ({ entries, shipped }) => { this.libEntriesByName.set(Object.fromEntries(entries.map(e => [e.name, e]))); this.libPickerShipped.set(new Set(shipped ?? [])); },
       error: () => this.libEntriesByName.set({}),
     });
   }
@@ -990,12 +987,6 @@ export class SpaceSchemaTabComponent implements OnInit {
   linkedEntry(kt: KnowledgeType, name: string): SchemaLibraryEntry | null {
     const ref = this.state.typeLibRef(kt, name);
     return ref ? (this.libEntriesByName()[ref] ?? null) : null;
-  }
-
-  /** The name a person reads for the entry a linked type points at (Q-950); the stored name until the library has loaded. */
-  linkedEntryName(kt: KnowledgeType, name: string): string | null {
-    const entry = this.linkedEntry(kt, name);
-    return entry ? this.libEntryDisplayName(entry) : null;
   }
 
   /** A linked type's property schemas, as a display list (read-only), resolved from the library. */
