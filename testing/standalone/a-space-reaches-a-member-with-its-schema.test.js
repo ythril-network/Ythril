@@ -77,6 +77,10 @@ describe('the proposer sees its own passed change', () => {
     const branch = gov.slice(at, gov.indexOf('\n  },', at));
     // The network's own edit, not a door's: `applyDecidedOwnMetaEdit` writes the same own definitions past the import's schema gate (second review F3).
     assert.match(branch, /applyDecidedOwnMetaEdit\(plan\.localSpace, \(\) => plan\.own!\)/);
-    assert.match(branch, /storeNetworkLayer\(net\.id, plan\.localSpace, plan\.layer(?:, plan\.layerContradictory \?\? \[\])?\)/);
+    // What the layer leaves unread (its unknown keys and its contradictions, beside what an earlier pull left) is a REQUIRED argument: a store without it erases
+    // the layer's list (fix round 3, H1, H4). The pattern has no optional group, and a call with the argument dropped is not matched by it.
+    const stores = /storeNetworkLayer\(net\.id, plan\.localSpace, plan\.layer, plan\.layerUnread\)/;
+    assert.match(branch, stores);
+    assert.ok(!stores.test(branch.replace(', plan.layerUnread)', ')')), 'the pin accepts a store of the layer without its unread names');
   });
 });

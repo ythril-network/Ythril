@@ -122,6 +122,33 @@ describe('the closure entry stays a leaf', () => {
     }
   });
 
+  // Fix round 3, H3: the walker read the source with hand-written scanners (a comment stripper and a string masker) that each missed a shape, so a leaf could
+  // pull a package in unseen. It now reads the file with the TypeScript parser, which knows regex literals, continued strings and comment openers inside
+  // strings. Each row plants one shape before a call or a static import the gate must still name.
+  const SHAPES = [
+    ['a regex literal holding a backtick', 'const re = /`/;\nconst fs = require("node:fs");\n', b => b.spec === 'require("node:fs")'],
+    ['a regex literal holding a backtick, then a template', 'const re = /`/;\nconst fs = require("node:fs");\nconst t = `x`;\n', b => b.spec === 'require("node:fs")'],
+    ['a regex literal ending in two slashes, then a static import', 'const re = /\\//; import os from "node:os";\n', b => b.spec === 'node:os'],
+    ['a string continued over a line end', 'const s = "a\\\nb"; const fs = require("node:fs");\n', b => b.spec === 'require("node:fs")'],
+    ['a // inside a string', 'const p = "a//b"; const fs = require("node:fs");\n', b => b.spec === 'require("node:fs")'],
+    ['a /* inside a string, its closer in another', 'const p = "/*"; const fs = require("node:fs"); const q = "*/";\n', b => b.spec === 'require("node:fs")'],
+    ['a // inside a string, then a computed import()', 'const p = "a//b"; await import(name);\n', b => b.spec === 'import(<computed>)'],
+    ['a // inside a string, then a static import', 'const p = "a//b"; import path from "node:path";\n', b => b.spec === 'node:path'],
+  ];
+  for (const [shape, code, named] of SHAPES) {
+    it(`mutation: ${shape} before a call the gate must name is still named`, () => {
+      const copy = mkdtempSync(join(tmpdir(), 'ythril-leaf-shape-'));
+      try {
+        for (const file of LEAF) cpSync(join(DIST, file), join(copy, file));
+        appendFileSync(join(copy, 'schema-closure.js'), `\n${code}`);
+        const { bare } = importGraph(join(copy, 'closure.js'));
+        assert.ok(bare.some(named), `the gate does not name the call: ${JSON.stringify(bare)}`);
+      } finally {
+        rmSync(copy, { recursive: true, force: true });
+      }
+    });
+  }
+
   it('it carries the two tables and the two reason sets the editor reads', async () => {
     const closure = await import('../../schema/dist/closure.js');
     for (const name of ['labelDeclarationIssues', 'typeRelationIssues', 'declarationPlace', 'relationPlace', 'typeClosure', 'inheritedFromOf']) {

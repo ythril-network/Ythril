@@ -71,6 +71,35 @@ describe('a network round that carries a label contradicting itself', { skip }, 
     });
   }
 
+  // Fix round 3, H1: the layer's list of unread names is replaced whole by every store of the layer. A passed round stored it with the round's
+  // contradictions only, so the names an earlier pull had recorded (a key this release does not know) were erased by a round that never touched them,
+  // and so were the round's own unknown keys.
+  it('a round that passes on a layer keeps the names an earlier pull left unread', async () => {
+    const scen = roundOf('relay', CLEAN);
+    scen.net.schemaLayers = { notes: { typeSchemas: { edge: { knows: { inverseOf: 'known' } } } } };
+    scen.net.schemaLayerUnread = { notes: ['zzPulledFutureKey'] };
+    const loader = await boot(scen);
+    await decide('relay', loader, scen, { seen: [] });
+    assert.deepEqual(net(loader).schemaLayerUnread?.notes, ['zzPulledFutureKey'], 'the round erased what the pull left unread');
+  });
+
+  it('a round that passes on a layer names an earlier unread key and its own contradiction together', async () => {
+    const scen = roundOf('relay', CONTRADICTING);
+    scen.net.schemaLayers = { notes: { typeSchemas: { edge: { other: { inverseOf: 'else' } } } } };
+    scen.net.schemaLayerUnread = { notes: ['zzPulledFutureKey'] };
+    const loader = await boot(scen);
+    await decide('relay', loader, scen, { seen: [] });
+    assert.deepEqual([...(net(loader).schemaLayerUnread?.notes ?? [])].sort(), [NAMED, 'zzPulledFutureKey'].sort());
+  });
+
+  it('a round that passes on a layer names a key of its own this release does not know', async () => {
+    const scen = roundOf('relay', { typeSchemas: { edge: { knows: { inverseOf: 'known', zzRoundFutureField: 1 } } } });
+    const loader = await boot(scen);
+    await decide('relay', loader, scen, { seen: [] });
+    const unread = net(loader).schemaLayerUnread?.notes ?? [];
+    assert.ok(unread.some(n => n.includes('zzRoundFutureField')), `the layer does not name the key the round carried: ${JSON.stringify(unread)}`);
+  });
+
   it('the proposer: its own definitions hold the label without the field that contradicts, named', async () => {
     const scen = roundOf('relay', CONTRADICTING, { proposedHere: true });
     const loader = await boot(scen);

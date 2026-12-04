@@ -41,6 +41,9 @@ const MALFORMED_PROPERTY = { propertySchemas: { turn: { type: 'string', pattern:
 const ONE_TYPE = { typeSchemas: { edge: { knows: { inverseOf: 'known', symmetric: true, ...MALFORMED_PROPERTY } } } };
 const TWO_TYPES = { typeSchemas: { edge: { knows: { inverseOf: 'known', symmetric: true } }, entity: { RedosNamed: { namingPattern: REDOS_PATTERN } } } };
 const MAP_DOORS = ['space-patch', 'mcp-schema-update', 'put-schema', 'space-create', 'mcp-save-space'];
+/** A space that already holds 40 rules for its entities (each valid alone). */
+const SEEDED = 'seeded';
+const SEEDED_RULES = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`s${i}`, { rule: 'true', message: 'm', kinds: ['entity'] }]));
 
 describe('a body both malformed and contradictory is answered by its parse', { skip }, () => {
   let inst;
@@ -49,6 +52,7 @@ describe('a body both malformed and contradictory is answered by its parse', { s
     inst = await bootSchemaInstance(dir, {
       spaces: [
         { id: SPACE, label: 'Schema space', folders: [], meta: { validationMode: 'strict' } },
+        { id: SEEDED, label: 'Seeded space', folders: [], meta: { validationMode: 'strict', rules: SEEDED_RULES } },
         { id: 'general', label: 'General', builtIn: true, folders: [] },
       ],
     });
@@ -87,9 +91,12 @@ describe('a body both malformed and contradictory is answered by its parse', { s
       parseRefusal(door, 'two types', await inst.doors[door](SPACE, TWO_TYPES));
     });
   }
+  // A body that carries both rule sets is read as a whole by the body's own parse, which refuses it before any merged meta exists. The rows below are
+  // that shape; the rows after them (`STORED`) put one set in the store and the other in the body, which only the parse of the MERGED meta judges
+  // (`applicableRuleIssues`): there the door must reach that parse before the declaration refusal (fix round 3, H2).
   // A malformation the body's own parse cannot see: each rule is valid alone, and 40 of the type's own beside 40 of the space's for its kind are
-  // more than the 50 that may apply to one record, which only the parse of the merged meta judges (`applicableRuleIssues`). A door that refuses
-  // that body ALONE must answer the same for it beside a contradiction: its parse, not the declaration refusal, answers first.
+  // more than the 50 that may apply to one record. A door that refuses that body ALONE must answer the same for it beside a contradiction: its
+  // parse, not the declaration refusal, answers first.
   const rulesOf = (prefix, extra = {}) => Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`${prefix}${i}`, { rule: 'true', message: 'm', ...extra }]));
   const LATE_MALFORMED = { rules: rulesOf('s', { kinds: ['entity'] }), typeSchemas: { entity: { Many: { rules: rulesOf('t') } } } };
   const LATE_AND_CONTRADICTORY = { rules: LATE_MALFORMED.rules, typeSchemas: { ...LATE_MALFORMED.typeSchemas, edge: TWO_TYPES.typeSchemas.edge } };
@@ -109,6 +116,26 @@ describe('a body both malformed and contradictory is answered by its parse', { s
   }
   it('the table is read: the space PATCH refuses the rule count that the body parse leaves to the merged meta', () => {
     assert.ok(lateRefused.includes('space-patch'), `refused alone by: ${lateRefused.join(', ') || 'no door'}`);
+  });
+
+  // The space already HOLDS 40 rules for its entities; the body names 40 more on a type, which no parse of the body alone can count.
+  const STORED_MALFORMED = { typeSchemas: { entity: { Many: { rules: rulesOf('t') } } } };
+  const STORED_AND_CONTRADICTORY = { typeSchemas: { ...STORED_MALFORMED.typeSchemas, edge: TWO_TYPES.typeSchemas.edge } };
+  const storedRefused = [];
+  for (const door of MAP_DOORS.filter(d => d !== 'space-create')) {
+    it(`${door} answers a body malformed only beside the rules the space holds and contradictory as it answers the malformation alone`, async (t) => {
+      inst.reset();
+      const alone = await inst.doors[door](SEEDED, STORED_MALFORMED);
+      inst.reset();
+      const both = await inst.doors[door](SEEDED, STORED_AND_CONTRADICTORY);
+      if (!alone.refused) { t.skip(`${door} does not refuse the rule count alone`); return; }
+      storedRefused.push(door);
+      assert.equal(alone.status, 400, `${door} answers ${alone.status} for the rules alone: ${alone.text.slice(0, 200)}`);
+      parseRefusal(door, 'a body malformed only beside the stored rules, beside a contradiction', both);
+    });
+  }
+  it('the table is read: the space PATCH refuses the rule count of a body beside the stored rules', () => {
+    assert.ok(storedRefused.includes('space-patch'), `refused alone by: ${storedRefused.join(', ') || 'no door'}`);
   });
 
   for (const verb of ['post', 'put', 'patch']) {
