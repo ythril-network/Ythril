@@ -36,8 +36,8 @@ export interface Focus {
 }
 
 const HALF = 0.5;
-/** The depth axis of a point. */
-const Z = 2;
+/** The depth axis of a point; a route has at least this many points. */
+const Z = 2, MIN_ROUTE_POINTS = 2;
 
 /** The pairs of the scene that are drawn as lines between two boxes (a type joined to itself is a ring, not a line). */
 export const linePairs = (scene: SceneModel): (readonly [string, string])[] => scene.pairs.filter((p) => !p.self).map((p) => [p.a, p.b] as const);
@@ -71,7 +71,7 @@ function routesOf(scene: SceneModel, plan: FocusPlan, pairs: readonly (readonly 
   const out = new Map<string, Route>();
   for (const join of routed.edges) {
     const P = routed.paths.get(join.key), pair = scene.pairs.find((p) => p.key === join.key);
-    if (!P || P.length < 2 || !boxes.has(join.a) || !boxes.has(join.b) || !pair) continue;
+    if (!P || P.length < MIN_ROUTE_POINTS ||!boxes.has(join.a) || !boxes.has(join.b) || !pair) continue;
     // which end a path starts at is read from where its first point stands, not assumed: the box whose face it is nearer
     const n = P.length, first = offBox(P[0]!, boxes.get(join.a)!) <= offBox(P[0]!, boxes.get(join.b)!) ? join.a : join.b, last = first === join.a ? join.b : join.a;
     const flat: [number, number][] = [runOn(P[0]!, P[1]!, boxes.get(first)!), ...P.slice(1, -1).map((p) => [p.x, p.y] as [number, number]), runOn(P[n - 1]!, P[n - 2]!, boxes.get(last)!)];

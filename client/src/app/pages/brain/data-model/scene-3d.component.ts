@@ -215,7 +215,6 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
    * opacity 0 not honoured inside the 3D context.
    */
   protected readonly invisible = INVISIBLE_OPACITY;
-  protected readonly f1 = f1;
   protected readonly f3 = f3;
   protected readonly f4 = f4;
   protected readonly f5 = f5;
