@@ -81,6 +81,8 @@ const SITES = {
   'server/src/brain/write-plan/edge-declared-form.ts:<module>': { word: 'stored-form', why: 'the key of a triplet the read set holds (tripletKey, structurally), compared for a same-body reverse; the normaliser itself' },
   'server/src/brain/write-plan/read-set.ts:<module>': { word: 'stored-form', why: 'the key of a loaded or planned row (tripletKey) and the exact-triplet clause of a want the planner normalised' },
   'server/src/brain/functional-subject.ts:identityOf': { word: 'stored-form', why: 'the identity of a loaded row, for the functional count' },
+  // Q-773: the read set's one count arithmetic, moved out of `otherEdgesFromSubject` so the object's count (rows mirrored) shares it.
+  'server/src/brain/write-plan/read-set.ts:countHeld': { word: 'stored-form', why: 'the identity of a held or same-body edge (declared form, as loaded), subtracted for an edge this batch deletes; at the subject and, mirrored, at the object' },
   'server/src/brain/link-id.ts:<module>': { word: 'stored-form', why: 'the id derivation of links, beside the edge one; never a write of an edge' },
   'server/src/brain/merge.ts:detectDuplicateEdges': { word: 'normalises-here', why: 'a relinked edge collides with the survivor\'s under any spelling of its relationship (spellingsOf)' },
   'server/src/brain/relink-references.ts:relinkEdgesOfRecord': { word: 'normalises-here', why: 'a relinked edge is a duplicate when the survivor holds its relationship under any spelling (spellingsOf); the rest are re-keyed as stored' },
