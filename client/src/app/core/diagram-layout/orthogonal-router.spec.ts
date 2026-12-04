@@ -158,6 +158,21 @@ describe('routeFocusPlane', () => {
   checkPlanes('120-type synthetic model, every type', planesOf(syntheticModel(120, 240), false));
   checkPlanes('y-flows with a card of 0 px and cards not a multiple of 16 px, every type', planesOf(YFLOWS_MODEL, false, (i) => ODD_HEIGHTS[i % ODD_HEIGHTS.length]));
 
+  it('every route on the y-flows planes starts at the a end of its join (the key\'s lesser name), none at the b end', () => {
+    // how far a point stands outside a box's rectangle (0 on or inside it)
+    const off = (p: RoutePoint, b: RouteBox): number => Math.hypot(Math.max(0, Math.abs(p.x - (b.x + b.w / 2)) - b.w / 2), Math.max(0, Math.abs(p.y - (b.y + b.h / 2)) - b.h / 2));
+    let fromA = 0, fromB = 0;
+    for (const { routed, plan } of yflows) {
+      const boxes = drawnBoxes(plan);
+      for (const e of routed.edges) {
+        const first = routed.paths.get(e.key)![0]!;
+        if (off(first, boxes.get(e.b)!) < off(first, boxes.get(e.a)!)) fromB++; else fromA++;
+      }
+    }
+    expect(fromA, 'no route was read').toBeGreaterThan(0);
+    expect(fromB, 'a route starts at the join\'s b end: routeFocusPlane\'s docblock says every one starts at a').toBe(0);
+  });
+
   it("draws router.js's routes point for point on the y-flows Phase plane", () => {
     const { routed } = yflows.find((p) => p.label === 'Phase')!;
     const boxes = Object.fromEntries([...routed.boxes].map(([n, b]) => [n, { x: b.x, y: b.y, w: b.w, h: b.h }]));
