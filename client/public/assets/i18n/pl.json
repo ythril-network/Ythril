@@ -2804,7 +2804,7 @@
   "about.components.pending": "Sprawdzanie komponentów…",
   "brain.tab.dataModel": "Model danych",
   "brain.dataModel.helpToggle": "Co pokazuje model danych",
-  "brain.dataModel.help": "Każde pole to typ rekordów tej przestrzeni, umieszczony blisko typów, z którymi jest połączony; linia łączy dwa typy, a jej liczba podaje, ile mają związków. Wspomnienia, wpisy chrono i pliki, które wskazują na typ, są osobnymi polami z przerywaną ramką. Wywnioskowany ze schematu tej przestrzeni i z faktycznie zapisanych rekordów.",
+  "brain.dataModel.help": "Każde pole to typ rekordów tej przestrzeni, umieszczony blisko typów, z którymi jest połączony; linia łączy dwa typy, a jej liczba podaje, ile mają związków. Wspomnienia, wpisy chronologiczne i pliki, które wskazują na typ, są osobnymi polami z przerywaną ramką. Wywnioskowany ze schematu tej przestrzeni i z faktycznie zapisanych rekordów.",
   "brain.dataModel.sceneLabel": "Model danych tej przestrzeni, narysowany w 3D",
   "brain.dataModel.empty": "Brak typów podmiotów: ta przestrzeń nie zawiera podmiotów i nie deklaruje typów.",
   "brain.dataModel.loadFailed": "Nie udało się wczytać modelu danych",

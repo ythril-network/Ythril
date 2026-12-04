@@ -41,6 +41,10 @@ const EXEMPT: Record<string, string> = {
   'app.component.ts':
     'The application root. Bootstrapped by main.ts rather than routed or imported, which is exactly why it has '
     + 'no referrer — and why every other component having none is a defect.',
+  'er-model-panel.component.ts':
+    'The 2D data model panel, which the Overview drew until D-96 moved the data model into a Brain tab of its own (Q-1052). '
+    + 'Its dangling-edge and truncation warnings are not drawn by the 3D tab yet; the panel and er-layout.ts are removed with D-96 bundle E, '
+    + 'which ports those warnings. Remove this entry with the file.',
 };
 
 const strip = (src: string): string => src
