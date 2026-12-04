@@ -12,11 +12,13 @@ import { BrainApi } from '../../core/brain-api.service';
 import { getTranslocoModule } from '../../testing/transloco-testing';
 import { DataModelTabComponent } from './data-model-tab.component';
 import { yflowsErModel } from './data-model/er-model.fixture';
-import { FIT_MARGIN } from './data-model/look-defaults';
+import { FIT_MARGIN, OPEN_ZOOM_MAX } from './data-model/look-defaults';
 
 /** Where the tab starts on the page (the app's header, the Brain's space chips and tab strip), and what the page puts below it, px. */
 const TAB_TOP = 150, BELOW = 16;
 const layout = { w: 0, h: 0 };
+/** The tab's host element (TestBed hosts a component in a div of its own, not in an element named by the selector). */
+let tabEl: HTMLElement | null = null;
 const undo: (() => void)[] = [];
 
 function stub<T extends object>(target: T, key: string, get: () => unknown): void {
@@ -35,17 +37,14 @@ function installLayout(): void {
   stub(window, 'innerHeight', () => layout.h);
   const rect = HTMLElement.prototype.getBoundingClientRect;
   HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement): DOMRect {
-    if (this.tagName === 'APP-DATA-MODEL-TAB') {
+    if (this === tabEl) {
       const height = parseFloat(this.style.height) || 0;
       return { top: TAB_TOP, left: 0, width: layout.w, height, bottom: TAB_TOP + height, right: layout.w, x: 0, y: TAB_TOP, toJSON: () => ({}) } as DOMRect;
     }
     return rect.call(this);
   };
   undo.push(() => { HTMLElement.prototype.getBoundingClientRect = rect; });
-  const tabHeight = (): number => {
-    const tab = document.querySelector<HTMLElement>('app-data-model-tab');
-    return tab ? parseFloat(tab.style.height) || 0 : 0;
-  };
+  const tabHeight = (): number => (tabEl ? parseFloat(tabEl.style.height) || 0 : 0);
   // The page: everything above the tab, the tab, and what the page puts below it.
   stub(document.documentElement, 'scrollHeight', () => TAB_TOP + tabHeight() + BELOW);
   const bar = (): number => document.querySelector<HTMLElement>('.dm-bar') ? 40 : 0;
@@ -60,7 +59,8 @@ function mount(): ComponentFixture<DataModelTabComponent> {
   });
   const fixture = TestBed.createComponent(DataModelTabComponent);
   fixture.componentRef.setInput('spaceId', 'y-flows');
-  document.body.appendChild(fixture.nativeElement as HTMLElement);
+  tabEl = fixture.nativeElement as HTMLElement;
+  document.body.appendChild(tabEl);
   fixture.detectChanges();
   fixture.detectChanges();
   fixture.detectChanges();
@@ -80,12 +80,13 @@ function expectFramed(el: HTMLElement, w: number, h: number): void {
   expect(bottom, 'a box sticks out at the bottom').toBeLessThanOrEqual(h - FIT_MARGIN + 0.5);
   // fills: the boxes span the scene on one axis up to the margins, unless the zoom stopped at its upper bound
   const spanX = (right - left) / (w - 2 * FIT_MARGIN), spanY = (bottom - top) / (h - 2 * FIT_MARGIN);
-  expect(Math.max(spanX, spanY), 'the boxes do not fill the scene').toBeGreaterThan(0.97);
+  const zoom = Number(el.querySelector<HTMLElement>('.world')!.dataset['zoom']);
+  if (zoom < OPEN_ZOOM_MAX - 1e-3) expect(Math.max(spanX, spanY), 'the boxes do not fill the scene').toBeGreaterThan(0.97);
 }
 
 describe('the Data model tab fills the window (C2)', () => {
   beforeEach(() => { TestBed.resetTestingModule(); installLayout(); });
-  afterEach(() => { while (undo.length) undo.pop()!(); document.querySelectorAll('app-data-model-tab').forEach((e) => e.remove()); });
+  afterEach(() => { while (undo.length) undo.pop()!(); tabEl?.remove(); tabEl = null; });
 
   for (const [w, h] of [[1280, 900], [1600, 1000], [1100, 700]] as const) {
     it(`at ${w}x${h} the tab reaches the window's bottom with no page scroll, and the scene frames every box`, () => {

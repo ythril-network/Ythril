@@ -42,7 +42,8 @@ import { ToastService } from '../../core/toast.service';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 
 import { ActivatedRoute, Router } from '@angular/router';
-import { BrainTab, CollectionTab, BRAIN_TABS, RECORD_TABS, RECORD_TAB_FACES } from './brain-tabs';
+import { BrainTab, CollectionTab, BRAIN_TABS, RECORD_TABS, RECORD_TAB_FACES, VIEW_TAB_FACES } from './brain-tabs';
+import { DataModelTabComponent } from './data-model-tab.component';
 import { PluralPipe } from '../../core/plural.pipe';
 
 interface SpaceView {
@@ -62,7 +63,7 @@ interface SpaceView {
   // or happens in a template event handler, both of which mark the view dirty. That coupling is
   // load-bearing and pinned by the specs (the drawer's own version lives in the drawer component).
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [PluralPipe, ViewsMigrationBannerComponent, UnknownSpaceNoticeComponent, MyViewsComponent, ViewOverviewComponent, ViewReadsFromComponent, CommonModule, FormsModule, GraphComponent, FileManagerComponent, PhIconComponent, RecordDrawerComponent, QueryTabComponent, FactsTabComponent, EntitiesTabComponent, EdgesTabComponent, ChronoTabComponent, OverviewTabComponent, ReviewTabComponent, ErrorStateComponent, TranslocoPipe, SpaceSettingsPopupComponent],
+  imports: [PluralPipe, ViewsMigrationBannerComponent, UnknownSpaceNoticeComponent, MyViewsComponent, ViewOverviewComponent, ViewReadsFromComponent, CommonModule, FormsModule, GraphComponent, FileManagerComponent, PhIconComponent, RecordDrawerComponent, QueryTabComponent, FactsTabComponent, EntitiesTabComponent, EdgesTabComponent, ChronoTabComponent, OverviewTabComponent, DataModelTabComponent, ReviewTabComponent, ErrorStateComponent, TranslocoPipe, SpaceSettingsPopupComponent],
   providers: [BrainStore, EntityRefPicker, RecordDrawerState, RecordListState, OverviewDataService, SpacesStore, SpaceSettingsState],
   styles: [`
     .space-tabs {
@@ -260,12 +261,11 @@ interface SpaceView {
         <button class="tab" type="button" role="tab" [class.active]="activeTab() === 'overview'" [attr.aria-selected]="activeTab() === 'overview'" (click)="setTab('overview')">
           <ph-icon name="chart-bar" [size]="15" style="display:inline-flex;vertical-align:middle;margin-right:4px;"/> {{ 'brain.tab.overview' | transloco }}@if (activeTab() !== 'overview' && links.rdfRunning(); as mb) {<span class="tab-count" data-testid="overview-rdf-running" role="img" [attr.aria-label]="'rdf.export.tabRunningSize' | transloco: { size: mb }" [attr.title]="'rdf.export.tabRunning' | transloco">{{ mb }}</span>}
         </button>
-        <button class="tab" type="button" role="tab" [class.active]="activeTab() === 'query'" [attr.aria-selected]="activeTab() === 'query'" (click)="setTab('query')">
-          <ph-icon name="magnifying-glass" [size]="15" style="display:inline-flex;vertical-align:middle;margin-right:4px;"/> {{ 'brain.tab.query' | transloco }}
-        </button>
-        <button class="tab" type="button" role="tab" [class.active]="activeTab() === 'graph'" [attr.aria-selected]="activeTab() === 'graph'" (click)="setTab('graph')">
-          <ph-icon name="graph" [size]="15" style="display:inline-flex;vertical-align:middle;margin-right:4px;"/> {{ 'brain.tab.graph' | transloco }}
-        </button>
+        @for (tab of viewTabs; track tab.key) {
+          <button class="tab" type="button" role="tab" [class.active]="activeTab() === tab.key" [attr.aria-selected]="activeTab() === tab.key" (click)="setTab(tab.key)">
+            <ph-icon [name]="tab.icon" [size]="15" style="display:inline-flex;vertical-align:middle;margin-right:4px;"/> {{ tab.label | transloco }}
+          </button>
+        }
         <!-- Review (F-REVIEW): duplicate pairs awaiting a decision in this space. Grouped with the
              other whole-space views rather than after Files — it is a workflow, not a record collection. -->
         @if (!isView()) {
@@ -278,9 +278,7 @@ interface SpaceView {
           <button class="tab" type="button" role="tab" [class.active]="activeTab() === tab.key" [attr.aria-selected]="activeTab() === tab.key" (click)="setTab(tab.key)">
             <ph-icon [name]="tab.icon" [size]="15" style="display:inline-flex;vertical-align:middle;margin-right:4px;"/> {{ tab.label | transloco }}
             @if (activeStats(); as s) {
-              @if (tab.statsKey) {
-                <span class="tab-count">{{ s[tab.statsKey] }}</span>
-              }
+              <span class="tab-count">{{ s[tab.statsKey] }}</span>
             }
           </button>
         }
@@ -366,7 +364,7 @@ interface SpaceView {
         <!-- Chrono: deferred like Query and Review, not the landing tab (bundle-285: this chunk was 230 kB against its 215 kB budget). -->
         @if (activeTab() === 'chrono') { @defer (on immediate) { <app-chrono-tab [spaceId]="activeSpaceId()" /> } @loading (minimum 200ms) { <div class="loading-overlay loading-overlay--float" data-tab-defer="chrono"><span class="spinner"></span></div> } }
 
-        <!-- Query -->
+        @if (activeTab() === 'data-model' && activeSpace(); as sp) { <app-data-model-tab [spaceId]="sp.id" [canEditSchema]="links.canEditSchema()" (editSchemaType)="links.editType(sp, $event)" /> }
         @if (activeTab() === 'overview') {
           @if (isView()) {
             <app-view-overview [stats]="activeStats()" [viewId]="activeSpaceId()" [spaces]="spaces()" (openRdfNames)="links.openRdfNames($event)" />
@@ -376,7 +374,7 @@ interface SpaceView {
               [openVotes]="ov.overviewVotes()" [tokenAccess]="ov.tokenAccess()" [completeness]="ov.completeness()" [activity]="ov.spaceActivity()"
               [pending]="ov.overviewPending()"
               (reindex)="runReindex()" (retryFailed)="runRetryFailedEmbeddings()"
-              (openTab)="setTab($event)" [canEditSchema]="links.canEditSchema()" (editSchemaType)="links.editType(sp, $event)"
+              (openTab)="setTab($event)" [canEditSchema]="links.canEditSchema()"
               [resettingUsage]="ov.resettingUsage()" [usageResetResult]="ov.usageResetResult()"
               (resetUsage)="resetSpaceUsage()" (openRdfNames)="links.openRdfNames(sp)" />
           }
@@ -434,7 +432,9 @@ export class BrainComponent implements OnInit, OnDestroy {
 
   // File Meta merged into the Files tab (rendered separately, after these, in the same group).
   /** The record-collection tabs: their order is `RECORD_TABS`, and what each shows is `RECORD_TAB_FACES` (both in `brain-tabs.ts`). */
-  collectionTabs: { key: BrainTab; label: string; icon: string; statsKey?: keyof SpaceStats }[] = RECORD_TABS.map(key => ({ key, ...RECORD_TAB_FACES[key] }));
+  collectionTabs: { key: BrainTab; label: string; icon: string; statsKey: keyof SpaceStats }[] = RECORD_TABS.map(key => ({ key, ...RECORD_TAB_FACES[key] }));
+  /** Query, Graph and Data model in the strip: what each shows is `VIEW_TAB_FACES` (`brain-tabs.ts`). */
+  readonly viewTabs = VIEW_TAB_FACES;
 
   spaces = signal<SpaceView[]>([]);
   activeSpaceId = signal('');
