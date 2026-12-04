@@ -154,12 +154,7 @@ async function _runSyncForNetworkImpl(networkId: string, progress: NetworkCycleP
   const completedAt = new Date().toISOString();
   // Awaited: a shutdown waits for the cycle and then closes the database, and a row still being written then is lost (`Q-228`).
   await recordSyncResult({
-    networkId,
-    triggeredAt,
-    completedAt,
-    status,
-    pulled,
-    pushed,
+    networkId, triggeredAt, completedAt, status, pulled, pushed,
     ...(errorMessages.length > 0 ? { errors: errorMessages } : {}),
     // Per space, in names and counts: what the pulled pages stored that the local schema does not accept (R6-9). Absent when nothing was.
     ...(recordedBySpace.size > 0 ? { schemaViolations: [...recordedBySpace].map(([spaceId, r]): SyncSchemaRecording => ({ spaceId, records: r.records, top: r.top })) } : {}),
