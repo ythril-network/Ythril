@@ -24,6 +24,7 @@ import assert from 'node:assert/strict';
 
 const { applyValidation } = await import('../../server/dist/spaces/schema-validation.js');
 const { schemaViolation, SCHEMA_VIOLATION_CODES } = await import('../../server/dist/spaces/schema-violation-codes.js');
+const { classifyUpdateViolations } = await import('../../server/dist/brain/write-validation.js');
 
 const notChecked = () => schemaViolation('identity_not_checked', { label: 'sameAs', bound: 'documents', limit: 200 }, { field: 'identity', value: 'sameAs' });
 const contradiction = () => schemaViolation('identity_contradiction', { label: 'differentFrom', other: 'e-1', via: 3 }, { field: 'identity', value: 'differentFrom' });
@@ -38,6 +39,21 @@ describe('a never-refusing warning passes every mode', () => {
   it('strict: beside a refusing row, the write is refused (by that row), and both are warnings', () => {
     const v = applyValidation(meta('strict'), [notChecked(), contradiction()]);
     assert.deepEqual({ blocked: v.blocked, codes: v.warnings.map(w => w.code).sort() }, { blocked: true, codes: ['identity_contradiction', 'identity_not_checked'] });
+  });
+
+  it('strict: a never-refusing row is never named among the refusing causes, beside a refusing one (S3)', () => {
+    const codes = (rows) => rows.map(r => r.code);
+    const c = classifyUpdateViolations(meta('strict'), [], [notChecked(), contradiction()]);
+    assert.equal(c.blocked, true);
+    assert.deepEqual(codes(c.refusing), ['identity_contradiction'], 'refusing');
+    assert.deepEqual(codes(c.refusingAll), ['identity_contradiction'], 'refusingAll');
+    assert.doesNotMatch(c.message, /was not checked/, c.message);
+    // Still reported: introduced and the warnings carry it.
+    assert.deepEqual(codes(c.introduced).sort(), ['identity_contradiction', 'identity_not_checked']);
+    assert.ok(codes(c.warnings).includes('identity_not_checked'));
+    // The same row stored before and after is pre-existing, and a pre-existing never-refusing row refuses nothing either.
+    const kept = classifyUpdateViolations(meta('strict'), [notChecked(), contradiction()], [notChecked(), contradiction()]);
+    assert.deepEqual(codes(kept.refusingPreExisting), ['identity_contradiction'], 'refusingPreExisting');
   });
 
   it('warn: passes and is reported; off: passes and nothing is said', () => {

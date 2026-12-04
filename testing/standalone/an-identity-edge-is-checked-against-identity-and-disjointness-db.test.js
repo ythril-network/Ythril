@@ -26,6 +26,18 @@
  * Every refusal row: nothing checks an identity edge, so each is stored and no row names an identity code; the command-count rows: there is
  * no `identityWant` in identity-checks.js (the module does not exist).
  *
+ * ## The fix round (the C2 review's findings F1 to F6, S1, S2, T1, T3, N1), seen red at fa55c0d7a
+ *
+ * - F1 an edge being relabelled is never evidence against itself (a relabel between sameAs and differentFrom, REST and MCP, both ways);
+ * - F2 an edge a batch deletes is not read back by the walk (a delete then a write of the other label, both ways);
+ * - F3 a hub end never hides what is already known: the two ends' own types and a direct differentFrom are judged first;
+ * - F4 one hub cuts only its own ask of a joint load: the ordinary item of a bulk is judged beside the hub item;
+ * - F5, N1 a read set asked about an identity edge nobody loaded is a ReadSetMiss (a 409), worded for a lost race and a schema save alike;
+ * - F6 the MCP text of a strict write carries the line of a check that was not made;
+ * - S1 the doors that relink an edge onto a record (fork resolve, the merge's settle) warn of the identity and count rules it breaks;
+ * - S2 a merge judges a relinked identity edge as it will stand after (the survivor's type, never the absorbed record's);
+ * - T1 a 6-hop chain is found from both ends (a pin: green on the unchanged code), T3 the bulk row is held by its code.
+ *
  * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then
  *      node --test testing/standalone/an-identity-edge-is-checked-against-identity-and-disjointness-db.test.js
  * (requires a prior `npm run build` in schema/ and server/)
@@ -52,7 +64,7 @@ const rdf = (id) => ({ enabled: true, base: `${BASE}${id}/`, vocab: `${BASE}${id
  */
 const typeSchemas = (rdfOn) => (rdfOn ? {
   entity: { Person: { disjointWith: ['Company'] }, Employee: { subTypeOf: ['Person'] }, Company: {}, Thing: {} },
-  edge: { likes: {} },
+  edge: { likes: {}, owns: { functional: true } },
 } : { entity: { Person: {}, Employee: {}, Company: {}, Thing: {} } });
 const SPACES = [
   { id: STRICT, mode: 'strict', rdf: true }, { id: WARN, mode: 'warn', rdf: true },
@@ -60,11 +72,11 @@ const SPACES = [
 ];
 
 const id = (n) => `eeeeeeee-0000-4000-8000-${String(n).padStart(12, '0')}`;
-const P1 = id(1); const E1 = id(2); const K1 = id(3); const U1 = id(4); const Z = id(5); const H = id(6); const X = id(7); const C = id(8);
+const P1 = id(1); const E1 = id(2); const K1 = id(3); const U1 = id(4); const Z = id(5); const H = id(6); const X = id(7); const C = id(8); const P2 = id(9);
 /** A chain A[0] sameAs A[1] sameAs ... (untyped records). */
 const A = Array.from({ length: 9 }, (_, i) => id(100 + i));
 
-let door, callTool, ADMIN, edgeIdFor, upsertEdge, bulkWrite;
+let door, callTool, ADMIN, edgeIdFor, upsertEdge, bulkWrite, updateEdgeById, getSpaceMeta;
 
 before(async () => {
   if (skip) return;
@@ -78,8 +90,9 @@ before(async () => {
   const { SPACE_AREAS } = await import('../../server/dist/config/rights-shape.js');
   ADMIN = { instanceAdmin: true, createSpaces: true, perSpace: {}, floor: Object.fromEntries(SPACE_AREAS.map(a => [a, 'admin'])) };
   ({ edgeIdFor } = await import('../../server/dist/brain/edge-id.js'));
-  ({ upsertEdge } = await import('../../server/dist/brain/edges.js'));
+  ({ upsertEdge, updateEdgeById } = await import('../../server/dist/brain/edges.js'));
   ({ bulkWrite } = await import('../../server/dist/brain/bulk.js'));
+  ({ getSpaceMeta } = await import('../../server/dist/spaces/schema-validation.js'));
 });
 
 after(async () => { await door?.close(); });
@@ -91,6 +104,7 @@ async function seed(space) {
     build.entity(space, P1, 3, { name: 'Pia', type: 'Person' }),
     build.entity(space, E1, 3, { name: 'Emil', type: 'Employee' }),
     build.entity(space, K1, 3, { name: 'Konzern', type: 'Company' }),
+    build.entity(space, P2, 3, { name: 'Pam', type: 'Person' }),
     bare(build.entity(space, U1, 3, { name: 'Unknown', type: undefined })),
     build.entity(space, Z, 3, { name: 'Zed', type: 'Thing' }),
     build.entity(space, H, 3, { name: 'Hub', type: 'Thing' }),
@@ -175,6 +189,16 @@ describe('strict, RDF on: differentFrom across a sameAs chain, and sameAs across
     }
   });
 
+  it('differentFrom across a 6-hop chain, the longest the joint walk meets, from both ends (T1)', async () => {
+    await seed(STRICT);
+    await chain(STRICT, A.slice(0, 7));
+    for (const [from, to] of [[A[0], A[6]], [A[6], A[0]]]) {
+      const rows = await refusedWith(() => upsertEdge(STRICT, from, to, 'differentFrom'));
+      assert.deepEqual(rows.map(r => [r.code, r.params.via]), [['identity_contradiction', 6]], JSON.stringify(rows));
+    }
+    assert.equal(await hasEdge(STRICT, A[0], 'differentFrom', A[6]), false);
+  });
+
   it('sameAs where a differentFrom already spans the two classes is refused, naming that edge', async () => {
     await seed(STRICT);
     await stored(STRICT, [A[0], 'sameAs', A[1]], [A[2], 'differentFrom', A[1]]);
@@ -219,7 +243,8 @@ describe('a bulk sees its own planned identity edges', { skip }, () => {
     await seed(STRICT);
     const res = await bulkWrite(STRICT, { edges: [{ from: A[0], to: A[1], label: 'sameAs' }, { from: A[0], to: A[1], label: 'differentFrom' }] });
     assert.deepEqual(res.errors.map(e => [e.type, e.index]), [['edge', 1]], JSON.stringify(res.errors));
-    assert.match(res.errors[0].reason + JSON.stringify(res.errors[0].violation ?? {}), /identity_contradiction|differentFrom/);
+    // The refusal's own row, by its code: a match on the label alone (`differentFrom` is in every reason) cannot fail when the check is gone.
+    assert.match(JSON.stringify(res.errors[0].violation ?? {}), /"code":"identity_contradiction"/);
     assert.deepEqual([await hasEdge(STRICT, A[0], 'sameAs', A[1]), await hasEdge(STRICT, A[0], 'differentFrom', A[1])], [true, false]);
   });
 });
@@ -308,5 +333,279 @@ describe('the walk costs at most 3 hop finds and 2 reads, and nothing for any ot
     const { identityWant } = await import('../../server/dist/brain/write-plan/identity-checks.js');
     assert.deepEqual(await door.commandsDuring(() => new ReadSet(STRICT).load(identityWant(STRICT, 'likes', A[0], X))), []);
     assert.deepEqual(await door.commandsDuring(() => new ReadSet(PLAIN).load(identityWant(PLAIN, 'sameAs', A[0], X))), []);
+  });
+});
+
+/** The codes of refusal rows, in order. */
+const codesOf = (rows) => rows.map(r => r.code);
+
+describe('F1: an edge being relabelled is never evidence against itself', { skip }, () => {
+  const doors = {
+    'REST PATCH (updateEdgeById)': async (space, edgeId, label) => updateEdgeById(space, edgeId, { label }),
+    'MCP update_edge': async (space, edgeId, label) => {
+      const r = await mcp('update_edge', { space, id: edgeId, label });
+      if (r.isError) throw Object.assign(new Error(r.text), { text: r.text });
+      return r;
+    },
+  };
+  for (const [name, relabel] of Object.entries(doors)) {
+    for (const [from, to] of [['sameAs', 'differentFrom'], ['differentFrom', 'sameAs']]) {
+      it(`${name}: ${from} to ${to} on a lone stored edge is stored`, async () => {
+        await seed(STRICT);
+        await stored(STRICT, [A[0], from, A[1]]);
+        await relabel(STRICT, edgeIdFor(A[0], A[1], from), to);
+        assert.deepEqual([await hasEdge(STRICT, A[0], from, A[1]), await hasEdge(STRICT, A[0], to, A[1])], [false, true]);
+      });
+    }
+  }
+
+  it('a relabel that does contradict is still refused: likes to differentFrom across a sameAs chain', async () => {
+    await seed(STRICT);
+    await chain(STRICT, A.slice(0, 3));
+    await stored(STRICT, [A[0], 'likes', A[2]]);
+    const rows = await refusedWith(() => updateEdgeById(STRICT, edgeIdFor(A[0], A[2], 'likes'), { label: 'differentFrom' }));
+    assert.deepEqual(codesOf(rows), ['identity_contradiction'], JSON.stringify(rows));
+    assert.equal(await hasEdge(STRICT, A[0], 'likes', A[2]), true);
+    assert.equal(await hasEdge(STRICT, A[0], 'differentFrom', A[2]), false);
+  });
+});
+
+describe('F2: an identity edge deleted earlier in the same batch is not read back by the walk', { skip }, () => {
+  /** Plan the delete of the stored `fromLabel` edge A0-A1, then ask the identity of the `toLabel` edge between them, as a batch does. */
+  async function swapped(fromLabel, toLabel) {
+    const { ReadSet } = await import('../../server/dist/brain/write-plan/read-set.js');
+    const { planDelete } = await import('../../server/dist/brain/write-plan/plan-delete.js');
+    const { identityWant } = await import('../../server/dist/brain/write-plan/identity-checks.js');
+    await seed(STRICT);
+    await stored(STRICT, [A[0], fromLabel, A[1]]);
+    const view = new ReadSet(STRICT);
+    const gone = edgeIdFor(A[0], A[1], fromLabel);
+    await view.load({ records: { edge: [gone] } });
+    planDelete(view, 'edge', gone);
+    await view.load(identityWant(STRICT, toLabel, A[0], A[1]));
+    return view.identityOf({ from: A[0], to: A[1], label: toLabel }, getSpaceMeta(STRICT)).map(v => v.code);
+  }
+
+  it('delete sameAs, then write differentFrom between the same two: clean', async () => {
+    assert.deepEqual(await swapped('sameAs', 'differentFrom'), []);
+  });
+
+  it('delete differentFrom, then write sameAs between the same two: clean', async () => {
+    assert.deepEqual(await swapped('differentFrom', 'sameAs'), []);
+  });
+
+  it('an edge deleted and written again in one batch is held again (noteWritten clears the memory)', async () => {
+    const { ReadSet } = await import('../../server/dist/brain/write-plan/read-set.js');
+    const { planDelete } = await import('../../server/dist/brain/write-plan/plan-delete.js');
+    const { identityWant } = await import('../../server/dist/brain/write-plan/identity-checks.js');
+    await seed(STRICT);
+    await stored(STRICT, [A[0], 'sameAs', A[1]]);
+    const view = new ReadSet(STRICT);
+    const id = edgeIdFor(A[0], A[1], 'sameAs');
+    await view.load({ records: { edge: [id] } });
+    planDelete(view, 'edge', id);
+    view.noteWritten('edge', { _id: id, from: A[0], to: A[1], label: 'sameAs' }, false);
+    await view.load(identityWant(STRICT, 'differentFrom', A[0], A[1]));
+    assert.deepEqual(view.identityOf({ from: A[0], to: A[1], label: 'differentFrom' }, getSpaceMeta(STRICT)).map(v => v.code), ['identity_contradiction']);
+  });
+});
+
+describe('F3: a hub end never hides a contradiction already known', { skip }, () => {
+  const spokes = (hub, n = 201) => Array.from({ length: n }, (_, i) => [hub, 'sameAs', `spoke-${i}`]);
+
+  it('a Person hub: sameAs to a Company is refused identity_disjoint_types, either way round, not stored with identity_not_checked', async () => {
+    await seed(STRICT);
+    await stored(STRICT, ...spokes(P1));
+    for (const [from, to] of [[P1, K1], [K1, P1]]) {
+      const rows = await refusedWith(() => upsertEdge(STRICT, from, to, 'sameAs'));
+      assert.deepEqual(codesOf(rows), ['identity_disjoint_types'], `${from} sameAs ${to}: ${JSON.stringify(rows)}`);
+    }
+    assert.equal(await hasEdge(STRICT, P1, 'sameAs', K1), false);
+  });
+
+  it('a hub with a stored direct differentFrom: sameAs between the two is refused identity_contradiction naming it', async () => {
+    await seed(STRICT);
+    await stored(STRICT, ...spokes(H), [H, 'differentFrom', X]);
+    for (const [from, to] of [[H, X], [X, H]]) {
+      const rows = await refusedWith(() => upsertEdge(STRICT, from, to, 'sameAs'));
+      assert.deepEqual(rows.map(r => [r.code, r.params.other, r.params.via]), [['identity_contradiction', edgeIdFor(H, X, 'differentFrom'), 1]], `${from} sameAs ${to}: ${JSON.stringify(rows)}`);
+    }
+    assert.equal(await hasEdge(STRICT, H, 'sameAs', X), false);
+  });
+
+  it('a hub with nothing against it is still stored with identity_not_checked', async () => {
+    await seed(STRICT);
+    await stored(STRICT, ...spokes(H));
+    const r = await mcp('save_edge', { space: STRICT, from: X, to: H, label: 'sameAs' });
+    assert.equal(r.isError, false, r.text);
+    assert.match(JSON.stringify(r.body), /identity_not_checked/);
+    assert.equal(await hasEdge(STRICT, X, 'sameAs', H), true);
+  });
+});
+
+describe('F4: one hub cuts only its own identity edge of the same load', { skip }, () => {
+  it('a bulk of sameAs X to a 401-spoke hub and differentFrom across a stored chain: the second is judged (refused), the first is stored', async () => {
+    await seed(STRICT);
+    await stored(STRICT, ...Array.from({ length: 401 }, (_, i) => [H, 'sameAs', `spoke-${i}`]));
+    await chain(STRICT, A.slice(0, 3));
+    const res = await bulkWrite(STRICT, { edges: [{ from: X, to: H, label: 'sameAs' }, { from: A[0], to: A[2], label: 'differentFrom' }] });
+    assert.deepEqual(res.errors.map(e => [e.type, e.index]), [['edge', 1]], JSON.stringify(res.errors));
+    assert.match(JSON.stringify(res.errors[0].violation ?? {}), /"code":"identity_contradiction"/);
+    assert.deepEqual([await hasEdge(STRICT, X, 'sameAs', H), await hasEdge(STRICT, A[0], 'differentFrom', A[2])], [true, false]);
+  });
+
+  it('the same bulk the other way round is judged alike (the order of the items is no part of the answer)', async () => {
+    await seed(STRICT);
+    await stored(STRICT, ...Array.from({ length: 401 }, (_, i) => [H, 'sameAs', `spoke-${i}`]));
+    await chain(STRICT, A.slice(0, 3));
+    const res = await bulkWrite(STRICT, { edges: [{ from: A[0], to: A[2], label: 'differentFrom' }, { from: X, to: H, label: 'sameAs' }] });
+    assert.deepEqual(res.errors.map(e => [e.type, e.index]), [['edge', 0]], JSON.stringify(res.errors));
+    assert.deepEqual([await hasEdge(STRICT, X, 'sameAs', H), await hasEdge(STRICT, A[0], 'differentFrom', A[2])], [true, false]);
+  });
+});
+
+describe('F5 and N1: a stale read is a retryable conflict worded for both causes', { skip }, () => {
+  it('asking the read set about an identity edge nobody loaded is a ReadSetMiss naming the edge', async () => {
+    await seed(STRICT);
+    const { ReadSet, ReadSetMiss } = await import('../../server/dist/brain/write-plan/read-set.js');
+    const asked = { from: A[0], to: A[1], label: 'sameAs' };
+    assert.throws(() => new ReadSet(STRICT).identityOf(asked, getSpaceMeta(STRICT)),
+      (err) => err instanceof ReadSetMiss && err.edge.from === A[0] && err.edge.to === A[1] && err.edge.label === 'sameAs');
+  });
+
+  it('a write whose want was built before RDF went on is answered 409 (WriteConflict), never a plain error', async () => {
+    await seed(STRICT);
+    const { planAndCommitOne } = await import('../../server/dist/brain/write-plan/plan-and-commit.js');
+    await assert.rejects(planAndCommitOne(STRICT, {}, async (view) => {
+      view.identityOf({ from: A[0], to: A[1], label: 'sameAs' }, getSpaceMeta(STRICT));
+      throw new Error('the plan went on past a question its read never answered');
+    }), (err) => err?.name === 'WriteConflict');
+  });
+
+  it('the conflict says another write or a schema save changed what was read, and not that it lost twice', async () => {
+    const { WriteConflict } = await import('../../server/dist/brain/write-plan/types.js');
+    const said = new WriteConflict('edge', 'e-1').message;
+    assert.match(said, /another write/);
+    assert.match(said, /schema/);
+    assert.doesNotMatch(said, /twice/);
+    assert.match(said, /nothing was written/);
+  });
+});
+
+describe('F6: the MCP text of a strict write names a check that was not made', { skip }, () => {
+  it('strict, past the bound: the text carries the identity_not_checked line, as warn does', async () => {
+    await seed(STRICT);
+    await stored(STRICT, ...Array.from({ length: 201 }, (_, i) => [H, 'sameAs', `spoke-${i}`]));
+    const r = await mcp('save_edge', { space: STRICT, from: X, to: H, label: 'sameAs' });
+    assert.equal(r.isError, false, r.text);
+    // The text alone: the structured answer carries the row too, so a match over both says nothing about the text.
+    assert.match(r.text, /Schema: identity — 'sameAs' was not checked against the identity edges already held/, r.text);
+  });
+
+  it('strict, a clean identity edge: the text says nothing of the schema', async () => {
+    await seed(STRICT);
+    const r = await mcp('save_edge', { space: STRICT, from: Z, to: X, label: 'sameAs' });
+    assert.equal(r.isError, false, r.text);
+    assert.doesNotMatch(r.text, /Schema:/);
+  });
+});
+
+describe('S2: a merge judges each relinked identity edge as it will stand after it', { skip }, () => {
+  it('an absorbed Company with sameAs to a Person, merged into a Person: no identity_disjoint_types', async () => {
+    await seed(STRICT);
+    await stored(STRICT, [K1, 'sameAs', P2]);
+    const r = await mcp('graph_merge', { space: STRICT, survivorId: P1, absorbedId: K1, resolutions: [] });
+    assert.doesNotMatch(JSON.stringify(r.body) + r.text, /identity_disjoint_types/, `warned by the absorbed record's type: ${r.text.slice(0, 400)}`);
+  });
+
+  it('an absorbed Person with sameAs to a Company, merged into a Person: the contradiction the merge makes is warned (pin)', async () => {
+    await seed(STRICT);
+    await stored(STRICT, [P2, 'sameAs', K1]);
+    const r = await mcp('graph_merge', { space: STRICT, survivorId: P1, absorbedId: P2, resolutions: [] });
+    assert.match(JSON.stringify(r.body) + r.text, /identity_disjoint_types/, r.text.slice(0, 400));
+  });
+
+  it('an absorbed Company with sameAs to a Company, merged into a Person: warned, the survivor is the Person (pin)', async () => {
+    await seed(STRICT);
+    await stored(STRICT, [K1, 'sameAs', C]);
+    await door.coll(STRICT, 'entities').updateOne({ _id: C }, { $set: { type: 'Company' } });
+    const r = await mcp('graph_merge', { space: STRICT, survivorId: P1, absorbedId: K1, resolutions: [] });
+    assert.match(JSON.stringify(r.body) + r.text, /identity_disjoint_types/, r.text.slice(0, 400));
+  });
+});
+
+describe('S1: the doors that relink an edge onto a record say what the relink broke, and never refuse it', { skip }, () => {
+  let log, resolveFork, forkIdFor, authoredContentHash, settle;
+  before(async () => {
+    ({ log } = await import('../../server/dist/util/log.js'));
+    ({ resolveFork } = await import('../../server/dist/brain/forks.js'));
+    ({ forkIdFor } = await import('../../server/dist/sync/upsert-plan.js'));
+    ({ authoredContentHash } = await import('../../server/dist/sync/authored-content.js'));
+    ({ settleReferencesToRemovedEntity: settle } = await import('../../server/dist/brain/gone-entity-references.js'));
+  });
+
+  async function warned(run) {
+    const lines = []; const orig = log.warn;
+    log.warn = (...a) => { lines.push(a.join(' ')); };
+    try { await run(); } finally { log.warn = orig; }
+    return lines.join('\n');
+  }
+
+  /** An entity fork of `parent` (a different name) as the derivation wants it. */
+  const forkOfEntity = (parent, name) => {
+    const row = build.entity(STRICT, 'x', 5, { name, type: 'Thing' });
+    const forkId = forkIdFor(parent, 5, authoredContentHash('entities', row).text);
+    return { ...row, _id: forkId, forkOf: parent, forkAt: 5 };
+  };
+  async function resolveToParent(parent, fork) {
+    const stored = await door.coll(STRICT, 'entities').findOne({ _id: parent });
+    return resolveFork(STRICT, { kind: 'entity', forkId: fork._id, keep: 'parent', ifMatchSeq: fork.seq, ifMatchParentSeq: stored.seq });
+  }
+
+  it('fork resolve: the fork edge `differentFrom Z` lands beside the parent\'s `sameAs Z`, stored and warned as identity_contradiction', async () => {
+    await seed(STRICT);
+    const fork = forkOfEntity(A[3], 'Another Name');
+    await door.coll(STRICT, 'entities').insertOne(fork);
+    await stored(STRICT, [A[3], 'sameAs', Z], [fork._id, 'differentFrom', Z]);
+    const said = await warned(() => resolveToParent(A[3], fork));
+    assert.equal(await hasEdge(STRICT, A[3], 'differentFrom', Z), true, 'the relink was refused or lost');
+    assert.match(said, /identity_contradiction/, said);
+  });
+
+  it('fork resolve: the fork edge `owns W` lands beside the parent\'s `owns Z` (functional), stored and warned', async () => {
+    await seed(STRICT);
+    const fork = forkOfEntity(A[4], 'Another Name');
+    await door.coll(STRICT, 'entities').insertOne(fork);
+    await stored(STRICT, [A[4], 'owns', Z], [fork._id, 'owns', X]);
+    const said = await warned(() => resolveToParent(A[4], fork));
+    assert.equal(await hasEdge(STRICT, A[4], 'owns', X), true, 'the relink was refused or lost');
+    assert.match(said, /functional/, said);
+  });
+
+  it('merge settle: an edge written to the absorbed id meanwhile is moved, stored and warned as identity_contradiction', async () => {
+    await seed(STRICT);
+    const gone = id(900);
+    await stored(STRICT, [A[3], 'sameAs', Z], [gone, 'differentFrom', Z]);
+    const said = await warned(() => settle(STRICT, gone, { survivorId: A[3], maxRelinks: 100 }));
+    assert.equal(await hasEdge(STRICT, A[3], 'differentFrom', Z), true, 'the settle did not move the edge');
+    assert.match(said, /identity_contradiction/, said);
+  });
+
+  it('merge settle: a functional edge moved beside the survivor\'s own is stored and warned', async () => {
+    await seed(STRICT);
+    const gone = id(901);
+    await stored(STRICT, [A[4], 'owns', Z], [gone, 'owns', X]);
+    const said = await warned(() => settle(STRICT, gone, { survivorId: A[4], maxRelinks: 100 }));
+    assert.equal(await hasEdge(STRICT, A[4], 'owns', X), true, 'the settle did not move the edge');
+    assert.match(said, /functional/, said);
+  });
+
+  it('a relink that breaks nothing says nothing of the rules', async () => {
+    await seed(STRICT);
+    const gone = id(902);
+    await stored(STRICT, [gone, 'sameAs', Z]);
+    const said = await warned(() => settle(STRICT, gone, { survivorId: A[3], maxRelinks: 100 }));
+    assert.equal(await hasEdge(STRICT, A[3], 'sameAs', Z), true);
+    assert.doesNotMatch(said, /identity_|functional/, said);
   });
 });
