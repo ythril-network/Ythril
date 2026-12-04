@@ -121,7 +121,7 @@ describe('the legacy half went with the field', () => {
     // it has applied.
     // The per-token walk moved into `moveSpaceInToken` (Q-121), which a space delete shares; the rename calls it with its new id.
     const src = stripComments(readFileSync('server/src/spaces/rename.ts', 'utf8'));
-    const walk = stripComments(readFileSync('server/src/config/migrate-dangling-token-spaces.ts', 'utf8'));
+    const walk = stripComments(readFileSync('server/src/config/move-space-in-token.ts', 'utf8'));
     assert.doesNotMatch(src, /tok\.spaces/, 'nothing should re-key a deleted field');
     assert.doesNotMatch(walk, /token\.spaces|\.spaces\s*\?\s*:\s*unknown/, 'nothing should re-key a deleted field');
     assert.match(src, /moveSpaceInToken\(tok, oldId, newId\)/, 'the rename must walk every token with its new id');

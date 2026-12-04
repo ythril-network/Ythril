@@ -204,4 +204,6 @@ export const PROXY_TEST_CLASSIFICATION = Object.freeze([
     why: 'a Q-624 test: names targetSpace only in its list of write arguments that are controls and not body fields; it calls no proxy helper' },
   { file: 'testing/standalone/rollback-is-documented.test.js', verdict: 'unaffected',
     why: 'names proxyFor as the key the 6.0 migration reads when it explains the rollback; a historical note, not a use' },
+  { file: 'testing/standalone/a-deleted-space-leaves-no-token-naming-it-db.test.js', verdict: 'unaffected',
+    why: 'a Q-121 test: writes a 5.x proxyFor into a config so the proxy migration takes the proxy id out of tokens through the one walk' },
 ]);

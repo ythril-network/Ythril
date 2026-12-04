@@ -20,6 +20,8 @@ const UTIME_AFTER_COMM = 11;
 /** Clock ticks per second for /proc times; 100 on every Linux the runner and CI use (USER_HZ). */
 const TICKS_PER_SECOND = 100;
 
+const MS_PER_SECOND = 1000;
+
 export function threadCpuMs(): number {
   let line: string;
   try {
@@ -30,5 +32,5 @@ export function threadCpuMs(): number {
   const fields = line.slice(line.lastIndexOf(')') + 2).split(' ');
   const ticks = Number(fields[UTIME_AFTER_COMM]) + Number(fields[UTIME_AFTER_COMM + 1]);
   if (!Number.isFinite(ticks)) throw new Error(`threadCpuMs: no CPU times in /proc/thread-self/stat: ${line.slice(0, 120)}`);
-  return (ticks * 1000) / TICKS_PER_SECOND;
+  return (ticks * MS_PER_SECOND) / TICKS_PER_SECOND;
 }
