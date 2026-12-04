@@ -2,9 +2,6 @@ import { formatList } from './list-format';
 import { isPlainObject } from './plain-object';
 import { TYPE_RELATION_FIELDS, type TypeRelationField } from './type-relations';
 
-/** The key family of the switch-off refusal's parts, beside the family's own sentence (`rdf.refusal.rdf_switch_off_refused`). */
-const KEY = 'rdf.refusal.switchOff';
-
 /** What the screen holds of a relation's other side, from the draft: the type keys `field` of `kind:type` lists, or nothing known. */
 export type RelationTargets = (kind: string, type: string, field: TypeRelationField) => readonly string[] | undefined;
 
@@ -39,11 +36,11 @@ export function switchOffParts(translate: Translate, language: string, causes: u
     const place = placeOf(d);
     if (!place) return [];
     const targets = targetsOf?.(place.kind, place.type, place.field) ?? [];
-    return [translate(`${KEY}.${place.field}`, { type: place.type, targets: targets.length > 0 ? formatList(targets, language) : translate(`${KEY}.anotherType`) })];
+    return [translate(`rdf.refusal.switchOff.${place.field}`, { type: place.type, targets: targets.length > 0 ? formatList(targets, language) : translate('rdf.refusal.switchOff.anotherType') })];
   });
-  const parts = sentences.length > 0 ? [...sentences, translate(`${KEY}.clearDeclared`)] : [];
+  const parts = sentences.length > 0 ? [...sentences, translate('rdf.refusal.switchOff.clearDeclared')] : [];
   const stored = isPlainObject(causes['storedEdges']) ? Object.entries(causes['storedEdges']) : [];
   const edges = stored.filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1]) && e[1] > 0);
-  if (edges.length > 0) parts.push(...edges.map(([label, count]) => translate(`${KEY}.edges`, { label, count })), translate(`${KEY}.clearEdges`));
+  if (edges.length > 0) parts.push(...edges.map(([label, count]) => translate('rdf.refusal.switchOff.edges', { label, count })), translate('rdf.refusal.switchOff.clearEdges'));
   return parts;
 }
