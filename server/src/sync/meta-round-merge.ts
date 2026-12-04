@@ -55,7 +55,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { SpaceMeta } from '../config/types.js';
 import type { RdfBaseConflict } from '@ythril-network/schema';
-import { parseSpaceMeta, type ParsedSpaceMeta } from '../spaces/body-schemas.js';
+import { parseSpaceMeta, withoutContradictoryDeclarations, type ParsedSpaceMeta } from '../spaces/body-schemas.js';
+import { reservedEdgeNames } from '../spaces/reserved-edge-names.js';
 import { boundedNames, metaFieldKind, PER_TYPE_META_FIELD } from '../spaces/meta-fields.js';
 import { settleRdf } from '../spaces/rdf-settle.js';
 
@@ -246,7 +247,7 @@ function settledRoundRdf(stored: SpaceMeta['rdf'], incoming: SpaceMeta['rdf']): 
 
 /** What {@link parseMetaRound} answers: the meta a store may take, or why this member cannot read the round. */
 export type MetaRoundParse =
-  | { ok: true; meta: ParsedSpaceMeta; conflicts: string[]; wholesale: boolean; unknownFields: string[]; rdfConflict?: RdfBaseConflict }
+  | { ok: true; meta: ParsedSpaceMeta; conflicts: string[]; wholesale: boolean; unknownFields: string[]; contradictory: string[]; rdfConflict?: RdfBaseConflict }
   | { ok: false; reason: string };
 
 /**
@@ -264,10 +265,13 @@ export function parseMetaRound(current: SpaceMeta | undefined, round: MetaRoundP
   // Tolerant, as a peer's layer is read (`readKnownMeta`, R6-7): a key a later release added inside a type, a property schema or the
   // kinds is named and left out, not a reason to refuse the round — a member that refused it would cast no yes. A KNOWN field that is
   // wrong still refuses the whole round.
-  const parsed = parseSpaceMeta(applied.meta, { against: current ?? {}, tolerant: true });
+  // Q-765, as a peer's meta is read (`readPeerMeta`): a declaration that contradicts is dropped BEFORE the parse, the field and not the round, and
+  // named. The strict parse no longer judges it (a save door refuses it, `typeSchemasRefusal`), so a round from another member would store it.
+  const { meta: tolerated, dropped } = withoutContradictoryDeclarations(applied.meta, reservedEdgeNames());
+  const parsed = parseSpaceMeta(tolerated, { against: current ?? {}, tolerant: true });
   if (!parsed.ok) return { ok: false, reason: parsed.failed.join('; ') };
   const unknownFields = parsed.unknown.length > 0 ? [...new Set([...applied.unknownFields, ...parsed.unknown])] : applied.unknownFields;
-  return { ok: true, meta: parsed.meta, conflicts: applied.conflicts, wholesale: applied.wholesale, unknownFields,
+  return { ok: true, meta: parsed.meta, conflicts: applied.conflicts, wholesale: applied.wholesale, unknownFields, contradictory: boundedNames(dropped),
     ...(applied.rdfConflict ? { rdfConflict: applied.rdfConflict } : {}) };
 }
 

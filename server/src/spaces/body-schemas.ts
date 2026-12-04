@@ -56,7 +56,7 @@ export {
 // The body a door answers it with is `typeSchemasRefusalBody` (the sentence, the code and the causes): a door never builds `{ error: refusal.message }`.
 // A library entry has no map to judge, so its own contradictions are `entryDeclarationRefusal` (the same code and causes), asked by each library save.
 export {
-  typeSchemasRefusal, typeSchemasRefusalBody, entryDeclarationRefusal, withoutBrokenLibraryRefs, readPeerMeta, readStoredMeta, withTypeSchemas, derivedFromStored,
+  typeSchemasRefusal, typeSchemasRefusalBody, entryDeclarationRefusal, withoutBrokenLibraryRefs, readPeerMeta, withoutContradictoryDeclarations, readStoredMeta, withTypeSchemas, derivedFromStored,
   type TypeSchemasRefusalCauses,
 } from '@ythril-network/schema/internal';
 
