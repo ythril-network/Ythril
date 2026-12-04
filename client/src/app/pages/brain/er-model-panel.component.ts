@@ -35,8 +35,9 @@
  * opens this panel on. The Overview's own doc comment was corrected in the same change rather than left
  * saying the tab adds no fetch of its own.
  */
-import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, input, output, signal,
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, input, output, signal,
   viewChild } from '@angular/core';
+import type { Subscription } from 'rxjs';
 import { RouterLink } from '@angular/router';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { SkeletonLinesComponent } from '../../shared/skeleton-lines.component';
@@ -323,14 +324,19 @@ export class ErModelPanelComponent {
 
   constructor() {
     effect(() => { const id = this.spaceId(); if (id) this.fetch(id); });
+    inject(DestroyRef).onDestroy(() => this.read?.unsubscribe());
   }
 
   reload(): void { const id = this.spaceId(); if (id) this.fetch(id); }
 
+  /** The read in flight. One at a time: the space changing or Reload reading again cancels it, so an earlier answer cannot land after a later one. */
+  private read: Subscription | null = null;
+
   private fetch(spaceId: string): void {
     this.loading.set(true);
     this.error.set('');
-    this.api.getErModel(spaceId).subscribe({
+    this.read?.unsubscribe();
+    this.read = this.api.getErModel(spaceId).subscribe({
       next: res => {
         this.model.set(res);
         this.loading.set(false);
