@@ -25,7 +25,7 @@ import { FORCE_LAYOUT_DEFAULTS } from '../diagram-layout/force-layout-3d';
 const DIM = 3;
 const Y = 1;
 const Z = 2;
-/** A full run's ticks (the mockup's 300). */
+/** A full run's ticks: the force layout's default, as the mockup ran it. */
 export const FULL_LAYOUT_TICKS = FORCE_LAYOUT_DEFAULTS.ticks;
 /** A local placement's ticks and starting heat: enough for a new record to settle beside its neighbours, too cool to fling it. */
 export const LOCAL_TICKS = 40;

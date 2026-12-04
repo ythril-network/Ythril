@@ -36,16 +36,24 @@ const GROW = 2;
 
 /** The heat at which a run is over; a run of `ticks` ticks falls from its start alpha to this. */
 export const ALPHA_MIN = 0.002;
-/** d3-force's defaults, as the mockup used them. */
+/** d3-force's defaults, as the mockup used them: the seed, the ticks of a run, the many-body charge, the link length, the Barnes-Hut theta,
+ * the centre pull and the share of its velocity a record keeps per tick. */
+const DEFAULT_SEED = 7;
+const DEFAULT_TICKS = 300;
+const DEFAULT_CHARGE = -30;
+const DEFAULT_LINK_DISTANCE = 30;
+const DEFAULT_THETA = 0.9;
+const DEFAULT_GRAVITY = 0.02;
+const VELOCITY_KEEP = 0.6;
 export const FORCE_LAYOUT_DEFAULTS = Object.freeze({
-  seed: 7,
-  ticks: 300,
+  seed: DEFAULT_SEED,
+  ticks: DEFAULT_TICKS,
   alpha: 1,
-  charge: -30,
-  linkDistance: 30,
-  theta: 0.9,
-  gravity: 0.02,
-  velocityKeep: 0.6,
+  charge: DEFAULT_CHARGE,
+  linkDistance: DEFAULT_LINK_DISTANCE,
+  theta: DEFAULT_THETA,
+  gravity: DEFAULT_GRAVITY,
+  velocityKeep: VELOCITY_KEEP,
 });
 /** Squared distances below this count as this (d3's distanceMin2), so two near records do not fling each other apart. */
 const MIN_DISTANCE2 = 1;
