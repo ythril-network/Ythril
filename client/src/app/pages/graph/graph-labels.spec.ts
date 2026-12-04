@@ -1,6 +1,7 @@
 /**
  * Which dots carry a name label (Q-1075, row B2 of the f48 decomposition): a label for every dot drawn at 14 px or more, for the dot under the
- * pointer, for search matches and for the pick, at most 45, and none at first on the y-flows export laid out and fitted as the tab opens it.
+ * pointer, for search matches and for the pick, at most 45, and at first on the y-flows export laid out and fitted as the tab opens it only the few
+ * biggest hubs (the fit of the 97th percentile frames the cloud a little tighter than the fit of every point, which named none).
  */
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CAMERA, fitCamera } from '../../core/graph-cloud/camera';
@@ -17,6 +18,8 @@ const WIDTH = 1400, HEIGHT = 1000;
 const B2_MIN_PX = 14;
 /** The cap of row B2. */
 const B2_CAP = 45;
+/** The most records the first picture of y-flows names: with the percentile fit the two biggest hubs reach 14 px, where the fit of every point named none. */
+const FIRST_PICTURE_HUBS = 4;
 /** Dots far enough apart that no two labels collide: a column every this many pixels, a row every that many. */
 const COLUMN = 120, ROW = 30, LEFT = 20, TOP = 20, COLUMNS = 10;
 
@@ -95,8 +98,12 @@ describe('the first picture of y-flows', () => {
       projected, alpha: new Float32Array(cloud.ids.length).fill(BASE_DOT_ALPHA), names: cloud.names, degree: cloud.degree,
       width: WIDTH, height: HEIGHT, hover: -1, picked: -1, matches: [], members: null,
     };
-    expect(labelled(s)).toEqual([]);
-    // the control: the same picture hovered names that record, so the empty answer is the rule's and not a picture with nothing on it
-    expect(labelled({ ...s, hover: 0 })).toEqual([0]);
+    // the fit frames the 97th percentile (Q-1075, mockup C), a little tighter than every point: the few biggest hubs reach the rule's 14 px, no other dot
+    const first = labelled(s);
+    expect(first.length, 'the first picture names only the biggest hubs').toBeLessThanOrEqual(FIRST_PICTURE_HUBS);
+    for (const i of first) expect(projected[i * PROJECTED + 3] * 2, `record ${i} is named by the 14 px rule`).toBeGreaterThanOrEqual(B2_MIN_PX);
+    // the control: a record that is not named at first is named once hovered, so the answer above is the rule's and not a picture with nothing on it
+    const unnamed = cloud.ids.findIndex((_, i) => !first.includes(i));
+    expect(labelled({ ...s, hover: unnamed })).toContain(unnamed);
   });
 });

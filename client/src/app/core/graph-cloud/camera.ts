@@ -10,9 +10,9 @@
  *   one turn, so orbiting for ever neither stops nor loses precision.
  * - A zoom that passes through the target or out of the cloud: the distance stays within {@link MIN_DISTANCE} and {@link MAX_DISTANCE}, and a
  *   factor that is not a positive number leaves it as it was.
- * - A fit that cuts records off, or answers NaN. `fitCamera` frames the smallest sphere round the set's centre that holds every one of its points,
- *   with {@link FIT_MARGIN} to spare, through the narrower of the two view angles; one point is framed with {@link MIN_FIT_RADIUS} round it, and
- *   an empty set leaves the camera where it was.
+ * - A fit that cuts records off, answers NaN, or is shrunk by a few outliers. `fitCamera` frames the smallest sphere round the set's centre that
+ *   holds {@link FIT_SHARE} of its points (every point of a set of 33 or fewer), with {@link FIT_MARGIN} to spare, through the narrower of the
+ *   two view angles; one point is framed with {@link MIN_FIT_RADIUS} round it, and an empty set leaves the camera where it was.
  * - Motion for a person who asked for none: under reduced motion a flight lands at once.
  */
 import { AXIS_X as X, AXIS_Y as Y, AXIS_Z as Z, DIM } from '../diagram-layout/placement-3d';
@@ -43,6 +43,8 @@ const NEAR_SHARE = 1 / 500;
 const FAR_MULTIPLE = 20;
 /** Room left round a fitted set, as a factor on the distance that frames it exactly. */
 export const FIT_MARGIN = 1.02;
+/** The share of a fitted set that is framed, nearest first (mockup C: the 97th percentile): a few far outliers do not shrink the rest. */
+export const FIT_SHARE = 0.97;
 /** The smallest radius a fit frames: one record with a neighbour or two is framed with some cloud round it. */
 export const MIN_FIT_RADIUS = 170;
 /** How long a flight between two views takes, ms. */
@@ -137,23 +139,32 @@ function lookAt(eye: Vec3, cam: OrbitCamera): Float32Array {
 /** The column-major view-projection matrix the renderer draws with, for a view `width` by `height`. */
 export function viewProjection(cam: OrbitCamera, width: number, height: number): Float32Array {
   const aspect = width > 0 && height > 0 ? width / height : 1;
-  const near = Math.max(1, cam.distance * NEAR_SHARE);
-  return multiply(perspective(cam.fov, aspect, near, cam.distance * FAR_MULTIPLE), lookAt(eyeOf(cam), cam));
+  return multiply(perspective(cam.fov, aspect, nearPlane(cam), cam.distance * FAR_MULTIPLE), lookAt(eyeOf(cam), cam));
 }
 
-/** The centre of the points at `indices` (all when null) and the distance from it to the farthest of them; null for no point. */
-export function boundingSphere(positions: Float32Array, indices: ArrayLike<number> | null): { centre: Vec3; radius: number } | null {
+/** How far in front of the eye the view starts: a point nearer than this is clipped away, drawn nowhere, so it cannot be picked either. */
+export function nearPlane(cam: OrbitCamera): number {
+  return Math.max(1, cam.distance * NEAR_SHARE);
+}
+
+/**
+ * The centre of the points at `indices` (all when null) and the distance from it to the farthest of them; null for no point. With a `share` under
+ * one the radius is the distance that holds that share of the points (nearest rank: of 100 points a share of 0.97 leaves out the farthest 3, and
+ * a set of 33 or fewer leaves out none), so a few outliers do not set it.
+ */
+export function boundingSphere(positions: Float32Array, indices: ArrayLike<number> | null, share = 1): { centre: Vec3; radius: number } | null {
   const n = indices ? indices.length : Math.floor(positions.length / DIM);
   if (n === 0) return null;
   const at = (k: number): number => (indices ? indices[k] : k) * DIM;
   let cx = 0, cy = 0, cz = 0;
   for (let k = 0; k < n; k++) { const i = at(k); cx += positions[i + X]; cy += positions[i + Y]; cz += positions[i + Z]; }
   cx /= n; cy /= n; cz /= n;
-  let r = 0;
+  const distances = new Float64Array(n);
   for (let k = 0; k < n; k++) {
     const i = at(k);
-    r = Math.max(r, Math.hypot(positions[i + X] - cx, positions[i + Y] - cy, positions[i + Z] - cz));
+    distances[k] = Math.hypot(positions[i + X] - cx, positions[i + Y] - cy, positions[i + Z] - cz);
   }
+  const r = share >= 1 ? distances.reduce((far, d) => Math.max(far, d), 0) : distances.sort()[Math.max(0, Math.ceil(share * n) - 1)];
   if (![cx, cy, cz, r].every(Number.isFinite)) return null;
   return { centre: [cx, cy, cz], radius: r };
 }
@@ -163,7 +174,7 @@ export function boundingSphere(positions: Float32Array, indices: ArrayLike<numbe
  * the distance at which their bounding sphere fits the narrower view angle with {@link FIT_MARGIN} to spare. No point: the camera as it was.
  */
 export function fitCamera(cam: OrbitCamera, positions: Float32Array, indices: ArrayLike<number> | null, width: number, height: number): OrbitCamera {
-  const sphere = boundingSphere(positions, indices);
+  const sphere = boundingSphere(positions, indices, FIT_SHARE);
   if (!sphere) return cam;
   const aspect = width > 0 && height > 0 ? width / height : 1;
   const angle = aspect < 1 ? 2 * Math.atan(Math.tan(cam.fov * HALF) * aspect) : cam.fov;
