@@ -1,0 +1,133 @@
+/**
+ * What a selection does to the Data model tab's 3D scene (D-96, row C4), as the green-lit mockup does it: a selected type or line brings its
+ * neighbourhood forward onto the focus plane the layout engine computes (`focusPlane`), the lines among the plane's boxes run as the engine's router
+ * routes them (`routeFocusPlane`), the second ring and the rest go back, and lines and boxes outside the selection fade.
+ *
+ * ## What it answers
+ *
+ * `focusOf`: for a selection, where every box goes, the camera that faces it at the plane's zoom, the boxes it brings forward, and each routed
+ * line as points in the volume (each end run on to its box's centre line, so the drawing can cut it where the box is drawn). `drawRoute`: those
+ * points as the camera sees them, cut at the two drawn boxes.
+ *
+ * ## What it prevents
+ *
+ * A selection that draws its own plane: the scene, the phone view and the specs all read the one engine, so the plane drawn is the plane the
+ * engine's specs prove.
+ */
+import { focusPlane, rotateToScene, routeFocusPlane, type FocusPlan, type PlaneBox, type RoutePoint, type Vec3 } from '../../../core/diagram-layout';
+import { BOX_W, LOOK } from './look-defaults';
+import type { SceneModel } from './er-scene-model';
+import { NOT_FLOWN, cloudOf, screenOf, shareInDepth, type Camera, type DrawnBox, type Viewport } from './scene-geometry';
+
+/** A selection: a box, or a line between two boxes. */
+export type Selection = { readonly kind: 'type'; readonly id: string } | { readonly kind: 'pair'; readonly key: string; readonly a: string; readonly b: string };
+
+/** A routed line: its two ends' boxes, the first point at `a`, and its points in the volume. */
+export interface Route { readonly a: string; readonly b: string; readonly pts: readonly Vec3[] }
+
+export interface Focus {
+  readonly plan: FocusPlan;
+  /** The camera that faces the selection at the plane's zoom, not panned or flown. */
+  readonly camera: Camera;
+  /** The selected boxes, and those with their neighbours. */
+  readonly core: ReadonlySet<string>;
+  readonly near: ReadonlySet<string>;
+  readonly routes: ReadonlyMap<string, Route>;
+}
+
+const HALF = 0.5;
+/** The depth axis of a point. */
+const Z = 2;
+
+/** The pairs of the scene that are drawn as lines between two boxes (a type joined to itself is a ring, not a line). */
+export const linePairs = (scene: SceneModel): (readonly [string, string])[] => scene.pairs.filter((p) => !p.self).map((p) => [p.a, p.b] as const);
+
+/** The focus of a selection, from every box's home. */
+export function focusOf(scene: SceneModel, home: ReadonlyMap<string, Vec3>, selection: Selection, view: Viewport): Focus {
+  const cloud = cloudOf(scene), pairs = linePairs(scene);
+  const plan = focusPlane({
+    homes: home, heights: new Map(cloud.map((n) => [n.id, n.height])), pairs, view, cardWidth: BOX_W,
+    selection: selection.kind === 'type' ? { kind: 'type', name: selection.id } : { kind: 'pair', a: selection.a, b: selection.b },
+    look: { depth: LOOK.depth, textFloor: LOOK.textFloor, perspective: LOOK.perspective },
+  });
+  const core = new Set(selection.kind === 'type' ? [selection.id] : [selection.a, selection.b]);
+  return {
+    plan, core, near: new Set([...core, ...plan.neighbours]), routes: routesOf(scene, plan, pairs),
+    camera: { turn: plan.camera.turn, tilt: plan.camera.tilt, zoom: plan.zoom, px: 0, py: 0, ...NOT_FLOWN },
+  };
+}
+
+/** How far a point on the plane stands outside a plane box (0 on or inside it). */
+const offBox = (p: RoutePoint, b: PlaneBox): number =>
+  Math.hypot(Math.max(0, Math.abs(p.x - b.x) - b.w * HALF), Math.max(0, Math.abs(p.y - b.y) - b.h * HALF));
+
+/** Each routed line of a plan as points in the volume, its first point at the pair's `a`; each end run on to its box's centre line. */
+function routesOf(scene: SceneModel, plan: FocusPlan, pairs: readonly (readonly [string, string])[]): Map<string, Route> {
+  const routed = routeFocusPlane(plan, pairs), { origin, z } = plan.plane;
+  const boxes = new Map<string, PlaneBox>((plan.plane.selected ? [plan.plane.selected, ...plan.plane.boxes] : plan.plane.boxes).map((b) => [b.name, b]));
+  const toScene = (x: number, y: number): Vec3 => rotateToScene([origin[0] + x, origin[1] + y, z], plan.camera.turn, plan.camera.tilt);
+  // a port on a left or right face is met by a level piece: the end runs on to the box's centre column; a top or bottom port to its centre row
+  const runOn = (end: RoutePoint, next: RoutePoint, box: PlaneBox): [number, number] => (end.y === next.y ? [box.x, end.y] : [end.x, box.y]);
+  const out = new Map<string, Route>();
+  for (const join of routed.edges) {
+    const P = routed.paths.get(join.key), pair = scene.pairs.find((p) => p.key === join.key);
+    if (!P || P.length < 2 || !boxes.has(join.a) || !boxes.has(join.b) || !pair) continue;
+    // which end a path starts at is read from where its first point stands, not assumed: the box whose face it is nearer
+    const n = P.length, first = offBox(P[0]!, boxes.get(join.a)!) <= offBox(P[0]!, boxes.get(join.b)!) ? join.a : join.b, last = first === join.a ? join.b : join.a;
+    const flat: [number, number][] = [runOn(P[0]!, P[1]!, boxes.get(first)!), ...P.slice(1, -1).map((p) => [p.x, p.y] as [number, number]), runOn(P[n - 1]!, P[n - 2]!, boxes.get(last)!)];
+    const pts = flat.map(([x, y]) => toScene(x, y));
+    out.set(join.key, pair.a === first ? { a: first, b: last, pts } : { a: last, b: first, pts: pts.reverse() });
+  }
+  return out;
+}
+
+/** A routed line as drawn: its points on the screen and in the volume, cut where it leaves its two drawn boxes; null when it never leaves them. */
+export interface DrawnRoute { readonly screen: readonly [number, number][]; readonly pts: readonly Vec3[]; readonly z: readonly number[] }
+
+/** The share of the way from `p` (inside the box's drawn rectangle) toward `q` where the segment leaves it: 0 when `p` is outside, null when `q` is inside too. */
+function leaves(p: { x: number; y: number }, q: { x: number; y: number }, box: DrawnBox): number | null {
+  const x0 = box.sx - box.w * HALF, x1 = box.sx + box.w * HALF, y0 = box.sy - box.h * HALF, y1 = box.sy + box.h * HALF;
+  const inside = (x: number, y: number): boolean => x >= x0 && x <= x1 && y >= y0 && y <= y1;
+  if (!inside(p.x, p.y)) return 0;
+  if (inside(q.x, q.y)) return null;
+  const dx = q.x - p.x, dy = q.y - p.y;
+  const tx = dx > 0 ? (x1 - p.x) / dx : dx < 0 ? (x0 - p.x) / dx : Infinity, ty = dy > 0 ? (y1 - p.y) / dy : dy < 0 ? (y0 - p.y) / dy : Infinity;
+  return Math.min(tx, ty);
+}
+
+/**
+ * Where a polyline leaves a box, walking from point `from` in steps of `dir`: the index of the last point inside and the share of the way to the
+ * next point; null when every point is inside.
+ */
+function exitOf(S: readonly { x: number; y: number }[], from: number, dir: number, box: DrawnBox): { i: number; t: number } | null {
+  for (let i = from; i + dir >= 0 && i + dir < S.length; i += dir) {
+    const t = leaves(S[i]!, S[i + dir]!, box);
+    if (t !== null) return { i, t };
+  }
+  return null;
+}
+
+export function drawRoute(route: Route, A: DrawnBox, B: DrawnBox, cam: Camera, view: Viewport): DrawnRoute | null {
+  const P = route.pts, n = P.length, S = P.map((p) => screenOf(p, cam, view));
+  const s = exitOf(S, 0, 1, A), e = exitOf(S, n - 1, -1, B);
+  // the two cuts must leave a piece between them: the start's cut before the end's on the polyline
+  if (!s || !e || s.i >= e.i || (e.i - s.i === 1 && s.t + e.t >= 1)) return null;
+  const cut = (i: number, j: number, t: number): Vec3 => {
+    const k = shareInDepth(t, S[i]!.z, S[j]!.z), a = P[i]!, b = P[j]!;
+    return [0, 1, Z].map((c) => a[c]! + (b[c]! - a[c]!) * k) as Vec3;
+  };
+  const pts = [cut(s.i, s.i + 1, s.t), ...P.slice(s.i + 1, e.i), cut(e.i, e.i - 1, e.t)];
+  const D = pts.map((p) => screenOf(p, cam, view));
+  return { pts, screen: D.map((d) => [d.x, d.y] as [number, number]), z: D.map((d) => d.z) };
+}
+
+/** Where a routed line's count stands: the middle of its longest drawn piece, on the screen and in the volume. */
+export function routeMiddle(r: DrawnRoute): { x: number; y: number; p: Vec3; z: number } {
+  let best = -1, at = 0;
+  for (let i = 0; i + 1 < r.screen.length; i++) {
+    const d = Math.hypot(r.screen[i + 1]![0] - r.screen[i]![0], r.screen[i + 1]![1] - r.screen[i]![1]);
+    if (d > best) { best = d; at = i; }
+  }
+  const a = r.pts[at]!, b = r.pts[at + 1]!, p: Vec3 = [(a[0] + b[0]) * HALF, (a[1] + b[1]) * HALF, (a[2] + b[2]) * HALF];
+  return { x: (r.screen[at]![0] + r.screen[at + 1]![0]) * HALF, y: (r.screen[at]![1] + r.screen[at + 1]![1]) * HALF, p, z: (r.z[at]! + r.z[at + 1]!) * HALF };
+}
