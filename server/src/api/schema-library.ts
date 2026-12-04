@@ -42,8 +42,7 @@ import { getSchemaLibrary, saveSchemaLibrary, getConfig, getSchemaCatalogs, save
 import { isSsrfSafeUrl, ssrfSafeFetch } from '../util/ssrf.js';
 import { z } from 'zod';
 import {
-  InlineTypeSchemaZ, LIBRARY_SCHEMA_KEYS, libraryDeletePathProblem, parseInlineDefinition, withTypeSchemas, typeSchemasRefusal,
-  typeSchemasRefusalBody,
+  InlineTypeSchemaZ, LIBRARY_SCHEMA_KEYS, libraryDeletePathProblem, parseInlineDefinition, withTypeSchemas, typeSchemasRefusal, typeSchemasRefusalBody,
   type ParsedLibraryEntry,
 } from '../spaces/body-schemas.js';
 import { reservedEdgeNames } from '../spaces/reserved-edge-names.js';
