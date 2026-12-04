@@ -85,11 +85,15 @@ import type { TokenRecord } from '../../core/api.types';
     /* The address of the last use, under its date (Q-125): small and muted, a detail of the date rather than a column. */
     .last-used-ip { display: block; font-size: 11px; color: var(--text-muted); font-family: var(--font-mono); }
 
-    /* The row opens the token editor (Q-120), so it reads as clickable: a pointer, a hover tint, and a focus ring a
-       keyboard user can see. The ring sits inside the row, so the table wrapper's overflow cannot clip it. */
+    /* The row opens the token editor (Q-120), so it reads as clickable: a pointer and a hover tint. */
     .token-row { cursor: pointer; }
     .token-row:hover > td { background: var(--bg-hover); }
-    .token-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    /* The keyboard's way into the editor: the token's name, a button that looks like the text it replaced, with a focus ring
+       a keyboard user can see (the page has no shared link-like button to reuse). */
+    .token-name-btn { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer;
+                      text-align: left; }
+    .token-name-btn:hover { text-decoration: underline; }
+    .token-name-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
   `],
   template: `
     <div class="table-wrapper" hscrollTop>
@@ -128,16 +132,16 @@ import type { TokenRecord } from '../../core/api.types';
         </thead>
         <tbody>
           @for (t of rows(); track t.id) {
-            <!-- The row is the one way into the token editor (Q-120): a click anywhere on it, or Enter or Space on it once
-                 focused. Space is held from scrolling the page. Rotate and revoke below stop their click and their keys,
-                 so pressing one runs only that action. -->
-            <tr class="token-row" tabindex="0" role="button"
-                [attr.aria-label]="'tokens.action.openEditorOf' | transloco: { name: t.name }"
-                (click)="open.emit(t)" (keydown.enter)="open.emit(t)"
-                (keydown.space)="$event.preventDefault(); open.emit(t)">
+            <!-- The row is the way into the token editor (Q-120). The keyboard's way in is the button in the name cell: Tab, Enter
+                 and Space come from a real button. The row carries no role and no tab stop, so it stays a row of cells for a
+                 screen reader, and the rotate and revoke buttons are not inside a button. A click anywhere on the row is a
+                 pointer convenience; the name button and the two action buttons stop theirs, so one press runs one action. -->
+            <tr class="token-row" (click)="open.emit(t)">
               <td style="font-weight:500;">
                 <span class="token-status-dot" [class.dot-active]="!expired(t)" [class.dot-expired]="expired(t)"></span>
-                {{ t.name }}
+                <button type="button" class="token-name-btn"
+                        [attr.aria-label]="'tokens.action.openEditorOf' | transloco: { name: t.name }"
+                        (click)="$event.stopPropagation(); open.emit(t)">{{ t.name }}</button>
                 @if (t.id === selfTokenId()) { <span style="margin-left:6px;font-size:0.75rem;color:var(--text-muted);">{{ 'tokens.table.currentSession' | transloco }}</span> }
                 @if (t.peerInstanceId) { <span class="badge badge-gray" style="margin-left:6px;" [attr.title]="'tokens.badge.peerTitle' | transloco">{{ 'tokens.badge.peer' | transloco }}</span> }
                 @if (t.approvedByTokenId) { <span class="badge badge-gray" style="margin-left:6px;" [attr.title]="t.approvedByTokenId">{{ 'tokens.badge.approvedBy' | transloco: { id: t.approvedByTokenId.slice(0, 8) } }}</span> }
