@@ -411,12 +411,6 @@ tokensRouter.post('/', authRateLimit, requireAdminOrSpaceAdminMfa, async (req, r
   // cap and the scope check, and a space administrator minted a write floor on every space (Q-593).
   const effective = rights ?? initialRightsOf(schemaLibrary ? { spaces: [], readOnly: true, schemaLibrary: true } : {});
 
-  const unknownSpaces = unknownSpacesRefusal(effective as TokenRights);
-  if (unknownSpaces) {
-    res.status(400).json({ error: unknownSpaces });
-    return;
-  }
-
   // A token may never mint above itself. Enforced HERE and not only in the UI: the grid is one API call away
   // from being bypassed, and the API is exactly where a token would be used to widen itself.
   {
@@ -502,6 +496,14 @@ tokensRouter.post('/', authRateLimit, requireAdminOrSpaceAdminMfa, async (req, r
       error: `Only an instance administrator can mint this token — ${scopeRefusals.join('; ')}.`,
       refusals: scopeRefusals,
     });
+    return;
+  }
+
+  // After the scope refusal, as on PATCH: asked first, the 400 naming an unknown id would tell a space administrator which
+  // space ids this instance carries outside its scope (the answer differed between a carried and an uncarried id).
+  const unknownSpaces = unknownSpacesRefusal(effective as TokenRights);
+  if (unknownSpaces) {
+    res.status(400).json({ error: unknownSpaces });
     return;
   }
 
