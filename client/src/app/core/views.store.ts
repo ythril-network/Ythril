@@ -1,6 +1,7 @@
 import { DestroyRef, Injectable, Injector, computed, inject, signal, type Signal } from '@angular/core';
 import { Observable, map, tap } from 'rxjs';
 import { LatestWins } from './latest-wins';
+import { GraphCloudLayouts } from './graph-cloud-layouts.service';
 import { ViewsApi, type PersonalView, type ViewCreateBody } from './views-api.service';
 
 /**
@@ -39,7 +40,11 @@ export class ViewsStore {
   /** Read `GET /api/views`; the answer replaces the list. A newer call supersedes an older one still in flight. */
   load(): void {
     this.slot.run(this.api.list(), {
-      next: ({ views }) => { this.views.set(views); this.loadFailed.set(false); this.loaded.set(true); },
+      next: ({ views }) => {
+        const kept = new Set(views.map((v) => v.id));
+        for (const gone of this.views()) if (!kept.has(gone.id)) this.layouts().lost(gone.id);
+        this.views.set(views); this.loadFailed.set(false); this.loaded.set(true);
+      },
       error: () => { this.loadFailed.set(true); this.loaded.set(true); },
     });
   }
@@ -58,13 +63,22 @@ export class ViewsStore {
   rename(id: string, name: string): Observable<PersonalView> {
     return this.api.rename(id, name).pipe(
       map(({ view }) => view),
-      tap(view => this.views.update(list => list.map(v => v.id === id ? view : v))),
+      tap(view => {
+        this.views.update(list => list.map(v => v.id === id ? view : v));
+        if (view.id !== id) this.layouts().lost(id);
+      }),
     );
   }
 
   remove(id: string): Observable<unknown> {
-    return this.api.remove(id).pipe(tap(() => this.views.update(list => list.filter(v => v.id !== id))));
+    return this.api.remove(id).pipe(tap(() => {
+      this.views.update(list => list.filter(v => v.id !== id));
+      this.layouts().lost(id);
+    }));
   }
+
+  /** A view that is deleted, renamed away or no longer listed loses the Graph tab's stored layout under its old id. Reached when a view is lost, not when the store is made. */
+  private layouts(): GraphCloudLayouts { return this.injector.get(GraphCloudLayouts); }
 }
 
 /**

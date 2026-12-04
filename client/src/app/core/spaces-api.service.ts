@@ -1,7 +1,8 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable, Injector, inject } from '@angular/core';
 import type { ReembedResult, ReindexStatus } from './embed-ops.types';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Observable, catchError, map, of, throwError } from 'rxjs';
+import { Observable, catchError, map, of, tap, throwError } from 'rxjs';
+import { GraphCloudLayouts } from './graph-cloud-layouts.service';
 import { spaceActOutcome, type SpaceActOutcome } from './space-act-outcome';
 import type { ConversionStep } from './conversion.types';
 import type {
@@ -65,9 +66,13 @@ export interface ValidateSchemaResult {
 @Injectable({ providedIn: 'root' })
 export class SpacesApi {
   private http = inject(HttpClient);
+  private readonly injector = inject(Injector);
 
+  /** Every answer is also what the Graph tab's stored layouts are kept against: a space that left the list loses its layout (`GraphCloudLayouts.spacesRead`). */
   listSpaces(): Observable<SpacesResponse> {
-    return this.http.get<SpacesResponse>('/api/spaces');
+    return this.http.get<SpacesResponse>('/api/spaces').pipe(tap((answer) => {
+      if (Array.isArray(answer?.spaces)) this.injector.get(GraphCloudLayouts).spacesRead(answer.spaces.map((s) => s.id));
+    }));
   }
 
   createSpace(body: { label: string; id?: string; maxGiB?: number; meta?: Partial<SpaceMeta> }): Observable<{ space: Space }> {
