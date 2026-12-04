@@ -173,7 +173,19 @@ describe('the RDF switch is held to its refusals on every path', { skip }, () =>
       // The space is in a network, where a schema edit is a vote: the declaration is taken out of its own definitions as a passed round would.
       const own = space('layer-off-relations');
       delete own.ownMeta.typeSchemas.entity.Cat.subTypeOf;
-      (await import('../../server/dist/spaces/effective-meta.js')).recomputeEffectiveMeta('layer-off-relations', true);
+      // Only the recount a pull starts may apply it: the store does not answer for the recompute below, which would otherwise apply the switch
+      // itself and leave the pull nothing to do.
+      const layerSwitch = await import('../../server/dist/spaces/rdf-layer-switch.js');
+      const counter = (await import('../../server/dist/spaces/rdf-switch-off.js')).fixedEdgesStored;
+      layerSwitch.useFixedEdgeCounter(() => { throw new Error('the store did not answer'); });
+      try {
+        (await import('../../server/dist/spaces/effective-meta.js')).recomputeEffectiveMeta('layer-off-relations', true);
+        await layerSwitch.edgeChecksSettled();
+      } finally {
+        layerSwitch.useFixedEdgeCounter(counter);
+      }
+      assert.equal(space('layer-off-relations').meta.rdf.enabled, true, 'a recompute applied the switch before the pull ran');
+      assert.equal(offered('layer-off-relations').length, 1, 'the offer left before the pull ran');
       await take('layer-off-relations', false);
       assert.equal(space('layer-off-relations').meta.rdf.enabled, false);
       assert.equal(offered('layer-off-relations').length, 0);

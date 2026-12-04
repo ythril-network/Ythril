@@ -35,9 +35,11 @@ const PLAIN = 'typeplain';
 const PER_TYPE = 120;
 const LIMIT = 50;
 
-const ZOO_TYPES = { entity: { Animal: {}, Cat: { subTypeOf: ['Animal'] }, Dog: { subTypeOf: ['Animal'] }, Felis: { equivalentTo: ['Cat'] }, Rock: {} } };
+const kg = { type: 'number', carries: { kind: 'quantity', unit: 'kg' } };
+const g = { type: 'number', carries: { kind: 'quantity', unit: 'g' } };
+const ZOO_TYPES = { entity: { Animal: { propertySchemas: { weight: kg } }, Cat: { subTypeOf: ['Animal'] }, Dog: { subTypeOf: ['Animal'] }, Felis: { equivalentTo: ['Cat'] }, Rock: {} } };
 const ZOO_META = rdfMeta(ZOO, { typeSchemas: ZOO_TYPES, whenDuePasses: 'nothing' });
-const PLAIN_META = { suppressEmbeddings: true, validationMode: 'warn', typeSchemas: { entity: { Animal: {}, Cat: {} } } };
+const PLAIN_META = { suppressEmbeddings: true, validationMode: 'warn', typeSchemas: { entity: { Animal: { propertySchemas: { weight: kg } }, Cat: { propertySchemas: { weight: g } } } } };
 
 let seq = 0;
 const AUTHOR = { instanceId: 'type-reading-test', instanceLabel: 'type reading' };
@@ -155,6 +157,19 @@ describe('a type filter reads its subtypes and equivalents, per member, in one i
       `the view answered ${typesOf(a)}: ${PLAIN}'s Cat is no Animal there, and ${ZOO}'s are`);
   });
 
+  it('SB4: a sort by a quantity through a view is judged over what each member reads `type` as: a subtype\'s unit counts', async () => {
+    const sorted = { collection: 'entities', sort: 'properties.weight', dir: 'asc' };
+    // ZOO reads Animal as Animal, Cat, Dog and Felis (all kg here); PLAIN's own Cat marks grams, and its Animal alone is asked of it.
+    const view = await doors.rest({ ...sorted, space: '@zoo', type: 'Animal' });
+    const viaMcp = await doors.mcp({ ...sorted, space: '@zoo', type: 'Animal' });
+    assert.equal(view.status, 400, `POST /api/filter let a view sort by weight over members whose subtypes mark kg and g: ${fmt(view)}`);
+    assert.match(view.text, /weight is a quantity in[\s\S]*g \(Cat\)/, view.text);
+    assert.ok(viaMcp.isError, `MCP let the view sort by weight: ${fmt(viaMcp)}`);
+    assert.match(viaMcp.text, /weight is a quantity in[\s\S]*g \(Cat\)/, viaMcp.text);
+    const alone = await doors.rest({ ...sorted, space: PLAIN, type: 'Animal' });
+    assert.doesNotMatch(alone.text, /so its values do not order together/,`PLAIN alone reads Animal as itself, in kg: ${fmt(alone)}`);
+  });
+
   it('`deriveStatus` through a view reads each member\'s due-date policy', async () => {
     const a = await bothDoors({ space: '@zoo', collection: 'chrono', deriveStatus: true, filter: { status: 'overdue' } });
     assert.deepEqual(ids(a), [`${PLAIN}-goal`], `overdue through the view answered ${ids(a)}: ${ZOO} says a passed date means nothing`);
@@ -187,8 +202,9 @@ describe('a type filter reads its subtypes and equivalents, per member, in one i
       assert.equal(r.status, 200, fmt(r));
       const hierarchy = r.body?.typeHierarchy;
       assert.ok(hierarchy, `GET /api/spaces/${ZOO}/meta has no typeHierarchy: ${fmt(r)}`);
-      assert.deepEqual(hierarchy.entity?.Animal, { ancestors: [], subtypes: ['Cat', 'Dog', 'Felis'], equivalents: [] });
-      assert.deepEqual(hierarchy.entity?.Cat, { ancestors: ['Animal'], subtypes: [], equivalents: ['Felis'] });
+      // The direct links only: Felis is Animal's subtype through Cat, which the walk of `children` and `equivalents` derives.
+      assert.deepEqual(hierarchy.entity?.Animal, { parents: [], children: ['Cat', 'Dog'], equivalents: [] });
+      assert.deepEqual(hierarchy.entity?.Cat, { parents: ['Animal'], children: [], equivalents: ['Felis'] });
       assert.equal(hierarchy.entity?.Rock, undefined, 'a type with no relation is not listed');
       const mcpBody = m.structured ?? JSON.parse(m.text);
       assert.deepEqual(mcpBody.typeHierarchy, hierarchy, 'space_meta answers another typeHierarchy than the REST door');

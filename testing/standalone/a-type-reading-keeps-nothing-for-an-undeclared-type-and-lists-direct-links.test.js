@@ -1,0 +1,55 @@
+/**
+ * What a type reads as in a space keeps nothing for a type the space never declared, and the hierarchy a meta answers lists the direct links only
+ * (Q-771; sweeps A and B: SA3, SB5).
+ *
+ * ## What it prevents
+ *
+ * - **SA3.** A `filter` names any `type` the caller sends. The reading asked the closure, which memoised an answer per name, so a caller naming
+ *   a million made-up types grew the memo of the space's schema version without end. A type the space does not declare reads as itself without
+ *   the closure being asked.
+ * - **SB5.** `typeHierarchy` listed each type's every ancestor and every subtype: N^2 names for a chain of N, on every `space_meta` answer. It lists
+ *   each type's direct `parents`, direct `children` and `equivalents`; the full closure is derived by walking them.
+ *
+ * ## What holds
+ *
+ * - `typeReadingOf(...)(undeclared)` is `[undeclared]` and adds no memo entry; a declared type reads as its closure.
+ * - `hierarchyOf` of a four-type chain lists each type's neighbours only, keyed per kind, a type with no link not listed.
+ *
+ * Run: node --test testing/standalone/a-type-reading-keeps-nothing-for-an-undeclared-type-and-lists-direct-links.test.js   (after the schema and server builds)
+ */
+import { describe, it, before } from 'node:test';
+import assert from 'node:assert/strict';
+
+let reading, validation;
+before(async () => {
+  process.env['DATA_ROOT'] ??= 'E:/TMP/Ythril/data/typereading-unused';
+  validation = await import('../../server/dist/spaces/schema-validation.js');
+  reading = await import('../../server/dist/spaces/type-closure-memo.js');
+});
+
+const effective = () => validation.resolveMetaRefs({
+  rdf: { enabled: true },
+  typeSchemas: { entity: { A: {}, B: { subTypeOf: ['A'] }, C: { subTypeOf: ['B'] }, D: { subTypeOf: ['C'] }, X: { equivalentTo: ['D'] }, Rock: {} } },
+});
+
+describe('a type reading keeps nothing for an undeclared type, and the hierarchy lists direct links', () => {
+  it('SA3: an undeclared type reads as itself and adds no memo entry; a declared one reads as its closure', () => {
+    const meta = effective();
+    const closure = validation.typeClosureOf(meta);
+    const read = reading.typeReadingOf(meta, 'entities', false);
+    const before = closure.memoSize();
+    for (let i = 0; i < 1000; i++) assert.deepEqual(read(`Nope${i}`), [`Nope${i}`]);
+    assert.equal(closure.memoSize(), before, `${closure.memoSize() - before} memo entries for types the space never declared`);
+    assert.deepEqual([...read('B')].sort(), ['B', 'C', 'D', 'X']);
+  });
+
+  it('SB5: the hierarchy lists direct parents, direct children and equivalents, never the closure', () => {
+    const hierarchy = reading.hierarchyOf(effective());
+    assert.deepEqual(hierarchy?.entity?.A, { parents: [], children: ['B'], equivalents: [] });
+    assert.deepEqual(hierarchy?.entity?.B, { parents: ['A'], children: ['C'], equivalents: [] });
+    assert.deepEqual(hierarchy?.entity?.C, { parents: ['B'], children: ['D'], equivalents: [] }, 'C lists B and D, not A');
+    assert.deepEqual(hierarchy?.entity?.D, { parents: ['C'], children: [], equivalents: ['X'] }, 'D lists C, not B and A');
+    assert.deepEqual(hierarchy?.entity?.X, { parents: [], children: [], equivalents: ['D'] });
+    assert.equal(hierarchy?.entity?.Rock, undefined, 'a type with no link is not listed');
+  });
+});

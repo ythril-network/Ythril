@@ -100,7 +100,19 @@ describe('a refused RDF switch from a peer is shown, and decided here', { skip }
 
   it('accepting it once the causes are cleared applies the switch, and the offer leaves both answers', async () => {
     delete space().ownMeta.typeSchemas.entity.Cat.subTypeOf;
-    effective.recomputeEffectiveMeta(SPACE, true);
+    // Only the accept may apply it here: the recount a recompute starts cannot answer (the store does not), and a recompute that applied the
+    // switch would leave the accept nothing to do, so the spec could not fail on the accept.
+    const layerSwitch = await import('../../server/dist/spaces/rdf-layer-switch.js');
+    const counter = (await import('../../server/dist/spaces/rdf-switch-off.js')).fixedEdgesStored;
+    layerSwitch.useFixedEdgeCounter(() => { throw new Error('the store did not answer'); });
+    try {
+      effective.recomputeEffectiveMeta(SPACE, true);
+      await layerSwitch.edgeChecksSettled();
+    } finally {
+      layerSwitch.useFixedEdgeCounter(counter);
+    }
+    assert.equal(space().meta.rdf.enabled, true, 'a recompute applied the switch before the accept ran');
+    assert.equal(switchOffers(await rest(ADMIN)).length, 1, 'the offer left before the accept ran');
     const out = await inst.doors['space-patch'](SPACE, { rdf: { enabled: false } });
     assert.equal(out.refused, false, `${out.status}: ${out.text}`);
     assert.equal(space().meta.rdf.enabled, false);
