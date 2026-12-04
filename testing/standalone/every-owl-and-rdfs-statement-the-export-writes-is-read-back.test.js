@@ -174,7 +174,22 @@ describe('what a foreign ontology states beyond the export', () => {
     assert.deepEqual(answer.typeSchemas.entity, { Human: { iri: A, description: 'Someone' }, Agent: { iri: B } });
   });
 
-  for (const [predicate, object] of [['rdfs:subClassOf', B], ['owl:equivalentClass', B], ['owl:disjointWith', B], ['rdfs:seeAlso', ex('page')]]) {
+  // Q-770 gave the three class relations a field: to a class this file declares (of the same kind), under the name the file gives it, they are taken
+  // (slice 1 review F6: a class with an address of its own is no derived name, and the relation to it was named and lost); to a class the file
+  // does not declare they are named, never guessed at.
+  for (const [predicate, field] of [['rdfs:subClassOf', 'subTypeOf'], ['owl:equivalentClass', 'equivalentTo'], ['owl:disjointWith', 'disjointWith']]) {
+    it(`${predicate} to a class the file declares is taken as ${field}; to one it does not declare it is named`, () => {
+      const taken = read([...base, Q(A, predicate, B)], { from: ['declared'] });
+      assert.deepEqual(taken.typeSchemas.entity.Person[field], ['Agent']);
+      assert.equal(named(taken, predicate).length, 0);
+      const outside = read([...base, Q(A, predicate, ex('Elsewhere'))], { from: ['declared'] });
+      assert.equal(outside.typeSchemas.entity.Person[field], undefined);
+      assert.equal(named(outside, predicate).length, 1);
+      assert.equal(named(outside, predicate)[0].why, 'no-field');
+    });
+  }
+
+  for (const [predicate, object] of [['rdfs:seeAlso', ex('page')]]) {
     it(`${predicate} of a taken class is named, never dropped (no field holds it)`, () => {
       const answer = read([...base, Q(A, predicate, object)], { from: ['declared'] });
       const entries = named(answer, predicate);

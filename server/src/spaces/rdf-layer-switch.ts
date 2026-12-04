@@ -13,11 +13,23 @@
  *
  * The answer is local state, kept in memory and not written anywhere: a restart reads "not counted" and counts again at the next layer.
  */
-import { storedFixedEdges } from './rdf-switch-off.js';
 import { log, peerText } from '../util/log.js';
+
+/** How many fixed edges a space stores under each fixed label. */
+type FixedEdgeCounter = (spaceId: string) => Promise<Record<string, number>>;
 
 const counted = new Map<string, boolean>();
 const running = new Set<Promise<void>>();
+let counter: FixedEdgeCounter | undefined;
+
+/**
+ * The count of the stored edges, given by the module that holds the store (`rdf-switch-off.ts`, which registers it as it loads): this module is
+ * read by the effective-meta recompute, which sits in the server's largest import cycle, and importing the store here would join the cycle
+ * with everything the store imports.
+ */
+export function useFixedEdgeCounter(count: FixedEdgeCounter): void {
+  counter = count;
+}
 
 /** Whether `spaceId` stored fixed edges when they were last counted, or `undefined` while they have not been. */
 export function fixedEdgesHeldOf(spaceId: string): boolean | undefined {
@@ -29,7 +41,7 @@ export function fixedEdgesHeldOf(spaceId: string): boolean | undefined {
  * is said once per space and leaves the answer as it was: the switch then stays refused as held, never applied on a guess.
  */
 export function refreshFixedEdges(spaceId: string, then: () => void): void {
-  const run: Promise<void> = storedFixedEdges(spaceId)
+  const run: Promise<void> = (counter === undefined ? Promise.reject(new Error('no counter of stored edges is registered')) : counter(spaceId))
     .then((edges) => { counted.set(spaceId, Object.values(edges).some(n => n > 0)); })
     .catch((err: unknown) => {
       log.warn(`could not count the sameAs and differentFrom edges of space '${peerText(spaceId)}', so a network's ask to switch its RDF off stays refused: ${peerText(err instanceof Error ? err.message : String(err))}`);
