@@ -24,8 +24,16 @@ import {
 } from './look-defaults';
 import type { SceneModel, SceneNode } from './er-scene-model';
 
-/** The camera: turn about the vertical axis and tilt, degrees; zoom; pan of the view centre, px. */
-export interface Camera { readonly turn: number; readonly tilt: number; readonly zoom: number; readonly px: number; readonly py: number }
+/**
+ * The camera: turn about the vertical axis and tilt, degrees; zoom; pan of the view centre, px; and the flight along the view's centre line (row
+ * C3): the scene shifted `fly` px along the view axis and `fx`, `fy` px sideways in view space.
+ */
+export interface Camera {
+  readonly turn: number; readonly tilt: number; readonly zoom: number; readonly px: number; readonly py: number;
+  readonly fly: number; readonly fx: number; readonly fy: number;
+}
+/** A camera that has not flown. */
+export const NOT_FLOWN = { fly: 0, fx: 0, fy: 0 } as const;
 export interface Viewport { readonly width: number; readonly height: number }
 
 /** The camera distance, px: a point at view depth z is drawn at scale `DIST / (DIST - z)`. */
@@ -143,8 +151,11 @@ const coverOf = (a: Rect, b: Rect): number => {
   return ox > 0 && oy > 0 ? ox * oy / Math.min(a.w * a.h, b.w * b.h) : 0;
 };
 
-/** The framing of a view: the zoom that fits every box with the margin (within the zoom bounds), the pan that centres them, and how much boxes cover each other. */
-function framing(boxes: readonly { p: Vec3; h: number }[], turn: number, tilt: number, view: Viewport): { cam: Camera; worst: number; sum: number } {
+/**
+ * The framing of a view: the zoom that fits every box with the margin (within the zoom bounds: the opening view's, or the camera's for Zoom to
+ * fit), the pan that centres them, and how much boxes cover each other.
+ */
+export function framing(boxes: readonly { p: Vec3; h: number }[], turn: number, tilt: number, view: Viewport, zoomMin = OPEN_ZOOM_MIN, zoomMax = OPEN_ZOOM_MAX): { cam: Camera; worst: number; sum: number } {
   const bounds = (zoom: number, mid: boolean): Rect[] => boxes.map((b) => rectOf(b.p, b.h, turn, tilt, zoom, mid));
   const extent = (R: Rect[]): [number, number, number, number] => [
     Math.min(...R.map((r) => r.x - r.w * HALF)), Math.max(...R.map((r) => r.x + r.w * HALF)), Math.min(...R.map((r) => r.y - r.h * HALF)), Math.max(...R.map((r) => r.y + r.h * HALF)),
@@ -153,7 +164,7 @@ function framing(boxes: readonly { p: Vec3; h: number }[], turn: number, tilt: n
   let zoom = 1;
   for (let i = 0; i < FIT_PASSES; i++) {
     const [x0, x1, y0, y1] = extent(bounds(zoom, false));
-    zoom = clamp(zoom * Math.min(room.w / Math.max(x1 - x0, 1), room.h / Math.max(y1 - y0, 1)), OPEN_ZOOM_MIN, OPEN_ZOOM_MAX);
+    zoom = clamp(zoom * Math.min(room.w / Math.max(x1 - x0, 1), room.h / Math.max(y1 - y0, 1)), zoomMin, zoomMax);
   }
   // the last pass can still overflow by the text floor's scale, which changes with the zoom: shrink until every box is inside
   let [x0, x1, y0, y1] = extent(bounds(zoom, false));
@@ -164,7 +175,7 @@ function framing(boxes: readonly { p: Vec3; h: number }[], turn: number, tilt: n
   const M = bounds(zoom, true);
   let worst = 0, sum = 0;
   for (let i = 0; i < M.length; i++) for (let k = i + 1; k < M.length; k++) { const f = coverOf(M[i]!, M[k]!); worst = Math.max(worst, f); sum += f; }
-  return { cam: { turn, tilt, zoom, px: -(x0 + x1) * HALF, py: -(y0 + y1) * HALF }, worst, sum };
+  return { cam: { turn, tilt, zoom, px: -(x0 + x1) * HALF, py: -(y0 + y1) * HALF, ...NOT_FLOWN }, worst, sum };
 }
 
 /** The opening view: of the candidate turns and tilts, the one whose boxes cover each other least (worst overlap in whole percent, then the sum), framed to fit. */
@@ -179,7 +190,7 @@ export function openingView(scene: SceneModel, home: ReadonlyMap<string, Vec3>, 
       if (!best || key[0] < best.key[0] || (key[0] === best.key[0] && key[1] < best.key[1])) best = { cam: f.cam, key };
     }
   }
-  return best?.cam ?? { turn: OPEN_TURN_FROM, tilt: OPEN_TILT_FROM, zoom: 1, px: 0, py: 0 };
+  return best?.cam ?? { turn: OPEN_TURN_FROM, tilt: OPEN_TILT_FROM, zoom: 1, px: 0, py: 0, ...NOT_FLOWN };
 }
 
 export type FaceName = 'front' | 'fill' | 'back' | 'left' | 'right' | 'top' | 'bottom';
@@ -205,7 +216,32 @@ export interface DrawnLine {
   readonly op: number; readonly labelOp: number; readonly labelScale: number;
   /** The two drawn boxes touch, so no line is drawn between them. */
   readonly hidden: boolean;
+  /** The drawn ends in the volume (scene coordinates) and their view depths: the line is drawn there, in depth order with the boxes. */
+  readonly e1: Vec3; readonly e2: Vec3; readonly z1: number; readonly z2: number;
 }
+
+/** A scene point in view space for a camera: turned and tilted, then shifted by the flight. */
+export function viewOf(p: Vec3, cam: Camera): Vec3 {
+  const v = rotateToView(p, cam.turn, cam.tilt);
+  return [v[X] + cam.fx, v[Y] + cam.fy, v[Z] + cam.fly];
+}
+
+/** Where a scene point is drawn on the screen, its view depth and its perspective scale. */
+export function screenOf(p: Vec3, cam: Camera, view: Viewport): { x: number; y: number; z: number; s: number } {
+  const v = viewOf(p, cam), s = perspectiveScale(v[Z]);
+  return { x: view.width * HALF + cam.px + v[X] * s * cam.zoom, y: view.height * HALF + cam.py + v[Y] * s * cam.zoom, z: v[Z], s };
+}
+
+/**
+ * The share of a 3D segment from `a` to `b` (view depths `za`, `zb`) at the share `ts` of its drawn length: the projection is not linear along the
+ * segment, a nearer end's share of the screen is larger.
+ */
+export function shareInDepth(ts: number, za: number, zb: number): number {
+  const wa = DIST - Math.min(za, NEAR_LIMIT * DIST), wb = DIST - Math.min(zb, NEAR_LIMIT * DIST);
+  const d = ts * wa + (1 - ts) * wb;
+  return d > 0 ? (ts * wa) / d : ts;
+}
+const lerp3 = (a: Vec3, b: Vec3, t: number): Vec3 => [a[X] + (b[X] - a[X]) * t, a[Y] + (b[Y] - a[Y]) * t, a[Z] + (b[Z] - a[Z]) * t];
 
 /** The tint as RGB, 0 to 255, from a hue, saturation and lightness. */
 function hslToRgb(h: number, s: number, l: number): [number, number, number] {
@@ -236,12 +272,15 @@ function faceColours(v: Vec3, height: number, comp: number, kind: boolean): Reco
   return out;
 }
 
+/** A count label is drawn at its line's scale, between the text floor and its most. */
+export const labelScaleAt = (zoom: number, z: number): number => clamp(zoom * perspectiveScale(z), LOOK.textFloor * TEXT_FLOOR_AIM / LABEL_FONT, LABEL_SCALE_MAX);
+
 /** Every box and line of the cloud as the camera sees it in a viewport. */
 export function drawScene(scene: SceneModel, home: ReadonlyMap<string, Vec3>, cam: Camera, view: Viewport): { boxes: DrawnBox[]; lines: DrawnLine[] } {
   const cx = view.width * HALF + cam.px, cy = view.height * HALF + cam.py;
   const self = new Map(scene.pairs.filter((p) => p.self).map((p) => [p.a, p.count]));
   const placed = cloudOf(scene).map((node) => {
-    const p = home.get(node.id)!, v = rotateToView(p, cam.turn, cam.tilt), s = perspectiveScale(v[Z]), comp = textFloorScale(cam.zoom, s);
+    const p = home.get(node.id)!, v = viewOf(p, cam), s = perspectiveScale(v[Z]), comp = textFloorScale(cam.zoom, s);
     return { node, p, v, s, comp, sx: cx + v[X] * s * cam.zoom, sy: cy + v[Y] * s * cam.zoom, z: v[Z], w: BOX_W * comp * s * cam.zoom, h: node.height * comp * s * cam.zoom };
   });
   const typeDepths = placed.filter((b) => b.node.kind !== 'kind').map((b) => b.z);
@@ -265,10 +304,11 @@ export function drawScene(scene: SceneModel, home: ReadonlyMap<string, Vec3>, ca
     const ta = cut(A), tb = cut(B), hidden = ta + tb >= 1;
     const x1 = A.sx + dx * ta, y1 = A.sy + dy * ta, x2 = B.sx - dx * tb, y2 = B.sy - dy * tb;
     const zMid = (A.z + B.z) * HALF, o = 1 - LOOK.lineFade + LOOK.lineFade * depthShare(zMid);
+    const e1 = lerp3(A.p, B.p, shareInDepth(ta, A.z, B.z)), e2 = lerp3(A.p, B.p, shareInDepth(1 - tb, A.z, B.z));
     lines.push({
       key: pair.key, a: pair.a, b: pair.b, count: pair.count, ...(pair.link ? { link: pair.link } : {}),
       x1, y1, x2, y2, mx: (x1 + x2) * HALF, my: (y1 + y2) * HALF, op: o, labelOp: Math.max(o, LABEL_MIN_SHARE),
-      labelScale: clamp(cam.zoom * perspectiveScale(zMid), LOOK.textFloor * TEXT_FLOOR_AIM / LABEL_FONT, LABEL_SCALE_MAX), hidden,
+      labelScale: labelScaleAt(cam.zoom, zMid), hidden, e1, e2, z1: viewOf(e1, cam)[Z], z2: viewOf(e2, cam)[Z],
     });
   }
   return { boxes, lines };

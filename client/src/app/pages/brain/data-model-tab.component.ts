@@ -1,6 +1,7 @@
 /**
- * The Brain's Data model tab (D-96, rows C1 and C2): the space's data model in a tab of its own, out of the Overview. No title line: a bar with
- * the "?" that shows what the view is, and under it the 3D scene, which fills the window down to its bottom edge.
+ * The Brain's Data model tab (D-96, rows C1 to C3): the space's data model in a tab of its own, out of the Overview. No title line: a bar with
+ * the "?" that shows what the view is and how to move in it, Reset view and Zoom to fit at its right, and under it the 3D scene, which fills the
+ * window down to its bottom edge.
  *
  * It reads the model itself (`BrainApi.getErModel`), as the Overview's panel did, so the shell preloads nothing for a tab nobody opened.
  *
@@ -30,7 +31,13 @@ const MIN_TAB_HEIGHT = 320;
       color: var(--text-secondary); font: 600 12px/1 var(--font-sans, inherit); cursor: pointer; }
     .dm-help-toggle[aria-expanded="true"] { color: var(--text-primary); border-color: var(--accent); }
     .dm-help-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    .dm-help { margin: 0; font-size: 12.5px; color: var(--text-secondary); }
+    .dm-help { flex: 1 1 auto; min-width: 0; font-size: 12.5px; color: var(--text-secondary); }
+    .dm-help p { margin: 0 0 4px; }
+    .dm-tools { display: flex; gap: 6px; margin-left: auto; flex: none; }
+    .dm-tools button { font: inherit; font-size: 12.5px; color: var(--text-primary); background: var(--bg-surface); border: 1px solid var(--border);
+      border-radius: var(--radius-md); padding: 3px 10px; cursor: pointer; }
+    .dm-tools button:hover { border-color: var(--text-muted); }
+    .dm-tools button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .dm-state { padding: 24px 4px; color: var(--text-secondary); font-size: 13px; }
     .dm-state.error { color: var(--error); }
   `],
@@ -39,7 +46,16 @@ const MIN_TAB_HEIGHT = 320;
       <button type="button" class="dm-help-toggle" [attr.aria-expanded]="helpOpen()" aria-controls="dm-help"
               [attr.aria-label]="'brain.dataModel.helpToggle' | transloco" [attr.title]="'brain.dataModel.helpToggle' | transloco"
               (click)="helpOpen.set(!helpOpen())">?</button>
-      <p class="dm-help" id="dm-help" [hidden]="!helpOpen()">{{ 'brain.dataModel.help' | transloco }}</p>
+      <div class="dm-help" id="dm-help" [hidden]="!helpOpen()">
+        <p>{{ 'brain.dataModel.help' | transloco }}</p>
+        <p>{{ 'brain.dataModel.cameraHelp' | transloco }}</p>
+      </div>
+      @if (model()?.entityTypes?.length) {
+        <span class="dm-tools">
+          <button type="button" class="dm-reset" (click)="scene()?.resetView()">{{ 'brain.dataModel.resetView' | transloco }}</button>
+          <button type="button" class="dm-fit" (click)="scene()?.zoomToFit()">{{ 'brain.dataModel.zoomToFit' | transloco }}</button>
+        </span>
+      }
     </div>
     @if (failed()) {
       <p class="dm-state error" role="alert">{{ 'brain.dataModel.loadFailed' | transloco }}</p>
