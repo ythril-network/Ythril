@@ -61,6 +61,15 @@ export function relationEndKind(value: string | undefined): RelationEndKind {
   return value && END_KINDS.includes(value) ? (value as RelationEndKind) : 'entity';
 }
 
+/**
+ * Whether a failed read of one record means the record is gone, as against a read that failed (refused, server error, network).
+ * `BrainApi` answers "no such record" with its own `Error` ("<collection> '<id>' not found"); an HTTP failure reaches here as an
+ * `HttpErrorResponse` and a refusal in the envelope as a different message, and neither says the record is gone.
+ */
+export function recordIsGone(err: unknown): boolean {
+  return err instanceof Error && / not found$/.test(err.message);
+}
+
 function relationOf(row: EdgeRow, direction: RelationDirection): Relation {
   const otherId = direction === 'out' ? row.to : row.from;
   const name = direction === 'out' ? row.toName : row.fromName;
@@ -72,7 +81,8 @@ export function relationsPage(http: HttpClient, spaceId: string, recordId: strin
   return filterCall<{ results?: EdgeRow[]; total?: number }>(http, {
     space: spaceId,
     collection: 'edges',
-    filter: { [direction === 'out' ? 'from' : 'to']: recordId },
+    // A relation from the record to itself starts AND ends here: it is listed and counted once, under "Starts here".
+    filter: direction === 'out' ? { from: recordId } : { to: recordId, from: { $ne: recordId } },
     limit: RELATIONS_PAGE_SIZE,
     ...(skip > 0 ? { skip } : {}),
   }).pipe(map(r => {
@@ -90,10 +100,15 @@ export class RelationGroup {
   /** The record's count in this direction; null until the first page answered, and after a failed first read. */
   readonly total = signal<number | null>(null);
   readonly loading = signal(false);
+  /** The first page could not be read: the group has no rows and no count. */
   readonly failed = signal(false);
-  /** How many relations exist beyond the rows read so far. */
-  readonly notShown = computed(() => Math.max(0, (this.total() ?? 0) - this.relations().length));
+  /** A page after the first could not be read: the rows already read stay, and `more` tries that page again. */
+  readonly moreFailed = signal(false);
+  /** How many relations exist beyond the rows the server has sent so far (a row it repeated counts as sent). */
+  readonly notShown = computed(() => Math.max(0, (this.total() ?? 0) - this.sent()));
 
+  /** How many rows the server has sent for this record: where the next page starts, whatever was dropped as a repeat. */
+  private readonly sent = signal(0);
   private readonly slot: LatestWins;
   private spaceId = '';
   private recordId = '';
@@ -109,13 +124,15 @@ export class RelationGroup {
     this.relations.set([]);
     this.total.set(null);
     this.failed.set(false);
+    this.moreFailed.set(false);
+    this.sent.set(0);
     this.read(0);
   }
 
   /** Read the next page and append it. */
   more(): void {
     if (!this.recordId || this.loading()) return;
-    this.read(this.relations().length);
+    this.read(this.sent());
   }
 
   /** Stop any read in flight (the record closed, or it has no relations to read). */
@@ -125,20 +142,28 @@ export class RelationGroup {
     this.relations.set([]);
     this.total.set(null);
     this.failed.set(false);
+    this.moreFailed.set(false);
+    this.sent.set(0);
     this.loading.set(false);
   }
 
   private read(skip: number): void {
     this.loading.set(true);
+    this.moreFailed.set(false);
     this.slot.run(relationsPage(this.http, this.spaceId, this.recordId, this.direction, skip), {
       next: page => {
-        this.relations.update(rows => (skip === 0 ? page.relations : [...rows, ...page.relations]));
+        // A relation written between two pages shifts the newest-first order, so a later page can repeat a row already listed: keep it once.
+        this.relations.update(rows => {
+          if (skip === 0) return page.relations;
+          const listed = new Set(rows.map(r => r.edge._id));
+          return [...rows, ...page.relations.filter(r => !listed.has(r.edge._id))];
+        });
+        this.sent.set(skip + page.relations.length);
         this.total.set(page.total);
         this.failed.set(false);
       },
       error: () => {
-        this.failed.set(true);
-        if (skip === 0) { this.relations.set([]); this.total.set(null); }
+        if (skip === 0) { this.failed.set(true); this.relations.set([]); this.total.set(null); } else this.moreFailed.set(true);
       },
       finally: superseded => { if (!superseded) this.loading.set(false); },
     });

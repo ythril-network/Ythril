@@ -61,7 +61,7 @@ describe('relationsPage', () => {
     const { http, ctl } = setUp();
     const page = firstValueFrom(relationsPage(http, '@lens', 'e1', 'in', 10));
     const req = onlyFilter(ctl);
-    expect(req.request.body).toEqual({ space: '@lens', collection: 'edges', filter: { to: 'e1' }, limit: 10, skip: 10 });
+    expect(req.request.body).toEqual({ space: '@lens', collection: 'edges', filter: { to: 'e1', from: { $ne: 'e1' } }, limit: 10, skip: 10 });
     answer(req, [anEdge({ _id: 'x7', from: 'c3', fromName: 'Clara Jung', fromKind: 'chrono', to: 'e1', label: 'knows' } as never)], 11);
     const got = await page;
     expect(got.total).toBe(11);
@@ -85,7 +85,7 @@ describe('RelationGroup', () => {
 
     group.more();
     req = onlyFilter(ctl);
-    expect(req.request.body).toEqual({ space: 'work', collection: 'edges', filter: { to: 'acme' }, limit: 10, skip: 10 });
+    expect(req.request.body).toEqual({ space: 'work', collection: 'edges', filter: { to: 'acme', from: { $ne: 'acme' } }, limit: 10, skip: 10 });
     answer(req, edgesInto('acme', 10, 10), 33);
     expect(group.relations().map(r => r.edge._id)).toEqual([...edgesInto('acme', 10), ...edgesInto('acme', 10, 10)].map(e => e._id));
     expect(group.notShown()).toBe(13);
@@ -102,6 +102,49 @@ describe('RelationGroup', () => {
     expect(fresh.request.body.filter).toEqual({ from: 'second' });
     answer(fresh, [anEdge({ _id: 'x2', from: 'second', to: 'z', toName: 'Zed' })], 1);
     expect(group.relations().map(r => r.otherName)).toEqual(['Zed']);
+  });
+
+  it('a page that repeats a row already listed (an edge was written between the pages) adds it once, and the next page still moves on', () => {
+    const { http, ctl } = setUp();
+    const group = new RelationGroup(http, 'in');
+    group.load('work', 'acme');
+    answer(onlyFilter(ctl), edgesInto('acme', 10), 33);
+    group.more();
+    // A newer edge landed first, so the old row 10 (x9) comes back as row 11 of the second page.
+    answer(onlyFilter(ctl), edgesInto('acme', 10, 9), 34);
+    const ids = group.relations().map(r => r.edge._id);
+    expect(ids, 'a row listed twice').toEqual([...new Set(ids)]);
+    expect(ids.length).toBe(19);
+    group.more();
+    expect(onlyFilter(ctl).request.body.skip, 'the next page starts after the rows the server sent, not after the rows kept').toBe(20);
+    expect(group.notShown()).toBe(14);
+  });
+
+  it('a page that is entirely rows already listed still moves the paging on, so "more" never asks the same page again', () => {
+    const { http, ctl } = setUp();
+    const group = new RelationGroup(http, 'in');
+    group.load('work', 'acme');
+    answer(onlyFilter(ctl), edgesInto('acme', 10), 25);
+    group.more();
+    answer(onlyFilter(ctl), edgesInto('acme', 10), 25);
+    group.more();
+    expect(onlyFilter(ctl).request.body.skip).toBe(20);
+  });
+
+  it('a failed "more" keeps the rows already read and says the next page failed, and "more" tries again', () => {
+    const { http, ctl } = setUp();
+    const group = new RelationGroup(http, 'in');
+    group.load('work', 'acme');
+    answer(onlyFilter(ctl), edgesInto('acme', 10), 33);
+    group.more();
+    onlyFilter(ctl).flush({ ok: false, error: 'busy' }, { status: 500, statusText: 'Server Error' });
+    expect(group.relations().length, 'the rows already read were dropped').toBe(10);
+    expect(group.failed(), 'a failed later page is not a failed group').toBe(false);
+    expect(group.moreFailed()).toBe(true);
+    expect(group.notShown()).toBe(23);
+    group.more();
+    expect(group.moreFailed(), 'the failure stays on while the retry runs').toBe(false);
+    expect(onlyFilter(ctl).request.body.skip).toBe(10);
   });
 
   it('a refused read says it failed and shows no rows, rather than an empty group', () => {
