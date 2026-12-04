@@ -16,7 +16,8 @@
  * ## The walk
  *
  * ONE joint walk from both ends of every identity edge a load asks about ({@link walkIdentity}): each hop is one query, through
- * `resolveNarrowing` and `frontierEdgeQuery`, so a fork row is never a class member (`CHOSEN_VERSION_ROWS` is inside the builder). Walking from
+ * `eitherSideEdgeQuery`, the builder `frontierEdgeQuery` writes a symmetric label's read with, so a fork row is never a class member
+ * (`CHOSEN_VERSION_ROWS` is inside it); the resolver itself is not imported, since the read set (in the largest import cycle) imports this. Walking from
  * both ends, a chain of up to twice the depth is met in the middle. A node already explored (by an earlier ask of the same read set) is walked
  * through without a read. Then, only for `sameAs`, one read of the `differentFrom` edges at the members and one of their types. At most
  * `IDENTITY_WALK.depth` hop finds plus those two reads per load; nothing for any other label, nothing with RDF off.
@@ -30,10 +31,10 @@ import type { TypeClosure } from '@ythril-network/schema/internal';
 import { col, asFilter } from '../../db/mongo.js';
 import { spaceCollection } from '../../db/space-collection.js';
 import { readStoredById } from '../../db/read-by-id.js';
-import { frontierEdgeQuery, resolveNarrowing } from '../frontier-query.js';
+// The walk's predicate from the resolver's leaf, never `frontier-query.ts`: the read set, inside the largest import cycle, imports this module.
+import { eitherSideEdgeQuery } from '../resolved-narrowing.js';
 import { IDENTITY_WALK } from '../walk-bounds.js';
-import { readMetaForWrite } from '../../spaces/schema-stamp.js';
-import { typeClosureOf } from '../../spaces/schema-validation.js';
+import { typeClosureOf, getSpaceMeta } from '../../spaces/schema-validation.js';
 import { schemaViolation, type IdentityEdgeLabel, type IdentityWalkBound, type SchemaViolation } from '../../spaces/schema-violation-codes.js';
 import type { EdgeDoc, SpaceMeta } from '../../config/types.js';
 
@@ -54,9 +55,9 @@ export function identityWantIn(meta: SpaceMeta | undefined, label: string, from:
   return identityLabelIn(meta, label) ? { identity: [{ label, from, to }] } : {};
 }
 
-/** {@link identityWantIn} with the space's meta as a write reads it. */
+/** {@link identityWantIn} with the space's effective meta. */
 export function identityWant(spaceId: string, label: string, from: string, to: string): { identity?: IdentityAsk[] } {
-  return identityWantIn(readMetaForWrite(spaceId).meta, label, from, to);
+  return identityWantIn(getSpaceMeta(spaceId), label, from, to);
 }
 
 const askKey = (a: IdentityAsk): string => [a.label, ...[a.from, a.to].sort()].join('\u0000');
@@ -321,8 +322,8 @@ export async function walkIdentity(spaceId: string, held: IdentityHeld, asks: re
     if (frontier.length === 0) break;
     if (hop === IDENTITY_WALK.depth) { for (const n of frontier) held.cut(n, 'depth'); break; }
     const left = budget - read;
-    const found = await edges().find(asFilter<EdgeDoc>(frontierEdgeQuery(spaceId, frontier, resolveNarrowing(spaceId, { edgeLabels: ['sameAs'], direction: 'both' }))),
-      { projection: EDGE_PROJECTION }).limit(left + 1).toArray() as EdgeDoc[];
+    // `sameAs` is symmetric with no inverse name (an own definition is no identity label), so both sides read the one label.
+    const found = await edges().find(asFilter<EdgeDoc>(eitherSideEdgeQuery(spaceId, frontier, ['sameAs'])), { projection: EDGE_PROJECTION }).limit(left + 1).toArray() as EdgeDoc[];
     read += found.length;
     for (const e of found) { held.add(e); held.reach(e.from); held.reach(e.to); }
     if (found.length > left) { for (const n of frontier) held.cut(n, 'documents'); break; }
@@ -339,8 +340,8 @@ async function readSameAsEvidence(spaceId: string, held: IdentityHeld, asks: rea
   const members = [...new Set(whole.flatMap(([cx, cy]) => [...cx.keys(), ...cy.keys()]))];
   const unread = members.filter(n => !held.diffWasRead(n));
   if (unread.length > 0) {
-    const found = await col<EdgeDoc>(spaceCollection(spaceId, 'edges')).find(asFilter<EdgeDoc>(frontierEdgeQuery(spaceId, unread,
-      resolveNarrowing(spaceId, { edgeLabels: ['differentFrom'], direction: 'both' }))), { projection: EDGE_PROJECTION }).limit(budget + 1).toArray() as EdgeDoc[];
+    const found = await col<EdgeDoc>(spaceCollection(spaceId, 'edges')).find(asFilter<EdgeDoc>(eitherSideEdgeQuery(spaceId, unread, ['differentFrom'])),
+      { projection: EDGE_PROJECTION }).limit(budget + 1).toArray() as EdgeDoc[];
     for (const e of found.slice(0, budget)) held.add(e);
     for (const n of unread) held.markDiffRead(n, found.length > budget);
   }

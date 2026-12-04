@@ -11,19 +11,19 @@
  * - `IDENTITY_WALK`: the identity check's walk from both ends of a `sameAs` or `differentFrom` write: the traverse's default depth on each side
  *   (so a chain of twice that is met in the middle), and the edges it reads per identity edge before it says `identity_not_checked`.
  */
-export const WALK_BOUNDS = Object.freeze({
-  /** The deepest walk `graph_traverse` takes: its schema's maximum, and the depth a walk over transitive labels alone goes to (Q-766). */
-  maxDepth: 10,
-  /** The depth a walk takes when none is stated and its labels are not all transitive. */
-  defaultDepth: 3,
-  /** The most nodes a walk may visit. */
-  maxLimit: 1000,
-  /** The nodes a walk visits when no limit is stated. */
-  defaultLimit: 100,
-});
+
+/** The deepest walk `graph_traverse` takes: its schema's maximum, and the depth a walk over transitive labels alone goes to (Q-766). */
+const MAX_DEPTH = 10;
+/** The depth a walk takes when none is stated and its labels are not all transitive. */
+const DEFAULT_DEPTH = 3;
+/** The most nodes a walk may visit. */
+const MAX_LIMIT = 1000;
+/** The nodes a walk visits when no limit is stated. */
+const DEFAULT_LIMIT = 100;
+/** The edges the identity check reads per identity edge before the write passes not checked. */
+const IDENTITY_DOCUMENTS = 200;
+
+export const WALK_BOUNDS = Object.freeze({ maxDepth: MAX_DEPTH, defaultDepth: DEFAULT_DEPTH, maxLimit: MAX_LIMIT, defaultLimit: DEFAULT_LIMIT });
 
 /** The identity check's bound (Q-774): hops from EACH end, and the edges read per identity edge, before the write passes not checked. */
-export const IDENTITY_WALK = Object.freeze({
-  depth: WALK_BOUNDS.defaultDepth,
-  documents: 200,
-});
+export const IDENTITY_WALK = Object.freeze({ depth: DEFAULT_DEPTH, documents: IDENTITY_DOCUMENTS });

@@ -28,7 +28,7 @@ import { readMetaForWrite } from '../spaces/schema-stamp.js';
 import { labelReadingsFor } from '../spaces/schema-closure-memo.js';
 import type { EdgeDoc } from '../config/types.js';
 import type { RefKind } from '../config/types-knowledge.js';
-import type { EdgeClause, ResolvedNarrowing } from './resolved-narrowing.js';
+import { eitherSideEdgeQuery, type EdgeClause, type ResolvedNarrowing } from './resolved-narrowing.js';
 
 // The pure half lives in a leaf the edge readers import without reaching the schema (see `resolved-narrowing.ts`); named here too.
 export { answeredEdge, clauseOf } from './resolved-narrowing.js';
@@ -77,9 +77,7 @@ export function frontierEdgeQuery(
   if (first === undefined) throw new Error('frontierEdgeQuery: a resolved narrowing holds no clause');
   if (second === undefined) return { spaceId, [first.side]: { $in: frontier }, ...labelOf(first), ...CHOSEN_VERSION_ROWS };
   // One label set on both sides is today's shape exactly, the label beside the `$or`; two sets put each inside its branch.
-  if (sameLabels(first.labels, second.labels)) {
-    return { spaceId, $or: [{ from: { $in: frontier } }, { to: { $in: frontier } }], ...labelOf(first), ...CHOSEN_VERSION_ROWS };
-  }
+  if (sameLabels(first.labels, second.labels)) return eitherSideEdgeQuery(spaceId, frontier, first.labels);
   return {
     spaceId,
     $or: [{ [first.side]: { $in: frontier }, ...labelOf(first) }, { [second.side]: { $in: frontier }, ...labelOf(second) }],
