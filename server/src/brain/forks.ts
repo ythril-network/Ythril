@@ -804,7 +804,7 @@ export async function resolveFork(spaceId: string, raw: Readonly<Record<string, 
   // ── 3. After the commit, each step guarded: the embed work and the webhooks ─────────────────────────────────────────────────────────
   await settleRemovedForks(spaceId, kind, gone.map(g => g._id));
   // The edges that moved onto the parent may break the identity or count rules there: said once as a warning, never a refusal (the fork is gone).
-  await (await import('./relink-rule-breaks.js')).warnOfRelinkBreaks(spaceId, 'fork resolve', parentId, relinked.relinkedIds);
+  await relink.warnOfRelinkBreaks(spaceId, 'fork resolve', parentId, relinked.relinkedIds);
   // Never throws into the write it announces: a failed enqueue warns inside (`enqueueWriteEmbedJobs`), naming the repair.
   await enqueueEmbedJob(spaceId, kind, parentId, { priority: EMBED_PRIORITY.write });
   await relink.settleRekeyedEmbeds(spaceId, relinked.rekeyed, (err) => {

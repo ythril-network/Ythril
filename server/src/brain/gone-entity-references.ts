@@ -173,8 +173,7 @@ async function moveReferencesToSurvivor(relink: Relink, spaceId: string, absorbe
   settled.relinked = edges.rekeyed.length;
   settled.collapsedEdgeIds = edges.deletedDuplicateEdgeIds;
   // What moved may break the identity or count rules at the survivor: said once as a warning, never a refusal (the merge has committed).
-  // Imported where it runs: it reaches the planners, which reach the commit, which calls this module's writer-side checks.
-  await (await import('./relink-rule-breaks.js')).warnOfRelinkBreaks(spaceId, 'merge settle', survivorId, edges.relinkedIds);
+  await relink.warnOfRelinkBreaks(spaceId, 'merge settle', survivorId, edges.relinkedIds);
   return settled;
 }
 
