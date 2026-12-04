@@ -36,6 +36,12 @@
  * writer's bytes) on 9f6ff3e48: fails at `the star path's body was sent as the bytes the id writer built (NaN)`; its rows answer alike
  * before it, and the S11b1 case passes with the S11b3 terms planted.
  *
+ * S13b1 (the snapshot plus an overlay of the writes after it): the last case loads the snapshot, writes over subjects and terms it holds
+ * through the store's own apply (a number changed to one the dictionary holds, a label changed to another product's, a feature edge
+ * deleted, a statement removed, a statement moved from K to F), then runs every case above again: each must be answered by the star path
+ * from the snapshot loaded before the writes (still held, `starOverlayAnswers` one higher per query, so a silent reload cannot pass). On
+ * 9277ad55b it fails at its first read, `after the writes the star path answers from the snapshot loaded before them` (no `star` phase).
+ *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/the-star-path-never-changes-an-answer-through-the-door-db.test.js
  */
@@ -43,7 +49,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openStarSpace, plantStringTwins, STRING_TWINS, plantOddTerms, ODD_TERMS, ODD_NOTE, LINE_SEPARATOR, bindingBytes, RDFS_LABEL, RDF_TYPE, termText, sameAnswer, unsliced, seeded, bsbmTemplates, bsbmDraw, bsbmFacts } from './_star-evaluator.mjs';
-import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, refusalCases } from './_star-path.mjs';
+import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, refusalCases, starEngine, writesOf, applyRecords, rewriteRecord, recordStatements } from './_star-path.mjs';
 import { starQueries, vocabularyOf } from '../../benchmarks/rdf/star-queries.mjs';
 
 const skip = await mongoSkipReason();
@@ -56,8 +62,23 @@ const LANG_STRING = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString';
 /** The star templates the specs draw from (Q8 as BSBM writes it, with its `langMatches` filter). */
 const TEMPLATES = ['Q1', 'Q3', 'Q4', 'Q5', 'Q8'];
 let sp, facts;
+/** S13b1: while the cases run again after the writes, the snapshot loaded before them (`base`); else `null`. */
+let overlay = null;
 
 const ask = () => sp.d.sparqlPost(sp.readKey, S, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> "nobody at all" }`);
+
+/**
+ * The snapshot the cases read: one current at the index's write counter; after the S13b1 writes, the one loaded before them, still held
+ * (no load ran) while the index stands past its counter, so its answers come from it and its overlay of the writes.
+ */
+async function current() {
+  if (overlay === null) return untilSnapshotCurrent(sp.d, S, ask);
+  await ask();
+  const { heldStarSnapshot } = await starEngine();
+  assert.equal(heldStarSnapshot(S) === overlay.base, true, 'the snapshot loaded before the writes is still the one held: no load ran');
+  assert.ok(await writesOf(sp.d, S) > overlay.base.seq, 'the index stands past the snapshot\'s write counter');
+  return overlay.base;
+}
 /** An answer as `sameAnswer` reads one: the variables, and each row's terms as text. */
 const asRows = (r) => (typeof r.body.boolean === 'boolean' ? { variables: [], rows: [[String(r.body.boolean)]] }
   : { variables: r.body.head.vars, rows: r.body.results.bindings.map(b => r.body.head.vars.map(v => termText(b[v]))) });
@@ -73,11 +94,14 @@ const hasRows = (r) => (typeof r.body.boolean === 'boolean' ? r.body.boolean : r
 async function differential(items) {
   const key = (it) => it.key ?? sp.readKey;
   setStarPath(sp.d, 'on');
-  await untilSnapshotCurrent(sp.d, S, ask);
+  await current();
+  const counted = overlay === null ? null : (await starEngine()).starOverlayAnswers;
   const on = [];
   for (const it of items) {
+    const before = counted?.() ?? NaN;
     const r = await sp.d.sparqlPost(key(it), S, it.text, it.opts);
     assert.ok(answeredByStar(r), `${it.label}: the star path answers (${r.status}): ${r.headers['server-timing']}\n${it.text}`);
+    if (overlay !== null) assert.equal((counted?.() ?? NaN) - before, 1, `${it.label}: answered from the snapshot and its overlay (starOverlayAnswers)`);
     on.push(r);
   }
   setStarPath(sp.d, 'off');
@@ -134,6 +158,10 @@ async function statementsOf() {
 }
 
 describe('the star path never changes an answer through the door', { skip }, () => {
+  /** Every case, by its name, so the S13b1 case runs each again after its writes. */
+  const cases = [];
+  const kase = (name, fn) => { cases.push([name, fn]); it(name, fn); };
+
   before(async () => {
     sp = await openStarSpace('q961-differential', S);
     // Planted before any snapshot loads, so the snapshot holds them as the existing engine reads them.
@@ -144,7 +172,7 @@ describe('the star path never changes an answer through the door', { skip }, () 
   after(async () => { await sp?.d.close(); });
 
   for (const name of TEMPLATES) {
-    it(`${name}: ${DRAWS} seeded draws answer alike with the star path on and off`, async () => {
+    kase(`${name}: ${DRAWS} seeded draws answer alike with the star path on and off`, async () => {
       const t = bsbmTemplates(sp.iri)[name];
       const rnd = seeded(CORPUS_SEED + name.charCodeAt(1));
       const items = Array.from({ length: DRAWS }, (_, i) => ({
@@ -157,7 +185,7 @@ describe('the star path never changes an answer through the door', { skip }, () 
     });
   }
 
-  it(`the seeded corpus of ${CORPUS} generated stars answers alike with the star path on and off`, async () => {
+  kase(`the seeded corpus of ${CORPUS} generated stars answers alike with the star path on and off`, async () => {
     const vocabulary = vocabularyOf(await statementsOf());
     const corpus = starQueries({ seed: CORPUS_SEED, count: CORPUS, vocabulary });
     const items = corpus.map(q => ({ label: q.id, text: q.text, order: q.order === null ? null : { key: q.order.key, offset: q.order.offset, limit: q.order.limit } }));
@@ -169,7 +197,7 @@ describe('the star path never changes an answer through the door', { skip }, () 
     }
   });
 
-  it('the edge cases answer alike: OPTIONAL, UNION, leaf hops, ties under a slice', async () => {
+  kase('the edge cases answer alike: OPTIONAL, UNION, leaf hops, ties under a slice', async () => {
     const i = sp.iri;
     const ordered = (label, text, key, offset, limit) => ({ label, text, order: { key, offset, limit } });
     const items = [
@@ -191,7 +219,7 @@ describe('the star path never changes an answer through the door', { skip }, () 
     assert.ok(res.rows >= items.length - 2, `the edge cases answer rows (${res.rows} of ${items.length})`);
   });
 
-  it('a plain literal and an xsd:string literal of the same text answer alike in FILTERs, constants and joins', async () => {
+  kase('a plain literal and an xsd:string literal of the same text answer alike in FILTERs, constants and joins', async () => {
     const i = sp.iri;
     const typed = (text) => `"${text}"^^<${XSD_STRING}>`;
     const items = [];
@@ -216,7 +244,7 @@ describe('the star path never changes an answer through the door', { skip }, () 
     assert.ok(res.rows >= 20, `the twin cases answer rows (${res.rows} of ${items.length})`);
   });
 
-  it('the S10 shapes answer alike: constant hop objects, gates, anchored variables projected or the star, the LUBM Q7, Q8, Q12 and Q13 shapes', async () => {
+  kase('the S10 shapes answer alike: constant hop objects, gates, anchored variables projected or the star, the LUBM Q7, Q8, Q12 and Q13 shapes', async () => {
     const i = sp.iri;
     setStarPath(sp.d, 'off');
     const one = async (text) => asRows(await sp.d.sparqlPost(sp.readKey, S, text)).rows.map(r => r[0].slice(2));
@@ -255,7 +283,7 @@ describe('the star path never changes an answer through the door', { skip }, () 
     assert.ok(res.rows >= items.length - 3, `the S10 cases answer rows (${res.rows} of ${items.length}; the closed gates have none)`);
   });
 
-  it('a reader without the files right and one with it are answered alike by both paths', async () => {
+  kase('a reader without the files right and one with it are answered alike by both paths', async () => {
     assert.ok(sp.fileRows.length > 0, 'the space has statements only file records state');
     const p = sp.keyOf(sp.fileRows[0].p).slice(1);
     const text = `SELECT ?f ?v WHERE { ?f <${p}> ?v }`;
@@ -269,7 +297,7 @@ describe('the star path never changes an answer through the door', { skip }, () 
     assert.ok(b.body.results.bindings.length > 0, 'a reader with the files right reads it');
   });
 
-  it('S11a: the row bound stops the walk without changing an answer or a refusal: plain, DISTINCT, OFFSET, ORDER BY', async () => {
+  kase('S11a: the row bound stops the walk without changing an answer or a refusal: plain, DISTINCT, OFFSET, ORDER BY', async () => {
     const i = sp.iri;
     const days = `SELECT ?r ?d WHERE { ?r <${i.reviewDay}> ?d }`;
     const shapes = [['plain', days], ['DISTINCT', `SELECT DISTINCT ?d WHERE { ?r <${i.reviewDay}> ?d }`], ['ORDER BY', `${days} ORDER BY ?d`], ['OFFSET', `${days} OFFSET 5`]];
@@ -310,7 +338,7 @@ describe('the star path never changes an answer through the door', { skip }, () 
     });
   });
 
-  it('S11a: an answer over both the row bound and the index read cap is refused sparql_too_many_results on both paths', async () => {
+  kase('S11a: an answer over both the row bound and the index read cap is refused sparql_too_many_results on both paths', async () => {
     const typed = await sp.d.col(`${S}_rdf_terms`).findOne({ $or: [{ k: `I${RDF_TYPE}` }, { v: `I${RDF_TYPE}` }] });
     const statements = await sp.d.col(`${S}_rdf_quads`).countDocuments({ p: typed._id });
     assert.ok(statements > 1_000, `the space states rdf:type more than a thousand times (${statements})`);
@@ -319,7 +347,7 @@ describe('the star path never changes an answer through the door', { skip }, () 
     const cap = 1_000;
     try {
       setStarPath(sp.d, 'on');
-      await untilSnapshotCurrent(sp.d, S, ask);
+      await current();
       setSparql(sp.d, { maxIndexRowsRead: cap });
       const on = await sp.d.sparqlPost(sp.readKey, S, text, { params: { limit: 3 } });
       assert.ok(answeredByStar(on), `the star path took the query: ${on.status} ${on.headers['server-timing']}`);
@@ -333,7 +361,7 @@ describe('the star path never changes an answer through the door', { skip }, () 
     }
   });
 
-  it('S11b1: answers metered and written from term ids answer alike: odd terms, an unbound cell, the byte meter and the row bound', async () => {
+  kase('S11b1: answers metered and written from term ids answer alike: odd terms, an unbound cell, the byte meter and the row bound', async () => {
     const i = sp.iri;
     const { sparqlStarIdCounts } = await import('../../server/dist/rdf/sparql-answer.js');
     assert.equal(typeof sparqlStarIdCounts, 'function', 'the door counts the answers it metered and wrote from term ids (sparqlStarIdCounts)');
@@ -370,7 +398,7 @@ describe('the star path never changes an answer through the door', { skip }, () 
     assert.ok(after.written - before.written >= 5, `every body the star path answered was written from term ids (${after.written - before.written})`);
   });
 
-  it('S11b3: escaped and multi-byte values written as bytes from term ids answer alike', async () => {
+  kase('S11b3: escaped and multi-byte values written as bytes from term ids answer alike', async () => {
     const { sparqlStarIdCounts } = await import('../../server/dist/rdf/sparql-answer.js');
     const before = sparqlStarIdCounts().bytes;
     const res = await differential([{ label: 'escaped and multi-byte values', text: `SELECT ?v WHERE { ?s <${ODD_NOTE}> ?v }` }]);
@@ -386,7 +414,7 @@ describe('the star path never changes an answer through the door', { skip }, () 
     assert.ok(sent >= 1, `the star path's body was sent as the bytes the id writer built (${sent})`);
   });
 
-  it('S11b2: the columnar loop answers plain stars through the door as the existing engine does; every other shape stays off it', async () => {
+  kase('S11b2: the columnar loop answers plain stars through the door as the existing engine does; every other shape stays off it', async () => {
     const i = sp.iri;
     const columnar = await import('../../server/dist/rdf/star/columnar.js').catch(() => null);
     assert.equal(typeof columnar?.columnarAnswers, 'function', 'the evaluator counts the answers its columnar loop gave (columnarAnswers)');
@@ -413,7 +441,7 @@ describe('the star path never changes an answer through the door', { skip }, () 
     ];
     // The counter is read around each request alone, after the wait for a current snapshot (which asks star queries of its own).
     setStarPath(sp.d, 'on');
-    await untilSnapshotCurrent(sp.d, S, ask);
+    await current();
     for (const [items, want] of [[plain, 1], [outside, 0]]) {
       for (const it of items) {
         const before = columnar.columnarAnswers();
@@ -427,7 +455,7 @@ describe('the star path never changes an answer through the door', { skip }, () 
     const capped = refusalCases(i).find(c => c.code === 'sparql_too_much_read');
     try {
       setStarPath(sp.d, 'on');
-      await untilSnapshotCurrent(sp.d, S, ask);
+      await current();
       setSparql(sp.d, capped.sparql);
       const before = columnar.columnarAnswers();
       const on = await sp.d.sparqlPost(sp.readKey, S, capped.text, capped.opts);
@@ -442,14 +470,14 @@ describe('the star path never changes an answer through the door', { skip }, () 
     }
   });
 
-  it('a row cap, the index read cap and the deadline refuse with the same status, body and Retry-After', async () => {
+  kase('a row cap, the index read cap and the deadline refuse with the same status, body and Retry-After', async () => {
     const typed = await sp.d.col(`${S}_rdf_terms`).findOne({ $or: [{ k: `I${RDF_TYPE}` }, { v: `I${RDF_TYPE}` }] });
     assert.ok(await sp.d.col(`${S}_rdf_quads`).countDocuments({ p: typed._id }) > 1_000, 'the space states rdf:type more than a thousand times');
     for (const c of refusalCases(sp.iri)) {
       const undo = Object.fromEntries(Object.keys(c.sparql).map(k => [k, undefined]));
       try {
         setStarPath(sp.d, 'on');
-        await untilSnapshotCurrent(sp.d, S, ask);
+        await current();
         setSparql(sp.d, c.sparql);
         const on = await sp.d.sparqlPost(sp.readKey, S, c.text, c.opts);
         assert.ok(answeredByStar(on), `${c.label}: the star path took the query: ${on.status} ${on.headers['server-timing']}`);
@@ -464,5 +492,41 @@ describe('the star path never changes an answer through the door', { skip }, () 
         setSparql(sp.d, undo);
       }
     }
+  });
+
+  it('S13b1: after writes over subjects and terms the snapshot holds, every case answers alike from the snapshot and its overlay', async () => {
+    const i = sp.iri;
+    const LABEL = `I${RDFS_LABEL}`;
+    const objectOf = async (id, predicate) => (await recordStatements(sp.d, S, 'entity', id)).find(st => st[1] === `I${predicate}`)?.[2]
+      ?? assert.fail(`prod ${id} states ${predicate}`);
+    // Before the snapshot loads: one statement stated by a knowledge record and a file record (in K), which a write below moves to F.
+    const shared = [`I${sp.at('prod-12')}`, LABEL, await objectOf('prod-13', RDFS_LABEL)];
+    await applyRecords(sp.d, S, [{ kind: 'entity', id: 'q961-s13b1-kf', statements: [shared] }, { kind: 'file', id: 'q961-s13b1-kf', statements: [shared] }]);
+    setStarPath(sp.d, 'on');
+    const base = await untilSnapshotCurrent(sp.d, S, ask);
+
+    // The writes, each one apply: a number changed to one the dictionary holds; a label (the ORDER BY key the rank walk reads) changed to
+    // another product's, a tie; a feature edge deleted (its subjects stay); a statement removed; the shared statement moved from K to F.
+    const value = await objectOf('prod-50', i.num1);
+    assert.notEqual(await objectOf('prod-3', i.num1), value, 'the number changes');
+    await rewriteRecord(sp.d, S, 'entity', 'prod-3', sts => sts.map(st => (st[1] === `I${i.num1}` ? [st[0], st[1], value] : st)));
+    const label = await objectOf('prod-8', RDFS_LABEL);
+    await rewriteRecord(sp.d, S, 'entity', 'prod-7', sts => sts.map(st => (st[1] === LABEL && st[0] === `I${sp.at('prod-7')}` ? [st[0], st[1], label] : st)));
+    const edge = await sp.d.col(`${S}_rdf_records`).findOne({ _id: /^edge:pf-2-/ });
+    assert.ok(edge, 'prod-2 has a feature edge');
+    await applyRecords(sp.d, S, [{ kind: 'edge', id: edge._id.slice('edge:'.length), statements: [] }]);
+    await rewriteRecord(sp.d, S, 'entity', 'prod-11', sts => sts.filter(st => st[1] !== `I${i.textual1}`));
+    await applyRecords(sp.d, S, [{ kind: 'entity', id: 'q961-s13b1-kf', statements: [] }]);
+
+    const first = await sp.d.sparqlPost(sp.readKey, S, `SELECT ?p ?v WHERE { ?p <${i.num1}> ?v }`);
+    assert.ok(answeredByStar(first), `after the writes the star path answers from the snapshot loaded before them: ${first.headers['server-timing']}`);
+    overlay = { base };
+    try {
+      for (const [name, fn] of cases) {
+        try { await fn(); } catch (e) { e.message = `after the S13b1 writes, ${name}: ${e.message}`; throw e; }
+      }
+    } finally { overlay = null; }
+    const { heldStarSnapshot } = await starEngine();
+    assert.equal(heldStarSnapshot(S) === base, true, 'no load ran while the cases were answered again');
   });
 });

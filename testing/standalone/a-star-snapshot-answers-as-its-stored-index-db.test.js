@@ -23,6 +23,13 @@
  *
  * On d5192c4f6 (no engine): every case fails at the import of `server/dist/rdf/star/limits.js` (ERR_MODULE_NOT_FOUND).
  *
+ * S13b1 (the write overlay, `overlay.ts`, and its view, `view.ts`): after each of a seeded sequence of writes over subjects and terms the
+ * snapshot holds (three statements moved from K to F, then statements dropped, objects swapped, statements copied), the view answers every
+ * read as a fresh load at that counter, for both readers; a view taken at a counter answers the same after later writes, and an evaluation
+ * that waits while a write lands answers its own counter; an ordered slice after a write to its ORDER BY predicate walks no rank column and
+ * answers as a fresh load; a gap, a subject and a term the snapshot lacks close the overlay until the next load. On 9277ad55b each fails at
+ * `rdf/star/overlay.js holds the write overlay (StarOverlay)`.
+ *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/a-star-snapshot-answers-as-its-stored-index-db.test.js
  */
@@ -258,5 +265,226 @@ describe('a star snapshot answers as its stored index', { skip }, () => {
     } finally {
       await d.col(`${S}_rdf_state`).updateOne({ _id: 'state' }, { $set: { writes: state.writes } });
     }
+  });
+
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  // S13b1: the snapshot plus an overlay of the writes after it (`overlay.ts`, `view.ts`).
+
+  /** The overlay this spec feeds from the index's applies, or `null`. */
+  let fed = null;
+  const listening = (async () => {
+    const applied = await import('../../server/dist/rdf/triple-index/applied.js');
+    applied.onTripleIndexApplied((event) => { if (event.spaceId === S) fed?.ingest(event); });
+  })();
+  /** A fresh load at the counter now, and an overlay over it that takes every apply from here. */
+  async function freshOverlay() {
+    await listening;
+    const mod = await import('../../server/dist/rdf/star/overlay.js').catch(() => null);
+    assert.equal(typeof mod?.StarOverlay, 'function', 'rdf/star/overlay.js holds the write overlay (StarOverlay)');
+    cache.drop(S);
+    const base = await cache.load(S, { pageRows: 5_000 });
+    fed = new mod.StarOverlay(base);
+    return { base, overlay: fed };
+  }
+  const writesNow = async () => (await d.col(`${S}_rdf_state`).findOne({ _id: 'state' })).writes;
+  /** The view of `overlay` at `writes`, which must be one (not a reason it has none). */
+  const viewOf = (overlay, writes) => {
+    const view = overlay.viewAt(writes);
+    assert.equal(typeof view, 'object', `the overlay has a view at ${writes}: ${String(view)}`);
+    return view;
+  };
+
+  /**
+   * Every answer of the reads of `x` (a snapshot or a view) for both readers, each subject named by its term id (sids differ between a
+   * view and a fresh load): subjects of every (p, o) and objects of every (s, p) of `universe`, value-column ranges `ranges` per predicate,
+   * subjectsWith, pairs, single and the statement counts. An absent column answers as an empty one.
+   */
+  function answersOf(x, universe, ranges) {
+    const out = {};
+    const named = (bm) => [...bm].map(sid => x.termOf(sid)).sort((a, b) => a - b);
+    const rangeAnswers = (column, list) => list.map(([lo, hi]) => [column ? named(column.between(lo, hi)) : [], column ? column.count(lo, hi) : 0]);
+    for (const files of [false, true]) {
+      const read = x.read(files);
+      const a = { statements: x.statements(files), subjects: {}, objects: {}, views: {}, numeric: {}, temporal: {}, with: {}, pairs: {}, single: {} };
+      for (const [p, o] of universe.po) a.subjects[`${p} ${o}`] = named(read.subjects(p, o));
+      for (const [s, p] of universe.sp) {
+        const sid = x.sidOf(s);
+        a.objects[`${s} ${p}`] = sid < 0 ? [] : [...read.objects(sid, p)];
+        a.views[`${s} ${p}`] = sid < 0 ? [] : [...read.objectsView(sid, p)];
+      }
+      for (const p of universe.p) {
+        a.numeric[p] = rangeAnswers(read.numeric(p), ranges.numeric);
+        const t = read.temporal(p);
+        a.temporal[p] = [rangeAnswers(t?.zoned ?? null, ranges.temporal), rangeAnswers(t?.unzoned ?? null, ranges.temporal)];
+        a.with[p] = named(read.subjectsWith(p));
+        const { sids, objects } = read.pairs(p);
+        a.pairs[p] = [...sids].map((sid, k) => `${x.termOf(sid)} ${objects[k]}`).sort();
+        const single = read.single(p);
+        a.single[p] = single === null ? null : [...single.keys()].filter(sid => single[sid] !== 0).map(sid => `${x.termOf(sid)} ${single[sid] - 1}`).sort();
+      }
+      out[files ? 'files' : 'knowledge'] = a;
+    }
+    return out;
+  }
+
+  /** The (p, o), (s, p) and predicates of the rows now and of `earlier` rows, so a statement gone is asked too. */
+  async function universeOf(earlier) {
+    const all = [...earlier, ...await d.col(`${S}_rdf_quads`).find({}).toArray()];
+    const uniq = (pairs) => [...new Map(pairs.map(x => [x.join(' '), x])).values()];
+    return { po: uniq(all.map(r => [r.p, r.o])), sp: uniq(all.map(r => [r.s, r.p])), p: [...new Set(all.map(r => r.p))] };
+  }
+
+  it('S13b1: after each of a seeded sequence of writes over subjects and terms it holds, the view answers every read as a fresh load at that counter', async () => {
+    const { applyRecords, recordStatements } = await import('./_star-path.mjs');
+    const rand = seeded(13_961);
+    const pick = (xs) => xs[Math.floor(rand() * xs.length)];
+    const earlier = await d.col(`${S}_rdf_quads`).find({}).toArray();
+    const recordIds = (await d.col(`${S}_rdf_records`).find({}, { projection: { _id: 1 } }).toArray()).map(r => r._id);
+    const split = (key) => { const at = key.indexOf(':'); return [key.slice(0, at), key.slice(at + 1)]; };
+    // Before the load: a file record states three statements of entities' records too (in K), which the first write moves to F.
+    const shared = [];
+    for (const id of ['e1', 'e2', 'e4']) shared.push((await recordStatements(d, S, 'entity', id)).find(st => st[1].endsWith('weight')) ?? assert.fail(`${id} states a weight`));
+    const fileId = split(recordIds.find(k => k.startsWith('file:')))[1];
+    await applyRecords(d, S, [{ kind: 'file', id: fileId, statements: [...await recordStatements(d, S, 'file', fileId), ...shared] }]);
+    const { base, overlay } = await freshOverlay();
+    const rows = await d.col(`${S}_rdf_quads`).find({}).toArray();
+    const ranges = {
+      numeric: Array.from({ length: 12 }, () => { const lo = -2 + rand() * 16; return [lo, lo + rand() * 8]; }),
+      temporal: Array.from({ length: 12 }, () => { const lo = Date.parse('2026-01-30T00:00:00Z') + rand() * 30 * 86_400_000; return [lo, lo + rand() * 6 * 86_400_000]; }),
+    };
+    const steps = [async () => {
+      for (const id of ['e1', 'e2', 'e4']) {
+        const now = await recordStatements(d, S, 'entity', id);
+        await applyRecords(d, S, [{ kind: 'entity', id, statements: now.filter(st => !st[1].endsWith('weight')) }]);
+      }
+      return 'three statements moved from K to F';
+    }];
+    for (let n = 0; n < 14; n++) {
+      steps.push(async () => {
+        const { keyOf } = await (await import('./_star-path.mjs')).termKeys(d, S);
+        const [kind, id] = split(pick(recordIds));
+        const now = await recordStatements(d, S, kind, id);
+        const op = now.length === 0 ? 'copy' : pick(['drop', 'swap', 'copy']);
+        let next = now;
+        if (op === 'drop') next = now.filter((_, k) => k !== Math.floor(rand() * now.length));
+        if (op === 'swap') {
+          // An object of the same predicate another row holds: a number, a time or an address the dictionary has.
+          const k = Math.floor(rand() * now.length);
+          const p = now[k][1];
+          const other = rows.filter(r => keyOf.get(r.p) === p);
+          next = now.map((st, j) => (j === k ? [st[0], st[1], keyOf.get(pick(other).o)] : st));
+        }
+        if (op === 'copy') {
+          // A statement of a subject the record states, with a predicate and object another row holds.
+          const r = pick(rows);
+          const s = now.length > 0 ? pick(now)[0] : keyOf.get(pick(rows).s);
+          next = [...now, [s, keyOf.get(r.p), keyOf.get(r.o)]];
+        }
+        await applyRecords(d, S, [{ kind, id, statements: next }]);
+        return `${op} on ${kind}:${id}`;
+      });
+    }
+    let entries = 0;
+    for (const step of steps) {
+      const what = await step();
+      const writes = await writesNow();
+      const view = viewOf(overlay, writes);
+      const fresh = await new (await import('../../server/dist/rdf/star/limits.js')).SnapshotCache(() => ({ spaceBytes: 256 * 1024 * 1024, totalBytes: 1024 * 1024 * 1024 })).load(S, { pageRows: 5_000 });
+      assert.equal(fresh.seq, writes, 'the fresh load is at the same counter');
+      const universe = await universeOf(earlier);
+      assert.deepEqual(answersOf(view, universe, ranges), answersOf(fresh, universe, ranges), `after ${what} (write ${writes}): the view answers as a fresh load`);
+      entries++;
+    }
+    assert.equal(entries, steps.length);
+    assert.ok(base.seq < await writesNow(), 'the base stayed at its own counter');
+  });
+
+  it('S13b1: a view taken at a counter answers the same after later writes land, and an evaluation that yields while one lands answers its own counter', async () => {
+    const { applyRecords, recordStatements } = await import('./_star-path.mjs');
+    const { evaluated } = await import('./_star-evaluator.mjs');
+    const { overlay } = await freshOverlay();
+    // The weights the seed stated, from the rows read before any write (the seeded sequence above moved and dropped some since): weights[k]
+    // is the literal of k * 1.5.
+    const weightRows = rows.filter(r => keyOf(r.p).endsWith('weight'));
+    const weightP = keyOf(weightRows[0].p);
+    const byValue = new Map(weightRows.map(r => [Number(literalOf(keyOf(r.o)).value), keyOf(r.o)]));
+    const weights = [...Array(9).keys()].map(k => byValue.get(k * 1.5) ?? assert.fail(`the seed states the weight ${k * 1.5}`));
+    /** Entity `id` with the one weight `w` (its record's other statements as the index holds them). */
+    const setWeight = async (id, w) => {
+      const subject = keyOf(rows.find(r => keyOf(r.s).endsWith(`/${id}`)).s);
+      const now = await recordStatements(d, S, 'entity', id);
+      return applyRecords(d, S, [{ kind: 'entity', id, statements: [...now.filter(st => st[1] !== weightP), [subject, weightP, w]] }]);
+    };
+    const w0 = await setWeight('e10', weights[1]);
+    const v0 = viewOf(overlay, w0);
+    const universe = await universeOf([]);
+    const ranges = { numeric: [[0, 3], [2, 9], [-1, 20]], temporal: [[0, Date.parse('2027-01-01T00:00:00Z')]] };
+    const at0 = answersOf(v0, universe, ranges);
+    for (const [id, w] of [['e11', weights[2]], ['e12', weights[3]], ['e10', weights[4]]]) await setWeight(id, w);
+    assert.deepEqual(answersOf(v0, universe, ranges), at0, 'the view taken at the counter answers the same after three later writes');
+    assert.deepEqual(answersOf(viewOf(overlay, w0), universe, ranges), at0, 'and the view at that counter taken again does');
+
+    // An evaluation at counter W1 that yields (its constants are looked up only once the next write has landed) answers W1's state.
+    const text = `SELECT ?s ?w WHERE { ?s <${weightP.slice(1)}> ?w . FILTER (?w < 4) }`;
+    const w1 = await writesNow();
+    const v1 = viewOf(overlay, w1);
+    const want = await evaluated(v1, text);
+    let landed;
+    const gate = new Promise(resolve => { landed = resolve; });
+    const dictionary = { idsOf: async (keys) => { await gate; return v1.dictionary.idsOf(keys); }, termsOf: (ids) => v1.dictionary.termsOf(ids) };
+    const pending = evaluated(v1, text, { dictionary });
+    // From 6 (weights[4], above the filter) to 0 (weights[0], below it).
+    const w2 = await setWeight('e10', weights[0]);
+    landed();
+    const got = await pending;
+    assert.ok(w2 > w1, 'the write landed while the evaluation waited');
+    assert.deepEqual(got.rows.map(String).sort(), want.rows.map(String).sort(), 'the evaluation answers the state at its own counter');
+    const after = await evaluated(viewOf(overlay, w2), text);
+    assert.notDeepEqual(after.rows.map(String).sort(), want.rows.map(String).sort(), 'the write changed the answer at its own counter');
+  });
+
+  it('S13b1: an ordered slice after a write to its ORDER BY predicate walks no rank column and answers as a fresh load', async () => {
+    const { applyRecords, recordStatements } = await import('./_star-path.mjs');
+    const { evaluated, sameAnswer, unsliced } = await import('./_star-evaluator.mjs');
+    const { overlay } = await freshOverlay();
+    const rankP = keyOf(rows.find(r => keyOf(r.p).endsWith('/rank') || keyOf(r.p).endsWith('#rank')).p).slice(1);
+    const text = `SELECT ?s ?r WHERE { ?s <${rankP}> ?r } ORDER BY ?r LIMIT 4`;
+    const before = await evaluated(viewOf(overlay, await writesNow()), text);
+    assert.equal(before.stats.walked, true, 'before the write the rank column is walked');
+    const e3 = await recordStatements(d, S, 'entity', 'e3');
+    const lowest = (await recordStatements(d, S, 'entity', 'e0')).find(st => st[1] === `I${rankP}`)[2];
+    const writes = await applyRecords(d, S, [{ kind: 'entity', id: 'e3', statements: e3.map(st => (st[1] === `I${rankP}` ? [st[0], st[1], lowest] : st)) }]);
+    const ours = await evaluated(viewOf(overlay, writes), text);
+    assert.equal(ours.stats.walked, false, 'after a write to the ORDER BY predicate no rank column is walked');
+    const fresh = await new (await import('../../server/dist/rdf/star/limits.js')).SnapshotCache(() => ({ spaceBytes: 256 * 1024 * 1024, totalBytes: 1024 * 1024 * 1024 })).load(S);
+    sameAnswer(ours, await evaluated(fresh, text), 'rank after a write', { key: 1, offset: 0, limit: 4 }, await evaluated(fresh, unsliced(text)));
+  });
+
+  it('S13b1: a gap, a subject the snapshot lacks and a term it lacks close the overlay until the next load', async () => {
+    const { applyRecords, recordStatements } = await import('./_star-path.mjs');
+    const e5 = await recordStatements(d, S, 'entity', 'e5');
+    const same = () => applyRecords(d, S, [{ kind: 'entity', id: 'e5', statements: e5 }]);
+
+    let { overlay } = await freshOverlay();
+    const writes = await same();
+    viewOf(overlay, writes);
+    await d.col(`${S}_rdf_state`).updateOne({ _id: 'state' }, { $inc: { writes: 1 } });
+    assert.equal(overlay.viewAt(writes + 1), 'ahead', 'a counter no event named yet: the overlay is behind it');
+    const gap = await same();
+    assert.equal(overlay.viewAt(gap), 'closed', 'an event whose counter is not the next: the overlay closes');
+    assert.equal(overlay.viewAt(writes), 'closed', 'and serves no counter after it');
+
+    ({ overlay } = await freshOverlay());
+    // A statement whose subject is a term the snapshot holds only as a predicate.
+    const p = e5[0][1];
+    await applyRecords(d, S, [{ kind: 'entity', id: 'q961-s13b1-subject', statements: [[p, e5[0][1], e5[0][2]]] }]);
+    assert.equal(overlay.viewAt(await writesNow()), 'closed', 'a subject the snapshot lacks closes the overlay');
+    assert.equal(overlay.viewAt(await same()), 'closed', 'and a later write over held terms does not open it');
+
+    ({ overlay } = await freshOverlay());
+    await applyRecords(d, S, [{ kind: 'entity', id: 'q961-s13b1-term', statements: [[e5[0][0], e5[0][1], `L${JSON.stringify(['q961 s13b1 new', '', ''])}`]] }]);
+    assert.equal(overlay.viewAt(await writesNow()), 'closed', 'a term the snapshot lacks closes the overlay');
+    assert.equal(overlay.viewAt(await same()), 'closed', 'and a later write over held terms does not open it');
+    fed = null;
   });
 });

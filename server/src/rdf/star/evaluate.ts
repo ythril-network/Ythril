@@ -64,7 +64,7 @@
  */
 import type * as RDF from '@rdfjs/types';
 import type { StarPlan, PlanBranch, PlanPattern, PlanTerm, FilterPushed } from './plan.js';
-import type { StarSnapshot, SnapshotRead } from './snapshot.js';
+import type { StarView, SnapshotRead } from './snapshot.js';
 import { Bitmap } from './bitmap.js';
 import { literalValueOf, UNZONED_SPREAD_MS } from './literal-values.js';
 import { starExpressions, type StarExpressions } from './expressions.js';
@@ -249,7 +249,8 @@ function rangeOf(f: FilterPushed): [number, number] | null {
 
 interface Context {
   plan: StarPlan;
-  snapshot: StarSnapshot;
+  /** The snapshot at the answer's counter (S13b1: patched by the writes after it): every read of statements and subjects goes through it. */
+  view: StarView;
   read: SnapshotRead;
   ids: Map<string, number>;
   slots: Map<string, number>;
@@ -291,7 +292,7 @@ async function compileBranch(ctx: Context, b: PlanBranch): Promise<CBranch> {
   const anchoredNames: string[] = [];
   let starAnchors: Bitmap | null = null;
   for (const pat of take(b.patterns.filter(x => x.kind === 'anchored'))) {
-    const s = pat.subject.kind === 'iri' ? ctx.snapshot.sidOf(idOf(ctx, `I${pat.subject.value}`)) : UNBOUND;
+    const s = pat.subject.kind === 'iri' ? ctx.view.sidOf(idOf(ctx, `I${pat.subject.value}`)) : UNBOUND;
     const p = idOf(ctx, `I${pat.predicate}`);
     const objects = s >= 0 && p >= 0 ? ctx.read.objects(s, p) : new Uint32Array(0);
     ctx.bounds.count(objects.length);
@@ -302,7 +303,7 @@ async function compileBranch(ctx: Context, b: PlanBranch): Promise<CBranch> {
     }
     const name = pat.object.name;
     if (name === ctx.plan.star) {
-      const sids = Bitmap.from(Array.from(objects, o => ctx.snapshot.sidOf(o)).filter(sid => sid >= 0));
+      const sids = Bitmap.from(Array.from(objects, o => ctx.view.sidOf(o)).filter(sid => sid >= 0));
       starAnchors = starAnchors === null ? sids : starAnchors.and(sids);
       continue;
     }
@@ -365,7 +366,7 @@ async function compileBranch(ctx: Context, b: PlanBranch): Promise<CBranch> {
       and(ids.map(id => ctx.read.subjects(p, id)).reduce((x, y) => x.or(y), new Bitmap()));
     } else if (anchoredValues.has(pat.object.name)) {
       // Each value by both of its stored forms.
-      const forms = anchoredValues.get(pat.object.name)!.flatMap(o => { const twin = ctx.snapshot.dictionary.twinOf(o); return twin >= 0 ? [o, twin] : [o]; });
+      const forms = anchoredValues.get(pat.object.name)!.flatMap(o => { const twin = ctx.view.dictionary.twinOf(o); return twin >= 0 ? [o, twin] : [o]; });
       and(forms.map(o => ctx.read.subjects(p, o)).reduce((x, y) => x.or(y), new Bitmap()));
     }
   }
@@ -385,7 +386,7 @@ async function compileBranch(ctx: Context, b: PlanBranch): Promise<CBranch> {
   }
   // A filter comparing a star pattern's value with a number of the anchored values is a range on that value's column once they are known.
   const anchoredSlots = new Set<number>([...anchoredValues.keys()].map(name => slotOf(ctx, name)));
-  const ranged = anchoredRanges(ctx.snapshot, name => slotOf(ctx, name), b.filters.map(f => f.expression), anchoredSlots, anchorRows);
+  const ranged = anchoredRanges(ctx.view.base, name => slotOf(ctx, name), b.filters.map(f => f.expression), anchoredSlots, anchorRows);
   for (const [variable, ranges] of ranged) {
     const pat = stars.find(x => x.object.kind === 'var' && x.object.name === variable);
     if (pat === undefined) continue;
@@ -408,7 +409,7 @@ async function compileBranch(ctx: Context, b: PlanBranch): Promise<CBranch> {
     for (const site of stars.filter(x => x.object.kind === 'var' && x.object.name === from)) {
       const a = idOf(ctx, `I${site.predicate}`);
       const reached: number[] = [];
-      if (a >= 0) holders.forEach(o => ctx.read.subjects(a, ctx.snapshot.termOf(o)).forEach(sid => { reached.push(sid); }));
+      if (a >= 0) holders.forEach(o => ctx.read.subjects(a, ctx.view.termOf(o)).forEach(sid => { reached.push(sid); }));
       and(Bitmap.from(reached));
     }
   }
@@ -431,7 +432,7 @@ function extend(ctx: Context, rows: Row[], pat: CPattern, sid: number, key: numb
     // Once per stored form of the constant among the hop subject's objects, as a constant star object is (twins, language keys).
     const out: Row[] = [];
     for (const row of rows) {
-      const hs = ctx.snapshot.sidOf(row[pat.from]!);
+      const hs = ctx.view.sidOf(row[pat.from]!);
       if (hs < 0) continue;
       const objects = ctx.read.objectsView(hs, pat.p);
       ctx.bounds.count(objects.length);
@@ -444,7 +445,7 @@ function extend(ctx: Context, rows: Row[], pat: CPattern, sid: number, key: numb
   if (pat.kind === 'hop') {
     const out: Row[] = [];
     for (const row of rows) {
-      const hs = ctx.snapshot.sidOf(row[pat.from]!);
+      const hs = ctx.view.sidOf(row[pat.from]!);
       if (hs < 0) continue;
       let objects: ArrayLike<number>;
       if (pat.single !== null) {
@@ -475,7 +476,7 @@ function extend(ctx: Context, rows: Row[], pat: CPattern, sid: number, key: numb
     if (bound >= 0) {
       // A bound term meets each stored form of itself: the row stays once per form among the subject's objects (a plain string and the
       // same string typed xsd:string are one term, as Comunica's join has them).
-      const twin = ctx.snapshot.dictionary.twinOf(bound);
+      const twin = ctx.view.dictionary.twinOf(bound);
       const n = (has(allowed, bound) ? 1 : 0) + (twin >= 0 && has(allowed, twin) ? 1 : 0);
       if (n > 0) out.push(row);
       if (n > 1) out.push(row.slice());
@@ -495,7 +496,7 @@ function earlyKept(rows: Row[], tests: CFilter[]): Row[] {
 /** The rows of branch `b` for star subject `sid` before its filters (rows an early test drops are never extended). */
 function bindSubject(ctx: Context, b: CBranch, sid: number, key: number): Row[] {
   const starSlot = slotOf(ctx, ctx.plan.star);
-  const term = ctx.snapshot.termOf(sid);
+  const term = ctx.view.termOf(sid);
   // The checks keep or drop the shared anchored rows (never written); the survivors are copied with the subject.
   let rows = b.anchorRows;
   for (let i = 0; i < b.checks; i++) rows = earlyKept(extend(ctx, rows, b.required[i]!, sid, key), b.earlyAt[i + 1]!);
@@ -529,7 +530,7 @@ async function passing(ctx: Context, rows: Array<[Row, CFilter[][]]>, dictionary
         if (f.settled?.(row)) continue;
         for (const v of f.vars) {
           const id = row[v.slot]!;
-          if (id >= 0 && !standsIn(ctx.snapshot, v.need, id)) need.add(id);
+          if (id >= 0 && !standsIn(ctx.view.base, v.need, id)) need.add(id);
         }
       }
     }
@@ -607,18 +608,21 @@ function constantKeys(plan: StarPlan): string[] {
   return [...keys];
 }
 
-/** Answer `plan` from `snapshot` for one reader (the module docblock gives the steps). */
-export async function evaluateStar(plan: StarPlan, snapshot: StarSnapshot, opts: EvaluateOptions): Promise<StarAnswer> {
+/**
+ * Answer `plan` from `view` for one reader (the module docblock gives the steps). The filters read terms of the view's snapshot
+ * (`filters.ts` takes a snapshot): this slice's views hold no term the snapshot lacks (`overlay.ts`), so its literal table is theirs.
+ */
+export async function evaluateStar(plan: StarPlan, view: StarView, opts: EvaluateOptions): Promise<StarAnswer> {
   const bounds = new Bounds(opts.cap, opts.deadline, opts.now ?? Date.now);
   bounds.check();
   if (plan.order !== null && plan.order.keys.some(k => k.variable === null)) throw new StarUnsupported('order-expression');
   const stats: StarStats = { examined: 0, rows: 0, flushes: 0, read: 0, work: 0, decoded: 0, filterDecoded: 0, hopColumn: 0, hopForward: 0, walked: false, columnar: false };
-  const dictionary = opts.dictionary ?? snapshot.dictionary;
+  const dictionary = opts.dictionary ?? view.dictionary;
   const constants = await dictionary.idsOf(constantKeys(plan));
   const slots = slotsOf(plan);
   const expressions = await starExpressions();
-  const scope: FilterScope = { snapshot, expressions, slotOf: name => slots.get(name)!, idOf: key => constants.get(key) ?? UNBOUND };
-  const ctx: Context = { plan, snapshot, read: snapshot.read(opts.files), ids: constants, slots, expressions, scope, bounds, stats };
+  const scope: FilterScope = { snapshot: view.base, expressions, slotOf: name => slots.get(name)!, idOf: key => constants.get(key) ?? UNBOUND };
+  const ctx: Context = { plan, view, read: view.read(opts.files), ids: constants, slots, expressions, scope, bounds, stats };
   bounds.check();
   const branches = await Promise.all(plan.branches.map(b => compileBranch(ctx, b)));
   const outer = await Promise.all(plan.filters.map(f => filterOf(ctx.scope, f)));
@@ -631,7 +635,7 @@ export async function evaluateStar(plan: StarPlan, snapshot: StarSnapshot, opts:
   /** Each branch's filter lists as a row is tested: its own, then the outer ones. */
   const listsOf = branches.map(b => [b.filters, outer]);
   /** A term's canonical id: DISTINCT counts one term stored in two forms once. */
-  const canonical = (id: number): number => (id < 0 ? id : snapshot.dictionary.canonicalOf(id));
+  const canonical = (id: number): number => (id < 0 ? id : view.dictionary.canonicalOf(id));
 
   // Rows that passed, in answer order. DISTINCT keeps the first of each projection: as they come when they come in answer order (no
   // ORDER BY, or the rank walk), else after the sort.
@@ -694,7 +698,8 @@ export async function evaluateStar(plan: StarPlan, snapshot: StarSnapshot, opts:
   const starKey = rank !== null && plan.branches.every(b => b.patterns.some(p => p.uses.rank && p.kind === 'star'));
   const candidateCount = branches.reduce((n, b) => n + b.candidates.cardinality(), 0);
   let column: RankColumn | null = null;
-  if (rank !== null && rankPredicate >= 0) column = await rankColumn(snapshot, opts.files, rankPredicate, dictionary);
+  // None when the writes after the snapshot changed the predicate (S13b1): the walk is off and the rows are sorted.
+  if (rank !== null && rankPredicate >= 0) column = await rankColumn(view, opts.files, rankPredicate, dictionary);
   bounds.check();
   const job = columnarShape(plan) ? columnarJobOf(ctx, branches[0]!, projected, canonical, needed) : null;
 
@@ -708,7 +713,7 @@ export async function evaluateStar(plan: StarPlan, snapshot: StarSnapshot, opts:
     const col = column;
     // Each branch's candidates as a flat bitset over the sids: the walk asks it once per column entry, most of which it skips.
     const members = branches.map(b => {
-      const words = new Uint32Array(Math.ceil(snapshot.subjectCount / WORD_BITS));
+      const words = new Uint32Array(Math.ceil(view.subjectCount / WORD_BITS));
       b.candidates.forEach(sid => { words[sid >>> WORD_SHIFT]! |= 1 << (sid & WORD_MASK); });
       return words;
     });
@@ -762,7 +767,7 @@ export async function evaluateStar(plan: StarPlan, snapshot: StarSnapshot, opts:
     stats.work = bounds.bound;
     const named = distinctIds(cells);
     stats.decoded = named.length;
-    if (opts.ids === true) return { variables: plan.variables, rows: [], ids: { cells, rows, dictionary: snapshot.dictionary }, boolean: null, stats };
+    if (opts.ids === true) return { variables: plan.variables, rows: [], ids: { cells, rows, dictionary: view.dictionary }, boolean: null, stats };
     const names = named.length > 0 ? await dictionary.termsOf(named) : new Map<number, RDF.Term>();
     const termOf = (id: number): RDF.Term | undefined => {
       if (id < 0) return undefined;
@@ -792,7 +797,7 @@ function columnarJobOf(ctx: Context, b: CBranch, projected: number[], canonical:
   });
   return {
     candidates: b.candidates, checks, binds: binds.map(x => x.p), columns,
-    objects: (sid, p) => ctx.read.objectsView(sid, p), termOf: sid => ctx.snapshot.termOf(sid),
+    objects: (sid, p) => ctx.read.objectsView(sid, p), termOf: sid => ctx.view.termOf(sid),
     distinct: ctx.plan.distinct, canonical, stopAt, bounds: ctx.bounds, stats: ctx.stats,
   };
 }
@@ -824,10 +829,10 @@ async function sortRows(ctx: Context, rows: Row[], column: RankColumn | null, di
     return;
   }
   const ids = new Set<number>();
-  for (const r of rows) for (const k of keys) if (r[k.slot]! >= 0 && rebuilt(ctx.snapshot.literalOf(r[k.slot]!)) === null) ids.add(r[k.slot]!);
+  for (const r of rows) for (const k of keys) if (r[k.slot]! >= 0 && rebuilt(ctx.view.literalOf(r[k.slot]!)) === null) ids.add(r[k.slot]!);
   const decoded = ids.size > 0 ? await dictionary.termsOf([...ids]) : new Map<number, RDF.Term>();
   ctx.stats.filterDecoded += ids.size;
-  const termAt = (id: number): RDF.Term | undefined => (id < 0 ? undefined : rebuilt(ctx.snapshot.literalOf(id)) ?? decoded.get(id));
+  const termAt = (id: number): RDF.Term | undefined => (id < 0 ? undefined : rebuilt(ctx.view.literalOf(id)) ?? decoded.get(id));
   rows.sort((a, b) => {
     for (const k of keys) {
       const c = ctx.expressions.compare(termAt(a[k.slot]!), termAt(b[k.slot]!));
