@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseGraphCloud, GraphCloudShapeError, type GraphCloudAnswer } from './cloud';
 import yflows from './yflows-cloud.fixture.json';
+import { threadCpuMs } from '../../testing/thread-cpu-time';
 
 const YFLOWS = yflows as unknown as GraphCloudAnswer;
 /** The y-flows export of 2026-12-04: its records, its edges between two different records, and the one edge from a record to itself. */
@@ -167,9 +168,10 @@ describe('parseGraphCloud refuses an answer of the wrong shape, by name', () => 
 describe('parseGraphCloud at 100k records', () => {
   it(`parses a synthetic cloud of ${SYNTH_RECORDS} records within ${PARSE_BUDGET_MS} ms`, () => {
     const answer = synthetic(SYNTH_RECORDS);
-    const started = performance.now();
+    // The thread's own CPU time: the wall clock counts a wait for a CPU on a fully booked host as parse time.
+    const started = threadCpuMs();
     const cloud = parseGraphCloud(answer);
-    const took = performance.now() - started;
+    const took = threadCpuMs() - started;
     expect(cloud.ids.length).toBe(SYNTH_RECORDS);
     expect(cloud.src.length + cloud.selfLoops).toBe(answer.edgeLabel.length);
     expect(took).toBeLessThanOrEqual(PARSE_BUDGET_MS);

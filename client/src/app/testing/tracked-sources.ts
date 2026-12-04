@@ -22,12 +22,21 @@ export const CLIENT_ROOT = resolve(__dirname, '../../..');
 const FLOOR = 50;
 
 export function trackedAppSources(): string[] {
+  return trackedUnderApp('sources', p => p.endsWith('.ts') && !p.endsWith('.spec.ts'));
+}
+
+/** The tracked spec files under `src/app`, relative to `client/`, with the same floor: a gate over specs reads these. */
+export function trackedAppSpecs(): string[] {
+  return trackedUnderApp('specs', p => p.endsWith('.spec.ts'));
+}
+
+function trackedUnderApp(what: string, keep: (path: string) => boolean): string[] {
   const files = execFileSync('git', ['ls-files', 'src/app'], { cwd: CLIENT_ROOT, encoding: 'utf8' })
     .split('\n')
     .map(l => l.trim().replace(/\\/g, '/'))
-    .filter(p => p.endsWith('.ts') && !p.endsWith('.spec.ts'));
+    .filter(keep);
   if (files.length < FLOOR) {
-    throw new Error(`git ls-files found ${files.length} client sources under src/app — fewer than ${FLOOR}, so `
+    throw new Error(`git ls-files found ${files.length} client ${what} under src/app — fewer than ${FLOOR}, so `
       + 'the listing failed rather than the app shrinking. A gate over this list would report clean about nothing.');
   }
   return files;

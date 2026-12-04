@@ -10,6 +10,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { parseGraphCloud, type GraphCloud } from './cloud';
 import { runLayoutRequest, startLayoutRequest, type LayoutMessage, type LayoutRequest } from './layout.worker';
 import yflows from './yflows-cloud.fixture.json';
+import { threadCpuMs } from '../../testing/thread-cpu-time';
 
 /** Coordinates per record. */
 const DIM = 3;
@@ -49,10 +50,12 @@ describe('the layout worker on the y-flows export', () => {
   let first: Posted[] = [];
   let ms = 0;
 
+  // The thread's own CPU time, not the wall clock: the suite runs its files on parallel worker threads, and on a host whose CPUs are
+  // all booked the wall clock counted the wait for a CPU as layout time (6069 ms in a full preflight, 2026-12-04).
   beforeAll(() => {
-    const started = performance.now();
+    const started = threadCpuMs();
     first = run(request(cloud));
-    ms = performance.now() - started;
+    ms = threadCpuMs() - started;
   });
 
   it(`lays out the ${cloud.ids.length} records within the budget`, () => {
