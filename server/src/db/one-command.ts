@@ -182,7 +182,7 @@ export class SlicedBulkWriteError extends Error {
  * slice**, as the driver does (it runs every batch of an unordered bulk and raises one error at the end), and rejects at
  * the end with ONE `SlicedBulkWriteError` naming every failed slice and what landed — a caller that promises "one collision
  * does not abandon the rest" keeps the promise across slices as well as inside one. Only a per-operation failure is gone past; a
- * failure of the store stops the write at once (see `isOperationFailure`), and is thrown as it is when nothing failed before it.
+ * failure of the store stops the write at once (see `isOperationFailure`), and is thrown as it is only when nothing failed or landed before it; after a landed slice it is the `SlicedBulkWriteError`, with the store's failure as its cause.
  *
  * **A write inside a transaction is `ordered: true`.** The server aborts a transaction at its first error, so an unordered
  * write would send the next slice into a dead transaction; the caller that passes a `session` says so
@@ -227,8 +227,9 @@ export async function writeInOneCommands<T, R>(
     }
   }
   if (failures.length === 0) return landed.map(l => l.answer);
-  // The store's failure with nothing before it is the store's failure, as it was before the write was sliced.
-  if (failures.length === 1 && stopped) throw failures[0]!.error;
+  // The store's failure with nothing before it (no slice failed, none landed) is the store's failure, as it was before the write
+  // was sliced. After a slice landed it is the wrapper, so the caller learns what landed; its cause is still the store's failure (Q-582).
+  if (failures.length === 1 && stopped && landed.length === 0) throw failures[0]!.error;
   throw new SlicedBulkWriteError(failures, landed, slices.length, causeOfFailures(failures, stopped));
 }
 
