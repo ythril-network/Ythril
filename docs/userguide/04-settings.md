@@ -265,6 +265,8 @@ The buttons stay available while a change is owed: pressing **Delete** or **Wipe
 
 A deleted space is also taken out of every personal view that listed it, so a space created later under the same id does not silently rejoin one.
 
+A deleted space is also taken out of every token: its row in the token's rights and its place in the token's space administration go, in the same step that removes the space. A token that reached only that space keeps an empty list and reaches no space; it is never widened to all of them. A space created later under the same id is reached only by tokens given rights to it afterwards. Renaming a space moves its rows and its space administration to the new id instead.
+
 ### Wiping a space
 
 In the **Danger Zone** tab, click **Wipe all data**. A confirmation dialog shows how many items are in each collection and asks you to type the space ID before you proceed. The space itself (its settings, label, schema) is kept — only the data inside it is removed. A wipe is reported in the same status box as a delete (vote open, owed and retried, finished). When the space is a subscriber's copy of a publisher's, the box adds that it **refills from the publisher at the next sync**: the wipe did not empty it for good.
