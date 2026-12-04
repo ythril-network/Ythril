@@ -8,7 +8,7 @@
 import { TestBed } from '@angular/core/testing';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { of } from 'rxjs';
-import { type SchemaLibraryEntry } from '../../core/api.types';
+import { type ForeignCatalogEntry, type SchemaLibraryEntry } from '../../core/api.types';
 import { AuthApi } from '../../core/auth-api.service';
 import { SchemaApi } from '../../core/schema-api.service';
 import { SpacesApi } from '../../core/spaces-api.service';
@@ -22,6 +22,11 @@ const entry = (name: string, schemaGroup: string, typeName: string): SchemaLibra
 });
 const SHIPPED_ENTRY = entry('conversation.person', 'conversation', 'person');
 const USER_ENTRY = entry('mine.thing', 'mine', 'thing');
+/** A remote catalog's index rows carry no schemaGroup; one holds a name the local library ships. Importing it replaces the local built-in. */
+const CATALOG_ROWS: ForeignCatalogEntry[] = [
+  { name: 'conversation.person', typeName: 'person', knowledgeType: 'entity', updatedAt: AT },
+  { name: 'theirs.thing', typeName: 'thing', knowledgeType: 'entity', updatedAt: AT },
+];
 
 function mount() {
   TestBed.configureTestingModule({
@@ -31,6 +36,7 @@ function mount() {
         listSchemaLibrary: vi.fn(() => of({ entries: [SHIPPED_ENTRY, USER_ENTRY], usageCounts: {}, shipped: [SHIPPED_ENTRY.name] })),
         getSchemaLibraryUsages: vi.fn(() => of({ usages: [] })),
         getSchemaLibraryGroups: vi.fn(() => of({ groups: [] })),
+        browseCatalog: vi.fn(() => of({ catalog: 'remote', entries: CATALOG_ROWS })),
       } },
       { provide: SpacesApi, useValue: { listSpaces: () => of({ spaces: [] }) } },
       { provide: AuthApi, useValue: {} },
@@ -56,6 +62,15 @@ describe('the library page names a shipped entry so a person can read it (Q-950)
       { title: 'Readable Person', stored: 'conversation.person' },
       { title: 'mine.thing', stored: '' },
     ]);
+  });
+
+  it('a remote catalog row shows its stored name, also when the local library ships that name, because importing it replaces that entry', () => {
+    const fixture = mount();
+    fixture.componentInstance.openBrowse('remote');
+    fixture.detectChanges();
+    const rows = [...(fixture.nativeElement as HTMLElement).querySelectorAll('.catalog-entry-row')]
+      .map(row => row.querySelector('span')?.textContent?.trim());
+    expect(rows).toEqual(['conversation.person', 'theirs.thing']);
   });
 
   it('the search finds a shipped entry by the name the person reads', () => {
