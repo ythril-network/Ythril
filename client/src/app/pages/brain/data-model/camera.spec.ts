@@ -8,7 +8,11 @@
  */
 import { TestBed } from '@angular/core/testing';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { DRAG_DEGREES_PER_PX, HOME_MS, KEY_STEP_DEGREES, OPEN_MS, WHEEL_NOTCH, WHEEL_STEP, ZOOM_MAX, ZOOM_MIN } from './look-defaults';
+import {
+  DRAG_DEGREES_PER_PX, FLY_BACK, FLY_FORWARD_CAP, FLY_FORWARD_EXTRA, HOME_MS, KEY_STEP_DEGREES, OPEN_MS, PAN_LIMIT_X, PAN_LIMIT_Y, WHEEL_NOTCH, WHEEL_STEP, ZOOM_MAX, ZOOM_MIN,
+} from './look-defaults';
+import { flown, limited, panned } from './camera';
+import { DIST, type Camera } from './scene-geometry';
 import { VIEW_H, VIEW_W, camOf, cards, expectedScene, mountScene, num, pointUnderCentre, project, stubMotion, stubSceneSize } from './scene-test-harness';
 
 const undo: (() => void)[] = [];
@@ -27,12 +31,14 @@ const STEP_PX = 40;
 function drag(el: HTMLElement, button: number, dx: number, dy: number): void {
   const scene = el.querySelector<HTMLElement>('.scene')!;
   const at = { x: VIEW_W / 2, y: VIEW_H / 2 };
-  scene.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button, clientX: at.x, clientY: at.y }));
+  // the buttons held while the pointer moves: the left one is bit 1, the right one bit 2
+  const buttons = button === RIGHT ? 2 : 1;
+  scene.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button, buttons, clientX: at.x, clientY: at.y }));
   const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / STEP_PX));
   for (let i = 1; i <= steps; i++) {
-    scene.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, button, clientX: at.x + (dx * i) / steps, clientY: at.y + (dy * i) / steps }));
+    scene.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, button, buttons, clientX: at.x + (dx * i) / steps, clientY: at.y + (dy * i) / steps }));
   }
-  scene.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button, clientX: at.x + dx, clientY: at.y + dy }));
+  scene.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button, buttons: 0, clientX: at.x + dx, clientY: at.y + dy }));
 }
 const key = (k: string, shift = false): void => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, shiftKey: shift, bubbles: true })); };
 const wheel = (el: HTMLElement, deltaY: number, ctrlKey = false): void => {
@@ -165,5 +171,45 @@ describe('the camera (C3)', () => {
     await vi.advanceTimersByTimeAsync(HOME_MS * 2);
     fixture.detectChanges();
     expect(camOf(el).turn, 'Home did not arrive').toBeCloseTo(open.turn, ANGLE_DIGITS);
+  });
+});
+
+/** A camera straight on, not zoomed, panned or flown. */
+const STILL: Camera = { turn: 0, tilt: 0, zoom: 1, px: 0, py: 0, fly: 0, fx: 0, fy: 0 };
+const FAR = 1e6;
+/** How far the flight may go forward: the camera distance, capped, and the extra. */
+const FLY_FORWARD = Math.min(DIST, FLY_FORWARD_CAP) + FLY_FORWARD_EXTRA;
+
+describe('the camera stays inside its bounds', () => {
+  it('a pan stops at the pan limits, either way, and a pan inside them goes the whole way', () => {
+    const far = panned(STILL, FAR, -FAR);
+    expect([far.px, far.py], 'a pan went past its limit').toEqual([PAN_LIMIT_X, -PAN_LIMIT_Y]);
+    const back = panned(STILL, -FAR, FAR);
+    expect([back.px, back.py]).toEqual([-PAN_LIMIT_X, PAN_LIMIT_Y]);
+    expect([panned(STILL, PAN_DX, PAN_DY).px, panned(STILL, PAN_DX, PAN_DY).py]).toEqual([PAN_DX, PAN_DY]);
+  });
+
+  it('a flight stops at its limits: back at most FLY_BACK, forward at most the camera distance (capped) and a little more', () => {
+    expect(flown(STILL, -FAR).fly, 'the flight went back past its limit').toBe(-FLY_BACK);
+    expect(flown(STILL, FAR).fly, 'the flight went forward past its limit').toBe(FLY_FORWARD);
+  });
+
+  it('a flight that is already at its limit changes nothing, not even the sideways shift', () => {
+    const atLimit = flown({ ...STILL, px: 200 }, FAR);
+    expect(flown(atLimit, FAR), 'a flight past the limit moved the camera').toBe(atLimit);
+  });
+
+  it('a flight keeps the point under the view centre there: the sideways shift follows the pan by the flight over the zoom times the distance', () => {
+    const c = flown({ ...STILL, px: 200, py: -100, zoom: 2 }, WHEEL_STEP);
+    expect(c.fx).toBeCloseTo((200 * WHEEL_STEP) / (2 * DIST), ZOOM_DIGITS);
+    expect(c.fy).toBeCloseTo((-100 * WHEEL_STEP) / (2 * DIST), ZOOM_DIGITS);
+  });
+
+  it('every move goes through the limits: the zoom, the pan and the flight are all clamped at once, and the zoom floor may be lowered', () => {
+    const c = limited({ ...STILL, zoom: FAR, px: FAR, py: FAR, fly: FAR });
+    expect([c.zoom, c.px, c.py, c.fly]).toEqual([ZOOM_MAX, PAN_LIMIT_X, PAN_LIMIT_Y, FLY_FORWARD]);
+    expect(limited({ ...STILL, zoom: 0.1 }).zoom).toBe(ZOOM_MIN);
+    expect(limited({ ...STILL, zoom: 0.1 }, 0.2).zoom, 'a lowered floor was not honoured').toBe(0.2);
+    expect(limited({ ...STILL, zoom: 0.1 }, FAR).zoom, 'a floor above the bound raised the bound').toBe(ZOOM_MIN);
   });
 });

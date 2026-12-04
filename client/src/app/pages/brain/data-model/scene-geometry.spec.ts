@@ -3,14 +3,70 @@
  * types alone, so a kind of record linking to a type never moves a type; each kind box then stands clear of every box placed before it.
  */
 import { describe, it, expect } from 'vitest';
-import { placeTypes3d } from '../../../core/diagram-layout';
+import { MIN_APART_CARDS, placeTypes3d, rotateToScene } from '../../../core/diagram-layout';
 import { sceneModelOf } from './er-scene-model';
-import { cloudOf, placeScene } from './scene-geometry';
+import { cloudOf, framing, openingView, placeScene, ribbonFrame } from './scene-geometry';
 import { yflowsErModel } from './er-model.fixture';
 import { BOX_W, LOOK } from './look-defaults';
+import { cross, distance, dot, midpoint, sub, type Vec3 } from './vec3';
 
-/** The engine keeps two centres at least 1.4 card widths apart; a kind box keeps the same distance from every box placed before it. */
-const MIN_APART = 1.4 * BOX_W;
+const VIEW = { width: 1280, height: 760 };
+const CLOSE = 9;
+
+describe('ribbonFrame', () => {
+  const length = (v: Vec3): number => Math.hypot(...v);
+  /** Three axes of length one, at right angles, right-handed (x cross y is z). */
+  function expectFrame(f: ReturnType<typeof ribbonFrame>): void {
+    for (const [name, v] of [['ex', f.ex], ['ey', f.ey], ['ez', f.ez]] as const) expect(length(v), `${name} is not a unit vector`).toBeCloseTo(1, CLOSE);
+    for (const d of [dot(f.ex, f.ey), dot(f.ey, f.ez), dot(f.ez, f.ex)]) expect(d, 'the axes are not at right angles').toBeCloseTo(0, CLOSE);
+    cross(f.ex, f.ey).forEach((v, k) => expect(v, 'the frame is left-handed').toBeCloseTo(f.ez[k]!, CLOSE));
+  }
+
+  it('lies along the segment, in its middle, as long as it, and turns its face to the viewer', () => {
+    const a: Vec3 = [-120, 40, 30], b: Vec3 = [200, -60, -80], cam = { turn: 25, tilt: 14 };
+    const f = ribbonFrame(a, b, cam), toViewer = rotateToScene([0, 0, 1], cam.turn, cam.tilt);
+    expect(f.width).toBeCloseTo(distance(a, b), CLOSE);
+    expect(f.at).toEqual(midpoint(a, b));
+    sub(b, a).forEach((v, k) => expect(v / f.width, 'ex is not along the segment').toBeCloseTo(f.ex[k]!, CLOSE));
+    expect(dot(f.ez, toViewer), 'the ribbon turns its back to the viewer').toBeGreaterThan(0);
+    expectFrame(f);
+  });
+
+  it('a segment of no length still has a frame: along x, with no NaN', () => {
+    const f = ribbonFrame([5, 5, 5], [5, 5, 5], { turn: 10, tilt: 10 });
+    expect(f.width).toBe(0);
+    expect(f.ex).toEqual([1, 0, 0]);
+    expectFrame(f);
+  });
+
+  it('a segment seen end on (along the line of sight) has a frame, with no NaN', () => {
+    const f = ribbonFrame([0, 0, 0], [0, 0, 300], { turn: 0, tilt: 0 });
+    expect(f.ex.every(Number.isFinite) && f.ey.every(Number.isFinite) && f.ez.every(Number.isFinite), 'a NaN in the frame').toBe(true);
+    expectFrame(f);
+  });
+
+  it('an upright segment seen from straight above or below (a quarter turn of tilt) still has a frame', () => {
+    for (const tilt of [90, -90]) expectFrame(ribbonFrame([0, 0, 0], [0, 300, 0], { turn: 0, tilt }));
+  });
+});
+
+describe('framing nothing', () => {
+  it('gives a camera with a number in every field when no box is drawn (every type on the shelf)', () => {
+    const f = framing([], 20, 12, VIEW);
+    for (const [k, v] of Object.entries(f.cam)) expect(Number.isFinite(v), `${k} is ${v}`).toBe(true);
+    expect([f.cam.turn, f.cam.tilt]).toEqual([20, 12]);
+    expect(Number.isFinite(f.worst) && Number.isFinite(f.sum)).toBe(true);
+  });
+
+  it('opens an empty scene on a camera with a number in every field', () => {
+    const scene = sceneModelOf({ ...yflowsErModel(), entityTypes: [], relationships: [] });
+    expect(cloudOf(scene)).toEqual([]);
+    for (const [k, v] of Object.entries(openingView(scene, placeScene(scene), VIEW))) expect(Number.isFinite(v), `${k} is ${v}`).toBe(true);
+  });
+});
+
+/** The engine keeps two centres at least `MIN_APART_CARDS` card widths apart; a kind box keeps the same distance from every box placed before it. */
+const MIN_APART = MIN_APART_CARDS * BOX_W;
 
 describe('placeScene', () => {
   it('places the types as the engine places the types alone, and each kind box clear of every box before it', () => {

@@ -16,7 +16,8 @@
  * projection in numbers (a point at view depth z is drawn at scale `DIST / (DIST - z)`, times the zoom), so a box's size, its fade and a line's
  * ends are asserted without a browser.
  */
-import { placeTypes3d, rotateToView, type Vec3 } from '../../../core/diagram-layout';
+import { MIN_APART_CARDS, MIN_APART_SLACK, placeTypes3d, rotateToScene, rotateToView } from '../../../core/diagram-layout';
+import { HALF, clamp, cross, distance, dot, lerp3, midpoint, scaled, sub, unit, type Vec3 } from './vec3';
 import {
   AWAY_ALPHA, AWAY_DARKER, BOX_W, FIT_MARGIN, FIT_PASSES, FRONT_ALPHA_BASE, FRONT_ALPHA_GLASS, GLASS_TO_ALPHA, KIND_MIN_OPACITY, LABEL_MIN_SHARE,
   LOOK, MIN_FONT, OPEN_MIN_TURN, OPEN_TILT_FROM, OPEN_TILT_STEP, OPEN_TILT_TO, OPEN_TURN_FROM, OPEN_TURN_STEP, OPEN_TURN_TO, OPEN_ZOOM_MAX,
@@ -45,12 +46,10 @@ const LIGHT_MAX = 1.7;
 /** A count label is drawn at the line's scale, between the text floor (over this font size) and this most. */
 const LABEL_FONT = 11, LABEL_SCALE_MAX = 1.6;
 const RAD = Math.PI / 180;
-const HALF = 0.5;
 const X = 0, Y = 1, Z = 2;
 /** A colour channel's top value. */
 const FULL_CHANNEL = 255;
 
-const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 export const perspectiveScale = (z: number): number => DIST / (DIST - Math.min(z, NEAR_LIMIT * DIST));
 /** How much a card is scaled up about its centre so its smallest text is not drawn under the text floor. */
 const textFloorScale = (zoom: number, s: number): number => clamp((LOOK.textFloor * TEXT_FLOOR_AIM / MIN_FONT) / (zoom * s), 1, TEXT_FLOOR_MAX);
@@ -58,11 +57,6 @@ const textFloorScale = (zoom: number, s: number): number => clamp((LOOK.textFloo
 /** The nodes drawn in the cloud: everything not on the shelf. */
 export const cloudOf = (scene: SceneModel): SceneNode[] => scene.nodes.filter((n) => !scene.shelf.includes(n.id));
 
-/**
- * A kind box stands at least this many card widths from every box placed before it: the engine's own minimum between two centres, with the
- * slack its last push leaves (`MIN_APART_CARDS` and `MIN_APART_SLACK` of placement-3d.ts, private there and read only by the engine's own run).
- */
-const KIND_APART_CARDS = 1.4, KIND_APART_SLACK = 1.06;
 /** A kind box starts this share of the minimum distance out from the mean of the types it links to, away from the cloud's centre. */
 const KIND_OUTWARD = 0.9;
 /** A direction shorter than this is no direction, px; the kind box then leaves at a fixed angle per kind (`KIND_ANGLE_STEP * i + KIND_ANGLE_START`, a little upward). */
@@ -72,14 +66,14 @@ const KIND_PUSH_ROUNDS = 800, KIND_PUSH_OVERSHOOT = 1.05, KIND_PUSH_NUDGE = 0.01
 /** A kind box no type links to stands at the emptiest point of the cloud's extent, searched on a grid of this step, px. */
 const KIND_GRID_STEP = 40;
 const NEARLY_ZERO = 1e-6;
-const dist3 = (a: Vec3, b: Vec3): number => Math.hypot(a[X] - b[X], a[Y] - b[Y], a[Z] - b[Z]);
 
 /**
  * Where each kind box stands, after the types, as the mockup places them: out from the mean of the types its records link to, then pushed until
- * it stands clear of every box placed before it (types, then the kinds before it). The types never move for a kind box.
+ * it stands clear of every box placed before it (types, then the kinds before it), at least the engine's own minimum between two centres with the
+ * slack its last push leaves (`MIN_APART_CARDS` and `MIN_APART_SLACK`). The types never move for a kind box.
  */
 function placeKinds(types: ReadonlyMap<string, Vec3>, kinds: readonly { id: string; linked: readonly string[] }[]): Map<string, Vec3> {
-  const apart = KIND_APART_CARDS * BOX_W * KIND_APART_SLACK, out = new Map<string, Vec3>();
+  const apart = MIN_APART_CARDS * BOX_W * MIN_APART_SLACK, out = new Map<string, Vec3>();
   const items: Vec3[] = [...types.values()], n = Math.max(items.length, 1);
   const centre = [X, Y, Z].map((k) => items.reduce((s, p) => s + p[k]!, 0) / n) as Vec3;
   kinds.forEach((kind, i) => {
@@ -94,14 +88,14 @@ function placeKinds(types: ReadonlyMap<string, Vec3>, kinds: readonly { id: stri
       const lo = [X, Y, Z].map((k) => Math.min(...items.map((p) => p[k]!))), hi = [X, Y, Z].map((k) => Math.max(...items.map((p) => p[k]!)));
       let best = -1;
       for (let x = lo[X]!; x <= hi[X]!; x += KIND_GRID_STEP) for (let y = lo[Y]!; y <= hi[Y]!; y += KIND_GRID_STEP) for (let z = lo[Z]!; z <= hi[Z]!; z += KIND_GRID_STEP) {
-        const c: Vec3 = [x, y, z], s = Math.min(...items.map((p) => dist3(c, p)));
+        const c: Vec3 = [x, y, z], s = Math.min(...items.map((p) => distance(c, p)));
         if (s > best + NEARLY_ZERO) { best = s; q = c; }
       }
     }
     for (let round = 0; round < KIND_PUSH_ROUNDS; round++) {
       let moved = false;
       for (const p of items) {
-        const d = dist3(q, p);
+        const d = distance(q, p);
         if (d >= apart) continue;
         moved = true;
         const u = d > NEARLY_ZERO ? [X, Y, Z].map((k) => (q[k]! - p[k]!) / d) : dir;
@@ -153,9 +147,11 @@ const coverOf = (a: Rect, b: Rect): number => {
 
 /**
  * The framing of a view: the zoom that fits every box with the margin (within the zoom bounds: the opening view's, or the camera's for Zoom to
- * fit), the pan that centres them, and how much boxes cover each other.
+ * fit), the pan that centres them, and how much boxes cover each other. With no box the camera is the default one (zoom 1, no pan) at that turn and tilt.
  */
 export function framing(boxes: readonly { p: Vec3; h: number }[], turn: number, tilt: number, view: Viewport, zoomMin = OPEN_ZOOM_MIN, zoomMax = OPEN_ZOOM_MAX): { cam: Camera; worst: number; sum: number } {
+  // nothing drawn (every type on the shelf): no extent to fit, so the default camera, not the NaN a min over no box gives
+  if (!boxes.length) return { cam: { turn, tilt, zoom: clamp(1, zoomMin, zoomMax), px: 0, py: 0, ...NOT_FLOWN }, worst: 0, sum: 0 };
   const bounds = (zoom: number, mid: boolean): Rect[] => boxes.map((b) => rectOf(b.p, b.h, turn, tilt, zoom, mid));
   const extent = (R: Rect[]): [number, number, number, number] => [
     Math.min(...R.map((r) => r.x - r.w * HALF)), Math.max(...R.map((r) => r.x + r.w * HALF)), Math.min(...R.map((r) => r.y - r.h * HALF)), Math.max(...R.map((r) => r.y + r.h * HALF)),
@@ -241,7 +237,26 @@ export function shareInDepth(ts: number, za: number, zb: number): number {
   const d = ts * wa + (1 - ts) * wb;
   return d > 0 ? (ts * wa) / d : ts;
 }
-const lerp3 = (a: Vec3, b: Vec3, t: number): Vec3 => [a[X] + (b[X] - a[X]) * t, a[Y] + (b[Y] - a[Y]) * t, a[Z] + (b[Z] - a[Z]) * t];
+
+/** A segment shorter than this has no direction of its own; a side nearer than this to the segment's own line is no side (it is seen end on). */
+const NO_LENGTH = 1e-6, END_ON = 1e-3;
+
+/**
+ * A flat ribbon of a line in the world, from `a` to `b`, turned about its own axis toward the viewer: its width is the segment's length, `ex` runs
+ * along it, `ez` is the side facing the viewer, `ey` is across (right-handed: `ex` cross `ey` is `ez`), and `at` is its middle. A segment of no length
+ * lies along x; one seen end on takes the side that faces up.
+ */
+export interface RibbonFrame { readonly width: number; readonly ex: Vec3; readonly ey: Vec3; readonly ez: Vec3; readonly at: Vec3 }
+
+export function ribbonFrame(a: Vec3, b: Vec3, cam: Pick<Camera, 'turn' | 'tilt'>): RibbonFrame {
+  const d = sub(b, a), len = Math.hypot(...d);
+  const ex: Vec3 = len > NO_LENGTH ? [d[X] / len, d[Y] / len, d[Z] / len] : [1, 0, 0];
+  const toViewer = rotateToScene([0, 0, 1], cam.turn, cam.tilt), across = sub(toViewer, scaled(ex, dot(toViewer, ex)));
+  // seen end on the side is the one facing up; for a segment that is itself upright (looking straight down it), the one facing right
+  const up = cross(ex, [0, 1, 0]), end = Math.hypot(...up) < END_ON ? cross(ex, [1, 0, 0]) : up;
+  const ez = unit(Math.hypot(...across) < END_ON ? end : across);
+  return { width: len, ex, ey: cross(ez, ex), ez, at: midpoint(a, b) };
+}
 
 /** The tint as RGB, 0 to 255, from a hue, saturation and lightness. */
 function hslToRgb(h: number, s: number, l: number): [number, number, number] {
@@ -251,7 +266,6 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
 }
 const TINT = hslToRgb(LOOK.tint, TINT_SATURATION, TINT_LIGHTNESS);
 const LIGHT: Vec3 = [Math.sin(LOOK.lightAround * RAD) * Math.cos(LOOK.lightUp * RAD), -Math.sin(LOOK.lightUp * RAD), Math.cos(LOOK.lightAround * RAD) * Math.cos(LOOK.lightUp * RAD)];
-const dot = (a: Vec3, b: Vec3): number => a[X] * b[X] + a[Y] * b[Y] + a[Z] * b[Z];
 
 /** The colour of each face of a box at view position v: lit by the one light, darker and clearer where the face looks away from the eye; a kind box is unfilled. */
 function faceColours(v: Vec3, height: number, comp: number, kind: boolean): Record<FaceName, string | null> {

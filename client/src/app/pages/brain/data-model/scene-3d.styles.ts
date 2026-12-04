@@ -10,6 +10,10 @@
 export const SCENE_3D_STYLES = `
   :host { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; position: relative; }
   .scene { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden; background: var(--bg-primary); user-select: none; }
+  .scene:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .picture { position: absolute; inset: 0; pointer-events: none; }
+  .card:focus-visible { outline: none; }
+  .card:focus-visible .fc[data-face="front"] { outline: 2px solid var(--accent); outline-offset: 2px; }
   .world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-style: preserve-3d; pointer-events: none; }
 
   .card { position: absolute; transform-style: preserve-3d; pointer-events: none; }

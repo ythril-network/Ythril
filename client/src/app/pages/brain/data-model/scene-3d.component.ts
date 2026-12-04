@@ -13,14 +13,14 @@ import {
   ChangeDetectionStrategy, Component, ElementRef, HostListener, computed, inject, input, output, signal, viewChild, type AfterViewInit, type OnDestroy,
 } from '@angular/core';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
-import { rotateToScene, type Vec3 } from '../../../core/diagram-layout';
+import { HALF, lerp3, midpoint, type Vec3 } from './vec3';
 import { ActiveLanguage } from '../../../core/active-language';
 import type { ErModel } from '../../../core/er-model.types';
 import { PluralPipe } from '../../../core/plural.pipe';
 import { PhIconComponent } from '../../../shared/ph-icon.component';
 import { sceneModelOf } from './er-scene-model';
 import {
-  DIST, cloudOf, drawScene, labelScaleAt, openingView, perspectiveScale, placeScene, type Camera, type DrawnBox, type DrawnLine, type FaceName, type Viewport,
+  DIST, cloudOf, drawScene, labelScaleAt, openingView, perspectiveScale, placeScene, ribbonFrame, type Camera, type DrawnBox, type DrawnLine, type FaceName, type Viewport,
 } from './scene-geometry';
 import { between, eased, fitCamera, keyed, limited, orbited, panned, towards, wheeled } from './camera';
 import { drawRoute, focusOf, routeMiddle, type Focus, type Selection } from './selection';
@@ -28,6 +28,7 @@ import {
   BOX_W, DRAG_THRESHOLD, FIT_MS, FOCUS_MS, HOME_MS, KIND_COLOUR, LOOK, OPEN_MS, OTHER_LINE_SHARE, OUTSIDE_BOX_SHARE, ZOOM_MIN,
 } from './look-defaults';
 import { SCENE_3D_STYLES } from './scene-3d.styles';
+import { oncePerFrame } from './per-frame';
 
 /** The size the scene assumes while it has none of its own (not laid out yet, or a test without layout), px. */
 const UNMEASURED: Viewport = { width: 960, height: 600 };
@@ -37,7 +38,6 @@ const MIN_SIDE = 40;
 const SHEEN_BASE = 0.04, SHEEN_PER_LIGHT = 0.08, SHEEN_LIGHT_MAX = 1.5;
 /** A line is never drawn thinner than this, px. */
 const MIN_LINE_PX = 0.9;
-const HALF = 0.5;
 /** Digits written for a position (px), an angle or opacity, a scale, and a perspective scale (the specs compare its order across boxes). */
 const POS_DIGITS = 1, FINE_DIGITS = 3, SCALE_DIGITS = 4, PERSPECTIVE_DIGITS = 5;
 /** A route's screen points are written to two digits. */
@@ -46,15 +46,21 @@ const ROUTE_DIGITS = 2;
 const INVISIBLE_OPACITY = 0.005;
 /** The sheen is rounded to hundredths. */
 const SHEEN_STEPS = 100;
-/** A segment shorter than this has no direction of its own; a direction shorter than this is none. */
-const TINY = 1e-6, TINY_AXIS = 1e-3;
+/** Two angles (or zooms) this close are the same, degrees. */
+const TINY_AXIS = 1e-3;
+/** A full turn, degrees. */
+const FULL_TURN = 360;
 /** A mouse button: the right one pans. */
 const RIGHT_BUTTON = 2;
+/** The digits written for a ribbon's matrix. */
 const MATRIX_DIGITS = 5;
-const f1 = (v: number): string => v.toFixed(POS_DIGITS);
-const f3 = (v: number): string => v.toFixed(FINE_DIGITS);
-const f4 = (v: number): string => v.toFixed(SCALE_DIGITS);
-const f5 = (v: number): string => v.toFixed(PERSPECTIVE_DIGITS);
+const posText = (v: number): string => v.toFixed(POS_DIGITS);
+const fineText = (v: number): string => v.toFixed(FINE_DIGITS);
+const scaleText = (v: number): string => v.toFixed(SCALE_DIGITS);
+const perspectiveText = (v: number): string => v.toFixed(PERSPECTIVE_DIGITS);
+const matrixText = (v: number): string => v.toFixed(MATRIX_DIGITS);
+/** Whether two angles, in degrees, are the same up to whole turns. */
+const sameAngle = (a: number, b: number): boolean => { const d = Math.abs(a - b) % FULL_TURN; return Math.min(d, FULL_TURN - d) < TINY_AXIS; };
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 
 /**
@@ -69,18 +75,10 @@ function prefersNoMotion(): boolean {
 /** The world's transform: the camera as one CSS transform (to the view centre and pan, zoom on x and y, the flight, tilt, turn). */
 function cameraTransform(c: Camera, size: Viewport): string {
   const cx = size.width * HALF + c.px, cy = size.height * HALF + c.py;
-  return `translate(${f1(cx)}px, ${f1(cy)}px) scale3d(${f4(c.zoom)}, ${f4(c.zoom)}, 1) translate3d(${f1(c.fx)}px, ${f1(c.fy)}px, ${f1(c.fly)}px) rotateX(${f3(-c.tilt)}deg) rotateY(${f3(c.turn)}deg)`;
+  return `translate(${posText(cx)}px, ${posText(cy)}px) scale3d(${scaleText(c.zoom)}, ${scaleText(c.zoom)}, 1) translate3d(${posText(c.fx)}px, ${posText(c.fy)}px, ${posText(c.fly)}px) rotateX(${fineText(-c.tilt)}deg) rotateY(${fineText(c.turn)}deg)`;
 }
 
-type V3 = Vec3;
-const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const scaled = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
-const unit = (a: V3): V3 => scaled(a, 1 / (Math.hypot(...a) || 1));
-const lerp = (a: V3, b: V3, k: number): V3 => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
-
-/** One flat ribbon of a line in the world, from a to b, turned about its own axis toward the viewer. */
+/** One flat ribbon of a line in the world as the template draws it: its length and its matrix (the frame is `ribbonFrame`'s, in scene-geometry.ts). */
 interface Ribbon { readonly width: number; readonly transform: string }
 
 /** A line as the template draws it: its straight ribbon, or the ribbons of its route, and its count. */
@@ -106,29 +104,33 @@ interface BoxMove { readonly from: ReadonlyMap<string, Vec3>; readonly to: Reado
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [SCENE_3D_STYLES],
   template: `
-    <div class="scene" #scene role="img" [attr.aria-label]="'brain.dataModel.sceneLabel' | transloco"
+    <div class="scene" #scene tabindex="0" role="group" [attr.aria-label]="'brain.dataModel.sceneKeys' | transloco"
          [style.perspective.px]="dist" [style.perspective-origin]="origin()"
          (pointerdown)="onDown($event)" (pointermove)="onMove($event)" (pointerup)="onUp($event)" (pointercancel)="onUp($event)"
          (wheel)="onWheel($event)" (contextmenu)="$event.preventDefault()">
-      <div class="world" [style.transform]="worldTransform()" [attr.data-turn]="cam().turn" [attr.data-tilt]="cam().tilt" [attr.data-zoom]="f4(cam().zoom)"
-           [attr.data-px]="f3(cam().px)" [attr.data-py]="f3(cam().py)" [attr.data-fly]="f3(cam().fly)" [attr.data-fx]="f3(cam().fx)" [attr.data-fy]="f3(cam().fy)"
+      <!-- the picture's own name: on an element of its own, because an image role makes everything inside it presentational, buttons included -->
+      <div class="picture" role="img" [attr.aria-label]="'brain.dataModel.sceneLabel' | transloco"></div>
+      <div class="world" [style.transform]="worldTransform()" [attr.data-turn]="cam().turn" [attr.data-tilt]="cam().tilt" [attr.data-zoom]="scaleText(cam().zoom)"
+           [attr.data-px]="fineText(cam().px)" [attr.data-py]="fineText(cam().py)" [attr.data-fly]="fineText(cam().fly)" [attr.data-fx]="fineText(cam().fx)" [attr.data-fy]="fineText(cam().fy)"
            [style.--d.px]="depth" [style.--sheen]="sheen" [style.--lw.px]="lineWidth">
         @for (b of drawn().boxes; track b.node.id) {
           <div class="card" [class.kindbox]="b.node.kind === 'kind'" [class.endpoint]="b.node.kind === 'endpoint'" [class.undeclared]="b.node.kind === 'type' && !b.node.declared"
                [class.sel]="isCore(b.node.id)" [class.end]="isHoverEnd(b.node.id)"
                [attr.data-node]="b.node.id" [attr.data-type]="b.node.kind === 'type' ? b.node.id : null" [attr.data-kind]="b.node.kindKey ?? null"
-               [attr.data-sx]="f3(b.sx)" [attr.data-sy]="f3(b.sy)" [attr.data-w]="f3(b.w)" [attr.data-h]="f3(b.h)"
-               [attr.data-depth]="f3(b.z)" [attr.data-s]="f5(b.s)" [attr.data-op]="f4(b.op)" [attr.data-comp]="f4(b.comp)"
+               [attr.data-sx]="fineText(b.sx)" [attr.data-sy]="fineText(b.sy)" [attr.data-w]="fineText(b.w)" [attr.data-h]="fineText(b.h)"
+               [attr.data-depth]="fineText(b.z)" [attr.data-s]="perspectiveText(b.s)" [attr.data-op]="scaleText(b.op)" [attr.data-comp]="scaleText(b.comp)"
                [style.width.px]="boxW" [style.height.px]="b.node.height" [style.left.px]="-boxW / 2" [style.top.px]="-b.node.height / 2"
                [style.visibility]="b.op < invisible ? 'hidden' : null" [style.transform]="cardTransform(b)" [style.--kc]="b.node.kindKey ? kindColour[b.node.kindKey] : null"
-               (click)="onBoxClick(b.node.id, $event)">
+               tabindex="0" role="group" [attr.aria-current]="isCore(b.node.id) ? 'true' : null"
+               [attr.aria-label]="b.node.count | plural:'brain.dataModel.records':{ name: labelOf(b.node.id, b.node.kindKey) }"
+               (click)="onBoxClick(b.node.id, $event)" (keydown.enter)="onBoxKey(b.node.id, $event)" (keydown.space)="onBoxKey(b.node.id, $event)">
             <div class="fc" data-face="front" aria-hidden="true" [style.--fc]="b.faces.front" [style.opacity]="opOf(b)"></div>
             @for (f of sideFaces; track f) {
               <div class="fc" [attr.data-face]="f" aria-hidden="true" [style.--fc]="b.faces[f]" [style.display]="b.faces[f] ? null : 'none'" [style.opacity]="opOf(b)"></div>
             }
             @if (b.selfCount) { <span class="trace self" aria-hidden="true" [attr.data-pair]="b.node.id + '|' + b.node.id" [style.opacity]="opOf(b)"></span> }
             <div class="plane fc" data-face="fill" [style.--fc]="b.faces.fill" [style.opacity]="opOf(b)">
-              <div class="face" role="group" [attr.aria-label]="b.node.count | plural:'brain.dataModel.records':{ name: labelOf(b.node.id, b.node.kindKey) }">
+              <div class="face">
                 <span class="head">
                   <span class="nm" [attr.title]="labelOf(b.node.id, b.node.kindKey)">{{ labelOf(b.node.id, b.node.kindKey) }}</span>
                   @if (b.selfCount) {
@@ -150,7 +152,7 @@ interface BoxMove { readonly from: ReadonlyMap<string, Vec3>; readonly to: Reado
                     <span class="note" [class.warn]="!b.node.declared">{{ (b.node.declared ? 'brain.dataModel.noProps' : 'brain.dataModel.notDeclared') | transloco }}</span>
                   }
                   @for (r of b.node.props; track r.name) {
-                    <span class="row"><span class="pn" [attr.title]="r.name">{{ r.name }}</span>@if (r.required) {<span class="rq">*</span>}@if (r.enumValues) {<span class="en">enum</span>}<span class="pt">{{ r.type ?? '' }}</span></span>
+                    <span class="row"><span class="pn" [attr.title]="r.name">{{ r.name }}</span>@if (r.required) {<span class="rq" role="img" [attr.aria-label]="'brain.dataModel.requiredMark' | transloco" [attr.title]="'brain.dataModel.requiredMark' | transloco">*</span>}@if (r.enumValues) {<span class="en">{{ 'brain.dataModel.enumMark' | transloco }}</span>}<span class="pt">{{ r.type ?? '' }}</span></span>
                   }
                   @if (b.node.more) { <span class="more">{{ 'brain.dataModel.more' | transloco: { count: b.node.more } }}</span> }
                 </span>
@@ -161,19 +163,19 @@ interface BoxMove { readonly from: ReadonlyMap<string, Vec3>; readonly to: Reado
         @for (v of lineViews(); track v.line.key) {
           <div class="trace" aria-hidden="true" [class.routed]="!!v.route" [class.hover]="hoverPair() === v.line.key" [class.focused]="isFocusedLine(v.line)"
                [attr.data-pair]="v.line.key" [attr.data-a]="v.line.a" [attr.data-b]="v.line.b" [attr.data-link]="v.line.link ?? null" [attr.data-count]="v.line.count"
-               [attr.data-x1]="f3(v.x1)" [attr.data-y1]="f3(v.y1)" [attr.data-x2]="f3(v.x2)" [attr.data-y2]="f3(v.y2)" [attr.data-z1]="f3(v.z1)" [attr.data-z2]="f3(v.z2)"
+               [attr.data-x1]="fineText(v.x1)" [attr.data-y1]="fineText(v.y1)" [attr.data-x2]="fineText(v.x2)" [attr.data-y2]="fineText(v.y2)" [attr.data-z1]="fineText(v.z1)" [attr.data-z2]="fineText(v.z2)"
                [attr.data-hidden]="v.hidden ? '1' : '0'" [attr.data-route]="v.route ? '1' : null" [attr.data-pts]="v.route"
                [style.display]="v.hidden ? 'none' : null" [style.width.px]="v.ribbon?.width ?? null" [style.left.px]="v.ribbon ? -v.ribbon.width / 2 : null"
-               [style.transform]="v.ribbon?.transform ?? null" [style.opacity]="v.route ? null : f3(v.op)"
+               [style.transform]="v.ribbon?.transform ?? null" [style.opacity]="v.route ? null : fineText(v.op)"
                (pointerenter)="hoverPair.set(v.line.key)" (pointerleave)="hoverPair.set(null)" (click)="onLineClick(v.line, $event)">
             @for (s of v.segs; track $index) {
               <!-- the opacity sits on each piece: on the route's holder it would flatten the pieces into its own plane -->
-              <div class="seg" [style.width.px]="s.width" [style.left.px]="-s.width / 2" [style.transform]="s.transform" [style.opacity]="f3(v.op)"></div>
+              <div class="seg" [style.width.px]="s.width" [style.left.px]="-s.width / 2" [style.transform]="s.transform" [style.opacity]="fineText(v.op)"></div>
             }
           </div>
           <div class="lbl" aria-hidden="true" [class.hover]="hoverPair() === v.line.key" [class.focused]="isFocusedLine(v.line)"
-               [attr.data-pair]="v.line.key" [attr.data-link]="v.line.link ?? null" [attr.data-mx]="f3(v.mx)" [attr.data-my]="f3(v.my)"
-               [style.display]="v.hidden ? 'none' : null" [style.opacity]="f3(v.op)" [style.transform]="v.labelTransform">{{ v.line.count }}</div>
+               [attr.data-pair]="v.line.key" [attr.data-link]="v.line.link ?? null" [attr.data-mx]="fineText(v.mx)" [attr.data-my]="fineText(v.my)"
+               [style.display]="v.hidden ? 'none' : null" [style.opacity]="fineText(v.op)" [style.transform]="v.labelTransform">{{ v.line.count }}</div>
         }
       </div>
       @if (shelf().length) {
@@ -196,6 +198,11 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   /** Whether the token holds the schema right on the space: each type's box then carries the pencil that opens its schema. */
   readonly canEdit = input(false);
   readonly editType = output<string>();
+  /**
+   * The element whose focus the camera keys and Escape answer to: the tab's own, so they work while focus is on its Reset view, Zoom to fit or "?"
+   * as well as in the scene. Alone, the scene answers to its own element and to the page's body.
+   */
+  readonly keyRoot = input<HTMLElement | null>(null);
 
   private readonly sceneEl = viewChild.required<ElementRef<HTMLElement>>('scene');
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -215,9 +222,9 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
    * opacity 0 not honoured inside the 3D context.
    */
   protected readonly invisible = INVISIBLE_OPACITY;
-  protected readonly f3 = f3;
-  protected readonly f4 = f4;
-  protected readonly f5 = f5;
+  protected readonly fineText = fineText;
+  protected readonly scaleText = scaleText;
+  protected readonly perspectiveText = perspectiveText;
 
   private readonly scene = computed(() => sceneModelOf(this.model()));
   private readonly home = computed(() => placeScene(this.scene()));
@@ -237,14 +244,18 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   protected readonly drawn = computed(() => drawScene(this.scene(), this.positions(), this.cam(), this.size()));
   protected readonly lineViews = computed(() => this.viewLines());
   protected readonly shelf = computed(() => this.scene().shelf);
-  protected readonly origin = computed(() => `${f1(this.size().width * HALF + this.cam().px)}px ${f1(this.size().height * HALF + this.cam().py)}px`);
+  protected readonly origin = computed(() => `${posText(this.size().width * HALF + this.cam().px)}px ${posText(this.size().height * HALF + this.cam().py)}px`);
   protected readonly worldTransform = computed(() => cameraTransform(this.cam(), this.size()));
 
   private readonly noMotion = prefersNoMotion();
   private camMove: CameraMove | null = null;
   private boxMove: BoxMove | null = null;
   private raf = 0;
-  private drag: { x: number; y: number; moved: number; button: number; pan: boolean } | null = null;
+  /** The press being dragged: where the pointer was last, how far it has travelled, and the moves not yet applied to the camera (one update per frame). */
+  private drag: { x: number; y: number; moved: number; button: number; pan: boolean; dx: number; dy: number } | null = null;
+  private readonly dragFrame = oncePerFrame(() => this.applyDrag());
+  /** Watches the scene's own size: the help opening or the sidebar collapsing changes it with no window resize. */
+  private watcher: ResizeObserver | null = null;
   /** The last press moved the camera, so the click it ends selects nothing. */
   private dragged = false;
   /** The zoom before a selection, given back when it is left (unless the reader zoomed meanwhile). */
@@ -254,6 +265,10 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
 
   ngAfterViewInit(): void {
     this.measure();
+    if (typeof ResizeObserver === 'function') {
+      this.watcher = new ResizeObserver(() => this.measureSoon());
+      this.watcher.observe(this.sceneEl().nativeElement);
+    }
     if (!this.noMotion) {
       // the opening: the camera turns from straight on into the opening view
       this.userCam.set({ ...this.open(), turn: 0, tilt: 0 });
@@ -261,14 +276,26 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     }
   }
 
-  ngOnDestroy(): void { if (this.raf) cancelAnimationFrame(this.raf); }
+  ngOnDestroy(): void {
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.measureFrame.cancel();
+    this.dragFrame.cancel();
+    this.watcher?.disconnect();
+  }
 
-  /** Read the scene's own size and frame the opening view in it; the tab calls this whenever the window changes. */
+  private readonly measureFrame = oncePerFrame(() => this.measure());
+
+  /** Read the scene's size at the next frame, however many times it is asked before then (the observer and the tab's window resize ask). */
+  measureSoon(): void { this.measureFrame.ask(); }
+
+  /** Read the scene's own size and frame the opening view in it; a selection's plane is built again for the new size. */
   measure(): void {
     const el = this.sceneEl().nativeElement, width = el.clientWidth, height = el.clientHeight;
     const next = width >= MIN_SIDE && height >= MIN_SIDE ? { width, height } : UNMEASURED;
     const now = this.size();
-    if (next.width !== now.width || next.height !== now.height) this.size.set(next);
+    if (next.width === now.width && next.height === now.height) return;
+    this.size.set(next);
+    this.refocus();
   }
 
   /** Reset view: the selection left and the opening view back. */
@@ -331,7 +358,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
       const u = (now - b.t0) / b.ms, to = b.to ?? this.home();
       if (u >= 1) { this.boxMove = null; this.moved.set(b.to); this.arrived(); } else {
         const k = eased(u);
-        this.moved.set(new Map([...to].map(([id, p]) => [id, lerp(b.from.get(id) ?? p, p, k)] as const)));
+        this.moved.set(new Map([...to].map(([id, p]) => [id, lerp3(b.from.get(id) ?? p, p, k)] as const)));
         busy = true;
       }
     }
@@ -347,10 +374,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.routesOn.set(false);
     if (sel) {
       if (!prev) this.preZoom = this.cam().zoom;
-      const f = focusOf(this.scene(), this.home(), sel, this.size());
-      this.focus.set(f);
-      this.moveBoxes(f.plan.positions, FOCUS_MS);
-      this.animateTo(f.camera, FOCUS_MS);
+      this.bringForward(sel, true);
       return;
     }
     const left = this.focus();
@@ -358,6 +382,26 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.moveBoxes(null, FOCUS_MS);
     if (left && this.preZoom !== null && Math.abs(this.cam().zoom - left.camera.zoom) < TINY_AXIS) this.animateTo({ ...this.cam(), zoom: this.preZoom }, FOCUS_MS);
     this.preZoom = null;
+  }
+
+  /** The selection's neighbourhood on the focus plane for the scene's size: its boxes move there, and the camera faces it when `face` says so. */
+  private bringForward(sel: Selection, face: boolean): void {
+    const f = focusOf(this.scene(), this.home(), sel, this.size());
+    this.focus.set(f);
+    this.routesOn.set(false);
+    this.moveBoxes(f.plan.positions, FOCUS_MS);
+    if (face) this.animateTo(f.camera, FOCUS_MS);
+  }
+
+  /**
+   * The scene's size changed under a selection: its plane is built again for the new size. The camera follows the plane's zoom and pan only while it
+   * still faces the plane; a reader who turned away keeps their view.
+   */
+  private refocus(): void {
+    const sel = this.selection(), was = this.focus();
+    if (!sel || !was) return;
+    const c = this.cam();
+    this.bringForward(sel, sameAngle(c.turn, was.camera.turn) && sameAngle(c.tilt, was.camera.tilt));
   }
 
   protected isCore(id: string): boolean { return this.focus()?.core.has(id) ?? false; }
@@ -382,6 +426,13 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.select({ kind: 'type', id });
   }
 
+  /** Enter or Space on a focused box selects it (not on a button inside it, which has its own Enter). */
+  protected onBoxKey(id: string, e: Event): void {
+    if (e.target !== e.currentTarget) return;
+    e.preventDefault();
+    this.select({ kind: 'type', id });
+  }
+
   protected onLineClick(l: DrawnLine, e: Event): void {
     e.stopPropagation();
     if (this.dragged) return;
@@ -393,13 +444,15 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
 
   protected onDown(e: PointerEvent | MouseEvent): void {
     if ((e.target as Element | null)?.closest?.('.pen, .shelf')) return;
-    this.drag = { x: e.clientX, y: e.clientY, moved: 0, button: e.button, pan: e.button === RIGHT_BUTTON || e.shiftKey };
+    this.drag = { x: e.clientX, y: e.clientY, moved: 0, button: e.button, pan: e.button === RIGHT_BUTTON || e.shiftKey, dx: 0, dy: 0 };
     this.dragged = false;
   }
 
   protected onMove(e: PointerEvent | MouseEvent): void {
     const d = this.drag;
     if (!d) return;
+    // no button is down: the press was let go outside the scene and no release reached it, so it is no drag any more
+    if (e.buttons === 0) { this.dragFrame.flush(); this.drag = null; return; }
     const dx = e.clientX - d.x, dy = e.clientY - d.y;
     d.moved += Math.abs(dx) + Math.abs(dy);
     d.x = e.clientX;
@@ -410,13 +463,25 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
       const id = (e as PointerEvent).pointerId;
       if (id !== undefined) try { this.sceneEl().nativeElement.setPointerCapture(id); } catch { /* a synthetic pointer has nothing to capture */ }
     }
-    const c = this.cam();
+    d.dx += dx;
+    d.dy += dy;
+    this.dragFrame.ask();
+  }
+
+  /** The moves since the last camera update, as one move (the pointer moves faster than the browser draws). */
+  private applyDrag(): void {
+    const d = this.drag;
+    if (!d || (!d.dx && !d.dy)) return;
+    const { dx, dy } = d, c = this.cam();
+    d.dx = 0;
+    d.dy = 0;
     this.setCam(d.pan ? panned(c, dx, dy, this.zoomFloor()) : orbited(c, dx, dy));
   }
 
   protected onUp(e: PointerEvent | MouseEvent): void {
     const d = this.drag;
     if (!d) return;
+    this.dragFrame.flush();
     this.drag = null;
     // only a left click on empty space leaves the selection
     if (!this.dragged && d.button === 0 && !(e.target as Element | null)?.closest?.('.card, .trace, .shelf')) { this.hoverPair.set(null); this.select(null); }
@@ -431,7 +496,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   @HostListener('document:keydown', ['$event'])
   onKey(e: KeyboardEvent): void {
     const a = document.activeElement as HTMLElement | null;
-    if (a && a !== document.body && !this.host.nativeElement.contains(a)) return;
+    if (a && a !== document.body && !(this.keyRoot() ?? this.host.nativeElement).contains(a)) return;
     if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable)) return;
     if (e.key === 'Escape') { if (this.selection() || this.hoverPair()) { this.hoverPair.set(null); this.select(null); e.preventDefault(); } return; }
     if (e.key === 'Home') { e.preventDefault(); this.animateTo(this.open(), HOME_MS, true); return; }
@@ -446,26 +511,20 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   /** A box in the world: at its point, turned back by the camera's turn and tilt so it faces the viewer, scaled up by the text floor. */
   protected cardTransform(b: DrawnBox): string {
     const c = this.cam();
-    const [x, y, z] = b.p, k = f4(b.comp);
-    return `translate3d(${f1(x)}px, ${f1(y)}px, ${f1(z)}px) rotateY(${f3(-c.turn)}deg) rotateX(${f3(c.tilt)}deg) scale3d(${k}, ${k}, ${k})`;
+    const [x, y, z] = b.p, k = scaleText(b.comp);
+    return `translate3d(${posText(x)}px, ${posText(y)}px, ${posText(z)}px) rotateY(${fineText(-c.turn)}deg) rotateX(${fineText(c.tilt)}deg) scale3d(${k}, ${k}, ${k})`;
   }
 
   /** A flat ribbon from a to b in the world, turned about its own axis toward the viewer. */
   private ribbon(a: Vec3, b: Vec3): Ribbon {
-    const c = this.cam(), d = sub(b, a), len = Math.hypot(...d);
-    const ex: V3 = len > TINY ? [d[0] / len, d[1] / len, d[2] / len] : [1, 0, 0];
-    const toViewer = rotateToScene([0, 0, 1], c.turn, c.tilt), along = dot(toViewer, ex);
-    const across = sub(toViewer, scaled(ex, along));
-    const ez = unit(Math.hypot(...across) < TINY_AXIS ? cross(ex, [0, 1, 0]) : across);
-    const ey = cross(ez, ex), m: V3 = [(a[0] + b[0]) * HALF, (a[1] + b[1]) * HALF, (a[2] + b[2]) * HALF];
-    const g = (v: number): string => v.toFixed(MATRIX_DIGITS);
-    return { width: len, transform: `matrix3d(${g(ex[0])}, ${g(ex[1])}, ${g(ex[2])}, 0, ${g(ey[0])}, ${g(ey[1])}, ${g(ey[2])}, 0, ${g(ez[0])}, ${g(ez[1])}, ${g(ez[2])}, 0, ${f1(m[0])}, ${f1(m[1])}, ${f1(m[2])}, 1)` };
+    const { width, ex, ey, ez, at } = ribbonFrame(a, b, this.cam()), g = matrixText;
+    return { width, transform: `matrix3d(${g(ex[0])}, ${g(ex[1])}, ${g(ex[2])}, 0, ${g(ey[0])}, ${g(ey[1])}, ${g(ey[2])}, 0, ${g(ez[0])}, ${g(ez[1])}, ${g(ez[2])}, 0, ${posText(at[0])}, ${posText(at[1])}, ${posText(at[2])}, 1)` };
   }
 
   /** A count label in the world at its point, facing the viewer, drawn at its line's label scale. */
   private labelAt(p: Vec3, z: number): string {
     const c = this.cam(), k = labelScaleAt(c.zoom, z) / (c.zoom * perspectiveScale(z));
-    return `translate3d(${f1(p[0])}px, ${f1(p[1])}px, ${f1(p[2])}px) rotateY(${f3(-c.turn)}deg) rotateX(${f3(c.tilt)}deg) scale(${f3(k)}) translate(-50%, -50%)`;
+    return `translate3d(${posText(p[0])}px, ${posText(p[1])}px, ${posText(p[2])}px) rotateY(${fineText(-c.turn)}deg) rotateX(${fineText(c.tilt)}deg) scale(${fineText(k)}) translate(-50%, -50%)`;
   }
 
   private viewLines(): LineView[] {
@@ -484,10 +543,9 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
           route: JSON.stringify(r.screen.map(([x, y]) => [q(x), q(y)])), op, labelTransform: this.labelAt(mid.p, mid.z),
         };
       }
-      const mid: Vec3 = [(l.e1[0] + l.e2[0]) * HALF, (l.e1[1] + l.e2[1]) * HALF, (l.e1[2] + l.e2[2]) * HALF];
       return {
         line: l, hidden: l.hidden, ribbon: this.ribbon(l.e1, l.e2), segs: [], x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2, mx: l.mx, my: l.my, z1: l.z1, z2: l.z2,
-        route: null, op, labelTransform: this.labelAt(mid, (l.z1 + l.z2) * HALF),
+        route: null, op, labelTransform: this.labelAt(midpoint(l.e1, l.e2), (l.z1 + l.z2) * HALF),
       };
     });
   }

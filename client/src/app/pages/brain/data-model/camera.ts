@@ -12,7 +12,7 @@
  * A camera the component moves by hand in each handler, so one door (a key, a drag, a button) clamps the zoom and another does not: every move
  * goes through `limited`, which keeps the zoom, the pan and the flight inside their bounds.
  */
-import type { Vec3 } from '../../../core/diagram-layout';
+import { HALF, clamp, type Vec3 } from './vec3';
 import {
   DRAG_DEGREES_PER_PX, FLY_BACK, FLY_FORWARD_CAP, FLY_FORWARD_EXTRA, KEY_STEP_DEGREES, PAN_LIMIT_X, PAN_LIMIT_Y, WHEEL_LINE_PX, WHEEL_NOTCH,
   WHEEL_PAGE_PX, WHEEL_STEP, WHEEL_ZOOM_RATE, ZOOM_MAX, ZOOM_MIN,
@@ -21,13 +21,11 @@ import { DIST, framing, type Camera, type Viewport } from './scene-geometry';
 
 const RAD = Math.PI / 180;
 const FULL_TURN = 360;
-const HALF = 0.5;
 /** WheelEvent.deltaMode: the delta counts lines, or pages. */
 const DOM_DELTA_LINE = 1, DOM_DELTA_PAGE = 2;
 /** The easing's turning point and its cubic shape, as the mockup eases. */
 const EASE_CUBE = 4, EASE_SPAN = 2, EASE_POWER = 3;
 
-const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 const flyForward = (): number => Math.min(DIST, FLY_FORWARD_CAP) + FLY_FORWARD_EXTRA;
 
 /** The camera with its zoom, pan and flight inside their bounds; the zoom's floor may be lowered (a selection whose plane needs less). */

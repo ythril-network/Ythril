@@ -14,7 +14,8 @@
  * A selection that draws its own plane: the scene, the phone view and the specs all read the one engine, so the plane drawn is the plane the
  * engine's specs prove.
  */
-import { focusPlane, rotateToScene, routeFocusPlane, type FocusPlan, type PlaneBox, type RoutePoint, type Vec3 } from '../../../core/diagram-layout';
+import { focusPlane, rotateToScene, routeFocusPlane, type FocusPlan, type PlaneBox, type RoutePoint } from '../../../core/diagram-layout';
+import { HALF, midpoint, type Vec3 } from './vec3';
 import { BOX_W, LOOK } from './look-defaults';
 import type { SceneModel } from './er-scene-model';
 import { NOT_FLOWN, cloudOf, screenOf, shareInDepth, type Camera, type DrawnBox, type Viewport } from './scene-geometry';
@@ -35,7 +36,6 @@ export interface Focus {
   readonly routes: ReadonlyMap<string, Route>;
 }
 
-const HALF = 0.5;
 /** The depth axis of a point; a route has at least this many points. */
 const Z = 2, MIN_ROUTE_POINTS = 2;
 
@@ -128,6 +128,6 @@ export function routeMiddle(r: DrawnRoute): { x: number; y: number; p: Vec3; z: 
     const d = Math.hypot(r.screen[i + 1]![0] - r.screen[i]![0], r.screen[i + 1]![1] - r.screen[i]![1]);
     if (d > best) { best = d; at = i; }
   }
-  const a = r.pts[at]!, b = r.pts[at + 1]!, p: Vec3 = [(a[0] + b[0]) * HALF, (a[1] + b[1]) * HALF, (a[2] + b[2]) * HALF];
-  return { x: (r.screen[at]![0] + r.screen[at + 1]![0]) * HALF, y: (r.screen[at]![1] + r.screen[at + 1]![1]) * HALF, p, z: (r.z[at]! + r.z[at + 1]!) * HALF };
+  const p = midpoint(r.pts[at]!, r.pts[at + 1]!);
+  return { x:(r.screen[at]![0] + r.screen[at + 1]![0]) * HALF, y: (r.screen[at]![1] + r.screen[at + 1]![1]) * HALF, p, z: (r.z[at]! + r.z[at + 1]!) * HALF };
 }

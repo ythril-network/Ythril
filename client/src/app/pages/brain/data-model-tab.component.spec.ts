@@ -7,12 +7,14 @@
  */
 import { TestBed, ComponentFixture } from '@angular/core/testing';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { of } from 'rxjs';
+import { Subject, of, type Observable } from 'rxjs';
 import { BrainApi } from '../../core/brain-api.service';
+import type { ErModel } from '../../core/er-model.types';
 import { getTranslocoModule } from '../../testing/transloco-testing';
 import { DataModelTabComponent } from './data-model-tab.component';
 import { yflowsErModel } from './data-model/er-model.fixture';
 import { FIT_MARGIN, OPEN_ZOOM_MAX } from './data-model/look-defaults';
+import { stubFrames } from './data-model/scene-test-harness';
 
 /** Where the tab starts on the page (the app's header, the Brain's space chips and tab strip), and what the page puts below it, px. */
 const TAB_TOP = 150, BELOW = 16;
@@ -116,8 +118,14 @@ describe('the Data model tab fills the window (C2)', () => {
     const fixture = mount();
     const el = fixture.nativeElement as HTMLElement;
     const before = el.querySelector<HTMLElement>('.world')!.style.transform;
+    const frames = stubFrames();
+    undo.push(frames.undo);
     windowOf(...NARROW);
     window.dispatchEvent(new Event('resize'));
+    window.dispatchEvent(new Event('resize'));
+    fixture.detectChanges();
+    expect(el.querySelector<HTMLElement>('.world')!.style.transform, 'the scene measured on the resize event, not at the next frame').toBe(before);
+    frames.flush();
     fixture.detectChanges();
     fixture.detectChanges();
     const [w, h] = NARROW;
@@ -172,5 +180,120 @@ describe('the Data model tab\'s camera buttons (C3)', () => {
     expect(el.querySelector<HTMLElement>('.world')!.dataset['turn'], 'Zoom to fit turned the camera').toBe(turned);
     const [w, h] = WIDE;
     expectFramed(el, w, h - TAB_TOP - BELOW - BAR_H);
+  });
+});
+
+/** A model of one type with `count` records, named for the space it answers. */
+const modelOf = (spaceId: string, type: string, count: number): ErModel => ({
+  spaceId, entityTypes: [{ type, count, declared: true, properties: [], linkedFrom: { facts: 0, chrono: 0, files: 0 } }],
+  relationships: [], danglingEdges: 0, truncated: null, totals: { entities: count, edges: 0 },
+});
+
+describe('the Data model tab reads its space (the D-96 review)', () => {
+  beforeEach(() => { TestBed.resetTestingModule(); localStorage.removeItem('ythril.help'); });
+  afterEach(() => { localStorage.removeItem('ythril.help'); tabEl?.remove(); tabEl = null; });
+
+  /** The tab on space `a`, each read answered by the spec when it likes: `reads` holds one subject per call, in order, with the space it asked. */
+  function mountReading(): { fixture: ComponentFixture<DataModelTabComponent>; el: HTMLElement; reads: { id: string; answer: Subject<ErModel> }[]; show: (id: string) => void } {
+    const reads: { id: string; answer: Subject<ErModel> }[] = [];
+    TestBed.configureTestingModule({
+      imports: [DataModelTabComponent, getTranslocoModule()],
+      providers: [{ provide: BrainApi, useValue: { getErModel: (id: string): Observable<ErModel> => { const answer = new Subject<ErModel>(); reads.push({ id, answer }); return answer; } } }],
+    });
+    const fixture = TestBed.createComponent(DataModelTabComponent);
+    fixture.componentRef.setInput('spaceId', 'a');
+    const el = fixture.nativeElement as HTMLElement;
+    tabEl = el;
+    document.body.appendChild(el);
+    const settle = (): void => { fixture.detectChanges(); fixture.detectChanges(); fixture.detectChanges(); };
+    settle();
+    return { fixture, el, reads, show: (id) => { fixture.componentRef.setInput('spaceId', id); settle(); } };
+  }
+  const typesDrawn = (el: HTMLElement): string[] => [...el.querySelectorAll<HTMLElement>('.world .card')].map((c) => c.dataset['type'] ?? '');
+
+  it('a slow answer for the space left is not shown under the space switched to', () => {
+    const { fixture, el, reads, show } = mountReading();
+    show('b');
+    expect(reads.map((r) => r.id)).toEqual(['a', 'b']);
+    reads[1]!.answer.next(modelOf('b', 'OnlyB', 3));
+    fixture.detectChanges();
+    reads[0]!.answer.next(modelOf('a', 'OnlyA', 2));
+    fixture.detectChanges();
+    expect(typesDrawn(el), "space a's model landed after b's").toEqual(['OnlyB']);
+  });
+
+  it('while the read is pending the area says it is loading', () => {
+    const { fixture, el, reads } = mountReading();
+    const state = el.querySelector<HTMLElement>('.dm-state.loading');
+    expect(state, 'the area is blank while the model is read').not.toBeNull();
+    expect(state!.getAttribute('role')).toBe('status');
+    expect(state!.textContent).toContain('common.loading');
+    reads[0]!.answer.next(modelOf('a', 'OnlyA', 2));
+    fixture.detectChanges();
+    expect(el.querySelector('.dm-state.loading'), 'the loading line stays after the answer').toBeNull();
+  });
+
+  it('a failed read shows its reason and a Retry that reads again', () => {
+    const { fixture, el, reads } = mountReading();
+    reads[0]!.answer.error(new Error('disk full'));
+    fixture.detectChanges();
+    const alert = el.querySelector<HTMLElement>('[role="alert"]');
+    expect(alert, 'no failure is shown').not.toBeNull();
+    expect(alert!.textContent).toContain('brain.dataModel.loadFailed');
+    expect(alert!.textContent, 'the reason is not under the failure text').toContain('disk full');
+    const retry = [...alert!.querySelectorAll('button')].find((b) => b.textContent?.includes('common.retry'));
+    expect(retry, 'no Retry button').toBeDefined();
+    retry!.click();
+    fixture.detectChanges();
+    expect(reads.map((r) => r.id), 'Retry did not read again').toEqual(['a', 'a']);
+    expect(el.querySelector('[role="alert"]'), 'the failure stays while the new read is pending').toBeNull();
+    reads[1]!.answer.next(modelOf('a', 'OnlyA', 2));
+    fixture.detectChanges();
+    expect(typesDrawn(el)).toEqual(['OnlyA']);
+  });
+
+  it('a space with no types says so and offers no camera buttons', () => {
+    const { fixture, el, reads } = mountReading();
+    reads[0]!.answer.next({ ...modelOf('a', 'x', 0), entityTypes: [] });
+    fixture.detectChanges();
+    expect(el.querySelector('.dm-state')!.textContent).toContain('brain.dataModel.empty');
+    expect(el.querySelector('.dm-tools'), 'Reset view and Zoom to fit are offered with nothing to frame').toBeNull();
+  });
+
+  it('when every type sits on the shelf nothing is drawn: no camera buttons and a camera with numbers in it', () => {
+    const { fixture, el, reads } = mountReading();
+    reads[0]!.answer.next(modelOf('a', 'Idle', 0));
+    fixture.detectChanges();
+    fixture.detectChanges();
+    expect(typesDrawn(el)).toEqual([]);
+    expect(el.querySelector('.shelf-chip'), 'the type is not on the shelf').not.toBeNull();
+    expect(el.querySelector('.dm-tools'), 'Reset view and Zoom to fit are offered with nothing drawn').toBeNull();
+    const world = el.querySelector<HTMLElement>('.world')!;
+    expect(world.style.transform, 'the camera has no number').not.toMatch(/NaN/);
+    expect(world.dataset['px'] ?? '', 'the pan has no number').not.toMatch(/NaN/);
+  });
+
+  it("the \"?\" is the shared help toggle: it starts as the reader's help setting says", () => {
+    localStorage.setItem('ythril.help', 'shown');
+    const { el } = mountReading();
+    const toggle = el.querySelector<HTMLElement>('app-help-toggle button[aria-expanded]');
+    expect(toggle, 'the bar does not use app-help-toggle').not.toBeNull();
+    expect(toggle!.getAttribute('aria-expanded'), 'the reader asked for help open and the tab ignored it').toBe('true');
+    expect(el.querySelector<HTMLElement>('#' + toggle!.getAttribute('aria-controls'))!.hidden).toBe(false);
+  });
+
+  it('the camera keys answer while focus is on Reset view or Zoom to fit, not only on the body', () => {
+    const { fixture, el, reads } = mountReading();
+    reads[0]!.answer.next(modelOf('a', 'OnlyA', 2));
+    fixture.detectChanges();
+    fixture.detectChanges();
+    const turn = (): number => Number(el.querySelector<HTMLElement>('.world')!.dataset['turn']);
+    const reset = el.querySelector<HTMLButtonElement>('.dm-reset')!;
+    reset.focus();
+    expect(document.activeElement).toBe(reset);
+    const before = turn();
+    reset.dispatchEvent(new KeyboardEvent('keydown', { key: ']', bubbles: true }));
+    fixture.detectChanges();
+    expect(turn(), 'the key did nothing with focus on Reset view').not.toBe(before);
   });
 });

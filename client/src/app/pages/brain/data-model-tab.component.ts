@@ -3,18 +3,26 @@
  * the "?" that shows what the view is and how to move in it, Reset view and Zoom to fit at its right, and under it the 3D scene, which fills the
  * window down to its bottom edge.
  *
- * It reads the model itself (`BrainApi.getErModel`), as the Overview's panel did, so the shell preloads nothing for a tab nobody opened.
+ * It reads the model itself (`BrainApi.getErModel`), as the Overview's panel did, so the shell preloads nothing for a tab nobody opened. While the
+ * read is pending the area says so; a failed read shows the reason under its text and a Retry.
  *
  * ## What it prevents
  *
  * A page that scrolls under a scene sized for a window it is not in: the tab takes the height from its top to the window's bottom, less what the
  * page puts below it, on open and on every resize, and then has the scene frame its boxes in the size it got.
+ *
+ * A slow answer for the space the reader just left landing under the space they switched to: each read is cancelled when the space changes.
  */
-import { ChangeDetectionStrategy, Component, ElementRef, HostListener, effect, inject, input, output, signal, viewChild, type AfterViewInit } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, HostListener, computed, effect, inject, input, output, signal, viewChild, type AfterViewInit } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { BrainApi } from '../../core/brain-api.service';
+import { httpErrorReason } from '../../core/http-error';
 import type { ErModel } from '../../core/er-model.types';
+import { ErrorStateComponent } from '../../shared/error-state.component';
+import { HelpToggleComponent } from '../../shared/help-toggle.component';
+import { sceneModelOf } from './data-model/er-scene-model';
 import { Scene3dComponent } from './data-model/scene-3d.component';
+import { cloudOf } from './data-model/scene-geometry';
 
 /** The tab is never shorter than this, px: on a window too small for it the page scrolls rather than squashing the scene to nothing. */
 const MIN_TAB_HEIGHT = 320;
@@ -22,16 +30,12 @@ const MIN_TAB_HEIGHT = 320;
 @Component({
   selector: 'app-data-model-tab',
   standalone: true,
-  imports: [TranslocoPipe, Scene3dComponent],
+  imports: [TranslocoPipe, Scene3dComponent, HelpToggleComponent, ErrorStateComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [`
     :host { display: flex; flex-direction: column; min-height: 0; }
-    .dm-bar { display: flex; align-items: center; gap: 10px; flex: none; padding: 6px 2px 8px; }
-    .dm-help-toggle { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 1px solid var(--border); background: var(--bg-surface);
-      color: var(--text-secondary); font: 600 12px/1 var(--font-sans, inherit); cursor: pointer; }
-    .dm-help-toggle[aria-expanded="true"] { color: var(--text-primary); border-color: var(--accent); }
-    .dm-help-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    .dm-help { flex: 1 1 auto; min-width: 0; font-size: 12.5px; color: var(--text-secondary); }
+    .dm-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; flex: none; padding: 6px 2px 8px; }
+    .dm-help { font-size: 12.5px; color: var(--text-secondary); }
     .dm-help p { margin: 0 0 4px; }
     .dm-tools { display: flex; gap: 6px; margin-left: auto; flex: none; }
     .dm-tools button { font: inherit; font-size: 12.5px; color: var(--text-primary); background: var(--bg-surface); border: 1px solid var(--border);
@@ -39,32 +43,32 @@ const MIN_TAB_HEIGHT = 320;
     .dm-tools button:hover { border-color: var(--text-muted); }
     .dm-tools button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .dm-state { padding: 24px 4px; color: var(--text-secondary); font-size: 13px; }
-    .dm-state.error { color: var(--error); }
   `],
   template: `
     <div class="dm-bar">
-      <button type="button" class="dm-help-toggle" [attr.aria-expanded]="helpOpen()" aria-controls="dm-help"
-              [attr.aria-label]="'brain.dataModel.helpToggle' | transloco" [attr.title]="'brain.dataModel.helpToggle' | transloco"
-              (click)="helpOpen.set(!helpOpen())">?</button>
-      <div class="dm-help" id="dm-help" [hidden]="!helpOpen()">
-        <p>{{ 'brain.dataModel.help' | transloco }}</p>
-        <p>{{ 'brain.dataModel.cameraHelp' | transloco }}</p>
-      </div>
-      @if (model()?.entityTypes?.length) {
+      <app-help-toggle label="brain.dataModel.helpToggle">
+        <div class="dm-help">
+          <p>{{ 'brain.dataModel.help' | transloco }}</p>
+          <p>{{ 'brain.dataModel.cameraHelp' | transloco }}</p>
+        </div>
+      </app-help-toggle>
+      @if (hasBoxes()) {
         <span class="dm-tools">
           <button type="button" class="dm-reset" (click)="scene()?.resetView()">{{ 'brain.dataModel.resetView' | transloco }}</button>
           <button type="button" class="dm-fit" (click)="scene()?.zoomToFit()">{{ 'brain.dataModel.zoomToFit' | transloco }}</button>
         </span>
       }
     </div>
-    @if (failed()) {
-      <p class="dm-state error" role="alert">{{ 'brain.dataModel.loadFailed' | transloco }}</p>
+    @if (failed(); as f) {
+      <app-error-state [message]="'brain.dataModel.loadFailed' | transloco" [reason]="f.reason" (retry)="retry()" />
     } @else if (model(); as m) {
       @if (m.entityTypes.length) {
-        <app-scene-3d [model]="m" [canEdit]="canEditSchema()" (editType)="editSchemaType.emit($event)" />
+        <app-scene-3d [model]="m" [canEdit]="canEditSchema()" [keyRoot]="hostEl" (editType)="editSchemaType.emit($event)" />
       } @else {
         <p class="dm-state">{{ 'brain.dataModel.empty' | transloco }}</p>
       }
+    } @else {
+      <p class="dm-state loading" role="status">{{ 'common.loading' | transloco }}</p>
     }
   `,
 })
@@ -77,28 +81,42 @@ export class DataModelTabComponent implements AfterViewInit {
 
   private readonly api = inject(BrainApi);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  /** The tab's own element: the camera keys answer while focus is anywhere inside it (Reset view, Zoom to fit, the "?"), not only in the scene. */
+  protected readonly hostEl = this.host.nativeElement;
   protected readonly scene = viewChild(Scene3dComponent);
   protected readonly model = signal<ErModel | null>(null);
-  protected readonly failed = signal(false);
-  protected readonly helpOpen = signal(false);
+  /** The last read failed, with the reason the request gave (an empty one when it gave none). */
+  protected readonly failed = signal<{ reason: string } | null>(null);
+  /** Counts the Retry presses: each one reads the model again. */
+  private readonly attempt = signal(0);
+  /** Whether the scene draws any box: with none (every type on the shelf) there is nothing for Reset view or Zoom to fit to frame. */
+  protected readonly hasBoxes = computed(() => { const m = this.model(); return !!m && cloudOf(sceneModelOf(m)).length > 0; });
 
   constructor() {
-    effect(() => {
+    effect((onCleanup) => {
       const id = this.spaceId();
+      this.attempt();
       this.model.set(null);
-      this.failed.set(false);
-      this.api.getErModel(id).subscribe({ next: (m) => this.model.set(m), error: () => this.failed.set(true) });
+      this.failed.set(null);
+      // the read is cancelled when the space changes (or the tab goes): its answer can no longer land under another space
+      const read = this.api.getErModel(id).subscribe({ next: (m) => this.model.set(m), error: (err: unknown) => this.failed.set({ reason: httpErrorReason(err) }) });
+      onCleanup(() => read.unsubscribe());
     });
   }
 
-  ngAfterViewInit(): void { this.fit(); }
+  /** The scene measured itself before the tab had its height (a child's view is ready first): once more, now. */
+  ngAfterViewInit(): void { this.setHeight(); this.scene()?.measure(); }
 
-  /** Take the height from the tab's top to the window's bottom, less what the page puts below the tab, then let the scene frame itself in it. */
+  protected retry(): void { this.attempt.update((n) => n + 1); }
+
+  /** The window changed: the height again, and the scene frames itself in it at the next frame, once however many resize events came. */
   @HostListener('window:resize')
-  fit(): void {
+  fit(): void { this.setHeight(); this.scene()?.measureSoon(); }
+
+  /** Take the height from the tab's top to the window's bottom, less what the page puts below the tab. */
+  private setHeight(): void {
     const el = this.host.nativeElement, top = el.getBoundingClientRect().top + window.scrollY;
     el.style.height = `${Math.max(MIN_TAB_HEIGHT, Math.floor(window.innerHeight - top - spaceBelow(el)))}px`;
-    this.scene()?.measure();
   }
 }
 
