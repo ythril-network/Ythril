@@ -54,7 +54,7 @@ import type { ResolvedEdgeEnds } from '../spaces/schema-validation.js';
 import { isRuleRow, ruleReadsChanged } from '../spaces/schema-rules.js';
 import { mergeTags, mergePropertiesOrKeep, type CompanionRule } from './merge-fields.js';
 import { ReferenceRefusal } from './entity-refs.js';
-import { schemaViolation, boundedViolationParams, refusedInEveryMode } from '../spaces/schema-violation-codes.js';
+import { schemaViolation, boundedViolationParams, refusedInEveryMode, neverRefuses } from '../spaces/schema-violation-codes.js';
 import type { RefKind } from '../config/types-knowledge.js';
 import { WriteConflict } from './write-plan/types.js';
 import { RecordVersionAtCeiling } from './write-precondition.js';
@@ -194,7 +194,8 @@ export function classifyUpdateViolations(
   const blocking = applyValidation(meta, introduced);
   // What the refusal names: strict refuses for every introduced row; warn and off only for the every-mode rows (Q-993, D2).
   // The one cut: a refusal in `warn` or `off` names only the every-mode rows, in every list it carries, so no door can say another row refused.
-  const refusedRows = (rows: SchemaViolation[]): SchemaViolation[] => validationRefuses(meta) ? rows : rows.filter(v => refusedInEveryMode(v.code));
+  // A row that says a check was NOT made (`neverRefuses`) refuses in no mode, so it is never named among the causes of a refusal.
+  const refusedRows = (rows: SchemaViolation[]): SchemaViolation[] => (validationRefuses(meta) ? rows.filter(v => !neverRefuses(v.code)) : rows.filter(v => refusedInEveryMode(v.code)));
   const refusing = !blocking.blocked ? [] : refusedRows(introduced);
   const refusingPreExisting = refusedRows(preExisting);
 

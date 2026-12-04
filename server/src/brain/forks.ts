@@ -784,23 +784,27 @@ export async function resolveFork(spaceId: string, raw: Readonly<Record<string, 
       }
       const rekeyed: Array<import('./edge-rekey.js').EdgeRekey> = [];
       const deletedDuplicateEdgeIds: string[] = [];
+      const relinkedIds: string[] = [];
       if (kind !== 'edge') {
         for (const g of gone) {
           const edges = await relink.relinkEdgesOfRecord(spaceId, { absorbedId: g._id, survivorId: parentId, kind, moveForeign: true }, { now, session });
           rekeyed.push(...edges.rekeyed);
+          relinkedIds.push(...edges.relinkedIds);
           deletedDuplicateEdgeIds.push(...edges.deletedDuplicateEdgeIds);
           await relink.relinkLinksOfRecord(spaceId, { absorbedId: g._id, survivorId: parentId, kind }, { now, session });
         }
       }
       await removeWithTombstones(spaceId, family, [{ _id: forkId, type: tombstoneType, deletedAt: now, originalSeq: fork.seq }], { session, filter: { seq: fork.seq } });
       await removeWithTombstones(spaceId, family, siblings.map(s => ({ _id: s._id, type: tombstoneType, deletedAt: now, originalSeq: s.seq })), { session });
-      return { rekeyed, deletedDuplicateEdgeIds };
+      return { rekeyed, deletedDuplicateEdgeIds, relinkedIds };
     }),
     // A commit whose answer was lost may have landed: the fork being gone IS the commit.
     { landed: async () => (await coll.countDocuments(asFilter<{ _id: string }>({ _id: forkId }), { limit: 1 })) === 0 });
 
   // ── 3. After the commit, each step guarded: the embed work and the webhooks ─────────────────────────────────────────────────────────
   await settleRemovedForks(spaceId, kind, gone.map(g => g._id));
+  // The edges that moved onto the parent may break the identity or count rules there: said once as a warning, never a refusal (the fork is gone).
+  await (await import('./relink-rule-breaks.js')).warnOfRelinkBreaks(spaceId, 'fork resolve', parentId, relinked.relinkedIds);
   // Never throws into the write it announces: a failed enqueue warns inside (`enqueueWriteEmbedJobs`), naming the repair.
   await enqueueEmbedJob(spaceId, kind, parentId, { priority: EMBED_PRIORITY.write });
   await relink.settleRekeyedEmbeds(spaceId, relinked.rekeyed, (err) => {

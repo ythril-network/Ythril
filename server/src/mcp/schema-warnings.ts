@@ -14,9 +14,10 @@
  *
  * ## What is inside, so no caller can drop it
  *
- * - **The mode test for the text.** The lines are said in a `warn` space only, from every violation the writer found,
+ * - **The mode test for the text.** The lines are said in a `warn` space, from every violation the writer found,
  *   exactly as the four copies said them; a `strict` write that went through (its violations were already stored) has
- *   always been reported in its structured answer and not in its text, and still is.
+ *   always been reported in its structured answer and not in its text, and still is, except the rows that never refuse
+ *   (`neverRefuses`: a check that was not made), which strict words as warn does.
  * - **The structured field and its name.** `warnings`, the REST twin's key, holding the writer's own `warnings` (what the
  *   space's mode says to tell the caller: empty with validation `off`), present only when it is not empty — the same
  *   rule as the REST create routes.
@@ -25,6 +26,7 @@
  */
 import { writeWarningFields, type UpdateValidation } from '../brain/write-validation.js';
 import type { SchemaViolation } from '../spaces/schema-validation.js';
+import { neverRefuses } from '../spaces/schema-violation-codes.js';
 import type { ToolResult } from './tools/types.js';
 import { answerCarriesUnknownFieldRows, answerLeftARecord } from '../api/decorate-json-answer.js';
 import { unknownFieldLines, unknownFieldRowsAs, withUnknownFieldWarnings, type UnknownFieldRow } from '../contract/unknown-field-rows.js';
@@ -80,9 +82,12 @@ export function schemaWarningAnswer(
   check: UpdateValidation | undefined,
   inlineEdges: readonly SchemaViolation[] = [],
 ): SchemaWarningAnswer {
-  const lines = meta?.validationMode === 'warn'
-    ? [...(check?.all ?? []), ...inlineEdges].map(v => `⚠️ Schema: ${v.field} — ${v.reason}`)
+  // A strict write that went through has its violations in the structured answer only; except a row that says a check was NOT made, which never
+  // refuses (`neverRefuses`) and so is a warning in strict too: the text names it, or an agent reading the text believes the write was checked.
+  const said = meta?.validationMode === 'warn' ? [...(check?.all ?? []), ...inlineEdges]
+    : meta?.validationMode === 'strict' ? [...(check?.all ?? []), ...inlineEdges].filter(v => neverRefuses(v.code))
     : [];
+  const lines = said.map(v => `⚠️ Schema: ${v.field} — ${v.reason}`);
   // The same bound the REST routes answer (`writeWarningFields`): at most twenty rows, each quoting the caller's choices bounded, and
   // `warningsTruncated` when rows were left out — the text lines above are the writer's whole list, as they always were.
   const warnings = [...(check?.warnings ?? []), ...inlineEdges];

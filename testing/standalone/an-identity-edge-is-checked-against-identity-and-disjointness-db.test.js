@@ -318,13 +318,13 @@ describe('the walk costs at most 3 hop finds and 2 reads, and nothing for any ot
       { edges: true, entities: true, total: true }, commands.join(', '));
   });
 
-  it('a class past depth 3: at most 3 hop finds and no read after them', async () => {
+  it('a class past depth 3: at most 3 hop finds, then only the differentFrom read at the two ends (F3), and no types read', async () => {
     await seed(STRICT);
     await chain(STRICT, A.slice(0, 8));
     const { ReadSet } = await import('../../server/dist/brain/write-plan/read-set.js');
     const { identityWant } = await import('../../server/dist/brain/write-plan/identity-checks.js');
     const commands = await door.commandsDuring(() => new ReadSet(STRICT).load(identityWant(STRICT, 'sameAs', A[0], X)));
-    assert.deepEqual(commands, Array(3).fill(`find ${STRICT}_edges`));
+    assert.deepEqual(commands, Array(4).fill(`find ${STRICT}_edges`));
   });
 
   it('any other label, or RDF off: no command at all', async () => {
@@ -449,8 +449,11 @@ describe('F4: one hub cuts only its own identity edge of the same load', { skip 
     await stored(STRICT, ...Array.from({ length: 401 }, (_, i) => [H, 'sameAs', `spoke-${i}`]));
     await chain(STRICT, A.slice(0, 3));
     const res = await bulkWrite(STRICT, { edges: [{ from: X, to: H, label: 'sameAs' }, { from: A[0], to: A[2], label: 'differentFrom' }] });
-    assert.deepEqual(res.errors.map(e => [e.type, e.index]), [['edge', 1]], JSON.stringify(res.errors));
-    assert.match(JSON.stringify(res.errors[0].violation ?? {}), /"code":"identity_contradiction"/);
+    // The refused rows carry `violation`; a stored row that only warns carries `warning` (the hub's, identity_not_checked).
+    const refused = res.errors.filter(e => e.violation);
+    assert.deepEqual(refused.map(e => [e.type, e.index]), [['edge', 1]], JSON.stringify(res.errors));
+    assert.match(JSON.stringify(refused[0].violation), /"code":"identity_contradiction"/);
+    assert.match(JSON.stringify(res.errors.filter(e => e.index === 0)), /identity_not_checked/);
     assert.deepEqual([await hasEdge(STRICT, X, 'sameAs', H), await hasEdge(STRICT, A[0], 'differentFrom', A[2])], [true, false]);
   });
 
@@ -459,7 +462,7 @@ describe('F4: one hub cuts only its own identity edge of the same load', { skip 
     await stored(STRICT, ...Array.from({ length: 401 }, (_, i) => [H, 'sameAs', `spoke-${i}`]));
     await chain(STRICT, A.slice(0, 3));
     const res = await bulkWrite(STRICT, { edges: [{ from: A[0], to: A[2], label: 'differentFrom' }, { from: X, to: H, label: 'sameAs' }] });
-    assert.deepEqual(res.errors.map(e => [e.type, e.index]), [['edge', 0]], JSON.stringify(res.errors));
+    assert.deepEqual(res.errors.filter(e => e.violation).map(e => [e.type, e.index]), [['edge', 0]], JSON.stringify(res.errors));
     assert.deepEqual([await hasEdge(STRICT, X, 'sameAs', H), await hasEdge(STRICT, A[0], 'differentFrom', A[2])], [true, false]);
   });
 });

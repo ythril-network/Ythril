@@ -240,7 +240,7 @@ export async function updateEdgeById(
     const resolvedEnds = await resolveEdgeEndsForWrite(spaceId, {
       from: relabel.from, to: relabel.to, label: finalLabel,
       opts: { ...(relabel.fromKind ? { fromKind: relabel.fromKind } : {}), ...(relabel.toKind ? { toKind: relabel.toKind } : {}) },
-    });
+    }, existing._id);
     // Q-1002 Q5: against the edge as it means, so a bound the owed unit exposes is pre-existing, never introduced.
     check = classifyEdgeUpsertAgainst(write.meta, owed.meant as typeof existing,
       recordAfterPatch(existing, $set, $unset), resolvedEnds);

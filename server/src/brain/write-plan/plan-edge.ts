@@ -254,10 +254,12 @@ export function guardsIn(meta: SpaceMeta | undefined, readings: LabelReadings, e
  */
 export async function resolveEdgeEndsForWrite(
   spaceId: string, input: Pick<EdgeInput, 'from' | 'to' | 'label' | 'opts'>,
+  /** The id of the stored edge this write replaces (a patch): never evidence against the write itself. */
+  replacing?: string,
 ): Promise<ResolvedEdgeEnds> {
   const [ends] = await resolveEdgeEndsOfPage(spaceId, [{
     from: input.from, to: input.to, label: input.label, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind,
-  }]);
+  }], 'refuse', replacing);
   return ends!;
 }
 
@@ -297,7 +299,7 @@ const ENDS_YIELD_EVERY = 50;
  *   what an end names, and the refusal a write meets (`ForkRowReadOnly`) would end the recording of the whole page, property violations
  *   included. The default `'refuse'` is the local write path's, which keeps that refusal: a patch onto a fork row stays refused.
  */
-export async function resolveEdgeEndsOfPage(spaceId: string, edges: readonly EdgeOfPage[], forkEnds: ForkRows = 'refuse'): Promise<ResolvedEdgeEnds[]> {
+export async function resolveEdgeEndsOfPage(spaceId: string, edges: readonly EdgeOfPage[], forkEnds: ForkRows = 'refuse', replacing?: string): Promise<ResolvedEdgeEnds[]> {
   const meta = getSpaceMeta(spaceId);
   const governed = (label: string): boolean => {
     const schema = meta?.typeSchemas?.edge?.[label];
@@ -326,6 +328,7 @@ export async function resolveEdgeEndsOfPage(spaceId: string, edges: readonly Edg
   if (judged.length === 0) return out;
 
   const view = new ReadSet(spaceId);
+  if (replacing !== undefined) view.noteReplaced(replacing);
   const entityEnds = judged.flatMap(({ input }) => [
     ...(edgeEndpointKind(input.opts?.fromKind) === 'entity' ? [input.from] : []),
     ...(edgeEndpointKind(input.opts?.toKind) === 'entity' ? [input.to] : []),

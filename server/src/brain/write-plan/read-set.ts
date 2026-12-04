@@ -38,6 +38,7 @@ import { MAX_LINKS_PER_KIND } from '../../util/request-bounds.js';
 import type { DesiredLinks } from '../links.js';
 import type { PlanKind } from './types.js';
 import { IdentityHeld, walkIdentity, identityOfAsked, type IdentityAsk } from './identity-checks.js';
+import { ReadSetMiss } from './read-set-miss.js';
 import { turnedRound } from './edge-declared-form.js';
 import type { SchemaViolation } from '../../spaces/schema-violation-codes.js';
 
@@ -141,17 +142,8 @@ function countHeld(held: SubjectEdges, deletedBy: ReadonlyMap<string, Set<string
   return others - [...deleted].filter(identity => identity !== own && !again.has(identity)).length;
 }
 
-/**
- * A count asked of the read set that its load was never asked for: the edge's label gained a rule (`functional`, `inverseFunctional`) after the want
- * was built from the schema, so the plan, judging by the schema as it now stands, asks for what was not read. A stale read, not a bug of the caller:
- * the planner's loop answers it as it answers a lost race (`WriteConflict`, 409). `edge` is the edge whose count was asked.
- */
-export class ReadSetMiss extends Error {
-  constructor(message: string, readonly edge: Triplet) {
-    super(message);
-    this.name = 'ReadSetMiss';
-  }
-}
+// A count or an identity walk asked of the read set that its load was never asked for (a schema save between the want and the plan): `read-set-miss.ts`.
+export { ReadSetMiss };
 
 export class ReadSet {
   private readonly records = new Map<ReadKind, Map<string, StoredRecord | null>>();
@@ -545,6 +537,14 @@ export class ReadSet {
     }
   }
 
+  /**
+   * This write REPLACES the stored edge `edgeId` (a patch that relabels it): it is no evidence for any identity judgement of the write, so a
+   * `sameAs` relabelled to `differentFrom` is not refused by the `sameAs` it is leaving. Said before the load: the walk then never holds it.
+   */
+  noteReplaced(edgeId: string): void {
+    this.identityHeld.remove(edgeId);
+  }
+
   /** How many entities named `name` with `type` exist — stored, plus this batch's earlier inserts. */
   entitiesNamed(name: string, type: string): number {
     const k = nameTypeKey(name, type);
@@ -575,7 +575,7 @@ export class ReadSet {
       this.subjectEdges.add(e);
       if (this.objectLabels.has(e.label)) this.objectEdges.add(mirroredEdge(e));
       // Q-774: a planned identity edge joins (or separates) classes for every later identity edge of the batch.
-      this.identityHeld.add(e);
+      this.identityHeld.plan(e);
     }
     if (kind === 'entity' && inserted) {
       const k = nameTypeKey(String(doc['name']), String(doc['type']));

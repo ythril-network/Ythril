@@ -395,7 +395,7 @@ Losing that race a second time answers **409** on both doors (on MCP, the tool r
 `409`), with nothing written:
 
 ```json
-{ "error": "the fact '3f2b1c9e-…' was changed by another write while this one was being applied, twice; nothing was written — retry it" }
+{ "error": "the fact '3f2b1c9e-…' was changed by another write, or the space's schema was saved, while this one was being applied; nothing was written — retry it" }
 ```
 
 It takes a record under continuous concurrent writes to see it. Resending the same request is the remedy. On a

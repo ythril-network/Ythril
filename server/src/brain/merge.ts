@@ -422,7 +422,7 @@ async function detectEndpointRuleBreaks(
   // Q-773: at the object too (`inverseFunctional`), and both ends for a symmetric functional label (`edgeCardinalityOf`).
   const counts = endCountsOf([...survivorEdges, ...moving].map(afterRelink));
   // Q-774: a merge says the two records are one, so each identity edge it relinks is judged with that held (field `identity`).
-  const identityOf = await identityOfMerge(spaceId, meta, survivor._id, absorbedId, moving);
+  const identityOf = await identityOfMerge(spaceId, meta, survivor._id, absorbedId, moving, survivor.type ?? null);
 
   const out: EndpointRuleWarning[] = [];
   for (const e of moving) {
