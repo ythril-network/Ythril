@@ -11,6 +11,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { DEFAULT_FOCUS_LOOK, focusPlane, routeFocusPlane, type FocusSelection } from '../../../core/diagram-layout';
 import { BOX_W, LOOK } from './look-defaults';
 import { cloudOf } from './scene-geometry';
+import { SCENE_3D_STYLES } from './scene-3d.styles';
 import { VIEW, VIEW_H, VIEW_W, camOf, cardOf, cards, expectedScene, mountScene, num, pointOf, stubMotion, stubSceneSize, traceOf, traces } from './scene-test-harness';
 
 const undo: (() => void)[] = [];
@@ -88,6 +89,22 @@ describe('the selection (C4)', () => {
     const { plan, routed } = planOf({ kind: 'pair', a: line.dataset['a']!, b: line.dataset['b']! });
     expectAt(el, plan.positions);
     expectRouted(el, routed.edges.map((e) => e.key));
+  });
+
+  it('the selected box\'s lines and their counts are drawn in the accent colour, and no other line is', () => {
+    const { fixture, el } = mountScene();
+    cardOf(el, PICK).click();
+    fixture.detectChanges();
+    const mine = traces(el).filter((t) => t.dataset['a'] === PICK || t.dataset['b'] === PICK).map((t) => t.dataset['pair']).sort();
+    expect(mine.length, 'the picked type has no lines').toBeGreaterThan(1);
+    expect(traces(el).filter((t) => t.classList.contains('focused')).map((t) => t.dataset['pair']).sort(), 'the accented lines are not the selection\'s').toEqual(mine);
+    const labels = [...el.querySelectorAll<HTMLElement>('.lbl.focused')].map((l) => l.dataset['pair']).sort();
+    expect(labels, 'the accented counts are not the selection\'s lines\'').toEqual(mine);
+    // the accent wins over a kind link's own colour: its rule comes after the link colours in the scene's styles
+    const css = SCENE_3D_STYLES.replace(/\s+/g, ' ');
+    const accent = css.indexOf('.trace.focused { --lc: var(--accent); }'), link = css.lastIndexOf('.trace[data-link=');
+    expect(accent, 'no rule draws a selected line in the accent colour').toBeGreaterThan(-1);
+    expect(accent, 'a kind link\'s colour overrides the accent').toBeGreaterThan(link);
   });
 
   it('the selection sits within 2 px of the scene centre, and every box on the plane inside the margin', () => {
