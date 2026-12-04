@@ -23,7 +23,7 @@ export const SCHEMA_REFUSED_STATUS = 422;
 
 /**
  * Answers a library save whose entry contradicts itself (an inverse name beside `symmetric`, and the rest of what one label decides alone) as every
- * save door answers a label declaration: 422, `label_declaration_refused` and each cause by id, and says it did. `typeName` is the label the causes name.
+ * save door answers a label declaration: `label_declaration_refused` and each cause by id, and says it did. `typeName` is the label the causes name.
  */
 export function answeredIfEntryContradicts(res: Response, kind: KnowledgeType, typeName: string, schema: unknown): boolean {
   const refusal = entryDeclarationRefusal(kind, typeName, schema);
