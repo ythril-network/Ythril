@@ -1226,8 +1226,8 @@ export interface BackupConfigData {
 }
 
 // ── Webhooks (C1) ─────────────────────────────────────────────────────────────
-// The types and the event groups live in `./webhook.types`; re-exported so an importer of this file is unaffected.
-export { WEBHOOK_EVENT_GROUPS, type WebhookEventType, type WebhookSubscription, type WebhookUpsert, type WebhookDelivery } from './webhook.types';
+// The types live in `./webhook.types` (the events come from the server's catalogue); re-exported so an importer of this file is unaffected.
+export type { WebhookEventType, WebhookSubscription, WebhookUpsert, WebhookDelivery } from './webhook.types';
 
 // ── ER model ─────────────────────────────────────────────────────────────────
 // The types live in `./er-model.types`; re-exported so an importer of this file is unaffected.

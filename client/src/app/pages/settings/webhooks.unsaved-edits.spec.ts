@@ -1,88 +1,70 @@
 /**
- * The webhooks page asks before leaving with an open create/edit dialog that differs from what it opened with (Q-701).
+ * The webhook editor asks before leaving while its form differs from what it opened with (Q-701; the editor holds its own draft since
+ * Q-149 moved it out of the page).
  *
- * The dialog registers its draft, so a sidebar click or a reload asks; its own close (X, Escape, Cancel) asking first is held in
+ * The editor registers its draft, so a sidebar click or a reload asks; its own close (X, Escape, Cancel) asking first is held in
  * settings-dialogs.dismiss.spec.ts (Q-713).
  */
 import { TestBed } from '@angular/core/testing';
-import { describe, it, expect, vi } from 'vitest';
-import { of } from 'rxjs';
-import { AdminApi } from '../../core/admin-api.service';
-import { SpacesApi } from '../../core/spaces-api.service';
-import { ToastService } from '../../core/toast.service';
-import { ConfirmDialogService } from '../../core/confirm-dialog.service';
+import { describe, it, expect } from 'vitest';
 import { getTranslocoModule } from '../../testing/transloco-testing';
-import { WebhooksComponent } from './webhooks.component';
-import type { WebhookSubscription } from '../../core/api.types';
+import { WebhookEditorComponent } from './webhook-editor.component';
+import type { WebhookCatalogue, WebhookSubscription } from '../../core/webhook.types';
 import { UnsavedEdits } from '../../core/unsaved-edits';
 
+const CATALOGUE: WebhookCatalogue = {
+  groups: [{ id: 'crud', label: 'CRUD' }],
+  events: [
+    { id: 'file.created', group: 'crud', displayName: 'File written', description: 'd', kind: 'for_the_record', scope: 'space' },
+    { id: 'file.deleted', group: 'crud', displayName: 'File deleted', description: 'd', kind: 'for_the_record', scope: 'space' },
+  ],
+};
 const hook = (over: Partial<WebhookSubscription> = {}): WebhookSubscription => ({
   id: 'w1', url: 'https://x.example.com/h', spaces: [], events: [], enabled: true,
   createdAt: '', updatedAt: '', status: 'active', consecutiveFailures: 0, ...over,
 });
 
-function open() {
-  const admin = {
-    listWebhooks: vi.fn(() => of({ webhooks: [hook()] })),
-    createWebhook: vi.fn(() => of(hook())),
-    updateWebhook: vi.fn(() => of(hook())),
-  };
+function open(webhook: WebhookSubscription | null) {
   TestBed.resetTestingModule();
-  TestBed.configureTestingModule({
-    imports: [WebhooksComponent, getTranslocoModule()],
-    providers: [
-      { provide: AdminApi, useValue: admin },
-      { provide: SpacesApi, useValue: { listSpaces: () => of({ spaces: [] }) } },
-      { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
-      { provide: ConfirmDialogService, useValue: { confirm: vi.fn(() => Promise.resolve(true)) } },
-    ],
-  });
-  const c = TestBed.createComponent(WebhooksComponent).componentInstance;
-  return { c, edits: TestBed.inject(UnsavedEdits) };
+  TestBed.configureTestingModule({ imports: [WebhookEditorComponent, getTranslocoModule()] });
+  const fixture = TestBed.createComponent(WebhookEditorComponent);
+  fixture.componentRef.setInput('catalogue', CATALOGUE);
+  fixture.componentRef.setInput('webhook', webhook);
+  fixture.detectChanges();
+  const el = fixture.nativeElement as HTMLElement;
+  const type = (testId: string, value: string) => {
+    const input = el.querySelector<HTMLInputElement>(`[data-testid="${testId}"]`)!;
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+  };
+  const tick = (event: string) => { el.querySelector<HTMLInputElement>(`input[data-event="${event}"]`)!.click(); fixture.detectChanges(); };
+  return { fixture, type, tick, edits: TestBed.inject(UnsavedEdits) };
 }
 
-describe('the webhooks page holds its open dialog (Q-701)', () => {
-  it('is clean with no dialog open', () => {
-    expect(open().edits.any()).toBe(false);
-  });
-
+describe('the webhook editor holds its draft (Q-701)', () => {
   it('a freshly opened create dialog is clean', () => {
-    const { c, edits } = open();
-    c.openCreate();
-    expect(edits.any()).toBe(false);
+    expect(open(null).edits.any()).toBe(false);
   });
 
-  it('a typed url in the create dialog is held until it is saved', () => {
-    const { c, edits } = open();
-    c.openCreate();
-    c.form()!.url = 'https://hook.example.com/x';
+  it('a typed url in the create dialog is held, and released when the editor closes', () => {
+    const { fixture, type, edits } = open(null);
+    type('webhook-url', 'https://hook.example.com/x');
     expect(edits.any()).toBe(true);
-    c.save(c.form()!);
+    fixture.destroy();
     expect(edits.any()).toBe(false);
   });
 
-  it('a picked event is held', () => {
-    const { c, edits } = open();
-    c.openCreate();
-    c.form()!.allEvents = false;
-    c.toggleEvent(c.form()!, 'file.created' as never);
+  it('an unticked event is held', () => {
+    const { tick, edits } = open(null);
+    tick('file.created');
     expect(edits.any()).toBe(true);
   });
 
-  it('an edit dialog is clean until a field changes, and clean again once it is closed', () => {
-    const { c, edits } = open();
-    c.openEdit(hook());
+  it('an edit dialog is clean until a field changes', () => {
+    const { type, edits } = open(hook());
     expect(edits.any()).toBe(false);
-    c.form()!.enabled = false;
-    expect(edits.any()).toBe(true);
-    c.closeForm();
-    expect(edits.any()).toBe(false);
-  });
-
-  it('a typed secret on an edit is held', () => {
-    const { c, edits } = open();
-    c.openEdit(hook());
-    c.form()!.secret = 'a-new-secret';
+    type('webhook-secret', 'a-new-secret');
     expect(edits.any()).toBe(true);
   });
 });

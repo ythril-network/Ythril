@@ -1,8 +1,13 @@
 /**
- * The webhook subscription types and the event list their picker groups. Moved out of `api.types.ts` (bundle-231), which is past its size
- * limit: the group is self-contained (it names no other type of that file), and `api.types.ts` re-exports it so every importer keeps its path.
+ * The webhook subscription types, the event catalogue and the delivery figures the Settings page reads. Moved out of `api.types.ts`
+ * (bundle-231), which is past its size limit: the group is self-contained (it names no other type of that file), and `api.types.ts`
+ * re-exports it so every importer keeps its path.
+ *
+ * The client keeps no list of events (Q-149): the picker, the slot strip and their tooltips read the server's catalogue
+ * (`GET /api/admin/webhooks/events`), so an event the server adds reaches the page without a client change.
  */
 
+/** Every event id the server's catalogue holds; `a-webhook-event-the-client-offers-is-one-the-server-accepts.test.js` holds it equal. */
 export type WebhookEventType =
   | 'fact.created' | 'fact.updated' | 'fact.deleted'
   | 'entity.created' | 'entity.updated' | 'entity.deleted' | 'entity.merged'
@@ -14,25 +19,44 @@ export type WebhookEventType =
   | 'duplicate.detected' | 'change_note.received'
   | 'sync.cycle.failed' | 'sync.cycle.partial' | 'sync.cycle.completed' | 'sync.file_conflict.created'
   | 'network.member.joined' | 'network.member.left' | 'network.member.ejected'
-  | 'vote.round.opened' | 'vote.round.concluded';
+  | 'vote.round.opened' | 'vote.round.concluded'
+  | 'test.ping';
 
-/**
- * Selectable webhook events, grouped by domain for the picker. `test.ping` is deliberately excluded —
- * it is the test-button's internal event, not a real domain event a user would subscribe to.
- */
-export const WEBHOOK_EVENT_GROUPS: { group: string; events: WebhookEventType[] }[] = [
-  { group: 'fact', events: ['fact.created', 'fact.updated', 'fact.deleted'] },
-  { group: 'entity', events: ['entity.created', 'entity.updated', 'entity.deleted', 'entity.merged'] },
-  { group: 'edge', events: ['edge.created', 'edge.updated', 'edge.deleted'] },
-  { group: 'chrono', events: ['chrono.created', 'chrono.updated', 'chrono.deleted'] },
-  { group: 'file', events: ['file.created', 'file.updated', 'file.deleted'] },
-  // The network events of Q-147 sit under "Other" until the picker reads the server's catalogue (Q-149, GET /api/admin/webhooks/events).
-  { group: 'other', events: [
-    'bulk.write', 'link_violation.created', 'duplicate.detected', 'change_note.received',
-    'sync.cycle.failed', 'sync.cycle.partial', 'sync.cycle.completed', 'sync.file_conflict.created',
-    'network.member.joined', 'network.member.left', 'network.member.ejected', 'vote.round.opened', 'vote.round.concluded',
-  ] },
-];
+/** One row of the server's event catalogue. The page shows an event by `webhooks.eventName.<id>` and `webhooks.eventDesc.<id>`. */
+export interface WebhookCatalogueEvent {
+  id: string;
+  group: string;
+  displayName: string;
+  description: string;
+  /** `needs_attention` (someone should look) or `for_the_record`. */
+  kind: string;
+  scope: string;
+}
+
+/** `GET /api/admin/webhooks/events`: the groups in reading order and every event. */
+export interface WebhookCatalogue {
+  groups: { id: string; label: string }[];
+  events: WebhookCatalogueEvent[];
+}
+
+/** One event's attempts to one subscription in the last day, and the latest of them. */
+export interface WebhookEventStats {
+  event: string;
+  sent: number;
+  failed: number;
+  lastAt: string;
+  lastStatus: number;
+  lastSuccess: boolean;
+}
+
+/** One subscription's figures: its events of the last day, and its latest attempt still retained (absent when it has none). */
+export interface WebhookStats {
+  id: string;
+  lastAt?: string;
+  lastStatus?: number;
+  lastSuccess?: boolean;
+  events: WebhookEventStats[];
+}
 
 /** A webhook subscription as returned by the API — the shared HMAC secret is never included. */
 export interface WebhookSubscription {
@@ -60,6 +84,7 @@ export interface WebhookUpsert {
   url?: string;
   secret?: string;
   spaces?: string[];
+  networks?: string[];
   events?: WebhookEventType[];
   enabled?: boolean;
 }

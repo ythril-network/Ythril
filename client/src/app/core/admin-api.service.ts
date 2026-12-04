@@ -8,6 +8,7 @@ import type {
 import type {
   MaintenanceState, MigrateAbandoned, MigrateReportAnswer, MigrateStarted, RestoreAbandoned, RestoreReportAnswer, RestoreStarted,
 } from './admin-data.types';
+import type { WebhookCatalogue, WebhookStats } from './webhook.types';
 
 /** Instance administration — about/logs, audit log, and data/backup/migration/maintenance. */
 @Injectable({ providedIn: 'root' })
@@ -171,5 +172,15 @@ export class AdminApi {
 
   getWebhookDeliveries(id: string): Observable<{ deliveries: WebhookDelivery[] }> {
     return this.http.get<{ deliveries: WebhookDelivery[] }>(`/api/admin/webhooks/${encodeURIComponent(id)}/deliveries`);
+  }
+
+  /** The server's event catalogue (Q-147): the one list the picker, the slot strip and their tooltips read. */
+  getWebhookCatalogue(): Observable<WebhookCatalogue> {
+    return this.http.get<WebhookCatalogue>('/api/admin/webhooks/events');
+  }
+
+  /** Every subscription's attempts of the last day per event and its latest attempt (Q-149): the slot colours and Last delivery. */
+  getWebhookStats(): Observable<{ webhooks: WebhookStats[] }> {
+    return this.http.get<{ webhooks: WebhookStats[] }>('/api/admin/webhooks/stats');
   }
 }

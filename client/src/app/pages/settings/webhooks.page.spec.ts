@@ -278,6 +278,7 @@ describe('the webhooks editor (Q-149)', () => {
     expect(body.spaces).toEqual([]);
     expect(body.networks).toEqual([]);
     expect([...body.events].sort()).toEqual([...ATTENTION_IDS].sort());
+    expect(body.secret, 'the typed secret of a new webhook was not sent').toBe('whsec_long_enough');
 
     const q = await mount();
     await click(q, rowOf(q, 'beta.example.com')!.querySelector('td'));
