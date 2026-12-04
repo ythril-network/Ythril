@@ -65,12 +65,8 @@ const LOCAL_VALUES = {
   syncBase: { 'some-peer': 'sha-agreed' },
   // bundle-51: who delivered the stored version. RE-STAMPED by the arrival (below), not carried across it.
   deliveredBy: 'an-earlier-deliverer',
-  // Q-439: an edge's write guard. Its value is the record's own subject key, filled in per record by `localFor`: the
-  // arrival carries it only while it names the stored edge's from and label, so a made-up value is rightly dropped.
-  _functionalGuard: 'per-record',
-  // Bundle-274 (the symmetric pair): the other write guard, the key of the edge's unordered pair of ends, kinds and label, filled in per record by
-  // `localFor`: the arrival carries it only while the ends, their kinds and the label are the stored ones.
-  _symmetricGuard: 'per-record',
+  // The write guards (Q-439, bundle-274, Q-773) have no value here: each is the key of the record's own ends, filled in per record by
+  // `localFor` from the one table (`WRITE_GUARDS[field].keyOf`), which the arrival carries only while those ends are the stored ones.
   // Bundle-81: where THIS instance stored the stored copy (a position in the clock band, microseconds, and the version it was taken for) and
   // that it wrote that copy itself. An arrival is neither carried nor dropped like the rest: it LANDS, so the replacing copy takes a fresh
   // position for ITS version and is not written here (`LANDED`, below).
@@ -91,16 +87,15 @@ const LOCAL_VALUES = {
 
 /**
  * The local-only fields to seed on one stored record. A write guard exists only on an edge and only as the key of that edge's own
- * subject (`_functionalGuard`: `(from, label)`; `_symmetricGuard`: the pair of ends, their kinds and the label), the one value an arrival
- * that keeps those carries; on any other kind it is left out.
+ * ends (`WRITE_GUARDS[field].keyOf`: `(from, label)`, the pair of ends with their kinds, `(to, label)`), the one value an arrival that keeps
+ * those carries; on any other kind (no ends, so no key) it is left out.
  */
 function localFor(doc) {
   const out = {};
   for (const f of LOCAL_ONLY) {
-    if (f !== '_functionalGuard' && f !== '_symmetricGuard') { out[f] = LOCAL_VALUES[f]; continue; }
-    if (typeof doc.from !== 'string' || typeof doc.label !== 'string') continue;
-    if (f === '_functionalGuard') out[f] = `${doc.from.length}:${doc.from}${doc.label.length}:${doc.label}`;
-    else if (typeof doc.to === 'string') out[f] = symmetricPairKey(doc);
+    if (!(f in WRITE_GUARDS)) { out[f] = LOCAL_VALUES[f]; continue; }
+    const key = WRITE_GUARDS[f].keyOf(doc);
+    if (key !== undefined) out[f] = key;
   }
   return out;
 }
@@ -125,7 +120,7 @@ const DELIVERER = 'push-door-peer';
 /** The families a push REPLACES (file metadata merges with `$set` and keeps its own fields by construction). */
 const REPLACED = Object.entries(FAMILIES).filter(([k]) => k !== 'filemeta').map(([key, f]) => ({ key, ...f }));
 
-let door, LOCAL_ONLY, symmetricPairKey;
+let door, LOCAL_ONLY, WRITE_GUARDS;
 
 describe('a push keeps the receiver\'s own fields, space id and retention', { skip }, () => {
   before(async () => {
@@ -144,7 +139,7 @@ describe('a push keeps the receiver\'s own fields, space id and retention', { sk
         spaceMap: { [ALIAS_REMOTE]: ALIAS_LOCAL }, members: [], votingDeadlineHours: 24 }],
     });
     derivedLink = await derivedLinkBuilder();
-    ({ symmetricPairKey } = await import('../../server/dist/brain/symmetric-pair.js'));
+    ({ WRITE_GUARDS } = await import('../../server/dist/brain/guard-names-its-edge.js'));
     const localOnly = await import('../../server/dist/sync/local-only-fields.js');
     LOCAL_ONLY = localOnly.LOCAL_ONLY_FIELDS;
     LANDED = localOnly.isLandingStamped;
@@ -156,8 +151,7 @@ describe('a push keeps the receiver\'s own fields, space id and retention', { sk
   describe('1. the receiver\'s local-only fields survive a peer\'s replace', () => {
     it('the field set is read from the module and every field has a fixture value', () => {
       assert.ok(LOCAL_ONLY.size >= 6, `LOCAL_ONLY_FIELDS: ${[...LOCAL_ONLY]}`);
-      assert.deepEqual([...LOCAL_ONLY].filter(f => !(f in LOCAL_VALUES)), [], 'a local-only field with no fixture goes unchecked');
-      for (const f of RESTAMPED) assert.ok(LOCAL_ONLY.has(f), `'${f}' is no longer a local-only field: it would be hashed and replicated`);
+      assert.deepEqual([...LOCAL_ONLY].filter(f => !(f in LOCAL_VALUES) && !(f in (WRITE_GUARDS ?? {}))), [], 'a local-only field with no fixture goes unchecked');      for (const f of RESTAMPED) assert.ok(LOCAL_ONLY.has(f), `'${f}' is no longer a local-only field: it would be hashed and replicated`);
     });
 
     for (const fam of REPLACED) {

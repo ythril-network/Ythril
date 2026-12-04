@@ -78,6 +78,37 @@ describe('the declaration', () => {
   });
 });
 
+/*
+ * Q-773 (D-75 C1): one index per write guard, each DERIVED from the one per-guard table (`WRITE_GUARDS`, brain/guard-names-its-edge.ts),
+ * never a hand row each: a third guard (`_inverseFunctionalGuard`) added to the class and missed here would be a guard nothing collides
+ * on, and a race under an inverse-functional label would store two edges into one object.
+ */
+describe('one index per write guard, derived from the table', () => {
+  it('the declaration holds exactly the table\'s guards, each unique with the $type-string filter, and the per-space declaration holds each', async () => {
+    const table = await import(pathToFileURL(join(REPO_ROOT, 'server/dist/brain/guard-names-its-edge.js')).href);
+    assert.ok(table.WRITE_GUARDS && typeof table.WRITE_GUARDS === 'object', 'guard-names-its-edge exports no WRITE_GUARDS table');
+    const fields = Object.keys(table.WRITE_GUARDS).sort();
+    assert.ok(fields.includes('_inverseFunctionalGuard'), `the table holds no inverse-functional guard: ${fields}`);
+    assert.deepEqual(declared.map(ix => ix.field).sort(), fields, 'EDGE_GUARD_INDEXES does not index exactly the table\'s guards');
+    for (const ix of declared) {
+      assert.deepEqual({ keys: ix.keys, options: ix.options },
+        { keys: { [ix.field]: 1 }, options: { unique: true, partialFilterExpression: { [ix.field]: { $type: 'string' } } } }, `${ix.field}'s index`);
+    }
+    const { loadSpaceIndexDeclaration } = await import('./_space-index-declaration.mjs');
+    const d = await loadSpaceIndexDeclaration();
+    const perSpace = d.entries.filter(e => e.suffix === 'edges' && fields.includes(Object.keys(e.raw.keys).join())).map(e => Object.keys(e.raw.keys).join()).sort();
+    assert.deepEqual(perSpace, fields, 'the per-space declaration does not build an index for each guard');
+  });
+
+  it('the declaration is derived: its source writes no guard field name and no unique option by hand', () => {
+    const home = declarationHome();
+    const decl = home.src.slice(home.src.search(/^export\s+const\s+EDGE_GUARD_INDEXES\b/m));
+    const statement = decl.slice(0, decl.indexOf(';') + 1);
+    assert.doesNotMatch(statement, /_\w+Guard\b|\b[A-Z_]+_GUARD\b/, `EDGE_GUARD_INDEXES names a guard by hand: ${statement.slice(0, 200)}`);
+    assert.match(statement, /\bGUARD_FIELDS\b|\bWRITE_GUARDS\b/, 'EDGE_GUARD_INDEXES is not built from the guard table');
+  });
+});
+
 describe('every build reads the declaration', () => {
   it('ensureEdgeGuardIndex iterates EDGE_GUARD_INDEXES and passes each entry\'s keys AND options to createIndex', () => {
     const home = builderHome();

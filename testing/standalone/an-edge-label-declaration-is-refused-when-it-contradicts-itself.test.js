@@ -50,9 +50,17 @@ const CASES = [
   ['inverse names a server-written label', { supersededBy: { inverseOf: 'supersedes' } }, ['reserved']],
   ['server-written label declares an inverse', { supersedes: { inverseOf: 'supersededBy' } }, []],
   ['$ref label is not judged without its library', { owns: { $ref: 'library:owns' } }, []],
+  // Q-773 (D-75 C1): inverse-functional is functional read from the other end, so the three combinations that make a label read two ways.
+  ['transitive plus inverse-functional', { partOf: { transitive: true, inverseFunctional: true } }, ['transitive-and-inverse-functional']],
+  ['inverse-functional plus symmetric', { knows: { symmetric: true, inverseFunctional: true } }, ['inverse-functional-and-symmetric']],
+  ['functional on an inverse name', { keeps: { inverseOf: 'keptBy' }, keptBy: { functional: true } }, ['functional-on-inverse-name']],
+  ['inverse-functional on an inverse name', { owns: { inverseOf: 'ownedBy' }, ownedBy: { inverseFunctional: true } }, ['functional-on-inverse-name']],
+  ['inverse + inverse-functional', { owns: { inverseOf: 'ownedBy', inverseFunctional: true } }, []],
+  ['functional + inverse-functional (one to one)', { spouseOf: { functional: true, inverseFunctional: true } }, []],
 ];
 /** The reasons one type alone decides, which the strict body refuses. */
-const ONE_TYPE = new Set(['self', 'inverse-and-symmetric', 'transitive-and-functional', 'unequal-endpoints']);
+const ONE_TYPE = new Set(['self', 'inverse-and-symmetric', 'transitive-and-functional', 'unequal-endpoints',
+  'transitive-and-inverse-functional', 'inverse-functional-and-symmetric']);
 
 let schema;
 before(async () => {
@@ -111,7 +119,34 @@ describe('the contradiction table', () => {
     assert.match(parsed.error.issues.map(i => i.message).join(' '), /symmetric: true/);
   });
 
-  for (const field of [['inverseOf', 'ownedBy'], ['symmetric', true], ['transitive', true]]) {
+  /*
+   * Q-773: each new reason names the field it refuses and says how to clear it; a functional declaration on an inverse name names the STORED
+   * label, the one place the rule can be declared (an inverse name is never a key of its own).
+   */
+  it('each inverse-functional contradiction says its field and how to clear it, naming the stored label', () => {
+    const issues = (edges) => schema.labelDeclarationIssues(edges, RESERVED).map(i => ({ label: i.label, field: i.field, reason: i.reason, message: i.message }));
+    const [trans] = issues({ partOf: { transitive: true, inverseFunctional: true } });
+    assert.deepEqual([trans?.label, trans?.field], ['partOf', 'transitive']);
+    assert.match(trans.message, /transitive/); assert.match(trans.message, /inverse-functional|inverseFunctional/);
+    const [sym] = issues({ knows: { symmetric: true, inverseFunctional: true } });
+    assert.deepEqual([sym?.label, sym?.field], ['knows', 'inverseFunctional']);
+    assert.match(sym.message, /declare functional/);
+    const [onInverse] = issues({ keeps: { inverseOf: 'keptBy' }, keptBy: { functional: true } });
+    assert.deepEqual([onInverse?.label, onInverse?.field], ['keeps', 'inverseOf']);
+    assert.match(onInverse.message, /"keptBy" is the inverse name of "keeps"/);
+    assert.match(onInverse.message, /declare inverseFunctional: true on "keeps"/);
+    const [ifOnInverse] = issues({ owns: { inverseOf: 'ownedBy' }, ownedBy: { inverseFunctional: true } });
+    assert.match(ifOnInverse.message, /declare functional: true on "owns"/);
+  });
+
+  it('the readings carry inverseFunctional, and drop it where it contradicts', () => {
+    const readings = schema.labelReadings({ owns: { inverseOf: 'ownedBy', inverseFunctional: true }, knows: { symmetric: true, inverseFunctional: true } }, RESERVED);
+    assert.equal(readings.of('owns')?.inverseFunctional, true, 'the declared label does not read inverse-functional');
+    assert.equal(readings.of('knows')?.inverseFunctional, false, 'a symmetric label read inverse-functional: its rule is functional');
+    assert.ok(readings.ignored.includes('edge:knows.inverseFunctional'), `the ignored declarations: ${readings.ignored}`);
+  });
+
+  for (const field of [['inverseOf', 'ownedBy'], ['symmetric', true], ['transitive', true], ['inverseFunctional', true]]) {
     for (const kind of ['entity', 'fact', 'chrono']) {
       it(`${field[0]} on a ${kind} type is refused with the why`, () => {
         const parsed = schema.TypeSchemasZ.safeParse({ [kind]: { T: { [field[0]]: field[1] } } });

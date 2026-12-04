@@ -220,3 +220,75 @@ describe('"strict" is ONE predicate, `validationRefuses`', () => {
     }
   });
 });
+
+/*
+ * Q-773 (D-75 C1): an inverse-functional label allows an OBJECT one edge, and its race guard is `_inverseFunctionalGuard`, the key of
+ * `(to, label)` in a field and a unique index of its own (an F key of `Fluffy owns X` equals the IF key of `X owns Fluffy`, so one shared
+ * field would refuse unrelated edges: probe-c1, P5). It is stamped by the same rule as the functional guard (`guardsIn`: strict, an
+ * insert, the label declaring it), and as a member of the one guard class it is carried, dropped and withheld wherever the class is.
+ * The relabel's restamp, the relink's drop and the arrival's carry run against a store: `an-inverse-functional-label-holds-one-edge-per-object-db`.
+ */
+describe('the inverse-functional guard is stamped exactly when a strict space inserts under an inverse-functional label', () => {
+  const IF_MARKER = '_inverseFunctionalGuard';
+  const OWNS = 'owns-one-only';
+  let functionalSubjectKey;
+  before(async () => { ({ functionalSubjectKey } = await import('../../server/dist/brain/functional-subject.js')); });
+
+  function declareIf({ validationMode }) {
+    const space = getConfig().spaces.find(s => s.id === SPACE);
+    space.meta = { strictLinkage: false, ...(validationMode ? { validationMode } : {}),
+      typeSchemas: { entity: { person: {} }, edge: { [OWNS]: { inverseFunctional: true }, plain: {} } } };
+  }
+
+  /** As `planned`, with the object minted too: nothing stored can be an edge INTO a record this batch minted, so its count needs no read. */
+  async function plannedIf(label, { stored = false } = {}) {
+    const view = new ReadSet(SPACE, async () => []);
+    view.mint(TO);
+    view.mint(FROM);
+    view.noteWritten('entity', { _id: FROM, name: 'subject', type: 'person' }, false);
+    view.noteWritten('entity', { _id: TO, name: 'object', type: 'person' }, false);
+    if (stored) {
+      const { edgeIdFor } = await import('../../server/dist/brain/edge-id.js');
+      view.noteWritten('edge', {
+        _id: edgeIdFor(FROM, TO, label), spaceId: SPACE, from: FROM, to: TO, label, tags: [], seq: 5,
+        author: { instanceId: 'i-1', label: 'Test' }, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+      }, false);
+    }
+    return planEdge(SPACE, { from: FROM, to: TO, label }, view);
+  }
+
+  it('strict + inverse-functional + insert: the document carries the key of (to, label), and no functional guard', async () => {
+    declareIf({ validationMode: 'strict' });
+    const out = await plannedIf(OWNS);
+    assert.equal(out.plan.op, 'insert');
+    assert.equal(out.plan.doc[IF_MARKER], functionalSubjectKey(TO, OWNS), `the planned insert carries no ${IF_MARKER} of (to, label): two writers into one object can both pass the count`);
+    assert.ok(!(MARKER in out.plan.doc), `an inverse-functional label stamped ${MARKER}: it is not functional`);
+  });
+
+  it('strict + inverse-functional + converge: not stamped', async () => {
+    declareIf({ validationMode: 'strict' });
+    const out = await plannedIf(OWNS, { stored: true });
+    assert.equal(out.plan.op, 'converge', 'the fixture did not land on the stored edge');
+    assert.ok(!writtenKeys(out).includes(IF_MARKER), `a converge writes ${IF_MARKER}`);
+  });
+
+  it('warn and off + inverse-functional + insert, and strict + a plain label: not stamped', async () => {
+    for (const validationMode of ['warn', 'off']) {
+      declareIf({ validationMode });
+      const out = await plannedIf(OWNS);
+      assert.ok(!(IF_MARKER in out.plan.doc), `a ${validationMode} space stamps ${IF_MARKER}`);
+    }
+    declareIf({ validationMode: 'strict' });
+    assert.ok(!(IF_MARKER in (await plannedIf('plain')).plan.doc), `a strict space stamps ${IF_MARKER} on a plain label`);
+  });
+
+  it('is a member of the one guard class: never exported or restored, unset by a relink and a relabel, dropped by a re-key, kept across a suppressed arrival', async () => {
+    const lo = await import('../../server/dist/sync/local-only-fields.js');
+    assert.ok(lo.WRITE_GUARD_FIELDS.has(IF_MARKER), `${IF_MARKER} is not a write guard`);
+    assert.ok(lo.NOT_CARRIED_BY_BACKUP.has(IF_MARKER), 'an export or a restore would carry it');
+    assert.ok(IF_MARKER in lo.UNSET_GUARD, 'a relink or a relabel would leave it');
+    assert.ok(!(IF_MARKER in lo.rekeyedRow({ _id: 'a', [IF_MARKER]: 'k' }, { _id: 'b' })), 'a re-keyed row keeps it');
+    assert.ok(lo.carriedFields({ restore: false, suppressed: true }).has(IF_MARKER), 'a suppressed arrival does not carry it');
+    assert.ok(!lo.carriedFields({ restore: true, suppressed: false }).has(IF_MARKER), 'a restore carries it');
+  });
+});

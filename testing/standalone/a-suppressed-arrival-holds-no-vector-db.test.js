@@ -68,11 +68,8 @@ const LOCAL_VALUES = {
   bytesAbsentSince: '2026-10-01T00:00:00.000Z',
   // bundle-70 lens fix: why THIS instance retired a file row no person deleted. Only a retired row carries it; carried like the flag it sits on.
   retiredBy: 'bytes-lost',
-  // The write guard (`Q-439`): this instance's lock on an edge's subject. A literal, because the table is about whether it
-  // CROSSES an arrival, not about what it is a function of.
-  _functionalGuard: 'a-subject-key-this-instance-stamped',
-  // Bundle-274: the symmetric pair's write guard, held the same way and for the same reason (a literal: the table asks whether it CROSSES).
-  _symmetricGuard: 'a-pair-key-this-instance-stamped',
+  // The write guards (Q-439, bundle-274, Q-773) are filled in per stored edge from the one table (`guardsOf`: `WRITE_GUARDS[field].keyOf`), so a
+  // guard added to the class is seeded and checked without an edit here. The arrival keeps the stored copy's ends, so it carries each.
   // Bundle-81: where this instance stored the copy, and that it wrote it. An arrival LANDS afresh (`LANDED`), so neither survives it.
   pos: 1_700_000_000_000_000,
   posAtSeq: 5,
@@ -89,8 +86,12 @@ const LOCAL_VALUES = {
  * `(from, label)` for it to be a function of. The stored copy of any other family is seeded without it, and the arrival is
  * not expected to keep it.
  */
-const ONLY_ON = { _functionalGuard: 'edges', _symmetricGuard: 'edges' };
-const heldBy = (fam, field) => !(field in ONLY_ON) || ONLY_ON[field] === fam.collection;
+const heldBy = (fam, field) => !(field in WRITE_GUARDS) || fam.collection === 'edges';
+/** The table's guards (read from the module in `before`), and each one's value on one stored edge: the key of its own ends. */
+let WRITE_GUARDS = {};
+const guardsOf = (doc) => Object.fromEntries(Object.entries(WRITE_GUARDS).map(([f, g]) => [f, g.keyOf(doc)]).filter(([, v]) => v !== undefined));
+/** What a stored copy holds of one local-only field, the guards included. */
+const localValueOf = (stored, f) => (f in WRITE_GUARDS ? stored[f] : LOCAL_VALUES[f]);
 /** The write guards (`WRITE_GUARD_FIELDS`, read from the module in `before`) cross a peer's replace — suppressed or not — because suppression is not a change of subject; a restore takes nothing. */
 let GUARD_FIELDS = new Set();
 /** Local-only fields a peer's arrival replaces by its own delivery instead of carrying across: what a "keeps" check leaves out. */
@@ -116,13 +117,15 @@ const contentField = (fam) => ({ facts: 'fact', entities: 'name', edges: 'descri
 
 /** The stored copy before the arrival: the receiver's own local fields on it, and for a file, an embedded chunk. */
 async function seedStored(fam, space, id, tier) {
-  const stored = { ...build[KIND[fam.key]](space, id, 5, { author: { ...PEER_AUTHOR } }), ...Object.fromEntries(Object.entries(LOCAL_VALUES).filter(([f]) => heldBy(fam, f))) };
+  const base = build[KIND[fam.key]](space, id, 5, { author: { ...PEER_AUTHOR } });
+  const stored = { ...base, ...Object.fromEntries(Object.entries(LOCAL_VALUES).filter(([f]) => heldBy(fam, f))), ...(fam.collection === 'edges' ? guardsOf(base) : {}) };
   if (tier === 'schema') stored[TYPE_FIELD[fam.recordType]] = MUTED;
-  await door.coll(space, fam.collection).insertOne(stored);
+  await door.coll(space, fam.collection).insertOne({ ...stored });
   if (fam.key === 'filemeta') {
     await door.coll(space, 'files').insertOne({ _id: `${id}#chunk0`, spaceId: space, path: `${id}#chunk0`, parentFileId: id,
       content: 'a passage', tags: [], embedding: [0.9, 0.1], embeddingModel: 'receiver-model', matchedText: 'a passage' });
   }
+  return stored;
 }
 
 /** Deliver one document through one door. */
@@ -166,13 +169,15 @@ describe('a suppressed arrival holds no vector (Q-230)', { skip }, () => {
     LANDED = localOnly.isLandingStamped;
     CONVERTED = localOnly.CONVERTED_FIELDS;
     GUARD_FIELDS = localOnly.WRITE_GUARD_FIELDS;
+    ({ WRITE_GUARDS } = await import('../../server/dist/brain/guard-names-its-edge.js'));
   });
   after(async () => { await door?.close(); });
 
   it('the table is derived: families with a record type, every local-only field has a fixture value', () => {
     assert.ok(embeddable().length >= 5, `only ${embeddable().length} embeddable families: ${JSON.stringify(families)}`);
     assert.ok(embeddable().some(f => f.recordType === 'file'), 'file metadata is not among the embeddable families');
-    assert.deepEqual([...LOCAL_ONLY].filter(f => !(f in LOCAL_VALUES)), [], 'a local-only field with no fixture goes unchecked');
+    assert.deepEqual([...LOCAL_ONLY].filter(f => !(f in LOCAL_VALUES) && !(f in (WRITE_GUARDS ?? {}))), [], 'a local-only field with no fixture goes unchecked');
+    assert.deepEqual(Object.keys(WRITE_GUARDS ?? {}).sort(), [...GUARD_FIELDS].sort(), 'the guard table is not the guard class: a guard would be seeded by nothing');
     assert.ok(DERIVED.every(f => LOCAL_ONLY.has(f)), 'the derived embed fields are no longer local-only');
   });
 
@@ -186,7 +191,7 @@ describe('a suppressed arrival holds no vector (Q-230)', { skip }, () => {
           await door.reset();
           const space = tier === 'space' ? QUIET : OPEN;
           const id = fam.key === 'filemeta' ? `docs/${via}-${tier}.md` : `${fam.key}-${via}-${tier}`;
-          await seedStored(fam, space, id, tier);
+          const stored = await seedStored(fam, space, id, tier);
           await deliver(via, fam, space, arriving(fam, space, id, 6, tier));
           const after = await door.coll(space, fam.collection).findOne({ _id: id });
           if (after?.seq !== 6) { wrong.push(`${fam.key}: fixture check — the arrival did not land (${JSON.stringify(after)})`); continue; }
@@ -197,7 +202,8 @@ describe('a suppressed arrival holds no vector (Q-230)', { skip }, () => {
           // What a suppressed arrival DOES keep of the write guard: it is not derived from content, so only a restore drops it.
           for (const guard of GUARD_FIELDS) {
             if (heldBy(fam, guard)) {
-              const expected = via === 'import' ? undefined : LOCAL_VALUES[guard];
+              const expected = via === 'import' ? undefined : stored[guard];
+              if (via !== 'import' && expected === undefined) wrong.push(`${fam.key}: fixture check — the stored edge was seeded without ${guard}`);
               if (after[guard] !== expected) wrong.push(`${fam.key}: the write guard ${guard} is ${JSON.stringify(after[guard])}, expected ${JSON.stringify(expected)}`);
             } else if (guard in after) wrong.push(`${fam.key}: carries the write guard ${guard}, which only an edge has`);
           }
@@ -220,11 +226,11 @@ describe('a suppressed arrival holds no vector (Q-230)', { skip }, () => {
         if (!doorReaches(via, fam)) continue;
         await door.reset();
         const id = fam.key === 'filemeta' ? `docs/${via}-kept.md` : `${fam.key}-${via}-kept`;
-        await seedStored(fam, OPEN, id, 'none');
+        const stored = await seedStored(fam, OPEN, id, 'none');
         await deliver(via, fam, OPEN, arriving(fam, OPEN, id, 6, 'none'));
         const after = await door.coll(OPEN, fam.collection).findOne({ _id: id });
         if (after?.seq !== 6) { wrong.push(`${fam.key}: fixture check — the arrival did not land`); continue; }
-        const lost = [...LOCAL_ONLY].filter(f => heldBy(fam, f) && !BY_THE_ARRIVAL.has(f) && !LANDED(f) && !CONVERTED.has(f) && !isDeepStrictEqual(after[f], LOCAL_VALUES[f]));
+        const lost = [...LOCAL_ONLY].filter(f => heldBy(fam, f) && !BY_THE_ARRIVAL.has(f) && !LANDED(f) && !CONVERTED.has(f) && !isDeepStrictEqual(after[f], localValueOf(stored, f)));
         if (lost.length) wrong.push(`${fam.key}: lost ${lost.join(', ')}`);
         // The converted value is not carried: the stored copy's must not survive the arrival.
         for (const f of CONVERTED) if (isDeepStrictEqual(after[f], LOCAL_VALUES[f])) wrong.push(`${fam.key}: kept the stored copy's ${f}`);

@@ -40,6 +40,13 @@ const CASES = [
     ['edge:keeps.inverseOf', 'edge:owns.inverseOf'], { owns: {}, keeps: {}, plain: {} }],
   ['inverse names a server-written label', { supersededBy: { inverseOf: 'supersedes', description: 'kept' } },
     ['edge:supersededBy.inverseOf'], { supersededBy: { description: 'kept' } }],
+  // Q-773 (D-75 C1): the inverse-functional rows of the one table drop the field it names, as bundle-274's rows do.
+  ['inverse-functional plus symmetric', { knows: { symmetric: true, inverseFunctional: true, description: 'kept' } },
+    ['edge:knows.inverseFunctional'], { knows: { symmetric: true, description: 'kept' } }],
+  ['transitive plus inverse-functional', { partOf: { transitive: true, inverseFunctional: true, description: 'kept' } },
+    ['edge:partOf.transitive'], { partOf: { inverseFunctional: true, description: 'kept' } }],
+  ['functional on an inverse name', { keeps: { inverseOf: 'keptBy', description: 'kept' }, keptBy: { functional: true } },
+    ['edge:keeps.inverseOf'], { keeps: { description: 'kept' }, keptBy: { functional: true } }],
 ];
 
 /** The labels the server writes itself, handed in as the arrival doors hand theirs. */

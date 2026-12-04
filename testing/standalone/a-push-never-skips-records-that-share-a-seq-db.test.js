@@ -47,7 +47,7 @@ const S = 'tiepush';
 const PUSH_BATCH = 200;
 const families = await replicatedFixtureFamilies();
 
-let door, LOCAL_ONLY_FIELDS, WRITE_GUARD_FIELDS, ME;
+let door, LOCAL_ONLY_FIELDS, WRITE_GUARD_FIELDS, WRITE_GUARDS, ME;
 
 /** A value for each local-only field, so a record carries every one of them as a stored record does. */
 const LOCAL_VALUE = {
@@ -60,10 +60,8 @@ const LOCAL_VALUE = {
   bytesAbsentSince: '2026-10-01T00:00:00.000Z',
   // bundle-70 lens fix: why THIS instance retired a file row no person deleted — its own retirement, so it never goes out.
   retiredBy: 'bytes-lost',
-  // Q-439: an edge's write guard - this instance's lock on a functional subject, never sent.
-  _functionalGuard: '4:from5:label',
-  // Bundle-274: the symmetric pair's write guard - the same lock on a pair of ends, never sent.
-  _symmetricGuard: 'pair-key',
+  // The write guards (Q-439, bundle-274, Q-773) are no literals here: `seedLocal` stamps each record with every guard of the one table
+  // (`WRITE_GUARDS[field].keyOf`), so a guard added to the class is seeded and looked for on the wire without an edit here.
   // bundle-81: where this instance stored the record and whether it wrote it — its own, never sent.
   pos: 1_700_000_000_000_000, posAtSeq: 1, writtenHere: true,
   // Q-624 (design rev 4 section 9a): a decision owed here, the fifth local-only class: who resolved this fork elsewhere behind a tombstone this
@@ -74,11 +72,12 @@ const LOCAL_VALUE = {
 };
 
 /** Store records as this instance's own writes would, so the engine's push cycle offers them. */
-async function seedLocal(family, docs) {
-  // A write guard is unique per edge (its index refuses two edges holding one), so a run seeded with one fixture value
-  // gets it suffixed with each record's id; it is still seeded on every record, which is what the wire check needs.
-  const suffixed = (d) => Object.fromEntries(Object.entries(d).map(([k, v]) => [k, WRITE_GUARD_FIELDS.has(k) && typeof v === 'string' ? `${v}:${d._id}` : v]));
-  await door.mongo.col(`${S}_${family.collection}`).insertMany(docs.map(suffixed));
+async function seedLocal(family, docs, { guards = false } = {}) {
+  // Every write guard of the table, on every record: the key of the record's own ends, or (a family with no ends) of a stand-in edge named by
+  // the record's id, so each value is unique (the guard indexes refuse two edges holding one) and the wire check sees every guard on every family.
+  const guarded = (d) => ({ ...d, ...Object.fromEntries(Object.entries(WRITE_GUARDS)
+    .map(([f, g]) => [f, g.keyOf(d) ?? g.keyOf({ from: d._id, to: `${d._id}:to`, label: 'seeded' })])) });
+  await door.mongo.col(`${S}_${family.collection}`).insertMany(guards ? docs.map(guarded) : docs);
   await door.raiseVersionTo(S, docs.reduce((m, d) => Math.max(m, d.seq), 0));
 }
 
@@ -92,6 +91,7 @@ describe('a push never skips a record that shares its seq', { skip }, () => {
   before(async () => {
     door = await openPullDoor({ suite: 'tiepush', spaces: [S], direction: 'push' });
     ({ LOCAL_ONLY_FIELDS, WRITE_GUARD_FIELDS } = await import('../../server/dist/sync/local-only-fields.js'));
+    ({ WRITE_GUARDS } = await import('../../server/dist/brain/guard-names-its-edge.js'));
     deriveLinkIds(families, (await import('../../server/dist/brain/link-id.js')).linkIdFor);   // the planner refuses any other link id (Q-222)
     ME = { instanceId: door.instanceId, instanceLabel: 'Receiver' };
   });
@@ -103,7 +103,8 @@ describe('a push never skips a record that shares its seq', { skip }, () => {
     assert.ok(LOCAL_ONLY_FIELDS.size >= 5, `only ${LOCAL_ONLY_FIELDS.size} local-only fields — the derivation is broken`);
     // The field the wire row below must see seeded: were it missing from the set, "no local-only field is on the wire" would never look for it.
     assert.ok(LOCAL_ONLY_FIELDS.has('deliveredBy'), 'deliveredBy is not a local-only field: a record\'s deliverer (a peer\'s id) would be pushed to every other peer');
-    for (const f of LOCAL_ONLY_FIELDS) assert.ok(f in LOCAL_VALUE, `no fixture value for the local-only field '${f}' — add one, or it is never checked on the wire`);
+    assert.deepEqual(Object.keys(WRITE_GUARDS ?? {}).sort(), [...WRITE_GUARD_FIELDS].sort(), 'the guard table is not the guard class: a guard would be seeded by neither');
+    for (const f of LOCAL_ONLY_FIELDS) assert.ok(f in LOCAL_VALUE || f in WRITE_GUARDS, `no fixture value for the local-only field '${f}' — add one, or it is never checked on the wire`);
   });
 
   for (const family of families) {
@@ -164,8 +165,8 @@ describe('a push never skips a record that shares its seq', { skip }, () => {
       });
 
       it('no local-only field is on the wire', async () => {
-        const run = tieRun(family, S, { before: 3, tie: 2, extra: { author: ME, ...Object.fromEntries([...LOCAL_ONLY_FIELDS].map(f => [f, LOCAL_VALUE[f]])) } });
-        await seedLocal(family, run.docs);
+        const run = tieRun(family, S, { before: 3, tie: 2, extra: { author: ME, ...Object.fromEntries([...LOCAL_ONLY_FIELDS].filter(f => f in LOCAL_VALUE).map(f => [f, LOCAL_VALUE[f]])) } });
+        await seedLocal(family, run.docs, { guards: true });
         await door.sync();
         const wire = door.state.pushedRecords.filter(r => r.key === family.payloadKey);
         assert.equal(wire.length, run.ids.length, `${family.payloadKey}: ${wire.length} of ${run.ids.length} records reached the receiver — the fixture is broken`);
