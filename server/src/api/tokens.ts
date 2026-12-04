@@ -4,7 +4,7 @@ import { refusalOfParse } from '../util/log.js';
 import { requireAuth, requireAdminOrSpaceAdmin, requireAdminOrSpaceAdminMfa, isInstanceAdmin } from '../auth/middleware.js';
 import { authRateLimit, globalRateLimit, callerKeyOf } from '../rate-limit/middleware.js';
 import { rateLimitRefusalResponse } from '../rate-limit/per-token.js';
-import { createToken, initialRightsOf, listTokens, revokeToken, regenerateToken, renameToken, setTokenRights, setTokenMfa, setTokenRateLimit } from '../auth/tokens.js';
+import { createToken, initialRightsOf, listTokens, revokeToken, regenerateToken, renameToken, setTokenRights, setTokenMfa, setTokenRateLimit, setTokenExpiry } from '../auth/tokens.js';
 import { isMfaEnabled } from '../auth/totp.js';
 import { mfaCodeHolds } from './mfa-code-door.js';
 import { specialPurposeApproverRefusal } from '../auth/peer-bound.js';
@@ -233,9 +233,22 @@ export const RightsMatrix = z.object({
 /** The answer to a peer binding asked by anyone but an instance administrator (Q-243): authenticated, not permitted. */
 const PEER_BINDING_REFUSED_STATUS = 403;
 
+/**
+ * A token's expiry as a body carries it, on create and on update alike: an ISO 8601 datetime, `null` for never, absent for unchanged
+ * (update) or never (create). One schema for both routes, so a value one accepts the other cannot refuse, and a malformed one gets the
+ * same refusal body from both (Q-122). A past instant is accepted on both: the token then stops authenticating, which is how an edit
+ * ends a token's life without revoking it.
+ */
+export const TokenExpiresAt = z.string().datetime().nullish();
+
+/** A changed expiry on a peer-bound token: the body is well formed and names a field this token does not let a caller set (Q-122). */
+const PEER_EXPIRY_REFUSED_STATUS = 400;
+/** The token vanished between the lookup and a write (a revoke in between). */
+const TOKEN_GONE_STATUS = 404;
+
 export const CreateTokenBody = z.object({
   name: z.string().min(1).max(200),
-  expiresAt: z.string().datetime().nullish(),
+  expiresAt: TokenExpiresAt,
   /*
    * `spaces`, `admin` and `readOnly` ARE GONE FROM THIS SCHEMA (`D-5`). The per-space matrix has been
    * the permission model since 2.6 and `rights` expresses everything the three could — proven by the
@@ -519,7 +532,7 @@ export const ECHOABLE: Record<string, string | null> = {
   readOnly: 'set the area rungs in `rights` to `read`',
   createdAt: null,
   lastUsed: null,
-  expiresAt: null,
+  // `expiresAt` left this list in Q-122: it is edited on the token now (see `RenameTokenBody`), and its echo still round-trips there.
   peerInstanceId: null,
   schemaLibrary: null,
   oauthClientId: null,
@@ -545,6 +558,12 @@ export function isEcho(field: string, sent: unknown, stored: unknown): boolean {
   // `admin: false` and an absent `admin` are the same token. Only the booleans get this reading.
   if (typeof stored === 'boolean' || typeof sent === 'boolean') return !!sent === !!stored;
   return JSON.stringify(sent ?? null) === JSON.stringify(stored ?? null);
+}
+
+/** Do two expiries name the same instant? `null` (never) equals only `null`; two spellings of one time are the same expiry. */
+function sameInstant(a: string | null, b: string | null): boolean {
+  if (a === null || b === null) return a === b;
+  return Date.parse(a) === Date.parse(b);
 }
 
 export const RenameTokenBody = z.object({
@@ -580,6 +599,13 @@ export const RenameTokenBody = z.object({
    */
   // `null` clears it, so the token inherits the instance value again: without it a quota set once could never be emptied (Q-473).
   rateLimitPerMinute: z.number().int().nullable().optional(),
+  /**
+   * The expiry, editable here as well as at minting (Q-122): an ISO datetime, or `null` for never. It was set at minting only, so
+   * extending or ending a token's life meant revoking it and minting a replacement, rotating a secret every client holds. Create's own
+   * schema (`TokenExpiresAt`), so the two routes refuse the same values with the same body. The stored value sent back is an echo,
+   * not an edit; a peer-bound token's expiry belongs to its network handshake and a change to it is refused (see the handler).
+   */
+  expiresAt: TokenExpiresAt,
   // ── The rest of the record, accepted ONLY unchanged ──────────────────────────────────────────────
   //
   // These are declared so that echoing back a token you just read does not 400 on the first field the
@@ -589,7 +615,7 @@ export const RenameTokenBody = z.object({
   ...Object.fromEntries(ECHOABLE_FIELDS.map(f => [f, z.unknown()])),
 }).strict();
 
-// PATCH /api/tokens/:id — edit a token's name, rights, second-factor exemption or rate-limit quota — admin + MFA
+// PATCH /api/tokens/:id — edit a token's name, rights, second-factor exemption, rate-limit quota or expiry — admin + MFA
 tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
   const parsed = RenameTokenBody.safeParse(stripServerOwnedToken(req.body));
   if (!parsed.success) {
@@ -597,7 +623,7 @@ tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
     return;
   }
   const id = req.params['id'] as string;
-  const { name, rights, mfa, rateLimitPerMinute } = parsed.data;
+  const { name, rights, mfa, rateLimitPerMinute, expiresAt } = parsed.data;
   const previous = listTokens().find(t => t.id === id);
   if (!previous) {
     res.status(404).json({ error: 'Token not found' });
@@ -642,9 +668,22 @@ tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
   // Checked after the above so a body that only echoes the record gets the "nothing to change" answer
   // rather than a bare unknown-key refusal. It was a `.refine()` until the echo fields existed; a schema
   // cannot see the stored record, so it could not tell an echo from an edit.
+  // The expiry is an edit only when it differs from the stored one (Q-122): the value a token read back carries is an echo, so a
+  // round-trip still passes and an echo alone is still "nothing to change". Compared as instants, so a re-spelled same time is no edit.
+  const expiryChanged = expiresAt !== undefined && !sameInstant(expiresAt, previous.expiresAt ?? null);
+  // A peer-bound token's expiry is its network's: the handshake mints it with one and `adoptPeerToken` lifts it once the handshake
+  // completes, and a pending or adopted peer token edited by hand would outlive or cut short the membership it serves.
+  if (expiryChanged && previous.peerInstanceId) {
+    res.status(PEER_EXPIRY_REFUSED_STATUS).json({
+      error: 'Cannot change `expiresAt` of a token bound to a network peer: its network handshake sets that expiry. '
+        + 'Revoke the token, or remove the peer from the network, to end it.',
+    });
+    return;
+  }
+
   // The quota counts as an edit on its own (Q-473): a body carrying only `rateLimitPerMinute` was refused here.
-  if (name === undefined && rights === undefined && mfa === undefined && rateLimitPerMinute === undefined) {
-    res.status(400).json({ error: 'Provide `name`, `rights`, `mfa`, `rateLimitPerMinute`, or any combination' });
+  if (name === undefined && rights === undefined && mfa === undefined && rateLimitPerMinute === undefined && !expiryChanged) {
+    res.status(400).json({ error: 'Provide `name`, `rights`, `mfa`, `rateLimitPerMinute`, `expiresAt`, or any combination' });
     return;
   }
 
@@ -702,8 +741,12 @@ tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
   // route can change, and a diff that omitted it would record the rename beside it and not the exemption.
   // `previous.mfa` is absent on every token that follows the instance switch, which reads as `inherit`. The quota is in
   // it too (absent = inherits), so a quota change is not recorded as no change.
+  // The expiry too (Q-122): extending or ending a token's life is an edit an auditor reads, `null` for never.
   req.auditSnapshots = {
-    before: { name: previous.name, rights: previous.rights, mfa: previous.mfa ?? 'inherit', rateLimitPerMinute: previous.rateLimitPerMinute ?? 'inherit' },
+    before: {
+      name: previous.name, rights: previous.rights, mfa: previous.mfa ?? 'inherit', rateLimitPerMinute: previous.rateLimitPerMinute ?? 'inherit',
+      expiresAt: previous.expiresAt ?? null,
+    },
     after: {
       name: name?.trim() ?? previous.name,
       // What `setTokenRights` STORES, grant applied, not what was sent: an audit entry for a token made instance
@@ -711,6 +754,7 @@ tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
       rights: rights ? withInstanceAdminGrants(rights as never) : previous.rights,
       mfa: mfa ?? previous.mfa ?? 'inherit',
       rateLimitPerMinute: rateLimitPerMinute === undefined ? (previous.rateLimitPerMinute ?? 'inherit') : (rateLimitPerMinute ?? 'inherit'),
+      expiresAt: expiryChanged ? (expiresAt ?? null) : (previous.expiresAt ?? null),
     },
   };
 
@@ -731,6 +775,12 @@ tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
       res.status(404).json({ error: 'Token not found' });
       return;
     }
+  }
+  // The one store for a token's expiry, the one the invite handshake uses: it evicts the token's cached lookups, so an expiry set in
+  // the past takes effect on the token's next request.
+  if (expiryChanged && !setTokenExpiry(id, expiresAt ?? null)) {
+    res.status(TOKEN_GONE_STATUS).json({ error: 'Token not found' });
+    return;
   }
 
   const updated = listTokens().find(t => t.id === id);

@@ -65,14 +65,14 @@ export const AUDIT_CHANGE_FIELDS: Readonly<Record<string, readonly string[]>> = 
   'space.update': ['label', 'purpose', 'validationMode', 'strictLinkage', 'dupeRulesOnInsert', 'dupeMergeSurvivor', 'stampSkew.warnMinutes', 'unknownWriteFields',
     'rdf.enabled', 'rdf.base', 'rdf.vocab', 'rdf.baseEpoch'],
   'space.rename': ['id'],
-  // Token metadata ONLY, and only what this route can actually change: `PATCH /api/tokens/:id` edits the name, rights, second-factor exemption and request quota.
+  // Token metadata ONLY, and only what this route can actually change: `PATCH /api/tokens/:id` edits the name, rights, second-factor exemption, request quota and expiry.
   // Never `hash` or `prefix`; `token.regenerate` is absent entirely, because the interesting value there IS the secret.
   // `rights` joined `name` when PATCH gained the ability to edit the matrix. Without it a rights change —
   // the single most security-relevant edit this route can make — would be applied and leave no trace in the
   // audit log, while a rename beside it did.
   // `mfa` and `rateLimitPerMinute` too: the route snapshots both on both sides, and dropped here an exemption or a quota change
-  // was an audit row with no change in it.
-  'token.update': ['name', 'rights', 'mfa', 'rateLimitPerMinute'],
+  // was an audit row with no change in it. `expiresAt` since PATCH edits it (Q-122): an ISO instant or `null`, never a credential.
+  'token.update': ['name', 'rights', 'mfa', 'rateLimitPerMinute', 'expiresAt'],
   // A mint records ONE field, never the secret: the peer the token was bound to (Q-243), set by the route through `req.auditChangesExplicit`.
   'token.create': ['peerInstanceId'],
   // Media levels and extraction mode: the settings that decide what gets processed and what leaves the

@@ -79,10 +79,11 @@ is admin on Files in a single space — which a single colour could not.
 
 This dialog has no "Library Access" toggle. Library Access tokens (for sharing your schema library with other instances) are created separately, from the **Schema Library** page's own **Create token** dialog — see [Schema Library](03-files-and-schemas.md#schema-library).
 
-**Editing a token.** Each row has **two** pencils, and they do different things. The one beside the label
-renames in place and saves on its own. The one in the **Permission** column opens the rights editor. So a
-rename and a scope change are two edits, not one. The secret is untouched by either; use **Rotate** for
-that.
+**Editing a token.** Click a token's row to open its editor. It changes the label, the requests per minute, the
+expiry and the rights in one save. **Expires** shows the token's current expiry date; pick another date to extend
+or shorten the token's life, or tick **Never expires**. A date in the past ends the token at once: it stops
+working without being revoked. A token bound to a network peer keeps the expiry its network sets, and the save
+says so. The secret is untouched by any of this; use **Rotate** for that.
 
 #### The areas
 
@@ -254,7 +255,7 @@ Click the ✕ icon and confirm. The token is deleted and can never be used again
 
 ### Copying your personal views to another token
 
-A personal view belongs to the one token that made it, so a second token you manage — an agent's, say — starts with none. To give it yours, open the **rights editor** (the pencil in the **Permission** column) and use **Copy personal views to this token**. It lists your views, each with a **Copy** button.
+A personal view belongs to the one token that made it, so a second token you manage — an agent's, say — starts with none. To give it yours, open the token's editor (click its row) and use **Copy personal views to this token**. It lists your views, each with a **Copy** button.
 
 - **It is a copy.** The token gets its own view under the same name, and a later change to either one does not touch the other.
 - **Only what the token can read.** Spaces the receiving token cannot read are left out of the copy. If it can read none of them, nothing is copied and you are told so.

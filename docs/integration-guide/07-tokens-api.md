@@ -477,9 +477,12 @@ The editable fields are **`name`** (1–200 chars, same bound as create), **`rig
 — see [Create a Token](#create-a-token) for the shape and the capping rules), **`mfa`**
 (`inherit` | `exempt` | `required`) and **`rateLimitPerMinute`**: a whole number, or `null` to clear it so the token
 inherits the instance value again, refused with `403` above the instance ceiling and `400` when malformed, as on
-create. Send any combination, any one of them alone included. The secret and the expiry are untouched; use
-regenerate to rotate the secret. Audited as `token.update`, with the second factor and the quota recorded on both
-sides of the diff.
+create, and **`expiresAt`**: an ISO 8601 datetime, or `null` for never, validated as on create (a malformed one gets
+the same `400`). A date in the past is accepted, as on create, and the token stops authenticating at once. The
+stored value sent back unchanged is not an edit. A token bound to a network peer (`peerInstanceId`) keeps the expiry
+its network handshake sets: a different `expiresAt` on one is a `400` naming the field. Send any combination, any
+one of them alone included. The secret is untouched; use regenerate to rotate it. Audited as `token.update`, with
+the second factor, the quota and the expiry recorded on both sides of the diff.
 
 > **A SPACE ADMINISTRATOR may manage only the tokens of the spaces it administers.** A token is X's administrator
 > when its rights grant `spaceAdmin` for X (`rights.spaceAdmin.spaces` names X). The `admin` rung on all four data
@@ -555,7 +558,7 @@ dropped:
 ```
 
 `spaces`, `admin` and `readOnly` are the pre-2.6.0 scope model; their replacement is `rights`. The rest
-(`createdAt`, `lastUsed`, `expiresAt`, `peerInstanceId`, `schemaLibrary`, `oauthClientId`, `approvedByTokenId`) are set
+(`createdAt`, `lastUsed`, `peerInstanceId`, `schemaLibrary`, `oauthClientId`, `approvedByTokenId`) are set
 when the token is minted and are not editable on any route.
 
 A field name this route has never heard of is still a `400` — a mis-spelled `spaceIds` must not be accepted
