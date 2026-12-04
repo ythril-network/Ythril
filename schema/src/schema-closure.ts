@@ -340,6 +340,9 @@ function saidBy(reason: TypeRelationReason, ps: Record<string, unknown>): string
   }
 }
 
+/** How many declarers make a pair to compare; an enum shared by more than a pair can be empty though every pair of them meets. */
+const A_PAIR = 2;
+
 /** One property two declarers say two ways: the property, why, and the two declarers in the order of the type's chain. */
 interface PropertyConflict {
   readonly property: string;
@@ -371,7 +374,7 @@ function propertyConflicts(g: KindGraph, t: string): PropertyConflict[] {
     out.push({ property, reason, first, later, key: `${property}\u0000${reason}\u0000${sorted(among ?? [first, later]).join('\u0000')}`, ...(among ? { among } : {}) });
   };
   for (const [p, owners] of declarers) {
-    if (owners.length < 2) continue;
+    if (owners.length < A_PAIR) continue;
     let emptyPair = false;
     for (let i = 0; i < owners.length; i++) {
       for (let j = i + 1; j < owners.length; j++) {
@@ -391,7 +394,7 @@ function propertyConflicts(g: KindGraph, t: string): PropertyConflict[] {
     }
     // Each pair of three enums may share a value while no value is in all three: the fold would intersect them to nothing, which the validator skips.
     const enums = owners.filter(o => Array.isArray(propertyOf(g.map[o], p)?.['enum']));
-    if (!emptyPair && enums.length >= 3) {
+    if (!emptyPair && enums.length > A_PAIR) {
       let left = (propertyOf(g.map[enums[0]!], p)!['enum'] as unknown[]);
       for (const o of enums.slice(1)) {
         left = left.filter(v => (propertyOf(g.map[o], p)!['enum'] as unknown[]).includes(v));
