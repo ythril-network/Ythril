@@ -16,8 +16,10 @@ import { spaceCollection } from '../db/space-collection.js';
 import { CHOSEN_VERSION_ROWS } from '../brain/chosen-versions.js';
 import type { EdgeDoc } from '../config/types.js';
 import type { MetaUpdateRefusal } from './meta-update.js';
+import { useFixedEdgeCounter } from './rdf-layer-switch.js';
 
 /** The status a switch-off the space still uses is answered with: understood, and not storable while the causes stand. */
+// (The count is also the one a network's ask for RDF off waits on, `rdf-layer-switch.ts`: registered below, where the store is imported.)
 const SWITCH_OFF_REFUSED_STATUS = 422 as const;
 
 /** How many edges the space stores under each fixed label, every label named (0 included). */
@@ -27,6 +29,8 @@ export async function storedFixedEdges(spaceId: string): Promise<Record<string, 
   const counts = await Promise.all(RDF_FIXED_LABELS.map(label => edges.countDocuments(asFilter<EdgeDoc>({ label, ...CHOSEN_VERSION_ROWS } as never))));
   return Object.fromEntries(RDF_FIXED_LABELS.map((label, i) => [label, counts[i] ?? 0]));
 }
+
+useFixedEdgeCounter(storedFixedEdges);
 
 /**
  * The refusal of switching `spaceId`'s RDF off, with the `declarations` the planner found (`kind:Type.field`) and the fixed edges counted
