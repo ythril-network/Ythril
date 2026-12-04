@@ -57,9 +57,6 @@ const EXEMPT: Record<string, string> = {
     "Its @empty covers the duplicate-rule list inside the settings form — local, unsaved state that is never " +
     'fetched, so there is no request to fail. (The file does have a `state.dupeError()` branch, but that is the ' +
     'SAVE error and does not guard this list, which is why the chain-level check still reports it.)',
-  'src/app/pages/settings/webhooks.component.ts':
-    "Its unguarded @empty is the \"no spaces selected\" label inside the webhook form's own space picker — it " +
-    'reflects a checkbox the user just cleared, not a load. The webhook LIST above it has its own error branch.',
   'src/app/pages/settings/space-schema-tab.component.ts':
     "The type lists render the space's own schema, which arrives with the space that the parent route already " +
     'loaded — there is no request here to fail. The one list this component does fetch, the library picker, ' +

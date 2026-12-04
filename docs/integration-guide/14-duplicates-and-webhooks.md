@@ -642,6 +642,17 @@ Answers `{ groups: [{ id, label }], events: [{ id, group, displayName, descripti
 [event table](#event-types), with the words a payload carries. `scope` says what the event is about: `space`, `network`, `both`
 (a space as a network carries it) or `direct` (sent to one subscription by the test endpoint or a probe).
 
+### Delivery Figures
+
+```http
+GET /api/admin/webhooks/stats
+```
+
+Answers `{ webhooks: [{ id, lastAt, lastStatus, lastSuccess, events: [{ event, sent, failed, lastAt, lastStatus, lastSuccess }] }] }`,
+one entry per subscription. `events` covers the attempts of the last 24 hours, per event: how many were sent, how many failed,
+and the latest one, which says whether the event fails now. `lastAt`, `lastStatus` and `lastSuccess` beside them are the
+subscription's latest attempt still in the 30-day delivery log, older than a day too, and absent when it has none.
+
 ### Get Subscription
 
 ```http

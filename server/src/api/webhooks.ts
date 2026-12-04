@@ -19,6 +19,7 @@ import {
   updateWebhook,
   deleteWebhook,
   listDeliveries,
+  webhookDeliveryStats,
 } from '../webhooks/store.js';
 import { deliverToWebhook, testPingPayload } from '../webhooks/dispatcher.js';
 import { ALL_WEBHOOK_EVENTS } from '../webhooks/types.js';
@@ -122,6 +123,18 @@ webhooksRouter.get('/', async (_req, res) => {
 
 webhooksRouter.get('/events', (_req, res) => {
   res.json({ groups: WEBHOOK_EVENT_GROUPS, events: WEBHOOK_EVENT_CATALOGUE });
+});
+
+// ── GET /api/admin/webhooks/stats — the last day of attempts per event (Q-149) ──
+// Before `/:id`, like `/events`. One answer for the whole page: per subscription, its events' attempts in the window and its latest attempt.
+
+webhooksRouter.get('/stats', async (_req, res) => {
+  try {
+    const ids = (await listWebhooks()).map(w => w.id);
+    res.json({ webhooks: await webhookDeliveryStats(ids) });
+  } catch (err) {
+    sendCaughtFailure(res, `GET /api/admin/webhooks/stats`, err);
+  }
 });
 
 // ── GET /api/admin/webhooks/:id — subscription detail ───────────────────────

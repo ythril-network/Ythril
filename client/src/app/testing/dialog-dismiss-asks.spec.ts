@@ -43,7 +43,6 @@ const HOLDS_NOTHING: Readonly<Record<string, string>> = {
   'src/app/pages/schema-library/schema-library.component.ts::browsing.set(null)': 'the catalog browser lists entries to read and import one at a time; nothing is typed',
   'src/app/pages/schema-library/schema-library.component.ts::libTokenRevealed.set(null)': 'the one-time reveal of a created token: the secret is shown, nothing is typed, and the token exists already',
   'src/app/pages/schema-library/schema-library.component.ts::closeDeleteDialog()': 'a usage-aware delete confirmation: it lists where an entry is used and offers the act; nothing is typed',
-  'src/app/pages/settings/webhooks.component.ts::deliveriesFor.set(null)': 'the delivery log of one webhook, read-only',
   'src/app/pages/settings/space-schema-tab.component.ts::closeLibPicker()': 'the library picker lists entries to link or import at once; nothing is typed',
 };
 

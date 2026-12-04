@@ -18,7 +18,6 @@ import { of } from 'rxjs';
 import { dialogDismissSpecs } from '../../testing/dialog-dismiss-harness';
 import { getTranslocoModule } from '../../testing/transloco-testing';
 import { NO_TYPE_READS } from '../../testing/schema-type-reads';
-import { AdminApi } from '../../core/admin-api.service';
 import { AuthApi } from '../../core/auth-api.service';
 import { NetworksApi } from '../../core/networks-api.service';
 import { SchemaApi } from '../../core/schema-api.service';
@@ -34,7 +33,7 @@ import { SpaceCreateDialogComponent } from './space-create-dialog.component';
 import { SpaceSchemaTabComponent } from './space-schema-tab.component';
 import { TokenCreateDialogComponent } from './token-create-dialog.component';
 import { TokenRightsDialogComponent } from './token-rights-dialog.component';
-import { WebhooksComponent } from './webhooks.component';
+import { WebhookEditorComponent } from './webhook-editor.component';
 
 const toast = { show: vi.fn(), success: vi.fn(), error: vi.fn(), info: vi.fn() };
 
@@ -108,20 +107,18 @@ dialogDismissSpecs('the token rights dialog', {}, () => {
 });
 
 dialogDismissSpecs('the webhook create dialog', {}, () => {
-  TestBed.configureTestingModule({
-    imports: [WebhooksComponent, getTranslocoModule()],
-    providers: [
-      { provide: AdminApi, useValue: { listWebhooks: vi.fn(() => of({ webhooks: [] })), createWebhook: vi.fn(), updateWebhook: vi.fn() } },
-      { provide: SpacesApi, useValue: { listSpaces: () => of({ spaces: [] }) } },
-      { provide: ToastService, useValue: toast },
-    ],
-  });
-  const fixture = TestBed.createComponent(WebhooksComponent);
-  const c = fixture.componentInstance;
-  fixture.detectChanges();
-  c.openCreate();
-  fixture.detectChanges();
-  return { fixture, closes: () => (c.form() === null ? 1 : 0), edit: () => { c.form()!.url = 'https://hook.example.com/x'; } };
+  const catalogue = { groups: [{ id: 'crud', label: 'CRUD' }], events: [
+    { id: 'fact.created', group: 'crud', displayName: 'Fact created', description: 'd', kind: 'for_the_record', scope: 'space' },
+  ] };
+  const d = mountWithClose(WebhookEditorComponent, { catalogue, webhook: null }, 'closed', []);
+  return {
+    fixture: d.fixture, closes: d.closes,
+    edit: () => {
+      const input = (d.fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('[data-testid="webhook-url"]')!;
+      input.value = 'https://hook.example.com/x';
+      input.dispatchEvent(new Event('input'));
+    },
+  };
 });
 
 /** The Schema tab renders two draft-holding dialogs: the export-to-library one and the import-conflict one. */

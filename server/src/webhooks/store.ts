@@ -282,6 +282,68 @@ export async function listDeliveries(webhookId: string, limit = 100): Promise<We
     .toArray()) as WebhookDelivery[];
 }
 
+/** The window the per-event delivery figures cover (Q-149): the Settings page's slot colours and tooltips. */
+export const DELIVERY_STATS_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** One event's attempts to one subscription in the window, and the latest of them. */
+export interface WebhookEventStats {
+  event: string;
+  sent: number;
+  failed: number;
+  lastAt: string;
+  lastStatus: number;
+  lastSuccess: boolean;
+}
+
+/** One subscription's figures: its events in the window, and its latest attempt still retained (absent when it has none). */
+export interface WebhookStats {
+  id: string;
+  lastAt?: string;
+  lastStatus?: number;
+  lastSuccess?: boolean;
+  events: WebhookEventStats[];
+}
+
+/**
+ * The delivery figures of `webhookIds` (Q-149, design question 7): per subscription and event, the attempts of the last
+ * {@link DELIVERY_STATS_WINDOW_MS}, how many failed, and the latest one, which decides whether the event reads failing now; per
+ * subscription, its latest attempt still retained, older than the window too. Two aggregates on the `{ webhookId, timestamp }` index,
+ * the first bounded by the window, the second taking one row per subscription. Every id asked for is answered, with no events when it
+ * has none in the window.
+ */
+export async function webhookDeliveryStats(webhookIds: readonly string[], nowMs = Date.now()): Promise<WebhookStats[]> {
+  if (webhookIds.length === 0) return [];
+  const since = new Date(nowMs - DELIVERY_STATS_WINDOW_MS).toISOString();
+  const dc = col<WebhookDelivery>(DELIVERIES_COLLECTION);
+  const ids = [...webhookIds];
+  const perEvent = await dc.aggregate<{ _id: { webhookId: string; event: string } } & Omit<WebhookEventStats, 'event'>>([
+    { $match: { webhookId: { $in: ids }, timestamp: { $gte: since } } },
+    { $sort: { webhookId: 1, timestamp: -1 } },
+    { $group: {
+      _id: { webhookId: '$webhookId', event: '$event' },
+      sent: { $sum: 1 },
+      failed: { $sum: { $cond: ['$success', 0, 1] } },
+      lastAt: { $first: '$timestamp' },
+      lastStatus: { $first: '$responseStatus' },
+      lastSuccess: { $first: '$success' },
+    } },
+    { $sort: { '_id.event': 1 } },
+  ]).toArray();
+  const latest = await dc.aggregate<{ _id: string; lastAt: string; lastStatus: number; lastSuccess: boolean }>([
+    { $match: { webhookId: { $in: ids } } },
+    { $sort: { webhookId: 1, timestamp: -1 } },
+    { $group: { _id: '$webhookId', lastAt: { $first: '$timestamp' }, lastStatus: { $first: '$responseStatus' }, lastSuccess: { $first: '$success' } } },
+  ]).toArray();
+  const byId = new Map<string, WebhookStats>(ids.map(id => [id, { id, events: [] }]));
+  for (const l of latest) Object.assign(byId.get(l._id) ?? {}, { lastAt: l.lastAt, lastStatus: l.lastStatus, lastSuccess: l.lastSuccess });
+  for (const e of perEvent) {
+    byId.get(e._id.webhookId)?.events.push({
+      event: e._id.event, sent: e.sent, failed: e.failed, lastAt: e.lastAt, lastStatus: e.lastStatus, lastSuccess: e.lastSuccess,
+    });
+  }
+  return [...byId.values()];
+}
+
 // ── Status tracking ─────────────────────────────────────────────────────────
 
 //

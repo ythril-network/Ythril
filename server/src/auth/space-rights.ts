@@ -663,6 +663,7 @@ export const NOT_AREA_SCOPED: readonly { route: string; why: string }[] = [
   // an instance admin with MFA manages one. That is the instance's reach, not a view of one space's data.
   { route: '/api/admin/webhooks', why: 'instance-admin: lists subscriptions or creates one. A subscription may name spaces whose events leave the instance, so it is managed by the instance admin, not rated in any space\'s area' },
   { route: '/api/admin/webhooks/events', why: 'instance-admin: lists the webhook event catalogue (ids, groups, kinds and words); names no space and carries no space data' },
+  { route: '/api/admin/webhooks/stats', why: 'instance-admin: counts every subscription\'s delivery attempts of the last day per event and names its latest one; carries no space data' },
   { route: '/api/admin/webhooks/:id', why: 'instance-admin: reads, changes or deletes one subscription, under the same instance-admin MFA guard as its creation' },
   { route: '/api/admin/webhooks/:id/test', why: 'instance-admin: sends a test ping to one subscription\'s endpoint; carries no space data' },
   { route: '/api/admin/webhooks/:id/deliveries', why: 'instance-admin: lists one subscription\'s delivery attempts and their outcomes' },

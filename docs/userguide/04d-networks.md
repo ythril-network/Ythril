@@ -156,7 +156,7 @@ by itself when it carries a schema update or a space is added to it.
 On every network the same section lists the notes **received from above**, with who wrote them and when; where you
 send, it also lists what you **sent** and how many members have not received it yet. A subscriber has nobody below
 it, so it sees the received list only. To react to a note automatically, subscribe a webhook to
-**change_note.received** (Settings → Webhooks, group **Other**).
+**change_note.received** (Settings → Webhooks, group **Networks**).
 
 **A schema update in a network adds and changes, it never removes.** Saving a space's schema without a type the
 network carries keeps that type, here and on every member, and the answer says which types were kept; the

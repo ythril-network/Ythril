@@ -62,4 +62,14 @@ describe('AdminApi — webhooks (C1)', () => {
     expect(r.request.method).toBe('GET');
     r.flush({ deliveries: [] });
   });
+
+  it('catalogue → GET /events, stats → GET /stats (Q-149)', () => {
+    api.getWebhookCatalogue().subscribe();
+    api.getWebhookStats().subscribe();
+    const c = http.expectOne('/api/admin/webhooks/events');
+    const s = http.expectOne('/api/admin/webhooks/stats');
+    expect([c.request.method, s.request.method]).toEqual(['GET', 'GET']);
+    c.flush({ groups: [], events: [] });
+    s.flush({ webhooks: [] });
+  });
 });
