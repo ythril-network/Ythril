@@ -11,6 +11,7 @@
  *
  * A pick fades every record outside its neighbourhood (depth 1 to 3 over the edges) and flies the camera to fit it, or under Pull forward lays
  * the neighbourhood out in front of the rest; reduced motion lands both at once. A click on empty space, or on the picked dot, clears the pick.
+ * A pick also opens the record panel (Q-1077) beside the stage, its header from the cloud; the panel's close clears the pick the same way.
  *
  * What it prevents:
  * - A blank canvas. A slow read says it is waiting and why (`GraphLoadWatch`), gives up after `WAIT_GIVE_UP_MS` with Retry; a refused or
@@ -42,6 +43,7 @@ import { HelpToggleComponent } from '../../shared/help-toggle.component';
 import { GraphLoadWatch } from './graph-load-watch';
 import { readinessText, type ReadinessReason } from './graph-readiness';
 import { chooseLabels } from './graph-labels';
+import { GraphRecordPanelComponent, panelRecordOf, type PanelRecord } from './graph-record-panel.component';
 import { GRAPH_CLOUD_STYLES } from './graph-cloud.styles';
 
 /** A press that travels less than this many CSS pixels is a click, not a drag (mockup C). */
@@ -73,7 +75,7 @@ interface Pulling { from: number; to: number; start: number; }
   selector: 'app-graph-view',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TranslocoPipe, ErrorStateComponent, HelpToggleComponent],
+  imports: [TranslocoPipe, ErrorStateComponent, HelpToggleComponent, GraphRecordPanelComponent],
   styles: [GRAPH_CLOUD_STYLES],
   template: `
     <div class="cloud-bar">
@@ -93,6 +95,7 @@ interface Pulling { from: number; to: number; start: number; }
         <p>{{ 'graph.cloud.help.orbit' | transloco }}</p>
       </app-help-toggle>
     </div>
+    <div class="cloud-main">
     <div class="cloud-stage" #stage>
       <canvas #canvas class="cloud-canvas" tabindex="0" role="img"
         [attr.aria-label]="'graph.cloud.canvasLabel' | transloco: { counts: counts() ? countsText(counts()!.records, counts()!.edges) : '' }"
@@ -117,6 +120,8 @@ interface Pulling { from: number; to: number; start: number; }
       } @else if (noWebGl()) {
         <div class="cloud-state cloud-nowebgl" role="status">{{ 'graph.cloud.noWebGl' | transloco }}</div>
       }
+    </div>
+    @if (picked(); as p) { <app-graph-record-panel class="cloud-panel" [record]="p" (closed)="deselect()" /> }
     </div>
   `,
 })
@@ -146,6 +151,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   protected readonly selected = signal(-1);
   protected readonly depth = signal(MIN_DEPTH);
   protected readonly pulled = signal(false);
+  /** The picked record as the record panel's header shows it; null with no pick. */
+  protected readonly picked = signal<PanelRecord | null>(null);
 
   /** The view the cloud is seen from; the frame loop moves it. */
   private camera: OrbitCamera = DEFAULT_CAMERA;
@@ -303,12 +310,15 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
 
   private select(i: number): void {
     this.selected.set(i);
+    if (this.cloud) this.picked.set(panelRecordOf(this.cloud, i));
     this.narrow();
   }
 
-  private deselect(): void {
+  /** The one way a pick is cleared: a click on empty space or on the picked dot, Escape, and the record panel's close. */
+  protected deselect(): void {
     if (this.selected() < 0) return;
     this.selected.set(-1);
+    this.picked.set(null);
     this.narrow();
   }
 
@@ -421,6 +431,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     this.pulling = null; this.flight = null; this.hover = -1; this.moved = false;
     this.drawn.set(false);
     this.selected.set(-1);
+    this.picked.set(null);
     for (const span of this.labelSpans) this.dom.setStyle(span, 'display', 'none');
   }
 
