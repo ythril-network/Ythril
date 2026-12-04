@@ -612,3 +612,88 @@ describe('S1: the doors that relink an edge onto a record say what the relink br
     assert.doesNotMatch(said, /identity_|functional/, said);
   });
 });
+
+/** The identity codes of the rows a bulk answered, by item index: a refusal's `violation` rows and a warn row's `warning`. */
+const codesAt = (res, index) => res.errors.filter(e => e.index === index)
+  .flatMap(e => [...(e.violation?.introduced ?? []), ...(e.violation?.violations ?? []), ...(e.warning ? [e.warning] : [])].map(v => v.code))
+  .filter(c => String(c).startsWith('identity_'));
+
+describe('R1: a heavy ask that fell back never cuts another ask of the same load (bundle-276 C2 fix round)', { skip }, () => {
+  const B = Array.from({ length: 5 }, (_, i) => id(200 + i));
+  const W = id(300);
+  it('the review\'s bulk [sameAs A0-Z, differentFrom B0-B4] over a 195-leaf hub on B0: the sameAs is refused identity_contradiction (A2 differentFrom W, Z sameAs W)', async () => {
+    await seed(STRICT);
+    await door.coll(STRICT, 'entities').insertMany(B.map((b, i) => build.entity(STRICT, b, 3, { name: `B${i}`, type: 'Thing' })));
+    await stored(STRICT,
+      [A[0], 'sameAs', A[1]], [A[1], 'sameAs', A[2]], [A[2], 'differentFrom', W], [Z, 'sameAs', W],
+      ...B.slice(1).map((n, i) => [B[i], 'sameAs', n]),
+      ...Array.from({ length: 195 }, (_, i) => [B[0], 'sameAs', `leaf-${i}`]));
+    const res = await bulkWrite(STRICT, { edges: [{ from: A[0], to: Z, label: 'sameAs' }, { from: B[0], to: B[4], label: 'differentFrom' }] });
+    assert.deepEqual(codesAt(res, 0).filter(c => c !== 'identity_not_checked'), ['identity_contradiction'], `the sameAs was not refused for the contradiction: ${JSON.stringify(res.errors).slice(0, 700)}`);
+    assert.equal(await hasEdge(STRICT, A[0], 'sameAs', Z), false, 'a contradiction was stored, with only a warning');
+  });
+});
+
+describe('Sa: an inline sameAs is judged by the type its record will have (bundle-276 C2 fix round)', { skip }, () => {
+  const sameAsCompany = [{ to: K1, label: 'sameAs' }];
+  it('a NEW Person with an inline sameAs to a Company (disjoint) is refused identity_disjoint_types and nothing is stored', async () => {
+    await seed(STRICT);
+    const before = await door.coll(STRICT, 'entities').countDocuments({});
+    const r = await mcp('save_entity', { space: STRICT, name: 'Neu', type: 'Person', edges: sameAsCompany, checkDuplicates: false });
+    assert.equal(r.isError, true, `a Person the same as a Company was stored: ${r.text.slice(0, 300)}`);
+    assert.match(JSON.stringify(r.body) + r.text, /identity_disjoint_types/, r.text.slice(0, 400));
+    assert.equal(await door.coll(STRICT, 'entities').countDocuments({}), before, 'the record was stored');
+  });
+
+  it('a stored Thing re-typed to Person in the same call, with an inline sameAs to a Company, is refused', async () => {
+    await seed(STRICT);
+    const r = await mcp('update_entity', { space: STRICT, id: Z, type: 'Person', edges: sameAsCompany });
+    assert.equal(r.isError, true, `the re-typed record was stored beside the sameAs: ${r.text.slice(0, 300)}`);
+    assert.match(JSON.stringify(r.body) + r.text, /identity_disjoint_types/, r.text.slice(0, 400));
+    assert.equal(await hasEdge(STRICT, Z, 'sameAs', K1), false);
+  });
+
+  it('a stored Person re-typed to Thing, with an inline sameAs to a Company, is stored: the type it will have is no Person', async () => {
+    await seed(STRICT);
+    const r = await mcp('update_entity', { space: STRICT, id: P1, type: 'Thing', edges: sameAsCompany });
+    assert.equal(r.isError, false, `judged by the stored type, not the one it will have: ${r.text.slice(0, 300)}`);
+    assert.equal(await hasEdge(STRICT, P1, 'sameAs', K1), true);
+  });
+
+  it('a new Person with an inline sameAs to another Person is stored (the control)', async () => {
+    await seed(STRICT);
+    const r = await mcp('save_entity', { space: STRICT, name: 'Neu', type: 'Person', edges: [{ to: P2, label: 'sameAs' }], checkDuplicates: false });
+    assert.equal(r.isError, false, r.text.slice(0, 300));
+  });
+});
+
+describe('Sb: a merge judges a relinked identity edge by its ends\' types even past a hub (bundle-276 C2 fix round)', { skip }, () => {
+  it('an absorbed Person with sameAs to a Company that is a 450-spoke hub, merged into a Person: identity_disjoint_types, not identity_not_checked', async () => {
+    await seed(STRICT);
+    await stored(STRICT, [P2, 'sameAs', K1], ...Array.from({ length: 450 }, (_, i) => [K1, 'sameAs', `spoke-${i}`]));
+    const r = await mcp('graph_merge', { space: STRICT, survivorId: P1, absorbedId: P2, resolutions: [] });
+    const said = JSON.stringify(r.body) + r.text;
+    assert.match(said, /identity_disjoint_types/, `the relinked edge was not judged by its ends' types: ${said.slice(0, 500)}`);
+  });
+});
+
+describe('Sc: a bulk item whose read never covered its identity edge is the write conflict, not the internal text (bundle-276 C2 fix round)', { skip }, () => {
+  it('a ReadSetMiss on an item answers the single doors\' write-conflict sentence, and nothing is stored', async () => {
+    await seed(STRICT);
+    const { ReadSet } = await import('../../server/dist/brain/write-plan/read-set.js');
+    const { WriteConflict } = await import('../../server/dist/brain/write-plan/types.js');
+    const load = ReadSet.prototype.load;
+    // The want was built before the schema gained RDF, as a schema save between the read and the plan leaves it: no identity edge is loaded.
+    ReadSet.prototype.load = function loadWithoutIdentity(want, ...rest) { const { identity: _identity, ...others } = want; return load.call(this, others, ...rest); };
+    let res;
+    try {
+      res = await bulkWrite(STRICT, { edges: [{ from: A[0], to: A[1], label: 'sameAs' }] });
+    } finally { ReadSet.prototype.load = load; }
+    assert.equal(res.errors.length, 1, JSON.stringify(res.errors));
+    assert.doesNotMatch(res.errors[0].reason, /never loaded|read set/, `the internal text reached the caller: ${res.errors[0].reason}`);
+    // The sentence of the conflict the single doors answer (409): the same class, so the same words.
+    const conflict = new WriteConflict('edge', res.errors[0].reason.match(/the edge '([^']*)'/)?.[1] ?? 'no-edge-named').message;
+    assert.equal(res.errors[0].reason, conflict, res.errors[0].reason);
+    assert.equal(await hasEdge(STRICT, A[0], 'sameAs', A[1]), false);
+  });
+});
