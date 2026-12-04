@@ -1,0 +1,36 @@
+/**
+ * The 3D force layout costs the thread little CPU time on the y-flows export (Q-1072).
+ *
+ * DEC-F48-2 sets the owner's budget: a 2k layout within 5 s in the client unit tests. The layout once measured 4.2 to 5.4 s of thread CPU time on
+ * the export (1946 records, 3117 edges, 300 ticks), so a local preflight that ran the client suite failed `layout.worker.spec.ts` on one run in
+ * two. This case holds the engine itself to half that budget, in the thread's own CPU time (`threadCpuMs`: a loaded host's waiting is not the
+ * layout's cost), so the suite's load never decides the budget. It lives here, not in the engine's folder, because it reads the cloud's fixture and
+ * the CPU-time reader, which the engine's folder may not import. Its quality clauses (joined records nearer than unjoined, no NaN, the same seed
+ * the same positions) are asserted on the same export by `core/graph-cloud/layout.worker.spec.ts`.
+ */
+import { describe, expect, it } from 'vitest';
+import { createForceLayout3d } from '../core/diagram-layout/force-layout-3d';
+import { parseGraphCloud } from '../core/graph-cloud/cloud';
+import yflows from '../core/graph-cloud/yflows-cloud.fixture.json';
+import { threadCpuMs } from './thread-cpu-time';
+
+const SEED = 7;
+/** A full run's ticks, as the cache asks for them. */
+const TICKS = 300;
+/** Half of DEC-F48-2's 5 s: the engine's own thread CPU time on the export, in milliseconds. */
+const CPU_CEILING_MS = 2500;
+
+describe('the force layout on the y-flows export', () => {
+  const cloud = parseGraphCloud(yflows);
+
+  it(`runs ${TICKS} ticks in under ${CPU_CEILING_MS} ms of thread CPU time, every position finite`, () => {
+    const started = threadCpuMs();
+    const layout = createForceLayout3d(cloud.ids.length, cloud.src, cloud.dst, { seed: SEED, ticks: TICKS });
+    const positions = layout.run();
+    const took = threadCpuMs() - started;
+    console.log(`force layout: ${cloud.ids.length} records, ${cloud.src.length} edges, ${TICKS} ticks in ${took.toFixed(0)} ms of thread CPU time`);
+    expect(layout.ticks).toBe(TICKS);
+    expect(positions.every(Number.isFinite)).toBe(true);
+    expect(took).toBeLessThan(CPU_CEILING_MS);
+  });
+});
