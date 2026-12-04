@@ -101,3 +101,64 @@ describe('secretbox batch path', () => {
     assert.throws(() => decryptWithKey('{"not":"ours"}', dk), /unrecognised encryption envelope/);
   });
 });
+
+// Q-297: a state file written with a passphrase derives its key once per process, not on every save. Counted by scrypt runs,
+// not by timing, for the reason the file's header gives.
+describe('secretbox writing key: one derivation per secret, every save after the first runs none', () => {
+  const load = async () => {
+    const box = await import('../../server/dist/config/secretbox.js');
+    assert.equal(typeof box.encryptForWriting, 'function', 'secretbox exports encryptForWriting, the one writer state files go through');
+    assert.equal(typeof box.scryptRuns, 'function', 'secretbox counts its scrypt runs (scryptRuns), so a spec counts derivations');
+    return box;
+  };
+
+  it('five writes with one passphrase run one scrypt, and each opens with decryptEnvelope', async () => {
+    const box = await load();
+    const secret = { kind: 'passphrase', passphrase: 'q297 first passphrase' };
+    const texts = ['{"a":1}', '{"b":2}', '{"c":3}', '{"d":4}', '{"e":5}'];
+    const before = box.scryptRuns();
+    const lines = texts.map(t => box.encryptForWriting(t, secret));
+    assert.equal(box.scryptRuns() - before, 1, 'one derivation for five writes with the same passphrase');
+    lines.forEach((line, i) => assert.equal(decryptEnvelope(line, secret), texts[i]));
+  });
+
+  it('a changed passphrase derives again, and its writes open only with the new passphrase', async () => {
+    const box = await load();
+    const first = { kind: 'passphrase', passphrase: 'q297 old passphrase' };
+    const second = { kind: 'passphrase', passphrase: 'q297 new passphrase' };
+    box.encryptForWriting('{}', first);
+    const before = box.scryptRuns();
+    const line = box.encryptForWriting('{"rotated":true}', second);
+    assert.equal(box.scryptRuns() - before, 1, 'a new secret is derived once');
+    assert.equal(decryptEnvelope(line, second), '{"rotated":true}');
+    assert.throws(() => decryptEnvelope(line, first));
+  });
+
+  it('the state-file writers encrypt through encryptForWriting, never encryptEnvelope (comments stripped first)', async () => {
+    const { readFileSync } = await import('node:fs');
+    for (const file of ['server/src/config/loader.ts', 'server/src/db/migrate-act.ts']) {
+      const src = readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
+      assert.doesNotMatch(src, /\bencryptEnvelope\s*\(/, `${file} calls encryptEnvelope, which derives a key on every call`);
+    }
+  });
+
+  it('only secretbox.ts keeps a writing key: no other module derives one for a cache of its own', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const { readFileSync } = await import('node:fs');
+    const root = new URL('../../', import.meta.url);
+    // One-shot callers that derive once per run and hold no cache, each with its reason.
+    const ONE_SHOT = new Map([
+      ['server/src/config/secretbox.ts', 'the module itself'],
+      ['server/src/db/dump.ts', 'one key for one dump, hoisted out of the record loop'],
+      ['server/src/api/admin-space-transfer.ts', 'one key for one transfer stream'],
+    ]);
+    const files = execFileSync('git', ['ls-files', 'server/src/*.ts', 'server/src/**/*.ts'], { cwd: root, encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
+    assert.ok(files.length > 100, 'the lint reads the server sources');
+    const offenders = files.filter(f => !ONE_SHOT.has(f)).filter(f => {
+      const src = readFileSync(new URL(f, root), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
+      return /\bderiveKey\s*\(/.test(src);
+    });
+    assert.deepEqual(offenders, [], 'a module that derives a writing key of its own keeps a second copy of writingKey: call writingKey from secretbox.ts');
+  });
+});
