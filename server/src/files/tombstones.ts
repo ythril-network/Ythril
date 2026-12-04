@@ -433,6 +433,8 @@ async function writeSlice(spaceId: string, decision: SliceDecision<ToPublish>): 
       } }));
       return writeInOneCommands(ops, (slice, { ordered }) => tombstonesOf(spaceId).bulkWrite(asBulk<StoredFileTombstone>(slice), { ordered }),
         { ordered: false, commandKindOf: bulkCommandOf });
+    // isActRefusal reads the error itself, not its cause: it holds because an act's refusal is raised at admission, before any
+    // slice is written, so it never arrives wrapped in a SlicedBulkWriteError after a slice landed (db/one-command.ts, Q-582).
     }, 'file.tombstone.publish')); } catch (err) { if (isActRefusal(err)) return { published: 0, dropped }; throw err; }
   }
   // An update and a delete per path: sliced by type, so each slice is one command (`bulkCommandOf`).
