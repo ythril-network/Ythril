@@ -25,6 +25,7 @@ import { LIVE_FILE_ROW } from '../files/live-file-row.js';
 import { getConfig } from '../config/loader.js';
 import { carriedLocalId, localToRemote } from './space-map.js';
 import { emitNetworkWebhookEvent } from '../webhooks/dispatcher.js';
+import { eventText } from '../webhooks/event-text.js';
 
 /** A file row with the agreed hash per peer (`syncBase.<peer instance id>`). */
 export type SyncedFileMeta = FileMetaDoc & { syncBase?: Record<string, string> };
@@ -93,6 +94,11 @@ export async function recordFileConflict(
   emitNetworkWebhookEvent({
     event: 'sync.file_conflict.created',
     spaceId,
-    entry: () => ({ path: originalPath, conflictPath, peer: { instanceId: peer.instanceId, label: peer.label }, networks, detectedAt: conflictDoc.detectedAt }),
+    // Handed to the queue as well as named in the entry, so the match can read which networks the conflict is about (Q-148).
+    networks,
+    entry: () => ({
+      path: originalPath, conflictPath, peer: { instanceId: peer.instanceId, label: eventText(peer.label) },
+      networks: networks.map(n => ({ id: n.id, label: eventText(n.label) })), detectedAt: conflictDoc.detectedAt,
+    }),
   });
 }
