@@ -6,6 +6,7 @@
  * the queries read (`heldStarSnapshot`) and waits on the load the path started in the background (`starSnapshotLoading`).
  */
 import assert from 'node:assert/strict';
+import { performance, PerformanceObserver } from 'node:perf_hooks';
 import { serverTimingOf } from './_server-timing.mjs';
 import { waitForValue } from '../_shared/wait-for.mjs';
 import { RDFS_LABEL, RDF_TYPE } from './_star-evaluator.mjs';
@@ -170,6 +171,87 @@ export async function rewriteRecord(d, space, kind, id, edit) {
   const now = await recordStatements(d, space, kind, id);
   assert.ok(now.length > 0, `record ${kind}:${id} states something`);
   return applyRecords(d, space, [{ kind, id, statements: edit(now) }]);
+}
+
+/** The step of {@link loopHeldByEngine}'s timer: a gap between two of its turns longer than this is time the event loop was held. */
+const LOOP_TICK_MS = 1;
+
+/**
+ * The main thread's own CPU time so far, in ms (`process.threadCpuUsage`, user and system) (S13d4). What it prevents: a wall-clock gap
+ * the process spent waiting for a CPU (a full host, a throttled container) read as the engine holding the event loop. It throws on a
+ * node without `process.threadCpuUsage`, never answering a figure it cannot measure.
+ */
+export function mainThreadCpuMs() {
+  assert.equal(typeof process.threadCpuUsage, 'function', `node ${process.version} measures the main thread's CPU time (process.threadCpuUsage)`);
+  const { user, system } = process.threadCpuUsage();
+  return (user + system) / 1000;
+}
+
+/**
+ * Run `run` and answer its result with the longest the engine held the event loop meanwhile (`engineMs`), the longest garbage-collector
+ * pause (`collectorMs`), the longest part of a delay the main thread did not run (`notRunningMs`) and the longest delay as the wall
+ * clock saw it (`rawMs`) (S13d3, S13d4).
+ *
+ * A timer ticking every {@link LOOP_TICK_MS} ms stamps the loop's turns with the wall clock and the main thread's CPU time
+ * ({@link mainThreadCpuMs}); each gap between two turns, less the tick, is a delay. Of a delay, the engine's share is at most the CPU
+ * time the main thread spent over it, and at most the delay less the part collector pauses cover (PerformanceObserver 'gc': start and
+ * duration, on the clock the turns are stamped with); `engineMs` takes the smaller. What it prevents: `monitorEventLoopDelay` counts a
+ * collector pause as delay (S13d2: 54.8, 75.1 and 75.6 ms on b3c4ecc69), and a wall-clock gap counts the time the process waited for a
+ * CPU: with all 16 of the host's CPUs booked, the 1.3 M-statement load showed 60.9 and 60.0 ms of "engine" delay on b250d52bd, while
+ * CPU-profiled runs found no engine step over 19 ms. Both bounds can only overstate the engine's share, so an engine step that blocks
+ * still shows whole (a busy step spends CPU through its delay); a node that reports no pauses leaves nothing out of the second bound.
+ */
+export async function loopHeldByEngine(run) {
+  const pauses = [];
+  const observer = new PerformanceObserver((list) => { pauses.push(...list.getEntries()); });
+  observer.observe({ entryTypes: ['gc'] });
+  const turns = [performance.now()];
+  const cpu = [mainThreadCpuMs()];
+  let timer;
+  const tick = () => { turns.push(performance.now()); cpu.push(mainThreadCpuMs()); timer = setTimeout(tick, LOOP_TICK_MS); };
+  timer = setTimeout(tick, LOOP_TICK_MS);
+  let result;
+  try {
+    result = await run();
+  } finally {
+    clearTimeout(timer);
+    turns.push(performance.now());
+    cpu.push(mainThreadCpuMs());
+    // A pause's entry is queued after the pause, on an immediate: two more turns let the last ones arrive before the observer is read.
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    pauses.push(...observer.takeRecords());
+    observer.disconnect();
+  }
+  const from = turns[0];
+  const to = turns[turns.length - 1];
+  const within = pauses.filter(p => p.startTime < to && p.startTime + p.duration > from);
+  let engineMs = 0;
+  let notRunningMs = 0;
+  let rawMs = 0;
+  for (let i = 1; i < turns.length; i++) {
+    const a = turns[i - 1];
+    const b = turns[i];
+    const delay = Math.max(0, b - a - LOOP_TICK_MS);
+    const ran = Math.max(0, cpu[i] - cpu[i - 1]);
+    let covered = 0;
+    for (const p of within) covered += Math.max(0, Math.min(b, p.startTime + p.duration) - Math.max(a, p.startTime));
+    rawMs = Math.max(rawMs, delay);
+    notRunningMs = Math.max(notRunningMs, delay - ran);
+    engineMs = Math.max(engineMs, Math.min(ran, delay - covered));
+  }
+  return { result, engineMs, collectorMs: within.reduce((max, p) => Math.max(max, p.duration), 0), notRunningMs, rawMs };
+}
+
+/**
+ * Hold the event loop with a busy loop until the main thread has spent at least `ms` ms of CPU on it, as an engine step that blocks
+ * would (S13d3's control; S13d4 counts CPU, so a spin the host descheduled still spends its full share); answers the CPU ms spent.
+ */
+export function holdLoop(ms) {
+  const start = mainThreadCpuMs();
+  let now = start;
+  while (now - start < ms) now = mainThreadCpuMs();
+  return now - start;
 }
 
 /** `POST` `text` as `key` on `space`, answered 200; the response. */

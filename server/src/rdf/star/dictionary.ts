@@ -123,7 +123,6 @@ class GrowU32 {
     if (this.length === this.data.length) { const g = new Uint32Array(this.data.length * GROWTH); g.set(this.data); this.data = g; }
     this.data[this.length++] = x;
   }
-  done(): Uint32Array { return this.data.slice(0, this.length); }
 }
 
 /** Codes for distinct strings, 0 for the empty one. */
@@ -195,55 +194,84 @@ export class DictionaryBuilder {
   }
 
   done(): TermDictionary {
-    const table = this.table();
-    table.place(0, table.size);
-    return table.dictionary();
+    const steps = this.steps();
+    for (let step = steps.next(); ; step = steps.next()) if (step.done) return step.value;
   }
 
   /**
-   * {@link DictionaryBuilder.done}, placing the ids in the key table {@link PLACE_CHUNK} at a time with `pause()` awaited between chunks
-   * (S13d: a snapshot load or fold holds the event loop for one chunk, not for the whole table; 545 000 terms took about 40 ms at once).
+   * {@link DictionaryBuilder.done}, with `pause()` awaited after each step of {@link DictionaryBuilder.steps}: a snapshot load or fold
+   * holds the event loop for one chunk of copying, filling or placing, never for the whole table (S13d: 545 000 terms placed at once took
+   * about 40 ms; S13d5: the table's copies and slot fill at once, then the first chunk of placing, held it 65 ms with all host CPUs booked).
    */
   async doneYielding(pause: () => Promise<void>): Promise<TermDictionary> {
-    const table = this.table();
-    for (let from = 0; from < table.size; from += PLACE_CHUNK) {
-      table.place(from, Math.min(table.size, from + PLACE_CHUNK));
+    const steps = this.steps();
+    for (let step = steps.next(); ; step = steps.next()) {
+      if (step.done) return step.value;
       await pause();
     }
-    return table.dictionary();
   }
 
-  /** The arrays of the dictionary, an empty key table, how to place ids `[from, to)` in it, and the dictionary once all are placed. */
-  private table(): { size: number; place(from: number, to: number): void; dictionary(): TermDictionary } {
+  /**
+   * The dictionary, built in steps that each copy, fill or place at most {@link COPY_CHUNK} elements or {@link PLACE_CHUNK} ids: the
+   * generator yields between two steps and returns the dictionary. {@link DictionaryBuilder.done} runs it through, and
+   * {@link DictionaryBuilder.doneYielding} pauses at each yield, so both build one table.
+   */
+  private *steps(): Generator<void, TermDictionary, void> {
     const size = this.offsets.length;
     const offsets = new Uint32Array(size + 1);
-    offsets.set(this.offsets.data.subarray(0, size));
+    yield* copiedInChunks(offsets, this.offsets.data, size);
     offsets[size] = this.used;
-    const bytes = this.bytes.slice(0, this.used);
-    const hashes = this.hashes.done();
-    const kinds = Uint8Array.from(this.kinds);
+    const bytes = new Uint8Array(this.used);
+    yield* copiedInChunks(bytes, this.bytes, this.used);
+    const hashes = new Uint32Array(this.hashes.length);
+    yield* copiedInChunks(hashes, this.hashes.data, this.hashes.length);
+    // A counted fill: `Uint8Array.from` of the array walks it in one go.
+    const kinds = new Uint8Array(this.kinds.length);
+    for (let from = 0; from < kinds.length; from += COPY_CHUNK) {
+      const to = Math.min(kinds.length, from + COPY_CHUNK);
+      for (let i = from; i < to; i++) kinds[i] = this.kinds[i]!;
+      yield;
+    }
     let slotCount = MIN_SLOTS;
     while (slotCount < this.count * SLOTS_PER_KEY) slotCount *= GROWTH;
-    const slots = new Int32Array(slotCount).fill(EMPTY_SLOT);
+    const slots = new Int32Array(slotCount);
+    for (let from = 0; from < slotCount; from += COPY_CHUNK) {
+      slots.fill(EMPTY_SLOT, from, Math.min(slotCount, from + COPY_CHUNK));
+      yield;
+    }
     const mask = slotCount - 1;
-    const narrow = (g: GrowU32): Uint16Array => Uint16Array.from(g.data.subarray(0, g.length));
-    return {
-      size,
-      place: (from, to) => {
-        for (let id = from; id < to; id++) {
-          if (kinds[id] === TERM_NONE) continue;
-          let at = hashes[id]! & mask;
-          while (slots[at] !== EMPTY_SLOT) at = (at + 1) & mask;
-          slots[at] = id;
-        }
-      },
-      dictionary: () => new TermDictionary(bytes, offsets, slots, hashes, kinds, narrow(this.langs), this.langCodes.names, narrow(this.types),
-        this.typeCodes.names, this.count),
-    };
+    for (let from = 0; from < size; from += PLACE_CHUNK) {
+      const to = Math.min(size, from + PLACE_CHUNK);
+      for (let id = from; id < to; id++) {
+        if (kinds[id] === TERM_NONE) continue;
+        let at = hashes[id]! & mask;
+        while (slots[at] !== EMPTY_SLOT) at = (at + 1) & mask;
+        slots[at] = id;
+      }
+      yield;
+    }
+    const langs = new Uint16Array(this.langs.length);
+    yield* copiedInChunks(langs, this.langs.data, this.langs.length);
+    const types = new Uint16Array(this.types.length);
+    yield* copiedInChunks(types, this.types.data, this.types.length);
+    return new TermDictionary(bytes, offsets, slots, hashes, kinds, langs, this.langCodes.names, types, this.typeCodes.names, this.count);
   }
 }
-/** Ids {@link DictionaryBuilder.doneYielding} places in its key table between two pauses. */
+/** Ids {@link DictionaryBuilder.steps} places in its key table in one step. */
 const PLACE_CHUNK = 65_536;
+/** Elements {@link DictionaryBuilder.steps} copies or fills in one step (S13d5). */
+const COPY_CHUNK = 1 << 20;
+
+/**
+ * The first `n` elements of `src` copied into `dst`, {@link COPY_CHUNK} a step, yielding after each (a uint32 source into a uint16
+ * target keeps the low bits, as `Uint16Array.from` did). What it prevents: a copy of a whole dictionary array in one go (S13d5).
+ */
+function* copiedInChunks(dst: Uint8Array | Uint16Array | Uint32Array, src: Uint8Array | Uint32Array, n: number): Generator<void, void, void> {
+  for (let from = 0; from < n; from += COPY_CHUNK) {
+    dst.set(src.subarray(from, Math.min(n, from + COPY_CHUNK)), from);
+    yield;
+  }
+}
 
 /** The index of `id` in the sorted `ids`, or -1 when it is not there. */
 function sortedIndex(ids: Uint32Array, id: number): number {
