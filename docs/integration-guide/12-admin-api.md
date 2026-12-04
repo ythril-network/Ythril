@@ -49,7 +49,7 @@ X-TOTP-Code: <code>   # required when MFA is enabled
 **A reload never drops a space silently.** A space the running instance has and the file no longer lists is
 KEPT, and the log says so. To remove a space by editing the file, list its id in a top-level `"removeSpaces": ["id"]`;
 the reload removes it from the configuration (its data stays until you delete the space) and clears the list. A
-rename or delete interrupted by a crash completes as before. Every space a reload adds, removes or keeps is
+rename or delete interrupted by a crash completes as before. A space a reload removes is taken out of every token's rights too ([Tokens API](07-tokens-api.md#list-tokens)). Every space a reload adds, removes or keeps is
 written to the audit log as `space.reload_added`, `space.reload_removed` or `space.reload_kept`, by the watcher
 as well as by this endpoint.
 

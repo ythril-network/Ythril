@@ -46,7 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Tokens:** a token's expiry can be changed after minting, in the token editor (a date or Never expires) and as `expiresAt` on `PATCH /api/tokens/:id`, without rotating its secret; a past date is refused (revoke ends a token now). A peer token keeps the expiry its network sets.
-- **Tokens:** the token table shows the address a token was last used from, under the last-use date; `GET /api/tokens` and MCP `list_tokens` return it as `lastUsedIp`. Only the last address is kept, not a history.
+- **Tokens:** the token table shows the address a token was last used from, under the last-use date; `GET /api/tokens` and MCP `list_tokens` return it as `lastUsedIp`; other callers see only their own token's. Only the last address is kept.
 - **Models:** the Decision model card has Test connection and Verify (`"target": "decision"` on both routes). Test connection sends no key until the host is acknowledged and then says the key was not checked; Verify asks the decision slot alone and sends nothing before the host is acknowledged.
 - **Brain API:** `GET /api/brain/spaces/:spaceId/graph-cloud` gives a space's or view's entities and edges in one ETag-cached read.
 - **Help:** Settings → Preferences → Help explanations decides whether the explanations behind the question-mark buttons start open. An embedding page can open them with `?help=shown` or the `ythril:help` message for readers on Default; the reader's own choice wins.
@@ -317,7 +317,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tokens:** only an instance admin binds (`peerInstanceId`), rotates or edits a peer token; the audit row names the peer.
 - **Tokens:** a space administrator manages only its own spaces' tokens; data access on other spaces no longer widens that. One that could also read every space could rotate an instance-admin token and get its secret.
 - **Tokens:** only an instance admin manages a token that holds instance admin or may create spaces, is bound to a peer, or has no rights matrix; a space administrator cannot grant space administration beyond its own spaces.
-- **Tokens:** deleting a space removes it from every token's rights and space administration, and the first start after upgrade removes spaces deleted earlier; a space created later under the same id is not reached by old tokens. A token left with no space reaches none.
+- **Tokens:** deleting a space removes it from every token's rights and space administration, and the first start after upgrade removes earlier ones; a token that names a space which does not exist is refused (`400`) on create and edit. A token left with no space reaches none.
 - **Tokens:** a token given full access to a space's data, and no space administration, stays that way across restarts; the 5.0 upgrade step that turned such tokens into space administrators now runs once.
 - **Embedding:** reindex asks what reembed asks: MFA on REST, `knowledge: admin` on MCP (was instance admin), where a PAT asked for MFA is refused.
 - **Networks:** on a pub/sub network only the publisher's cast decides a round: a subscriber's yes or veto counts nothing, and the publisher adopts and passes only rounds it opened. Every 6.5.x let one subscriber change the network's schema for every member.

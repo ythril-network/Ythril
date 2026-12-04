@@ -13,7 +13,7 @@ Content-Type: application/json
 { "confirm": true }
 ```
 
-`confirm: true` is required on every space, networked or not; without it the answer is `400` and nothing is deleted or opened. A built-in space answers `400` and is never deleted.
+`confirm: true` is required on every space, networked or not; without it the answer is `400` and nothing is deleted or opened. A built-in space answers `400` and is never deleted. A deleted space's id is removed from every token's rights in the same step ([Tokens API](07-tokens-api.md#list-tokens)).
 
 A space in a network is deleted by a governance vote in each network that holds it, and only this instance's copy is deleted. Every other member keeps its copy as a local space and the space leaves the network there. On a pub/sub network a subscriber's deletion is its own: no vote is opened and the publisher is not told; a publisher's deletion acts at once.
 

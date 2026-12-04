@@ -81,7 +81,7 @@ Consequences worth knowing when reading the log:
 
 **A list an act builds itself goes through the same allowlist.** A route that hands over its own `changes` (an export's counts, an import's totals, a fork's resolution), a tool's explicit list and a server act's `changes` (`ttl.expire`, `duplicate.automerge`) are each cut to the fields their operation names, so a field the operation does not name is dropped whoever wrote the list, and an operation with no allowlist records none.
 
-Allowlisted today: space and schema updates, network settings and space additions, token renames, rights, second factor and request quota,
+Allowlisted today: space and schema updates, network settings and space additions, token renames, rights, second factor, request quota and expiry,
 media levels, backup settings, whether a file delete took a directory tree (`file.delete` records `kind: "directory"`; a
 single file's delete records nothing), and the brain record edits (fact, entity, edge, chrono, file metadata, and the
 name an entity merge makes unrecoverable). Token creation and webhook operations are excluded by design, since
