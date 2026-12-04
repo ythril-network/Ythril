@@ -23,6 +23,7 @@ import type { Config, TokenRecord, ViewRecord } from './types.js';
 import { isInstanceAdmin } from '../auth/instance-admin.js';
 import { takeSpaceOutOfNetwork } from '../networks/take-space-out-of-network.js';
 import { freeViewName, liveOwnerKeys, viewIdOf } from './view-shape.js';
+import { moveSpaceInToken } from './migrate-dangling-token-spaces.js';
 
 /** What a run did, for the boot log and the durable report. */
 export interface ProxyMigrationResult {
@@ -99,11 +100,7 @@ function convertProxies(cfg: Config, now: number): ProxyMigrationResult {
           if (row) row.spaceIds.push(proxy.id); else result.networksLeft.push({ networkId: net.id, spaceIds: [proxy.id] });
         }
       }
-      for (const token of cfg.tokens) {
-        const rights = token.rights as { perSpace?: Record<string, unknown>; spaceAdmin?: { spaces?: string[] } } | undefined;
-        if (rights?.perSpace && proxy.id in rights.perSpace) delete rights.perSpace[proxy.id];
-        if (rights?.spaceAdmin?.spaces?.includes(proxy.id)) rights.spaceAdmin.spaces = rights.spaceAdmin.spaces.filter(id => id !== proxy.id);
-      }
+      for (const token of cfg.tokens) moveSpaceInToken(token, proxy.id, null);
       retired.add(proxy.id);
       result.migrated.push(proxy.id);
     }
