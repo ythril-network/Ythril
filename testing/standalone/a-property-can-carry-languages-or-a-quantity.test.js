@@ -15,7 +15,7 @@
  *   or every stored record would read as written under another schema.
  *
  * Run: node --test testing/standalone/a-property-can-carry-languages-or-a-quantity.test.js
- * (requires a prior build of schema/ and the commit fa4b43a6d in the checkout)
+ * (requires a prior build of schema/ and, in the checkout, the commit before the field: `BEFORE_THE_FIELD` below)
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';

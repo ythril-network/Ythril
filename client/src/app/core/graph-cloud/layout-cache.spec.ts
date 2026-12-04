@@ -4,7 +4,7 @@
  * Each case is a clause of A4's doneWhen: an open at the same revision draws the stored positions with no layout run; a few new records are placed
  * beside their neighbours with local ticks and every other record keeps its place; records gone are dropped; more than a fifth new starts a full
  * run, as does "Re-arrange"; a store that is full or refused falls back to a fresh layout instead of failing; and an answer with an empty revision
- * (a write still landing, commit daa8ad3a3) is never stored and never answered from the store.
+ * (a write still landing, so the server could not name the state) is never stored and never answered from the store.
  *
  * Layouts run through the worker's own message handler in this thread (`runLayoutRequest`), so every run counted here is a real layout. The stores
  * are small classes over the store interface: the client unit tests have no IndexedDB (jsdom), and the IndexedDB store itself is run here too,
