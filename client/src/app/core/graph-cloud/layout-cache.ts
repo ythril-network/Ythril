@@ -14,19 +14,21 @@
  *   quota, a private window, no IndexedDB at all) leaves a fresh or placed layout answered, and `stored` says what the store did and why when it
  *   did not; a store that never answers is not waited for beyond {@link STORE_WAIT_MS} (the read; the write is not waited for at all). This
  *   guard is in here, so no caller can drop it; a stored value of the wrong shape counts as none.
- * - A layout that never draws because its worker never started. The default runner falls back to the main thread for a small cloud and names the
- *   cause for a large one ({@link layoutWithFallback}).
+ * - A layout that never draws because its worker never started, could not be made, or died without a word. The default runner falls back to the
+ *   main thread for a small cloud, in chunks that let the page paint and stop it, and names the cause for a large one ({@link layoutWithFallback}).
  * - Positions stored under a revision that does not name the cloud. An answer whose revision is empty (a write still landing below the top, so
  *   the server cannot name the state it answers) is laid out but never stored, and an empty stored revision is never a match.
  * - One space's layout drawn for another: the store's key is the cloud's `space`, the space or view the request named.
  * - A browser that keeps what a person was once allowed to see. The store holds, per space or view, the revision, a salt, a digest of each record's
  *   member and id (never the id or the member name itself), and three coordinates per record: no name, no type, no edge. It keeps at most
  *   {@link MAX_STORED_SCOPES} scopes (the least recently used dropped) and has `delete(scope)` and `clear()`. Calling `clear()` on logout and
- *   `delete(scope)` when access to a space or view is lost belongs to the page that mounts the cache (the bundle's row B2): until it does, a
- *   layout stays in the browser. A position that is not a finite number makes a stored layout unusable.
+ *   `delete(scope)` when access to a space or view is lost belongs to the page that mounts the cache (the bundle's row B2), which aborts its running
+ *   layouts first: until it does, a layout stays in the browser. A layout still running when either is called is not written afterwards
+ *   ({@link LayoutStore.generation}), and a database of the first version, which kept the member and id themselves, is emptied on upgrade. A
+ *   position that is not a finite number makes a stored layout unusable.
  */
 import type { GraphCloud } from './cloud';
-import { runLayoutRequest, type LayoutMessage, type LayoutRequest } from './layout.worker';
+import { startLayoutRequest, type LayoutMessage, type LayoutRequest } from './layout.worker';
 import { FORCE_LAYOUT_DEFAULTS } from '../diagram-layout/force-layout-3d';
 import { AXIS_Y as Y, AXIS_Z as Z, DIM } from '../diagram-layout/placement-3d';
 
@@ -50,6 +52,8 @@ const SPAN_OF_UNIT_RANGE = 2;
 /** The IndexedDB database and object store the layouts live in. */
 const LAYOUT_DB = 'ythril-graph-cloud-layouts';
 const LAYOUT_DB_VERSION = 2;
+/** The version from which entries are keyed by a digest; a database below it holds entries keyed by the member and the id themselves. */
+const DIGEST_KEYS_VERSION = 2;
 const LAYOUT_OBJECT_STORE = 'layouts';
 /** The object store with the order the scopes were used in, under one key. */
 const USED_OBJECT_STORE = 'used';
@@ -69,9 +73,15 @@ export interface StoredLayout {
  * Where layouts are kept, one per space or view. Any call may reject; the cache then lays out without it.
  *
  * `delete` and `clear` are for whoever mounts the cache (the Graph tab's page, bundle row B2): `clear()` on logout and `delete(scope)` when access
- * to a space or view is lost, so a layout does not outlive the right to see its records on a shared machine.
+ * to a space or view is lost, so a layout does not outlive the right to see its records on a shared machine. The page aborts the layouts it has
+ * running (the `signal` of {@link LayoutCloudOptions}) before it calls either.
+ *
+ * `generation` is what makes that hold for a layout the page could not stop: a count that `clear()` and `delete(scope)` raise before they return.
+ * `layoutCloud` notes it when it starts and drops its write when it has changed since, so a layout still running when the cache was cleared never
+ * writes its record digests back afterwards (a custom runner that ignores the signal, or a layout that ends in the same task as the clear).
  */
 export interface LayoutStore {
+  readonly generation: number;
   get(scope: string): Promise<StoredLayout | undefined>;
   put(scope: string, layout: StoredLayout): Promise<void>;
   delete(scope: string): Promise<void>;
@@ -235,6 +245,7 @@ export async function layoutCloud(cloud: GraphCloud, options: LayoutCloudOptions
   const run = options.run ?? layoutWithFallback;
   const scope = cloud.space, revision = cloud.revision, n = cloud.ids.length;
   const waitMs = options.storeWaitMs ?? STORE_WAIT_MS;
+  const generation = store.generation;
   let storeError: string | undefined;
 
   let previous: StoredLayout | undefined;
@@ -288,6 +299,9 @@ export async function layoutCloud(cloud: GraphCloud, options: LayoutCloudOptions
   let stored: Promise<StoreOutcome>;
   if (path === 'cached' || revision === '') {
     stored = Promise.resolve({ stored: path === 'cached', error: storeError });
+  } else if (options.signal?.aborted || store.generation !== generation) {
+    // the page left, or the cache was cleared or this scope deleted, while the layout ran: its digests are not written back
+    stored = Promise.resolve({ stored: false, error: options.signal?.aborted ? 'the layout was aborted, so it is not stored' : 'the layout store was cleared while the layout ran, so it is not stored' });
   } else {
     stored = within(waitMs, `storing the layout of ${scope}`, () => store.put(scope, { revision, salt, digests, positions }))
       .then((): StoreOutcome => ({ stored: true, error: storeError }), (e: unknown): StoreOutcome => ({ stored: false, error: reason(e) }));
@@ -321,16 +335,34 @@ export class LayoutWorkerError extends Error {
 /** Up to this many records, a worker that cannot start is replaced by the same layout on the main thread (a few seconds at most); above it the layout is refused. */
 export const MAIN_THREAD_LAYOUT_LIMIT = 3000;
 
-/** A {@link LayoutRunner} that runs a request on this thread: the worker's own handler, so a run here is the run a worker would have made. */
-function layoutOnMainThread(request: LayoutRequest, onPositions?: (positions: Float32Array) => void, signal?: AbortSignal): Promise<Float32Array> {
-  return new Promise<Float32Array>((resolve, reject) => {
-    if (signal?.aborted) { reject(signal.reason); return; }
-    runLayoutRequest(request, (m) => {
-      if (m.kind === 'positions') onPositions?.(m.positions);
-      else if (m.kind === 'done') resolve(m.positions);
-      else reject(new Error(m.message));
-    });
+/** The ticks the main-thread fallback runs before it yields to the page: a few tens of milliseconds at the limit, so the page paints and can stop it between chunks. */
+export const MAIN_THREAD_CHUNK_TICKS = 10;
+
+/** A turn of the page's event loop: what lets it paint and handle an abort. */
+const nextTask = (): Promise<void> => new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+
+/**
+ * A {@link LayoutRunner} that runs a request on this thread: the worker's own run, so a run here is the run a worker would have made, in chunks of
+ * {@link MAIN_THREAD_CHUNK_TICKS} ticks with a task of the page between them, streaming positions as it goes and ending, with `signal`'s reason,
+ * at the first chunk boundary after it aborts.
+ *
+ * What it prevents: a page that freezes for the whole layout. All the ticks in one synchronous loop never let it paint, and an abort (a logout, a
+ * lost space) could not reach a loop that never returned to the event loop.
+ */
+async function layoutOnMainThread(request: LayoutRequest, onPositions?: (positions: Float32Array) => void, signal?: AbortSignal): Promise<Float32Array> {
+  const ended: { positions?: Float32Array; failure?: string } = {};
+  const run = startLayoutRequest(request, (m) => {
+    if (m.kind === 'positions') onPositions?.(m.positions);
+    else if (m.kind === 'done') ended.positions = m.positions;
+    else ended.failure = m.message;
   });
+  for (;;) {
+    if (signal?.aborted) throw signal.reason;
+    if (run.advance(MAIN_THREAD_CHUNK_TICKS)) break;
+    await nextTask();
+  }
+  if (ended.positions === undefined) throw new Error(ended.failure ?? 'the layout ended without positions');
+  return ended.positions;
 }
 
 /**
@@ -350,12 +382,29 @@ export const layoutWithFallback: LayoutRunner = async (request, onPositions, sig
   }
 };
 
-/** A {@link LayoutRunner} that runs each request in its own module Web Worker, ended when the run ends or `signal` aborts. */
+/**
+ * How long a worker may take per tick of its request before it counts as dead: a worker that is killed or hangs without an error event would leave
+ * the run unsettled for good. Generous on purpose (a tick of a 20 000-record cloud takes tens of milliseconds, so a full run of a few hundred ticks
+ * has minutes), so only a worker that has stopped answering is ended; its request then runs on the main thread, or is refused, as a worker that
+ * cannot start is ({@link layoutWithFallback}). The deadline is `request.ticks * WORKER_MS_PER_TICK` milliseconds.
+ */
+export const WORKER_MS_PER_TICK = 1000;
+
+/** A {@link LayoutRunner} that runs each request in its own module Web Worker, ended when the run ends, when `signal` aborts or when it stops answering ({@link WORKER_MS_PER_TICK}). */
 export const layoutInWorker: LayoutRunner = (request, onPositions, signal) => new Promise<Float32Array>((resolve, reject) => {
   if (signal?.aborted) { reject(signal.reason); return; }
-  const worker = new Worker(new URL('./layout.worker', import.meta.url), { type: 'module' });
-  const end = (): void => { worker.terminate(); signal?.removeEventListener('abort', onAbort); };
+  let worker: Worker;
+  try {
+    worker = new Worker(new URL('./layout.worker', import.meta.url), { type: 'module' });
+  } catch (e) {
+    // no `Worker` at all, or a browser that refuses to make one (a SecurityError): the same fault as a script that did not load
+    reject(new LayoutWorkerError(`layout worker could not be created: ${reason(e)}`));
+    return;
+  }
+  const end = (): void => { clearTimeout(deadline); worker.terminate(); signal?.removeEventListener('abort', onAbort); };
   const onAbort = (): void => { end(); reject(signal?.reason); };
+  const deadlineMs = request.ticks * WORKER_MS_PER_TICK;
+  const deadline = setTimeout(() => { end(); reject(new LayoutWorkerError(`layout worker gave no answer within ${deadlineMs} ms`)); }, deadlineMs);
   signal?.addEventListener('abort', onAbort, { once: true });
   worker.onmessage = (event: MessageEvent<LayoutMessage>) => {
     const m = event.data;
@@ -364,6 +413,8 @@ export const layoutInWorker: LayoutRunner = (request, onPositions, signal) => ne
     else { end(); reject(new Error(m.message)); }
   };
   worker.onerror = (event) => {
+    // handled here: the failure is answered by the fallback, so it is not also an uncaught error of the page
+    event.preventDefault();
     end();
     reject(new LayoutWorkerError(event.message ? `layout worker failed: ${event.message}` : 'layout worker failed to load or start: the browser gave no reason (its script did not load)'));
   };
@@ -420,26 +471,39 @@ function transactionDone(tx: IDBTransaction, what: string): Promise<void> {
  * - A connection that stays dead for the session. The browser may close a connection (`onclose`: the storage was cleared, the profile moved), and
  *   a page that closed its own makes `transaction()` throw: either forgets the open, and the next call opens again (a throw is tried once more
  *   at once). A newer version asked for by another tab (`onversionchange`) closes this connection, so that tab is not blocked by this one.
+ * - A connection that leaks. Every connection that is forgotten is closed first, and so is one whose open was refused as blocked and went through
+ *   later, so none stays open for the session to hold back another tab's upgrade.
+ * - A scope with no layout counted against the bound: a read notes its use in its own transaction, and only for a layout it found.
  */
 export function indexedDbLayoutStore(name = LAYOUT_DB): LayoutStore {
   let opened: Promise<IDBDatabase> | undefined;
   let current: IDBDatabase | undefined;
-  const forget = (db: IDBDatabase): void => { if (current === db) { current = undefined; opened = undefined; } };
+  let generation = 0;
+  /** Lets a connection go: it is closed, and the next call opens again. One dropped without `close()` stays open for the session and holds back another tab's upgrade. */
+  const forget = (db: IDBDatabase): void => {
+    db.close();
+    if (current === db) { current = undefined; opened = undefined; }
+  };
   const open = (): Promise<IDBDatabase> => (opened ??= new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof indexedDB === 'undefined') { reject(new Error('IndexedDB is not available here')); return; }
     const req = indexedDB.open(name, LAYOUT_DB_VERSION);
-    req.onupgradeneeded = () => {
+    let refused = false;
+    req.onupgradeneeded = (event) => {
       for (const store of [LAYOUT_OBJECT_STORE, USED_OBJECT_STORE]) if (!req.result.objectStoreNames.contains(store)) req.result.createObjectStore(store);
+      // a database of the first version keyed its entries by the record's member and id: they stay outside the bound and hold what the digests keep out
+      if (event.oldVersion < DIGEST_KEYS_VERSION) req.transaction?.objectStore(LAYOUT_OBJECT_STORE).clear();
     };
     req.onsuccess = () => {
       const db = req.result;
+      // an open that was refused (blocked by an older tab) and then went through: nobody waits for this connection, so it is not kept
+      if (refused) { db.close(); return; }
       current = db;
       db.onclose = () => forget(db);
-      db.onversionchange = () => { db.close(); forget(db); };
+      db.onversionchange = () => forget(db);
       resolve(db);
     };
     req.onerror = () => reject(req.error ?? new Error(`IndexedDB refused to open ${name}`));
-    req.onblocked = () => reject(new Error(`IndexedDB ${name} is held at an older version by another tab`));
+    req.onblocked = () => { refused = true; reject(new Error(`IndexedDB ${name} is held at an older version by another tab`)); };
   }).catch((e: unknown) => { opened = undefined; throw e; }));
 
   /** A transaction over `stores`; on a connection that is closed it opens again, once, before it gives up. */
@@ -458,12 +522,14 @@ export function indexedDbLayoutStore(name = LAYOUT_DB): LayoutStore {
   const writeUsed = (tx: IDBTransaction, used: UsedScopes): void => { tx.objectStore(USED_OBJECT_STORE).put(used, USED_KEY); };
 
   return {
+    get generation() { return generation; },
     async get(scope) {
-      const read = await begin([LAYOUT_OBJECT_STORE], 'readonly');
-      const value = (await requestDone(read.objectStore(LAYOUT_OBJECT_STORE).get(scope), `reading the layout of ${scope}`)) as StoredLayout | undefined;
+      // one transaction for the read and the note of its use, and a note only for a layout that was read: a scope another tab removed between two
+      // transactions would come back as an entry with no layout, and count against the bound
+      const tx = await begin([LAYOUT_OBJECT_STORE, USED_OBJECT_STORE], 'readwrite');
+      const value = (await requestDone(tx.objectStore(LAYOUT_OBJECT_STORE).get(scope), `reading the layout of ${scope}`)) as StoredLayout | undefined;
       if (value === undefined) return undefined;
       try {
-        const tx = await begin([USED_OBJECT_STORE], 'readwrite');
         const used = await readUsed(tx);
         markUsed(used, scope);
         writeUsed(tx, used);
@@ -484,6 +550,7 @@ export function indexedDbLayoutStore(name = LAYOUT_DB): LayoutStore {
       await transactionDone(tx, `storing the layout of ${scope}`);
     },
     async delete(scope) {
+      generation++;
       const tx = await begin([LAYOUT_OBJECT_STORE, USED_OBJECT_STORE], 'readwrite');
       tx.objectStore(LAYOUT_OBJECT_STORE).delete(scope);
       const used = await readUsed(tx);
@@ -492,6 +559,7 @@ export function indexedDbLayoutStore(name = LAYOUT_DB): LayoutStore {
       await transactionDone(tx, `deleting the layout of ${scope}`);
     },
     async clear() {
+      generation++;
       const tx = await begin([LAYOUT_OBJECT_STORE, USED_OBJECT_STORE], 'readwrite');
       tx.objectStore(LAYOUT_OBJECT_STORE).clear();
       tx.objectStore(USED_OBJECT_STORE).clear();
