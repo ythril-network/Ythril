@@ -8,7 +8,7 @@
  * secret lives ONLY in the environment (never written to disk) so a stolen file — or a co-tenant on
  * shared hardware reading the volume — is useless without it:
  *   - `YTHRIL_MASTER_KEY`        — 32 raw bytes as base64 or hex (used directly, kdf `raw`).
- *   - `YTHRIL_MASTER_PASSPHRASE` — any passphrase; a per-file scrypt salt is stored in the envelope.
+ *   - `YTHRIL_MASTER_PASSPHRASE` — any passphrase; a writer's scrypt salt is stored in each envelope (one per process for writingKey).
  *
  * AES-256-GCM (authenticated): a wrong key or a tampered file fails the auth tag and throws — the loader
  * turns that into a hard boot failure rather than ever treating ciphertext as plaintext.
