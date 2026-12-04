@@ -249,7 +249,7 @@ describe('OWL alone reads back what OWL carries', () => {
         reports_to: { functional: true },
         // Q-765: the readings are OWL's own terms, so OWL alone carries them.
         owns: { description: 'One person owns another', inverseOf: 'ownedBy' },
-        manages: { inverseOf: 'managedBy' },
+        manages: { inverseOf: 'managedBy', inverseFunctional: true },
         part_of: { inverseOf: 'has_part', transitive: true },
         friend_of: { symmetric: true },
       },
