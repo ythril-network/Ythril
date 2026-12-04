@@ -2809,8 +2809,6 @@
   "brain.dataModel.empty": "No entity types yet: this space has no entities and declares no types.",
   "brain.dataModel.loadFailed": "Could not load the data model",
   "brain.dataModel.kind.facts": "Memories",
-  "brain.dataModel.kind.chrono": "Chrono",
-  "brain.dataModel.kind.files": "Files",
   "brain.dataModel.linkedRecords": "Records linking here",
   "brain.dataModel.noProps": "no properties declared",
   "brain.dataModel.notDeclared": "not in the schema",
