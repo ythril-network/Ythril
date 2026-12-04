@@ -700,10 +700,12 @@ limit. REST only for now (`help` lists it under `restOnly`); an agent reads the 
 | `types`, `type` | the type table, and each record's index into it (a record with no type has the empty type) |
 | `labels`, `edges`, `edgeLabel` | the label table; `edges` as flat pairs of record indexes (edge `e` runs from `edges[2e]` to `edges[2e+1]`), and each edge's index into `labels` |
 | `edgesLeftOut` | how many edges were left out because an end is not one of the records: a fact, a chrono entry, a file, or an entity outside the read |
-| `revision` | the `ETag`, quoted: equal revisions, equal answers. Any write or arrival in the space, and any delete, changes it |
+| `revision` | the `ETag`, quoted: equal revisions, equal answers. A write or arrival of an entity or an edge, and a delete of one, changes it; a write of any other record does not. Empty while a write is still landing in the space: that answer has no revision `ETag` and is `Cache-Control: no-store`, so do not cache or key on it, and ask again |
 
-Send the revision back in `If-None-Match` and an unchanged space answers `304` with no body. A space of more than 250 000 entities or 1 000 000 edges
-is refused (`400`), never cut.
+Send the revision back in `If-None-Match` and an unchanged space answers `304` with no body; the revision costs a count of the entities and of the
+edges per space, so a `304` is cheap but not free. An edge with an end that is a fact, a chrono entry or a file is left out even when that record has an
+entity's id, and an edge's ends are looked up in the space the edge was written in. A space of more than 250 000 entities or 1 000 000 edges is refused
+(`400`, never with a revision), never cut.
 
 ---
 
