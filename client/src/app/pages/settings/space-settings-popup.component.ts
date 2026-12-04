@@ -161,6 +161,10 @@ const planKey = (blocks: readonly ConvertBlockPlan[]): string => JSON.stringify(
               @if (state.settingsAdvice()) {
                 <div class="alert alert-info" role="status" data-testid="rdf-switch-off-refusal" style="flex:1;margin:0;padding:6px 12px;font-size:13px;">{{ state.settingsAdvice() }}</div>
               }
+              <!-- A removed type was named by the relations of other types: they let go of it with it, and the draft says which, until the next edit. -->
+              @if (state.relationsDropped(); as dropped) {
+                <div class="alert alert-info" role="status" data-testid="relations-dropped" style="flex:1;margin:0;padding:6px 12px;font-size:13px;">{{ 'spaces.schema.relationsDropped' | transloco: { type: dropped.type, from: dropped.from.join(', ') } }}</div>
+              }
               <!-- Somebody else changed the schema first (412): saving again would send the same stale version, so the only way on is to read
                    the current one. -->
               @if (state.settingsConflict()) {
