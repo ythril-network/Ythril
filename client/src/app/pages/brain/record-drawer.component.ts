@@ -1,5 +1,11 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
+import type { Edge, Entity } from '../../core/api.types';
+import { BrainApi } from '../../core/brain-api.service';
+import { LatestWins } from '../../core/latest-wins';
+import { PluralPipe } from '../../core/plural.pipe';
+import { RELATIONS_PAGE_SIZE, RelationGroup, relationEndKind, type Relation, type RelationEndKind } from '../../core/record-relations';
 import { InstantComponent } from '../../shared/instant.component';
 import { FormsModule } from '@angular/forms';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
@@ -20,7 +26,7 @@ import { RecordTypeDefinitionComponent } from './record-type-definition.componen
 import { SchemaTypeHistoryComponent } from '../settings/schema-type-history.component';
 import { typeNameOf } from '../../core/type-field';
 import { holdUnsavedEdits } from '../../core/unsaved-edits';
-import { BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES } from './brain-form.styles';
+import { BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES, RECORD_RELATIONS_STYLES } from './brain-form.styles';
 
 /**
  * The record detail drawer — edits one memory/entity/edge/chrono record, opened from every record tab.
@@ -36,8 +42,8 @@ import { BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES } from './brain-form.styles';
   selector: 'app-record-drawer',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommonModule, InstantComponent, FormsModule, TranslocoPipe, TagInputComponent, PropertiesEditorComponent, EntityRefFieldComponent, FactRefFieldComponent, PhIconComponent, ModalDirective, RefusalAlertComponent, WriteWarningsComponent, RecordTypeDefinitionComponent, SchemaTypeHistoryComponent],
-  styles: [BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES],
+  imports: [CommonModule, InstantComponent, FormsModule, TranslocoPipe, TagInputComponent, PropertiesEditorComponent, EntityRefFieldComponent, FactRefFieldComponent, PhIconComponent, ModalDirective, RefusalAlertComponent, WriteWarningsComponent, RecordTypeDefinitionComponent, SchemaTypeHistoryComponent, PluralPipe],
+  styles: [BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES, RECORD_RELATIONS_STYLES],
   template: `
       @if (state.drawerRecord(); as dr) {
         <div class="drawer-overlay">
@@ -111,26 +117,6 @@ import { BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES } from './brain-form.styles';
                   <div class="drawer-label">{{ 'common.form.properties' | transloco }}</div>
                   <app-properties-editor [schema]="store.memorySchema(state.drawerEditMemory.type)" [required]="store.requiredProps(store.memorySchema(state.drawerEditMemory.type))" [errors]="propertyErrors()" [reasons]="propertyReasons()" [(value)]="state.drawerEditMemory.properties" />
                 </div>
-                <hr class="drawer-hr">
-                <div class="drawer-field">
-                  <div class="drawer-label">_id</div>
-                  <div class="drawer-readonly-value" style="font-family:var(--font-mono,monospace); font-size:11px;">{{ dr.record._id }}</div>
-                </div>
-                <div class="drawer-field">
-                  <div class="drawer-label">{{ 'common.seq' | transloco }}</div>
-                  <div class="drawer-readonly-value">{{ dr.record.seq }}</div>
-                </div>
-                <app-record-type-definition [spaceId]="state.spaceId()" kind="fact" [type]="recordType(dr)" [fp]="dr.record.schemaFingerprint" (compare)="openCompare($event)" />
-                @if (dr.record.author) {
-                  <div class="drawer-field">
-                    <div class="drawer-label">{{ 'common.authorInstanceId' | transloco }}</div>
-                    <div class="drawer-readonly-value">{{ dr.record.author.instanceId }}</div>
-                  </div>
-                }
-                <div class="drawer-field" style="margin-bottom:0;">
-                  <div class="drawer-label">{{ 'common.createdAt' | transloco }}</div>
-                  <div class="drawer-readonly-value"><app-instant [value]="dr.record.createdAt" variant="datetimeSeconds"/></div>
-                </div>
               }
 
               <!-- ── ENTITY ── -->
@@ -162,20 +148,6 @@ import { BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES } from './brain-form.styles';
                 <div class="drawer-field">
                   <div class="drawer-label">{{ 'common.form.properties' | transloco }}</div>
                   <app-properties-editor [schema]="store.entitySchema(state.drawerEditEntity.type)" [required]="store.requiredProps(store.entitySchema(state.drawerEditEntity.type))" [errors]="propertyErrors()" [reasons]="propertyReasons()" [(value)]="state.drawerEditEntity.properties" />
-                </div>
-                <hr class="drawer-hr">
-                <div class="drawer-field">
-                  <div class="drawer-label">_id</div>
-                  <div class="drawer-readonly-value" style="font-family:var(--font-mono,monospace); font-size:11px;">{{ dr.record._id }}</div>
-                </div>
-                <div class="drawer-field">
-                  <div class="drawer-label">{{ 'common.seq' | transloco }}</div>
-                  <div class="drawer-readonly-value">{{ dr.record.seq }}</div>
-                </div>
-                <app-record-type-definition [spaceId]="state.spaceId()" kind="entity" [type]="recordType(dr)" [fp]="dr.record.schemaFingerprint" (compare)="openCompare($event)" />
-                <div class="drawer-field" style="margin-bottom:0;">
-                  <div class="drawer-label">{{ 'common.createdAt' | transloco }}</div>
-                  <div class="drawer-readonly-value"><app-instant [value]="dr.record.createdAt" variant="datetimeSeconds"/></div>
                 </div>
               }
 
@@ -220,20 +192,6 @@ import { BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES } from './brain-form.styles';
                 <div class="drawer-field">
                   <div class="drawer-label">{{ 'common.form.properties' | transloco }}</div>
                   <app-properties-editor [schema]="store.edgeSchema(state.drawerEditEdge.label)" [required]="store.requiredProps(store.edgeSchema(state.drawerEditEdge.label))" [errors]="propertyErrors()" [reasons]="propertyReasons()" [(value)]="state.drawerEditEdge.properties" />
-                </div>
-                <hr class="drawer-hr">
-                <div class="drawer-field">
-                  <div class="drawer-label">_id</div>
-                  <div class="drawer-readonly-value" style="font-family:var(--font-mono,monospace); font-size:11px;">{{ dr.record._id }}</div>
-                </div>
-                <div class="drawer-field">
-                  <div class="drawer-label">{{ 'common.seq' | transloco }}</div>
-                  <div class="drawer-readonly-value">{{ dr.record.seq }}</div>
-                </div>
-                <app-record-type-definition [spaceId]="state.spaceId()" kind="edge" [type]="recordType(dr)" [fp]="dr.record.schemaFingerprint" (compare)="openCompare($event)" />
-                <div class="drawer-field" style="margin-bottom:0;">
-                  <div class="drawer-label">{{ 'common.createdAt' | transloco }}</div>
-                  <div class="drawer-readonly-value"><app-instant [value]="dr.record.createdAt" variant="datetimeSeconds"/></div>
                 </div>
               }
 
@@ -287,7 +245,117 @@ import { BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES } from './brain-form.styles';
                   <div class="drawer-label">{{ 'brain.chrono.table.properties' | transloco }}</div>
                   <app-properties-editor [schema]="store.chronoSchema(state.drawerChronoKind())" [required]="store.requiredProps(store.chronoSchema(state.drawerChronoKind()))" [errors]="propertyErrors()" [reasons]="propertyReasons()" [(value)]="state.drawerEditChrono.properties" />
                 </div>
-                <hr class="drawer-hr">
+              }
+            </fieldset></form>
+
+            <!-- Relations (Q-949): outside the form, so a personal view's disabled fieldset leaves them followable. -->
+            @if (dr.kind === 'edge') {
+              <section class="rel-section" aria-labelledby="drw-rel-heading">
+                <h3 class="rel-heading" id="drw-rel-heading">{{ 'brain.drawer.relations.ends' | transloco }} <span class="rel-count">{{ edgeEnds(dr.record).length }}</span></h3>
+                <ul class="rel-list">
+                  @for (end of edgeEnds(dr.record); track end.key) {
+                    <li class="rel-row">
+                      <span class="rel-self">{{ end.key | transloco }}</span>&ngsp;
+                      @if (end.kind === 'file') { <span class="rel-name">{{ end.name }}</span> }
+                      @else { <button type="button" class="rel-name" [attr.aria-label]="'brain.drawer.relations.openRecord' | transloco: { name: end.name }" (click)="openEnd(end.kind, end.id, dr.record._id + end.key)">{{ end.name }}</button> }
+                      @if (end.kind !== 'entity') { <span class="rel-kind">{{ 'brain.drawer.relations.kind.' + end.kind | transloco }}</span> }
+                      @if (gone().has(dr.record._id + end.key)) { <span class="rel-gone" role="status">{{ 'brain.drawer.relations.gone' | transloco }}</span> }
+                    </li>
+                  }
+                </ul>
+                <p class="rel-none" style="margin-top:6px">{{ 'brain.drawer.relations.edgeNote' | transloco }}</p>
+              </section>
+            } @else {
+              <section class="rel-section" aria-labelledby="drw-rel-heading">
+                <h3 class="rel-heading" id="drw-rel-heading">{{ 'brain.drawer.relations.heading' | transloco }} <span class="rel-count">{{ relationsTotal() }}</span></h3>
+                @if (relationsTotal() === 0) {
+                  <p class="rel-empty">{{ 'brain.drawer.relations.empty' | transloco }}</p>
+                } @else {
+                  @for (g of groups; track g.direction) {
+                    <section class="rel-group" [attr.aria-label]="groupKey(g) | transloco">
+                      <h4 class="rel-group-title"><span aria-hidden="true">{{ g.direction === 'out' ? '→' : '←' }}</span>{{ groupKey(g) | transloco }} <span class="rel-count">{{ g.total() }}</span></h4>
+                      @if (g.failed()) {
+                        <p class="rel-none" role="alert">{{ 'brain.drawer.relations.failed' | transloco }}</p>
+                      } @else if (g.total() === 0) {
+                        <p class="rel-none">{{ 'brain.drawer.relations.none' | transloco }}</p>
+                      } @else if (g.relations().length) {
+                        <ul class="rel-list">
+                          @for (r of g.relations(); track r.edge._id) {
+                            <li class="rel-row">
+                              @if (g.direction === 'out') {
+                                <ng-container [ngTemplateOutlet]="chip" [ngTemplateOutletContext]="{ $implicit: r, dr: dr, out: true }" />
+                                <span class="rel-arrow" aria-hidden="true">{{ '→' }}</span>
+                                <ng-container [ngTemplateOutlet]="name" [ngTemplateOutletContext]="{ $implicit: r }" />
+                              } @else {
+                                <ng-container [ngTemplateOutlet]="name" [ngTemplateOutletContext]="{ $implicit: r }" />
+                                <span class="rel-arrow" aria-hidden="true">{{ '→' }}</span>
+                                <ng-container [ngTemplateOutlet]="chip" [ngTemplateOutletContext]="{ $implicit: r, dr: dr, out: false }" />
+                              }
+                              @if (r.otherKind !== 'entity') { <span class="rel-kind">{{ 'brain.drawer.relations.kind.' + r.otherKind | transloco }}</span> }
+                              @if (gone().has(r.edge._id + ':end') || gone().has(r.edge._id + ':edge')) { <span class="rel-gone" role="status">{{ 'brain.drawer.relations.gone' | transloco }}</span> }
+                            </li>
+                          }
+                        </ul>
+                        @if (g.notShown() > 0) {
+                          <div class="rel-more">
+                            <button type="button" class="btn btn-sm btn-secondary" [disabled]="g.loading()" (click)="g.more()">{{ moreCount(g) | plural:'brain.drawer.relations.more' }}</button>
+                            <span>{{ g.notShown() | plural:'brain.drawer.relations.notShown' }}</span>
+                          </div>
+                        }
+                      }
+                    </section>
+                  }
+                }
+              </section>
+            }
+            <ng-template #name let-r>
+              @if (r.otherKind === 'file') { <span class="rel-name">{{ r.otherName }}</span> }
+              @else { <button type="button" class="rel-name" [attr.aria-label]="'brain.drawer.relations.openRecord' | transloco: { name: r.otherName }" (click)="openEnd(r.otherKind, r.otherId, r.edge._id + ':end')">{{ r.otherName }}</button> }
+            </ng-template>
+            <ng-template #chip let-r let-dr="dr" let-out="out">
+              <button type="button" class="rel-label" [attr.aria-label]="'brain.drawer.relations.openRelation' | transloco: relationWords(r, dr, out)" (click)="openEnd('edge', r.edge._id, r.edge._id + ':edge')">{{ r.edge.label }}</button>
+            </ng-template>
+
+            <!-- The record's own identity rows: read-only, and disabled with the form on a view as before. -->
+            <form><fieldset [disabled]="isView()" style="border:0;margin:0;padding:0;min-width:0;">
+              <hr class="drawer-hr">
+              @if (dr.kind === 'fact') {
+                <div class="drawer-field">
+                  <div class="drawer-label">_id</div>
+                  <div class="drawer-readonly-value" style="font-family:var(--font-mono,monospace); font-size:11px;">{{ dr.record._id }}</div>
+                </div>
+                <div class="drawer-field">
+                  <div class="drawer-label">{{ 'common.seq' | transloco }}</div>
+                  <div class="drawer-readonly-value">{{ dr.record.seq }}</div>
+                </div>
+                <app-record-type-definition [spaceId]="state.spaceId()" kind="fact" [type]="recordType(dr)" [fp]="dr.record.schemaFingerprint" (compare)="openCompare($event)" />
+                @if (dr.record.author) {
+                  <div class="drawer-field">
+                    <div class="drawer-label">{{ 'common.authorInstanceId' | transloco }}</div>
+                    <div class="drawer-readonly-value">{{ dr.record.author.instanceId }}</div>
+                  </div>
+                }
+                <div class="drawer-field" style="margin-bottom:0;">
+                  <div class="drawer-label">{{ 'common.createdAt' | transloco }}</div>
+                  <div class="drawer-readonly-value"><app-instant [value]="dr.record.createdAt" variant="datetimeSeconds"/></div>
+                </div>
+              }
+              @if (dr.kind === 'entity' || dr.kind === 'edge') {
+                <div class="drawer-field">
+                  <div class="drawer-label">_id</div>
+                  <div class="drawer-readonly-value" style="font-family:var(--font-mono,monospace); font-size:11px;">{{ dr.record._id }}</div>
+                </div>
+                <div class="drawer-field">
+                  <div class="drawer-label">{{ 'common.seq' | transloco }}</div>
+                  <div class="drawer-readonly-value">{{ dr.record.seq }}</div>
+                </div>
+                <app-record-type-definition [spaceId]="state.spaceId()" [kind]="dr.kind" [type]="recordType(dr)" [fp]="dr.record.schemaFingerprint" (compare)="openCompare($event)" />
+                <div class="drawer-field" style="margin-bottom:0;">
+                  <div class="drawer-label">{{ 'common.createdAt' | transloco }}</div>
+                  <div class="drawer-readonly-value"><app-instant [value]="dr.record.createdAt" variant="datetimeSeconds"/></div>
+                </div>
+              }
+              @if (dr.kind === 'chrono') {
                 <div class="drawer-field">
                   <div class="drawer-label">{{ 'common.spaceId' | transloco }}</div>
                   <div class="drawer-readonly-value">{{ dr.record.spaceId }}</div>
@@ -365,6 +433,85 @@ export class RecordDrawerComponent {
 
   /** The record's type name, read from the field its kind keeps it in (an edge's is its label). */
   protected recordType(dr: DrawerRecord): string | undefined { return typeNameOf(dr.kind, dr.record); }
+
+  // ── Relations (Q-949) ───────────────────────────────────────────────────────────────────────────────────────────────
+
+  private readonly http = inject(HttpClient);
+  private readonly brainApi = inject(BrainApi);
+  private readonly destroyRef = inject(DestroyRef);
+  /** "Starts here" and "Ends here": one read each, through the one module that answers a record's relations. */
+  protected readonly groups = [new RelationGroup(this.http, 'out', this.destroyRef), new RelationGroup(this.http, 'in', this.destroyRef)] as const;
+  /** Both groups' counts together, once both answered; null while either is still read or failed. */
+  protected readonly relationsTotal = computed(() => {
+    const [out, into] = this.groups.map(g => g.total());
+    return out == null || into == null ? null : out + into;
+  });
+  /** The rows whose target was read and found deleted since (`<edge id>:end`, `<edge id>:edge`, or an edge's id with its end's key). */
+  protected readonly gone = signal<ReadonlySet<string>>(new Set());
+  /** The read of the record a row opens: one slot, so a second click replaces the first. */
+  private readonly opening = new LatestWins(this.destroyRef);
+
+  constructor() {
+    // A record opened (or another one opened from a row) reads its relations afresh; an edge has none of its own.
+    effect(() => {
+      const dr = this.state.drawerRecord();
+      const spaceId = this.state.spaceId();
+      untracked(() => {
+        this.gone.set(new Set());
+        for (const g of this.groups) {
+          if (dr && dr.kind !== 'edge') g.load(spaceId, dr.record._id); else g.clear();
+        }
+      });
+    });
+  }
+
+  protected groupKey(g: RelationGroup): string {
+    return g.direction === 'out' ? 'brain.drawer.relations.outgoing' : 'brain.drawer.relations.incoming';
+  }
+
+  /** How many rows "Show more" adds: a page, or what is left when that is less. */
+  protected moreCount(g: RelationGroup): number {
+    return Math.min(RELATIONS_PAGE_SIZE, g.notShown());
+  }
+
+  /** The words of a chip's spoken name: the relation in its own order, from its start to its end. */
+  protected relationWords(r: Relation, dr: DrawerRecord, out: boolean): { label: string; from: string; to: string } {
+    const self = this.selfName(dr);
+    return { label: r.edge.label, from: out ? self : r.otherName, to: out ? r.otherName : self };
+  }
+
+  /** How the open record is called in a sentence: its name, title or fact. */
+  private selfName(dr: DrawerRecord): string {
+    switch (dr.kind) {
+      case 'entity': return dr.record.name;
+      case 'chrono': return dr.record.title;
+      case 'fact': return dr.record.fact;
+      case 'edge': return dr.record.label;
+    }
+  }
+
+  /** An edge record's two ends, each with the words of its row and the kind of record it is. */
+  protected edgeEnds(edge: Edge): { key: string; id: string; name: string; kind: RelationEndKind }[] {
+    const row = edge as Edge & { fromKind?: string; toKind?: string };
+    return [
+      { key: 'brain.drawer.relations.from', id: edge.from, name: edge.fromName || edge.from, kind: relationEndKind(row.fromKind) },
+      { key: 'brain.drawer.relations.to', id: edge.to, name: edge.toName || edge.to, kind: relationEndKind(row.toKind) },
+    ];
+  }
+
+  /**
+   * Open the record a row names, after one read of it (as Review's unconverted list does), so the drawer shows it as it is now. A
+   * record deleted since says so on its row and the drawer stays where it is; unsaved edits are asked about first.
+   */
+  protected openEnd(kind: RelationEndKind | 'edge', id: string, goneKey: string): void {
+    if (kind === 'file') return;
+    void this.draft.closeIfConfirmed(() => {
+      this.opening.run(this.brainApi.getRecord(this.state.spaceId(), kind, id), {
+        next: record => this.state.open(kind as 'entity', record as Entity),
+        error: () => this.gone.update(s => new Set([...s, goneKey])),
+      });
+    });
+  }
 
   /** The instance an author wrote from, by the label it carries (an author that predates labels has the id only). */
   authorLabel(author: { instanceId: string; instanceLabel?: string }): string {
