@@ -34,11 +34,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripComments } from './_strip-comments.mjs';
 import { trackedSources, SERVER_CODE_ROOTS } from './_sources.mjs';
+import { parseSource, ts, walkEveryNode, lineOf } from '../_shared/syntax-tree.mjs';
 import { FILTER_DOORS } from '../_shared/search-doors.mjs';
 
 const { ALL_TOOLS } = await import('../../server/dist/mcp/tools/index.js');
-const { CONVENIENCE_KEYS, conveniencePredicate, convenienceFieldsFor } =
+const { CONVENIENCE_KEYS, conveniencePredicate: assemble, convenienceFieldsFor, EXACT_TYPE } =
   await import('../../server/dist/brain/list-conveniences.js');
+/** The module with every type read exactly: these cases are about the composition, not about a hierarchy (Q-771). */
+const conveniencePredicate = (collection, conveniences, base) => assemble(collection, conveniences, base, EXACT_TYPE);
 const { SEARCHABLE_FIELDS } = await import('../../server/dist/brain/text-search.js');
 
 const src = (p) => stripComments(readFileSync(p, 'utf8'));
@@ -206,5 +209,47 @@ describe('nobody assembles the conveniences a second time', () => {
     assert.deepEqual(offenders, [],
       'these assemble the list conveniences themselves instead of calling the one module, so the browser '
       + `and the agent can come to disagree about what \`tag\` means: ${offenders.join(', ')}`);
+  });
+});
+
+describe('`type` is never composed without saying how the type reads (Q-771)', () => {
+  /*
+   * A type with subtypes reads as the type, its equivalents and its subtypes; `exactType` and a collection without a hierarchy read it
+   * as itself. The reading is the fourth argument of `conveniencePredicate`, REQUIRED: a caller that leaves it out would compose
+   * `{type: T}` and miss every subtype, which looks like a correct, short answer.
+   */
+  it('every call of conveniencePredicate passes a type reading (four arguments)', () => {
+    const sources = trackedSources(SERVER_CODE_ROOTS, { untracked: true, exclude: ['server/src/brain/list-conveniences.ts'] });
+    const calls = [];
+    for (const file of sources) {
+      const text = readFileSync(file, 'utf8');
+      if (!text.includes('conveniencePredicate(')) continue;
+      const sf = parseSource(file, text);
+      walkEveryNode(sf, (node) => {
+        if (ts.isCallExpression(node) && node.expression.getText(sf) === 'conveniencePredicate') {
+          calls.push({ at: `${file}:${lineOf(sf, node)}`, args: node.arguments.length });
+        }
+      });
+    }
+    assert.ok(calls.length > 0, 'no call of conveniencePredicate found: the scan reads nothing');
+    assert.deepEqual(calls.filter(c => c.args !== 4).map(c => `${c.at} (${c.args} arguments)`), [],
+      'a call composes `type` without a type reading');
+  });
+
+  it('the module refuses a call without a reading rather than reading the type exactly', () => {
+    assert.throws(() => assemble('entities', { type: 'Animal' }, {}), /type reading/i);
+  });
+
+  it('a reading of several types is one `$in`; a reading of one is today\'s equality', () => {
+    const many = ok(assemble('entities', { type: 'Animal' }, {}, () => ['Animal', 'Cat']));
+    assert.deepEqual(many, { $and: [{ type: { $in: ['Animal', 'Cat'] } }] });
+    assert.deepEqual(ok(assemble('entities', { type: 'Animal' }, {}, EXACT_TYPE)), { $and: [{ type: 'Animal' }] });
+  });
+
+  it('`exactType` is an argument of the `filter` tool, described as narrowing `type`', () => {
+    const prop = filterSchema().properties?.exactType;
+    assert.ok(prop, 'the filter tool takes no exactType');
+    assert.equal(prop.type, 'boolean');
+    assert.match(prop.description ?? '', /`type`/);
   });
 });

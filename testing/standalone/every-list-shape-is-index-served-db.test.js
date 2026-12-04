@@ -111,7 +111,7 @@ function deriveShapes() {
     if (conveniences.convenienceFieldsFor(part)) {
       equalities.set('exact tag', { tags: RARE_TAG });
       for (const key of conveniences.CONVENIENCE_KEYS) {
-        const built = conveniences.conveniencePredicate(part, { [key]: key === 'type' ? 'v3' : RARE_TAG }, {});
+        const built = conveniences.conveniencePredicate(part, { [key]: key === 'type' ? 'v3' : RARE_TAG }, {}, conveniences.EXACT_TYPE);
         if ('error' in built) continue;
         // The module joins its clauses under `$and`; one clause alone is the predicate the store plans.
         const pred = Array.isArray(built.predicate['$and']) && built.predicate['$and'].length === 1 ? built.predicate['$and'][0] : built.predicate;
