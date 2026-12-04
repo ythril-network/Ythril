@@ -314,7 +314,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Sync:** a peer's upload over a file that changed here lands beside it as a conflict copy, not over it.
 - **Import/export:** a client still sending an upload the server refused early reads the refusal, not a cut after five seconds.
 - **Install:** the stack starts on a 2-core host: `OLLAMA_CPUS`, `WHISPER_CPUS` and `UNSTRUCTURED_CPUS` default to 2.0, not 8.0 and 4.0, which Docker refused; raise one in `.env` to your core count at most.
-- **SPARQL:** a `sparql_update` (and `POST .../sparql/update`) that states a relation into a record that exists answered `500`; it is now planned and judged, so one Update can swap `sameAs` and `differentFrom` between two records, and a contradiction is refused `identity_contradiction`.
+- **SPARQL:** a `sparql_update` (and `POST .../sparql/update`) that states a relation into a record that exists answered `500`. It is now planned and judged: one Update can swap `sameAs` and `differentFrom` between two records, and a contradiction is refused `identity_contradiction`.
 
 ### Security
 
