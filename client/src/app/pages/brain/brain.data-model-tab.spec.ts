@@ -21,7 +21,10 @@ import { NetworksApi } from '../../core/networks-api.service';
 import { AuthService } from '../../core/auth.service';
 import { getTranslocoModule } from '../../testing/transloco-testing';
 import { BrainComponent } from './brain.component';
-import { BRAIN_TABS } from './brain-tabs';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { CLIENT_ROOT } from '../../testing/tracked-sources';
+import { BRAIN_TABS, VIEW_TAB_FACES } from './brain-tabs';
 import en from '../../../../public/assets/i18n/en.json';
 import de from '../../../../public/assets/i18n/de.json';
 import pl from '../../../../public/assets/i18n/pl.json';
@@ -100,6 +103,16 @@ describe('the Data model tab (C1)', () => {
     expect(tab!.getAttribute('aria-selected')).toBe('true');
     const words = (d: unknown): string | undefined => (d as Record<string, string>)['brain.tab.dataModel'];
     expect([words(en), words(de), words(pl)]).toEqual(['Data model', 'Datenmodell', 'Model danych']);
+  });
+
+  it('its icon is none the shell\'s navigation or the Brain\'s own empty state wears: one glyph for two places reads as one place', () => {
+    /** The icons a source file draws by name, read from its template. */
+    const iconsOf = (file: string): string[] => [...readFileSync(resolve(CLIENT_ROOT, file), 'utf8').matchAll(/<ph-icon\s+name="([a-z-]+)"/g)].map((m) => m[1]!);
+    const icon = VIEW_TAB_FACES.find((f) => f.key === 'data-model')!.icon;
+    const shell = iconsOf('src/app/pages/shell/shell.component.ts'), brain = iconsOf('src/app/pages/brain/brain.component.ts');
+    expect(shell.length, 'the shell\'s icons were not read').toBeGreaterThan(0);
+    expect(brain.length, 'the Brain\'s icons were not read').toBeGreaterThan(0);
+    expect([...shell, ...brain].filter((n) => n === icon), `the Data model tab wears ${icon}, which the shell or the Brain's empty state wears`).toEqual([]);
   });
 
   it('shows no title line, and its "?" toggle in the tab\'s bar shows and hides the help', () => {
