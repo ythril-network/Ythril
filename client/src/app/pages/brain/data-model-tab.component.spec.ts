@@ -48,7 +48,7 @@ function installLayout(): void {
   // The page: everything above the tab, the tab, and what the page puts below it.
   // As a browser reports it: never less than the window's height, however short the content (a page shorter than the window does not scroll).
   stub(document.documentElement, 'scrollHeight', () => Math.max(layout.h, TAB_TOP + tabHeight() + BELOW));
-  const bar = (): number => document.querySelector<HTMLElement>('.dm-bar') ? 40 : 0;
+  const bar = (): number => document.querySelector<HTMLElement>('.dm-bar') ? BAR_H : 0;
   stub(HTMLElement.prototype, 'clientWidth', function (this: HTMLElement) { return this.classList?.contains('scene') ? layout.w : 0; } as never);
   stub(HTMLElement.prototype, 'clientHeight', function (this: HTMLElement) { return this.classList?.contains('scene') ? Math.max(0, tabHeight() - bar()) : 0; } as never);
 }
@@ -72,6 +72,13 @@ function mount(): ComponentFixture<DataModelTabComponent> {
   return fixture;
 }
 
+/** Half a pixel of rounding in a written position; the zoom as written (4 digits) is at its bound within this; a framed cloud spans this share of the room. */
+const ROUNDING = 0.5, ZOOM_SLACK = 1e-3, FILLS = 0.97;
+/** The windows the tab is checked in (width, height), the larger and smaller of them for the resize, and the bar's height the scene stub leaves. */
+const WINDOWS = [[1280, 900], [1600, 1000], [1100, 700]] as const;
+const WIDE = WINDOWS[1], NARROW = WINDOWS[2];
+const BAR_H = 40;
+
 /** Every drawn box lies inside the scene, with the fit margin on each side (half a pixel of rounding allowed). */
 function expectFramed(el: HTMLElement, w: number, h: number): void {
   const boxes = [...el.querySelectorAll<HTMLElement>('.world .card')];
@@ -79,42 +86,43 @@ function expectFramed(el: HTMLElement, w: number, h: number): void {
   const n = (b: HTMLElement, k: string): number => Number(b.dataset[k]);
   const left = Math.min(...boxes.map((b) => n(b, 'sx') - n(b, 'w') / 2)), right = Math.max(...boxes.map((b) => n(b, 'sx') + n(b, 'w') / 2));
   const top = Math.min(...boxes.map((b) => n(b, 'sy') - n(b, 'h') / 2)), bottom = Math.max(...boxes.map((b) => n(b, 'sy') + n(b, 'h') / 2));
-  expect(left, 'a box sticks out on the left').toBeGreaterThanOrEqual(FIT_MARGIN - 0.5);
-  expect(right, 'a box sticks out on the right').toBeLessThanOrEqual(w - FIT_MARGIN + 0.5);
-  expect(top, 'a box sticks out at the top').toBeGreaterThanOrEqual(FIT_MARGIN - 0.5);
-  expect(bottom, 'a box sticks out at the bottom').toBeLessThanOrEqual(h - FIT_MARGIN + 0.5);
+  expect(left, 'a box sticks out on the left').toBeGreaterThanOrEqual(FIT_MARGIN - ROUNDING);
+  expect(right, 'a box sticks out on the right').toBeLessThanOrEqual(w - FIT_MARGIN + ROUNDING);
+  expect(top, 'a box sticks out at the top').toBeGreaterThanOrEqual(FIT_MARGIN - ROUNDING);
+  expect(bottom, 'a box sticks out at the bottom').toBeLessThanOrEqual(h - FIT_MARGIN + ROUNDING);
   // fills: the boxes span the scene on one axis up to the margins, unless the zoom stopped at its upper bound
   const spanX = (right - left) / (w - 2 * FIT_MARGIN), spanY = (bottom - top) / (h - 2 * FIT_MARGIN);
   const zoom = Number(el.querySelector<HTMLElement>('.world')!.dataset['zoom']);
-  if (zoom < OPEN_ZOOM_MAX - 1e-3) expect(Math.max(spanX, spanY), 'the boxes do not fill the scene').toBeGreaterThan(0.97);
+  if (zoom < OPEN_ZOOM_MAX - ZOOM_SLACK) expect(Math.max(spanX, spanY), 'the boxes do not fill the scene').toBeGreaterThan(FILLS);
 }
 
 describe('the Data model tab fills the window (C2)', () => {
   beforeEach(() => { TestBed.resetTestingModule(); installLayout(); });
   afterEach(() => { while (undo.length) undo.pop()!(); tabEl?.parentElement?.remove(); tabEl = null; });
 
-  for (const [w, h] of [[1280, 900], [1600, 1000], [1100, 700]] as const) {
+  for (const [w, h] of WINDOWS) {
     it(`at ${w}x${h} the tab reaches the window's bottom with no page scroll, and the scene frames every box`, () => {
       windowOf(w, h);
       const fixture = mount();
       const el = fixture.nativeElement as HTMLElement;
       expect(parseFloat(el.style.height), 'the tab does not end at the window bottom').toBe(h - TAB_TOP - BELOW);
       expect(document.documentElement.scrollHeight, 'the page scrolls').toBeLessThanOrEqual(h);
-      expectFramed(el, w, h - TAB_TOP - BELOW - 40);
+      expectFramed(el, w, h - TAB_TOP - BELOW - BAR_H);
     });
   }
 
   it('refits on resize: a smaller window gives a shorter tab and the boxes framed again', () => {
-    windowOf(1600, 1000);
+    windowOf(...WIDE);
     const fixture = mount();
     const el = fixture.nativeElement as HTMLElement;
     const before = el.querySelector<HTMLElement>('.world')!.style.transform;
-    windowOf(1100, 700);
+    windowOf(...NARROW);
     window.dispatchEvent(new Event('resize'));
     fixture.detectChanges();
     fixture.detectChanges();
-    expect(parseFloat(el.style.height)).toBe(700 - TAB_TOP - BELOW);
+    const [w, h] = NARROW;
+    expect(parseFloat(el.style.height)).toBe(h - TAB_TOP - BELOW);
     expect(el.querySelector<HTMLElement>('.world')!.style.transform, 'the camera did not refit').not.toBe(before);
-    expectFramed(el, 1100, 700 - TAB_TOP - BELOW - 40);
+    expectFramed(el, w, h - TAB_TOP - BELOW - BAR_H);
   });
 });
