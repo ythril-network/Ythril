@@ -68,6 +68,10 @@ import { SCHEMA_REFUSED_STATUS, answeredIfEntryContradicts, kindChangeRefusal } 
 
 export const schemaLibraryRouter = Router();
 
+/** A type an export-space left out, as the answer names it: the kind and the name (a caller's) and why, each bounded by `peerText`. */
+const skippedRow = (kind: string, typeName: string, reason: string): { type: string; reason: string } =>
+  ({ type: `${kind}:${peerText(typeName, { max: 200 })}`, reason: peerText(reason, { max: 300 }) });
+
 /**
  * What a save of library entries `names` owes every space that links one of them, whose fingerprint it moved (refs are inlined into it): the
  * space keeps its new schema version (`keepSnapshotsOfSpacesLinking`, Q-735), and an unfinished conversion run of the space is restarted toward
@@ -395,12 +399,12 @@ schemaLibraryRouter.post('/export-space', globalRateLimit, requireAdminMfa, (req
       const { retention, ...withoutRetention } = schema as Record<string, unknown>;
       const checked = parseLibraryEntrySchema(kt, withoutRetention);
       if (!checked.ok) {
-        skipped.push({ type: `${kt}:${peerText(typeName, { max: 200 })}`, reason: peerText(checked.message, { max: 300 }) });
+        skipped.push(skippedRow(kt, typeName, checked.message));
         continue;
       }
       // A type that contradicts itself would be refused by the entry's own save: left out, saying why (the sentence; a skip has no causes).
       const contradicts = entryDeclarationRefusal(kt, typeName, checked.schema);
-      if (contradicts) { skipped.push({ type: `${kt}:${peerText(typeName, { max: 200 })}`, reason: peerText(contradicts.message, { max: 300 }) }); continue; }
+      if (contradicts) { skipped.push(skippedRow(kt, typeName, contradicts.message)); continue; }
       if (retention !== undefined) retentionDropped.push(`${kt}:${peerText(typeName, { max: 200 })}`);
 
       const safeName = typeName.toLowerCase().replace(/[^a-z0-9_.-]/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 80);
