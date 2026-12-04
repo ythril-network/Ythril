@@ -267,7 +267,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
    * A box the camera fades out of sight is hidden outright (see `invisible`), and a browser drops focus from a hidden element to the page's body:
    * focus that was on it (or on its pencil) goes to the scene, which the keyboard reader can still move the camera from.
    */
-  private readonly keepFocusInView = afterRenderEffect(() => {
+  protected readonly keepFocusInView = afterRenderEffect(() => {
     this.drawn();
     const card = (document.activeElement as HTMLElement | null)?.closest?.<HTMLElement>('.card');
     if (card && this.host.nativeElement.contains(card) && card.style.visibility === 'hidden') this.sceneEl().nativeElement.focus({ preventScroll: true });
