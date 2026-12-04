@@ -58,6 +58,7 @@ import {
 import { recordTriples } from './record-triples.js';
 import { recordAddressable, recordIri, resolveTermIri } from './term-iri.js';
 import { labelReadingsOfEdgeTypes } from '../spaces/schema-closure-memo.js';
+import { resolveMetaRefs } from '../spaces/schema-validation.js';
 import { recordOfAddress, type AddressNames } from './term-reverse.js';
 
 export interface SubjectChangesContext {
@@ -301,7 +302,9 @@ class Run {
         }
       }
       const tctx: QuadsToOpsContext = {
-        names: this.ctx.names, meta: this.ctx.meta, mode: this.ctx.mode, blankNodes: 'refuse', stored: this.work, minted,
+        // The translation reads the effective meta, the hierarchy folded in (slice 2 review G3); the context's own is the space's resolved one,
+        // folded once per meta object (`resolveMetaRefs` memoises), never twice.
+        names: this.ctx.names, meta: resolveMetaRefs(this.ctx.meta), mode: this.ctx.mode, blankNodes: 'refuse', stored: this.work, minted,
         asserted: this.workAsserted, reified: this.workReified, ...(this.ctx.leaveOut !== undefined ? { leaveOut: this.ctx.leaveOut } : {}),
         ...(this.ctx.sourceAddressRefusal !== undefined ? { sourceAddressRefusal: this.ctx.sourceAddressRefusal } : {}),
       };

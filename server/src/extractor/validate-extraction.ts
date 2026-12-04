@@ -8,7 +8,8 @@
  */
 import { UUID_V4_RE } from '../brain/entity-refs.js';
 import { recordViewOf } from '../brain/record-view.js';
-import { validateEntity, validateEdge, validationRefuses, resolveMetaRefs, endsNotResolved, INSTANCE_WRITTEN_PROPERTY_KEYS, type SchemaViolation } from '../spaces/schema-validation.js';
+import { validateEntity, validateEdge, validationRefuses, resolveMetaRefs, typeClosureOf, endpointAllows, endsNotResolved, INSTANCE_WRITTEN_PROPERTY_KEYS, type SchemaViolation } from '../spaces/schema-validation.js';
+import { RDF_TYPE_RELATION_FIELDS } from '@ythril-network/schema';
 import type { KnowledgeType, SpaceMeta, ValidationMode } from '../config/types.js';
 
 /** A Schema Library entry, as `schemas/` and `benchmarks/space/schema.json` hold them. */
@@ -151,9 +152,12 @@ export function validateExtraction(extraction: any, schemaEntries: SchemaEntry[]
     const kind = e.knowledgeType as KnowledgeType;
     ((proposed.typeSchemas ??= {})[kind] ??= {})[e.typeName] = e.schema;
   }
-  // Made effective as every validator's meta is (Q-772): the proposal has no RDF switch, so a relation an entry names folds nothing and the
-  // object comes back as built; the validator's guard is satisfied by the one maker, not by an exception for this site.
+  // Made effective as every validator's meta is (Q-772). The proposal has no RDF switch of its own, but an entry that declares a type relation
+  // can only be one of a space with RDF on (a save refuses a relation while it is off), so the proposal is read as that space: its relations
+  // fold, and its endpoints admit subtypes, as the instance's own validator reads them.
+  if (schemaEntries.some(e => RDF_TYPE_RELATION_FIELDS.some(f => Array.isArray(e.schema?.[f]) && e.schema[f].length > 0))) proposed.rdf = { enabled: true };
   const propertyMeta = resolveMetaRefs(proposed);
+  const closure = typeClosureOf(propertyMeta);
   const sayProperties = (at: string, who: string, rows: SchemaViolation[]) => {
     for (const row of rows) {
       if (!row.field.startsWith('properties.')) continue;
@@ -354,7 +358,8 @@ export function validateExtraction(extraction: any, schemaEntries: SchemaEntry[]
       // the words of a different rule, makes one mistake look like two and buries the root cause among its
       // consequences — a hub entity with a typo would produce a page of them.
       if (!entityTypes.has(actual)) continue;
-      if (!allowed.includes(actual)) {
+      // The one rule the instance's edge validator asks (`endpointAllows`): a listed type admits its subtypes and equivalents, `entity:` is a spelling.
+      if (!endpointAllows(allowed, actual, () => closure)) {
         // The instance would refuse this too, but only when it reached it. Said here so the whole file can
         // be fixed in one pass.
         say(`${at} ('${e.label}') ${end} is a '${actual}' and the label allows ${allowed.join(', ')}`);

@@ -292,12 +292,13 @@ export async function beginSchemaValidate(input: {
     // And the `$ref` refusal a save makes after its parse (Q-668, S6): a reference to an entry this instance's library lacks, or to one
     // of another kind, is refused here at 422 in the save's words — a dry run that passed what the save refuses would answer wrongly.
     // Q-765: and the edge-label declarations, as the save judges them.
-    const refRefusal = typeSchemasRefusal(proposed.meta.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined,
-      // A proposed meta that does not say the switch is judged by the space's (a dry run proposes a schema, not a setting).
-      { reserved: reservedEdgeNames(), before: space.meta?.typeSchemas,
-        rdf: { before: rdfIsOn(space.meta), after: proposed.meta.rdf !== undefined ? rdfIsOn(proposed.meta) : rdfIsOn(space.meta) } });
+    // A proposed meta that does not say the switch is judged by the space's, by the refusal and by the fold alike: one meta, made once (a dry
+    // run proposes a schema, not a setting; slice 2 review G2).
+    const proposal = withSpacesSwitch(space.meta, proposed.meta as SpaceMeta);
+    const refRefusal = typeSchemasRefusal(proposal.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined,
+      { reserved: reservedEdgeNames(), before: space.meta?.typeSchemas, rdf: { before: rdfIsOn(space.meta), after: rdfIsOn(proposal) } });
     if (refRefusal) return { status: 422, error: refRefusal.message };
-    meta = proposed.meta as SpaceMeta;
+    meta = proposal;
     // A check runs the proposed rules on the event loop, a sample off the heavy-call rail and the walk over thousands of records, so
     // either mode may run only rules the caller could save: the price of a rule is paid by the right to write one. After the parse, so
     // a meta the save would refuse is refused in the save's words first, and BEFORE the rail, so a refusal costs no slot.
@@ -330,6 +331,14 @@ export async function beginSchemaValidate(input: {
     limited: SCHEMA_VALIDATE_RATE_LIMITED,
   }, () => walkStored(spaceId, memberIds, against === 'stamp' ? stampJudge(meta) : currentJudge(resolved), { limit, cursor, canReadValues, budget }));
   return ran.ok ? { status: 200, mode: 'stored', meta, answer: ran.value } : { status: ran.status, error: ran.error };
+}
+
+/**
+ * The proposal with the space's own RDF switch where it names none: what folds the proposal's types (`resolveMetaRefs`) and what refuses its
+ * relations (`typeSchemasRefusal`) must read the same switch, the space's.
+ */
+function withSpacesSwitch(stored: SpaceMeta | undefined, proposed: SpaceMeta): SpaceMeta {
+  return proposed.rdf === undefined && stored?.rdf !== undefined ? { ...proposed, rdf: stored.rdf } : proposed;
 }
 
 /**

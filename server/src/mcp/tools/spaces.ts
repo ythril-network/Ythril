@@ -185,7 +185,7 @@ export const space_metaTool: ToolHandler = {
     // The default both doors share (`Q-168`); the answer, from the one function (`Q-95`).
     const resolveRefs = typeof args['resolve'] === 'boolean' ? args['resolve'] : META_RESOLVE_DEFAULT;
     const metaResult = await spaceMetaAnswer({
-      spaceId: callSpace, space, memberIds: readSpacesOfCall(ctx, callSpace), resolveRefs,
+      spaceId: callSpace, space, memberIds: readSpacesOfCall(ctx, callSpace), resolveRefs, rights: ctx.rights,
     });
     return {
       content: [{

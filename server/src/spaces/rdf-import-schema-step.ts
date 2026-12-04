@@ -34,7 +34,7 @@ import type { RdfImportSchemaReport } from '../rdf/import-report.js';
 import { addressNames } from '../rdf/term-reverse.js';
 import { isMissingPath } from '../util/path-present.js';
 import { schemaFingerprintOf } from './schema-stamp.js';
-import { inlineResolvableRefs } from './schema-validation.js';
+import { inlineResolvableRefs, resolveMetaRefs } from './schema-validation.js';
 import {
   RDF_IMPORT_ADDRESS_MAX, defineRdfImportSchemaStep, readSchemaStep, writeSchemaStep, type ActState, type DoorDecided, type DoorSchema, type ImportOptions,
   type ImportSchemaSource, type SchemaAsked, type SchemaStepDone, type SchemaStepEnd, type SchemaStepFile,
@@ -271,7 +271,9 @@ export async function translationBy(
     const found = await schemaGroupsOf(groups, blankGroupKey, null, declaringOf(from)) as { keys: Set<string>; notAsked: Set<string> };
     given = { skip: found.keys, notAsked: found.notAsked, leaveOut: new Set() };
   }
-  return { planSchema: structuredClone(merged ?? {}), meta: inlineResolvableRefs({ ...meta, typeSchemas: merged } as SpaceMeta), ...given };
+  // The EFFECTIVE meta (slice 2 review G3): a Cat's inherited property is declared on the Cat the translation reads, so its literal is read by
+  // its declared type, its marks and merge functions are found, as the planners that judge the same records read them.
+  return { planSchema: structuredClone(merged ?? {}), meta: resolveMetaRefs({ ...meta, typeSchemas: merged } as SpaceMeta), ...given };
 }
 
 /** The decisions a step file kept, or `undefined` for one written before they were kept. */

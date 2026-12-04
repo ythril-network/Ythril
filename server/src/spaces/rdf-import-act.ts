@@ -60,6 +60,7 @@ import { isMissingPath } from '../util/path-present.js';
 import { checkQuota, QuotaError } from '../quota/quota.js';
 import { emitWebhookEvent } from '../webhooks/dispatcher.js';
 import { planMetaFor, schemaFingerprintOf } from './schema-stamp.js';
+import { resolveMetaRefs } from './schema-validation.js';
 import {
   defineSpaceActBody, defineSpaceActBootSweep, registerOwnSpaceAct, runSpaceAct, spaceActsOfKind, type SpaceActBodyOutcome,
 } from './space-act-runner.js';
@@ -594,7 +595,9 @@ async function rdfImportBody({ entry }: { entry: Readonly<SpaceActEntry> }): Pro
       state.options = { ...state.options, mode: validationModeOf(space.meta) };
       const groups = reopenSortedGroups(folder, state.sortedFile);
       // The door's decisions are read from the step file (Q-755): the groups it skipped and the pairs it left out, never inferred again.
-      const by = step ? await wired!.translationBy(step.merged, space.meta, groups, step.from, wired!.decidedOfStep(step)) : { planSchema: structuredClone(space.meta.typeSchemas ?? {}), meta: space.meta };
+      const by = step ? await wired!.translationBy(step.merged, space.meta, groups, step.from, wired!.decidedOfStep(step))
+        // No schema step: the translation still reads the effective meta, the hierarchy folded in (slice 2 review G3), as the planners do.
+        : { planSchema: structuredClone(space.meta.typeSchemas ?? {}), meta: resolveMetaRefs(space.meta) };
       state.planSchema = by.planSchema;
       run.planSchema = state.planSchema;
       try {
@@ -814,7 +817,7 @@ async function readAndRun(
     // What the translation reads by: with a schema, the proposal's names and the door's decisions (the groups skipped, the pairs left out).
     const by = built
       ? await rdfImportSchemaStep().translationBy(built.merged, meta, sorted.groups, built.asked.from, { skip: built.keys, notAsked: built.notAsked, leaveOut: built.leaveOut })
-      : { planSchema: meta.typeSchemas ?? {}, meta };
+      : { planSchema: meta.typeSchemas ?? {}, meta: resolveMetaRefs(meta) };
     // The memory the file's records need (subjects, statement sets and bare edges), counted from the spool alone: a file that cannot fit is answered
     // 413 here. With a schema the edges are counted under the names the proposal gives (Q-755 F8): a label the file declares or infers is a label here too.
     knobs.hooks?.memory?.(await assertRecordsWithinBound(sorted.groups(), namesByGraph(by.meta, options), sorted.memoryBytes, by.planSchema));

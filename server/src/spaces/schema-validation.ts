@@ -24,8 +24,8 @@ import { boundedNames } from './meta-fields.js';
 import { ownValue } from '../util/plain-object.js';
 import { libraryEntryNameOf } from './library-ref-name.js';
 import { schemaViolation, refusedInEveryMode, type SchemaViolation } from './schema-violation-codes.js';
-import { companionOf, companionsOf, companionViolations, withRdfFixedDefinitions, isFixedDefinition, rdfIsOn, RDF_TYPE_RELATION_FIELDS, KNOWLEDGE_TYPES, type CompanionViolation } from '@ythril-network/schema';
-import { effectiveTypeSchemas, inheritedFromOf, typeClosure, type TypeClosure } from '@ythril-network/schema/internal';
+import { companionOf, companionsOf, companionViolations, withRdfFixedDefinitions, isFixedDefinition, rdfIsOn, RDF_TYPE_RELATION_FIELDS, type CompanionViolation } from '@ythril-network/schema';
+import { effectiveTypeSchemas, inheritedFromOf, alsoPatternsOf, typeClosure, type TypeClosure } from '@ythril-network/schema/internal';
 import { quantitiesInUsualUnit } from './quantities-in-usual-unit.js';
 import { judgesKeys, validationRefuses } from './validation-mode.js';
 import { SERVER_WRITTEN_EDGE_LABELS } from './reserved-edge-names.js';
@@ -406,19 +406,16 @@ const UNTYPED = 'UNTYPED';
  * Q-772: a listed TYPE admits its subtypes and equivalents too (OWL domain and range: every `Cat` is an `Animal`), as `closure` reads them.
  * Only a type-name member is widened: a member of another kind (`edge:<label>`, D-80) is no entity type and is compared as written.
  */
-function endpointAllows(allowed: readonly string[], type: string | null, closure: () => TypeClosure): boolean {
+export function endpointAllows(allowed: readonly string[], type: string | null, closure: () => TypeClosure): boolean {
   const wanted = type ?? UNTYPED;
-  if (allowed.some(a => (a.startsWith('entity:') ? a.slice('entity:'.length) : a) === wanted)) return true;
+  const bare = (a: string): string => (a.startsWith('entity:') ? a.slice('entity:'.length) : a);
+  if (allowed.some(a => bare(a) === wanted)) return true;
   if (type === null) return false;
-  const types = allowed.filter(a => a.startsWith('entity:') || !namesAnotherKind(a)).map(a => (a.startsWith('entity:') ? a.slice('entity:'.length) : a));
-  if (types.length === 0) return false;
+  // A member of another kind (`edge:owns`, D-80) keeps its prefix, so it is never the name of an entity type and never matches an ancestor.
   const c = closure();
   const wider = new Set([...c.ancestorsOf('entity', type), ...c.equivalentsOf('entity', type)]);
-  return types.some(t => wider.has(t));
+  return allowed.some(a => wider.has(bare(a)));
 }
-
-/** Whether an `endpoints` member names a record of another kind (`edge:owns`): never an entity type, so never widened to subtypes. */
-const namesAnotherKind = (member: string): boolean => KNOWLEDGE_TYPES.some(k => k !== 'entity' && member.startsWith(`${k}:`));
 
 export function validateEdge(
   meta: SpaceMeta,
@@ -692,7 +689,9 @@ export function buildSchemaSummary(meta: SpaceMeta): string {
 function checkUnresolvedRef(typeSchema: TypeSchema | undefined): SchemaViolation[] {
   if (!typeSchema?._unresolvedRef) return [];
   const entry = libraryEntryNameOf(typeSchema._unresolvedRef) ?? typeSchema._unresolvedRef;
-  return [schemaViolation('ref_unresolved', { entry }, { field: '$ref', value: typeSchema._unresolvedRef })];
+  // A type below an ancestor that does not resolve is held to the same violation, naming the ancestor (slice 2 review G5).
+  const by = inheritedFromOf(typeSchema)?.['_unresolvedRef'];
+  return [schemaViolation('ref_unresolved', { entry }, { field: '$ref', value: typeSchema._unresolvedRef, ...(by ? { inheritedFrom: by } : {}) })];
 }
 
 /**
@@ -819,7 +818,8 @@ function validatePropertiesAgainstSchema(
     if (schema.required) {
       if (val === undefined || val === null || val === '') {
         // Q-772: a requirement the type inherits names the ancestor that makes it, so a `Cat` refused for `legs` reads "required by Animal".
-        const by = inherited?.[`${key}.required`] ?? inherited?.[key];
+        // Per constraint: the type that makes the requirement, never the first declarer of the property (slice 2 review G6).
+        const by = inherited?.[`${key}.required`];
         violations.push(schemaViolation('required', { missingProperty: key }, { field: `properties.${key}`, value: val ?? null, ...(by ? { inheritedFrom: by } : {}) }));
         continue; // skip further checks for missing required field
       }
@@ -840,6 +840,8 @@ function validatePropertiesAgainstSchema(
       continue;
     }
     violations.push(...validateValue(`properties.${key}`, val, schema));
+    // A pattern is a conjunction over the type and its ancestors (the fold keeps each beyond the nearest's): every one must match.
+    for (const pattern of alsoPatternsOf(schema)) violations.push(...validateValue(`properties.${key}`, val, { pattern }));
   }
   if (companions) violations.push(...companions);
 

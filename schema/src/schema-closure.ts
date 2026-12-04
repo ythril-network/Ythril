@@ -335,34 +335,68 @@ const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON
 function saidBy(reason: TypeRelationReason, ps: Record<string, unknown>): string {
   switch (reason) {
     case 'redefined-type': return `as ${String(ps['type'])}`;
-    case 'redefined-pattern': return `with pattern ${q(String(ps['pattern']))}`;
     case 'redefined-carries': return `carrying ${JSON.stringify(ps['carries'])}`;
     default: return `with enum ${JSON.stringify(ps['enum'])}`;
   }
 }
 
+/** One property two declarers say two ways: the property, why, and the two declarers in the order of the type's chain. */
+interface PropertyConflict {
+  readonly property: string;
+  readonly reason: TypeRelationReason;
+  readonly first: string;
+  readonly later: string;
+  /** The conflict as it is wherever it is read from, so a subtype does not name again what an ancestor already holds. */
+  readonly key: string;
+  /** For an enum with no value in common across more than two declarers: all of them, in the chain's order. */
+  readonly among?: readonly string[];
+}
+
 /**
- * The property conflicts of one type's effective schema: the type, then each ancestor and equivalent sorted, each property compared with
- * its first declarer. `[property, reason, first declarer, later declarer]`.
+ * The property conflicts of one type's effective schema (slice 2 review G1): the type, then each ancestor and equivalent sorted; for each
+ * property EVERY pair of its declarers is compared (a conflict between the second and the third parent is a conflict, and so is one between
+ * two parents when the type declares the property itself), and an enum that no value satisfies across all of its declarers, though each pair
+ * shares one, is refused as well. Patterns are a conjunction (every declarer's must match), so they conflict with nothing. A widening is a
+ * conflict only of a type below another (or of the type itself): two unrelated parents' enums are intersected, and that is no widening.
  */
-function propertyConflicts(g: KindGraph, t: string): Array<[string, TypeRelationReason, string, string]> {
+function propertyConflicts(g: KindGraph, t: string): PropertyConflict[] {
   const chain = [t, ...sorted(new Set([...ancestorsIn(g, t), ...classOf(g, t)].filter(x => x !== t)))];
-  const first = new Map<string, string>();
-  const out: Array<[string, TypeRelationReason, string, string]> = [];
+  const declarers = new Map<string, string[]>();
   for (const owner of chain) {
-    for (const p of Object.keys(objectOf(objectOf(g.map[owner])['propertySchemas']))) {
-      const at = first.get(p);
-      if (at === undefined) { first.set(p, owner); continue; }
-      const a = propertyOf(g.map[at], p)!, b = propertyOf(g.map[owner], p)!;
-      const ea = Array.isArray(a['enum']) ? a['enum'] as unknown[] : undefined, eb = Array.isArray(b['enum']) ? b['enum'] as unknown[] : undefined;
-      const reason: TypeRelationReason | undefined =
-        a['type'] !== undefined && b['type'] !== undefined && a['type'] !== b['type'] ? 'redefined-type'
-        : typeof a['pattern'] === 'string' && typeof b['pattern'] === 'string' && a['pattern'] !== b['pattern'] ? 'redefined-pattern'
-        : a['carries'] !== undefined && b['carries'] !== undefined && !sameJson(a['carries'], b['carries']) ? 'redefined-carries'
-        : ea && eb && !ea.some(v => eb.includes(v)) ? 'enum-empty'
-        : ea && eb && ea.some(v => !eb.includes(v)) ? 'enum-widens'
-        : undefined;
-      if (reason) out.push([p, reason, at, owner]);
+    for (const p of Object.keys(objectOf(objectOf(g.map[owner])['propertySchemas']))) (declarers.get(p) ?? declarers.set(p, []).get(p)!).push(owner);
+  }
+  const below = (x: string, y: string): boolean => x === t || ancestorsIn(g, x).has(y);
+  const out: PropertyConflict[] = [];
+  const add = (property: string, reason: TypeRelationReason, first: string, later: string, among?: readonly string[]): void => {
+    out.push({ property, reason, first, later, key: `${property}\u0000${reason}\u0000${sorted(among ?? [first, later]).join('\u0000')}`, ...(among ? { among } : {}) });
+  };
+  for (const [p, owners] of declarers) {
+    if (owners.length < 2) continue;
+    let emptyPair = false;
+    for (let i = 0; i < owners.length; i++) {
+      for (let j = i + 1; j < owners.length; j++) {
+        const x = owners[i]!, y = owners[j]!;
+        const a = propertyOf(g.map[x], p)!, b = propertyOf(g.map[y], p)!;
+        const ea = Array.isArray(a['enum']) ? a['enum'] as unknown[] : undefined, eb = Array.isArray(b['enum']) ? b['enum'] as unknown[] : undefined;
+        const widens = (lowerEnum: unknown[], upperEnum: unknown[]): boolean => lowerEnum.some(v => !upperEnum.includes(v));
+        const reason: TypeRelationReason | undefined =
+          a['type'] !== undefined && b['type'] !== undefined && a['type'] !== b['type'] ? 'redefined-type'
+          : a['carries'] !== undefined && b['carries'] !== undefined && !sameJson(a['carries'], b['carries']) ? 'redefined-carries'
+          : ea && eb && !ea.some(v => eb.includes(v)) ? 'enum-empty'
+          : ea && eb && ((below(x, y) && widens(ea, eb)) || (!below(x, y) && below(y, x) && widens(eb, ea))) ? 'enum-widens'
+          : undefined;
+        if (reason) add(p, reason, x, y);
+        if (reason === 'enum-empty') emptyPair = true;
+      }
+    }
+    // Each pair of three enums may share a value while no value is in all three: the fold would intersect them to nothing, which the validator skips.
+    const enums = owners.filter(o => Array.isArray(propertyOf(g.map[o], p)?.['enum']));
+    if (!emptyPair && enums.length >= 3) {
+      let left = (propertyOf(g.map[enums[0]!], p)!['enum'] as unknown[]);
+      for (const o of enums.slice(1)) {
+        left = left.filter(v => (propertyOf(g.map[o], p)!['enum'] as unknown[]).includes(v));
+        if (left.length === 0) { add(p, 'enum-empty', enums[0]!, o, enums); break; }
+      }
     }
   }
   return out;
@@ -440,17 +474,23 @@ export function typeRelationIssues(typeSchemas: Readonly<Record<string, unknown>
       }
     }
     for (const t of sorted(Object.keys(map))) {
-      const strict = [...ancestorsIn(g, t)];
-      for (const [p, reason, at, owner] of propertyConflicts(g, t)) {
-        const declares = propertyOf(map[t], p) !== undefined;
-        // Named where the conflict begins: at the type that declares the property, or, declaring none, where no ancestor already holds it.
-        if (!declares && strict.some(a => propertyConflicts(g, a).some(([ap]) => ap === p))) continue;
+      const heldAbove = new Set([...ancestorsIn(g, t)].flatMap(a => propertyConflicts(g, a).map(c => c.key)));
+      for (const { property: p, reason, first: at, later: owner, key, among } of propertyConflicts(g, t)) {
+        // Named where the conflict begins: at the type that is one of the two declarers, or, being neither, where no ancestor already holds it.
+        const involved = at === t || owner === t;
+        if (!involved && heldAbove.has(key)) continue;
         const said = (o: string): string => saidBy(reason, propertyOf(map[o], p)!);
-        issues.push(declares
-          ? { kind, type: t, field: `propertySchemas.${p}`, reason, name: owner,
-            message: `${where(t)} declares property ${q(p)} ${said(t)}, and ${q(owner)}, which it inherits, declares it ${said(owner)}: a subtype may narrow a property, never redefine it` }
-          : { kind, type: t, field: `propertySchemas.${p}`, reason: 'parents-disagree', name: at,
+        if (among) {
+          issues.push({ kind, type: t, field: `propertySchemas.${p}`, reason, name: owner,
+            message: `${where(t)} gives property ${q(p)} enums with no value in common: ${among.map(o => `${q(o)} ${said(o)}`).join(', ')}: every value would be refused, so declare them so that one value is in all of them` });
+        } else if (involved) {
+          const other = at === t ? owner : at;
+          issues.push({ kind, type: t, field: `propertySchemas.${p}`, reason, name: other,
+            message: `${where(t)} declares property ${q(p)} ${said(t)}, and ${q(other)}, which it inherits, declares it ${said(other)}: a subtype may narrow a property, never redefine it` });
+        } else {
+          issues.push({ kind, type: t, field: `propertySchemas.${p}`, reason: 'parents-disagree', name: at,
             message: `${where(t)} inherits property ${q(p)} ${said(at)} from ${q(at)} and ${said(owner)} from ${q(owner)}: declare it one way in both` });
+        }
       }
     }
   }
@@ -580,8 +620,21 @@ export function inheritedFromOf(schema: unknown): Readonly<Record<string, string
   return typeof schema === 'object' && schema !== null ? INHERITED.get(schema) : undefined;
 }
 
+/** The patterns of a folded property beyond the one it carries as `pattern`: a pattern is a conjunction, every declarer's must match. */
+const ALSO_PATTERNS = new WeakMap<object, readonly string[]>();
+
+/**
+ * The patterns a folded property schema must ALSO match, beside its own `pattern` (the nearest declarer's): those of the other ancestors and
+ * equivalents that declare one, nearest first. `[]` for a property with one pattern or none, and for anything not made by the fold.
+ */
+export function alsoPatternsOf(propertySchema: unknown): readonly string[] {
+  return typeof propertySchema === 'object' && propertySchema !== null ? ALSO_PATTERNS.get(propertySchema) ?? [] : [];
+}
+
 /** The property fields a fold combines: each other field is the nearest declarer's. */
-const COMBINED = new Set(['required', 'enum', 'minimum', 'maximum']);
+const COMBINED = new Set(['required', 'enum', 'minimum', 'maximum', 'pattern']);
+/** The property fields a fold never takes: what a property says about itself to readers and to the storage's history, not what a record must meet. */
+const NOT_INHERITED = new Set(['description', 'renamedFrom']);
 
 /**
  * The types `t` inherits from (`others`: its ancestors and equivalents), nearest first: a breadth-first walk over the `subTypeOf` and
@@ -610,18 +663,31 @@ function folded(own: Record<string, unknown>, chain: ReadonlyArray<readonly [str
   const from: Record<string, string> = {};
   const props: Record<string, Record<string, unknown>> = {};
   const ownProps = objectOf(own['propertySchemas']);
-  for (const [p, ps] of Object.entries(ownProps)) props[p] = { ...objectOf(ps) };
+  /** Every declarer's pattern per property, the type's own first, in the order the chain gives them. */
+  const patterns: Record<string, string[]> = {};
+  const patternOf = (p: string, ps: Record<string, unknown>): void => {
+    if (typeof ps['pattern'] === 'string' && !(patterns[p] ??= []).includes(ps['pattern'])) patterns[p]!.push(ps['pattern']);
+  };
+  for (const [p, ps] of Object.entries(ownProps)) { props[p] = { ...objectOf(ps) }; patternOf(p, objectOf(ps)); }
   for (const [owner, schema] of chain) {
     for (const [p, raw] of Object.entries(objectOf(schema['propertySchemas']))) {
       const ps = objectOf(raw);
       const held = props[p];
+      patternOf(p, ps);
       if (held === undefined) {
-        props[p] = { ...ps };
+        const constraints: Record<string, unknown> = {};
+        for (const [field, v] of Object.entries(ps)) if (!NOT_INHERITED.has(field)) constraints[field] = v;
+        props[p] = constraints;
         from[p] ??= owner;
+        // A requirement is recorded by the type that makes it, whichever of the type's own properties or inherited ones it sits on.
+        if (ps['required'] === true) from[`${p}.required`] ??= owner;
         continue;
       }
-      const took = (field: string): void => { if (Object.hasOwn(ownProps, p)) from[`${p}.${field}`] ??= owner; };
+      // What the type took from `owner`, named per constraint: the type that contributed it, not the first declarer of the property (slice 2
+      // review G6). `required` is named for an inherited property too, since a row "required by" names it.
+      const took = (field: string): void => { if (Object.hasOwn(ownProps, p) || field === 'required') from[`${p}.${field}`] ??= owner; };
       if (ps['required'] === true && held['required'] !== true) { held['required'] = true; took('required'); }
+      if (typeof ps['pattern'] === 'string' && typeof held['pattern'] !== 'string') { held['pattern'] = ps['pattern']; took('pattern'); }
       if (Array.isArray(ps['enum'])) {
         const theirs = ps['enum'] as unknown[];
         const before = Array.isArray(held['enum']) ? held['enum'] as unknown[] : undefined;
@@ -631,7 +697,7 @@ function folded(own: Record<string, unknown>, chain: ReadonlyArray<readonly [str
       if (typeof ps['minimum'] === 'number' && !(typeof held['minimum'] === 'number' && held['minimum'] >= ps['minimum'])) { held['minimum'] = ps['minimum']; took('minimum'); }
       if (typeof ps['maximum'] === 'number' && !(typeof held['maximum'] === 'number' && held['maximum'] <= ps['maximum'])) { held['maximum'] = ps['maximum']; took('maximum'); }
       for (const [field, v] of Object.entries(ps)) {
-        if (COMBINED.has(field) || held[field] !== undefined) continue;
+        if (COMBINED.has(field) || NOT_INHERITED.has(field) || held[field] !== undefined) continue;
         held[field] = v;
         took(field);
       }
@@ -639,6 +705,7 @@ function folded(own: Record<string, unknown>, chain: ReadonlyArray<readonly [str
   }
   const out: Record<string, unknown> = { ...own };
   if (Object.keys(props).length > 0) out['propertySchemas'] = props;
+  for (const [p, found] of Object.entries(patterns)) if (found.length > 1 && props[p]) ALSO_PATTERNS.set(props[p], Object.freeze(found.slice(1)));
   const rules: Record<string, unknown> = { ...objectOf(own['rules']) };
   for (const [owner, schema] of chain) {
     // Under `<owner>.<rule>`: a rule name holds no dot (`RULE_NAME_PATTERN`), so an inherited rule never meets an own one.
@@ -657,8 +724,11 @@ function folded(own: Record<string, unknown>, chain: ReadonlyArray<readonly [str
  * The type schemas of a space as its records are held to them (Q-772): under each entity, fact and chrono type that has ancestors or
  * equivalents in {@link typeClosure} (refs resolved, RDF `rdfEnabled`), its own definition folded with theirs, nearest first, as a
  * conjunction:
- * - `propertySchemas`: every property of every one of them; `required` united, `enum` intersected, `minimum` and `maximum` tightened, every
- *   other field (`type`, `pattern`, `default`, `mergeFn`, `iri`, `carries`) the nearest declarer's;
+ * - `propertySchemas`: every property of every one of them; `required` united, `enum` intersected, `minimum` and `maximum` tightened,
+ *   `pattern` a conjunction (the nearest declarer's is `pattern`, the others are {@link alsoPatternsOf}), every other field (`type`,
+ *   `default`, `mergeFn`, `iri`, `carries`) the nearest declarer's. Never taken: a property's `description` and `renamedFrom`, what it says of
+ *   itself and of the storage's history. Declarers that disagree where no fold can be right (a type, a unit, an enum nothing satisfies) are
+ *   refused at save ({@link typeRelationIssues}) and fold nothing, so the effective schema holds no empty enum;
  * - `rules`: its own, and each one's under `<Type>.<rule>`;
  * - `namingPattern`: its own, else the nearest declarer's.
  *
@@ -679,10 +749,17 @@ export function effectiveTypeSchemas<T extends Readonly<Record<string, unknown>>
     for (const [t, schema] of Object.entries(map)) {
       const others = new Set([...closure.ancestorsOf(kind, t), ...closure.equivalentsOf(kind, t)]);
       if (others.size === 0 || typeof objectOf(schema)['_unresolvedRef'] === 'string') continue;
-      const chain = nearestFirst(map, t, others)
-        .map(o => [o, objectOf(map[o])] as const)
-        .filter(([, s]) => typeof s['_unresolvedRef'] !== 'string');
+      const chain = nearestFirst(map, t, others).map(o => [o, objectOf(map[o])] as const);
       kindOut ??= { ...map };
+      // An ancestor whose `$ref` does not resolve says nothing a record could be held to, and is never skipped (slice 2 review G5): the type is
+      // an unresolved one itself, as the ancestor is, naming the ancestor, so no record of it is judged by its own schema alone.
+      const broken = chain.find(([, s]) => typeof s['_unresolvedRef'] === 'string');
+      if (broken) {
+        const unresolved = { ...objectOf(schema), _unresolvedRef: broken[1]['_unresolvedRef'] };
+        INHERITED.set(unresolved, Object.freeze({ _unresolvedRef: broken[0] }));
+        kindOut[t] = unresolved;
+        continue;
+      }
       kindOut[t] = folded(objectOf(schema), chain);
     }
     if (kindOut) (out ??= { ...typeSchemas })[kind] = kindOut;
