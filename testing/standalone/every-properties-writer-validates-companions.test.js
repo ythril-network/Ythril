@@ -21,7 +21,7 @@
  *
  * ## Its time alone
  *
- * Alone it takes 21 s (measured 2026-12-04; 17 s and 20 s in two runs). The three judgements (the real tree and the two seen-red indexes)
+ * Alone it takes 21 s (measured 2026-12-04). That is the slower of two runs, 17 s and 20 s. The three judgements (the real tree and the two seen-red indexes)
  * each walk every door (`recordStoringDoors`), and the walks were the cost: 11 of the 12 s of a judgement, 47 and 52 s for the file on
  * the same machine before the call graph kept each body's call scan (`scansOf`, `_call-graph.mjs`).
  *
