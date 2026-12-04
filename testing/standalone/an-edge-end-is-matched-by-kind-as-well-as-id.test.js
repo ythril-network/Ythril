@@ -19,7 +19,7 @@
  * The two query sites below read edges by id alone ON PURPOSE. Each is a named exemption rather than a quiet gap, because this gate's title is a claim about
  * every brain module and a place it does not look is where the next copy would go:
  *
- *  - `frontier-query.ts` — the TRAVERSAL's frontier. A walk's node identity is the id throughout (its `visited` set, its frontier, the neighbour hydration
+ *  - `resolved-narrowing.ts` (`eitherSideEdgeQuery`, which `frontier-query.ts` and the identity walk build their reads with) — the TRAVERSAL's frontier. A walk's node identity is the id throughout (its `visited` set, its frontier, the neighbour hydration
  *    and the shared window's `edgeTouchesFrontier`), so an edge query that matched the kind alone would leave the walk's own bookkeeping conflating the two
  *    records again. Making a traversal tell a fact from an entity that holds its id changes what a walk's node is, across both traversals and the shared
  *    reads: not a relink, and the owner's to decide. Until then a walk follows an edge by the id it reaches.
@@ -45,7 +45,8 @@ const FORMS = [IN_MEMORY, IN_QUERY, IN_QUERY_IN];
 
 /** file -> why it may read an edge's ends by id alone, and a pattern its text must still hold for the reason to be true. */
 const EXEMPT = {
-  'server/src/brain/frontier-query.ts': { anchor: /frontierEdgeQuery/, why: 'a traversal\'s node identity is the id throughout (visited set, frontier, neighbour hydration), so a kind match in this one query would leave the walk conflating them; what a walk\'s node is belongs to the owner' },
+  // The traversal's either-side read moved from frontier-query.ts to its leaf (Q-774), where `frontierEdgeQuery` and the identity walk both build it.
+  'server/src/brain/resolved-narrowing.ts': { anchor: /eitherSideEdgeQuery/, why: 'a traversal\'s node identity is the id throughout (visited set, frontier, neighbour hydration), so a kind match in this one query would leave the walk conflating them; what a walk\'s node is belongs to the owner' },
   'server/src/brain/forks.ts': { anchor: /'ends\.kind': kind/, why: 'an aggregation pre-filter by id, refined by kind in the stages that follow (`ends.kind`)' },
 };
 
