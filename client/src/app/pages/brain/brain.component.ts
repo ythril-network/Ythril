@@ -364,7 +364,7 @@ interface SpaceView {
         <!-- Chrono: deferred like Query and Review, not the landing tab (bundle-285: this chunk was 230 kB against its 215 kB budget). -->
         @if (activeTab() === 'chrono') { @defer (on immediate) { <app-chrono-tab [spaceId]="activeSpaceId()" /> } @loading (minimum 200ms) { <div class="loading-overlay loading-overlay--float" data-tab-defer="chrono"><span class="spinner"></span></div> } }
 
-        @if (activeTab() === 'data-model' && activeSpace(); as sp) { <app-data-model-tab [spaceId]="sp.id" [canEditSchema]="links.canEditSchema()" (editSchemaType)="links.editType(sp, $event)" /> }
+        @if (activeTab() === 'data-model' && activeSpace(); as sp) { @defer (on immediate) { <app-data-model-tab [spaceId]="sp.id" [canEditSchema]="links.canEditSchema()" (editSchemaType)="links.editType(sp, $event)" /> } @loading (minimum 200ms) { <div class="loading-overlay loading-overlay--float" data-tab-defer="data-model"><span class="spinner"></span></div> } }
         @if (activeTab() === 'overview') {
           @if (isView()) {
             <app-view-overview [stats]="activeStats()" [viewId]="activeSpaceId()" [spaces]="spaces()" (openRdfNames)="links.openRdfNames($event)" />
