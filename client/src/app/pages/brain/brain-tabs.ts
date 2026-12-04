@@ -49,8 +49,9 @@ const NON_COLLECTION_TABS = ['overview', 'query', 'graph', 'data-model', 'review
 export const VIEW_TAB_FACES: readonly { key: BrainTab; label: string; icon: string }[] = [
   { key: 'query', label: 'brain.tab.query', icon: 'magnifying-glass' },
   { key: 'graph', label: 'brain.tab.graph', icon: 'graph' },
-  // `package`: a box, as the record types are drawn. Not `stack` (the Entities tab's) and not `graph` (the Graph tab's): two tabs wearing one icon read as one.
-  { key: 'data-model', label: 'brain.tab.dataModel', icon: 'package' },
+  // `circle-dashed`: the dashed outline the scene draws a kind of record with. Not `stack` (the Entities tab's) and not `graph` (the Graph tab's), and not
+  // `package`, which the shell's navigation wears for Spaces and the Brain's empty state wears too: two places wearing one icon read as one.
+  { key: 'data-model', label: 'brain.tab.dataModel', icon: 'circle-dashed' },
 ];
 
 /**
