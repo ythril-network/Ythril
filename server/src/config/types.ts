@@ -7,7 +7,7 @@ import type { SpaceActEntry, SpaceActSet } from './types-space-acts.js';
 import type { DupeScannerConfig, ContradictionScannerConfig, DupeActionRule } from './types-scanners.js';
 import type { EmbeddingConfig } from './types-embedding.js';
 import type { FaceRecognitionConfig } from './types-face-recognition.js';
-import type { ViewRecord } from './view-record.js';
+import type { ViewRecord, UnclaimedViewRecord, ViewsMigrationReport } from './view-record.js';
 export type { SpaceActEntry, SpaceActKind, SpaceActState, SpaceActRound, SpaceActPostSteps, SpaceActSet, SpaceActSetMember } from './types-space-acts.js';
 export interface TokenRecord {
   id: string;
@@ -16,6 +16,8 @@ export interface TokenRecord {
   prefix: string;       // first 8 chars of the plaintext token — fast lookup hint
   createdAt: string;    // ISO8601
   lastUsed: string | null;
+  /** The address of the last use (`req.ip`, so TRUST_PROXY decides), set beside `lastUsed`: the last only, never a history. Absent until first use; local config, never replicated (Q-125). */
+  lastUsedIp?: string | null;
   expiresAt: string | null;
   // `spaces` was REMOVED in 3.1 (D-8d), the last of the pre-3.0 triple. Nothing consults it first any more:
   // every scoping decision reads `rights` — `reachesSpace`, `editorScopeFor`, `spacesWhereTokenMay` — and
@@ -1128,27 +1130,8 @@ export interface Config extends ConfigLimits {
   positionsSince?: string;
 }
 
-/** A personal view as `config.json` holds it (`view-record.ts`). */
-export type { ViewRecord };
-
-/** A migrated proxy definition with no owner yet (see `Config.unclaimedViews`). */
-export interface UnclaimedViewRecord {
-  name: string;
-  members: string[];
-  migratedFrom: string;
-  createdAt: string;
-}
-
-/** The upgrade's own report of itself (`Config.viewsMigration`). */
-export interface ViewsMigrationReport {
-  at: string;
-  /** Proxy ids migrated. */
-  proxies: string[];
-  /** Copies made, by owner kind. */
-  copies: number;
-  /** Networks that lost a proxy id (the peers see this member as having left that network space). */
-  networksLeft: { networkId: string; spaceIds: string[] }[];
-}
+/** A personal view as `config.json` holds it, the unclaimed migrated views and the migration's report (all in `view-record.ts`, Q-125). */
+export type { ViewRecord, UnclaimedViewRecord, ViewsMigrationReport };
 
 /** Records an in-flight space rename/delete so it survives a crash. See the
  *  `pendingSpaceOp` field on {@link Config}. */

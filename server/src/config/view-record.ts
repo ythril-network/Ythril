@@ -27,3 +27,22 @@ export interface ViewRecord {
    */
   sparql?: { query: string };
 }
+
+/** A migrated proxy definition with no owner yet (see `Config.unclaimedViews`). Moved here from `types.ts` with the views it belongs to (Q-125). */
+export interface UnclaimedViewRecord {
+  name: string;
+  members: string[];
+  migratedFrom: string;
+  createdAt: string;
+}
+
+/** The upgrade's own report of itself (`Config.viewsMigration`). */
+export interface ViewsMigrationReport {
+  at: string;
+  /** Proxy ids migrated. */
+  proxies: string[];
+  /** Copies made, by owner kind. */
+  copies: number;
+  /** Networks that lost a proxy id (the peers see this member as having left that network space). */
+  networksLeft: { networkId: string; spaceIds: string[] }[];
+}

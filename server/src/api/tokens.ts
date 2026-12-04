@@ -531,6 +531,7 @@ export const ECHOABLE: Record<string, string | null> = {
   readOnly: 'set the area rungs in `rights` to `read`',
   createdAt: null,
   lastUsed: null,
+  lastUsedIp: null,
   // `expiresAt` left this list in Q-122: it is edited on the token now (see `RenameTokenBody`), and its echo still round-trips there.
   peerInstanceId: null,
   schemaLibrary: null,

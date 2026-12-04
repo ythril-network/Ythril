@@ -156,7 +156,7 @@ function extractBearer(req: Request): string | null {
 // OIDC tweak — is made once instead of mirrored by hand across ~6 functions.
 
 /**
- * Attach the resolved record, refresh a PAT's `lastUsed`, and METER the request against the token's quota.
+ * Attach the resolved record, refresh a PAT's `lastUsed` and `lastUsedIp`, and METER the request against the token's quota.
  *
  * ## Why the metering lives here, and why this function consumes `next`
  *
@@ -190,8 +190,8 @@ function attachToken(
   bearer: string,
 ): void {
   req.authToken = record;
-  // Update lastUsed asynchronously for PAT tokens — do not block the request.
-  if (isPat(bearer) && 'id' in record) touchToken(record.id);
+  // Update lastUsed and its address for PAT tokens, in memory only — do not block the request.
+  if (isPat(bearer) && 'id' in record) touchToken(record.id, req);
   res.locals.meteredByToken = true;
   tokenRateLimit(req, res, next);
 }
