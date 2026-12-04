@@ -47,6 +47,7 @@ export const VIOLATION_PARAMS = {
   naming_pattern_not_evaluated: { type: 'text', pattern: 'text' },
   endpoint_type: { label: 'text', end: ['from', 'to'], allowedValues: 'list' },
   functional: { label: 'text', count: 'number' },
+  inverse_functional: { label: 'text', count: 'number' },
   required: { missingProperty: 'text' },
   additional_properties: { additionalProperty: 'text' },
   type: { type: VALUE_TYPE_NAMES, got: FOUND_TYPE_NAMES },
@@ -193,6 +194,7 @@ function sentenceOf(w: Wording, code: Code, p: Params): { key: string; text: str
         : { key: 'violation.code.endpoint_type.to', text: w.say('violation.code.endpoint_type.to', params) };
     }
     case 'functional': return { key: 'violation.code.functional', text: w.count('violation.code.functional', num(p, 'count'), { label: text(p, 'label') }) };
+    case 'inverse_functional': return { key: 'violation.code.inverse_functional', text: w.count('violation.code.inverse_functional', num(p, 'count'), { label: text(p, 'label') }) };
     case 'required': return { key: 'violation.code.required', text: w.say('violation.code.required', { property: text(p, 'missingProperty') }) };
     case 'additional_properties': return { key: 'violation.code.additional_properties', text: w.say('violation.code.additional_properties', { property: text(p, 'additionalProperty') }) };
     case 'type': return { key: 'violation.code.type', text: w.say('violation.code.type', { type: w.valueType(p['type'] as string), got: w.valueType(p['got'] as string) }) };

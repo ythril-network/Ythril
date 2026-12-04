@@ -119,7 +119,7 @@ Dumps the entire knowledge base of a space as a single JSON document. Requires a
   `_tmp/results-<uuid>.json` at the root, in any spelling of the separators). A soft-deleted (flagged) row IS exported.
   The import drops by the same rule, so an export and an import never disagree about what a backup is.
 - What this instance DERIVES with its own model is left out — `embedding`, `embeddingModel`, `embeddingConfiguration` and `matchedText` — so
-  exported data is model-independent; the import re-embeds. So are an edge's write guards (`_functionalGuard` and `_symmetricGuard`): this
+  exported data is model-independent; the import re-embeds. So are an edge's write guards (`_functionalGuard`, `_symmetricGuard` and `_inverseFunctionalGuard`): this
   instance's own locks on a functional label's subject and a symmetric label's pair of ends, never a backup's to carry. So is a typed record's `_converted` (its
   quantities in their usual units by this instance's table): an import computes its own, and a restore's raw load leaves it to the
   sweep that restamps the space. So is a file record's `bytesAbsentSince`
@@ -248,7 +248,7 @@ What the import stores of each document:
   a backup restored onto a rebuilt instance, turns a file that diverged from a peer into a conflict copy at the next
   sync instead of a replacement — visible, and nothing is lost.
 - **Dropped**: `embedding`, `embeddingModel`, `embeddingConfiguration` and `matchedText` (re-embedded here); an edge's write guards
-  `_functionalGuard` and `_symmetricGuard` (a restored edge arrives unguarded, and a second edge under a functional label is still refused
+  `_functionalGuard`, `_symmetricGuard` and `_inverseFunctionalGuard` (a restored edge arrives unguarded, and a second edge under a functional label is still refused
   when one is written); every file row a backup does not hold (a chunk, a face record, a legacy spill — the export's
   own rule); and every file-metadata key that is not on the sync wire (`sizeBytes`, `sha256`, `excerpt` and the like
   describe bytes this instance may not hold). File metadata is merged onto what is stored, as sync merges it — except

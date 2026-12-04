@@ -58,7 +58,7 @@ const PERSON = {
 };
 const ENTITIES = strict({ entity: { person: PERSON, org: {}, risky: { namingPattern: '(a+)+' }, lib: { _unresolvedRef: 'library:gone-entry' } } });
 const entity = (o) => validation.validateEntity(ENTITIES, recordViewOf('entity', { name: 'Ann', type: 'person', properties: { id: 'x', ...o.properties }, ...o.record }));
-const EMPLOYS = strict({ entity: { org: {}, person: {} }, edge: { employs: { endpoints: { from: ['org'], to: ['person'] }, functional: true } } });
+const EMPLOYS = strict({ entity: { org: {}, person: {} }, edge: { employs: { endpoints: { from: ['org'], to: ['person'] }, functional: true, inverseFunctional: true } } });
 const edge = (resolved) => validation.validateEdge(EMPLOYS, recordViewOf('edge', { from: 'f', to: 't', label: 'employs', properties: {} }), resolved);
 const withRule = (rules, spaceRules) => strict({ entity: { person: { propertySchemas: PERSON.propertySchemas, ...(rules ? { rules } : {}) } } }, spaceRules ? { rules: spaceRules } : {});
 const ruled = (meta, properties) => validation.validateEntity(meta, recordViewOf('entity', { name: 'Ann', type: 'person', properties: { id: 'x', ...properties } }));
@@ -105,6 +105,10 @@ const CASES = [
   { name: 'a second edge under a functional label', rows: () => edge({ otherEdgesFromSubject: 2 }),
     want: { field: 'functional', code: 'functional', params: { label: 'employs', count: 2 },
       reason: "'employs' is declared functional: one subject may have at most one. 2 other edge(s) with this label already start here" } },
+  // Q-773: the object's count, the mirror of the row above.
+  { name: 'a second edge into one object under an inverse-functional label', rows: () => edge({ otherEdgesToObject: 1 }),
+    want: { field: 'inverseFunctional', code: 'inverse_functional', params: { label: 'employs', count: 1 },
+      reason: "'employs' is declared inverseFunctional: one object may have at most one. 1 other edge(s) with this label already end here" } },
   { name: 'a required property left out', rows: () => entity({ properties: { id: '' } }),
     want: { field: 'properties.id', code: 'required', params: { missingProperty: 'id' }, reason: "required property 'id' is missing or empty" } },
   { name: 'a property key the type does not declare', rows: () => entity({ properties: { zzz: 1 } }),

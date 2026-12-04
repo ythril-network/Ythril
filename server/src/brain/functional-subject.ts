@@ -29,7 +29,6 @@
  */
 import { idPart } from '../util/derived-id.js';
 import { edgeIdFor } from './edge-id.js';
-import { FUNCTIONAL_GUARD } from '../sync/local-only-fields.js';
 
 /** An edge as this question reads it: the subject and the identity. The kinds are absent for an entity end. */
 export interface SubjectEdge { from: string; label: string; to: string; fromKind?: string | undefined; toKind?: string | undefined }
@@ -44,25 +43,6 @@ function assertStrings(what: string, ...parts: unknown[]): void {
 export function functionalSubjectKey(from: string, label: string): string {
   assertStrings('functionalSubjectKey', from, label);
   return `${idPart(from)}${idPart(label)}`;
-}
-
-/** What {@link guardNamesItsEdge} reads of a stored edge: its subject and its marker, each as stored (so possibly not strings). */
-export interface GuardedEdge { from?: unknown; label?: unknown; [FUNCTIONAL_GUARD]?: unknown }
-
-/**
- * Does the write guard an edge holds name the `(from, label)` it sits under? THE one answer to "is this marker a phantom".
- *
- * A marker is a pure function of its edge (`functionalSubjectKey(from, label)`); a marker that is not that function of the edge
- * carrying it holds a subject's unique slot for an edge that is not there. The heal (`heal-stale-marker.ts`), the index build's
- * thinning (`edge-guard-index.ts`) and the stored-edge dry run (`validate-stored-edges.ts`) each asked it, each spelling the
- * comparison — and each had to remember that a stored edge's `from` or `label` need not be a string, which makes the key's
- * own throw the wrong answer on a failure path. Here a marker or a subject that is not a string names nothing: `false`, never
- * a throw. An edge with NO marker is not asked about here — the callers decide what that means for them.
- */
-export function guardNamesItsEdge(edge: GuardedEdge): boolean {
-  const guard = edge[FUNCTIONAL_GUARD];
-  return typeof guard === 'string' && typeof edge.from === 'string' && typeof edge.label === 'string'
-    && functionalSubjectKey(edge.from, edge.label) === guard;
 }
 
 /** The identity of an edge among the edges at ONE subject — the same identity the store's unique index holds. */
@@ -106,4 +86,72 @@ export class SubjectEdges {
 /** How many of `stored` — any edges, at any subject — are at `edge`'s subject and are not `edge`. */
 export function otherEdgesAtSubject(stored: Iterable<SubjectEdge>, edge: SubjectEdge): number {
   return new SubjectEdges(stored).others(edge);
+}
+
+/** `e` read from its other end: ends and end kinds swapped. The object of `e` is the subject of its mirror. */
+export function mirroredEdge(e: SubjectEdge): SubjectEdge {
+  return { from: e.to, to: e.from, label: e.label, fromKind: e.toKind, toKind: e.fromKind };
+}
+
+/** The key of the object `(to, label)` an inverse-functional label counts at, and `_inverseFunctionalGuard` holds: the subject key of the mirror. */
+export const inverseFunctionalObjectKey = (to: string, label: string): string => functionalSubjectKey(to, label);
+
+/**
+ * The edges held, counted at their OBJECT (Q-773): a {@link SubjectEdges} of the edges mirrored, so "another edge into this object" is the
+ * one counting rule read from the other end, never a second rule. An edge is not its own duplicate here either.
+ */
+export class ObjectEdges {
+  private readonly mirrored = new SubjectEdges();
+
+  constructor(edges: Iterable<SubjectEdge> = []) {
+    for (const e of edges) this.add(e);
+  }
+
+  add(e: SubjectEdge): void {
+    this.mirrored.add(mirroredEdge(e));
+  }
+
+  /** How many of the edges held at `edge`'s object differ from it in identity; `alsoHeld` counted as held, as {@link SubjectEdges.others}. */
+  others(edge: SubjectEdge, alsoHeld: Iterable<SubjectEdge> = []): number {
+    return this.mirrored.others(mirroredEdge(edge), [...alsoHeld].map(mirroredEdge));
+  }
+}
+
+/** The two counts a site can take of the edges held: at an edge's subject and at its object, each excluding the edge itself. */
+export interface EndCounts {
+  atSubject(edge: SubjectEdge): number;
+  atObject(edge: SubjectEdge): number;
+}
+
+/** The counts of a page of edges held whole (the dry run, the merge): one {@link SubjectEdges} and one {@link ObjectEdges} over them. */
+export function endCountsOf(edges: Iterable<SubjectEdge>): EndCounts {
+  const all = [...edges];
+  const subjects = new SubjectEdges(all);
+  const objects = new ObjectEdges(all);
+  return { atSubject: (e) => subjects.others(e), atObject: (e) => objects.others(e) };
+}
+
+/** Which counts a label's rules read: `functional` (at the subject; at BOTH ends when `symmetric`) and `inverseFunctional` (at the object). */
+export interface CardinalityRules { functional: boolean; inverseFunctional: boolean; symmetric: boolean }
+
+/**
+ * The counts `validateEdge` judges `functional` and `inverseFunctional` from, for `edge` under `rules`: THE one place a counting site builds
+ * them, so none hands the subject's count and drops the object's (`every-edge-validation-is-handed-its-ends-or-says-why` holds the sites to it).
+ *
+ * A symmetric functional label holds one edge per END (B-773-4): its count is every other edge at either end, read in both directions (`Ann
+ * marriedTo Bob` after `Bob marriedTo Mia` meets Mia's edge at Bob). The reverse of `edge` is the same relationship, so it is excluded where
+ * each count excludes `edge` itself. A count a rule does not read is not taken: `counts` may hold nothing for it.
+ */
+export function edgeCardinalityOf(
+  counts: EndCounts, edge: SubjectEdge, rules: CardinalityRules,
+): { otherEdgesFromSubject?: number; otherEdgesToObject?: number } {
+  const out: { otherEdgesFromSubject?: number; otherEdgesToObject?: number } = {};
+  if (rules.functional) {
+    const back = mirroredEdge(edge);
+    out.otherEdgesFromSubject = rules.symmetric
+      ? counts.atSubject(edge) + counts.atObject(back) + counts.atObject(edge) + counts.atSubject(back)
+      : counts.atSubject(edge);
+  }
+  if (rules.inverseFunctional) out.otherEdgesToObject = counts.atObject(edge);
+  return out;
 }

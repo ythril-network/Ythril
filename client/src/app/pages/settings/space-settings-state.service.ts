@@ -86,6 +86,8 @@ export interface TypeSchemaState {
    */
   endpoints?:  { from?: string[]; to?: string[] };
   functional?: boolean;
+  /** Q-773: one edge per object, carried rather than edited (no control yet: C3), for the reason the two fields above are carried. */
+  inverseFunctional?: boolean;
   /** Q-748: the type's RDF address, carried rather than edited (no control yet), for the reason the two fields above are carried. */
   iri?: string;
   /** Q-765: an edge label's inverse name, symmetry and transitivity, carried rather than edited (no control yet), for the same reason. */
@@ -215,6 +217,7 @@ export function typeStateFromSchema(raw: unknown): TypeSchemaState {
     // An edge label's ends and cardinality: no control carries them in every host, and a save rebuilds the object.
     endpoints: endpoints ? { ...(from ? { from: [...from] } : {}), ...(to ? { to: [...to] } : {}) } : undefined,
     functional: typeof raw['functional'] === 'boolean' ? raw['functional'] : undefined,
+    inverseFunctional: typeof raw['inverseFunctional'] === 'boolean' ? raw['inverseFunctional'] : undefined,
     iri: typeof raw['iri'] === 'string' ? raw['iri'] : undefined,
     inverseOf: typeof raw['inverseOf'] === 'string' ? raw['inverseOf'] : undefined,
     symmetric: typeof raw['symmetric'] === 'boolean' ? raw['symmetric'] : undefined,
@@ -272,7 +275,7 @@ export function typeSchemaFromState(
 ): TypeSchema {
   // `iri` (Q-748) is typed here and not in `api.types.ts`, whose size is frozen; the wire carries it like every other field.
   const ts: TypeSchema & {
-    iri?: string; inverseOf?: string; symmetric?: boolean; transitive?: boolean; subTypeOf?: string[]; equivalentTo?: string[]; disjointWith?: string[];
+    iri?: string; inverseOf?: string; symmetric?: boolean; transitive?: boolean; inverseFunctional?: boolean; subTypeOf?: string[]; equivalentTo?: string[]; disjointWith?: string[];
   } = {};
   // Trimmed and omitted when empty, like every other optional here: an empty string would store a
   // description that says nothing and read as one somebody wrote.
@@ -321,6 +324,8 @@ export function typeSchemaFromState(
     // `false` is a STATEMENT here, unlike `suppressEmbeddings`: the field has no inherit tier, so an operator
     // who unticks it is saying this label is not functional rather than declining to say.
     if (state.functional !== undefined) ts.functional = state.functional;
+    // Q-773: the same for one edge per object, `false` a statement too.
+    if (state.inverseFunctional !== undefined) ts.inverseFunctional = state.inverseFunctional;
     // Q-765: carried as stated, `false` included; edge-only like the two above.
     if (state.inverseOf) ts.inverseOf = state.inverseOf;
     if (state.symmetric !== undefined) ts.symmetric = state.symmetric;

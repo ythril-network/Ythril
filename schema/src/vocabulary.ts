@@ -187,6 +187,11 @@ export interface TypeSchema {
    */
   functional?: boolean;
   /**
+   * Q-773: at most one edge with this label per OBJECT: one `(to, label)` may hold one `from` (`ownedBy`: a pet has one owner). Functional
+   * read from the other end, race-safe the same way. Not with `transitive` or `symmetric` (`schema-closure.ts`). Edge-only.
+   */
+  inverseFunctional?: boolean;
+  /**
    * Q-765: the name this label reads as from its other end (`owns` declares `inverseOf: 'ownedBy'`). One stored edge per relationship:
    * an edge asked for under the inverse name is the stored edge read backwards. The name may not be a label of the schema, a label the
    * server writes, or a name another label claims (`schema-closure.ts` decides these). Edge-only.

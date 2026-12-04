@@ -289,6 +289,8 @@ export const TypeSchemaZ = z.preprocess(takeBackLibraryDefinition, z.union([
      * every other rule here, rather than inventing a second control.
      */
     functional: z.boolean().optional(),
+    /* Q-773: one edge per object, the inverse of `functional`. Edge-only (COLLECTION_SCOPED_FIELDS). */
+    inverseFunctional: z.boolean().optional(),
     /*
      * Q-765: an edge label's inverse name, symmetry and transitivity. Edge-only (COLLECTION_SCOPED_FIELDS); what contradicts within one type
      * is refused in TypeSchemasZ, across labels at the save doors (`typeSchemasRefusal`), never here: a stored meta is parsed by this body.
@@ -365,6 +367,11 @@ const COLLECTION_SCOPED_FIELDS: ReadonlyArray<{
     only: 'edge',
     why: 'it limits how many edges with this label one subject may have, and only an edge has a subject and an '
       + 'object',
+  },
+  {
+    path: 'inverseFunctional',
+    only: 'edge',
+    why: 'it limits how many edges with this label one object may have, and only an edge has an object',
   },
   {
     path: 'inverseOf',

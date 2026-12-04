@@ -28,7 +28,7 @@ import { edgeIdFor } from '../edge-id.js';
 import { tripletClause } from '../edge-lookup.js';
 import { CHOSEN_VERSION_ROWS } from '../chosen-versions.js';
 import { refuseForkEdit } from '../forks.js';
-import { SubjectEdges, functionalSubjectKey } from '../functional-subject.js';
+import { SubjectEdges, functionalSubjectKey, inverseFunctionalObjectKey, mirroredEdge, type EndCounts, type SubjectEdge } from '../functional-subject.js';
 import { inChunks } from '../../util/chunks.js';
 import { RequestRefusal } from '../../util/errors.js';
 import { missingRefs } from '../entity-refs.js';
@@ -59,6 +59,8 @@ export interface ReadWant {
   triplets?: readonly Triplet[];
   /** Subjects whose edges under a functional label are counted. */
   functional?: ReadonlyArray<{ from: string; label: string; /** The label's inverse name: rows stored under it before the declaration count at their declared subject (A1). */ alsoUnder?: string }>;
+  /** Q-773: objects whose edges under an inverse-functional label are counted (and, for a symmetric functional label, each end's incoming edges). */
+  inverseFunctional?: ReadonlyArray<{ to: string; label: string; /** The label's inverse name: a row stored under it counts at its declared object. */ alsoUnder?: string }>;
   /** Entity names whose existing copies the insert warning counts. */
   nameTypes?: ReadonlyArray<{ name: string; type: string }>;
   /**
@@ -95,6 +97,7 @@ export function mergeWants(wants: readonly ReadWant[]): ReadWant {
   const exist: NonNullable<ReadWant['exist']> = {};
   const triplets: NonNullable<ReadWant['triplets']>[number][] = [];
   const functional: NonNullable<ReadWant['functional']>[number][] = [];
+  const inverseFunctional: NonNullable<ReadWant['inverseFunctional']>[number][] = [];
   const nameTypes: NonNullable<ReadWant['nameTypes']>[number][] = [];
   const links: NonNullable<ReadWant['links']>[number][] = [];
   for (const w of wants) {
@@ -106,14 +109,29 @@ export function mergeWants(wants: readonly ReadWant[]): ReadWant {
     }
     triplets.push(...(w.triplets ?? []));
     functional.push(...(w.functional ?? []));
+    inverseFunctional.push(...(w.inverseFunctional ?? []));
     nameTypes.push(...(w.nameTypes ?? []));
     links.push(...(w.links ?? []));
   }
-  return { records, exist, triplets, functional, nameTypes, ...(links.length > 0 ? { links } : {}) };
+  return { records, exist, triplets, functional, ...(inverseFunctional.length > 0 ? { inverseFunctional } : {}), nameTypes, ...(links.length > 0 ? { links } : {}) };
 }
 
 /** What a read of a stored record does with a fork row: refuse it (a write's read), or answer it as unresolved (a look). */
 export type ForkRows = 'refuse' | 'unresolved';
+
+/**
+ * The other edges `held` keeps at `edge`'s subject, `sameBody` counted as held: minus the edges this batch deletes there (`deleted`, by subject key:
+ * `noteDeleted` holds each, so the subtraction is exact), unless the same identity is written again in this body. The one arithmetic of the
+ * subject's count and of the object's (asked with every edge mirrored).
+ */
+function countHeld(held: SubjectEdges, deletedBy: ReadonlyMap<string, Set<string>>, edge: SubjectEdge, sameBody: readonly SubjectEdge[]): number {
+  const others = held.others(edge, sameBody);
+  const deleted = deletedBy.get(functionalSubjectKey(edge.from, edge.label));
+  if (!deleted) return others;
+  const own = edgeIdFor(edge.from, edge.to, edge.label, edge.fromKind, edge.toKind);
+  const again = new Set(sameBody.map(e => edgeIdFor(e.from, e.to, e.label, e.fromKind, e.toKind)));
+  return others - [...deleted].filter(identity => identity !== own && !again.has(identity)).length;
+}
 
 export class ReadSet {
   private readonly records = new Map<ReadKind, Map<string, StoredRecord | null>>();
@@ -126,6 +144,10 @@ export class ReadSet {
   private readonly loadedSubjects = new Set<string>();
   /** Per functional subject: the identities (`tripletKey`) of the held edges this batch deletes (`noteDeleted`). */
   private readonly deletedEdges = new Map<string, Set<string>>();
+  /** Q-773: the same three, at the OBJECT: the held edges mirrored (`mirroredEdge`), so the object's count is the subject rule read backwards. */
+  private readonly objectEdges = new SubjectEdges();
+  private readonly loadedObjects = new Set<string>();
+  private readonly deletedAtObject = new Map<string, Set<string>>();
   /** The declared label of each inverse name a loaded functional subject named (`alsoUnder`): what a row stored under that name is turned into (`declaredForm`). */
   private readonly declaredOfInverse = new Map<string, string>();
   /** The held edges this batch deletes, by identity (`tripletKey`), as they were stored: `deletedTriplet`. Emptied when the identity is written again. */
@@ -201,6 +223,26 @@ export class ReadSet {
         this.subjectEdges.add(declared);
         // A delete planned before this subject was loaded (`noteDeleted` could not yet tell the row was stored under the inverse name): it frees the declared subject.
         if (declared !== e && this.deletedDocs.has(tripletKey(e))) this.holdDeleted(declared);
+      }
+    }
+
+    // Q-773: the object's edges, the same chunked `$or` mirrored: `(to, label)`, and a row stored under the inverse name by its `from` (`Fluffy
+    // ownedBy Bob` is one of Fluffy's `owns`). Served by `{ to: 1 }` and `{ from: 1 }`; asked only for a label that reads inverse-functional.
+    const objectsWanted = (want.inverseFunctional ?? []).filter(o => !this.loadedObjects.has(inverseFunctionalObjectKey(o.to, o.label))
+      && !this.mintedIds.has(o.to));
+    for (const chunk of inChunks(objectsWanted, CHUNK)) {
+      const found = await edges().find(asFilter<EdgeDoc>({
+        $or: chunk.flatMap(o => [{ to: o.to, label: o.label }, ...(o.alsoUnder !== undefined ? [{ from: o.to, label: o.alsoUnder }] : [])]),
+        ...CHOSEN_VERSION_ROWS,
+      } as never), { projection: { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 } }).toArray() as EdgeDoc[];
+      for (const o of chunk) {
+        this.loadedObjects.add(inverseFunctionalObjectKey(o.to, o.label));
+        if (o.alsoUnder !== undefined) this.declaredOfInverse.set(o.alsoUnder, o.label);
+      }
+      for (const e of found) {
+        const declared = this.declaredForm(e);
+        this.objectEdges.add(mirroredEdge(declared));
+        if (declared !== e && this.deletedDocs.has(tripletKey(e))) this.holdDeletedAtObject(declared);
       }
     }
 
@@ -405,14 +447,23 @@ export class ReadSet {
      * first. Counted by the same identity and the same arithmetic as a stored one, so an edge both stored and
      * repeated in the body is one edge, and the edge being asked about is still not its own duplicate.
      */
-    const others = this.subjectEdges.others(edge, sameBody);
-    // An edge this batch deletes is held (`noteDeleted` holds it, so the subtraction is exact) and is not another edge at its subject —
-    // unless the same identity is written again in this body.
-    const deleted = this.deletedEdges.get(functionalSubjectKey(edge.from, edge.label));
-    if (!deleted) return others;
-    const own = edgeIdFor(edge.from, edge.to, edge.label, edge.fromKind, edge.toKind);
-    const again = new Set(sameBody.map(e => edgeIdFor(e.from, e.to, e.label, e.fromKind, e.toKind)));
-    return others - [...deleted].filter(identity => identity !== own && !again.has(identity)).length;
+    return countHeld(this.subjectEdges, this.deletedEdges, edge, sameBody);
+  }
+
+  /**
+   * Q-773: how many OTHER edges carry `edge.label` into `edge.to`, by the same rule read from the other end: the held edges mirrored, this
+   * batch's own counted once by identity, an edge this batch deletes not counted. Throws when the object was never loaded (and not minted).
+   */
+  otherEdgesToObject(edge: Triplet, sameBody: readonly Triplet[] = []): number {
+    if (!this.loadedObjects.has(inverseFunctionalObjectKey(edge.to, edge.label)) && !this.mintedIds.has(edge.to)) {
+      throw new Error(`read set: inverse-functional object -${edge.label}-> ${edge.to} was never loaded`);
+    }
+    return countHeld(this.objectEdges, this.deletedAtObject, mirroredEdge(edge), sameBody.map(mirroredEdge));
+  }
+
+  /** The two counts `edgeCardinalityOf` asks, over what this read set holds and `sameBody`. */
+  endCounts(sameBody: readonly Triplet[] = []): EndCounts {
+    return { atSubject: (e) => this.otherEdgesFromSubject(e as Triplet, sameBody), atObject: (e) => this.otherEdgesToObject(e as Triplet, sameBody) };
   }
 
   /**
@@ -437,6 +488,8 @@ export class ReadSet {
       const declared = this.declaredForm(e);
       this.subjectEdges.add(declared);
       this.holdDeleted(declared);
+      this.objectEdges.add(mirroredEdge(declared));
+      this.holdDeletedAtObject(declared);
     }
     if (kind === 'entity') {
       const k = nameTypeKey(String(doc['name']), String(doc['type']));
@@ -465,11 +518,14 @@ export class ReadSet {
       const e = doc as unknown as EdgeDoc;
       // Written again after a delete of the same identity: it is at its subject once more.
       this.deletedEdges.get(functionalSubjectKey(e.from, e.label))?.delete(tripletKey(e));
+      this.deletedAtObject.get(inverseFunctionalObjectKey(e.to, e.label))?.delete(tripletKey(mirroredEdge(e) as Triplet));
       this.deletedDocs.delete(tripletKey(e));
       this.triplets.set(tripletKey(e), e);
       // A subject this batch minted was never read (it has no stored edges), so its count starts here; one that was
       // read counts what this batch plans from then on. A subject nobody asked about is held too, and read by nobody.
+      // The same at its object (Q-773).
       this.subjectEdges.add(e);
+      this.objectEdges.add(mirroredEdge(e));
     }
     if (kind === 'entity' && inserted) {
       const k = nameTypeKey(String(doc['name']), String(doc['type']));
@@ -483,6 +539,14 @@ export class ReadSet {
     let deleted = this.deletedEdges.get(key);
     if (!deleted) { deleted = new Set(); this.deletedEdges.set(key, deleted); }
     deleted.add(tripletKey(declared));
+  }
+
+  /** The same at `declared`'s object: its mirror's identity, under the object's key. */
+  private holdDeletedAtObject(declared: EdgeDoc): void {
+    const key = inverseFunctionalObjectKey(declared.to, declared.label);
+    let deleted = this.deletedAtObject.get(key);
+    if (!deleted) { deleted = new Set(); this.deletedAtObject.set(key, deleted); }
+    deleted.add(tripletKey(mirroredEdge(declared) as Triplet));
   }
 
   /**

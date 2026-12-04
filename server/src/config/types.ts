@@ -1408,6 +1408,11 @@ export interface EdgeDoc extends StampSkewable, SchemaStamped, ForkMarked {
    * of one relationship, carried only while `from`, `to`, the kinds and `label` are unchanged. Local, as `_functionalGuard` is.
    */
   _symmetricGuard?: string;
+  /**
+   * The write guard of an inverse-functional label (Q-773, `INVERSE_FUNCTIONAL_GUARD`): `functionalSubjectKey(to, label)`, the object's key,
+   * carried only while `to` and `label` are unchanged. Local, as `_functionalGuard` is.
+   */
+  _inverseFunctionalGuard?: string;
 }
 
 /**

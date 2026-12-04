@@ -96,9 +96,10 @@ import { log, logSafe, peerList, peerText } from '../util/log.js';
 import { BRAIN_COLLECTIONS } from '../config/types.js';
 import type { BrainCollection, BrainEmbedRecordType, SpaceMeta } from '../config/types.js';
 import {
-  RESTORED_LOCAL_FIELDS, RESTORED_DATE_FIELDS, RESTORED_INSTANCE_FIELDS, NOT_CARRIED_BY_BACKUP, WRITE_GUARD_FIELDS, SYMMETRIC_GUARD, WRITTEN_HERE, carriedFields, stampOfArrival,
+  RESTORED_LOCAL_FIELDS, RESTORED_DATE_FIELDS, RESTORED_INSTANCE_FIELDS, NOT_CARRIED_BY_BACKUP, WRITE_GUARD_FIELDS, WRITTEN_HERE, carriedFields, stampOfArrival,
   backupRow, isDerivedFileRow, CONVERTED, type RestoreOrigin,
 } from './local-only-fields.js';
+import { WRITE_GUARDS, type WriteGuard } from '../brain/guard-names-its-edge.js';
 import { convertedOf, kindOfCollection } from '../brain/converted-values.js';
 import { eraResolverUnder } from '../spaces/era-under-meta.js';
 import { retentionStampOf } from '../brain/retention-stamp.js';
@@ -376,20 +377,25 @@ function receiverStamps(doc: Doc, recordType: BrainEmbedRecordType, space: Reten
 }
 
 /**
- * What the replace carries of a write-guard field (`Q-439`): the stored value, but only while the arriving document's `from`
- * and `label` are the stored ones. A guard is a function of `(from, label)`, so a peer's edit that moves the edge to another
- * subject must not leave the old marker on it — a phantom holding the old subject's slot for ever. Decided in the same write,
- * on the stored row, because a read before it could be stale. A document with no `from` and `label` (every family but edges)
- * has no guard to carry.
+ * What the replace carries of a write-guard field (`Q-439`): the stored value, but only while the arriving document's fields the guard is a
+ * function of (its row of `WRITE_GUARDS`: `(from, label)`, the pair with its kinds, `(to, label)`) are the stored ones. A peer's edit that moves
+ * the edge must not leave the old marker on it — a phantom holding the old slot for ever. Decided in the same write, on the stored row,
+ * because a read before it could be stale. A document without those fields (every family but edges) has no guard to carry.
  */
 function guardCarry(doc: Doc, field: string): unknown {
-  if (typeof doc['from'] !== 'string' || typeof doc['label'] !== 'string') return '$$REMOVE';
-  const same: unknown[] = [{ $eq: ['$from', { $literal: doc['from'] }] }, { $eq: ['$label', { $literal: doc['label'] }] }];
-  // The symmetric guard names the pair, so it also needs `to` and both end kinds unchanged (an absent kind is null on both sides).
-  if (field === SYMMETRIC_GUARD) {
-    if (typeof doc['to'] !== 'string') return '$$REMOVE';
-    same.push({ $eq: ['$to', { $literal: doc['to'] }] });
-    for (const side of ['fromKind', 'toKind']) same.push({ $eq: [{ $ifNull: [`$${side}`, null] }, { $literal: doc[side] ?? null }] });
+  // What the guard is a function of, from its row of the one table (Q-773): `(from, label)`, the pair with its kinds, or `(to, label)`. A field
+  // the table does not hold is carried by nobody.
+  const subject = (WRITE_GUARDS as Readonly<Record<string, WriteGuard | undefined>>)[field]?.subjectFields;
+  if (!subject) return '$$REMOVE';
+  const same: unknown[] = [];
+  for (const f of subject) {
+    if (f === 'fromKind' || f === 'toKind') {
+      // An absent kind is null on both sides.
+      same.push({ $eq: [{ $ifNull: [`$${f}`, null] }, { $literal: doc[f] ?? null }] });
+    } else {
+      if (typeof doc[f] !== 'string') return '$$REMOVE';
+      same.push({ $eq: [`$${f}`, { $literal: doc[f] }] });
+    }
   }
   return { $cond: [{ $and: same }, `$${field}`, '$$REMOVE'] };
 }

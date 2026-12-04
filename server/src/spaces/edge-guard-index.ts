@@ -40,8 +40,7 @@ import { spaceCollection } from '../db/space-collection.js';
 import { isDuplicateKeyOnly } from '../db/write-errors.js';
 import { declareStep } from '../util/housekeeping-signals.js';
 import { reportSpaceFailure } from '../util/space-failure.js';
-import { guardFieldNamesItsEdge, type GuardField, type GuardedRow } from '../brain/guard-names-its-edge.js';
-import { FUNCTIONAL_GUARD, SYMMETRIC_GUARD } from '../sync/local-only-fields.js';
+import { guardFieldNamesItsEdge, GUARD_FIELDS, type GuardField, type GuardedRow } from '../brain/guard-names-its-edge.js';
 import { clearStaleWriteGuard } from '../brain/write-plan/commit.js';
 import type { EdgeDoc } from '../config/types.js';
 
@@ -60,15 +59,14 @@ interface EdgeIndexDeclaration {
 }
 
 /**
- * The write guard's index. `$type: 'string'` and not `$exists: true`: `$exists` indexes a stored `null`, and every edge whose
- * marker was cleared to `null` would then collide with the next.
+ * The write guards' indexes: one per row of the guard table (`GUARD_FIELDS`, `brain/guard-names-its-edge.ts`), DERIVED, so a guard added there
+ * is indexed here with no hand row (Q-773: the inverse-functional guard is the third). `$type: 'string'` and not `$exists: true`: `$exists`
+ * indexes a stored `null`, and every edge whose marker was cleared to `null` would then collide with the next. Each is thinned by its own
+ * field: two inserts that raced before the index existed hold one value each, and no build could ever pass them.
  */
-export const EDGE_GUARD_INDEXES: readonly EdgeIndexDeclaration[] = [
-  { field: FUNCTIONAL_GUARD, keys: { _functionalGuard: 1 }, options: { unique: true, partialFilterExpression: { _functionalGuard: { $type: 'string' } } } },
-  // The symmetric pair (pre-ship R1): the two directions of one symmetric relationship share one value, so a second concurrent insert is refused.
-  // Thinned like the functional one: two inserts that raced before the index existed hold one value each, and no build could ever pass them.
-  { field: SYMMETRIC_GUARD, keys: { _symmetricGuard: 1 }, options: { unique: true, partialFilterExpression: { _symmetricGuard: { $type: 'string' } } } },
-];
+export const EDGE_GUARD_INDEXES: readonly EdgeIndexDeclaration[] = GUARD_FIELDS.map((field): EdgeIndexDeclaration => ({
+  field, keys: { [field]: 1 }, options: { unique: true, partialFilterExpression: { [field]: { $type: 'string' } } },
+}));
 
 /**
  * Clear the markers of one guard `field` a unique index could not be built over, and say how many were cleared.

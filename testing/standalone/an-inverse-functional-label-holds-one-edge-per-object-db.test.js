@@ -162,8 +162,16 @@ describe('strict: a second edge into one object is refused', { skip }, () => {
     const reads = parkReadsAfterAnswer(door.mongo);
     let first, second;
     try {
-      // The object's count read: the `$or` the read set asks for `(to, label)`.
-      const park = reads.arm(`${STRICT}_edges`, (f) => Array.isArray(f.$or) && f.$or.some(c => c.to === FLUFFY && c.label === 'owns'));
+      // The object's count read: the `$or` the read set asks for `(to, label)`. A door reads it more than once (a check before the write, the
+      // plan the commit trusts), so the LAST is parked: counted first on another object, the number never assumed.
+      const countRead = (to) => (f) => Array.isArray(f.$or) && f.$or.some(c => c.to === to && c.label === 'owns');
+      let reads_ = 0;
+      reads.arm(`${STRICT}_edges`, (f) => { if (countRead(REX)(f)) reads_++; return false; });
+      await upsertEdge(STRICT, BOB, REX, 'owns');
+      reads.arm('__nothing__', () => false);
+      assert.ok(reads_ >= 1, 'a write into an object read no count: nothing below races');
+      let seen = 0;
+      const park = reads.arm(`${STRICT}_edges`, (f) => countRead(FLUFFY)(f) && ++seen === reads_);
       await holdWhileOtherRuns(park, {
         first: () => upsertEdge(STRICT, BOB, FLUFFY, 'owns').then(() => { first = null; }, (e) => { first = e; }),
         second: () => upsertEdge(STRICT, MIA, FLUFFY, 'owns').then(() => { second = null; }, (e) => { second = e; }),
@@ -171,7 +179,7 @@ describe('strict: a second edge into one object is refused', { skip }, () => {
     } finally { reads.restore(); }
     assert.equal(second, null, `the writer that was not parked was refused: ${second?.message}`);
     assert.deepEqual(shapeOf(rowsOf(first)), ['inverse_functional:inverseFunctional'], `the parked writer: ${first?.message ?? 'stored'}`);
-    assert.deepEqual(await edgesIn(STRICT), ['Mia owns Fluffy']);
+    assert.deepEqual(await edgesIn(STRICT), ['Bob owns Rex', 'Mia owns Fluffy']);
     assert.equal(await lost() - before, 1, 'the lost race was not counted');
   });
 
