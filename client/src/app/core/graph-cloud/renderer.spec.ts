@@ -161,7 +161,7 @@ describe('the cloud renderer', () => {
     const base = colours(), baseSizes = sizes();
     r.setEmphasis(3, 5);
     const lit = colours(), litSizes = sizes();
-    const accent = (i: number): number[] => lit.slice(i * 3, i * 3 + 3);
+    const accent = (i: number): number[] => [0, 1, 2].map((channel) => lit[i * 3 + channel]);
     expect(accent(3)).toEqual(accent(5));
     expect(accent(3)).not.toEqual(base.slice(9, 12));
     expect(litSizes[3]).toBeGreaterThan(baseSizes[3]);

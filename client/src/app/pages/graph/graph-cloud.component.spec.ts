@@ -715,7 +715,7 @@ describe('framing and the way back (Q-1075, mockup C)', () => {
   it('the picked dot, and the hovered one, are drawn in the accent colour', async () => {
     reducedMotion();
     const page = await loaded();
-    const colourOf = (i: number): number[] => Array.from(page.rec.attribute(page.gl.POINTS, POINT_ATTRIBUTES.colour)).slice(i * 3, i * 3 + 3);
+    const colourOf = (i: number): number[] => [0, 1, 2].map((channel) => page.rec.attribute(page.gl.POINTS, POINT_ATTRIBUTES.colour)[i * 3 + channel]);
     const accent = (ACCENT_COLOUR.match(/[0-9a-f]{2}/gi) ?? []).map((pair) => parseInt(pair, 16) / 255);
     const isAccent = (i: number): void => colourOf(i).forEach((channel, c) => expect(channel).toBeCloseTo(accent[c], 5));
     expect(colourOf(IDS.indexOf('a'))).not.toEqual(accent.map((c) => Math.fround(c)));
