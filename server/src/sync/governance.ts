@@ -26,7 +26,7 @@ import { sendNotice } from '../networks/notify-members.js';
 import { MEMBER_REMOVED_TIMEOUT_MS } from './peer-timeouts.js';
 import { actsLocallyOn } from '../networks/network-role.js';
 import { pubsubDecider, roundKindNeverOpenedOn } from '../networks/round-decider.js';
-import { parseMetaRound, type MetaRoundParse, type MetaRoundProposal } from './meta-round-merge.js';
+import { parseMetaRound, layerUnreadAfter, type MetaRoundParse, type MetaRoundProposal } from './meta-round-merge.js';
 import type { NetworkConfig, SpaceMeta, VoteRound } from '../config/types.js';
 import type { ParsedSpaceMeta } from '../spaces/body-schemas.js';
 import type { RdfBaseConflict } from '@ythril-network/schema';
@@ -317,7 +317,9 @@ export function planPassedMetaChange(net: NetworkConfig, round: VoteRound): Meta
     unknownFields: [...(ok(own)?.unknownFields ?? []), ...(ok(layer)?.unknownFields ?? [])],
     // Q-765: the declarations the round carried that contradict, left out of each store it writes (the field, not the round) and named.
     contradictory: [...new Set([...(ok(own)?.contradictory ?? []), ...(ok(layer)?.contradictory ?? [])])],
-    ...(ok(layer) ? { layerContradictory: ok(layer)!.contradictory } : {}),
+    // What the stored layer will name as unread (fix round 3, H1): what an earlier pull left unread stays (a store of the layer replaces the whole list), beside
+    // the round's own unknown keys and contradictions on that layer.
+    ...(ok(layer) ? { layerUnread: layerUnreadAfter(net.schemaLayerUnread?.[localSpace], ok(layer)!) } : {}),
     // Q-748 (review finding 2): another RDF base the round carries, kept out of every store by the settle, is recorded, never dropped.
     ...((ok(own) ?? ok(layer))?.rdfConflict ? { rdfConflict: (ok(own) ?? ok(layer))!.rdfConflict } : {}),
   };
@@ -325,7 +327,7 @@ export function planPassedMetaChange(net: NetworkConfig, round: VoteRound): Meta
 
 /** The plan {@link planPassedMetaChange} answers. */
 export type MetaRoundPlan =
-  | { ok: true; localSpace: string; ownEdit: boolean; own?: ParsedSpaceMeta; layer?: ParsedSpaceMeta; conflicts: string[]; unknownFields: string[]; contradictory: string[]; layerContradictory?: string[]; rdfConflict?: RdfBaseConflict }
+  | { ok: true; localSpace: string; ownEdit: boolean; own?: ParsedSpaceMeta; layer?: ParsedSpaceMeta; conflicts: string[]; unknownFields: string[]; contradictory: string[]; layerUnread?: string[]; rdfConflict?: RdfBaseConflict }
   | { ok: false; localSpace: string; reason: string };
 
 let applyHookForTest: ((round: VoteRound) => void) | null = null;
@@ -357,7 +359,7 @@ export const passedMetaChange = {
     const currentMeta = getConfig().spaces.find(s => s.id === plan.localSpace)?.meta;
     if (plan.own) applyDecidedOwnMetaEdit(plan.localSpace, () => plan.own!);
     // What the layer left out is kept beside it, as the meta pull keeps it (`space_schema_layers` shows it).
-    if (plan.layer) storeNetworkLayer(net.id, plan.localSpace, plan.layer, plan.layerContradictory ?? []);
+    if (plan.layer) storeNetworkLayer(net.id, plan.localSpace, plan.layer, plan.layerUnread);
     // The proposer offered another RDF base for the space: recorded beside the network under the proposer, as its served base would be.
     if (plan.rdfConflict) recordRdfConflict(net, plan.localSpace, plan.rdfConflict, round.subjectInstanceId);
     // `Q-746`: what this member does with its records, decided from the effective schema before the stores above were written and after.

@@ -26,7 +26,7 @@ import { takeBackLibraryDefinition, currentSchemaLibrary, type SchemaLibraryEntr
 import { SPACE_PURPOSE_MAX, SCHEMA_DESCRIPTION_MAX, PROPERTY_DESCRIPTION_MAX } from './limits.js';
 import { hasReDoSRisk, REDOS_REFUSAL } from './redos.js';
 import { isObjectInternalKey } from './object-internal-keys.js';
-import { labelDeclarationIssues, declarationPlace } from './schema-closure.js';
+import { labelDeclarationIssues, declarationPlace, type LabelDeclarationIssue } from './schema-closure.js';
 import { typeRelationIssues, withoutContradictoryRelations, RELATION_KINDS } from './type-closure.js';
 import { RDF_TYPE_RELATION_FIELDS } from './rdf-fixed-definitions.js';
 import { NAME_QUOTED, peerText, refusalOfParse, type ParseIssueLike, type ParseRefusal } from './text.js';
@@ -946,11 +946,17 @@ export type PeerMetaParse =
  * `edge:<label>.<field>`, Q-765) and the type relations a layer can judge (`withoutContradictoryRelations`, `<kind>:<Type>.<field>`, Q-770:
  * a missing or other-kind target and RDF off are kept, for the closure to ignore and name until what they lack arrives). The body's parse no
  * longer judges a contradiction (a save door refuses it, `typeSchemasRefusal`), so every reader of what ANOTHER member sent (a peer's meta, a
- * passed round, a stored layer's text) calls this before its parse and names what it dropped: the FIELD goes, the rest of its type and every
- * other type stays. Free of key order. `incoming` is not changed; a value that is not a meta is handed on for the parse.
+ * passed round) calls this before its parse and names what it dropped, and the reader of a stored schema version's text calls it to read the
+ * type at all: the FIELD goes, the rest of its type and every other type stays. A version's text reader (`versionMetaOf`) does NOT name them: its
+ * places stand for the records a version cannot judge (`reach`), and a dropped field stands for none, so it hands `dropped` on to nobody. Free of key order.
+ * `incoming` is not changed; a value that is not a meta is handed on for the parse.
+ *
+ * `held`, what the READER already holds (a round's receiver), settles a contradiction between a declaration it holds and one `incoming` introduces
+ * across labels (a label the held `inverseOf` names, an inverse name a held label claims): the held declaration stays and the introduced part is what
+ * goes, named: the label `edge:<name>`, or the claimant's `edge:<label>.inverseOf`. A contradiction inside one type is the type's own: its field goes.
  */
-export function withoutContradictoryDeclarations(incoming: unknown, reserved: ReadonlySet<string>): { meta: unknown; dropped: string[] } {
-  const labels = withoutContradictoryLabelDeclarations(incoming, reserved);
+export function withoutContradictoryDeclarations(incoming: unknown, reserved: ReadonlySet<string>, held?: unknown): { meta: unknown; dropped: string[] } {
+  const labels = withoutContradictoryLabelDeclarations(incoming, reserved, held);
   if (!isPlainObject(labels.meta) || !isPlainObject(labels.meta[PER_TYPE_META_FIELD])) return labels;
   const relations = withoutContradictoryRelations(labels.meta[PER_TYPE_META_FIELD] as Obj);
   if (relations.dropped.length === 0) return labels;
@@ -958,14 +964,17 @@ export function withoutContradictoryDeclarations(incoming: unknown, reserved: Re
 }
 
 /** The edge-label half of {@link withoutContradictoryDeclarations}. */
-function withoutContradictoryLabelDeclarations(incoming: unknown, reserved: ReadonlySet<string>): { meta: unknown; dropped: string[] } {
+function withoutContradictoryLabelDeclarations(incoming: unknown, reserved: ReadonlySet<string>, held?: unknown): { meta: unknown; dropped: string[] } {
   if (!isPlainObject(incoming)) return { meta: incoming, dropped: [] };
   const types = incoming[PER_TYPE_META_FIELD];
   const edges = isPlainObject(types) ? types['edge'] : undefined;
   if (!isPlainObject(edges)) return { meta: incoming, dropped: [] };
-  const issues = labelDeclarationIssues(edges, reserved);
-  if (issues.length === 0) return { meta: incoming, dropped: [] };
-  const out: Obj = { ...edges };
+  const first = labelDeclarationIssues(edges, reserved);
+  if (first.length === 0) return { meta: incoming, dropped: [] };
+  // Q-775 (fix round 3, Ha): across labels the held side stays, and what the incoming map introduced is what goes.
+  const settled = settledAgainstHeld(edges, first, held);
+  const issues = settled.edges === edges ? first : labelDeclarationIssues(settled.edges, reserved);
+  const out: Obj = { ...settled.edges };
   for (const issue of issues) {
     const def = out[issue.label];
     if (!isPlainObject(def)) continue;
@@ -973,8 +982,43 @@ function withoutContradictoryLabelDeclarations(incoming: unknown, reserved: Read
     for (const [k, v] of Object.entries(def)) if (k !== issue.field) setOwn(next, k, v);
     setOwn(out, issue.label, next);
   }
-  const dropped = [...new Set(issues.map(declarationPlace))];
+  const dropped = [...new Set([...settled.dropped, ...issues.map(declarationPlace)])];
   return { meta: { ...incoming, [PER_TYPE_META_FIELD]: { ...(types as Obj), edge: out } }, dropped };
+}
+
+/**
+ * `edges` with the part a contradiction ACROSS labels owes to what `held` already holds taken out, and the places taken out. A label that `held`
+ * holds unchanged and that `issues` flag is the receiver's own: when the label it names, or the claimant of its inverse name, is not held, THAT is
+ * what the incoming map introduced, and it goes (the label for a name that is already a label, the claimant's `inverseOf` for a claimed name). With
+ * both sides held, or nothing held, nothing is taken out here and the caller drops the flagged fields as it always did. `edges` itself when untouched.
+ */
+function settledAgainstHeld(edges: Obj, issues: readonly LabelDeclarationIssue[], held: unknown): { edges: Obj; dropped: string[] } {
+  const heldTypes = isPlainObject(held) ? held[PER_TYPE_META_FIELD] : undefined;
+  const heldEdges = isPlainObject(heldTypes) ? heldTypes['edge'] : undefined;
+  if (!isPlainObject(heldEdges)) return { edges, dropped: [] };
+  const stays = (label: string): boolean => Object.hasOwn(heldEdges, label) && Object.hasOwn(edges, label) && isDeepStrictEqual(heldEdges[label], edges[label]);
+  const leftOutLabels = new Set<string>();
+  const leftOutClaims = new Set<string>();
+  for (const issue of issues) {
+    if (issue.name === undefined || !stays(issue.label)) continue;
+    if (issue.reason === 'names-a-label' || issue.reason === 'functional-on-inverse-name') {
+      if (!stays(issue.name) && Object.hasOwn(edges, issue.name)) leftOutLabels.add(issue.name);
+    } else if (issue.reason === 'claimed-twice') {
+      for (const other of issues) {
+        if (other.reason === 'claimed-twice' && other.name === issue.name && other.label !== issue.label && !stays(other.label)) leftOutClaims.add(other.label);
+      }
+    }
+  }
+  if (leftOutLabels.size === 0 && leftOutClaims.size === 0) return { edges, dropped: [] };
+  const out: Obj = {};
+  for (const [label, def] of Object.entries(edges)) {
+    if (leftOutLabels.has(label)) continue;
+    if (!leftOutClaims.has(label) || !isPlainObject(def)) { setOwn(out, label, def); continue; }
+    const next: Obj = {};
+    for (const [k, v] of Object.entries(def)) if (k !== 'inverseOf') setOwn(next, k, v);
+    setOwn(out, label, next);
+  }
+  return { edges: out, dropped: [...[...leftOutLabels].map(l => `edge:${l}`), ...[...leftOutClaims].map(l => declarationPlace({ label: l, field: 'inverseOf' }))] };
 }
 
 /**

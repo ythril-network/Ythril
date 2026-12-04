@@ -59,7 +59,7 @@ import {
   TypeSchemasZ,
   typeSchemasRefusal,
   typeSchemasRefusalBody,
-  parseTypeSchema, withTypeSchemas,
+  parseTypeSchema, withTypeSchemas, parseSpaceMeta,
   DeleteSpaceBody, RenameSpaceBody, ReorderSpacesBody, PutSchemaBody,
 } from '../spaces/body-schemas.js';
 import { reservedEdgeNames } from '../spaces/reserved-edge-names.js';
@@ -412,6 +412,14 @@ spacesRouter.put('/:id/schema', globalRateLimit, requireSpaceAuthMfaScoped('id')
     return;
   }
 
+  // The meta this leaves is read BEFORE the declarations are judged (fix round 3, H2), as the PATCH planner reads it: a body malformed only beside what the
+  // space already holds (the rule count) is the parse's 400, which the docs promise first, never the declaration refusal's 422.
+  const leaves = parseSpaceMeta({ ...space.meta, typeSchemas: parsed.data.typeSchemas }, { against: space.meta ?? {} });
+  if (!leaves.ok) {
+    res.status(400).json({ error: leaves.message });
+    return;
+  }
+
   // Validate any $ref values against the instance schema library: an entry that does not exist, or one filed under ANOTHER kind
   // (`Q-215`), whose fields would never apply; and the edge-label declarations of the map it stores (Q-765). The package's one refusal.
   const refRefusal = typeSchemasRefusal(parsed.data.typeSchemas as z.infer<typeof TypeSchemasZ>,
@@ -610,6 +618,12 @@ spacesRouter.put('/:id/meta/typeSchemas/:knowledgeType/:typeName', globalRateLim
 
   // Room for the schema with this type in it (Q-981): one stored document and the storage quota.
   const withTheType = { ...existingMeta.typeSchemas, [kt]: { ...existingMeta.typeSchemas?.[kt], [typeName]: parsed.schema } };
+  // The meta this leaves is read BEFORE the declarations are judged (fix round 3, H2): the parse's 400 answers first, as on PATCH and on the whole-map PUT.
+  const leaves = parseSpaceMeta({ ...existingMeta, typeSchemas: withTheType }, { against: existingMeta });
+  if (!leaves.ok) {
+    res.status(400).json({ error: leaves.message });
+    return;
+  }
   // Validate the $ref against the instance schema library before writing (a one-type map: the refusal reads the kind the type is filed
   // under, for the wrong-kind half), and the edge-label declarations on the merged map, or a cross-label one is judged against nothing (Q-765).
   const refRefusal = typeSchemasRefusal({ [knowledgeType]: { [typeName]: parsed.schema } },

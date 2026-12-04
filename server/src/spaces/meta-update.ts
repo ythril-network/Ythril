@@ -739,6 +739,10 @@ export function planSpaceMetaUpdate(input: {
   };
   // An accepted offer takes `meta` out of the write (it lands alone) and may still move `enabled`: the switch is asked of it too, of the schema
   // the space runs, whatever path set the switch.
+  // The merged meta is read BEFORE the declarations are judged (fix round 3, H2): a body malformed only beside what the space already holds (the rule count)
+  // is the parse's 400, which the docs promise first, never the declaration refusal's 422.
+  const minted = parsed.data.meta !== undefined ? parseSpaceMeta(mergeSpaceMeta(base, parsed.data.meta, parsed.data.typeSchemasMode ?? 'merge'), { against: base }) : undefined;
+  if (minted && !minted.ok) return { ok: false, refusal: { status: 400, body: { error: minted.message } } };
   if (parsed.data.meta !== undefined || acceptRdf !== undefined) {
     const named: Partial<SpaceMeta> = parsed.data.meta ?? {};
     const mode = parsed.data.typeSchemasMode ?? 'merge';
@@ -752,9 +756,7 @@ export function planSpaceMetaUpdate(input: {
   }
   let mergedMeta: ParsedSpaceMeta | undefined;
   let renamesRecorded: RecordedRename[] = [];
-  if (parsed.data.meta !== undefined) {
-    const minted = parseSpaceMeta(mergeSpaceMeta(base, parsed.data.meta, parsed.data.typeSchemasMode ?? 'merge'), { against: base });
-    if (!minted.ok) return { ok: false, refusal: { status: 400, body: { error: minted.message } } };
+  if (parsed.data.meta !== undefined && minted?.ok) {
     // Q-1009: the write's renames kept in the schema it leads to (`renamedFrom`), and the history of each type and property the body names.
     const renamed = recordRenames({ base, incoming: parsed.data.meta as Partial<SpaceMeta>, merged: minted.meta, steps: parsed.data.convertRecords?.steps ?? [] });
     mergedMeta = renamed.meta;
