@@ -548,7 +548,7 @@ export class SpaceSettingsPopupComponent implements ConvertRunHost {
         // A switch-off the space still uses is an EXPECTED answer: it names each cause and how to clear it, and is shown as advice, not as an error.
         const targetsOf: RelationTargets = (kind, type, field) => this.state.schTypeSchemas[kind as KnowledgeType]?.[type]?.[field];
         const text = isRdfRefusal(err) ? rdfRefusalText(this.transloco, err, targetsOf) : view.text;
-        if (isSwitchOffRefusal(err)) this.state.settingsAdvice.set(text); else this.state.settingsError.set(text);
+        if (isSwitchOffRefusal(err)) { this.state.settingsAdvice.set(text); this.state.restoreRdfForm(); } else this.state.settingsError.set(text);
         // 412: somebody changed the schema first - offer to read the current one. Anything else that names a rule opens that rule.
         const ruleShown = view.reload ? false : this.state.showRuleRefusal(refusalIssues(err), text);
         if (view.reload) this.state.settingsConflict.set(true);
