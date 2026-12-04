@@ -68,7 +68,8 @@ async function makeSpace(id) {
 /** One bulk write that must land whole: every item written, none refused. */
 async function bulk(space, body) {
   const r = await post(INSTANCES.a, token, `/api/brain/spaces/${space}/bulk`, body);
-  assert.ok(r.status === 200 || r.status === 201, `bulk ${space}: ${r.status} ${JSON.stringify(r.body).slice(0, 500)}`);
+  // 207 is the bulk door's answer for a batch it took item by item; `errors` says whether any item was refused.
+  assert.ok([200, 201, 207].includes(r.status), `bulk ${space}: ${r.status} ${JSON.stringify(r.body).slice(0, 500)}`);
   assert.equal(r.body.errors?.length ?? 0, 0, `bulk ${space} refused items: ${JSON.stringify(r.body.errors).slice(0, 500)}`);
   return r.body;
 }
