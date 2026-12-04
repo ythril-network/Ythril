@@ -37,6 +37,14 @@
  * overlay has a view at 35: closed`; a snapshot, a view, their dictionaries and the overlay printed by `util.inspect` as one line under
  * 500 characters fails at `the snapshot prints as one line under 500 characters (15744)`.
  *
+ * S13c (a load that writes land under, design s13 §3e case 9): a load whose pages writes land between (new records, changed values, a
+ * deleted record, a new term) is accepted at the counter it read after its last page, offers no view below it, and its view there and at
+ * a later counter answers every read as a quiet load; on 5d355e083 it fails at `the load called its betweenPages hook after each page (0
+ * calls for 6 writes)` (no such option: the writes never land under the load). A window with a counter no apply named, a swap under the
+ * load and a counter that appeared are refused: on 5d355e083 at `Missing expected rejection (SnapshotMoved): a window with a gap is
+ * refused` (the same missing hook). A load of one predicate of 200 000 rows holds the event loop at most {@link LOOP_DELAY_BOUND_MS} ms
+ * at a time: on 5d355e083 at `the event loop was held at most 50 ms at a time during the load (73.6 ms)`.
+ *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/a-star-snapshot-answers-as-its-stored-index-db.test.js
  */
@@ -54,6 +62,14 @@ const NUMERIC = new Set(['integer', 'decimal', 'double', 'float', 'long', 'int',
   'nonPositiveInteger', 'negativeInteger', 'unsignedLong', 'unsignedInt', 'unsignedShort', 'unsignedByte'].map(t => XSD + t));
 const TEMPORAL = new Set(['date', 'dateTime', 'dateTimeStamp'].map(t => XSD + t));
 const PAGE = 37;
+/** S13c: the space with one large predicate, its size, and the longest the event loop may be held while its load builds the lists. */
+const BIG = 'q961-snap-big';
+const BIG_RECORDS = 1_000;
+const BIG_PER_RECORD = 200;
+const BIG_OBJECTS = 800;
+const BIG_BATCH = 100;
+/** A slice of list building (a few ms) plus the slack of a loaded test machine: far below the unsliced build of 200 000 rows. */
+const LOOP_DELAY_BOUND_MS = 50;
 let d, cache, snap, rows, keyOf;
 
 /** A seeded generator (mulberry32). */
@@ -103,7 +119,7 @@ const readable = (files) => rows.filter(r => r.nK > 0 || (files && r.nF > 0));
 
 describe('a star snapshot answers as its stored index', { skip }, () => {
   before(async () => {
-    d = await openSparqlDoors({ suite: 'q961-snap', spaces: [{ id: S, meta: rdfMeta(S) }], monitorCommands: true });
+    d = await openSparqlDoors({ suite: 'q961-snap', spaces: [{ id: S, meta: rdfMeta(S) }, { id: BIG, meta: rdfMeta(BIG) }], monitorCommands: true });
     await (await import('../../server/dist/brain/links-conversion.js')).convertAndMarkSpaces([{ id: S }]);
     const docs = [];
     for (let i = 0; i < 60; i++) {
@@ -578,5 +594,125 @@ describe('a star snapshot answers as its stored index', { skip }, () => {
     oneLine('a view\'s dictionary', view.dictionary);
     oneLine('the overlay', overlay);
     fed = null;
+  });
+
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  // S13c: a load that writes land under (design s13 §3c row c1, §3e case 9).
+
+  /** A load of `S` in pages of {@link PAGE} rows that runs `steps[k]` (an apply each) after its page k + 1 and before the next. */
+  let pagesSeen = 0;
+  const loadUnder = (steps, pageRows = PAGE) => {
+    pagesSeen = 0;
+    cache.drop(S);
+    return cache.load(S, { pageRows, betweenPages: async () => { const step = steps[pagesSeen++]; if (step) await step(); } });
+  };
+
+  it('S13c: a load that writes land between its pages is accepted, and its view at its own counter and later answers every read as a quiet load', async () => {
+    const { applyRecords, recordStatements, termKeys } = await import('./_star-path.mjs');
+    await listening;
+    fed = null;
+    const mod = await import('../../server/dist/rdf/star/overlay.js');
+    const earlier = await d.col(`${S}_rdf_quads`).find({}).toArray();
+    const { keyOf: k } = await termKeys(d, S);
+    const weightP = k.get(earlier.find(r => k.get(r.p).endsWith('weight')).p);
+    const weightsHeld = [...new Set(earlier.filter(r => k.get(r.p) === weightP).map(r => k.get(r.o)))];
+    const subjectOf = (id) => k.get(earlier.find(r => k.get(r.s).endsWith(`/${id}`)).s);
+    const typeP = k.get(earlier.find(r => k.get(r.p).endsWith('rdf-syntax-ns#type')).p);
+    const typeHeld = k.get(earlier.find(r => k.get(r.p) === typeP).o);
+    /** Entity `id` with weight `w` in place of the ones it states. */
+    const reweigh = async (id, w) => {
+      const now = await recordStatements(d, S, 'entity', id);
+      return applyRecords(d, S, [{ kind: 'entity', id, statements: [...now.filter(st => st[1] !== weightP), [subjectOf(id), weightP, w]] }]);
+    };
+    const NEW_TERM = `L${JSON.stringify(['q961 s13c a term the window brought', '', ''])}`;
+    const newSubject = (n) => `${subjectOf('e0').replace(/\/e0$/, '')}/q961-s13c-${n}`;
+    // One write after each of the first pages: new records, changed values (on subjects both early and late in `_id` order, so some
+    // page reads each before its write and some after), a deleted record, a new term; then a value changed a second time.
+    const steps = [
+      () => applyRecords(d, S, [0, 1].map(n => ({ kind: 'entity', id: `q961-s13c-${n}`, statements: [[newSubject(n), typeP, typeHeld], [newSubject(n), weightP, weightsHeld[n]]] }))),
+      () => reweigh('e7', weightsHeld[3]),
+      () => reweigh('e55', weightsHeld[4]),
+      () => applyRecords(d, S, [{ kind: 'entity', id: 'e40', statements: [] }]),
+      async () => { const now = await recordStatements(d, S, 'entity', 'e15'); return applyRecords(d, S, [{ kind: 'entity', id: 'e15', statements: [...now, [subjectOf('e15'), now[0][1], NEW_TERM]] }]); },
+      () => reweigh('e7', weightsHeld[5]),
+    ];
+    const s0 = await writesNow();
+    const base = await loadUnder(steps);
+    assert.ok(pagesSeen > steps.length, `the load called its betweenPages hook after each page (${pagesSeen} calls for ${steps.length} writes)`);
+    const s1 = await writesNow();
+    assert.equal(s1, s0 + steps.length, 'every write landed while the load ran');
+    assert.equal(base.seq, s1, 'the load stands at the counter it read after its last page');
+    const overlay = new mod.StarOverlay(base);
+    fed = overlay;
+    assert.equal(overlay.viewAt(s1 - 1), 'older', 'below that counter the loaded rows mix states: no view');
+    const quiet = async () => new (await import('../../server/dist/rdf/star/limits.js')).SnapshotCache(() => ({ spaceBytes: 256 * 1024 * 1024, totalBytes: 1024 * 1024 * 1024 })).load(S, { pageRows: 5_000 });
+    const ranges = { numeric: [[0, 3], [2, 9], [-1, 20], [4.5, 4.5]], temporal: [[0, Date.parse('2027-01-01T00:00:00Z')]] };
+    const fresh = await quiet();
+    assert.equal(fresh.seq, s1, 'the quiet load is at the same counter');
+    const universe = await universeOf(earlier);
+    assert.deepEqual(answersOf(viewOf(overlay, s1), universe, ranges), answersOf(fresh, universe, ranges), `at the load's counter ${s1}: the view answers as a quiet load`);
+    assert.equal(viewOf(overlay, s1).dictionary.keyOf(fresh.dictionary.idOf(NEW_TERM)), NEW_TERM, 'the term the window brought is named');
+
+    const later = await reweigh('e55', weightsHeld[1]);
+    const fresh2 = await quiet();
+    assert.equal(fresh2.seq, later);
+    assert.deepEqual(answersOf(viewOf(overlay, later), await universeOf(earlier), ranges), answersOf(fresh2, await universeOf(earlier), ranges), `at a later counter ${later}: the view answers as a quiet load`);
+    fed = null;
+  });
+
+  it('S13c: a load whose window holds a counter no apply named, or that a rebuild swapped under, or whose state had no counter, is refused', async () => {
+    const { applyRecords, recordStatements } = await import('./_star-path.mjs');
+    const e5 = await recordStatements(d, S, 'entity', 'e5');
+    const same = () => applyRecords(d, S, [{ kind: 'entity', id: 'e5', statements: e5 }]);
+    // A counter raised with no event (as another process would), then an apply announced: the window has a gap.
+    await assert.rejects(loadUnder([same, async () => { await d.col(`${S}_rdf_state`).updateOne({ _id: 'state' }, { $inc: { writes: 1 } }); await same(); }]),
+      { name: 'SnapshotMoved' }, 'a window with a gap is refused');
+    const { beginTripleIndexBuild, fillTripleIndexBuild, swapTripleIndexBuild } = await rebuildModule();
+    await assert.rejects(loadUnder([same, async () => {
+      const build = await beginTripleIndexBuild(S);
+      assert.ok(build, 'the build row was free');
+      await fillTripleIndexBuild(build);
+      await swapTripleIndexBuild(build);
+    }]), { name: 'SnapshotMoved' }, 'a load a rebuild swapped under is refused');
+    await followUntilReady(d, S);
+    const state = await d.col(`${S}_rdf_state`).findOne({ _id: 'state' });
+    await d.col(`${S}_rdf_state`).updateOne({ _id: 'state' }, { $unset: { writes: '' } });
+    try {
+      await assert.rejects(loadUnder([same]), { name: 'SnapshotMoved' }, 'a load from a state with no counter that moved is refused');
+    } finally {
+      // Past every value the counter held, so no later apply repeats one.
+      await d.col(`${S}_rdf_state`).updateOne({ _id: 'state' }, { $set: { writes: state.writes + 100 } });
+    }
+    const quiet = await loadUnder([]);
+    assert.equal(quiet.seq, await writesNow(), 'a load with no write under it is accepted at the counter');
+  });
+
+  it('S13c: a load over a large predicate never holds the event loop for more than a slice while it builds its lists', async (t) => {
+    const { applyRecords } = await import('./_star-path.mjs');
+    const { monitorEventLoopDelay } = await import('node:perf_hooks');
+    await (await import('../../server/dist/brain/links-conversion.js')).convertAndMarkSpaces([{ id: BIG }]);
+    await landAll(d, BIG, [['entities', entityDoc(BIG, 'big-0', 'Big 0', 'thing')]]);
+    await followUntilReady(d, BIG);
+    // BIG_RECORDS subjects, each stating one predicate with BIG_PER_RECORD distinct objects of BIG_OBJECTS: one large predicate.
+    const rel = 'Ihttp://example.org/q961-s13c#rel';
+    const object = (j) => `Ihttp://example.org/q961-s13c/o${j}`;
+    for (let from = 0; from < BIG_RECORDS; from += BIG_BATCH) {
+      await applyRecords(d, BIG, Array.from({ length: BIG_BATCH }, (_, x) => {
+        const i = from + x;
+        const s = `Ihttp://example.org/q961-s13c/s${i}`;
+        return { kind: 'entity', id: `big-s${i}`, statements: Array.from({ length: BIG_PER_RECORD }, (_, j) => [s, rel, object((i * 7 + j * 13) % BIG_OBJECTS)]) };
+      }));
+    }
+    assert.ok(await d.col(`${BIG}_rdf_quads`).estimatedDocumentCount() >= BIG_RECORDS * BIG_PER_RECORD, 'the large predicate is stored');
+    const delay = monitorEventLoopDelay({ resolution: 1 });
+    // Small pages, so the largest delay is the list building's and not one page's decoding.
+    delay.enable();
+    const big = await cache.load(BIG, { pageRows: 2_000 });
+    delay.disable();
+    assert.ok(big.statements(false) >= BIG_RECORDS * BIG_PER_RECORD, 'the load holds the large predicate');
+    const maxMs = delay.max / 1e6;
+    t.diagnostic(`the event loop's largest delay during the load: ${maxMs.toFixed(1)} ms (load ${big.loadMs} ms)`);
+    assert.ok(maxMs <= LOOP_DELAY_BOUND_MS, `the event loop was held at most ${LOOP_DELAY_BOUND_MS} ms at a time during the load (${maxMs.toFixed(1)} ms)`);
+    cache.drop(BIG);
   });
 });
