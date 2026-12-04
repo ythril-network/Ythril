@@ -84,7 +84,7 @@ export async function loadStarIndex(d, space, file, keep = false) {
   const { Binary } = requireServer('mongodb');
   const { storedKeyOf } = await server('rdf/triple-index/terms.js');
   const { packStatement, formKeyOf } = await server('rdf/triple-index/store.js');
-  const { getSpaceMeta } = await server('spaces/schema-validation.js');
+  const { formMetaOf } = await server('rdf/triple-index/follow.js');
   const ids = new Map();
   let termRows = [];
   let quadRows = [];
@@ -134,8 +134,11 @@ export async function loadStarIndex(d, space, file, keep = false) {
   await nameVocabulary(space, classes, predicates);
   // The state a rebuild leaves: built (`buildId`), ready, and of the space's form now (the schema named above is part of it), so the SPARQL
   // door reads this index (the S4 measurement read only the snapshot and left the form key empty, which the door reads as another form and
-  // answers from the records).
+  // answers from the records). The form is the member's meta as the door, the follower and a rebuild read it (`formMetaOf`), never the
+  // effective meta (`getSpaceMeta`), which holds an RDF space's fixed definitions too (Q-769) and so keys another form.
+  const form = formMetaOf(space);
+  if (form === null) throw new Error(`the space '${space}' has no RDF form: its index cannot be written as one the door reads`);
   await d.col(`${space}_rdf_state`).updateOne({ _id: 'state' },
-    { $set: { status: 'ready', buildId: `q961-lubm-${space}`, appliedPos: 0, formKey: formKeyOf(getSpaceMeta(space)), seq: 1 } }, { upsert: true });
+    { $set: { status: 'ready', buildId: `q961-lubm-${space}`, appliedPos: 0, formKey: formKeyOf(form), seq: 1 } }, { upsert: true });
   return { load: { quads, terms: ids.size, skipped, writeMs: Date.now() - t0 }, statements: kept, store };
 }

@@ -21,6 +21,10 @@
  *
  * On d111c170d (the loader writes the index and leaves the schema as the space had it): the loaded space answers every join with no rows.
  *
+ * On 80dcc2dd4 (the loader keys its state by the effective meta, `getSpaceMeta`, which since Q-769 holds the fixed definitions of an RDF
+ * space, while the door, the follower and a rebuild key the form by the member's meta, `formMetaOf`): the door reads the loaded space as
+ * another form, answers from its records (none), and every question, a single pattern too, gets no rows.
+ *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/an-index-written-from-a-file-answers-a-join-as-a-rebuilt-one-does-db.test.js
  */
@@ -94,6 +98,15 @@ describe('an index written from a file answers a join as a rebuilt one does', { 
   after(async () => {
     await d?.close();
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('the loaded index is of the form the door reads the space by', async () => {
+    const { formMetaOf } = await import('../../server/dist/rdf/triple-index/follow.js');
+    const { formKeyOf } = await import('../../server/dist/rdf/triple-index/store.js');
+    const state = await d.col(`${LOADED}_rdf_state`).findOne({ _id: 'state' });
+    const meta = formMetaOf(LOADED);
+    assert.notEqual(meta, null, 'the loaded space has an RDF form');
+    assert.equal(state?.formKey, formKeyOf(meta), 'the loader keys its state by the form the door, the follower and a rebuild key it by');
   });
 
   for (const [what, query, rows] of QUESTIONS) {
