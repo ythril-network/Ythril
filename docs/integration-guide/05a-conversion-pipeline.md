@@ -313,7 +313,9 @@ Switching tabs with unsaved changes prompts rather than discarding them.
 
 **A body read from the GET may be sent straight back.** `GET /api/admin/media-config` returns the RESOLVED config, so it includes fields the PATCH does not accept (`faceRecognition.enabled`, `modelPath`, `reprocessSyncedImages`, and the read-only `lockedByInfra` / `infraManaged` / `providerReloadPending` markers). Echoing them back unchanged is supported — the server strips the ones it owns before validating. Sending a CHANGED value for one is refused with **403** naming the field. Until this fix a round trip failed with a `400 unrecognized_keys` and nothing on the page saved, which is the shape to test for if you build your own client. **A body that fails validation answers `400` `{ "error", "issues": [{ "code", "path", "keys"? }] }`** ([Error Format](03-auth-and-limits.md#error-format)): an unknown field is an issue with `code: "unrecognized_keys"` and its first ten `keys`, and the answer never reflects a received value back, so a credential in a refused body is not echoed in the refusal.
 
-**Test connection (F11).** `POST /api/admin/media-config/test-connection` (admin + MFA) probes a configured endpoint — `{ "target": "vision" | "stt" | "assist" | "embedding" | "nli" }` — by listing its models. It performs **no inference and sends no document content**, so it is safe to run before acknowledging egress. External endpoints go through the SSRF-guarded fetch; local (trusted) endpoints use a direct fetch. The response reports `{ reachable, verdict, modelEnumerated?, models, status?, latencyMs, detail? }`. Settings → Media Processing exposes a **Test connection** button per provider card.
+**Test connection (F11).** `POST /api/admin/media-config/test-connection` (admin + MFA) probes a configured endpoint — `{ "target": "vision" | "stt" | "assist" | "embedding" | "nli" | "rerank" | "decision" }` — by listing its models. It performs **no inference and sends no document content**, so it is safe to run before acknowledging egress. External endpoints go through the SSRF-guarded fetch; local (trusted) endpoints use a direct fetch. A private address the target's slot may not reach is refused with `400` before anything is sent. The response reports `{ reachable, verdict, modelEnumerated?, models, status?, latencyMs, detail?, keyChecked? }`. Settings → Media Processing exposes a **Test connection** button per provider card.
+
+On the **`decision`** target the key is sent only once the decision host is acknowledged ("nothing is sent until the host is acknowledged", [Media embedding](05b-media-embedding.md#the-extractors-decision-model-decisionmodel)). Before that the probe asks without it and reports `keyChecked: false`: a `401` or `403` then means the host answers, not that the key is wrong, and is reported as `verdict: "not-enumerable"`. After acknowledgement the key is sent and a `401` or `403` is `auth-rejected`, as on every other target. A System One endpoint may serve no model list at all; Verify is the test that settles the decision slot.
 
 `verdict` is what the probe **established**, and it is the field to branch on — `reachable` cannot separate
 an endpoint that answered a 404 on the list path from one that did not answer at all:
@@ -351,7 +353,10 @@ will fail even though the endpoint is up.
 > a real request down the real path and is the only thing that can settle it.
 
 **Verify.** `POST /api/admin/media-config/verify` (admin + MFA) — `{ "target": "vision" | "stt" |
-"embedding" | "assist" }` — sends **one real request** to the configured model and reports what came back.
+"embedding" | "assist" | "decision" }` — sends **one real request** to the configured model and reports what came back.
+On `decision` it asks the decision slot alone, one generated probability question over a generated state: with the
+host not acknowledged it answers `unconfigured` and sends nothing (it never falls back to the assist model, as the
+extractors do), and an answer that does not fit the question is `failed`.
 It is the counterpart to Test connection, and it answers the question listing models cannot: *does this
 model actually work?*
 

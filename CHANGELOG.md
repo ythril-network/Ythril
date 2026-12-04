@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Models:** the Decision model card has Test connection and Verify (`"target": "decision"` on both routes). Test connection sends no key until the host is acknowledged and then says the key was not checked; Verify asks the decision slot alone and sends nothing before the host is acknowledged.
 - **Help:** Settings → Preferences → Help explanations decides whether the explanations behind the question-mark buttons start open. An embedding page can open them with `?help=shown` or the `ythril:help` message for readers on Default; the reader's own choice wins.
 - **Operations:** `ythril_embed_jobs{lane,status}` and `ythril_embed_job_claim_age_seconds{lane}` show whether writes wait behind a reindex.
 - **Operations:** every answer carries `Server-Timing` per phase, one refused before routing (a body that is not JSON, one over the size limit) too; MCP tool results carry it in `_meta` under `ythril/server-timing`.
@@ -241,6 +242,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **About:** the Components card checks the contradiction judge (NLI) by asking its endpoint for its models, cached 10 s and bounded at 3 s, instead of showing a configured judge as unknown, and amber, for ever; a judge with a URL but no model now reads as not configured.
 - **Writes:** when the database fails part-way through a large write that the server sends in parts, the failure it records now says which parts had already landed, instead of reading as if nothing had; the answer a caller gets is unchanged.
 - **Webhooks:** a delivery whose DNS lookup never answers fails at its 10 s timeout and is retried, no longer holding every queued retry behind it. Peer, OIDC and model requests also end at their own timeout when DNS hangs.
 - **Schema conversion:** a running conversion's status (REST and MCP) adds up at every read: done plus `left` is the type's record count, `left` being the records after the run's cursor. It includes a record already on the target fingerprint until the run passes it.

@@ -387,6 +387,11 @@ state, and does everything else in code. This is the endpoint it asks.
   hand-edited `config.json` cannot skip it. `PATCH /api/admin/media-config` with `{"decisionModel": {...}}`
   refuses a patch that sets the endpoint up without consent, with `needsAcknowledgment: <host>` in the body.
   Removing the key or withdrawing consent (`acknowledgedHost: ""`) needs no consent.
+- **Test connection and Verify** take `"target": "decision"` ([Conversion pipeline](05a-conversion-pipeline.md)).
+  Test connection lists models only and may run before the host is acknowledged, but without the key: until
+  then it reports whether the host answers and says the key was not checked (`keyChecked: false`). Verify sends
+  one generated question with the key, so it answers `unconfigured`, and sends nothing, until the host is
+  acknowledged; it asks the decision slot alone, never the assist-model fallback.
 - **The fallback is the assist model** (`documentProcessing.assistModel`). Without consent to the decision
   host, the same questions go to the assist model as an OpenAI chat call whose JSON schema only admits the
   listed options. It answers with a pick, not a distribution, so its `probabilities` are `null`, and every

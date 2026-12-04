@@ -323,6 +323,7 @@ GET /api/about/health        # admin token
 - Everything probed here is **optional** — the render sidecars are opt-in, and the NLI judge ships with no endpoint at all. A component the operator never configured reports `configured: false` and does **not** count as a fault; otherwise the panel would be permanently yellow.
 - A configured component that is unreachable is `degraded`, never "down". It degrades a feature, it does not stop the instance serving.
 - `reachable: null` means the probe could not run, which is reported as `unknown` rather than folded into `degraded` — "we could not check" and "it is broken" want different responses.
+- The **contradiction judge** (`nli`) is configured once it has both a base URL and a model, which is what the judge needs to call anything (a URL alone reports `configured: false`). It is probed by listing its models, through the same per-slot address guard as Test connection: an endpoint that lists, or answers without a model list, is reachable; a rejected credential, a 5xx, no answer or an address the `nli` slot may not reach is not. The answer is cached for 10 s per base URL and bounded at 3 s, so opening About never waits on a hung judge.
 
 **This is not `/ready`.** `/ready` is the orchestration probe and gates on MongoDB and vector search only. Adding an optional sidecar to it would let a dead render container pull a healthy instance out of the load balancer — turning a degraded feature into an outage.
 
