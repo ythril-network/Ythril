@@ -53,7 +53,7 @@ function hierarchyOf(meta: SpaceMeta | undefined): TypeHierarchy | undefined {
   const out: TypeHierarchy = {};
   for (const kind of RELATION_KINDS) {
     const places: Record<string, TypePlace> = {};
-    for (const t of Object.keys(meta.typeSchemas?.[kind as keyof NonNullable<SpaceMeta['typeSchemas']>] ?? {}).sort()) {
+    for (const t of Object.keys(meta.typeSchemas?.[kind as keyof NonNullable<SpaceMeta['typeSchemas']>] ?? {})) {
       const place = { ancestors: closure.ancestorsOf(kind, t), subtypes: closure.subtypesOf(kind, t), equivalents: closure.equivalentsOf(kind, t) };
       if (place.ancestors.length + place.subtypes.length + place.equivalents.length > 0) places[t] = place;
     }

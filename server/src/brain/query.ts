@@ -11,7 +11,7 @@ import { BUDGET_REQUEST_FIELDS } from './result-budget.js';
 import { BRAIN_COLLECTIONS, type BrainCollection } from '../config/types.js';
 import { normaliseProjection, toMongoProjection } from './projection.js';
 import { sanitizeFilter, type CallerCheckedFilter } from './filter-sanitizer.js';
-import { CONVENIENCE_KEYS } from './list-conveniences.js';
+import { CONVENIENCE_KEYS, EXACT_TYPE_SCHEMA } from './list-conveniences.js';
 import { SCHEMA_VERSION_FILTER_KEYS } from './schema-version-args.js';
 import { UNSUPPORTED_PAGE_PARAMS } from '../util/pagination.js';
 import { skipRefusal } from '../util/strict-limit.js';
@@ -74,6 +74,8 @@ export const QUERY_BODY_FIELDS: ReadonlySet<string> = new Set([
    * not. See `brain/list-conveniences.ts` for what each means and what it refuses.
    */
   ...CONVENIENCE_KEYS,
+  // How `type` reads (Q-771), from the same module.
+  ...Object.keys(EXACT_TYPE_SCHEMA),
   /*
    * The diagnostics projection the four per-collection list routes honour. It was missing here, so a
    * caller asking this door for diagnostics got a 400 for a parameter its twin accepts — and adding it
