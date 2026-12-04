@@ -48,12 +48,25 @@ export const SCENE_3D_STYLES = `
   .trace.self { position: absolute; left: auto; right: -14px; top: -14px; width: 28px; height: 28px; box-sizing: border-box; border-radius: 50%; border: 1px solid var(--text-secondary);
     background: none; transform: translateZ(calc(var(--d, 24px) / 2 + 2px)); }
 
-  .lines { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
-  .trace { position: absolute; left: 0; top: 0; transform-origin: 0 50%; background: var(--lc, var(--text-secondary)); border-radius: 1px; }
+  .scene { cursor: grab; touch-action: none; }
+  .scene:active { cursor: grabbing; }
+  .face { pointer-events: auto; cursor: pointer; }
+  .card.sel .fc[data-face="front"] { border-color: var(--accent); border-width: 1.5px; }
+  .card.end .fc[data-face="front"] { border-color: var(--graph-edge-hover); outline: 2px solid var(--graph-edge-hover); outline-offset: 1px; }
+
+  /* A line is a flat ribbon in the world, turned to the viewer about its own axis, so a nearer box is drawn over it. The ribbon is the content
+     box; the transparent padding around it is what the pointer hits. A routed line holds one such ribbon per piece. */
+  .trace:not(.self), .trace .seg { position: absolute; top: calc(var(--lw, 1px) / -2 - 7px); height: var(--lw, 1px); box-sizing: content-box; padding: 7px 0;
+    background: var(--lc, var(--text-secondary)); background-clip: content-box; border-radius: 1px; pointer-events: auto; cursor: pointer; }
+  .trace.routed { width: 0; height: 0; padding: 0; top: 0; left: 0; background: none; transform-style: preserve-3d; }
   .trace[data-link="facts"] { --lc: var(--success); } .trace[data-link="chrono"] { --lc: #22b8cf; } .trace[data-link="files"] { --lc: #f778ba; }
+  .trace.focused { --lc: var(--accent); }
+  .trace.hover { --lc: var(--graph-edge-hover); }
   .lbl { position: absolute; left: 0; top: 0; transform-origin: 0 0; font: 11px var(--font-mono); color: var(--text-secondary); white-space: nowrap;
-    background: rgba(13, 17, 23, .8); padding: 0 3px; border-radius: 3px; }
+    background: rgba(13, 17, 23, .8); padding: 0 3px; border-radius: 3px; pointer-events: none; }
   .lbl[data-link="facts"] { color: var(--success); } .lbl[data-link="chrono"] { color: #22b8cf; } .lbl[data-link="files"] { color: #f778ba; }
+  .lbl.focused { color: var(--accent); }
+  .lbl.hover { color: var(--graph-edge-hover); }
 
   .shelf { position: absolute; left: 12px; bottom: 12px; z-index: 2; display: flex; flex-direction: column-reverse; align-items: flex-start; gap: 6px; max-width: min(520px, calc(100% - 24px)); }
   .shelf-toggle { font: inherit; font-size: 12.5px; color: var(--text-primary); background: rgba(28, 33, 40, .97); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 5px 10px; cursor: pointer; text-align: left; }
