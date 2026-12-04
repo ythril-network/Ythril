@@ -119,9 +119,13 @@ describe('the legacy half went with the field', () => {
     // Comments stripped: the doc block above the loop EXPLAINS the old `tok.spaces` re-key, so a raw read
     // fires on the sentence describing the fix. This repo has a rule about that, and this is the third time
     // it has applied.
+    // The per-token walk moved into `moveSpaceInToken` (Q-121), which a space delete shares; the rename calls it with its new id.
     const src = stripComments(readFileSync('server/src/spaces/rename.ts', 'utf8'));
+    const walk = stripComments(readFileSync('server/src/config/migrate-dangling-token-spaces.ts', 'utf8'));
     assert.doesNotMatch(src, /tok\.spaces/, 'nothing should re-key a deleted field');
-    assert.match(src, /perSpace\[newId\] = perSpace\[oldId\]/, 'the matrix re-key is the whole of it now');
+    assert.doesNotMatch(walk, /token\.spaces|\.spaces\s*\?\s*:\s*unknown/, 'nothing should re-key a deleted field');
+    assert.match(src, /moveSpaceInToken\(tok, oldId, newId\)/, 'the rename must walk every token with its new id');
+    assert.match(walk, /perSpace\[toId\] = perSpace\[fromId\]/, 'the matrix re-key is the whole of it now');
   });
 });
 

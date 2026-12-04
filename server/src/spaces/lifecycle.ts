@@ -30,6 +30,7 @@ import { withIdClaimedForCreate } from './space-id-claim.js';
 import { configuredSpaceIds } from './space-lookup.js';
 import { assertNotRetiredSpaceId, unknownSpaceSentence } from './unknown-space.js';
 import { dropSpaceFromViews } from '../config/views.js';
+import { moveSpaceInToken } from '../config/migrate-dangling-token-spaces.js';
 import { removeTree } from '../files/remove-tree.js';
 import { unlabelAllFaces } from '../brain/entities.js';
 import { forgetMerkleLeaves } from '../brain/merkle.js';
@@ -854,13 +855,16 @@ async function removeOwnCopy(spaceId: string, ctx: SpaceActBodyContext): Promise
 }
 
 /**
- * Take `spaceId` out of a config inside the caller's write: out of `spaces`, and out of every personal view that listed it, so a recreated
- * id never silently rejoins one. The ONE removal every place a space leaves config makes (a delete, a resumed delete, a reload whose file
- * names it in `removeSpaces`); a no-op for a space already gone from `spaces`, which is how the reload finds it.
+ * Take `spaceId` out of a config inside the caller's write: out of `spaces`, out of every personal view that listed it, and out of every
+ * token that names it (its rights row and its space-admin list; Q-121), so a recreated id never silently rejoins a view
+ * and is never reached or administered by an old token. A token's list that empties stays an empty list, never absent (absent would
+ * mean every space). The ONE removal every place a space leaves config makes (a delete, a resumed delete, a reload whose file names it
+ * in `removeSpaces`); safe for a space already gone from `spaces`, which is how the reload finds it.
  */
 export function removeSpaceFromConfig(cfg: Config, spaceId: string): void {
   cfg.spaces = cfg.spaces.filter(s => s.id !== spaceId);
   dropSpaceFromViews(cfg, spaceId);
+  for (const token of cfg.tokens ?? []) moveSpaceInToken(token, spaceId, null);
 }
 
 /**

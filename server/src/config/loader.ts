@@ -15,6 +15,7 @@ import { renameOverSync } from '../util/rename-over.js';
 import { pathPresentSync } from '../util/path-present.js';
 import { settledWithin } from '../util/time-bound.js';
 import { migrateProxiesToViews, holdsLegacyProxies } from './migrate-proxies-to-views.js';
+import { stripDanglingTokenSpaces } from './migrate-dangling-token-spaces.js';
 import { validateViews } from './view-shape.js';
 import { validateConfigLimits } from './config-limits.js';
 import { effectiveMongoUri, readConfiguredMongoUriFrom } from './mongo-uri.js';
@@ -592,6 +593,16 @@ export function loadConfig(): Config {
       log.info('Migrated mediaEmbedding.faceRecognition.enabled → image ladder (face switch removed; env pin retained)');
     } catch (err) {
       log.warn(`Could not persist face-recognition switch migration (will retry next boot): ${peerText(err)}`);
+    }
+  }
+
+  // A token naming a space that is not in config (deleted before Q-121, whose delete left the id in every token) loses that id, so a
+  // space created later under it is not reached by the old token. Boot only: a reload's file may omit a space the reload keeps.
+  if (stripDanglingTokenSpaces(_config).length > 0) {
+    try {
+      saveConfig(_config);
+    } catch (err) {
+      log.warn(`Could not persist the removal of deleted spaces from tokens (will retry next boot): ${peerText(err)}`);
     }
   }
   return _config;
