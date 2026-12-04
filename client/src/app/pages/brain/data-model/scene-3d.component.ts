@@ -164,10 +164,11 @@ interface BoxMove { readonly from: ReadonlyMap<string, Vec3>; readonly to: Reado
                [attr.data-x1]="f3(v.x1)" [attr.data-y1]="f3(v.y1)" [attr.data-x2]="f3(v.x2)" [attr.data-y2]="f3(v.y2)" [attr.data-z1]="f3(v.z1)" [attr.data-z2]="f3(v.z2)"
                [attr.data-hidden]="v.hidden ? '1' : '0'" [attr.data-route]="v.route ? '1' : null" [attr.data-pts]="v.route"
                [style.display]="v.hidden ? 'none' : null" [style.width.px]="v.ribbon?.width ?? null" [style.left.px]="v.ribbon ? -v.ribbon.width / 2 : null"
-               [style.transform]="v.ribbon?.transform ?? null" [style.opacity]="f3(v.op)"
+               [style.transform]="v.ribbon?.transform ?? null" [style.opacity]="v.route ? null : f3(v.op)"
                (pointerenter)="hoverPair.set(v.line.key)" (pointerleave)="hoverPair.set(null)" (click)="onLineClick(v.line, $event)">
             @for (s of v.segs; track $index) {
-              <div class="seg" [style.width.px]="s.width" [style.left.px]="-s.width / 2" [style.transform]="s.transform"></div>
+              <!-- the opacity sits on each piece: on the route's holder it would flatten the pieces into its own plane -->
+              <div class="seg" [style.width.px]="s.width" [style.left.px]="-s.width / 2" [style.transform]="s.transform" [style.opacity]="f3(v.op)"></div>
             }
           </div>
           <div class="lbl" aria-hidden="true" [class.hover]="hoverPair() === v.line.key" [class.focused]="isFocusedLine(v.line)"
