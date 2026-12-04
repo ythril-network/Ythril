@@ -325,3 +325,54 @@ describe('A join still held by a vote is not announced as joined (Q-147)', () =>
     assert.deepEqual(ids.filter(id => id === open.networkId).length, 1, 'the admitted join was announced other than once');
   });
 });
+
+describe('A subscription limited to a network gets that network\'s events and no other\'s (Q-148)', () => {
+  const made = { hooks: [], networks: [] };
+
+  before(() => {
+    token = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
+  });
+
+  after(async () => {
+    for (const h of made.hooks) await del(INSTANCES.a, token, `/api/admin/webhooks/${h}`).catch(() => {});
+    for (const n of made.networks) await del(INSTANCES.a, token, `/api/networks/${n}`).catch(() => {});
+  });
+
+  it('an unknown network id is refused like an unknown space id', async () => {
+    const net = await post(INSTANCES.a, token, '/api/admin/webhooks', { url: `${SINK}?w=q148u`, secret: 'whsec_q148_12345', networks: [`net-nope-${RUN}`] });
+    const space = await post(INSTANCES.a, token, '/api/admin/webhooks', { url: `${SINK}?w=q148u`, secret: 'whsec_q148_12345', spaces: [`space-nope-${RUN}`] });
+    assert.deepEqual([net.status, space.status], [400, 400], `unknown ids: ${JSON.stringify(net.body)} ${JSON.stringify(space.body)}`);
+    assert.deepEqual(Object.keys(net.body).sort(), Object.keys(space.body).sort(), 'the two refusals are shaped differently');
+  });
+
+  it('a real sync cycle of each of two networks reaches the subscription limited to one of them only for that one', async () => {
+    const ids = [];
+    for (const tag of ['watched', 'other']) {
+      const n = await post(INSTANCES.a, token, '/api/networks', { label: `q148-${tag}-${RUN}`, type: 'club', spaces: ['general'] });
+      assert.equal(n.status, 201, `create network: ${JSON.stringify(n.body)}`);
+      made.networks.push(n.body.id);
+      ids.push(n.body.id);
+    }
+    const [watched, other] = ids;
+    const h = await post(INSTANCES.a, token, '/api/admin/webhooks', {
+      url: `${SINK}?w=q148`, secret: 'whsec_q148_12345', networks: [watched], events: ['sync.cycle.completed', 'sync.cycle.partial', 'sync.cycle.failed'],
+    });
+    assert.equal(h.status, 201, `create hook: ${JSON.stringify(h.body)}`);
+    made.hooks.push(h.body.id);
+    assert.deepEqual(h.body.networks, [watched], 'the created subscription does not carry its networks');
+    const read = await get(INSTANCES.a, token, `/api/admin/webhooks/${h.body.id}`);
+    assert.deepEqual(read.body.networks, [watched], 'the read does not carry the networks');
+    // The other network first: its cycle's event is queued before the watched one's, so it has had its turn when the watched one is seen.
+    for (const n of [other, watched]) {
+      const s = await post(INSTANCES.a, token, `/api/networks/${n}/sync`, {});
+      assert.ok(s.status < 300, `trigger sync: ${s.status} ${JSON.stringify(s.body)}`);
+    }
+    let rows = [];
+    await waitFor(async () => {
+      const r = await get(INSTANCES.a, token, `/api/admin/webhooks/${h.body.id}/deliveries`);
+      rows = (r.body.deliveries ?? []).filter(d => d.event.startsWith('sync.cycle.'));
+      return rows.some(d => d.networkId === watched);
+    }, 20_000, 500, 'the watched network\'s cycle never reached the subscription limited to it');
+    assert.deepEqual(rows.filter(d => d.networkId !== watched).map(d => d.networkId), [], 'another network\'s cycle reached the subscription');
+  });
+});
