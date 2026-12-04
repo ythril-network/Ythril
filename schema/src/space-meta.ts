@@ -944,9 +944,10 @@ export type PeerMetaParse =
 /**
  * `incoming` without the declarations it contradicts ALONE, each named: the edge-label declarations (`labelDeclarationIssues`,
  * `edge:<label>.<field>`, Q-765) and the type relations a layer can judge (`withoutContradictoryRelations`, `<kind>:<Type>.<field>`, Q-770:
- * a missing or other-kind target and RDF off are kept, for the closure to ignore and name until what they lack arrives). Before the strict
- * parse, which refuses a known field that is wrong and so would refuse the layer whole for one contradiction: the FIELD goes, the rest of
- * its type and every other type stays. Free of key order. `incoming` is not changed; a value that is not a meta is handed on for the parse.
+ * a missing or other-kind target and RDF off are kept, for the closure to ignore and name until what they lack arrives). The body's parse no
+ * longer judges a contradiction (a save door refuses it, `typeSchemasRefusal`), so every reader of what ANOTHER member sent (a peer's meta, a
+ * passed round, a stored layer's text) calls this before its parse and names what it dropped: the FIELD goes, the rest of its type and every
+ * other type stays. Free of key order. `incoming` is not changed; a value that is not a meta is handed on for the parse.
  */
 export function withoutContradictoryDeclarations(incoming: unknown, reserved: ReadonlySet<string>): { meta: unknown; dropped: string[] } {
   const labels = withoutContradictoryLabelDeclarations(incoming, reserved);

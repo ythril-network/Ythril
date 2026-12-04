@@ -315,6 +315,9 @@ export function planPassedMetaChange(net: NetworkConfig, round: VoteRound): Meta
     ...(ok(layer) ? { layer: ok(layer)!.meta } : {}),
     conflicts: (ok(own) ?? ok(layer))?.conflicts ?? [],
     unknownFields: [...(ok(own)?.unknownFields ?? []), ...(ok(layer)?.unknownFields ?? [])],
+    // Q-765: the declarations the round carried that contradict, left out of each store it writes (the field, not the round) and named.
+    contradictory: [...new Set([...(ok(own)?.contradictory ?? []), ...(ok(layer)?.contradictory ?? [])])],
+    ...(ok(layer) ? { layerContradictory: ok(layer)!.contradictory } : {}),
     // Q-748 (review finding 2): another RDF base the round carries, kept out of every store by the settle, is recorded, never dropped.
     ...((ok(own) ?? ok(layer))?.rdfConflict ? { rdfConflict: (ok(own) ?? ok(layer))!.rdfConflict } : {}),
   };
@@ -322,7 +325,7 @@ export function planPassedMetaChange(net: NetworkConfig, round: VoteRound): Meta
 
 /** The plan {@link planPassedMetaChange} answers. */
 export type MetaRoundPlan =
-  | { ok: true; localSpace: string; ownEdit: boolean; own?: ParsedSpaceMeta; layer?: ParsedSpaceMeta; conflicts: string[]; unknownFields: string[]; rdfConflict?: RdfBaseConflict }
+  | { ok: true; localSpace: string; ownEdit: boolean; own?: ParsedSpaceMeta; layer?: ParsedSpaceMeta; conflicts: string[]; unknownFields: string[]; contradictory: string[]; layerContradictory?: string[]; rdfConflict?: RdfBaseConflict }
   | { ok: false; localSpace: string; reason: string };
 
 let applyHookForTest: ((round: VoteRound) => void) | null = null;
@@ -353,7 +356,8 @@ export const passedMetaChange = {
     }
     const currentMeta = getConfig().spaces.find(s => s.id === plan.localSpace)?.meta;
     if (plan.own) applyDecidedOwnMetaEdit(plan.localSpace, () => plan.own!);
-    if (plan.layer) storeNetworkLayer(net.id, plan.localSpace, plan.layer);
+    // What the layer left out is kept beside it, as the meta pull keeps it (`space_schema_layers` shows it).
+    if (plan.layer) storeNetworkLayer(net.id, plan.localSpace, plan.layer, plan.layerContradictory ?? []);
     // The proposer offered another RDF base for the space: recorded beside the network under the proposer, as its served base would be.
     if (plan.rdfConflict) recordRdfConflict(net, plan.localSpace, plan.rdfConflict, round.subjectInstanceId);
     // `Q-746`: what this member does with its records, decided from the effective schema before the stores above were written and after.
@@ -366,6 +370,9 @@ export const passedMetaChange = {
     }
     if (plan.unknownFields.length > 0) {
       log.warn(`meta_change round ${peerText(round.roundId)} named field(s) this release does not know, applied without them: ${peerList(plan.unknownFields, ', ')}`);
+    }
+    if (plan.contradictory.length > 0) {
+      log.warn(`meta_change round ${peerText(round.roundId)} named edge-label declarations or type relations that contradict each other or a label, applied without them: ${peerList(plan.contradictory, ', ')}`);
     }
     if (plan.conflicts.length > 0) {
       // The vote wins — the network decided this value — but the operator whose edit it superseded has

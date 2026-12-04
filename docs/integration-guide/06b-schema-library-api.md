@@ -137,7 +137,7 @@ Content-Type: application/json
 }
 ```
 
-**Response** `201 { "entry": { ... } }`. Returns `409` if the name already exists (use `PUT` to update). Returns `400` for invalid payloads.
+**Response** `201 { "entry": { ... } }`. Returns `409` if the name already exists (use `PUT` to update). Returns `400` for invalid payloads, and `422` `label_declaration_refused` for a label that contradicts itself ([Type relations](06i-type-relations.md#what-a-save-refuses)); a body that is both is a `400`.
 
 #### Create or replace an entry
 
@@ -154,7 +154,7 @@ Content-Type: application/json
 }
 ```
 
-**Response** `201` (created) or `200` (replaced). Returns `400` for invalid name format or payload.
+**Response** `201` (created) or `200` (replaced). Returns `400` for invalid name format or payload, and `422` `label_declaration_refused` for a label that contradicts itself (a body that is both is a `400`).
 
 **`PUT` replaces the `schema` wholesale**, and requires `knowledgeType`, `typeName` and `schema` every time.
 That is the right verb when you are holding the whole entry — and the wrong one for changing a single
@@ -197,6 +197,8 @@ restating `tier`, `owner`, the `namingPattern`, the description or the type name
 - `400` when the result — what the entry becomes — breaks a rule an inline type would break. A patch that changes
   neither the schema nor the kind is not answerable for what the entry already holds (one stored before a rule
   existed).
+- `422` `label_declaration_refused` when the result is an edge label that contradicts itself (an inverse name beside `symmetric`); a patch that is
+  also malformed is the `400` above.
 - `409` when the patch changes `knowledgeType` while a space references the entry as a type of its own kind.
 
 Editing a library entry changes what **every space that `$ref`s it** validates against; use
