@@ -86,7 +86,7 @@ export function allElements(t: ComponentTemplate): TemplateElement[] {
 }
 
 /** The element says it is a button: `role="button"`, or the same bound as a literal (`[attr.role]="'button'"`). */
-function hasButtonRole(attrs: string): boolean {
+export function hasButtonRole(attrs: string): boolean {
   return /(^|\s)(?:role\s*=\s*(?:"button"|'button')|\[(?:attr\.)?role\]\s*=\s*(?:"\s*'button'\s*"|'\s*"button"\s*'))/.test(attrs);
 }
 
