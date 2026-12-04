@@ -24,7 +24,8 @@ function translatorIn(locale: string): TranslocoService {
   return TestBed.inject(TranslocoService);
 }
 
-const SHIPPED = new Set(['conversation.event', 'conversation.has_condition', 'conversation.future-kind']);
+const SHIPPED = new Set(['conversation.event', 'conversation.has_condition', 'conversation.future-kind_of_thing']);
+const SHIPPED_WITH_PERSON = new Set(['conversation.person']);
 
 describe('libraryEntryDisplayName', () => {
   it('a shipped entry reads its translated name in en and in de', () => {
@@ -33,15 +34,21 @@ describe('libraryEntryDisplayName', () => {
     expect(libraryEntryDisplayName(event, SHIPPED, translatorIn('de'))).toBe('Ereignis');
   });
 
-  it('a shipped entry with no key reads its type name with `_` and `-` as spaces, never the dotted stored name', () => {
+  it('a shipped entry with no key reads the part of its stored name after the group, with `_` and `-` as spaces, never the dotted stored name', () => {
     const t = translatorIn('en');
-    expect(libraryEntryDisplayName({ name: 'conversation.future-kind', schemaGroup: 'conversation', typeName: 'future-kind_of_thing' }, SHIPPED, t))
-      .toBe('future kind of thing');
+    const future = { name: 'conversation.future-kind_of_thing', schemaGroup: 'conversation', typeName: 'edited' };
+    expect(libraryEntryDisplayName(future, SHIPPED, t)).toBe('future kind of thing');
+  });
+
+  it('a shipped entry whose type name or group an admin edited keeps the label of its stored name', () => {
+    const edited = { name: 'conversation.person', schemaGroup: 'renamed-group', typeName: 'event' };
+    expect(libraryEntryDisplayName(edited, SHIPPED_WITH_PERSON, translatorIn('en'))).toBe('Person');
+    expect(libraryEntryDisplayName(edited, SHIPPED_WITH_PERSON, translatorIn('de'))).toBe('Mensch');
   });
 
   it('a user entry keeps its stored name, even in a group and under a type name a shipped entry has', () => {
     const t = translatorIn('en');
-    expect(libraryEntryDisplayName({ name: 'mine.thing', schemaGroup: 'mine', typeName: 'thing' }, SHIPPED, t)).toBe('mine.thing');
-    expect(libraryEntryDisplayName({ name: 'my-event', schemaGroup: 'conversation', typeName: 'event' }, SHIPPED, t)).toBe('my-event');
+    expect(libraryEntryDisplayName({ name: 'mine.thing' }, SHIPPED, t)).toBe('mine.thing');
+    expect(libraryEntryDisplayName({ name: 'my-event' }, SHIPPED, t)).toBe('my-event');
   });
 });
