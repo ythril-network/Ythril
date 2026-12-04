@@ -258,12 +258,15 @@ schemaLibraryRouter.get('/', globalRateLimit, requireAuth, (_req, res) => {
   // `usageCounts` beside the entries rather than on them: an entry is also what a client sends back on a write,
   // and a derived count on it would be a field the write has to refuse or strip (Q-112).
   // `shipped` beside them for the same reason (Q-950): the names of the entries this build ships that the library holds, so a client can
-  // show those under a translated name. Names are the library's keys and seeding adds only a name it lacks, so an entry carrying a shipped
-  // name IS the shipped entry, edited or not.
+  // show those under a translated name. Seeding adds only a name the library lacks, so an admin who deleted a shipped entry and made their
+  // own under that name keeps theirs: an entry is the shipped one only while its type name and kind are the shipped file's (an edited
+  // description or schema is still the shipped entry, a replaced meaning is not).
   const used = libraryUsages(getConfig().spaces);
   const entries = getSchemaLibrary();
-  const held = new Set(entries.map(e => e.name));
-  const shipped = shippedLibraryEntries().map(e => e.name).filter(name => held.has(name)).sort();
+  const held = new Map(entries.map(e => [e.name, e]));
+  const shipped = shippedLibraryEntries()
+    .filter(s => { const mine = held.get(s.name); return mine !== undefined && mine.typeName === s.typeName && mine.knowledgeType === s.knowledgeType; })
+    .map(s => s.name).sort();
   res.json({ entries, usageCounts: Object.fromEntries(entries.map(e => [e.name, used.get(e.name)?.length ?? 0])), shipped });
 });
 

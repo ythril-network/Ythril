@@ -60,6 +60,17 @@ describe('the library list names the shipped entries it holds', () => {
     assert.ok(gone.every(e => !body.shipped.includes(e.name)), 'a shipped entry the library does not hold is named');
   });
 
+  it('leaves out a held entry that only carries a shipped name: its type name or its kind differs from the shipped file', async () => {
+    const [retyped, rekinded, kept] = SHIPPED;
+    loader.saveSchemaLibrary([
+      { ...retyped, typeName: `${retyped.typeName}_mine` },
+      { ...rekinded, knowledgeType: rekinded.knowledgeType === 'entity' ? 'edge' : 'entity' },
+      kept,
+    ]);
+    const body = await list();
+    assert.deepEqual(body.shipped, [kept.name], 'an entry the operator replaced is named as shipped');
+  });
+
   it('changes no entry: each still carries its stored name and no `shipped` field of its own', async () => {
     loader.saveSchemaLibrary([USER_ENTRY, ...SHIPPED]);
     const body = await list();
