@@ -7,32 +7,37 @@
  * The same look value written in two places that drift apart: the scene's geometry, its face colours and its styles read every number from here.
  */
 
+import LOOK_VALUES from './look-defaults.json';
+
 /** The look settings, by the names the mockup's control panel gave them. */
-export const LOOK = {
+export interface Look {
   /** The placement's points are scaled by this about the centre of the cloud. */
-  spread: 1.1,
+  readonly spread: number;
   /** The depth of a box (the glass slab), px. */
-  depth: 24,
-  /** Card opacity runs linearly from this at the nearest type box to `farOpacity` at the farthest. */
-  nearOpacity: 1,
-  farOpacity: 0,
+  readonly depth: number;
+  /** Card opacity runs linearly from `nearOpacity` at the nearest type box to `farOpacity` at the farthest. */
+  readonly nearOpacity: number;
+  readonly farOpacity: number;
   /** Glass transparency: 0 is opaque, 1 clear. */
-  glass: 0.1,
+  readonly glass: number;
   /** The glass tint's hue, degrees. */
-  tint: 131,
+  readonly tint: number;
   /** One light fixed to the viewer: around (0 from the viewer, positive to the right) and up (0 horizontal), degrees; its strength and the ambient light. */
-  lightAround: 85,
-  lightUp: 0,
-  lightStrength: 0.6,
-  ambient: 0.03,
+  readonly lightAround: number;
+  readonly lightUp: number;
+  readonly lightStrength: number;
+  readonly ambient: number;
   /** Perspective strength: the camera distance is `PERSPECTIVE_BASE / perspective`. */
-  perspective: 1.05,
+  readonly perspective: number;
   /** Line width, px, and how much a line fades with depth (0 not at all, 1 to nothing at the back). */
-  lineWidth: 0.5,
-  lineFade: 0.73,
+  readonly lineWidth: number;
+  readonly lineFade: number;
   /** A card whose smallest text would be drawn under this size, px, is scaled up about its centre (at most `TEXT_FLOOR_MAX` times). */
-  textFloor: 7,
-} as const;
+  readonly textFloor: number;
+}
+
+/** The values are the owner's, exactly as "Copy settings" gave them, so they stay data (look-defaults.json) and not literals in the source. */
+export const LOOK: Look = Object.freeze(LOOK_VALUES);
 
 /** The camera distance at perspective strength 1, px (the placement's own preliminary view uses the same). */
 export const PERSPECTIVE_BASE = 2400;

@@ -1,0 +1,16 @@
+{
+  "spread": 1.1,
+  "depth": 24,
+  "nearOpacity": 1,
+  "farOpacity": 0,
+  "glass": 0.1,
+  "tint": 131,
+  "lightAround": 85,
+  "lightUp": 0,
+  "lightStrength": 0.6,
+  "ambient": 0.03,
+  "perspective": 1.05,
+  "lineWidth": 0.5,
+  "lineFade": 0.73,
+  "textFloor": 7
+}

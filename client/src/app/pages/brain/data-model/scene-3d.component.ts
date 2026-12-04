@@ -30,6 +30,8 @@ const HALF = 0.5;
 const DEG = 180 / Math.PI;
 /** Digits written for a position (px), an angle or opacity, a scale, and a perspective scale (the specs compare its order across boxes). */
 const POS_DIGITS = 1, FINE_DIGITS = 3, SCALE_DIGITS = 4, PERSPECTIVE_DIGITS = 5;
+/** Below this opacity a box is hidden outright (see `invisible`). */
+const INVISIBLE_OPACITY = 0.005;
 /** The sheen is rounded to hundredths. */
 const SHEEN_STEPS = 100;
 const f1 = (v: number): string => v.toFixed(POS_DIGITS);
@@ -146,7 +148,7 @@ export class Scene3dComponent implements AfterViewInit {
    * A box faded below this opacity is hidden outright: Edge drew the farthest box (opacity 0, the look's far opacity) as a pale slab, its faces'
    * opacity 0 not honoured inside the 3D context.
    */
-  protected readonly invisible = 0.005;
+  protected readonly invisible = INVISIBLE_OPACITY;
   protected readonly f1 = f1;
   protected readonly f3 = f3;
   protected readonly f4 = f4;
