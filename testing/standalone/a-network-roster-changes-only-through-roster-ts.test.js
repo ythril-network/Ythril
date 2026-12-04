@@ -25,7 +25,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { trackedSources, REPO_ROOT } from './_sources.mjs';
+import { trackedSources, REPO_ROOT, SERVER_CODE_ROOTS } from './_sources.mjs';
 
 const ROSTER = 'server/src/networks/roster.ts';
 
@@ -66,9 +66,9 @@ describe('a network roster changes only through roster.ts', () => {
     assert.ok(rosterChanges(src).length > 0, 'roster.ts changes no roster itself: the matcher or the module is wrong');
   });
 
-  it('no file in server/src but roster.ts changes a network\'s members', () => {
+  it('no server code file but roster.ts changes a network\'s members', () => {
     const outside = [];
-    for (const f of trackedSources('server/src', { untracked: true })) {
+    for (const f of trackedSources(SERVER_CODE_ROOTS, { untracked: true })) {
       if (f === ROSTER) continue;
       const original = readFileSync(join(REPO_ROOT, f), 'utf8');
       for (const hit of rosterChanges(blankComments(original))) outside.push(`${f}:${lineOf(original, hit.at)}  ${hit.text}`);

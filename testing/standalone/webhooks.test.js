@@ -38,6 +38,9 @@ describe('Webhook event types (real ALL_WEBHOOK_EVENTS from the compiled build)'
       'link_violation.created',
       'duplicate.detected',
       'change_note.received',
+      'sync.cycle.failed', 'sync.cycle.partial', 'sync.cycle.completed', 'sync.file_conflict.created',
+      'network.member.joined', 'network.member.left', 'network.member.ejected',
+      'vote.round.opened', 'vote.round.concluded',
       'test.ping',
     ];
     for (const e of expected) {
