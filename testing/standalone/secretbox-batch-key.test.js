@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import {
   deriveKey, encryptWithKey, decryptWithKey, encryptEnvelope, decryptEnvelope, isEnvelope,
 } from '../../server/dist/config/secretbox.js';
+import { stripComments } from './_strip-comments.mjs';
 
 const KEY_SECRET = { kind: 'key', key: Buffer.alloc(32, 7) };
 const PASS_SECRET = { kind: 'passphrase', passphrase: 'correct horse battery staple' };
@@ -137,28 +138,23 @@ describe('secretbox writing key: one derivation per secret, every save after the
   it('the state-file writers encrypt through encryptForWriting, never encryptEnvelope (comments stripped first)', async () => {
     const { readFileSync } = await import('node:fs');
     for (const file of ['server/src/config/loader.ts', 'server/src/db/migrate-act.ts']) {
-      const src = readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8')
-        .replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
+      const src = stripComments(readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8'));
       assert.doesNotMatch(src, /\bencryptEnvelope\s*\(/, `${file} calls encryptEnvelope, which derives a key on every call`);
     }
   });
 
   it('only secretbox.ts keeps a writing key: no other module derives one for a cache of its own', async () => {
-    const { execFileSync } = await import('node:child_process');
-    const { readFileSync } = await import('node:fs');
-    const root = new URL('../../', import.meta.url);
+    const { readTrackedSources, SERVER_CODE_ROOTS } = await import('./_sources.mjs');
     // One-shot callers that derive once per run and hold no cache, each with its reason.
     const ONE_SHOT = new Map([
       ['server/src/config/secretbox.ts', 'the module itself'],
       ['server/src/db/dump.ts', 'one key for one dump, hoisted out of the record loop'],
       ['server/src/api/admin-space-transfer.ts', 'one key for one transfer stream'],
     ]);
-    const files = execFileSync('git', ['ls-files', 'server/src/*.ts', 'server/src/**/*.ts'], { cwd: root, encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
-    assert.ok(files.length > 100, 'the lint reads the server sources');
-    const offenders = files.filter(f => !ONE_SHOT.has(f)).filter(f => {
-      const src = readFileSync(new URL(f, root), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
-      return /\bderiveKey\s*\(/.test(src);
-    });
+    const offenders = readTrackedSources([...SERVER_CODE_ROOTS], { specs: false })
+      .filter(({ file }) => !ONE_SHOT.has(file))
+      .filter(({ text }) => /\bderiveKey\s*\(/.test(stripComments(text)))
+      .map(({ file }) => file);
     assert.deepEqual(offenders, [], 'a module that derives a writing key of its own keeps a second copy of writingKey: call writingKey from secretbox.ts');
   });
 });

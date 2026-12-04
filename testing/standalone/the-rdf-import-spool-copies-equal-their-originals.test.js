@@ -1,16 +1,14 @@
 /**
- * The RDF import's spool holds two copies of private code, and a test holds each equal to its original (bundle-270, slice S6, G9).
+ * The RDF import's spool holds a copy of private code, and a test holds it equal to its original (bundle-270, slice S6, G9).
  *
  * ## What it prevents
  *
- * `rdf/import-spool.ts` writes and reads its files through the chunked envelope, as the stored bytes and the export spool do. Two small rules
- * of those originals are copied there because exporting them from their modules would join the spool to the server's largest import cycle
- * (`check-i-architecture-dependency-direction`, a ratchet that only goes down: `files/stored-bytes.ts` and `sync/export-stream.ts` are members
- * and the spool is not):
+ * `rdf/import-spool.ts` writes and reads its files through the chunked envelope, as the stored bytes and the export spool do. A small rule
+ * of the export spool is copied there because exporting it from its module would join the spool to the server's largest import cycle
+ * (`check-i-architecture-dependency-direction`, a ratchet that only goes down: `sync/export-stream.ts` is a member and the spool is not).
+ * The derived key was a second copy once; since Q-297 every writer takes `writingKey` from `config/secretbox.ts`, which is outside the
+ * cycle, and `secretbox-batch-key.test.js` refuses a module that derives a writing key of its own.
  *
- * - **The derived key is cached by the secret's identity**: `stored-bytes.ts` keeps one `{ id, dk }` and derives again only when the id
- *   changes, the id being a sha256 over the secret's bytes and its kind. A copy that hashed less (the kind left out) would keep the key of
- *   a passphrase for a key of the same bytes; a copy that derived on every call would cost a scrypt per spool file.
  * - **A file is an envelope when its head says so, read at the envelope's own header size**: `sync/export-stream.ts` reads the head and asks
  *   `isChunkedEnvelope(head, size)`. A copy that read a shorter head than the header would call an envelope plain and hand ciphertext on as lines.
  *
@@ -27,7 +25,6 @@ import { REPO_ROOT } from './_sources.mjs';
 import { stripComments } from './_strip-comments.mjs';
 
 const SPOOL = 'server/src/rdf/import-spool.ts';
-const STORED_BYTES = 'server/src/files/stored-bytes.ts';
 const EXPORT_STREAM = 'server/src/sync/export-stream.ts';
 const SECRETBOX = 'server/src/config/secretbox.ts';
 
@@ -48,34 +45,11 @@ function assertSame(what, [fileA, a], [fileB, b]) {
   assert.equal(a, b, `${what}: ${fileA} says\n  ${a}\nbut ${fileB} says\n  ${b}\nOne of them changed without the other.`);
 }
 
-const KEY_ID = /(crypto\.createHash\('\w+'\)\.update\([^;]*?\)\.update\(\w+\.kind\)\.digest\('hex'\));/;
-const KEY_CACHE = /(if \(!\w+ \|\| \w+\.id !== id\) \w+ = \{ id, dk: deriveKey\(\w+\) \};)/;
 const HEAD_ASK = /(isChunkedEnvelope\(head\.subarray\(0, read\), size\))/;
 
-/** The two readings of the key cache's rules in a stored-bytes source and a spool source. */
-function keyRules(storedBytes, spool) {
-  return {
-    id: [
-      [STORED_BYTES, capture(STORED_BYTES, storedBytes, KEY_ID, { s: 'S' })],
-      [SPOOL, capture(SPOOL, spool, KEY_ID, { secret: 'S' })],
-    ],
-    cache: [
-      [STORED_BYTES, capture(STORED_BYTES, storedBytes, KEY_CACHE, { writer: 'CACHE', secret: 'S', s: 'S' })],
-      [SPOOL, capture(SPOOL, spool, KEY_CACHE, { writerKey: 'CACHE', secret: 'S' })],
-    ],
-  };
-}
-
 describe('the import spool holds each copy of an original\'s private rule equal to it', () => {
-  const storedBytes = code(STORED_BYTES);
   const spool = code(SPOOL);
   const exportStream = code(EXPORT_STREAM);
-
-  it('derived key: one id over the secret\'s bytes and its kind, derived again only when the id changes', () => {
-    const { id, cache } = keyRules(storedBytes, spool);
-    assertSame('the id a derived key is cached under', ...id);
-    assertSame('when the derived key is derived again', ...cache);
-  });
 
   it('envelope detection on read: the head is asked as the export spool asks it, and read at the envelope\'s own header size', () => {
     assertSame('how a head is asked whether it is an envelope', [EXPORT_STREAM, capture(EXPORT_STREAM, exportStream, HEAD_ASK, {})], [SPOOL, capture(SPOOL, spool, HEAD_ASK, {})]);
@@ -93,12 +67,9 @@ describe('the import spool holds each copy of an original\'s private rule equal 
   });
 
   it('the comparison is red when a copy differs (a changed copy planted in memory)', () => {
-    const changed = spool.replace("crypto.createHash('sha256').update(secret.kind", "crypto.createHash('sha1').update(secret.kind");
-    assert.notEqual(changed, spool, 'the planted change found nothing to change: the spool no longer spells its id as this test expects');
-    const { id } = keyRules(storedBytes, changed);
-    assert.throws(() => assertSame('the id a derived key is cached under', ...id), /One of them changed without the other/);
-    const slower = spool.replace('if (!writerKey || writerKey.id !== id) writerKey = ', 'writerKey = ');
-    assert.notEqual(slower, spool);
-    assert.throws(() => keyRules(storedBytes, slower), /no longer holds the code this test reads/);
+    const changed = spool.replace('isChunkedEnvelope(head.subarray(0, read), size)', 'isChunkedEnvelope(head.subarray(0, read - 1), size)');
+    assert.notEqual(changed, spool, 'the planted change found nothing to change: the spool no longer asks its head as this test expects');
+    assert.throws(() => assertSame('how a head is asked whether it is an envelope', [EXPORT_STREAM, capture(EXPORT_STREAM, exportStream, HEAD_ASK, {})],
+      [SPOOL, capture(SPOOL, changed, HEAD_ASK, {})]), /no longer holds the code this test reads/);
   });
 });
