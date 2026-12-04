@@ -150,11 +150,13 @@ async function _runSyncForNetworkImpl(networkId: string, progress: NetworkCycleP
   cycle.countItems();
 
   // Persist sync history
+  // One moment for the history row and the cycle's webhook: the event says the time the row says (Q-147).
+  const completedAt = new Date().toISOString();
   // Awaited: a shutdown waits for the cycle and then closes the database, and a row still being written then is lost (`Q-228`).
   await recordSyncResult({
     networkId,
     triggeredAt,
-    completedAt: new Date().toISOString(),
+    completedAt,
     status,
     pulled,
     pushed,
@@ -165,7 +167,7 @@ async function _runSyncForNetworkImpl(networkId: string, progress: NetworkCycleP
     ...(declinedBySpace.size > 0 ? { declined: [...declinedBySpace.values()] } : {}),
   }).catch(err => log.error(`Failed to record sync history: ${peerText(err)}`));
   // Q-147: the cycle's webhook, after its row is written; queued, never awaited, and a throw building it never reaches the cycle.
-  announceCycle({ network: { id: networkId, label: net.label }, verdict: verdict.outcome, status, triggeredAt, pulled, pushed, members, errorCount: errors, held: [...heldBySpace.values()], declined: [...declinedBySpace.values()] }, REASONS);
+  announceCycle({ network: { id: networkId, label: net.label }, verdict: verdict.outcome, status, triggeredAt, completedAt, pulled, pushed, members, errorCount: errors, held: [...heldBySpace.values()], declined: [...declinedBySpace.values()] }, REASONS);
 
   // ── Orphan detection (braintree only) ──────────────────────────────────
   // After the sync loop finishes, check if any member's parentInstanceId points to

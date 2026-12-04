@@ -13,6 +13,7 @@
  * threw. The history row keeps the cycle's error lines for the operator's own pages.
  */
 import { emitNetworkWebhookEvent } from '../webhooks/dispatcher.js';
+import { eventText } from '../webhooks/event-text.js';
 import type { WebhookEventType } from '../webhooks/types.js';
 
 // The shapes of `cycle-outcome.ts` and `history.ts` this module reads, written here rather than imported: those modules sit in the
@@ -50,8 +51,8 @@ export interface FinishedCycle {
   /** The word the history row records (`cycleStatusOf`). */
   status: string;
   triggeredAt: string;
-  /** When the cycle's row was written; stamped here when absent (the moment the engine hands the cycle over, after that write). */
-  completedAt?: string;
+  /** When the cycle ended: the one moment the engine writes into the history row, so the event and the row agree. */
+  completedAt: string;
   pulled: object;
   pushed: object;
   members: readonly CycleMember[];
@@ -64,17 +65,16 @@ export interface FinishedCycle {
 export function announceCycle(c: FinishedCycle, reasons: Readonly<Record<string, string>>): void {
   const event = cycleWebhookEvent(c.verdict);
   if (!event) return;
-  const completedAt = c.completedAt ?? new Date().toISOString();
   emitNetworkWebhookEvent({
     event,
     network: c.network,
     entry: () => ({
       status: c.status,
       triggeredAt: c.triggeredAt,
-      completedAt,
+      completedAt: c.completedAt,
       pulled: c.pulled,
       pushed: c.pushed,
-      members: c.members.map(m => ({ instanceId: m.instanceId, label: m.label, outcome: m.outcome, reason: fixedReason(m, reasons) })),
+      members: c.members.map(m => ({ instanceId: m.instanceId, label: eventText(m.label), outcome: m.outcome, reason: fixedReason(m, reasons) })),
       errorCount: c.errorCount,
       ...(c.held && c.held.length > 0 ? { held: c.held.map(h => ({ spaceId: h.spaceId, members: [...h.members] })) } : {}),
       ...(c.declined && c.declined.length > 0 ? { declined: c.declined.map(d => ({ spaceId: d.spaceId, members: [...d.members] })) } : {}),

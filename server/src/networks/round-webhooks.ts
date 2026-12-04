@@ -11,9 +11,10 @@
  */
 import type { NetworkConfig, VoteRound } from '../config/types.js';
 import { emitNetworkWebhookEvent } from '../webhooks/dispatcher.js';
+import { eventText } from '../webhooks/event-text.js';
 
-const TEXT_CHARS = 200;
-const text = (v: unknown): string | undefined => (typeof v === 'string' && v.length > 0 ? v.slice(0, TEXT_CHARS) : undefined);
+/** `v` cut by the one cut every event's peer text goes through, or `undefined` when nothing is left. */
+const text = (v: unknown): string | undefined => eventText(v) || undefined;
 
 /** Who or what a round is about, with only the fields the round has. */
 function subjectOf(round: VoteRound): Record<string, string> {

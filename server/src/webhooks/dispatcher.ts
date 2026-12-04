@@ -25,6 +25,7 @@ import { log, peerText } from '../util/log.js';
 import { publishBrainChange } from '../brain/brain-events.js';
 import type { WebhookEventType, WebhookEventPayload, WebhookDelivery, WebhookSubscription } from './types.js';
 import { catalogueRow } from './event-catalogue.js';
+import { eventText } from './event-text.js';
 import { withJitter } from '../util/backoff.js';
 import { intervalJob, type IntervalJob, type IntervalJobDeps } from '../util/interval-job.js';
 import { mapLimit, mapLimitPerKey } from '../util/map-limit.js';
@@ -532,8 +533,11 @@ export function emitWebhookEvent(opts: EmitWebhookEventOptions): void {
   // the single choke point every write already funnels through, so it fires regardless of whether any
   // webhook subscription matches.
   publishBrainChange({ event: opts.event, spaceId: opts.spaceId, entry: opts.entry });
-  emitQueue.push({ opts, at: new Date().toISOString() });
+  emitQueue.push({ opts: opts.network ? { ...opts, network: cutNetwork(opts.network) } : opts, at: new Date().toISOString() });
 }
+
+/** A network as a payload names it: its label is peer text (the one who made the network chose it), so it is cut. */
+const cutNetwork = (n: { id: string; label: string }): { id: string; label: string } => ({ id: n.id, label: eventText(n.label) });
 
 /** A network event (Q-147): about `network`, and about `spaceId` too when it concerns one space as the network carries it. */
 export interface EmitNetworkWebhookEventOptions {
@@ -543,9 +547,22 @@ export interface EmitNetworkWebhookEventOptions {
    * only on an event about a space that names its networks in its entry (a file conflict: the push door knows no network).
    */
   network?: { id: string; label: string };
+  /**
+   * Every network an event about a space is about, when it has no one network (a file conflict: the push door knows none, so the networks
+   * that carry the space with that peer). Carried through the queue to the match, so a subscription's network filter can read it (Q-148).
+   */
+  networks?: readonly { id: string; label: string }[];
   spaceId?: string;
   /** The entry, or a function building it: built inside the guard, so a throw while building it is dropped and counted like any other. */
   entry: Record<string, unknown> | (() => Record<string, unknown>);
+}
+
+/** What a test can read of the event the queue resolves, before it is matched: the networks it was handed are the ones a filter would read. */
+export interface EmitObservation { event: WebhookEventType; spaceId: string | undefined; networkIds: readonly string[] }
+let emitObserver: ((e: EmitObservation) => void) | null = null;
+/** Test seam: told of each emitted event as the queue resolves it, with the ids of every network it is about. */
+export function setEmitObserverForTest(observer: ((e: EmitObservation) => void) | null): void {
+  emitObserver = observer;
 }
 
 /** Test seam: run inside {@link emitNetworkWebhookEvent}'s guard, so a test can make the emit throw where production code could. */
@@ -568,8 +585,9 @@ export function emitNetworkWebhookEvent(opts: EmitNetworkWebhookEventOptions): v
   try {
     networkEmitFault?.();
     const entry = typeof opts.entry === 'function' ? opts.entry() : opts.entry;
-    const network = opts.network ? { id: opts.network.id, label: opts.network.label } : undefined;
-    emitQueue.push({ opts: { event: opts.event, ...(network ? { network } : {}), ...(opts.spaceId ? { spaceId: opts.spaceId } : {}), entry }, at: new Date().toISOString() });
+    const network = opts.network ? cutNetwork(opts.network) : undefined;
+    const networks = opts.networks && opts.networks.length > 0 ? opts.networks.map(cutNetwork) : undefined;
+    emitQueue.push({ opts: { event: opts.event, ...(network ? { network } : {}), ...(networks ? { networks } : {}), ...(opts.spaceId ? { spaceId: opts.spaceId } : {}), entry }, at: new Date().toISOString() });
   } catch (err) {
     networkEmitsDroppedCount++;
     sayDeliveryFailureOnce('network-emit', 'all', () => { log.warn(`Webhook network event ${peerText(opts?.event)} dropped: ${peerText(err)}`); });
@@ -581,6 +599,7 @@ interface QueuedEmit {
   event: WebhookEventType;
   spaceId?: string;
   network?: { id: string; label: string };
+  networks?: readonly { id: string; label: string }[];
   entry: Record<string, unknown>;
   tokenId?: string;
   tokenLabel?: string;
@@ -610,9 +629,10 @@ const emitQueue = drainedQueue<{ opts: QueuedEmit; at: string }>(
 );
 
 async function _emitAsync(opts: QueuedEmit, at: string): Promise<void> {
-  const { event, spaceId, network, entry, tokenId, tokenLabel } = opts;
+  const { event, spaceId, network, networks, entry, tokenId, tokenLabel } = opts;
   // First, before any lookup: an id the catalogue does not hold is refused here (the queue's reporter says it), never sent bare.
   const fields = catalogueFields(event);
+  emitObserver?.({ event, spaceId, networkIds: [...new Set([...(network ? [network.id] : []), ...(networks ?? []).map(n => n.id)])] });
 
   const subs = await getMatchingWebhooks(event, spaceId);
   if (subs.length === 0) return;
