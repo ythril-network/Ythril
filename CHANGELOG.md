@@ -47,7 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Models:** the Decision model card has Test connection and Verify (`"target": "decision"` on both routes). Test connection sends no key until the host is acknowledged and then says the key was not checked; Verify asks the decision slot alone and sends nothing before the host is acknowledged.
 - **Brain API:** `GET /api/brain/spaces/:spaceId/graph-cloud` answers a space's or view's entities and the edges between them in one compact read (`knowledge: read`).
-  Its `revision` is the `ETag`; edges to facts, chrono or files are counted, not listed.
+  Its `revision` is the `ETag`; edges to facts, chrono or files are counted, not listed. A request that holds the current revision in
+  `If-None-Match` is answered `304` with no body, and a space beyond the ceilings (250 000 entities or 1 000 000 edges) is refused whole, never cut.
 - **Help:** Settings → Preferences → Help explanations decides whether the explanations behind the question-mark buttons start open. An embedding page can open them with `?help=shown` or the `ythril:help` message for readers on Default; the reader's own choice wins.
 - **Operations:** `ythril_embed_jobs{lane,status}` and `ythril_embed_job_claim_age_seconds{lane}` show whether writes wait behind a reindex.
 - **Operations:** every answer carries `Server-Timing` per phase, one refused before routing (a body that is not JSON, one over the size limit) too; MCP tool results carry it in `_meta` under `ythril/server-timing`.
