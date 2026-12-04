@@ -42,7 +42,7 @@ import { ToastService } from '../../core/toast.service';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 
 import { ActivatedRoute, Router } from '@angular/router';
-import { BrainTab, CollectionTab, BRAIN_TABS, RECORD_TABS, RECORD_TAB_FACES, VIEW_TAB_FACES } from './brain-tabs';
+import { BrainTab, CollectionTab, BRAIN_TABS, RECORD_TABS, RECORD_TAB_FACES, VIEW_TAB_FACES, tabOpensOn } from './brain-tabs';
 import { DataModelTabComponent } from './data-model-tab.component';
 import { PluralPipe } from '../../core/plural.pipe';
 
@@ -261,7 +261,7 @@ interface SpaceView {
         <button class="tab" type="button" role="tab" [class.active]="activeTab() === 'overview'" [attr.aria-selected]="activeTab() === 'overview'" (click)="setTab('overview')">
           <ph-icon name="chart-bar" [size]="15" style="display:inline-flex;vertical-align:middle;margin-right:4px;"/> {{ 'brain.tab.overview' | transloco }}@if (activeTab() !== 'overview' && links.rdfRunning(); as mb) {<span class="tab-count" data-testid="overview-rdf-running" role="img" [attr.aria-label]="'rdf.export.tabRunningSize' | transloco: { size: mb }" [attr.title]="'rdf.export.tabRunning' | transloco">{{ mb }}</span>}
         </button>
-        @for (tab of viewTabs; track tab.key) {
+        @for (tab of viewTabs(); track tab.key) {
           <button class="tab" type="button" role="tab" [class.active]="activeTab() === tab.key" [attr.aria-selected]="activeTab() === tab.key" (click)="setTab(tab.key)">
             <ph-icon [name]="tab.icon" [size]="15" style="display:inline-flex;vertical-align:middle;margin-right:4px;"/> {{ tab.label | transloco }}
           </button>
@@ -433,8 +433,8 @@ export class BrainComponent implements OnInit, OnDestroy {
   // File Meta merged into the Files tab (rendered separately, after these, in the same group).
   /** The record-collection tabs: their order is `RECORD_TABS`, and what each shows is `RECORD_TAB_FACES` (both in `brain-tabs.ts`). */
   collectionTabs: { key: BrainTab; label: string; icon: string; statsKey: keyof SpaceStats }[] = RECORD_TABS.map(key => ({ key, ...RECORD_TAB_FACES[key] }));
-  /** Query, Graph and Data model in the strip: what each shows is `VIEW_TAB_FACES` (`brain-tabs.ts`). */
-  readonly viewTabs = VIEW_TAB_FACES;
+  /** Query, Graph and Data model in the strip (a personal view has no Data model): what each shows is `VIEW_TAB_FACES` (`brain-tabs.ts`). */
+  readonly viewTabs = computed(() => VIEW_TAB_FACES.filter((t) => tabOpensOn(t.key, this.isView())));
 
   spaces = signal<SpaceView[]>([]);
   activeSpaceId = signal('');
@@ -737,8 +737,8 @@ export class BrainComponent implements OnInit, OnDestroy {
     // Only a tab that exists. An unknown value in a hand-edited URL must land on the default rather than a
     // blank pane, and `BRAIN_TABS` is the same list the strip renders from.
     const tab = (qp.get('tab') ?? undefined) as BrainTab | undefined;
-    // A view has no Review tab (its duplicate pairs are a space's, decided by writes a view never makes).
-    if (tab && tab !== this.activeTab() && (BRAIN_TABS as readonly string[]).includes(tab) && !(tab === 'review' && this.isView())) this.activeTab.set(tab);
+    // A view has no Review and no Data model tab (`tabOpensOn`): such a link falls back as an unknown tab does.
+    if (tab && tab !== this.activeTab() && (BRAIN_TABS as readonly string[]).includes(tab) && tabOpensOn(tab, this.isView())) this.activeTab.set(tab);
   }
 
   /**

@@ -1,12 +1,17 @@
 /**
  * The data model is a Brain tab of its own (D-96, Q-1052, row C1): `data-model` is one of the Brain's tabs, `?tab=data-model` opens it, the strip
- * names it "Data model" with the stack icon in every client language, and the tab shows no title line, only a bar with its "?" help toggle.
+ * names it "Data model" with an icon no other tab wears in every client language, and the tab shows no title line, only a bar with its "?" help
+ * toggle. A personal view has no such tab (as it has no Review), and `?tab=data-model` on one falls back as an unknown tab does.
  */
 import { TestBed } from '@angular/core/testing';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { BehaviorSubject, of } from 'rxjs';
 import { ActivatedRoute, Router } from '@angular/router';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { By } from '@angular/platform-browser';
+import { ViewsStore } from '../../core/views.store';
+import { VIEW_LENS, flushViews } from '../../testing/personal-views';
 import { PhIconComponent } from '../../shared/ph-icon.component';
 import { SpacesApi } from '../../core/spaces-api.service';
 import { BrainApi } from '../../core/brain-api.service';
@@ -33,12 +38,13 @@ const api = {
   getSpaceActivity: () => of({ spaceId: 'work', hours: 168, spaces: [] }), listVotes: () => of({ rounds: [] }),
 } as unknown;
 
-function mount(query: Record<string, string> = {}) {
+function mount(query: Record<string, string> = {}, http = false) {
   const params = new BehaviorSubject(new Map<string, string>(Object.entries(query)));
   const snapshot = { queryParamMap: { get: (k: string) => params.value.get(k) ?? null } };
   TestBed.configureTestingModule({
     imports: [BrainComponent, getTranslocoModule()],
     providers: [
+      ...(http ? [provideHttpClient(), provideHttpClientTesting()] : []),
       { provide: SpacesApi, useValue: api }, { provide: BrainApi, useValue: api }, { provide: FilesApi, useValue: api },
       { provide: AdminApi, useValue: api }, { provide: NetworksApi, useValue: api },
       { provide: AuthService, useValue: { token: () => '' } },
@@ -50,6 +56,17 @@ function mount(query: Record<string, string> = {}) {
   fixture.detectChanges();
   fixture.detectChanges();
   return { fixture, el: fixture.nativeElement as HTMLElement };
+}
+
+/** The page opened on the personal view `@lens` (its list answered by the spec, as the shell does), with `?tab=` as given. */
+async function mountOnView(tab?: string) {
+  const m = mount({ space: '@lens', ...(tab ? { tab } : {}) }, true);
+  TestBed.inject(ViewsStore).load();
+  flushViews(TestBed.inject(HttpTestingController), [VIEW_LENS]);
+  m.fixture.detectChanges();
+  await m.fixture.whenStable();
+  m.fixture.detectChanges();
+  return m;
 }
 
 const stripTab = (el: HTMLElement): HTMLButtonElement | undefined =>
@@ -69,12 +86,17 @@ describe('the Data model tab (C1)', () => {
     expect(el.querySelector('app-overview-tab'), 'the Overview is drawn as well').toBeNull();
   });
 
-  it('the strip shows it with the stack icon, selected while it is open, and its label reads right in en, de and pl', () => {
+  it('the strip shows it with an icon of its own, selected while it is open, and its label reads right in en, de and pl', () => {
     const { fixture, el } = mount({ tab: 'data-model' });
     const tab = stripTab(el);
     expect(tab, 'no strip tab is labelled brain.tab.dataModel').toBeDefined();
-    const icon = fixture.debugElement.queryAll(By.directive(PhIconComponent)).find((d) => tab!.contains(d.nativeElement as Node));
-    expect((icon?.componentInstance as PhIconComponent | undefined)?.name).toBe('stack');
+    const iconsIn = (b: HTMLElement): string[] => fixture.debugElement.queryAll(By.directive(PhIconComponent))
+      .filter((d) => b.contains(d.nativeElement as Node)).map((d) => (d.componentInstance as PhIconComponent).name);
+    expect(iconsIn(tab!).length, 'the strip tab has no icon').toBe(1);
+    // one icon for two tabs reads as one tab: every tab of the strip wears an icon no other tab wears
+    const worn = [...el.querySelectorAll<HTMLElement>('.tabs button[role="tab"]')].flatMap(iconsIn);
+    expect(worn.length, 'a strip tab has no icon').toBe(el.querySelectorAll('.tabs button[role="tab"]').length);
+    expect(worn.filter((n, i) => worn.indexOf(n) !== i), 'two tabs of the strip wear the same icon').toEqual([]);
     expect(tab!.getAttribute('aria-selected')).toBe('true');
     const words = (d: unknown): string | undefined => (d as Record<string, string>)['brain.tab.dataModel'];
     expect([words(en), words(de), words(pl)]).toEqual(['Data model', 'Datenmodell', 'Model danych']);
@@ -95,5 +117,17 @@ describe('the Data model tab (C1)', () => {
     expect(help()!.hidden).toBe(false);
     // what the view is, then how to move in it (row C3)
     expect([...help()!.querySelectorAll('p')].map((p) => p.textContent?.trim())).toEqual(['brain.dataModel.help', 'brain.dataModel.cameraHelp']);
+  });
+
+  it('a personal view has no Data model tab, as it has no Review: the tab reads a space, and a view is none', async () => {
+    const { el } = await mountOnView();
+    expect(el.querySelector('.tabs button[role="tab"]'), 'the strip is not drawn').not.toBeNull();
+    expect(stripTab(el), 'the strip offers Data model on a view').toBeUndefined();
+  });
+
+  it('?tab=data-model on a personal view falls back to the Overview, as an unknown tab does, not to a blank pane', async () => {
+    const { fixture, el } = await mountOnView('data-model');
+    expect((fixture.componentInstance as unknown as { activeTab: () => string }).activeTab()).toBe('overview');
+    expect(el.querySelector('app-data-model-tab'), 'the tab is drawn on a view').toBeNull();
   });
 });
