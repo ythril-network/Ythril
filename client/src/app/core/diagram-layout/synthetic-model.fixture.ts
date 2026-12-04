@@ -5,20 +5,18 @@
  * The choices come from a fixed-seed linear congruential generator, so a model of a given size is the same on every run and on every machine;
  * the engine itself takes no such choices (it is deterministic without a seed).
  */
+import { GLIBC_LCG, seededRandom } from './seeded-random';
 import type { DiagramModelFixture } from './yflows-model.fixture';
 
-/** The default seed, and the generator's multiplier, increment and range (2^32): a 32-bit linear congruential generator (the glibc constants). */
-const DEFAULT_SEED = 20261203, LCG_MULTIPLIER = 1103515245, LCG_INCREMENT = 12345, LCG_RANGE = 4294967296;
+/** The default seed of the generator (`seededRandom` with the glibc constants). */
+const DEFAULT_SEED = 20261203;
 /** The draws tried per wanted pair before a model that cannot hold its pairs gives up. */
 const DRAWS_PER_PAIR = 50;
 
 export function syntheticModel(count: number, pairCount: number, seed = DEFAULT_SEED): DiagramModelFixture {
   if (pairCount < count - 1) throw new Error(`a model of ${count} types needs at least ${count - 1} pairs to be joined, not ${pairCount}`);
-  let s = seed >>> 0;
-  const next = (n: number): number => {
-    s = (Math.imul(s, LCG_MULTIPLIER) + LCG_INCREMENT) >>> 0;
-    return Math.floor((s / LCG_RANGE) * n);
-  };
+  const draw = seededRandom(seed, GLIBC_LCG);
+  const next = (n: number): number => Math.floor(draw() * n);
   const names = Array.from({ length: count }, (_, i) => `Type-${String(i + 1).padStart(3, '0')}`);
   const seen = new Set<string>();
   const pairs: (readonly [string, string])[] = [];

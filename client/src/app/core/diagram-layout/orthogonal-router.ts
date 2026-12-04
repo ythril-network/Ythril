@@ -23,6 +23,7 @@
  * on tracks spread evenly across the gap.
  */
 import type { FocusPlan } from './focus-plane';
+import { GLIBC_LCG, seededRandom } from './seeded-random';
 
 export interface RouteBox { readonly x: number; readonly y: number; readonly w: number; readonly h: number }
 export interface RouteEdge { readonly key: string; readonly src: string; readonly tgt: string }
@@ -575,8 +576,8 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, allEdges: 
   // draws the same), keeping the best state it passed
   const snapshot = () => ({ ys: allEnds.map((e) => [e.y, e.x] as const), its: items.map((it) => [it.opts, it.geoms, it.cur] as const) });
   const restore = (S: ReturnType<typeof snapshot>) => { allEnds.forEach((e, i) => { [e.y, e.x] = S.ys[i]; }); items.forEach((it, i) => { [it.opts, it.geoms, it.cur] = S.its[i]; }); ver++; };
-  let total = costOf(items), bestTotal = total, bestState = snapshot(), seed = WALK_SEED;
-  const step = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed / 4294967296; };
+  let total = costOf(items), bestTotal = total, bestState = snapshot();
+  const step = seededRandom(WALK_SEED, GLIBC_LCG);
   const movable = sideList.filter((sd) => sd.pats.length > 1);
   const STEPS = quick ? 0 : WALK_STEPS;
   // a step moves one side to a neighbouring pattern: one port a cell up or down, or one join handed to the next shared port
