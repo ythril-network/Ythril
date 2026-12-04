@@ -101,4 +101,22 @@ describe('a SPARQL Update meets a stored identity edge', { skip }, () => {
       });
     });
   }
+
+  // Ga (bundle-276 SPARQL fix round): a stale read in the Update's dry plan is the write conflict, never a 500.
+  for (const door of DOORS) {
+    it(`on the ${door} door: an identity edge the plan's read never covered (a schema save after the want was built) is answered 409 sparql_update_conflict and nothing is stored`, async () => {
+      await seed(edgeDoc('k1', 'e1', 'e2', 'likes'));
+      const { ReadSet } = await import('../../server/dist/brain/write-plan/read-set.js');
+      const load = ReadSet.prototype.load;
+      // The want was built before the schema gained RDF, as a schema save between the read and the plan leaves it: no identity edge is loaded.
+      ReadSet.prototype.load = function loadWithoutIdentity(want, ...rest) { const { identity: _identity, ...others } = want; return load.call(this, others, ...rest); };
+      let a;
+      try {
+        a = await d.sparqlUpdate(door, tokens[door].key, S, `INSERT DATA { <${at('entity', 'e1')}> <${label('sameAs')}> <${at('entity', 'e3')}> }`);
+      } finally { ReadSet.prototype.load = load; }
+      assert.equal(a.status === 'refused' ? 409 : a.status, 409, fmt(a));
+      assert.equal(a.code, 'sparql_update_conflict', fmt(a));
+      assert.deepEqual(await labelsOf(), ['e1 likes e2'], 'an edge was stored by the Update that was answered a conflict');
+    });
+  }
 });
