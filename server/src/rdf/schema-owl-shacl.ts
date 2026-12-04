@@ -130,6 +130,7 @@ export const SCHEMA_FIELD_EXPORT: Readonly<Record<SchemaFieldPath, Readonly<Reco
     propertySchemas: { owl: ['the property terms'], shacl: ['sh:property'] },
     endpoints: { shacl: ['sh:or', 'sh:class'], annotation: ['ythril:endpointFrom', 'ythril:endpointTo'] },
     functional: { owl: ['owl:FunctionalProperty'], shacl: ['sh:maxCount'] },
+    inverseFunctional: { owl: ['owl:InverseFunctionalProperty'] },
     inverseOf: { owl: ['owl:inverseOf'] },
     symmetric: { owl: ['owl:SymmetricProperty'] },
     transitive: { owl: ['owl:TransitiveProperty'] },
@@ -576,6 +577,8 @@ interface TypeFacts { node: IriTerm; term: IriTerm; requiredEdgeProperties: IriT
  */
 function edgeReadings(out: Out, space: Space, def: Bag, term: IriTerm): void {
   if (own(def, 'functional') === true) out.add(term, RDF_TYPE, OWL('FunctionalProperty'));
+  // Q-773: one-per-object is OWL's own inverse-functional property.
+  if (own(def, 'inverseFunctional') === true) out.add(term, RDF_TYPE, OWL('InverseFunctionalProperty'));
   if (own(def, 'symmetric') === true) out.add(term, RDF_TYPE, OWL('SymmetricProperty'));
   if (own(def, 'transitive') === true) out.add(term, RDF_TYPE, OWL('TransitiveProperty'));
   const inverse = textOf(own(def, 'inverseOf'));

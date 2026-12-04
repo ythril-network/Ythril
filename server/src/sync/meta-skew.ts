@@ -55,6 +55,8 @@ export const NEW_TYPE_FIELDS: Readonly<Record<string, string>> = Object.freeze({
   inverseOf: '7.0.0',
   symmetric: '7.0.0',
   transitive: '7.0.0',
+  // Q-773: one edge per object, in the same release.
+  inverseFunctional: '7.0.0',
   // Q-770: a record type's place in the type hierarchy ships in the same release.
   subTypeOf: '7.0.0',
   equivalentTo: '7.0.0',

@@ -51,7 +51,8 @@ const FULL = (() => {
   // two labels that each declare their own inverse name, neither of which is a label key (a declared label's key as an inverse name is refused).
   Object.assign(meta.typeSchemas.edge, {
     owns: { inverseOf: 'ownedBy', description: 'One person owns another' },
-    manages: { inverseOf: 'managedBy' },
+    // Q-773: one manager per person managed, `owl:InverseFunctionalProperty`.
+    manages: { inverseOf: 'managedBy', inverseFunctional: true },
     part_of: { inverseOf: 'has_part', transitive: true },
     friend_of: { symmetric: true, endpoints: { from: ['person'], to: ['person'] } },
   });
@@ -66,7 +67,7 @@ const FULL = (() => {
  * The fields OWL states and no shape does: an edge label's reading (Q-765: `owl:inverseOf`, `owl:SymmetricProperty`, `owl:TransitiveProperty`)
  * and a record type's relations (Q-770: `rdfs:subClassOf`, `owl:equivalentClass`, `owl:disjointWith`).
  */
-const OWL_ONLY_LABEL_FIELDS = ['inverseOf', 'symmetric', 'transitive', 'subTypeOf', 'equivalentTo', 'disjointWith'];
+const OWL_ONLY_LABEL_FIELDS = ['inverseOf', 'symmetric', 'transitive', 'inverseFunctional', 'subTypeOf', 'equivalentTo', 'disjointWith'];
 /** The schema a read from the shapes alone gives: `types` without what only the OWL axioms carry. */
 const withoutOwlOnly = (types) => Object.fromEntries(Object.entries(types).map(([name, def]) => [name, Object.fromEntries(Object.entries(def).filter(([field]) => !OWL_ONLY_LABEL_FIELDS.includes(field)))]));
 const shapesOnly = (typeSchemas) => Object.fromEntries(Object.entries(typeSchemas).map(([kind, types]) => [kind, withoutOwlOnly(types)]));

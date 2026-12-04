@@ -53,10 +53,10 @@ describe('label readings are computed once per schema version', () => {
     const second = memo.labelReadingsFor(stamp.readMetaForWrite(SPACE));
     assert.equal(memo._closureBuildCount(), before + 1, 'a read of the same schema version computed the readings again');
     assert.equal(second, first, 'the same schema version answered another readings object');
-    assert.deepEqual(first.of('ownedBy'), { stored: 'owns', flipped: true, symmetric: false, transitive: false });
-    assert.deepEqual(first.of('owns'), { stored: 'owns', flipped: false, symmetric: false, transitive: false });
-    assert.deepEqual(first.of('knows'), { stored: 'knows', flipped: false, symmetric: true, transitive: false });
-    assert.deepEqual(first.of('partOf'), { stored: 'partOf', flipped: false, symmetric: false, transitive: true });
+    assert.deepEqual(first.of('ownedBy'), { stored: 'owns', flipped: true, symmetric: false, transitive: false, inverseFunctional: false });
+    assert.deepEqual(first.of('owns'), { stored: 'owns', flipped: false, symmetric: false, transitive: false, inverseFunctional: false });
+    assert.deepEqual(first.of('knows'), { stored: 'knows', flipped: false, symmetric: true, transitive: false, inverseFunctional: false });
+    assert.deepEqual(first.of('partOf'), { stored: 'partOf', flipped: false, symmetric: false, transitive: true, inverseFunctional: false });
     assert.equal(first.of('undeclared'), undefined);
     assert.equal(first.inverseNameOf('owns'), 'ownedBy');
     assert.deepEqual([...first.symmetricLabels()], ['knows']);
@@ -71,7 +71,7 @@ describe('label readings are computed once per schema version', () => {
     const after = memo.labelReadingsFor(stamp.readMetaForWrite(SPACE));
     assert.equal(memo._closureBuildCount(), before + 1, 'the readings were not computed again after the referenced entry changed');
     assert.equal(after.of('ownedBy'), undefined, 'the old inverse name is still read');
-    assert.deepEqual(after.of('heldBy'), { stored: 'owns', flipped: true, symmetric: false, transitive: false });
+    assert.deepEqual(after.of('heldBy'), { stored: 'owns', flipped: true, symmetric: false, transitive: false, inverseFunctional: false });
   });
 
   it('the schema summary agents read names an inverse label, and the edge-label allowlist admits it (U5)', async () => {
@@ -91,7 +91,7 @@ describe('label readings are computed once per schema version', () => {
     space.meta = { typeSchemas: { edge: { owns: { inverseOf: 'heldBy' }, keeps: { inverseOf: 'heldBy' }, knows: { symmetric: true } } } };
     const readings = memo.labelReadingsFor(stamp.readMetaForWrite(SPACE));
     assert.equal(readings.of('heldBy'), undefined, 'a name two labels claim was read as one of them');
-    assert.deepEqual(readings.of('owns'), { stored: 'owns', flipped: false, symmetric: false, transitive: false });
+    assert.deepEqual(readings.of('owns'), { stored: 'owns', flipped: false, symmetric: false, transitive: false, inverseFunctional: false });
     assert.deepEqual([...readings.ignored].sort(), ['edge:keeps.inverseOf', 'edge:owns.inverseOf']);
     assert.equal(readings.of('knows').symmetric, true, 'a declaration beside the contradiction was ignored too');
   });

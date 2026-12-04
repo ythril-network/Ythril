@@ -119,7 +119,9 @@ describe('every counting site calls the one module', () => {
   const sources = trackedSources(SERVER_CODE_ROOTS, { untracked: true })
     .filter(f => f !== MODULE_SRC)
     .map(file => ({ file, src: stripComments(readFileSync(join(REPO_ROOT, file), 'utf8')) }));
-  const sites = sources.filter(({ src }) => /\bsubject(?:Key|Counts|Edges)\b/.test(src));
+  // Q-773: a site that counts at both ends asks the module's `endCountsOf` / `edgeCardinalityOf` (the dry run, the merge) and holds no
+  // `subjectEdges` of its own; it is a counting site all the same.
+  const sites = sources.filter(({ src }) => /\bsubject(?:Key|Counts|Edges)\b|\bendCounts(?:Of)?\b|\bedgeCardinalityOf\b/.test(src));
 
   it('the counting sites are found (floor: read-set, validate-stored-edges, merge)', () => {
     assert.ok(sites.length >= 3, `only ${sites.length} counting site(s) found: ${sites.map(s => s.file).join(', ')}`);

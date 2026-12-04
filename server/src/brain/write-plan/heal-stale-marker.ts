@@ -39,8 +39,12 @@ import { col, asFilter } from '../../db/mongo.js';
 import { spaceCollection } from '../../db/space-collection.js';
 import { declareStep } from '../../util/housekeeping-signals.js';
 import { reportSpaceFailure } from '../../util/space-failure.js';
-import { guardFieldNamesItsEdge, GUARD_FIELDS, WRITE_GUARDS, type GuardField, type GuardedRow } from '../guard-names-its-edge.js';
+import { functionalRaceLostTotal, inverseFunctionalRaceLostTotal } from '../../metrics/registry.js';
+import { guardFieldNamesItsEdge, GUARD_FIELDS, WRITE_GUARDS, type GuardField, type GuardedRow, type RaceCounter } from '../guard-names-its-edge.js';
 import type { EdgeGuards } from '../../sync/local-only-fields.js';
+
+/** The counters a guard's row names (`WRITE_GUARDS[field].raceLost`). */
+const RACE_LOST = { 'functional': functionalRaceLostTotal, 'inverse-functional': inverseFunctionalRaceLostTotal } as const satisfies Record<RaceCounter, unknown>;
 import { clearStaleWriteGuard } from './commit.js';
 import type { EdgeDoc } from '../../config/types.js';
 
@@ -62,7 +66,8 @@ export async function healStaleMarker(spaceId: string, field: GuardField, guard:
     if (!holder || holder._id === ownId) return 'none';
     if (guardFieldNamesItsEdge(field, holder)) {
       // The guard's own counter, when its row of the table counts lost races (the functional and the inverse-functional one).
-      WRITE_GUARDS[field].raceLost?.labels({ space: spaceId }).inc();
+      const counted = WRITE_GUARDS[field].raceLost;
+      if (counted !== undefined) RACE_LOST[counted].labels({ space: spaceId }).inc();
       return 'held';
     }
     if (!(await clearStaleWriteGuard(spaceId, holder, field, guard))) return 'none';

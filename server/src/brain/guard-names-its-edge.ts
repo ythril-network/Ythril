@@ -20,22 +20,23 @@
  * - A marker, an end or a label that is not a string names nothing (`keyOf` answers `undefined`, `guardFieldNamesItsEdge` answers `false`),
  *   never a throw: a stored edge's fields may be anything, and this runs on failure paths. An edge with NO marker is not asked about here.
  */
-import type { Counter } from 'prom-client';
 import { FUNCTIONAL_GUARD, SYMMETRIC_GUARD, INVERSE_FUNCTIONAL_GUARD, WRITE_GUARD_FIELDS, type GuardField } from '../sync/local-only-fields.js';
 import { functionalSubjectKey } from './functional-subject.js';
 import { symmetricPairKey } from './symmetric-pair.js';
-import { functionalRaceLostTotal, inverseFunctionalRaceLostTotal } from '../metrics/registry.js';
 
 export type { GuardField };
 
 /** A stored edge as a guard is judged against it: every field as stored, so possibly not a string. */
 export interface GuardedRow { from?: unknown; to?: unknown; label?: unknown; fromKind?: unknown; toKind?: unknown; [field: string]: unknown }
 
+/** Which lost-race counter a guard's races are counted in (`write-plan/heal-stale-marker.ts` holds the counters, so this leaf imports no metrics). */
+export type RaceCounter = 'functional' | 'inverse-functional';
+
 /** One write guard: the row fields its value is a function of, that value, and the counter of the races lost on it (none for a guard not counted). */
 export interface WriteGuard {
   readonly subjectFields: readonly ('from' | 'to' | 'label' | 'fromKind' | 'toKind')[];
   keyOf(row: GuardedRow): string | undefined;
-  readonly raceLost?: Counter<'space'>;
+  readonly raceLost?: RaceCounter;
 }
 
 const text = (v: unknown): v is string => typeof v === 'string';
@@ -45,7 +46,7 @@ export const WRITE_GUARDS: Readonly<Record<GuardField, WriteGuard>> = {
   [FUNCTIONAL_GUARD]: {
     subjectFields: ['from', 'label'],
     keyOf: (row) => (text(row.from) && text(row.label) ? functionalSubjectKey(row.from, row.label) : undefined),
-    raceLost: functionalRaceLostTotal,
+    raceLost: 'functional',
   },
   [SYMMETRIC_GUARD]: {
     subjectFields: ['from', 'to', 'label', 'fromKind', 'toKind'],
@@ -55,7 +56,7 @@ export const WRITE_GUARDS: Readonly<Record<GuardField, WriteGuard>> = {
   [INVERSE_FUNCTIONAL_GUARD]: {
     subjectFields: ['to', 'label'],
     keyOf: (row) => (text(row.to) && text(row.label) ? functionalSubjectKey(row.to, row.label) : undefined),
-    raceLost: inverseFunctionalRaceLostTotal,
+    raceLost: 'inverse-functional',
   },
 };
 

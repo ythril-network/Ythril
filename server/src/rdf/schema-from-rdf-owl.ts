@@ -232,6 +232,7 @@ function readTypeAxioms(ctx: ReadContext, draft: TypeDraft): void {
       if (CLASS_TYPES.includes(object ?? '') && !label) draft.structural('(declaration)', stmt, 'declared');
       else if (object === OWL('ObjectProperty') && label) draft.structural('(declaration)', stmt, 'declared');
       else if (object === OWL('FunctionalProperty') && label) draft.claim('functional', true, stmt, 'declared');
+      else if (object === OWL('InverseFunctionalProperty') && label) draft.claim('inverseFunctional', true, stmt, 'declared');
       else if (object === OWL('SymmetricProperty') && label) draft.claim('symmetric', true, stmt, 'declared');
       else if (object === OWL('TransitiveProperty') && label) draft.claim('transitive', true, stmt, 'declared');
     } else if (predicate === OWL('inverseOf') && label) {

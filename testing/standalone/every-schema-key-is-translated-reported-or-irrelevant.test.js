@@ -51,6 +51,8 @@ const TYPE_FIELDS = {
   inverseOf: { class: 'reported', sample: 'ownedBy', kind: 'edge' },
   symmetric: { class: 'reported', sample: true, kind: 'edge' },
   transitive: { class: 'reported', sample: true, kind: 'edge' },
+  // Q-773: one edge per object, no property of a record either: reported.
+  inverseFunctional: { class: 'reported', sample: true, kind: 'edge' },
   rules: { class: 'reported', sample: { named: { rule: 'true', message: 'always' } } },
   // Q-748: the type's RDF address. TypeScript has no place for it, so the converter reports it as it reports every type field it does not
   // carry (design r4 §4.3 said "irrelevant"; the converter classifies type fields by the shape, and reporting is what it promises).

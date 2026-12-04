@@ -45,7 +45,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ts, parseSource, lineOf } from '../_shared/syntax-tree.mjs';
 import { serverProgram } from '../_shared/server-program.mjs';
-import { REPO_ROOT, trackedSources } from './_sources.mjs';
+import { REPO_ROOT, trackedSources, SERVER_CODE_ROOTS } from './_sources.mjs';
 import { stripComments } from './_strip-comments.mjs';
 import { bodyOf } from './_structural-window.mjs';
 
@@ -311,7 +311,7 @@ describe('every edge validation that counts hands both ends through edgeCardinal
 
   it('every file that sets an end count or asks the helper is a row', () => {
     const unclaimed = [];
-    for (const file of trackedSources(['server/src'], { untracked: true })) {
+    for (const file of trackedSources(SERVER_CODE_ROOTS, { untracked: true })) {
       if (!file.endsWith('.ts') || file === HELPER_HOME || file === SHAPE_HOME) continue;
       const src = read(file);
       if ((SETS_A_COUNT.test(src) || CALLS_HELPER.test(src)) && !(file in SITES)) unclaimed.push(file);

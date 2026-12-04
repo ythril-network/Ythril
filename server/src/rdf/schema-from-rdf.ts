@@ -208,6 +208,7 @@ function typeDef(fields: Merged['fields'], props: Record<string, unknown>): Reco
   for (const side of ['from', 'to']) { const v = valueOf(fields, `endpoints.${side}`); if (v !== undefined) endpoints[side] = v; }
   if (Object.keys(endpoints).length > 0) def['endpoints'] = endpoints;
   if (valueOf(fields, 'functional') === true) def['functional'] = true;
+  if (valueOf(fields, 'inverseFunctional') === true) def['inverseFunctional'] = true;
   if (valueOf(fields, 'symmetric') === true) def['symmetric'] = true;
   if (valueOf(fields, 'transitive') === true) def['transitive'] = true;
   const inverse = valueOf(fields, 'inverseOf');

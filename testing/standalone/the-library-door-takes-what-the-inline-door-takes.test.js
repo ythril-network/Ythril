@@ -56,6 +56,8 @@ const SAMPLES = {
   inverseOf: { kind: 'edge', value: 'ownedBy' },
   symmetric: { kind: 'edge', value: true },
   transitive: { kind: 'edge', value: true },
+  // Q-773: one edge per object, alone contradicting nothing.
+  inverseFunctional: { kind: 'edge', value: true },
   // Q-770: added with the keys (TypeSchema.subTypeOf, .equivalentTo, .disjointWith); a library entry is saved without judging its targets.
   subTypeOf: { kind: 'entity', value: ['Parent'] },
   equivalentTo: { kind: 'entity', value: ['Twin'] },

@@ -152,8 +152,8 @@ describe('the fixed definitions are part of every RDF space\'s fingerprint, so t
 describe('the label readings follow the switch', () => {
   it('sameAs reads symmetric and transitive in a space with RDF on, and as nothing declared in one with RDF off', () => {
     const on = memo.labelReadingsFor(stamp.readMetaForWrite(SPACE));
-    assert.deepEqual(on.of('sameAs'), { stored: 'sameAs', flipped: false, symmetric: true, transitive: true });
-    assert.deepEqual(on.of('differentFrom'), { stored: 'differentFrom', flipped: false, symmetric: true, transitive: false });
+    assert.deepEqual(on.of('sameAs'), { stored: 'sameAs', flipped: false, symmetric: true, transitive: true, inverseFunctional: false });
+    assert.deepEqual(on.of('differentFrom'), { stored: 'differentFrom', flipped: false, symmetric: true, transitive: false, inverseFunctional: false });
     assert.equal(memo.labelReadingsFor(stamp.readMetaForWrite(PLAIN)).of('sameAs'), undefined);
   });
 
