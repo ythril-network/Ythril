@@ -220,7 +220,7 @@ export class SpaceRdfCardComponent {
   readonly offered = computed(() => this.rows().filter((r): r is OfferedRow => r.kind === 'offered'));
   readonly voteOpen = computed(() => this.rows().some(r => r.kind === 'vote'));
   readonly shared = computed(() => rdfIsShared(this.networks(), this.spaceId()));
-  readonly pill = computed(() => { this.touched(); return rdfPillOf(this.stored() ? { ...this.stored()!, enabled: this.state.rdfForm.enabled } : undefined, this.rows()); });
+  readonly pill = computed(() => { this.touched(); this.state.rdfFormRead(); return rdfPillOf(this.stored() ? { ...this.stored()!, enabled: this.state.rdfForm.enabled } : undefined, this.rows()); });
   readonly pillVariant = computed(() => PILL_VARIANT[this.pill()]);
   readonly vocab = computed(() => vocabOf(this.stored()));
   readonly canAdmin = computed(() => holdsSchemaAdmin(this.rights(), this.spaceId()));

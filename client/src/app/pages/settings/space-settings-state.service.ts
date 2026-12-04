@@ -534,9 +534,21 @@ export class SpaceSettingsState {
    * The RDF names card (Q-942): the switch, and the base and vocabulary a space never switched on may still choose. A stored base is
    * never edited here: it moves only by a deliberate rebase (the card's own acts), so the save sends it back as stored (`rdfOfForm`).
    */
-  rdfForm = { enabled: false, base: '', vocab: '' };
+  get rdfForm(): { enabled: boolean; base: string; vocab: string } { return this.rdfDraft; }
+  /** A new draft (the dialog opened, an accept, a refused switch-off put back) bumps {@link rdfFormRead}, so the card reads it again. */
+  set rdfForm(form: { enabled: boolean; base: string; vocab: string }) { this.rdfDraft = form; this.rdfFormRead.update(n => n + 1); }
+  private rdfDraft = { enabled: false, base: '', vocab: '' };
+  /**
+   * Counts the drafts the RDF card was handed. The draft is a plain object the switch edits in place, so the card's pill cannot see it
+   * replaced; without this a refused switch-off left the pill at "Off" while the server kept RDF on (drive DR1).
+   */
+  readonly rdfFormRead = signal(0);
   /** The RDF setting the space holds, as the dialog read it; undefined when it never had one. */
   rdfStored: RdfSetting | undefined = undefined;
+  /** Puts the switch back to the stored state: a refused switch-off changed nothing on the server, so the draft must not say it did. */
+  restoreRdfForm(): void {
+    this.rdfForm = { ...this.rdfForm, enabled: this.rdfStored?.enabled === true };
+  }
   /**
    * Raised by {@link showRdfNames} to bring the RDF names card into view and focus. The card answers it once and sets it back to 0: the
    * tab bodies are built again each time they are shown, and a signal left raised would take the focus on every later visit. A plain
