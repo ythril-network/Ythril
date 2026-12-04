@@ -95,12 +95,13 @@ describe('a body both malformed and contradictory is answered by its parse', { s
   const LATE_AND_CONTRADICTORY = { rules: LATE_MALFORMED.rules, typeSchemas: { ...LATE_MALFORMED.typeSchemas, edge: TWO_TYPES.typeSchemas.edge } };
   const lateRefused = [];
   for (const door of MAP_DOORS) {
-    it(`${door} answers a body malformed past the body's parse and contradictory as it answers the malformation alone`, async () => {
+    it(`${door} answers a body malformed past the body's parse and contradictory as it answers the malformation alone`, async (t) => {
       inst.reset();
       const alone = await inst.doors[door](SPACE, LATE_MALFORMED);
       inst.reset();
       const both = await inst.doors[door](SPACE, LATE_AND_CONTRADICTORY);
-      if (!alone.refused) return; // a door that does not judge the rule count has nothing to answer first
+      // A door that does not judge the rule count has nothing to answer first.
+      if (!alone.refused) { t.skip(`${door} does not refuse the rule count alone`); return; }
       lateRefused.push(door);
       assert.equal(alone.status, 400, `${door} answers ${alone.status} for the rules alone: ${alone.text.slice(0, 200)}`);
       parseRefusal(door, 'a body malformed past the body parse beside a contradiction', both);
