@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 | A file deleted before this release has an old position: it is listed as deleted only to a feed read with no cursor | None |
 | An empty, non-JSON or unreadable `config.json` stops the start, naming the file, not opening first-run setup | Repair or restore it; delete it only to set up anew |
 | Irreversible: records of files whose bytes this instance lost are removed here only, with no tombstone, once their window has passed and every peer we pull from synced | Put lost bytes back before upgrading |
+| Switching RDF off (`meta.rdf.enabled: false`) is refused `422 rdf_switch_off_refused` while the space declares type relations or stores `sameAs` or `differentFrom` edges; it was accepted before | Remove the relations and delete the edges first; `causes` names each |
+| `filter`'s `type` answers a type's subtypes and equivalents too, in a space that declares type relations | Send `exactType: true` where only the type itself is wanted |
 | A joined club, closed or democratic member takes the network's schema per space at the join or next cycle; under `validationMode: strict` it then refuses what that schema refuses | None |
 | `GET /api/sync/meta` asks `schema: read` (`knowledge: write` implies it); a peer token without it gets `403 schema_rung` | Give peer tokens `schema: read` where a member reads the schema |
 | The per-type files `schemas/<space>_<kind>_<type>.json` are no longer written; housekeeping removes those this instance wrote (an upload there stays) | Read it from `GET /api/spaces/:id/meta` or MCP `space_meta` |

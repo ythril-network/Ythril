@@ -45,6 +45,29 @@ schema declares one.** Once `owns` declares `inverseOf: "ownedBy"`
 A 7.0.0 network admits no older peer, so the two middle cells arise only on a single instance rolled back, or from a
 backup restored.
 
+**After upgrading, a space with RDF on gets the edge labels `sameAs` and `differentFrom`, its types can declare relations, and a `type` filter answers more; a space that stays off changes nothing.** What changes for a space
+with RDF on ([Type Relations](06i-type-relations.md), [RDF names](06f-exports.md#rdf-names-metardf-and-iri)):
+
+- Its `schemaFingerprint` changes once, because the two fixed edge definitions are part of what it runs; no record is
+  rewritten, and a record keeps the fingerprint it was stamped with until its next write.
+- A schema of its own that declares the edge label `sameAs` is refused at save (`422`): the space already has it.
+- `filter`'s `type` (MCP and `POST /api/filter`) answers the type, its equivalents and every subtype, in a space that
+  declares a relation: send `exactType: true` where a script needs the type alone. A raw `filter: { "type": … }` and `recall` stay exact.
+  `GET /api/spaces/:id/meta` and `space_meta` answer `typeHierarchy` (each type's direct parents, direct children and equivalents)
+  and, where a network's offer was not applied, `rdfBaseConflict`; a client that rejects unknown keys of the meta answer must accept both.
+- **Switching RDF off is refused `422 rdf_switch_off_refused`, where it was accepted before,** while the space declares a type
+  relation or stores a `sameAs` or `differentFrom` edge. `causes` names each relation (`kind:Type.field`) and the stored edges per
+  label; remove the relations and delete the edges, then send the switch again. A network layer that asks RDF off is not applied
+  the same way, and is kept as a conflict (`rdfBaseConflict`, with `refusedBecause` for a caller who may read records) until the cause is cleared.
+
+| Change | An older peer receiving it | An older peer sending it |
+|---|---|---|
+| A type declaring `subTypeOf`, `equivalentTo` or `disjointWith` | Keeps the space and drops the three keys: its records are not held to an ancestor's properties or rules, and a `type` filter answers the type alone | Sends no relation; the records it writes are judged here by the relations of this schema |
+| A space with RDF on, and its fixed `sameAs` and `differentFrom` | Keeps the space and drops `rdf` by name; it reads both labels as stored, and its `schemaFingerprint` for the same schema differs | A `sameAs` edge it stores arrives as any edge |
+| A rollback to a build without type relations | Keeps the space and drops the keys; a schema saved on it loses them, and RDF can be switched off over stored `sameAs` edges | Not applicable |
+
+A 7.0.0 network admits no older peer, so these cells arise only on a single instance rolled back, or from a backup restored.
+
 **After upgrading, a review act asks the write right of what it changes, and some review answers change.** Resolving a
 contradiction and merging a duplicate need `knowledge: write`, resolving a file conflict (one or in bulk, every action)
 `files: write`, in the record's space, beside `dataQuality: write`; dismissing or reopening a contradiction an unfinished

@@ -3,6 +3,7 @@ import {
   Fact, Entity, Edge, ChronoEntry, SpaceMetaResponse, PropertySchema,
   KnowledgeType, ChronoType, ChronoStatus,
 } from '../../core/api.types';
+import { typeReadsWider } from '../../core/type-relations';
 
 /**
  * The value a new record's property row starts with, from its declared schema: enum -> first option, boolean -> false, else ''. A number
@@ -89,6 +90,11 @@ export class BrainStore {
 
   edgeLabelNames(): string[] {
     return Object.keys(this.spaceMeta()?.typeSchemas?.edge ?? {});
+  }
+
+  /** Whether a list filtered by `type` of `kind` also reads its subtypes and equivalents (Q-771): the type chip says so. */
+  typeReadsWider(kind: string, type: string): boolean {
+    return typeReadsWider(this.spaceMeta()?.typeSchemas, kind, type);
   }
 
   entitySchema(typeName: string | undefined): Record<string, PropertySchema> | undefined {

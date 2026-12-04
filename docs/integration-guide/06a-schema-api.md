@@ -625,6 +625,7 @@ interface TypeSchema {
   symmetric?: boolean;                            // EDGE only — reads the same from both ends; not with `inverseOf`, and `endpoints.from` equals `.to`. Exports as `owl:SymmetricProperty`.
   transitive?: boolean;                           // EDGE only — a chain of this label implies the label end to end; not with `functional`. Exports as `owl:TransitiveProperty`.
   subTypeOf?: string[];                           // ENTITY, FACT, CHRONO only, RDF on — the type keys it is a subtype of (06i). Exports as `rdfs:subClassOf`.
+                                                  //   Each relation list is non-empty, names each type once, at most 32 (`TYPE_RELATION_TARGETS_MAX`).
   equivalentTo?: string[];                        // ENTITY, FACT, CHRONO only, RDF on — the type keys it is equivalent to, read both ways. Exports as `owl:equivalentClass`.
   disjointWith?: string[];                        // ENTITY, FACT, CHRONO only, RDF on — the type keys no record may be at once with it. Exports as `owl:disjointWith`.
   rules?: Record<string, { rule: string; message: string }>;  // the type's own CEL rules, by name; part of the

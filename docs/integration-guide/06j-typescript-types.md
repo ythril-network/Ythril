@@ -18,6 +18,9 @@ const { source, untranslated } = typesOfSpaceMeta(metaAnswer, { library: entries
   `string | number | boolean`; a fact's, an edge's or a chrono entry's is `unknown`.
 - **Required members hold under `strict` only.** The types state the `strict` contract; under `warn` or `off` the server
   accepts writes the types refuse, and a stored record may lack a required key.
+- **Type relations**: a subtype's created type (`<Kind><Name>Properties`) omits the properties its ancestors and equivalents declare,
+  as it reads only the type's own definition ([Type Relations](06i-type-relations.md)); the server still holds a record of the
+  subtype to them. `subTypeOf`, `equivalentTo` and `disjointWith` are reported as `untranslated`, not translated.
 - **A snapshot**: regenerate the source after a schema change or a `validationMode` change.
 - **Which package**: convert with the package of the server the meta was read from, or a newer one. A field a newer server added is stripped and reported, not translated.
 - **What it takes**: the `GET /api/spaces/:id/meta` answer or the MCP `space_meta` answer as it is (`spaceId`, `stats` and

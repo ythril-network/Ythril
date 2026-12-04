@@ -138,7 +138,7 @@ import { isRetypeCancelled, saveWithRetype } from './retype-flow';
               {{ 'brain.deleteFailed' | transloco: { reason: recordList.deleteError() } }}
             </div>
           }
-          <app-definition-chips [landing]="landing" [spaceId]="spaceId()" kind="chrono" [type]="recordFilter().type"
+          <app-definition-chips [landing]="landing" [spaceId]="spaceId()" kind="chrono" [type]="recordFilter().type" [wider]="store.typeReadsWider('chrono', recordFilter().type)"
             (clearType)="removeLandingType()" (clearDefinition)="removeDefinitionFilter()" />
           <app-record-order-line [sortField]="sortField()" [ranked]="!!store.chronoSearch().trim()" />
           <div class="table-wrapper" hscrollTop>
