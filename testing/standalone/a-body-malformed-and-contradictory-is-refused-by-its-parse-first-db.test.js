@@ -1,0 +1,127 @@
+/**
+ * A schema body that is BOTH malformed and contradictory answers the shape parse's 400, never the 422 of the declaration refusal, on every door that
+ * parses and then judges declarations (Q-765, Q-775; found by the C3 fix round review, Pa).
+ *
+ * ## The rule
+ *
+ * `docs/integration-guide/06b-schema-library-api.md` promises 400 for a body that does not parse and 422 `label_declaration_refused` for a body that
+ * parses and contradicts itself. A caller fixing a body reads the first answer and resends: it must be the shape's, which the declaration
+ * refusal cannot even read past (a contradiction inside a malformed type is judged on a type the parse refuses). The declarations are judged only
+ * on what parsed.
+ *
+ * ## The rows
+ *
+ * - ONE TYPE both ways: `edge.knows` declares `inverseOf` and `symmetric` (a contradiction) and a property pattern that is a ReDoS (malformed).
+ * - TWO TYPES: `edge.knows` contradicts and `entity.RedosNamed` carries a ReDoS naming pattern.
+ *
+ * Each on every door that parses a schema meta: the space PATCH, `schema_update`, `PUT .../schema`, the single-type PUT (the one-type row only), the
+ * create door and `save_space`, and the library's POST, PUT and PATCH (the one-type row only).
+ *
+ * ## A pin, not a red
+ *
+ * The review suspected the PATCH ran the declaration refusal before the parse. It does not: every door's body parse (`UpdateSpaceBody`,
+ * `PutSchemaBody`, `CreateSpaceBody`, the library bodies) is the whole meta body and runs first, so each row is green at b2cd1a08d. The spec holds that
+ * outcome, with the contradiction alone (the controls) refused 422 on the same doors so a row cannot pass by the contradiction going unjudged.
+ *
+ * Run: node --test testing/standalone/a-body-malformed-and-contradictory-is-refused-by-its-parse-first-db.test.js
+ * (requires a prior server build and the test MongoDB)
+ */
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
+import { tempInstanceDir } from './_vote-round-instance.mjs';
+import { bootSchemaInstance } from './_schema-doors.mjs';
+import { REDOS_PATTERN } from './_invalid-schema-fixtures.mjs';
+
+const dir = tempInstanceDir('ythril-parse-first-');
+const skip = await mongoSkipReason();
+const SPACE = 'sch';
+
+const MALFORMED_PROPERTY = { propertySchemas: { turn: { type: 'string', pattern: REDOS_PATTERN } } };
+const ONE_TYPE = { typeSchemas: { edge: { knows: { inverseOf: 'known', symmetric: true, ...MALFORMED_PROPERTY } } } };
+const TWO_TYPES = { typeSchemas: { edge: { knows: { inverseOf: 'known', symmetric: true } }, entity: { RedosNamed: { namingPattern: REDOS_PATTERN } } } };
+const MAP_DOORS = ['space-patch', 'mcp-schema-update', 'put-schema', 'space-create', 'mcp-save-space'];
+
+describe('a body both malformed and contradictory is answered by its parse', { skip }, () => {
+  let inst;
+  before(async () => {
+    await openTestMongo('parse_first');
+    inst = await bootSchemaInstance(dir, {
+      spaces: [
+        { id: SPACE, label: 'Schema space', folders: [], meta: { validationMode: 'strict' } },
+        { id: 'general', label: 'General', builtIn: true, folders: [] },
+      ],
+    });
+  });
+  after(async () => {
+    inst?.close();
+    await closeTestMongo();
+  });
+
+  const parseRefusal = (door, row, answer) => {
+    assert.equal(answer.refused, true, `${door} stored ${row}`);
+    assert.equal(answer.status, 400, `${door} answered ${answer.status} for ${row}, not the parse's 400: ${answer.text.slice(0, 300)}`);
+    assert.ok(!/label_declaration_refused|type_relation_refused/.test(`${answer.text} ${JSON.stringify(answer.body ?? null)}`), `${door} answered the declaration refusal for ${row}: ${answer.text.slice(0, 300)}`);
+  };
+
+  // The controls: the contradiction ALONE is the declaration refusal on each of these doors, so the rows below can only pass by the parse answering first.
+  for (const door of MAP_DOORS) {
+    it(`control: ${door} answers 422 label_declaration_refused for the contradiction alone`, async () => {
+      inst.reset();
+      const answer = await inst.doors[door](SPACE, { typeSchemas: { edge: TWO_TYPES.typeSchemas.edge } });
+      assert.equal(answer.status, 422, `${door}: ${answer.text.slice(0, 300)}`);
+      // The tools carry the code in `structuredContent`, the routes in the body.
+      assert.match(`${answer.text} ${JSON.stringify(answer.body ?? null)}`, /label_declaration_refused/);
+    });
+  }
+
+  for (const door of [...MAP_DOORS, 'put-single-type']) {
+    it(`${door} answers 400 for a type malformed and contradictory at once`, async () => {
+      inst.reset();
+      parseRefusal(door, 'one type both ways', await inst.doors[door](SPACE, ONE_TYPE));
+    });
+  }
+  for (const door of MAP_DOORS) {
+    it(`${door} answers 400 for a body of two types, one malformed and one contradictory`, async () => {
+      inst.reset();
+      parseRefusal(door, 'two types', await inst.doors[door](SPACE, TWO_TYPES));
+    });
+  }
+  // A malformation the body's own parse cannot see: each rule is valid alone, and 40 of the type's own beside 40 of the space's for its kind are
+  // more than the 50 that may apply to one record, which only the parse of the merged meta judges (`applicableRuleIssues`). A door that refuses
+  // that body ALONE must answer the same for it beside a contradiction: its parse, not the declaration refusal, answers first.
+  const rulesOf = (prefix, extra = {}) => Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`${prefix}${i}`, { rule: 'true', message: 'm', ...extra }]));
+  const LATE_MALFORMED = { rules: rulesOf('s', { kinds: ['entity'] }), typeSchemas: { entity: { Many: { rules: rulesOf('t') } } } };
+  const LATE_AND_CONTRADICTORY = { rules: LATE_MALFORMED.rules, typeSchemas: { ...LATE_MALFORMED.typeSchemas, edge: TWO_TYPES.typeSchemas.edge } };
+  const lateRefused = [];
+  for (const door of MAP_DOORS) {
+    it(`${door} answers a body malformed past the body's parse and contradictory as it answers the malformation alone`, async () => {
+      inst.reset();
+      const alone = await inst.doors[door](SPACE, LATE_MALFORMED);
+      inst.reset();
+      const both = await inst.doors[door](SPACE, LATE_AND_CONTRADICTORY);
+      if (!alone.refused) return; // a door that does not judge the rule count has nothing to answer first
+      lateRefused.push(door);
+      assert.equal(alone.status, 400, `${door} answers ${alone.status} for the rules alone: ${alone.text.slice(0, 200)}`);
+      parseRefusal(door, 'a body malformed past the body parse beside a contradiction', both);
+    });
+  }
+  it('the table is read: the space PATCH refuses the rule count that the body parse leaves to the merged meta', () => {
+    assert.ok(lateRefused.includes('space-patch'), `refused alone by: ${lateRefused.join(', ') || 'no door'}`);
+  });
+
+  for (const verb of ['post', 'put', 'patch']) {
+    it(`the library ${verb.toUpperCase()} answers 400 for an entry malformed and contradictory at once`, async () => {
+      inst.reset();
+      const entry = { name: 'fixture-entry', knowledgeType: 'edge', typeName: 'knows', schema: ONE_TYPE.typeSchemas.edge.knows };
+      if (verb !== 'post') {
+        const made = await inst.library.post({ name: 'fixture-entry', knowledgeType: 'edge', typeName: 'knows', schema: {} });
+        assert.equal(made.refused, false, `the control entry was refused: ${made.text}`);
+      }
+      const answer = verb === 'post' ? await inst.library.post(entry)
+        : verb === 'put' ? await inst.library.put('fixture-entry', { knowledgeType: 'edge', typeName: 'knows', schema: entry.schema })
+          : await inst.library.patch('fixture-entry', { schema: entry.schema });
+      parseRefusal(`library ${verb}`, 'one entry both ways', answer);
+    });
+  }
+});
