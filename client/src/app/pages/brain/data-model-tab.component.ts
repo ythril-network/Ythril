@@ -81,9 +81,22 @@ export class DataModelTabComponent implements AfterViewInit {
   @HostListener('window:resize')
   fit(): void {
     const el = this.host.nativeElement, top = el.getBoundingClientRect().top + window.scrollY;
-    const current = parseFloat(el.style.height) || el.getBoundingClientRect().height;
-    const below = Math.max(0, document.documentElement.scrollHeight - (top + current));
-    el.style.height = `${Math.max(MIN_TAB_HEIGHT, Math.floor(window.innerHeight - top - below))}px`;
+    el.style.height = `${Math.max(MIN_TAB_HEIGHT, Math.floor(window.innerHeight - top - spaceBelow(el)))}px`;
     this.scene()?.measure();
   }
+}
+
+/**
+ * What the page puts below an element: its own bottom margin and the bottom padding, border and margin of every element that holds it. Read from
+ * the styles, not from the page's scroll height, which a browser never reports below the window's height: a page shorter than the window would
+ * read as having the whole rest of the window below the tab.
+ */
+function spaceBelow(el: HTMLElement): number {
+  const px = (v: string): number => parseFloat(v) || 0;
+  let sum = px(getComputedStyle(el).marginBottom);
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const s = getComputedStyle(p);
+    sum += px(s.paddingBottom) + px(s.borderBottomWidth) + px(s.marginBottom);
+  }
+  return sum;
 }

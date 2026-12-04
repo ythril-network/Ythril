@@ -48,12 +48,77 @@ const textFloorScale = (zoom: number, s: number): number => clamp((LOOK.textFloo
 /** The nodes drawn in the cloud: everything not on the shelf. */
 export const cloudOf = (scene: SceneModel): SceneNode[] => scene.nodes.filter((n) => !scene.shelf.includes(n.id));
 
-/** A point for every node of the cloud, by the layout engine, times the spread. Deterministic: the same model gives the same points. */
+/**
+ * A kind box stands at least this many card widths from every box placed before it: the engine's own minimum between two centres, with the
+ * slack its last push leaves (`MIN_APART_CARDS` and `MIN_APART_SLACK` of placement-3d.ts, private there and read only by the engine's own run).
+ */
+const KIND_APART_CARDS = 1.4, KIND_APART_SLACK = 1.06;
+/** A kind box starts this share of the minimum distance out from the mean of the types it links to, away from the cloud's centre. */
+const KIND_OUTWARD = 0.9;
+/** A direction shorter than this is no direction, px; the kind box then leaves at a fixed angle per kind (`KIND_ANGLE_STEP * i + KIND_ANGLE_START`, a little upward). */
+const KIND_MIN_DIRECTION = 40, KIND_ANGLE_STEP = 2.1, KIND_ANGLE_START = 0.6, KIND_UPWARD = -0.3;
+/** Pushes apart stop after this many rounds; each push overshoots the gap a little so the next round has less to do. */
+const KIND_PUSH_ROUNDS = 800, KIND_PUSH_OVERSHOOT = 1.05, KIND_PUSH_NUDGE = 0.01;
+/** A kind box no type links to stands at the emptiest point of the cloud's extent, searched on a grid of this step, px. */
+const KIND_GRID_STEP = 40;
+const NEARLY_ZERO = 1e-6;
+const dist3 = (a: Vec3, b: Vec3): number => Math.hypot(a[X] - b[X], a[Y] - b[Y], a[Z] - b[Z]);
+
+/**
+ * Where each kind box stands, after the types, as the mockup places them: out from the mean of the types its records link to, then pushed until
+ * it stands clear of every box placed before it (types, then the kinds before it). The types never move for a kind box.
+ */
+function placeKinds(types: ReadonlyMap<string, Vec3>, kinds: readonly { id: string; linked: readonly string[] }[]): Map<string, Vec3> {
+  const apart = KIND_APART_CARDS * BOX_W * KIND_APART_SLACK, out = new Map<string, Vec3>();
+  const items: Vec3[] = [...types.values()], n = Math.max(items.length, 1);
+  const centre = [X, Y, Z].map((k) => items.reduce((s, p) => s + p[k]!, 0) / n) as Vec3;
+  kinds.forEach((kind, i) => {
+    const linked = kind.linked.map((id) => types.get(id)).filter((p): p is Vec3 => !!p);
+    const mean = linked.length ? [X, Y, Z].map((k) => linked.reduce((s, p) => s + p[k]!, 0) / linked.length) as Vec3 : centre;
+    let dir = [X, Y, Z].map((k) => mean[k]! - centre[k]!) as Vec3;
+    if (Math.hypot(...dir) < KIND_MIN_DIRECTION) { const a = i * KIND_ANGLE_STEP + KIND_ANGLE_START; dir = [Math.cos(a), KIND_UPWARD, Math.sin(a)]; }
+    const len = Math.hypot(...dir);
+    dir = dir.map((v) => v / len) as Vec3;
+    let q = mean.map((m, k) => m + dir[k]! * apart * KIND_OUTWARD) as Vec3;
+    if (!linked.length && items.length) {
+      const lo = [X, Y, Z].map((k) => Math.min(...items.map((p) => p[k]!))), hi = [X, Y, Z].map((k) => Math.max(...items.map((p) => p[k]!)));
+      let best = -1;
+      for (let x = lo[X]!; x <= hi[X]!; x += KIND_GRID_STEP) for (let y = lo[Y]!; y <= hi[Y]!; y += KIND_GRID_STEP) for (let z = lo[Z]!; z <= hi[Z]!; z += KIND_GRID_STEP) {
+        const c: Vec3 = [x, y, z], s = Math.min(...items.map((p) => dist3(c, p)));
+        if (s > best + NEARLY_ZERO) { best = s; q = c; }
+      }
+    }
+    for (let round = 0; round < KIND_PUSH_ROUNDS; round++) {
+      let moved = false;
+      for (const p of items) {
+        const d = dist3(q, p);
+        if (d >= apart) continue;
+        moved = true;
+        const u = d > NEARLY_ZERO ? [X, Y, Z].map((k) => (q[k]! - p[k]!) / d) : dir;
+        q = [X, Y, Z].map((k) => q[k]! + u[k]! * (apart - d) * KIND_PUSH_OVERSHOOT + KIND_PUSH_NUDGE * dir[k]!) as Vec3;
+      }
+      if (!moved) break;
+    }
+    out.set(kind.id, q);
+    items.push(q);
+  });
+  return out;
+}
+
+/**
+ * A point for every node of the cloud, times the spread: the types (and placeholder endpoints) by the layout engine alone, then the kind boxes
+ * around them. Deterministic: the same model gives the same points.
+ */
 export function placeScene(scene: SceneModel): Map<string, Vec3> {
-  const cloud = cloudOf(scene), ids = new Set(cloud.map((n) => n.id));
+  const cloud = cloudOf(scene), types = cloud.filter((n) => n.kind !== 'kind'), ids = new Set(types.map((n) => n.id));
   const pairs = scene.pairs.filter((p) => !p.self && ids.has(p.a) && ids.has(p.b)).map((p) => [p.a, p.b] as const);
-  const points = placeTypes3d({ names: cloud.map((n) => n.id), pairs, heights: cloud.map((n) => n.height) }, { cardWidth: BOX_W });
-  return new Map(cloud.map((n, i) => [n.id, points[i]!.map((v) => v * LOOK.spread) as Vec3]));
+  const points = placeTypes3d({ names: types.map((n) => n.id), pairs, heights: types.map((n) => n.height) }, { cardWidth: BOX_W });
+  const placed = new Map(types.map((n, i) => [n.id, points[i]!] as const));
+  const kinds = cloud.filter((n) => n.kind === 'kind').map((n) => ({
+    id: n.id, linked: scene.pairs.filter((p) => p.link && (p.a === n.id || p.b === n.id)).map((p) => (p.a === n.id ? p.b : p.a)),
+  }));
+  for (const [id, p] of placeKinds(placed, kinds)) placed.set(id, p);
+  return new Map(cloud.map((n) => [n.id, placed.get(n.id)!.map((v) => v * LOOK.spread) as Vec3]));
 }
 
 interface Rect { x: number; y: number; w: number; h: number }

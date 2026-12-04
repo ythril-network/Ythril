@@ -1,7 +1,9 @@
 /**
  * Styles of the Data model tab's 3D scene, ported from the green-lit mockup (D-96): the scene is one CSS 3D space (the camera is the transform of
  * the world, the perspective sits on the scene), a type is a glass slab of seven faces with its text on a plane just behind the front face, and the
- * lines and their counts are drawn over it. Every number of the look is in look-defaults.ts; the colours are the app's tokens.
+ * lines and their counts are drawn over it. Every number of the look is in look-defaults.ts; the colours are the app's tokens. The component
+ * sets --d, --fc and --sheen on every element that reads them; each var() still names a fallback (the depth default, no fill, no sheen) so a
+ * declaration is never silently dropped.
  *
  * NB: never put a backtick in a comment in here: it ends the template literal.
  */
@@ -12,20 +14,20 @@ export const SCENE_3D_STYLES = `
 
   .card { position: absolute; transform-style: preserve-3d; pointer-events: none; }
   .fc { position: absolute; left: 0; top: 0; width: 100%; height: 100%; box-sizing: border-box; backface-visibility: visible;
-    background-color: var(--fc); border: 1px solid rgba(255, 255, 255, 0); }
+    background-color: var(--fc, transparent); border: 1px solid rgba(255, 255, 255, 0); }
   .fc[data-face="front"], .fc[data-face="back"], .fc[data-face="fill"] { border-radius: 6px; }
-  .fc[data-face="front"] { transform: translateZ(calc(var(--d) / 2)); background-image: linear-gradient(135deg, rgba(255, 255, 255, var(--sheen)), rgba(255, 255, 255, 0) 45%); }
-  .fc[data-face="back"] { transform: translateZ(calc(var(--d) / -2)); }
-  .fc[data-face="right"] { left: calc(100% - var(--d) / 2); width: var(--d); transform: rotateY(90deg); }
-  .fc[data-face="left"] { left: calc(var(--d) / -2); width: var(--d); transform: rotateY(90deg); }
-  .fc[data-face="top"] { top: calc(var(--d) / -2); height: var(--d); transform: rotateX(90deg); }
-  .fc[data-face="bottom"] { top: calc(100% - var(--d) / 2); height: var(--d); transform: rotateX(90deg); }
+  .fc[data-face="front"] { transform: translateZ(calc(var(--d, 24px) / 2)); background-image: linear-gradient(135deg, rgba(255, 255, 255, var(--sheen, 0)), rgba(255, 255, 255, 0) 45%); }
+  .fc[data-face="back"] { transform: translateZ(calc(var(--d, 24px) / -2)); }
+  .fc[data-face="right"] { left: calc(100% - var(--d, 24px) / 2); width: var(--d, 24px); transform: rotateY(90deg); }
+  .fc[data-face="left"] { left: calc(var(--d, 24px) / -2); width: var(--d, 24px); transform: rotateY(90deg); }
+  .fc[data-face="top"] { top: calc(var(--d, 24px) / -2); height: var(--d, 24px); transform: rotateX(90deg); }
+  .fc[data-face="bottom"] { top: calc(100% - var(--d, 24px) / 2); height: var(--d, 24px); transform: rotateX(90deg); }
   .card.undeclared .fc[data-face="front"], .card.endpoint .fc[data-face="front"] { border-color: rgba(210, 153, 34, .6); border-style: dashed; }
   .card.kindbox .fc[data-face="front"] { border-style: dashed; border-color: var(--kc, var(--text-muted)); background-image: none; }
   .card.kindbox .head { background: color-mix(in srgb, var(--kc, #fff) 18%, transparent); }
   .card.kindbox .nm { color: var(--kc, var(--text-primary)); }
 
-  .plane { border: 0; transform: translateZ(calc(var(--d) / 2 - min(10px, calc(var(--d) * 0.3)))); }
+  .plane { border: 0; transform: translateZ(calc(var(--d, 24px) / 2 - min(10px, calc(var(--d, 24px) * 0.3)))); }
   .face { display: block; position: relative; width: 100%; height: 100%; color: var(--text-primary); border-radius: var(--radius-md); overflow: hidden; text-shadow: 0 1px 2px rgba(0, 0, 0, .55); }
   .head { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px 0 14px; background: rgba(255, 255, 255, .06); }
   .nm { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -46,7 +46,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Models:** the Decision model card has Test connection and Verify (`"target": "decision"` on both routes). Test connection sends no key until the host is acknowledged and then says the key was not checked; Verify asks the decision slot alone and sends nothing before the host is acknowledged.
-- **Brain:** a **Data model** tab of its own draws the space's types in 3D: glass boxes that face you, placed near the types they join, one line per pair of types with its count, and Memories, Chrono and Files as dashed boxes; the Overview no longer holds the data model.
 - **Help:** Settings → Preferences → Help explanations decides whether the explanations behind the question-mark buttons start open. An embedding page can open them with `?help=shown` or the `ythril:help` message for readers on Default; the reader's own choice wins.
 - **Operations:** `ythril_embed_jobs{lane,status}` and `ythril_embed_job_claim_age_seconds{lane}` show whether writes wait behind a reindex.
 - **Operations:** every answer carries `Server-Timing` per phase, one refused before routing (a body that is not JSON, one over the size limit) too; MCP tool results carry it in `_meta` under `ythril/server-timing`.
@@ -82,6 +81,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Schema:** an edge label can declare an inverse name (`inverseOf`), `symmetric` or `transitive`; a contradictory declaration is refused when the schema is saved, and dropped and named when it arrives from a peer.
 - **Graph:** a traversal or recall asking an inverse name or a symmetric label finds the one stored edge from either end, answered under the asked name with `storedAs`; `graph_traverse` over transitive labels alone walks 10 hops unless `maxDepth` is set, saying `transitiveDepth`.
 - **Edges:** an edge written under an inverse name, or a symmetric one written backwards, is stored as the one declared edge on every door, and the answer's `normalisedFrom` (`normalised` for inline edges) says what was sent; rows stored earlier are judged as the declared edge.
+- **Brain:** a **Data model** tab of its own draws the space's types in 3D: glass boxes that face you, placed near the types they join, one line per pair of types with its count, and Memories, Chrono and Files as dashed boxes; the Overview no longer holds the data model.
 - **Brain:** `lang` on read tools gives multilingual text in one language (`_graph` too); writing `languages` is refused; numbers embed with unit.
 - **Brain:** a record's detail drawer lists the relations that start and end at it, ten at a time; a name opens the other record, a label the relation, and an edge's drawer opens its two ends.
 - **Import/export:** an admin space export carries `schemaSnapshots`, `{ fp, text, links }` for each schema version its records use and each one those link; one too large for an importer is left out, counted `schemaSnapshotsOmitted`.
