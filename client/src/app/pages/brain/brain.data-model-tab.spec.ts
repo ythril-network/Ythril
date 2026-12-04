@@ -4,7 +4,7 @@
  * toggle. A personal view has no such tab (as it has no Review), and `?tab=data-model` on one falls back as an unknown tab does.
  */
 import { TestBed } from '@angular/core/testing';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { BehaviorSubject, of } from 'rxjs';
 import { ActivatedRoute, Router } from '@angular/router';
 import { provideHttpClient } from '@angular/common/http';
@@ -72,6 +72,16 @@ async function mountOnView(tab?: string) {
   return m;
 }
 
+/** The tab sits in a deferred block, resolved in real time: render until `<app-data-model-tab>` is drawn. */
+async function untilTabDrawn(m: ReturnType<typeof mount>): Promise<void> {
+  await vi.waitFor(async () => {
+    m.fixture.detectChanges();
+    await m.fixture.whenStable();
+    m.fixture.detectChanges();
+    if (!m.el.querySelector('app-data-model-tab')) throw new Error('the tab is not drawn');
+  }, { timeout: 5_000, interval: 50 });
+}
+
 const stripTab = (el: HTMLElement): HTMLButtonElement | undefined =>
   [...el.querySelectorAll<HTMLButtonElement>('.tabs button[role="tab"]')].find((b) => b.textContent?.trim() === 'brain.tab.dataModel');
 
@@ -82,8 +92,10 @@ describe('the Data model tab (C1)', () => {
     expect(BRAIN_TABS as readonly string[]).toContain('data-model');
   });
 
-  it('?tab=data-model opens it', () => {
-    const { fixture, el } = mount({ tab: 'data-model' });
+  it('?tab=data-model opens it', async () => {
+    const m = mount({ tab: 'data-model' });
+    await untilTabDrawn(m);
+    const { fixture, el } = m;
     expect((fixture.componentInstance as unknown as { activeTab: () => string }).activeTab()).toBe('data-model');
     expect(el.querySelector('app-data-model-tab'), 'the tab is not drawn').not.toBeNull();
     expect(el.querySelector('app-overview-tab'), 'the Overview is drawn as well').toBeNull();
@@ -115,8 +127,10 @@ describe('the Data model tab (C1)', () => {
     expect([...shell, ...brain].filter((n) => n === icon), `the Data model tab wears ${icon}, which the shell or the Brain's empty state wears`).toEqual([]);
   });
 
-  it('shows no title line, and its "?" toggle in the tab\'s bar shows and hides the help', () => {
-    const { fixture, el } = mount({ tab: 'data-model' });
+  it('shows no title line, and its "?" toggle in the tab\'s bar shows and hides the help', async () => {
+    const m = mount({ tab: 'data-model' });
+    await untilTabDrawn(m);
+    const { fixture, el } = m;
     const tab = el.querySelector<HTMLElement>('app-data-model-tab')!;
     expect(tab.querySelector('h1, h2, h3, h4'), 'the tab has a title line').toBeNull();
     const toggle = tab.querySelector<HTMLButtonElement>('.dm-bar button[aria-expanded]');

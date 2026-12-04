@@ -141,9 +141,17 @@ function mount(over: Setup = {}) {
   fixture.detectChanges();
   const el = fixture.nativeElement as HTMLElement;
   // The pencil sits on each type's box in the Data model tab (D-96 moved the data model out of the Overview); it opens that tab first.
-  const pen = (type: string): HTMLButtonElement | null => {
+  // The tab sits in a deferred block (Playthrough resolves it in real time): render until its box for the type is drawn.
+  const pen = async (type: string): Promise<HTMLButtonElement | null> => {
     if (fixture.componentInstance.activeTab() !== 'data-model') { fixture.componentInstance.activeTab.set('data-model'); fixture.detectChanges(); fixture.detectChanges(); }
-    return el.querySelector<HTMLElement>(`app-data-model-tab .card[data-type="${type}"]`)?.querySelector<HTMLButtonElement>('button.pen') ?? null;
+    const card = (): HTMLElement | null => el.querySelector<HTMLElement>(`app-data-model-tab .card[data-type="${type}"]`);
+    await vi.waitFor(async () => {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      if (!card()) throw new Error(`the Data model tab never drew the box of ${type}`);
+    }, { timeout: 5_000, interval: 50 });
+    return card()?.querySelector<HTMLButtonElement>('button.pen') ?? null;
   };
   const reviewCount = (): HTMLElement | null => el.querySelector<HTMLElement>('[data-testid="review-unconverted-open"]');
   return { fixture, c: fixture.componentInstance, el, listUnconverted, dismissOne, dismissShown, pen, reviewCount };
@@ -152,26 +160,26 @@ function mount(over: Setup = {}) {
 beforeEach(() => TestBed.resetTestingModule());
 
 describe('the Overview pencil on a type of the data model', () => {
-  it('is drawn for a token that holds the schema right on the space, and not for one that does not', () => {
-    expect(mount().pen('person'), 'an instance administrator').not.toBeNull();
-    expect(mount({ rights: rightsWith('read') }).pen('person'), 'a token that reads').toBeNull();
-    expect(mount({ rights: null }).pen('person'), 'rights nobody could read').toBeNull();
+  it('is drawn for a token that holds the schema right on the space, and not for one that does not', async () => {
+    expect(await mount().pen('person'), 'an instance administrator').not.toBeNull();
+    expect(await mount({ rights: rightsWith('read') }).pen('person'), 'a token that reads').toBeNull();
+    expect(await mount({ rights: null }).pen('person'), 'rights nobody could read').toBeNull();
   });
 
-  it('has its own accessible name on every type, naming the type, so a screen reader can tell a thousand pens apart', () => {
+  it('has its own accessible name on every type, naming the type, so a screen reader can tell a thousand pens apart', async () => {
     const m = mount();
-    const nameOf = (type: string): string => m.pen(type)!.getAttribute('aria-label') ?? '';
-    expect(nameOf('person')).toContain('person');
-    expect(nameOf('ghost')).toContain('ghost');
-    expect(nameOf('person')).not.toBe(nameOf('ghost'));
-    expect(nameOf('person'), 'a declared type is edited').toBe(`${EN['brain.dataModel.editSchema']} person`);
-    expect(nameOf('ghost'), 'an undeclared type is declared').toBe(`${EN['brain.dataModel.declareSchema']} ghost`);
+    const nameOf = async (type: string): Promise<string> => (await m.pen(type))!.getAttribute('aria-label') ?? '';
+    expect(await nameOf('person')).toContain('person');
+    expect(await nameOf('ghost')).toContain('ghost');
+    expect(await nameOf('person')).not.toBe(await nameOf('ghost'));
+    expect(await nameOf('person'), 'a declared type is edited').toBe(`${EN['brain.dataModel.editSchema']} person`);
+    expect(await nameOf('ghost'), 'an undeclared type is declared').toBe(`${EN['brain.dataModel.declareSchema']} ghost`);
   });
 
-  it('clicking it opens the settings pop-up on the Schema tab with that type selected (it was dead)', () => {
+  it('clicking it opens the settings pop-up on the Schema tab with that type selected (it was dead)', async () => {
     const m = mount();
     expect(m.c.spaceSettings.settingsSpace()).toBeNull();
-    m.pen('person')!.dispatchEvent(new Event('click'));
+    (await m.pen('person'))!.dispatchEvent(new Event('click'));
     m.fixture.detectChanges();
     expect(m.c.spaceSettings.settingsSpace()?.id).toBe('work');
     expect(m.c.spaceSettings.settingsTab()).toBe('schema');
@@ -180,16 +188,16 @@ describe('the Overview pencil on a type of the data model', () => {
     expect(m.c.spaceSettings.isDirty(), 'opening it edits nothing').toBe(false);
   });
 
-  it('Enter on the pencil does the same, for a keyboard', () => {
+  it('Enter on the pencil does the same, for a keyboard', async () => {
     const m = mount();
-    m.pen('person')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    (await m.pen('person'))!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     m.fixture.detectChanges();
     expect(m.c.spaceSettings.isTypeSelected('entity', 'person')).toBe(true);
   });
 
-  it('on a type the schema does not declare yet (the "+"), declares it and selects it', () => {
+  it('on a type the schema does not declare yet (the "+"), declares it and selects it', async () => {
     const m = mount();
-    m.pen('ghost')!.dispatchEvent(new Event('click'));
+    (await m.pen('ghost'))!.dispatchEvent(new Event('click'));
     m.fixture.detectChanges();
     expect(m.c.spaceSettings.typeNames('entity')).toContain('ghost');
     expect(m.c.spaceSettings.isTypeSelected('entity', 'ghost')).toBe(true);
@@ -320,7 +328,7 @@ describe('the Overview pencil lands on the type (S12, Q-747: the fifth drive saw
     try {
       const m = mount();
       document.body.appendChild(m.el);
-      const pen = m.pen('person')!;
+      const pen = (await m.pen('person'))!;
       (pen as unknown as HTMLElement).focus();
       expect(document.activeElement, 'the pencil holds focus before the press').toBe(pen);
       pen.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
