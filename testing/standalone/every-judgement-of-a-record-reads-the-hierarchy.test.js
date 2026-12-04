@@ -16,9 +16,10 @@
  * - **G4: the extraction's endpoint pre-check.** It matched an endpoint by `allowed.includes(type)`: a subtype, an equivalent and the
  *   `entity:` spelling the instance admits were refused before anything was written. It asks the one `endpointAllows` the instance's edge
  *   validator asks.
- * - **T1: a record judged by the version it carries.** The version's text holds the types and rules only, not the RDF switch. A version
- *   that declares a relation was written with RDF on (a save refuses a relation while it is off), so it is folded whatever the space's
- *   switch is now; judged by the current switch, a switch-off after the stamp judged its records without the fold.
+ * - **T1: a record judged by the version it carries.** The version's text holds no switch field, but a version written with RDF on holds
+ *   the fixed definitions (its text is the stamp text), so it is folded whatever the space's switch is now; judged by the current switch,
+ *   a switch-off after the stamp judged its records without the fold. A version written while off can hold kept declarations (Q-1069) and
+ *   is not folded.
  *
  * Run: node --test testing/standalone/every-judgement-of-a-record-reads-the-hierarchy.test.js   (after the schema and server builds)
  */
@@ -26,6 +27,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { tempInstanceDir } from './_vote-round-instance.mjs';
 import { bootSchemaInstance } from './_schema-doors.mjs';
+import { RDF_FIXED_DEFINITIONS } from '../../schema/dist/internal.js';
 
 const dir = tempInstanceDir('ythril-judgement-hierarchy-');
 const RIGHTS = { instanceAdmin: true, perSpace: {} };
@@ -142,12 +144,16 @@ describe('T1: a record judged by the version it carries is judged with the hiera
   const version = (typeSchemas) => ({ meta: { typeSchemas }, reach: { places: [] } });
   const settings = (rdf) => ({ validationMode: 'strict', ...(rdf ? { rdf: { enabled: true } } : {}) });
 
-  it('a version that declares a relation is folded after a switch-off', () => {
+  it('a version written with RDF on (its text holds the fixed definitions) is folded after a switch-off; one written while off is not (Q-1069)', () => {
     assert.equal(typeof against.versionMetaFor, 'function', 'no helper makes a version\'s meta for the stamp judge');
+    const fixed = { sameAs: { ...RDF_FIXED_DEFINITIONS.sameAs }, differentFrom: { ...RDF_FIXED_DEFINITIONS.differentFrom } };
     for (const rdf of [true, false]) {
-      const m = against.versionMetaFor(settings(rdf), version({ entity: structuredClone(ZOO) }).meta);
-      const rows = validation.validateEntity(m, entity('Cat', {}));
-      assert.deepEqual(rows.map(r => r.field), ['properties.legs'], `RDF ${rdf ? 'on' : 'off'} now: the version's Cat was judged without its ancestor`);
+      const on = against.versionMetaFor(settings(rdf), version({ entity: structuredClone(ZOO), edge: fixed }).meta);
+      assert.deepEqual(validation.validateEntity(on, entity('Cat', {})).map(r => r.field), ['properties.legs'],
+        `RDF ${rdf ? 'on' : 'off'} now: the Cat of a version written with RDF on was judged without its ancestor`);
+      const off = against.versionMetaFor(settings(rdf), version({ entity: structuredClone(ZOO) }).meta);
+      assert.deepEqual(validation.validateEntity(off, entity('Cat', {})).map(r => r.field), [],
+        `RDF ${rdf ? 'on' : 'off'} now: the Cat of a version written while RDF was off was held to an ancestor its version never folded`);
     }
   });
 

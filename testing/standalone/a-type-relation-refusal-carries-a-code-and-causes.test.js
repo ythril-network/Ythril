@@ -4,7 +4,7 @@
  * ## What it prevents
  *
  * The refusals of `subTypeOf`, `equivalentTo` and `disjointWith` at save answered only English prose, so the client could not word them in
- * German or Polish, and the owner's rule is that these refusals are always capable and expected (as `rdf_switch_off_refused` is). The code
+ * German or Polish, and the owner's rule is that these refusals are always capable and expected (as the RDF switch warnings are). The code
  * and the causes are built where the refusal is, in the package (`typeSchemasRefusal`), and the body a door answers is built once
  * (`typeSchemasRefusalBody`). A reason the table gains with no words in a language is a raw reason on a screen, so the words are derived from
  * the reasons the source declares.
@@ -73,10 +73,12 @@ describe('the refusal of a relation carries the code and the causes', () => {
     assert.deepEqual(schema.typeSchemasRefusalBody(plain), { error: plain.message });
   });
 
-  it('the switch-off refusal keeps its own code and causes', () => {
-    const refusal = schema.typeSchemasRefusal(E({ A: {}, B: { subTypeOf: ['A'] } }), { library: [], rdf: { before: true, after: false } });
-    assert.equal(refusal?.code, 'rdf_switch_off_refused');
-    assert.deepEqual(schema.typeSchemasRefusalBody(refusal).causes.declarations, ['entity:B.subTypeOf']);
+  it('a switch-off is no refusal of any code while it keeps the declarations; one that changes a declaration is refused rdf-off', () => {
+    const kept = E({ A: {}, B: { subTypeOf: ['A'] } });
+    assert.equal(schema.typeSchemasRefusal(kept, { library: [], before: kept, rdf: { before: true, after: false } }), null);
+    const changed = schema.typeSchemasRefusal(E({ A: {}, C: {}, B: { subTypeOf: ['A', 'C'] } }), { library: [], before: kept, rdf: { before: true, after: false } });
+    assert.equal(changed?.code, CODE);
+    assert.deepEqual(changed.causes.relations.map(r => `${r.type}.${r.field} ${r.reason}`), ['B.subTypeOf rdf-off']);
   });
 
   it('a missing target names the library group that supplies it in the sentence, and the cause carries only the types', () => {

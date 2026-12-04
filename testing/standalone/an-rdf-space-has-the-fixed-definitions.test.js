@@ -206,25 +206,34 @@ describe('an own definition of a fixed label is refused while RDF is on', () => 
   });
 });
 
-describe('switching RDF off while relations are declared is refused in the one shape', () => {
+describe('switching RDF off while relations are declared is a warning, not a refusal (Q-1069)', () => {
   const RELATED = { entity: { Animal: {}, Cat: { subTypeOf: ['Animal'] }, Felis: { equivalentTo: ['Cat'] } } };
 
-  it('the refusal names each declaration by type and field, says how to clear it, and carries its causes', () => {
+  it('a switch-off that keeps the declarations unchanged is no refusal of any code', () => {
     const refusal = schema.typeSchemasRefusal({}, { library: [], after: RELATED, before: RELATED, rdf: { before: true, after: false } });
-    assert.ok(refusal, 'switching off beside relation declarations was accepted');
-    assert.equal(refusal.code, 'rdf_switch_off_refused');
-    assert.deepEqual(refusal.causes.declarations, ['entity:Cat.subTypeOf', 'entity:Felis.equivalentTo']);
-    assert.match(refusal.message, /entity:Cat\.subTypeOf/);
-    assert.match(refusal.message, /remove/i);
+    assert.equal(refusal, null, `switching off beside kept declarations was refused: ${JSON.stringify(refusal)}`);
+    assert.equal(schema.rdfSwitchOffRefusal, undefined, 'the retired switch-off refusal is still exported by the schema package');
   });
 
-  it('the stored edges are named by count per label in the same shape, and nothing to clear is no refusal', () => {
-    assert.equal(typeof schema.rdfSwitchOffRefusal, 'function', 'rdfSwitchOffRefusal is not exported by the schema package');
-    const edges = schema.rdfSwitchOffRefusal({ declarations: [], storedEdges: { sameAs: 2, differentFrom: 1 } });
-    assert.equal(edges.code, 'rdf_switch_off_refused');
-    assert.deepEqual(edges.causes, { declarations: [], storedEdges: { sameAs: 2, differentFrom: 1 } });
-    assert.match(edges.message, /2 sameAs edges/);
-    assert.match(edges.message, /1 differentFrom edge\b/);
-    assert.equal(schema.rdfSwitchOffRefusal({ declarations: [], storedEdges: { sameAs: 0, differentFrom: 0 } }), null);
+  it('the package builds the one warning row: the declarations, the stored edges per label, and no "remove first"', () => {
+    assert.equal(typeof schema.rdfSwitchWarning, 'function', 'rdfSwitchWarning is not exported by the schema package');
+    const off = schema.rdfSwitchWarning('off', { declarations: ['entity:Cat.subTypeOf'], storedEdges: { sameAs: 2, differentFrom: 1 }, counted: true }, 'zoo');
+    assert.equal(off.code, 'rdf_switched_off');
+    assert.deepEqual(off.declarations, ['entity:Cat.subTypeOf']);
+    assert.deepEqual(off.storedEdges, { sameAs: 2, differentFrom: 1 });
+    assert.equal(off.counted, true);
+    assert.match(off.message, /2 sameAs edges/);
+    assert.match(off.message, /1 differentFrom edge\b/);
+    assert.doesNotMatch(off.message, /first/i, 'the warning still tells the user to clear something first');
+    assert.equal(schema.rdfSwitchWarning('off', { declarations: [], storedEdges: { sameAs: 0, differentFrom: 0 }, counted: true }, 'zoo'), null,
+      'a space that uses nothing of RDF was warned');
+  });
+
+  it('the switch-on row points to the stored-data dry run, and a caller who may not read records is told no count', () => {
+    const on = schema.rdfSwitchWarning('on', { declarations: [], storedEdges: { sameAs: 1, differentFrom: 0 }, counted: true, nameEdges: false }, 'zoo');
+    assert.equal(on.code, 'rdf_switched_on');
+    assert.deepEqual(on.dryRun, { method: 'POST', path: '/api/spaces/zoo/validate-schema', tool: 'schema_validate', body: { against: 'current' } });
+    assert.equal(on.storedEdges, undefined, 'the count was named to a caller who may not read records');
+    assert.doesNotMatch(on.message, /sameAs edge/);
   });
 });

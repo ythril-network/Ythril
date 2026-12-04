@@ -46,7 +46,7 @@ const OWNED_BECAUSE = {
   actualSchema: 'derived: what the space really holds, per member, in the schema\'s own format',
   invalidRules: 'derived: the stored rules that no longer compile, named on the answer',
   unknownWriteFields: 'a local setting answered on the meta so a reader can learn it; set at the top level of the space, never in the shared definition',
-  rdfBaseConflict: 'derived: the base or RDF switch a network offers that this instance did not take, answered to the callers who may read the network (the networks answer\'s shape)',
+  rdfBaseConflict: 'derived: the RDF base a network offers that this instance did not take, answered to the callers who may read the network (the networks answer\'s shape)',
   schemaFingerprint: 'derived: the hash of the schema this space\'s records are checked and stamped against, so a caller-set value would name a schema that is not the one in force',
   typeHierarchy: 'derived: each type\'s direct parents, children, equivalents and disjointness (Q-771), per kind; a caller states the relations, never the links read from them',
   schemaSummary: 'derived: the compact text of the declarations (Q-775), built from the effective schema; a caller states the schema, never its summary',

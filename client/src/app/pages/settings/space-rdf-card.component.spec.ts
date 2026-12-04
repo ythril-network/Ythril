@@ -15,7 +15,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getTranslocoModule } from '../../testing/transloco-testing';
 import { SpaceRdfCardComponent } from './space-rdf-card.component';
-import { SpaceSettingsState } from './space-settings-state.service';
+import { SpaceSettingsState, emptyTypeSchemaState } from './space-settings-state.service';
+import { BrainApi } from '../../core/brain-api.service';
 import { SpacesApi } from '../../core/spaces-api.service';
 import { NetworksApi } from '../../core/networks-api.service';
 import { AuthApi } from '../../core/auth-api.service';
@@ -53,6 +54,11 @@ async function setup(o: Opts = {}) {
       { provide: SpacesApi, useValue: { updateSpace, getSpaceStats: () => of({ spaceId: 'platform' }) } },
       { provide: NetworksApi, useValue: { listNetworks: () => (o.networksFail ? throwError(() => ({ status: 403 })) : of({ networks: o.networks ?? [] })), listVotes: (id: string) => of({ rounds: o.rounds?.[id] ?? [] }) } },
       { provide: AdminApi, useValue: { getAbout: () => of({ ...(o.publicUrl ? { publicUrl: o.publicUrl } : {}) }) } },
+      // What the space holds, as the meta answer's `actualSchema` says it: the switch-off warning's edge counts before the save.
+      { provide: BrainApi, useValue: { getErModel: () => of({ spaceId: 'platform', entityTypes: [], relationships: [
+        { from: 'Cat', to: 'Cat', label: 'sameAs', count: 9 }, { from: 'Dog', to: 'Dog', label: 'sameAs', count: 5 },
+        { from: 'Cat', to: 'Dog', label: 'differentFrom', count: 3 }, { from: 'Cat', to: 'Dog', label: 'knows', count: 40 },
+      ] }) } },
       { provide: AuthApi, useValue: { verifyToken: () => of({ id: 't', name: 't', rights: { instanceAdmin: o.admin ?? true, createSpaces: false, floor: null, perSpace: {} } }) } },
       { provide: ConfirmDialogService, useValue: { confirm } },
     ],
@@ -355,5 +361,33 @@ describe('RDF names card, keyboard', () => {
     await new Promise(r => setTimeout(r, 0));
     expect(document.activeElement?.id).toBe('rdf-card-focus');
     el.remove();
+  });
+});
+
+describe('RDF names card, switching off is a warning (Q-1069, mockup r2 scene 4)', () => {
+  it('unticking the stored-on switch draws the warning: a status in the warning tone, each relation in words, the stored edges, nothing refused', async () => {
+    const { fixture, q, state } = await setup({ space: ON });
+    state.schTypeSchemas = { entity: { Cat: emptyTypeSchemaState({ subTypeOf: ['Animal'] }), Animal: emptyTypeSchemaState() } } as never;
+    fixture.detectChanges();
+    expect(q('rdf-switch-warning'), 'a warning before anything was unticked').toBeNull();
+    (q('rdf-switch') as HTMLInputElement).click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const warning = q('rdf-switch-warning');
+    expect(warning, 'no warning drawn when the stored-on switch was unticked').not.toBeNull();
+    expect(warning!.getAttribute('role')).toBe('status');
+    expect(warning!.classList.contains('alert-warning')).toBe(true);
+    const text = warning!.textContent ?? '';
+    expect(text).toContain(en['rdf.switchWarning.off.headline']);
+    expect(text).toContain('Cat is a kind of Animal');
+    expect(text).toContain('14');
+    expect(text).toContain('differentFrom');
+    expect(text).not.toContain('knows');
+    expect(q('rdf-refusal'), 'the switch-off was shown as a refusal').toBeNull();
+    expect(state.settingsError()).toBe('');
+    (q('rdf-switch') as HTMLInputElement).click();
+    fixture.detectChanges();
+    expect(q('rdf-switch-warning'), 'the warning stayed after the switch was ticked again').toBeNull();
   });
 });

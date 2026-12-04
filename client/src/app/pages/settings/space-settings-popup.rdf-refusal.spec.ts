@@ -4,6 +4,10 @@
  * Switching RDF names on with a base another space of this instance holds (`rdf_base_shared`) or one that nests with another's
  * (`rdf_base_nested`) is refused by the space PATCH. The dialog's Save used to word every refusal under `networks.refusal`, which has no
  * sentence for them, so the reader saw the server's English. Every other code keeps its words.
+ *
+ * Q-1069: switching RDF off is no refusal any longer, and switching it on answers a warning (`rdf_switched_on`): what was written while
+ * off was not checked against RDF's rules. The dialog stays open on it, worded by the client, with a link that opens the Schema tab with
+ * the stored-data check focused.
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -23,11 +27,14 @@ import { SpacesStore } from './spaces-store.service';
 
 const EN: Record<string, string> = JSON.parse(readFileSync(resolve(__dirname, '../../../../public/assets/i18n/en.json'), 'utf8'));
 const LAYERS_EMPTY = { spaceId: 'notes', own: {}, layers: [], precedence: [], clashes: [] };
+const BASE = 'https://rdf.example.org/ld/';
 
-function mount(refusal: unknown) {
+/** The dialog over space `notes`; its Save answers `answer` when one is given, else is refused with `refusal`. */
+function mount(refusal: unknown, answer?: unknown) {
   TestBed.resetTestingModule();
   const api = {
-    listSpaces: () => of({ spaces: [] }), getActivity: () => of({ spaces: [] }), updateSpace: vi.fn(() => throwError(() => refusal)),
+    listSpaces: () => of({ spaces: [] }), getActivity: () => of({ spaces: [] }),
+    updateSpace: vi.fn(() => (answer !== undefined ? of(answer) : throwError(() => refusal))),
     listNetworks: () => of({ networks: [] }), getSchema: () => of({ meta: {} }), listSchemaLibrary: () => of({ entries: [] }),
     getSchemaLayers: () => of(LAYERS_EMPTY), getSpaceStats: () => of({ spaceId: 'notes', facts: 0, entities: 0, edges: 0, chrono: 0, files: 0 }),
   };
@@ -70,38 +77,9 @@ describe('the Settings dialog\'s Save words the RDF refusals in the RDF family',
   it('a refusal that is not an RDF code keeps its own words', () => {
     expect(save({ status: 409, error: { error: 'x', code: 'space_being_wiped' } })).toBe(EN['networks.refusal.space_being_wiped']);
   });
-});
-
-describe('the switch-off refusal is an expected answer: worded from its causes, shown as advice and not as an error (final check V1)', () => {
-  const english = 'RDF cannot be switched off while the space uses it: the type relations entity:Cat.subTypeOf are declared (remove them first)';
-  const refusal = { status: 422, error: { error: english, code: 'rdf_switch_off_refused', causes: { declarations: ['entity:Cat.subTypeOf'], storedEdges: { sameAs: 2, differentFrom: 0 } } } };
-
-  function switchOffSave() {
-    const { f, state } = mount(refusal);
-    state.schTypeSchemas = { entity: { Cat: emptyTypeSchemaState({ subTypeOf: ['Animal'] }), Animal: emptyTypeSchemaState() } } as never;
-    state.rdfForm = { enabled: false, base: 'https://rdf.example.org/ld/', vocab: '' };
-    state.stForm.purpose = 'a changed purpose';
-    f.componentInstance.saveSettings();
-    f.detectChanges();
-    return { f, state };
-  }
-
-  it('says each cause in the shipped words, with the other side of the relation from the draft, in the footer\'s info alert', () => {
-    const { f, state } = switchOffSave();
-    const advice = (f.nativeElement as HTMLElement).querySelector('[data-testid="rdf-switch-off-refusal"]');
-    expect(advice, 'no advice shown').not.toBeNull();
-    expect(advice!.classList.contains('alert-info')).toBe(true);
-    const text = advice!.textContent ?? '';
-    expect(text).toContain('Cat is a kind of Animal');
-    expect(text).toContain('sameAs');
-    expect(text).not.toContain('entity:Cat.subTypeOf');
-    expect(text).not.toContain('RDF cannot be switched off while the space uses it:');
-    expect(state.settingsError(), 'an expected answer is no error').toBe('');
-    expect((f.nativeElement as HTMLElement).querySelector('.alert-error')).toBeNull();
-  });
 
   it('a removed type that relations named says so in the footer, in the shipped words, until the dialog opens again', () => {
-    const { f, state } = mount(refusal);
+    const { f, state } = mount({ status: 500 });
     state.schTypeSchemas = { entity: { Cat: emptyTypeSchemaState({ subTypeOf: ['Animal'] }), Animal: emptyTypeSchemaState() } } as never;
     state.removeType('entity', 'Animal');
     f.detectChanges();
@@ -111,22 +89,56 @@ describe('the switch-off refusal is an expected answer: worded from its causes, 
     f.detectChanges();
     expect((f.nativeElement as HTMLElement).querySelector('[data-testid="relations-dropped"]')).toBeNull();
   });
+});
 
-  it('puts the RDF switch back to the stored state, since the server kept RDF on (drive DR1)', () => {
-    const { f, state } = mount(refusal);
+describe('switching RDF names on warns after the save, with a way to the stored-data check (Q-1069)', () => {
+  const english = 'Records and edges written while RDF was off were not checked (server English)';
+  const row = {
+    code: 'rdf_switched_on', declarations: ['entity:Cat.subTypeOf'], storedEdges: { sameAs: 2, differentFrom: 0 }, counted: true,
+    dryRun: { method: 'POST', path: '/api/spaces/notes/validate-schema', tool: 'schema_validate', body: { against: 'current' } }, message: english,
+  };
+  const answer = { space: { id: 'notes', label: 'Notes', maxGiB: 10, meta: { rdf: { enabled: true, base: BASE } } }, warnings: [row] };
+
+  function saveOn() {
+    const { f, state } = mount(null, answer);
+    document.body.appendChild(f.nativeElement as HTMLElement);
     state.schTypeSchemas = { entity: { Cat: emptyTypeSchemaState({ subTypeOf: ['Animal'] }), Animal: emptyTypeSchemaState() } } as never;
-    state.rdfStored = { enabled: true, base: 'https://rdf.example.org/ld/' } as never;
-    state.rdfForm = { enabled: false, base: 'https://rdf.example.org/ld/', vocab: '' };
+    state.rdfStored = { enabled: false, base: BASE } as never;
+    state.rdfForm = { enabled: true, base: BASE, vocab: '' };
     f.componentInstance.saveSettings();
     f.detectChanges();
-    expect(state.rdfForm.enabled, 'the switch reads the stored state after the refusal').toBe(true);
+    return { f, state, el: f.nativeElement as HTMLElement };
+  }
+
+  it('the dialog stays open on the warning, worded by the client, as a status and not as an error', () => {
+    const { state, el } = saveOn();
+    const warning = el.querySelector('[data-testid="rdf-switch-on-warning"]');
+    expect(warning, 'no switch-on warning after the save').not.toBeNull();
+    expect(warning!.getAttribute('role')).toBe('status');
+    expect(warning!.textContent).toContain(EN['rdf.switchWarning.on.headline']);
+    expect(warning!.textContent).not.toContain('server English');
+    expect(state.settingsError()).toBe('');
+    expect(state.settingsSpace()?.id, 'the dialog closed on the warning').toBe('notes');
+    el.remove();
   });
 
-  it('is gone on the next Save, and a refusal that is an error still shows as one', () => {
-    const { f, state } = switchOffSave();
-    state.settingsAdvice.set('');
+  it('its link opens the Schema tab with the stored-data check focused', async () => {
+    const { f, state, el } = saveOn();
+    const link = el.querySelector('[data-testid="rdf-switch-on-check"]') as HTMLElement | null;
+    expect(link, 'the warning has no link to the check').not.toBeNull();
+    expect(link!.textContent).toContain(EN['rdf.switchWarning.on.check']);
+    link!.click();
     f.detectChanges();
-    expect((f.nativeElement as HTMLElement).querySelector('[data-testid="rdf-switch-off-refusal"]')).toBeNull();
-    expect(save({ status: 409, error: { error: 'x', code: 'rdf_base_shared' } })).toBe(EN['rdf.refusal.rdf_base_shared']);
+    await f.whenStable();
+    f.detectChanges();
+    await new Promise(r => setTimeout(r, 0));
+    expect(state.settingsTab()).toBe('schema');
+    expect(document.activeElement?.getAttribute('data-testid'), 'the stored-data check is not focused').toBe('validate-schema');
+    el.remove();
+  });
+
+  it('nothing is put back any longer: a switch the server took stays as the user set it', () => {
+    const { state } = saveOn();
+    expect((state as unknown as Record<string, unknown>)['restoreRdfForm'], 'the refused switch-off\'s restore is still there').toBeUndefined();
   });
 });

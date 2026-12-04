@@ -5,7 +5,7 @@
  *
  * The refusals of `subTypeOf`, `equivalentTo` and `disjointWith` at save (a cycle, a disjointness the hierarchy contradicts, a dangling target,
  * a target of another kind) answered only `{ error: <English> }`. A client cannot word that in German or Polish, and the owner's rule for these
- * refusals is that they are always capable and expected, as the switch-off refusal is (`rdf_switch_off_refused`). The one refusal is the
+ * refusals is that they are always capable and expected, as the RDF switch warnings are (Q-1069). The one refusal is the
  * package's (`typeSchemasRefusal`), so the code and the causes are written once, and EVERY door answers them: the space PATCH, `schema_update`,
  * `PUT .../schema`, the single-type PUT, the create doors (`POST /api/spaces`, `save_space`), both dry-run doors and the library's group apply.
  *
