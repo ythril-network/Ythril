@@ -8,7 +8,7 @@
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import { parseGraphCloud, type GraphCloud } from './cloud';
-import { runLayoutRequest, type LayoutMessage, type LayoutRequest } from './layout.worker';
+import { runLayoutRequest, startLayoutRequest, type LayoutMessage, type LayoutRequest } from './layout.worker';
 import yflows from './yflows-cloud.fixture.json';
 
 /** Coordinates per record. */
@@ -107,6 +107,38 @@ describe('the layout worker on the y-flows export', () => {
   it('gives identical positions on a second run with the same seed', () => {
     const second = finalPositions(run(request(cloud)));
     expect(Array.from(second)).toEqual(Array.from(finalPositions(first)));
+  });
+});
+
+describe('the layout worker run a few ticks at a time', () => {
+  const COUNT = 50;
+  const CHUNK = 7;
+  const ring: LayoutRequest = {
+    count: COUNT, src: Int32Array.from({ length: COUNT }, (_, i) => i), dst: Int32Array.from({ length: COUNT }, (_, i) => (i + 1) % COUNT), seed: SEED, ticks: TICKS, every: EVERY,
+  };
+
+  it('posts nothing past the ticks it was given per call, and ends on the positions of one run at once', () => {
+    const whole = finalPositions(run(ring));
+    const posted: Posted[] = [];
+    const started = startLayoutRequest(ring, (message, transfer) => posted.push({ message, transfer }));
+    expect(posted.length).toBe(0);
+    let ticksAllowed = 0;
+    while (!started.advance(CHUNK)) {
+      ticksAllowed += CHUNK;
+      const streamed = posted.filter((p) => p.message.kind === 'positions').map((p) => (p.message.kind === 'positions' ? p.message.tick : 0));
+      expect(Math.max(0, ...streamed)).toBeLessThanOrEqual(ticksAllowed);
+    }
+    expect(Array.from(finalPositions(posted))).toEqual(Array.from(whole));
+    expect(started.advance(CHUNK)).toBe(true);
+    expect(posted.filter((p) => p.message.kind === 'done').length).toBe(1);
+  });
+
+  it('answers a refused request at once, and has nothing left to run', () => {
+    const posted: Posted[] = [];
+    const started = startLayoutRequest({ ...ring, every: 0 }, (message, transfer) => posted.push({ message, transfer }));
+    expect(posted.map((p) => p.message.kind)).toEqual(['failed']);
+    expect(started.advance(CHUNK)).toBe(true);
+    expect(posted.length).toBe(1);
   });
 });
 

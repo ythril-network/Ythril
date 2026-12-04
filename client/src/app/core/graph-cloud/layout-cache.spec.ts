@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseGraphCloud, type GraphCloud, type GraphCloudAnswer } from './cloud';
 import { FakeIndexedDb } from './fake-indexeddb.fixture';
 import { cloudOf, SYNTHETIC_SPACE, type Graph } from './synthetic-cloud.fixture';
-import { FULL_LAYOUT_TICKS, indexedDbLayoutStore, layoutCloud, MAIN_THREAD_LAYOUT_LIMIT, MAX_STORED_SCOPES, type CloudLayout, type LayoutCloudOptions, type LayoutRunner, type LayoutStore, type StoredLayout } from './layout-cache';
+import { FULL_LAYOUT_TICKS, indexedDbLayoutStore, layoutCloud, layoutWithFallback, MAIN_THREAD_LAYOUT_LIMIT, MAX_STORED_SCOPES, STREAM_EVERY, WORKER_MS_PER_TICK, type CloudLayout, type LayoutCloudOptions, type LayoutRunner, type LayoutStore, type StoredLayout } from './layout-cache';
 import { runLayoutRequest, type LayoutRequest } from './layout.worker';
 
 /** Coordinates per record. */
@@ -75,10 +75,11 @@ async function layoutKept(cloud: GraphCloud, options: LayoutCloudOptions): Promi
 class MemoryStore implements LayoutStore {
   readonly entries = new Map<string, StoredLayout>();
   puts = 0;
+  generation = 0;
   async get(scope: string): Promise<StoredLayout | undefined> { return this.entries.get(scope); }
   async put(scope: string, layout: StoredLayout): Promise<void> { this.puts++; this.entries.set(scope, layout); }
-  async delete(scope: string): Promise<void> { this.entries.delete(scope); }
-  async clear(): Promise<void> { this.entries.clear(); }
+  async delete(scope: string): Promise<void> { this.generation++; this.entries.delete(scope); }
+  async clear(): Promise<void> { this.generation++; this.entries.clear(); }
 }
 
 /** A store that is full: it reads, and every write is refused as a browser refuses one over its quota. */
@@ -88,6 +89,7 @@ class FullStore extends MemoryStore {
 
 /** A store that refuses everything, as IndexedDB does in a private window or when the user blocked site data. */
 class RefusingStore implements LayoutStore {
+  readonly generation = 0;
   async get(): Promise<StoredLayout | undefined> { throw new DOMException('the operation is not allowed', 'SecurityError'); }
   async put(): Promise<void> { throw new DOMException('the operation is not allowed', 'SecurityError'); }
   async delete(): Promise<void> { throw new DOMException('the operation is not allowed', 'SecurityError'); }
@@ -382,6 +384,7 @@ describe('a store that never answers', () => {
   /** A call that never settles, as a database held by a stuck tab. */
   const never = (): Promise<never> => new Promise<never>(() => undefined);
   class SilentStore implements LayoutStore {
+    readonly generation = 0;
     get(): Promise<StoredLayout | undefined> { return never(); }
     put(): Promise<void> { return never(); }
     delete(): Promise<void> { return never(); }
@@ -434,11 +437,55 @@ describe('a layout worker that cannot start', () => {
   /** A worker whose script did not load: the page's `onerror` gets an event with no message. */
   class BrokenWorker {
     onmessage: ((event: unknown) => void) | null = null;
-    onerror: ((event: { message: string }) => void) | null = null;
-    postMessage(): void { queueMicrotask(() => this.onerror?.({ message: '' })); }
+    onerror: ((event: { message: string; preventDefault(): void }) => void) | null = null;
+    postMessage(): void { queueMicrotask(() => this.onerror?.({ message: '', preventDefault: handled })); }
     terminate(): void { /* nothing runs */ }
   }
-  afterEach(() => { vi.unstubAllGlobals(); });
+  const handled = vi.fn();
+  afterEach(() => { vi.unstubAllGlobals(); handled.mockClear(); });
+
+  it('marks the worker\'s error as handled, so it does not also reach the page\'s global error handler', async () => {
+    vi.stubGlobal('Worker', BrokenWorker);
+    await layoutCloud(cloudOf(syntheticGraph(), 'rev-1'), { store: new MemoryStore() });
+    expect(handled).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a constructor that throws, as a browser that refuses a worker does', class { constructor() { throw new DOMException('workers are not allowed here', 'SecurityError'); } }],
+    ['no Worker at all', undefined],
+  ])('lays a small cloud out on the main thread when the worker cannot be made: %s', async (_name, worker) => {
+    vi.stubGlobal('Worker', worker);
+    const laid = await layoutCloud(cloudOf(syntheticGraph(), 'rev-1'), { store: new MemoryStore() });
+    expect(laid.path).toBe('full');
+    expect(laid.positions.length).toBe(RECORDS * DIM);
+    expect(laid.positions.every(Number.isFinite)).toBe(true);
+  });
+
+  it('refuses a cloud over the main-thread limit when the worker cannot be made, and names why', async () => {
+    vi.stubGlobal('Worker', undefined);
+    const ids = Array.from({ length: MAIN_THREAD_LAYOUT_LIMIT + 1 }, (_, i) => `r-${i}`);
+    await expect(layoutCloud(cloudOf({ ids, edges: [] }, 'rev-1'), { store: new MemoryStore() })).rejects.toThrow(/layout worker could not be created/);
+  });
+
+  it('gives the page the turn between chunks of the main-thread layout, and streams positions while it runs', async () => {
+    vi.stubGlobal('Worker', BrokenWorker);
+    let pageTurned = false;
+    setTimeout(() => { pageTurned = true; }, 0);
+    const turnedAt: boolean[] = [];
+    await layoutCloud(cloudOf(syntheticGraph(), 'rev-1'), { store: new MemoryStore(), onPositions: () => turnedAt.push(pageTurned) });
+    expect(turnedAt.length).toBeGreaterThan(1);
+    expect(turnedAt[turnedAt.length - 1]).toBe(true);
+  });
+
+  it('ends the main-thread layout at a chunk boundary when the signal aborts, with its reason and no further positions', async () => {
+    vi.stubGlobal('Worker', BrokenWorker);
+    const controller = new AbortController();
+    let streamed = 0;
+    const onPositions = (): void => { if (++streamed === 2) controller.abort(new Error('left the page')); };
+    await expect(layoutCloud(cloudOf(syntheticGraph(), 'rev-1'), { store: new MemoryStore(), onPositions, signal: controller.signal })).rejects.toThrow('left the page');
+    expect(streamed).toBe(2);
+    expect(streamed).toBeLessThan(FULL_LAYOUT_TICKS / STREAM_EVERY - 1);
+  });
 
   it('lays a small cloud out on the main thread instead', async () => {
     vi.stubGlobal('Worker', BrokenWorker);
@@ -452,5 +499,183 @@ describe('a layout worker that cannot start', () => {
     vi.stubGlobal('Worker', BrokenWorker);
     const ids = Array.from({ length: MAIN_THREAD_LAYOUT_LIMIT + 1 }, (_, i) => `r-${i}`);
     await expect(layoutCloud(cloudOf({ ids, edges: [] }, 'rev-1'), { store: new MemoryStore() })).rejects.toThrow(/layout worker failed to load/);
+  });
+});
+
+describe('a worker that dies without a word', () => {
+  /** A worker that takes its request and never answers, and never raises an error: killed by the browser, or hung. */
+  class SilentWorker {
+    static last: SilentWorker | undefined;
+    terminated = false;
+    onmessage: ((event: unknown) => void) | null = null;
+    onerror: ((event: unknown) => void) | null = null;
+    constructor() { SilentWorker.last = this; }
+    postMessage(): void { /* it never answers */ }
+    terminate(): void { this.terminated = true; }
+  }
+  /** A request small enough to lay out at once, with few ticks so its deadline is short. */
+  const TICKS = 30;
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); SilentWorker.last = undefined; });
+
+  it('is ended once the deadline of its ticks has passed, and the request runs on the main thread instead', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('Worker', SilentWorker);
+    const cloud = cloudOf(syntheticGraph(), 'rev-1');
+    const pending = layoutWithFallback({ count: cloud.ids.length, src: cloud.src, dst: cloud.dst, seed: 1, ticks: TICKS, every: STREAM_EVERY });
+    await vi.advanceTimersByTimeAsync(TICKS * WORKER_MS_PER_TICK - 1);
+    expect(SilentWorker.last?.terminated).toBe(false);
+    await vi.advanceTimersByTimeAsync(WORKER_MS_PER_TICK);
+    const positions = await pending;
+    expect(SilentWorker.last?.terminated).toBe(true);
+    expect(positions.length).toBe(RECORDS * DIM);
+    expect(positions.every(Number.isFinite)).toBe(true);
+  });
+
+  it('is refused with a message that names the silence when the cloud is over the main-thread limit', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('Worker', SilentWorker);
+    const settled = layoutWithFallback({ count: MAIN_THREAD_LAYOUT_LIMIT + 1, src: new Int32Array(0), dst: new Int32Array(0), seed: 1, ticks: TICKS, every: STREAM_EVERY })
+      .then(() => 'laid out', (e: Error) => e.message);
+    await vi.advanceTimersByTimeAsync(TICKS * WORKER_MS_PER_TICK);
+    expect(await settled).toMatch(/gave no answer within/);
+  });
+});
+
+/** A runner that lays the request out at once and answers only when the spec lets it: the layout is still running until then. */
+function held(): { run: LayoutRunner; started: Promise<void>; release: () => void } {
+  const inner = counted();
+  let release!: () => void, began!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const started = new Promise<void>((resolve) => { began = resolve; });
+  const run: LayoutRunner = async (request, onPositions, signal) => {
+    began();
+    const positions = await inner.run(request, onPositions, signal);
+    await gate;
+    return positions;
+  };
+  return { run, started, release };
+}
+
+describe('a layout still running when the cache is cleared or a scope deleted', () => {
+  const full = syntheticGraph();
+  afterEach(() => { vi.unstubAllGlobals(); });
+  type Kept = { store: LayoutStore; layouts: () => ReadonlyMap<unknown, unknown> };
+  const memory = (): Kept => { const store = new MemoryStore(); return { store, layouts: () => store.entries }; };
+  const indexed = (): Kept => {
+    const fake = new FakeIndexedDb(), name = 'running-1';
+    vi.stubGlobal('indexedDB', fake);
+    return { store: indexedDbLayoutStore(name), layouts: () => fake.valuesOf(name, 'layouts') };
+  };
+
+  const kinds: Array<[string, () => Kept]> = [['memory', memory], ['IndexedDB', indexed]];
+
+  it.each(kinds)('writes nothing back when clear() lands first (%s store)', async (_name, make) => {
+    const { store, layouts } = make(), slow = held();
+    const pending = layoutCloud(cloudOf(full, 'rev-1'), { store, run: slow.run });
+    await slow.started;
+    await store.clear();
+    slow.release();
+    const laid = await pending;
+    expect(laid.positions.length).toBe(RECORDS * DIM);
+    expect((await laid.stored).stored).toBe(false);
+    expect(layouts().size).toBe(0);
+  });
+
+  it.each(kinds)('writes nothing back when delete(scope) lands first (%s store)', async (_name, make) => {
+    const { store, layouts } = make(), slow = held();
+    const pending = layoutCloud(cloudOf(full, 'rev-1'), { store, run: slow.run });
+    await slow.started;
+    await store.delete(SPACE);
+    slow.release();
+    expect((await (await pending).stored).stored).toBe(false);
+    expect(layouts().size).toBe(0);
+  });
+
+  it('writes nothing back when the page aborted the layout, even for a runner that goes on regardless', async () => {
+    const store = new MemoryStore(), slow = held(), controller = new AbortController();
+    const pending = layoutCloud(cloudOf(full, 'rev-1'), { store, run: slow.run, signal: controller.signal });
+    await slow.started;
+    controller.abort(new Error('left the page'));
+    slow.release();
+    expect((await (await pending).stored).stored).toBe(false);
+    expect(store.puts).toBe(0);
+  });
+
+  it('still writes a layout that nothing cleared, aborted or deleted', async () => {
+    const { store, layouts } = indexed(), slow = held();
+    const pending = layoutCloud(cloudOf(full, 'rev-1'), { store, run: slow.run });
+    await slow.started;
+    slow.release();
+    expect((await (await pending).stored).stored).toBe(true);
+    expect(layouts().size).toBe(1);
+  });
+});
+
+describe('the IndexedDB store across versions, connections and tabs', () => {
+  const full = syntheticGraph();
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const stub = (): FakeIndexedDb => { const fake = new FakeIndexedDb(); vi.stubGlobal('indexedDB', fake); return fake; };
+  /** What the first release stored: the layout's digests are the member and the id themselves. */
+  const FIRST_RELEASE: StoredLayout = { revision: 'rev-1', salt: '', digests: ['space-a\nr-0', 'space-a\nr-1'], positions: new Float32Array(2 * DIM) };
+
+  it('clears the entries of a first-version database when it upgrades, so none keeps a member or an id outside the bound', async () => {
+    const fake = stub();
+    fake.seed('upgrading-1', 1, { layouts: [['space-a', FIRST_RELEASE], ['space-b', FIRST_RELEASE]] });
+    const store = indexedDbLayoutStore('upgrading-1');
+    expect(await store.get('space-a')).toBeUndefined();
+    expect(fake.valuesOf('upgrading-1', 'layouts').size).toBe(0);
+    expect(fake.valuesOf('upgrading-1', 'used').size).toBe(0);
+  });
+
+  it('keeps the entries of a database that is already at the current version when it opens again', async () => {
+    const fake = stub();
+    await layoutKept(cloudOf(full, 'rev-1'), { store: indexedDbLayoutStore('upgrading-2'), run: counted().run });
+    const again = await layoutCloud(cloudOf(full, 'rev-1'), { store: indexedDbLayoutStore('upgrading-2'), run: counted().run });
+    expect(again.path).toBe('cached');
+    expect(fake.connections.length).toBe(2);
+  });
+
+  it('closes the connection it lets go of when a transaction throws on it, so it does not stay open for the session', async () => {
+    const fake = stub(), store = indexedDbLayoutStore('leaking-1');
+    await layoutKept(cloudOf(full, 'rev-1'), { store, run: counted().run });
+    fake.connections[0].failNextTransaction();
+    const again = await layoutCloud(cloudOf(full, 'rev-1'), { store, run: counted().run });
+    expect(again.path).toBe('cached');
+    expect(fake.connections.length).toBe(2);
+    expect(fake.openConnections).toBe(1);
+  });
+
+  it('closes an open that was refused as blocked and went through later', async () => {
+    const fake = stub();
+    fake.blockNextOpen();
+    const store = indexedDbLayoutStore('leaking-2');
+    await expect(store.get('space-a')).rejects.toThrow(/older version/);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(fake.connections.length).toBe(1);
+    expect(fake.openConnections).toBe(0);
+    expect(await store.get('space-a')).toBeUndefined();
+    expect(fake.openConnections).toBe(1);
+  });
+
+  it('never counts a scope another tab removed between the read and the note of its use', async () => {
+    const fake = stub(), name = 'phantom-1', store = indexedDbLayoutStore(name);
+    await layoutKept(cloudOf(full, 'rev-1', 'space-a'), { store, run: counted().run });
+    // another tab deletes space-a just after this page's read-only read of it, before its next transaction
+    fake.afterRequest = (mode) => {
+      if (mode !== 'readonly') return;
+      (fake.valuesOf(name, 'layouts') as Map<unknown, unknown>).delete('space-a');
+      (fake.valuesOf(name, 'used') as Map<unknown, unknown>).set('scopes', { clock: 1, at: [] });
+    };
+    await store.get('space-a');
+    const used = fake.valuesOf(name, 'used').get('scopes') as { at: Array<[string, number]> };
+    const layouts = fake.valuesOf(name, 'layouts');
+    expect(used.at.every(([scope]) => layouts.has(scope)), `the scopes in use: ${used.at.map(([s]) => s).join(', ')}`).toBe(true);
+  });
+
+  it('notes no use for a scope that holds no layout', async () => {
+    const fake = stub(), name = 'phantom-2', store = indexedDbLayoutStore(name);
+    expect(await store.get('space-z')).toBeUndefined();
+    const used = fake.valuesOf(name, 'used').get('scopes') as { at: Array<[string, number]> } | undefined;
+    expect(used?.at.map(([scope]) => scope) ?? []).not.toContain('space-z');
   });
 });

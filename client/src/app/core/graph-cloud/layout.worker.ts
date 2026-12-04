@@ -36,8 +36,14 @@ export type LayoutMessage =
 
 export type PostLayoutMessage = (message: LayoutMessage, transfer: Transferable[]) => void;
 
-/** Run `request` and post its stream, then `done`; or one `failed` when the request is refused. */
-export function runLayoutRequest(request: LayoutRequest, post: PostLayoutMessage): void {
+/** A request begun and not yet finished: `advance` runs it a few ticks at a time, so a caller on the page's own thread can yield and stop between steps. */
+export interface LayoutRun {
+  /** Run up to `ticks` more ticks, posting each stream message that falls due; true once the run has ended, with `done` or `failed` posted. */
+  advance(ticks: number): boolean;
+}
+
+/** Begin `request`: its refusal is posted at once (the run is then already ended), nothing else runs until `advance`. */
+export function startLayoutRequest(request: LayoutRequest, post: PostLayoutMessage): LayoutRun {
   let layout;
   try {
     if (!Number.isInteger(request.every) || request.every < 1) throw new RangeError(`layout worker: every ${request.every} is not a whole number of ticks above zero`);
@@ -46,16 +52,30 @@ export function runLayoutRequest(request: LayoutRequest, post: PostLayoutMessage
     });
   } catch (e) {
     post({ kind: 'failed', message: e instanceof Error ? e.message : String(e) }, []);
-    return;
+    return { advance: () => true };
   }
-  while (!layout.done()) {
-    layout.tick();
-    if (layout.ticks % request.every === 0 && !layout.done()) {
-      const copy = layout.positions.slice();
-      post({ kind: 'positions', tick: layout.ticks, positions: copy }, [copy.buffer]);
-    }
-  }
-  post({ kind: 'done', tick: layout.ticks, positions: layout.positions }, [layout.positions.buffer]);
+  let ended = false;
+  return {
+    advance(ticks) {
+      if (ended) return true;
+      for (let k = 0; k < ticks && !layout.done(); k++) {
+        layout.tick();
+        if (layout.ticks % request.every === 0 && !layout.done()) {
+          const copy = layout.positions.slice();
+          post({ kind: 'positions', tick: layout.ticks, positions: copy }, [copy.buffer]);
+        }
+      }
+      if (!layout.done()) return false;
+      ended = true;
+      post({ kind: 'done', tick: layout.ticks, positions: layout.positions }, [layout.positions.buffer]);
+      return true;
+    },
+  };
+}
+
+/** Run `request` to its end at once and post its stream, then `done`; or one `failed` when the request is refused. */
+export function runLayoutRequest(request: LayoutRequest, post: PostLayoutMessage): void {
+  startLayoutRequest(request, post).advance(Number.POSITIVE_INFINITY);
 }
 
 /** The part of a dedicated worker's global scope the listener uses (the client compiles against the DOM library, not the worker one). */
