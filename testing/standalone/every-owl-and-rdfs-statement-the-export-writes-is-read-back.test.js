@@ -245,9 +245,11 @@ describe('what a foreign ontology states beyond the export', () => {
     });
   }
 
-  it('a property type that no field holds (inverse-functional, irreflexive) is named beside the property that is taken', () => {
+  // Q-773: inverse-functional is now a field of its own (`inverseFunctional`), so only irreflexive is left unheld.
+  it('a property type that no field holds (irreflexive) is named beside the property that is taken; inverse-functional is the label\'s inverseFunctional', () => {
     const answer = read([...base, Q(ex('knows'), 'rdf:type', 'owl:ObjectProperty'), Q(ex('knows'), 'rdf:type', 'owl:IrreflexiveProperty'), Q(ex('knows'), 'rdf:type', 'owl:InverseFunctionalProperty')], { from: ['declared'] });
-    assert.deepEqual(named(answer, 'rdf:type').map(n => n.object).sort(), ['owl:InverseFunctionalProperty', 'owl:IrreflexiveProperty']);
+    assert.deepEqual(named(answer, 'rdf:type').map(n => n.object).sort(), ['owl:IrreflexiveProperty']);
+    assert.deepEqual(answer.typeSchemas.edge, { knows: { iri: ex('knows'), inverseFunctional: true } });
   });
 
   it('owl:SymmetricProperty and owl:TransitiveProperty on an object property are a symmetric and a transitive label (Q-765)', () => {
