@@ -298,7 +298,7 @@ Note: `hash` is never exposed.
 config reload that lists it in `removeSpaces`) removes its id from every token's `rights.perSpace` and
 `rights.spaceAdmin.spaces` in the same step, and the first start after upgrade removes ids of spaces deleted earlier. A list
 that empties stays `[]`: such a token reaches no space and answers `"spaces": []` here, never `null` (every space). Renaming a
-space (`POST /api/spaces/:id/rename`) moves both to the new id. MCP `list_tokens` answers the same rights.
+space (`PATCH /api/spaces/:id/rename`) moves both to the new id. MCP `list_tokens` answers the same rights.
 
 ---
 
