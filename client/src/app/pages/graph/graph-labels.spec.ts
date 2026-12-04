@@ -84,7 +84,7 @@ describe('the cap', () => {
 describe('the first picture of y-flows', () => {
   it('names no record before anything is hovered, searched or picked', () => {
     const cloud = parseGraphCloud(yflows as unknown as GraphCloudAnswer);
-    let positions = new Float32Array(0);
+    let positions: Float32Array = new Float32Array(0);
     runLayoutRequest({ count: cloud.ids.length, src: cloud.src, dst: cloud.dst, seed: LAYOUT_SEED, ticks: FULL_LAYOUT_TICKS, every: STREAM_EVERY }, (m) => {
       if (m.kind === 'done') positions = m.positions;
     });

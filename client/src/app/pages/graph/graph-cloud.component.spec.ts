@@ -98,18 +98,24 @@ interface Page {
 
 let frames: Frames;
 let rec: GlRecord;
+let gl: WebGL2RenderingContext;
 let webgl: boolean;
+
+/** A fresh fake context for the next mount: the canvas hands out this one (its enums are numbered by first use, so a case reads through it). */
+function freshGl(): void {
+  rec = new GlRecord();
+  gl = fakeGl(rec);
+}
 
 beforeEach(() => {
   frames = new Frames();
-  rec = new GlRecord();
+  freshGl();
   webgl = true;
   vi.stubGlobal('requestAnimationFrame', frames.request);
   vi.stubGlobal('cancelAnimationFrame', frames.cancel);
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(W);
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(H);
-  const gl = fakeGl(rec);
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => (webgl ? gl : null)) as never);
 });
 
@@ -153,7 +159,7 @@ function mount(space = 'work', focus?: string, store = new RecordingLayoutStore(
   fixture.componentRef.setInput('embeddedSpaceId', space);
   if (focus) fixture.componentRef.setInput('focusEntityId', focus);
   fixture.detectChanges();
-  return { fixture, c: fixture.componentInstance, http: TestBed.inject(HttpTestingController), rec, gl: fakeGl(rec), store, runs, frames, controllers };
+  return { fixture, c: fixture.componentInstance, http: TestBed.inject(HttpTestingController), rec, gl, store, runs, frames, controllers };
 }
 
 const settle = async (): Promise<void> => { for (let k = 0; k < SETTLE_TURNS; k++) await new Promise((r) => setTimeout(r)); };
@@ -220,7 +226,7 @@ describe('loading and drawing the cloud (B2)', () => {
     expect(first.runs.length).toBe(1);
     await settle();
     first.fixture.destroy();
-    rec = new GlRecord();
+    freshGl();
     const again = await loaded('work', undefined, store);
     expect(again.runs.length, 'the stored layout is drawn, not laid out again').toBe(0);
     expect(dotPositions(again)).toEqual(Array.from(FINAL));

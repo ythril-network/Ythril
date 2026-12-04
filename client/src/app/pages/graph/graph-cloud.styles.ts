@@ -1,2 +1,103 @@
-/** The Graph tab's cloud (Q-1075): stub, built in the next commit. */
-export const GRAPH_CLOUD_STYLES = `:host { display: block; }`;
+/**
+ * The Graph tab's cloud (Q-1075): a bar of counts and controls over a stage that holds the canvas, the label layer and the state messages,
+ * in mockup C's look (F-48): the cloud on its dark ground, labels as small pills beside their dots, the pick's label in the accent colour.
+ */
+export const GRAPH_CLOUD_STYLES = `
+  :host {
+    display: flex;
+    flex-direction: column;
+    height: 70vh;
+    min-height: 400px;
+  }
+
+  .cloud-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 8px 0;
+  }
+  .cloud-counts { color: var(--text-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .cloud-depth-label { color: var(--text-muted); font-size: 12px; }
+  .cloud-depth { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .cloud-depth button {
+    min-width: 30px;
+    padding: 3px 8px;
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .cloud-depth button + button { border-left: 1px solid var(--border); }
+  .cloud-depth button[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text-primary); }
+  .cloud-pull[aria-pressed='true'] { border-color: var(--accent); color: var(--text-primary); }
+
+  .cloud-stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #0d1117;
+  }
+  .cloud-canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  .cloud-canvas:active { cursor: grabbing; }
+  .cloud-canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+  .cloud-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .cloud-labels span {
+    position: absolute;
+    left: 0;
+    top: 0;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(13, 17, 23, 0.72);
+    color: #c9d1d9;
+    font-size: 11px;
+    line-height: 14px;
+    white-space: nowrap;
+    will-change: transform;
+  }
+  .cloud-labels span.hover { color: #fff; }
+  .cloud-labels span.pick { color: #fff; background: color-mix(in srgb, var(--accent) 70%, #0d1117); font-weight: 600; }
+
+  .loading-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+  }
+  .loading-spinner {
+    width: 36px;
+    height: 36px;
+    border: 3px solid color-mix(in srgb, var(--accent) 25%, transparent);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: graph-cloud-spin 0.8s linear infinite;
+  }
+  @keyframes graph-cloud-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .loading-spinner { animation: none; } }
+  .loading-waiting { max-width: 420px; padding: 0 16px; text-align: center; color: var(--text-muted); font-size: 13px; }
+  .loading-waiting p { margin: 0 0 6px; }
+  .loading-waiting .loading-waiting-title { color: var(--text-primary); }
+  .loading-reason { margin: 0 0 4px; }
+
+  .cloud-state {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+`;
