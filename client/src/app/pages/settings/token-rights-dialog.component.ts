@@ -15,6 +15,8 @@ import { holdUnsavedEdits } from '../../core/unsaved-edits';
 
 /** The length of the date part (`YYYY-MM-DD`) that opens an ISO instant. */
 const ISO_DATE_LENGTH = 'YYYY-MM-DD'.length;
+/** One day in milliseconds: the input's earliest date is today plus this, in UTC. */
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The UTC calendar date (`YYYY-MM-DD`) of an ISO instant: the value a date input shows for the expiry the create form sent. */
 function utcDateOf(iso: string): string {
@@ -110,7 +112,7 @@ function utcDateOf(iso: string): string {
 
         <!-- The expiry, editable here as well as while minting (Q-122): extending or ending a token's life used to mean
              revoking it and minting another, rotating a secret every client holds. The same date input as the create form,
-             plus "never", which sends null. A past date is refused here (min is today) and by the server, whose refusal shows
+             plus "never", which sends null. A past date is refused here (min is tomorrow, since a picked date means its UTC midnight) and by the server, whose refusal shows
              verbatim: it would cut every client off at once, and Revoke is the way to end a token now. -->
         <div class="field" style="margin-bottom:14px;">
           <label for="tokenExpiry">{{ 'tokens.edit.expires' | transloco }}</label>
@@ -232,8 +234,11 @@ export class TokenRightsDialogComponent {
    */
   draftExpiry = '';
   draftNever = true;
-  /** The earliest date the input offers: today, in UTC like the dates it holds. The server refuses an edit to a past date anyway. */
-  readonly minExpiry = new Date().toISOString().slice(0, ISO_DATE_LENGTH);
+  /**
+   * The earliest date the input offers: tomorrow, in UTC like the dates it holds. A picked date is sent as its UTC midnight, so
+   * today is already past and the server would refuse it; offering it would invite that refusal. The server refuses a past date anyway.
+   */
+  readonly minExpiry = new Date(Date.now() + ONE_DAY_MS).toISOString().slice(0, ISO_DATE_LENGTH);
 
   setNever(on: boolean): void {
     this.draftNever = on;

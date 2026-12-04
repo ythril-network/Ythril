@@ -13,7 +13,7 @@
  *  3. **A picked date sends the ISO value create sends for it** (`new Date('YYYY-MM-DD').toISOString()`).
  *  4. **Only a change is sent**: an untouched expiry is absent from the body, so a stored time of day is not rewritten to midnight.
  *  5. **The unsaved-edits guard counts a changed expiry**, so closing after changing only the date asks first.
- *  6. **A past date is refused**: the input's `min` is today, and the server's past-date refusal (the edit refuses one; revoke ends
+ *  6. **A past date is refused**: the input's `min` is tomorrow (a picked date is its UTC midnight, so today is past), and the server's past-date refusal (the edit refuses one; revoke ends
  *     a token now) is shown verbatim with the dialog left open.
  *
  * Run: npx vitest run src/app/pages/settings/token-editor-expiry.spec.ts
@@ -113,10 +113,12 @@ describe('the token editor: expiry', () => {
     expect('expiresAt' in sentBody(updateSpy)).toBe(false);
   });
 
-  it('the date input refuses a past date: its min is today', async () => {
+  it('the date input refuses a past date: its min is tomorrow, since a picked date is sent as its UTC midnight', async () => {
     const { fixture } = make({ expiresAt: '2027-03-15T00:00:00.000Z' });
     await fixture.whenStable();
-    expect(dateInput(fixture).getAttribute('min')).toBe(new Date().toISOString().slice(0, 10));
+    const oneDayMs = 24 * 60 * 60 * 1000;
+    const tomorrow = new Date(Date.now() + oneDayMs).toISOString().slice(0, 'YYYY-MM-DD'.length);
+    expect(dateInput(fixture).getAttribute('min')).toBe(tomorrow);
   });
 
   it('the server\'s past-date refusal is shown verbatim and the dialog stays open', async () => {
