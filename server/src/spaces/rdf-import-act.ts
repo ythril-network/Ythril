@@ -595,11 +595,9 @@ async function rdfImportBody({ entry }: { entry: Readonly<SpaceActEntry> }): Pro
       state.options = { ...state.options, mode: validationModeOf(space.meta) };
       const groups = reopenSortedGroups(folder, state.sortedFile);
       // The door's decisions are read from the step file (Q-755): the groups it skipped and the pairs it left out, never inferred again.
-      const by = step ? await wired!.translationBy(step.merged, space.meta, groups, step.from, wired!.decidedOfStep(step))
-        // No schema step: the translation still reads the effective meta, the hierarchy folded in (slice 2 review G3), as the planners do.
-        : { planSchema: structuredClone(space.meta.typeSchemas ?? {}), meta: resolveMetaRefs(space.meta) };
-      state.planSchema = by.planSchema;
-      run.planSchema = state.planSchema;
+      // No schema step: the translation still reads the effective meta, the hierarchy folded in (slice 2 review G3), as the planners do.
+      const by = step ? await wired!.translationBy(step.merged, space.meta, groups, step.from, wired!.decidedOfStep(step)) : { planSchema: structuredClone(space.meta.typeSchemas ?? {}), meta: resolveMetaRefs(space.meta) };
+      run.planSchema = state.planSchema = by.planSchema;
       try {
         await translateStage({ spaceId: entry.localId, folder, meta: by.meta, options: state.options, groups, builder: run.builder, ...decidedOf(by) });
       } catch (err) {
