@@ -744,7 +744,7 @@ export function planSpaceMetaUpdate(input: {
     const refRefusal = typeSchemasRefusal(named.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined,
       { reserved: reservedEdgeNames(), after, before: switchesOff ? space.meta?.typeSchemas : base.typeSchemas, rdf: rdfSwitch });
     if (refRefusal) {
-      return { ok: false, refusal: { status: TERM_CLASH_STATUS, body: { error: refRefusal.message, ...(refRefusal.code ? { code: refRefusal.code, causes: refRefusal.causes } : {}) } } };
+      return { ok: false, refusal: { status: 422, body: { error: refRefusal.message, ...(refRefusal.code ? { code: refRefusal.code, causes: refRefusal.causes } : {}) } } };
     }
   }
   let mergedMeta: ParsedSpaceMeta | undefined;
