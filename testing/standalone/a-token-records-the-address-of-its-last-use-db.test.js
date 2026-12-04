@@ -99,6 +99,32 @@ describe('a token records the address of its last use (real app)', { skip }, () 
     assert.match(String(ip), LOOPBACK, 'the socket address (req.ip with no proxy trusted) was not stored');
   });
 
+  it('S5: only an instance administrator reads other tokens\' addresses; a space administrator reads its own and gets null for the rest', async () => {
+    const AREAS = ['knowledge', 'files', 'schema', 'dataQuality'];
+    const admin = Object.fromEntries(AREAS.map(a => [a, 'admin']));
+    const sa = await tokens.createToken({
+      name: 'space-admin',
+      rights: { instanceAdmin: false, createSpaces: false, floor: null, perSpace: { notes: admin }, spaceAdmin: { floor: true, spaces: [] } },
+    });
+    const read1 = Object.fromEntries(AREAS.map(a => [a, 'read']));
+    const other = await tokens.createToken({ name: 'someone-else', rights: { instanceAdmin: false, createSpaces: false, floor: null, perSpace: { notes: read1 } } });
+    for (const key of [other.plaintext, sa.plaintext]) {
+      assert.equal((await fetch(`${server.url}/api/tokens/me`, { headers: { Authorization: `Bearer ${key}` } })).status, 200);
+    }
+    const read = async (key) => (await (await fetch(`${server.url}/api/tokens`, { headers: { Authorization: `Bearer ${key}` } })).json()).tokens;
+    const asAdmin = await read(adminKey);
+    assert.match(String(asAdmin.find(t => t.id === other.record.id)?.lastUsedIp), LOOPBACK, 'control: the instance administrator does not read the address');
+    const asSpaceAdmin = await read(sa.plaintext);
+    assert.equal(asSpaceAdmin.find(t => t.id === other.record.id)?.lastUsedIp ?? null, null, 'a space administrator reads another token\'s address');
+    assert.equal(asSpaceAdmin.find(t => t.name === 'admin')?.lastUsedIp ?? null, null, 'a space administrator reads the instance administrator\'s address');
+    assert.match(String(asSpaceAdmin.find(t => t.id === sa.record.id)?.lastUsedIp), LOOPBACK, 'a space administrator does not read its own address');
+    const edited = await fetch(`${server.url}/api/tokens/${other.record.id}`, {
+      method: 'PATCH', headers: { Authorization: `Bearer ${sa.plaintext}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'someone-else-renamed' }),
+    });
+    assert.equal(edited.status, 200, `control: the space administrator could not edit a token of its scope: ${edited.status}`);
+    assert.equal((await edited.json()).token.lastUsedIp ?? null, null, 'the edit answer hands a space administrator another token\'s address');
+  });
+
   it('a token never used carries no address on either door', async () => {
     const { record } = await tokens.createToken({ name: 'unused' });
     const rows = await rowsOf(record.id);

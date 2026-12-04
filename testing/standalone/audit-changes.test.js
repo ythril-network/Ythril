@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 import { trackedSources } from './_sources.mjs';
 import { KNOWLEDGE_TYPES } from '../../server/dist/config/types-knowledge.js';
 import { readFileSync } from 'node:fs';
+import { stripComments } from './_strip-comments.mjs';
 
 let auditChanges, AUDIT_CHANGE_FIELDS;
 
@@ -124,10 +125,23 @@ describe('audit changes — every allowlist is actually reachable', () => {
     // `mfa` and `rateLimitPerMinute` are in the route's snapshot on both sides (the exemption and the quota are what the route
     // changes beside the name and the rights), so the allowlist names them: an edit of either was stored as no change at all.
     // `expiresAt` joined them when PATCH learned to edit the expiry (Q-122): extending or ending a token's life is an edit an auditor reads.
-    assert.deepEqual(AUDIT_CHANGE_FIELDS['token.update'], ['name', 'rights', 'mfa', 'rateLimitPerMinute', 'expiresAt']);
+    // The allowlist is read against what the route RECORDS: the keys of its `before` and `after` snapshots. A literal copy of the list
+    // here could only say the list had not changed; this says a field the route snapshots is one the allowlist names, and the reverse.
+    const tokenSrc = read('server/src/api/tokens.ts');
+    const snapshotKeys = (src, side) => {
+      const code = stripComments(src);
+      const start = code.indexOf(`${side}: {`, code.indexOf('req.auditSnapshots = {'));
+      assert.ok(start > 0, `the route sets no ${side} snapshot`);
+      const body = code.slice(start + side.length + 3, code.indexOf('\n    }', start));
+      return [...body.matchAll(/\b(\w+):(?!:)/g)].map(m => m[1]);
+    };
+    const recorded = snapshotKeys(tokenSrc, 'before');
+    assert.ok(recorded.length >= 5, `the snapshot keys were not read: ${recorded}`);
+    assert.deepEqual([...snapshotKeys(tokenSrc, 'after')].sort(), [...recorded].sort(), 'the route snapshots different fields before and after');
+    assert.deepEqual([...AUDIT_CHANGE_FIELDS['token.update']].sort(), [...recorded].sort(),
+      'token.update allowlists other fields than the route snapshots: a field in only one place is silent or never recorded');
     // Substring, not a regex: the snapshot spans two lines and a pattern that assumed one was the reason
     // this assertion first failed against code that was actually correct.
-    const tokenSrc = read('server/src/api/tokens.ts');
     assert.ok(tokenSrc.includes('name: previous.name'), 'the route does not snapshot `name`');
     assert.ok(tokenSrc.includes('rights: previous.rights'),
       'the route does not snapshot `rights`, so a permissions edit would leave no audit trace');

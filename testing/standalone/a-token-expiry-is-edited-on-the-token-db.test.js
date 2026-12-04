@@ -34,7 +34,12 @@ import { removeInstanceDir } from './_vote-round-instance.mjs';
 import { listenApp } from '../_shared/in-process-app.mjs';
 import { tempInstance, boot } from './_round-open-fixtures.mjs';
 import { auditRowsOf } from './_audit-rows.mjs';
+import { codeAtStep } from '../_shared/totp-codes.mjs';
+import { keepEnv } from '../_shared/env-kept.mjs';
+import { readFileSync, mkdirSync } from 'node:fs';
+import { stripComments } from './_strip-comments.mjs';
 
+const restoreEnv = keepEnv(['SKIP_AUTH_RATE_LIMIT', 'SKIP_GLOBAL_RATE_LIMIT']);
 const dir = tempInstance('ythril-q122-expiry-');
 const skip = await mongoSkipReason();
 
@@ -156,5 +161,71 @@ describe('PATCH /api/tokens/:id edits a token\'s expiry (real app)', { skip }, (
     assert.deepEqual((rows[0].changes ?? []).filter(c => c.field === 'expiresAt'),
       [{ field: 'expiresAt', from: '2030-01-01T00:00:00.000Z', to: LATER }],
       `the audit row does not record the expiry change: ${JSON.stringify(rows[0].changes)}`);
+  });
+
+  it('S4: the peer a token is bound to is read through peerBoundTo, the one reader, and not off the record', () => {
+    const src = stripComments(readFileSync('server/src/api/tokens.ts', 'utf8'));
+    assert.doesNotMatch(src, /previous\.peerInstanceId/, 'the PATCH route reads the peer off the record instead of through peerBoundTo');
+    assert.match(src, /peerBoundTo\(previous\)/, 'the PATCH route does not ask peerBoundTo for the token\'s peer');
+  });
+});
+
+describe('PATCH /api/tokens/:id: an exempt token cannot extend its own life without a live code (real app, MFA on)', { skip }, () => {
+  let server; let tokens; let loader; let totp; let secret; let step = -2; let exemptKey; let exemptId;
+  const SOON = new Date(Date.now() + 86_400_000).toISOString();
+  before(async () => {
+    Object.assign(process.env, { SKIP_AUTH_RATE_LIMIT: 'true', SKIP_GLOBAL_RATE_LIMIT: 'true' });
+    mkdirSync(dir, { recursive: true }); // the first suite's `after` removed the instance directory this one shares
+    await openTestMongo('q122exempt');
+    await boot(dir, { networks: [] });
+    loader = await import('../../server/dist/config/loader.js');
+    tokens = await import('../../server/dist/auth/tokens.js');
+    totp = await import('../../server/dist/auth/totp.js');
+    ({ secret } = totp.enableMfa('Ythril', 'q122'));
+    server = await listenApp();
+  });
+  after(async () => {
+    restoreEnv();
+    await server?.close();
+    await closeTestMongo();
+    removeInstanceDir(dir);
+  });
+  const nextCode = () => { assert.ok(step < 1, 'a case needs more than three correct codes'); return codeAtStep(secret, ++step); };
+  async function patch(id, key, body, code) {
+    const r = await fetch(`${server.url}/api/tokens/${id}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', ...(code ? { 'x-totp-code': code } : {}) },
+      body: JSON.stringify(body),
+    });
+    return { status: r.status, body: await r.json().catch(() => ({})) };
+  }
+  const storedExpiry = (id) => loader.getConfig().tokens.find(t => t.id === id).expiresAt;
+  async function exemptAdmin() {
+    const made = await tokens.createToken({ name: `exempt-${Math.random()}`, admin: true, mfa: 'exempt', expiresAt: SOON });
+    return { key: made.plaintext, id: made.record.id };
+  }
+
+  it('S1: removing the expiry of an exempt token asks a live code, from the token itself too, and writes nothing without one', async () => {
+    ({ key: exemptKey, id: exemptId } = await exemptAdmin());
+    const res = await patch(exemptId, exemptKey, { expiresAt: null });
+    assert.equal(res.status, 403, `an exempt token removed its own expiry with no code: ${res.status} ${JSON.stringify(res.body)}`);
+    assert.equal(res.body.error, 'MFA_REQUIRED', JSON.stringify(res.body));
+    assert.equal(storedExpiry(exemptId), SOON, 'a refused edit changed the expiry');
+  });
+
+  it('S1: the same edit with a current code is taken', async () => {
+    const { key, id } = await exemptAdmin();
+    const res = await patch(id, key, { expiresAt: null }, nextCode());
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(storedExpiry(id), null);
+  });
+
+  it('S1 controls: a rename of an exempt token, and an expiry edit of a token that is not exempt, ask no code', async () => {
+    const { key, id } = await exemptAdmin();
+    const renamed = await patch(id, key, { name: 'renamed-exempt' });
+    assert.equal(renamed.status, 200, `a rename of an exempt token asked for a code: ${JSON.stringify(renamed.body)}`);
+    const plain = await tokens.createToken({ name: 'plain', expiresAt: SOON });
+    const edited = await patch(plain.record.id, key, { expiresAt: null });
+    assert.equal(edited.status, 200, `an expiry edit of a token that is not exempt asked for a code: ${JSON.stringify(edited.body)}`);
   });
 });
