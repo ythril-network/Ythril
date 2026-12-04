@@ -113,7 +113,7 @@ export interface LayerMark {
   <!-- Linked library schema — editable only after unlinking; shown read-only meanwhile. -->
   <div style="display:flex;align-items:center;gap:10px;padding:4px 0;color:var(--text-secondary);font-size:13px;">
     <ph-icon name="bookmarks" [size]="16" style="color:var(--accent);flex-shrink:0;"/>
-    <span>{{ 'spaces.schema.libRef.linkedHint' | transloco: {name: libRef} }}</span>
+    <span>{{ 'spaces.schema.libRef.linkedHint' | transloco: {name: libRefName() || libRef} }}</span>
     <button class="btn btn-secondary btn-sm" type="button" style="margin-left:auto;flex-shrink:0;"
       (click)="unlink.emit()" [attr.title]="'spaces.schema.libRef.unlinkTitle' | transloco">{{ 'spaces.schema.libRef.unlinkButton' | transloco }}</button>
   </div>
@@ -542,6 +542,8 @@ export class SchemaTypeEditorComponent {
   readonly savedSuppress = input<boolean>(false);
   /** The library entry this type is linked to, if any — a linked type is read-only until unlinked. */
   readonly libRef = input<string | null>(null);
+  /** The name a person reads for that entry (a built-in's readable name, Q-950); the hint falls back to the stored name, which is what `libRef` is. */
+  readonly libRefName = input<string | null>(null);
   /** A linked entry's properties, resolved by the host, for the read-only view. */
   readonly linkedProps = input<{ key: string; s: PropertySchema }[]>([]);
   /** A linked entry's rules, resolved by the host, for the read-only view (they are enforced on this type until it is unlinked). */
