@@ -64,6 +64,7 @@ const SIZES = Float32Array.from([2, 2, 1, 1, 1, 1], (d) => dotSize(d));
 const EN = {
   'graph.cloud.records.one': '{{count}} record', 'graph.cloud.records.other': '{{count}} records',
   'graph.stats.edges.one': '{{count}} edge', 'graph.stats.edges.other': '{{count}} edges',
+  'graph.panel.relations.one': '{{count}} relation', 'graph.panel.relations.other': '{{count}} relations',
 };
 
 /** The frame queue that stands in for requestAnimationFrame. */
@@ -413,5 +414,74 @@ describe('deselecting (B3, mockup C)', () => {
     click(page, x2, y2);
     page.frames.run(2);
     expect(dotAlpha(page).every((a) => Math.abs(a - BASE_DOT_ALPHA) < 1e-6)).toBe(true);
+  });
+});
+
+describe('a pick opens the record panel (B4)', () => {
+  const corner: [number, number] = [2, 2];
+  const reads = (p: Page) => p.http.match((r) => r.url === '/api/filter');
+  const panel = (p: Page): HTMLElement | null => el(p).querySelector('app-graph-record-panel');
+  const panelText = (p: Page, sel: string): string => panel(p)?.querySelector(sel)?.textContent?.trim() ?? '';
+
+  it('shows the picked record\'s header from the cloud before its read answers, and reads that record of its space', async () => {
+    const page = await loaded();
+    expect(panel(page)).toBeNull();
+    const [x, y] = screenOf(0);
+    click(page, x, y);
+    expect(panelText(page, '.rec-name')).toBe('Hub');
+    expect(panelText(page, '.rec-type')).toBe('person');
+    expect(panelText(page, '.rec-relations')).toBe('2 relations');
+    const pending = reads(page);
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.request.body).toMatchObject({ space: 'work', collection: 'entities', filter: { _id: { $in: ['hub'] } } });
+  });
+
+  it('on a personal view reads the record from the member space that holds it', async () => {
+    const page = mount('@reading');
+    page.http.expectOne(urlOf('@reading')).flush(answer('@reading', ['work', 'home'], [3, 3]));
+    await settle();
+    page.frames.run(0);
+    page.fixture.detectChanges();
+    const [x, y] = screenOf(IDS.indexOf('d'));
+    click(page, x, y);
+    expect(panelText(page, '.rec-name')).toBe('Delta');
+    expect(reads(page)[0]!.request.body).toMatchObject({ space: 'home', filter: { _id: { $in: ['d'] } } });
+  });
+
+  it('a second pick cancels the first read', async () => {
+    reducedMotion();
+    const page = await loaded();
+    const [x, y] = screenOf(0);
+    click(page, x, y);
+    const [first] = reads(page);
+    page.frames.run(1);
+    const [x2, y2] = screenOf(IDS.indexOf('a'), camera(page));
+    click(page, x2, y2);
+    expect(first!.cancelled).toBe(true);
+    expect(panelText(page, '.rec-name')).toBe('Alpha');
+    expect(reads(page)[0]!.request.body).toMatchObject({ filter: { _id: { $in: ['a'] } } });
+  });
+
+  it('close deselects through the path a click on empty space takes: the whole cloud back and the panel gone', async () => {
+    const page = await loaded();
+    const [x, y] = screenOf(0);
+    click(page, x, y);
+    page.frames.run(1);
+    expect(dotAlpha(page)[5]).toBeCloseTo(FADED, 6);
+    (panel(page)?.querySelector('button.rec-close') as HTMLButtonElement).click();
+    page.fixture.detectChanges();
+    page.frames.run(2);
+    expect(panel(page)).toBeNull();
+    expect(dotAlpha(page).every((a) => Math.abs(a - BASE_DOT_ALPHA) < 1e-6)).toBe(true);
+    expect(el(page).querySelector('.cloud-depth')).toBeNull();
+  });
+
+  it('a click on empty space closes the panel too', async () => {
+    const page = await loaded();
+    const [x, y] = screenOf(0);
+    click(page, x, y);
+    expect(panel(page)).not.toBeNull();
+    click(page, corner[0], corner[1]);
+    expect(panel(page)).toBeNull();
   });
 });
