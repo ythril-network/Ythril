@@ -1,7 +1,8 @@
 /**
  * The import graph of a BUILT module of the schema package: every file it reaches through relative static imports, re-exports and literal
- * dynamic imports, and every bare specifier it names on the way. The browser entries (`./companions`, `./closure`) are held to what this
- * finds (`the-companions-entry-imports-no-node-module.test.js`, `the-closure-entry-stays-a-leaf.test.js`).
+ * dynamic imports, and every bare specifier it names on the way. The browser entries (`./companions`, `./units`, `./closure`) are held to
+ * what this finds (`the-companions-entry-imports-no-node-module.test.js`, `the-units-entry-imports-no-node-module.test.js`,
+ * `the-closure-entry-stays-a-leaf.test.js`).
  *
  * ## What it prevents
  *

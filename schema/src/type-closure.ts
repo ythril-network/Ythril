@@ -451,6 +451,8 @@ export interface TypeClosure {
   readingOf(kind: string, t: string): readonly string[];
   /** Whether a declared disjointness holds between `a` and `b` (either side, through equivalents and ancestors). */
   disjoint(kind: string, a: string, b: string): boolean;
+  /** The types `t` is declared disjoint with on either side (`t` declares it, or it declares `t`): direct links, never through the closure. */
+  disjointsOf(kind: string, t: string): readonly string[];
   /** Each relation the closure ignores, as `kind:Type.field`: what {@link typeRelationIssues} flags in this meta. */
   readonly ignored: readonly string[];
   /** How many answers the closure holds. Only a declared type is ever held, so it is bounded by the schema, never by what a caller asks. */
@@ -524,7 +526,14 @@ export function typeClosure(typeSchemas: Readonly<Record<string, unknown>> | und
     const declares = (xs: Set<string>, ys: Set<string>): boolean => [...xs].some(x => relationOf(g.map[x], 'disjointWith').some(d => ys.has(d)));
     return declares(as, bs) || declares(bs, as);
   };
-  return { ancestorsOf, subtypesOf, parentsOf, childrenOf, equivalentsOf, readingOf, disjoint, ignored: Object.freeze(kept.dropped), memoSize: () => memo.size };
+  const disjointsOf = (kind: string, t: string): readonly string[] => {
+    const g = known(kind, t);
+    return g ? cached(`d\u0000${kind}\u0000${t}`, () => Object.keys(g.map).filter(x => x !== t
+      && (relationOf(g.map[t], 'disjointWith').includes(x) || relationOf(g.map[x], 'disjointWith').includes(t)))) : NONE;
+  };
+  return {
+    ancestorsOf, subtypesOf, parentsOf, childrenOf, equivalentsOf, readingOf, disjoint, disjointsOf, ignored: Object.freeze(kept.dropped), memoSize: () => memo.size,
+  };
 }
 
 // ── The effective schema of a type (Q-772): its own definition and every ancestor's and equivalent's, as a conjunction ────────────────────

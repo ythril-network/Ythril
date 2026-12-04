@@ -38,7 +38,7 @@ import { inlineResolvableRefs } from './schema-validation.js';
 import { reservedEdgeNames } from './reserved-edge-names.js';
 import {
   conversionStepIssues, CONVERSION_STEPS_MAX, recordRenames, recordedRenameSteps, sameStepSource, unitStampsOf, rdfIsOn,
-  type ConvertRecords, type RecordedRename, type RenameMeta, type RdfSwitchOffCauses, type TypeRelationCauses,
+  type ConvertRecords, type RecordedRename, type RenameMeta, type TypeSchemasRefusalCauses,
 } from '@ythril-network/schema/internal';
 import { countUnitStamps, unitStampNotices, unitStampWarnings, type UnitStampNotice } from './unit-stamp-count.js';
 import { convertRunOfRounds, convertRunOfSave, resolvedForSteps, withCountedStamps, type ConvertStarted } from './meta-update-convert-run.js';
@@ -250,8 +250,11 @@ function memberSkewWarnings(skew: readonly MemberSkew[], caller: WriteCaller): R
 export type MetaUpdateRefusal = {
   status: 400 | 404 | 410 | 412 | 422 | RdfRefusalStatus;
   /** `step` is the index of the conversion step a `bad_conversion_step` refusal names (`Q-745`). */
-  /** `causes`: what blocks a switch of RDF off (Q-769, `rdf_switch_off_refused`), or the relations that contradict (`type_relation_refused`), each named. */
-  body: { error: string; code?: string; expectedVersion?: number; currentVersion?: number; step?: number; causes?: RdfSwitchOffCauses | TypeRelationCauses };
+  /**
+   * `causes`: what blocks a switch of RDF off (Q-769, `rdf_switch_off_refused`), the relations that contradict (`type_relation_refused`), or the
+   * label declarations that do, with any relations beside them (`label_declaration_refused`, Q-775), each named.
+   */
+  body: { error: string; code?: string; expectedVersion?: number; currentVersion?: number; step?: number; causes?: TypeSchemasRefusalCauses };
 };
 
 /** The status of a body the planner refuses for what it says, a conversion step's refusals among them. */

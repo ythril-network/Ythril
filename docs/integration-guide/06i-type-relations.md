@@ -47,9 +47,24 @@ The refusal is one body on every door, so a client words it in the reader's lang
 `equivalentTo`, `disjointWith`, or `propertySchemas.<property>` for a property the hierarchy gives two meanings), the `reason`, and `other`,
 the type it names when it names one (a cycle names one type of the ring, each type on it its own row). The reasons are `edge-scoped`,
 `rdf-off`, `self`, `missing`, `other-kind`, `cycle`, `disjoint-with-equivalent`, `disjoint-with-related`, `shared-subtype`,
-`redefined-type`, `redefined-pattern`, `redefined-carries`, `enum-widens`, `enum-empty` and `parents-disagree`. A refusal that also holds a
-label declaration or a rule of an inheriting type has no `code`: its `error` says all of it. A contradiction the stored schema already held is
-not the write's, and is not named.
+`redefined-type`, `redefined-pattern`, `redefined-carries`, `enum-widens`, `enum-empty` and `parents-disagree`. A contradiction the stored
+schema already held is not the write's, and is not named.
+
+Edge-label declarations that contradict ([Edge label readings](06h-edge-label-readings.md)) are refused on the same doors with the code
+`label_declaration_refused` and `causes.labels`: one row per declaration, `{ "label", "field", "reason", "other" }`, the `field` one of
+`inverseOf`, `symmetric`, `transitive`, `inverseFunctional` and `functional`, `other` the name it names when it names one. The reasons are
+`self`, `names-a-label`, `reserved`, `claimed-twice`, `inverse-and-symmetric`, `transitive-and-functional`, `unequal-endpoints`,
+`transitive-and-inverse-functional`, `inverse-functional-and-symmetric` and `functional-on-inverse-name`. A save that is refused for labels
+and relations together answers `label_declaration_refused` with `causes.relations` beside `causes.labels`; `type_relation_refused` is
+relations alone:
+
+```json
+{ "error": "edge \"owns\" declares inverseOf \"ownedBy\", which is already an edge label of this schema: ...", "code": "label_declaration_refused",
+  "causes": { "labels": [{ "label": "owns", "field": "inverseOf", "reason": "names-a-label", "other": "ownedBy" }] } }
+```
+
+A refusal that also holds a rule of an inheriting type, or an own definition of `sameAs` or `differentFrom` while RDF is on, has no `code`:
+its `error` says all of it.
 
 A relation list is a set: it is stored in code-unit order whatever order it was sent in, so a schema exported as RDF and imported reads back
 as the one stored. A network layer that asks RDF off at a space that declares relations or stores `sameAs`/`differentFrom` edges, or on at
@@ -93,17 +108,24 @@ personal view each member reads the type by its own schema. `exactType: true` an
 not apply to it.
 
 [Get Space Meta](06-spaces-api.md#get-space-meta) and `space_meta` answer each type's place as `typeHierarchy`, keyed per kind, for a
-space that declares a relation (absent otherwise; per member on a view). It lists each type's **direct** parents, **direct** children and
-equivalents only, not the whole closure: walk `parents` or `children` to reach every ancestor or descendant.
+space that declares a relation (absent otherwise; per member on a view). It lists each type's **direct** parents, **direct** children,
+equivalents and `disjointWith` (declared on either side) only, not the whole closure: walk `parents` or `children` to reach every ancestor
+or descendant, and the disjointness each of them declares.
 
 ```json
-{ "typeHierarchy": { "entity": { "Animal": { "parents": [], "children": ["Cat", "Dog"], "equivalents": [] },
-                                 "Cat": { "parents": ["Animal"], "children": [], "equivalents": [] } },
+{ "typeHierarchy": { "entity": { "Animal": { "parents": [], "children": ["Cat", "Dog"], "equivalents": [], "disjointWith": ["Plant"] },
+                                 "Cat": { "parents": ["Animal"], "children": [], "equivalents": [], "disjointWith": [] } },
                      "ignored": ["entity:Bird.subTypeOf"] } }
 ```
 
 Each list is sorted; a type with no relation is not listed; `ignored` names the relations the space ignores. It is derived, so a meta
 sent back with it is not refused: it is stripped on the way in.
+
+The same answers carry `schemaSummary`, a short text of the declarations for an agent: each type with its direct parents
+(`Cat (subTypeOf Animal)`), each edge label with its inverse name and flags (`owns (inverse: ownedBy, functional)`), `sameAs` and
+`differentFrom` marked `fixed` while RDF is on, and the marked properties. It is built from the effective schema, absent for a space that
+declares nothing, and stripped on the way in. `actualSchema` answers the same per label as `labelReadings`, and `inheritedFrom` on each
+property a type inherits names the type it comes from.
 
 ## Identity: sameAs and differentFrom
 

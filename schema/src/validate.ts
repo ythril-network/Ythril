@@ -16,7 +16,7 @@ import { withSchemaLibrary, currentSchemaLibrary, type SchemaLibraryEntryLike } 
 import {
   parseSpaceMeta, findBrokenLibraryRefs, brokenRefsError, findWrongKindLibraryRefs, wrongKindRefsError, type MetaParse, TypeSchemasZ,
 } from './space-meta.js';
-import { labelDeclarationIssues, type LabelDeclarationIssue } from './schema-closure.js';
+import { labelDeclarationIssues, type LabelDeclarationIssue, type LabelDeclarationReason } from './schema-closure.js';
 import {
   typeRelationIssues, typeClosure, relationPlace, declaredRelationFields, RELATION_KINDS, type TypeRelationIssue, type TypeRelationReason,
 } from './type-closure.js';
@@ -107,23 +107,51 @@ export interface TypeRelationCauses {
   readonly relations: readonly TypeRelationCause[];
 }
 
+/** The code of the refusal of edge-label declarations that contradict (Q-775), with any relations the same save left contradicting. */
+export const LABEL_DECLARATION_REFUSED = 'label_declaration_refused';
+
 /**
- * A save refusal: the message, the failing parts and, for a switch-off or for relations that contradict, its code and causes. A refusal that
- * holds anything else beside the relations (a label declaration, a rule) has no code: its prose stands, so a code never hides a part a client
- * cannot word.
+ * One refused label declaration, as the wire says it: the label that makes it, the field, why, and the name it names when it names one (an
+ * inverse name). The `LabelDeclarationIssue` without its sentence, as {@link TypeRelationCause} is the relation issue without its own: the
+ * client finds the field by `declarationPlace` and words the reason in the reader's language.
+ */
+export interface LabelDeclarationCause {
+  readonly label: string;
+  readonly field: LabelDeclarationIssue['field'];
+  readonly reason: LabelDeclarationReason;
+  readonly other?: string;
+}
+
+/**
+ * What `label_declaration_refused` names: every label declaration the write left contradicting, and, when the same save left relations
+ * contradicting too, those beside them (so one refusal names every cause, Q-769's rule).
+ */
+export interface LabelDeclarationCauses {
+  readonly labels: readonly LabelDeclarationCause[];
+  readonly relations?: readonly TypeRelationCause[];
+}
+
+/**
+ * A save refusal: the message, the failing parts and, for a switch-off, for label declarations or for relations that contradict, its code
+ * and causes. A refusal that holds a part no cause names (an inherited rule, U-7; an own definition of a fixed label) has no code: its prose
+ * stands, so a code never hides a part a client cannot word. The causes carry no member named `issues`: a client reads that as zod issues.
  */
 export type TypeSchemasRefusal = { message: string; failed: string[] } & (
   | { code?: undefined; causes?: undefined }
   | { code: typeof RDF_SWITCH_OFF_REFUSED; causes: RdfSwitchOffCauses }
   | { code: typeof TYPE_RELATION_REFUSED; causes: TypeRelationCauses }
+  | { code: typeof LABEL_DECLARATION_REFUSED; causes: LabelDeclarationCauses }
 );
+
+/** The causes any coded refusal carries: the one type a door's refusal body names, so a code added here reaches every door's type. */
+export type TypeSchemasRefusalCauses = NonNullable<TypeSchemasRefusal['causes']>;
 
 /**
  * The body every door answers a refusal of {@link typeSchemasRefusal} with: the sentence as `error`, and the code and causes when the
  * refusal has them. THE one place a refusal becomes a body (`every-schema-save-door-asks-the-label-declaration-refusal.test.js` holds it),
  * so a door that wrote `{ error: refusal.message }` by hand, and dropped the code a client words the refusal by, cannot be written.
  */
-export function typeSchemasRefusalBody(refusal: TypeSchemasRefusal): { error: string; code?: string; causes?: RdfSwitchOffCauses | TypeRelationCauses } {
+export function typeSchemasRefusalBody(refusal: TypeSchemasRefusal): { error: string; code?: string; causes?: TypeSchemasRefusalCauses } {
   return refusal.code === undefined ? { error: refusal.message } : { error: refusal.message, code: refusal.code, causes: refusal.causes };
 }
 
@@ -242,12 +270,17 @@ const readEdges = (map: ResolvedMap | undefined, rdfOn: boolean): Record<string,
  * contradiction `before` already held. And, with RDF on after the write, an own definition of a fixed label: both orders (declaring it while
  * on, switching on while it is declared) are this one check on the state the write leaves.
  */
-function labelDeclarationRefusal(after: ResolvedMap, before: ResolvedMap | undefined, rdf: RdfSwitch, reserved: ReadonlySet<string>): TypeSchemasRefusal | null {
+function labelDeclarationRefusal(
+  after: ResolvedMap, before: ResolvedMap | undefined, rdf: RdfSwitch, reserved: ReadonlySet<string>,
+): { message: string; failed: string[]; labels: LabelDeclarationCause[]; onlyLabels: boolean } | null {
   const key = (i: LabelDeclarationIssue): string => `${i.label}\u0000${i.field}\u0000${i.reason}\u0000${i.name ?? ''}`;
   const held = new Set(labelDeclarationIssues(readEdges(before, rdf.before), reserved).map(key));
   const issues = labelDeclarationIssues(readEdges(after, rdf.after), reserved).filter(i => !held.has(key(i)));
   const messages = issues.map(i => i.message);
   const failed = issues.map(i => `edge:${i.label} — ${i.field}`);
+  // The causes are the issues themselves, by id: the sentence above is the server's English, the client words these.
+  const labels = issues.map((i): LabelDeclarationCause => ({ label: i.label, field: i.field, reason: i.reason, ...(i.name === undefined ? {} : { other: i.name }) }));
+  let onlyLabels = true;
   if (rdf.after) {
     for (const label of RDF_FIXED_LABELS) {
       const own = after['edge']?.[label];
@@ -256,9 +289,10 @@ function labelDeclarationRefusal(after: ResolvedMap, before: ResolvedMap | undef
       if (rdf.before && before_ !== undefined && JSON.stringify(before_) === JSON.stringify(own)) continue;
       messages.push(`'${label}' is a fixed definition of a space with RDF on: remove the space's own '${label}' or leave RDF off.`);
       failed.push(`edge:${label} — fixed definition`);
+      onlyLabels = false;
     }
   }
-  return messages.length === 0 ? null : { message: [...new Set(messages)].join(' '), failed: [...new Set(failed)] };
+  return messages.length === 0 ? null : { message: [...new Set(messages)].join(' '), failed: [...new Set(failed)], labels, onlyLabels };
 }
 
 /** The rule refusals of each type that inherits, judged against what it inherits (see {@link typeRelationRefusal}). */
@@ -342,8 +376,14 @@ export function typeSchemasRefusal(written: TypeSchemaMap, options: TypeSchemasR
   const parts = [labels, relations].filter((p): p is NonNullable<typeof p> => p !== null);
   if (parts.length === 0) return null;
   const refusal = { message: parts.map(p => p.message).join(' '), failed: parts.flatMap(p => p.failed) };
-  // The code only when the refusal is nothing but relations the client can word; anything beside them keeps its prose.
-  return labels === null && relations !== null && relations.onlyRelations && relations.relations.length > 0
+  // A code only when every part of the refusal is a cause the client can word; anything beside them (an inherited rule, U-7; an own fixed
+  // label) keeps the prose. Labels name the refusal and carry the relations beside them; relations alone keep their own code.
+  if ((labels !== null && !labels.onlyLabels) || (relations !== null && !relations.onlyRelations)) return refusal;
+  if (labels !== null && labels.labels.length > 0) {
+    const beside = relations !== null && relations.relations.length > 0 ? { relations: relations.relations } : {};
+    return { ...refusal, code: LABEL_DECLARATION_REFUSED, causes: { labels: labels.labels, ...beside } };
+  }
+  return labels === null && relations !== null && relations.relations.length > 0
     ? { ...refusal, code: TYPE_RELATION_REFUSED, causes: { relations: relations.relations } }
     : refusal;
 }

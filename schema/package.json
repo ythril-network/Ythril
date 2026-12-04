@@ -33,6 +33,10 @@
       "types": "./dist/units.d.ts",
       "import": "./dist/units.js"
     },
+    "./closure": {
+      "types": "./dist/closure.d.ts",
+      "import": "./dist/closure.js"
+    },
     "./package.json": "./package.json"
   },
   "main": "./dist/index.js",

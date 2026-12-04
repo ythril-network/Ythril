@@ -53,8 +53,9 @@ with RDF on ([Type Relations](06i-type-relations.md), [RDF names](06f-exports.md
 - A schema of its own that declares the edge label `sameAs` is refused at save (`422`): the space already has it.
 - `filter`'s `type` (MCP and `POST /api/filter`) answers the type, its equivalents and every subtype, in a space that
   declares a relation: send `exactType: true` where a script needs the type alone. A raw `filter: { "type": … }` and `recall` stay exact.
-  `GET /api/spaces/:id/meta` and `space_meta` answer `typeHierarchy` (each type's direct parents, direct children and equivalents)
-  and, where a network's offer was not applied, `rdfBaseConflict`; a client that rejects unknown keys of the meta answer must accept both.
+  `GET /api/spaces/:id/meta` and `space_meta` answer `typeHierarchy` (each type's direct parents, direct children, equivalents and
+  `disjointWith`), `schemaSummary` and, where a network's offer was not applied, `rdfBaseConflict`; a client that rejects unknown keys of
+  the meta answer must accept them.
 - **Switching RDF off is refused `422 rdf_switch_off_refused`, where it was accepted before,** while the space declares a type
   relation or stores a `sameAs` or `differentFrom` edge. `causes` names each relation (`kind:Type.field`) and the stored edges per
   label; remove the relations and delete the edges, then send the switch again. A network layer that asks RDF off is not applied

@@ -56,7 +56,7 @@ export {
 // The body a door answers it with is `typeSchemasRefusalBody` (the sentence, the code and the causes): a door never builds `{ error: refusal.message }`.
 export {
   typeSchemasRefusal, typeSchemasRefusalBody, withoutBrokenLibraryRefs, readPeerMeta, readStoredMeta, withTypeSchemas, derivedFromStored,
-  type RdfSwitchOffCauses, type TypeRelationCauses,
+  type TypeSchemasRefusalCauses,
 } from '@ythril-network/schema/internal';
 
 /**

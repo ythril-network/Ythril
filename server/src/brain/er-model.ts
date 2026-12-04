@@ -44,7 +44,10 @@
  */
 import { col, asFilter } from '../db/mongo.js';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
-import type { EntityDoc, EdgeDoc, PropertySchema } from '../config/types.js';
+import type { EntityDoc, EdgeDoc, PropertySchema, SpaceMeta } from '../config/types.js';
+import { inheritedFromOf } from '@ythril-network/schema/internal';
+import { rdfIsOn, isFixedDefinition } from '@ythril-network/schema';
+import { labelReadingsOfEdgeTypes } from '../spaces/schema-closure-memo.js';
 import { LINK_CLASSES, linkGroupsOfClass } from './link-adjacency.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { CHOSEN_VERSION_ROWS } from './chosen-versions.js';
@@ -60,6 +63,22 @@ export interface ErProperty {
   required: boolean;
   /** Present only when the schema constrains the value set — the diagram shows this as a badge. */
   enumValues?: (string | number | boolean)[];
+  /** Q-775: the ancestor or equivalent the property comes from (`inheritedFromOf` over the effective meta); absent on one the type declares. */
+  inheritedFrom?: string;
+}
+
+/**
+ * Q-775: what one declared edge label reads as, from the effective meta: its inverse name and the flags it declares, and `fixed` for a fixed
+ * RDF label (`sameAs`, `differentFrom` while RDF is on). A flag that is false is absent. The type relations are NOT here: `typeHierarchy`
+ * answers them on the same doors, and a second answer of the same links would drift.
+ */
+export interface ErLabelReading {
+  inverseName?: string;
+  symmetric?: true;
+  transitive?: true;
+  functional?: true;
+  inverseFunctional?: true;
+  fixed?: true;
 }
 
 export interface ErEntityType {
@@ -100,6 +119,8 @@ export interface ErModel {
   truncated: null | { scan: 'entities' | 'edges' | 'links'; limit: number };
   /** Totals BEFORE any cap, so the caller can see what share of the space the diagram represents. */
   totals: { entities: number; edges: number };
+  /** Q-775: per declared edge label, what it reads as; absent for a space that declares no edge type. */
+  labelReadings?: Record<string, ErLabelReading>;
 }
 
 /** The bucket an entity with no `type` falls into. Named rather than dropped: untyped records are real. */
@@ -125,6 +146,8 @@ export interface ErInputs {
   /** Per source record, the entity ids it links to — one group list per linking collection. */
   links: { facts: string[][]; chrono: string[][]; files: string[][] };
   declared: DeclaredTypes;
+  /** The declared labels' readings ({@link erLabelReadingsOf}); absent, none. */
+  labelReadings?: Record<string, ErLabelReading>;
   totals: { entities: number; edges: number };
   truncated: ErModel['truncated'];
 }
@@ -160,8 +183,8 @@ export interface ErObserved {
  * needs a container and a seeded space.
  */
 export function assembleErModel(input: ErInputs): ErModel {
-  const { declared, ...read } = input;
-  return joinDeclared(observeErShape(read), declared);
+  const { declared, labelReadings, ...read } = input;
+  return joinDeclared(observeErShape(read), declared, labelReadings ?? {});
 }
 
 /** The observed half, from rows already read. Pure. */
@@ -240,12 +263,17 @@ export function observeErShape(input: Omit<ErInputs, 'declared'>): ErObserved {
   };
 }
 
-/** The model: the observed half joined with the declared schema. Pure, and cheap — one step per type. */
-export function joinDeclared(shape: ErObserved, declared: DeclaredTypes): ErModel {
+/**
+ * The model: the observed half joined with the declared schema. Pure, and cheap — one step per type. `declared` is the effective meta's
+ * entity types (each folded with what it inherits, so `inheritedFromOf` names the source of an inherited property); `labelReadings`
+ * the declared labels' ({@link erLabelReadingsOf}), answered only when there is one.
+ */
+export function joinDeclared(shape: ErObserved, declared: DeclaredTypes, labelReadings: Record<string, ErLabelReading>): ErModel {
   const names = new Set<string>([...Object.keys(shape.counts), ...Object.keys(declared)]);
   const entityTypes: ErEntityType[] = [...names].map(type => {
     const schema = declared[type];
     const props = schema?.propertySchemas ?? {};
+    const inherited = inheritedFromOf(schema);
     return {
       type,
       count: shape.counts[type] ?? 0,
@@ -256,6 +284,7 @@ export function joinDeclared(shape: ErObserved, declared: DeclaredTypes): ErMode
         ...(p.type ? { type: p.type } : {}),
         required: p.required === true,
         ...(p.enum ? { enumValues: p.enum } : {}),
+        ...(inherited?.[name] !== undefined ? { inheritedFrom: inherited[name] } : {}),
       })),
       linkedFrom: { ...(shape.linkedFrom[type] ?? { facts: 0, chrono: 0, files: 0 }) },
     };
@@ -274,12 +303,42 @@ export function joinDeclared(shape: ErObserved, declared: DeclaredTypes): ErMode
     danglingByKind: { ...shape.danglingByKind },
     truncated: shape.truncated,
     totals: { ...shape.totals },
+    ...(Object.keys(labelReadings).length > 0 ? { labelReadings: structuredClone(labelReadings) } : {}),
   };
 }
 
 /** The declared half, as the space's meta states it now. */
 export function declaredEntityTypes(spaceId: string): DeclaredTypes {
   return (getSpaceMeta(spaceId)?.typeSchemas?.entity ?? {}) as DeclaredTypes;
+}
+
+/**
+ * Q-775: what each declared edge label of an EFFECTIVE meta reads as (the fixed RDF labels among them while RDF is on), by the one reading
+ * the validator and the traversals use (`labelReadingsOfEdgeTypes`), so a contradicting declaration it ignores is not answered either.
+ */
+export function erLabelReadingsOf(meta: SpaceMeta | undefined): Record<string, ErLabelReading> {
+  const edges = meta?.typeSchemas?.edge ?? {};
+  const readings = labelReadingsOfEdgeTypes(meta?.typeSchemas?.edge);
+  const rdfOn = rdfIsOn(meta);
+  const out: Record<string, ErLabelReading> = {};
+  for (const [label, def] of Object.entries(edges)) {
+    const reading = readings.of(label);
+    const inverseName = readings.inverseNameOf(label);
+    out[label] = {
+      ...(inverseName !== undefined ? { inverseName } : {}),
+      ...(reading?.symmetric ? { symmetric: true } : {}),
+      ...(reading?.transitive ? { transitive: true } : {}),
+      ...(def?.functional === true ? { functional: true } : {}),
+      ...(reading?.inverseFunctional ? { inverseFunctional: true } : {}),
+      ...(rdfOn && isFixedDefinition('edge', label, def) ? { fixed: true } : {}),
+    };
+  }
+  return out;
+}
+
+/** The declared labels' readings, as the space's meta states them now. */
+export function declaredLabelReadings(spaceId: string): Record<string, ErLabelReading> {
+  return erLabelReadingsOf(getSpaceMeta(spaceId));
 }
 
 /**

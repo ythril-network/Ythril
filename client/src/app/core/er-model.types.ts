@@ -13,6 +13,21 @@ export interface ErProperty {
   type?: 'string' | 'number' | 'boolean' | 'date';
   required: boolean;
   enumValues?: (string | number | boolean)[];
+  /** The ancestor or equivalent the property comes from; absent on a property the type declares itself. */
+  inheritedFrom?: string;
+}
+
+/**
+ * What one declared edge label reads as: its inverse name and the flags it declares, `fixed` for a fixed RDF label. A flag that is false is
+ * absent. The type relations are the meta's `typeHierarchy`, not this model's.
+ */
+export interface ErLabelReading {
+  inverseName?: string;
+  symmetric?: true;
+  transitive?: true;
+  functional?: true;
+  inverseFunctional?: true;
+  fixed?: true;
 }
 
 export interface ErEntityType {
@@ -46,4 +61,6 @@ export interface ErModel {
   truncated: null | { scan: 'entities' | 'edges' | 'links'; limit: number };
   /** Measured BEFORE any cap, so a caller can see what share of the space the model covers. */
   totals: { entities: number; edges: number };
+  /** Per declared edge label, what it reads as; absent for a space that declares no edge type. */
+  labelReadings?: Record<string, ErLabelReading>;
 }
