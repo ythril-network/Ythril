@@ -1,6 +1,7 @@
 /**
  * The Graph tab's cloud (Q-1075): a bar of counts and controls over a stage that holds the canvas, the label layer and the state messages,
  * in mockup C's look (F-48): the cloud on its dark ground, labels as small pills beside their dots, the pick's label in the accent colour.
+ * A pick's record panel (Q-1077) sits beside the stage, below it on a narrow screen.
  */
 export const GRAPH_CLOUD_STYLES = `
   :host {
@@ -34,9 +35,17 @@ export const GRAPH_CLOUD_STYLES = `
   .cloud-depth button[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text-primary); }
   .cloud-pull[aria-pressed='true'] { border-color: var(--accent); color: var(--text-primary); }
 
+  .cloud-main { display: flex; flex: 1; min-height: 0; gap: 10px; }
+  .cloud-panel { flex: 0 0 340px; max-width: 40%; }
+  @media (max-width: 720px) {
+    .cloud-main { flex-direction: column; }
+    .cloud-panel { flex: 0 1 50%; max-width: none; }
+  }
+
   .cloud-stage {
     position: relative;
     flex: 1;
+    min-width: 0;
     min-height: 0;
     overflow: hidden;
     border: 1px solid var(--border);

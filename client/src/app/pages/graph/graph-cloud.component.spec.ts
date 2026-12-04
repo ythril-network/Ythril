@@ -64,7 +64,7 @@ const SIZES = Float32Array.from([2, 2, 1, 1, 1, 1], (d) => dotSize(d));
 const EN = {
   'graph.cloud.records.one': '{{count}} record', 'graph.cloud.records.other': '{{count}} records',
   'graph.stats.edges.one': '{{count}} edge', 'graph.stats.edges.other': '{{count}} edges',
-  'graph.panel.relations.one': '{{count}} relation', 'graph.panel.relations.other': '{{count}} relations',
+  'graph.record.relations.one': '{{count}} relation', 'graph.record.relations.other': '{{count}} relations',
 };
 
 /** The frame queue that stands in for requestAnimationFrame. */

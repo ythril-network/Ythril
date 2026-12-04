@@ -22,7 +22,7 @@ const HUB: PanelRecord = { id: 'hub', name: 'Hub', type: 'person', relations: 3,
 const BETA: PanelRecord = { id: 'b', name: 'Beta', type: 'thing', relations: 1, space: 'home' };
 
 const EN = {
-  'graph.panel.relations.one': '{{count}} relation', 'graph.panel.relations.other': '{{count}} relations',
+  'graph.record.relations.one': '{{count}} relation', 'graph.record.relations.other': '{{count}} relations',
 };
 
 function entity(id: string, name: string, description: string): Entity {
@@ -64,10 +64,10 @@ describe('the header renders from the cloud at once (B4)', () => {
     expect(text(p, '.rec-type')).toBe('person');
     expect(text(p, '.rec-relations')).toBe('3 relations');
     expect(text(p, '.rec-name')).toBe('Hub');
-    expect(text(p, 'button.rec-open')).toBe('graph.panel.openInBrain');
-    expect(text(p, 'button.rec-copy')).toBe('graph.panel.copyName');
-    expect(el(p).querySelector('button.rec-close')?.getAttribute('aria-label')).toBe('graph.panel.close');
-    expect(el(p).querySelector('[role="tabpanel"] [role="status"]')?.textContent?.trim()).toBe('graph.panel.loading');
+    expect(text(p, 'button.rec-open')).toBe('graph.record.openInBrain');
+    expect(text(p, 'button.rec-copy')).toBe('graph.record.copyName');
+    expect(el(p).querySelector('button.rec-close')?.getAttribute('aria-label')).toBe('graph.record.close');
+    expect(el(p).querySelector('[role="tabpanel"] [role="status"]')?.textContent?.trim()).toBe('graph.record.loading');
     expect(el(p).querySelector('app-graph-record-data')).toBeNull();
   });
 });
@@ -92,7 +92,7 @@ describe('the Data tab fills from the read (B4)', () => {
     expect(text(p, '.rec-relations')).toBe('1 relation');
     const [second] = reads(p);
     expect(second!.request.body).toMatchObject({ space: 'home', filter: { _id: { $in: ['b'] } } });
-    expect(el(p).querySelector('[role="tabpanel"] [role="status"]')?.textContent?.trim()).toBe('graph.panel.loading');
+    expect(el(p).querySelector('[role="tabpanel"] [role="status"]')?.textContent?.trim()).toBe('graph.record.loading');
     answer(second!, [entity('b', 'Beta', 'Second record.')]);
     p.f.detectChanges();
     expect(text(p, '.data-desc')).toBe('Second record.');
@@ -102,7 +102,7 @@ describe('the Data tab fills from the read (B4)', () => {
     const p = mount();
     answer(reads(p)[0]!, []);
     p.f.detectChanges();
-    expect(text(p, '[role="tabpanel"] .rec-gone')).toBe('graph.panel.gone');
+    expect(text(p, '[role="tabpanel"] .rec-gone')).toBe('graph.record.gone');
     expect(el(p).querySelector('app-error-state')).toBeNull();
     expect(el(p).querySelector('app-graph-record-data')).toBeNull();
     expect(text(p, '.rec-name')).toBe('Hub');
@@ -137,7 +137,7 @@ describe('the header actions (B4)', () => {
     await Promise.resolve(); await Promise.resolve();
     p.f.detectChanges();
     expect(writeText).toHaveBeenCalledWith('Hub');
-    expect(text(p, 'button.rec-copy')).toBe('graph.panel.copied');
+    expect(text(p, 'button.rec-copy')).toBe('graph.record.copied');
   });
 
   it('Open in Brain opens the record in Brain\'s record editor once the read answered, and is disabled before', () => {
@@ -171,9 +171,9 @@ describe('access (B4)', () => {
   it('the tabs are buttons in a tablist, reachable from the keyboard, each naming the panel it controls; Relations is not shown until it is built', () => {
     const p = mount();
     const list = el(p).querySelector('[role="tablist"]') as HTMLElement;
-    expect(list.getAttribute('aria-label')).toBe('graph.panel.tabs');
+    expect(list.getAttribute('aria-label')).toBe('graph.record.tabs');
     const tabs = Array.from(list.querySelectorAll<HTMLElement>('[role="tab"]'));
-    expect(tabs.map((t) => t.textContent?.trim())).toEqual(['graph.panel.tab.data']);
+    expect(tabs.map((t) => t.textContent?.trim())).toEqual(['graph.record.tab.data']);
     for (const t of tabs) {
       expect(t.tagName).toBe('BUTTON');
       expect(t.getAttribute('tabindex')).not.toBe('-1');
