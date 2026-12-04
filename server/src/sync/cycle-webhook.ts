@@ -45,7 +45,8 @@ export interface FinishedCycle {
   /** The word the history row records (`cycleStatusOf`). */
   status: string;
   triggeredAt: string;
-  completedAt: string;
+  /** When the cycle's row was written; stamped here when absent (the moment the engine hands the cycle over, after that write). */
+  completedAt?: string;
   pulled: object;
   pushed: object;
   members: readonly MemberResult[];
@@ -58,13 +59,14 @@ export interface FinishedCycle {
 export function announceCycle(c: FinishedCycle): void {
   const event = cycleWebhookEvent(c.verdict);
   if (!event) return;
+  const completedAt = c.completedAt ?? new Date().toISOString();
   emitNetworkWebhookEvent({
     event,
     network: c.network,
     entry: () => ({
       status: c.status,
       triggeredAt: c.triggeredAt,
-      completedAt: c.completedAt,
+      completedAt,
       pulled: c.pulled,
       pushed: c.pushed,
       members: c.members.map(m => ({ instanceId: m.instanceId, label: m.label, outcome: m.outcome, reason: fixedReason(m) })),
