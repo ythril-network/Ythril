@@ -728,14 +728,14 @@ export function planSpaceMetaUpdate(input: {
   // instance's library — never inside the shared parse, because a peer's library is its own. And the edge-label declarations (Q-765),
   // judged on the map the save leaves, since a PATCH names only the types it replaces. The one refusal is the package's.
   // Q-769/Q-770: the switch as the space has it and as this write leaves it (`meta.rdf` is settled above). A switch-off is judged on what the
-  // space RUNS after the write, its effective map, so a relation a network layer brought blocks it too (design U7).
+  // space RUNS after the write, its effective map, so a relation a network layer brought blocks it too.
   const sentRdf = (parsed.data.meta as { rdf?: SpaceMeta['rdf'] } | undefined)?.rdf;
   const rdfSwitch = {
     before: rdfIsOn(space.meta),
     after: sentRdf !== undefined ? sentRdf.enabled === true : acceptRdf !== undefined ? acceptRdf.enabled === true : rdfIsOn(space.meta),
   };
   // An accepted offer takes `meta` out of the write (it lands alone) and may still move `enabled`: the switch is asked of it too, of the schema
-  // the space runs (slice 1 review F2), whatever path set the switch.
+  // the space runs, whatever path set the switch.
   if (parsed.data.meta !== undefined || acceptRdf !== undefined) {
     const named: Partial<SpaceMeta> = parsed.data.meta ?? {};
     const mode = parsed.data.typeSchemasMode ?? 'merge';

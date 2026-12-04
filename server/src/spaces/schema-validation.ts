@@ -24,8 +24,8 @@ import { boundedNames } from './meta-fields.js';
 import { ownValue } from '../util/plain-object.js';
 import { libraryEntryNameOf } from './library-ref-name.js';
 import { schemaViolation, refusedInEveryMode, type SchemaViolation } from './schema-violation-codes.js';
-import { companionOf, companionsOf, companionViolations, withRdfFixedDefinitions, isFixedDefinition, rdfIsOn, RDF_TYPE_RELATION_FIELDS, type CompanionViolation } from '@ythril-network/schema';
-import { effectiveTypeSchemas, inheritedFromOf, alsoPatternsOf, typeClosure, type TypeClosure } from '@ythril-network/schema/internal';
+import { companionOf, companionsOf, companionViolations, withRdfFixedDefinitions, isFixedDefinition, rdfIsOn, type CompanionViolation } from '@ythril-network/schema';
+import { effectiveTypeSchemas, inheritedFromOf, alsoPatternsOf, typeClosure, declaredRelationFields, relationDeclarationsOf, type TypeClosure } from '@ythril-network/schema/internal';
 import { quantitiesInUsualUnit } from './quantities-in-usual-unit.js';
 import { judgesKeys, validationRefuses } from './validation-mode.js';
 import { SERVER_WRITTEN_EDGE_LABELS } from './reserved-edge-names.js';
@@ -167,10 +167,18 @@ const DECLARES_RELATION = new WeakMap<object, boolean>();
 function declaresRelation(meta: SpaceMeta): boolean {
   const known = DECLARES_RELATION.get(meta);
   if (known !== undefined) return known;
-  const declares = Object.values(meta.typeSchemas ?? {}).some(types => Object.values(types ?? {})
-    .some(t => RDF_TYPE_RELATION_FIELDS.some(f => Array.isArray((t as Record<string, unknown> | undefined)?.[f]) && ((t as Record<string, unknown[]>)[f]!).length > 0)));
+  const declares = Object.values(meta.typeSchemas ?? {}).some(types => Object.values(types ?? {}).some(t => declaredRelationFields(t).length > 0));
   DECLARES_RELATION.set(meta, declares);
   return declares;
+}
+
+/**
+ * `meta` read as a space with RDF on when its own switch is off and its types declare a relation (refs resolved): a text that holds no switch of
+ * its own (a schema version, an extraction's proposal) and declares a relation was written with RDF on, since a save refuses a relation while it is
+ * off, so it is folded and its endpoints admit subtypes whatever the space's switch is now. Any other meta is handed back as it is.
+ */
+export function rdfOnWhereRelationsAreDeclared(meta: SpaceMeta): SpaceMeta {
+  return !rdfIsOn(meta) && relationDeclarationsOf(meta.typeSchemas).length > 0 ? { ...meta, rdf: { enabled: true } } : meta;
 }
 
 /**
@@ -689,7 +697,7 @@ export function buildSchemaSummary(meta: SpaceMeta): string {
 function checkUnresolvedRef(typeSchema: TypeSchema | undefined): SchemaViolation[] {
   if (!typeSchema?._unresolvedRef) return [];
   const entry = libraryEntryNameOf(typeSchema._unresolvedRef) ?? typeSchema._unresolvedRef;
-  // A type below an ancestor that does not resolve is held to the same violation, naming the ancestor (slice 2 review G5).
+  // A type below an ancestor that does not resolve is held to the same violation, naming the ancestor.
   const by = inheritedFromOf(typeSchema)?.['_unresolvedRef'];
   return [schemaViolation('ref_unresolved', { entry }, { field: '$ref', value: typeSchema._unresolvedRef, ...(by ? { inheritedFrom: by } : {}) })];
 }
@@ -818,7 +826,7 @@ function validatePropertiesAgainstSchema(
     if (schema.required) {
       if (val === undefined || val === null || val === '') {
         // Q-772: a requirement the type inherits names the ancestor that makes it, so a `Cat` refused for `legs` reads "required by Animal".
-        // Per constraint: the type that makes the requirement, never the first declarer of the property (slice 2 review G6).
+        // Per constraint: the type that makes the requirement, never the first declarer of the property.
         const by = inherited?.[`${key}.required`];
         violations.push(schemaViolation('required', { missingProperty: key }, { field: `properties.${key}`, value: val ?? null, ...(by ? { inheritedFrom: by } : {}) }));
         continue; // skip further checks for missing required field

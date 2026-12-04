@@ -30,9 +30,7 @@ import type { KnowledgeType } from '../config/types-knowledge.js';
 import { TYPE_FIELD } from '../brain/ttl.js';
 import { carriedStampOf } from './schema-stamp.js';
 import { versionMetaOf, versionTexts, unreadCovers, type UnreadReach } from './schema-version-text.js';
-import { resolveMetaRefs } from './schema-validation.js';
-import { rdfIsOn } from '@ythril-network/schema';
-import { relationDeclarationsOf } from '@ythril-network/schema/internal';
+import { resolveMetaRefs, rdfOnWhereRelationsAreDeclared } from './schema-validation.js';
 import { compileRulesInto, ownRulePrograms } from './schema-rules.js';
 
 /** What a stored record is judged by: the space's current schema (the default), or the version the record carries. */
@@ -75,12 +73,10 @@ export function currentJudge(meta: SpaceMeta): RecordJudge {
  * The effective meta a version's records are judged by: its types and rules, run with `settings`' settings. A version's text holds no RDF
  * switch, and a version that declares a type relation was written with RDF on (a save refuses a relation while it is off), so it is folded
  * whatever the space's switch is now: judged by the current one, a switch-off after the stamp would judge its records without their
- * ancestors (slice 2 review T1). A version that declares none takes the space's switch, as before.
+ * ancestors. A version that declares none takes the space's switch, as before.
  */
 export function versionMetaFor(settings: SpaceMeta, version: { typeSchemas?: SpaceMeta['typeSchemas']; rules?: unknown }): SpaceMeta {
-  const declares = relationDeclarationsOf(version.typeSchemas).length > 0;
-  const switched = declares && !rdfIsOn(settings) ? { rdf: { enabled: true } } : {};
-  return resolveMetaRefs({ ...settings, ...switched, typeSchemas: version.typeSchemas, rules: version.rules } as SpaceMeta);
+  return resolveMetaRefs(rdfOnWhereRelationsAreDeclared({ ...settings, typeSchemas: version.typeSchemas, rules: version.rules } as SpaceMeta));
 }
 
 /**

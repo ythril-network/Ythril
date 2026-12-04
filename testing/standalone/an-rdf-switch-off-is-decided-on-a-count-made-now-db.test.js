@@ -194,6 +194,11 @@ describe('an RDF switch-off is decided on a count made now', { skip }, () => {
   });
 
   it('SB1: the probe a layer waits on is an existence probe on the {label, pos, _id} index: no collection scan, no document read', async () => {
+    // The index the space declares for the edges' label (`SPACE_INDEXES`), built here as the space's own build does.
+    const indexes = await import('../../server/dist/spaces/space-indexes.js');
+    const declared = indexes.SPACE_INDEXES.find(ix => ix.part === 'edges' && Object.keys(ix.keys).join() === 'label,pos,_id');
+    assert.ok(declared, 'the edges declare no {label, pos, _id} index');
+    await indexes.buildDeclaredIndexOn('priv', declared);
     const { filter, projection } = off.FIXED_EDGE_PROBE;
     const plan = await edgesOf('priv').find(filter, { projection }).limit(1).explain('executionStats');
     const stages = [...JSON.stringify(plan.queryPlanner.winningPlan).matchAll(/"stage":"([A-Z_]+)"/g)].map(m => m[1]);

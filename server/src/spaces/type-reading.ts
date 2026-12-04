@@ -8,7 +8,8 @@
  * - reading a type with ANOTHER space's hierarchy: a personal view's members each declare their own, so the reading is asked per member
  *   meta, never once for the call;
  * - a second closure: the reading is `typeClosureOf(meta).readingOf`, the closure every validator reads, memoised on the effective meta,
- *   so what a filter selects and what an endpoint admits cannot disagree.
+ *   so what a filter selects and what an endpoint admits cannot disagree. The closure holds an answer only for a type the space declares,
+ *   so a caller naming made-up types grows nothing.
  *
  * A space with no relation reads every type as itself ({@link EXACT_TYPE}, the same function), so its predicate is today's byte for byte.
  */
@@ -41,21 +42,24 @@ export function typeReadingOf(meta: SpaceMeta | undefined, collection: string, e
   return reading;
 }
 
-/** One type's place in its space's hierarchy, as the meta answers it. */
-export interface TypePlace { ancestors: readonly string[]; subtypes: readonly string[]; equivalents: readonly string[] }
+/**
+ * One type's place in its space's hierarchy, as the meta answers it: the links it has itself, never the closure. The ancestors, subtypes and
+ * equivalents the closure makes are derived by walking them, and listing those instead is N^2 names on a chain of N types.
+ */
+export interface TypePlace { parents: readonly string[]; children: readonly string[]; equivalents: readonly string[] }
 /** A space's hierarchy, keyed per kind (a type name is unique per kind only), and the relations its closure ignores. */
 export type TypeHierarchy = { [kind: string]: { [type: string]: TypePlace } } & { ignored?: readonly string[] };
 
-/** The hierarchy of one effective meta: every type with an ancestor, a subtype or an equivalent; `undefined` when it relates nothing. */
-function hierarchyOf(meta: SpaceMeta | undefined): TypeHierarchy | undefined {
+/** The hierarchy of one effective meta: every type with a parent, a child or an equivalent; `undefined` when it relates nothing. */
+export function hierarchyOf(meta: SpaceMeta | undefined): TypeHierarchy | undefined {
   if (!meta) return undefined;
   const closure = typeClosureOf(meta);
   const out: TypeHierarchy = {};
   for (const kind of RELATION_KINDS) {
     const places: Record<string, TypePlace> = {};
     for (const t of Object.keys(meta.typeSchemas?.[kind as keyof NonNullable<SpaceMeta['typeSchemas']>] ?? {})) {
-      const place = { ancestors: closure.ancestorsOf(kind, t), subtypes: closure.subtypesOf(kind, t), equivalents: closure.equivalentsOf(kind, t) };
-      if (place.ancestors.length + place.subtypes.length + place.equivalents.length > 0) places[t] = place;
+      const place = { parents: closure.parentsOf(kind, t), children: closure.childrenOf(kind, t), equivalents: closure.equivalentsOf(kind, t) };
+      if (place.parents.length + place.children.length + place.equivalents.length > 0) places[t] = place;
     }
     if (Object.keys(places).length > 0) out[kind] = places;
   }

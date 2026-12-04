@@ -138,7 +138,7 @@ describe('a type filter reads its subtypes and equivalents, per member, in one i
   });
 
   it('a space with no relations reads a type as itself and sends today\'s predicate byte for byte', async () => {
-    const { typeReadingOf } = await import('../../server/dist/spaces/type-closure-memo.js');
+    const { typeReadingOf } = await import('../../server/dist/spaces/type-reading.js');
     const { EXACT_TYPE } = await import('../../server/dist/brain/list-conveniences.js');
     const { resolvePredicate } = await import('../../server/dist/brain/list-decorations.js');
     const { getSpaceMeta } = await import('../../server/dist/spaces/schema-validation.js');

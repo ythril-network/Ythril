@@ -24,7 +24,7 @@ let reading, validation;
 before(async () => {
   process.env['DATA_ROOT'] ??= 'E:/TMP/Ythril/data/typereading-unused';
   validation = await import('../../server/dist/spaces/schema-validation.js');
-  reading = await import('../../server/dist/spaces/type-closure-memo.js');
+  reading = await import('../../server/dist/spaces/type-reading.js');
 });
 
 const effective = () => validation.resolveMetaRefs({

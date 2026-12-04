@@ -209,7 +209,7 @@ function readRelation(ctx: ReadContext, draft: TypeDraft, stmt: Stmt, field: str
   const other = objectIri(stmt);
   const read = other === null ? undefined : readTerm(ctx, other);
   // A target the export gave an address of its own (the type's `iri`) is no derived name, but it is a class this same file declares, of the
-  // same kind, under the name the file gives it (slice 1 review F6): the relation is to that type.
+  // same kind, under the name the file gives it: the relation is to that type.
   const declared = read?.how === 'foreign' && other !== null ? ctx.drafts.get(other) : undefined;
   if (read?.how === 'derived' && read.kind === draft.kind && read.type !== null && read.prop === undefined) {
     draft.claim(`${field}.${read.type}`, read.type, stmt, 'declared');

@@ -705,7 +705,7 @@ spacesRouter.delete('/:id/meta/typeSchemas/:knowledgeType/:typeName', globalRate
   }
 
   // A removal removes a declaration, and with it the target of every relation that names the type: the schema it leaves is asked the save
-  // refusal as every other save is (Q-770, slice 1 review F4), before a round opens or the type goes.
+  // refusal as every other save is (Q-770), before a round opens or the type goes.
   const leftBehind = withoutType(existingMeta, kt, typeName).typeSchemas;
   const removalRefusal = typeSchemasRefusal({}, { reserved: reservedEdgeNames(), after: leftBehind, before: existingMeta.typeSchemas, rdf: { before: rdfIsOn(existingMeta), after: rdfIsOn(existingMeta) } });
   if (removalRefusal) {

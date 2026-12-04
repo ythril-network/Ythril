@@ -19,10 +19,12 @@ export {
 } from './validate.js';
 export {
   labelReadings, typeDeclarationIssues, labelDeclarationIssues, declarationPlace,
-  typeRelationIssues, typeClosure, relationPlace, withoutContradictoryRelations, RELATION_KINDS, effectiveTypeSchemas, inheritedFromOf, alsoPatternsOf,
   type LabelReadings, type LabelReading, type LabelDeclarationIssue, type LabelDeclarationReason,
-  type TypeRelationIssue, type TypeRelationReason, type TypeClosure,
 } from './schema-closure.js';
+export {
+  typeRelationIssues, typeClosure, relationPlace, withoutContradictoryRelations, RELATION_KINDS, effectiveTypeSchemas, inheritedFromOf, alsoPatternsOf,
+  declaredRelationFields, type TypeRelationIssue, type TypeRelationReason, type TypeClosure,
+} from './type-closure.js';
 export { mergeMetaFields, mergeTypeDefinition, eachTypeDefinition, boundedNames } from './meta-fields.js';
 export { recordRenames, recordedRenameSteps, sameStepSource, RENAMED_FROM_MAX, type RecordedRename, type RenameMeta } from './renamed-from.js';
 export { isWritableIri } from './iri.js';

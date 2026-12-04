@@ -43,9 +43,10 @@ describe('a refused RDF switch from a peer is shown, and decided here', { skip }
         { id: SPACE, label: 'Zoo', folders: [], meta: { rdf: OLD, typeSchemas: { entity: { Animal: {}, Cat: { subTypeOf: ['Animal'] } } } } },
       ],
       networks: [{
-        id: 'net', label: 'Net', type: 'closed', origin: 'created', syncSchedule: '', spaces: [SPACE], votingDeadlineHours: 24,
+        // A subscriber of a pub/sub network: its own edit lands in its own definitions and is not a vote, so the owner's accept writes the switch here.
+        id: 'net', label: 'Net', type: 'pubsub', origin: 'joined', syncSchedule: '', spaces: [SPACE], votingDeadlineHours: 24,
         createdAt: '2026-01-01T00:00:00.000Z', pendingRounds: [],
-        members: [{ instanceId: P1, label: 'Peer', url: 'https://a1.example', tokenHash: 'h', direction: 'both' }],
+        members: [{ instanceId: P1, label: 'Peer', url: 'https://a1.example', tokenHash: 'h', direction: 'pull' }],
       }],
     });
     pull = await import('../../server/dist/sync/space-meta-pull.js');

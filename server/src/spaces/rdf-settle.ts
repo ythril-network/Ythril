@@ -60,8 +60,8 @@ export interface RdfSettleContext {
    */
   offeredBases?: readonly { base: string; vocab?: string; epoch: number }[];
   /**
-   * What this instance's own state says of the switch, asked only when an arriving `enabled` differs from the stored one (a network's layer,
-   * slice 1 review F3). Absent: the arriving switch is applied, as a pure caller that knows no state expects.
+   * What this instance's own state says of the switch, asked only when an arriving `enabled` differs from the stored one (a network's layer).
+   * Absent: the arriving switch is applied, as a pure caller that knows no state expects.
    */
   ownSwitch?: () => ArrivingSwitchState;
 }
@@ -72,8 +72,18 @@ export interface ArrivingSwitchState {
   declarations: readonly string[];
   /** The fixed labels the schema defines of its own. */
   ownFixed: readonly string[];
-  /** Whether `sameAs`/`differentFrom` edges are stored: `undefined` while they have not been counted, which refuses a switch-off as held. */
+  /**
+   * Whether `sameAs`/`differentFrom` edges are stored, as a probe made for THIS decision found. `undefined` when none was made, which refuses a
+   * switch-off as held: nothing here is remembered from an earlier answer.
+   */
   fixedEdgesHeld: boolean | undefined;
+  /**
+   * Whether the space runs with RDF on now, when the caller knows. A space that already runs the switch asked has nothing to count: it is the
+   * state it is in, and a decision that read it as a change would undo an applied switch-off whenever nothing is counted (a restart, an own edit).
+   */
+  current?: boolean | undefined;
+  /** Whether a refusal may name the stored-edge cause (the caller may read records): false says the switch is refused without the cause. */
+  nameEdges?: boolean | undefined;
 }
 
 /**
@@ -87,8 +97,10 @@ export function arrivingSwitchRefusal(storedOn: boolean, asked: boolean, own: Ar
   if (storedOn) {
     const causes: string[] = [];
     if (own.declarations.length > 0) causes.push(`it declares ${own.declarations.join(', ')}`);
-    if (own.fixedEdgesHeld !== false) causes.push(own.fixedEdgesHeld === true ? 'it stores sameAs or differentFrom edges' : 'its sameAs and differentFrom edges are not counted yet');
-    return causes.length === 0 ? undefined : `RDF is not switched off here: ${causes.join(' and ')}`;
+    const edgesBlock = own.current !== false && own.fixedEdgesHeld !== false;
+    if (edgesBlock && own.nameEdges !== false) causes.push(own.fixedEdgesHeld === true ? 'it stores sameAs or differentFrom edges' : 'its sameAs and differentFrom edges are not counted yet');
+    if (causes.length === 0) return edgesBlock ? 'RDF is not switched off here' : undefined;
+    return `RDF is not switched off here: ${causes.join(' and ')}`;
   }
   return own.ownFixed.length > 0 ? `RDF is not switched on here: it has its own ${own.ownFixed.join(' and ')} definition` : undefined;
 }
@@ -278,7 +290,7 @@ export function rdfBaseConflictOf(cfg: { networks: readonly NetworkConfig[] }, l
 }
 
 /**
- * The switches networks ask of `localSpaceId` that this instance's own state refuses (slice 1 review F3), one per network and ask: the named
+ * The switches networks ask of `localSpaceId` that this instance's own state refuses, one per network and ask: the named
  * conflict of the switch, beside the base conflict and kept the same way ({@link recordRdfOffers}). RDF stays as it was here.
  */
 export function rdfSwitchConflictOf(cfg: { networks: readonly NetworkConfig[] }, localSpaceId: string): { networkId: string; enabled: boolean }[] {
