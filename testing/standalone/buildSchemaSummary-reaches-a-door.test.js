@@ -78,4 +78,13 @@ describe('the summary prints the parents of the hierarchy it is handed', () => {
     assert.match(summary, /Cat \(subTypeOf Planted\)/, summary);
     assert.doesNotMatch(summary, /subTypeOf Animal/, `the summary walked the meta instead of reading the hierarchy: ${summary}`);
   });
+
+  // Q-775 review S2: the summary is part of `space_meta`'s own answer, so a closing line sending the reader to `space_meta` for more sent it to
+  // the call it had just made.
+  it('it does not send the reader to space_meta, whose answer it is part of', () => {
+    const meta = validation.resolveMetaRefs({ typeSchemas: { entity: { Person: {} }, edge: { owns: { inverseOf: 'ownedBy' } } } });
+    const summary = validation.buildSchemaSummary(meta, undefined);
+    assert.match(summary, /Entity types: Person/, summary);
+    assert.doesNotMatch(summary, /space_meta/, `the summary names the call that answers with it: ${summary}`);
+  });
 });

@@ -12,8 +12,9 @@
  *
  * - The contradiction table (the 16 cases of `probe-contradictions.mjs`): each case gives exactly its reasons, read through
  *   `labelDeclarationIssues`, and `typeSchemasRefusal` refuses a case iff it has a reason, naming the labels involved.
- * - The strict body (`TypeSchemasZ`) refuses the ONE-TYPE contradictions with their reason and accepts the cross-label ones (a stored meta is
- *   parsed by it, so a cross-label refusal there would refuse a whole stored meta), and refuses the three fields off an edge type, with the why.
+ * - The strict body (`TypeSchemasZ`) checks SHAPE only: it accepts every contradiction, the one-type ones and the cross-label ones (a stored meta
+ *   is parsed by it, so a refusal there would refuse a whole stored meta, and zod issues carry no code a client words them by); every one is
+ *   refused by `typeSchemasRefusal` as a cause by its id (Q-775 review F1). It still refuses the three fields off an edge type, with the why.
  * - A `$ref` edge entry is judged by its library definition.
  * - Every save door (space PATCH, `schema_update`, `PUT .../schema`, the single-type PUT judged on the merged map, space creation, both dry
  *   runs) and the schema library's group apply refuse a contradiction and store nothing; a reserved label (`supersedes`, a synthetic link
@@ -99,24 +100,31 @@ describe('the contradiction table', () => {
     assert.equal(spellingsOf(readings, { from: 'b', to: 'a', label: 'marriedBy' }).length, 2);
   });
 
-  it('the strict body refuses exactly the one-type contradictions, each with its reason, and never a cross-label one', () => {
+  // Q-775 review F1: the strict body checks SHAPE only. A one-type contradiction used to be refused there as zod issues, which carry no code, so a
+  // client could not word it; it is refused by `typeSchemasRefusal` with the reason as a cause, on every door, like a cross-label one.
+  it('the strict body checks shape only: it accepts every contradiction of the table, and typeSchemasRefusal refuses each one-type one with its cause', () => {
     for (const [name, edges, want] of CASES.filter(([, edges]) => !Object.values(edges).some(d => d.$ref))) {
       const parsed = schema.TypeSchemasZ.safeParse({ edge: edges });
+      assert.ok(parsed.success, `${name}: the strict body refused it: ${parsed.error?.issues?.map(i => i.message).join('; ')}`);
       const oneType = want.filter(r => ONE_TYPE.has(r));
-      if (oneType.length === 0) {
-        assert.ok(parsed.success, `${name}: the strict body refused it: ${parsed.error?.issues?.map(i => i.message).join('; ')}`);
-      } else {
-        assert.ok(!parsed.success, `${name}: the strict body accepted a one-type contradiction (${oneType.join(', ')})`);
-        const text = parsed.error.issues.map(i => i.message).join(' ');
-        assert.match(text, /inverseOf|symmetric|transitive/, `${name}: the refusal names no declaration: ${text}`);
-      }
+      if (oneType.length === 0) continue;
+      const refusal = schema.typeSchemasRefusal({ edge: edges }, { library: [], reserved: RESERVED, rdf: RDF_OFF });
+      assert.equal(refusal?.code, 'label_declaration_refused', `${name}: ${refusal?.message}`);
+      assert.deepEqual(oneType.filter(r => !refusal.causes.labels.some(c => c.reason === r)), [], `${name}: a one-type reason is not named as a cause`);
+    }
+  });
+
+  it('the strict body still refuses a malformed declaration (a wrong type for a field)', () => {
+    for (const bad of [{ inverseOf: 5 }, { symmetric: 'yes' }, { transitive: {} }]) {
+      assert.ok(!schema.TypeSchemasZ.safeParse({ edge: { knows: bad } }).success, `${JSON.stringify(bad)} was accepted`);
     }
   });
 
   it('an inverse naming itself is told to declare symmetric', () => {
-    const parsed = schema.TypeSchemasZ.safeParse({ edge: { knows: { inverseOf: 'knows' } } });
-    assert.ok(!parsed.success);
-    assert.match(parsed.error.issues.map(i => i.message).join(' '), /symmetric: true/);
+    const refusal = schema.typeSchemasRefusal({ edge: { knows: { inverseOf: 'knows' } } }, { library: [], reserved: RESERVED, rdf: RDF_OFF });
+    assert.equal(refusal?.code, 'label_declaration_refused');
+    assert.match(refusal.message, /symmetric: true/);
+    assert.deepEqual(refusal.causes.labels, [{ label: 'knows', field: 'inverseOf', reason: 'self' }]);
   });
 
   /*

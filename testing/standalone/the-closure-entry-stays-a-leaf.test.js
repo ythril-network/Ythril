@@ -19,7 +19,8 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, mkdtempSync, cpSync, appendFileSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { importGraph, isNodeBuiltin } from './_import-graph.mjs';
 
@@ -46,6 +47,36 @@ describe('the closure entry stays a leaf', () => {
     assert.deepEqual(names(files), LEAF, 'the closure entry reaches another file than its leaf set');
     assert.deepEqual(bare.filter(b => isNodeBuiltin(b.spec)), [], 'a Node built-in reached the closure entry');
     assert.deepEqual(bare, [], 'the closure entry imports a package');
+  });
+
+  // Q-775 review S1: the walker read `import 'x'`, `from 'x'` and `import('x')` and missed a template literal and `require(`, so a leaf could grow a
+  // package through either and stay green. A call it cannot read to a name is named as an import it cannot place, which the gate refuses.
+  it('mutation: a template-literal import() and a require() planted in a copy of the leaf make the gate red', () => {
+    const copy = mkdtempSync(join(tmpdir(), 'ythril-leaf-mutation-'));
+    try {
+      for (const file of LEAF) cpSync(join(DIST, file), join(copy, file));
+      appendFileSync(join(copy, 'schema-closure.js'), '\nconst later = "util";\nawait import(`node:${later}`);\nconst fs = require("node:fs");\n');
+      const { bare } = importGraph(join(copy, 'closure.js'));
+      assert.notDeepEqual(bare, [], 'the gate\'s own assertion (no bare specifier) still holds with a computed import() and a require() in the leaf');
+      assert.ok(bare.some(b => /^import\(/.test(b.spec)), `the computed import() is not found: ${JSON.stringify(bare)}`);
+      assert.ok(bare.some(b => /^require\(/.test(b.spec)), `the require() is not found: ${JSON.stringify(bare)}`);
+    } finally {
+      rmSync(copy, { recursive: true, force: true });
+    }
+  });
+
+  it('a literal import() and a literal require() of a relative file are followed like a static import', () => {
+    const copy = mkdtempSync(join(tmpdir(), 'ythril-leaf-follow-'));
+    try {
+      for (const file of LEAF) cpSync(join(DIST, file), join(copy, file));
+      writeFileSync(join(copy, 'extra.js'), 'export const extra = 1;\n');
+      appendFileSync(join(copy, 'schema-closure.js'), '\nawait import(`./extra.js`);\n');
+      const { files, bare } = importGraph(join(copy, 'closure.js'));
+      assert.ok(files.some(f => f.endsWith('extra.js')), `a template literal without a substitution is a literal: ${files.join(', ')}`);
+      assert.deepEqual(bare, [], 'a literal relative import() was read as a package');
+    } finally {
+      rmSync(copy, { recursive: true, force: true });
+    }
   });
 
   it('it carries the two tables and the two reason sets the editor reads', async () => {
