@@ -235,11 +235,23 @@ describe('writeInOneCommands', () => {
       assert.deepEqual(err.failures.map(f => f.error), [e]);
     });
 
-    it('UNORDERED: a failure that is not a per-operation write error (the store down, a bound ended) stops at once, as it did', async () => {
+    it('UNORDERED: a store failure on the FIRST slice (nothing landed) stops at once and is thrown as it is', async () => {
       let calls = 0;
       const down = networkFailure();
-      await assert.rejects(writeInOneCommands(docs(30), async () => { if (++calls === 2) throw down; }, { ordered: false, maxItems: 10 }), (e) => e === down);
+      await assert.rejects(writeInOneCommands(docs(30), async () => { if (++calls === 1) throw down; }, { ordered: false, maxItems: 10 }), (e) => e === down);
+      assert.equal(calls, 1, 'a slice was written after the store failed');
+    });
+
+    it('UNORDERED: a store failure after a slice landed stops at once and says what landed: one SlicedBulkWriteError whose cause is the store failure (Q-582)', async () => {
+      let calls = 0;
+      const down = networkFailure();
+      const err = await writeInOneCommands(docs(30), async () => { const k = ++calls; if (k === 2) throw down; return `landed ${k}`; }, { ordered: false, maxItems: 10 })
+        .then(() => null, (e) => e);
       assert.equal(calls, 2, 'a slice was written after the store failed');
+      assert.ok(err instanceof SlicedBulkWriteError, `a store failure after a landed slice was thrown as ${err?.constructor?.name}, hiding that slice 0 landed`);
+      assert.deepEqual(err.landed.map(l => [l.slice, l.answer]), [[0, 'landed 1']], 'the error does not say what landed before the store failed');
+      assert.deepEqual(err.failures.map(f => [f.slice, f.error]), [[1, down]]);
+      assert.equal(err.cause, down, 'the store failure that ended the write is the cause, so every classifier that walks cause answers as for the raw error');
     });
 
     it('UNORDERED: a store failure after an operation failure still stops, and the one error carries both with the STOPPING failure as its cause', async () => {
