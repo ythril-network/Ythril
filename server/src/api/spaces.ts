@@ -77,6 +77,9 @@ import { answeredUnknownSpace, sendLostSpace } from './write-target-answer.js';
 
 export const spacesRouter = Router();
 
+/** The status of a schema body whose meta, merged over what the space already holds, does not parse: the parse answers before any declaration is judged. */
+const MERGED_META_UNREADABLE = 400;
+
 // POST /api/spaces/:id/rebuild-indexes
 //
 // The repair operation for "semantic recall returns nothing". Until this existed there was NO way to
@@ -416,7 +419,7 @@ spacesRouter.put('/:id/schema', globalRateLimit, requireSpaceAuthMfaScoped('id')
   // space already holds (the rule count) is the parse's 400, which the docs promise first, never the declaration refusal's 422.
   const leaves = parseSpaceMeta({ ...space.meta, typeSchemas: parsed.data.typeSchemas }, { against: space.meta ?? {} });
   if (!leaves.ok) {
-    res.status(400).json({ error: leaves.message });
+    res.status(MERGED_META_UNREADABLE).json({ error: leaves.message });
     return;
   }
 
@@ -621,7 +624,7 @@ spacesRouter.put('/:id/meta/typeSchemas/:knowledgeType/:typeName', globalRateLim
   // The meta this leaves is read BEFORE the declarations are judged (fix round 3, H2): the parse's 400 answers first, as on PATCH and on the whole-map PUT.
   const leaves = parseSpaceMeta({ ...existingMeta, typeSchemas: withTheType }, { against: existingMeta });
   if (!leaves.ok) {
-    res.status(400).json({ error: leaves.message });
+    res.status(MERGED_META_UNREADABLE).json({ error: leaves.message });
     return;
   }
   // Validate the $ref against the instance schema library before writing (a one-type map: the refusal reads the kind the type is filed
