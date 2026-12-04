@@ -44,6 +44,10 @@ import { remintForks, type ForkRepoint } from './forks.js';
 import { rekeyedRow, UNSET_GUARD } from '../sync/local-only-fields.js';
 import { UNSTAMP, labelReadingsOfSpace } from '../spaces/schema-stamp.js';
 import { spellingsOf } from './write-plan/edge-declared-form.js';
+import { resolveEdgeEndsOfPage } from './write-plan/plan-edge.js';
+import { getSpaceMeta, validateEdge } from '../spaces/schema-validation.js';
+import { recordViewOf } from './record-view.js';
+import { log, peerText } from '../util/log.js';
 import type { LabelReadings } from '@ythril-network/schema/internal';
 import type { RefKind } from '../config/types-knowledge.js';
 import type { EdgeDoc, LinkDoc } from '../config/types.js';
@@ -306,4 +310,51 @@ export async function settleRekeyedEmbeds(
   }
   await enqueueWriteEmbedJobs(spaceId, rekeyed.map(m => ({ recordType: 'edge' as const, recordId: embedQueueWorkFor(m).enqueue })),
     { priority: EMBED_PRIORITY.background });
+}
+
+/** The fields of a violation row that are the identity and the count rules. */
+const RULE_FIELDS: readonly string[] = ['identity', 'functional', 'inverseFunctional'];
+/** How many rows one warning line names. */
+const NAMED_BREAKS = 5;
+
+/** A rule a relinked edge breaks: the edge, the rule's field and its code. */
+export interface RelinkBreak { edgeId: string; field: string; code: string }
+
+/**
+ * What a relink onto another record broke, said as ONE warning after the transaction has committed (Q-774, S1 of the C2 review).
+ *
+ * The doors that store an edge under a new end (the fork resolve moves a fork's edges onto its parent; the merge's later settle moves what was
+ * written to the absorbed record meanwhile) check nothing and may not refuse: the fork is gone, the merge has committed. So a `differentFrom` that
+ * lands beside the parent's `sameAs`, or a second edge under a `functional` label at the subject that now holds two, was stored with no word, where
+ * every other door says it. The edges stored under `relinkedIds` (`EdgeRelink.relinkedIds`) are judged by the one resolution a page of arrivals is
+ * judged by (`resolveEdgeEndsOfPage`: the identity walk and the cardinality counts), and the rows of the identity and count rules are named in the
+ * line, `door` and `onto` with them. Never a refusal and never a throw: the relink has landed, and a failed judgement is a warning of its own.
+ */
+export async function warnOfRelinkBreaks(spaceId: string, door: string, onto: string, relinkedIds: readonly string[]): Promise<RelinkBreak[]> {
+  if (relinkedIds.length === 0) return [];
+  try {
+    const meta = getSpaceMeta(spaceId);
+    if (meta === undefined) return [];
+    // A fork row is no relationship (`CHOSEN_VERSION_ROWS`): an unchosen version of a moved edge is judged by nobody.
+    const stored = await readStoredById<EdgeDoc>(spaceCollection(spaceId, 'edges'), relinkedIds,
+      { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, forkOf: 1, properties: 1, tags: 1 }, { filter: CHOSEN_VERSION_ROWS });
+    const docs = [...stored.values()];
+    const ends = await resolveEdgeEndsOfPage(spaceId, docs.map(d => ({ ...d })), 'unresolved');
+    const broken: RelinkBreak[] = [];
+    docs.forEach((doc, i) => {
+      const resolved = ends[i];
+      if (resolved === undefined) return;
+      for (const v of validateEdge(meta, recordViewOf('edge', doc), resolved)) {
+        if (RULE_FIELDS.includes(v.field)) broken.push({ edgeId: String(doc._id), field: v.field, code: String(v.code) });
+      }
+    });
+    if (broken.length > 0) {
+      log.warn(`${door}: ${docs.length} edge(s) moved onto '${peerText(onto)}' in '${peerText(spaceId)}' break the space's rules, and were kept as moved: `
+        + `${broken.slice(0, NAMED_BREAKS).map(b => `${b.field}/${b.code} (edge '${peerText(b.edgeId)}')`).join('; ')}${broken.length > NAMED_BREAKS ? `; and ${broken.length - NAMED_BREAKS} more` : ''}`);
+    }
+    return broken;
+  } catch (err) {
+    log.warn(`${door}: the edges moved onto '${peerText(onto)}' in '${peerText(spaceId)}' could not be judged against the space's rules: ${peerText(err instanceof Error ? err.message : err)}`);
+    return [];
+  }
 }
