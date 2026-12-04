@@ -6,7 +6,7 @@
  * Authentication: requireAdmin (PAT Bearer token with admin flag)
  */
 
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import { z } from 'zod';
 import { requireAdminMfa } from '../auth/middleware.js';
 import { globalRateLimit } from '../rate-limit/middleware.js';
@@ -67,16 +67,26 @@ export const UpdateBody = z.object({
 /** The parse issue of one id the instance does not know, shaped as zod's so the refusal is `refusalOfParse`'s one body. */
 interface UnknownIdIssue { code: 'custom'; path: (string | number)[]; message: string }
 
+/** The two id lists a create or update body may carry. */
+type IdLists = { spaces?: string[] | undefined; networks?: string[] | undefined };
+
 /**
- * The ids a body names that this instance does not know and the subscription does not already hold (Q-148, design question 8). An
- * unknown space id and an unknown network id are refused alike, each issue naming its field, index and id. An id the subscription
- * already holds is kept: a network this instance has left stays stored (its own-leave event still names it), and an edit that resends
- * the stored list is not refused for it.
+ * The body parsed by `schema` with every id it names known (Q-148, design question 8), or null after answering `400` with
+ * `refusalOfParse`'s one `{ error, issues }` body: a malformed body and an unknown id are refused alike, so an unknown space id and an
+ * unknown network id share one shape, each issue naming its field, index and id. An id `held` already holds is kept: a network this
+ * instance has left stays stored (its own-leave event still names it), and an edit that resends the stored list passes.
  */
-function unknownIdIssues(
-  body: { spaces?: string[] | undefined; networks?: string[] | undefined },
-  held?: Pick<WebhookSubscription, 'spaces' | 'networks'>,
-): UnknownIdIssue[] {
+function parsedWithKnownIds<S extends z.ZodType<IdLists>>(
+  res: Response, schema: S, body: unknown, held?: Pick<WebhookSubscription, 'spaces' | 'networks'>,
+): z.output<S> | null {
+  const parsed = schema.safeParse(body);
+  const unknown = parsed.success ? unknownIdIssues(parsed.data, held) : [];
+  if (parsed.success && unknown.length === 0) return parsed.data;
+  res.status(400).json(refusalOfParse(parsed.success ? { issues: unknown } : parsed.error));
+  return null;
+}
+
+function unknownIdIssues(body: IdLists, held?: Pick<WebhookSubscription, 'spaces' | 'networks'>): UnknownIdIssue[] {
   const config = getConfig();
   const known = { spaces: new Set(config.spaces.map(s => s.id)), networks: new Set(config.networks.map(n => n.id)) };
   const noun = { spaces: 'space', networks: 'network' } as const;
@@ -126,25 +136,17 @@ webhooksRouter.get('/:id', async (req, res) => {
 // ── POST /api/admin/webhooks — create a subscription ────────────────────────
 
 webhooksRouter.post('/', async (req, res) => {
-  const parsed = CreateBody.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json(refusalOfParse(parsed.error));
-    return;
-  }
+  const body = parsedWithKnownIds(res, CreateBody, req.body);
+  if (!body) return;
 
   try {
-    const unknown = unknownIdIssues(parsed.data);
-    if (unknown.length > 0) {
-      res.status(400).json(refusalOfParse({ issues: unknown }));
-      return;
-    }
     const { subscription, id } = await createWebhook({
-      url: parsed.data.url,
-      secret: parsed.data.secret,
-      spaces: parsed.data.spaces,
-      networks: parsed.data.networks,
-      events: parsed.data.events as WebhookEventType[] | undefined,
-      enabled: parsed.data.enabled,
+      url: body.url,
+      secret: body.secret,
+      spaces: body.spaces,
+      networks: body.networks,
+      events: body.events as WebhookEventType[] | undefined,
+      enabled: body.enabled,
     });
     res.status(201).json({ ...subscription, id });
   } catch (err) {
@@ -155,30 +157,19 @@ webhooksRouter.post('/', async (req, res) => {
 // ── PATCH /api/admin/webhooks/:id — update a subscription ───────────────────
 
 webhooksRouter.patch('/:id', async (req, res) => {
-  const parsed = UpdateBody.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json(refusalOfParse(parsed.error));
-    return;
-  }
-
   try {
+    // The ids the subscription holds are read first: an id it already holds is accepted (`parsedWithKnownIds`). A subscription that
+    // does not exist is answered 404 by the update below, which writes nothing.
     const held = await getWebhook(req.params['id'] as string);
-    if (!held) {
-      res.status(404).json({ error: 'Webhook not found' });
-      return;
-    }
-    const unknown = unknownIdIssues(parsed.data, held);
-    if (unknown.length > 0) {
-      res.status(400).json(refusalOfParse({ issues: unknown }));
-      return;
-    }
+    const body = parsedWithKnownIds(res, UpdateBody, req.body, held ?? undefined);
+    if (!body) return;
     const updated = await updateWebhook(req.params['id'] as string, {
-      url: parsed.data.url,
-      secret: parsed.data.secret,
-      spaces: parsed.data.spaces,
-      networks: parsed.data.networks,
-      events: parsed.data.events as WebhookEventType[] | undefined,
-      enabled: parsed.data.enabled,
+      url: body.url,
+      secret: body.secret,
+      spaces: body.spaces,
+      networks: body.networks,
+      events: body.events as WebhookEventType[] | undefined,
+      enabled: body.enabled,
     });
     if (!updated) {
       res.status(404).json({ error: 'Webhook not found' });
