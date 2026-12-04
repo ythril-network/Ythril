@@ -126,3 +126,51 @@ describe('the Data model tab fills the window (C2)', () => {
     expectFramed(el, w, h - TAB_TOP - BELOW - BAR_H);
   });
 });
+
+/** Key presses that turn the camera well away from the opening view, and wheel notches that fly it into the cloud. */
+const TURNS = 9, NOTCH = -100, NOTCHES = 3;
+
+describe('the Data model tab\'s camera buttons (C3)', () => {
+  beforeEach(() => {
+    TestBed.resetTestingModule(); installLayout();
+    const w = window as unknown as Record<string, unknown>, before = w['matchMedia'];
+    w['matchMedia'] = (q: string) => ({ matches: q.includes('reduce'), media: q, addEventListener: () => undefined, removeEventListener: () => undefined });
+    undo.push(() => { if (before === undefined) delete w['matchMedia']; else w['matchMedia'] = before; });
+  });
+  afterEach(() => { while (undo.length) undo.pop()!(); tabEl?.parentElement?.remove(); tabEl = null; });
+
+  function moveAway(el: HTMLElement): void {
+    for (let i = 0; i < TURNS; i++) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ']', bubbles: true }));
+    for (let i = 0; i < NOTCHES; i++) el.querySelector('.scene')!.dispatchEvent(new WheelEvent('wheel', { deltaY: NOTCH, bubbles: true, cancelable: true }));
+  }
+  const button = (el: HTMLElement, cls: string): HTMLButtonElement => el.querySelector<HTMLButtonElement>(`.dm-bar button.${cls}`)!;
+
+  it('Reset view brings back the opening view', () => {
+    windowOf(...WIDE);
+    const fixture = mount();
+    const el = fixture.nativeElement as HTMLElement;
+    const opening = el.querySelector<HTMLElement>('.world')!.style.transform;
+    moveAway(el);
+    fixture.detectChanges();
+    expect(el.querySelector<HTMLElement>('.world')!.style.transform, 'the camera did not move').not.toBe(opening);
+    expect(button(el, 'dm-reset'), 'the bar has no Reset view').not.toBeNull();
+    button(el, 'dm-reset').click();
+    fixture.detectChanges();
+    expect(el.querySelector<HTMLElement>('.world')!.style.transform, 'Reset view did not bring back the opening view').toBe(opening);
+  });
+
+  it('Zoom to fit frames the drawn boxes with the fit margin from where the camera is turned', () => {
+    windowOf(...WIDE);
+    const fixture = mount();
+    const el = fixture.nativeElement as HTMLElement;
+    moveAway(el);
+    fixture.detectChanges();
+    const turned = el.querySelector<HTMLElement>('.world')!.dataset['turn'];
+    expect(button(el, 'dm-fit'), 'the bar has no Zoom to fit').not.toBeNull();
+    button(el, 'dm-fit').click();
+    fixture.detectChanges();
+    expect(el.querySelector<HTMLElement>('.world')!.dataset['turn'], 'Zoom to fit turned the camera').toBe(turned);
+    const [w, h] = WIDE;
+    expectFramed(el, w, h - TAB_TOP - BELOW - BAR_H);
+  });
+});

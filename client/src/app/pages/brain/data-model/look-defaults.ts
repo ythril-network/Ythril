@@ -76,3 +76,20 @@ export const TINT_SATURATION = 0.42, TINT_LIGHTNESS = 0.36, GLASS_TO_ALPHA = 0.9
 export const FRONT_ALPHA_BASE = 0.12, FRONT_ALPHA_GLASS = 0.2;
 /** A face that looks away is this much darker and this much more transparent. */
 export const AWAY_DARKER = 0.7, AWAY_ALPHA = 0.55;
+
+/** The camera (row C3), as the mockup moves it: degrees of turn and tilt per dragged px, degrees per key press, and the zoom's bounds. */
+export const DRAG_DEGREES_PER_PX = 0.25, KEY_STEP_DEGREES = 5;
+export const ZOOM_MIN = 0.5, ZOOM_MAX = 2.5;
+/** A press that moves the pointer less than this, px, is a click, not a drag. */
+export const DRAG_THRESHOLD = 4;
+/** One wheel notch (a delta of `WHEEL_NOTCH`) flies the camera `WHEEL_STEP` px along the view centre; a line or a page of delta counts as so many px. */
+export const WHEEL_NOTCH = 100, WHEEL_STEP = 160, WHEEL_LINE_PX = 33, WHEEL_PAGE_PX = 400;
+/** Ctrl and the wheel zoom by e to the power of minus this times the delta. */
+export const WHEEL_ZOOM_RATE = 0.002;
+/** The pan stays within these, px; the flight goes back at most `FLY_BACK` and forward at most the camera distance (capped at `FLY_FORWARD_CAP`) plus `FLY_FORWARD_EXTRA`, px. */
+export const PAN_LIMIT_X = 1800, PAN_LIMIT_Y = 1300, FLY_BACK = 1500, FLY_FORWARD_CAP = 3600, FLY_FORWARD_EXTRA = 500;
+/** How long each eased move takes, ms: the opening turn into the opening view, Home and Reset view, Zoom to fit, a selection's move. */
+export const OPEN_MS = 1200, HOME_MS = 400, FIT_MS = 500, FOCUS_MS = 700;
+
+/** The selection (row C4): a line that does not touch the selection keeps this share of its opacity, a box outside the neighbourhood this share. */
+export const OTHER_LINE_SHARE = 0.15, OUTSIDE_BOX_SHARE = 0.35;
