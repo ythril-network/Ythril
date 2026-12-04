@@ -85,6 +85,13 @@ async function main(): Promise<void> {
       const { migrateInstanceAdminFloor } = await import('./config/migrate-instance-admin-floor.js');
       if (migrateInstanceAdminFloor(getConfig().tokens).granted.length > 0) saveConfig(getConfig());
     }
+
+    // And the ids of spaces deleted before Q-121, whose delete left them in every token: a space created later under such an id
+    // would be reached by the old token. Saves only when a token changed.
+    {
+      const { stripDanglingTokenSpacesOnBoot } = await import('./config/migrate-dangling-token-spaces.js');
+      stripDanglingTokenSpacesOnBoot(getConfig(), saveConfig);
+    }
     loadSecrets();
     loadSchemaLibrary();
 
