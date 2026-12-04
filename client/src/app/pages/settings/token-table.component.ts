@@ -82,12 +82,13 @@ import type { TokenRecord } from '../../core/api.types';
     .no-rights { margin-left: 8px; font-size: 11px; color: var(--text-muted); font-style: italic;
                  vertical-align: middle; }
 
-    /* The address of the last use, under its date (Q-125): small and muted, a detail of the date rather than a column. */
-    .last-used-ip { display: block; font-size: 11px; color: var(--text-muted); font-family: var(--font-mono); }
+    /* The address of the last use, under its date (Q-125): small and muted, a detail of the date rather than a column.
+       It breaks anywhere: a long IPv6 address has no space to wrap at and would widen the column. */
+    .last-used-ip { display: block; font-size: 11px; color: var(--text-muted); font-family: var(--font-mono);
+                    word-break: break-all; }
 
-    /* The row opens the token editor (Q-120), so it reads as clickable: a pointer and a hover tint. */
+    /* The row opens the token editor (Q-120), so it reads as clickable: a pointer. Its hover tint is the global one. */
     .token-row { cursor: pointer; }
-    .token-row:hover > td { background: var(--bg-hover); }
     /* The keyboard's way into the editor: the token's name, a button that looks like the text it replaced, with a focus ring
        a keyboard user can see (the page has no shared link-like button to reuse). */
     .token-name-btn { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer;
@@ -157,7 +158,10 @@ import type { TokenRecord } from '../../core/api.types';
               <td>
                 @if (t.lastUsed) {
                   <app-timestamp [value]="t.lastUsed"/>
-                  @if (t.lastUsedIp) { <span class="last-used-ip" [attr.title]="'tokens.table.lastUsedIp' | transloco">{{ t.lastUsedIp }}</span> }
+                  <!-- The label is text in the element, visually hidden: a title is a tooltip, which a screen reader may not read. -->
+                  @if (t.lastUsedIp) {
+                    <span class="last-used-ip" [attr.title]="'tokens.table.lastUsedIp' | transloco"><span class="sr-only">{{ 'tokens.table.lastUsedIp' | transloco }} </span><span class="ip-address">{{ t.lastUsedIp }}</span></span>
+                  }
                 } @else {
                   <span style="font-style:italic;color:var(--text-muted);">{{ 'tokens.table.neverUsed' | transloco }}</span>
                 }
