@@ -15,6 +15,8 @@
  *   the relation, the field, the reason, and the other type it names. All doors and all contradictions are one table, so weakening one door, or
  *   all together, fails a row.
  * - The sentence (`error`) is still there beside the code, for a caller that reads only that.
+ * - Q-775: a refused LABEL declaration answers `label_declaration_refused` and `causes.labels` (`{label, field, reason, other}`) on the same
+ *   doors, one label row per door: the dry-run doors, the library's group apply and the type DELETE included.
  *
  * Run: node --test testing/standalone/a-type-relation-refusal-has-a-code-on-every-save-door-db.test.js   (server and schema builds, the test MongoDB)
  */
@@ -29,8 +31,19 @@ const skip = await mongoSkipReason();
 const SPACE = 'zoo';
 const AUTH = { rights: { instanceAdmin: true, perSpace: {} } };
 const CODE = 'type_relation_refused';
-/** What the space holds: a Cat below an Animal, and a fact type `Tag` for the other-kind row. */
-const SEED = Object.freeze({ entity: { Animal: {}, Cat: { subTypeOf: ['Animal'] } }, fact: { Tag: {} } });
+const LABEL_CODE = 'label_declaration_refused';
+/** What the space holds: a Cat below an Animal, a fact type `Tag` for the other-kind row, and an edge label `ownedBy` for the label row. */
+const SEED = Object.freeze({ entity: { Animal: {}, Cat: { subTypeOf: ['Animal'] } }, fact: { Tag: {} }, edge: { ownedBy: {} } });
+/** A space whose two labels name one inverse that is a label too: removing that label leaves the name claimed twice. */
+const KIN = 'kin';
+const KIN_SEED = Object.freeze({ edge: { parentOf: { inverseOf: 'childOf' }, fatherOf: { inverseOf: 'childOf' }, childOf: {} } });
+/** The label row: the offending label first (the single-type door writes it), naming as its inverse a label the space holds. */
+const LABEL_ROW = Object.freeze({
+  typeSchemas: { edge: { owns: { inverseOf: 'ownedBy' }, ownedBy: {} }, entity: { Animal: {}, Cat: { subTypeOf: ['Animal'] } }, fact: { Tag: {} } },
+  want: [{ label: 'owns', field: 'inverseOf', reason: 'names-a-label', other: 'ownedBy' }],
+});
+const labelKey = (c) => `${c.label}.${c.field}:${c.reason}:${c.other ?? ''}`;
+const sortedLabels = (cs) => [...(cs ?? [])].sort((a, b) => labelKey(a).localeCompare(labelKey(b)));
 
 /**
  * Each contradiction as the map a door is handed (the offending type first, so the single-type door writes it), and the causes it must answer.
@@ -63,10 +76,12 @@ describe('a refused type relation answers a code and causes on every door', { sk
     inst = await bootSchemaInstance(dir, {
       spaces: [
         { id: SPACE, label: 'Zoo', folders: [], meta: { rdf: { ...ZOO_RDF }, typeSchemas: structuredClone(SEED) } },
+        { id: KIN, label: 'Kin', folders: [], meta: { typeSchemas: structuredClone(KIN_SEED) } },
         { id: 'general', label: 'General', builtIn: true, folders: [] },
       ],
       library: [
         { name: 'pets-cat', knowledgeType: 'entity', typeName: 'Kitten', schemaGroup: 'pets', schema: { subTypeOf: ['Ghost'] } },
+        { name: 'kin-owns', knowledgeType: 'edge', typeName: 'owns', schemaGroup: 'kin', schema: { inverseOf: 'ownedBy' } },
       ],
     });
     ({ schemaLibraryRouter } = await import('../../server/dist/api/schema-library.js'));
@@ -91,6 +106,38 @@ describe('a refused type relation answers a code and causes on every door', { sk
       }
     });
   }
+
+  describe('a label declaration (Q-775)', () => {
+    for (const door of DOORS) {
+      it(`${door}: 422, ${LABEL_CODE}, and the label causes`, async () => {
+        const answer = await inst.doors[door](SPACE, metaFor(door, LABEL_ROW.typeSchemas));
+        assert.equal(answer.status, 422, `${door} answered ${answer.status}: ${answer.text.slice(0, 400)}`);
+        assert.equal(answer.body?.code, LABEL_CODE, `${door} carries no label code: ${answer.text.slice(0, 400)}`);
+        assert.match(String(answer.body?.error), /declares inverseOf/, `${door}: the sentence is gone: ${answer.text.slice(0, 400)}`);
+        assert.deepEqual(sortedLabels(answer.body?.causes?.labels), sortedLabels(LABEL_ROW.want), `${door}: ${answer.text.slice(0, 400)}`);
+        assert.equal(answer.body?.issues, undefined, `${door}: a schema refusal carries \`issues\`, which the client reads as zod issues`);
+      });
+    }
+
+    it('the library group apply: a group entry whose inverse names a label the space holds answers the label code and causes', async () => {
+      const answer = await callRoute(schemaLibraryRouter, 'post', '/groups/:group/apply', { params: { group: 'kin' }, body: { spaceId: SPACE }, authToken: AUTH });
+      assert.equal(answer.code, 422, JSON.stringify(answer.body));
+      assert.equal(answer.body?.code, LABEL_CODE, JSON.stringify(answer.body));
+      assert.deepEqual(answer.body?.causes?.labels, [{ label: 'owns', field: 'inverseOf', reason: 'names-a-label', other: 'ownedBy' }]);
+    });
+
+    it('the type DELETE: removing a label two inverses name leaves it claimed twice, and answers the label code and causes', async () => {
+      const { spacesRouter } = await import('../../server/dist/api/spaces.js');
+      const answer = await callRoute(spacesRouter, 'delete', '/:id/meta/typeSchemas/:knowledgeType/:typeName',
+        { params: { id: KIN, knowledgeType: 'edge', typeName: 'childOf' }, authToken: { ...AUTH, id: 'label-code-delete' } });
+      assert.equal(answer.code, 422, JSON.stringify(answer.body));
+      assert.equal(answer.body?.code, LABEL_CODE, JSON.stringify(answer.body));
+      assert.deepEqual(sortedLabels(answer.body?.causes?.labels), sortedLabels([
+        { label: 'fatherOf', field: 'inverseOf', reason: 'claimed-twice', other: 'childOf' },
+        { label: 'parentOf', field: 'inverseOf', reason: 'claimed-twice', other: 'childOf' },
+      ]));
+    });
+  });
 
   it('the library group apply: a group entry naming a type the space lacks answers the code and the causes', async () => {
     const answer = await callRoute(schemaLibraryRouter, 'post', '/groups/:group/apply', { params: { group: 'pets' }, body: { spaceId: SPACE }, authToken: AUTH });

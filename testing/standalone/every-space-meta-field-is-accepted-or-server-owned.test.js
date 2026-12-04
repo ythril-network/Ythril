@@ -49,6 +49,7 @@ const OWNED_BECAUSE = {
   rdfBaseConflict: 'derived: the base or RDF switch a network offers that this instance did not take, answered to the callers who may read the network (the networks answer\'s shape)',
   schemaFingerprint: 'derived: the hash of the schema this space\'s records are checked and stamped against, so a caller-set value would name a schema that is not the one in force',
   typeHierarchy: 'derived: the ancestors, subtypes and equivalents each type\'s relations close to (Q-771), per kind; a caller states the relations, never their closure',
+  schemaSummary: 'derived: the compact text of the declarations (Q-775), built from the effective schema; a caller states the schema, never its summary',
 };
 
 /** The members of an interface declared in `file`, read from the source. */

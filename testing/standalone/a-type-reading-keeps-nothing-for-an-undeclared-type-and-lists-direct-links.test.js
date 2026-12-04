@@ -14,6 +14,7 @@
  *
  * - `typeReadingOf(...)(undeclared)` is `[undeclared]` and adds no memo entry; a declared type reads as its closure.
  * - `hierarchyOf` of a four-type chain lists each type's neighbours only, keyed per kind, a type with no link not listed.
+ * - Q-775: `disjointWith` lists the disjointness declared on either side of the type, never one the closure derives.
  *
  * Run: node --test testing/standalone/a-type-reading-keeps-nothing-for-an-undeclared-type-and-lists-direct-links.test.js   (after the schema and server builds)
  */
@@ -45,11 +46,23 @@ describe('a type reading keeps nothing for an undeclared type, and the hierarchy
 
   it('SB5: the hierarchy lists direct parents, direct children and equivalents, never the closure', () => {
     const hierarchy = reading.hierarchyOf(effective());
-    assert.deepEqual(hierarchy?.entity?.A, { parents: [], children: ['B'], equivalents: [] });
-    assert.deepEqual(hierarchy?.entity?.B, { parents: ['A'], children: ['C'], equivalents: [] });
-    assert.deepEqual(hierarchy?.entity?.C, { parents: ['B'], children: ['D'], equivalents: [] }, 'C lists B and D, not A');
-    assert.deepEqual(hierarchy?.entity?.D, { parents: ['C'], children: [], equivalents: ['X'] }, 'D lists C, not B and A');
-    assert.deepEqual(hierarchy?.entity?.X, { parents: [], children: [], equivalents: ['D'] });
+    assert.deepEqual(hierarchy?.entity?.A, { parents: [], children: ['B'], equivalents: [], disjointWith: [] });
+    assert.deepEqual(hierarchy?.entity?.B, { parents: ['A'], children: ['C'], equivalents: [], disjointWith: [] });
+    assert.deepEqual(hierarchy?.entity?.C, { parents: ['B'], children: ['D'], equivalents: [], disjointWith: [] }, 'C lists B and D, not A');
+    assert.deepEqual(hierarchy?.entity?.D, { parents: ['C'], children: [], equivalents: ['X'], disjointWith: [] }, 'D lists C, not B and A');
+    assert.deepEqual(hierarchy?.entity?.X, { parents: [], children: [], equivalents: ['D'], disjointWith: [] });
     assert.equal(hierarchy?.entity?.Rock, undefined, 'a type with no link is not listed');
+  });
+
+  it('Q-775 (O-4 a): disjointWith lists the direct declarations on either side, never the closure, and a disjoint type alone is listed', () => {
+    const meta = validation.resolveMetaRefs({
+      rdf: { enabled: true },
+      typeSchemas: { entity: { Animal: {}, Cat: { subTypeOf: ['Animal'] }, Plant: { disjointWith: ['Animal'] }, Rock: {}, Stone: { disjointWith: ['Rock'] } } },
+    });
+    const hierarchy = reading.hierarchyOf(meta);
+    assert.deepEqual(hierarchy?.entity?.Plant, { parents: [], children: [], equivalents: [], disjointWith: ['Animal'] });
+    assert.deepEqual(hierarchy?.entity?.Animal, { parents: [], children: ['Cat'], equivalents: [], disjointWith: ['Plant'] }, 'declared on the other side');
+    assert.deepEqual(hierarchy?.entity?.Cat?.disjointWith, [], 'Cat is disjoint with Plant through Animal: the closure, not a direct link');
+    assert.deepEqual(hierarchy?.entity?.Rock, { parents: [], children: [], equivalents: [], disjointWith: ['Stone'] }, 'a type with a disjointness alone is listed');
   });
 });

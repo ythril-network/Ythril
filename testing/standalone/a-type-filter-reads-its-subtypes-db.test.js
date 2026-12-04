@@ -203,8 +203,8 @@ describe('a type filter reads its subtypes and equivalents, per member, in one i
       const hierarchy = r.body?.typeHierarchy;
       assert.ok(hierarchy, `GET /api/spaces/${ZOO}/meta has no typeHierarchy: ${fmt(r)}`);
       // The direct links only: Felis is Animal's subtype through Cat, which the walk of `children` and `equivalents` derives.
-      assert.deepEqual(hierarchy.entity?.Animal, { parents: [], children: ['Cat', 'Dog'], equivalents: [] });
-      assert.deepEqual(hierarchy.entity?.Cat, { parents: ['Animal'], children: [], equivalents: ['Felis'] });
+      assert.deepEqual(hierarchy.entity?.Animal, { parents: [], children: ['Cat', 'Dog'], equivalents: [], disjointWith: [] });
+      assert.deepEqual(hierarchy.entity?.Cat, { parents: ['Animal'], children: [], equivalents: ['Felis'], disjointWith: [] });
       assert.equal(hierarchy.entity?.Rock, undefined, 'a type with no relation is not listed');
       const mcpBody = m.structured ?? JSON.parse(m.text);
       assert.deepEqual(mcpBody.typeHierarchy, hierarchy, 'space_meta answers another typeHierarchy than the REST door');
