@@ -12,6 +12,7 @@ import type { TokenRights } from './rights-glyph.component';
 import type { Space, TokenRecord } from '../../core/api.types';
 import { refusalText } from '../../core/refusal-text';
 import { holdUnsavedEdits } from '../../core/unsaved-edits';
+import { utcMidnightInstantOf } from '../../core/utc-midnight-instant';
 
 /**
  * The create-token dialog: a label, an optional expiry, and the rights matrix.
@@ -230,7 +231,7 @@ export class TokenCreateDialogComponent {
       name: this.newName.trim(),
       rights: this.draftRights(),
     };
-    if (this.newExpiry) body.expiresAt = new Date(this.newExpiry).toISOString();
+    if (this.newExpiry) body.expiresAt = utcMidnightInstantOf(this.newExpiry);
     // Only when actually given. A blank field means inherit, and `0` is not a legal quota — the server
     // refuses it — so a falsy check is the right test rather than a null check.
     if (this.newRateLimit) body.rateLimitPerMinute = Number(this.newRateLimit);

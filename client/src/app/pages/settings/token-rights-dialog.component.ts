@@ -12,6 +12,7 @@ import type { Space, TokenRecord } from '../../core/api.types';
 import { refusalText } from '../../core/refusal-text';
 import { TokenViewCopyComponent } from './token-view-copy.component';
 import { holdUnsavedEdits } from '../../core/unsaved-edits';
+import { utcMidnightInstantOf } from '../../core/utc-midnight-instant';
 
 /** The length of the date part (`YYYY-MM-DD`) that opens an ISO instant. */
 const ISO_DATE_LENGTH = 'YYYY-MM-DD'.length;
@@ -228,7 +229,7 @@ export class TokenRightsDialogComponent {
   /**
    * The expiry as the date input holds it (`YYYY-MM-DD`, the UTC date of the stored instant), and whether "never" is ticked.
    *
-   * The UTC date because the create form sends `new Date('YYYY-MM-DD').toISOString()`, UTC midnight of the date picked, so a token
+   * The UTC date because the create form sends `utcMidnightInstantOf('YYYY-MM-DD')`, UTC midnight of the date picked, so a token
    * minted for a date opens on that date in every time zone. {@link save} sends the expiry only when the date or "never" changed,
    * so a stored time of day is not rewritten to midnight by a save made for another reason.
    */
@@ -246,7 +247,7 @@ export class TokenRightsDialogComponent {
 
   /** The expiry the draft would store: `null` for never or an empty date, else the ISO instant create would send for the date. */
   private expiryNow(): string | null {
-    return this.draftNever || !this.draftExpiry ? null : new Date(this.draftExpiry).toISOString();
+    return this.draftNever || !this.draftExpiry ? null : utcMidnightInstantOf(this.draftExpiry);
   }
 
   /** Whether the draft's expiry differs from the stored one, read at the date's resolution the input has. */
