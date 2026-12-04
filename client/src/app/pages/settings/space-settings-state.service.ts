@@ -11,6 +11,7 @@ import type { UnitStampNotice } from '../../core/conversion.types';
 import type { SchemaLayersView } from '../../core/schema-api.service';
 import { UnsavedEdits } from '../../core/unsaved-edits';
 import { rdfOfForm, type RdfSetting } from '../../core/rdf-names';
+import { followRelations } from '../../core/type-relations';
 import {
   addProp as addPropTo,
   removeProp as removePropFrom,
@@ -478,6 +479,13 @@ export class SpaceSettingsState {
    */
   settingsNotice = signal('');
   /**
+   * An answer the user expected and can act on, said in the info style and not as an error: the refusal of a switch-off of RDF names while the
+   * space still declares type relations or stores `sameAs` / `differentFrom` edges (Q-769), worded from its causes and how to clear each.
+   */
+  settingsAdvice = signal('');
+  /** The types a removed type was dropped from the relations of (`from`), until the next edit or open: said by the Schema tab. */
+  relationsDropped = signal<{ kind: KnowledgeType; type: string; from: string[] } | null>(null);
+  /**
    * The edit was SUBMITTED and there is nothing left to send — the only state that may retire Save.
    *
    * Separate from `settingsNotice`, and `B-15` is why. The footer used to swap Save for the
@@ -653,6 +661,8 @@ export class SpaceSettingsState {
     this.schemaCollTab.set('entity');
     this.settingsError.set('');
     this.settingsNotice.set('');
+    this.settingsAdvice.set('');
+    this.relationsDropped.set(null);
     this.settingsSubmitted.set(false);
     this.unitStamps.set([]);
     this.settingsSaving.set(false);
@@ -1021,6 +1031,10 @@ export class SpaceSettingsState {
     }
     all['edge'] = renamedEdges;
 
+    // And into the three relation lists of every type of its kind: the editor has no control to clear a dangling target (Q-770).
+    followRelations(next, from, trimmed);
+    this.relationsDropped.set(null);
+
     this.schTypeSchemas = all;
     if (this.schSelectedType?.kt === kt && this.schSelectedType.name === from) {
       this.schSelectedType = { kt, name: trimmed };
@@ -1057,8 +1071,14 @@ export class SpaceSettingsState {
     return state?._stored && state._was !== undefined ? state._was : null;
   }
 
+  /**
+   * Remove a type. A relation of another type that named it (`subTypeOf`, `equivalentTo`, `disjointWith`) is dropped with it, so the next
+   * Save does not send a target the space no longer has, and the draft says so (`relationsDropped`) rather than doing it silently.
+   */
   removeType(kt: KnowledgeType, name: string): void {
     const { [name]: _dropped, ...rest } = this.schTypeSchemas[kt] ?? {};
+    const from = followRelations(rest, name, null);
+    this.relationsDropped.set(from.length > 0 ? { kind: kt, type: name, from } : null);
     this.schTypeSchemas = { ...this.schTypeSchemas, [kt]: rest };
     if (this.schSelectedType?.kt === kt && this.schSelectedType.name === name) this.schSelectedType = null;
   }

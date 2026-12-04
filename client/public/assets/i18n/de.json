@@ -1247,6 +1247,7 @@
   "spaces.schema.importJsonButton": "JSON importieren",
   "spaces.schema.exportToLibraryButton": "In Bibliothek exportieren",
   "spaces.schema.libPicker.skipped": "Bereits in diesem Space, daher nicht importiert: {{names}}",
+  "spaces.schema.relationsDropped": "{{type}} wurde auch aus den Beziehungen von {{from}} entfernt, die ihn nannten. Speichern Sie, um das zu übernehmen.",
   "spaces.schema.libPicker.importGroup": "Gruppe importieren",
   "spaces.schema.importLibraryButton": "Bibliothek importieren",
   "spaces.schema.exportToLibraryTitle": "Das gesamte Schema dieses Space als wiederverwendbare Gruppe in die Instanz-Schemabibliothek exportieren",
@@ -3221,6 +3222,7 @@
   "brain.filter.typeDefinitionSpan": "Typdefinition: {{span}}",
   "brain.filter.historyOf": "Verlauf von {{type}}",
   "brain.filter.typeChip": "Typ: {{name}}",
+  "brain.filter.typeChipWider": "Typ: {{name}} (und seine Untertypen)",
   "brain.filter.relationChip": "Beziehung: {{name}}",
   "brain.filter.cannotFilterByDefinition": "Diese Instanz kann noch nicht nach Definition filtern.",
   "brain.filter.removeTypeAria": "Typfilter entfernen",
@@ -3998,5 +4000,13 @@
   "rdf.refusal.space_being_restored": "Dieser Space wird gerade aus einem Backup wiederhergestellt; versuchen Sie es nach Abschluss der Wiederherstellung erneut.",
   "rdf.refusal.space_being_migrated": "Dieser Space wird gerade in eine andere Datenbank kopiert; versuchen Sie es nach Abschluss der Migration erneut.",
   "rdf.refusal.space_being_rdf_imported": "In diesen Space wird gerade ein RDF-Import geschrieben; versuchen Sie es nach Abschluss des Imports erneut.",
-  "rdf.refusal.space_being_imported": "Dieser Space wird gerade aus einem Import wiederhergestellt; versuchen Sie es nach Abschluss des Imports erneut."
+  "rdf.refusal.space_being_imported": "Dieser Space wird gerade aus einem Import wiederhergestellt; versuchen Sie es nach Abschluss des Imports erneut.",
+  "rdf.refusal.rdf_switch_off_refused": "Die RDF-Namen lassen sich nicht ausschalten, solange dieser Space sie noch verwendet.",
+  "rdf.refusal.switchOff.subTypeOf": "{{type}} ist eine Art von {{targets}}.",
+  "rdf.refusal.switchOff.equivalentTo": "{{type}} bedeutet dasselbe wie {{targets}}.",
+  "rdf.refusal.switchOff.disjointWith": "{{type}} kann nie zugleich {{targets}} sein.",
+  "rdf.refusal.switchOff.anotherType": "ein anderer Typ",
+  "rdf.refusal.switchOff.clearDeclared": "Entfernen Sie diese Beziehungen zuerst aus den Typen: Ohne RDF-Namen bedeuten sie nichts. Es wurde nichts geändert.",
+  "rdf.refusal.switchOff.edges": "Gespeicherte {{label}}-Kanten: {{count}}.",
+  "rdf.refusal.switchOff.clearEdges": "Löschen Sie diese Kanten zuerst: Ihre Bezeichnungen gehören zu den RDF-Namen. Es wurde nichts geändert."
 }

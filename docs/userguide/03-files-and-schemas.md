@@ -390,6 +390,26 @@ declared its inverse is not rewritten. It is found under both names, and **Valid
 Fluffy*: by `owns`'s rules, its ends read from the other side. Editing it without changing its label is never
 refused for a break it already had.
 
+### A type can sit under another type
+
+With **RDF names** on for the space, an entity, fact or chrono type can say where it sits among the others, with three lists
+of the space's own types of the same kind:
+
+- **Subtype of.** *"A cat is a kind of animal."* A cat record must then also have what an animal has: the properties an animal
+  requires, the rules it carries, its naming pattern. An animal is never changed by its subtypes.
+- **Equivalent to.** *"A person means the same as a human."* Each is read as the other.
+- **Disjoint with.** *"Nothing is both a cat and a dog."*
+
+Asking the Brain for **Animal** then lists the cats and dogs too, and the filter chip reads *Type: Animal (and its subtypes)*.
+A relation that contradicts itself, a cycle of *subtype of* or a type related to itself, is refused when you save the schema,
+naming the types. The schema editor carries these lists along but has no control of its own for them yet: set them with
+`schema_update` or the schema API. **Renaming a type in the editor** renames it in every list that names it, and **removing a
+type** takes it out of those lists, and the Schema tab says which types it was taken from. Both stay a draft until you save.
+
+**RDF names cannot be switched off while the space still uses them.** Saving the switch off is answered with what blocks it, in
+the dialog's footer, in words and not as an error: each type that declares a relation (*Cat is a kind of Animal*) and how many `sameAs` or
+`differentFrom` edges the space stores. Remove the relations and delete the edges first, then switch off.
+
 ### What a value carries
 
 A property's details open with **What a value carries**, one of three:

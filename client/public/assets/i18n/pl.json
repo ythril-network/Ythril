@@ -1247,6 +1247,7 @@
   "spaces.schema.importJsonButton": "Importuj JSON",
   "spaces.schema.exportToLibraryButton": "Eksportuj do biblioteki",
   "spaces.schema.libPicker.skipped": "Już w tej przestrzeni, więc nie zaimportowano: {{names}}",
+  "spaces.schema.relationsDropped": "Typ {{type}} został też usunięty z relacji typów {{from}}, które go wymieniały. Zapisz, aby to zachować.",
   "spaces.schema.libPicker.importGroup": "Importuj grupę",
   "spaces.schema.importLibraryButton": "Importuj bibliotekę",
   "spaces.schema.exportToLibraryTitle": "Wyeksportuj cały schemat tej przestrzeni do biblioteki schematów instancji jako grupę wielokrotnego użytku",
@@ -3221,6 +3222,7 @@
   "brain.filter.typeDefinitionSpan": "Definicja typu: {{span}}",
   "brain.filter.historyOf": "Historia {{type}}",
   "brain.filter.typeChip": "Typ: {{name}}",
+  "brain.filter.typeChipWider": "Typ: {{name}} (i jego podtypy)",
   "brain.filter.relationChip": "Relacja: {{name}}",
   "brain.filter.cannotFilterByDefinition": "Ta instancja nie potrafi jeszcze filtrować według definicji.",
   "brain.filter.removeTypeAria": "Usuń filtr typu",
@@ -3998,5 +4000,13 @@
   "rdf.refusal.space_being_restored": "Ta przestrzeń jest przywracana z kopii zapasowej; spróbuj ponownie po zakończeniu przywracania.",
   "rdf.refusal.space_being_migrated": "Ta przestrzeń jest kopiowana do innej bazy danych; spróbuj ponownie po zakończeniu migracji.",
   "rdf.refusal.space_being_rdf_imported": "Do tej przestrzeni jest właśnie zapisywany import RDF; spróbuj ponownie po zakończeniu importu.",
-  "rdf.refusal.space_being_imported": "Ta przestrzeń jest właśnie przywracana z importu; spróbuj ponownie po zakończeniu importu."
+  "rdf.refusal.space_being_imported": "Ta przestrzeń jest właśnie przywracana z importu; spróbuj ponownie po zakończeniu importu.",
+  "rdf.refusal.rdf_switch_off_refused": "Nazw RDF nie można wyłączyć, dopóki ta przestrzeń jeszcze z nich korzysta.",
+  "rdf.refusal.switchOff.subTypeOf": "{{type}} jest rodzajem typu {{targets}}.",
+  "rdf.refusal.switchOff.equivalentTo": "{{type}} oznacza to samo co {{targets}}.",
+  "rdf.refusal.switchOff.disjointWith": "{{type}} nie może jednocześnie być typem {{targets}}.",
+  "rdf.refusal.switchOff.anotherType": "inny typ",
+  "rdf.refusal.switchOff.clearDeclared": "Najpierw usuń te relacje z typów: bez nazw RDF nic nie znaczą. Nic nie zostało zmienione.",
+  "rdf.refusal.switchOff.edges": "Zapisane krawędzie {{label}}: {{count}}.",
+  "rdf.refusal.switchOff.clearEdges": "Najpierw usuń te krawędzie: ich etykiety należą do nazw RDF. Nic nie zostało zmienione."
 }

@@ -43,7 +43,7 @@ import { PhIconComponent } from '../../shared/ph-icon.component';
 import { ModalDirective } from '../../shared/modal.directive';
 import { StatusPillComponent } from '../../shared/status-pill.component';
 import { SpacesApi } from '../../core/spaces-api.service';
-import type { Space } from '../../core/api.types';
+import type { KnowledgeType, Space } from '../../core/api.types';
 import { AuthApi } from '../../core/auth-api.service';
 import { ConversionApi, conversionRefusalOf, convertNoticeOf, unitStampsOf } from '../../core/conversion-api.service';
 import { SEVERAL } from '../../core/conversion-counts';
@@ -66,7 +66,8 @@ import { SpaceDuplicatesTabComponent } from './space-duplicates-tab.component';
 import { SpaceDangerTabComponent } from './space-danger-tab.component';
 import { SPACE_DIALOG_STYLES } from './space-dialog.styles';
 import { describeRefusal, refusalIssues } from '../../core/refusal-text';
-import { isRdfRefusal, rdfRefusalText } from '../../core/rdf-refusal';
+import { isRdfRefusal, isSwitchOffRefusal, rdfRefusalText } from '../../core/rdf-refusal';
+import type { RelationTargets } from '../../core/rdf-switch-off-words';
 import { formatList } from '../../core/list-format';
 import { ActiveLanguage } from '../../core/active-language';
 
@@ -155,6 +156,10 @@ const planKey = (blocks: readonly ConvertBlockPlan[]): string => JSON.stringify(
             <div class="sp-footer">
               @if (state.settingsError()) {
                 <div class="alert alert-error" style="flex:1;margin:0;padding:6px 12px;font-size:13px;">{{ state.settingsError() }}</div>
+              }
+              <!-- An answer the user expected, said as advice: a switch-off of RDF names refused while the space still uses it, each cause with how to clear it. -->
+              @if (state.settingsAdvice()) {
+                <div class="alert alert-info" role="status" data-testid="rdf-switch-off-refusal" style="flex:1;margin:0;padding:6px 12px;font-size:13px;">{{ state.settingsAdvice() }}</div>
               }
               <!-- Somebody else changed the schema first (412): saving again would send the same stale version, so the only way on is to read
                    the current one. -->
@@ -397,6 +402,7 @@ export class SpaceSettingsPopupComponent implements ConvertRunHost {
     this.state.settingsSaving.set(true);
     this.state.settingsError.set('');
     this.state.settingsNotice.set('');
+    this.state.settingsAdvice.set('');
     this.state.settingsConflict.set(false);
     this.state.ruleRefusal.set(null);
     /*
@@ -535,8 +541,10 @@ export class SpaceSettingsPopupComponent implements ConvertRunHost {
         this.state.settingsSaving.set(false);
         const view = describeRefusal(this.transloco, '', err, 'spaces.error.saveFailed');
         // The refusals of the RDF setting (a base another space holds, or nests with) are worded in the RDF family: the networks one has none.
-        const text = isRdfRefusal(err) ? rdfRefusalText(this.transloco, err) : view.text;
-        this.state.settingsError.set(text);
+        // A switch-off the space still uses is an EXPECTED answer: it names each cause and how to clear it, and is shown as advice, not as an error.
+        const targetsOf: RelationTargets = (kind, type, field) => this.state.schTypeSchemas[kind as KnowledgeType]?.[type]?.[field];
+        const text = isRdfRefusal(err) ? rdfRefusalText(this.transloco, err, targetsOf) : view.text;
+        if (isSwitchOffRefusal(err)) this.state.settingsAdvice.set(text); else this.state.settingsError.set(text);
         // 412: somebody changed the schema first - offer to read the current one. Anything else that names a rule opens that rule.
         const ruleShown = view.reload ? false : this.state.showRuleRefusal(refusalIssues(err), text);
         if (view.reload) this.state.settingsConflict.set(true);

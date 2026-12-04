@@ -168,6 +168,14 @@ export function answerCode(err: unknown): string {
 }
 
 /**
+ * The `causes` a refusal names (the RDF switch-off refusal, `rdf_switch_off_refused`: the relations declared and the edges stored that block
+ * it), or `undefined` when the body names none. Unread beyond "is it there": a screen that words them checks their shape itself.
+ */
+export function refusalCauses(err: unknown): unknown {
+  return bodyOf(err)?.['causes'];
+}
+
+/**
  * The `issues` a refused request body lists (a zod-body refusal: `{ error, issues: [{ code, path, keys? }] }`), or [] when it lists none.
  * For the caller that follows an issue's path to the control it is about; the words for the refusal as a whole are `refusalText`'s.
  */

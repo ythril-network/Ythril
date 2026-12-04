@@ -14,7 +14,8 @@ interface TypeSchema {
 }
 ```
 
-Each is a short list of the space's own type keys of the same kind, each once; a library type is named by the key the space files
+Each is a non-empty list of the space's own type keys of the same kind, each once, at most 32 (`TYPE_RELATION_TARGETS_MAX` in
+`@ythril-network/schema`); an empty list or a repeated key is refused. A library type is named by the key the space files
 it under ([Schema groups](06b-schema-library-api.md#schema-groups)). A type may have several parents.
 
 ```json
@@ -39,8 +40,10 @@ A relation list is a set: it is stored in code-unit order whatever order it was 
 as the one stored. A network layer that asks RDF off at a space that declares relations or stores `sameAs`/`differentFrom` edges, or on at
 one with its own `sameAs`, is not applied: RDF stays as it was, and the ask is kept as a conflict beside the network until the space can take it.
 The conflict is shown: `GET /api/spaces/:id/meta` and `space_meta` answer it as `rdfBaseConflict` (`{ held, offered }` as `GET /api/networks`
-gives it, a switch offer carrying `enabled` and `refusedBecause`) to a caller who may read the network. Writing the switch (`rdf.enabled`)
-accepts it: refused with the same causes while they hold, applied when they no longer do.
+gives it, a switch offer carrying `enabled` and `refusedBecause`) to a caller who may read the network. `refusedBecause` names the
+declared relations to that caller, and the stored `sameAs`/`differentFrom` edges only to a caller who may also read records: any other
+caller sees that the switch was refused, without that cause. Writing the switch (`rdf.enabled`) accepts it: refused with the same
+causes while they hold, applied when they no longer do.
 
 The three fields are refused on an edge type (an edge label's hierarchy is not declared this way) and while RDF is off. A rule of a type
 with a parent or an equivalent may read a property it inherits, and the rules that apply to it count its ancestors' and equivalents'
@@ -70,14 +73,16 @@ A relation the space ignores (RDF off, a missing target) gives nothing.
 `filter`'s `type` (MCP and `POST /api/filter`, [Structured query](04d-brain-ops-api.md#structured-query-read-only)) answers the type,
 its equivalents and every subtype of either: `type: "Animal"` answers every `Animal`, `Cat` and `Dog`, as one indexed query. Through a
 personal view each member reads the type by its own schema. `exactType: true` answers the type alone, and so does a raw
-`filter: { "type": "Animal" }`. `recall`'s `type` filter is exact.
+`filter: { "type": "Animal" }`. `recall` has no `type` argument: its `filter: { "type": "Animal" }` is exact, and `exactType` does
+not apply to it.
 
-[Get Space Meta](06-spaces-api.md#get-space-meta) and `space_meta` answer the closure as `typeHierarchy`, keyed per kind, for a space
-that declares a relation (absent otherwise; per member on a view):
+[Get Space Meta](06-spaces-api.md#get-space-meta) and `space_meta` answer each type's place as `typeHierarchy`, keyed per kind, for a
+space that declares a relation (absent otherwise; per member on a view). It lists each type's **direct** parents, **direct** children and
+equivalents only, not the whole closure: walk `parents` or `children` to reach every ancestor or descendant.
 
 ```json
-{ "typeHierarchy": { "entity": { "Animal": { "ancestors": [], "subtypes": ["Cat", "Dog"], "equivalents": [] },
-                                 "Cat": { "ancestors": ["Animal"], "subtypes": [], "equivalents": [] } },
+{ "typeHierarchy": { "entity": { "Animal": { "parents": [], "children": ["Cat", "Dog"], "equivalents": [] },
+                                 "Cat": { "parents": ["Animal"], "children": [], "equivalents": [] } },
                      "ignored": ["entity:Bird.subTypeOf"] } }
 ```
 
