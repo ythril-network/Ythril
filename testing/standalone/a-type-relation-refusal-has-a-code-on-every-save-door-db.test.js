@@ -18,7 +18,10 @@
  * - Q-775: a refused LABEL declaration answers `label_declaration_refused` and `causes.labels` (`{label, field, reason, other}`) on the same
  *   doors, one label row per door: the dry-run doors, the library's group apply and the type DELETE included.
  *
- * Run: node --test testing/standalone/a-type-relation-refusal-has-a-code-on-every-save-door-db.test.js   (server and schema builds, the test MongoDB)
+ * - Q-775 review F1: a type's OWN contradiction (an inverse name beside `symmetric`), alone and beside a cross-label one, answers the label code
+ *   with every cause on every door, and so does the library entry save (POST, PUT, PATCH); a malformed shape stays a 400 parse refusal.
+ *
+ * Run: node --test testing/standalone/a-type-relation-refusal-has-a-code-on-every-save-door-db.test.js  (server and schema builds, the test MongoDB)
  */
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -42,6 +45,23 @@ const LABEL_ROW = Object.freeze({
   typeSchemas: { edge: { owns: { inverseOf: 'ownedBy' }, ownedBy: {} }, entity: { Animal: {}, Cat: { subTypeOf: ['Animal'] } }, fact: { Tag: {} } },
   want: [{ label: 'owns', field: 'inverseOf', reason: 'names-a-label', other: 'ownedBy' }],
 });
+/**
+ * A type's OWN contradiction (an inverse name beside `symmetric`, which a type decides alone) and the same body beside a cross-label one. The
+ * strict body used to refuse the first as zod issues (no code), and, beside a cross-label contradiction, answered the issues alone, so the
+ * second cause was never named (Q-775 review F1). The single-type door writes the first label only.
+ */
+const OWN_ROW = Object.freeze({
+  typeSchemas: { edge: { knows: { inverseOf: 'known', symmetric: true } }, entity: { Animal: {}, Cat: { subTypeOf: ['Animal'] } }, fact: { Tag: {} } },
+  want: [{ label: 'knows', field: 'symmetric', reason: 'inverse-and-symmetric' }],
+  sentence: /declares both inverseOf/,
+});
+const MIXED_ROW = Object.freeze({
+  typeSchemas: { edge: { knows: { inverseOf: 'known', symmetric: true }, owns: { inverseOf: 'ownedBy' }, ownedBy: {} }, entity: { Animal: {}, Cat: { subTypeOf: ['Animal'] } }, fact: { Tag: {} } },
+  want: [{ label: 'knows', field: 'symmetric', reason: 'inverse-and-symmetric' }, { label: 'owns', field: 'inverseOf', reason: 'names-a-label', other: 'ownedBy' }],
+  sentence: /declares both inverseOf[\s\S]*already an edge label/,
+});
+/** The entry a library save is handed: the same own contradiction, filed as the edge label it would be a type of. */
+const ENTRY = Object.freeze({ knowledgeType: 'edge', typeName: 'knows', schema: { inverseOf: 'known', symmetric: true } });
 const labelKey = (c) => `${c.label}.${c.field}:${c.reason}:${c.other ?? ''}`;
 const sortedLabels = (cs) => [...(cs ?? [])].sort((a, b) => labelKey(a).localeCompare(labelKey(b)));
 
@@ -118,6 +138,65 @@ describe('a refused type relation answers a code and causes on every door', { sk
         assert.equal(answer.body?.issues, undefined, `${door}: a schema refusal carries \`issues\`, which the client reads as zod issues`);
       });
     }
+
+    for (const row of [OWN_ROW, MIXED_ROW]) {
+      const which = row === OWN_ROW ? 'a type\'s own contradiction' : 'an own and a cross-label contradiction together';
+      for (const door of DOORS) {
+        it(`${door}: ${which} answers 422, ${LABEL_CODE}, and every cause`, async () => {
+          const answer = await inst.doors[door](SPACE, metaFor(door, row.typeSchemas));
+          assert.equal(answer.status, 422, `${door} answered ${answer.status}: ${answer.text.slice(0, 400)}`);
+          assert.equal(answer.body?.code, LABEL_CODE, `${door} carries no label code: ${answer.text.slice(0, 400)}`);
+          assert.match(String(answer.body?.error), row.sentence, `${door}: the sentence is gone: ${answer.text.slice(0, 400)}`);
+          // The single-type door writes the first label of the map only, so it names that label's causes.
+          const want = door === 'put-single-type' ? row.want.filter(c => c.label === row.want[0].label) : row.want;
+          assert.deepEqual(sortedLabels(answer.body?.causes?.labels), sortedLabels(want), `${door}: ${answer.text.slice(0, 400)}`);
+          assert.equal(answer.body?.issues, undefined, `${door}: a schema refusal carries \`issues\`, which the client reads as zod issues`);
+        });
+      }
+    }
+
+    it('the strict body still refuses a malformed shape as a 400 parse refusal, with zod issues and no code (the move takes the declaration check only)', async () => {
+      const shaped = { edge: { knows: { inverseOf: 5 } } };
+      for (const door of ['space-patch', 'mcp-schema-update', 'put-schema', 'put-single-type']) {
+        const answer = await inst.doors[door](SPACE, { typeSchemas: structuredClone(shaped) });
+        assert.equal(answer.status, 400, `${door} answered ${answer.status}: ${answer.text.slice(0, 400)}`);
+        assert.notEqual(answer.body?.code, LABEL_CODE, `${door}: a malformed shape answered the label code: ${answer.text.slice(0, 400)}`);
+        assert.ok(JSON.stringify(answer.body ?? answer.text).includes('inverseOf'), `${door}: the parse refusal does not name the field: ${answer.text.slice(0, 400)}`);
+      }
+    });
+
+    describe('the library entry save (POST, PUT, PATCH)', () => {
+      const wantEntry = [{ label: 'knows', field: 'symmetric', reason: 'inverse-and-symmetric' }];
+      const answersLabelRefusal = (answer, what) => {
+        assert.equal(answer.status, 422, `${what} answered ${answer.status}: ${answer.text.slice(0, 400)}`);
+        assert.equal(answer.body?.code, LABEL_CODE, `${what} carries no label code: ${answer.text.slice(0, 400)}`);
+        assert.match(String(answer.body?.error), /declares both inverseOf/, `${what}: the sentence is gone: ${answer.text.slice(0, 400)}`);
+        assert.deepEqual(sortedLabels(answer.body?.causes?.labels), sortedLabels(wantEntry), `${what}: ${answer.text.slice(0, 400)}`);
+        assert.equal(answer.body?.issues, undefined, `${what}: a schema refusal carries \`issues\`, which the client reads as zod issues`);
+      };
+
+      it('POST: an entry that contradicts itself answers the label code and causes, and stores nothing', async () => {
+        answersLabelRefusal(await inst.library.post({ name: 'knows-both', ...structuredClone(ENTRY) }), 'POST');
+        assert.equal(inst.heldEntry('knows-both'), undefined, 'the entry was stored');
+      });
+
+      it('PUT: a new entry that contradicts itself answers the label code and causes, and stores nothing', async () => {
+        answersLabelRefusal(await inst.library.put('knows-both', structuredClone(ENTRY)), 'PUT');
+        assert.equal(inst.heldEntry('knows-both'), undefined, 'the entry was stored');
+      });
+
+      it('PATCH: a change that makes the entry contradict itself answers the label code and causes, and keeps the entry as it was', async () => {
+        const held = inst.heldEntry('kin-owns');
+        answersLabelRefusal(await inst.library.patch('kin-owns', { typeName: 'knows', schema: { symmetric: true, inverseOf: 'known' } }), 'PATCH');
+        assert.deepEqual(inst.heldEntry('kin-owns'), held, 'the entry changed');
+      });
+
+      it('a malformed entry shape is still a 400 parse refusal, never the label code', async () => {
+        const answer = await inst.library.post({ name: 'knows-bad', knowledgeType: 'edge', typeName: 'knows', schema: { inverseOf: 5 } });
+        assert.equal(answer.status, 400, answer.text.slice(0, 400));
+        assert.notEqual(answer.body?.code, LABEL_CODE, answer.text.slice(0, 400));
+      });
+    });
 
     it('the library group apply: a group entry whose inverse names a label the space holds answers the label code and causes', async () => {
       const answer = await callRoute(schemaLibraryRouter, 'post', '/groups/:group/apply', { params: { group: 'kin' }, body: { spaceId: SPACE }, authToken: AUTH });
