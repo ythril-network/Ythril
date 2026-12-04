@@ -52,7 +52,7 @@ function synthetic(records: number): GraphCloudAnswer {
   const edges: number[] = [], edgeLabel: number[] = [];
   for (let e = 0; e < edgeCount; e++) { edges.push(next(records), next(records)); edgeLabel.push(next(SYNTH_LABELS)); }
   return {
-    space: 'synthetic', revision: 'synthetic', members: ['synthetic'], member: Array.from({ length: records }, () => 0),
+    space: 'synthetic', revision: 'synthetic', members: ['synthetic'], memberRecords: [records],
     ids: Array.from({ length: records }, (_, i) => `s-${i}`), names: Array.from({ length: records }, (_, i) => `synthetic record ${i}`),
     types: Array.from({ length: SYNTH_TYPES }, (_, i) => `Type-${i}`), type: Array.from({ length: records }, () => next(SYNTH_TYPES)),
     labels: Array.from({ length: SYNTH_LABELS }, (_, i) => `label-${i}`), edges, edgeLabel, edgesLeftOut: 0,
@@ -150,6 +150,12 @@ describe('parseGraphCloud refuses an answer of the wrong shape, by name', () => 
     const bad = copy(YFLOWS);
     bad.names.pop();
     expect(refusal(bad).field).toBe('names');
+  });
+
+  it('member counts that do not add up to the records', () => {
+    const bad = copy(YFLOWS);
+    bad.memberRecords[0] -= 1;
+    expect(refusal(bad).field).toBe('memberRecords');
   });
 
   it('an empty or absent answer, which is never read as an empty cloud', () => {
