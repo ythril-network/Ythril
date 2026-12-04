@@ -6,6 +6,7 @@ import { SpacesApi } from '../../core/spaces-api.service';
 import { ToastService } from '../../core/toast.service';
 import { ConfirmDialogService } from '../../core/confirm-dialog.service';
 import { getTranslocoModule } from '../../testing/transloco-testing';
+import { declaredValue } from '../../testing/declared-style';
 import { TokensComponent } from './tokens.component';
 import type { TokenRecord } from '../../core/api.types';
 
@@ -197,18 +198,24 @@ describe('a token row opens the token editor (Q-120)', () => {
     expect(el.querySelector('app-token-rights-dialog'), 'and the dialog is on the page').not.toBeNull();
   });
 
-  it('Enter and Space on the focused row open it, and Space does not scroll the page', () => {
+  it('the name cell holds a real button that opens the editor once; Tab, Enter and Space are the button\'s own', () => {
+    // A native button turns Enter and Space into a click, so driving the click is driving the keyboard. The row itself
+    // answers neither key: it is not focusable (see the last case of this block).
     const { fixture, c, el } = render(two());
-    key(rowOf(el, 'alpha'), 'Enter');
+    const nameBtn = rowOf(el, 'alpha').querySelector('td:first-child button') as HTMLButtonElement | null;
+    expect(nameBtn, 'a button in the name cell').not.toBeNull();
+    expect(nameBtn!.getAttribute('type')).toBe('button');
+    const opened = vi.spyOn(c.editRightsFor, 'set');
+    nameBtn!.click();
     fixture.detectChanges();
-    expect(c.editRightsFor()?.id, 'Enter').toBe('a');
+    expect(c.editRightsFor()?.id, 'the button opens the editor on its own token').toBe('a');
+    expect(opened, 'the click is not also the row\'s click: one open, not two').toHaveBeenCalledTimes(1);
 
     c.editRightsFor.set(null);
+    key(rowOf(el, 'beta'), 'Enter');
+    key(rowOf(el, 'beta'), ' ');
     fixture.detectChanges();
-    const space = key(rowOf(el, 'beta'), ' ');
-    fixture.detectChanges();
-    expect(c.editRightsFor()?.id, 'Space').toBe('b');
-    expect(space.defaultPrevented, 'Space must not also scroll the page').toBe(true);
+    expect(c.editRightsFor(), 'the row has no key handler of its own').toBeNull();
   });
 
   it('rotate and revoke run their own action and never open the editor, by click or by key', () => {
@@ -238,15 +245,17 @@ describe('a token row opens the token editor (Q-120)', () => {
     expect(el.querySelectorAll('tbody ph-icon[name="pencil-simple"]').length, 'no pencil in any row').toBe(0);
     expect(el.querySelectorAll('tbody input').length, 'no inline field in any row').toBe(0);
     expect([...el.querySelectorAll('tbody tr')].map(r => r.querySelectorAll('button').length),
-      'only rotate and revoke are buttons in a row').toEqual([2, 2]);
+      'only the name button, rotate and revoke are buttons in a row').toEqual([3, 3]);
   });
 
-  it('a row is a keyboard button named for its token', () => {
+  it('the row keeps the table semantics and its name button is named for its token', () => {
     const { el } = render(two(), { 'tokens.action.openEditorOf': 'Edit token {{name}}' });
     const row = rowOf(el, 'beta');
-    expect(row.getAttribute('tabindex')).toBe('0');
-    expect(row.getAttribute('role')).toBe('button');
-    expect(row.getAttribute('aria-label')).toBe('Edit token beta');
+    expect(row.hasAttribute('role'), 'a role on the row would take the table semantics away').toBe(false);
+    expect(row.hasAttribute('tabindex'), 'the row is not a tab stop; its button is').toBe(false);
+    const btn = row.querySelector('td:first-child button')!;
+    expect(btn.getAttribute('aria-label')).toBe('Edit token beta');
+    expect(btn.textContent).toContain('beta');
   });
 });
 
@@ -262,10 +271,23 @@ describe('the last-use cell shows the address of the last use (Q-125)', () => {
     expect(stamp, 'the date is still shown').not.toBeNull();
     const ip = cell.querySelector('.last-used-ip') as HTMLElement | null;
     expect(ip, 'no address element in the last-use cell').not.toBeNull();
-    expect(ip!.textContent!.trim()).toBe('198.51.100.7');
+    expect(ip!.querySelector('.ip-address')?.textContent?.trim(), 'the address, in its own element').toBe('198.51.100.7');
     expect(ip!.getAttribute('title')).toBe('Address of the last use');
+    // A title is a tooltip, not a name: a screen reader reads the bare address unless the label is text in the element.
+    expect(ip!.querySelector('.sr-only')?.textContent?.trim(), 'a visually hidden label names the address').toBe('Address of the last use');
     // Under the date: the address follows the timestamp in document order.
     expect(stamp!.compareDocumentPosition(ip!) & Node.DOCUMENT_POSITION_FOLLOWING, 'the address is not after the date').toBeTruthy();
+  });
+
+  it('a long IPv6 address breaks anywhere, and the table adds no hover rule the global one already has', () => {
+    const { el } = render([tok({ lastUsed: '2026-11-30T10:00:00.000Z', lastUsedIp: '2001:0db8:85a3:0000:0000:8a2e:0370:7334' })]);
+    const ip = el.querySelector('.last-used-ip') as HTMLElement;
+    expect(declaredValue(ip, 'word-break'), 'a column cannot be widened by an address with no space to wrap at').toBe('break-all');
+    // `tbody tr:hover td` in styles.scss tints every table row; a second rule here would drift from it. Control: the
+    // component's own `.token-row` rule is read, so an empty answer is not a stylesheet this loop cannot see.
+    const selectors = [...document.styleSheets].flatMap(s => [...s.cssRules]).map(r => (r as CSSStyleRule).selectorText ?? '');
+    expect(selectors.some(s => s.includes('token-row')), 'control: the component stylesheet is readable').toBe(true);
+    expect(selectors.filter(s => s.includes('token-row') && s.includes(':hover')), 'a hover rule repeating the global one').toEqual([]);
   });
 
   it('shows nothing when the token has no address', () => {

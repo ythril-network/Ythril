@@ -121,6 +121,16 @@ describe('the token editor: expiry', () => {
     expect(dateInput(fixture).getAttribute('min')).toBe(tomorrow);
   });
 
+  it('the date input is described by the expiry hint, so a screen reader reads the hint with the field', async () => {
+    const { fixture } = make({ expiresAt: '2027-03-15T00:00:00.000Z' });
+    await fixture.whenStable();
+    const id = dateInput(fixture).getAttribute('aria-describedby');
+    expect(id, 'aria-describedby on the date input').toBeTruthy();
+    const hint = fixture.nativeElement.querySelector(`#${id}`) as HTMLElement | null;
+    expect(hint, 'the id names an element of the dialog').not.toBeNull();
+    expect(hint!.textContent, 'and that element is the expiry hint').toContain('tokens.edit.expiresHint');
+  });
+
   it('the server\'s past-date refusal is shown verbatim and the dialog stays open', async () => {
     const text = 'expiresAt: is in the past; an edit cannot end a token now, revoke it instead';
     const updateSpy = vi.fn().mockReturnValue(throwError(() => ({ status: 400, error: { error: text } })));

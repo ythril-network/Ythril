@@ -174,6 +174,9 @@ describe('TokensComponent — permission pill colour semantics (UI-BUNDLE-1)', (
     expect(cell.querySelector('.no-rights'), 'the absence is stated').not.toBeNull();
     (cell as HTMLElement).click();
     expect(c.editRightsFor()?.id, 'the row is the way to fix it').toBe('t2');
+    c.editRightsFor.set(null);
+    (fixture.nativeElement.querySelector('tbody tr td:first-child button') as HTMLElement).click();
+    expect(c.editRightsFor()?.id, 'and so is the button in its name cell, the keyboard way in').toBe('t2');
   });
 });
 
