@@ -375,11 +375,12 @@ function refuseUnmarkedEverywhere(unmarkedIn: ReadonlyMap<string, number>, total
 
 /**
  * The predicate each member of a call reads with, for the records of `collection` (a brain collection part: `entities`, `edges`, ...): the
- * rewrite under that member's own marks, then ONE staleness gate over every member the answer reads converted values of (a predicate that names a
- * marked quantity there, or a sort by `sortQuantity` where it is marked). The forgettable parts (the gate and the refusal of a `$unit` no member
- * marks) are inside, so no door can compose a rewritten predicate without them.
+ * rewrite of THAT member's predicate (`predicates`, by member: a type reads by each member's own hierarchy, Q-771) under its own marks, then
+ * ONE staleness gate over every member the answer reads converted values of (a predicate that names a marked quantity there, or a sort by
+ * `sortQuantity` where it is marked). The forgettable parts (the gate and the refusal of a `$unit` no member marks) are inside, so no door
+ * can compose a rewritten predicate without them. A member `predicates` does not hold is refused, never read with another's predicate.
  */
-export async function quantityPredicatesFor(spaceIds: readonly string[], collection: string, predicate: Doc, sortQuantity?: string):
+export async function quantityPredicatesFor(spaceIds: readonly string[], collection: string, predicates: ReadonlyMap<string, Doc>, sortQuantity?: string):
   Promise<ReadonlyMap<string, Doc>> {
   const kind = kindOfCollection(collection);
   const out = new Map<string, Doc>();
@@ -387,6 +388,8 @@ export async function quantityPredicatesFor(spaceIds: readonly string[], collect
   const gated: string[] = [];
   for (const id of spaceIds) {
     const meta = getSpaceMeta(id);
+    const predicate = predicates.get(id);
+    if (predicate === undefined) throw new TypeError(`quantityPredicatesFor: no predicate for member '${id}'`);
     const r = quantityPredicate(meta, kind, predicate);
     if ('error' in r) throw new QuantityRefusal(r.error);
     out.set(id, r.predicate);
@@ -420,6 +423,20 @@ export function typesNamedBy(predicate: Doc, kind: KnowledgeType | undefined): R
     }
   }
   return undefined;
+}
+
+/**
+ * The types a call's predicates name, one per member ({@link typesNamedBy} of each): their union, or `undefined` when any member's predicate
+ * does not choose its types. A type reads per member (Q-771), so the sort's refusal reads every member's reading, never one.
+ */
+export function typesNamedByAll(predicates: Iterable<Doc>, kind: KnowledgeType | undefined): ReadonlySet<string> | undefined {
+  const out = new Set<string>();
+  for (const predicate of predicates) {
+    const named = typesNamedBy(predicate, kind);
+    if (!named) return undefined;
+    for (const t of named) out.add(t);
+  }
+  return out;
 }
 
 /**

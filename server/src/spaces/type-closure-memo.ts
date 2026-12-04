@@ -1,0 +1,79 @@
+/**
+ * What a type reads as in one space, and the hierarchy a space answers on its meta (Q-771).
+ *
+ * ## What it prevents
+ *
+ * `Cat subTypeOf Animal` is stored (Q-770) and a `Cat` is held to `Animal` (Q-772); asking for `Animal` must then answer every `Cat` too, in
+ * ONE query (`type $in [Animal, Cat, ...]`, never a walk). Two slips this module takes off its callers:
+ * - reading a type with ANOTHER space's hierarchy: a personal view's members each declare their own, so the reading is asked per member
+ *   meta, never once for the call;
+ * - a second closure: the reading is `typeClosureOf(meta).readingOf`, the closure every validator reads, memoised on the effective meta,
+ *   so what a filter selects and what an endpoint admits cannot disagree.
+ *
+ * A space with no relation reads every type as itself ({@link EXACT_TYPE}, the same function), so its predicate is today's byte for byte.
+ */
+import type { SpaceMeta } from '../config/types.js';
+import { RELATION_KINDS } from '@ythril-network/schema/internal';
+import { EXACT_TYPE, type TypeReading } from '../brain/list-conveniences.js';
+import { kindOfCollection } from '../brain/converted-values.js';
+import { getSpaceMeta, typeClosureOf } from './schema-validation.js';
+
+/** The readings made per closure and kind, so one call hands every member the same function for the same schema version. */
+const READINGS = new WeakMap<object, Map<string, TypeReading>>();
+
+/**
+ * How `type` reads for records of `collection` (a brain collection part) in the space whose effective meta is `meta`: the type, its
+ * equivalents and every subtype of either; the type alone ({@link EXACT_TYPE}) under `exactType`, for a kind without a hierarchy (edges,
+ * files) and for a space that declares no relation. A type the space does not declare reads as itself.
+ */
+export function typeReadingOf(meta: SpaceMeta | undefined, collection: string, exactType: boolean): TypeReading {
+  const kind = kindOfCollection(collection);
+  if (exactType || !meta || kind === undefined || !RELATION_KINDS.includes(kind)) return EXACT_TYPE;
+  const closure = typeClosureOf(meta);
+  let byKind = READINGS.get(closure);
+  if (!byKind) { byKind = new Map(); READINGS.set(closure, byKind); }
+  const held = byKind.get(kind);
+  if (held) return held;
+  // A closure that relates nothing of this kind reads every type of it as itself: the same function, so the predicate is today's.
+  const declared = Object.keys(meta.typeSchemas?.[kind as keyof NonNullable<SpaceMeta['typeSchemas']>] ?? {});
+  const reading: TypeReading = declared.some(t => closure.readingOf(kind, t).length > 1) ? t => closure.readingOf(kind, t) : EXACT_TYPE;
+  byKind.set(kind, reading);
+  return reading;
+}
+
+/** One type's place in its space's hierarchy, as the meta answers it. */
+export interface TypePlace { ancestors: readonly string[]; subtypes: readonly string[]; equivalents: readonly string[] }
+/** A space's hierarchy, keyed per kind (a type name is unique per kind only), and the relations its closure ignores. */
+export type TypeHierarchy = { [kind: string]: { [type: string]: TypePlace } } & { ignored?: readonly string[] };
+
+/** The hierarchy of one effective meta: every type with an ancestor, a subtype or an equivalent; `undefined` when it relates nothing. */
+function hierarchyOf(meta: SpaceMeta | undefined): TypeHierarchy | undefined {
+  if (!meta) return undefined;
+  const closure = typeClosureOf(meta);
+  const out: TypeHierarchy = {};
+  for (const kind of RELATION_KINDS) {
+    const places: Record<string, TypePlace> = {};
+    for (const t of Object.keys(meta.typeSchemas?.[kind as keyof NonNullable<SpaceMeta['typeSchemas']>] ?? {}).sort()) {
+      const place = { ancestors: closure.ancestorsOf(kind, t), subtypes: closure.subtypesOf(kind, t), equivalents: closure.equivalentsOf(kind, t) };
+      if (place.ancestors.length + place.subtypes.length + place.equivalents.length > 0) places[t] = place;
+    }
+    if (Object.keys(places).length > 0) out[kind] = places;
+  }
+  if (closure.ignored.length > 0) out.ignored = closure.ignored;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * The `typeHierarchy` of a meta answer (`space_meta`, `GET /api/spaces/:id/meta`), to spread into it: `{}` for a space that declares no
+ * relation (so its answer is byte-identical), per member on a view like `actualSchema`. Derived and server-owned
+ * (`SERVER_OWNED_META_FIELDS`): a GET-then-PATCH strips it.
+ */
+export function typeHierarchyAnswer(spaceId: string, memberIds: readonly string[]): { typeHierarchy?: unknown } {
+  if (memberIds.length === 1 && memberIds[0] === spaceId) {
+    const own = hierarchyOf(getSpaceMeta(spaceId));
+    return own ? { typeHierarchy: own } : {};
+  }
+  const members = memberIds.map(mid => ({ spaceId: mid, hierarchy: hierarchyOf(getSpaceMeta(mid)) }));
+  if (members.every(m => m.hierarchy === undefined)) return {};
+  return { typeHierarchy: { spaceId, members: members.map(m => ({ spaceId: m.spaceId, ...(m.hierarchy ?? {}) })) } };
+}

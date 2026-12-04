@@ -37,6 +37,10 @@ import { textSearchOr, SEARCHABLE_FIELDS } from './text-search.js';
  *
  * A call with no conveniences returns the caller's predicate unchanged, byte for byte. Today's behaviour
  * has to survive this untouched, and an empty `$and` is not neutral to whoever debugs the query next.
+ *
+ * **`type` reads per space** (Q-771): a type with subtypes or equivalents selects all of them, by the
+ * schema of the space the predicate is for. So the reading is a REQUIRED argument, asked per member, and
+ * the other four conveniences mean the same thing wherever they are honoured.
  */
 
 /** The collections whose text fields `search` knows how to span. */
@@ -83,17 +87,32 @@ export function conveniencesAsked(c: ListConveniences): ConvenienceKey[] {
 }
 
 /**
+ * What a `type` selects in one space: the type names a record's `type` may hold (Q-771). The type itself first; with a hierarchy, also
+ * its equivalents and every subtype of either (`typeReadingOf` in `spaces/type-closure-memo.ts`, asked per member space).
+ */
+export type TypeReading = (type: string) => readonly string[];
+
+/** A type read as itself: under `exactType`, for a collection without a hierarchy (edges, files), and in a space that declares no relation. */
+export const EXACT_TYPE: TypeReading = Object.freeze((t: string): readonly string[] => [t]);
+
+/**
  * Merge the conveniences into `base`. `base` is never mutated.
  *
  * Returns `{ error }` when the collection cannot honour them, so a caller cannot receive the refusal
  * quietly — the one thing a hand-written copy always drops. `collection` decides only what `search`
- * spans; every other convenience means the same thing wherever it is honoured.
+ * spans, and `typeReading` what `type` selects in the space the predicate is for: every other
+ * convenience means the same thing wherever it is honoured.
+ *
+ * `typeReading` is REQUIRED, and a call without one throws: a caller that composed `{type: T}` on its own
+ * would miss every subtype of `T`, an answer that looks correct and short (Q-771).
  */
 export function conveniencePredicate(
   collection: string,
   conveniences: ListConveniences,
-  base: Record<string, unknown> = {},
+  base: Record<string, unknown>,
+  typeReading: TypeReading,
 ): { predicate: Record<string, unknown> } | { error: string } {
+  if (typeof typeReading !== 'function') throw new TypeError('conveniencePredicate: no type reading; pass typeReadingOf(...) or EXACT_TYPE');
   const asked = conveniencesAsked(conveniences);
   if (asked.length === 0) return { predicate: base };
 
@@ -113,7 +132,12 @@ export function conveniencePredicate(
   const clauses: Record<string, unknown>[] = [];
 
   if (conveniences.tag) clauses.push({ tags: tagContains(conveniences.tag) });
-  if (conveniences.type) clauses.push({ type: conveniences.type });
+  // One type: `{type: T}`, byte for byte what it always was. Several: one `$in`, which the `{type, pos, _id}` compound serves in landing
+  // order as a merge of one index scan per type, reading no more documents than the page.
+  if (conveniences.type) {
+    const reads = typeReading(conveniences.type);
+    clauses.push({ type: reads.length === 1 ? reads[0] : { $in: [...reads] } });
+  }
   // Per-COLUMN, distinct from `search`: a column control that also matched the name would lie about
   // what it does. Both exist on purpose and the difference is the whole reason there are two.
   if (conveniences.description) clauses.push({ description: textContains(conveniences.description) });
@@ -154,8 +178,10 @@ export const CONVENIENCE_SCHEMA: Readonly<Record<ConvenienceKey, { type: 'string
   },
   type: {
     type: 'string',
-    description: 'Only records of this knowledge type, exactly. The same thing as '
-      + '`filter: { type: ... }` and offered because the list routes offer it; either works.',
+    description: 'Only records of this type, its equivalents and every subtype of either, as each space read declares them '
+      + '(`subTypeOf`, `equivalentTo`; `space_meta` answers them as `typeHierarchy`): `Animal` answers every `Cat` too, in one '
+      + 'indexed query. Through a personal view each member reads the type by its own schema. `exactType: true` answers the type '
+      + 'alone; so does a raw `filter: { type: ... }`, the exact counterpart.',
   },
   description: {
     type: 'string',
@@ -178,3 +204,19 @@ export const CONVENIENCE_SCHEMA: Readonly<Record<ConvenienceKey, { type: 'string
       + 'REFUSED on `links`, which has no text of its own — a link is a pair of ids.',
   },
 };
+
+/** `exactType`, spread into the `filter` tool's `inputSchema` beside `type`: the one switch of how `type` reads (Q-771). */
+export const EXACT_TYPE_SCHEMA: Readonly<{ exactType: { type: 'boolean'; default: boolean; description: string } }> = {
+  exactType: {
+    type: 'boolean',
+    default: false,
+    description: 'Narrows `type` to the type alone, without its subtypes and equivalents. Default false. Refused without `type`, '
+      + 'rather than ignored.',
+  },
+};
+
+/** The refusal of `exactType` sent without `type`: it narrows nothing, and ignoring it would hide a caller's mistake. */
+export function exactTypeRefusal(args: Record<string, unknown>): string | undefined {
+  if (args['exactType'] === undefined || conveniencesFrom(args).type !== undefined) return undefined;
+  return '`exactType` narrows `type`; send `type` with it, or drop `exactType`.';
+}

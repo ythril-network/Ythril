@@ -26,7 +26,7 @@ import {
   parseQueryPaging,
 } from '../../brain/query.js';
 import { parseSortParam, toMongoSort, SORTABLE_FIELDS } from '../../brain/list-sort.js';
-import { CONVENIENCE_SCHEMA } from '../../brain/list-conveniences.js';
+import { CONVENIENCE_SCHEMA, EXACT_TYPE_SCHEMA } from '../../brain/list-conveniences.js';
 import { FILE_PATH_SCHEMA } from '../../brain/file-path-arg.js';
 import { decorateMemberRows, decoratePage, resolvePredicate, PAGE_DECORATION_SCHEMA } from '../../brain/list-decorations.js';
 import { withoutListDiagnostics } from '../../brain/read-projection.js';
@@ -41,7 +41,7 @@ import { SCHEMA_VERSION_FILTER_SCHEMA, readSchemaVersionAsk } from '../../brain/
 import { schemaVersionResolver, schemaVersionEcho } from '../../brain/schema-version-filter.js';
 import { networkIdsSharedWithCaller } from '../../networks/network-spaces.js';
 import { andPredicates } from '../../db/and-predicates.js';
-import { readQuantityOperands, quantityPredicatesFor, quantitySortables, typesNamedBy } from '../../brain/quantity-filter.js';
+import { readQuantityOperands, quantityPredicatesFor, quantitySortables, typesNamedByAll } from '../../brain/quantity-filter.js';
 import { LANG_SCHEMA, langOf, projectionForLanguageRead } from '../../brain/language-read.js';
 import { kindOfCollection } from '../../brain/converted-values.js';
 import { getSpaceMeta } from '../../spaces/schema-validation.js';
@@ -131,6 +131,8 @@ export const queryTool: ToolHandler = {
             // `CONVENIENCE_SCHEMA` in `brain/list-conveniences.ts`. Spread rather than spelled so the
             // names, their meanings and their assembly cannot drift into three descriptions.
             ...CONVENIENCE_SCHEMA,
+            // How `type` reads (Q-771), declared beside it in the same module.
+            ...EXACT_TYPE_SCHEMA,
             // The page-decoration asks, declared beside the module that applies them — see
             // `PAGE_DECORATION_SCHEMA` in `brain/list-decorations.ts`. A tool spelling its own
             // descriptions is a second account of that module's behaviour.
@@ -174,12 +176,24 @@ export const queryTool: ToolHandler = {
      * predicate — `search` produces an `$or` and so may the caller. See `brain/list-conveniences.ts`;
      * the refusal branch is why it returns a result rather than a predicate.
      */
-    const resolved = resolvePredicate(collName, a, rawFilter, ctx.callSpaces[0] ?? '');
-    if ('error' in resolved) throw new Error(resolved.error);
-    const filter = resolved.predicate;
-    // A `$unit` is checked before any read: a string the converter reads, beside a numeric comparison, on a property key (Q-996).
-    const operands = readQuantityOperands(filter);
-    if ('error' in operands) throw new Error(operands.error);
+    // A NAMED space resolves to itself or, for the caller's own view, to the members the dispatcher resolved for this call; an OMITTED one
+    // is every space this connection can reach. A view that reads nothing is an EMPTY list here and reads nothing: only an omitted `space`
+    // is the cross-space read, so an empty list is never widened.
+    const reachable = ctx.accessibleSpaces.map(sp => sp.id);
+    const members = ctx.callSpaces.length > 0
+      ? readSpacesOfCallAcross(ctx, ctx.callSpaces)
+      : reachable;
+    // PER MEMBER (Q-771): each member's meta decides what `type` reads as and its due-date policy. Resolved once for the call, a view's
+    // members were read with the view's (absent) meta. A call reading no member still resolves once, so a bad argument is refused all the same.
+    const predicateOf = new Map<string, Record<string, unknown>>();
+    for (const mid of members.length > 0 ? members : ['']) {
+      const resolved = resolvePredicate(collName, a, rawFilter, mid);
+      if ('error' in resolved) throw new Error(resolved.error);
+      // A `$unit` is checked before any read: a string the converter reads, beside a numeric comparison, on a property key (Q-996).
+      const operands = readQuantityOperands(resolved.predicate);
+      if ('error' in operands) throw new Error(operands.error);
+      predicateOf.set(mid, resolved.predicate);
+    }
     const lang = langOf(a);
     // The same parser the REST door calls, so the two cannot disagree about a value neither can use.
     const paging = parseQueryPaging({ limit: a['limit'], skip: a['skip'] });
@@ -191,25 +205,17 @@ export const queryTool: ToolHandler = {
         ? (a['projection'] as Record<string, unknown>)
         : undefined;
 
-    // The SAME function the REST route pages with, not the same shape written twice.
-    // A NAMED space resolves to itself or, for the caller's own view, to the members the dispatcher resolved for this call; an OMITTED one
-    // is every space this connection can reach. A view that reads nothing is an EMPTY list here and reads nothing: only an omitted `space`
-    // is the cross-space read, so an empty list is never widened.
-    const reachable = ctx.accessibleSpaces.map(sp => sp.id);
-    const members = ctx.callSpaces.length > 0
-      ? readSpacesOfCallAcross(ctx, ctx.callSpaces)
-      : reachable;
     const coll = collName as BrainCollection;
 
     // The same parser, allowlist and error text the REST route and the list endpoints use; a quantity some member marks sorts by its value in
-    // the usual unit (Q-997).
-    const sortParse = parseSortParam(a['sort'], a['dir'], SORTABLE_FIELDS[collName as keyof typeof SORTABLE_FIELDS], quantitySortables(members, coll, typesNamedBy(filter, kindOfCollection(coll))));
+    // the usual unit (Q-997), judged over the union of the types the members' predicates read.
+    const sortParse = parseSortParam(a['sort'], a['dir'], SORTABLE_FIELDS[collName as keyof typeof SORTABLE_FIELDS], quantitySortables(members, coll, typesNamedByAll(predicateOf.values(), kindOfCollection(coll))));
     if ('error' in sortParse) throw new Error(sortParse.error);
     const order = sortParse.sort ? toMongoSort(sortParse.sort) : DEFAULT_QUERY_SORT;
     const sortQuantity = sortParse.sort?.quantity;
     // Each member's predicate with its quantities rewritten under ITS marks (Q-996), resolved before any read so a refusal or the
     // `converted_values_building` 503 comes first; a member a quantity sort reads by its converted values passes the same staleness gate.
-    const quantityOf = await quantityPredicatesFor(members, coll, filter, sortQuantity);
+    const quantityOf = await quantityPredicatesFor(members, coll, predicateOf, sortQuantity);
 
     /*
      * THE NAME CONVENIENCES, and they are a JOIN rather than part of the predicate.
@@ -283,7 +289,7 @@ export const queryTool: ToolHandler = {
       if (fromName) clauses.push({ from: { $in: await resolveEntityIdsByName(mid, fromName) } });
       if (toName) clauses.push({ to: { $in: await resolveEntityIdsByName(mid, toName) } });
       if (versionOf) clauses.push((await versionOf(mid)).clause);
-      return andPredicates(quantityOf.get(mid) ?? filter, ...clauses) ?? {};
+      return andPredicates(quantityOf.get(mid) ?? predicateOf.get(mid) ?? {}, ...clauses) ?? {};
     };
 
     // Resolved before the read, so a bad `maxBytes` is an error rather than a query that ran first — and because the

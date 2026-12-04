@@ -127,12 +127,6 @@ describe('every single-tag call site uses the shared helper', () => {
     assert.deepEqual(anchored, [],
       `these anchor a tag regex, so a partial tag search will not hit there: ${anchored.join(', ')}`);
   });
-
-  it('the plural tags/tagsAny params keep their exact set semantics', () => {
-    // Integrations select an exact set with these; widening them to substring would over-match
-    // silently. Only the singular `?tag=` box changed.
-    const src = readFileSync(new URL('../../server/src/brain/chrono.ts', import.meta.url), 'utf8');
-    assert.ok(src.includes('$all: filter.tags'), 'tags (AND) must still be an exact $all');
-    assert.ok(src.includes('$in: filter.tagsAny'), 'tagsAny (OR) must still be an exact $in');
-  });
+  // The plural `tags`/`tagsAny` of the chrono list route had a case here; the route went at `B-9` and its builder (`buildChronoQuery`)
+  // in bundle-275. An exact tag set is a predicate now: `filter: { tags: { $all: [...] } }` or `{ $in: [...] }`, exact by Mongo's meaning.
 });

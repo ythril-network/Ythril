@@ -202,11 +202,12 @@ describe('every reader resolves it the same way', () => {
   });
 
   it('the status FILTER is type-aware, not just the read path', () => {
-    const s = src('server/src/brain/chrono.ts');
-    const at = s.indexOf('export function buildChronoQuery');
-    assert.ok(at > -1, 'buildChronoQuery moved — re-anchor this gate');
+    // The door's predicate (`resolvePredicate`, per member): `buildChronoQuery`, the deleted list route's builder, held this until bundle-275.
+    const s = src('server/src/brain/list-decorations.ts');
+    const at = s.indexOf('export function resolvePredicate');
+    assert.ok(at > -1, 'resolvePredicate moved — re-anchor this gate');
     const body = s.slice(at, s.indexOf('\n}', at));
-    assert.match(body, /whenDuePasses|datePassed|noDerivation|exemptTypes/i,
+    assert.match(body, /typesWhereDatePassedMeansNothing\(/,
       'the `overdue` filter still compares every type against the clock, so a type whose schema says a '
       + 'passed date means nothing would match `overdue` here while reading as its stored status everywhere '
       + 'else — the same rule with two implementations, inside one door');
