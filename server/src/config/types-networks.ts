@@ -377,6 +377,11 @@ export interface VoteRound {
   actLocalId?: string;
   /** LOCAL: the members this instance has seen serve the round concluded and complete (design v5 §3.3). Never taken from or served to a peer. */
   peersConcluded?: string[];
+  /**
+   * LOCAL: this instance has announced the round concluded (`vote.round.concluded`, Q-147). Set with the announcement, so the prune that
+   * records an outcome the capped log already dropped does not announce it a second time. Never taken from or served to a peer.
+   */
+  concludedAnnounced?: boolean;
   requiredVoters?: string[];     // braintree only: instanceIds that must ALL vote yes
 }
 
