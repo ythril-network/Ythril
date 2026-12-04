@@ -18,4 +18,8 @@
  */
 export * from './cloud';
 export * from './layout-cache';
+export * from './camera';
+export * from './pick';
+export * from './renderer';
+export * from './shaders';
 export type { LayoutMessage, LayoutRequest } from './layout.worker';

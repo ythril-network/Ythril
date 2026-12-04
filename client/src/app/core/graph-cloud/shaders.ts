@@ -1,3 +1,36 @@
-/** The cloud's shaders (Q-1074). Interface only: built in the next commit. */
+/**
+ * The cloud's two WebGL2 programs (Q-1074), as green-lit in mockup C (F-48): Galaxy's dot and line shaders.
+ *
+ * - Dots: one point per record, its size scaled by the projection and the record's depth and never under two device pixels, drawn as a soft disc
+ *   brighter at its middle and fading at its rim; a dot whose alpha is all but zero is discarded, so a faded record costs no blending.
+ * - Lines: one segment per edge, coloured per end, discarded when all but transparent.
+ *
+ * The attribute locations are written into the sources from {@link POINT_ATTRIBUTES} and {@link LINE_ATTRIBUTES}, the same values the renderer
+ * binds its buffers to, so a shader and its buffers cannot disagree about which input is which.
+ */
+
+/** Where each input of the dot program is bound. */
 export const POINT_ATTRIBUTES = Object.freeze({ position: 0, colour: 1, alpha: 2, size: 3 });
+/** Where each input of the line program is bound. */
 export const LINE_ATTRIBUTES = Object.freeze({ position: 0, colour: 1 });
+
+/** The names of the uniforms both programs read: the view-projection matrix, and the dots' pixels per unit of size at depth one. */
+export const UNIFORMS = Object.freeze({ viewProjection: 'mvp', pointScale: 'scale' });
+
+const P = POINT_ATTRIBUTES, L = LINE_ATTRIBUTES, U = UNIFORMS;
+
+export const POINT_VERTEX_SHADER = `#version 300 es
+layout(location=${P.position}) in vec3 p; layout(location=${P.colour}) in vec3 c; layout(location=${P.alpha}) in float a; layout(location=${P.size}) in float s;
+uniform mat4 ${U.viewProjection}; uniform float ${U.pointScale}; out vec4 vC;
+void main(){ gl_Position = ${U.viewProjection} * vec4(p,1.0); gl_PointSize = max(2.0, s * ${U.pointScale} / gl_Position.w); vC = vec4(c,a); }`;
+
+export const POINT_FRAGMENT_SHADER = `#version 300 es
+precision mediump float; in vec4 vC; out vec4 o;
+void main(){ vec2 q = gl_PointCoord*2.0-1.0; float r = dot(q,q); if (r > 1.0 || vC.a < 0.005) discard; o = vec4(vC.rgb*(0.78+0.32*(1.0-r)), vC.a*smoothstep(1.0,0.72,r)); }`;
+
+export const LINE_VERTEX_SHADER = `#version 300 es
+layout(location=${L.position}) in vec3 p; layout(location=${L.colour}) in vec4 c; uniform mat4 ${U.viewProjection}; out vec4 vC;
+void main(){ gl_Position = ${U.viewProjection}*vec4(p,1.0); vC = c; }`;
+
+export const LINE_FRAGMENT_SHADER = `#version 300 es
+precision mediump float; in vec4 vC; out vec4 o; void main(){ if (vC.a < 0.004) discard; o = vC; }`;
