@@ -7,9 +7,13 @@
  *
  * NB: never put a backtick in a comment in here: it ends the template literal.
  */
+
+/** The scene is never shorter than this, px: a page too crowded to give it more (the help open on a phone) scrolls to it instead of squashing it. */
+export const SCENE_MIN_HEIGHT = 240;
+
 export const SCENE_3D_STYLES = `
-  :host { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; position: relative; }
-  .scene { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden; background: var(--bg-primary); user-select: none; }
+  :host { display: flex; flex-direction: column; flex: 1 1 0; min-height: ${SCENE_MIN_HEIGHT}px; position: relative; }
+  .scene { position: relative; flex: 1 1 0; min-height: ${SCENE_MIN_HEIGHT}px; overflow: hidden; background: var(--bg-primary); user-select: none; }
   .scene:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .picture { position: absolute; inset: 0; pointer-events: none; }
   .card:focus-visible { outline: none; }

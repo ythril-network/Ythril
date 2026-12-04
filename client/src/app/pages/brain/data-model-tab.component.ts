@@ -9,11 +9,12 @@
  * ## What it prevents
  *
  * A page that scrolls under a scene sized for a window it is not in: the tab takes the height from its top to the window's bottom, less what the
- * page puts below it, on open and on every resize, and then has the scene frame its boxes in the size it got.
+ * page puts below it, on open, a frame after it, on every resize and whenever its layout moves it (the page's chrome settles after the tab is
+ * drawn, with no window resize), and then has the scene frame its boxes in the size it got.
  *
  * A slow answer for the space the reader just left landing under the space they switched to: each read is cancelled when the space changes.
  */
-import { ChangeDetectionStrategy, Component, ElementRef, HostListener, computed, effect, inject, input, output, signal, viewChild, type AfterViewInit } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, HostListener, computed, effect, inject, input, output, signal, viewChild, type AfterViewInit, type OnDestroy } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { BrainApi } from '../../core/brain-api.service';
 import { httpErrorReason } from '../../core/http-error';
@@ -22,6 +23,8 @@ import { ErrorStateComponent } from '../../shared/error-state.component';
 import { HelpToggleComponent } from '../../shared/help-toggle.component';
 import { sceneModelOf } from './data-model/er-scene-model';
 import { Scene3dComponent } from './data-model/scene-3d.component';
+import { watchPlace } from './data-model/layout-watch';
+import { oncePerFrame } from './data-model/per-frame';
 import { cloudOf } from './data-model/scene-geometry';
 
 /** The tab is never shorter than this, px: on a window too small for it the page scrolls rather than squashing the scene to nothing. */
@@ -72,7 +75,7 @@ const MIN_TAB_HEIGHT = 320;
     }
   `,
 })
-export class DataModelTabComponent implements AfterViewInit {
+export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   readonly spaceId = input.required<string>();
   /** Whether the token holds the schema right on the space: each type's box then carries the pencil. */
   readonly canEditSchema = input(false);
@@ -104,8 +107,25 @@ export class DataModelTabComponent implements AfterViewInit {
     });
   }
 
-  /** The scene measured itself before the tab had its height (a child's view is ready first): once more, now. */
-  ngAfterViewInit(): void { this.setHeight(); this.scene()?.measure(); }
+  /** The tab measures at the next frame, however many times it is asked before then (the observers and the window ask). */
+  private readonly fitFrame = oncePerFrame(() => this.fit());
+  private unwatch: (() => void) | null = null;
+
+  /**
+   * The scene measured itself before the tab had its height (a child's view is ready first): once more, now. And once more at the next frame, and
+   * whenever the layout moves the tab (the page's chrome settles after the tab is drawn, with no window resize).
+   */
+  ngAfterViewInit(): void {
+    this.setHeight();
+    this.scene()?.measure();
+    this.unwatch = watchPlace(this.host.nativeElement, () => this.fitFrame.ask());
+    this.fitFrame.ask();
+  }
+
+  ngOnDestroy(): void {
+    this.unwatch?.();
+    this.fitFrame.cancel();
+  }
 
   protected retry(): void { this.attempt.update((n) => n + 1); }
 
@@ -113,11 +133,19 @@ export class DataModelTabComponent implements AfterViewInit {
   @HostListener('window:resize')
   fit(): void { this.setHeight(); this.scene()?.measureSoon(); }
 
-  /** Take the height from the tab's top to the window's bottom, less what the page puts below the tab. */
+  /** Take the height from the tab's top (as the page stands unscrolled) to the window's bottom, less what the page puts below the tab. */
   private setHeight(): void {
-    const el = this.host.nativeElement, top = el.getBoundingClientRect().top + window.scrollY;
-    el.style.height = `${Math.max(MIN_TAB_HEIGHT, Math.floor(window.innerHeight - top - spaceBelow(el)))}px`;
+    const el = this.host.nativeElement, top = el.getBoundingClientRect().top + scrolledAbove(el);
+    const height = `${Math.max(MIN_TAB_HEIGHT, Math.floor(window.innerHeight - top - spaceBelow(el)))}px`;
+    if (el.style.height !== height) el.style.height = height;
   }
+}
+
+/** How far the page is scrolled above an element, the window's and every scrolling ancestor's: a scrolled page moves the top, not the room. */
+function scrolledAbove(el: HTMLElement): number {
+  let sum = window.scrollY;
+  for (let p = el.parentElement; p; p = p.parentElement) sum += p.scrollTop;
+  return sum;
 }
 
 /**
