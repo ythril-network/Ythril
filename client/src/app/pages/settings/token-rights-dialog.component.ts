@@ -13,6 +13,15 @@ import { refusalText } from '../../core/refusal-text';
 import { TokenViewCopyComponent } from './token-view-copy.component';
 import { holdUnsavedEdits } from '../../core/unsaved-edits';
 
+/** The length of the date part (`YYYY-MM-DD`) that opens an ISO instant. */
+const ISO_DATE_LENGTH = 'YYYY-MM-DD'.length;
+
+/** The UTC calendar date (`YYYY-MM-DD`) of an ISO instant: the value a date input shows for the expiry the create form sent. */
+function utcDateOf(iso: string): string {
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? '' : new Date(ms).toISOString().slice(0, ISO_DATE_LENGTH);
+}
+
 /**
  * Edit an existing token's rights.
  *
@@ -97,6 +106,21 @@ import { holdUnsavedEdits } from '../../core/unsaved-edits';
           <input id="tokenRateLimit" type="number" class="styled-input" [(ngModel)]="draftRateLimit" name="rateLimit"
                  min="1" step="1" [placeholder]="'tokens.create.rateLimitInherit' | transloco" />
           <div class="hint">{{ 'tokens.create.rateLimitHint' | transloco }}</div>
+        </div>
+
+        <!-- The expiry, editable here as well as while minting (Q-122): extending or ending a token's life used to mean
+             revoking it and minting another, rotating a secret every client holds. The same date input as the create form,
+             plus "never", which sends null. A date in the past ends the token: it stops authenticating at once. -->
+        <div class="field" style="margin-bottom:14px;">
+          <label for="tokenExpiry">{{ 'tokens.edit.expires' | transloco }}</label>
+          <input id="tokenExpiry" type="date" class="styled-input" [(ngModel)]="draftExpiry" name="expiry"
+                 [disabled]="draftNever" />
+          <label style="display:flex;align-items:center;gap:8px;margin-top:6px;">
+            <input id="tokenExpiryNever" type="checkbox" [checked]="draftNever"
+                   (change)="setNever($any($event.target).checked)" />
+            <span>{{ 'tokens.edit.expiresNever' | transloco }}</span>
+          </label>
+          <div class="hint">{{ 'tokens.edit.expiresHint' | transloco }}</div>
         </div>
 
         <label style="display:block;margin-bottom:6px;">{{ 'tokens.create.permission' | transloco }}</label>
@@ -199,6 +223,32 @@ export class TokenRightsDialogComponent {
    */
   draftRateLimit: number | null = null;
   /**
+   * The expiry as the date input holds it (`YYYY-MM-DD`, the UTC date of the stored instant), and whether "never" is ticked.
+   *
+   * The UTC date because the create form sends `new Date('YYYY-MM-DD').toISOString()`, UTC midnight of the date picked, so a token
+   * minted for a date opens on that date in every time zone. {@link save} sends the expiry only when the date or "never" changed,
+   * so a stored time of day is not rewritten to midnight by a save made for another reason.
+   */
+  draftExpiry = '';
+  draftNever = true;
+
+  setNever(on: boolean): void {
+    this.draftNever = on;
+  }
+
+  /** The expiry the draft would store: `null` for never or an empty date, else the ISO instant create would send for the date. */
+  private expiryNow(): string | null {
+    return this.draftNever || !this.draftExpiry ? null : new Date(this.draftExpiry).toISOString();
+  }
+
+  /** Whether the draft's expiry differs from the stored one, read at the date's resolution the input has. */
+  private expiryChanged(): boolean {
+    const was = this.token().expiresAt ?? null;
+    const now = this.expiryNow();
+    if (now === null || was === null) return now !== was;
+    return this.draftExpiry !== utcDateOf(was);
+  }
+  /**
    * The two instance-level flags, which had no control at all until now.
    *
    * They are part of the matrix the server already stores and PATCH already accepts — `migrateToken` sets
@@ -249,7 +299,7 @@ export class TokenRightsDialogComponent {
   }
 
   private draftText(): string {
-    return JSON.stringify([this.draftName.trim(), this.draftRateLimit, this.draftMfa, this.totpCode, this.draft()]);
+    return JSON.stringify([this.draftName.trim(), this.draftRateLimit, this.draftMfa, this.totpCode, this.expiryNow(), this.draft()]);
   }
 
   ngOnInit(): void {
@@ -258,6 +308,9 @@ export class TokenRightsDialogComponent {
     this.draftName = this.token().name;
     this.draftRateLimit = this.token().rateLimitPerMinute ?? null;
     this.draftMfa = this.token().mfa ?? 'inherit';
+    const expires = this.token().expiresAt ?? null;
+    this.draftNever = expires === null;
+    this.draftExpiry = expires === null ? '' : utcDateOf(expires);
     this.opened = this.draftText();
   }
 
@@ -281,6 +334,8 @@ export class TokenRightsDialogComponent {
       ...(renamed ? { name: trimmed } : {}),
       ...(mfaChanged ? { mfa: this.draftMfa } : {}),
       ...(rateNow !== rateWas ? { rateLimitPerMinute: rateNow } : {}),
+      // The expiry likewise: an ISO instant for a picked date, `null` for "never", absent when untouched.
+      ...(this.expiryChanged() ? { expiresAt: this.expiryNow() } : {}),
     }, this.totpCode.trim() || undefined).subscribe({
       next: ({ token }) => { this.saving.set(false); this.opened = this.draftText(); this.saved.emit(token); },
       error: (err) => {
