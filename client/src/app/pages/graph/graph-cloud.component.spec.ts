@@ -501,7 +501,7 @@ function gate(): { open: () => void; opened: Promise<void> } {
   return { open, opened };
 }
 const overlay = (p: Page): Element | null => el(p).querySelector('.loading-overlay');
-const notice = (p: Page): string => el(p).querySelector('.cloud-state')?.textContent ?? '';
+const notice = (p: Page): string => Array.from(el(p).querySelectorAll('.cloud-state, .cloud-note')).map((n) => n.textContent ?? '').join(' ');
 const key = (p: Page, k: string): void => { canvas(p).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); };
 const pointer = (p: Page, type: string, id: number, x: number, y: number, button = 0): void => {
   const ev = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, button });
