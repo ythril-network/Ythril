@@ -400,8 +400,10 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private refocus(): void {
     const sel = this.selection(), was = this.focus();
     if (!sel || !was) return;
-    const c = this.cam();
-    this.bringForward(sel, sameAngle(c.turn, was.camera.turn) && sameAngle(c.tilt, was.camera.tilt));
+    const c = this.cam(), m = this.camMove;
+    const faces = (at: Camera): boolean => sameAngle(at.turn, was.camera.turn) && sameAngle(at.tilt, was.camera.tilt);
+    // a camera still on its way to the old plane's camera faces the plane as good as arrived: its move is retargeted to the new plane's camera
+    this.bringForward(sel, faces(c) || (!!m && !m.thenOpen && faces(m.to)));
   }
 
   protected isCore(id: string): boolean { return this.focus()?.core.has(id) ?? false; }
