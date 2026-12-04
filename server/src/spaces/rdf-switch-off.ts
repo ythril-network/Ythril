@@ -11,7 +11,7 @@
  *
  * Two questions, two reads, so neither pays for the other's answer:
  * - a network's layer, and the answer that shows a refused switch, ask only whether ANY fixed edge exists ({@link fixedEdgesStored}): one
- *   covered probe of the `{label, pos, _id}` index, no document read, which a recompute may ask every cycle;
+ *   seek of the `{label, pos, _id}` index that stops at the first, which a recompute may ask every cycle;
  * - a write that switches RDF off names the count per label ({@link storedFixedEdges}), once, bounded by the store.
  */
 import { rdfSwitchOffRefusal, RDF_FIXED_LABELS } from '@ythril-network/schema/internal';
@@ -29,20 +29,21 @@ const SWITCH_OFF_REFUSED_STATUS = 422 as const;
 const FIXED_EDGE_READ_BOUND_MS = 10_000;
 
 /**
- * The existence probe: any edge under a fixed label. `label` leads the `{label, pos, _id}` index of the edges, and `_id` is in it, so the probe
- * is covered and reads no document (asserted from its query plan). A fork row is not asked apart: it exists beside a chosen row of its label.
+ * The existence probe: any chosen edge under a fixed label (a fork row is not a second relationship, `CHOSEN_VERSION_ROWS`). `label` leads the
+ * `{label, pos, _id}` index of the edges, so the probe seeks it, never scans, and reads a document only to look past a fork row: at most one in
+ * the usual case (asserted from its query plan).
  */
 export const FIXED_EDGE_PROBE = Object.freeze({
-  filter: Object.freeze({ label: Object.freeze({ $in: Object.freeze([...RDF_FIXED_LABELS]) }) }),
+  labels: Object.freeze([...RDF_FIXED_LABELS]),
   projection: Object.freeze({ _id: 1 as const }),
   maxTimeMS: FIXED_EDGE_READ_BOUND_MS,
 });
 
 /** Whether the space stores a `sameAs` or `differentFrom` edge, as the store answers now. */
 export async function fixedEdgesStored(spaceId: string): Promise<boolean> {
-  const { filter, projection, maxTimeMS } = FIXED_EDGE_PROBE;
+  const { labels, projection, maxTimeMS } = FIXED_EDGE_PROBE;
   const hit = await col<EdgeDoc>(spaceCollection(spaceId, 'edges'))
-    .find(asFilter<EdgeDoc>({ ...filter, label: { $in: [...filter.label.$in] } } as never), { projection: { ...projection }, maxTimeMS }).limit(1).toArray();
+    .find(asFilter<EdgeDoc>({ label: { $in: [...labels] }, ...CHOSEN_VERSION_ROWS } as never), { projection: { ...projection }, maxTimeMS }).limit(1).toArray();
   return hit.length > 0;
 }
 
