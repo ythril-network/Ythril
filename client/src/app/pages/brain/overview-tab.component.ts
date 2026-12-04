@@ -36,7 +36,6 @@ import type { ReindexRunState } from '../../core/embed-ops.types';
 import { retentionSummaryOf, retentionTypesOf } from './overview-retention';
 
 import { CollectionTab } from './brain-tabs';
-import { ErModelPanelComponent } from './er-model-panel.component';
 import { ReindexNotesComponent } from './reindex-notes.component';
 import { PluralText } from '../../core/plural-text.service';
 
@@ -44,7 +43,7 @@ import { PluralText } from '../../core/plural-text.service';
   selector: 'app-overview-tab',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RdfConflictLineComponent, RdfExportPanelComponent, ErModelPanelComponent, ReindexNotesComponent, TranslocoPipe, PhIconComponent, StatusPillComponent, SkeletonLinesComponent, RouterLink, InstantComponent, InstantPipe],
+  imports: [RdfConflictLineComponent, RdfExportPanelComponent, ReindexNotesComponent, TranslocoPipe, PhIconComponent, StatusPillComponent, SkeletonLinesComponent, RouterLink, InstantComponent, InstantPipe],
   styles: [`
     :host { display: block; }
 
@@ -57,7 +56,6 @@ import { PluralText } from '../../core/plural-text.service';
 
     /* The summary spans the full row — it is the heaviest card (six tiles + the storage bar) and
        reads as the page's headline rather than one tile among equals. */
-    .panel.span-all { grid-column: 1 / -1; }
 
     /* A card is a column: header, then a body that FILLS the stretched height. Without the filling
        body a short card's content floats against a tall border box. */
@@ -77,14 +75,9 @@ import { PluralText } from '../../core/plural-text.service';
       display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
     .panel-b { padding: 14px 16px; flex: 1; }
 
-    /* Default tile grid: the embedding-queue card's three counters, in a normal-width card. NOTE the
-       breakpoints below are VIEWPORT-based, so they must not be allowed to reach this card — six
-       columns inside a one-third-width card squeezes the labels to nothing. Hence the .span-all scope. */
+    /* Tile grid: three counters in a normal-width card. No card spans the full width any more (the data model,
+       the last one, is a Brain tab of its own), so the viewport breakpoints the full-width card had are gone. */
     .stat-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-    /* The summary's six tiles (five collections + total) across the full-width card. */
-    .span-all .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    @media (min-width: 560px)  { .span-all .stat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-    @media (min-width: 1000px) { .span-all .stat-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
     .stat { background: var(--bg-elevated); border: 1px solid var(--border-muted); border-radius: 8px; padding: 11px 12px; }
     .stat .v { font-size: 22px; font-weight: 700; font-family: var(--font-mono, monospace); font-variant-numeric: tabular-nums; line-height: 1.1; }
     .stat .l { display: flex; align-items: center; gap: 5px; margin-top: 4px; font-size: 11.5px; color: var(--text-secondary); }
@@ -192,31 +185,9 @@ import { PluralText } from '../../core/plural-text.service';
   `],
   template: `
     <div class="grid">
-      <!-- ── Data model (full width: a diagram in a third-width card is unreadable) ──── -->
-      <section class="panel span-all">
-        <header class="panel-h">
-          <!-- NO BACKTICKS in a template comment: one ends the inline template string and the error points
-               at @Component, not here.
-               This is "stack", not "graph". The panel is the space's SCHEMA — record TYPES and their fields,
-               with the relationships between them. "graph" is the node-graph VIEW and now labels that tab;
-               two things wearing one icon made this read as a small copy of the Graph tab. Not "database"
-               either: the Indexing panel below already owns that, and swapping one collision for another is
-               not a fix. -->
-          <span class="ic"><ph-icon name="stack" [size]="16"/></span>
-          <div>
-            <h3>{{ 'brain.overview.er.title' | transloco }}</h3>
-            <p class="hint">{{ 'brain.overview.er.hint' | transloco }}</p>
-          </div>
-        </header>
-        <app-er-model-panel [spaceId]="space().id" [canEdit]="canEditSchema()"
-                            (editType)="editSchemaType.emit($event)" />
-      </section>
-
-      <!-- The record-count strip that used to sit here is gone (owner, 2026-08-08): the ER diagram above
-           shows the same counts per type AND how the types relate, so a flat row of the same numbers was
-           the diagram's data with the structure removed. Its per-type tab links live on the diagram now.
-           The STORAGE bar was not duplicated by the diagram, so it moved into Usage below rather than
-           being deleted with the strip around it — disk consumed is usage. -->
+      <!-- The data model that stood here, full width, is a Brain tab of its own (D-96): its diagram, counts per
+           type and per-type tab links live there. The record-count strip that stood beside it went earlier
+           (owner, 2026-08-08), and its STORAGE bar moved into Usage below: disk consumed is usage. -->
 
       <!-- ── Usage: storage, and whether anyone gets anything OUT of this space ── -->
       <!-- The SECTION is unconditional; only the ACTIVITY block inside it is gated. It used to be the other
@@ -603,7 +574,7 @@ import { PluralText } from '../../core/plural-text.service';
 })
 export class OverviewTabComponent {
   space = input.required<Space>();
-  /** Admin tokens get the schema pen on each type card. */
+  /** Whether the token holds the schema right on the space. */
   canEditSchema = input(false);
   /** Set by the host while the reset request is in flight, so a second press cannot fire a second delete. */
   resettingUsage = input(false);
@@ -611,8 +582,6 @@ export class OverviewTabComponent {
   usageResetResult = input('');
   /** The panel confirms; the host performs the request and reloads. Same split as reindex and retry-failed. */
   resetUsage = output<void>();
-  /** The SHELL owns the schema dialog: this tab reports which type was asked for and nothing more. */
-  editSchemaType = output<string>();
   stats = input<SpaceStats | undefined>(undefined);
   /** True while a reindex request is in flight OR the server says this space's run is going. */
   reindexing = input(false);

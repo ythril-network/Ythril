@@ -585,7 +585,7 @@ describe('OverviewTabComponent — first-load skeletons', () => {
   it('draws lines, not a spinner — the size is the point', () => {
     const { el } = render(PENDING);
     const lines = el.querySelectorAll('app-skeleton-lines .sk-line');
-    expect(lines.length).toBe(4 + 4 + 4 + 3 + 3);      // per-card row counts, incl. the data-model panel
+    expect(lines.length).toBe(4 + 4 + 3 + 3);      // per-card row counts; the data-model panel and its 4 rows moved to the Data model tab
     expect(el.querySelector('.panel[aria-busy="true"] .spinner')).toBeNull();
   });
 

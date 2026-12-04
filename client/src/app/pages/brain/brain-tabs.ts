@@ -40,7 +40,18 @@ export const COLLECTION_TABS = ['facts', 'entities', 'edges', 'chrono', 'files']
 export type CollectionTab = typeof COLLECTION_TABS[number];
 
 /** The views that are not backed by one collection. */
-const NON_COLLECTION_TABS = ['overview', 'query', 'graph', 'review'] as const;
+const NON_COLLECTION_TABS = ['overview', 'query', 'graph', 'data-model', 'review'] as const;
+
+/**
+ * What the strip shows for the whole-space views that carry no count of their own, in the strip's order, read by `brain.component`'s `viewTabs`.
+ * Overview and Review are not here: each carries a count badge of its own in the strip.
+ */
+export const VIEW_TAB_FACES: readonly { key: BrainTab; label: string; icon: string }[] = [
+  { key: 'query', label: 'brain.tab.query', icon: 'magnifying-glass' },
+  { key: 'graph', label: 'brain.tab.graph', icon: 'graph' },
+  // `stack`: the space's schema, record types and their relationships (the icon the Overview's data model panel wore); `graph` is the Graph tab's.
+  { key: 'data-model', label: 'brain.tab.dataModel', icon: 'stack' },
+];
 
 /**
  * Every Brain tab, at runtime.
