@@ -46,7 +46,8 @@ function installLayout(): void {
   undo.push(() => { HTMLElement.prototype.getBoundingClientRect = rect; });
   const tabHeight = (): number => (tabEl ? parseFloat(tabEl.style.height) || 0 : 0);
   // The page: everything above the tab, the tab, and what the page puts below it.
-  stub(document.documentElement, 'scrollHeight', () => TAB_TOP + tabHeight() + BELOW);
+  // As a browser reports it: never less than the window's height, however short the content (a page shorter than the window does not scroll).
+  stub(document.documentElement, 'scrollHeight', () => Math.max(layout.h, TAB_TOP + tabHeight() + BELOW));
   const bar = (): number => document.querySelector<HTMLElement>('.dm-bar') ? 40 : 0;
   stub(HTMLElement.prototype, 'clientWidth', function (this: HTMLElement) { return this.classList?.contains('scene') ? layout.w : 0; } as never);
   stub(HTMLElement.prototype, 'clientHeight', function (this: HTMLElement) { return this.classList?.contains('scene') ? Math.max(0, tabHeight() - bar()) : 0; } as never);
@@ -60,7 +61,11 @@ function mount(): ComponentFixture<DataModelTabComponent> {
   const fixture = TestBed.createComponent(DataModelTabComponent);
   fixture.componentRef.setInput('spaceId', 'y-flows');
   tabEl = fixture.nativeElement as HTMLElement;
-  document.body.appendChild(tabEl);
+  // What the page puts below the tab: its container's bottom padding.
+  const page = document.createElement('main');
+  page.style.paddingBottom = `${BELOW}px`;
+  page.appendChild(tabEl);
+  document.body.appendChild(page);
   fixture.detectChanges();
   fixture.detectChanges();
   fixture.detectChanges();
@@ -86,7 +91,7 @@ function expectFramed(el: HTMLElement, w: number, h: number): void {
 
 describe('the Data model tab fills the window (C2)', () => {
   beforeEach(() => { TestBed.resetTestingModule(); installLayout(); });
-  afterEach(() => { while (undo.length) undo.pop()!(); tabEl?.remove(); tabEl = null; });
+  afterEach(() => { while (undo.length) undo.pop()!(); tabEl?.parentElement?.remove(); tabEl = null; });
 
   for (const [w, h] of [[1280, 900], [1600, 1000], [1100, 700]] as const) {
     it(`at ${w}x${h} the tab reaches the window's bottom with no page scroll, and the scene frames every box`, () => {
