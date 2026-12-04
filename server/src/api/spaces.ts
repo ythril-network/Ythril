@@ -58,6 +58,7 @@ import { writeFile as writeSpaceFile } from '../files/files.js';
 import {
   TypeSchemasZ,
   typeSchemasRefusal,
+  typeSchemasRefusalBody,
   parseTypeSchema, withTypeSchemas,
   DeleteSpaceBody, RenameSpaceBody, ReorderSpacesBody, PutSchemaBody,
 } from '../spaces/body-schemas.js';
@@ -416,7 +417,7 @@ spacesRouter.put('/:id/schema', globalRateLimit, requireSpaceAuthMfaScoped('id')
   const refRefusal = typeSchemasRefusal(parsed.data.typeSchemas as z.infer<typeof TypeSchemasZ>,
     { reserved: reservedEdgeNames(), before: space.meta?.typeSchemas, rdf: { before: rdfIsOn(space.meta), after: rdfIsOn(space.meta) } });
   if (refRefusal) {
-    res.status(422).json({ error: refRefusal.message });
+    res.status(422).json(typeSchemasRefusalBody(refRefusal));
     return;
   }
 
@@ -614,7 +615,7 @@ spacesRouter.put('/:id/meta/typeSchemas/:knowledgeType/:typeName', globalRateLim
   const refRefusal = typeSchemasRefusal({ [knowledgeType]: { [typeName]: parsed.schema } },
     { reserved: reservedEdgeNames(), after: withTheType, before: existingMeta.typeSchemas, rdf: { before: rdfIsOn(existingMeta), after: rdfIsOn(existingMeta) } });
   if (refRefusal) {
-    res.status(422).json({ error: refRefusal.message });
+    res.status(422).json(typeSchemasRefusalBody(refRefusal));
     return;
   }
   const room =await schemaRoomRefusal(existingMeta, { ...existingMeta, typeSchemas: withTheType as SpaceMeta['typeSchemas'] });
@@ -709,7 +710,7 @@ spacesRouter.delete('/:id/meta/typeSchemas/:knowledgeType/:typeName', globalRate
   const leftBehind = withoutType(existingMeta, kt, typeName).typeSchemas;
   const removalRefusal = typeSchemasRefusal({}, { reserved: reservedEdgeNames(), after: leftBehind, before: existingMeta.typeSchemas, rdf: { before: rdfIsOn(existingMeta), after: rdfIsOn(existingMeta) } });
   if (removalRefusal) {
-    res.status(422).json({ error: removalRefusal.message });
+    res.status(422).json(typeSchemasRefusalBody(removalRefusal));
     return;
   }
 

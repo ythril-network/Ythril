@@ -43,6 +43,7 @@ import { isSsrfSafeUrl, ssrfSafeFetch } from '../util/ssrf.js';
 import { z } from 'zod';
 import {
   InlineTypeSchemaZ, LIBRARY_SCHEMA_KEYS, libraryDeletePathProblem, parseInlineDefinition, withTypeSchemas, typeSchemasRefusal,
+  typeSchemasRefusalBody,
   type ParsedLibraryEntry,
 } from '../spaces/body-schemas.js';
 import { reservedEdgeNames } from '../spaces/reserved-edge-names.js';
@@ -519,7 +520,7 @@ schemaLibraryRouter.post('/groups/:group/apply', globalRateLimit, requireAdminMf
   // Q-770: a relation of a group's entry names a type the way the space names it, so a missing parent is refused here, naming the group that supplies it.
   const declared = typeSchemasRefusal(typeSchemas,
     { reserved: reservedEdgeNames(), before: existingMeta.typeSchemas, rdf: { before: rdfIsOn(existingMeta), after: rdfIsOn(existingMeta) } });
-  if (declared) { res.status(SCHEMA_REFUSED_STATUS).json({ error: declared.message }); return; }
+  if (declared) { res.status(SCHEMA_REFUSED_STATUS).json(typeSchemasRefusalBody(declared)); return; }
   // Q-1002 (review of E1, F6): a usual unit that changes through the references is asked what `PUT /schema` asks: the refusal, the price, the count.
   const unitAnswer = await unitCheckOfOwnTypeEdit(res, space, applied, req); if (!unitAnswer) return;
 

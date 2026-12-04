@@ -683,8 +683,8 @@ for (const key of Object.keys(SpaceMetaBody.shape)) {
  * `schemaFingerprint` joined in Q-734 (bundle-265): the fingerprint of the schema the space's records are checked and stamped against,
  * derived from the schema itself, so a caller-set value would name a schema that is not the one in force.
  *
- * `typeHierarchy` joined in Q-771 (bundle-275): each type's ancestors, subtypes and equivalents, closed from the relations the schema
- * states; a caller states the relations, never their closure.
+ * `typeHierarchy` joined in Q-771 (bundle-275): per kind, each related type's direct `parents`, `children` and `equivalents`, read from the
+ * relations the schema states; a caller states the relations, never the hierarchy built from them.
  */
 export const SERVER_OWNED_META_FIELDS = ['version', 'updatedAt', 'previousVersions', 'needsReindex', 'reindexRun', 'actualSchema', 'invalidRules', 'unknownWriteFields', 'rdfBaseConflict', SCHEMA_FINGERPRINT_FIELD, 'typeHierarchy'] as const;
 

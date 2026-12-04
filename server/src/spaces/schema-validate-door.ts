@@ -61,7 +61,7 @@ import { boundedRows } from '../brain/write-validation.js';
 import {
   budgetCeilingZ, budgetFields, budgetMeter, carriagesFor, defaultBudgetChars, resolveBudget, type CeilingRefusal, type ResolvedBudget,
 } from '../brain/result-budget.js';
-import { parseSpaceMeta, readStoredMeta, typeSchemasRefusal, type TypeSchemasZ } from './body-schemas.js';
+import { parseSpaceMeta, readStoredMeta, typeSchemasRefusal, typeSchemasRefusalBody, type TypeSchemasZ } from './body-schemas.js';
 import { rdfIsOn } from '@ythril-network/schema/internal';
 import { violationsOfRecord, resolveMetaRefs, endsNotResolved, type SchemaViolation } from './schema-validation.js';
 import { reservedEdgeNames } from './reserved-edge-names.js';
@@ -297,7 +297,7 @@ export async function beginSchemaValidate(input: {
     const proposal = withSpacesSwitch(space.meta, proposed.meta as SpaceMeta);
     const refRefusal = typeSchemasRefusal(proposal.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined,
       { reserved: reservedEdgeNames(), before: space.meta?.typeSchemas, rdf: { before: rdfIsOn(space.meta), after: rdfIsOn(proposal) } });
-    if (refRefusal) return { status: 422, error: refRefusal.message };
+    if (refRefusal) return { status: 422, error: refRefusal.message, body: typeSchemasRefusalBody(refRefusal) };
     meta = proposal;
     // A check runs the proposed rules on the event loop, a sample off the heavy-call rail and the walk over thousands of records, so
     // either mode may run only rules the caller could save: the price of a rule is paid by the right to write one. After the parse, so

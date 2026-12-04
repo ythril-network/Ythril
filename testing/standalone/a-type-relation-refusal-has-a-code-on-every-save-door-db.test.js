@@ -100,6 +100,15 @@ describe('a refused type relation answers a code and causes on every door', { sk
     assert.equal(typeof answer.body?.error, 'string');
   });
 
+  it('the type DELETE: removing the target a relation names answers the code and the causes', async () => {
+    const { spacesRouter } = await import('../../server/dist/api/spaces.js');
+    const answer = await callRoute(spacesRouter, 'delete', '/:id/meta/typeSchemas/:knowledgeType/:typeName',
+      { params: { id: SPACE, knowledgeType: 'entity', typeName: 'Animal' }, authToken: { ...AUTH, id: 'relation-code-delete' } });
+    assert.equal(answer.code, 422, JSON.stringify(answer.body));
+    assert.equal(answer.body?.code, CODE, JSON.stringify(answer.body));
+    assert.deepEqual(answer.body?.causes?.relations, [{ kind: 'entity', type: 'Cat', field: 'subTypeOf', reason: 'missing', other: 'Animal' }]);
+  });
+
   it('a refusal that is not a type relation carries no such code (an own definition of a fixed label)', async () => {
     const answer = await inst.doors['space-patch'](SPACE, { typeSchemas: { edge: { sameAs: { symmetric: false } } } });
     assert.equal(answer.refused, true, answer.text);
