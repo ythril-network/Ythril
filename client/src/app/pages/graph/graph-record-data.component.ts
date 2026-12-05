@@ -39,8 +39,8 @@ export function isLongProse(text: string): boolean {
     .data-more { margin-top: 4px; padding: 2px 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }
     .data-more:hover { text-decoration: underline; }
     .data-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    .data-tags { display: flex; flex-wrap: wrap; gap: 6px; }
-    .data-tag { padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-surface); color: var(--text-primary); font-size: 11.5px; }
+    .data-tags { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+    .data-tag { max-width: 100%; overflow-wrap: anywhere; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-surface); color: var(--text-primary); font-size: 11.5px; }
   `],
   template: `
     <div class="data-dates">

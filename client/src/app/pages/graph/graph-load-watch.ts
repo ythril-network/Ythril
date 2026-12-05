@@ -35,6 +35,11 @@ export interface Translator {
   translate(key: string, params?: Record<string, unknown>): string;
 }
 
+/** The one sentence a load that ran past `WAIT_GIVE_UP_MS` says: the cloud's read and the record panel's read word it alike. */
+export function gaveUpText(translator: Translator): string {
+  return translator.translate('graph.waiting.gaveUp', { seconds: WAIT_GIVE_UP_MS / 1000 });
+}
+
 export class GraphLoadWatch {
   /** True from `begin()` to `end()` — what puts the spinner on the canvas. */
   readonly loading = signal(false);
@@ -73,6 +78,6 @@ export class GraphLoadWatch {
 
   /** The error text for a load that ran past `WAIT_GIVE_UP_MS`. */
   gaveUpMessage(): string {
-    return this.translator.translate('graph.waiting.gaveUp', { seconds: WAIT_GIVE_UP_MS / 1000 });
+    return gaveUpText(this.translator);
   }
 }
