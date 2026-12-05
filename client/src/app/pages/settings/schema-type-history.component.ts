@@ -14,6 +14,7 @@ import { ModalDirective } from '../../shared/modal.directive';
 import { PhIconComponent } from '../../shared/ph-icon.component';
 import { HelpToggleComponent } from '../../shared/help-toggle.component';
 import { rovingIndex } from '../../shared/roving-focus';
+import { prefersReducedMotion } from '../../core/prefers-reduced-motion';
 import { DIALOG_STYLES } from './dialog.styles';
 
 /** Where a definition's records open: the type's Brain tab, filtered by `definition` (`older` or `sameAs:<rep>`, r4 §5.4). */
@@ -294,8 +295,7 @@ export class SchemaTypeHistoryComponent implements OnInit {
     this.choose(to);
     const option = this.host.nativeElement.querySelectorAll<HTMLElement>('[role="option"]')[to];
     option?.focus();
-    const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    option?.scrollIntoView?.({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+    option?.scrollIntoView?.({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
   }
 
   protected close(): void {

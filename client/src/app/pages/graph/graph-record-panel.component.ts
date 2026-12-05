@@ -1,18 +1,22 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { AfterViewInit, ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
-import { catchError, map, of } from 'rxjs';
+import { TimeoutError, catchError, map, of, timeout } from 'rxjs';
 import type { Entity } from '../../core/api.types';
 import { AuthApi } from '../../core/auth-api.service';
 import { BrainApi } from '../../core/brain-api.service';
 import { LatestWins } from '../../core/latest-wins';
 import { loadFailureText } from '../../core/load-failure-text';
 import { PluralText } from '../../core/plural-text.service';
+import { prefersReducedMotion } from '../../core/prefers-reduced-motion';
 import { canWriteAnywhere } from '../../core/token-capability';
+import { WAIT_GIVE_UP_MS } from '../../core/wait-give-up';
 import type { GraphCloud } from '../../core/graph-cloud/cloud';
 import { EntryPopupComponent } from '../../shared/entry-popup.component';
 import { ErrorStateComponent } from '../../shared/error-state.component';
 import { PhIconComponent } from '../../shared/ph-icon.component';
 import { GraphRecordDataComponent } from './graph-record-data.component';
+import { gaveUpText } from './graph-load-watch';
 
 /** What the cloud knows of a picked record, enough for the panel's header before the record is read. */
 export interface PanelRecord {
@@ -24,7 +28,17 @@ export interface PanelRecord {
   readonly space: string;
 }
 
-/** Record `i` of `cloud` as the panel's header shows it: its relations are the edges at it (its degree), its space the member holding it. */
+/** A record as an edit through the panel's editor saved it: what the cloud takes for that record's name and type. */
+export interface SavedRecord {
+  readonly id: string;
+  readonly name: string;
+  readonly type: string;
+}
+
+/**
+ * Record `i` of `cloud` as the panel's header shows it: its relations are the edges at it in the graph (its degree, which leaves out an edge to
+ * itself and an edge the server left out), its space the member holding it.
+ */
 export function panelRecordOf(cloud: GraphCloud, i: number): PanelRecord {
   return {
     id: cloud.ids[i] ?? '', name: cloud.names[i] ?? '', type: cloud.types[cloud.type[i] ?? -1] ?? '',
@@ -53,6 +67,12 @@ let panels = 0;
  *   flight, and its answer never arrives.
  * - A record deleted since the cloud loaded read as a failure or a blank tab: it is read by id through the filter door, which answers an empty
  *   list for a gone record, and that is a state message; only a refused or failed read is an error with Retry.
+ * - A read that never answers showing "Reading the record" for good: it gives up after `WAIT_GIVE_UP_MS`, as the cloud's read does, into the
+ *   failed state with Retry.
+ * - A header, a Copy name and a cloud that keep the name a record had before an edit: the header takes the name and type the read answers, and
+ *   a read that follows a save (`saved` or `savedWithWarnings` of the editor) tells the cloud (`saved`), which renames and retypes that record.
+ * - An editor that opens read-only for a moment: the permission to edit is read once when the panel is made, not when the editor opens.
+ * - A pick that lands focus on the page: the panel scrolls itself into view on a narrow screen, where it sits below the stage.
  */
 @Component({
   selector: 'app-graph-record-panel',
@@ -63,8 +83,9 @@ let panels = 0;
     :host { display: flex; flex-direction: column; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface); }
     .rec-head { position: sticky; top: 0; z-index: 1; padding: 12px 14px; border-bottom: 1px solid var(--border); background: var(--bg-surface); }
     .rec-top { display: flex; align-items: center; gap: 8px; }
-    .rec-relations { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-    .rec-close { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 1px solid transparent;
+    .rec-type { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+    .rec-relations { flex-shrink: 0; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .rec-close { flex-shrink: 0; margin-left: auto; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 1px solid transparent;
       border-radius: var(--radius-md); background: none; color: var(--text-muted); cursor: pointer; }
     .rec-close:hover { border-color: var(--border); color: var(--text-primary); }
     .rec-name { margin: 10px 0 0; font: 600 15px/1.35 var(--font-mono, ui-monospace, Consolas, monospace); color: var(--text-primary); overflow-wrap: anywhere; }
@@ -81,17 +102,18 @@ let panels = 0;
     .rec-state { margin: 0; padding: 16px 14px; color: var(--text-muted); font-size: 13px; }
   `],
   template: `
-    <section class="rec" [attr.aria-label]="'graph.record.label' | transloco: { name: record().name }">
+    <section class="rec" [attr.aria-label]="'graph.record.label' | transloco: { name: head().name }">
       <header class="rec-head">
         <div class="rec-top">
-          <span class="badge rec-type">{{ record().type }}</span>
+          <span class="badge rec-type">{{ head().type }}</span>
           <span class="rec-relations">{{ relationsText() }}</span>
           <button type="button" class="rec-close" [attr.aria-label]="'graph.record.close' | transloco" (click)="closed.emit()"><ph-icon name="x" [size]="16" /></button>
         </div>
-        <h2 class="rec-name">{{ record().name }}</h2>
+        <h2 class="rec-name">{{ head().name }}</h2>
         <div class="rec-acts">
           <button type="button" class="rec-open" [disabled]="read().kind !== 'shown'" (click)="open()">{{ 'graph.record.openInBrain' | transloco }}</button>
           <button type="button" class="rec-copy" (click)="copyName()">{{ copyLabel() | transloco }}</button>
+          <span class="sr-only" aria-live="polite">{{ copied() === 'idle' ? '' : (copyLabel() | transloco) }}</span>
         </div>
       </header>
       <div class="rec-tabs" role="tablist" [attr.aria-label]="'graph.record.tabs' | transloco">
@@ -108,19 +130,26 @@ let panels = 0;
     </section>
     @if (editing(); as e) {
       <app-entry-popup [record]="e" recordType="entity" [spaceId]="record().space" [canEdit]="canEdit()"
-        (closed)="editing.set(null)" (saved)="afterSave()" (savedWithWarnings)="load(record())" />
+        (closed)="editing.set(null)" (saved)="afterSave()" (savedWithWarnings)="afterWarnings()" />
     }
   `,
 })
-export class GraphRecordPanelComponent {
+export class GraphRecordPanelComponent implements AfterViewInit {
   private readonly brain = inject(BrainApi);
   private readonly auth = inject(AuthApi);
   private readonly transloco = inject(TranslocoService);
   private readonly plural = inject(PluralText);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly slot = new LatestWins(inject(DestroyRef));
+  /** The record the panel is showing, by space and id: a change of the record's name or type alone is not a new record, and reads nothing. */
+  private shownKey = '';
+  /** The read in flight (or the next one) follows a save: its answer is what the cloud is told. */
+  private followsSave = false;
 
   readonly record = input.required<PanelRecord>();
   readonly closed = output<void>();
+  /** The record as an edit through the editor saved it, once its read after the save answered. */
+  readonly saved = output<SavedRecord>();
 
   protected readonly tabId = `graph-record-tab-data-${++panels}`;
   protected readonly bodyId = `graph-record-body-data-${panels}`;
@@ -128,7 +157,10 @@ export class GraphRecordPanelComponent {
   protected readonly copied = signal<'idle' | 'copied' | 'failed'>('idle');
   protected readonly editing = signal<Record<string, unknown> | null>(null);
   protected readonly canEdit = signal(false);
+  /** The name and type the record's read last answered: they outrank the cloud's, which was read when the cloud loaded. */
+  private readonly named = signal<{ name: string; type: string } | null>(null);
 
+  protected readonly head = computed(() => this.named() ?? this.record());
   protected readonly relationsText = computed(() => this.plural.text('graph.record.relations', this.record().relations));
   protected readonly shown = computed(() => { const r = this.read(); return r.kind === 'shown' ? r.entity : null; });
   protected readonly failedReason = computed(() => { const r = this.read(); return r.kind === 'failed' ? r.reason : ''; });
@@ -137,30 +169,60 @@ export class GraphRecordPanelComponent {
   constructor() {
     effect(() => {
       const r = this.record();
-      untracked(() => { this.copied.set('idle'); this.editing.set(null); this.load(r); });
+      untracked(() => {
+        const key = `${r.space}\u0000${r.id}`;
+        if (key === this.shownKey) return;
+        this.shownKey = key;
+        this.named.set(null);
+        this.followsSave = false;
+        this.copied.set('idle');
+        this.editing.set(null);
+        this.load(r);
+      });
+    });
+    // Only greys the editor out: every write it enables is checked again by the server per space and area. Read once, so the editor never opens read-only first.
+    this.auth.getMe().pipe(catchError(() => of(null)), takeUntilDestroyed()).subscribe((me) => this.canEdit.set(canWriteAnywhere(me?.rights ?? null)));
+  }
+
+  /** On a narrow screen the panel sits below the stage: a pick brings it into view. */
+  ngAfterViewInit(): void {
+    this.host.nativeElement.scrollIntoView?.({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+  }
+
+  /** Read `r` by id from the space that holds it; a pick that comes before the answer cancels it, and one that never comes is given up on. */
+  protected load(r: PanelRecord): void {
+    this.read.set({ kind: 'loading' });
+    const one = this.brain.getEntitiesByIds(r.space, [r.id]).pipe(
+      map((a) => a.entities.find((e) => e._id === r.id) ?? null),
+      timeout(WAIT_GIVE_UP_MS),
+    );
+    this.slot.run(one, {
+      next: (e) => this.answered(r, e),
+      error: (err) => this.read.set({ kind: 'failed', reason: err instanceof TimeoutError ? gaveUpText(this.transloco) : loadFailureText(this.transloco, err) }),
     });
   }
 
-  /** Read `r` by id from the space that holds it; a pick that comes before the answer cancels it. */
-  protected load(r: PanelRecord): void {
-    this.read.set({ kind: 'loading' });
-    const one = this.brain.getEntitiesByIds(r.space, [r.id]).pipe(map((a) => a.entities.find((e) => e._id === r.id) ?? null));
-    this.slot.run(one, {
-      next: (e) => this.read.set(e ? { kind: 'shown', entity: e } : { kind: 'gone' }),
-      error: (err) => this.read.set({ kind: 'failed', reason: loadFailureText(this.transloco, err) }),
-    });
+  private answered(r: PanelRecord, e: Entity | null): void {
+    this.read.set(e ? { kind: 'shown', entity: e } : { kind: 'gone' });
+    if (!e) return;
+    const type = e.type ?? '';
+    this.named.set({ name: e.name, type });
+    if (this.followsSave) { this.followsSave = false; this.saved.emit({ id: r.id, name: e.name, type }); }
   }
 
   protected open(): void {
     const e = this.shown();
-    if (!e) return;
-    this.editing.set(e as unknown as Record<string, unknown>);
-    // Only greys the editor out: every write it enables is checked again by the server per space and area.
-    this.auth.getMe().pipe(catchError(() => of(null))).subscribe((me) => this.canEdit.set(canWriteAnywhere(me?.rights ?? null)));
+    if (e) this.editing.set(e as unknown as Record<string, unknown>);
   }
 
   protected afterSave(): void {
     this.editing.set(null);
+    this.afterWarnings();
+  }
+
+  /** The record is saved (the editor stays open for what it warns of): read it again, and tell the cloud what it now is. */
+  protected afterWarnings(): void {
+    this.followsSave = true;
     this.load(this.record());
   }
 
@@ -168,7 +230,7 @@ export class GraphRecordPanelComponent {
   protected async copyName(): Promise<void> {
     try {
       if (!navigator.clipboard) throw new Error('no clipboard');
-      await navigator.clipboard.writeText(this.record().name);
+      await navigator.clipboard.writeText(this.head().name);
       this.copied.set('copied');
     } catch {
       this.copied.set('failed');
