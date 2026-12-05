@@ -8,8 +8,18 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_CAMERA, FIT_MARGIN, MAX_DISTANCE, MIN_DISTANCE, FLY_MS, boundingSphere, eyeOf, fitCamera, flyTo, orbit, pan, viewProjection, zoom, type OrbitCamera, type Vec3,
+  DEFAULT_CAMERA, FIT_MARGIN, MAX_DISTANCE, MIN_DISTANCE, FLY_MS, boundingSphere, ease, eyeOf, fitCamera, flyTo, orbit, pan, viewProjection, zoom, type OrbitCamera, type Vec3,
 } from './camera';
+
+describe('the easing the camera flies and the tab pulls with', () => {
+  it('starts at 0, ends at 1, is 0.5 at the middle, and never goes back', () => {
+    const MIDDLE = 0.5, STEPS = 20;
+    expect(ease(0)).toBe(0);
+    expect(ease(1)).toBe(1);
+    expect(ease(MIDDLE)).toBeCloseTo(MIDDLE, 10);
+    for (let k = 1; k <= STEPS; k++) expect(ease(k / STEPS)).toBeGreaterThanOrEqual(ease((k - 1) / STEPS));
+  });
+});
 
 const WIDE = { width: 1280, height: 720 };
 const TALL = { width: 390, height: 780 };

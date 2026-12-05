@@ -34,6 +34,14 @@ import { BrainComponent } from '../brain/brain.component';
 import { GraphComponent } from './graph.component';
 import { WAIT_EXPLAIN_MS } from './graph-load-watch';
 import { GraphCloudComponent } from './graph-cloud.component';
+import { By } from '@angular/platform-browser';
+import { PULL_MEMBER_CAP } from '../../core/graph-cloud/neighbourhood';
+import { declared } from './declared-style.fixture';
+import { GraphRecordPanelComponent } from './graph-record-panel.component';
+
+/** The refusals and faults the cloud read can answer with, and the keys pressed to move the camera away from its first fit. */
+const NOT_FOUND = 404, SERVER_FAULT = 500, KEY_TURNS = 5;
+const HOSTILE = '<img src=x onerror=window.__hostile=1>';
 
 const W = 800, H = 600;
 /** Row B3: a record outside the picked neighbourhood is drawn at this alpha. */
@@ -66,6 +74,7 @@ const EN = {
   'graph.cloud.records.one': '{{count}} record', 'graph.cloud.records.other': '{{count}} records',
   'graph.stats.edges.one': '{{count}} edge', 'graph.stats.edges.other': '{{count}} edges',
   'graph.record.relations.one': '{{count}} relation', 'graph.record.relations.other': '{{count}} relations',
+  'graph.cloud.depthButton': 'Depth {{depth}}',
 };
 
 /** The frame queue that stands in for requestAnimationFrame. */
@@ -727,5 +736,206 @@ describe('framing and the way back (Q-1075, mockup C)', () => {
     click(page, hx, hy);
     page.frames.run(2);
     isAccent(0);
+  });
+});
+
+/** A hub joined to `leaves` records, laid out on a line `SPREAD` apart: the shape a Pull forward on a hub meets. */
+const SPREAD = 10;
+function star(leaves: number): GraphCloudAnswer {
+  const ids = ['hub', ...Array.from({ length: leaves }, (_, k) => `leaf${k}`)];
+  const spokes = ids.slice(1);
+  return {
+    space: 'work', revision: 'rev-star', members: ['work'], memberRecords: [ids.length], ids, names: ids, types: ['person'], type: ids.map(() => 0),
+    labels: ['knows'], edges: spokes.flatMap((_, k) => [0, k + 1]), edgeLabel: spokes.map(() => 0), edgesLeftOut: 0,
+  };
+}
+const onALine: Runner = async (req) => Float32Array.from({ length: req.count * 3 }, (_, k) => (k % 3 === 0 ? Math.floor(k / 3) * SPREAD : 0));
+const priv = <T>(p: Page, key: string): T => (p.c as unknown as Record<string, T>)[key];
+
+describe('Pull forward on a hub (review of Q-1076)', () => {
+  async function pulledHub(members: number): Promise<Page> {
+    reducedMotion();
+    const page = await loaded('work', 'hub', undefined, onALine, star(members - 1));
+    el(page).querySelector<HTMLButtonElement>('.cloud-pull')?.click();
+    page.fixture.detectChanges();
+    return page;
+  }
+
+  it('pulls a neighbourhood of as many records as the cap', async () => {
+    const page = await pulledHub(PULL_MEMBER_CAP);
+    expect(priv<unknown>(page, 'pull')).not.toBeNull();
+    expect(el(page).querySelector('.cloud-pull-capped')).toBeNull();
+  });
+
+  it('does not run the layout for one record more: it fades and flies, and the bar says so', async () => {
+    const page = await pulledHub(PULL_MEMBER_CAP + 1);
+    expect(priv<unknown>(page, 'pull')).toBeNull();
+    expect(el(page).querySelector('.cloud-pull-capped')?.textContent).toContain('graph.cloud.pullCapped');
+    expect(dotAlpha(page).every((a) => a >= FADED - 1e-6), 'the pick is still drawn').toBe(true);
+    expect(priv<unknown>(page, 'flight')).not.toBeNull();
+  });
+
+  it('says the cap in en, de and pl', () => {
+    for (const lang of ['en', 'de', 'pl']) {
+      const words = JSON.parse(readFileSync(`public/assets/i18n/${lang}.json`, 'utf8')) as Record<string, string>;
+      expect(words['graph.cloud.pullCapped'], lang).toMatch(/\{\{limit\}\}/);
+    }
+  });
+});
+
+describe('the frame loop never freezes silently (finding 9)', () => {
+  it('a draw that throws shows the error state with Retry, never a frozen canvas', async () => {
+    const page = await loaded();
+    const call = page.rec.call.bind(page.rec);
+    page.rec.call = (name, args) => { if (name === 'drawArrays') throw new Error('GPU gone'); return call(name, args); };
+    canvas(page).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    expect(() => page.frames.run(1)).not.toThrow();
+    page.fixture.detectChanges();
+    expect(el(page).querySelector('.cloud-state app-error-state')).not.toBeNull();
+    expect(el(page).textContent).toContain('GPU gone');
+    expect(canvas(page).style.visibility).toBe('hidden');
+    el(page).querySelector<HTMLButtonElement>('.cloud-state .retry-btn')?.click();
+    page.http.expectOne(urlOf('work'));
+  });
+});
+
+describe('a record panel\'s close and the tab\'s focus (findings 5 and drive 2)', () => {
+  it('puts the focus on the canvas when the panel\'s close clears the pick, so it does not fall to the page', async () => {
+    const page = await loaded();
+    const [x, y] = screenOf(0);
+    click(page, x, y);
+    const close = el(page).querySelector('app-graph-record-panel button.rec-close') as HTMLButtonElement;
+    close.focus();
+    close.click();
+    page.fixture.detectChanges();
+    expect(el(page).querySelector('app-graph-record-panel')).toBeNull();
+    expect(document.activeElement).toBe(canvas(page));
+  });
+});
+
+describe('the cloud read that fails (finding 10)', () => {
+  const failWith = (page: Page, status: number): void => {
+    page.http.expectOne(urlOf('work')).flush({ error: 'no' }, { status, statusText: 'No' });
+  };
+
+  it('a space that is gone (404) deletes its stored layout, after aborting the running one', async () => {
+    const page = mount();
+    failWith(page, NOT_FOUND);
+    await settle();
+    expect(page.store.calls).toEqual([{ call: 'delete:work', abortedAtCall: [true] }]);
+  });
+
+  it('a server fault (500) keeps the stored layout and says so with Retry', async () => {
+    const page = mount();
+    failWith(page, SERVER_FAULT);
+    await settle();
+    page.fixture.detectChanges();
+    expect(page.store.calls).toEqual([]);
+    expect(el(page).querySelector('.cloud-state app-error-state')).not.toBeNull();
+  });
+
+  it('a read that gives up keeps the stored layout', () => {
+    vi.useFakeTimers();
+    const page = mount();
+    page.http.expectOne(urlOf('work'));
+    vi.advanceTimersByTime(WAIT_GIVE_UP_MS + 1);
+    expect(page.store.calls).toEqual([]);
+  });
+
+  it('a store that cannot be opened is no reason to draw nothing: the cloud is laid out without a stored layout', async () => {
+    const page = mount();
+    vi.spyOn(TestBed.inject(GraphCloudLayouts), 'store').mockRejectedValue(new Error('IndexedDB is blocked'));
+    page.http.expectOne(urlOf('work')).flush(answer('work'));
+    await settle();
+    page.frames.run(0);
+    page.fixture.detectChanges();
+    expect(page.runs).toHaveLength(1);
+    expect(el(page).querySelector('.cloud-state app-error-state')).toBeNull();
+    expect(canvas(page).style.visibility).toBe('visible');
+  });
+});
+
+describe('a name that is markup is text (finding 10)', () => {
+  const hostile = (): GraphCloudAnswer => ({ ...answer('work'), names: NAMES.map((n, i) => (i === 1 ? HOSTILE : n)) });
+
+  it('on the tab, in the label of the hovered dot and in the panel of the picked one, creates no element', async () => {
+    const page = await loaded('work', undefined, undefined, undefined, hostile());
+    const [x, y] = screenOf(1);
+    canvas(page).dispatchEvent(new MouseEvent('pointermove', { clientX: x, clientY: y, bubbles: true }));
+    page.frames.run(1);
+    const labels = Array.from(el(page).querySelectorAll('.cloud-labels span')).map((s) => s.textContent);
+    expect(labels).toContain(HOSTILE);
+    click(page, x, y);
+    page.frames.run(2);
+    expect(el(page).querySelector('app-graph-record-panel .rec-name')?.textContent?.trim()).toBe(HOSTILE);
+    expect(el(page).querySelectorAll('img')).toHaveLength(0);
+  });
+});
+
+describe('the depth buttons are named (drive 3)', () => {
+  it('each says its depth to a screen reader and keeps its digit', async () => {
+    const page = await loaded();
+    const [x, y] = screenOf(0);
+    click(page, x, y);
+    const buttons = Array.from(el(page).querySelectorAll<HTMLButtonElement>('.cloud-depth button'));
+    expect(buttons.map((b) => b.textContent?.trim())).toEqual(['1', '2', '3']);
+    expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(['Depth 1', 'Depth 2', 'Depth 3']);
+  });
+
+  it.each(['en', 'de', 'pl'])('the name is worded in %s', (lang) => {
+    const words = JSON.parse(readFileSync(`public/assets/i18n/${lang}.json`, 'utf8')) as Record<string, string>;
+    expect(words['graph.cloud.depthButton']).toMatch(/\{\{depth\}\}/);
+  });
+});
+
+describe('a narrow screen (drive 1 and 4)', () => {
+  const PHONE_W = 390, PHONE_H = 844;
+
+  it('Whole cloud returns to the first fit for the canvas it has, whatever the camera did meanwhile', async () => {
+    reducedMotion();
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(PHONE_W);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(PHONE_H);
+    const page = await loaded();
+    const first = fitCamera(DEFAULT_CAMERA, FINAL, null, PHONE_W, PHONE_H);
+    for (let k = 0; k < KEY_TURNS; k++) canvas(page).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    canvas(page).dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true }));
+    page.frames.run(1);
+    expect(camera(page).theta, 'the camera moved').not.toBeCloseTo(first.theta, 3);
+    el(page).querySelector<HTMLButtonElement>('.cloud-whole')?.click();
+    page.frames.run(2);
+    for (const key of ['distance', 'theta', 'phi'] as const) expect(camera(page)[key], key).toBeCloseTo(first[key], 3);
+    expect(camera(page).target[0]).toBeCloseTo(first.target[0], 3);
+  });
+
+  it('the stage takes the screen\'s height under the bar, and a pick scrolls the panel into view', async () => {
+    expect(declared('.cloud-stage', 'max-width')['height']).toContain('100dvh');
+    const scroll = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scroll;
+    try {
+      const page = await loaded();
+      const [x, y] = screenOf(0);
+      click(page, x, y);
+      expect(scroll).toHaveBeenCalled();
+      expect(scroll.mock.contexts[0]).toBe(el(page).querySelector('app-graph-record-panel'));
+    } finally {
+      delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+});
+
+describe('a saved edit reaches the cloud (finding 2)', () => {
+  it('the label, the panel and the type of the picked record are the saved ones', async () => {
+    reducedMotion();
+    const page = await loaded();
+    const [x, y] = screenOf(IDS.indexOf('a'));
+    click(page, x, y);
+    const panel = page.fixture.debugElement.query(By.directive(GraphRecordPanelComponent)).componentInstance as GraphRecordPanelComponent;
+    panel.saved.emit({ id: 'a', name: 'Alpha, renamed', type: 'organisation' });
+    page.frames.run(1);
+    page.fixture.detectChanges();
+    const labels = Array.from(el(page).querySelectorAll('.cloud-labels span')).map((s) => s.textContent);
+    expect(labels).toContain('Alpha, renamed');
+    expect(priv<{ names: string[] }>(page, 'cloud').names[IDS.indexOf('a')]).toBe('Alpha, renamed');
+    expect(el(page).querySelector('app-graph-record-panel .rec-type')?.textContent?.trim()).toBe('organisation');
   });
 });

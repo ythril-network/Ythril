@@ -17,6 +17,23 @@ import {
 } from './renderer';
 import { LINE_ATTRIBUTES, POINT_ATTRIBUTES } from './shaders';
 import { projectDots } from './pick';
+import { readFileSync } from 'node:fs';
+
+describe('the palette repeats the CSS and the cytoscape view\'s', () => {
+  const hexes = (text: string): string[] => text.match(/#[0-9a-f]{6}/gi)?.map((h) => h.toLowerCase()) ?? [];
+
+  it('is the ten --graph-type colours of styles.scss, in order', () => {
+    const css = readFileSync('src/styles.scss', 'utf8').split('\n').filter((l) => /--graph-type-\d+:/.test(l)).join('\n');
+    expect(hexes(css)).toHaveLength(TYPE_PALETTE.length);
+    expect([...TYPE_PALETTE]).toEqual(hexes(css));
+  });
+
+  it('is the cytoscape view\'s default type colours, in order', () => {
+    const source = readFileSync('src/app/pages/graph/graph-cytoscape.ts', 'utf8');
+    const list = /DEFAULT_TYPE_COLORS = \[([^\]]*)\]/.exec(source)?.[1] ?? '';
+    expect([...TYPE_PALETTE]).toEqual(hexes(list));
+  });
+});
 
 import { GL_KINDS as KINDS, GlRecord, fakeGl } from './fake-webgl2.fixture';
 

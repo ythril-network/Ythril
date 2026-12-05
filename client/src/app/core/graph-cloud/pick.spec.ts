@@ -7,7 +7,24 @@
  */
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CAMERA, type OrbitCamera } from './camera';
-import { PICK_ALPHA_MIN, pickDot, projectDots } from './pick';
+import { PICK_ALPHA_MIN, PROJECTED, PROJECTED_RADIUS, PROJECTED_SX, PROJECTED_SY, pickDot, projectDots } from './pick';
+import { MIN_POINT_PX, POINT_VERTEX_SHADER } from './shaders';
+
+describe('the one point-size floor and the offsets of a projected dot', () => {
+  it('the dot shader floors the point size at the floor pick draws with, in device pixels', () => {
+    expect(POINT_VERTEX_SHADER).toContain(`max(${MIN_POINT_PX.toFixed(1)},`);
+  });
+
+  it('a speck is drawn, and picked, at half the floor across its middle, and the offsets address the projected numbers', () => {
+    const cam: OrbitCamera = DEFAULT_CAMERA;
+    const HEIGHT = 600, WIDTH = 800, MIDDLE = 0.5;
+    const projected = projectDots(Float32Array.from([0, 0, 0]), Float32Array.from([0]), cam, WIDTH, HEIGHT);
+    expect(projected).toHaveLength(PROJECTED);
+    expect(projected[PROJECTED_RADIUS]).toBe(MIN_POINT_PX * MIDDLE);
+    expect(projected[PROJECTED_SX]).toBeCloseTo(WIDTH * MIDDLE, 3);
+    expect(projected[PROJECTED_SY]).toBeCloseTo(HEIGHT * MIDDLE, 3);
+  });
+});
 
 const W = 800, H = 600;
 /** The camera looks down the z axis at the origin from this far. */

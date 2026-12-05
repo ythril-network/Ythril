@@ -85,7 +85,7 @@ describe('the cap', () => {
 });
 
 describe('the first picture of y-flows', () => {
-  it('names no record before anything is hovered, searched or picked', () => {
+  it('names up to four records, each by the 14 px rule, before anything is hovered, searched or picked', () => {
     const cloud = parseGraphCloud(yflows as unknown as GraphCloudAnswer);
     let positions: Float32Array = new Float32Array(0);
     runLayoutRequest({ count: cloud.ids.length, src: cloud.src, dst: cloud.dst, seed: LAYOUT_SEED, ticks: FULL_LAYOUT_TICKS, every: STREAM_EVERY }, (m) => {
@@ -100,7 +100,7 @@ describe('the first picture of y-flows', () => {
     };
     // the fit frames the 97th percentile (Q-1075, mockup C), a little tighter than every point: the few biggest hubs reach the rule's 14 px, no other dot
     const first = labelled(s);
-    expect(first.length, 'the first picture names only the biggest hubs').toBeLessThanOrEqual(FIRST_PICTURE_HUBS);
+    expect(first.length, `the first picture names at most ${FIRST_PICTURE_HUBS}: the biggest hubs`).toBeLessThanOrEqual(FIRST_PICTURE_HUBS);
     for (const i of first) expect(projected[i * PROJECTED + 3] * 2, `record ${i} is named by the 14 px rule`).toBeGreaterThanOrEqual(B2_MIN_PX);
     // the control: a record that is not named at first is named once hovered, so the answer above is the rule's and not a picture with nothing on it
     const unnamed = cloud.ids.findIndex((_, i) => !first.includes(i));
