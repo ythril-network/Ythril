@@ -8,12 +8,12 @@
  * box test), and the whole picture carries at most {@link LABEL_CAP}.
  *
  * What it prevents:
- * - A cloud buried under its own names: the whole space opens unlabelled, because at the first fit no dot is drawn that wide, and the names
- *   come as the reader zooms, hovers, searches or picks.
+ * - A cloud buried under its own names: the whole space opens with the names of the few biggest hubs at most (the dots drawn that wide at the
+ *   first fit), and the rest come as the reader zooms, hovers, searches or picks.
  * - A label for something the reader cannot see: a dot behind the camera gets none, even under the pointer, and a faded dot (alpha under
  *   `PICK_ALPHA_MIN`) gets none by its size.
  */
-import { PICK_ALPHA_MIN, PROJECTED } from '../../core/graph-cloud/pick';
+import { PICK_ALPHA_MIN, PROJECTED, PROJECTED_RADIUS, PROJECTED_SX, PROJECTED_SY } from '../../core/graph-cloud/pick';
 
 /** A dot drawn this many CSS pixels across or more is named. */
 export const LABEL_MIN_PX = 14;
@@ -35,7 +35,7 @@ const CELL_H = 18;
 /** How far past the view's edges a label may start and still be placed. */
 const EDGE_SLACK_X = 20;
 const ELLIPSIS = '…';
-const SX = 0, SY = 1, RADIUS = 3;
+const SX = PROJECTED_SX, SY = PROJECTED_SY, RADIUS = PROJECTED_RADIUS;
 /** A dot is drawn across twice its radius. */
 const DIAMETER_PER_RADIUS = 2;
 

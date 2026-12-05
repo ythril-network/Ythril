@@ -62,6 +62,19 @@ export class GraphCloudShapeError extends Error {
   }
 }
 
+/**
+ * The one change a parsed cloud takes after it is parsed: record `i` was renamed and retyped by an edit saved elsewhere (the record panel's
+ * editor), so every reader of the cloud (labels, the panel's header, the dot's colour) reads the saved name and type, not the loaded ones. A type
+ * the cloud has not seen is added at the end of its table, which keeps every other record's index.
+ */
+export function editRecord(cloud: GraphCloud, i: number, name: string, type: string): void {
+  const types = cloud.types as string[];
+  let t = types.indexOf(type);
+  if (t < 0) { types.push(type); t = types.length - 1; }
+  (cloud.names as string[])[i] = name;
+  cloud.type[i] = t;
+}
+
 /** The two ends of an edge in the flat `edges` list. */
 const ENDS = 2;
 

@@ -39,8 +39,11 @@ export const GRAPH_CLOUD_STYLES = `
   .cloud-main { display: flex; flex: 1; min-height: 0; gap: 10px; }
   .cloud-panel { flex: 0 0 340px; max-width: 40%; }
   @media (max-width: 720px) {
-    .cloud-main { flex-direction: column; }
-    .cloud-panel { flex: 0 1 50%; max-width: none; }
+    :host { height: auto; min-height: 0; }
+    .cloud-main { flex: none; flex-direction: column; }
+    /* the stage is the screen's height under the bar, so the cloud is usable at once; the panel a pick opens is below it (the phone sheet is Q-1080) */
+    .cloud-stage { flex: none; height: max(320px, calc(100dvh - 8rem)); }
+    .cloud-panel { flex: none; max-width: none; max-height: 70dvh; }
   }
 
   .cloud-stage {

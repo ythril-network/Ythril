@@ -36,7 +36,7 @@ import { WAIT_EXPLAIN_MS } from './graph-load-watch';
 import { GraphCloudComponent } from './graph-cloud.component';
 import { By } from '@angular/platform-browser';
 import { PULL_MEMBER_CAP } from '../../core/graph-cloud/neighbourhood';
-import { declared } from './declared-style.fixture';
+import { declaredText } from './declared-style.fixture';
 import { GraphRecordPanelComponent } from './graph-record-panel.component';
 
 /** The refusals and faults the cloud read can answer with, and the keys pressed to move the camera away from its first fit. */
@@ -908,11 +908,11 @@ describe('a narrow screen (drive 1 and 4)', () => {
   });
 
   it('the stage takes the screen\'s height under the bar, and a pick scrolls the panel into view', async () => {
-    expect(declared('.cloud-stage', 'max-width')['height']).toContain('100dvh');
     const scroll = vi.fn();
     HTMLElement.prototype.scrollIntoView = scroll;
     try {
       const page = await loaded();
+      expect(declaredText('.cloud-stage', 'max-width')).toContain('100dvh');
       const [x, y] = screenOf(0);
       click(page, x, y);
       expect(scroll).toHaveBeenCalled();

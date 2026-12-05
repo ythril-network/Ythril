@@ -21,6 +21,9 @@
  * - A camera undone by the tab: any key, drag, wheel or pinch that moves it stops a streamed layout step from fitting it back. Only the primary
  *   button picks; two pointers pinch; the hover goes when the pointer leaves; the picked and the hovered dot take the accent; Whole cloud flies
  *   back to the whole cloud after a deselect.
+ * - A frozen canvas: a step of the frame loop that throws shows the error state with Retry; a neighbourhood past `PULL_MEMBER_CAP` is not laid
+ *   out on the page's thread by Pull forward (it fades and flies, and the bar says so); a record saved through the panel is renamed and retyped
+ *   in the cloud; the panel's close puts the focus on the canvas; Whole cloud fits from the default view for the canvas as it is.
  * - A frame drawn after the tab is gone: destroy cancels the pending frame, and a frame that still fires returns before it draws or asks again.
  * - A layout kept for a scope the reader lost: a refused read (403, 404) asks `GraphCloudLayouts.forget`, which aborts this scope's running
  *   layout and then deletes its stored one; sign-out clears them all (`AuthService.logout`).
@@ -31,12 +34,13 @@ import {
 import { HttpClient } from '@angular/common/http';
 import { Subscription, TimeoutError, timeout } from 'rxjs';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
-import { DEFAULT_CAMERA, fitCamera, flyTo, orbit, pan, zoom, type Flight, type OrbitCamera } from '../../core/graph-cloud/camera';
-import { parseGraphCloud, type GraphCloud } from '../../core/graph-cloud/cloud';
-import { layoutCloud } from '../../core/graph-cloud/layout-cache';
+import { DEFAULT_CAMERA, ease, fitCamera, flyTo, orbit, pan, zoom, type Flight, type OrbitCamera } from '../../core/graph-cloud/camera';
+import { editRecord, parseGraphCloud, type GraphCloud } from '../../core/graph-cloud/cloud';
+import { NO_LAYOUT_STORE, layoutCloud } from '../../core/graph-cloud/layout-cache';
 import {
-  MAX_DEPTH, MIN_DEPTH, narrowedAlpha, neighbourhood, pullForwardLayout, pulledPositions, type CloudAlpha, type Neighbourhood, type PullForward,
+  MAX_DEPTH, MIN_DEPTH, PULL_MEMBER_CAP, narrowedAlpha, neighbourhood, pullForwardLayout, pulledPositions, type CloudAlpha, type Neighbourhood, type PullForward,
 } from '../../core/graph-cloud/neighbourhood';
+import { prefersReducedMotion } from '../../core/prefers-reduced-motion';
 import { WebGl2UnavailableError, createCloudRenderer, type CloudRenderer } from '../../core/graph-cloud/renderer';
 import { GRAPH_CLOUD_LAYOUT_RUNNER, GraphCloudLayouts } from '../../core/graph-cloud-layouts.service';
 import { SpacesApi } from '../../core/spaces-api.service';
@@ -48,7 +52,7 @@ import { HelpToggleComponent } from '../../shared/help-toggle.component';
 import { GraphLoadWatch } from './graph-load-watch';
 import { readinessText, type ReadinessReason } from './graph-readiness';
 import { chooseLabels } from './graph-labels';
-import { GraphRecordPanelComponent, panelRecordOf, type PanelRecord } from './graph-record-panel.component';
+import { GraphRecordPanelComponent, panelRecordOf, type PanelRecord, type SavedRecord } from './graph-record-panel.component';
 import { GRAPH_CLOUD_STYLES } from './graph-cloud.styles';
 
 /** A press that travels less than this many CSS pixels is a click, not a drag (mockup C). */
@@ -68,13 +72,10 @@ const PINCH_POINTERS = 2;
 /** The answers that say the reader may not read the scope, or that it is gone: its stored layout goes. */
 const FORBIDDEN = 403;
 const NOT_FOUND = 404;
-const HALF = 0.5;
 /** The depths offered, as buttons. */
 const DEPTHS: readonly number[] = Array.from({ length: MAX_DEPTH - MIN_DEPTH + 1 }, (_, k) => MIN_DEPTH + k);
 
 const cloudUrl = (space: string): string => `/api/brain/spaces/${encodeURIComponent(space)}/graph-cloud`;
-const ease = (t: number): number => (t < HALF ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
-const prefersReducedMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 interface Press { x: number; y: number; lastX: number; lastY: number; pans: boolean; }
 interface Pulling { from: number; to: number; start: number; }
@@ -92,13 +93,14 @@ interface Pulling { from: number; to: number; start: number; }
         <span class="cloud-depth-label">{{ 'graph.cloud.depthLabel' | transloco }}</span>
         <div class="cloud-depth" role="group" [attr.aria-label]="'graph.cloud.depth' | transloco">
           @for (d of depths; track d) {
-            <button type="button" [attr.aria-pressed]="depth() === d" (click)="setDepth(d)">{{ d }}</button>
+            <button type="button" [attr.aria-pressed]="depth() === d" [attr.aria-label]="'graph.cloud.depthButton' | transloco: { depth: d }" (click)="setDepth(d)">{{ d }}</button>
           }
         </div>
       }
       <button type="button" class="btn btn-secondary btn-sm cloud-pull" [attr.aria-pressed]="pulled()" (click)="togglePull()">{{ 'graph.cloud.pull' | transloco }}</button>
       @if (drawn()) { <button type="button" class="btn btn-secondary btn-sm cloud-whole" (click)="whole()">{{ 'graph.cloud.whole' | transloco }}</button> }
       @if (focusNote(); as note) { <span class="cloud-note" role="status">{{ note | transloco }}</span> }
+      @if (pullCapped()) { <span class="cloud-note cloud-pull-capped" role="status">{{ 'graph.cloud.pullCapped' | transloco: { limit: pullLimit } }}</span> }
       <app-help-toggle label="graph.cloud.help.label">
         <p>{{ 'graph.cloud.help.whole' | transloco }}</p>
         <p>{{ 'graph.cloud.help.orbit' | transloco }}</p>
@@ -135,7 +137,7 @@ interface Pulling { from: number; to: number; start: number; }
         <div class="cloud-state cloud-empty" role="status">{{ 'graph.cloud.empty' | transloco }}</div>
       }
     </div>
-    @if (picked(); as p) { <app-graph-record-panel class="cloud-panel" [record]="p" (closed)="deselect()" /> }
+    @if (picked(); as p) { <app-graph-record-panel class="cloud-panel" [record]="p" (closed)="closePanel()" (saved)="onSaved($event)" /> }
     </div>
   `,
 })
@@ -170,6 +172,9 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   protected readonly selected = signal(-1);
   protected readonly depth = signal(MIN_DEPTH);
   protected readonly pulled = signal(false);
+  /** Pull forward is on but the neighbourhood is past `PULL_MEMBER_CAP`: it is faded and flown to instead, and the bar says so. */
+  protected readonly pullCapped = signal(false);
+  protected readonly pullLimit = PULL_MEMBER_CAP;
   /** The picked record as the record panel's header shows it; null with no pick. */
   protected readonly picked = signal<PanelRecord | null>(null);
 
@@ -277,7 +282,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     if (e instanceof TimeoutError) { this.layouts.end(run); this.loadError.set(this.loadWatch.gaveUpMessage()); return; }
     const status = (e as { status?: number } | null)?.status;
     // the scope is no longer readable: its running layout is aborted, then its stored layout deleted
-    if (status === FORBIDDEN || status === NOT_FOUND) this.layouts.forget(space).catch(() => undefined);
+    if (status === FORBIDDEN || status === NOT_FOUND) this.layouts.lost(space);
     else this.layouts.end(run);
     this.loadError.set(loadFailureText(this.transloco, e));
   }
@@ -298,7 +303,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
       this.emptyCloud.set(true);
       return;
     }
-    const store = await this.layouts.store().catch(() => undefined);
+    // a store that cannot be opened keeps nothing: the cloud is laid out and drawn all the same, and laid out again on the next visit
+    const store = await this.layouts.store().catch(() => NO_LAYOUT_STORE);
     try {
       const laid = await layoutCloud(cloud, { store, run: this.runner, signal: run.signal, onPositions: (p) => { if (run === this.run) this.show(p, false); } });
       if (run === this.run) this.show(laid.positions, true);
@@ -358,7 +364,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   /** Back to the whole cloud: the pick cleared (and Pull forward undone with it), the camera flown to frame everything. */
   protected whole(): void {
     this.deselect();
-    if (this.base) this.flyToFit(this.base, null);
+    // from the default view, as the first fit was made, for the canvas as it is now: not from wherever the reader has turned the camera since
+    if (this.base) this.flyToFit(this.base, null, DEFAULT_CAMERA);
   }
 
   private select(i: number): void {
@@ -376,6 +383,21 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     this.narrow();
   }
 
+  /** The panel's close removes the button that holds the focus: the focus goes to the canvas, where Escape, the arrows and Enter work, not to the page. */
+  protected closePanel(): void {
+    this.deselect();
+    this.canvas().nativeElement.focus();
+  }
+
+  /** The record panel saved an edit of the picked record: the cloud's name and type for it (so its label and its panel header) are the saved ones. */
+  protected onSaved(saved: SavedRecord): void {
+    const cloud = this.cloud, i = this.selected();
+    if (!cloud || i < 0 || cloud.ids[i] !== saved.id) return;
+    editRecord(cloud, i, saved.name, saved.type);
+    this.picked.set(panelRecordOf(cloud, i));
+    this.dirty = true;
+  }
+
   /** Fade, fly and pull for the current pick, depth and Pull forward; with no pick, the whole cloud back. */
   private narrow(): void {
     const cloud = this.cloud, base = this.base, r = this.renderer;
@@ -385,7 +407,10 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     this.alpha = narrowedAlpha(cloud, this.hood);
     r.setAlpha(this.alpha.dots, this.alpha.edges);
     r.setEmphasis(sel, this.hover);
-    if (this.hood && this.pulled()) {
+    // the force layout of a pull runs on this thread: a neighbourhood past the cap is faded and flown to instead, and the bar says so
+    const tooMany = !!this.hood && this.pulled() && this.hood.members.length > PULL_MEMBER_CAP;
+    this.pullCapped.set(tooMany);
+    if (this.hood && this.pulled() && !tooMany) {
       this.pull = pullForwardLayout(cloud, base, this.hood);
       this.startPull(1);
       this.flyToFit(this.pull.local, null);
@@ -396,8 +421,9 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     this.dirty = true;
   }
 
-  private flyToFit(positions: Float32Array, members: ArrayLike<number> | null): void {
-    const to = fitCamera(this.camera, positions, members, ...this.size());
+  /** Fly to the camera that frames `members` of `positions` (all when null), turned as `from` is turned. */
+  private flyToFit(positions: Float32Array, members: ArrayLike<number> | null, from: OrbitCamera = this.camera): void {
+    const to = fitCamera(from, positions, members, ...this.size());
     this.flight = { f: flyTo(this.camera, to, prefersReducedMotion()), start: -1 };
   }
 
@@ -408,9 +434,21 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   private readonly frame = (now: number): void => {
     this.raf = 0;
     if (this.destroyed) return;
-    this.step(now);
+    try { this.step(now); } catch (e) { this.frameFailed(e); }
     this.raf = requestAnimationFrame(this.frame);
   };
+
+  /** A step threw (a GPU call, a label): the canvas would freeze on its last picture without a word, so the tab says it with Retry and draws no more. */
+  private frameFailed(e: unknown): void {
+    try { this.renderer?.destroy(); } catch { /* the renderer is dropped whatever it says */ }
+    this.renderer = null;
+    this.flight = null;
+    this.pulling = null;
+    this.zone.run(() => {
+      this.drawn.set(false);
+      this.loadError.set(e instanceof Error ? e.message : String(e));
+    });
+  }
 
   private step(now: number): void {
     if (this.flight) {
@@ -447,6 +485,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     const [width, height] = this.size();
     const placed = chooseLabels({
       projected: r.project(this.camera), alpha: alpha.dots, names: cloud.names, degree: cloud.degree, width, height,
+      // no search yet (Q-1082 builds it and the matches it hands the labels), so no record is a match
       hover: this.hover, picked: this.selected(), matches: [], members: this.hood?.members ?? null,
     });
     const layer = this.labelLayer().nativeElement;
@@ -488,6 +527,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     this.drawn.set(false);
     this.selected.set(-1);
     this.picked.set(null);
+    this.pullCapped.set(false);
     for (const span of this.labelSpans) this.dom.setStyle(span, 'display', 'none');
   }
 
@@ -607,6 +647,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     const act = keys[e.key];
     if (!act) return;
     e.preventDefault();
+    // 0 flies to the fit and replaces the flight under way by its own; every other key moves the camera by hand, which ends a flight
     this.flight = e.key === '0' ? this.flight : null;
     act();
     this.dirty = true;

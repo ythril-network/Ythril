@@ -31,6 +31,11 @@ export const LIT_EDGE_ALPHA = 0.75;
 export const FADED_EDGE_ALPHA = 0.012;
 /** How far the rest of the cloud steps back from the neighbourhood's centre when it is pulled forward, as a share of its distance. */
 export const STEP_BACK = 1.4;
+/**
+ * The most records a Pull forward lays out: the force layout runs on the page's own thread, and a hub's depth-3 neighbourhood can be most of a
+ * large space. A neighbourhood of more falls back to the fade and the flight, and the tab says so.
+ */
+export const PULL_MEMBER_CAP = 1200;
 /** The pulled layout: mockup C's force settings for a small neighbourhood, fewer ticks for a large one. */
 const PULL_LARGE = 600;
 const PULL_TICKS_SMALL = 220;

@@ -26,7 +26,11 @@ import {
   LINE_ATTRIBUTES, LINE_FRAGMENT_SHADER, LINE_VERTEX_SHADER, POINT_ATTRIBUTES, POINT_FRAGMENT_SHADER, POINT_VERTEX_SHADER, UNIFORMS,
 } from './shaders';
 
-/** The type colours, by the type's index in the cloud: the Graph tab's palette. */
+/**
+ * The type colours, by the type's index in the cloud: the Graph tab's palette. It repeats, because WebGL cannot read a CSS variable, the ten
+ * `--graph-type-N` colours of `styles.scss` and the cytoscape view's `DEFAULT_TYPE_COLORS` (`graph-cytoscape.ts`), so a type is one colour in
+ * every view of the app; `renderer.spec.ts` fails when either differs.
+ */
 export const TYPE_PALETTE: readonly string[] = Object.freeze(['#7c6af7', '#58a6ff', '#3fb950', '#00e5ff', '#f85149', '#e38625', '#9580ff', '#79c0ff', '#56d364', '#ff6eb4']);
 /** The colour of every type past the palette's end. */
 export const OTHER_TYPE_COLOUR = '#848c97';
