@@ -6,7 +6,9 @@
  * - `declared` reads the parsed rules, so a value jsdom's style parser does not know (a `dvh` length) is not in it.
  * - `declaredText` reads the style elements' own text inside the media block whose condition holds `media`, value for value as written.
  */
-const ENCAPSULATION_SUFFIX = /\[_ng(?:content|host)[^\]]*\]/g;
+/** What opens a media block in a stylesheet's text. */
+const MEDIA_BLOCK = '@media';
+const ENCAPSULATION_SUFFIX =/\[_ng(?:content|host)[^\]]*\]/g;
 
 function collect(rules: CSSRuleList, selector: string, into: Record<string, string>): void {
   for (const rule of Array.from(rules)) {
@@ -43,9 +45,10 @@ export function declaredText(selector: string, media: string): string {
   const rule = new RegExp(`${escaped}(?:\\[[^\\]]*\\])?\\s*\\{([^}]*)\\}`);
   for (const style of Array.from(document.querySelectorAll('style'))) {
     const text = style.textContent ?? '';
-    for (const at of text.matchAll(/@media([^{]*)\{/g)) {
-      if (!at[1].includes(media)) continue;
-      const found = rule.exec(blockAt(text, at.index + at[0].length - 1));
+    for (let from = text.indexOf(MEDIA_BLOCK); from >= 0; from = text.indexOf(MEDIA_BLOCK, from + 1)) {
+      const open = text.indexOf('{', from);
+      if (open < 0 || !text.slice(from, open).includes(media)) continue;
+      const found = rule.exec(blockAt(text, open));
       if (found) return found[1].trim();
     }
   }
