@@ -43,7 +43,7 @@ import { PhIconComponent } from '../../shared/ph-icon.component';
 import { ModalDirective } from '../../shared/modal.directive';
 import { StatusPillComponent } from '../../shared/status-pill.component';
 import { SpacesApi } from '../../core/spaces-api.service';
-import type { KnowledgeType, Space } from '../../core/api.types';
+import type { Space } from '../../core/api.types';
 import { AuthApi } from '../../core/auth-api.service';
 import { ConversionApi, conversionRefusalOf, convertNoticeOf, unitStampsOf } from '../../core/conversion-api.service';
 import { SEVERAL } from '../../core/conversion-counts';
