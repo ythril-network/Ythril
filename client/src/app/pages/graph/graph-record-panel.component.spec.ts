@@ -10,49 +10,15 @@
  * space (a personal view's member), its id.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TestBed, type ComponentFixture } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting, type TestRequest } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
 import { readFileSync } from 'node:fs';
-import { getTranslocoModule } from '../../testing/transloco-testing';
-import type { Entity } from '../../core/api.types';
-import { GraphRecordPanelComponent, type PanelRecord } from './graph-record-panel.component';
-
-const HUB: PanelRecord = { id: 'hub', name: 'Hub', type: 'person', relations: 3, space: 'work' };
-const BETA: PanelRecord = { id: 'b', name: 'Beta', type: 'thing', relations: 1, space: 'home' };
-
-const EN = {
-  'graph.record.relations.one': '{{count}} relation', 'graph.record.relations.other': '{{count}} relations',
-};
-
-function entity(id: string, name: string, description: string): Entity {
-  return { _id: id, name, type: 'person', description, tags: ['core'], createdAt: '2026-01-02T03:04:05.000Z', updatedAt: '2026-01-02T03:04:05.000Z' } as Entity;
-}
-
-interface Page { f: ComponentFixture<GraphRecordPanelComponent>; c: GraphRecordPanelComponent; http: HttpTestingController; }
+import { BETA, HUB, answer, el, entity, mount, reads, text } from './graph-record-panel.fixture';
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   TestBed.resetTestingModule();
 });
-
-function mount(record: PanelRecord = HUB, words: Record<string, string> = EN): Page {
-  TestBed.configureTestingModule({
-    imports: [GraphRecordPanelComponent, getTranslocoModule({ translation: { en: words } })],
-    providers: [provideHttpClient(), provideHttpClientTesting()],
-  });
-  const f = TestBed.createComponent(GraphRecordPanelComponent);
-  f.componentRef.setInput('record', record);
-  f.detectChanges();
-  return { f, c: f.componentInstance, http: TestBed.inject(HttpTestingController) };
-}
-
-/** The record reads in flight: each is the filter door asked for one entity by id. */
-const reads = (p: Page): TestRequest[] => p.http.match((r) => r.url === '/api/filter');
-const el = (p: Page): HTMLElement => p.f.nativeElement as HTMLElement;
-const text = (p: Page, sel: string): string => el(p).querySelector(sel)?.textContent?.trim() ?? '';
-const answer = (r: TestRequest, results: Entity[]): void => r.flush({ ok: true, data: { results } });
 
 describe('the header renders from the cloud at once (B4)', () => {
   it('shows type chip, relation count, name, Open in Brain, Copy name and close before the read answers', () => {

@@ -125,16 +125,47 @@ describe('a sign-in after a session that ended without a sign-out (Q-1075)', () 
     expect(store.kept.size).toBe(0);
   });
 
-  it('leaves them while the same session signs in again (a silent refresh holds a token already)', async () => {
+  it('empties them when a person signs in over a held session, by token or by OIDC: the layouts are the first person\'s', async () => {
     const store = new RecordingStore();
     configure(store);
     const auth = TestBed.inject(AuthService);
     auth.login('ythril_first');
     await settled();
     store.calls.length = 0;
-    auth.login('ythril_refreshed');
+    auth.login('ythril_second');
+    await settled();
+    expect(store.calls.map((c) => c.call)).toEqual(['clear']);
+    store.calls.length = 0;
+    auth.loginOidc('opaque-third', 'https://idp.example', 'cid', ['openid']);
+    await settled();
+    expect(store.calls.map((c) => c.call)).toEqual(['clear']);
+  });
+
+  it('leaves them for the silent refresh alone, which renews the same person\'s token', async () => {
+    const store = new RecordingStore();
+    configure(store);
+    const auth = TestBed.inject(AuthService);
+    auth.login('ythril_first');
+    await settled();
+    store.calls.length = 0;
+    auth.loginOidc('opaque-refreshed', 'https://idp.example', 'cid', ['openid'], undefined, { silentRefresh: true });
     await settled();
     expect(store.calls).toEqual([]);
+  });
+});
+
+describe('the readable spaces after a sign-out (Q-1075)', () => {
+  const deleted = (store: RecordingStore): string[] => store.calls.map((c) => c.call).filter((c) => c.startsWith('delete:'));
+
+  it('the next person\'s first spaces list is compared with nothing, so it deletes no layout of its own', async () => {
+    const store = new RecordingStore();
+    configure(store);
+    const layouts = TestBed.inject(GraphCloudLayouts);
+    layouts.spacesRead(['work', 'home']);
+    await layouts.clear();
+    layouts.spacesRead(['work']);
+    await settled();
+    expect(deleted(store)).toEqual([]);
   });
 });
 
@@ -172,6 +203,16 @@ describe('a scope the reader lost, noticed where it is lost (Q-1075)', () => {
     http.expectOne((r) => r.method === 'PATCH').flush({ view: { ...VIEW_LENS, id: '@renamed', name: 'renamed' } });
     await settled();
     expect(deleted(store)).toEqual(['delete:@lens', 'delete:@other']);
+  });
+
+  it('keeps the layout of a view renamed to the same id, and of one a later list still holds', async () => {
+    const { store, http } = setup();
+    const views = TestBed.inject(ViewsStore);
+    views.views.set([VIEW_LENS]);
+    views.rename('@lens', 'Lens').subscribe();
+    http.expectOne((r) => r.method === 'PATCH').flush({ view: { ...VIEW_LENS, name: 'Lens' } });
+    await settled();
+    expect(deleted(store)).toEqual([]);
   });
 
   it('deletes the layout of a view a later list no longer holds', async () => {
