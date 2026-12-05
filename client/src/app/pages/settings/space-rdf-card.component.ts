@@ -46,6 +46,7 @@ import {
 } from '../../core/rdf-names';
 import { rdfRefusalText } from '../../core/rdf-refusal';
 import { BrainApi } from '../../core/brain-api.service';
+import { ActiveLanguage } from '../../core/active-language';
 import { RDF_SWITCHED_OFF, switchWarningParts } from '../../core/rdf-switch-warning-words';
 import { TYPE_RELATION_FIELDS, type RelationLists, type TypeRelationField } from '../../core/type-relations';
 
@@ -210,6 +211,7 @@ export class SpaceRdfCardComponent {
   private readonly transloco = inject(TranslocoService);
   private readonly host = inject(ElementRef<HTMLElement>);
   private readonly brainApi = inject(BrainApi);
+  private readonly active = inject(ActiveLanguage);
 
   readonly baseLooksValid = baseLooksValid;
   /** Bumped by the switch: the form is a plain object, so the computeds that read it are told it moved. */
@@ -249,11 +251,14 @@ export class SpaceRdfCardComponent {
    */
   readonly switchOffWarning = computed((): string[] | null => {
     if (!this.switchingOff()) return null;
+    // Read, so the words follow a language switch and the arrival of words not loaded yet.
+    const language = this.active.language() || 'en';
+    this.active.revision();
     const types = this.state.schTypeSchemas as Readonly<Record<string, Readonly<Record<string, RelationLists>> | undefined>>;
     const declarations = Object.entries(types).flatMap(([kind, defs]) => Object.entries(defs ?? {})
       .flatMap(([type, state]) => TYPE_RELATION_FIELDS.filter(f => (state[f] ?? []).length > 0).map(f => `${kind}:${type}.${f}`)));
     const targetsOf = (kind: string, type: string, field: TypeRelationField) => types[kind]?.[type]?.[field];
-    return switchWarningParts((k, p) => this.transloco.translate(k, p), this.transloco.getActiveLang() || 'en', RDF_SWITCHED_OFF,
+    return switchWarningParts((k, p) => this.transloco.translate(k, p), language, RDF_SWITCHED_OFF,
       { declarations, storedEdges: this.fixedEdges() ?? {} }, targetsOf);
   });
   /**
