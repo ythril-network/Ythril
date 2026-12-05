@@ -11,11 +11,12 @@
  *   network's ask on a detached probe; both are gone).
  * - **A count told past the records area.** The package leaves `storedEdges` out for a caller who may not read records (`nameEdges`).
  */
-import { RDF_FIXED_LABELS, rdfSwitchWarning, type RdfSwitchWarning } from '@ythril-network/schema/internal';
+import { RDF_FIXED_LABELS, rdfSwitchWarning, relationDeclarationsOf, type RdfSwitchWarning } from '@ythril-network/schema/internal';
+import { kindHasAllowlist } from './schema-validation.js';
 import { col, asFilter } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { CHOSEN_VERSION_ROWS } from '../brain/chosen-versions.js';
-import type { EdgeDoc } from '../config/types.js';
+import type { EdgeDoc, SpaceMeta } from '../config/types.js';
 
 /** The longest the store may spend on one label's count, ms: a slow store ends the read, which is then a count not made. */
 const FIXED_EDGE_READ_BOUND_MS = 10_000;
@@ -35,6 +36,11 @@ export interface RdfSwitchMove {
   declarations: readonly string[];
   /** Whether the space after the write closes its edge labels (an allowlist): a new `sameAs` then breaks it while RDF is off. */
   edgeAllowlist: boolean;
+}
+
+/** The move of a write that leaves RDF `on` (or off), read from the type schemas the space runs after it (a layer's declaration included). */
+export function rdfSwitchMoveOf(on: boolean, runs: SpaceMeta['typeSchemas']): RdfSwitchMove {
+  return { direction: on ? 'on' : 'off', declarations: relationDeclarationsOf(runs), edgeAllowlist: kindHasAllowlist(runs, 'edge') };
 }
 
 /**

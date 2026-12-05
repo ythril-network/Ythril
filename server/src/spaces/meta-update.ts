@@ -34,11 +34,10 @@
 import { localToRemote } from '../sync/space-map.js';
 import { replicatedMetaOf, effectiveMeta } from '../sync/replicated-meta.js';
 import { layersFor } from './network-layers.js';
-import { inlineResolvableRefs, kindHasAllowlist } from './schema-validation.js';
+import { inlineResolvableRefs } from './schema-validation.js';
 import { reservedEdgeNames } from './reserved-edge-names.js';
-import type { RdfSwitchMove } from './rdf-fixed-edge-count.js';
 import {
-  conversionStepIssues, CONVERSION_STEPS_MAX, recordRenames, recordedRenameSteps, sameStepSource, unitStampsOf, rdfIsOn, relationDeclarationsOf,
+  conversionStepIssues, CONVERSION_STEPS_MAX, recordRenames, recordedRenameSteps, sameStepSource, unitStampsOf, rdfIsOn, type RdfSwitch,
   type ConvertRecords, type RecordedRename, type RenameMeta, type TypeSchemasRefusalCauses,
 } from '@ythril-network/schema/internal';
 import { countUnitStamps, unitStampNotices, unitStampWarnings, type UnitStampNotice } from './unit-stamp-count.js';
@@ -555,10 +554,10 @@ export type MetaUpdatePlan = {
   /** Q-748: a voted network's offered base, accepted here alone at its epoch (no round); clears the space's recorded conflicts. */
   acceptRdf?: RdfSetting;
   /**
-   * Q-1069: the write moves the RDF switch, with the declarations the space runs after it: never refused for them, it answers a warning row,
-   * counted where the store is asked (`writeSpaceMeta`, `rdfSwitchWarningOf`).
+   * Q-1069: the write moves the RDF switch (before and after differ): never refused for the relations or edges the space keeps, it answers
+   * a warning row, built where the store is asked (`writeSpaceMeta`, `rdfSwitchWarningOf`).
    */
-  rdfSwitch?: RdfSwitchMove;
+  rdfSwitch?: RdfSwitch;
 };
 
 export type MetaUpdateDecision =
@@ -744,7 +743,6 @@ export function planSpaceMetaUpdate(input: {
   // is the parse's 400, which the docs promise first, never the declaration refusal's 422.
   const minted = parsed.data.meta !== undefined ? parseSpaceMeta(mergeSpaceMeta(base, parsed.data.meta, parsed.data.typeSchemasMode ?? 'merge'), { against: base }) : undefined;
   if (minted && !minted.ok) return { ok: false, refusal: { status: 400, body: { error: minted.message } } };
-  let rdfSwitchMove: RdfSwitchMove | undefined;
   if (parsed.data.meta !== undefined || acceptRdf !== undefined) {
     const named: Partial<SpaceMeta> = parsed.data.meta ?? {};
     const mode = parsed.data.typeSchemasMode ?? 'merge';
@@ -754,11 +752,6 @@ export function planSpaceMetaUpdate(input: {
       { reserved: reservedEdgeNames(), after, before: switchesOff ? space.meta?.typeSchemas : base.typeSchemas, rdf: rdfSwitch });
     if (refRefusal) {
       return { ok: false, refusal: { status: 422, body: typeSchemasRefusalBody(refRefusal) } };
-    }
-    // Q-1069: what the space RUNS after the write (a layer's declaration included), named in the switch's warning.
-    if (rdfSwitch.before !== rdfSwitch.after) {
-      const runs = mergeSpaceMeta(space.meta ?? {}, named, mode).typeSchemas;
-      rdfSwitchMove = { direction: rdfSwitch.after ? 'on' : 'off', declarations: relationDeclarationsOf(runs), edgeAllowlist: kindHasAllowlist(runs, 'edge') };
     }
   }
   let mergedMeta: ParsedSpaceMeta | undefined;
@@ -854,7 +847,7 @@ export function planSpaceMetaUpdate(input: {
       ...(renamesRecorded.length > 0 ? { renamesRecorded } : {}),
       ...(rebaseProposal !== undefined ? { rebaseProposal } : {}),
       ...(acceptRdf !== undefined ? { acceptRdf } : {}),
-      ...(rdfSwitchMove !== undefined ? { rdfSwitch: rdfSwitchMove } : {}),
+      ...(rdfSwitch.before !== rdfSwitch.after ? { rdfSwitch } : {}),
     },
   };
 }

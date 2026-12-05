@@ -174,6 +174,8 @@ describe('every rewrite an upgrade performs is documented as one-way', () => {
       // Q-531 (6.0): turns every proxy space into personal views and takes the space out of `spaces`, every network and every token row. 5.x
       // does not read `views` or `retiredSpaceIds`, so the proxies are GONE after a rollback unless the pre-upgrade copy is restored.
       migrateProxiesToViews: 'proxyFor',
+      // Q-1069: drops an RDF switch offer a pre-release build recorded; the base offer beside it stays.
+      migrateRetiredRdfSwitchOffers: 'rdfBaseConflicts',
     };
     const section = rollbackSection();
     const undocumented = [];

@@ -35,7 +35,9 @@ import {
 } from './meta-update.js';
 import { isPlainObject } from '../util/plain-object.js';
 import { mayReadArea } from '../auth/reachable-spaces.js';
-import { rdfSwitchWarningOf } from './rdf-fixed-edge-count.js';
+import { rdfSwitchMoveOf, rdfSwitchWarningOf } from './rdf-fixed-edge-count.js';
+import { mergeSpaceMeta } from './meta-write-base.js';
+import type { SpaceMeta } from '../config/types.js';
 import { schemaConvertPrice, unitStampPrice } from './schema-convert-acts.js';
 import { spaceWriteClosedAnswer } from './space-write-gate.js';
 import { schemaRoomRefusal } from './schema-room.js';
@@ -155,7 +157,9 @@ export async function writeSpaceMeta(input: SpaceMetaWriteInput): Promise<SpaceM
   if (outcome.outcome === 'not_found') return { kind: 'lost' };
   // Q-1069: a write that moved the RDF switch is never refused for what the space uses of RDF: it answers a warning row, beside the others, on
   // every door (applied or proposed), counted once here where the store is asked; the count is named only to a caller who may read records.
-  const switched = plan.rdfSwitch ? await rdfSwitchWarningOf(spaceId, plan.rdfSwitch, caller.instanceAdmin || mayReadArea(caller.rights, spaceId, 'knowledge')) : null;
+  // What the space RUNS after the write (a layer's declaration included): the stored effective meta with what the write names merged in.
+  const runs = plan.rdfSwitch && mergeSpaceMeta(plan.space.meta ?? {}, (plan.data.meta ?? {}) as Partial<SpaceMeta>, plan.data.typeSchemasMode ?? 'merge').typeSchemas;
+  const switched = plan.rdfSwitch ? await rdfSwitchWarningOf(spaceId, rdfSwitchMoveOf(plan.rdfSwitch.after, runs), caller.instanceAdmin || mayReadArea(caller.rights, spaceId, 'knowledge')) : null;
   const notice: Record<string, unknown> = { ...networkWriteNotice(outcome, caller.record), ...convertNotice(outcome), ...(plan.renamesRecorded ? { renamed: plan.renamesRecorded } : {}) };
   if (switched) notice['warnings'] = [...(Array.isArray(notice['warnings']) ? notice['warnings'] : []), switched];
   // Q-1009: the renames the write kept in the schema, named on both doors (`renamed`).

@@ -77,6 +77,9 @@ const DURABLE = [
     why: 'deleting it can start face detection and store biometric embeddings on an instance that had faces off' },
   { call: 'migrateMediaEmbeddingMasterSwitch', persists: true,
     why: 'deleting it turns media processing on for an instance that had it off' },
+  // Persists inside its own module (it takes `saveConfig`), as `migrateMediaAliasesOnBoot` does.
+  { call: 'migrateRetiredRdfSwitchOffers', persists: false,
+    why: 'deleting it leaves a retired RDF switch offer that reads as a base conflict, so every RDF door of that space answers 409 for a conflict nobody can settle' },
   { call: 'migrateSpaceDescriptionToPurpose', persists: true,
     why: 'deleting it loses the directive MCP clients read, and the API refuses `description` so it cannot be re-sent' },
   // Persists inside its own module (it takes `saveConfig` as an argument), so the try/catch is there rather

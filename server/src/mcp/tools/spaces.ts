@@ -556,8 +556,7 @@ export const schema_updateTool: ToolHandler = {
           + 'refused with `rdf_rebase_pending`). A base another space of this instance already holds with RDF on is refused with `409 rdf_base_shared`, and so is a base that starts '
           + 'another such space\'s base or is started by it (`409 rdf_base_nested`); nothing is saved (also for a rebase onto it): send another base. '
           + 'While on, the space has the edge labels `sameAs` and `differentFrom` without declaring them, and its types may declare `subTypeOf`, '
-          + '`equivalentTo` and `disjointWith`; switching off keeps those relations and edges as plain data and answers an `rdf_switched_off` row in '
-          + '`warnings`; switching on answers `rdf_switched_on`, naming the `schema_validate` dry run (against `current`) that lists what was written while off and breaks RDF\'s rules. '
+          + '`equivalentTo` and `disjointWith`; switching off keeps them as plain data (`warnings`: `rdf_switched_off`); switching on answers `rdf_switched_on` with the `schema_validate` dry run (against `current`). '
           + 'Same as `meta.rdf` on `PATCH /api/spaces/:id`; '
           + 'needs the schema `admin` rung.',
         properties: {

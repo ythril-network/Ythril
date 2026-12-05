@@ -8,24 +8,38 @@
  * conflict at the held base, and every RDF door would answer `409 rdf_base_conflict` for a conflict nobody can see or settle. Each offer
  * carrying `enabled` is dropped, the conflict with it when no offer is left, and a real base offer beside it is kept.
  *
- * Durable and boot-time: `config.json` is local state, so the sweep runs once and the caller saves it.
+ * Durable and boot-time: `config.json` is local state, so the sweep runs once; the change applies in memory first and the save is
+ * attempted after, so an unwritable config still boots with the sweep applied (and retries at the next boot).
  */
 import type { Config } from './types.js';
+import { log, peerText } from '../util/log.js';
 
-/** Drop every offer carrying `enabled` from `config`'s recorded base conflicts. @returns whether it changed the config (the caller persists). */
-export function migrateRetiredRdfSwitchOffers(config: Config): boolean {
+/** Drop every offer carrying `enabled` from `config`'s recorded base conflicts. @returns whether it changed the config. */
+export function sweepRetiredRdfSwitchOffers(config: Config): boolean {
   let changed = false;
   for (const net of config.networks ?? []) {
     const conflicts = net.rdfBaseConflicts;
     if (!conflicts) continue;
     for (const [spaceId, conflict] of Object.entries(conflicts)) {
-      const offered = (conflict?.offered ?? []).filter(o => !('enabled' in (o as object)));
-      if (conflict && offered.length === conflict.offered.length) continue;
+      if (!conflict) continue;
+      const offered = conflict.offered.filter(o => !('enabled' in o));
+      if (offered.length === conflict.offered.length) continue;
       changed = true;
-      if (offered.length > 0) conflicts[spaceId] = { ...conflict!, offered };
+      if (offered.length > 0) conflicts[spaceId] = { ...conflict, offered };
       else delete conflicts[spaceId];
     }
-    if (Object.keys(conflicts).length === 0) delete net.rdfBaseConflicts;
+    if (changed && Object.keys(conflicts).length === 0) delete net.rdfBaseConflicts;
   }
   return changed;
+}
+
+/** The boot step: sweep, then persist through `saveConfig`; a failed save is said and retried next boot, never fatal. */
+export function migrateRetiredRdfSwitchOffers(config: Config, saveConfig: (c: Config) => void): void {
+  if (!sweepRetiredRdfSwitchOffers(config)) return;
+  try {
+    saveConfig(config);
+    log.info('Swept the RDF switch offers a pre-release build recorded: a network\'s RDF switch now applies at once');
+  } catch (err) {
+    log.warn(`Could not persist the RDF switch offer sweep (will retry next boot): ${peerText(err)}`);
+  }
 }
