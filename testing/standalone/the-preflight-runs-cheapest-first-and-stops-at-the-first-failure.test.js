@@ -92,6 +92,8 @@ const HAND_NEEDS = {
   'surface-matrix-audit': ['build:server'],
   'bundle-budgets': ['build:prod'],
   'test:standalone (offline subset)': ['build:server', 'build:prod'],
+  // The database files import server/dist and read no client build (Q-1094).
+  'test:standalone (reached database files)': ['build:server'],
 };
 
 describe('the stage list is data: a sound graph, with the needs each stage\'s code has', () => {
@@ -116,9 +118,9 @@ describe('the stage list is data: a sound graph, with the needs each stage\'s co
     }
   });
 
-  it('marks exactly what a static run leaves out: the client suite, the production build and its budgets', async () => {
+  it('marks exactly what a static run leaves out: the client suite, the production build and its budgets, and the reached database files', async () => {
     const { PREFLIGHT_STAGES } = await stagesModule();
-    assert.deepEqual(PREFLIGHT_STAGES.filter(s => s.static === false).map(s => s.name).sort(), ['build:prod', 'bundle-budgets', 'client unit tests']);
+    assert.deepEqual(PREFLIGHT_STAGES.filter(s => s.static === false).map(s => s.name).sort(), ['build:prod', 'bundle-budgets', 'client unit tests', 'test:standalone (reached database files)']);
   });
 
   it('is shown a planted fault on a copy of the real list: a need that names no stage, a cycle, an unknown kind and a repeated stage are each named', async () => {
@@ -184,7 +186,7 @@ describe('every plan keeps the order the stages need: kinds never descend, a sta
     const { PREFLIGHT_STAGES } = await stagesModule();
     for (const { label, plan, isStatic } of await everyPlan()) {
       const left = PREFLIGHT_STAGES.map(s => s.name).filter(n => !names(plan).includes(n));
-      assert.deepEqual(left, isStatic ? ['build:prod', 'bundle-budgets', 'client unit tests'] : [], label);
+      assert.deepEqual(left, isStatic ? ['build:prod', 'bundle-budgets', 'client unit tests', 'test:standalone (reached database files)'] : [], label);
     }
   });
 

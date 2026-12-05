@@ -71,7 +71,7 @@
     "testing/standalone/a-predicate-cannot-read-a-withheld-field.test.js": 0.5,
     "testing/standalone/a-preflight-records-the-tests-it-ran.test.js": 3.3,
     "testing/standalone/a-preflight-run-records-its-stage-times.test.js": 3.6,
-    "testing/standalone/a-preflight-runs-no-database-batch-and-static-is-never-a-push-pass.test.js": 1.2,
+    "testing/standalone/a-preflight-runs-only-reached-database-files-and-static-is-never-a-push-pass.test.js": 1.2,
     "testing/standalone/a-present-config-that-cannot-be-read-is-never-first-run.test.js": 12.3,
     "testing/standalone/a-private-address-skip-is-one-module.test.js": 6.2,
     "testing/standalone/a-projection-never-answers-a-withheld-field.test.js": 0.5,

@@ -1,11 +1,16 @@
 /**
- * Preflight runs NO database test file, in either mode, and `npm run preflight -- --static` is never mistaken for the push pass (Q-588).
+ * Preflight runs only the database test files the branch reaches, in one stage of its own that `--static` leaves out, and
+ * `npm run preflight -- --static` is never mistaken for the push pass (Q-588, Q-1094).
  *
  * Two rules, one file, because they read the same text the same way:
  *
- * 1. **The run plan holds no database batch, whatever the flag.** Local preflight runs the pure standalone files only; the
- *    database files (`kind: 'db'` in `offlineRuns`) are CI's Full run, and a report (`scripts/trade.mjs`) measures what that
- *    costs and saves. The probe of the test database is gone with them: nothing local asks whether a stack is up.
+ * 1. **Database units run only in the database stage, and only the reached ones.** Until Q-1094 local preflight ran no database file
+ *    (Q-588); 3 of 19 bundles then failed their first Full run in one, and the owner chose "Run reached ones". The database files
+ *    (`kind: 'db'` in `offlineRuns`) are now handed to `runTestUnits` in the stage `test:standalone (reached database files)` alone,
+ *    from a `.filter` that selects kind `db`, narrowed by `onlyReached` to what `boundDatabaseFiles` keeps of the selector's answer
+ *    (`testing/_shared/reached-test-files.mjs`, region 'database-files'); the stage list marks it `static: false`, so a static run runs
+ *    none, and every other stage is still handed no db run. CI's Full run runs them all, and a report (`scripts/trade.mjs`) still counts
+ *    that step. The probe of a shared test database stays gone: the stage runs against a database of its own.
  * 2. **`--static` leaves out the client unit suite, the production build and the bundle budgets, and is never the push pass.**
  *    Its verdict says "not a push pass" (the words `~/.claude/hooks/preflight-mark.js` refuses to record on exit 0); the full
  *    run's verdict says "Preflight PASSED" and never "not a push pass".
@@ -68,7 +73,7 @@
  * (`preflight-coverage`, `ci-workflow-is-sound`, `a-client-report-is-masked-before-upload`,
  * `a-test-child-environment-is-one-module`, `ci-workflow-fixture`). A flag that leaves the text in place keeps them green.
  *
- * Run: node --test testing/standalone/a-preflight-runs-no-database-batch-and-static-is-never-a-push-pass.test.js
+ * Run: node --test testing/standalone/a-preflight-runs-only-reached-database-files-and-static-is-never-a-push-pass.test.js
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -285,6 +290,9 @@ function textsOf(expr, s, S) {
 
 const isRunner = (n) => ts.isCallExpression(n) && ['run', 'execSync', 'execFileSync', 'spawnSync', 'spawn', 'gate'].includes(calleeName(n));
 
+/** The callee names of every call under `root`. */
+const callsIn = (root) => { const out = []; visit(root, (n) => { if (ts.isCallExpression(n)) out.push(calleeName(n)); }); return out; };
+
 /** Region keys and what finds each: a predicate over a node, never a line number or a variable name. */
 const REGIONS = {
   // A call that RUNS the command, not one that merely names it (`failures.push({ name: 'build:prod' })` is a mention).
@@ -295,25 +303,29 @@ const REGIONS = {
     || (ts.isCallExpression(n) && ['createConnection', 'connect'].includes(calleeName(n)) && /\bnet\b|socket/i.test(calleeText(n))),
   // The call that runs the plan's units (Q-863): `runTestUnits(units, { width, args, ... })` of testing/_shared/run-test-units.mjs.
   'database-batch': (n) => ts.isCallExpression(n) && calleeName(n) === 'runTestUnits',
+  // The bound on the reached database files (Q-1094): `boundDatabaseFiles(...)` of testing/_shared/reached-test-files.mjs, which only the database stage calls.
+  'database-files': (n) => ts.isCallExpression(n) && calleeName(n) === 'boundDatabaseFiles',
   // A batch started by hand, the shape the unit runner replaced: a child start whose argument array holds a `--test` and a spread of the files.
   'hand-batch': (n) => ts.isCallExpression(n) && ['execFileSync', 'spawnSync', 'spawn'].includes(calleeName(n))
     && n.arguments.some(a => ts.isArrayLiteralExpression(a) && a.elements.some(el => isString(el) && el.text === '--test')
       && a.elements.some(el => ts.isSpreadElement(el))),
 };
-/** The three things `--static` leaves out: the client suite, the production build and the bundle budgets. */
-const SKIPPED_UNDER_STATIC = ['client-suite', 'client-build', 'bundle-budgets'];
+/** The four things `--static` leaves out: the client suite, the production build, the bundle budgets and the reached database files (Q-1094). */
+const SKIPPED_UNDER_STATIC = ['client-suite', 'client-build', 'bundle-budgets', 'database-files'];
+/** The stage that runs the reached database files (Q-1094), the one stage handed db units. */
+const DB_STAGE = 'test:standalone (reached database files)';
 /** The stage whose body holds each region, written by hand: the stage list marks exactly these `static: false`, which is how a static run leaves them out. */
-const REGION_STAGE = { 'client-suite': 'client unit tests', 'client-build': 'build:prod', 'bundle-budgets': 'bundle-budgets' };
+const REGION_STAGE = { 'client-suite': 'client unit tests', 'client-build': 'build:prod', 'bundle-budgets': 'bundle-budgets', 'database-files': DB_STAGE };
 /**
  * The two stages that run units (Q-870), each with the ONE kind of run it may be handed: the pure units in the standalone stage, and the text-only files in the
  * source stage before the builds. Every `runTestUnits` call (region 'database-batch') sits in the body of one of them, once each, and is fed by
  * `slowFirstUnits` over a `.filter` that selects exactly its stage's kind. A text call in the pure stage runs a text file twice; a pure call in the text stage
  * runs a file that needs a build before the build; a third call is a pool no plan names.
  */
-const STAGE_KIND = { 'test:standalone (offline subset)': 'pure', 'text-only standalone tests': 'text' };
+const STAGE_KIND = { 'test:standalone (offline subset)': 'pure', 'text-only standalone tests': 'text', [DB_STAGE]: 'db' };
 /** Regions that must not exist at all, each with what its presence means: the probe went with the database batches (Q-588); the hand-started batch with the pool (Q-863). */
 const GONE = {
-  'database-probe': (at) => `database-probe (${at}) is back in ${PREFLIGHT_FILE}: local preflight runs no database test, so nothing local asks whether a database is up`,
+  'database-probe': (at) => `database-probe (${at}) is back in ${PREFLIGHT_FILE}: the database stage runs against a database of its own (given by the runner or started for the run), so nothing local asks whether a shared database is up`,
   'hand-batch': (at) => `a node --test batch is started by hand (${at}) in ${PREFLIGHT_FILE}: the pure units go through runTestUnits, which holds the pool, the time bound, the held output and the child environment`,
 };
 
@@ -520,6 +532,12 @@ function analyse(src, { floor = STEP_FLOOR } = {}) {
     const scoped = new Map([...decls, ...bindingsOf(stageOf(n).arguments[1])]);
     if (!planHoldsOnly(n, scoped, kind)) say('database-batch', `the unit runner call (${at}) in stage ${JSON.stringify(inStage)} can be handed a run of another kind: the list it is given is not built from a \`.filter\` that selects only kind '${kind}' by a bare comparison the flag does not enter, so a db run, a pure file in the text stage or a text file in the pure stage is in the plan in at least one mode`);
     // The units pass through the slow-first step, and what that step is given is the filtered runs (the filter comes BEFORE it, so its input holds no run of another kind).
+    // The database stage runs one unit at a time at the plan's own --test-concurrency, so it has no slow-first step; it must be handed only the
+    // files the selector reached, bounded: its units pass through onlyReached, and the stage asks boundDatabaseFiles (region 'database-files').
+    if (kind === 'db') {
+      if (!callsIn(stageOf(n).arguments[1]).includes('onlyReached')) say('database-batch', `the unit runner call (${at}) in stage ${JSON.stringify(inStage)} is not handed units narrowed by onlyReached(...): every database file would run, not the ones the branch reaches`);
+      continue;
+    }
     const slowFirst = slowFirstCalls(n, scoped);
     if (slowFirst.length === 0) say('slow-first', `the unit runner call (${at}) is not handed units built by slowFirstUnits(...): the slowest files do not run alone and first, and the plan is the batches in list order`);
     for (const c of slowFirst) {
@@ -783,7 +801,7 @@ function renameBuildStage(src) {
 
 // ─────────────────────────────────────────── the rule over the real file (red at base) ───────────────────────────────────────────
 
-describe('scripts/preflight.mjs: no database batch in either mode, and --static (the real file, read as text)', () => {
+describe('scripts/preflight.mjs: database units only in the reached-database stage, and --static (the real file, read as text)', () => {
   it('reads the flag from the command line', () => regionHolds(REAL, 'flag'));
 
   it('refuses an argument it does not know, so a mistyped flag never runs the full preflight silently', () => regionHolds(REAL, 'refusal'));
@@ -799,10 +817,10 @@ describe('scripts/preflight.mjs: no database batch in either mode, and --static 
     const marked = PREFLIGHT_STAGES.filter(s => s.static === false).map(s => s.name).sort();
     const left = PREFLIGHT_STAGES.map(s => s.name).filter(n => !planStages(PREFLIGHT_STAGES, null, { static: true }).some(s => s.name === n)).sort();
     assert.deepEqual(left, marked, 'a static plan leaves out something the list does not mark static:false, or keeps something it marks');
-    assert.deepEqual(marked, SKIPPED_UNDER_STATIC.map(r => REGION_STAGE[r]).sort(), 'the stages marked static:false are not the stages that hold the three regions a static run skips');
+    assert.deepEqual(marked, SKIPPED_UNDER_STATIC.map(r => REGION_STAGE[r]).sort(), 'the stages marked static:false are not the stages that hold the four regions a static run skips');
   });
 
-  it('the run plan holds no database unit in EITHER mode: the list handed to runTestUnits is built from offlineRuns by a filter that selects only kind pure, from a test the flag does not enter', () => regionHolds(REAL, 'database-batch'));
+  it('database units run only in the database stage, narrowed to the reached files: each list handed to runTestUnits is built from offlineRuns by a filter that selects only its stage\'s kind, from a test the flag does not enter', () => regionHolds(REAL, 'database-batch'));
 
   it('the units handed to runTestUnits are built by slowFirstUnits, from runs a filter selected as only kind pure (the filter first, the slow-first step after it)', () => regionHolds(REAL, 'slow-first'));
 
@@ -810,10 +828,16 @@ describe('scripts/preflight.mjs: no database batch in either mode, and --static 
 
   it('the probe of the test database is gone: no socket is opened to ask whether a stack is up', () => regionHolds(REAL, 'database-probe'));
 
-  it("says how many database test files are not run here, and that CI's Full run runs them", () => {
+  it("says how many database test files the pure stage leaves out, that the reached ones run in their own stage, and that CI's Full run runs them all", () => {
     // The sentence is the half an operator reads; the count in it is computed, so only the words are asserted.
-    assert.match(stripComments(REAL), /database test files are not run here; CI's Full run runs them/,
-      "preflight no longer says '<n> database test files are not run here; CI's Full run runs them'");
+    assert.match(stripComments(REAL), /database test files are not run here; the reached ones run in the stage .*, and CI's Full run runs them all/,
+      "preflight no longer says '<n> database test files are not run here; the reached ones run in the stage ..., and CI's Full run runs them all'");
+  });
+
+  it('the database stage says how many database files it ran of how many, and names the ones it left to the Full run', () => {
+    const text = stripComments(REAL);
+    assert.match(text, /ran \$\{bound\.run\.length\} of \$\{dbFiles\.length\} database files/, 'the database stage does not say how many it ran of how many');
+    assert.match(text, /left to the Full run/, 'the database stage does not name the files it left to the Full run');
   });
 
   it('every other step runs under --static: a step added later is static unless a guard says it is a suite', () => regionHolds(REAL, 'steps'));
@@ -1014,6 +1038,14 @@ stage('test:standalone (offline subset)', async () => {
   });
   if (failed > 0) failures.push('test:standalone');
 });
+stage('test:standalone (reached database files)', async () => {
+  const reach = reached();
+  const runs = offlineRuns(split, { kinds: ['db'] }).filter(r => r.kind === 'db');
+  const bound = boundDatabaseFiles(runs.flatMap(r => r.files).filter(f => reach.files.includes(f)), { times: null, near: reach.near(2) });
+  const units = onlyReached(runs, { everything: false, files: bound.run });
+  const { failed } = await runTestUnits(units.map(u => u.files), { width: 1, args: (files, i) => units[i].args });
+  if (failed > 0) failures.push('db');
+});
 stage('test files parse', async () => { execSync('git ls-files "testing/**/*.js"', { encoding: 'utf8' }); });
 stage('unrun-tests', async () => { run('node scripts/unrun-tests.mjs'); });
 stage('surface-matrix-audit', async () => { run('node scripts/surface-matrix-audit.mjs'); });
@@ -1054,6 +1086,7 @@ stage('test:standalone (offline subset)', () => runTestUnits(slowFirstUnits(offl
   width: 3, args: () => [], labelOf: (files, i) => 'pure-' + i,
   envOf: () => timingReporterFlags({ scope: process.argv.includes('--static') ? 'static' : 'subset' }).env,
 }));
+stage('test:standalone (reached database files)', () => runTestUnits(onlyReached(offlineRuns(split).filter(function (r) { return r.kind === 'db'; }), { everything: false, files: boundDatabaseFiles(reached().files, { near: [] }).run }).map(u => u.files), { width: 1 }));
 stage('test files parse', () => execSync('git ls-files "testing/**/*.js"'));
 stage('unrun-tests', () => run('node scripts/unrun-tests.mjs'));
 stage('surface-matrix-audit', () => run('node scripts/surface-matrix-audit.mjs'));
