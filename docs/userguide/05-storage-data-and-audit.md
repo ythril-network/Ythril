@@ -796,16 +796,18 @@ look at the database and at how much that job has to do.
 
 Webhooks send signed HTTP notifications to external systems when events occur. Manage them from **Settings → Webhooks** (admin token + MFA required).
 
-The page lists every webhook with its endpoint, event/space filters, and a status badge: **active**, **failing** (its endpoint kept refusing deliveries), or **disabled** (switched off by you). A failing webhook also shows its count of failures and when it is next probed ("next probe" and a time in your date format, or "probe due" when that time has passed). From there you can:
+![The Webhooks page: one row per webhook, its events as slots, where they come from, its status and its dates](images/webhooks-overview.png)
 
-- **Add / Edit** — set the HTTPS endpoint URL and a signing secret (at least 8 characters), choose which events and spaces to subscribe to (leave "all" selected for everything), and enable or disable it. The secret is write-only: it is never shown again, so on edit you leave the field blank to keep the current one. Saving a failing webhook with **Enabled** ticked makes it active again with its failure count at 0.
-- **Test** — send a `test.ping` event to confirm the endpoint is reachable. A failing webhook whose endpoint answers the test is active again at once.
-- **Deliveries** — view recent delivery attempts with their HTTP status, latency, and any error. The probes of a failing webhook appear here as `test.ping` deliveries.
-- **Delete** — stop and remove a webhook.
+The page lists one row per webhook: its endpoint; its **events** as a strip of slots, one per event (green subscribed, red when the latest delivery of that event in the last 24 hours failed, grey not subscribed; hover a slot for the event's name and its deliveries of the last day); **From**, the spaces (package glyph) and networks (link glyph) it is limited to, or "All"; its status: **active**, **failing** (its endpoint kept refusing deliveries) or **disabled** (switched off by you), a failing one with its count of failures and when it is next probed ("next probe" and a time in your date format, or "probe due" once that time has passed); its **Last delivery** with the HTTP status; and its **Created** date. Filter by endpoint, by space or network, or by status; click **Last delivery** or **Created** to sort, again to turn the order. The counts sit below the table. Click a row (or press Enter on it) to edit it, or use its glyphs:
 
-A webhook is marked **failing** after its endpoint refused six events in a row, each through its whole retry schedule. It is then sent nothing new, and the deliveries already waiting for it are dropped as they come due; they stay dropped after it recovers. **A failing webhook recovers by itself:** the server probes the endpoint with a `test.ping`, first right away, then at growing intervals up to about once an hour, and when the endpoint answers, the webhook is active again. Until it has delivered a real event, one more exhausted retry schedule marks it failing again. You can also recover it at once with **Test**, or by saving it with **Enabled** ticked. Deliveries still queued when it recovers arrive on their own schedule, so they can come after newer events. The `ythril_webhooks_failing` metric counts the failing webhooks. A burst of events (a directory delete announces every file it removed) is sent to each endpoint a few at a time; the rest wait in the retry queue and arrive a little later, which the `ythril_webhook_first_deliveries_overflowed_total` metric counts.
+- **Add / Edit** — set the HTTPS endpoint URL and a signing secret (at least 8 characters; write-only, never shown again, so on edit you leave it blank to keep the current one). Under **From where**, pick spaces and networks to limit it to; leave a picker empty for all, including spaces and networks added later. Under **What**, tick events by group, or use **Everything**, **Needs attention** (the events someone should look at) or **Clear**; at least one event must be ticked. The **?** buttons explain the signature and the pickers. Saving a failing webhook with **Enabled** ticked makes it active again with its failure count at 0.
+- **Test** (the broadcast glyph) — send a `test.ping` event to confirm the endpoint is reachable. A failing webhook whose endpoint answers the test is active again at once.
+- **Delivery log** (the clock glyph) — view recent delivery attempts with their HTTP status, latency, and any error. The probes of a failing webhook appear here as `test.ping` deliveries.
+- **Delete** (the bin glyph) — stop and remove a webhook.
 
-All endpoints must be HTTPS and are SSRF-checked (private/reserved addresses are rejected). Everything the page does is also available directly through the admin API at `/api/admin/webhooks`:
+![The webhook editor: endpoint, from where, and what, with the presets and the event groups](images/webhooks-editor.png)
+
+A webhook is marked **failing** after its endpoint refused six events in a row, each through its whole retry schedule. It is then sent nothing new, and the deliveries already waiting for it are dropped as they come due; they stay dropped after it recovers. **A failing webhook recovers by itself:** the server probes the endpoint with a `test.ping`, first right away, then at growing intervals up to about once an hour, and when the endpoint answers, the webhook is active again. Until it has delivered a real event, one more exhausted retry schedule marks it failing again. You can also recover it at once with **Test**, or by saving it with **Enabled** ticked. Deliveries still queued when it recovers arrive on their own schedule, so they can come after newer events. The `ythril_webhooks_failing` metric counts the failing webhooks. A burst of events (a directory delete announces every file it removed) is sent to each endpoint a few at a time; the rest wait in the retry queue and arrive a little later, which the `ythril_webhook_first_deliveries_overflowed_total` metric counts. All endpoints must be HTTPS and are SSRF-checked (private/reserved addresses are rejected). Everything the page does is also available directly through the admin API at `/api/admin/webhooks`:
 
 ### Listing and creating
 
@@ -817,14 +819,12 @@ All endpoints must be HTTPS and are SSRF-checked (private/reserved addresses are
   - **`events`** — optional array of event types to restrict to (omit/empty = all events).
 - **Delete:** `DELETE /api/admin/webhooks/:id`
 - **Update:** `PATCH /api/admin/webhooks/:id`
-
-### Testing
-
-`POST /api/admin/webhooks/:id/test` delivers a `test.ping` event to that webhook so you can confirm the endpoint is reachable. Recent delivery attempts are available at `GET /api/admin/webhooks/:id/deliveries`.
+- **Test:** `POST /api/admin/webhooks/:id/test` delivers a `test.ping` event to that webhook so you can confirm the endpoint is reachable.
+- **Deliveries:** `GET /api/admin/webhooks/:id/deliveries` lists one webhook's recent attempts; `GET /api/admin/webhooks/stats` counts every webhook's attempts of the last 24 hours per event (the page's slots).
 
 ### Event types
 
-Beyond the per-collection write events (`fact.created`, `entity.updated`, `file.deleted`, … across fact, entity, edge, chrono, and file), the following are also emitted: `entity.merged`, `link_violation.created`, `duplicate.detected`, and `test.ping`. Deleting a file emits one `file.deleted`; deleting a folder emits one for each file that was in it, so a large folder is a burst of events, which the server delivers a few at a time per webhook and queues for retry when the endpoint cannot keep up.
+`GET /api/admin/webhooks/events` lists every event with its group (records, data quality, networks, testing), its words and whether it needs attention; the [integration guide](../integration-guide/14-duplicates-and-webhooks.md#event-types) has the table. Deleting a file emits one `file.deleted`; deleting a folder emits one for each file that was in it, so a large folder is a burst of events, which the server delivers a few at a time per webhook and queues for retry when the endpoint cannot keep up.
 
 ---
 

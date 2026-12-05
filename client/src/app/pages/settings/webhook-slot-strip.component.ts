@@ -5,6 +5,10 @@ import { PluralPipe } from '../../core/plural.pipe';
 import type { WebhookCatalogue, WebhookCatalogueEvent, WebhookEventStats } from '../../core/webhook.types';
 import { slotState, type SlotState } from './webhook-view';
 
+/** The tooltip's widest, as its style caps it, and its distance from the slot and the window's edge. */
+const TIP_WIDTH_PX = 280;
+const TIP_MARGIN_PX = 8;
+
 interface Slot { event: WebhookCatalogueEvent; state: SlotState; stats: WebhookEventStats | undefined }
 
 /**
@@ -28,7 +32,8 @@ interface Slot { event: WebhookCatalogueEvent; state: SlotState; stats: WebhookE
     .slot[data-state=good] { background:var(--success); }
     .slot[data-state=failed] { background:var(--danger); }
     .slot:hover { outline:1px solid var(--text-primary); outline-offset:1px; }
-    .tip { position:absolute; top:calc(100% + 6px); left:0; z-index:10; pointer-events:none; background:var(--bg-elevated); border:1px solid var(--border); border-radius:var(--radius-md); padding:8px 10px; font-size:12px; box-shadow:0 4px 16px rgba(0,0,0,.35); width:max-content; max-width:280px; display:grid; gap:2px; }
+    /* fixed, placed under the hovered slot: a table wrapper that scrolls sideways would clip an absolute one */
+    .tip { position:fixed; z-index:10; pointer-events:none; background:var(--bg-elevated); border:1px solid var(--border); border-radius:var(--radius-md); padding:8px 10px; font-size:12px; box-shadow:0 4px 16px rgba(0,0,0,.35); width:max-content; max-width:280px; display:grid; gap:2px; }
     .tn { font-weight:600; font-size:13px; }
     .ti { font:11px var(--font-mono); color:var(--text-muted); }
     .tr { color:var(--text-secondary); }
@@ -42,14 +47,14 @@ interface Slot { event: WebhookCatalogueEvent; state: SlotState; stats: WebhookE
         @for (g of grouped(); track g.id) {
           <span class="g">
             @for (s of g.slots; track s.event.id) {
-              <i class="slot" data-testid="webhook-slot" [attr.data-event]="s.event.id" [attr.data-state]="s.state" (mouseenter)="hovered.set(s)"></i>
+              <i class="slot" data-testid="webhook-slot" [attr.data-event]="s.event.id" [attr.data-state]="s.state" (mouseenter)="hover(s, $event)"></i>
             }
           </span>
         }
       </span>
     </span>
     @if (hovered(); as s) {
-      <span class="tip" data-testid="webhook-slot-tip" role="tooltip">
+      <span class="tip" data-testid="webhook-slot-tip" role="tooltip" [style.left.px]="tipAt().x" [style.top.px]="tipAt().y">
         <span class="tn">{{ 'webhooks.eventName.' + s.event.id | transloco }}</span>
         <span class="ti">{{ s.event.id }}</span>
         <span class="tr">{{ 'webhooks.eventGroup.' + s.event.group | transloco }} · {{ 'webhooks.eventKind.' + s.event.kind | transloco }}</span>
@@ -73,6 +78,15 @@ export class WebhookSlotStripComponent {
   readonly stats = input<readonly WebhookEventStats[]>([]);
 
   protected readonly hovered = signal<Slot | null>(null);
+  /** Where the tooltip stands, in viewport pixels: under the hovered slot, kept inside the window. */
+  protected readonly tipAt = signal({ x: 0, y: 0 });
+
+  protected hover(s: Slot, ev: Event): void {
+    const r = (ev.target as HTMLElement).getBoundingClientRect();
+    const x = Math.max(TIP_MARGIN_PX, Math.min(window.innerWidth - TIP_WIDTH_PX - TIP_MARGIN_PX, r.left - TIP_MARGIN_PX));
+    this.tipAt.set({ x, y: r.bottom + TIP_MARGIN_PX });
+    this.hovered.set(s);
+  }
 
   protected readonly slots = computed<Slot[]>(() => {
     const byEvent = new Map(this.stats().map(s => [s.event, s]));

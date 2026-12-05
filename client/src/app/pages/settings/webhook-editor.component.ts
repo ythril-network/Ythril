@@ -44,7 +44,7 @@ export interface WebhookSave { id: string | null; body: WebhookUpsert }
     .nav button { display:flex; justify-content:space-between; gap:8px; align-items:center; text-align:left; background:none; border:0; color:var(--text-secondary); font:13px var(--font); padding:8px 10px; border-radius:var(--radius-sm); cursor:pointer; }
     .nav button[aria-current=true] { background:var(--bg-surface); color:var(--text-primary); }
     .nav .n { font:11px var(--font-mono); color:var(--text-muted); }
-    .pane { padding:6px; overflow-y:auto; max-height:420px; }
+    .pane { position:relative; padding:6px; overflow-y:auto; max-height:420px; }
     .grp-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px 2px; font-size:13px; font-weight:600; }
     .grp-head .sub { font-size:12px; color:var(--text-muted); font-weight:400; }
     .link-btn { background:none; border:0; color:var(--accent); font:12px var(--font); cursor:pointer; padding:2px 4px; }
@@ -221,8 +221,10 @@ export class WebhookEditorComponent implements OnInit {
 
   protected showGroup(group: string): void {
     this.currentGroup.set(group);
-    const el = this.host.nativeElement.querySelector(`[data-group="${group}"]`);
-    el?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    // The pane scrolls, never the dialog around it.
+    const pane = this.host.nativeElement.querySelector<HTMLElement>('.pane');
+    const el = this.host.nativeElement.querySelector<HTMLElement>(`[data-group="${group}"]`);
+    if (pane && el) pane.scrollTop = el.offsetTop;
   }
 
   /** Hands the body to the page; a form with no event ticked is refused here, since an empty list would subscribe to every event. */
