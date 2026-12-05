@@ -11,11 +11,17 @@
  * Durable and boot-time: `config.json` is local state, so the sweep runs once; the change applies in memory first and the save is
  * attempted after, so an unwritable config still boots with the sweep applied (and retries at the next boot).
  */
-import type { Config } from './types.js';
+import type { RdfBaseConflict } from '@ythril-network/schema';
 import { log, peerText } from '../util/log.js';
 
+/**
+ * The part of the config the sweep reads (`Config['networks']`), named structurally: a module `loader.ts` imports that imported `types.ts`
+ * would join the config's import cycle (check-i-architecture-dependency-direction counts it).
+ */
+interface ConflictsPart { networks?: Array<{ rdfBaseConflicts?: Record<string, RdfBaseConflict | undefined> | undefined }> }
+
 /** Drop every offer carrying `enabled` from `config`'s recorded base conflicts. @returns whether it changed the config. */
-export function sweepRetiredRdfSwitchOffers(config: Config): boolean {
+export function sweepRetiredRdfSwitchOffers(config: ConflictsPart): boolean {
   let changed = false;
   for (const net of config.networks ?? []) {
     const conflicts = net.rdfBaseConflicts;
@@ -34,7 +40,7 @@ export function sweepRetiredRdfSwitchOffers(config: Config): boolean {
 }
 
 /** The boot step: sweep, then persist through `saveConfig`; a failed save is said and retried next boot, never fatal. */
-export function migrateRetiredRdfSwitchOffers(config: Config, saveConfig: (c: Config) => void): void {
+export function migrateRetiredRdfSwitchOffers<C extends ConflictsPart>(config: C, saveConfig: (c: C) => void): void {
   if (!sweepRetiredRdfSwitchOffers(config)) return;
   try {
     saveConfig(config);
