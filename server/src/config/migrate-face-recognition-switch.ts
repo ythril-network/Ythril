@@ -1,4 +1,8 @@
-import type { Config, FaceRecognitionConfig } from './types.js';
+/**
+ * The part of the config this reads (`Config['mediaEmbedding']`), named structurally: a module `loader.ts` imports that imported `types.ts`
+ * would join the config's import cycle (check-i-architecture-dependency-direction counts it).
+ */
+interface MediaPart { mediaEmbedding?: { faceRecognition?: object; levels?: { images?: string } } }
 
 /**
  * Face recognition lost its own on/off switch — the image ladder's `recognition` rung is the gate now,
@@ -20,9 +24,9 @@ import type { Config, FaceRecognitionConfig } from './types.js';
  *
  * @returns true if it changed the config (caller persists).
  */
-export function migrateFaceRecognitionSwitch(config: Config): boolean {
+export function migrateFaceRecognitionSwitch(config: MediaPart): boolean {
   const media = config.mediaEmbedding;
-  const face = media?.faceRecognition as (FaceRecognitionConfig & { enabled?: boolean }) | undefined;
+  const face = media?.faceRecognition as { enabled?: boolean } | undefined;
   if (!media || !face || !('enabled' in face)) return false;
   const wasDisabled = face.enabled === false;
   delete face.enabled;
