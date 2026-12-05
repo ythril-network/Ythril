@@ -8,7 +8,7 @@
  *   pulls neither the layout engine nor IndexedDB into the app's first load.
  * - `begin(scope)` registers a layout the tab starts and hands back its controller, whose signal the tab passes to `layoutCloud`; `end` drops it.
  * - `clear()` aborts every running layout, then empties the store. `AuthService` calls it on `logout()`, on a sign-out another tab made (its
- *   `storage` event) and on a sign-in that follows no session of this tab. `forget(scope)` aborts that scope's layouts, then deletes its stored
+ *   `storage` event) and on every sign-in but the silent refresh of a held session. `forget(scope)` aborts that scope's layouts, then deletes its stored
  *   layout; `lost(scope)` is its fire-and-forget form. The tab calls it when the server refuses that scope's cloud, `ViewsStore` when a view is
  *   deleted, renamed away or no longer listed, and `spacesRead` (fed by every spaces list the app reads) for a space that left the list.
  *
@@ -67,9 +67,10 @@ export class GraphCloudLayouts {
     this.running.delete(run);
   }
 
-  /** Sign-out: abort every running layout, then empty the store. */
+  /** Sign-out: abort every running layout, then empty the store. The spaces the last reader could read are forgotten too: the next list is the next reader's, compared with nothing. */
   async clear(): Promise<void> {
     this.abortWhere(() => true, 'signed out');
+    this.readable = null;
     await (await this.store()).clear();
   }
 
