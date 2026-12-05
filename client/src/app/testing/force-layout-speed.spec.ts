@@ -7,6 +7,10 @@
  * layout's cost), so the suite's load never decides the budget. It lives here, not in the engine's folder, because it reads the cloud's fixture and
  * the CPU-time reader, which the engine's folder may not import. Its quality clauses (joined records nearer than unjoined, no NaN, the same seed
  * the same positions) are asserted on the same export by `core/graph-cloud/layout.worker.spec.ts`.
+ *
+ * The cause was the runner, not the algorithm: vite-node turned each use of the layout's imported axis constants into a property read on the
+ * imported module's object inside the octree traversal's innermost loop. Binding them once to module constants in `force-layout-3d.ts` took the
+ * run from 3.6 to 4.5 s to 1.9 to 2.4 s, interleaved on one host, with the positions unchanged bit for bit.
  */
 import { describe, expect, it } from 'vitest';
 import { createForceLayout3d } from '../core/diagram-layout/force-layout-3d';
