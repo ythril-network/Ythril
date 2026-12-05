@@ -406,9 +406,11 @@ naming the types. The schema editor carries these lists along but has no control
 `schema_update` or the schema API. **Renaming a type in the editor** renames it in every list that names it, and **removing a
 type** takes it out of those lists, and the Schema tab says which types it was taken from. Both stay a draft until you save.
 
-**RDF names cannot be switched off while the space still uses them.** Saving the switch off is answered with what blocks it, in
-the dialog's footer, in words and not as an error: each type that declares a relation (*Cat is a kind of Animal*) and how many `sameAs` or
-`differentFrom` edges the space stores. Remove the relations and delete the edges first, then switch off.
+**Switching RDF names off deletes nothing.** Unticking the switch shows a warning in the RDF names card before you save: each type
+that declares a relation (*Cat is a kind of Animal*) and how many `sameAs` or `differentFrom` edges the space stores. While RDF is off
+they are kept as plain data: nothing is inherited from the relations and the edges are ordinary edges. Save stays available.
+**Switching them on again** reads what was kept; the dialog then says that records and edges written while RDF was off were not checked
+against its rules, with a link, **Check the stored records**, that opens the Schema tab at the check that lists any that break them.
 
 ### What a value carries
 

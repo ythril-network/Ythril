@@ -39,6 +39,7 @@ import { StatusPillComponent, type StatusVariant } from '../../shared/status-pil
 import { httpErrorReason } from '../../core/http-error';
 import { libraryEntryDisplayName, type NamedLibraryEntry } from '../../core/library-entry-display-name';
 import { saveBlob } from '../../core/authenticated-download';
+import { showAndFocus } from '../../core/scroll-in-container';
 
 import { SCHEMA_MD_STYLES } from './schema-styles';
 import { SchemaTypeEditorComponent } from './schema-type-editor.component';
@@ -512,6 +513,18 @@ export class SpaceSchemaTabComponent implements OnInit {
       untracked(() => this.loadKindRows());
     });
     inject(DestroyRef).onDestroy(() => this.kindReads?.unsubscribe());
+    // Q-1069: the switch-on warning's link puts the check on the stored data and focuses its button, once; the user runs it (a heavy call).
+    effect(() => {
+      if (this.state.storedCheckFocus() === 0) return;
+      untracked(() => {
+        this.setValidateMode('stored');
+        queueMicrotask(() => {
+          const button = this.host.nativeElement.querySelector<HTMLElement>('[data-testid="validate-schema"]');
+          if (button) showAndFocus(button, button);
+          this.state.storedCheckFocus.set(0);
+        });
+      });
+    });
   }
 
   /**

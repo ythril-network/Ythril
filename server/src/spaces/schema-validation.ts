@@ -179,9 +179,10 @@ function declaresRelation(meta: SpaceMeta): boolean {
 }
 
 /**
- * `meta` read as a space with RDF on when its own switch is off and its types declare a relation (refs resolved): a text that holds no switch of
- * its own (a schema version, an extraction's proposal) and declares a relation was written with RDF on, since a save refuses a relation while it is
- * off, so it is folded and its endpoints admit subtypes whatever the space's switch is now. Any other meta is handed back as it is.
+ * `meta` read as a space with RDF on when its own switch is off and its types declare a relation (refs resolved): an extraction's proposal holds
+ * no switch of its own and is NEW text, and a new relation is refused at save while RDF is off, so one it declares is read as RDF on: folded, its
+ * endpoints admitting subtypes. A stored version is not read this way: it says its own switch (`versionMetaFor`, Q-1069). Any other meta is
+ * handed back as it is.
  */
 export function rdfOnWhereRelationsAreDeclared(meta: SpaceMeta): SpaceMeta {
   return !rdfIsOn(meta) && relationDeclarationsOf(meta.typeSchemas).length > 0 ? { ...meta, rdf: { enabled: true } } : meta;

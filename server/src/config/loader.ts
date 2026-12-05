@@ -536,6 +536,8 @@ export function loadConfig(): Config {
       log.warn(`Could not persist space description migration (will retry next boot): ${peerText(err)}`);
     }
   }
+  // Q-1069: the RDF switch offers bundle-275 recorded read as base conflicts now; swept once (`retired-rdf-switch-offers.ts`).
+  if (migrateRetiredRdfSwitchOffers(_config)) saveConfig(_config);
   // A joined network that never stated a schedule — joined before the join default existed — gets the default, or it
   // syncs only when its peer starts a cycle and nothing says so. Manual chosen is stored as '' and left alone.
   {
@@ -1282,6 +1284,7 @@ import type { MediaEmbeddingConfig, MediaProviderConfig, FaceRecognitionConfig, 
 import { migrateProviderApiKeysOnBoot } from './migrate-provider-keys.js';
 import { migrateMediaAliasesOnBoot } from './migrate-media-aliases.js';
 import { migrateNetworkSpaceKeys } from './migrate-network-space-keys.js';
+import { migrateRetiredRdfSwitchOffers } from './retired-rdf-switch-offers.js';
 import { migrateSyncScheduleShorthands, defaultUnstatedJoinedSchedules, DEFAULT_JOIN_SYNC_SCHEDULE } from '../sync/schedule.js';
 
 const MEDIA_EMBEDDING_DEFAULTS: Required<Omit<MediaEmbeddingConfig, 'vision' | 'stt' | 'nli' | 'rerank' | 'ollamaUrl' | 'visionModel' | 'whisperUrl' | 'whisperModel' | 'lockedByInfra' | 'pinnedUnknown' | 'infraManaged' | 'faceRecognition' | 'documentProcessing'>> = {

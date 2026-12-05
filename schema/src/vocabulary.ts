@@ -292,9 +292,9 @@ export interface RdfBaseConflict {
    */
   offered: { networkId?: string; memberId?: string; base: string; vocab?: string; epoch: number;
     /**
-     * Set where the offer is the SWITCH a network's layer asks (`enabled`) and this instance's own state refuses (it declares type relations or
-     * stores fixed edges, or has an own `sameAs`): at the base the space holds, so it contests no base and blocks no RDF door. RDF stays as it
-     * was here; the offer is the named conflict the space's admin settles, and clears when the layer agrees or what blocks it is gone.
+     * Retired (Q-1069): the RDF switch a network's layer asked, recorded by bundle-275 as an offer when this instance did not take it. A
+     * layer's switch now applies at once, so nothing records one; an offer carrying it is swept at load (`migrateRetiredRdfSwitchOffers`).
+     * Kept in the type only so the sweep can read it.
      */
     enabled?: boolean }[];
 }

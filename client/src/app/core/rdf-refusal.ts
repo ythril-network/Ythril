@@ -1,6 +1,5 @@
 import { answerCode, refusalCauses, refusalText, withRequestId, type RefusalSource, type RefusalTranslator } from './refusal-text';
-import { RDF_REFUSAL_CODES, RDF_SWITCH_OFF_REFUSED } from './rdf-names';
-import { switchOffParts, type RelationTargets } from './rdf-switch-off-words';
+import { RDF_REFUSAL_CODES } from './rdf-names';
 import { TYPE_RELATION_REFUSED, typeRelationParts } from './type-relation-words';
 
 /** The key family the RDF doors' refusals are worded under. */
@@ -25,14 +24,8 @@ const STATUS_WORDS: Readonly<Record<number, string>> = {
  * 403, an unknown space's 404, a lost connection), is worded by its status, never by the prose the server wrote. The second factor's lock
  * keeps its own words, which `refusal-text.ts` gives in every family.
  */
-export function rdfRefusalText(t: RefusalTranslator, err: unknown, targetsOf?: RelationTargets): string {
+export function rdfRefusalText(t: RefusalTranslator, err: unknown): string {
   const code = answerCode(err);
-  if (code === RDF_SWITCH_OFF_REFUSED) {
-    // The headline, then each cause and how to clear it: worded from `causes`, never from the server's sentence with its ids.
-    const language = t.getActiveLang?.() ?? 'en';
-    const headline = refusalText(t, err as RefusalSource, 'rdf.refusal.failed', RDF_REFUSAL_PREFIX);
-    return [headline, ...switchOffParts((k, p) => t.translate(k, p), language, refusalCauses(err), targetsOf)].join(' ');
-  }
   if (code === TYPE_RELATION_REFUSED) {
     // The headline, then each refused relation in plain words from `causes`: never the server's sentence with its ids.
     const headline = refusalText(t, err as RefusalSource, 'rdf.refusal.failed', RDF_REFUSAL_PREFIX);
@@ -56,12 +49,4 @@ export function rdfRefusalText(t: RefusalTranslator, err: unknown, targetsOf?: R
 export function isRdfRefusal(err: unknown): boolean {
   const code = answerCode(err);
   return (code.startsWith('rdf_') || code === TYPE_RELATION_REFUSED) && (RDF_REFUSAL_CODES as readonly string[]).includes(code);
-}
-
-/**
- * Whether the answer is the refusal of a switch-off the space still uses: an EXPECTED answer (the owner's rule), so a screen shows it as
- * advice, in the info style, never in the error style.
- */
-export function isSwitchOffRefusal(err: unknown): boolean {
-  return answerCode(err) === RDF_SWITCH_OFF_REFUSED;
 }

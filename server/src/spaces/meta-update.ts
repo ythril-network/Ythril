@@ -34,10 +34,11 @@
 import { localToRemote } from '../sync/space-map.js';
 import { replicatedMetaOf, effectiveMeta } from '../sync/replicated-meta.js';
 import { layersFor } from './network-layers.js';
-import { inlineResolvableRefs } from './schema-validation.js';
+import { inlineResolvableRefs, kindHasAllowlist } from './schema-validation.js';
 import { reservedEdgeNames } from './reserved-edge-names.js';
+import type { RdfSwitchMove } from './rdf-fixed-edge-count.js';
 import {
-  conversionStepIssues, CONVERSION_STEPS_MAX, recordRenames, recordedRenameSteps, sameStepSource, unitStampsOf, rdfIsOn,
+  conversionStepIssues, CONVERSION_STEPS_MAX, recordRenames, recordedRenameSteps, sameStepSource, unitStampsOf, rdfIsOn, relationDeclarationsOf,
   type ConvertRecords, type RecordedRename, type RenameMeta, type TypeSchemasRefusalCauses,
 } from '@ythril-network/schema/internal';
 import { countUnitStamps, unitStampNotices, unitStampWarnings, type UnitStampNotice } from './unit-stamp-count.js';
@@ -251,8 +252,8 @@ export type MetaUpdateRefusal = {
   status: 400 | 404 | 410 | 412 | 422 | RdfRefusalStatus;
   /** `step` is the index of the conversion step a `bad_conversion_step` refusal names (`Q-745`). */
   /**
-   * `causes`: what blocks a switch of RDF off (Q-769, `rdf_switch_off_refused`), the relations that contradict (`type_relation_refused`), or the
-   * label declarations that do, with any relations beside them (`label_declaration_refused`, Q-775), each named.
+   * `causes`: the relations that contradict (`type_relation_refused`), or the label declarations that do, with any relations beside them
+   * (`label_declaration_refused`, Q-775), each named.
    */
   body: { error: string; code?: string; expectedVersion?: number; currentVersion?: number; step?: number; causes?: TypeSchemasRefusalCauses };
 };
@@ -554,10 +555,10 @@ export type MetaUpdatePlan = {
   /** Q-748: a voted network's offered base, accepted here alone at its epoch (no round); clears the space's recorded conflicts. */
   acceptRdf?: RdfSetting;
   /**
-   * Q-769: the write switches RDF off. The planner refused it already if relations are declared; the stored `sameAs`/`differentFrom` edges are
-   * the store's, so the settings write counts them before it applies (`writeSpaceMeta`, `rdfSwitchOffEdgeRefusal`) and refuses in the same shape.
+   * Q-1069: the write moves the RDF switch, with the declarations the space runs after it: never refused for them, it answers a warning row,
+   * counted where the store is asked (`writeSpaceMeta`, `rdfSwitchWarningOf`).
    */
-  rdfSwitchOff?: true;
+  rdfSwitch?: RdfSwitchMove;
 };
 
 export type MetaUpdateDecision =
@@ -644,8 +645,8 @@ export function planSpaceMetaUpdate(input: {
   // out, so it is held to the term-clash rule on the meta it leaves, as any other base move (review finding 7).
   if (acceptRdf !== undefined) {
     audit.after['rdf'] = acceptRdf;
-    // A space the accept leaves with RDF off has no addresses to clash, and asking for its terms throws (`rdf_not_enabled`): the switch is refused
-    // or taken below, by the one switch refusal.
+    // A space the accept leaves with RDF off has no addresses to clash, and asking for its terms throws (`rdf_not_enabled`): the switch is taken
+    // below, with its warning (Q-1069).
     const clashes = acceptRdf.enabled !== true ? []
       : termClashes(inlineResolvableRefs({ ...(space.meta ?? {}), rdf: acceptRdf } as SpaceMeta), Object.values(getConfig().schemaLibraryNamespaces ?? {}));
     if (clashes.length > 0) {
@@ -731,7 +732,7 @@ export function planSpaceMetaUpdate(input: {
   // instance's library — never inside the shared parse, because a peer's library is its own. And the edge-label declarations (Q-765),
   // judged on the map the save leaves, since a PATCH names only the types it replaces. The one refusal is the package's.
   // Q-769/Q-770: the switch as the space has it and as this write leaves it (`meta.rdf` is settled above). A switch-off is judged on what the
-  // space RUNS after the write, its effective map, so a relation a network layer brought blocks it too.
+  // space RUNS after the write, its effective map, so a relation a network layer brought is kept unchanged and named in the warning too (Q-1069).
   const sentRdf = (parsed.data.meta as { rdf?: SpaceMeta['rdf'] } | undefined)?.rdf;
   const rdfSwitch = {
     before: rdfIsOn(space.meta),
@@ -743,6 +744,7 @@ export function planSpaceMetaUpdate(input: {
   // is the parse's 400, which the docs promise first, never the declaration refusal's 422.
   const minted = parsed.data.meta !== undefined ? parseSpaceMeta(mergeSpaceMeta(base, parsed.data.meta, parsed.data.typeSchemasMode ?? 'merge'), { against: base }) : undefined;
   if (minted && !minted.ok) return { ok: false, refusal: { status: 400, body: { error: minted.message } } };
+  let rdfSwitchMove: RdfSwitchMove | undefined;
   if (parsed.data.meta !== undefined || acceptRdf !== undefined) {
     const named: Partial<SpaceMeta> = parsed.data.meta ?? {};
     const mode = parsed.data.typeSchemasMode ?? 'merge';
@@ -752,6 +754,11 @@ export function planSpaceMetaUpdate(input: {
       { reserved: reservedEdgeNames(), after, before: switchesOff ? space.meta?.typeSchemas : base.typeSchemas, rdf: rdfSwitch });
     if (refRefusal) {
       return { ok: false, refusal: { status: 422, body: typeSchemasRefusalBody(refRefusal) } };
+    }
+    // Q-1069: what the space RUNS after the write (a layer's declaration included), named in the switch's warning.
+    if (rdfSwitch.before !== rdfSwitch.after) {
+      const runs = mergeSpaceMeta(space.meta ?? {}, named, mode).typeSchemas;
+      rdfSwitchMove = { direction: rdfSwitch.after ? 'on' : 'off', declarations: relationDeclarationsOf(runs), edgeAllowlist: kindHasAllowlist(runs, 'edge') };
     }
   }
   let mergedMeta: ParsedSpaceMeta | undefined;
@@ -847,7 +854,7 @@ export function planSpaceMetaUpdate(input: {
       ...(renamesRecorded.length > 0 ? { renamesRecorded } : {}),
       ...(rebaseProposal !== undefined ? { rebaseProposal } : {}),
       ...(acceptRdf !== undefined ? { acceptRdf } : {}),
-      ...(rdfSwitch.before && !rdfSwitch.after ? { rdfSwitchOff: true as const } : {}),
+      ...(rdfSwitchMove !== undefined ? { rdfSwitch: rdfSwitchMove } : {}),
     },
   };
 }

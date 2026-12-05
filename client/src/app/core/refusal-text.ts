@@ -168,8 +168,8 @@ export function answerCode(err: unknown): string {
 }
 
 /**
- * The `causes` a refusal names (the RDF switch-off refusal, `rdf_switch_off_refused`: the relations declared and the edges stored that block
- * it), or `undefined` when the body names none. Unread beyond "is it there": a screen that words them checks their shape itself.
+ * The `causes` a refusal names (a type relation refusal, `type_relation_refused`: each relation that contradicts), or `undefined` when the
+ * body names none. Unread beyond "is it there": a screen that words them checks their shape itself.
  */
 export function refusalCauses(err: unknown): unknown {
   return bodyOf(err)?.['causes'];

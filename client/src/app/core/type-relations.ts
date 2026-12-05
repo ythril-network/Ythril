@@ -4,7 +4,7 @@
  *
  * ## What it prevents
  *
- * A name written in each place that walks the lists: a rename that follows `subTypeOf` and forgets `disjointWith`, or a switch-off refusal
+ * A name written in each place that walks the lists: a rename that follows `subTypeOf` and forgets `disjointWith`, or a switch warning
  * that words two of the three. The list of fields is one constant here; a place that needs a field's words or its list takes it from it.
  */
 

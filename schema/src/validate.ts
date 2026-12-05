@@ -70,21 +70,12 @@ export interface TypeSchemasRefusalOptions {
   /** The map before the write: a contradiction it already held is not this write's (a library edit or two merged layers made it, U8). */
   before?: TypeSchemaMap;
   /**
-   * REQUIRED, so every door says it (Q-769/Q-770): the type relations are refused while RDF is off, an own `sameAs` while it is on, and
-   * `before` is judged under the switch BEFORE the write, so a write that switches RDF off cannot excuse its own refusal.
+   * REQUIRED, so every door says it (Q-769/Q-770): a NEW or CHANGED type relation is refused while RDF is off, an own `sameAs` while it is
+   * on, and `before` is judged under the switch BEFORE the write. A relation a switch-off keeps unchanged is plain data while RDF is off
+   * (Q-1069), not this write's to refuse.
    */
   rdf: RdfSwitch;
 }
-
-/** What blocks switching RDF off (Q-769): the relation declarations, `kind:Type.field`, and the fixed edges stored per label. */
-export interface RdfSwitchOffCauses {
-  readonly declarations: readonly string[];
-  /** Counted by the server, which holds the edges; absent where no store was asked (the package's offline check). */
-  readonly storedEdges?: Readonly<Record<string, number>>;
-}
-
-/** The code of the one refusal shape a switch-off takes, whatever blocks it. */
-export const RDF_SWITCH_OFF_REFUSED = 'rdf_switch_off_refused';
 
 /** The code of the refusal of type relations that contradict (a cycle, a disjointness, a dangling target, a target of another kind, ...). */
 export const TYPE_RELATION_REFUSED = 'type_relation_refused';
@@ -132,13 +123,11 @@ export interface LabelDeclarationCauses {
 }
 
 /**
- * A save refusal: the message, the failing parts and, for a switch-off, for label declarations or for relations that contradict, its code
- * and causes. A refusal that holds a part no cause names (an inherited rule, U-7; an own definition of a fixed label) has no code: its prose
+ * A save refusal: the message, the failing parts and, for label declarations or for relations that contradict, its code and causes. A refusal that holds a part no cause names (an inherited rule, U-7; an own definition of a fixed label) has no code: its prose
  * stands, so a code never hides a part a client cannot word. The causes carry no member named `issues`: a client reads that as zod issues.
  */
 export type TypeSchemasRefusal = { message: string; failed: string[] } & (
   | { code?: undefined; causes?: undefined }
-  | { code: typeof RDF_SWITCH_OFF_REFUSED; causes: RdfSwitchOffCauses }
   | { code: typeof TYPE_RELATION_REFUSED; causes: TypeRelationCauses }
   | { code: typeof LABEL_DECLARATION_REFUSED; causes: LabelDeclarationCauses }
 );
@@ -155,31 +144,7 @@ export function typeSchemasRefusalBody(refusal: TypeSchemasRefusal): { error: st
   return refusal.code === undefined ? { error: refusal.message } : { error: refusal.message, code: refusal.code, causes: refusal.causes };
 }
 
-const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
 const q = (name: string): string => JSON.stringify(name);
-
-/**
- * The one refusal of switching RDF off while the space uses it (Q-769): each relation declaration by type and field, each fixed label's
- * stored edges by count, and how to clear each; `null` when nothing blocks it. A client shows it as an expected answer, so its shape is
- * the same whichever cause, or both, stands.
- */
-export function rdfSwitchOffRefusal(causes: RdfSwitchOffCauses): TypeSchemasRefusal | null {
-  const declarations = [...causes.declarations];
-  const edges = Object.entries(causes.storedEdges ?? {}).filter(([, n]) => n > 0);
-  if (declarations.length === 0 && edges.length === 0) return null;
-  const parts: string[] = [];
-  if (declarations.length > 0) parts.push(`the type relations ${declarations.join(', ')} are declared (remove them first: they mean nothing with RDF off)`);
-  if (edges.length > 0) {
-    const one = edges.length === 1 && edges[0]![1] === 1;
-    parts.push(`${edges.map(([label, n]) => plural(n, `${label} edge`)).join(' and ')} ${one ? 'is' : 'are'} stored (delete them first: the label is RDF's)`);
-  }
-  return {
-    message: `RDF cannot be switched off while the space uses it: ${parts.join('; ')}.`,
-    failed: [...declarations.map(d => `${d} — declared`), ...edges.map(([label, n]) => `edge:${label} — ${n} stored`)],
-    code: RDF_SWITCH_OFF_REFUSED,
-    causes: { declarations, ...(causes.storedEdges ? { storedEdges: { ...causes.storedEdges } } : {}) },
-  };
-}
 
 type ResolvedMap = Record<string, Record<string, unknown>>;
 
@@ -223,7 +188,7 @@ function relationMessage(issue: TypeRelationIssue, map: TypeSchemaMap, library: 
     : `${head}: library group ${suppliers.map(q).join(' or ')} supplies ${q(target)}; apply it first`;
 }
 
-/** Every relation declaration of a map, `kind:Type.field`, sorted: what switching RDF off would leave meaning nothing. */
+/** Every relation declaration of a map, `kind:Type.field`, sorted: what RDF stops reading while it is off. */
 function relationDeclarations(map: ResolvedMap): string[] {
   const out: string[] = [];
   for (const kind of RELATION_KINDS) {
@@ -243,8 +208,8 @@ function resolvedOf(typeSchemas: TypeSchemaMap): ResolvedMap | undefined {
 }
 
 /**
- * The relation declarations (`kind:Type.field`, sorted) of a map as the space runs it: what switching RDF off would leave meaning nothing. The
- * one list {@link rdfSwitchOffRefusal} names at a save door and a network's arriving switch is held to.
+ * The relation declarations (`kind:Type.field`, sorted) of a map as the space runs it: what RDF stops reading while it is off. The one list
+ * a switch warning names (`rdfSwitchWarning`, Q-1069), at a save door and in a network's pull log.
  */
 export function relationDeclarationsOf(typeSchemas: TypeSchemaMap): string[] {
   const map = resolvedOf(typeSchemas);
@@ -354,7 +319,11 @@ function typeRelationRefusal(
 ): { message: string; failed: string[]; relations: TypeRelationCause[]; onlyRelations: boolean } | null {
   const key = (i: TypeRelationIssue): string => `${relationPlace(i)}\u0000${i.reason}\u0000${i.name ?? ''}`;
   const held = new Set(before ? typeRelationIssues(before, rdf.before).map(key) : []);
-  const issues = typeRelationIssues(after, rdf.after).filter(i => !held.has(key(i)));
+  // Q-1069 (S3): a relation a write keeps exactly as it was is plain data while RDF is off, so its `rdf-off` is not this write's (a switch-off
+  // keeps every declaration); one the write adds or changes is still refused. By the field's value, never by its place alone.
+  const field = (m: ResolvedMap | undefined, i: TypeRelationIssue): string | undefined => JSON.stringify((m?.[i.kind]?.[i.type] as Readonly<Record<string, unknown>> | undefined)?.[i.field]);
+  const kept = (i: TypeRelationIssue): boolean => i.reason === 'rdf-off' && before !== undefined && field(before, i) !== undefined && field(before, i) === field(after, i);
+  const issues = typeRelationIssues(after, rdf.after).filter(i => !held.has(key(i)) && !kept(i));
   const messages = issues.map(i => `${relationMessage(i, named, library)}.`);
   const failed = issues.map(i => `${i.kind}:${i.type} — ${i.field}`);
   // The causes are the issues themselves, by id: the sentence above is the server's English, the client words these.
@@ -373,9 +342,9 @@ function typeRelationRefusal(
 
 /**
  * The refusal every door that stores or dry-runs a type schema asks (Q-765, Q-769, Q-770): the `$ref` refusal ({@link libraryRefRefusal})
- * of what the write names; then, on the map the write leaves with every kind's `$ref`s resolved, a switch-off while relations are declared
- * (the one shape, {@link rdfSwitchOffRefusal}), the label declarations (with the fixed definitions while RDF is on, and an own definition of a
- * fixed label refused), and the type relations. One call, so a door cannot ask one part and skip another
+ * of what the write names; then, on the map the write leaves with every kind's `$ref`s resolved, the label declarations (with the fixed
+ * definitions while RDF is on, and an own definition of a fixed label refused) and the type relations (a switch-off that keeps them is no
+ * refusal, Q-1069: the door answers a warning, `rdfSwitchWarning`). One call, so a door cannot ask one part and skip another
  * (`every-schema-save-door-asks-the-label-declaration-refusal.test.js`): the cross-type contradictions are not the strict body's to refuse,
  * since a stored meta is parsed by that body, so a door that skips this stores one that nothing refuses later.
  *
@@ -389,10 +358,6 @@ export function typeSchemasRefusal(written: TypeSchemaMap, options: TypeSchemasR
   const after = resolvedMap(named, library) ?? {};
   const before = resolvedMap(options.before, library);
   const { rdf } = options;
-  if (rdf.before && !rdf.after) {
-    const switchOff = rdfSwitchOffRefusal({ declarations: relationDeclarations(after) });
-    if (switchOff) return switchOff;
-  }
   const labels = labelDeclarationRefusal(after, before, rdf, options.reserved ?? new Set());
   const relations = typeRelationRefusal(after, before, rdf, named, library);
   const parts = [labels, relations].filter((p): p is NonNullable<typeof p> => p !== null);

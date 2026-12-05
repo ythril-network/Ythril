@@ -484,8 +484,8 @@ export class SpaceSettingsState {
    */
   settingsNotice = signal('');
   /**
-   * An answer the user expected and can act on, said in the info style and not as an error: the refusal of a switch-off of RDF names while the
-   * space still declares type relations or stores `sameAs` / `differentFrom` edges (Q-769), worded from its causes and how to clear each.
+   * An answer the user expected and can act on, said as a warning and not as an error: RDF names switched on again over relations or
+   * `sameAs` / `differentFrom` edges kept while off (Q-1069), with the way to the stored-data check ({@link showStoredCheck}).
    */
   settingsAdvice = signal('');
   /** The types a removed type was dropped from the relations of (`from`), until the next edit or open: said by the Schema tab. */
@@ -540,7 +540,7 @@ export class SpaceSettingsState {
    * never edited here: it moves only by a deliberate rebase (the card's own acts), so the save sends it back as stored (`rdfOfForm`).
    */
   get rdfForm(): { enabled: boolean; base: string; vocab: string } { return this.rdfDraft; }
-  /** A new draft (the dialog opened, an accept, a refused switch-off put back) bumps {@link rdfFormRead}, so the card reads it again. */
+  /** A new draft (the dialog opened, an accept) bumps {@link rdfFormRead}, so the card reads it again. */
   set rdfForm(form: { enabled: boolean; base: string; vocab: string }) { this.rdfDraft = form; this.rdfFormRead.update(n => n + 1); }
   private rdfDraft = { enabled: false, base: '', vocab: '' };
   /**
@@ -550,9 +550,16 @@ export class SpaceSettingsState {
   readonly rdfFormRead = signal(0);
   /** The RDF setting the space holds, as the dialog read it; undefined when it never had one. */
   rdfStored: RdfSetting | undefined = undefined;
-  /** Puts the switch back to the stored state: a refused switch-off changed nothing on the server, so the draft must not say it did. */
-  restoreRdfForm(): void {
-    this.rdfForm = { ...this.rdfForm, enabled: this.rdfStored?.enabled === true };
+  /**
+   * Raised by {@link showStoredCheck} to put the Schema tab's check on the stored data and focus its button (Q-1069, the switch-on warning's
+   * link). The tab answers it once and sets it back to 0, as {@link rdfFocus} is answered.
+   */
+  storedCheckFocus = signal(0);
+
+  /** The Schema tab with the check of the stored data focused, not run: the check is a heavy call, so the user starts it. */
+  showStoredCheck(): void {
+    this.settingsTab.set('schema');
+    this.storedCheckFocus.update(n => n + 1);
   }
   /**
    * Raised by {@link showRdfNames} to bring the RDF names card into view and focus. The card answers it once and sets it back to 0: the
@@ -686,6 +693,7 @@ export class SpaceSettingsState {
     this.settingsConflict.set(false);
     this.ruleRefusal.set(null);
     this.rdfFocus.set(0);
+    this.storedCheckFocus.set(0);
     this.stForm = { label: s.label, purpose: s.meta?.purpose ?? '', usageNotes: s.meta?.usageNotes ?? '', maxGiB: s.maxGiB ?? null, documentExtraction: s.documentExtraction ?? '',
       imageAnalysis: s.imageAnalysis ?? '', audioAnalysis: s.audioAnalysis ?? '', videoAnalysis: s.videoAnalysis ?? '', textAnalysis: s.textAnalysis ?? '' };
     this.rdfStored = s.meta?.rdf ? { ...s.meta.rdf } : undefined;
