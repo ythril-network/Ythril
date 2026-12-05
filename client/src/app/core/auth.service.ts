@@ -45,6 +45,9 @@ export interface OidcInfo {
   postLogoutRedirectUri?: string;
 }
 
+/** `silentRefresh`: the sign-in renews the held session's token (the background refresh), so it is the same person's. Every other sign-in is not known to be. */
+export interface SignInOptions { readonly silentRefresh?: boolean }
+
 export interface AuthState {
   token: string | null;
 }
@@ -96,13 +99,14 @@ export class AuthService {
   /**
    * Store token in localStorage and memory. A sign-in that holds no session in this tab (a first sign-in, or one after a session that ended
    * without `logout()`: the token removed some other way) empties the Graph tab's stored layouts: they are the last person's, and the next must
-   * not draw them. A sign-in that replaces a held token (a silent refresh) leaves them.
+   * not draw them. So does a sign-in over a held token: it may be another person's. Only the silent refresh, which renews the same person's
+   * token, says so (`silentRefresh`) and leaves them.
    */
-  login(token: string): void {
-    const signedOut = this._token() === null;
+  login(token: string, options: SignInOptions = {}): void {
+    const renews = options.silentRefresh === true && this._token() !== null;
     writeStored('local', TOKEN_KEY, token);
     this._token.set(token);
-    if (signedOut) this.graphLayouts.clear().catch(() => undefined);
+    if (!renews) this.graphLayouts.clear().catch(() => undefined);
   }
 
   /**
@@ -113,7 +117,7 @@ export class AuthService {
    * `idToken` is the raw id_token returned by the IdP; it is stored so that
    * end-session requests can supply an id_token_hint.
    */
-  loginOidc(token: string, issuerUrl: string, clientId: string, scopes: string[], idToken?: string): void {
+  loginOidc(token: string, issuerUrl: string, clientId: string, scopes: string[], idToken?: string, options: SignInOptions = {}): void {
     writeStored('local', OIDC_ISSUER_KEY, issuerUrl);
     writeStored('local', OIDC_CLIENT_ID_KEY, clientId);
     writeStored('local', OIDC_SCOPES_KEY, scopes.join(' '));
@@ -123,7 +127,7 @@ export class AuthService {
     } else {
       removeStored('local', OIDC_ID_TOKEN_KEY);
     }
-    this.login(token);
+    this.login(token, options);
     this.scheduleOidcSilentRefresh();
   }
 
@@ -386,7 +390,7 @@ export class AuthService {
           if (!tokenData.access_token) return;
 
           // Update the stored token and reschedule the next refresh
-          this.loginOidc(tokenData.access_token, issuerUrl, clientId, scopesStr.split(' '));
+          this.loginOidc(tokenData.access_token, issuerUrl, clientId, scopesStr.split(' '), undefined, { silentRefresh: true });
         } catch {
           // Exchange failed — don't throw; let the 401 interceptor handle expiry
         }
