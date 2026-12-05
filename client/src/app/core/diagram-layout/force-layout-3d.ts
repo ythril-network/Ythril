@@ -27,6 +27,13 @@ const Y = AXIS_Y, Z = AXIS_Z, DIM = AXES;
 const OCTANTS = 8;
 const X_BIT = 1, Y_BIT = 2, Z_BIT = 4;
 const HALF = 0.5;
+/** The traversal's copy of a cell: numbers per cell in `fm` (centre of mass x, y, z, then mass times charge, then squared width) and in `fk`
+ * (first child or first record, then the child count, or LEAF_ONE for a leaf of one record and LEAF_CHAIN for a leaf of records at one place). */
+const CM_STRIDE = 5, MASS_AT = 3, WIDTH2_AT = 4;
+const FK_STRIDE = 2;
+/** A cell with this many records or fewer, or a leaf, is a group of records that the traversal sorts the cells for once. */
+const GROUP_MAX = 8;
+const LEAF_ONE = -1, LEAF_CHAIN = -2;
 /** A cell index for "no point here" and "an inner cell", and the end of a leaf's chain. */
 const EMPTY = -1;
 const INNER = -2;
@@ -229,24 +236,123 @@ export function createForceLayout3d(count: number, src: Int32Array, dst: Int32Ar
     used = 0;
     const root = cell((x0 + x1) * HALF, (y0 + y1) * HALF, (z0 + z1) * HALF, Math.max(x1 - x0, y1 - y0, z1 - z0) * HALF + 1);
     for (let i = 0; i < n; i++) insert(root, i);
-    for (let c = 0; c < used; c++) if (mm[c] > 0) { mx[c] /= mm[c]; my[c] /= mm[c]; mz[c] /= mm[c]; }
     return root;
   }
 
+  // The tree as the traversal reads it, laid out by level so a cell's non-empty children stand side by side: per cell `fm` holds its centre of
+  // mass, its mass times the charge's heat and its squared width (CM_STRIDE numbers), `fk` its first child and child count, or, for a leaf, its
+  // first record and LEAF_ONE / LEAF_CHAIN. A leaf of one record has width 0, so the test that accepts a far cell accepts it and the leaf is
+  // one body at its record, as the leaf's own pair would be; at distance 0 (the record itself, or one at its place) the test fails and the
+  // leaf is judged as a leaf. A chain of records at one place is never accepted: its records are taken one by one.
+  let fm = new Float64Array((cap + 1) * CM_STRIDE), fk = new Int32Array((cap + 1) * FK_STRIDE), from = new Int32Array(cap + 1);
+  let cellGroup = new Int32Array(cap + 1);
+  // The records, in groups: the records of one small cell (at most GROUP_MAX of them, or a leaf) form a group, and what the whole group would
+  // judge alike is judged once. `groupOf` is a record's group, `gLow` and `gHigh` the corners of the box its records stand in.
+  const groupOf = new Int32Array(n), gLow = new Float64Array(n * DIM), gHigh = new Float64Array(n * DIM);
+  const gBuilt = new Uint8Array(n), gAccFrom = new Int32Array(n), gAccTo = new Int32Array(n), gMixFrom = new Int32Array(n), gMixTo = new Int32Array(n);
+  let groups = 0;
+  // A group's list of cells that every record of it accepts as one body, and its list of cells the records may judge differently.
+  let acc = new Int32Array(STACK_START), accUsed = 0, mix = new Int32Array(STACK_START), mixUsed = 0;
   let stack = new Int32Array(STACK_START);
+
+  function flatten(root: number, w0: number): void {
+    if (fk.length < (used + 1) * FK_STRIDE) {
+      fm = new Float64Array((cap + 1) * CM_STRIDE); fk = new Int32Array((cap + 1) * FK_STRIDE);
+      from = new Int32Array(cap + 1); cellGroup = new Int32Array(cap + 1);
+    }
+    from[0] = root; cellGroup[0] = NONE; groups = 0;
+    let tail = 1;
+    for (let q = 0; q < tail; q++) {
+      const c = from[q], at = q * CM_STRIDE, count = mm[c], leaf = pt[c] >= 0;
+      fm[at] = mx[c] / count; fm[at + Y] = my[c] / count; fm[at + Z] = mz[c] / count;
+      fm[at + MASS_AT] = w0 * count;
+      const width = ch[c] * WIDTH_PER_HALF;
+      fm[at + WIDTH2_AT] = leaf ? 0 : width * width;
+      let g = cellGroup[q];
+      if (g === NONE && (leaf || count <= GROUP_MAX)) g = groups++;
+      if (leaf) {
+        fk[q * FK_STRIDE] = pt[c]; fk[q * FK_STRIDE + 1] = count === 1 ? LEAF_ONE : LEAF_CHAIN;
+        for (let j = pt[c]; j !== NONE; j = next[j]) groupOf[j] = g;
+        continue;
+      }
+      const first = tail;
+      for (let k = 0; k < OCTANTS; k++) { const kk = kid[c * OCTANTS + k]; if (kk >= 0) { cellGroup[tail] = g; from[tail++] = kk; } }
+      fk[q * FK_STRIDE] = first; fk[q * FK_STRIDE + 1] = tail - first;
+    }
+    gLow.fill(Infinity, 0, groups * DIM); gHigh.fill(-Infinity, 0, groups * DIM); gBuilt.fill(0, 0, groups);
+    for (let i = 0; i < n; i++) {
+      const g = groupOf[i] * DIM;
+      for (let k = 0; k < DIM; k++) {
+        const v = pos[i * DIM + k];
+        if (v < gLow[g + k]) gLow[g + k] = v;
+        if (v > gHigh[g + k]) gHigh[g + k] = v;
+      }
+    }
+    accUsed = 0; mixUsed = 0;
+  }
+
+  function growTo(a: Int32Array<ArrayBuffer>): Int32Array<ArrayBuffer> { const b = new Int32Array(a.length * GROW); b.set(a); return b; }
+
+  /**
+   * Sort the cells for group `g`: a cell whose test passes for every point of the group's box (even the nearest) goes to `acc`, a cell that no
+   * point of the box passes (even the farthest) is opened here and its children sorted likewise, and the rest, with every leaf standing in the
+   * box, go to `mix` for each record to judge. A record's own judgement of a cell in `acc` would be the same, so the force is the one the plain
+   * traversal finds, summed in another order.
+   */
+  function sortCellsFor(g: number): void {
+    const lx = gLow[g * DIM], ly = gLow[g * DIM + Y], lz = gLow[g * DIM + Z];
+    const hx = gHigh[g * DIM], hy = gHigh[g * DIM + Y], hz = gHigh[g * DIM + Z];
+    const mx0 = (lx + hx) * HALF, my0 = (ly + hy) * HALF, mz0 = (lz + hz) * HALF;
+    const ex = (hx - lx) * HALF, ey = (hy - ly) * HALF, ez = (hz - lz) * HALF;
+    gAccFrom[g] = accUsed; gMixFrom[g] = mixUsed;
+    let sp = 0;
+    stack[sp++] = 0;
+    while (sp > 0) {
+      const q = stack[--sp], at = q * CM_STRIDE, kind = fk[q * FK_STRIDE + 1];
+      const ax = Math.abs(fm[at] - mx0), ay = Math.abs(fm[at + Y] - my0), az = Math.abs(fm[at + Z] - mz0);
+      const nx = Math.max(ax - ex, 0), ny = Math.max(ay - ey, 0), nz = Math.max(az - ez, 0);
+      const fx = ax + ex, fy = ay + ey, fz = az + ez;
+      const width2 = fm[at + WIDTH2_AT];
+      if (kind !== LEAF_CHAIN && width2 < theta2 * (nx * nx + ny * ny + nz * nz)) {
+        if (accUsed >= acc.length) acc = growTo(acc);
+        acc[accUsed++] = q;
+      } else if (kind > 0 && width2 >= theta2 * (fx * fx + fy * fy + fz * fz)) {
+        if (sp + kind > stack.length) stack = growTo(stack);
+        const first = fk[q * FK_STRIDE];
+        for (let r = first; r < first + kind; r++) stack[sp++] = r;
+      } else {
+        if (mixUsed >= mix.length) mix = growTo(mix);
+        mix[mixUsed++] = q;
+      }
+    }
+    gAccTo[g] = accUsed; gMixTo[g] = mixUsed;
+    gBuilt[g] = 1;
+  }
 
   function manyBody(root: number): void {
     const w0 = strength * alpha;
+    flatten(root, w0);
     for (let i = 0; i < n; i++) {
       if (pinned?.[i]) continue;
+      const g = groupOf[i];
+      if (!gBuilt[g]) sortCellsFor(g);
       const px = pos[i * DIM], py = pos[i * DIM + Y], pz = pos[i * DIM + Z];
-      let fx = 0, fy = 0, fz = 0, sp = 0;
-      stack[sp++] = root;
+      let fx = 0, fy = 0, fz = 0;
+      const accepted = acc;
+      for (let a = gAccFrom[g], end = gAccTo[g]; a < end; a++) {
+        const at = accepted[a] * CM_STRIDE;
+        const qx = fm[at] - px, qy = fm[at + Y] - py, qz = fm[at + Z] - pz;
+        const w = fm[at + MASS_AT] / Math.max(qx * qx + qy * qy + qz * qz, MIN_DISTANCE2);
+        fx += qx * w; fy += qy * w; fz += qz * w;
+      }
+      let sp = 0;
+      const mixed = mix, mixCount = gMixTo[g] - gMixFrom[g];
+      if (mixCount > stack.length) stack = growTo(stack);
+      for (let a = gMixFrom[g], end = gMixTo[g]; a < end; a++) stack[sp++] = mixed[a];
       while (sp > 0) {
-        const c = stack[--sp];
-        if (mm[c] === 0) continue;
-        if (pt[c] >= 0) {
-          for (let j = pt[c]; j !== NONE; j = next[j]) {
+        const q = stack[--sp], at = q * CM_STRIDE, k2 = q * FK_STRIDE, kind = fk[k2 + 1];
+        if (kind === LEAF_CHAIN) {
+          for (let j = fk[k2]; j !== NONE; j = next[j]) {
             if (j === i) continue;
             let qx = pos[j * DIM] - px, qy = pos[j * DIM + Y] - py, qz = pos[j * DIM + Z] - pz;
             let d2 = qx * qx + qy * qy + qz * qz;
@@ -256,16 +362,21 @@ export function createForceLayout3d(count: number, src: Int32Array, dst: Int32Ar
           }
           continue;
         }
-        const qx = mx[c] - px, qy = my[c] - py, qz = mz[c] - pz;
-        const d2 = qx * qx + qy * qy + qz * qz;
-        const width = ch[c] * WIDTH_PER_HALF;
-        if (width * width < theta2 * d2) {
-          const w = (w0 * mm[c]) / Math.max(d2, MIN_DISTANCE2);
+        let qx = fm[at] - px, qy = fm[at + Y] - py, qz = fm[at + Z] - pz;
+        let d2 = qx * qx + qy * qy + qz * qz;
+        if (fm[at + WIDTH2_AT] < theta2 * d2) {
+          const w = fm[at + MASS_AT] / Math.max(d2, MIN_DISTANCE2);
           fx += qx * w; fy += qy * w; fz += qz * w;
-          continue;
+        } else if (kind === LEAF_ONE) {
+          if (fk[k2] === i) continue;
+          qx = jiggle(); qy = jiggle(); qz = jiggle(); d2 = qx * qx + qy * qy + qz * qz;
+          const w = w0 / Math.max(d2, MIN_DISTANCE2);
+          fx += qx * w; fy += qy * w; fz += qz * w;
+        } else {
+          if (sp + kind > stack.length) stack = growTo(stack);
+          const first = fk[k2];
+          for (let r = first; r < first + kind; r++) stack[sp++] = r;
         }
-        if (sp + OCTANTS > stack.length) { const s = new Int32Array(stack.length * GROW); s.set(stack); stack = s; }
-        for (let k = 0; k < OCTANTS; k++) { const kk = kid[c * OCTANTS + k]; if (kk >= 0) stack[sp++] = kk; }
       }
       vel[i * DIM] += fx; vel[i * DIM + Y] += fy; vel[i * DIM + Z] += fz;
     }
