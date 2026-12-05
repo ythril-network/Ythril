@@ -14,11 +14,14 @@ export {
 } from './space-meta.js';
 export type { PeerMetaParse } from './space-meta.js';
 export {
-  typeSchemasRefusal, typeSchemasRefusalBody, entryDeclarationRefusal, rdfSwitchOffRefusal, relationDeclarationsOf, ownFixedLabelsOf, RDF_SWITCH_OFF_REFUSED, TYPE_RELATION_REFUSED,
+  typeSchemasRefusal, typeSchemasRefusalBody, entryDeclarationRefusal, relationDeclarationsOf, ownFixedLabelsOf, TYPE_RELATION_REFUSED,
   LABEL_DECLARATION_REFUSED,
-  type TypeSchemasRefusalOptions, type TypeSchemasRefusal, type RdfSwitch, type RdfSwitchOffCauses, type TypeRelationCause, type TypeRelationCauses,
+  type TypeSchemasRefusalOptions, type TypeSchemasRefusal, type RdfSwitch, type TypeRelationCause, type TypeRelationCauses,
   type LabelDeclarationCause, type LabelDeclarationCauses, type TypeSchemasRefusalCauses,
 } from './validate.js';
+export {
+  rdfSwitchWarning, RDF_SWITCHED_OFF, RDF_SWITCHED_ON, type RdfSwitchUse, type RdfSwitchWarning, type RdfSwitchDryRun,
+} from './rdf-switch-warning.js';
 export {
   labelReadings, typeDeclarationIssues, labelDeclarationIssues, declarationPlace,
   type LabelReadings, type LabelReading, type LabelDeclarationIssue, type LabelDeclarationReason,

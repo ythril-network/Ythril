@@ -195,9 +195,6 @@ export function rdfPillOf(rdf: RdfSetting | undefined, rows: readonly BaseRow[])
 /** Whether `spaceId` is carried by any network the caller reads: a base change is then a vote. */
 export const rdfIsShared = (networks: readonly NetworkWithRdf[], spaceId: string): boolean => carrying(networks, spaceId).length > 0;
 
-/** The code of the refusal a switch-off takes while the space still uses RDF (the schema package's `RDF_SWITCH_OFF_REFUSED`). */
-export const RDF_SWITCH_OFF_REFUSED = 'rdf_switch_off_refused';
-
 /**
  * The refusal codes the RDF doors these screens call can answer: the settings save, the base offer's accept and the base change, the
  * schema export and the records export. Each is worded under `rdf.refusal.<code>` in every language (`rdf-names.spec.ts` holds it), so a
@@ -211,8 +208,6 @@ export const RDF_REFUSAL_CODES = [
   // A save of the setting while an act holds the space, and an id that became personal views: every door answers these.
   'space_retired', 'space_being_deleted', 'space_being_wiped', 'space_being_renamed', 'space_being_restored', 'space_being_migrated',
   'space_being_rdf_imported', 'space_being_imported',
-  // A switch-off while a relation is declared or a `sameAs` / `differentFrom` edge is stored (Q-769): worded from its `causes`, `rdf-switch-off-words.ts`.
-  RDF_SWITCH_OFF_REFUSED,
   // A save of type relations that contradict (a cycle, a disjointness, a dangling target, ...; drive DR3): worded from its `causes`, `type-relation-words.ts`.
   TYPE_RELATION_REFUSED,
 ] as const;

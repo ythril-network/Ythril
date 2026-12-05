@@ -56,10 +56,6 @@ with RDF on ([Type Relations](06i-type-relations.md), [RDF names](06f-exports.md
   `GET /api/spaces/:id/meta` and `space_meta` answer `typeHierarchy` (each type's direct parents, direct children, equivalents and
   `disjointWith`), `schemaSummary` and, where a network's offer was not applied, `rdfBaseConflict`; a client that rejects unknown keys of
   the meta answer must accept them.
-- **Switching RDF off is refused `422 rdf_switch_off_refused`, where it was accepted before,** while the space declares a type
-  relation or stores a `sameAs` or `differentFrom` edge. `causes` names each relation (`kind:Type.field`) and the stored edges per
-  label; remove the relations and delete the edges, then send the switch again. A network layer that asks RDF off is not applied
-  the same way, and is kept as a conflict (`rdfBaseConflict`, with `refusedBecause` for a caller who may read records) until the cause is cleared.
 
 | Change | An older peer receiving it | An older peer sending it |
 |---|---|---|

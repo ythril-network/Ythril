@@ -71,13 +71,9 @@ A refusal that also holds a rule of an inheriting type, or an own definition of 
 its `error` says all of it.
 
 A relation list is a set: it is stored in code-unit order whatever order it was sent in, so a schema exported as RDF and imported reads back
-as the one stored. A network layer that asks RDF off at a space that declares relations or stores `sameAs`/`differentFrom` edges, or on at
-one with its own `sameAs`, is not applied: RDF stays as it was, and the ask is kept as a conflict beside the network until the space can take it.
-The conflict is shown: `GET /api/spaces/:id/meta` and `space_meta` answer it as `rdfBaseConflict` (`{ held, offered }` as `GET /api/networks`
-gives it, a switch offer carrying `enabled` and `refusedBecause`) to a caller who may read the network. `refusedBecause` names the
-declared relations to that caller, and the stored `sameAs`/`differentFrom` edges only to a caller who may also read records: any other
-caller sees that the switch was refused, without that cause. Writing the switch (`rdf.enabled`) accepts it: refused with the same
-causes while they hold, applied when they no longer do.
+as the one stored. A network layer's RDF switch applies at once, in both directions, in the recompute that takes the layer: off keeps the
+relations and edges as plain data, and on beside a member's own `sameAs` keeps that definition as the space's own. The member's log says
+the switch once, with the dry run on a switch-on.
 
 The three fields are refused on an edge type (an edge label's hierarchy is not declared this way) and while RDF is off. A rule of a type
 with a parent or an equivalent may read a property it inherits, and the rules that apply to it count its ancestors' and equivalents'
@@ -165,5 +161,20 @@ and then applies with no resend.
 
 ## Switching RDF off
 
-Switching RDF off is refused `422 rdf_switch_off_refused` while a relation is declared or `sameAs`/`differentFrom` edges are stored,
-with `causes: { declarations, storedEdges }` ([RDF names](06f-exports.md#rdf-names-metardf-and-iri)).
+Switching RDF off is accepted on every door while relations are declared or `sameAs`/`differentFrom` edges are stored
+([RDF names](06f-exports.md#rdf-names-metardf-and-iri)). Nothing is deleted or rewritten: the declarations stay in the schema as written
+and the edges stay as they are, read as plain data while RDF is off (no subtype, no inherited requirement, no identity check; in a space
+with an edge allowlist a new `sameAs` breaks it as any undeclared label does). A new or changed relation is still refused
+`type_relation_refused` while off; one the write keeps unchanged is not.
+
+The answer's `warnings` (200 and 202 alike, REST and MCP) carries one row:
+
+- `rdf_switched_off`: `declarations` (`kind:Type.field`), `storedEdges` per label (only to a caller who may read records), `counted`
+  (`false` when the store did not answer: the switch still applies), `edgeAllowlist` where the space has one, and `message`.
+- `rdf_switched_on`, when the space declares a relation or stores such an edge: the same fields and `dryRun`, which names the stored-data
+  check, `POST /api/spaces/:id/validate-schema` or MCP `schema_validate` with `against: "current"`. Records and edges written while RDF
+  was off were not checked against its rules; the dry run lists any that break them. Switching on creates nothing: the stored edges are
+  read in place.
+
+The stamp check (`against: "stamp"`) judges a record by the switch its version was written under: a version written with RDF on holds
+the fixed definitions in its text.

@@ -34,8 +34,8 @@ import {
   planSpaceMetaUpdate, applySpaceMetaUpdate, networkWriteNotice, convertNotice, type MetaUpdateOutcome, type MetaUpdatePlan, type WriteCaller,
 } from './meta-update.js';
 import { isPlainObject } from '../util/plain-object.js';
-import { RDF_SWITCH_OFF_REFUSED, type RdfSwitchOffCauses } from '@ythril-network/schema/internal';
-import { rdfSwitchOffEdgeRefusal } from './rdf-switch-off.js';
+import { mayReadArea } from '../auth/reachable-spaces.js';
+import { rdfSwitchWarningOf } from './rdf-fixed-edge-count.js';
 import { schemaConvertPrice, unitStampPrice } from './schema-convert-acts.js';
 import { spaceWriteClosedAnswer } from './space-write-gate.js';
 import { schemaRoomRefusal } from './schema-room.js';
@@ -120,14 +120,6 @@ export async function writeSpaceMeta(input: SpaceMetaWriteInput): Promise<SpaceM
 
   const space = getConfig().spaces.find(s => s.id === spaceId);
   const decision = planSpaceMetaUpdate({ spaceId, space, body, ifMatch: input.ifMatch, caller: caller.record });
-  // Q-769: a switch of RDF off is refused while the space uses it, in one shape naming every cause: the planner names the declarations, and
-  // the stored fixed edges are counted here, where the store is asked, whether or not the planner found declarations.
-  const switchOff = decision.ok ? (decision.plan.rdfSwitchOff ? [] : null)
-    : decision.refusal.body.code === RDF_SWITCH_OFF_REFUSED ? [...((decision.refusal.body.causes as RdfSwitchOffCauses | undefined)?.declarations ?? [])] : null;
-  if (switchOff !== null) {
-    const blocked = await rdfSwitchOffEdgeRefusal(spaceId, switchOff);
-    if (blocked) return { kind: 'refused', status: blocked.status, body: blocked.body };
-  }
   if (!decision.ok) return { kind: 'refused', status: decision.refusal.status, body: decision.refusal.body };
   const { plan } = decision;
   // A save that carries `convertRecords` starts the Convert act's mass rewrite, so it pays the act's price (`schemaConvertPrice`, the one
@@ -161,9 +153,11 @@ export async function writeSpaceMeta(input: SpaceMetaWriteInput): Promise<SpaceM
     return { kind: 'refused', status: closed.status, body: closed.body, held: err as Error };
   }
   if (outcome.outcome === 'not_found') return { kind: 'lost' };
-  return {
-    kind: 'written', outcome, audit: plan.audit,
-    // Q-1009: the renames the write kept in the schema, named on both doors (`renamed`).
-    notice: { ...networkWriteNotice(outcome, caller.record), ...convertNotice(outcome), ...(plan.renamesRecorded ? { renamed: plan.renamesRecorded } : {}) },
-  };
+  // Q-1069: a write that moved the RDF switch is never refused for what the space uses of RDF: it answers a warning row, beside the others, on
+  // every door (applied or proposed), counted once here where the store is asked; the count is named only to a caller who may read records.
+  const switched = plan.rdfSwitch ? await rdfSwitchWarningOf(spaceId, plan.rdfSwitch, caller.instanceAdmin || mayReadArea(caller.rights, spaceId, 'knowledge')) : null;
+  const notice: Record<string, unknown> = { ...networkWriteNotice(outcome, caller.record), ...convertNotice(outcome), ...(plan.renamesRecorded ? { renamed: plan.renamesRecorded } : {}) };
+  if (switched) notice['warnings'] = [...(Array.isArray(notice['warnings']) ? notice['warnings'] : []), switched];
+  // Q-1009: the renames the write kept in the schema, named on both doors (`renamed`).
+  return { kind: 'written', outcome, audit: plan.audit, notice };
 }

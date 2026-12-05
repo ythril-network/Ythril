@@ -30,7 +30,8 @@ import type { KnowledgeType } from '../config/types-knowledge.js';
 import { TYPE_FIELD } from '../brain/ttl.js';
 import { carriedStampOf } from './schema-stamp.js';
 import { versionMetaOf, versionTexts, unreadCovers, type UnreadReach } from './schema-version-text.js';
-import { resolveMetaRefs, rdfOnWhereRelationsAreDeclared } from './schema-validation.js';
+import { resolveMetaRefs } from './schema-validation.js';
+import { RDF_FIXED_LABELS, isFixedDefinition, rdfIsOn } from '@ythril-network/schema/internal';
 import { compileRulesInto, ownRulePrograms } from './schema-rules.js';
 
 /** What a stored record is judged by: the space's current schema (the default), or the version the record carries. */
@@ -70,13 +71,25 @@ export function currentJudge(meta: SpaceMeta): RecordJudge {
 }
 
 /**
- * The effective meta a version's records are judged by: its types and rules, run with `settings`' settings. A version's text holds no RDF
- * switch, and a version that declares a type relation was written with RDF on (a save refuses a relation while it is off), so it is folded
- * whatever the space's switch is now: judged by the current one, a switch-off after the stamp would judge its records without their
- * ancestors. A version that declares none takes the space's switch, as before.
+ * Whether a version was written with RDF on, read from its own text: a version's text is the stamp text, made with the fixed definitions merged
+ * in while RDF is on (`schemaTextOf`), so both of them in it say the switch (Q-1069, design Q5 A, probed on the store). A declared relation says
+ * nothing any longer: switching off keeps the declarations, so a version written while off can hold them.
+ */
+function writtenWithRdfOn(version: { typeSchemas?: SpaceMeta['typeSchemas'] }): boolean {
+  const edges = version.typeSchemas?.edge as Readonly<Record<string, unknown>> | undefined;
+  return RDF_FIXED_LABELS.every(label => isFixedDefinition('edge', label, edges?.[label]));
+}
+
+/**
+ * The effective meta a version's records are judged by: its types and rules, run with `settings`' settings and the switch the version was
+ * written under ({@link writtenWithRdfOn}), whatever the space's switch is now: judged by the current one, a switch-off after the stamp would
+ * judge its records without their ancestors, and a switch-on would fold records that were written, and judged, without the fold.
  */
 export function versionMetaFor(settings: SpaceMeta, version: { typeSchemas?: SpaceMeta['typeSchemas']; rules?: unknown }): SpaceMeta {
-  return resolveMetaRefs(rdfOnWhereRelationsAreDeclared({ ...settings, typeSchemas: version.typeSchemas, rules: version.rules } as SpaceMeta));
+  const meta = { ...settings, typeSchemas: version.typeSchemas, rules: version.rules } as SpaceMeta;
+  if (writtenWithRdfOn(version)) meta.rdf = { ...settings.rdf, enabled: true };
+  else if (rdfIsOn(settings)) meta.rdf = { ...settings.rdf, enabled: false };
+  return resolveMetaRefs(meta);
 }
 
 /**

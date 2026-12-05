@@ -36,7 +36,7 @@ function mount(refusal: unknown, answer?: unknown) {
     listSpaces: () => of({ spaces: [] }), getActivity: () => of({ spaces: [] }),
     updateSpace: vi.fn(() => (answer !== undefined ? of(answer) : throwError(() => refusal))),
     listNetworks: () => of({ networks: [] }), getSchema: () => of({ meta: {} }), listSchemaLibrary: () => of({ entries: [] }),
-    getSchemaLayers: () => of(LAYERS_EMPTY), getSpaceStats: () => of({ spaceId: 'notes', facts: 0, entities: 0, edges: 0, chrono: 0, files: 0 }),
+    getSchemaLayers: () => of(LAYERS_EMPTY), typeList: () => of({ supported: false }), getSpaceStats: () => of({ spaceId: 'notes', facts: 0, entities: 0, edges: 0, chrono: 0, files: 0 }),
   };
   TestBed.configureTestingModule({
     imports: [SpaceSettingsPopupComponent, getTranslocoModule({ translation: { en: EN } })],
@@ -129,11 +129,14 @@ describe('switching RDF names on warns after the save, with a way to the stored-
     expect(link!.textContent).toContain(EN['rdf.switchWarning.on.check']);
     link!.click();
     f.detectChanges();
-    await f.whenStable();
-    f.detectChanges();
-    await new Promise(r => setTimeout(r, 0));
     expect(state.settingsTab()).toBe('schema');
-    expect(document.activeElement?.getAttribute('data-testid'), 'the stored-data check is not focused').toBe('validate-schema');
+    // The Schema tab is a deferred block with a minimum loading time: waited for by the state it reaches, never by a fixed sleep.
+    await vi.waitFor(async () => {
+      f.detectChanges();
+      await f.whenStable();
+      expect(document.activeElement?.getAttribute('data-testid'), 'the stored-data check is not focused').toBe('validate-schema');
+    }, { timeout: 5000, interval: 50 });
+    expect((el.querySelector('[data-testid="validate-mode-stored"]') as HTMLInputElement | null)?.checked, 'the check is not on the stored data').toBe(true);
     el.remove();
   });
 
