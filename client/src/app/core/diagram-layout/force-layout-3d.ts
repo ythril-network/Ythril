@@ -13,8 +13,15 @@
  *   pair at distance zero is parted by a seeded nudge, never divided by zero.
  * - Records that were placed moving when a few are added: a pinned record keeps its position exactly (the cache's local ticks).
  */
-import { AXIS_Y as Y, AXIS_Z as Z, DIM } from './placement-3d';
+import { AXIS_Y, AXIS_Z, DIM as AXES } from './placement-3d';
 import { seededRandom } from './seeded-random';
+
+/**
+ * The axes, bound once to module constants. Vitest runs modules through vite-node, which rewrites every use of an imported binding into a
+ * property read on the imported module's object (`__vite_ssr_import_0__.AXIS_Y`), each time, inside the octree traversal's innermost loop;
+ * that cost the client suite's run of this layout CPU time a production bundle, which inlines them, never pays (Q-1072).
+ */
+const Y = AXIS_Y, Z = AXIS_Z, DIM = AXES;
 
 /** Children per octree cell, and the bit of each axis in a child's index. */
 const OCTANTS = 8;
