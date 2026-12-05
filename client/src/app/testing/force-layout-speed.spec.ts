@@ -10,7 +10,8 @@
  *
  * The cause was the runner, not the algorithm: vite-node turned each use of the layout's imported axis constants into a property read on the
  * imported module's object inside the octree traversal's innermost loop. Binding them once to module constants in `force-layout-3d.ts` took the
- * run from 3.6 to 4.5 s to 1.9 to 2.4 s, interleaved on one host, with the positions unchanged bit for bit.
+ * run from 3.6 to 4.5 s to 1.9 to 2.4 s, interleaved on one host, with the positions unchanged bit for bit. Inside the full client suite's load
+ * that still read 2520 ms once, so the many-body pass also judges the octree's cells once per group of nearby records (the same positions).
  */
 import { describe, expect, it } from 'vitest';
 import { createForceLayout3d } from '../core/diagram-layout/force-layout-3d';
