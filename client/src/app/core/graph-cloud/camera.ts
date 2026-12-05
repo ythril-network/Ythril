@@ -188,8 +188,8 @@ export interface Flight {
   done(elapsedMs: number): boolean;
 }
 
-/** Ease in and out: slow off, fast between, slow on. */
-const ease = (t: number): number => (t < HALF ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
+/** Ease in and out over `t` from 0 to 1 (slow off, fast between, slow on): the camera's flight and the tab's pull forward move by it. */
+export const ease = (t: number): number => (t < HALF ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 const lerp = (a: number, b: number, k: number): number => a + (b - a) * k;
 
 /** The flight from `from` to `to` over {@link FLY_MS}; under reduced motion it has landed at its first frame. */

@@ -88,6 +88,18 @@ export interface LayoutStore {
   clear(): Promise<void>;
 }
 
+/**
+ * A store that keeps nothing: what a layout is laid out with when the real one cannot be opened (IndexedDB blocked or full), so the cloud is
+ * drawn from a fresh layout and the next visit lays it out again, instead of `layoutCloud` falling back on a default store that fails the same way.
+ */
+export const NO_LAYOUT_STORE: LayoutStore = Object.freeze({
+  generation: 0,
+  get: async () => undefined,
+  put: async () => undefined,
+  delete: async () => undefined,
+  clear: async () => undefined,
+});
+
 /** Runs a layout request and answers its final positions; `onPositions` sees the stream. */
 export type LayoutRunner = (request: LayoutRequest, onPositions?: (positions: Float32Array) => void, signal?: AbortSignal) => Promise<Float32Array>;
 

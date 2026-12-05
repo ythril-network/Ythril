@@ -17,19 +17,20 @@
  */
 import { DIM, AXIS_X as X, AXIS_Y as Y, AXIS_Z as Z } from '../diagram-layout/placement-3d';
 import { nearPlane, viewProjection, type OrbitCamera } from './camera';
+import { MIN_POINT_PX } from './shaders';
 
 /** Under this alpha a dot is faded: a pick fades the rest of the cloud well under it, and the labels give a faded dot none. */
 export const PICK_ALPHA_MIN = 0.1;
 /** From this alpha a dot is opaque, and is picked before a faded one within reach of the pointer (mockup C). */
 export const OPAQUE_ALPHA = 0.5;
-/** The smallest disc a dot is drawn at, CSS pixels across. */
-export const MIN_POINT_PX = 2;
 /** The pick widens each disc by this, and never picks with a radius under the minimum: a small dot stays easy to hit. */
 export const HIT_SLOP_PX = 2;
 export const MIN_HIT_PX = 7;
 /** The numbers kept per dot: screen x, screen y, depth, drawn radius. */
 export const PROJECTED = 4;
-const SX = 0, SY = 1, DEPTH = 2, RADIUS = 3;
+/** Where each of them sits in a dot's `PROJECTED` numbers, for every reader of `projectDots` (the labels read the screen position and the radius). */
+export const PROJECTED_SX = 0, PROJECTED_SY = 1, PROJECTED_DEPTH = 2, PROJECTED_RADIUS = 3;
+const SX = PROJECTED_SX, SY = PROJECTED_SY, DEPTH = PROJECTED_DEPTH, RADIUS = PROJECTED_RADIUS;
 const HALF = 0.5;
 
 /**

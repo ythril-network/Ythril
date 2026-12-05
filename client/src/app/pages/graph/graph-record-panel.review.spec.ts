@@ -26,7 +26,13 @@ const HOSTILE = '<img src=x onerror=window.__hostile=1>';
 const GRAPH_RELATIONS = 1;
 const IN_THE_GRAPH: Record<string, RegExp> = { en: /in the graph/, de: /im Graph/, pl: /w grafie/ };
 
+/** A clipboard on the real `navigator`, whose other members stay: a copy of it would lose the user agent the editor's inputs read. */
+function withClipboard(writeText: (text: string) => Promise<void>): void {
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+}
+
 afterEach(() => {
+  Reflect.deleteProperty(navigator, 'clipboard');
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -59,7 +65,7 @@ describe('the header follows the record (finding 2)', () => {
 
   it('after a save through the editor the header, Copy name and the cloud take the new name and type', async () => {
     const writeText = vi.fn(async () => undefined);
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    withClipboard(writeText);
     const p = opened();
     const saved = vi.fn();
     p.c.saved.subscribe(saved);
@@ -140,7 +146,7 @@ describe('the permission to edit (finding 7)', () => {
 
 describe('Copy name is announced (finding 5)', () => {
   it('says Copied in a polite live region, and nothing before', async () => {
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn(async () => undefined) } });
+    withClipboard(async () => undefined);
     const p = mount();
     const region = (): HTMLElement => el(p).querySelector('[aria-live="polite"]') as HTMLElement;
     expect(region().textContent?.trim()).toBe('');
@@ -156,7 +162,7 @@ describe('long words do not break the panel (finding 6)', () => {
     const p = mount({ ...HUB, type: LONG_TYPE });
     expect(text(p, '.rec-type')).toBe(LONG_TYPE);
     expect(declared('.rec-close')['flex-shrink']).toBe('0');
-    expect(declared('.rec-type')['min-width']).toBe('0');
+    expect(declared('.rec-type')['min-width']).toMatch(/^0(px)?$/);
     expect(declared('.rec-type')['overflow-wrap']).toBe('anywhere');
   });
 
