@@ -735,7 +735,7 @@ export function planSpaceMetaUpdate(input: {
   const sentRdf = (parsed.data.meta as { rdf?: SpaceMeta['rdf'] } | undefined)?.rdf;
   const sentOn = sentRdf !== undefined ? sentRdf.enabled === true : acceptRdf !== undefined ? acceptRdf.enabled === true : rdfIsOn(space.meta);
   // SU2: a write of the own definitions leaves the space running what the layers it holds leave of the switch, which a layer outranks.
-  const rdfSwitch = { before: rdfIsOn(space.meta), after: targetNetwork === undefined ? rdfRunsWhenOwnSwitchIs(spaceId, sentOn) : sentOn };
+  const rdfSwitch = { before: rdfIsOn(space.meta), after: targetNetwork === undefined ? rdfRunsWhenOwnSwitchIs(space, sentOn) : sentOn };
   // An accepted offer takes `meta` out of the write (it lands alone) and may still move `enabled`: the switch is asked of it too, of the schema
   // the space runs, whatever path set the switch.
   // The merged meta is read BEFORE the declarations are judged (fix round 3, H2): a body malformed only beside what the space already holds (the rule count)
