@@ -6,6 +6,7 @@ import { SummaryStripComponent, SummaryItem } from '../../shared/summary-strip.c
 import { StatusPillComponent } from '../../shared/status-pill.component';
 import { InstantComponent } from '../../shared/instant.component';
 import { HscrollTopDirective } from '../../shared/hscroll-top.directive';
+import { PILL_CHIP_STYLES } from '../../shared/chip.styles';
 import { InstantPipe } from '../../core/date-format.service';
 import { toEpochMs } from '../../core/date-format';
 import { pageTranslator } from '../../core/page-translator';
@@ -30,7 +31,8 @@ const FIRST_REFUSAL_STATUS = 400;
   imports: [TranslocoPipe, PhIconComponent, ErrorStateComponent, SummaryStripComponent, StatusPillComponent, InstantComponent,
             HscrollTopDirective, InstantPipe, WebhookSlotStripComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  styles: [`
+  styles: [PILL_CHIP_STYLES, `
+    .warn { display:flex; gap:12px; align-items:center; justify-content:space-between; flex-wrap:wrap; margin:0 0 10px; }
     .url-cell { font-family:var(--font-mono); font-size:12px; word-break:break-all; max-width:320px; }
     th .filter { display:block; margin-top:5px; width:100%; font-size:12px; padding:3px 7px; }
     th .sort { background:none; border:0; color:inherit; font:inherit; cursor:pointer; padding:0; display:inline-flex; gap:4px; align-items:center; }
@@ -38,8 +40,7 @@ const FIRST_REFUSAL_STATUS = 400;
     tbody tr[data-testid=webhook-row] { cursor:pointer; }
     tbody tr[data-testid=webhook-row]:hover td { background:var(--bg-surface); }
     .from { display:flex; flex-wrap:wrap; gap:4px; }
-    .from-chip { display:inline-flex; align-items:center; gap:4px; font-size:11px; background:var(--bg-overlay); border:1px solid var(--border); border-radius:999px; padding:0 8px; white-space:nowrap; }
-    .from-chip.all { color:var(--text-secondary); }
+    .from .chip-pill { font-size:11px; padding:0 8px; }
     .when { color:var(--text-muted); font-size:12px; white-space:nowrap; }
     .bad { color:var(--danger); }
     .muted { color:var(--text-muted); font-size:11px; }
@@ -56,10 +57,17 @@ const FIRST_REFUSAL_STATUS = 400;
           <div class="card-subtitle">{{ 'webhooks.subtitle' | transloco }}</div>
         </div>
         <div style="display:flex;gap:8px;">
-          <button class="btn btn-primary btn-sm" type="button" data-testid="webhook-create" (click)="create.emit()">{{ 'webhooks.createButton' | transloco }}</button>
-          <button class="btn btn-secondary btn-sm" type="button" (click)="retry.emit()">{{ 'webhooks.refresh' | transloco }}</button>
+          <button class="btn btn-primary btn-sm" type="button" data-testid="webhook-create" [disabled]="catalogueFailed()" (click)="create.emit()">{{ 'webhooks.createButton' | transloco }}</button>
+          <button class="btn btn-secondary btn-sm" type="button" data-testid="webhooks-refresh" (click)="retry.emit()">{{ 'webhooks.refresh' | transloco }}</button>
         </div>
       </div>
+
+      @for (w of warnings(); track w.id) {
+        <div class="alert alert-error warn" role="alert" [attr.data-testid]="'webhooks-' + w.id + '-error'">
+          <span>{{ w.key | transloco }}</span>
+          <button type="button" class="btn btn-secondary btn-sm" (click)="retry.emit()">{{ 'common.retry' | transloco }}</button>
+        </div>
+      }
 
       @if (loading()) {
         <div class="loading-overlay"><span class="spinner"></span></div>
@@ -80,7 +88,7 @@ const FIRST_REFUSAL_STATUS = 400;
                   [placeholder]="'webhooks.filter.from' | transloco" [attr.aria-label]="'webhooks.filter.from' | transloco" /></th>
               <th>{{ 'webhooks.col.status' | transloco }}
                 <select class="filter" data-testid="webhook-status-filter" [attr.aria-label]="'webhooks.filter.status' | transloco"
-                  (change)="statusFilter.set($any($event.target).value)">
+                  [value]="statusFilter()" (change)="statusFilter.set($any($event.target).value)">
                   <option value="">{{ 'webhooks.filter.allStatuses' | transloco }}</option>
                   <option value="active">{{ 'webhooks.status.active' | transloco }}</option>
                   <option value="failing">{{ 'webhooks.status.failing' | transloco }}</option>
@@ -94,19 +102,19 @@ const FIRST_REFUSAL_STATUS = 400;
             </tr></thead>
             <tbody>
               @for (r of rows(); track r.hook.id) {
-                <tr data-testid="webhook-row" tabindex="0" (click)="edit.emit(r.hook)" (keydown.enter)="onRowEnter($event, r.hook)" (keydown.space)="onRowEnter($event, r.hook)">
+                <tr data-testid="webhook-row" tabindex="0" [attr.aria-label]="'webhooks.row.label' | transloco: { url: r.hook.url, status: ('webhooks.status.' + r.hook.status | transloco) }" (click)="edit.emit(r.hook)" (keydown.enter)="onRowEnter($event, r.hook)" (keydown.space)="onRowEnter($event, r.hook)">
                   <td class="url-cell">{{ r.hook.url }}</td>
-                  <td><app-webhook-slot-strip [catalogue]="catalogue()" [subscribed]="r.hook.events" [stats]="r.stats?.events ?? []"/></td>
+                  <td><app-webhook-slot-strip [catalogue]="catalogue()" [subscribed]="r.hook.events" [stats]="r.stats?.events ?? []" [statsFailed]="statsFailed()"/></td>
                   <td><div class="from">
                     @if (r.hook.spaces.length === 0) {
-                      <span class="from-chip all"><ph-icon name="package" [size]="11"/>{{ 'webhooks.picker.allSpaces' | transloco }}</span>
+                      <span class="chip-pill all"><ph-icon name="package" [size]="11"/>{{ 'webhooks.picker.allSpaces' | transloco }}</span>
                     } @else {
-                      @for (id of r.hook.spaces; track id) { <span class="from-chip"><ph-icon name="package" [size]="11"/>{{ labelOf(spaces(), id) }}</span> }
+                      @for (id of r.hook.spaces; track id) { <span class="chip-pill"><ph-icon name="package" [size]="11"/>{{ labelOf(spaces(), id) }}</span> }
                     }
                     @if ((r.hook.networks ?? []).length === 0) {
-                      <span class="from-chip all"><ph-icon name="link" [size]="11"/>{{ 'webhooks.picker.allNetworks' | transloco }}</span>
+                      <span class="chip-pill all"><ph-icon name="link" [size]="11"/>{{ 'webhooks.picker.allNetworks' | transloco }}</span>
                     } @else {
-                      @for (id of r.hook.networks; track id) { <span class="from-chip"><ph-icon name="link" [size]="11"/>{{ labelOf(networks(), id) }}</span> }
+                      @for (id of r.hook.networks; track id) { <span class="chip-pill"><ph-icon name="link" [size]="11"/>{{ labelOf(networks(), id) }}</span> }
                     }
                   </div></td>
                   <td>
@@ -167,6 +175,10 @@ export class WebhooksOverviewComponent {
   readonly testingIds = input<ReadonlySet<string>>(new Set());
   readonly loading = input(false);
   readonly loadError = input(false);
+  /** The delivery figures, the event catalogue, or the space and network names could not be read: said above the table, with a Retry. */
+  readonly statsFailed = input(false);
+  readonly catalogueFailed = input(false);
+  readonly refsFailed = input(false);
   readonly create = output<void>();
   readonly retry = output<void>();
   readonly edit = output<WebhookSubscription>();
@@ -182,6 +194,13 @@ export class WebhooksOverviewComponent {
   protected readonly fromFilter = signal('');
   protected readonly sortKey = signal<DateSortKey>('createdAt');
   protected readonly sortDir = signal(-1);
+
+  /** The reads that failed, each with its words: one line each above the table. */
+  protected readonly warnings = computed(() => [
+    ...(this.catalogueFailed() ? [{ id: 'catalogue', key: 'webhooks.catalogueError' }] : []),
+    ...(this.statsFailed() ? [{ id: 'stats', key: 'webhooks.statsError' }] : []),
+    ...(this.refsFailed() ? [{ id: 'refs', key: 'webhooks.refsError' }] : []),
+  ]);
 
   protected readonly rows = computed(() => {
     const byId = new Map(this.stats().map(s => [s.id, s]));

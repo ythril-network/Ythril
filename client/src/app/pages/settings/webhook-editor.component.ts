@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, ElementRef, OnInit, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, OnInit, afterRenderEffect, computed, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { PhIconComponent } from '../../shared/ph-icon.component';
@@ -6,6 +6,8 @@ import { ModalDirective } from '../../shared/modal.directive';
 import { HelpToggleComponent } from '../../shared/help-toggle.component';
 import { holdUnsavedEdits } from '../../core/unsaved-edits';
 import { PluralPipe } from '../../core/plural.pipe';
+import { showAndFocus } from '../../core/scroll-in-container';
+import { DIALOG_STYLES } from './dialog.styles';
 import type { WebhookCatalogue, WebhookSubscription, WebhookUpsert } from '../../core/webhook.types';
 import { WebhookMultiPickerComponent, type PickerOption } from './webhook-multi-picker.component';
 import {
@@ -26,9 +28,8 @@ export interface WebhookSave { id: string | null; body: WebhookUpsert }
   standalone: true,
   imports: [FormsModule, TranslocoPipe, PluralPipe, PhIconComponent, ModalDirective, HelpToggleComponent, WebhookMultiPickerComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  styles: [`
-    .dialog-backdrop { position:fixed; inset:0; background:var(--bg-scrim); display:flex; align-items:center; justify-content:center; z-index:100; }
-    .dialog { background:var(--bg-primary); border:1px solid var(--border); border-radius:var(--radius-lg); padding:22px; width:94vw; max-width:900px; max-height:90vh; overflow-y:auto; }
+  styles: [DIALOG_STYLES, `
+    :host { --dialog-max-width:900px; }
     .head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:6px; }
     .section { display:grid; gap:10px; padding:16px 0; border-top:1px solid var(--border-muted); }
     .section:first-of-type { border-top:0; padding-top:10px; }
@@ -69,7 +70,7 @@ export interface WebhookSave { id: string | null; body: WebhookUpsert }
           <button class="icon-btn" type="button" [attr.aria-label]="'common.close' | transloco" (click)="requestClose()"><ph-icon name="x" [size]="16"/></button>
         </div>
 
-        @if (error() || localError()) { <div class="alert alert-error">{{ error() || (localError() | transloco) }}</div> }
+        @if (error() || localError()) { <div class="alert alert-error" role="alert" tabindex="-1" data-testid="webhook-refusal">{{ error() || (localError() | transloco) }}</div> }
 
         <div class="section">
           <div class="st">{{ 'webhooks.editor.endpoint' | transloco }}
@@ -124,7 +125,8 @@ export interface WebhookSave { id: string | null; body: WebhookUpsert }
               @for (g of groups(); track g.id) {
                 <div [attr.data-group]="g.id">
                   <div class="grp-head"><span>{{ 'webhooks.eventGroup.' + g.id | transloco }} <span class="sub">{{ g.on }}/{{ g.events.length }}</span></span>
-                    <button type="button" class="link-btn" (click)="toggleGroup(g.id)">{{ (g.on === g.events.length ? 'webhooks.editor.clearGroup' : 'webhooks.editor.selectGroup') | transloco }}</button></div>
+                    <button type="button" class="link-btn" data-testid="group-toggle" (click)="toggleGroup(g.id)"
+                      [attr.aria-label]="(g.on === g.events.length ? 'webhooks.editor.clearGroupOf' : 'webhooks.editor.selectGroupOf') | transloco: { group: ('webhooks.eventGroup.' + g.id | transloco) }">{{ (g.on === g.events.length ? 'webhooks.editor.clearGroup' : 'webhooks.editor.selectGroup') | transloco }}</button></div>
                   @for (e of g.events; track e.id) {
                     <label class="ev">
                       <input type="checkbox" data-testid="event-check" [attr.data-event]="e.id" [checked]="ticked().has(e.id)" (change)="toggleEvent(e.id)" />
@@ -172,7 +174,19 @@ export class WebhookEditorComponent implements OnInit {
   protected readonly pickedNetworks = signal<string[]>([]);
   protected readonly currentGroup = signal('');
   protected readonly localError = signal('');
+  /** Counts the local refusals, so a second identical one is a change the view below still answers. */
+  private readonly localRefusals = signal(0);
   private atOpen = '';
+
+  constructor() {
+    // The refusal sits at the top of a dialog that scrolls and Save at the bottom: when one is set it is brought into view and read out.
+    afterRenderEffect(() => {
+      this.localRefusals();
+      if (!this.error() && !this.localError()) return;
+      const alert = this.host.nativeElement.querySelector<HTMLElement>('[data-testid="webhook-refusal"]');
+      if (alert) showAndFocus(alert);
+    });
+  }
 
   private readonly draft = holdUnsavedEdits(() => formSnapshot(this.current()) !== this.atOpen);
 
@@ -232,7 +246,7 @@ export class WebhookEditorComponent implements OnInit {
   protected submit(): void {
     const f = this.current();
     const events = eventsToSend(f.events, this.catalogue());
-    if (events === null) { this.localError.set('webhooks.error.noEvents'); return; }
+    if (events === null) { this.localError.set('webhooks.error.noEvents'); this.localRefusals.update(n => n + 1); return; }
     this.localError.set('');
     this.save.emit({
       id: f.id,
