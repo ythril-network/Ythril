@@ -77,13 +77,9 @@ function parsedWithKnownIds<S extends z.ZodType<IdLists>>(
   res: Response, schema: S, body: unknown, held?: Pick<WebhookSubscription, 'spaces' | 'networks'>,
 ): z.output<S> | null {
   const parsed = schema.safeParse(body);
-  if (!parsed.success) {
-    res.status(400).json(refusalOfParse(parsed.error));
-    return null;
-  }
-  const data = withoutRepeatsOfHeldIds(parsed.data, held);
-  const refusal = refusalOfUnknownIds(data, held);
-  if (refusal === null) return data;
+  const data = parsed.success ? withoutRepeatsOfHeldIds(parsed.data, held) : null;
+  const refusal = parsed.success ? refusalOfUnknownIds(data as IdLists, held) : refusalOfParse(parsed.error);
+  if (data && refusal === null) return data;
   res.status(400).json(refusal);
   return null;
 }
