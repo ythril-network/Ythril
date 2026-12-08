@@ -289,8 +289,8 @@ export function parseMetaRound(current: SpaceMeta | undefined, round: MetaRoundP
  */
 export function layerUnreadAfter(held: readonly string[] | undefined, parsed: Extract<MetaRoundParse, { ok: true }>, round: Pick<MetaRoundProposal, 'pendingMeta'>): string[] {
   const carried = carriedTypePlaces(round.pendingMeta);
-  const fixed = (name: string): boolean => carried.some(place => name === place || name.startsWith(`${place}.`));
-  return [...new Set([...parsed.unknownFields, ...parsed.contradictory, ...(held ?? []).filter(n => !fixed(n))])].slice(0, MAX_UNKNOWN_NAMES);
+  const answeredByRound = (name: string): boolean => carried.some(place => name === place || name.startsWith(`${place}.`));
+  return [...new Set([...parsed.unknownFields, ...parsed.contradictory, ...(held ?? []).filter(n => !answeredByRound(n))])].slice(0, MAX_UNKNOWN_NAMES);
 }
 
 /** The places a held name can start with for each type `meta` declares: `kind:Type` (a contradiction's name) and `typeSchemas.kind.Type` (an unknown key's). */
