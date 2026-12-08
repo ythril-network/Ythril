@@ -316,6 +316,8 @@ export async function settleRekeyedEmbeds(
 const RULE_FIELDS: readonly string[] = ['identity', 'functional', 'inverseFunctional'];
 /** How many rows one warning line names. */
 const NAMED_BREAKS = 5;
+/** How many relinked edges one warning judges: the rest are said as not judged, never read (a fork or a merge may move any number). */
+const RELINK_JUDGED_MAX = 500;
 
 /** A rule a relinked edge breaks: the edge, the rule's field and its code. */
 export interface RelinkBreak { edgeId: string; field: string; code: string }
@@ -330,8 +332,12 @@ export interface RelinkBreak { edgeId: string; field: string; code: string }
  * judged by (`resolveEdgeEndsOfPage`: the identity walk and the cardinality counts), and the rows of the identity and count rules are named in the
  * line, `door` and `onto` with them. Never a refusal and never a throw: the relink has landed, and a failed judgement is a warning of its own.
  */
-export async function warnOfRelinkBreaks(spaceId: string, door: string, onto: string, relinkedIds: readonly string[]): Promise<RelinkBreak[]> {
-  if (relinkedIds.length === 0) return [];
+export async function warnOfRelinkBreaks(spaceId: string, door: string, onto: string, moved: readonly string[]): Promise<RelinkBreak[]> {
+  if (moved.length === 0) return [];
+  const relinkedIds = moved.slice(0, RELINK_JUDGED_MAX);
+  if (moved.length > relinkedIds.length) {
+    log.warn(`${peerText(door)}: ${moved.length - relinkedIds.length} of the ${moved.length} edge(s) moved onto '${peerText(onto)}' in '${peerText(spaceId)}' were not judged against the space's rules (the first ${RELINK_JUDGED_MAX} were)`);
+  }
   try {
     const meta = getSpaceMeta(spaceId);
     if (meta === undefined) return [];

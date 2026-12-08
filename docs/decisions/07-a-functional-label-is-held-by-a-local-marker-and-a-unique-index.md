@@ -20,7 +20,9 @@ at all in a `warn` or `off` space; and a space that already holds two edges unde
   `_functionalGuard`, a pure function of `(from, label)`. A unique index over it that only indexes string values refuses a
   second insert. The loser's failure is the ordinary lost-race path: it is decided again against the winner and refused with
   the same `functional` violation a sequential second write gets, on every door. Edges that carry no marker are not indexed,
-  so every other edge, every `warn` or `off` space and every restored edge is unaffected.
+  so every other edge, every `warn` or `off` space and every restored edge is unaffected. The same table holds the guards of the two other
+  label rules, each with a unique index of its own: `_inverseFunctionalGuard` of `(to, label)` (one edge per object) and `_symmetricGuard`
+  of the unordered pair of ends, their kinds and the label (a symmetric functional label, counted at both ends).
 - **The marker is local and is neither restored nor derived.** It is local-only (never hashed, sent or taken from an
   arrival), but it is a lock in this instance's own index and not a fact about the record, so an export and a restore do not
   carry it and an embed never clears it. That makes it a third class beside the restored and the derived fields.
