@@ -161,6 +161,18 @@ describe('sync cycles and file conflicts raise their webhooks', { skip }, () => 
     assert.equal(conflict.entry.networks[0].label, 'N'.repeat(200), 'a conflict\'s network label was not cut');
   });
 
+  it('an instance id a peer wrote is cut to 200 characters too: a cycle member\'s and a conflict peer\'s', async () => {
+    const longId = 'I'.repeat(5000);
+    await boot(dir, { networks: [networkOf('club', [longId], { id: 'net-longid', spaces: ['notes'] })], peerTokens: {} });
+    rig = await captureWebhooks({ dispatcher, store });
+    await engine.runSyncForNetwork('net-longid');
+    const [cycle] = await rig.seen('sync.cycle.failed');
+    assert.equal(cycle.entry.members[0].instanceId, 'I'.repeat(200), 'a cycle member\'s id was not cut');
+    await fileAgreement.recordFileConflict('notes', 'docs/e.md', 'docs/e.conflict-m1.md', { instanceId: longId, label: 'ma1' });
+    const [conflict] = await rig.seen('sync.file_conflict.created');
+    assert.equal(conflict.entry.peer.instanceId, 'I'.repeat(200), 'the conflict peer\'s id was not cut');
+  });
+
   it('a network emit that throws inside the dispatcher reaches neither the cycle nor the conflict, and is counted', async () => {
     await start();
     assert.equal(typeof dispatcher.setNetworkEmitFaultForTest, 'function', 'the dispatcher has no seam to make its network emit throw');
