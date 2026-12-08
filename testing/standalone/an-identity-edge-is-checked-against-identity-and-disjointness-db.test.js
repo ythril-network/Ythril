@@ -761,3 +761,66 @@ describe('Ka: a re-typed record refused at commit for its version ceiling (bundl
     assert.ok(!(stored === 'Person' && joined), `a ${stored} and a Company were stored as one thing: ${JSON.stringify(res.errors).slice(0, 700)}`);
   });
 });
+
+describe('S2 (final review): one busy record never switches the evidence check off for the other sameAs of its load', { skip }, () => {
+  it('a bulk of sameAs H-Z, H holding 401 differentFrom edges, and sameAs C-X over a stored differentFrom C-X: the second is refused, the first stored with identity_not_checked', async () => {
+    await seed(STRICT);
+    await stored(STRICT, ...Array.from({ length: 401 }, (_, i) => [H, 'differentFrom', `far-${i}`]), [C, 'differentFrom', X]);
+    const res = await bulkWrite(STRICT, { edges: [{ from: H, to: Z, label: 'sameAs' }, { from: C, to: X, label: 'sameAs' }] });
+    assert.deepEqual(codesAt(res, 1), ['identity_contradiction'], `the ordinary sameAs was passed as not checked: ${JSON.stringify(res.errors).slice(0, 700)}`);
+    assert.deepEqual(codesAt(res, 0), ['identity_not_checked'], JSON.stringify(res.errors).slice(0, 700));
+    assert.deepEqual([await hasEdge(STRICT, H, 'sameAs', Z), await hasEdge(STRICT, C, 'sameAs', X)], [true, false]);
+  });
+});
+
+describe('L1.1 (final review): a relink warning judges a bounded number of edges and says how many it did not', { skip }, () => {
+  it('520 moved edges: the line names the 20 not judged', async () => {
+    await seed(STRICT);
+    const { log } = await import('../../server/dist/util/log.js');
+    const { warnOfRelinkBreaks } = await import('../../server/dist/brain/relink-references.js');
+    const lines = []; const orig = log.warn;
+    log.warn = (...a) => { lines.push(a.join(' ')); };
+    try { await warnOfRelinkBreaks(STRICT, 'probe', P1, Array.from({ length: 520 }, (_, i) => `moved-${i}`)); } finally { log.warn = orig; }
+    assert.ok(lines.some(l => /20 of the 520 edge\(s\)/.test(l) && /not judged/.test(l)), `no line says how many were not judged: ${JSON.stringify(lines)}`);
+  });
+});
+
+describe('S5 (final review): a merge names the first stored edge of the chain as `other`', { skip }, () => {
+  it('the survivor C absorbs A0, A0 differentFrom X, X sameAs C stored: the warning names the stored sameAs, never a made-up merge edge', async () => {
+    await seed(STRICT);
+    await stored(STRICT, [A[0], 'differentFrom', X], [X, 'sameAs', C]);
+    const r = await mcp('graph_merge', { space: STRICT, survivorId: C, absorbedId: A[0], resolutions: [] });
+    const said = JSON.stringify(r.body) + r.text;
+    assert.match(said, /identity_contradiction/, said.slice(0, 500));
+    assert.doesNotMatch(said, /merge:/, `a made-up edge id is named: ${said.slice(0, 500)}`);
+    assert.ok(said.includes(edgeIdFor(X, C, 'sameAs')), `the stored sameAs ${edgeIdFor(X, C, 'sameAs')} is not named: ${said.slice(0, 500)}`);
+  });
+});
+
+describe('S1 and S4 (final review): what the write checks cannot see is stated, and the dry run finds it', { skip }, () => {
+  it('S1: sameAs and differentFrom A-B written at once can both be stored, and the dry run names the contradiction on both edges', async () => {
+    await seed(STRICT);
+    const pairs = Array.from({ length: 12 }, (_, i) => [id(400 + 2 * i), id(401 + 2 * i)]);
+    await door.coll(STRICT, 'entities').insertMany(pairs.flat().map((n, i) => build.entity(STRICT, n, 3, { name: `R${i}`, type: 'Thing' })));
+    await Promise.allSettled(pairs.flatMap(([a, b]) => [upsertEdge(STRICT, a, b, 'sameAs'), upsertEdge(STRICT, a, b, 'differentFrom')]));
+    const both = [];
+    for (const [a, b] of pairs) if (await hasEdge(STRICT, a, 'sameAs', b) && await hasEdge(STRICT, a, 'differentFrom', b)) both.push([a, b]);
+    assert.ok(both.length > 0, 'no pair of 12 raced into both labels: the race the guide documents (06i) was not met, so this run proves nothing about it');
+    const answer = (await mcp('schema_validate', { space: STRICT })).body;
+    const found = new Set((answer.violations ?? []).filter(v => v.collection === 'edges' && identityRows(v.violations).length > 0).map(v => v._id));
+    for (const [a, b] of both) {
+      assert.ok(found.has(edgeIdFor(a, b, 'sameAs')) && found.has(edgeIdFor(a, b, 'differentFrom')), `the dry run does not name the contradiction of ${a} and ${b}`);
+    }
+  });
+
+  it('S4: a record re-typed after it was joined by sameAs is stored unjudged, and the dry run names the pair', async () => {
+    await seed(STRICT);
+    await stored(STRICT, [P1, 'sameAs', P2]);
+    const { updateEntityById } = await import('../../server/dist/brain/entities.js');
+    await updateEntityById(STRICT, P1, { type: 'Company' });
+    assert.equal((await door.coll(STRICT, 'entities').findOne({ _id: P1 })).type, 'Company', 'the re-type was refused: the doc and the spec disagree');
+    const answer = (await mcp('schema_validate', { space: STRICT })).body;
+    const found = Object.fromEntries((answer.violations ?? []).filter(v => v.collection === 'edges').map(v => [v._id, identityRows(v.violations).map(r => r.code)]));
+    assert.deepEqual(found[edgeIdFor(P1, P2, 'sameAs')], ['identity_disjoint_types'], `the dry run: ${JSON.stringify(answer).slice(0, 500)}`);
+  });
+});

@@ -75,6 +75,8 @@ export async function bootSchemaInstance(dir, { spaces, library = [], networks =
     doors: {
       // A write door's caller is a token of its own per call (`ownToken()`): a changed usual unit spends a heavy call (Q-1002), and the rail is per token.
       'space-patch': (spaceId, meta, rights = RIGHTS) => callRoute(spacesRouter, 'patch', '/:id', { params: { id: spaceId }, body: { meta }, authToken: { rights, id: ownToken() } }).then(fromRoute),
+      // The settings dialog's save: the whole type map with `typeSchemasMode: 'replace'`, so a type left out is deleted (not an INLINE_DOORS row: it is the same door).
+      'space-patch-replace': (spaceId, meta, rights = RIGHTS) => callRoute(spacesRouter, 'patch', '/:id', { params: { id: spaceId }, body: { meta, typeSchemasMode: 'replace' }, authToken: { rights, id: ownToken() } }).then(fromRoute),
       'mcp-schema-update': async (spaceId, meta, rights = RIGHTS) => fromTool(await spacesTools.schema_updateTool.handle(mcpCtx(spaceId, meta, rights))),
       'put-schema': (spaceId, meta) => callRoute(spacesRouter, 'put', '/:id/schema', { params: { id: spaceId }, body: { typeSchemas: meta.typeSchemas }, authToken: { ...AUTH, id: ownToken() } }).then(fromRoute),
       'put-single-type': (spaceId, meta) => {
