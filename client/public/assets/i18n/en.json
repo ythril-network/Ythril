@@ -2232,7 +2232,6 @@
   "titles.setup": "Setup",
   "brain.error.deleteFileMetaFailed": "Failed to delete file metadata record.",
   "common.delete": "Delete",
-  "common.edit": "Edit",
   "common.viewDetailsOf": "View details of {{name}}",
   "common.viewInGraphOf": "View {{name}} in the graph",
   "common.removeNamed": "Remove {{name}}",

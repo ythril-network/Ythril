@@ -2232,7 +2232,6 @@
   "titles.setup": "Einrichtung",
   "brain.error.deleteFileMetaFailed": "Datei-Metadatensatz konnte nicht gelöscht werden.",
   "common.delete": "Löschen",
-  "common.edit": "Bearbeiten",
   "common.viewDetailsOf": "Details zu „{{name}}“ anzeigen",
   "common.viewInGraphOf": "„{{name}}“ im Graphen anzeigen",
   "common.removeNamed": "„{{name}}“ entfernen",
