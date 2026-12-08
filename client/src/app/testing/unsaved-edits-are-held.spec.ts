@@ -78,6 +78,7 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
   'src/app/pages/settings/space-settings-tab.component.ts': 'edits the SpaceSettingsState form, whose draft spaces.component.ts holds (and brain.component.ts holds when the pop-up is hosted there)',
   'src/app/pages/settings/space-duplicates-tab.component.ts': 'edits the SpaceSettingsState duplicate-rule draft, which spaces.component.ts holds (and brain.component.ts when the pop-up is hosted there)',
   'src/app/pages/settings/schema-type-editor.component.ts': 'edits a type draft in SpaceSettingsState, which spaces.component.ts holds (and brain.component.ts when hosted there)',
+  'src/app/pages/settings/schema-type-declarations.component.ts': 'edits the readings and relations of the type draft its host schema-type-editor passes in (Q-775), which SpaceSettingsState holds as the editor\'s own fields',
   'src/app/pages/settings/media-processing/models-tab.component.ts': 'edits the MediaProcessingStateService draft, which media-processing-page.component.ts holds through s.isDirty()',
   'src/app/pages/settings/media-processing/pipelines-tab.component.ts': 'edits the MediaProcessingStateService draft, which media-processing-page.component.ts holds through s.isDirty()',
   'src/app/pages/settings/media-processing/decision-model-card.component.ts': 'edits the MediaProcessingStateService draft, which media-processing-page.component.ts holds through s.isDirty()',
