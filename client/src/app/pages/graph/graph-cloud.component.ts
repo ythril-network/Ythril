@@ -11,7 +11,8 @@
  *
  * A pick fades every record outside its neighbourhood (depth 1 to 3 over the edges) and flies the camera to fit it, or under Pull forward lays
  * the neighbourhood out in front of the rest; reduced motion lands both at once. A click on empty space, or on the picked dot, clears the pick.
- * A pick also opens the record panel (Q-1077) beside the stage, its header from the cloud; the panel's close clears the pick the same way.
+ * A pick also opens the record panel (Q-1077) beside the stage, its header from the cloud; the panel's close clears the pick the same way, and
+ * an entry of its Relations tab (Q-1078) picks that record through the same `select` a click on its dot takes.
  *
  * What it prevents:
  * - A blank canvas. A slow read says it is waiting and why (`GraphLoadWatch`), gives up after `WAIT_GIVE_UP_MS` with Retry, and the wait goes on
@@ -137,7 +138,11 @@ interface Pulling { from: number; to: number; start: number; }
         <div class="cloud-state cloud-empty" role="status">{{ 'graph.cloud.empty' | transloco }}</div>
       }
     </div>
-    @if (picked(); as p) { <app-graph-record-panel class="cloud-panel" [record]="p" (closed)="closePanel()" (saved)="onSaved($event)" /> }
+    @if (picked(); as p) {
+      @if (cloud; as c) {
+        <app-graph-record-panel class="cloud-panel" [record]="p" [cloud]="c" [index]="selected()" (pick)="select($event)" (closed)="closePanel()" (saved)="onSaved($event)" />
+      }
+    }
     </div>
   `,
 })
@@ -180,7 +185,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
 
   /** The view the cloud is seen from; the frame loop moves it. */
   private camera: OrbitCamera = DEFAULT_CAMERA;
-  private cloud: GraphCloud | null = null;
+  /** The parsed cloud; the record panel's Relations tab reads a picked record's relations from it. */
+  protected cloud: GraphCloud | null = null;
   private base: Float32Array | null = null;
   private renderer: CloudRenderer | null = null;
   private hood: Neighbourhood | null = null;
@@ -368,7 +374,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     if (this.base) this.flyToFit(this.base, null, DEFAULT_CAMERA);
   }
 
-  private select(i: number): void {
+  /** The one pick path: a click or Enter on a dot, and an entry of the record panel's Relations tab. */
+  protected select(i: number): void {
     this.focusNote.set(null);
     this.selected.set(i);
     if (this.cloud) this.picked.set(panelRecordOf(this.cloud, i));

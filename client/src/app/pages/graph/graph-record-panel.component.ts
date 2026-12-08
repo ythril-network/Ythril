@@ -16,6 +16,7 @@ import { EntryPopupComponent } from '../../shared/entry-popup.component';
 import { ErrorStateComponent } from '../../shared/error-state.component';
 import { PhIconComponent } from '../../shared/ph-icon.component';
 import { GraphRecordDataComponent } from './graph-record-data.component';
+import { GraphRecordRelationsComponent } from './graph-record-relations.component';
 import { gaveUpText } from './graph-load-watch';
 
 /** What the cloud knows of a picked record, enough for the panel's header before the record is read. */
@@ -54,9 +55,15 @@ type RecordRead =
 
 let panels = 0;
 
+/** The panel's tabs, in their order: a record's data and its relations are two tabs, never one long view (D-97). */
+type Tab = 'data' | 'relations';
+const TABS: readonly Tab[] = ['data', 'relations'];
+
 /**
- * The record panel a pick in the Graph tab's cloud opens (Q-1077; row B4 of the f48 decomposition, mockup C, D-97). One header over tabs; the
- * Data tab is built here, the Relations tab is left out until row C1 builds it, so no tab offers nothing.
+ * The record panel a pick in the Graph tab's cloud opens (Q-1077; row B4 of the f48 decomposition, mockup C, D-97). One header over two tabs,
+ * Data and Relations (Q-1078, row C1), a tablist whose Left and Right keys switch them; one tab panel shows at a time, and the Relations tab is
+ * made only while it shows, so its reads start when the reader opens it. A record picked from the Relations tab is asked of the cloud (`pick`),
+ * which picks it as a click on its dot does.
  *
  * The header renders from the cloud at once (type, relation count, name) with Open in Brain, Copy name and close; the Data tab fills from the
  * record's read. Open in Brain opens the record in Brain's record editor (the entry popup Brain's tables and today's graph open), so it waits
@@ -78,7 +85,7 @@ let panels = 0;
   selector: 'app-graph-record-panel',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TranslocoPipe, PhIconComponent, ErrorStateComponent, EntryPopupComponent, GraphRecordDataComponent],
+  imports: [TranslocoPipe, PhIconComponent, ErrorStateComponent, EntryPopupComponent, GraphRecordDataComponent, GraphRecordRelationsComponent],
   styles: [`
     :host { display: flex; flex-direction: column; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface); }
     .rec-head { position: sticky; top: 0; z-index: 1; padding: 12px 14px; border-bottom: 1px solid var(--border); background: var(--bg-surface); }
@@ -116,15 +123,23 @@ let panels = 0;
           <span class="sr-only" aria-live="polite">{{ copied() === 'idle' ? '' : (copyLabel() | transloco) }}</span>
         </div>
       </header>
-      <div class="rec-tabs" role="tablist" [attr.aria-label]="'graph.record.tabs' | transloco">
-        <button type="button" role="tab" [id]="tabId" aria-selected="true" [attr.aria-controls]="bodyId">{{ 'graph.record.tab.data' | transloco }}</button>
+      <div class="rec-tabs" role="tablist" [attr.aria-label]="'graph.record.tabs' | transloco" (keydown)="onTabKey($event)">
+        @for (t of tabs; track t) {
+          <button type="button" role="tab" [id]="tabIds[t]" [attr.aria-selected]="tab() === t" [attr.tabindex]="tab() === t ? 0 : -1"
+            [attr.aria-controls]="bodyIds[t]" (click)="tab.set(t)">{{ tabKeys[t] | transloco }}</button>
+        }
       </div>
-      <div role="tabpanel" [id]="bodyId" [attr.aria-labelledby]="tabId">
+      <div role="tabpanel" [id]="bodyIds.data" [attr.aria-labelledby]="tabIds.data" [hidden]="tab() !== 'data'">
         @switch (read().kind) {
           @case ('loading') { <p class="rec-state" role="status">{{ 'graph.record.loading' | transloco }}</p> }
           @case ('gone') { <p class="rec-state rec-gone" role="status">{{ 'graph.record.gone' | transloco }}</p> }
           @case ('failed') { <app-error-state [message]="'graph.record.readFailed' | transloco" [reason]="failedReason()" (retry)="load(record())" /> }
           @default { @if (shown(); as e) { <app-graph-record-data [entity]="e" /> } }
+        }
+      </div>
+      <div role="tabpanel" [id]="bodyIds.relations" [attr.aria-labelledby]="tabIds.relations" [hidden]="tab() !== 'relations'">
+        @if (tab() === 'relations') {
+          <app-graph-record-relations [cloud]="cloud()" [index]="index()" [space]="record().space" (pick)="pick.emit($event)" />
         }
       </div>
     </section>
@@ -147,12 +162,22 @@ export class GraphRecordPanelComponent implements AfterViewInit {
   private followsSave = false;
 
   readonly record = input.required<PanelRecord>();
+  /** The cloud the record was picked in, and its index there: the Relations tab lists the record's relations from it. */
+  readonly cloud = input.required<GraphCloud>();
+  readonly index = input.required<number>();
+  /** A record the Relations tab asks to pick, by its index in the cloud. */
+  readonly pick = output<number>();
   readonly closed = output<void>();
   /** The record as an edit through the editor saved it, once its read after the save answered. */
   readonly saved = output<SavedRecord>();
 
-  protected readonly tabId = `graph-record-tab-data-${++panels}`;
-  protected readonly bodyId = `graph-record-body-data-${panels}`;
+  protected readonly tabs = TABS;
+  protected readonly tabKeys: Readonly<Record<Tab, string>> = { data: 'graph.record.tab.data', relations: 'graph.record.tab.relations' };
+  private readonly n = ++panels;
+  protected readonly tabIds: Readonly<Record<Tab, string>> = { data: `graph-record-tab-data-${this.n}`, relations: `graph-record-tab-relations-${this.n}` };
+  protected readonly bodyIds: Readonly<Record<Tab, string>> = { data: `graph-record-body-data-${this.n}`, relations: `graph-record-body-relations-${this.n}` };
+  /** The tab shown; it stays when the reader picks another record, so walking from record to record keeps the Relations tab open. */
+  protected readonly tab = signal<Tab>('data');
   protected readonly read = signal<RecordRead>({ kind: 'loading' });
   protected readonly copied = signal<'idle' | 'copied' | 'failed'>('idle');
   protected readonly editing = signal<Record<string, unknown> | null>(null);
@@ -224,6 +249,17 @@ export class GraphRecordPanelComponent implements AfterViewInit {
   protected afterWarnings(): void {
     this.followsSave = true;
     this.load(this.record());
+  }
+
+  /** The tablist's keys: Left and Right move to the tab before and after (round), Home and End to the first and last; the focus follows. */
+  protected onTabKey(ev: KeyboardEvent): void {
+    const at = TABS.indexOf(this.tab());
+    const to = ({ ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: TABS.length - 1 } as Record<string, number>)[ev.key];
+    if (to === undefined) return;
+    ev.preventDefault();
+    const next = TABS[(to + TABS.length) % TABS.length] ?? 'data';
+    this.tab.set(next);
+    this.host.nativeElement.querySelector<HTMLElement>(`#${this.tabIds[next]}`)?.focus();
   }
 
   /** The clipboard is absent outside a secure context and can be refused: either says Copy failed, never nothing. */
