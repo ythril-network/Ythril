@@ -464,7 +464,7 @@ would also be the same two records named twice under two different headings.
 
 ## Webhooks API
 
-Base path: `/api/admin/webhooks` — **requires an admin token on all endpoints** (`requireAdminMfa`), including the read-only `GET`s (`/`, `/events`, `/:id`, `/:id/deliveries`). When MFA is enabled, every request must also carry an `X-TOTP-Code: <code>` header, or it returns `403 MFA_REQUIRED`; a wrong code is `403 MFA_INVALID`, and five wrong codes in 15 minutes lock the token (`429 MFA_LOCKED`, `retryable: false`: wait `retryAfterSeconds`, see [the lockout](03-auth-and-limits.md#wrong-second-factor-codes-lock-the-token)).
+Base path: `/api/admin/webhooks` — **requires an admin token on all endpoints** (`requireAdminMfa`), including the read-only `GET`s (`/`, `/events`, `/stats`, `/:id`, `/:id/deliveries`). When MFA is enabled, every request must also carry an `X-TOTP-Code: <code>` header, or it returns `403 MFA_REQUIRED`; a wrong code is `403 MFA_INVALID`, and five wrong codes in 15 minutes lock the token (`429 MFA_LOCKED`, `retryable: false`: wait `retryAfterSeconds`, see [the lockout](03-auth-and-limits.md#wrong-second-factor-codes-lock-the-token)).
 
 Webhooks allow external systems to receive real-time HTTP POST notifications when write events occur on Ythril spaces. This replaces the need to poll for changes.
 
@@ -649,9 +649,11 @@ GET /api/admin/webhooks/stats
 ```
 
 Answers `{ webhooks: [{ id, lastAt, lastStatus, lastSuccess, events: [{ event, sent, failed, lastAt, lastStatus, lastSuccess }] }] }`,
-one entry per subscription. `events` covers the attempts of the last 24 hours, per event: how many were sent, how many failed,
-and the latest one, which says whether the event fails now. `lastAt`, `lastStatus` and `lastSuccess` beside them are the
-subscription's latest attempt still in the 30-day delivery log, older than a day too, and absent when it has none.
+one entry per subscription. `events` lists every event the subscription has an attempt of in the 30-day delivery log, with
+`sent` and `failed` counting only the last 24 hours (both `0` when the event has had none since), and the event's latest attempt,
+however old, which says whether the event fails now: a failing subscription is sent nothing, so its last failure is older than a
+day and still reads as failed. `lastAt`, `lastStatus` and `lastSuccess` beside them are the subscription's latest attempt, absent
+when it has none.
 
 ### Get Subscription
 
@@ -675,7 +677,7 @@ Content-Type: application/json
 }
 ```
 
-All fields are optional. Only provided fields are updated; `spaces` and `networks`, when given, replace the stored list.
+All fields are optional. Only provided fields are updated; `spaces` and `networks`, when given, replace the stored list. An id the subscription already holds is accepted even if this instance no longer knows it, and one the stored list repeats is stored once.
 
 ### Delete Subscription
 
