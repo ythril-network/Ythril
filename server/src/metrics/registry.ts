@@ -35,7 +35,7 @@ import { oldestRecordPositionHoldSeconds } from '../sync/record-position-stream.
 import { fileActAnswerCounts } from '../files/act-answers.js';
 import { schemaRefusalCounts } from '../brain/schema-refusal-tally.js';
 import { JUDGED_WRITE_OPERATIONS } from '../contract/judged-write-operations.js';
-import { webhookFirstDeliveryCounts, webhookProbeCounts, webhookRetriesDroppedCounts, webhookRetryTicksCutCount } from '../webhooks/dispatcher.js';
+import { networkEmitsDropped, webhookFirstDeliveryCounts, webhookProbeCounts, webhookRetriesDroppedCounts, webhookRetryTicksCutCount } from '../webhooks/dispatcher.js';
 import { countFailingWebhooks } from '../webhooks/store.js';
 import { oldestPositionHoldAgeSeconds, fileTombstoneSeedFallbackCounts } from '../files/tombstones.js';
 import { FILE_MISMATCH_CLASSES } from '../files/file-mismatch-classes.js';
@@ -1147,6 +1147,17 @@ export const webhookRetriesDroppedTotal = counterMirroringTally({
   help: 'Queued webhook retries dropped without a delivery attempt, by reason: deleted (the subscription is gone), disabled (switched off), failing (marked failing after its schedule ran out) or filtered (its filter was narrowed so it no longer takes the event)',
   labelName: 'reason',
   read: webhookRetriesDroppedCounts,
+});
+
+/**
+ * Network webhook events (a sync cycle's outcome, a file conflict, a roster change, a vote round) dropped because building or queueing them
+ * threw (Q-147). The emit never throws into the sync, vote or roster code that raised it, so this count is the only trace of the event a
+ * subscriber was not sent; the dispatcher says each once per window. A count above 0 is a bug in an event's builder: alert on any rise.
+ */
+export const webhookNetworkEmitsDroppedTotal = counterMirroringTally({
+  name: 'ythril_webhook_network_emits_dropped_total',
+  help: 'Network webhook events (sync cycle, file conflict, roster change, vote round) dropped because building or queueing them threw',
+  read: networkEmitsDropped,
 });
 
 /**
