@@ -1436,6 +1436,7 @@
   "spaces.schema.reading.transitiveHelp": "If Rome partOf Italy and Italy partOf Europe, then Rome partOf Europe. Nothing extra is stored; reads and checks follow the chain.",
   "spaces.schema.hierarchy.title": "Type hierarchy",
   "spaces.schema.closureLoading": "Loading the rules that check these declarations…",
+  "spaces.schema.closureFailed": "The rules that check these declarations did not load, so none is checked here. Save checks them.",
   "spaces.schema.hierarchy.hint": "what this type inherits from, and what it can never be",
   "spaces.schema.hierarchy.subTypeOf": "Is a kind of",
   "spaces.schema.hierarchy.equivalentTo": "Means the same as",

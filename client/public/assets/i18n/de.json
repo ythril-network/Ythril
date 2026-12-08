@@ -1436,6 +1436,7 @@
   "spaces.schema.reading.transitiveHelp": "Gilt Rome partOf Italy und Italy partOf Europe, dann gilt Rome partOf Europe. Zusätzlich wird nichts gespeichert; Lesen und Prüfen folgen der Kette.",
   "spaces.schema.hierarchy.title": "Typhierarchie",
   "spaces.schema.closureLoading": "Die Regeln, die diese Deklarationen prüfen, werden geladen …",
+  "spaces.schema.closureFailed": "Die Regeln, die diese Deklarationen prüfen, wurden nicht geladen, daher wird hier keine geprüft. Beim Speichern werden sie geprüft.",
   "spaces.schema.hierarchy.hint": "wovon dieser Typ erbt, und was er nie sein kann",
   "spaces.schema.hierarchy.subTypeOf": "Ist eine Art von",
   "spaces.schema.hierarchy.equivalentTo": "Bedeutet dasselbe wie",

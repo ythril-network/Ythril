@@ -66,6 +66,7 @@ import { HelpToggleComponent } from '../../shared/help-toggle.component';
 import { fieldIssueText, markId, marksDescribedBy, paneId, type DeclarationMark } from '../../core/declaration-refusal-words';
 import { typeMarks, type DraftMap } from './type-declarations';
 import { SchemaTypeDeclarationsComponent } from './schema-type-declarations.component';
+import { SchemaClosureLineComponent } from './schema-closure-line.component';
 
 export type { LayerUnit };
 
@@ -86,7 +87,7 @@ export interface LayerMark {
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [FormsModule, TranslocoPipe, PhIconComponent, HscrollTopDirective, RuleRowsComponent, SchemaTypeNameComponent, SchemaCarriesFieldComponent,
-    HelpToggleComponent, SchemaTypeDeclarationsComponent],
+    HelpToggleComponent, SchemaTypeDeclarationsComponent, SchemaClosureLineComponent],
   // Neither of these is decoration, and BOTH came loose when this editor was extracted out of the schema tab.
   // Angular scopes styles, so a class this template renders and this array does not define gets browser
   // defaults — with no error, in a component that still works perfectly.
@@ -333,13 +334,13 @@ export interface LayerMark {
         </div>
       </div>
     }
-    @if (closureLoading()) { <div class="sch-msg info" data-testid="closure-loading">{{ 'spaces.schema.closureLoading' | transloco }}</div> }
+    <app-schema-closure-line />
     <app-schema-type-declarations [knowledgeType]="knowledgeType()" [draft]="d()" [typeName]="typeName()" [typeMap]="draftMap()" [rdfOn]="rdfOn()"
       [marks]="marks()" (changed)="declEdited()" />
    </div>
   } @else if (rdfOn()) {
     <!-- The type hierarchy and what it brings in (layout A). With RDF off the pane starts at the property schemas: nothing here. -->
-    @if (closureLoading()) { <div class="sch-msg info" data-testid="closure-loading">{{ 'spaces.schema.closureLoading' | transloco }}</div> }
+    <app-schema-closure-line />
     <app-schema-type-declarations [knowledgeType]="knowledgeType()" [draft]="d()" [typeName]="typeName()" [typeMap]="draftMap()" [rdfOn]="rdfOn()"
       [marks]="marks()" (changed)="declEdited()" />
   }
@@ -678,8 +679,6 @@ export class SchemaTypeEditorComponent {
   }
   /** The refusal list this type was edited after: its marks are no longer shown here. */
   private readonly refusalEdited = signal<readonly DeclarationMark[] | null>(null);
-  /** The declaration tables are being loaded for a pane that shows declarations (lens L4.1): said, until they arrive or fail. */
-  protected readonly closureLoading = computed(() => !this.companions.rules() && !this.companions.rulesFailed());
   private readonly uid = paneId('sch-ed');
   protected msgId(field: string, n: number): string { return markId(this.uid, field, n); }
   protected describedBy(field: string): string | null { return marksDescribedBy(this.uid, f => this.marksAt(f), [field]); }
