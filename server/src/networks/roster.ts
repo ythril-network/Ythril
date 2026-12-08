@@ -11,8 +11,8 @@
  *
  * ## What the event carries
  *
- * The network, the member's id and label, how it happened (`via`) and when; never the member's URL, token or token hash. A parent recorded
- * by a re-parent, or the inviter of a join still held by a vote, is admitted without an event: neither is a join. This instance leaving a
+ * The network, the member's id and label (each cut by `eventText`: a peer wrote them), how it happened (`via`) and when; never the member's
+ * URL, token or token hash. A parent recorded by a re-parent, or the inviter of a join still held by a vote, is admitted without an event: neither is a join. This instance leaving a
  * network, or being ejected from one, removes the whole network rather than a member, and is announced by {@link announceOwnDeparture}
  * before the network is removed. Each event is queued and never awaited, and a throw while building it never reaches the roster change.
  */
@@ -39,7 +39,7 @@ function announce(net: Pick<NetworkConfig, 'id' | 'label'>, event: 'network.memb
   emitNetworkWebhookEvent({
     event,
     network: { id: net.id, label: net.label },
-    entry: () => ({ member: { instanceId: who.instanceId, label: eventText(who.label) }, via, at: new Date().toISOString() }),
+    entry: () => ({ member: { instanceId: eventText(who.instanceId), label: eventText(who.label) }, via, at: new Date().toISOString() }),
   });
 }
 
@@ -76,7 +76,12 @@ export function takeOffRoster(net: NetworkConfig, instanceId: string, cause: Dep
   return gone;
 }
 
-/** This instance left `net`, or was ejected from it: announced before the caller removes the network from the config. */
-export function announceOwnDeparture(net: Pick<NetworkConfig, 'id' | 'label'>, self: Who, cause: DepartureCause, via: RosterVia): void {
+/**
+ * This instance left `net`, or was ejected from it: announced before the caller removes the network from the config. Nothing is said while the
+ * join is still unannounced (`joinUnannouncedAs`, a join held by a vote that no roster has yet listed): a receiver was never told this instance
+ * joined, so a departure would name a member it has not heard of.
+ */
+export function announceOwnDeparture(net: Pick<NetworkConfig, 'id' | 'label' | 'joinUnannouncedAs'>, self: Who, cause: DepartureCause, via: RosterVia): void {
+  if (net.joinUnannouncedAs !== undefined) return;
   announce(net, cause === 'left' ? 'network.member.left' : 'network.member.ejected', self, via);
 }

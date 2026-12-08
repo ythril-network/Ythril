@@ -116,7 +116,10 @@ export function recordInviterOnRoster(
 ): void {
   const joinedNow = (status ?? 'joined') === 'joined';
   admitToRoster(net, inviter, joinedNow ? 'join' : 'pending', self);
-  if (!joinedNow) net.joinUnannouncedAs = self.label;
+  // An answer of `joined` announced the join just now: a mark an earlier join of this network through another inviter left (it was held by a
+  // vote) would announce it a second time at the first roster that lists this instance.
+  if (joinedNow) delete net.joinUnannouncedAs;
+  else net.joinUnannouncedAs = self.label;
 }
 
 export async function joinRemoteAct(caller: Caller, input: unknown): Promise<NetworkActResult> {

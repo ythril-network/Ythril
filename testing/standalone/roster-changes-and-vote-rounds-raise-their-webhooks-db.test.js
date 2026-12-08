@@ -67,10 +67,19 @@ describe('roster changes and vote rounds raise their webhooks', { skip }, () => 
     return loader.getConfig().networks.find(n => n.id === NET.id);
   };
   const future = () => new Date(Date.now() + 3_600_000).toISOString();
+  /**
+   * A round as a peer could hand it over, carrying everything the events must leave out: casts, a pending member with its token hash and
+   * URL, and a subject URL. Each secret is one marker text, so a body that leaks any of them is caught by `noLeak`.
+   */
   const round = (over = {}) => ({
-    roundId: `r-${Math.random().toString(36).slice(2)}`, type: 'remove', subjectInstanceId: M2, subjectLabel: 'ma2', subjectUrl: '',
-    openedAt: new Date().toISOString(), deadline: future(), votes: [], ...over,
+    roundId: `r-${Math.random().toString(36).slice(2)}`, type: 'remove', subjectInstanceId: M2, subjectLabel: 'ma2', subjectUrl: 'https://subject-url-marker.example.com',
+    openedAt: new Date().toISOString(), deadline: future(),
+    votes: [{ instanceId: M1, vote: 'yes', castAt: '2026-01-02T03:04:05.000Z' }],
+    pendingMember: member(M3, { url: 'https://pending-url-marker.example.com', tokenHash: 'pending-token-hash-marker' }),
+    ...over,
   });
+  const LEAKED = /subject-url-marker|pending-url-marker|pending-token-hash-marker|castAt|"vote"|pendingMember|votes|tokenHash/;
+  const noLeak = (body) => assert.doesNotMatch(JSON.stringify(body), LEAKED, `${body.event}: the entry carries a cast, a pending member, a URL or a token hash`);
 
   it('admitting a member raises network.member.joined with the member and how it came, and no credential', async () => {
     const net = await start();
@@ -119,7 +128,7 @@ describe('roster changes and vote rounds raise their webhooks', { skip }, () => 
     const ours = rounds.openRoundHere(net, round());
     const theirs = rounds.adoptPeerRound(net, round({ subjectInstanceId: M1, subjectLabel: 'ma1', proposedHere: true }));
     const bodies = await rig.seen('vote.round.opened', 2);
-    for (const b of bodies) networkEnvelope(assert, b, row('vote.round.opened'), NET);
+    for (const b of bodies) { networkEnvelope(assert, b, row('vote.round.opened'), NET); noLeak(b); }
     const byId = new Map(bodies.map(b => [b.entry.roundId, b.entry]));
     assert.deepEqual(
       { type: byId.get(ours.roundId)?.type, subject: byId.get(ours.roundId)?.subject, proposedHere: byId.get(ours.roundId)?.proposedHere },
@@ -138,6 +147,7 @@ describe('roster changes and vote rounds raise their webhooks', { skip }, () => 
     await rig.settle('notes');
     assert.equal(rig.of('vote.round.concluded').length, 1, 'a round recorded twice was announced twice');
     networkEnvelope(assert, body, row('vote.round.concluded'), NET);
+    noLeak(body);
     assert.deepEqual([body.entry.roundId, body.entry.type, body.entry.outcome], [r.roundId, 'remove', 'vetoed']);
     assert.match(body.entry.concludedAt, /^\d{4}-\d{2}-\d{2}T/);
   });
@@ -220,6 +230,17 @@ describe('roster changes and vote rounds raise their webhooks', { skip }, () => 
     const [body] = await rig.seen('network.member.joined');
     assert.equal(body.network.label, 'N'.repeat(200), 'the network label was not cut');
     assert.equal(body.entry.member.label, 'M'.repeat(200), 'the member label was not cut');
+  });
+
+  it('a member id a peer wrote is cut to 200 characters in the event, as its label is', async () => {
+    const net = await start();
+    const long = 'I'.repeat(5000);
+    need('admitToRoster')(net, member(long), 'introduction');
+    need('takeOffRoster')(net, long, 'ejected', 'removal');
+    const [joined] = await rig.seen('network.member.joined');
+    const [ejected] = await rig.seen('network.member.ejected');
+    assert.equal(joined.entry.member.instanceId, 'I'.repeat(200), 'the joined member\'s id was not cut');
+    assert.equal(ejected.entry.member.instanceId, 'I'.repeat(200), 'the ejected member\'s id was not cut');
   });
 
   it('an emit that throws inside the dispatcher reaches no roster or round caller', async () => {
