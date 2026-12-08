@@ -415,7 +415,11 @@ type** takes it out of those lists, and the Schema tab says which types it was t
 
 **Switching RDF names off deletes nothing.** Unticking the switch shows a warning in the RDF names card before you save: each type
 that declares a relation (*Cat is a kind of Animal*) and how many `sameAs` or `differentFrom` edges the space stores. While RDF is off
-they are kept as plain data: nothing is inherited from the relations and the edges are ordinary edges. Save stays available.
+they are kept as plain data: nothing is inherited from the relations and the edges are ordinary edges. Save stays available. Each
+relation in the warning is a link that opens the Schema tab on its type, with the keyboard on that type's name, and each count has a **Show
+them in Brain** link to those edges in the Brain's edges list. While the edges are still being counted the card says **Counting the stored
+edges…**; a count the read cut short reads **N, or more**; and when the read failed the card says the count is unavailable and that the
+edges are kept either way.
 **Switching them on again** reads what was kept; the dialog then says that records and edges written while RDF was off were not checked
 against its rules, with a link, **Check the stored records**, that opens the Schema tab at the check that lists any that break them.
 
