@@ -283,7 +283,7 @@ naming the field and the bound**, never served smaller. The wording is the same 
 | `edges` written inline with a record | 500 | every create and update that takes `edges` |
 | `deleteFields` | 100 paths | every update |
 | `edgeLabels` on a traversal | 100 | `graph_traverse`, and `traverse` on `recall` / `similar` |
-| a list of space ids | 1 000 | a network's `spaces`, a personal view's `members` (`["*"]` counts one), a webhook's `spaces`, a space reorder, the invite bundle's `spaces` / `networkSpaces` |
+| a list of space ids, or of network ids | 1 000 | a network's `spaces`, a personal view's `members` (`["*"]` counts one), a webhook's `spaces` and `networks`, a space reorder, the invite bundle's `spaces` / `networkSpaces` |
 | personal views one owner holds | 50 | `POST /api/views`, `view_create`, and a copy to the owner (a copy counts against the receiver's 50) — [Personal views](06d-personal-views.md) |
 | an array of a fixed set (`types`, `kinds`, webhook `events`) | the size of the set | a value may not repeat past it |
 | `folders` on a space create | 100 | `POST /api/spaces`, `save_space` |

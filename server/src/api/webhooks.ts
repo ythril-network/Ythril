@@ -23,12 +23,11 @@ import {
 } from '../webhooks/store.js';
 import { deliverToWebhook, testPingPayload } from '../webhooks/dispatcher.js';
 import { ALL_WEBHOOK_EVENTS } from '../webhooks/types.js';
-import type { WebhookEventType } from '../webhooks/types.js';
+import type { WebhookEventType, WebhookSubscription } from '../webhooks/types.js';
 import { WEBHOOK_EVENT_CATALOGUE, WEBHOOK_EVENT_GROUPS } from '../webhooks/event-catalogue.js';
-import type { WebhookSubscription } from '../webhooks/types.js';
 import { getConfig } from '../config/loader.js';
 import { log, refusalOfParse } from '../util/log.js';
-import { MAX_SPACE_IDS } from '../util/request-bounds.js';
+import { MAX_NETWORK_IDS, MAX_SPACE_IDS } from '../util/request-bounds.js';
 import { parseLimit } from '../util/pagination.js';
 import { sendCaughtFailure } from './send-failure.js';
 
@@ -38,9 +37,6 @@ export const webhooksRouter = Router();
 webhooksRouter.use(globalRateLimit, requireAdminMfa);
 
 // ── Validation schemas ──────────────────────────────────────────────────────
-
-/** Network ids one subscription names (Q-148). Each is looked up in this instance's networks before it is stored. */
-const MAX_NETWORK_IDS = 1_000;
 
 export const CreateBody = z.object({
   url: z.string().url()
@@ -81,10 +77,39 @@ function parsedWithKnownIds<S extends z.ZodType<IdLists>>(
   res: Response, schema: S, body: unknown, held?: Pick<WebhookSubscription, 'spaces' | 'networks'>,
 ): z.output<S> | null {
   const parsed = schema.safeParse(body);
-  const refusal = parsed.success ? refusalOfUnknownIds(parsed.data, held) : refusalOfParse(parsed.error);
-  if (parsed.success && refusal === null) return parsed.data;
+  if (!parsed.success) {
+    res.status(400).json(refusalOfParse(parsed.error));
+    return null;
+  }
+  const data = withoutRepeatsOfHeldIds(parsed.data, held);
+  const refusal = refusalOfUnknownIds(data, held);
+  if (refusal === null) return data;
   res.status(400).json(refusal);
   return null;
+}
+
+/**
+ * `body` with a repeat of an id `held` holds dropped, first occurrence kept. An older release stored a list as it was sent, a repeat included,
+ * and the page resends the stored list on every edit: refusing the repeat made such a subscription unsavable, and the id it repeats is
+ * one the subscription already holds, so it is the stored list that is tidied, never the edit that is refused. A repeat of an id the
+ * subscription does not hold is still the caller's mistake (`unknownIdIssues`).
+ */
+function withoutRepeatsOfHeldIds<B extends IdLists>(body: B, held?: Pick<WebhookSubscription, 'spaces' | 'networks'>): B {
+  if (!held) return body;
+  const out: IdLists = { ...body };
+  for (const field of ['spaces', 'networks'] as const) {
+    const list = body[field];
+    if (!list) continue;
+    const holds = new Set(held[field] ?? []);
+    const seen = new Set<string>();
+    out[field] = list.filter(id => {
+      if (!holds.has(id)) return true;
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+  }
+  return out as B;
 }
 
 /** `refusalOfParse`'s body for the ids of `body` this instance does not know and `held` does not hold, or that a list names twice, or null when there are none. */

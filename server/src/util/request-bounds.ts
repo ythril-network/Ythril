@@ -48,6 +48,9 @@ export const MAX_EDGE_LABELS = 100;
 /** Space ids one call names (a network's spaces, a proxy's members, a webhook's spaces, a reorder). */
 export const MAX_SPACE_IDS = 1_000;
 
+/** Network ids one call names (a webhook's `networks`, Q-148). Each is looked up in this instance's networks before it is stored. */
+export const MAX_NETWORK_IDS = 1_000;
+
 /** Folders one space create makes. Each is a directory created on disk. */
 export const MAX_CREATE_FOLDERS = 100;
 
