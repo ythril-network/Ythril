@@ -40,7 +40,7 @@ interface Slot { event: WebhookCatalogueEvent; state: SlotState; stats: WebhookE
     .bad { color:var(--danger); }
   `],
   template: `
-    <span class="ticks" role="img" [attr.aria-label]="'webhooks.slot.summary' | transloco: { on: subscribedCount(), total: slots().length, failing: failingCount() }"
+    <span class="ticks" role="img" [attr.aria-label]="slots().length | plural:'webhooks.slot.summary':{ on: subscribedCount(), failing: failingCount() }"
       (mouseleave)="hovered.set(null)">
       <span class="count" aria-hidden="true">{{ subscribedCount() }}</span>
       <span class="bars" aria-hidden="true">
