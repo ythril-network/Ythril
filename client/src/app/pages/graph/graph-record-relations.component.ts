@@ -153,7 +153,7 @@ const LOADING: PartState = { kind: 'loading' };
                   <li class="rel-row">
                     @if (r.label) { <span class="rel-label">{{ r.label }}</span> }
                     <span class="rel-name">{{ r.name }}</span>
-                    @if (r.kind) { <span class="rel-type">{{ (kindKey[r.kind] ?? '') | transloco }}</span> }
+                    @if (r.kind) { <span class="rel-type">{{ kindKey[r.kind] | transloco }}</span> }
                   </li>
                 }
               </ul>
