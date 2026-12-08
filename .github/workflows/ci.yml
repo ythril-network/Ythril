@@ -411,6 +411,9 @@ jobs:
     # Measured: about 95-115 s for the image build on a warm cache, 2-3 minutes cold plus the HuggingFace model
     # fetch; the checks around it take under a minute. 30 minutes bounds a stalled registry or cache service.
     timeout-minutes: 30
+    outputs:
+      # The artifact the test image is uploaded as: the one name every suite job downloads it by.
+      image_artifact: ${{ steps.image-name.outputs.name }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -489,13 +492,24 @@ jobs:
           docker load -i ythril-test-image.tar
           docker run --rm --entrypoint sh ythril-test:latest -c "test ! -d /app/node_modules/onnxruntime-web"
 
+      - name: Name the test image artifact
+        id: image-name
+        # The name is built from the attempt, so a full re-run (which runs this job again) uploads under a name no earlier attempt used.
+        # It is this job's output, and every download reads it from `needs.prepare.outputs`: a re-run of failed jobs does not run
+        # this job again, and a job that is not re-run keeps its outputs from the attempt that ran it, so the download of attempt 2 finds
+        # the image attempt 1 uploaded (main run 48084590562: `Artifact not found for name: ythril-test-image-2`).
+        # `the-test-image-is-named-by-the-job-that-built-it` holds that no download names it from the attempt.
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: echo "name=ythril-test-image-${RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+
       - name: Upload the test image
         # The Ythril test image only. It carries NOTICE and LICENSE exactly as the published image does (the same
         # Dockerfile), which is why it may be a download of a public repository. NO sidecar image and NO database
         # image ever goes here (held by ci-workflow-is-sound). One day: it is a build output, not a record.
         uses: actions/upload-artifact@v4
         with:
-          name: ythril-test-image-${{ github.run_attempt }}
+          name: ${{ steps.image-name.outputs.name }}
           path: ythril-test-image.tar
           if-no-files-found: error
           retention-days: 1
@@ -596,14 +610,14 @@ jobs:
         timeout-minutes: 4
         continue-on-error: true
         with:
-          name: ythril-test-image-${{ github.run_attempt }}
+          name: ${{ needs.prepare.outputs.image_artifact }}
 
       - name: Download the test image (second attempt)
         if: steps.fetch-image.outcome == 'failure'
         uses: actions/download-artifact@v4
         timeout-minutes: 4
         with:
-          name: ythril-test-image-${{ github.run_attempt }}
+          name: ${{ needs.prepare.outputs.image_artifact }}
 
       - name: Load the test image and pull the database image
         # The pull does not depend on the archive, so the two overlap. The tag the archive carries is checked after
@@ -695,14 +709,14 @@ jobs:
         timeout-minutes: 4
         continue-on-error: true
         with:
-          name: ythril-test-image-${{ github.run_attempt }}
+          name: ${{ needs.prepare.outputs.image_artifact }}
 
       - name: Download the test image (second attempt)
         if: steps.fetch-image.outcome == 'failure'
         uses: actions/download-artifact@v4
         timeout-minutes: 4
         with:
-          name: ythril-test-image-${{ github.run_attempt }}
+          name: ${{ needs.prepare.outputs.image_artifact }}
 
       - name: Load the test image and pull the database image
         run: |
@@ -822,14 +836,14 @@ jobs:
         timeout-minutes: 4
         continue-on-error: true
         with:
-          name: ythril-test-image-${{ github.run_attempt }}
+          name: ${{ needs.prepare.outputs.image_artifact }}
 
       - name: Download the test image (second attempt)
         if: steps.fetch-image.outcome == 'failure'
         uses: actions/download-artifact@v4
         timeout-minutes: 4
         with:
-          name: ythril-test-image-${{ github.run_attempt }}
+          name: ${{ needs.prepare.outputs.image_artifact }}
 
       - name: Load the test image and pull the database image
         run: |
@@ -911,14 +925,14 @@ jobs:
         timeout-minutes: 4
         continue-on-error: true
         with:
-          name: ythril-test-image-${{ github.run_attempt }}
+          name: ${{ needs.prepare.outputs.image_artifact }}
 
       - name: Download the test image (second attempt)
         if: steps.fetch-image.outcome == 'failure'
         uses: actions/download-artifact@v4
         timeout-minutes: 4
         with:
-          name: ythril-test-image-${{ github.run_attempt }}
+          name: ${{ needs.prepare.outputs.image_artifact }}
 
       - name: Load the test image and pull the database image
         run: |

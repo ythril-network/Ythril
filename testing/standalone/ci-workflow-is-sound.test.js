@@ -385,7 +385,11 @@ function uploadViolations(doc) {
       else if (entries.some((p) => SHORT_LIVED.some((re) => re.test(p))) && days !== 1) {
         v.push(`${where}: a build output is kept ${days} days; it is a public download, so it lives one`);
       }
-      if (!/github\.run_attempt/.test(String(w.name ?? ''))) {
+      // The name carries the attempt itself, or is the output of an earlier step of the job that does (the test image: its name is a job
+      // output the downloads read, `the-test-image-is-named-by-the-job-that-built-it` holds that side).
+      const fromStep = /^steps\.([\w-]+)\.outputs\.[\w-]+$/.exec(expressionOf(w.name))?.[1];
+      const named = fromStep === undefined ? String(w.name ?? '') : JSON.stringify(stepsOf(job).find((x) => x.id === fromStep) ?? '');
+      if (!/github\.run_attempt/.test(named)) {
         v.push(`${where}: the name does not carry github.run_attempt; a re-run uploads over the first attempt's artifact and fails`);
       }
     }

@@ -316,6 +316,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Schema:** a passed round keeps an edge-label declaration its proposer made after proposing it; a local RDF switch is no longer logged as the networks', and `rdf_switched_off` answers only when RDF stops running; a conversion write conflict is retried, not listed `functional_taken`.
 - **Install:** the stack starts on a 2-core host: `OLLAMA_CPUS`, `WHISPER_CPUS` and `UNSTRUCTURED_CPUS` default to 2.0, not 8.0 and 4.0, which Docker refused; raise one in `.env` to your core count at most.
 - **SPARQL:** a `sparql_update` (and `POST .../sparql/update`) that states a relation into a record that exists answered `500`. It is now planned and judged: one Update can swap `sameAs` and `differentFrom` between two records, and a contradiction is refused `identity_contradiction`.
+- **Testing:** a re-run of the failed jobs of CI downloads the test image that `prepare` built in the first attempt, so a suite job that failed on a stalled download passes on that re-run, no longer failing with `Artifact not found`.
 
 ### Security
 
