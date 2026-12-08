@@ -444,11 +444,6 @@ Copyright (c) 2015-2026 Google LLC, Ben Lesh, and other contributors
 License: 0BSD
 Copyright (c) Microsoft Corp.
 
-### cytoscape
-
-License: MIT
-Copyright (c) 2016-2026 The Cytoscape Consortium
-
 ### jose
 
 License: MIT
@@ -1808,6 +1803,14 @@ Copyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/)
 
 License: MIT
 Copyright (c) 2014 - 2022 Knut Sveidqvist
+
+### cytoscape (transitive, via mermaid)
+
+No longer a direct dependency: the Graph tab draws without it. `mermaid` still pulls it in for its mindmap and
+architecture diagrams, and those ship in the browser bundle, so its notice stays.
+
+License: MIT
+Copyright (c) 2016-2026 The Cytoscape Consortium
 
 ### exceljs
 
