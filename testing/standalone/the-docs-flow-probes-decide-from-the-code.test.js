@@ -243,18 +243,21 @@ describe('check-i-docs-userguide-half-present', () => {
   it('fails when a parameter is named on its surface page only outside its capability\'s own section', () => {
     const planted = documentedParameter();
     assert.ok(planted, 'a parameter the guide names in its own section was found in the code');
+    // Only the planted capability is decided, so the verdict names the key for the planted section and no other capability's.
+    const capabilities = CAPABILITIES.filter(([s]) => s === planted.section);
+    const named = `${planted.key} (`;
     const file = sections[planted.section][0].file;
     const moved = withoutWord(userguide, planted.key)
       .map(p => (p.file === file ? { ...p, text: `${p.text}\n\n# Planted elsewhere\n\nThe ${planted.key} field.\n` } : p));
-    const v = decideUserguide({ ...input, parts: moved });
+    const v = decideUserguide({ ...input, parts: moved, capabilities });
     assert.equal(v.holds, false);
-    assert.ok(v.reason.includes(`${planted.key} (`), v.reason);
-    // The same sentence inside the section does document it.
+    assert.ok(v.reason.includes(named) && v.reason.includes(planted.section), v.reason);
+    // The same sentence inside the section does document it: the key is no longer named, whatever else the section lacks.
     const { heading } = sections[planted.section][0];
     const inside = withoutWord(userguide, planted.key)
       .map(p => (p.file === file ? { ...p, text: p.text.replace(heading, `${heading}\n\nThe ${planted.key} field.\n`) } : p));
-    const w = decideUserguide({ ...input, parts: inside });
-    assert.ok(!w.reason.includes(`${planted.key} (`), w.reason);
+    const w = decideUserguide({ ...input, parts: inside, capabilities });
+    assert.ok(!w.reason.includes(named), w.reason);
   });
 
   it('reads a section with its subsections, past a fenced # line, and up to the next heading of its level', () => {
@@ -267,21 +270,41 @@ describe('check-i-docs-userguide-half-present', () => {
     assert.match(sectionText(parts, [{ file: 'docs/userguide/none.md', heading: '# X' }]).missing[0], /docs\/userguide\/none\.md is not a user-guide page/);
     const twice = [{ file: 'docs/userguide/x.md', text: '## A\none\n## A\ntwo\n' }];
     assert.match(sectionText(twice, [{ file: 'docs/userguide/x.md', heading: '## A' }]).missing[0], /"## A" stands 2 times/);
+    // A copy of the heading inside a fenced example is not a second heading, and "```sh" inside an open fence does not close it.
+    const fenced = [{ file: 'docs/userguide/x.md', text: '## A\none\n```\n## A\n```sh\n## B\n```\ntwo\n## B\nthree\n' }];
+    const f = sectionText(fenced, [{ file: 'docs/userguide/x.md', heading: '## A' }]);
+    assert.deepEqual(f.missing, []);
+    assert.ok(f.text.includes('two') && !f.text.includes('three'), f.text);
   });
 
   it('fails when an exception is taken away, when the section map has no row for a capability, and when a row\'s heading is gone', () => {
     const first = decideUserguide({ ...input, allow: allow.slice(1) });
     assert.equal(first.holds, false);
     assert.ok(first.reason.includes(`${allow[0].key} (`), first.reason);
-    const [dropped] = Object.keys(sections);
-    const { [dropped]: _gone, ...fewer } = sections;
-    const v = decideUserguide({ ...input, sections: fewer });
-    assert.equal(v.holds, false);
-    assert.ok(v.reason.includes(`the section map has no row for ${dropped}`), v.reason);
-    const renamed = { ...sections, [dropped]: [{ ...sections[dropped][0], heading: '### A heading no page has' }] };
+    // Every capability section of the capability map, whether or not its route can be read, is held to its row.
+    for (const dropped of new Set(CAPABILITIES.map(([s]) => s))) {
+      const { [dropped]: _gone, ...fewer } = sections;
+      const v = decideUserguide({ ...input, sections: fewer });
+      assert.equal(v.holds, false, dropped);
+      assert.ok(v.reason.includes(`the section map has no row for ${dropped}`), v.reason);
+    }
+    const withRow = Object.keys(sections).find(s => sections[s].length);
+    const renamed = { ...sections, [withRow]: [{ ...sections[withRow][0], heading: '### A heading no page has' }] };
     const u = decideUserguide({ ...input, sections: renamed });
     assert.equal(u.holds, false);
     assert.ok(u.reason.includes('has no heading "### A heading no page has"'), u.reason);
+    const stray = decideUserguide({ ...input, sections: { ...sections, 'Brain — facs': sections[withRow] } });
+    assert.equal(stray.holds, false);
+    assert.ok(stray.reason.includes('a row for Brain — facs, which no capability names'), stray.reason);
+  });
+
+  it('reports every parameter the client sends for a capability the map gives no operator section', () => {
+    const planted = documentedParameter();
+    assert.ok(planted, 'a parameter the guide names in its own section was found in the code');
+    const capabilities = CAPABILITIES.filter(([s]) => s === planted.section);
+    const v = decideUserguide({ ...input, sections: { ...sections, [planted.section]: [] }, capabilities });
+    assert.equal(v.holds, false);
+    assert.ok(v.reason.includes(`${planted.key} (`), v.reason);
   });
 
   it('answers "cannot answer" over a surface it could not read, and fails an entry past its date', () => {

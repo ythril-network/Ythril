@@ -685,25 +685,36 @@ export function markdownSectionAround(src, at, label = 'markdownSectionAround') 
 export function markdownSectionWithSubsections(src, title, level = 2) {
   assert.ok(Number.isInteger(level) && level >= 1 && level <= 6, `markdownSectionWithSubsections: heading level ${level} is not 1 to 6`);
   const wanted = `${'#'.repeat(level)} ${title}`;
-  let start = -1;
+  const heads = markdownHeadings(src);
+  const at = heads.findIndex(h => h.line === wanted);
+  if (at < 0) return null;
+  const end = heads.slice(at + 1).find(h => h.depth <= level);
+  return src.slice(heads[at].offset, end ? end.offset : src.length);
+}
+
+/**
+ * Every ATX heading line of a markdown text, `[{ line, depth, offset }]` (the line without its CR, its `#` count, where it
+ * starts), in order. A `#` line inside a fenced code block is not one, and a fence closes only on a line holding nothing but
+ * the same fence character, at least as many as opened it: "```sh" inside an open fence does not close it.
+ */
+export function markdownHeadings(src) {
+  const out = [];
   let fence = null;
   let offset = 0;
   for (const raw of src.split('\n')) {
     const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
     if (fence) {
-      if (marker && marker[0] === fence[0] && marker.length >= fence.length) fence = null;
-    } else if (marker) {
-      fence = marker;
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
+      if (close && close[0] === fence[0] && close.length >= fence.length) fence = null;
     } else {
-      const depth = /^(#{1,6}) /.exec(line)?.[1].length;
-      if (start < 0) {
-        if (line === wanted) start = offset;
-      } else if (depth && depth <= level) {
-        return src.slice(start, offset);
+      const open = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+      if (open) fence = open;
+      else {
+        const depth = /^(#{1,6}) /.exec(line)?.[1].length;
+        if (depth) out.push({ line, depth, offset });
       }
     }
     offset += raw.length + 1;
   }
-  return start < 0 ? null : src.slice(start);
+  return out;
 }
