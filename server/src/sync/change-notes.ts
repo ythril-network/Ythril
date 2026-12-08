@@ -34,6 +34,7 @@ import { localToRemote, remoteToLocal } from './space-map.js';
 import { peerSafeFetch } from './peer-fetch.js';
 import { isDirectionalNetwork, isUpstreamPeer } from '../networks/network-spaces.js';
 import { emitWebhookEvent } from '../webhooks/dispatcher.js';
+import { eventText } from '../webhooks/event-text.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
 import type { NetworkActResult } from '../networks/network-acts.js';
 
@@ -284,7 +285,7 @@ export async function receiveChangeNotes(
     };
     await coll.insertOne(asDoc<ChangeNote>(doc));
     stored += 1;
-    const entry = { id: doc._id, networkId, networkLabel: net.label, from: fromInstanceId, author: doc.author, generated: doc.generated, note: doc.note, spaces };
+    const entry = { id: doc._id, networkId, networkLabel: eventText(net.label), from: fromInstanceId, author: doc.author, generated: doc.generated, note: doc.note, spaces };
     // A note about the whole network (it named no space) goes to every space the network carries here. A note that NAMED spaces,
     // none of which this instance carries, is stored and listed and tells no space (X10): a subscriber that applied a deletion
     // before its notice arrived would otherwise have told every unrelated space's webhook about a space it no longer has.
