@@ -58,6 +58,28 @@ export function reachableFrom(edges, entries) {
   return seen;
 }
 
+/**
+ * The modules that reach `targets` along `edges` (the reverse walk: every importer, and its importers), targets included; `depth` bounds the
+ * walk to that many imports (`{ depth: 1 }` is the direct importers alone, targets left out). Used by `testing/_shared/reached-test-files.mjs`
+ * to find the test files a change reaches; a target not in `edges` reaches nothing, never everything.
+ */
+export function reachingTo(edges, targets, { depth = Infinity } = {}) {
+  const importers = new Map();
+  for (const [from, tos] of edges) for (const t of tos) {
+    if (!importers.has(t)) importers.set(t, []);
+    importers.get(t).push(from);
+  }
+  const start = targets.filter(t => edges.has(t));
+  const seen = new Set(depth === Infinity ? start : []);
+  let frontier = start;
+  for (let d = 0; d < depth && frontier.length; d++) {
+    const next = [];
+    for (const f of frontier) for (const i of importers.get(f) ?? []) if (!seen.has(i)) { seen.add(i); next.push(i); }
+    frontier = next;
+  }
+  return seen;
+}
+
 /** Strongly connected sets of more than one module (Tarjan, iterative so a long chain cannot overflow the stack). */
 export function cyclicSets(edges) {
   let counter = 0;

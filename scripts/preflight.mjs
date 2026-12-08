@@ -62,11 +62,12 @@ import { workersPerUnit } from '../testing/_shared/offline-test-width.mjs';
 import { timingResultsDir } from '../testing/_shared/timing-reporter.mjs';
 import { stampRunnerOutcome } from './mask-client-report.mjs';
 import { CLIENT_RESULTS, clientCommandWritingTo } from './_shared/client-results.mjs';
-import { PREFLIGHT_STAGES, SOURCE_GATES, SOURCE_GATE_FILES, BUILT_GATES, createStageRunner, planStages, runStages } from './_shared/preflight-stages.mjs';
-import { readStageCosts, readFileTimes } from './_shared/stage-costs.mjs';
+import { DATABASE_STAGE, PREFLIGHT_STAGES, SOURCE_GATES, SOURCE_GATE_FILES, BUILT_GATES, createStageRunner, planStages, runStages } from './_shared/preflight-stages.mjs';
+import { readStageCosts, readFileTimes, readSnapshot, FILE_TIMES_ALL_FILE } from './_shared/stage-costs.mjs';
 import { slowFirstUnits } from './_shared/slow-first-units.mjs';
 import { buildPreflightRunPayload, preflightRunIdentity, recordPreflightRun } from './_shared/preflight-run-record.mjs';
 import { changelogBase } from './_shared/changelog-base.mjs';
+import { reachedTestFiles, onlyReached, boundDatabaseFiles, NEAR_STEPS } from '../testing/_shared/reached-test-files.mjs';
 
 /**
  * `--static`, and nothing else: an unknown argument is refused rather than ignored, because `--statc` falling through
@@ -102,6 +103,13 @@ const run = (cmd, opts = {}) => execSync(cmd, { stdio: 'inherit', env: testChild
 
 const failures = [];
 const STARTED_AT = new Date().toISOString();
+
+/**
+ * The test files this branch reaches (Q-1094, Q-1095), asked once and only by the stages that use it: `{ everything, why, files, near, base }`
+ * from `testing/_shared/reached-test-files.mjs`, whose guard answers everything for a harness, package or unplaceable change.
+ */
+let reachedCache;
+const reached = () => (reachedCache ??= reachedTestFiles({ root: process.cwd() }));
 
 /**
  * The builder of this run's `Test-Run` records, from the recorder script. Loaded here, once, in a try: a script that cannot be loaded
@@ -150,7 +158,7 @@ function conclude(notRun) {
   if (failures.length === 0) {
     console.log(STATIC
       ? 'Preflight STATIC passed - not a push pass. The client unit tests, the production build and the bundle budgets did not run.'
-      : 'Preflight PASSED. The database test files and the Docker-dependent suites (integration, sync, red-team) run in CI.');
+      : 'Preflight PASSED. The database test files it did not reach and the Docker-dependent suites (integration, sync, red-team) run in CI.');
     finish(0);
   }
   console.log(`Preflight ${STATIC ? 'STATIC FAILED' : 'FAILED'} — ${failures.length} gate(s):\n`);
@@ -509,7 +517,14 @@ stage('bundle-budgets', async (ctx) => {
 stage('client unit tests', async () => {
   console.log('\n── client unit tests (includes i18n key coverage) ──');
   let clientOutcome = 'success';
-  try { run(clientCommandWritingTo('npm run test --workspace=client -- --reporter=default --reporter=json --outputFile.json=../test-results/client.json', CLIENT_REPORT, join(timingResultsDir(process.cwd(), {}), CLIENT_RESULTS))); } catch {
+  // The specs this branch reaches (Q-1095): vitest's own `--changed <merge base>` follows each spec's module graph to a changed file; the selector's
+  // guard leaves the flag off (every spec runs) for a harness, package or unplaceable change. The command before the flag is ci.yml's, unchanged.
+  const reach = reached();
+  const changedFlag = reach.everything ? '' : ` --changed ${reach.base} --passWithNoTests`;
+  console.log(reach.everything
+    ? `preflight: client specs: ran all: ${reach.why}`
+    : `preflight: client specs: ran the specs vitest --changed ${reach.base.slice(0, 9)} reaches (vitest counts them below): ${reach.changed.length} changed file(s)`);
+  try { run(clientCommandWritingTo('npm run test --workspace=client -- --reporter=default --reporter=json --outputFile.json=../test-results/client.json', CLIENT_REPORT, join(timingResultsDir(process.cwd(), {}), CLIENT_RESULTS)) + changedFlag); } catch {
     clientOutcome = 'failure';
     failures.push({ name: 'test:client', why: 'component behaviour, and translation keys missing from de/pl' });
   }
@@ -533,7 +548,7 @@ stage('test:standalone (offline subset)', async () => {
   console.log(`
 ── standalone tests that need no running instance and no database (${pure.length} of ${allStandalone.length}; `
     + `${allStandalone.length - offline.length} declare @needs-instance and run in CI) ──`);
-  console.log(`  ${offlineDb.length} database test files are not run here; CI's Full run runs them.`);
+  console.log(`  ${offlineDb.length} database test files are not run here; the reached ones run in the stage '${DATABASE_STAGE}', and CI's Full run runs them all.`);
   console.log(`  ${ciOnly.length} file(s) declare @ci-only (too slow for every push); CI's standalone-pure job runs them.`);
 
   /*
@@ -550,18 +565,22 @@ stage('test:standalone (offline subset)', async () => {
    * The one-worker setting that is right for a suite sharing ONE live instance does not apply: the files here need no instance, which is
    * what `@needs-instance` declares, and the ones that do are not in this list.
    *
-   * The database-backed files are NOT in this run, in either mode (Q-588, owner decision 2026-10-22): they share one MongoDB
-   * (`DB_TEST_CONCURRENCY` in the shared split caps them there), a machine without the test stack skipped them silently, and
-   * CI's Full run runs them. `offlineRuns` is the plan `test:standalone` runs too; this keeps its pure batches only, and the
-   * gate `a-preflight-runs-no-database-batch-and-static-is-never-a-push-pass` holds that for both modes.
+   * The database-backed files are NOT in this stage, in either mode (Q-588): they share one MongoDB (`DB_TEST_CONCURRENCY` in the shared
+   * split caps them there). The ones the branch reaches run in a stage of their own against a database started for the run (Q-1094, the
+   * owner's answer "Run reached ones"); CI's Full run runs them all. `offlineRuns` is the plan `test:standalone` runs too; this keeps its pure
+   * batches only, and the gate `a-preflight-runs-only-reached-database-files-and-static-is-never-a-push-pass` holds that for both modes.
    */
   const runs = offlineRuns(standaloneSplit, { ciOnly: false }).filter(r => r.kind === 'pure');
+  // Only the pure files this branch reaches (Q-1095), in the same batches and order; every one when the selector cannot tell.
+  const reach = reached();
+  const reachedRuns = onlyReached(runs, reach);
+  console.log(`preflight: ran ${reachedRuns.flatMap(r => r.files).length} of ${runs.flatMap(r => r.files).length} pure files: ${reach.why}`);
   // The slowest pure files start first and wait behind nothing (Q-869): the recorded per-file times (`test-results/file-times.json`, written by
   // the host, never fetched here) put each file of 15 s or more in a unit of its own, slowest first, at the front; at most 2 x UNIT_WIDTH of
   // them, so the units that run alone do not outnumber the workers. The other files stay in the batches `offlineRuns` cut. With no usable
   // snapshot the units are those batches in list order, and the line says why.
   const fileTimes = readFileTimes(RESULTS_DIR);
-  const planned = slowFirstUnits(runs, fileTimes.times, { maxSlow: 2 * UNIT_WIDTH });
+  const planned = slowFirstUnits(reachedRuns, fileTimes.times, { maxSlow: 2 * UNIT_WIDTH });
   const slowAlone = planned.filter(u => u.slow).length;
   console.log(fileTimes.times
     ? `preflight: units: ${slowAlone} slow file(s) run alone first, from the times of ${fileTimes.times.runs} recorded run(s); ${planned.length - slowAlone} other unit(s) follow`
@@ -584,6 +603,63 @@ stage('test:standalone (offline subset)', async () => {
   // Every unit has ended (a failing one lets the others finish, so a second failure is not hidden): the stage fails once.
   if (failed > 0) {
     failures.push({ name: 'test:standalone (offline subset)', why: 'server contracts and pure logic — no Docker needed, so no reason to learn this from CI' });
+  }
+});
+
+/*
+ * The database files this branch reaches (Q-1094, the owner's answer "Run reached ones", which partly reverses Q-588): 3 of 19 bundles failed their
+ * first Full run in a database file preflight never ran. The selector (`testing/_shared/reached-test-files.mjs`) names the reached `-db` files;
+ * `boundDatabaseFiles` keeps them within 10 recorded minutes (the every-suite file times, `file-times-all.json`), else runs the ones within two
+ * imports of a changed file and names the rest as left to the Full run. They run DB_TEST_CONCURRENCY at once (the plan's own `--test-concurrency`,
+ * one unit at a time), against a database of the run's own: the one the runner started for it (`in-docker.sh --preflight` sets
+ * YTHRIL_TEST_MONGO_HOST), else one this stage starts with the repository's starter and removes after. `CI` is set for the children, so an absent
+ * database FAILS each file (`absent-input.mjs`) instead of skipping it green. The stage list marks this stage `static: false`: a static run runs none.
+ */
+stage('test:standalone (reached database files)', async () => {
+  console.log('\n── standalone database files this branch reaches ──');
+  const reach = reached();
+  const runs = offlineRuns(splitStandalone(), { kinds: ['db'] }).filter(r => r.kind === 'db');
+  const dbFiles = runs.flatMap(r => r.files);
+  const recorded = readSnapshot(RESULTS_DIR, FILE_TIMES_ALL_FILE, { validate: (s) => s && typeof s.files === 'object' });
+  const seconds = recorded.snapshot ? Object.fromEntries(Object.entries(recorded.snapshot.files).map(([f, ms]) => [f, ms / 1000])) : null;
+  const bound = boundDatabaseFiles(onlyReached(runs, reach).flatMap(r => r.files), { times: seconds, near: reach.near(NEAR_STEPS) });
+  console.log(`preflight: ran ${bound.run.length} of ${dbFiles.length} database files: ${reach.why}; ${bound.why}${seconds ? '' : ` (no recorded times: ${recorded.why})`}`);
+  if (bound.left.length > 0) console.log(`  left to the Full run (${bound.left.length}): ${bound.left.slice(0, 20).map(f => f.split('/').pop()).join(', ')}${bound.left.length > 20 ? ', ...' : ''}`);
+  if (bound.run.length === 0) return;
+
+  let database;
+  if (process.env.YTHRIL_TEST_MONGO_HOST) {
+    database = { env: { YTHRIL_TEST_MONGO_HOST: process.env.YTHRIL_TEST_MONGO_HOST, YTHRIL_TEST_MONGO_PORT: process.env.YTHRIL_TEST_MONGO_PORT ?? '' }, name: null };
+    console.log(`  against the database the runner started for this run (${database.env.YTHRIL_TEST_MONGO_HOST}:${database.env.YTHRIL_TEST_MONGO_PORT})`);
+  } else {
+    try {
+      const last = execFileSync('node', ['testing/_init/db-shard-stack.mjs', 'own-up', 'preflight'], { encoding: 'utf8', env: testChildEnv(), stdio: ['ignore', 'pipe', 'inherit'] }).trim().split('\n').pop();
+      const [name, port] = last.split(' ');
+      database = { env: { YTHRIL_TEST_MONGO_HOST: '127.0.0.1', YTHRIL_TEST_MONGO_PORT: port }, name };
+      console.log(`  against a database started for this run (${name}, port ${port}), removed after`);
+    } catch (err) {
+      failures.push({ name: DATABASE_STAGE, why: `${bound.run.length} reached database file(s) need a database: the runner gave none (YTHRIL_TEST_MONGO_HOST) and none could be started (${String(err?.message ?? err).split('\n')[0]})` });
+      return;
+    }
+  }
+  const units = onlyReached(runs, { everything: false, files: bound.run })
+    .map((r, i) => ({ files: r.files, args: r.args, flags: timingReporterFlags({ suite: 'preflight', batch: `db-${i + 1}`, dir: RESULTS_DIR, scope: STATIC ? 'static' : 'subset' }) }));
+  try {
+    const { failed } = await runTestUnits(units.map(u => u.files), {
+      width: 1,
+      args: (files, i) => [...units[i].args, ...units[i].flags.args],
+      envOf: (files, i) => ({ ...units[i].flags.env, ...database.env, CI: 'true' }),
+      labelOf: (files, i) => `db-${i + 1}`,
+      header: ({ label, code, index, total, files, startedAt, endedAt }) =>
+        `  batch ${index + 1}/${total} (${label}) — ${files.length} database file(s), ${((endedAt - startedAt) / 1000).toFixed(0)}s, exit ${code}\n`,
+    });
+    if (failed > 0) failures.push({ name: DATABASE_STAGE, why: 'a database file this branch reaches fails: the Full run would have found it an hour later' });
+  } finally {
+    if (database.name) {
+      try { execFileSync('node', ['testing/_init/db-shard-stack.mjs', 'own-down', database.name], { stdio: 'inherit', env: testChildEnv() }); } catch {
+        console.log(`  the database ${database.name} could not be removed: node testing/_init/db-shard-stack.mjs own-down ${database.name}`);
+      }
+    }
   }
 });
 

@@ -1,0 +1,200 @@
+/**
+ * Which standalone test files a branch's changes reach: the ONE place local preflight asks (Q-1094, Q-1095).
+ *
+ * ## What it prevents
+ *
+ * Local preflight ran every pure standalone file and every client spec whatever the diff (a median 25.9 minutes), and none of the database
+ * files, which then failed the first Full run of 3 of 19 bundles. A branch that changes one leaf module need run only the files that import
+ * it; a branch that changes the harness, the dependencies or something no import names must run everything. Getting that second half wrong
+ * is the failure this module exists against: an empty selection where the answer is unknown is a green preflight about nothing.
+ *
+ * ## The rule
+ *
+ * - A file is reached when it imports a changed file, directly or through any chain of relative imports (`tools/flow-checks/_import-graph.mjs`,
+ *   `reachingTo`), with `server/dist/<x>.js` read as `server/src/<x>.ts` (the standalone files import the built server, premise P1) and `.mjs`
+ *   helpers beside the tests as nodes of the graph (premise P3).
+ * - **Everything** (the guard, inside, so no caller can drop it): a package file, a lockfile, a tsconfig, a harness file (`testing/_init/**`,
+ *   `testing/_shared/**`, `scripts/preflight.mjs`, `scripts/_shared/**`), the `schema/` workspace (imported by package name, which no relative
+ *   edge shows), no merge base with `origin/main`, or a changed file the graph cannot place. `why` names the file.
+ * - Placed without an import edge: docs and Markdown (the text-only files and the source gates read them, and run whatever this answers), a
+ *   client file (the client stage asks vitest's own `--changed`), and a file a standalone test or helper names by its path or file name (a
+ *   test that reads it as text).
+ *
+ * Built-ins only, plus the graph module and the tracked-file listing.
+ */
+import { execFileSync } from 'node:child_process';
+import { posix } from 'node:path';
+import { graphOf, reachingTo } from '../../tools/flow-checks/_import-graph.mjs';
+import { readTrackedSources, trackedSources, REPO_ROOT } from '../standalone/_sources.mjs';
+
+/** A changed file matching one of these answers everything: `[pattern, what it is]`. */
+export const EVERYTHING_TRIGGERS = Object.freeze([
+  [/(^|\/)package\.json$/, 'a package file'],
+  [/(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml)$/, 'a lockfile'],
+  [/(^|\/)tsconfig[^/]*\.json$/, 'a tsconfig'],
+  [/(^|\/)\.(npmrc|nvmrc)$/, 'an install setting'],
+  [/^testing\/_init\//, 'a test harness file'],
+  [/^testing\/_shared\//, 'a test harness file'],
+  [/^scripts\/preflight\.mjs$/, 'a test harness file'],
+  [/^scripts\/_shared\//, 'a test harness file'],
+  [/^schema\//, 'the schema workspace (imported by package name)'],
+].map(Object.freeze));
+
+/** Changed files that reach no imported test: the text-only files and the source gates read them, and those run in every preflight. */
+const TEXT_ONLY = /^docs\/|\.md$/;
+
+/** The standalone test files: the set a selection is drawn from. */
+const isStandaloneTest = (f) => /^testing\/standalone\/[^/]+\.test\.js$/.test(f);
+
+/** The graph's own sources, by extension; a `.json` is a node with no imports, so a JSON import names it. */
+const GRAPH_EXT = ['.ts', '.js', '.mjs', '.cjs'];
+const GRAPH_DIRS = ['server', 'client/src', 'testing', 'scripts', 'tools'];
+
+/** `server/dist/<x>.js` as the source it is built from, `server/src/<x>.ts`. */
+const distToSrc = (target) => (target.startsWith('server/dist/') ? `server/src/${target.slice('server/dist/'.length).replace(/\.js$/, '.ts')}` : null);
+
+/**
+ * The import graph of `sources` (`{ file, code }`) with the dist mapping applied: `Map<file, string[]>`.
+ *
+ * @param {{ file: string, code: string }[]} sources
+ */
+export function testGraph(sources) {
+  const { edges, unresolved } = graphOf(sources);
+  for (const { file, target } of unresolved) {
+    const src = distToSrc(target);
+    if (src && edges.has(src)) edges.get(file).push(src);
+  }
+  return edges;
+}
+
+/** The reason a changed file answers everything, or null. */
+export function everythingReason(file) {
+  const hit = EVERYTHING_TRIGGERS.find(([re]) => re.test(file));
+  return hit ? `${file} is ${hit[1]}` : null;
+}
+
+/**
+ * The selection for `changed` over `sources`: `{ everything, why, files, near }`. `files` are the standalone test files reached (every one when
+ * `everything`), sorted; `near(steps)` the ones that import a changed file within `steps` imports (a changed test file is 0 steps from itself).
+ * Never an empty set where the answer is unknown: an unplaced file answers everything, with that file in `why`.
+ *
+ * @param {{ changed: string[], sources: { file: string, code: string }[], deleted?: string[] }} input
+ */
+export function selectReached({ changed, sources, deleted = [] }) {
+  const edges = testGraph(sources);
+  const tests = sources.map(s => s.file).filter(isStandaloneTest).sort();
+  const near = (steps) => {
+    let frontier = new Set(changed.filter(f => edges.has(f)));
+    const seen = new Set(frontier);
+    for (let i = 0; i < steps; i++) {
+      frontier = reachingTo(edges, [...frontier], { depth: 1 });
+      for (const f of frontier) seen.add(f);
+    }
+    return [...seen].filter(isStandaloneTest).sort();
+  };
+  const all = (why) => ({ everything: true, why, files: tests, near });
+  if (changed.length === 0) return { everything: false, why: 'no file changed', files: [], near };
+
+  const gone = new Set(deleted);
+  const entries = [];
+  const placedBy = [];
+  const helpers = sources.filter(s => s.file.startsWith('testing/standalone/'));
+  for (const f of changed) {
+    const trigger = everythingReason(f);
+    if (trigger) return all(trigger);
+    if (edges.has(f)) { entries.push(f); continue; }
+    if (TEXT_ONLY.test(f)) { placedBy.push(f); continue; }
+    if (gone.has(f) && isStandaloneTest(f)) { placedBy.push(f); continue; }
+    if (gone.has(f)) return all(`${f} was deleted, and what imported it cannot be read from the graph`);
+    const base = posix.basename(f);
+    const mentions = helpers.filter(s => s.code.includes(f) || s.code.includes(base)).map(s => s.file);
+    if (mentions.length > 0) { entries.push(...mentions); continue; }
+    if (f.startsWith('client/')) { placedBy.push(f); continue; }
+    return all(`${f} is in no import graph and no standalone test names it, so what it reaches is unknown`);
+  }
+  const files = [...reachingTo(edges, entries)].filter(isStandaloneTest).sort();
+  const why = `${changed.length} changed file(s) reach ${files.length} standalone test file(s) through their imports`
+    + (placedBy.length ? `; ${placedBy.length} reach none (docs, client or deleted tests)` : '');
+  return { everything: false, why, files, near };
+}
+
+const git = (root, args) => execFileSync('git', args, { cwd: root, maxBuffer: 64 * 1024 * 1024 }).toString('utf8');
+const lines = (s) => s.split('\n').map(l => l.trim()).filter(Boolean);
+
+/**
+ * The files this branch changes against the merge base with `origin/main`, committed or not (untracked included), and the ones it deletes.
+ * `base` null when there is no merge base (then the caller must run everything).
+ */
+export function changedFiles({ root = REPO_ROOT, upstream = 'origin/main' } = {}) {
+  let base;
+  try { base = git(root, ['merge-base', upstream, 'HEAD']).trim(); } catch { return { base: null, changed: [], deleted: [] }; }
+  const committed = lines(git(root, ['diff', '--name-only', `${base}...HEAD`]));
+  const working = lines(git(root, ['diff', '--name-only', 'HEAD']));
+  const untracked = lines(git(root, ['ls-files', '--others', '--exclude-standard']));
+  const deleted = lines(git(root, ['diff', '--name-only', '--diff-filter=D', base]));
+  return { base, changed: [...new Set([...committed, ...working, ...untracked])].sort(), deleted };
+}
+
+/** The tracked (and untracked, not ignored) graph sources of `root`, read; JSON files as nodes with no code. */
+export function graphSources(root = REPO_ROOT) {
+  // No floor of its own (1): a listing that came back short leaves the changed files unplaced, and an unplaced file answers everything.
+  const code = readTrackedSources(GRAPH_DIRS, { root, ext: GRAPH_EXT, untracked: true, floor: 1 }).map(s => ({ file: s.file, code: s.text }));
+  let json = [];
+  try { json = trackedSources(GRAPH_DIRS, { root, ext: ['.json'], untracked: true, floor: 1 }).map(file => ({ file, code: '' })); } catch { /* none: a JSON change is then unplaced, and answers everything */ }
+  return [...code, ...json];
+}
+
+/**
+ * The selection for the checkout at `root`: `selectReached` over its changed files and its graph, plus `base` (the merge base, which the
+ * client stage hands vitest's `--changed`). No merge base answers everything.
+ */
+export function reachedTestFiles({ root = REPO_ROOT, upstream = 'origin/main' } = {}) {
+  const { base, changed, deleted } = changedFiles({ root, upstream });
+  const sources = graphSources(root);
+  if (base === null) {
+    const r = selectReached({ changed: [], sources });
+    return { ...r, everything: true, why: `no merge base with ${upstream}`, files: sources.map(s => s.file).filter(isStandaloneTest).sort(), base, changed };
+  }
+  return { ...selectReached({ changed, sources, deleted }), base, changed };
+}
+
+/**
+ * `runs` (the plan's batches, `{ files, ... }`) narrowed to the files `selection` reached, same batches and order, empty batches dropped; the
+ * runs unchanged when the selection is everything.
+ *
+ * @template {{ files: string[] }} R
+ * @param {R[]} runs
+ * @param {{ everything: boolean, files: string[] }} selection
+ * @returns {R[]}
+ */
+export function onlyReached(runs, selection) {
+  if (selection.everything) return runs;
+  const keep = new Set(selection.files);
+  return runs.map(r => ({ ...r, files: r.files.filter(f => keep.has(f)) })).filter(r => r.files.length > 0);
+}
+
+/** The local database budget: the reached database files' recorded seconds may sum to this before the stage narrows them. */
+export const DB_BUDGET_SECONDS = 600;
+
+/** The steps of import a file may be from a changed file and still run when the budget narrows the set. */
+export const NEAR_STEPS = 2;
+
+/**
+ * The database files to run of `reached`, by their recorded seconds (`times`, repository path to seconds; a file it does not name weighs the
+ * median of the ones it does, or 60 s with none): all of them within `budget`, else the `near` ones, with the rest `left` to the Full run.
+ *
+ * @param {string[]} reached database test paths
+ * @param {{ times?: Record<string, number> | null, near: string[], budget?: number }} opts
+ * @returns {{ run: string[], left: string[], seconds: number, why: string }}
+ */
+export function boundDatabaseFiles(reached, { times, near, budget = DB_BUDGET_SECONDS }) {
+  const known = reached.map(f => times?.[f]).filter(n => typeof n === 'number').sort((a, b) => a - b);
+  const fallback = known.length ? known[Math.floor(known.length / 2)] : 60;
+  const weight = (f) => (typeof times?.[f] === 'number' ? times[f] : fallback);
+  const seconds = Math.round(reached.reduce((s, f) => s + weight(f), 0));
+  if (seconds <= budget) return { run: reached, left: [], seconds, why: `${reached.length} reached database file(s), ${seconds} s recorded, within the ${budget / 60}-minute budget` };
+  const close = new Set(near);
+  const run = reached.filter(f => close.has(f));
+  const left = reached.filter(f => !close.has(f));
+  return { run, left, seconds, why: `${reached.length} reached database file(s) record ${seconds} s, over the ${budget / 60}-minute budget: the ${run.length} within ${NEAR_STEPS} imports of a changed file run, ${left.length} are left to the Full run` };
+}
