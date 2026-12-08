@@ -333,8 +333,8 @@ a wrong type; whether it is refused when written is the space's *Strict linkage*
 **Both are set on the Schema tab**, under **Permitted ends** when an edge type is selected. (An edge type there is
 named for the edge's *label*; the free-text `type` property an edge may also carry is not validated by any schema.) Two lists — the
 types allowed at the **From** end and at the **To** end — and under each list its own check: **At most one edge from each
-source record** under From, **At most one edge into each target record** under To. Each control's explanation is behind its
-**?** button. A list you leave
+source record** under From, **At most one edge into each target record** under To. Each control's explanation opens from the
+**?** beside it. A list you leave
 untouched means *any entity type*, which is not the same as an empty one: unticking the last box returns that
 end to *any* rather than forbidding every edge of the label.
 
