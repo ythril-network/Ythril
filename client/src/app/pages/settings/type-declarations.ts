@@ -54,6 +54,19 @@ export function draftMarks(t: DeclarationTables, map: DraftMap, rdfOn: boolean, 
     .map(i => ({ kind: i.kind, type: i.type, field: i.field, reason: i.reason, ...(i.name ? { other: i.name } : {}) }));
 }
 
+/**
+ * The marks shown at the fields of type `name`: the draft's own once the tables are loaded, then the last refused save's about this type,
+ * unless the type was edited after that refusal (`editedAfter` is that list), as those marks are about the draft the server saw (final
+ * review F4). Each field, reason and other type once.
+ */
+export function typeMarks(t: DeclarationTables | null | undefined, map: DraftMap, rdfOn: boolean, kt: KnowledgeType, name: string,
+  refusal: readonly DeclarationMark[], editedAfter: readonly DeclarationMark[] | null): DeclarationMark[] {
+  const live = t ? draftMarks(t, map, rdfOn, kt, name) : [];
+  const refused = refusal === editedAfter ? [] : refusal.filter(m => m.kind === kt && m.type === name);
+  const seen = new Set<string>();
+  return [...live, ...refused].filter(m => { const k = `${m.field}\u0000${m.reason}\u0000${m.other ?? ''}`; return !seen.has(k) && !!seen.add(k); });
+}
+
 /** One source a type inherits from, and what it gives: the properties it holds that the type does not declare, and its rules. */
 export interface InheritedGroup {
   readonly source: string;

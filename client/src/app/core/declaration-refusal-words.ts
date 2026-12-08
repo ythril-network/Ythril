@@ -108,6 +108,12 @@ export function fieldIssueText(translate: Translate, m: DeclarationMark): string
   });
 }
 
+let paneSeq = 0;
+/** A pane's own id prefix, `prefix` and a number no other pane has, so the ids that tie its marks to its controls never collide. */
+export function paneId(prefix: string): string {
+  return `${prefix}-${++paneSeq}`;
+}
+
 /**
  * The id of the `n`th mark shown at `field` in the pane `prefix` names. The marks a control's field holds are named by that control's
  * `aria-describedby` ({@link marksDescribedBy}), so a screen reader reads a refusal with the control it is about (final review F2, lens L4.3).

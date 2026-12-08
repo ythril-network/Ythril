@@ -16,7 +16,7 @@ import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, input
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import type { KnowledgeType } from '../../core/api.types';
 import { CompanionRulesService } from '../../core/companion-rules.service';
-import { fieldIssueText, markId, marksDescribedBy, type DeclarationMark } from '../../core/declaration-refusal-words';
+import { fieldIssueText, markId, marksDescribedBy, paneId, type DeclarationMark } from '../../core/declaration-refusal-words';
 import { HelpToggleComponent } from '../../shared/help-toggle.component';
 import { PhIconComponent } from '../../shared/ph-icon.component';
 import { CHIP_STYLES } from '../../shared/chip.styles';
@@ -34,8 +34,6 @@ const FIELD_KEYS: Readonly<Record<RelationField, { label: string; hint: string }
   equivalentTo: { label: 'spaces.schema.hierarchy.equivalentTo', hint: 'spaces.schema.hierarchy.equivalentToHint' },
   disjointWith: { label: 'spaces.schema.hierarchy.disjointWith', hint: 'spaces.schema.hierarchy.disjointWithHint' },
 };
-
-let declSeq = 0;
 
 @Component({
   selector: 'app-schema-type-declarations',
@@ -160,7 +158,7 @@ export class SchemaTypeDeclarationsComponent {
 
   protected readonly RELATION_FIELDS = RELATION_FIELDS;
   protected readonly FIELD_KEYS = FIELD_KEYS;
-  protected readonly uid = `sch-decl-${++declSeq}`;
+  protected readonly uid = paneId('sch-decl');
   protected readonly d = this.draft;
   /** The draft is edited in place, so a computed over it is told by this that it changed (the editor's `endsTick`, for the same reason). */
   private readonly tick = signal(0);
