@@ -60,6 +60,12 @@ export const SEQ_CEILING_RESERVE = 2 ** 40;
 export const MAX_INGEST_SEQ = MAX_SYNC_SEQ - SEQ_CEILING_RESERVE;
 
 /**
+ * Whether a stored record at version `seq` takes no local successor: an edit of it would be stamped above {@link MAX_INGEST_SEQ}, which the
+ * write commit refuses (`record_version_at_ceiling`). The ONE reading of that, for the planner that must not treat such an edit as written.
+ */
+export const versionTakesNoSuccessor = (seq: unknown): boolean => typeof seq === 'number' && seq + 1 > MAX_INGEST_SEQ;
+
+/**
  * The highest value the space's counter `V` may hold, and the highest a held version may raise a local stamp's floor to: `MAX_INGEST_SEQ`
  * less the reserve. A stamp above it is still written when it is at or below `MAX_INGEST_SEQ` (an edit of a near-ceiling arrival is one
  * above it), but it never raises `V`, so one edit cannot drag every later create up to the ceiling. Every stamp at or below it leaves

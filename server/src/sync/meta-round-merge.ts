@@ -55,6 +55,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { SpaceMeta } from '../config/types.js';
 import type { RdfBaseConflict } from '@ythril-network/schema';
+import { isPlainObject } from '@ythril-network/schema/internal';
 import { parseSpaceMeta, withoutContradictoryDeclarations, type ParsedSpaceMeta } from '../spaces/body-schemas.js';
 import { reservedEdgeNames } from '../spaces/reserved-edge-names.js';
 import { boundedNames, metaFieldKind, MAX_UNKNOWN_NAMES, PER_TYPE_META_FIELD } from '../spaces/meta-fields.js';
@@ -267,8 +268,11 @@ export function parseMetaRound(current: SpaceMeta | undefined, round: MetaRoundP
   // wrong still refuses the whole round.
   // Q-765, as a peer's meta is read (`readPeerMeta`): a declaration that contradicts is dropped BEFORE the parse, the field and not the round, and
   // named. The strict parse no longer judges it (a save door refuses it, `typeSchemasRefusal`), so a round from another member would store it.
-  // Fix round 3 (Ha): against what `current` holds, a contradiction between a declaration it holds and one the round introduces costs the round's part.
-  const { meta: tolerated, dropped } = withoutContradictoryDeclarations(applied.meta, reservedEdgeNames(), current);
+  // Fix round 6 (K2): a contradiction is judged against what EVERY member shares for the round, its own base (`metaBase`), never against the member's
+  // `current` meta: that depends on which rounds the member applied before this one, so two members that applied the same rounds in another order stored
+  // different layers. A round with no provenance (applied wholesale) is judged against nothing held, as a peer's meta is on a pull.
+  const roundBase = !applied.wholesale && isPlainObject(round.metaBase) ? round.metaBase : undefined;
+  const { meta: tolerated, dropped } = withoutContradictoryDeclarations(applied.meta, reservedEdgeNames(), roundBase);
   const parsed = parseSpaceMeta(tolerated, { against: current ?? {}, tolerant: true });
   if (!parsed.ok) return { ok: false, reason: parsed.failed.join('; ') };
   const unknownFields = parsed.unknown.length > 0 ? [...new Set([...applied.unknownFields, ...parsed.unknown])] : applied.unknownFields;
@@ -277,13 +281,23 @@ export function parseMetaRound(current: SpaceMeta | undefined, round: MetaRoundP
 }
 
 /**
- * What a layer names as unread after a passed round was stored on it (fix round 3, H1): what it named before (`held`, a pull's record of keys this
- * release does not know and declarations it left out), then what the round itself left out. A store of the layer replaces the whole list, so a
- * list of only the round's names erased what the pull recorded. Bounded as every list of peer names is: names that came in are already bounded
- * one by one, and the list is cut at the same count.
+ * What a layer names as unread after a passed round was stored on it (fix round 3, H1; K4): what the round itself left out first (so a full list never
+ * cuts the round's own names), then what the layer named before (`held`, a pull's record of keys this release does not know and declarations it left
+ * out) minus what the round has fixed: a held name of a type the round carries again (a round REPLACES a type by name) and does not name again is
+ * gone. A store of the layer replaces the whole list, so a list of only the round's names erased what the pull recorded. Bounded as every list of
+ * peer names is: names that came in are already bounded one by one, and the list is cut at the same count.
  */
-export function layerUnreadAfter(held: readonly string[] | undefined, parsed: Extract<MetaRoundParse, { ok: true }>): string[] {
-  return [...new Set([...(held ?? []), ...parsed.unknownFields, ...parsed.contradictory])].slice(0, MAX_UNKNOWN_NAMES);
+export function layerUnreadAfter(held: readonly string[] | undefined, parsed: Extract<MetaRoundParse, { ok: true }>, round: Pick<MetaRoundProposal, 'pendingMeta'>): string[] {
+  const carried = carriedTypePlaces(round.pendingMeta);
+  const fixed = (name: string): boolean => carried.some(place => name === place || name.startsWith(`${place}.`));
+  return [...new Set([...parsed.unknownFields, ...parsed.contradictory, ...(held ?? []).filter(n => !fixed(n))])].slice(0, MAX_UNKNOWN_NAMES);
+}
+
+/** The places a held name can start with for each type `meta` declares: `kind:Type` (a contradiction's name) and `typeSchemas.kind.Type` (an unknown key's). */
+function carriedTypePlaces(meta: SpaceMeta): string[] {
+  const types = (meta as Record<string, unknown>)[PER_TYPE_META_FIELD];
+  if (!isPlainObject(types)) return [];
+  return Object.entries(types).flatMap(([kind, defs]) => (isPlainObject(defs) ? Object.keys(defs) : []).flatMap(name => [`${kind}:${name}`, `${PER_TYPE_META_FIELD}.${kind}.${name}`]));
 }
 
 /**

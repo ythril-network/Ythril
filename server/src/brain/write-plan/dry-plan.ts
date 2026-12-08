@@ -32,7 +32,7 @@
 import { plannedInputError, plannedCreateError, type PlannedInput } from '../record-checks.js';
 import { SchemaViolationError } from '../write-validation.js';
 import { RecordVersionAtCeiling, RECORD_VERSION_AT_CEILING } from '../write-precondition.js';
-import { MAX_INGEST_SEQ } from '../../util/seq.js';
+import { versionTakesNoSuccessor } from '../../util/seq.js';
 import { ReferenceRefusal } from '../entity-refs.js';
 import { RequestRefusal, ForkRowReadOnly } from '../../util/errors.js';
 import { mergeWants, type ReadSet, type ReadWant } from './read-set.js';
@@ -74,8 +74,7 @@ export interface DryPlanResult {
 }
 
 /** Whether the commit would refuse this plan for its record's version: a converge onto a version that takes no successor sync accepts. */
-const atVersionCeiling = (plan: WritePlan): boolean =>
-  plan.op === 'converge' && plan.expectSeq !== undefined && plan.expectSeq !== null && plan.expectSeq + 1 > MAX_INGEST_SEQ;
+const atVersionCeiling = (plan: WritePlan): boolean => plan.op === 'converge' && versionTakesNoSuccessor(plan.expectSeq);
 
 /**
  * Plan every item of `items` against `view` without writing, and answer every refusal. `view` is loaded here with what the items' planners

@@ -314,6 +314,8 @@ const seqOf = (rec: StoredRecord | undefined): number | null => (typeof rec?.doc
 export async function planChangeSet(
   spaceId: string, meta: SpaceMeta, mode: ImportMode,
   changes: { removed: readonly N3.Quad[]; inserted: readonly N3.Quad[]; reads: readonly ReadRecord[] },
+  /** Whether the space's schema has moved since `meta` was read: the only thing that makes a read set's miss a lost race. Default: never. */
+  schemaMoved: () => boolean = () => false,
 ): Promise<PlannedChangeSet> {
   const names = addressNames(meta);
   const removed = changes.removed.map(modelQuad);
@@ -389,8 +391,10 @@ export async function planChangeSet(
     dry = await dryPlan(items.map(i => i.item), view);
   } catch (err) {
     // A schema save landed between the plan's read and its judgement (an identity edge or a count the want never named): a stale read, the lost
-    // race every door answers as a conflict (`ReadSetMiss`), never a 500. The Update runs again, and its want is the new schema's.
-    if (err instanceof ReadSetMiss) return { kind: 'stale', record: { kind: 'edge', id: edgeIdOfTriplet(err.edge) } };
+    // race every door answers as a conflict (`ReadSetMiss`), never a 500. The Update runs again, and its want is the new schema's. A miss while the
+    // schema stands where the plan read it is no lost race but the planner's own defect (K3): thrown, so it is the 500 with its log line, and never
+    // three runs of the same defect ended as "another write changed it".
+    if (err instanceof ReadSetMiss && schemaMoved()) return { kind: 'stale', record: { kind: 'edge', id: edgeIdOfTriplet(err.edge) } };
     throw err;
   }
   for (const r of dry.refusals) {

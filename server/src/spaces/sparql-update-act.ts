@@ -355,7 +355,8 @@ export async function sparqlUpdateAct(input: SparqlUpdateInput): Promise<SparqlU
       const mode = sparqlUpdateModeOf(state.meta);
       let planned: Awaited<ReturnType<typeof planChangeSet>>;
       try {
-        planned = await planChangeSet(input.spaceId, state.meta, mode, changes);
+        planned = await planChangeSet(input.spaceId, state.meta, mode, changes,
+          () => (input.fingerprintOf ?? schemaFingerprintOf)(getConfig().spaces.find(s => s.id === input.spaceId)) !== state.fingerprint);
       } catch (err) {
         // A read of the plan that failed (the holders of an address the Update adds) is the refusal every read of the family answers, never the generic 500.
         const r = sparqlRefusalOf(err);

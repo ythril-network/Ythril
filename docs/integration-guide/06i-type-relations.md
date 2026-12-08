@@ -140,8 +140,9 @@ either is checked against the identity edges and the types already stored, on ev
 - `differentFrom A B` is refused when a chain of `sameAs` edges joins A and B (`identity_contradiction`, `other` the chain's first edge).
 
 The check follows `sameAs` edges from both ends at once, at most 3 steps from each, so a chain of up to 6 edges between the two ends is
-found, and reads at most 200 edges per identity edge written (a load whose first read overflows reads each edge's own steps at 200 apiece,
-so at most 3 times that). Past either bound the write is stored with the warning
+found, and reads at most 200 `sameAs` edges per identity edge written for the steps together (a load whose first read overflows reads each
+edge's own steps at 200 apiece, up to 3 more times that) and at most 200 `differentFrom` edges for the evidence at the classes' members: at
+most 5 times the bound in all, each read fetching one extra row to learn that it overflowed. Past either bound the write is stored with the warning
 `identity_not_checked` (`label`, `bound` `depth` or `documents`, `limit`), which never refuses, in any mode, but only when what was read
 before the bound holds nothing against the edge (a contradiction or disjoint types already seen refuse it as above): a `differentFrom` is only
 not checked when neither record's chain ends within the bound (one that ends without meeting the other is certainly not joined to it),

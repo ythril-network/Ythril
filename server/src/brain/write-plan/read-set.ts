@@ -36,6 +36,7 @@ import { RECORD_COLLECTION, REF_KINDS, type RefKind } from '../../config/types-k
 import type { EdgeDoc, LinkDoc, SpaceMeta } from '../../config/types.js';
 import { MAX_LINKS_PER_KIND } from '../../util/request-bounds.js';
 import type { DesiredLinks } from '../links.js';
+import { versionTakesNoSuccessor } from '../../util/seq.js';
 import type { PlanKind } from './types.js';
 import { IdentityHeld, walkIdentity, identityOfAsked, type IdentityAsk } from './identity-checks.js';
 import { ReadSetMiss } from './read-set-miss.js';
@@ -565,6 +566,9 @@ export class ReadSet {
    */
   noteWritten(kind: PlanKind, written: { _id: string }, inserted: boolean): void {
     const doc = written as StoredRecord;
+    // An edit of a record whose version takes no successor is refused by the commit (`record_version_at_ceiling`): it is written by nobody, so it is
+    // no evidence for any later item of the batch, and they are judged by the record as it stays (Ka).
+    if (!inserted && versionTakesNoSuccessor(doc['seq'])) return;
     this.recordsOf(kind).set(doc._id, doc);
     // A seeded record that is now planned is held as written: a second plan of it converges.
     this.seededIds.get(kind as SeedKind)?.delete(doc._id);
@@ -582,16 +586,25 @@ export class ReadSet {
       this.subjectEdges.add(e);
       if (this.objectLabels.has(e.label)) this.objectEdges.add(mirroredEdge(e));
       // Q-774: a planned identity edge joins (or separates) classes for every later identity edge of the batch.
-      this.identityHeld.plan(e);
+      // K1: and a record this batch minted is a member of the class it joins, of the type it was minted with: noted with the edge, for its ends
+      // only (never one entry per minted record: the import keeps this set for a whole file, and its memory charge names the planned identity
+      // edges), read from the record this read set already holds.
+      this.identityHeld.plan(e, id => this.mintedType(id));
     }
     // Q-774: a STORED record this batch re-types is a class member of the type it will have, for every later identity edge of the batch (a refused
-    // item writes nothing, so it notes nothing). A record the batch mints is no member of a stored class and is not held here: the import keeps
-    // this set for a whole file, and an entry per minted record is heap its memory charge does not name.
+    // item writes nothing, so it notes nothing). A record the batch mints is held by the identity edge that names it (above), never here.
     if (kind === 'entity' && !inserted) this.identityHeld.noteType(doc._id, typeof doc['type'] === 'string' ? doc['type'] : null);
     if (kind === 'entity' && inserted) {
       const k = nameTypeKey(String(doc['name']), String(doc['type']));
       if (this.nameTypeCounts.has(k)) this.nameTypeCounts.set(k, this.nameTypeCounts.get(k)! + 1);
     }
+  }
+
+  /** The type of the entity `id` this batch minted (`null` for an untyped one), `undefined` when it minted none. */
+  private mintedType(id: string): string | null | undefined {
+    if (!this.mintedIds.has(id)) return undefined;
+    const r = this.records.get('entity')?.get(id);
+    return r === undefined ? undefined : r !== null && typeof r['type'] === 'string' ? r['type'] : null;
   }
 
   /** The held edge `declared` (an edge in declared form) as one this batch deletes, at its subject. */
