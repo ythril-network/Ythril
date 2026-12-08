@@ -109,7 +109,8 @@ export function scannerIsolationCases(prefix) {
   const armed = new Map();
 
   suite.before = async () => {
-    door = await openPushDoor({ suite: `scanisol-${only.prefix}`, spaces: ALL.map(id => ({ id, label: id, folders: [] })) });
+    // Each name a literal, so the harness-name sweep (a-db-harness-name-is-unique) sees both claims; a third scanner adds its own here.
+    door = await openPushDoor({ suite: only.prefix === 'dupe' ? 'scanisol-dupe' : 'scanisol-contra', spaces: ALL.map(id => ({ id, label: id, folders: [] })) });
     const available = await door.mongo.checkVectorSearchAvailability();
     assert.equal(available.available, true, 'the harness Mongo has no $vectorSearch: the scanners return before reading anything, so every case below would pass for no reason');
     ({ StoreTimeout } = await import('../../server/dist/db/write-timeout.js'));
