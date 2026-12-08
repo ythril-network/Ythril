@@ -68,7 +68,7 @@ import { SPACE_DIALOG_STYLES } from './space-dialog.styles';
 import { answerCode, describeRefusal, refusalCauses, refusalIssues } from '../../core/refusal-text';
 import { TYPE_RELATION_REFUSED, isLabelRefusal, labelRefusalText } from '../../core/declaration-refusal-words';
 import { isRdfRefusal, rdfRefusalText } from '../../core/rdf-refusal';
-import { RDF_SWITCHED_ON, switchWarningParts } from '../../core/rdf-switch-warning-words';
+import { RDF_SWITCHED_ON, RDF_SWITCHED_ON_HEADLINE } from '../../core/rdf-switch-warning-words';
 import { formatList } from '../../core/list-format';
 import { ActiveLanguage } from '../../core/active-language';
 
@@ -89,7 +89,8 @@ const planKey = (blocks: readonly ConvertBlockPlan[]): string => JSON.stringify(
     TranslocoPipe, PhIconComponent, ModalDirective, StatusPillComponent,
     SpaceSettingsTabComponent, SpaceSchemaTabComponent, SpaceDuplicatesTabComponent, SpaceDangerTabComponent, ConvertRecordsDialogComponent,
   ],
-  styles: [SPACE_DIALOG_STYLES],
+  styles: [SPACE_DIALOG_STYLES,
+    '.linkish { background:none; border:0; padding:0; color:var(--accent); cursor:pointer; font:inherit; text-decoration:underline; }'],
   // The type bars inside show a run (their Convert act's, or any run their note is about) through this popup's own progress dialog (`showRun`).
   providers: [{ provide: CONVERT_RUN_HOST, useExisting: forwardRef(() => SpaceSettingsPopupComponent) }],
   template: `
@@ -160,8 +161,8 @@ const planKey = (blocks: readonly ConvertBlockPlan[]): string => JSON.stringify(
               }
               <!-- Q-1069: RDF names switched on again: what was written while they were off was not checked, and the way to the check that lists it. -->
               @if (state.settingsAdvice()) {
-                <div class="alert alert-warning" role="status" data-testid="rdf-switch-on-warning" style="flex:1;margin:0;padding:6px 12px;font-size:13px;">{{ state.settingsAdvice() }}
-                  <a href="" data-testid="rdf-switch-on-check" (click)="$event.preventDefault(); state.showStoredCheck()">{{ 'rdf.switchWarning.on.check' | transloco }}</a></div>
+                <div class="alert alert-warning" role="status" data-testid="rdf-switch-on-warning" style="flex:1;margin:0;padding:6px 12px;font-size:13px;">{{ state.settingsAdvice() | transloco }}
+                  <button type="button" class="linkish" data-testid="rdf-switch-on-check" (click)="state.showStoredCheck()">{{ 'rdf.switchWarning.on.check' | transloco }}</button></div>
               }
               <!-- A removed type was named by the relations of other types: they let go of it with it, and the draft says which, until the next edit. -->
               @if (state.relationsDropped(); as dropped) {
@@ -503,11 +504,14 @@ export class SpaceSettingsPopupComponent implements ConvertRunHost {
         }
         this.store.applySpace(result.space);
         this.saved.emit(result.space);
+        // The stored RDF setting is the answer's on every accepted save, so a dialog that stays open warns of a switch-off no more (final review F5).
+        const storedRdf = result.space.meta?.rdf;
+        if (storedRdf || result.space.meta) { this.state.rdfStored = storedRdf ? { ...storedRdf } : undefined; this.state.rdfForm = { ...this.state.rdfForm }; }
         // Q-1069: RDF names switched on again over relations or edges kept while off: the dialog stays open on the warning and its way to the check.
         const switchedOn = ((result as { warnings?: unknown[] }).warnings ?? []).find(w => (w as { code?: unknown } | null)?.code === RDF_SWITCHED_ON);
         if (switchedOn) {
-          this.state.settingsAdvice.set(switchWarningParts((k, p) => this.transloco.translate(k, p), this.language(), RDF_SWITCHED_ON, switchedOn).join(' '));
-          this.state.rdfStored = result.space.meta?.rdf ? { ...result.space.meta.rdf } : this.state.rdfStored;
+          // The key, translated by the template, so the words follow a language switch made while the dialog is open.
+          this.state.settingsAdvice.set(RDF_SWITCHED_ON_HEADLINE);
           this.state.markPristine();
           this.state.settingsSubmitted.set(true);
           // No return (Q-1069 review L3): the advice is one notice of the save, beside the conversion's run, the mixed outcome and the unit lines below.

@@ -75,7 +75,7 @@ describe('a refusal of label declarations is worded from its causes (label_decla
 describe('final review F3: a reason this client has no words for is still said', () => {
   it.each([...LOCALES])('%s: a relation or label reason the server adds later is one generic sentence, never an empty box or a raw id', (lang) => {
     const { translate } = words(lang);
-    const generic = translate('spaces.schema.refusal.generic');
+    const generic = translate('spaces.schema.refusedUnknownReason');
     expect(generic).not.toMatch(/MISSING/);
     for (const m of [
       { kind: 'entity', type: 'Cat', field: 'subTypeOf', reason: 'a-reason-from-later' },

@@ -8,7 +8,11 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { switchOffWarning, switchWarningParts, RDF_SWITCHED_OFF, RDF_SWITCHED_ON } from './rdf-switch-warning-words';
+import { switchOffWarning, RDF_SWITCHED_ON_HEADLINE, type SwitchOffWarning } from './rdf-switch-warning-words';
+
+/** Every sentence of a warning, in the order the card draws them. */
+const textOf = (w: SwitchOffWarning): string =>
+  [w.headline, w.keeps, ...w.declarations.map(d => d.text), w.declarationsWhat, w.edgeState, ...w.edges.map(e => e.text), w.edgesKept].filter(Boolean).join(' ');
 
 const LANGS = ['en', 'de', 'pl'] as const;
 const dictOf = (lang: string) =>
@@ -33,8 +37,7 @@ describe('the RDF switch warnings, in en, de and pl', () => {
 
   it.each(LANGS)('%s: the switch-off warning says each relation in words, the edges by count, and never "remove first"', (lang) => {
     const t = wordsOf(lang);
-    const parts = switchWarningParts(t, lang, RDF_SWITCHED_OFF, ROW, TARGETS);
-    const text = parts.join(' ');
+    const text = textOf(switchOffWarning(t, lang, ROW, TARGETS));
     expect(text).not.toMatch(/MISSING|UNFILLED/);
     expect(text).toContain(t('rdf.switchWarning.off.headline'));
     expect(text).toContain(t('rdf.switchWarning.relation.subTypeOf', { type: 'Cat', targets: 'Animal' }));
@@ -48,18 +51,18 @@ describe('the RDF switch warnings, in en, de and pl', () => {
     expect(sentences, `${lang} still says to clear something first`).not.toMatch(first);
   });
 
-  it.each(LANGS)('%s: the switch-on warning says what was not checked; a row with no count names no edges', (lang) => {
+  it.each(LANGS)('%s: the switch-on warning says what was not checked, and has its way to the check', (lang) => {
     const t = wordsOf(lang);
-    const parts = switchWarningParts(t, lang, RDF_SWITCHED_ON, { declarations: ['entity:Cat.subTypeOf'] });
-    expect(parts.join(' ')).toContain(t('rdf.switchWarning.on.headline'));
-    expect(parts.join(' ')).not.toContain('sameAs');
+    expect(t(RDF_SWITCHED_ON_HEADLINE)).not.toMatch(/MISSING/);
+    expect(t(RDF_SWITCHED_ON_HEADLINE)).not.toContain('sameAs');
     expect(t('rdf.switchWarning.on.check')).not.toMatch(/MISSING/);
   });
 
   it('a row in a shape the client does not know says the headline alone, and never throws', () => {
     const t = wordsOf('en');
-    expect(switchWarningParts(t, 'en', RDF_SWITCHED_OFF, { declarations: [42, 'nonsense'], storedEdges: { sameAs: 'x' } })).toEqual([t('rdf.switchWarning.off.headline')]);
-    expect(switchWarningParts(t, 'en', RDF_SWITCHED_OFF, null)).toEqual([t('rdf.switchWarning.off.headline')]);
+    const alone = { headline: t('rdf.switchWarning.off.headline'), keeps: null, declarations: [], declarationsWhat: null, edgeState: null, edges: [], edgesKept: null };
+    expect(switchOffWarning(t, 'en', { declarations: [42, 'nonsense'], storedEdges: { sameAs: 'x' } })).toEqual(alone);
+    expect(switchOffWarning(t, 'en', null)).toEqual(alone);
   });
 });
 

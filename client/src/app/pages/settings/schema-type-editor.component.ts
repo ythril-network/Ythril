@@ -63,7 +63,7 @@ import { SchemaCarriesFieldComponent, type LayerUnit } from './schema-carries-fi
 import type { Observable } from 'rxjs';
 import type { UnitStampNotice } from '../../core/conversion.types';
 import { HelpToggleComponent } from '../../shared/help-toggle.component';
-import { fieldIssueText, type DeclarationMark } from '../../core/declaration-refusal-words';
+import { fieldIssueText, markId, marksDescribedBy, type DeclarationMark } from '../../core/declaration-refusal-words';
 import { draftMarks, type DraftMap } from './type-declarations';
 import { SchemaTypeDeclarationsComponent } from './schema-type-declarations.component';
 
@@ -73,6 +73,9 @@ type PropEntry = TypeSchemaState['propertySchemas'][number];
 
 /** A type's declared properties by key, as the companion rules read a type. */
 const schemaMapOf = (state: TypeSchemaState): Record<string, PropertySchema> => Object.fromEntries(state.propertySchemas.map(e => [e.key, e.s]));
+
+/** Numbers each editor, so the ids that tie its marks to their controls are its own. */
+let editorSeq = 0;
 
 /** A property whose definition a network layer supplies: the network that applies, and the networks holding another definition. */
 export interface LayerMark {
@@ -305,18 +308,18 @@ export interface LayerMark {
           @if (side === 'from') {
             <div class="ctl-line" data-field="functional">
               <label class="ends-opt"><input type="checkbox" data-testid="end-check-from" [checked]="d().functional === true" (change)="onToggleFunctional()"
-                [attr.aria-invalid]="marksAt('functional').length ? true : null" />
+                [attr.aria-invalid]="marksAt('functional').length ? true : null" [attr.aria-describedby]="describedBy('functional')" />
                 <span>{{ 'spaces.schema.ends.functional' | transloco }}</span></label>
               <app-help-toggle label="spaces.schema.ends.functionalAria"><p>{{ 'spaces.schema.ends.functionalHint' | transloco }}</p></app-help-toggle>
-              @for (m of marksAt('functional'); track m.reason) { <div class="sch-msg err" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
+              @for (m of marksAt('functional'); track m.reason) { <div class="sch-msg err" [id]="msgId('functional', $index)" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
             </div>
           } @else {
             <div class="ctl-line" data-field="inverseFunctional">
               <label class="ends-opt"><input type="checkbox" data-testid="end-check-to" [checked]="d().inverseFunctional === true" (change)="onToggleInverseFunctional()"
-                [attr.aria-invalid]="marksAt('inverseFunctional').length ? true : null" />
+                [attr.aria-invalid]="marksAt('inverseFunctional').length ? true : null" [attr.aria-describedby]="describedBy('inverseFunctional')" />
                 <span>{{ 'spaces.schema.ends.inverseFunctional' | transloco }}</span></label>
               <app-help-toggle label="spaces.schema.ends.inverseFunctionalAria"><p>{{ 'spaces.schema.ends.inverseFunctionalHint' | transloco }}</p></app-help-toggle>
-              @for (m of marksAt('inverseFunctional'); track m.reason) { <div class="sch-msg err" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
+              @for (m of marksAt('inverseFunctional'); track m.reason) { <div class="sch-msg err" [id]="msgId('inverseFunctional', $index)" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
             </div>
           }
         </div>
@@ -333,13 +336,15 @@ export interface LayerMark {
         </div>
       </div>
     }
+    @if (closureLoading()) { <div class="sch-msg info" data-testid="closure-loading">{{ 'spaces.schema.closureLoading' | transloco }}</div> }
     <app-schema-type-declarations [knowledgeType]="knowledgeType()" [draft]="d()" [typeName]="typeName()" [typeMap]="draftMap()" [rdfOn]="rdfOn()"
-      [marks]="marks()" (changed)="endsTick.update(n => n + 1)" />
+      [marks]="marks()" (changed)="declEdited()" />
    </div>
   } @else if (rdfOn()) {
     <!-- The type hierarchy and what it brings in (layout A). With RDF off the pane starts at the property schemas: nothing here. -->
+    @if (closureLoading()) { <div class="sch-msg info" data-testid="closure-loading">{{ 'spaces.schema.closureLoading' | transloco }}</div> }
     <app-schema-type-declarations [knowledgeType]="knowledgeType()" [draft]="d()" [typeName]="typeName()" [typeMap]="draftMap()" [rdfOn]="rdfOn()"
-      [marks]="marks()" (changed)="endsTick.update(n => n + 1)" />
+      [marks]="marks()" (changed)="declEdited()" />
   }
   <!-- Per-type tag suggestions were retired here. The editor reached nothing: not the Brain
        record forms (they suggest from tags already in use) and not the schema guidance sent to
@@ -646,7 +651,7 @@ export class SchemaTypeEditorComponent {
 
   onToggleEnd(side: EndpointSide, name: string): void {
     toggleEndpoint(this.draft(), side, name);
-    this.endsTick.update(n => n + 1);
+    this.declEdited();
   }
 
   /**
@@ -658,14 +663,29 @@ export class SchemaTypeEditorComponent {
   onToggleFunctional(): void {
     const d = this.draft();
     d.functional = d.functional === true ? false : true;
-    this.endsTick.update(n => n + 1);
+    this.declEdited();
   }
   /** The target end's check (Q-773, Q-775): one edge into each target record; unticking states `false`, as for functional. */
   onToggleInverseFunctional(): void {
     const d = this.draft();
     d.inverseFunctional = d.inverseFunctional !== true;
+    this.declEdited();
+  }
+  /**
+   * An edit of the type's ends or declarations: judged again, and the last refusal's marks go from this type, as they are about the draft
+   * the server saw, not this one (final review F4). A later refusal is a new list and shows again.
+   */
+  declEdited(): void {
+    this.refusalEdited.set(this.declarationRefusal());
     this.endsTick.update(n => n + 1);
   }
+  /** The refusal list this type was edited after: its marks are no longer shown here. */
+  private readonly refusalEdited = signal<readonly DeclarationMark[] | null>(null);
+  /** The declaration tables are being loaded for a pane that shows declarations (lens L4.1): said, until they arrive or fail. */
+  protected readonly closureLoading = computed(() => !this.companions.rules() && !this.companions.rulesFailed());
+  private readonly uid = `sch-ed-${++editorSeq}`;
+  protected msgId(field: string, n: number): string { return markId(this.uid, field, n); }
+  protected describedBy(field: string): string | null { return marksDescribedBy(this.uid, f => this.marksAt(f), [field]); }
 
   // ── D-75 declarations (Q-775) ─────────────────────────────────────────────────────────────────────────────────────────────────────
   /** Every staged type of every kind (the host's map): the declarations are judged with all of them, and the pickers offer the kind's. */
@@ -684,7 +704,8 @@ export class SchemaTypeEditorComponent {
     this.endsTick();
     const kt = this.knowledgeType(), name = this.typeName(), tables = this.companions.rules();
     const live = tables ? draftMarks(tables, this.draftMap(), this.rdfOn(), kt, name) : [];
-    const refused = this.declarationRefusal().filter(m => m.kind === kt && m.type === name);
+    const refusal = this.declarationRefusal();
+    const refused = refusal === this.refusalEdited() ? [] : refusal.filter(m => m.kind === kt && m.type === name);
     const seen = new Set<string>();
     return [...live, ...refused].filter(m => { const k = `${m.field}\u0000${m.reason}\u0000${m.other ?? ''}`; return !seen.has(k) && !!seen.add(k); });
   });

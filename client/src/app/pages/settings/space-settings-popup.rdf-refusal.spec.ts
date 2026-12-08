@@ -156,7 +156,7 @@ describe('switching RDF names on warns after the save, with a way to the stored-
 
   it('its words follow a language switch made while the dialog is open (final review, the frozen string)', async () => {
     const DE: Record<string, string> = JSON.parse(readFileSync(resolve(__dirname, '../../../../public/assets/i18n/de.json'), 'utf8'));
-    const { f, state } = mount(null, answer, { langs: { en: EN, de: DE }, translocoConfig: { availableLangs: ['en', 'de'], defaultLang: 'en' } });
+    const { f, state } = mount(null, answer, { langs: { en: EN, de: DE }, translocoConfig: { availableLangs: ['en', 'de'], defaultLang: 'en', reRenderOnLangChange: true } });
     state.schTypeSchemas = { entity: { Cat: emptyTypeSchemaState({ subTypeOf: ['Animal'] }), Animal: emptyTypeSchemaState() } } as never;
     state.rdfStored = { enabled: false, base: BASE } as never;
     state.rdfForm = { enabled: true, base: BASE, vocab: '' };
@@ -182,7 +182,7 @@ describe('an accepted save refreshes the stored RDF setting on every path that k
     f.componentInstance.saveSettings();
     f.detectChanges();
     expect(state.settingsSpace()?.id, 'the dialog closed: this path does not keep it open').toBe('notes');
-    expect(state.rdfStored?.enabled).toBe(false);
+    expect((state.rdfStored as { enabled?: boolean } | undefined)?.enabled).toBe(false);
   });
 });
 

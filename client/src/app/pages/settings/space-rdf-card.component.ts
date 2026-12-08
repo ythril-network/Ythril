@@ -47,11 +47,11 @@ import {
 import { rdfRefusalText } from '../../core/rdf-refusal';
 import { BrainApi } from '../../core/brain-api.service';
 import { ActiveLanguage } from '../../core/active-language';
-import { RDF_SWITCHED_OFF, switchWarningParts } from '../../core/rdf-switch-warning-words';
+import { switchOffWarning, type EdgeCountState, type SwitchOffWarning } from '../../core/rdf-switch-warning-words';
 import { TYPE_RELATION_FIELDS, type RelationLists, type TypeRelationField } from '../../core/type-relations';
-
-/** The labels RDF fixes while it is on (the schema package's `RDF_FIXED_LABELS`): the edges the switch-off warning counts. */
-const RDF_FIXED_LABELS: readonly string[] = ['sameAs', 'differentFrom'];
+import type { KnowledgeType } from '../../core/api.types';
+// The labels RDF fixes while it is on: the edges the switch-off warning counts, from the package, never a copy (lens L3.1).
+import { RDF_FIXED_LABELS } from '@ythril-network/schema/closure';
 
 const PILL_VARIANT: Readonly<Record<RdfPill, StatusVariant>> = { off: 'off', on: 'active', vote: 'pending', conflict: 'warn' };
 /** The base the example address is drawn on while the card knows none (an instance with no public address, nothing typed yet). */
@@ -89,6 +89,8 @@ const EXAMPLE_BASE = 'https://example.org/ld/space/';
     .reason { font-size: 12px; color: var(--text-muted); }
     .warn-line { color: var(--warning); font-size: 12.5px; margin: 0 0 8px; }
     .switch-warning { font-size: 12.5px; line-height: 1.5; margin: -4px 0 14px; display: flex; flex-direction: column; gap: 3px; }
+    .sw-list { margin: 0; padding-inline-start: 18px; }
+    .linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-align: start; text-decoration: underline; }
     .change { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; margin-top: 12px; }
     .change .field { flex: 1 1 280px; margin: 0; }
     @media (max-width: 560px) {
@@ -110,10 +112,27 @@ const EXAMPLE_BASE = 'https://example.org/ld/space/';
       <div class="hint" id="rdf-sw-h">{{ (stored() ? 'rdf.card.switchOffKeeps' : 'rdf.card.switchHint') | transloco }}</div></span>
   </label>
   <!-- Q-1069 (mockup r2 scene 4): unticking the stored-on switch warns what RDF stops reading; it is information, Save stays available. -->
-  @if (switchOffWarning(); as warning) {
+  @if (switchOffWarning(); as w) {
     <div class="alert alert-warning switch-warning" role="status" data-testid="rdf-switch-warning">
-      <b>{{ warning[0] }}</b>
-      @for (line of warning.slice(1); track $index) { <div>{{ line }}</div> }
+      <b>{{ w.headline }}</b>
+      @if (w.keeps) { <div data-testid="rdf-switch-keeps">{{ w.keeps }}</div> }
+      @if (w.declarations.length) {
+        <ul class="sw-list">
+          @for (d of w.declarations; track d.kind + ':' + d.type + '.' + d.field) {
+            <li><button type="button" class="linkish" data-testid="rdf-decl-link" (click)="openType(d.kind, d.type)">{{ d.text }}</button></li>
+          }
+        </ul>
+        <div>{{ w.declarationsWhat }}</div>
+      }
+      @if (w.edgeState) { <div data-testid="rdf-edges-state">{{ w.edgeState }}</div> }
+      @if (w.edges.length) {
+        <ul class="sw-list">
+          @for (e of w.edges; track e.label) {
+            <li>{{ e.text }} <a routerLink="/brain" [queryParams]="{ space: spaceId(), tab: 'edges', type: e.label }" data-testid="rdf-edges-in-brain">{{ 'rdf.switchWarning.off.showInBrain' | transloco }}</a></li>
+          }
+        </ul>
+        <div>{{ w.edgesKept }}</div>
+      }
     </div>
   }
 
@@ -229,7 +248,7 @@ export class SpaceRdfCardComponent {
   readonly refusal = signal('');
   newBase = '';
 
-  private readonly spaceId = computed(() => this.state.settingsSpace()?.id ?? '');
+  protected readonly spaceId = computed(() => this.state.settingsSpace()?.id ?? '');
   /** Bumped after an act, so the stored setting is read again. */
   private readonly storedTick = signal(0);
   readonly stored = computed(() => { this.storedTick(); this.touched(); return this.state.rdfStored?.base ? this.state.rdfStored : undefined; });
@@ -242,16 +261,23 @@ export class SpaceRdfCardComponent {
   readonly vocab = computed(() => vocabOf(this.stored()));
   readonly canAdmin = computed(() => holdsSchemaAdmin(this.rights(), this.spaceId()));
   /** The `sameAs` / `differentFrom` edges the space holds, per label, as the meta answer's `actualSchema` counts them; null until read. */
-  private readonly fixedEdgesRead = signal<{ space: string; counts: Record<string, number> } | null>(null);
-  /** The counts of the space shown now: a count read for another space is no count of this one (Q-1069 review Lb), so it is read again. */
-  private readonly fixedEdges = computed(() => { const read = this.fixedEdgesRead(); return read !== null && read.space === this.spaceId() ? read.counts : null; });
+  private readonly fixedEdgesRead = signal<{ space: string; counts: Record<string, number>; truncated: boolean } | { space: string; failed: true } | null>(null);
+  /**
+   * The read of the space shown now, as the warning words it (final review F6, lenses L3.7 and L4.1): loading until it answers, failed when
+   * it did not, "about" when the ER model was cut short. A read for another space is no count of this one (Q-1069 review Lb).
+   */
+  private readonly fixedEdges = computed((): { counts: Record<string, number>; count: EdgeCountState } => {
+    const read = this.fixedEdgesRead();
+    if (read === null || read.space !== this.spaceId()) return { counts: {}, count: { state: 'loading' } };
+    return 'failed' in read ? { counts: {}, count: { state: 'failed' } } : { counts: read.counts, count: read.truncated ? { approximate: true } : {} };
+  });
   /** Whether the stored-on switch is unticked in the draft: what the switch-off warning answers (Q-1069). */
   private readonly switchingOff = computed(() => { this.touched(); this.state.rdfFormRead(); return this.state.rdfStored?.enabled === true && !this.state.rdfForm.enabled; });
   /**
    * The switch-off warning's sentences (Q-1069, mockup r2 scene 4): the headline, each relation the draft declares in words, and the fixed
    * edges the space holds; null while the switch is not being turned off. The save's own answer carries the exact count.
    */
-  readonly switchOffWarning = computed((): string[] | null => {
+  readonly switchOffWarning = computed((): SwitchOffWarning | null => {
     if (!this.switchingOff()) return null;
     // Read, so the words follow a language switch and the arrival of words not loaded yet.
     const language = this.active.language() || 'en';
@@ -260,9 +286,16 @@ export class SpaceRdfCardComponent {
     const declarations = Object.entries(types).flatMap(([kind, defs]) => Object.entries(defs ?? {})
       .flatMap(([type, state]) => TYPE_RELATION_FIELDS.filter(f => (state[f] ?? []).length > 0).map(f => `${kind}:${type}.${f}`)));
     const targetsOf = (kind: string, type: string, field: TypeRelationField) => types[kind]?.[type]?.[field];
-    return switchWarningParts((k, p) => this.transloco.translate(k, p), language, RDF_SWITCHED_OFF,
-      { declarations, storedEdges: this.fixedEdges() ?? {} }, targetsOf);
+    const edges = this.fixedEdges();
+    return switchOffWarning((k, p) => this.transloco.translate(k, p), language, { declarations, storedEdges: edges.counts }, targetsOf, edges.count);
   });
+
+  /** The Schema tab on `kind:type`: the switch-off warning's way to a declaration (mockup r2 scene 4). */
+  openType(kind: string, type: string): void {
+    this.state.settingsTab.set('schema');
+    this.state.schemaCollTab.set(kind as KnowledgeType);
+    this.state.selectType(kind as KnowledgeType, type);
+  }
   /**
    * The base the server will store for a switch-on with none typed: the instance's public address, `/ld/` and the space id
    * (`defaultBaseFor` on the server). '' when the instance sets no public address: the server then refuses an empty base, and the card
@@ -298,15 +331,16 @@ export class SpaceRdfCardComponent {
       const nets = this.networks();
       untracked(() => this.loadRounds(id, nets));
     });
-    // Q-1069: the space's fixed edges are read once the switch is being turned off, for the warning; a failed read names no count.
+    // Q-1069: the space's fixed edges are read once the switch is being turned off, for the warning; a failed read says the count is unavailable.
     effect(() => {
       const id = this.spaceId();
-      if (!this.switchingOff() || !id || untracked(() => this.fixedEdges()) !== null) return;
+      if (!this.switchingOff() || !id || untracked(() => this.fixedEdgesRead())?.space === id) return;
       untracked(() => this.brainApi.getErModel(id).pipe(catchError(() => of(null))).subscribe(model => {
-        if (!model || id !== this.spaceId()) return;
+        if (id !== this.spaceId()) return;
+        if (!model) { this.fixedEdgesRead.set({ space: id, failed: true }); return; }
         const counts: Record<string, number> = {};
         for (const r of model.relationships ?? []) if (RDF_FIXED_LABELS.includes(r.label)) counts[r.label] = (counts[r.label] ?? 0) + r.count;
-        this.fixedEdgesRead.set({ space: id, counts });
+        this.fixedEdgesRead.set({ space: id, counts, truncated: !!model.truncated });
       }));
     });
     // A link to the card (the Schema tab's, the Overview's) brings it into view in the container that scrolls and gives it focus, once: the
