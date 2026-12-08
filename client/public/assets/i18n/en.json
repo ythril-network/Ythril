@@ -1453,7 +1453,7 @@
   "spaces.schema.inherited.through": "(kind of, through {{type}})",
   "spaces.schema.inherited.sameAs": "(same as)",
   "spaces.schema.inherited.rule": "Rule {{name}}",
-  "spaces.schema.refusal.label_declaration_refused": "These edge label declarations contradict each other, so the schema was not saved.",
+  "spaces.schema.refusal.label.headline": "These edge label declarations contradict each other, so the schema was not saved.",
   "spaces.schema.refusal.label.at": "{{label}}: {{text}}",
   "spaces.schema.refusal.label.self": "The name from the other end is this label itself. For a label that reads the same from both ends, choose “The same label from both ends”.",
   "spaces.schema.refusal.label.names-a-label": "{{name}} is already an edge label of this space: one relationship is one label read from both ends. Pick another name, or declare it on one of the two.",

@@ -58,7 +58,7 @@ describe('a refusal of label declarations is worded from its causes (label_decla
       [{ label: 'knows', field: 'symmetric', reason: 'inverse-and-symmetric' }, { label: 'owns', field: 'inverseOf', reason: 'names-a-label', other: 'holds' }],
       [{ kind: 'entity', type: 'Cat', field: 'subTypeOf', reason: 'cycle', other: 'Kitten' }],
     ));
-    expect(shown).toContain(dict['spaces.schema.refusal.label_declaration_refused']);
+    expect(shown).toContain(dict['spaces.schema.refusal.label.headline']);
     for (const name of ['knows', 'owns', 'holds', 'Cat', 'Kitten']) expect(shown, `${lang}: ${name}`).toContain(name);
     expect(shown).not.toContain('declares both');
     expect(shown).not.toMatch(/MISSING|UNFILLED|\{\{/);
