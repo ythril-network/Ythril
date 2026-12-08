@@ -101,9 +101,13 @@ export class IdentityHeld {
   /**
    * Hold an edge the batch itself plans (`noteWritten`): written again after a delete of the same id, it is held once more.
    */
-  plan(e: IdentityEdge): void {
+  plan(e: IdentityEdge, mintedType: (id: string) => string | null | undefined = () => undefined): void {
     this.gone.delete(e._id);
     this.add(e);
+    // A record the batch minted has no stored row to read a type from, so the edge that names it carries its type (`mintedType`: `undefined` for
+    // a record the batch did not mint). Only an identity edge's ends are held: any other label joins no class.
+    if (e.label !== 'sameAs' && e.label !== 'differentFrom') return;
+    for (const end of [e.from, e.to]) { const t = mintedType(end); if (t !== undefined) this.types.set(end, t); }
   }
 
   /**

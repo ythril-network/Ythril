@@ -17,7 +17,9 @@ under either is checked against the other and against disjoint types ([Identity]
 
 A declaration that contradicts itself or another label (an inverse name that is a label, claimed by two labels, or a
 reserved name; `inverseOf` with `symmetric`; `transitive` with `functional` or `inverseFunctional`; `inverseFunctional`
-with `symmetric`) is refused when the schema is saved, and dropped and named when it arrives from a peer. A
+with `symmetric`) is refused when the schema is saved, and dropped and named when it arrives from a peer: the contradicting field
+goes (`edge:knows.inverseOf`), and a passed network round can drop a whole label (`edge:known`) when the base the proposer read already
+held the declaration that names it. The round still passes and the layer names what it left out. A
 `functional` or `inverseFunctional` declared on a type named like an inverse name is refused naming the stored label:
 under `keeps` with `inverseOf: "keptBy"`, a functional `keptBy` is an inverse-functional `keeps`, so declare
 `inverseFunctional: true` on `keeps` and remove the type `keptBy`.
