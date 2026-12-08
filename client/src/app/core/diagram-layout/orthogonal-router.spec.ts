@@ -15,6 +15,7 @@ import { placeTypes3d } from './placement-3d';
 import { ROUTER_JS_PHASE_PLANE } from './router-js-phase-plane.fixture';
 import { syntheticModel } from './synthetic-model.fixture';
 import { YFLOWS_MODEL, type DiagramModelFixture } from './yflows-model.fixture';
+import { threadCpuMs } from '../../testing/thread-cpu-time';
 
 const CARD = 208, VIEW = { width: 1280, height: 720 }, EPS = 1e-6;
 /** Card heights that are not a multiple of the router's 16 px step, one of them nothing at all: the plane draws them as they are. */
@@ -262,9 +263,9 @@ describe('routeFocusPlane', () => {
     it(`routes the first ${MAX_ROUTED_EDGES} joins, the selection's first, names every other join as not routed, and answers within ${DENSE_BOUND_MS} ms (a miss is tried once more before it counts)`, () => {
       const p = plane();
       const timeOnce = () => {
-        const t0 = performance.now();
+        const t0 = threadCpuMs();
         const r = routeFocusPlane(p, allJoined);
-        return { r, ms: performance.now() - t0 };
+        return { r, ms: threadCpuMs() - t0 };
       };
       let run = timeOnce();
       if (run.ms > DENSE_BOUND_MS) { console.log(`dense plane: first run ${run.ms.toFixed(0)} ms over the ${DENSE_BOUND_MS} ms bound, tried once more`); run = timeOnce(); }
@@ -285,9 +286,9 @@ describe('routeFocusPlane', () => {
       for (let i = 0; i < COLUMN; i++) COLUMN_X.forEach((x, c) => boxes.set(`${c}-${i}`, { x, y: 24 + i * 64, ...BOX }));
       const edges = [];
       for (let i = 0; i < COLUMN; i++) for (let k = 0; k < COLUMN; k++) edges.push({ key: `a${i}|b${k}`, src: `0-${i}`, tgt: `1-${k}` });
-      const t0 = performance.now();
+      const t0 = threadCpuMs();
       const r = routeOrthogonal(boxes, edges, (n, other) => (n < other ? 'R' : 'L'), 616, 24 + COLUMN * 64 + 24, 8);
-      const ms = performance.now() - t0;
+      const ms = threadCpuMs() - t0;
       console.log(`routeOrthogonal: ${edges.length} joins, ${r.paths.size} routed, ${r.skipped.length} left out, ${ms.toFixed(0)} ms`);
       expect(edges.length).toBeGreaterThan(MAX_ROUTED_EDGES);
       expect(r.paths.size).toBe(MAX_ROUTED_EDGES);
