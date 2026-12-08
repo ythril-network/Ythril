@@ -149,7 +149,7 @@ export const LIBRARY_EDIT_REFUSED_STATUS = 422;
  * it the moment the space was switched on. Each such space is judged as its own save would be, its map resolved under the library before and
  * after, so a relation the space already held through the entry is no change. `null` when no space is given one. Pure.
  */
-export function libraryRdfOffRefusal(spaces: readonly SpaceConfig[], before: LibraryState, after: LibraryState): { status: number; body: Record<string, unknown> } | null {
+function libraryRdfOffRefusal(spaces: readonly SpaceConfig[], before: LibraryState, after: LibraryState): { status: number; body: Record<string, unknown> } | null {
   for (const space of spaces) {
     const meta = space.meta;
     if (meta?.typeSchemas === undefined || meta.rdf?.enabled === true || !linksAnEntry(meta, [...before.library, ...after.library])) continue;
@@ -160,6 +160,11 @@ export function libraryRdfOffRefusal(spaces: readonly SpaceConfig[], before: Lib
     return { status: LIBRARY_EDIT_REFUSED_STATUS, body: { ...body, error: `in space ${peerText(space.id)}: ${body.error}`, space: space.id } };
   }
   return null;
+}
+
+/** The refusal of a library edit: the RDF terms it would clash or rename (`libraryRdfGuard`), else the schema it would leave a space with RDF off (`libraryRdfOffRefusal`). `null` when neither. Pure. */
+export function libraryEditRefusal(spaces: readonly SpaceConfig[], before: LibraryState, after: LibraryState, rebase: boolean) {
+  return libraryRdfGuard(spaces, before, after, rebase) ?? libraryRdfOffRefusal(spaces, before, after);
 }
 
 /**
