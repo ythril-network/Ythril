@@ -257,7 +257,7 @@ describe('Webhook event catalogue and network events (Q-147)', () => {
     });
     assert.equal(h.status, 201, `create sync hook: ${JSON.stringify(h.body)}`);
     hookSync = h.body.id;
-    const s = await post(INSTANCES.a, token, `/api/networks/${networkId}/sync`, {});
+    const s = await post(INSTANCES.a, token, `/api/networks/${networkId}/sync?wait=true`, {});
     assert.ok(s.status < 300, `trigger sync: ${s.status} ${JSON.stringify(s.body)}`);
     let delivery;
     await waitFor(async () => {
@@ -364,7 +364,8 @@ describe('A subscription limited to a network gets that network\'s events and no
     assert.deepEqual(read.body.networks, [watched], 'the read does not carry the networks');
     // The other network first: its cycle's event is queued before the watched one's, so it has had its turn when the watched one is seen.
     for (const n of [other, watched]) {
-      const s = await post(INSTANCES.a, token, `/api/networks/${n}/sync`, {});
+      // `wait=true`: the answer comes after the cycle ran, so its event is queued before the absence check below can look.
+      const s = await post(INSTANCES.a, token, `/api/networks/${n}/sync?wait=true`, {});
       assert.ok(s.status < 300, `trigger sync: ${s.status} ${JSON.stringify(s.body)}`);
     }
     let rows = [];
