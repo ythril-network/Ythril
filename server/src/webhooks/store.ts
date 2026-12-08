@@ -6,7 +6,7 @@
  */
 
 import { v4 as uuidv4 } from 'uuid';
-import type { Filter, UpdateFilter, Sort } from 'mongodb';
+import type { Document, Filter, UpdateFilter, Sort } from 'mongodb';
 import { col } from '../db/mongo.js';
 import { ensureExpiryIndex } from '../db/expiry-index.js';
 import { log, peerText } from '../util/log.js';
@@ -34,6 +34,8 @@ export async function initWebhookDeliveryIndexes(): Promise<void> {
   const dc = col<WebhookDelivery>(DELIVERIES_COLLECTION);
   await ensureExpiryIndex(DELIVERIES_COLLECTION, '_expireAt', 0, 'ttl_delivery_expireAt');
   await dc.createIndex({ webhookId: 1, timestamp: -1 });
+  // The latest attempt of each event of one subscription (`webhookDeliveryStats`) is a DISTINCT_SCAN on this: one key per event, however many attempts are retained.
+  await dc.createIndex({ webhookId: 1, event: 1, timestamp: -1 });
 }
 
 /**
@@ -287,7 +289,10 @@ export async function listDeliveries(webhookId: string, limit = 100): Promise<We
 /** The window the per-event delivery figures cover (Q-149): the Settings page's slot colours and tooltips. */
 export const DELIVERY_STATS_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-/** One event's attempts to one subscription in the window, and the latest of them. */
+/**
+ * One event's attempts to one subscription: how many in the window and how many of those failed, and the latest attempt retained, which is
+ * older than the window when the event has had none since (`sent` and `failed` are then 0).
+ */
 export interface WebhookEventStats {
   event: string;
   sent: number;
@@ -308,42 +313,56 @@ export interface WebhookStats {
 
 /**
  * The delivery figures of `webhookIds` (Q-149, design question 7): per subscription and event, the attempts of the last
- * {@link DELIVERY_STATS_WINDOW_MS}, how many failed, and the latest one, which decides whether the event reads failing now; per
- * subscription, its latest attempt still retained, older than the window too. Two aggregates on the `{ webhookId, timestamp }` index,
- * the first bounded by the window, the second taking one row per subscription. Every id asked for is answered, with no events when it
- * has none in the window.
+ * {@link DELIVERY_STATS_WINDOW_MS} and how many failed, and the latest attempt still retained, which decides whether the event reads failing
+ * now however old it is: a failing subscription is sent no real delivery, so its last failure leaves the window after a day, and a slot that
+ * read only the window turned green with it. Per subscription, its latest attempt still retained. Every id asked for is answered, with no
+ * events when it has none retained.
+ *
+ * The window bounds only the counts (one aggregate on the `{ webhookId, timestamp }` index, every attempt of the last day). The latest
+ * attempt of each event is one aggregate per subscription ({@link latestAttemptsPipeline}), a DISTINCT_SCAN on `{ webhookId, event, timestamp }`
+ * that reads one key per event whatever the 30 days of retention hold, so a busy subscription costs no more than a quiet one.
  */
 export async function webhookDeliveryStats(webhookIds: readonly string[], nowMs = Date.now()): Promise<WebhookStats[]> {
   if (webhookIds.length === 0) return [];
   const since = new Date(nowMs - DELIVERY_STATS_WINDOW_MS).toISOString();
   const dc = col<WebhookDelivery>(DELIVERIES_COLLECTION);
   const ids = [...webhookIds];
-  const perEvent = await dc.aggregate<{ _id: { webhookId: string; event: string } } & Omit<WebhookEventStats, 'event'>>([
+  const counts = await dc.aggregate<{ _id: { webhookId: string; event: string }; sent: number; failed: number }>([
     { $match: { webhookId: { $in: ids }, timestamp: { $gte: since } } },
-    { $sort: { webhookId: 1, timestamp: -1 } },
-    { $group: {
-      _id: { webhookId: '$webhookId', event: '$event' },
-      sent: { $sum: 1 },
-      failed: { $sum: { $cond: ['$success', 0, 1] } },
-      lastAt: { $first: '$timestamp' },
-      lastStatus: { $first: '$responseStatus' },
-      lastSuccess: { $first: '$success' },
-    } },
-    { $sort: { '_id.event': 1 } },
+    { $group: { _id: { webhookId: '$webhookId', event: '$event' }, sent: { $sum: 1 }, failed: { $sum: { $cond: ['$success', 0, 1] } } } },
   ]).toArray();
-  const latest = await dc.aggregate<{ _id: string; lastAt: string; lastStatus: number; lastSuccess: boolean }>([
-    { $match: { webhookId: { $in: ids } } },
-    { $sort: { webhookId: 1, timestamp: -1 } },
-    { $group: { _id: '$webhookId', lastAt: { $first: '$timestamp' }, lastStatus: { $first: '$responseStatus' }, lastSuccess: { $first: '$success' } } },
-  ]).toArray();
+  const countsOf = new Map(counts.map(c => [`${c._id.webhookId}\u0000${c._id.event}`, c]));
   const byId = new Map<string, WebhookStats>(ids.map(id => [id, { id, events: [] }]));
-  for (const l of latest) Object.assign(byId.get(l._id) ?? {}, { lastAt: l.lastAt, lastStatus: l.lastStatus, lastSuccess: l.lastSuccess });
-  for (const e of perEvent) {
-    byId.get(e._id.webhookId)?.events.push({
-      event: e._id.event, sent: e.sent, failed: e.failed, lastAt: e.lastAt, lastStatus: e.lastStatus, lastSuccess: e.lastSuccess,
-    });
+  // A few subscriptions at a time: each read is cheap, and the page asks for all of them at once.
+  for (let i = 0; i < ids.length; i += LATEST_READS_AT_ONCE) {
+    await Promise.all(ids.slice(i, i + LATEST_READS_AT_ONCE).map(async (webhookId) => {
+      const stats = byId.get(webhookId)!;
+      const latest = await dc.aggregate<{ _id: string; lastAt: string; lastStatus: number; lastSuccess: boolean }>(latestAttemptsPipeline(webhookId)).toArray();
+      for (const l of latest) {
+        const n = countsOf.get(`${webhookId}\u0000${l._id}`);
+        stats.events.push({ event: l._id, sent: n?.sent ?? 0, failed: n?.failed ?? 0, lastAt: l.lastAt, lastStatus: l.lastStatus, lastSuccess: l.lastSuccess });
+        if (stats.lastAt === undefined || l.lastAt > stats.lastAt) Object.assign(stats, { lastAt: l.lastAt, lastStatus: l.lastStatus, lastSuccess: l.lastSuccess });
+      }
+      stats.events.sort((a, b) => (a.event < b.event ? -1 : a.event > b.event ? 1 : 0));
+    }));
   }
-  return [...byId.values()];
+  return ids.map(id => byId.get(id)!);
+}
+
+/** Subscriptions whose latest attempts {@link webhookDeliveryStats} reads at once. */
+const LATEST_READS_AT_ONCE = 8;
+
+/**
+ * The latest retained attempt of each event of one subscription. Equality on `webhookId`, a sort that is the index's own order and a group on
+ * `event` alone is what lets the planner answer it with a DISTINCT_SCAN of `{ webhookId, event, timestamp }`: the same query over several
+ * subscriptions at once, or grouped on a compound `_id`, reads every retained attempt (probed on MongoDB 8.3).
+ */
+export function latestAttemptsPipeline(webhookId: string): Document[] {
+  return [
+    { $match: { webhookId } },
+    { $sort: { event: 1, timestamp: -1 } },
+    { $group: { _id: '$event', lastAt: { $first: '$timestamp' }, lastStatus: { $first: '$responseStatus' }, lastSuccess: { $first: '$success' } } },
+  ];
 }
 
 // ── Status tracking ─────────────────────────────────────────────────────────

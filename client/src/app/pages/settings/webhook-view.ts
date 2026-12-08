@@ -5,8 +5,9 @@
  * - **Empty means all.** A subscription stored with no events receives every event, and with no spaces or networks every space and
  *   network. The editor reads `[]` back as every event ticked and both pickers at "all", and sends `[]` when every catalogue event is
  *   ticked; it never sends an empty event list for "none", which the server would read as all (`eventsToSend` answers null for it).
- * - **A slot's colour** is `off` when the subscription does not take the event, `failed` when the latest attempt of it in the last day
- *   failed, `good` otherwise. The row's own status stays the subscription's.
+ * - **A slot's colour** is `off` when the subscription does not take the event, `failed` when the latest attempt of it that is still
+ *   retained failed (however old: a failing subscription is sent nothing, so its last failure leaves the last day and must not turn the
+ *   slot green with it; the last day only bounds the counts), `good` otherwise. The row's own status stays the subscription's.
  * - **Dates sort by instant** through the shared reader (`toEpochMs`), never by their text; a row with no date sorts last both ways.
  */
 import { toEpochMs } from '../../core/date-format';

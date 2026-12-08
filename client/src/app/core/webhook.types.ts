@@ -39,7 +39,7 @@ export interface WebhookCatalogue {
   events: WebhookCatalogueEvent[];
 }
 
-/** One event's attempts to one subscription in the last day, and the latest of them. */
+/** One event's attempts to one subscription in the last day (`sent`, `failed`), and its latest attempt still retained, which may be older. */
 export interface WebhookEventStats {
   event: string;
   sent: number;
@@ -49,7 +49,7 @@ export interface WebhookEventStats {
   lastSuccess: boolean;
 }
 
-/** One subscription's figures: its events of the last day, and its latest attempt still retained (absent when it has none). */
+/** One subscription's figures: every event it has an attempt of still retained, and its latest attempt (absent when it has none). */
 export interface WebhookStats {
   id: string;
   lastAt?: string;
