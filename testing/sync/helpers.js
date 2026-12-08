@@ -495,9 +495,16 @@ export async function waitForIndexed(baseUrl, token, spaceId, ids, types, timeou
   return Date.now() - started;
 }
 
-/** Trigger a sync run on an instance for a given networkId. Throws on any non-200. */
-export async function triggerSync(baseUrl, token, networkId) {
-  const r = await post(baseUrl, token, `/api/networks/${networkId}/sync`, {});
+/**
+ * Trigger a sync run on an instance for a given networkId. Throws on any non-200.
+ *
+ * Without `wait` the door answers `triggered` and returns BEFORE the cycle runs, which is what a poll that re-triggers each round wants. A
+ * case that reads what the cycle did (an event it raised, a record it moved) once this returns passes `{ wait: true }`: the answer is then
+ * the cycle's own, and a cycle that ended in error or ran past its bound throws here with its body.
+ * `an-integration-test-that-triggers-a-sync-waits-for-the-cycle.test.js` refuses a call under `testing/integration/` that names no `wait: true`.
+ */
+export async function triggerSync(baseUrl, token, networkId, { wait = false } = {}) {
+  const r = await post(baseUrl, token, `/api/networks/${networkId}/sync${wait ? '?wait=true' : ''}`, {});
   if (r.status !== 200) throw new Error(`triggerSync failed: ${r.status} ${JSON.stringify(r.body)}`);
 }
 

@@ -448,7 +448,7 @@ describe('Sync history', () => {
   });
 
   it('records history after sync trigger', async () => {
-    await triggerSync(INSTANCES.a, tokenA, networkId);
+    await triggerSync(INSTANCES.a, tokenA, networkId, { wait: true });
 
     // Poll until history has at least one entry (sync is async)
     await waitFor(async () => {
@@ -478,7 +478,7 @@ describe('Sync history', () => {
 
   it('respects limit parameter', async () => {
     // Trigger a second sync
-    await triggerSync(INSTANCES.a, tokenA, networkId);
+    await triggerSync(INSTANCES.a, tokenA, networkId, { wait: true });
     await waitFor(async () => {
       const r = await get(INSTANCES.a, tokenA, `/api/networks/${networkId}/sync-history`);
       return r.status === 200 && r.body.history?.length >= 2;

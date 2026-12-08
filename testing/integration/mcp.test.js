@@ -183,7 +183,7 @@ describe('MCP tools', () => {
     after(() => session?.close());
 
     it('returns "No networks configured" when no networks exist (or a sync summary if they do)', async () => {
-      const result = await session.callTool('network_sync', {});
+      const result = await session.callTool('network_sync', { wait: true });
       const text = result?.content?.[0]?.text ?? '';
       // Either no networks, or a valid sync summary line
       const valid =
@@ -262,7 +262,7 @@ describe('MCP tools', () => {
     });
 
     it('sync_now all-networks runs without throwing (may report errors for unreachable peers)', async () => {
-      const result = await session.callTool('network_sync', {});
+      const result = await session.callTool('network_sync', { wait: true });
       const text = result?.content?.[0]?.text ?? '';
       assert.ok(text.length > 0, 'Expected non-empty response text');
     });
