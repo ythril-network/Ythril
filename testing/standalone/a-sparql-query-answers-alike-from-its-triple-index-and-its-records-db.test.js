@@ -17,6 +17,13 @@
  *
  * 1. a positioned write held open (its band not yet released);
  * 2. two overlapping writes to one record;
+ *
+ * Cases 1 and 2 hold the owner's rule for a write committed and not yet acknowledged (Q-961, S13h2): every acknowledged write is in every
+ * answer; a write committed but not yet acknowledged may be missing from an index answer although the records show it, and is seen whole
+ * or not at all. While such a write is held, the index answer equals the records' answer with the write or the records' answer taken
+ * before it, never a part (the follower applies part of the write while it is held, so the index may hold part); once the write returns,
+ * the index answer equals the records' and holds it. (Until S13h2 these two cases asked the index for the records' answer while the write
+ * was held, the rule before the owner's decision.)
  * 3. a schema change, and its revert;
  * 4. a delete a 5.6 build makes, through the driver's own client (no position, no journal row, no tombstone), found by the re-upgrade
  *    detector, which holds the member's index to its records until a rebuild;
@@ -201,6 +208,31 @@ function readAll(paths, space, path, why) {
   assert.deepEqual(mine.filter(p => p.path !== path), [], `${why}: ${space} was read from its ${path}`);
 }
 
+/** The answer of each of `names` from the records alone, now: name to sorted texts. */
+async function recordsAnswers(names) {
+  const all = queries(A, B);
+  const out = {};
+  for (const name of names) out[name] = (await answer(all[name], [A, B], false)).texts;
+  return out;
+}
+
+/**
+ * The rule for a write committed and not yet acknowledged (Q-961, the owner's decision): an index answer may leave it out although the
+ * records show it, and holds it whole or not at all. So each query of `names` answers, from the index, what the records answer now (the
+ * write whole, in them) or what they answered before it (`without`, from {@link recordsAnswers}), never a part of it. The records must show
+ * the write (their answer differs from `without`), or the case compares nothing.
+ */
+async function wholeOrNot(why, names, without) {
+  const all = queries(A, B);
+  for (const name of names) {
+    const fromRecords = (await answer(all[name], [A, B], false)).texts;
+    const fromIndex = (await answer(all[name], [A, B], true)).texts;
+    assert.notDeepEqual(fromRecords, without[name], `${why}: the records show the write in ${name}`);
+    const whole = JSON.stringify(fromIndex) === JSON.stringify(fromRecords) || JSON.stringify(fromIndex) === JSON.stringify(without[name]);
+    assert.ok(whole, `${why}: ${name} answers from the index the records' answer with the write or without it, not a part: index ${JSON.stringify(fromIndex.slice(0, 6))}, with ${JSON.stringify(fromRecords.slice(0, 6))}, without ${JSON.stringify(without[name].slice(0, 6))}`);
+  }
+}
+
 describe('a SPARQL query answers alike from its triple index and its records', { skip }, () => {
   before(async () => {
     d = await openSparqlDoors({ suite: 'b273-tixe', spaces: [{ id: A, meta: rdfMeta(A, { typeSchemas: SCHEMA }) }, { id: B, meta: rdfMeta(B, { typeSchemas: SCHEMA }) }] });
@@ -224,45 +256,74 @@ describe('a SPARQL query answers alike from its triple index and its records', {
     }
   });
 
-  it('a positioned write held open answers alike', async () => {
+  it('a positioned write held open is in an index answer whole or not at all, and in every answer once it returns', async () => {
     const stream = await import('../../server/dist/sync/record-position-stream.js');
+    const { followTripleIndexNow } = await import('../../server/dist/rdf/triple-index/follow.js');
+    const names = ['fixed 1 type match', 'fixed 2 property filter', 'every statement'];
+    const without = await recordsAnswers(names);
+    const entities = d.col(d.spaceCollection(A, 'entities'));
     let release;
     const gate = new Promise(r => { release = r; });
     let inside;
     const landed = new Promise(r => { inside = r; });
-    const held = stream.withLandingStamp(A, [stream.localRow(1)], async ([patch]) => {
-      await d.col(d.spaceCollection(A, 'entities')).insertOne({ ...entityDoc(A, 'held1', 'Held One', 'Person', { age: 51 }), ...patch });
+    // One write of two records. The follower applies the first while the write is held, so the index holds part of it.
+    const held = stream.withLandingStamp(A, [stream.localRow(1), stream.localRow(1)], async ([first, second]) => {
+      await entities.insertOne({ ...entityDoc(A, 'held1', 'Held One', 'Person', { age: 51 }), ...first });
+      await followTripleIndexNow(A);
+      await entities.insertOne({ ...entityDoc(A, 'held2', 'Held Two', 'Person', { age: 52 }), ...second });
       inside();
       await gate;
     }, 'test.held');
     await landed;
-    try { await alike('a write held open', ['fixed 1 type match', 'fixed 2 property filter', 'every statement']); } finally { release(); await held; }
+    try { await wholeOrNot('a write held open', names, without); } finally { release(); await held; }
     await followUntilReady(d, A);
-    readAll(await alike('after the held write', ['fixed 1 type match', 'fixed 2 property filter']), A, 'index', 'after the held write');
+    const after = await alike('after the held write', ['fixed 1 type match', 'fixed 2 property filter']);
+    readAll(after, A, 'index', 'after the held write');
+    const typed = (await answer(queries(A, B)['fixed 1 type match'], [A, B], true)).texts;
+    for (const name of ['Held One', 'Held Two']) assert.ok(typed.some(t => t.includes(`"${name}"`)), `the index answer holds ${name} once the write returned`);
   });
 
-  it('two overlapping writes to one record answer alike', async () => {
-    const admin = await d.mint('tixe-admin', {}, { admin: true });
-    const made = await d.rest(admin.key, 'POST', `/api/brain/spaces/${A}/entities`, { name: 'Overlap', type: 'Person', properties: { age: 20, nick: 'o0' } });
-    assert.equal(made.status, 201, made.text);
-    const id = made.body._id ?? made.body.id;
-    const writes = [1, 2, 3, 4].map(n => d.rest(admin.key, 'PATCH', `/api/brain/spaces/${A}/entities/${id}`, { properties: { age: 20 + n, nick: `o${n}` } }));
-    // While the writes run the answer moves, so a comparison holds only between two records reads that agree (a sandwich: records, index,
-    // records); a pass where the records moved under it compares nothing.
-    const all = queries(A, B);
-    let compared = 0;
-    for (let i = 0; i < 6; i++) {
-      const before_ = await answer(all['fixed 8 OPTIONAL'], [A, B], false);
-      const fromIndex = await answer(all['fixed 8 OPTIONAL'], [A, B], true);
-      const after_ = await answer(all['fixed 8 OPTIONAL'], [A, B], false);
-      if (JSON.stringify(before_.texts) !== JSON.stringify(after_.texts)) continue;
-      assert.deepEqual(fromIndex.texts, before_.texts, 'two writes to one record in flight: the index answers what the records answer on both sides of it');
-      compared++;
-    }
-    assert.ok(compared > 0, 'at least one pass compared while the records stood still');
-    for (const w of await Promise.all(writes)) assert.ok(w.status === 200 || w.status === 409, w.text);
+  it('two overlapping writes to one record are in an index answer whole or not at all, and in every answer once they return', async () => {
+    const stream = await import('../../server/dist/sync/record-position-stream.js');
+    const { followTripleIndexNow } = await import('../../server/dist/rdf/triple-index/follow.js');
+    const entities = d.col(d.spaceCollection(A, 'entities'));
+    await landAll(d, A, [['entities', entityDoc(A, 'overlap', 'Overlap', 'Person', { age: 20, nick: 'o0' })]]);
+    await followUntilReady(d, A);
+    const names = ['fixed 8 OPTIONAL', 'every statement'];
+    const without = await recordsAnswers(names);
+    let release;
+    const gate = new Promise(r => { release = r; });
+    let firstUpdated;
+    const updatedFirst = new Promise(r => { firstUpdated = r; });
+    let firstIn;
+    const secondIn = new Promise(r => { firstIn = r; });
+    let secondLanded;
+    const landedSecond = new Promise(r => { secondLanded = r; });
+    // Two writes of two records each, both to the record `overlap`. The first's update of it is applied by the follower while the first is
+    // held; the second then updates it again. Each write's other record is its own companion.
+    const first = stream.withLandingStamp(A, [stream.localRow(1), stream.localRow(1)], async ([update, companion]) => {
+      await entities.updateOne({ _id: 'overlap' }, { $set: { 'properties.age': 21, 'properties.nick': 'o1', ...update } });
+      await followTripleIndexNow(A);
+      firstUpdated();
+      await landedSecond;
+      await entities.insertOne({ ...entityDoc(A, 'overlap-c1', 'Companion One', 'Person', { age: 1 }), ...companion });
+      firstIn();
+      await gate;
+    }, 'test.overlap1');
+    await updatedFirst;
+    const second = stream.withLandingStamp(A, [stream.localRow(1), stream.localRow(1)], async ([update, companion]) => {
+      await entities.updateOne({ _id: 'overlap' }, { $set: { 'properties.age': 22, 'properties.nick': 'o2', ...update } });
+      await entities.insertOne({ ...entityDoc(A, 'overlap-c2', 'Companion Two', 'Person', { age: 2 }), ...companion });
+      secondLanded();
+      await gate;
+    }, 'test.overlap2');
+    await Promise.all([secondIn, landedSecond]);
+    try { await wholeOrNot('two overlapping writes', names, without); } finally { release(); await Promise.all([first, second]); }
     await followUntilReady(d, A);
     readAll(await alike('after the overlapping writes', ['fixed 8 OPTIONAL', 'fixed 2 property filter', 'every statement']), A, 'index', 'after the overlapping writes');
+    const optional = (await answer(queries(A, B)['fixed 8 OPTIONAL'], [A, B], true)).texts;
+    assert.ok(optional.some(t => t.includes('"Overlap"') && t.includes('"o2"')), 'the index answer holds the last of the overlapping writes once they returned');
+    assert.ok(optional.some(t => t.includes('"Companion One"')) && optional.some(t => t.includes('"Companion Two"')), 'and both companions');
   });
 
   it('a schema change and its revert answer alike', async () => {

@@ -32,6 +32,12 @@
  * is at or below `appliedPos`) or seen (above it, or its journal row is there). The state row's write counter (`writes`, `store.ts`) is
  * not part of the barrier: it says when the index changed, never when the records did; it keys the planner's counts ({@link IndexRead.estimate}).
  *
+ * ## One command per space in flight (Q-961 S13h2)
+ *
+ * Queries of one space share their barrier commands ({@link sharedBarrier}): at most one is running, and one more waits for it; a query
+ * takes only a command that started after it arrived ({@link mayJoin}), so the answer holds every write acknowledged before the query
+ * started. Under 16 readers this is two commands while one is slow, where every reader sent its own (S13g: 40 822 `sparql_busy`).
+ *
  * ## What it prevents
  *
  * - **An answer the records would not give.** A statement is read only where the verdict holds; a term is turned back into the RDF/JS
@@ -194,10 +200,98 @@ async function barrierRead(spaceId: string, deadline: number): Promise<BarrierRe
   return { state, above, rows: judged, journal: (row['journal'] as unknown[] | undefined ?? []).length > 0 };
 }
 
+/**
+ * What one barrier command answered: its read, whether the ledger passed the rows above `appliedPos` (`judgedAbove`), and, once a query
+ * that needs it asked, the lag (counted once for every query that shares the command).
+ */
+interface BarrierAnswer { read: BarrierRead | null; passed: boolean; lag?: Promise<number> }
+
+/**
+ * One barrier command of a space. `startedAt` is its tick on {@link barrierClock} (`null`: it has not started, it waits for the command
+ * before it to end), `answer` what it read.
+ */
+interface BarrierCommand { startedAt: number | null; answer: Promise<BarrierAnswer> }
+
+/** The barrier commands of a space: the one running, and the one that starts when it ends. */
+interface SpaceBarrier { running: BarrierCommand | null; next: BarrierCommand | null; waiting: number }
+
+/** Raised at every query's arrival and every command's start, so "started after the query" is a comparison of two ticks. */
+let barrierClock = 0;
+const barriers = new Map<string, SpaceBarrier>();
+
+/**
+ * Whether a query that arrived at tick `arrived` may take the answer of `command` (S13h2, design s13h section 1, option C): only a command
+ * that has not started yet, or one that started after the query arrived. A command that started before reads the store as it stood then,
+ * which may lack a write acknowledged after it started and before the query did. This is the one place the question is decided; a caller
+ * never says it may join.
+ */
+const mayJoin = (command: BarrierCommand, arrived: number): boolean => command.startedAt === null || command.startedAt > arrived;
+
+/** Start `command` of `spaceId` now: it is the running one, and ends the space's turn when it settles. */
+function startBarrier(spaceId: string, space: SpaceBarrier, command: BarrierCommand, deadline: number): Promise<BarrierAnswer> {
+  command.startedAt = ++barrierClock;
+  space.running = command;
+  if (space.next === command) space.next = null;
+  // S13h1: the ledger of this process's writes in flight is read after the command returns, inside `judgedAbove` (`in-flight.ts`).
+  const answer = judgedAbove(spaceId, () => barrierRead(spaceId, deadline), r => r?.rows ?? null).then(({ read, passed }) => ({ read, passed }));
+  const ended = (): void => {
+    if (space.running === command) space.running = null;
+    if (space.running === null && space.next === null && space.waiting === 0 && barriers.get(spaceId) === space) barriers.delete(spaceId);
+  };
+  answer.then(ended, ended);
+  return answer;
+}
+
+/**
+ * The barrier answer for a query of `spaceId` that arrives now, with at most one command per space in flight (S13h2). A query that finds no
+ * command running starts one; one that finds one running waits for the next, which every query that arrives meanwhile shares and which
+ * starts when the running one ends (the follower's "run after the running one", `follow.ts`). So N readers send at most two commands
+ * while one is slow, and every command a query takes started after the query did ({@link mayJoin}). A command's own deadline is its
+ * starter's; a command another query started that fails is tried again (the query's own command, or the next one), so a failure is
+ * the query's own, never another's deadline.
+ */
+async function sharedBarrier(spaceId: string, deadline: number): Promise<BarrierAnswer> {
+  const arrived = ++barrierClock;
+  let space = barriers.get(spaceId);
+  if (space === undefined) { space = { running: null, next: null, waiting: 0 }; barriers.set(spaceId, space); }
+  space.waiting++;
+  try {
+    for (;;) {
+      const there = space;
+      const candidate = [there.next, there.running].find((c): c is BarrierCommand => c !== null && mayJoin(c, arrived));
+      if (candidate !== undefined) {
+        try { return await candidate.answer; } catch { continue; }
+      }
+      const command: BarrierCommand = { startedAt: null, answer: Promise.resolve({ read: null, passed: false }) };
+      if (there.running === null) {
+        command.answer = startBarrier(spaceId, there, command, deadline);
+        return await command.answer;
+      }
+      // The next command starts when the running one has ended, whether it answered or failed.
+      command.answer = there.running.answer.then(() => undefined, () => undefined).then(() => startBarrier(spaceId, there, command, deadline));
+      there.next = command;
+      return await command.answer;
+    }
+  } finally {
+    space.waiting--;
+    if (space.running === null && space.next === null && space.waiting === 0 && barriers.get(spaceId) === space) barriers.delete(spaceId);
+  }
+}
+
+/** The lag behind `answer`'s state, counted once for every query that shares the command; counted again by the next query when it failed. */
+function lagBehind(answer: BarrierAnswer, spaceId: string, appliedPos: number, deadline: number): Promise<number> {
+  if (answer.lag === undefined) {
+    const counted = lagOf(spaceId, appliedPos, deadline);
+    answer.lag = counted;
+    counted.catch(() => { if (answer.lag === counted) answer.lag = undefined; });
+  }
+  return answer.lag;
+}
+
 /** The verdict without catching up: index, or the reason not, with the lag when only the barrier failed. */
 async function verdictNow(spaceId: string, meta: SpaceMeta, deadline: number): Promise<{ verdict: IndexVerdict; lag: number }> {
-  // S13h1: the ledger of this process's writes in flight is read after the command returns, inside `judgedAbove` (`in-flight.ts`).
-  const { read, passed } = await judgedAbove(spaceId, () => barrierRead(spaceId, deadline), r => r?.rows ?? null);
+  const answer = await sharedBarrier(spaceId, deadline);
+  const { read, passed } = answer;
   if (read === null) return { verdict: { read: 'records', why: 'absent' }, lag: Infinity };
   const { state } = read;
   // G1: the follower reads by position, so it never reads a record without a `pos`; only a rebuild reads every row. An index no rebuild wrote
@@ -207,7 +301,7 @@ async function verdictNow(spaceId: string, meta: SpaceMeta, deadline: number): P
   if (state.formKey !== formKeyOf(meta)) return { verdict: { read: 'records', why: 'other-form' }, lag: Infinity };
   // Behind: the exact lag (bounded) decides whether the query waits for the follower. Read only for a member that is not ready.
   // Rows above that the ledger passes are writes this process has not answered yet, or applied at a counter at most W: no lag.
-  const lag = read.above && !passed ? await lagOf(spaceId, state.appliedPos, deadline) : 0;
+  const lag = read.above && !passed ? await lagBehind(answer, spaceId, state.appliedPos, deadline) : 0;
   if (lag > 0) return { verdict: { read: 'records', why: 'lagging' }, lag };
   if (read.journal) return { verdict: { read: 'records', why: 'journal' }, lag: 1 };
   if (state.status !== 'ready') return { verdict: { read: 'records', why: 'catching-up' }, lag: 1 };
