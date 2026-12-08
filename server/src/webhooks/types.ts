@@ -75,8 +75,8 @@ export interface WebhookDelivery {
 
 /**
  * The body every delivery carries. `group`, `displayName`, `description` and `kind` are the catalogue's row for `event`. A record event
- * carries `spaceId` and `spaceName`; a network event carries `network` and no `spaceId`; an event about a space as a network carries it
- * may carry both. A receiver reads `group` before it reads `spaceId`.
+ * carries `spaceId` and `spaceName`; a network event carries `network` and no `spaceId`; an event about a space that a network carries
+ * (a change note, a file conflict) may carry both. A receiver reads `group` before it reads `spaceId`.
  */
 export interface WebhookEventPayload {
   event: WebhookEventType;
