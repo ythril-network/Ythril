@@ -13,8 +13,10 @@
  *     this file gives each capability section of that map (`Brain — facts`) the user-guide sections that document it, each as a page and its whole
  *     heading line (`docs/userguide/02-brain.md`, `### Facts`). A section runs from that heading to the next heading of the same or a higher level,
  *     subsections included, a `#` line inside a fenced block not counted (`markdownSectionWithSubsections`). A row whose heading is the page's
- *     level-1 heading keeps the whole page, on purpose and in view. A capability section without a row, a row naming a file that is no user-guide
- *     page, a heading the page does not have, or one it has more than once, is a finding, so the map cannot drift from the guide unseen.
+ *     level-1 heading keeps the whole page, which only a page about one capability earns; the verdict counts such rows. An empty list says the
+ *     guide has no operator section for the capability, so every parameter of it the client sends is reported. A capability section without a
+ *     row, a row no capability names, a row naming a file that is no user-guide page, a heading the page does not have, or one it has more
+ *     than once, is a finding, so the map cannot drift from the guide unseen.
  *   - In the section: the parameter stands there as a word of its own (case counted), or in words: `votingDeadlineHours` is named by
  *     "voting deadline hours" or "voting deadline", since the guide says what a control is called, not what the wire calls it.
  *   - Exceptions live only in `check-i-docs-userguide-half-present.allow.json` beside this file: `{ key, reason, reviewBy }`, where `key` is the
@@ -32,7 +34,7 @@ import { holds, violated, CannotAnswer, answer, isMain } from './_verdict.mjs';
 import { CAPABILITIES } from '../../testing/standalone/_capability-map.mjs';
 import { readTrackedSources } from '../../testing/standalone/_sources.mjs';
 import { stripComments } from '../../testing/standalone/_strip-comments.mjs';
-import { markdownSectionWithSubsections } from '../../testing/standalone/_structural-window.mjs';
+import { markdownSectionWithSubsections, markdownHeadings } from '../../testing/standalone/_structural-window.mjs';
 import { readFileSync } from 'node:fs';
 import { userguideParts, printsName, restSurface, toolSurface, allowProblem, readAllowFile, exceptionTail } from './_docs-surface.mjs';
 
@@ -80,7 +82,7 @@ export function sectionText(parts, rows) {
     if (!page) { missing.push(`${file} is not a user-guide page`); continue; }
     const m = /^(#{1,6}) (\S.*)$/.exec(heading);
     if (!m) { missing.push(`"${heading}" (${file}) is not a markdown heading line`); continue; }
-    const times = page.text.split('\n').filter(l => l.replace(/\r$/, '') === heading).length;
+    const times = markdownHeadings(page.text).filter(h => h.line === heading).length;
     if (times > 1) { missing.push(`"${heading}" stands ${times} times in ${file}`); continue; }
     const text = markdownSectionWithSubsections(page.text, m[2], m[1].length);
     if (text === null) { missing.push(`${file} has no heading "${heading}"`); continue; }
@@ -109,16 +111,27 @@ export function decide({ rest, tools, parts, client, allow, today, sections, cap
   const usedKeys = new Set();
   const apiOnly = new Set();
   let compared = 0, unread = 0;
+  // The map is checked whole before any route is read, so a capability whose route cannot be read still has its row checked,
+  // and a row no capability uses (a misspelt section) is named. An empty row list says the guide has no operator section
+  // for that capability: any parameter of it the client sends is then reported as never named.
+  const textOf = new Map();
+  const used = new Set(capabilities.map(([section]) => section));
+  for (const section of used) {
+    const rows = sections[section];
+    if (!Array.isArray(rows)) { mapFaults.add(`the section map has no row for ${section}`); continue; }
+    const { text, missing } = sectionText(parts, rows);
+    for (const why of missing) mapFaults.add(`the section map's row for ${section}: ${why}`);
+    if (!missing.length) textOf.set(section, text);
+  }
+  for (const section of Object.keys(sections)) if (!used.has(section)) mapFaults.add(`the section map has a row for ${section}, which no capability names`);
+  const wholePages = Object.values(sections).flat().filter(row => /^# /.test(row.heading)).length;
   for (const [section, tool, routeSpec] of capabilities) {
     const t = byTool.get(tool);
     const r = routes.get(routeSpec);
     if (!t) { findings.push(`the capability map names the tool ${tool}, which the server does not register`); continue; }
     if (!r) { unread++; continue; }
-    const rows = sections[section];
-    if (!rows?.length) { mapFaults.add(`the section map has no row for ${section}`); continue; }
-    const { text, missing } = sectionText(parts, rows);
-    for (const why of missing) mapFaults.add(`the section map's row for ${section}: ${why}`);
-    if (missing.length) continue;
+    const text = textOf.get(section);
+    if (text === undefined) continue;
     const accepted = new Set([...(r.keys ?? []), ...(r.queryKeys ?? [])]);
     const both = t.keys.filter(k => accepted.has(k) && !TRANSPORT.has(k));
     for (const k of both) {
@@ -133,7 +146,7 @@ export function decide({ rest, tools, parts, client, allow, today, sections, cap
   }
   findings.push(...mapFaults);
   if (absent.size) findings.push(`${absent.size} parameter(s) both doors take and the client sends that the user-guide section documenting their capability never names: ${[...absent].map(([k, who]) => `${k} (${[...who][0]}${who.size > 1 ? ` +${who.size - 1}` : ''})`).join(', ')}`);
-  const tail = `${compared} parameter(s) the client sends, over ${capabilities.length} capabilit(ies); ${apiOnly.size} parameter name(s) the client never sends and ${unread} capabilit(ies) whose route cannot be read are not decided here; ${exceptionTail(usedKeys.size, allow.length)}`;
+  const tail = `${compared} parameter(s) the client sends, over ${capabilities.length} capabilit(ies); ${apiOnly.size} parameter name(s) the client never sends and ${unread} capabilit(ies) whose route cannot be read are not decided here; ${wholePages} map row(s) read a whole page; ${exceptionTail(usedKeys.size, allow.length)}`;
   return findings.length
     ? violated(`${findings.join('; ')} (${tail})`)
     : holds(`every parameter both doors take is named in the user-guide section documenting its capability (${tail})`);
