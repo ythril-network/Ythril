@@ -13,7 +13,7 @@
  * the neighbourhood out in front of the rest; reduced motion lands both at once. A pick also opens the record panel (Q-1077) beside the stage,
  * its header from the cloud. The pick is the state of one pure reducer (`selectionStep`, Q-1079): a click or Enter on a dot, an entry of the
  * panel's Relations tab (Q-1078) and the focus record are its pick events, and its five clears are a click on empty space, a click on the picked
- * dot, Escape from anywhere in the tab but a text field, the panel's close and Whole cloud. `dispatch` is the one place its state is written.
+ * dot, Escape from anywhere in the tab or on the page body but a text field, the panel's close and Whole cloud. `dispatch` is the one place its state is written.
  *
  * What it prevents:
  * - A blank canvas. A slow read says it is waiting and why (`GraphLoadWatch`), gives up after `WAIT_GIVE_UP_MS` with Retry, and the wait goes on
@@ -79,7 +79,7 @@ const DEPTHS: readonly number[] = Array.from({ length: MAX_DEPTH - MIN_DEPTH + 1
 
 const cloudUrl = (space: string): string => `/api/brain/spaces/${encodeURIComponent(space)}/graph-cloud`;
 
-interface Press { x: number; y: number; lastX: number; lastY: number; pans: boolean; }
+interface Press { x: number; y: number; lastX: number; lastY: number; pans: boolean; primary: boolean; far: number; }
 interface Pulling { from: number; to: number; start: number; }
 
 @Component({
@@ -368,6 +368,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   private lostContext(): void {
     this.renderer?.destroy();
     this.renderer = null;
+    // the pick and its panel went with the picture: Escape and the panel's close would focus a hidden canvas
+    this.dispatch({ kind: 'reload' });
     this.contextLost.set(true);
     this.drawn.set(false);
   }
@@ -411,7 +413,11 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   private onEscape(e: KeyboardEvent): void {
     // a control inside the tab that took Escape for itself (a dialog's close) has said so; its Escape is not the pick's
     if (e.key !== 'Escape' || e.defaultPrevented) return;
-    if (!this.dispatch({ kind: 'escape', target: e.target instanceof Element ? e.target : null })) return;
+    // the key is the tab's when it went to something inside it, or to the page body (where the focus falls after a click on plain text) while the tab is shown
+    const target = e.target instanceof Element ? e.target : null, host = this.host.nativeElement;
+    const shown = host.isConnected && !host.closest('[hidden]');
+    if (!shown || !(target === document.body || (target && host.contains(target)))) return;
+    if (!this.dispatch({ kind: 'escape', target })) return;
     e.preventDefault();
     this.canvas().nativeElement.focus();
   }
@@ -557,7 +563,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     for (const span of this.labelSpans) this.dom.setStyle(span, 'display', 'none');
   }
 
-  /** The pointer, wheel and keyboard on the canvas, Escape on the whole tab, and the stage's size; added outside NgZone. */
+  /** The pointer, wheel and keyboard on the canvas, Escape on the document, and the stage's size; added outside NgZone. */
   private listen(): void {
     const canvas = this.canvas().nativeElement;
     const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, options?: AddEventListenerOptions): void => {
@@ -572,10 +578,10 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     on('pointerleave', () => this.setHover(-1));
     on('wheel', (e) => { e.preventDefault(); this.flight = null; this.moved = true; this.camera = zoom(this.camera, Math.exp(e.deltaY * ZOOM_PER_WHEEL)); this.dirty = true; }, { passive: false });
     on('keydown', (e) => this.onKey(e));
-    // Escape is heard on the whole tab, so it clears the pick with the focus in the record panel as on the canvas
-    const host = this.host.nativeElement, escape = (e: KeyboardEvent): void => this.onEscape(e);
-    host.addEventListener('keydown', escape);
-    this.unlisten.push(() => host.removeEventListener('keydown', escape));
+    // Escape is heard on the document, so it clears the pick with the focus in the record panel, on the canvas, or fallen to the page body
+    const escape = (e: KeyboardEvent): void => this.onEscape(e);
+    document.addEventListener('keydown', escape);
+    this.unlisten.push(() => document.removeEventListener('keydown', escape));
     if (typeof ResizeObserver === 'function') {
       this.resizeWatch = new ResizeObserver(() => this.resize());
       this.resizeWatch.observe(this.stage().nativeElement);
@@ -615,7 +621,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   private onDown(e: PointerEvent): void {
     const [x, y] = this.local(e);
     const id = this.pointerOf(e);
-    this.presses.set(id, { x, y, lastX: x, lastY: y, pans: e.button === PAN_BUTTON || e.shiftKey });
+    this.presses.set(id, { x, y, lastX: x, lastY: y, pans: e.button === PAN_BUTTON || e.shiftKey, primary: e.button === PRIMARY_BUTTON, far: 0 });
     if (this.presses.size === PINCH_POINTERS) { this.pinched = true; this.pinch = this.spread(); }
     this.canvas().nativeElement.setPointerCapture?.(id);
   }
@@ -638,7 +644,9 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
       this.dirty = true;
       return;
     }
-    if (Math.hypot(x - p.x, y - p.y) < CLICK_SLOP_PX) return;
+    // how far the pointer went from the press, at the farthest: a drag that comes back near its start is still a drag
+    p.far = Math.max(p.far, Math.hypot(x - p.x, y - p.y));
+    if (p.far < CLICK_SLOP_PX) return;
     this.flight = null;
     this.moved = true;
     this.camera = p.pans ? pan(this.camera, dx, dy, this.size()[1]) : orbit(this.camera, -dx * ORBIT_PER_PX, -dy * ORBIT_PER_PX);
@@ -649,11 +657,12 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     const p = this.presses.get(this.pointerOf(e));
     const pinching = this.pinched;
     this.lift(e);
-    // the lifting of a pinch, and a press of any button but the primary one, is no click: it neither picks nor clears a pick
-    if (!p || pinching || e.button !== PRIMARY_BUTTON) return;
+    // the lifting of a pinch, and a press of any button but the primary one, is no click: it neither picks nor clears a pick; a chorded press
+    // (right down, left down, both up) ends with a primary pointerup on a press that began with the right button, and is no click either
+    if (!p || pinching || !p.primary || e.button !== PRIMARY_BUTTON) return;
     if (!this.renderer) return;
     const [x, y] = this.local(e);
-    const travel = Math.hypot(x - p.x, y - p.y);
+    const travel = Math.max(p.far, Math.hypot(x - p.x, y - p.y));
     // the reducer tells a click from a drag and a pick from a clear; a drag does not ask which dot it ended on
     const hit = travel < CLICK_SLOP_PX ? this.renderer.pick(this.camera, x, y) : NO_PICK;
     this.dispatch({ kind: 'click', hit, travel });

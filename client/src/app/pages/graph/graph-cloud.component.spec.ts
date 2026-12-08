@@ -36,7 +36,7 @@ import { WAIT_EXPLAIN_MS } from './graph-load-watch';
 import { GraphCloudComponent } from './graph-cloud.component';
 import { By } from '@angular/platform-browser';
 import { PULL_MEMBER_CAP } from '../../core/graph-cloud/neighbourhood';
-import { NO_PICK, type Selection } from '../../core/graph-cloud/selection';
+import { CLICK_SLOP_PX, NO_PICK, type Selection } from '../../core/graph-cloud/selection';
 import { declaredText } from './declared-style.fixture';
 import { GraphRecordPanelComponent } from './graph-record-panel.component';
 
@@ -47,8 +47,6 @@ const HOSTILE = '<img src=x onerror=window.__hostile=1>';
 const W = 800, H = 600;
 /** Row B3: a record outside the picked neighbourhood is drawn at this alpha. */
 const FADED = 0.05;
-/** A press that travels less than this is a click (row B3, mockup C). */
-const CLICK_SLOP_PX = 4;
 /** Turns of the event loop the read, the store and the layout take to settle. */
 const SETTLE_TURNS = 8;
 const STEP = 200;
@@ -506,11 +504,94 @@ describe('the five deselect ways go through one selection reducer (C2, Q-1079)',
     expect(selection(page).picked).toBe(NO_PICK);
   });
 
-  it('no second path sets the pick: the component writes the reducer\'s state in one place and the pick nowhere else', () => {
+  it('Escape clears the pick with the focus fallen to the page body, as after a click on plain text in the panel', async () => {
+    const page = await pickedPage();
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement, 'the focus is on the body').toBe(document.body);
+    escapeFrom(page, document.body);
+    expect(panelOf(page)).toBeNull();
+    expect(selection(page).picked).toBe(NO_PICK);
+    expect(document.activeElement, 'the focus goes to the canvas').toBe(canvas(page));
+  });
+
+  it('an Escape another control handled (default prevented), or one aimed at an element outside the tab, leaves the pick', async () => {
+    const page = await pickedPage();
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    escapeFrom(page, outside);
+    expect(panelOf(page), 'a button outside the tab').not.toBeNull();
+    outside.remove();
+    const handled = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    document.body.addEventListener('keydown', (e) => e.preventDefault(), { once: true });
+    document.body.dispatchEvent(handled);
+    expect(panelOf(page), 'a handled Escape').not.toBeNull();
+  });
+
+  it('after the tab is destroyed an Escape on the page body changes nothing and the listener is gone', async () => {
+    const page = await pickedPage();
+    const remove = vi.spyOn(document, 'removeEventListener');
+    page.fixture.destroy();
+    expect(remove.mock.calls.some(([type]) => type === 'keydown')).toBe(true);
+    remove.mockRestore();
+    expect(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))).not.toThrow();
+  });
+
+  describe('a pointer that went far and came back is a drag, not a click', () => {
+    const pointer = (p: Page, type: string, x: number, y: number, button = 0): void => {
+      canvas(p).dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, button }));
+      p.fixture.detectChanges();
+    };
+
+    it('a press on empty space dragged 40 px and lifted within 3 px of its start leaves the pick', async () => {
+      const page = await pickedPage();
+      pointer(page, 'pointerdown', corner[0], corner[1]);
+      pointer(page, 'pointermove', corner[0] + 40, corner[1]);
+      pointer(page, 'pointermove', corner[0] + 3, corner[1]);
+      pointer(page, 'pointerup', corner[0] + 3, corner[1]);
+      expect(selection(page).picked).toBe(IDS.indexOf('hub'));
+      expect(panelOf(page)).not.toBeNull();
+    });
+
+    it('a press dragged away and lifted back on another dot does not pick it', async () => {
+      const page = await pickedPage();
+      const [x, y] = screenOf(IDS.indexOf('e'), camera(page));
+      pointer(page, 'pointerdown', x, y);
+      pointer(page, 'pointermove', x + 40, y + 40);
+      pointer(page, 'pointermove', x, y);
+      pointer(page, 'pointerup', x, y);
+      expect(selection(page).picked).toBe(IDS.indexOf('hub'));
+    });
+
+    it('a press that stayed within the slop still clicks', async () => {
+      const page = await pickedPage();
+      pointer(page, 'pointerdown', corner[0], corner[1]);
+      pointer(page, 'pointermove', corner[0] + CLICK_SLOP_PX - 1, corner[1]);
+      pointer(page, 'pointerup', corner[0] + CLICK_SLOP_PX - 1, corner[1]);
+      expect(selection(page).picked).toBe(NO_PICK);
+    });
+
+    it('a chorded press (right down, left down, right up, left up) reaches the canvas as one pointerup of the left button and is no click', async () => {
+      const page = await pickedPage();
+      pointer(page, 'pointerdown', corner[0], corner[1], 2);
+      pointer(page, 'pointerup', corner[0], corner[1], 0);
+      expect(selection(page).picked, 'the pick stays').toBe(IDS.indexOf('hub'));
+    });
+  });
+
+  it('a lost WebGL context drops the pick with the picture, so the panel is not left beside a hidden canvas', async () => {
+    const page = await pickedPage();
+    canvas(page).dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+    page.fixture.detectChanges();
+    expect(selection(page).picked).toBe(NO_PICK);
+    expect(panelOf(page)).toBeNull();
+  });
+
+  it('no second path sets the pick: the component writes the reducer\'s state in one place and the pick\'s panel record in dispatch and onSaved only', () => {
     const code = readFileSync('src/app/pages/graph/graph-cloud.component.ts', 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
-    expect(code.match(/\bselection\.set\(/g) ?? [], 'one write of the reducer\'s state').toHaveLength(1);
+    expect(code.match(/\bselection\.(set|update)\(/g) ?? [], 'one write of the reducer\'s state').toHaveLength(1);
     expect(code.match(/\bselectionStep\(/g) ?? [], 'one call of the reducer').toHaveLength(1);
-    expect(code.match(/\bselected\.set\(/g) ?? [], 'the picked index is read from the reducer\'s state, never set').toEqual([]);
+    expect(code.match(/\bpicked\.(set|update)\(/g) ?? [], 'the panel record is written by dispatch and onSaved').toHaveLength(2);
+    expect(code.match(/\bselected\.(set|update)\(/g) ?? [], 'the picked index is read from the reducer\'s state, never set').toEqual([]);
   });
 });
 
