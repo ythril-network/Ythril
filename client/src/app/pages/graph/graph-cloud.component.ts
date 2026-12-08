@@ -76,6 +76,8 @@ const FORBIDDEN = 403;
 const NOT_FOUND = 404;
 /** The depths offered, as buttons. */
 const DEPTHS: readonly number[] = Array.from({ length: MAX_DEPTH - MIN_DEPTH + 1 }, (_, k) => MIN_DEPTH + k);
+/** The depth a table's "view in graph" link opens its record at (row C4): the record, its neighbours and theirs. */
+const FOCUS_DEPTH = 2;
 
 const cloudUrl = (space: string): string => `/api/brain/spaces/${encodeURIComponent(space)}/graph-cloud`;
 
@@ -371,7 +373,10 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     this.pendingFocus = null;
     // an id held by two member spaces of a view cannot be told apart from the id alone: neither is picked, and the tab says so
     const held = cloud.ids.flatMap((recordId, k) => (recordId === id ? [k] : []));
-    if (held.length === 1) this.select(held[0]);
+    if (held.length === 1) {
+      this.depth.set(FOCUS_DEPTH);
+      this.select(held[0]);
+    }
     else this.focusNote.set(held.length === 0 ? 'graph.cloud.focusMissing' : 'graph.cloud.focusAmbiguous');
   }
 
