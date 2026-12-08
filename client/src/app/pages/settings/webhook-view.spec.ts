@@ -28,4 +28,10 @@ describe('slotState', () => {
   it('reads an event grey when the subscription does not take it, whatever its attempts were', () => {
     expect(slotState('fact.created', ['entity.created'], stats({ lastSuccess: false }))).toBe('off');
   });
+
+  it('reads a subscribed event neutral, never green, while the figures could not be read; one not subscribed stays grey', () => {
+    expect(slotState('fact.created', [], undefined, true)).toBe('unknown');
+    expect(slotState('fact.created', ['fact.created'], stats({ lastSuccess: true }), true)).toBe('unknown');
+    expect(slotState('fact.created', ['entity.created'], undefined, true)).toBe('off');
+  });
 });
