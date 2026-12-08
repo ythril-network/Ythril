@@ -5,7 +5,7 @@
  *
  * `logAuditEntry` is fire-and-forget (`server/src/audit/audit.ts`), so a row can land after the test's read. The run was red on
  * `an-rdf-export-reads-a-view-db.test.js`: "the exports are audited: 9" for ten exports. `_audit-rows.mjs` exists for this race
- * (`auditRowsOf` reads once `auditWritesPending` is zero, `untilAuditWritesLanded` is the wait alone), and 21 files still read the
+ * (`auditRowsOf` reads once the audit inserts have settled, `untilAuditWritesLanded` is the wait alone), and 21 files still read the
  * collection directly: each was the same flake waiting for a loaded runner.
  *
  * ## The rule

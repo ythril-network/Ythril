@@ -65,7 +65,7 @@ import { backoffDelayMs } from '../util/backoff.js';
 import { withinTimeBound, withinFsBound, isTimeBoundEnded } from '../util/time-bound.js';
 import { eachSpace } from '../util/housekeeping-walk.js';
 import { log, peerText } from '../util/log.js';
-import { logInternalAudit, logAuditEntry, internalAuditInput } from '../audit/audit.js';
+import { logInternalAudit, logAuditEntryInBackground, internalAuditInput } from '../audit/audit.js';
 import { withinSpaceActScope } from './space-act-scope.js';
 import { auditRoundEffect, ROUND_SPACE_ACT_OPERATION, SPACE_ACT_COMPLETED_OPERATION } from '../networks/round-audit.js';
 import type * as Registry from '../metrics/registry.js';
@@ -719,7 +719,7 @@ function complete(id: string, entry: SpaceActEntry, outcome: SpaceActBodyOutcome
     counters?.spaceActsTotal.inc({ kind: entry.kind, via, outcome: 'failed' });
     log.error(peerText(message));
     // Its own completion row, with a failing status: nobody else is told, and a row that read as a success would be the lie.
-    if (!waiters.has(id)) void logAuditEntry({ ...internalAuditInput(completionRow(entry, id)), status });
+    if (!waiters.has(id)) logAuditEntryInBackground({ ...internalAuditInput(completionRow(entry, id)), status });
     return result(entry, id, { ok: false, error: message, cause: new SpaceActInputFailure(message), rounds: covered });
   }
   if (refused) {

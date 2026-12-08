@@ -58,6 +58,7 @@ import { reportSpaceFailure } from '../util/space-failure.js';
 import { warnOnce } from '../util/warn-once.js';
 import { schemaSnapshotTotal, type SchemaSnapshotOutcome } from '../metrics/schema-snapshot-count.js';
 import { log, peerText } from '../util/log.js';
+import { startInBackground } from '../util/background-work.js';
 
 /** The name the cycle's step, and every failure of a snapshot write, is reported under. */
 export const SCHEMA_SNAPSHOT_STEP = declareStep('Schema snapshots');
@@ -162,10 +163,22 @@ function keepCurrentSnapshot(spaceId: string, stamp: Stamp, kept: KeptAs): void 
   detachedKeep(spaceId, async () => { await claimKept(spaceId, stamp, kept); await ensureSnapshot(spaceId, stamp, kept); });
 }
 
-/** Run `work` for `spaceId` detached: never awaited by the write that asked; a failure counted `failed` and reported through the shared reporter, never thrown. */
-function detachedKeep(spaceId: string, work: () => Promise<unknown>): Promise<unknown> {
-  return detachedWrite(work)
-    .catch(err => { schemaSnapshotTotal.note('failed'); reportSpaceFailure(SCHEMA_SNAPSHOT_STEP, spaceId, err); });
+/**
+ * Run `work` for `spaceId` detached, as background work of kind `kg-snapshot` under the space (`util/background-work.ts`), so a shutdown and a
+ * test wait for it: never awaited by the write that asked; a failure counted `failed` and reported through the shared reporter, never thrown;
+ * `settled` runs however the work ended.
+ */
+function detachedKeep(spaceId: string, work: () => Promise<unknown>, settled?: () => void): void {
+  startInBackground('kg-snapshot', spaceId, async () => {
+    try {
+      await detachedWrite(work);
+    } catch (err) {
+      schemaSnapshotTotal.note('failed');
+      reportSpaceFailure(SCHEMA_SNAPSHOT_STEP, spaceId, err);
+    } finally {
+      settled?.();
+    }
+  });
 }
 
 /** {@link ensureSnapshot}, detached: never awaited by the write that asked, a failure reported once per window through the shared reporter. */
@@ -174,7 +187,7 @@ export function keepSnapshot(spaceId: string, stamp: Stamp, kept: KeptAs): void 
   // One detached upsert per fingerprint at a time: a burst of writes right after a schema save would otherwise schedule one each until the first lands.
   if (knownHeld(spaceId, stamp.fp) || keeping.has(key)) return;
   keeping.add(key);
-  detachedKeep(spaceId, () => ensureSnapshot(spaceId, stamp, kept)).finally(() => keeping.delete(key));
+  detachedKeep(spaceId, () => ensureSnapshot(spaceId, stamp, kept), () => keeping.delete(key));
 }
 
 /** The detached upserts in flight, `space:fp`: each entry leaves when its upsert settles, so the set holds no more than the writes running now. */

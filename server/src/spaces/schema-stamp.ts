@@ -50,6 +50,7 @@ import { findSpace } from './space-lookup.js';
 import { LruMap } from '../util/lru-map.js';
 import { KeyGenerations } from '../util/key-generations.js';
 import { log, peerText } from '../util/log.js';
+import { startInBackground } from '../util/background-work.js';
 import { sha256Hex } from '../util/sha256-hex.js';
 
 /** A schema version: its fingerprint and the canonical text the fingerprint is the hash of. */
@@ -207,12 +208,18 @@ const spaceOfWrite = new WeakMap<MetaForWrite, string>();
  * The per-write backstop's call into the snapshot writer, which imports this module: a static import back would be a runtime cycle, so the writer is
  * imported when a stamp first needs it (once; the module is cached after). Never a hook the writer installs as a side effect of being imported: such a
  * hook was called with `?.`, so a process that had not loaded the writer stamped records whose snapshot nobody kept, and said nothing. A writer that
- * cannot be loaded is a broken build, said at error.
+ * cannot be loaded is a broken build, said at error. The import and the keep it starts are background work of kind `kg-snapshot` under the space
+ * (`util/background-work.ts`), so a wait for the space's snapshot keeps covers the import too.
  */
 function keepStampedSnapshotLater(spaceId: string, stamp: Stamp): void {
-  void import('./schema-snapshot-store.js').then(store => store.keepStampedSnapshot(spaceId, stamp),
-    (err: unknown) => log.error(`Schema snapshot writer could not be loaded, so the snapshot of fingerprint ${peerText(fpPrefix(stamp.fp))} of space '${peerText(spaceId)}' `
-      + `was not kept: ${peerText(err)}`));
+  startInBackground('kg-snapshot', spaceId, async () => {
+    const store = await import('./schema-snapshot-store.js').catch((err: unknown) => {
+      log.error(`Schema snapshot writer could not be loaded, so the snapshot of fingerprint ${peerText(fpPrefix(stamp.fp))} of space '${peerText(spaceId)}' `
+        + `was not kept: ${peerText(err)}`);
+      return null;
+    });
+    store?.keepStampedSnapshot(spaceId, stamp);
+  });
 }
 
 /**

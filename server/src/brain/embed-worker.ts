@@ -37,6 +37,7 @@ import { SERVER_VERSION } from '../util/server-version.js';
 import { embedStoredRecord } from './embed-record.js';
 import { configuredSpaceIds } from '../spaces/space-lookup.js';
 import { log, peerText } from '../util/log.js';
+import { startInBackground } from '../util/background-work.js';
 import { intervalJob, INTERVAL_JOB_WINDOW_MS } from '../util/interval-job.js';
 import { warnOnce } from '../util/warn-once.js';
 
@@ -159,10 +160,11 @@ export async function runOneEmbedJob(opts: { heartbeatMs?: number } = {}): Promi
     // against its neighbours and a stored record has no vector until this job gives it one. Firing it at
     // insert time would compare nothing and find nothing, silently. It is internally gated on
     // `dupeRulesOnInsert`, so this is a no-op for every space that has not enabled it, and it writes
-    // candidates to the Review surface rather than returning them — no caller is waiting on it.
-    void import('./dupe-scanner.js')
+    // candidates to the Review surface rather than returning them — no caller is waiting on it. Held as background work of kind
+    // `dupe-rules` under the space, the import included, so a shutdown and a test wait for it.
+    startInBackground('dupe-rules', job.spaceId, () => import('./dupe-scanner.js')
       .then(m => m.evaluateRecordForDuplicates(job.spaceId, job.recordType, job.recordId))
-      .catch(() => { /* best-effort, exactly as it was on the write path */ });
+      .catch(() => { /* best-effort, exactly as it was on the write path */ }));
   } catch (err) {
     const msg = embedFailureMessage(err);
     // One failure stands for the queue: the loop claims nothing for a pause (see `embedder-outage-pause.ts`), instead of failing every queued job in turn.

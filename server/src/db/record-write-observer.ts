@@ -51,6 +51,8 @@ import {
   BOUNDED_OPTIONS_ARGUMENT, BOUNDED_DB_OPTIONS_ARGUMENT, PLAIN_WRITE_METHODS, PLAIN_DB_WRITE_METHODS, RETURNS_CURSOR, callBounded,
   type CollectionTarget, type ServerOperations,
 } from './write-bound.js';
+import { parseSpaceCollection } from './space-collection.js';
+import { startInBackground } from '../util/background-work.js';
 
 /** What a method does to the set of records in its collection. */
 export interface MethodEffect {
@@ -375,7 +377,16 @@ function journaledWrite(keeper: RecordWriteJournal, name: string, method: string
     if (ticket === null) return out;
     const session = transactionSessionOf(given as unknown[]);
     const finish = async (): Promise<void> => {
-      if (session) { reportWhenEnded(session, () => { void Promise.resolve().then(() => keeper.after(ticket)).catch(() => undefined); }); return; }
+      // In a transaction: started once its session ENDED, never inside it, as background work of kind `write-observer` under the
+      // collection's space, so a shutdown and a test wait for it. The journal logs its own failure; the write stands either way.
+      if (session) {
+        reportWhenEnded(session, () => {
+          startInBackground('write-observer', parseSpaceCollection(name)?.spaceId ?? null, async () => {
+            try { await keeper.after(ticket); } catch { /* the journal's to log, as on the path outside a transaction below */ }
+          });
+        });
+        return;
+      }
       await Promise.resolve().then(() => keeper.after(ticket)).catch(() => undefined);
     };
     return Promise.resolve(out).then(async (r) => { await finish(); return r; }, async (err: unknown) => { await finish(); throw err; });

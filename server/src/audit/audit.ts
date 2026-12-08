@@ -17,6 +17,7 @@ import type { AuditLogEntry } from './entry.js';
 import { explicitChanges, type AuditChange } from './audit-changes.js';
 import type { Collection, Filter, Sort } from 'mongodb';
 import { LruMap } from '../util/lru-map.js';
+import { startInBackground, trackInBackground, type BackgroundKey } from '../util/background-work.js';
 
 /**
  * The audit collection, EXPORTED so nothing has to spell it a second time.
@@ -115,36 +116,43 @@ export interface AuditEntryInput {
   changesRedacted?: boolean;
 }
 
-/** Inserts {@link logAuditEntry} has started and the store has not yet answered. */
-let pendingWrites = 0;
+/** The key an audit insert is held under as background work: the space the entry names, else the instance. */
+const auditKeyOf = (input: AuditEntryInput): BackgroundKey => input.spaceId ?? null;
 
-/**
- * How many audit inserts are still on the wire. The writer is fire-and-forget and its inserts run concurrently on the pool, so the
- * store does NOT receive them in the order they were written: an entry written after another can land first. A reader that must
- * know every entry written so far has landed (a test counting what a step audited) waits for this to reach zero — a "barrier"
- * entry written last and waited for proves nothing about the ones before it (Full run 39078417297: a wipe's entry landed after
- * the barrier and was counted in the next row instead).
- */
-export function auditWritesPending(): number {
-  return pendingWrites;
-}
-
-/**
- * Insert an audit log entry. Fire-and-forget — never throws, and the promise it returns never rejects: most callers drop it; the one that
- * must not answer its request before its row is durable (a personal view's lifecycle, whose row an operator reads straight after the act)
- * awaits it.
- */
-export function logAuditEntry(input: AuditEntryInput): Promise<void> {
-  const write = col().insertOne(auditEntryOf(input) as any);
-  pendingWrites++;
-  return write
+/** Insert one built entry. Never rejects: a failure is said once, at warn, here and nowhere else. */
+function insertAuditRow(record: AuditLogEntry): Promise<void> {
+  return col().insertOne(record as any)
     .then(() => undefined, (err: unknown) => { log.warn(`Audit log write failed: ${peerText(err)}`); })
     .finally(() => {
-      pendingWrites--;
       // A row has landed: a total counted before it is a count of a log that is gone (Q-754 D2: entries that held two rows the cached
       // total did not, `total: 5` beside 7 entries).
       _totalCache.clear();
     });
+}
+
+/**
+ * Write an audit log entry behind the caller: what almost every writer wants. Never throws, never awaited. The entry is built NOW, so its
+ * time and request id are the caller's, and its insert is held as background work of kind `audit-row` under the entry's space
+ * (`util/background-work.ts`).
+ *
+ * The inserts run concurrently on the pool, so the store does NOT receive them in the order they were written: an entry written after
+ * another can land first. A reader that must know every entry written so far has landed (a test counting what a step audited) waits for
+ * the `audit-row` work to settle; a "barrier" entry written last and waited for proves nothing about the ones before it (Full run
+ * 39078417297: a wipe's entry landed after the barrier and was counted in the next row instead).
+ */
+export function logAuditEntryInBackground(input: AuditEntryInput): void {
+  const record = auditEntryOf(input);
+  startInBackground('audit-row', auditKeyOf(input), () => insertAuditRow(record));
+}
+
+/**
+ * Insert an audit log entry and answer once it landed, for the one writer that must not answer its request before its row is durable (a
+ * personal view's lifecycle, whose row an operator reads straight after the act). Never throws, and the promise never rejects. Held as
+ * background work of kind `audit-row` too, so a wait for the audit inserts sees it beside the ones written behind their callers.
+ * Everyone else writes through {@link logAuditEntryInBackground}.
+ */
+export function logAuditEntry(input: AuditEntryInput): Promise<void> {
+  return trackInBackground('audit-row', auditKeyOf(input), insertAuditRow(auditEntryOf(input)));
 }
 
 /**
@@ -243,7 +251,7 @@ export function internalAuditInput(input: InternalAuditInput): AuditEntryInput {
  *  - `durationMs` is measured from `startedAt` when the caller has one.
  */
 export function logInternalAudit(input: InternalAuditInput): void {
-  void logAuditEntry(internalAuditInput(input));
+  logAuditEntryInBackground(internalAuditInput(input));
 }
 
 // ── Query ──────────────────────────────────────────────────────────────────

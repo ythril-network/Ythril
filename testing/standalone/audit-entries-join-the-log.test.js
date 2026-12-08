@@ -87,10 +87,17 @@ describe('absent means "written before the field existed", not "no request"', ()
      * `auditEntryOf` (bundle-157 I4a: a migrate writes its completion row into another database with it), and the
      * writer inserts what that builds - so the guard is asserted where it lives, and the writer is held to the builder.
      */
-    const writerAt = AUDIT.indexOf('export function logAuditEntry');
-    assert.ok(writerAt > -1, 're-anchor this gate');
-    assert.match(blockAfter(AUDIT, writerAt, 'logAuditEntry'), /insertOne\(auditEntryOf\(input\)/,
-      'the writer inserts a record it built itself, past the builder that holds the guard');
+    // Two writers (the one awaited, the one behind its caller), and one insert both reach: each hands the insert what the builder built.
+    for (const writer of ['logAuditEntry', 'logAuditEntryInBackground']) {
+      const writerAt = AUDIT.indexOf(`export function ${writer}(`);
+      assert.ok(writerAt > -1, 're-anchor this gate');
+      assert.match(blockAfter(AUDIT, writerAt, writer), /insertAuditRow\(auditEntryOf\(input\)\)|const record = auditEntryOf\(input\);[\s\S]*insertAuditRow\(record\)/,
+        `${writer} inserts a record it built itself, past the builder that holds the guard`);
+    }
+    const insertAt = AUDIT.indexOf('function insertAuditRow(');
+    assert.ok(insertAt > -1, 're-anchor this gate');
+    assert.match(blockAfter(AUDIT, insertAt, 'insertAuditRow'), /insertOne\(record /, 'the one insert writes something other than the record it was handed');
+    assert.equal(AUDIT.match(/\.insertOne\(/g)?.length, 1, 'audit.ts inserts in a second place, past the one insert both writers reach');
     const at = AUDIT.indexOf('export function auditEntryOf');
     assert.ok(at > -1, 're-anchor this gate');
     const body = blockAfter(AUDIT, at, 'auditEntryOf');

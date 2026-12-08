@@ -8,7 +8,7 @@
  */
 
 import type { Request, Response, NextFunction } from 'express';
-import { logAuditEntry } from './audit.js';
+import { logAuditEntryInBackground } from './audit.js';
 import { auditChanges, explicitChanges, recordsChangesAtStatus, type AuditChange } from './audit-changes.js';
 import { getConfig } from '../config/loader.js';
 import { classifyOperation, recordSpaceCall } from '../metrics/space-activity.js';
@@ -579,7 +579,7 @@ export function auditMiddleware(req: Request, res: Response, next: NextFunction)
 
     const durationMs = Number(process.hrtime.bigint() - start) / 1e6;
 
-    logAuditEntry({
+    logAuditEntryInBackground({
       requestId,
       tokenId: token && 'id' in token ? token.id : null,
       tokenLabel: token?.name ?? null,
@@ -774,7 +774,7 @@ export const VIEW_OPERATIONS = {
 /** Log a failed auth attempt — called explicitly from auth middleware when needed. */
 export function logAuthFailure(req: Request): void {
   const fullPath = (req.originalUrl || req.url).split('?')[0];
-  logAuditEntry({
+  logAuditEntryInBackground({
     // Read directly, not captured: this runs synchronously inside the request rather than in a listener, so
     // the context is live here. It is also the entry where the id matters most — a rejected credential is the
     // one thing an operator wants to trace back through the log line by line.
