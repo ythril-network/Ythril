@@ -53,6 +53,11 @@ const objectOf = (v: unknown): Record<string, unknown> => (typeof v === 'object'
 const namesIn = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string'))] : []);
 const relationOf = (schema: unknown, field: string): string[] => namesIn(objectOf(schema)[field]);
 const sorted = (xs: Iterable<string>): string[] => [...xs].sort();
+/**
+ * The names a type's relation `field` lists, as a sorted set: how the closure reads a list, so two orders of one list are one relation.
+ * `undefined` when the type declares no such list at all (a field that is not a list is not a relation here).
+ */
+export const relationTargetsOf = (schema: unknown, field: string): string[] | undefined => (Array.isArray(objectOf(schema)[field]) ? sorted(relationOf(schema, field)) : undefined);
 const quoteAll = (xs: Iterable<string>): string => sorted(xs).map(q).join(', ');
 
 /**

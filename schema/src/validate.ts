@@ -18,7 +18,7 @@ import {
 } from './space-meta.js';
 import { labelDeclarationIssues, typeDeclarationIssues, type LabelDeclarationIssue, type LabelDeclarationReason } from './schema-closure.js';
 import {
-  typeRelationIssues, typeClosure, relationPlace, declaredRelationFields, RELATION_KINDS, type TypeRelationIssue, type TypeRelationReason,
+  typeRelationIssues, typeClosure, relationPlace, relationTargetsOf, declaredRelationFields, RELATION_KINDS, type TypeRelationIssue, type TypeRelationReason,
 } from './type-closure.js';
 import { withRdfFixedDefinitions, isFixedDefinition, RDF_FIXED_LABELS, rdfIsOn } from './rdf-fixed-definitions.js';
 import { typeRuleIssues, rulesIn, MAX_APPLICABLE_RULES } from './rules.js';
@@ -282,6 +282,12 @@ function labelDeclarationRefusal(
   return messages.length === 0 ? null : { message: [...new Set(messages)].join(' '), failed: [...new Set(failed)], labels, onlyLabels };
 }
 
+/**
+ * The reasons whose issue refuses a relation field AS WRITTEN and names no other type: judged by the field's value, never by its place
+ * (Q-1069 review L1). A place that held the issue before is no excuse for a list the write changed.
+ */
+const WRITTEN_AS_ISSUES: ReadonlySet<TypeRelationReason> = new Set<TypeRelationReason>(['rdf-off', 'edge-scoped']);
+
 /** The rule refusals of each type that inherits, judged against what it inherits (see {@link typeRelationRefusal}). */
 function inheritedRuleIssues(map: ResolvedMap): Array<{ message: string; failed: string }> {
   const closure = typeClosure(map, true);
@@ -318,11 +324,12 @@ function typeRelationRefusal(
   after: ResolvedMap, before: ResolvedMap | undefined, rdf: RdfSwitch, named: TypeSchemaMap, library: readonly SchemaLibraryEntryLike[],
 ): { message: string; failed: string[]; relations: TypeRelationCause[]; onlyRelations: boolean } | null {
   const key = (i: TypeRelationIssue): string => `${relationPlace(i)}\u0000${i.reason}\u0000${i.name ?? ''}`;
-  const held = new Set(before ? typeRelationIssues(before, rdf.before).map(key) : []);
+  const held = new Set(before ? typeRelationIssues(before, rdf.before).filter(i => !WRITTEN_AS_ISSUES.has(i.reason)).map(key) : []);
   // Q-1069 (S3): a relation a write keeps exactly as it was is plain data while RDF is off, so its `rdf-off` is not this write's (a switch-off
-  // keeps every declaration); one the write adds or changes is still refused. By the field's value, never by its place alone.
-  const field = (m: ResolvedMap | undefined, i: TypeRelationIssue): string | undefined => JSON.stringify((m?.[i.kind]?.[i.type] as Readonly<Record<string, unknown>> | undefined)?.[i.field]);
-  const kept = (i: TypeRelationIssue): boolean => i.reason === 'rdf-off' && before !== undefined && field(before, i) !== undefined && field(before, i) === field(after, i);
+  // keeps every declaration); one the write adds or changes is still refused. By the field's value as the closure reads it, a SET (L2: the same
+  // names in another order are the same relation), never by its place alone; the issues of `WRITTEN_AS_ISSUES` are excused only so.
+  const targets = (m: ResolvedMap | undefined, i: TypeRelationIssue): string | undefined => JSON.stringify(relationTargetsOf(m?.[i.kind]?.[i.type], i.field));
+  const kept = (i: TypeRelationIssue): boolean => WRITTEN_AS_ISSUES.has(i.reason) && before !== undefined && targets(before, i) !== undefined && targets(before, i) === targets(after, i);
   const issues = typeRelationIssues(after, rdf.after).filter(i => !held.has(key(i)) && !kept(i));
   const messages = issues.map(i => `${relationMessage(i, named, library)}.`);
   const failed = issues.map(i => `${i.kind}:${i.type} — ${i.field}`);

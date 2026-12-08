@@ -508,7 +508,7 @@ export class SpaceSettingsPopupComponent implements ConvertRunHost {
           this.state.rdfStored = result.space.meta?.rdf ? { ...result.space.meta.rdf } : this.state.rdfStored;
           this.state.markPristine();
           this.state.settingsSubmitted.set(true);
-          return;
+          // No return (Q-1069 review L3): the advice is one notice of the save, beside the conversion's run, the mixed outcome and the unit lines below.
         }
         // A space in more than one network can answer one outcome per network: applied in one, held for a vote in another. The
         // applied half has happened, the pending half has not, and the dialog says both by name instead of closing on the first
@@ -549,6 +549,8 @@ export class SpaceSettingsPopupComponent implements ConvertRunHost {
           return;
         }
         this.offer.set(null);
+        // The dialog that switched RDF on stays open on the advice and its way to the check (nothing else of the save asks for it).
+        if (switchedOn) return;
         this.state.closeSettings();
       },
       error: (err) => {
