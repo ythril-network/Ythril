@@ -55,7 +55,7 @@ import { boundedErrorText } from '../util/bounded-read.js';
 import type { NetworkConfig, NetworkMember } from '../config/types.js';
 import type { MemberIntroduction, MemberRemoval } from '../config/types-networks.js';
 import { nominalBackoffMs } from '../util/backoff.js';
-import { admitToRoster, takeOffRoster } from './roster.js';
+import { admitToRoster, announceOwnJoinOnceListed, takeOffRoster } from './roster.js';
 
 /** The longest an opener waits before trying a pairing that failed again. The sync cycle is the clock. */
 export const PAIR_RETRY_MS = 5 * 60_000;
@@ -131,6 +131,8 @@ export function mergePeerRoster(
   peerRemoved: unknown,
 ): { changed: boolean; removed: string[] } {
   const out = { changed: false, removed: [] as string[] };
+  // Before the mesh guard: a directional network's joiner held by a vote learns it was admitted the same way.
+  if (announceOwnJoinOnceListed(net, selfId, peerMembers)) out.changed = true;
   if (!isMeshNetwork(net)) return out;
   const authority = rosterIsAuthority(net);
   // On a voted network only the member that admitted us vouches without an OK (`Q-154`).

@@ -105,6 +105,20 @@ async function relay(r: Response): Promise<NetworkActResult> {
   return { status: r.status, error: typeof said === 'string' ? said : `the inviting instance answered ${r.status}`, upstream };
 }
 
+/**
+ * Put the inviter on this instance's roster at the join (Q-147). The one announced as joined is this instance, once it IS a member: an answer
+ * of `vote_pending` (a closed, democratic or braintree network whose other voters have not yet said yes) adds the inviter silently and marks the
+ * join, and the first roster that lists this instance announces it (`announceOwnJoinOnceListed`). An inviter that sends no status is read as
+ * `joined`, as the answer to the caller is.
+ */
+export function recordInviterOnRoster(
+  net: NetworkConfig, self: { instanceId: string; label: string }, inviter: NetworkMember, status: string | undefined,
+): void {
+  const joinedNow = (status ?? 'joined') === 'joined';
+  admitToRoster(net, inviter, joinedNow ? 'join' : 'pending', self);
+  if (!joinedNow) net.joinUnannouncedAs = self.label;
+}
+
 export async function joinRemoteAct(caller: Caller, input: unknown): Promise<NetworkActResult> {
   const parsed = JoinRemoteBody.safeParse(input);
   if (!parsed.success) return { status: 400, error: refusalOfParse(parsed.error).error };
@@ -355,11 +369,7 @@ export async function joinRemoteAct(caller: Caller, input: unknown): Promise<Net
   if (joiner) net.joinedBy ??= joiner;
 
   if (!net.members.some(m => m.instanceId === applyData.instanceId)) {
-    // Q-147: the inviter goes onto this instance's roster, and the one announced as joined is this instance, once it IS one: an answer of
-    // `vote_pending` (a closed, democratic or braintree network whose other voters have not yet said yes) adds the inviter and says nothing.
-    // An inviter that sends no status is read as `joined`, as the answer below reads it.
-    const joinedNow = (finalizeData.status ?? 'joined') === 'joined';
-    admitToRoster(net, {
+    recordInviterOnRoster(net, { instanceId: freshCfg.instanceId, label: freshCfg.instanceLabel }, {
       instanceId: applyData.instanceId,
       label: applyData.instanceLabel ?? 'remote',
       url: new URL(inviteUrl).origin,
@@ -367,7 +377,7 @@ export async function joinRemoteAct(caller: Caller, input: unknown): Promise<Net
       // The inviter's network type decides it (the stored network may predate this join): a directional member is pulled from.
       direction: isDirectionalNetwork({ type: applyData.networkType as NetworkConfig['type'] }) ? 'pull' : 'both',
       lastSeqReceived: {},
-    }, joinedNow ? 'join' : 'pending', { instanceId: freshCfg.instanceId, label: freshCfg.instanceLabel });
+    }, finalizeData.status);
   }
   // Q-154: who admitted this instance, so a voted network trusts that member's roster and no other one's.
   net.admittedVia ??= applyData.instanceId;
