@@ -638,7 +638,8 @@ stage('test:standalone (reached database files)', async () => {
       console.log(`  the database ${name} could not be removed: node testing/_init/db-shard-stack.mjs own-down ${name}`);
     }
   };
-  const onSignal = () => { removeStarted(); process.exit(1); };
+  // Re-raises the signal once the database is gone (a `once` handler is off by then, so the default action ends the run): this file has one exit besides the usage refusal.
+  const onSignal = (signal) => { removeStarted(); process.kill(process.pid, signal); };
   let database;
   if (process.env.YTHRIL_TEST_MONGO_HOST) {
     database = { env: { YTHRIL_TEST_MONGO_HOST: process.env.YTHRIL_TEST_MONGO_HOST, YTHRIL_TEST_MONGO_PORT: process.env.YTHRIL_TEST_MONGO_PORT ?? '' } };

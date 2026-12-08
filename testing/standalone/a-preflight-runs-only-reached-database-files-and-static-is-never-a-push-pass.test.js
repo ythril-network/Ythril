@@ -1320,7 +1320,7 @@ stage('${DB_STAGE}', async () => {
     up = null;
     try { execFileSync('node', ['testing/_init/db-shard-stack.mjs', 'own-down', name]); } catch { console.log('could not remove'); }
   };
-  const onSignal = () => { removeStarted(); process.exit(1); };
+  const onSignal = (signal) => { removeStarted(); process.kill(process.pid, signal); };
   let database;
   if (process.env.HOST) { database = {}; } else {
     try { up = execFileSync('node', ['testing/_init/db-shard-stack.mjs', 'own-up', 'preflight']).trim(); } catch (err) { return; }
@@ -1363,7 +1363,7 @@ describe('the database stage removes the database it started, on every way out',
   it('is red when an interrupt is not answered: no SIGINT or SIGTERM handler, or one that does not remove the database', () => {
     assert.ok(databaseGuardProblems(mutate("    process.once('SIGINT', onSignal);\n", '')).some(x => /no SIGINT handler/.test(x)));
     assert.ok(databaseGuardProblems(mutate("    process.once('SIGTERM', onSignal);\n", '')).some(x => /no SIGTERM handler/.test(x)));
-    assert.ok(databaseGuardProblems(mutate('const onSignal = () => { removeStarted(); process.exit(1); };', 'const onSignal = () => { process.exit(1); };')).some(x => /handler .* does not remove/.test(x)));
+    assert.ok(databaseGuardProblems(mutate('const onSignal = (signal) => { removeStarted(); process.kill(process.pid, signal); };', 'const onSignal = (signal) => { process.kill(process.pid, signal); };')).some(x => /handler .* does not remove/.test(x)));
   });
 
   it('is red when the handlers stay on the process after the database is removed', () => {
