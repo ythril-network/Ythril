@@ -99,4 +99,17 @@ describe('a note about a space this instance lacks fires no webhook', { skip }, 
       assert.equal(body.spaceId, 'other');
     } finally { await rig.stop(); }
   });
+
+  it('a network label a peer made long is cut in the entry as it is in the envelope (Q-147)', async () => {
+    const dispatcher = await import('../../server/dist/webhooks/dispatcher.js');
+    const store = await import('../../server/dist/webhooks/store.js');
+    await boot(dir, { spaces: ['other'], networks: [networkOf('pubsub', [M1], { spaces: ['general', 'other'], extra: { origin: 'joined', label: 'L'.repeat(5_000) }, memberExtra: { direction: 'pull' } })] });
+    const rig = await captureWebhooks({ dispatcher, store });
+    try {
+      await receive(note(['other']));
+      const [body] = await rig.seen('change_note.received');
+      assert.ok(body.network.label.length <= 200, `the envelope's label is ${body.network.label.length} characters`);
+      assert.ok(body.entry.networkLabel.length <= 200, `the entry's networkLabel is ${body.entry.networkLabel.length} characters, uncut`);
+    } finally { await rig.stop(); }
+  });
 });
