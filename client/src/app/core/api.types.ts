@@ -176,9 +176,9 @@ export interface TypeSchema {
    *  `nothing` returns the STORED status, for records of events that happened rather than deadlines. The
    *  schema tier of **schema > space**. Refused on the other three collections. */
   whenDuePasses?: 'overdue' | 'nothing';
-  /** EDGE only — what kind of entity may sit at each end. Carried through a save; no control yet. */
+  /** EDGE only — what kind of entity may sit at each end. Set by the type editor's end lists, and carried through a save. */
   endpoints?: { from?: string[]; to?: string[] };
-  /** EDGE only — at most one edge with this label per subject. Carried through a save; no control yet. */
+  /** EDGE only — at most one edge with this label per subject. Set by the type editor's source-end check, and carried through a save. */
   functional?: boolean;
   /** CEL rules of this type, by name (F-46). A write that breaks one is a violation; replaced WITH the type, never merged into it. */
   rules?: Record<string, SchemaRule>;

@@ -24,8 +24,8 @@ export type RelationLists = { [F in TypeRelationField]?: string[] };
  *
  * ## What it prevents
  *
- * A dangling target. The server refuses a relation naming a type the space lacks, and the editor has no control for the three lists, so a
- * rename or removal that left them alone would make the next Save refuse with nothing the user could do about it.
+ * A dangling target. The server refuses a relation naming a type the space lacks, and while RDF is off the editor shows no control for the
+ * three lists, so a rename or removal that left them alone would make the next Save refuse with nothing the user could do about it.
  */
 export function followRelations(types: Readonly<Record<string, RelationLists>>, from: string, to: string | null): string[] {
   const touched: string[] = [];
