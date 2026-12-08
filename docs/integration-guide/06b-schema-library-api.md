@@ -296,7 +296,10 @@ renames a term (its `typeName`, `knowledgeType`, `schemaGroup` or `iri`) answers
 `rebase: true`, and a write that would make two terms of such a space share an address answers `409 rdf_term_clash`. So do `export-space`
 (nothing of a refused export is kept), a `DELETE` of a linked entry (`?rebase=true` to make it on purpose), a new entry that resolves a
 linked `$ref` which named nothing before (by `PUT` with `rebase: true`; a `POST` carries no `rebase`), and a group apply that replaces a
-type of an RDF-enabled space (`rebase: true` in its body). A namespace in
+type of an RDF-enabled space (`rebase: true` in its body). A write that changes entries also answers `422 type_relation_refused` when it
+would give a space that links the entry and has RDF off a type relation (`subTypeOf`, `equivalentTo`, `disjointWith`) which that space's own
+save would refuse: the body is the schema refusal's, with `space` naming the space and its `error` beginning `in space <id>:`, and nothing is
+stored; a relation the space already held through the entry is no change ([Type relations](06i-type-relations.md#switching-rdf-off)). A namespace in
 `config.json` that no door would accept (a hand edit) names nothing and is said once in the log. Requires an admin token (and MFA when
 enabled).
 
