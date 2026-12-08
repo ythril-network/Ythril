@@ -40,7 +40,7 @@ const vote = (networkId: string, yes: number): VoteRound => ({
   rebase: { base: NEW, vocab: `${NEW}vocab/`, epoch: 1 },
 });
 
-interface Opts { space?: Partial<Space>; networks?: unknown[]; networksFail?: boolean; rounds?: Record<string, VoteRound[]>; admin?: boolean; confirm?: boolean; update?: () => unknown; publicUrl?: string }
+interface Opts { space?: Partial<Space>; networks?: unknown[]; networksFail?: boolean; rounds?: Record<string, VoteRound[]>; admin?: boolean; confirm?: boolean; update?: () => unknown; publicUrl?: string; er?: (id: string) => unknown }
 
 async function setup(o: Opts = {}) {
   const updateSpace = vi.fn(o.update ?? (() => of({ space: { id: 'platform', label: 'Platform', meta: { rdf: { enabled: true, base: KIEL, baseEpoch: 0 } } } })));
@@ -55,7 +55,7 @@ async function setup(o: Opts = {}) {
       { provide: NetworksApi, useValue: { listNetworks: () => (o.networksFail ? throwError(() => ({ status: 403 })) : of({ networks: o.networks ?? [] })), listVotes: (id: string) => of({ rounds: o.rounds?.[id] ?? [] }) } },
       { provide: AdminApi, useValue: { getAbout: () => of({ ...(o.publicUrl ? { publicUrl: o.publicUrl } : {}) }) } },
       // What the space holds, as the meta answer's `actualSchema` says it: the switch-off warning's edge counts before the save.
-      { provide: BrainApi, useValue: { getErModel: () => of({ spaceId: 'platform', entityTypes: [], relationships: [
+      { provide: BrainApi, useValue: { getErModel: (id: string) => of(o.er?.(id) ?? { spaceId: 'platform', entityTypes: [], relationships: [
         { from: 'Cat', to: 'Cat', label: 'sameAs', count: 9 }, { from: 'Dog', to: 'Dog', label: 'sameAs', count: 5 },
         { from: 'Cat', to: 'Dog', label: 'differentFrom', count: 3 }, { from: 'Cat', to: 'Dog', label: 'knows', count: 40 },
       ] }) } },
@@ -389,5 +389,26 @@ describe('RDF names card, switching off is a warning (Q-1069, mockup r2 scene 4)
     (q('rdf-switch') as HTMLInputElement).click();
     fixture.detectChanges();
     expect(q('rdf-switch-warning'), 'the warning stayed after the switch was ticked again').toBeNull();
+  });
+});
+
+describe('RDF names card, the stored edges are read for the space shown (Q-1069 review, Lb)', () => {
+  it('a space shown after another is warned with its own count, never that of the first', async () => {
+    const counts = (n: number) => ({ spaceId: 'x', entityTypes: [], relationships: [{ from: 'Cat', to: 'Cat', label: 'sameAs', count: n }] });
+    const { fixture, q, state } = await setup({ space: ON, er: (id: string) => counts(id === 'platform' ? 14 : 2) });
+    (q('rdf-switch') as HTMLInputElement).click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(q('rdf-switch-warning')?.textContent).toContain('14');
+    state.openSettings({ id: 'other', label: 'Other', ...ON } as Space);
+    fixture.detectChanges();
+    state.rdfForm = { enabled: false, base: BASE, vocab: '' };
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const text = q('rdf-switch-warning')?.textContent ?? '';
+    expect(text, 'the warning of the second space names the edges of the first').not.toContain('14');
+    expect(text).toContain('2');
   });
 });

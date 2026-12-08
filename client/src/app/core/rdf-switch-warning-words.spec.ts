@@ -62,3 +62,12 @@ describe('the RDF switch warnings, in en, de and pl', () => {
     expect(switchWarningParts(t, 'en', RDF_SWITCHED_OFF, null)).toEqual([t('rdf.switchWarning.off.headline')]);
   });
 });
+
+describe('the Polish switch-off headline (Q-1069 review, Lc)', () => {
+  it('names RDF as the one that reads, in plain Polish: not the subject-less "przestaje to odczytywać"', () => {
+    const headline = wordsOf('pl')('rdf.switchWarning.off.headline');
+    expect(headline).not.toContain('przestaje to odczytywać');
+    expect(headline).toContain('RDF nie odczytuje');
+    expect(headline).toContain('Nic nie zostaje usunięte.');
+  });
+});
