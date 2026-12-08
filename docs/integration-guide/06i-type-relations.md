@@ -173,13 +173,16 @@ Switching RDF off is accepted on every door while relations are declared or `sam
 and the edges stay as they are, read as plain data while RDF is off (no subtype, no inherited requirement, no identity check; in a space
 with an edge allowlist a new `sameAs` breaks it as any undeclared label does). A new or changed relation is still refused
 `type_relation_refused` while off, whether RDF was already off or the write switches it off; one the write keeps unchanged is not, and the
-same names in another order are unchanged.
+same names in another order are unchanged. A list that only loses entries is kept too, and so is a list that follows a rename made in the same
+save (the removal or rename of a type reaches the lists that name it, and no control can undo that): neither adds a declaration.
 
 The answer's `warnings` (200 and 202 alike, REST and MCP) carries one row:
 
 - `rdf_switched_off`: `declarations` (`kind:Type.field`), `storedEdges` per label (only to a caller who may read records; that caller is sent the
   row whatever the store holds, and a caller who may not is told the effect in general words, never whether such edges exist), `counted`
-  (`false` when the store did not answer: the switch still applies), `edgeAllowlist` where the space has one, and `message`.
+  (`false` when the store did not answer: the switch still applies), `edgeAllowlist` where the space has one, and `message`. It is answered
+  only when the space stops running RDF: a network layer's switch outranks the space's own, so a write that sends `enabled: false` to a space
+  whose layer keeps RDF on answers no `rdf_switched_off`, and RDF stays on.
 - `rdf_switched_on`, when the space declares a relation or stores such an edge: the same fields and `dryRun`, which names the stored-data
   check, `POST /api/spaces/:id/validate-schema` or MCP `schema_validate` with `against: "current"`. Records and edges written while RDF
   was off were not checked against its rules; the dry run lists any that break them. Switching on creates nothing: the stored edges are
