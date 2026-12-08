@@ -81,12 +81,20 @@ import { onTripleIndexApplied, type TripleIndexApplied } from '../triple-index/a
 import { StarOverlay } from './overlay.js';
 import type { StarSnapshot, StarView } from './snapshot.js';
 import { foldDue, FoldAbandoned, FOLD_MIN_STATEMENTS } from './fold.js';
+import { measureStarOverlays, starFallbacksTotal, starFoldsTotal, starLoadsTotal, type OverlaySize } from '../../metrics/star-metrics.js';
 
 /**
  * The snapshots this process holds, under the configured memory limits, each with its write overlay (S13b1; held beside it since S13d),
  * made at the first apply after it (S13b2) or the first query that finds the index past its counter.
  */
 const snapshots = new SnapshotCache();
+/** S13h0: the overlay gauges read every overlay held now, over every space. */
+measureStarOverlays(function* overlaysHeld(): Generator<OverlaySize> {
+  for (const space of snapshots.spaces()) {
+    const overlay = snapshots.overlayOf(space);
+    if (overlay !== undefined) yield overlay;
+  }
+});
 /** The last applies of each space, so an overlay made after its snapshot loaded takes the ones that landed meanwhile. */
 const recent = new Map<string, { events: TripleIndexApplied[]; quads: number }>();
 /** How many applies, and how many touched rows over them, {@link recent} keeps per space; older ones are dropped (a gap, never a guess). */
@@ -151,9 +159,10 @@ function maybeFold(spaceId: string): void {
   if (refused !== undefined && refused.overlay === overlay && refused.limits === limits && overlay.statements < refused.statements + FOLD_MIN_STATEMENTS) return;
   const statements = overlay.statements;
   snapshots.fold(spaceId).then(
-    () => { foldsDone++; foldRefused.delete(spaceId); },
+    () => { foldsDone++; starFoldsTotal.inc({ outcome: 'swapped' }); foldRefused.delete(spaceId); },
     (err: unknown) => {
-      if (err instanceof FoldAbandoned) return;
+      if (err instanceof FoldAbandoned) { starFoldsTotal.inc({ outcome: 'abandoned' }); return; }
+      starFoldsTotal.inc({ outcome: 'refused' });
       foldRefused.set(spaceId, { overlay, statements, limits });
       foldFailed(spaceId, () => log.warn(`SPARQL: the in-memory copy of space '${peerText(spaceId)}' could not take in its recent writes; `
         + `they are answered from its write overlay until it is full and the copy is loaded again: ${peerText(String(err))}`));
@@ -203,29 +212,50 @@ export interface StarReady { plan: StarPlan; snapshot: StarView; member: RdfMemb
 /** Why the existing engine answers. */
 export type StarFallback = 'refused' | 'index' | 'none' | 'behind';
 
+/** A fallback with the reason it is counted under (`ythril_sparql_star_fallbacks_total`, S13h0): finer than {@link StarFallback}. */
+interface CountedFallback { fallback: StarFallback; reason: string }
+
 /** Run `fn`, as the request's `phase` when `timed`. */
 const timed = <T>(on: boolean, phase: 'plan' | 'verdict', fn: () => T): T => (on ? timePhase(phase, fn) : fn());
 
 /**
  * Whether `q` may be answered from a snapshot now (the module docblock gives the rule). `timedAs`: the request's `plan` and `verdict`
  * phases are recorded (`on`; a shadow run records nothing). Starts a background load when the snapshot is missing or behind.
+ *
+ * S13h0: every query it sends to the existing engine is counted once in `ythril_sparql_star_fallbacks_total` by its reason, here, around
+ * the one function that decides, so no return of it goes uncounted; a failure that is not a refusal counts as `error` (the caller then
+ * answers from the existing engine).
  */
 export async function readyStar(q: StarQuery, timedAs: boolean): Promise<StarReady | { fallback: StarFallback }> {
+  let ready: StarReady | CountedFallback;
+  try {
+    ready = await starReadiness(q, timedAs);
+  } catch (err) {
+    if (!sparqlRefusalOf(err)) starFallbacksTotal.inc({ reason: 'error' });
+    throw err;
+  }
+  if (!('fallback' in ready)) return ready;
+  starFallbacksTotal.inc({ reason: ready.reason });
+  return { fallback: ready.fallback };
+}
+
+/** {@link readyStar}'s decision, each fallback with its counted reason. */
+async function starReadiness(q: StarQuery, timedAs: boolean): Promise<StarReady | CountedFallback> {
   // No member (a view whose members are all left out) is nothing to read from memory; more than one the router refuses.
-  if (q.members.length !== 1) return { fallback: 'refused' };
+  if (q.members.length !== 1) return { fallback: 'refused', reason: 'refused' };
   const decided = timed(timedAs, 'plan', () => starPlanOf(q.algebra, { members: q.members.length, constructView: q.constructView }));
-  if ('refused' in decided) return { fallback: 'refused' };
+  if ('refused' in decided) return { fallback: 'refused', reason: 'refused' };
   const member = q.members[0]!;
   const verdict = await timed(timedAs, 'verdict', () => starVerdict(member.space, member.meta, q.deadline, q.judged));
   if (verdict.read !== 'index') {
     if (GONE.has(verdict.why)) snapshots.drop(member.space);
-    return { fallback: 'index' };
+    return { fallback: 'index', reason: `index:${verdict.why}` };
   }
   const snapshot = snapshots.get(member.space);
   const stamp = { buildId: verdict.buildId, writes: verdict.writes };
   if (snapshot === undefined || snapshot.buildId !== verdict.buildId) {
     bringCurrent(member.space, verdict);
-    return { fallback: snapshot === undefined ? 'none' : 'behind' };
+    return snapshot === undefined ? { fallback: 'none', reason: 'none' } : { fallback: 'behind', reason: 'behind' };
   }
   // S13c: a snapshot whose load the writes landed under is one state only with its overlay, at its counter too.
   if (snapshot.seq === verdict.writes && snapshot.from === snapshot.seq) return { plan: decided.plan, snapshot, member, stamp, overlay: false };
@@ -237,12 +267,12 @@ export async function readyStar(q: StarQuery, timedAs: boolean): Promise<StarRea
   if (typeof view === 'object') return { plan: decided.plan, snapshot: view, member, stamp, overlay: true };
   // S13d: a snapshot newer than the verdict (a fold swapped in between the verdict and here, or a load the writes landed under): this read
   // falls back, and nothing is started: the snapshot is current.
-  if (view === 'older') return { fallback: 'behind' };
+  if (view === 'older') return { fallback: 'behind', reason: 'older' };
   // The commit landed and its event has not: this read falls back and starts nothing, unless the event is overdue (a write no event names).
-  if (view === 'ahead' && overlay.aheadFor(now) <= STAR_OVERLAY_AHEAD_MS) return { fallback: 'behind' };
+  if (view === 'ahead' && overlay.aheadFor(now) <= STAR_OVERLAY_AHEAD_MS) return { fallback: 'behind', reason: 'ahead' };
   if (view === 'ahead') overlay.close('silent');
   bringCurrent(member.space, verdict);
-  return { fallback: 'behind' };
+  return { fallback: 'behind', reason: 'behind' };
 }
 
 /** The first wait before a load that failed at one index state and limits is started again; it doubles per failure. */
@@ -286,8 +316,9 @@ function bringCurrent(spaceId: string, verdict: Extract<IndexVerdict, { read: 'i
   const mine: StartedLoad = { at, limits, failures, failedAt: null };
   started.set(spaceId, mine);
   snapshots.load(spaceId).then(
-    () => { if (started.get(spaceId) === mine) started.delete(spaceId); },
+    () => { starLoadsTotal.inc({ outcome: 'loaded' }); if (started.get(spaceId) === mine) started.delete(spaceId); },
     (err: unknown) => {
+      starLoadsTotal.inc({ outcome: 'failed' });
       if (started.get(spaceId) === mine) started.set(spaceId, { ...mine, failures: failures + 1, failedAt: Date.now() });
       loadFailed(spaceId, () => log.warn(`SPARQL: the in-memory copy of space '${peerText(spaceId)}' could not be loaded; `
         + `its queries are answered from the index until a later load succeeds: ${peerText(String(err))}`));

@@ -31,6 +31,8 @@ import { LoadWindow } from './load-window.js';
 import type { StarOverlay } from './overlay.js';
 import { StarSnapshot, Slicer, listsFromOrdered, type Layer, type ColumnLiteral } from './snapshot.js';
 import type { ChangedStatement } from './view.js';
+import { performance } from 'node:perf_hooks';
+import { countFoldTimes } from '../../metrics/star-metrics.js';
 
 /** The changed statements an overlay holds past which it is folded. */
 export const FOLD_MIN_STATEMENTS = 8_192;
@@ -86,6 +88,7 @@ interface Touched { remove: Map<number, Set<number>>; add: Array<[number, number
  */
 export async function foldSnapshot(overlay: StarOverlay, run: FoldRun): Promise<StarSnapshot> {
   const started = Date.now();
+  const startedAt = performance.now();
   const base = overlay.base;
   if (overlay.closed !== null) throw new FoldAbandoned(base.spaceId, `its overlay closed (${overlay.closed})`);
   const input = overlay.foldInput();
@@ -152,6 +155,8 @@ export async function foldSnapshot(overlay: StarOverlay, run: FoldRun): Promise<
     const snapshot = new StarSnapshot(base.spaceId, base.buildId, input.writes, base.rowsRead, Date.now() - started, sidOfTerm, termOfSid, k, f,
       counts, literals, dictionary, input.writes, heard.after(input.writes), base.seq);
     run.swap(snapshot);
+    // S13h0: counted at the swap, the only place a fold is known to have swapped.
+    countFoldTimes(performance.now() - startedAt, slicer.busyMs);
     return snapshot;
   } finally {
     heard.close();

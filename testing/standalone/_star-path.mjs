@@ -266,3 +266,26 @@ export function rowsOf(r) {
   const vars = r.body.head.vars;
   return r.body.results.bindings.map(b => vars.map(v => (b[v] ? `${b[v].type}:${b[v].value}${b[v]['xml:lang'] ? `@${b[v]['xml:lang']}` : ''}${b[v].datatype ? `^^${b[v].datatype}` : ''}` : '-')));
 }
+
+/** The text `/metrics` sends now: `api/metrics.ts` sends `register.metrics()` of `metrics/registry.ts`, the registry every series joins. */
+export async function metricsText() {
+  const { register } = await import('../../server/dist/metrics/registry.js');
+  return register.metrics();
+}
+
+/**
+ * The value of the sample `name` whose labels are exactly `labels` in the `/metrics` text `text`, or `null` when the text has no such line
+ * (S13h0). What it prevents: a series read from its module's state, which a series the scrape never sends still answers; and a sample of
+ * the same name with more labels taken for the one asked. The label pattern is built per call (a shared global regex under-scans).
+ */
+export function sampleOf(text, name, labels = {}) {
+  const want = Object.entries(labels).map(([k, v]) => `${k}=${JSON.stringify(String(v))}`).sort().join(',');
+  for (const line of text.split('\n')) {
+    if (line.startsWith('#')) continue;
+    const m = /^([A-Za-z_:][A-Za-z0-9_:]*)(?:\{(.*)\})? (\S+)$/.exec(line);
+    if (m === null || m[1] !== name) continue;
+    const pairs = [...(m[2] ?? '').matchAll(/([A-Za-z_][A-Za-z0-9_]*)="((?:[^"\\]|\\.)*)"/g)].map(p => `${p[1]}="${p[2]}"`).sort().join(',');
+    if (pairs === want) return Number(m[3]);
+  }
+  return null;
+}
