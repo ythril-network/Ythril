@@ -40,11 +40,11 @@ export { layersFor };
  * Whether `spaceId` runs RDF once its own definitions say `enabled` (SU2): a network's layer takes the switch at once and outranks the own
  * definitions, so what a door sends is the own value, and the space runs what the layers leave of it. A space that holds no layer runs what is sent.
  */
-export function rdfRunsWhenOwnSwitchIs(spaceId: string, enabled: boolean): boolean {
-  const cfg = getConfig();
-  const space = cfg.spaces.find(s => s.id === spaceId);
-  const layers = layersFor(cfg, spaceId);
-  if (!space?.ownMeta || layers.length === 0) return enabled;
+export function rdfRunsWhenOwnSwitchIs(space: Pick<SpaceConfig, 'id' | 'ownMeta'> | undefined, enabled: boolean): boolean {
+  // A space with no own definitions set apart holds no layer (the config is asked only when one may exist: a planner of a write reads none otherwise).
+  if (!space?.ownMeta) return enabled;
+  const layers = layersFor(getConfig(), space.id);
+  if (layers.length === 0) return enabled;
   return rdfIsOn(effectiveMeta({ ...space.ownMeta, rdf: { ...space.ownMeta.rdf, enabled } }, layers));
 }
 
