@@ -10,7 +10,7 @@
  * frame or a pointer move writes Angular state but a pick, which writes signals.
  *
  * A pick fades every record outside its neighbourhood (depth 1 to 3 over the edges) and flies the camera to fit it, or under Pull forward lays
- * the neighbourhood out in front of the rest; reduced motion lands both at once. A pick also opens the record panel (Q-1077) beside the stage,
+ * the neighbourhood out in front of the rest; reduced motion lands both at once. A pick also opens the record panel (Q-1077) beside the stage (below 700 px a bottom sheet over it, Q-1080),
  * its header from the cloud. The pick is the state of one pure reducer (`selectionStep`, Q-1079): a click or Enter on a dot, an entry of the
  * panel's Relations tab (Q-1078) and the focus record are its pick events, and its five clears are a click on empty space, a click on the picked
  * dot, Escape from anywhere in the tab or on the page body but a text field, the panel's close and Whole cloud. `dispatch` is the one place its state is written.
@@ -80,6 +80,8 @@ const DEPTHS: readonly number[] = Array.from({ length: MAX_DEPTH - MIN_DEPTH + 1
 const cloudUrl = (space: string): string => `/api/brain/spaces/${encodeURIComponent(space)}/graph-cloud`;
 
 interface Press { x: number; y: number; lastX: number; lastY: number; pans: boolean; primary: boolean; far: number; }
+/** Tabs made so far, so each tab's folded controls have their own id. */
+let clouds = 0;
 interface Pulling { from: number; to: number; start: number; }
 
 @Component({
@@ -91,16 +93,21 @@ interface Pulling { from: number; to: number; start: number; }
   template: `
     <div class="cloud-bar">
       @if (counts(); as c) { <span class="cloud-counts">{{ countsText(c.records, c.edges) }}</span> }
-      @if (selected() >= 0) {
-        <span class="cloud-depth-label">{{ 'graph.cloud.depthLabel' | transloco }}</span>
-        <div class="cloud-depth" role="group" [attr.aria-label]="'graph.cloud.depth' | transloco">
-          @for (d of depths; track d) {
-            <button type="button" [attr.aria-pressed]="depth() === d" [attr.aria-label]="'graph.cloud.depthButton' | transloco: { depth: d }" (click)="setDepth(d)">{{ d }}</button>
-          }
-        </div>
-      }
-      <button type="button" class="btn btn-secondary btn-sm cloud-pull" [attr.aria-pressed]="pulled()" (click)="togglePull()">{{ 'graph.cloud.pull' | transloco }}</button>
-      @if (drawn()) { <button type="button" class="btn btn-secondary btn-sm cloud-whole" (click)="whole()">{{ 'graph.cloud.whole' | transloco }}</button> }
+      <!-- on a phone the bar's controls fold behind this one button (Q-1080); a control added to the bar later goes inside .cloud-tools -->
+      <button #toolsToggle type="button" class="btn btn-secondary btn-sm cloud-tools-toggle" [attr.aria-expanded]="toolsOpen()" [attr.aria-controls]="toolsId"
+        (click)="toolsOpen.set(!toolsOpen())" (keydown)="onToolsKey($event)">{{ 'graph.cloud.tools' | transloco }}</button>
+      <div class="cloud-tools" [id]="toolsId" [class.open]="toolsOpen()" (click)="onToolsClick($event)" (keydown)="onToolsKey($event)">
+        @if (selected() >= 0) {
+          <span class="cloud-depth-label">{{ 'graph.cloud.depthLabel' | transloco }}</span>
+          <div class="cloud-depth" role="group" [attr.aria-label]="'graph.cloud.depth' | transloco">
+            @for (d of depths; track d) {
+              <button type="button" [attr.aria-pressed]="depth() === d" [attr.aria-label]="'graph.cloud.depthButton' | transloco: { depth: d }" (click)="setDepth(d)">{{ d }}</button>
+            }
+          </div>
+        }
+        <button type="button" class="btn btn-secondary btn-sm cloud-pull" [attr.aria-pressed]="pulled()" (click)="togglePull()">{{ 'graph.cloud.pull' | transloco }}</button>
+        @if (drawn()) { <button type="button" class="btn btn-secondary btn-sm cloud-whole" (click)="whole()">{{ 'graph.cloud.whole' | transloco }}</button> }
+      </div>
       @if (focusNote(); as note) { <span class="cloud-note" role="status">{{ note | transloco }}</span> }
       @if (pullCapped()) { <span class="cloud-note cloud-pull-capped" role="status">{{ 'graph.cloud.pullCapped' | transloco: { limit: pullLimit } }}</span> }
       <app-help-toggle label="graph.cloud.help.label">
@@ -187,6 +194,10 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   protected readonly pullLimit = PULL_MEMBER_CAP;
   /** The picked record as the record panel's header shows it; null with no pick. */
   protected readonly picked = signal<PanelRecord | null>(null);
+  /** On a phone the bar's controls are folded behind one button (Q-1080): open while this is set; elsewhere they always show. */
+  protected readonly toolsOpen = signal(false);
+  protected readonly toolsId = `graph-cloud-tools-${++clouds}`;
+  private readonly toolsToggle = viewChild.required<ElementRef<HTMLButtonElement>>('toolsToggle');
 
   /** The view the cloud is seen from; the frame loop moves it. */
   private camera: OrbitCamera = DEFAULT_CAMERA;
@@ -407,6 +418,22 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   protected closePanel(): void {
     this.dispatch({ kind: 'close' });
     this.canvas().nativeElement.focus();
+  }
+
+  /** A control picked in the folded bar closes the fold, as a menu closes on its choice; a click on the fold's own ground does not. */
+  protected onToolsClick(e: MouseEvent): void {
+    if (e.target instanceof Element && e.target.closest('button')) this.toolsOpen.set(false);
+  }
+
+  /**
+   * Escape from the open fold, or its button, closes it and puts the focus on its button; the key is the fold's (default prevented), so it
+   * does not also clear the pick.
+   */
+  protected onToolsKey(e: KeyboardEvent): void {
+    if (e.key !== 'Escape' || !this.toolsOpen()) return;
+    e.preventDefault();
+    this.toolsOpen.set(false);
+    this.toolsToggle().nativeElement.focus();
   }
 
   /** Escape anywhere in the tab but a text field clears the pick; the panel it may have come from is gone, so the focus goes to the canvas. */

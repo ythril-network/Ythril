@@ -1,7 +1,8 @@
 /**
  * The Graph tab's cloud (Q-1075): a bar of counts and controls over a stage that holds the canvas, the label layer and the state messages,
  * in mockup C's look (F-48): the cloud on its dark ground, labels as small pills beside their dots, the pick's label in the accent colour.
- * A pick's record panel (Q-1077) sits beside the stage, below it on a narrow screen.
+ * A pick's record panel (Q-1077) sits beside the stage; below 700 px it is a bottom sheet over the stage's lower part and the bar's controls
+ * fold behind one button (Q-1080).
  */
 export const GRAPH_CLOUD_STYLES = `
   :host {
@@ -36,14 +37,23 @@ export const GRAPH_CLOUD_STYLES = `
   .cloud-depth button[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text-primary); }
   .cloud-pull[aria-pressed='true'] { border-color: var(--accent); color: var(--text-primary); }
 
+  /* the controls the bar folds behind one button on a phone; beside the counts elsewhere, where the button is not drawn */
+  .cloud-tools { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .cloud-tools-toggle { display: none; }
+
   .cloud-main { display: flex; flex: 1; min-height: 0; gap: 10px; }
   .cloud-panel { flex: 0 0 340px; max-width: 40%; }
-  @media (max-width: 720px) {
+  @media (max-width: 700px) {
     :host { display: flex; height: auto; min-height: 0; }
-    .cloud-main { flex: none; flex-direction: column; }
-    /* the stage is the screen's height under the bar, so the cloud is usable at once; the panel a pick opens is below it (the phone sheet is Q-1080) */
-    .cloud-stage { flex: none; height: max(320px, calc(100dvh - 8rem)); }
-    .cloud-panel { flex: none; max-width: none; max-height: 70dvh; }
+    .cloud-tools-toggle { display: inline-flex; align-items: center; gap: 4px; }
+    .cloud-tools { display: none; }
+    .cloud-tools.open { display: flex; flex-basis: 100%; }
+    .cloud-main { flex: none; position: relative; }
+    /* the stage is the screen's height under the bar, so the cloud is usable at once */
+    .cloud-stage { flex: none; width: 100%; height: max(320px, calc(100dvh - 8rem)); }
+    /* the record a pick opens is a bottom sheet over the lower part of the stage, its top 42 % still the cloud; its grip raises it to full height */
+    .cloud-panel { position: absolute; left: 0; right: 0; bottom: 0; top: 42%; z-index: 6; max-width: none; border-radius: 14px 14px 0 0; box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.45); }
+    .cloud-panel.sheet-full { top: 6%; }
   }
 
   .cloud-stage {

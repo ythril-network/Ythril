@@ -81,13 +81,16 @@ const TABS: readonly Tab[] = ['data', 'relations'];
  * - An editor that opens read-only for a moment: the permission to edit is read once when the panel is made, not when the editor opens.
  * - A pick from the Relations tab that drops the focus to the page, or leaves it on an entry that now names another record: the focus moves to
  *   the record's heading and a polite live region says which record is shown.
- * - A pick that lands focus on the page: the panel scrolls itself into view on a narrow screen, where it sits below the stage.
+ * - A record that opens out of sight: the panel scrolls itself into view when it opens (`block: 'nearest'`). Below 700 px it is a bottom
+ *   sheet over the lower part of the stage (Q-1080), so the scroll moves the page only by the part of the sheet under the fold and the
+ *   cloud's upper part stays in view; the sheet's grip, a button with aria-expanded, raises it to full height and back.
  */
 @Component({
   selector: 'app-graph-record-panel',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [TranslocoPipe, PhIconComponent, ErrorStateComponent, EntryPopupComponent, GraphRecordDataComponent, GraphRecordRelationsComponent],
+  host: { '[class.sheet-full]': 'sheetFull()' },
   styles: [`
     :host { display: flex; flex-direction: column; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface); }
     .rec-head { position: sticky; top: 0; z-index: 1; padding: 12px 14px; border-bottom: 1px solid var(--border); background: var(--bg-surface); }
@@ -109,9 +112,18 @@ const TABS: readonly Tab[] = ['data', 'relations'];
     .rec-tabs button { padding: 7px 10px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-secondary); font: inherit; font-size: 12.5px; cursor: pointer; }
     .rec-tabs button[aria-selected='true'] { border-bottom-color: var(--accent); color: var(--text-primary); }
     .rec-state { margin: 0; padding: 16px 14px; color: var(--text-muted); font-size: 13px; }
+    .rec-grip { display: none; }
+    @media (max-width: 700px) {
+      .rec-grip { display: flex; justify-content: center; align-items: center; position: sticky; top: 0; z-index: 2; width: 100%; height: 20px; padding: 0;
+        border: 0; border-radius: 14px 14px 0 0; background: var(--bg-surface); cursor: pointer; }
+      .rec-grip-bar { display: block; width: 36px; height: 4px; border-radius: 2px; background: var(--text-muted); }
+      .rec-head { top: 20px; padding-top: 4px; }
+    }
   `],
   template: `
     <section class="rec" [attr.aria-label]="'graph.record.label' | transloco: { name: head().name }">
+      <button type="button" class="rec-grip" [attr.aria-label]="'graph.record.sheetFull' | transloco" [attr.aria-expanded]="sheetFull()"
+        (click)="sheetFull.set(!sheetFull())"><span class="rec-grip-bar" aria-hidden="true"></span></button>
       <header class="rec-head">
         <div class="rec-top">
           <span class="badge rec-type">{{ head().type }}</span>
@@ -181,6 +193,8 @@ export class GraphRecordPanelComponent implements AfterViewInit {
   protected readonly bodyIds: Readonly<Record<Tab, string>> = { data: `graph-record-body-data-${this.n}`, relations: `graph-record-body-relations-${this.n}` };
   /** The tab shown; it stays when the reader picks another record, so walking from record to record keeps the Relations tab open. */
   protected readonly tab = signal<Tab>('data');
+  /** On a phone the panel is a bottom sheet (Q-1080): raised to full height by its grip while this is set; it stays for the next pick. */
+  protected readonly sheetFull = signal(false);
   protected readonly read = signal<RecordRead>({ kind: 'loading' });
   protected readonly copied = signal<'idle' | 'copied' | 'failed'>('idle');
   protected readonly editing = signal<Record<string, unknown> | null>(null);
@@ -214,7 +228,7 @@ export class GraphRecordPanelComponent implements AfterViewInit {
     this.auth.getMe().pipe(catchError(() => of(null)), takeUntilDestroyed()).subscribe((me) => this.canEdit.set(canWriteAnywhere(me?.rights ?? null)));
   }
 
-  /** On a narrow screen the panel sits below the stage: a pick brings it into view. */
+  /** A pick brings the panel into view: on a phone the sheet's lower part may be under the fold when the page is scrolled up. */
   ngAfterViewInit(): void {
     this.host.nativeElement.scrollIntoView?.({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
   }
