@@ -1,8 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
-import { TimeoutError, catchError, map, merge, of, switchMap, timeout, type Observable } from 'rxjs';
-import { BrainApi } from '../../core/brain-api.service';
+import { TimeoutError, catchError, map, of, switchMap, timeout, type Observable } from 'rxjs';
 import type { GraphCloud } from '../../core/graph-cloud/cloud';
 import { LatestWins } from '../../core/latest-wins';
 import { loadFailureText } from '../../core/load-failure-text';
@@ -10,7 +9,7 @@ import { RELATIONS_PAGE_SIZE, relationsPage, type Relation, type RelationDirecti
 import { WAIT_GIVE_UP_MS } from '../../core/wait-give-up';
 import { ErrorStateComponent } from '../../shared/error-state.component';
 import { gaveUpText } from './graph-load-watch';
-import { linkedToNode } from './graph-linked-fetch';
+import { linkedChronoPage, linkedFactsPage, type LinkedPage } from './graph-linked-fetch';
 
 /** One label's relations of a record to other records of the cloud, in one direction: the far records by index, in the cloud's edge order. */
 export interface LabelGroup {
@@ -55,7 +54,7 @@ type PartState =
   /** `sent`: rows the server has sent so far (where the next page starts); `total`: the record's edges or mentions in this group's read. */
   | { readonly kind: 'shown'; readonly rows: readonly Row[]; readonly count: number; readonly sent: number; readonly total: number; readonly more: boolean };
 
-type Update = readonly (readonly [Part, PartState])[];
+type Shown = Extract<PartState, { kind: 'shown' }>;
 
 const LOADING: PartState = { kind: 'loading' };
 
@@ -73,9 +72,13 @@ const LOADING: PartState = { kind: 'loading' };
  * What it prevents:
  * - A blank first section: a record with no relation in the cloud says so. That sentence cannot stand for a failed read, since the groups come
  *   from the cloud in memory, which is loaded before any record can be picked.
- * - A late answer filling the next record's tab: every read goes through one `LatestWins` slot, so a new pick cancels the reads in flight.
- * - A failed or hanging read shown as an empty group: a group whose read fails, or does not answer in `WAIT_GIVE_UP_MS`, is an error with
- *   Retry; Retry reads again every group not shown, so no read in flight is dropped by the slot.
+ * - A late answer filling the next record's tab: each group reads through its own `LatestWins` slot, so a new pick cancels the reads in flight.
+ * - Two groups' reads cancelling each other (Show more on one, then on another, or Retry): a read of a group is replaced only by a newer read of
+ *   that group, so its rows and its Show more never depend on what the reader clicked next.
+ * - A failed or hanging read shown as an empty group: a group whose read fails (the facts and the chrono included), or does not answer in
+ *   `WAIT_GIVE_UP_MS`, is an error with Retry for that group alone.
+ * - A count that stops at the first page: the facts and chrono are read a page at a time with the server's total beside, and Show more.
+ * - A row listed twice: an edge written between two page reads shifts the order, and a later page can repeat a row; each is listed once.
  * - A group that looks empty because its first page held only edges the cloud already lists: a read goes on through the following pages
  *   until it has a page of rows the cloud does not hold, or the record's edges are all read, at most `MAX_PAGES_PER_READ` pages at a time;
  *   Show more reads on from there.
@@ -147,7 +150,7 @@ const LOADING: PartState = { kind: 'loading' };
           @if (s.kind === 'loading') {
             <p class="rel-state" role="status">{{ 'graph.record.rel.reading' | transloco }}</p>
           } @else if (s.kind === 'failed') {
-            <app-error-state [message]="'graph.record.rel.readFailed' | transloco" [reason]="s.reason" (retry)="retry()" />
+            <app-error-state [message]="'graph.record.rel.readFailed' | transloco" [reason]="s.reason" (retry)="retry(part)" />
           } @else {
               <ul class="rel-list">
                 @for (r of s.rows; track r.id) {
@@ -167,9 +170,11 @@ const LOADING: PartState = { kind: 'loading' };
 })
 export class GraphRecordRelationsComponent {
   private readonly http = inject(HttpClient);
-  private readonly brain = inject(BrainApi);
   private readonly transloco = inject(TranslocoService);
-  private readonly slot = new LatestWins(inject(DestroyRef));
+  /** One slot per group: a read of one group never cancels the read of another, only a newer read of the same group or a new pick does. */
+  private readonly slots: Readonly<Record<Part, LatestWins>> = ((destroyRef) => ({
+    out: new LatestWins(destroyRef), in: new LatestWins(destroyRef), facts: new LatestWins(destroyRef), chrono: new LatestWins(destroyRef),
+  }))(inject(DestroyRef));
   private shownKey = '';
 
   readonly cloud = input.required<GraphCloud>();
@@ -201,7 +206,7 @@ export class GraphRecordRelationsComponent {
         if (key === this.shownKey) return;
         this.shownKey = key;
         this.opened.set(new Set());
-        this.read(PARTS);
+        for (const p of PARTS) this.start(p, null);
       });
     });
   }
@@ -217,68 +222,54 @@ export class GraphRecordRelationsComponent {
     this.opened.update((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   }
 
-  /** Read again every group not shown: the slot cancels whatever it holds, so a group still loading is read again with the failed ones. */
-  protected retry(): void {
-    this.read(PARTS.filter((p) => this.state()[p].kind !== 'shown'));
+  /** Read a failed group again, from its first page; no other group's read is touched. */
+  protected retry(part: Part): void {
+    if (this.state()[part].kind === 'failed') this.start(part, null);
   }
 
-  /** Read on in one direction from where its last read stopped, with any group not shown yet. */
+  /** Read on in one group from where its last read stopped: its rows stay, and no other group's read is touched. */
   protected more(part: Part): void {
-    this.read([...new Set<Part>([part, ...PARTS.filter((p) => this.state()[p].kind !== 'shown')])], part);
+    const was = this.state()[part];
+    if (was.kind === 'shown' && was.more) this.start(part, was);
   }
 
-  /** Read `parts` of the shown record through the one slot; `onFrom` names a shown direction to read on from where it stopped. */
-  private read(parts: readonly Part[], onFrom?: Part): void {
+  /**
+   * Read one group of the shown record through the group's own slot, from the first page or, with `from` (the group as shown), on from where it
+   * stopped. A group reading on loses its Show more until the read answers, so one read of a group is in flight at a time.
+   */
+  private start(part: Part, from: Shown | null): void {
     const cloud = this.cloud(), i = this.index(), space = this.space(), id = cloud.ids[i] ?? '';
-    const sources: Observable<Update>[] = [];
-    const set: Partial<Record<Part, PartState>> = {};
-    for (const p of parts) {
-      if (p === 'out' || p === 'in') {
-        const was = this.state()[p];
-        const from = p === onFrom && was.kind === 'shown' ? was : null;
-        if (!from) set[p] = LOADING;
-        sources.push(this.edges(cloud, i, space, id, p, from).pipe(this.giveUp([p])));
-      }
-    }
-    if (parts.includes('facts') || parts.includes('chrono')) {
-      set.facts = LOADING; set.chrono = LOADING;
-      sources.push(linkedToNode(this.brain, space, id).pipe(
-        map((l): Update => [
-          ['facts', shownAll(l.facts.map((f) => ({ id: f._id, label: '', name: f.fact, kind: '' })))],
-          ['chrono', shownAll(l.chrono.map((c) => ({ id: c._id, label: '', name: c.title, kind: '' })))],
-        ]),
-        this.giveUp(['facts', 'chrono']),
-      ));
-    }
-    this.state.update((s) => ({ ...s, ...set }));
-    if (onFrom) {
-      const was = this.state()[onFrom];
-      if (was.kind === 'shown') this.state.update((s) => ({ ...s, [onFrom]: { ...was, more: false } }));
-    }
-    this.slot.run(merge(...sources), (u) => this.state.update((s) => {
-      const n = { ...s };
-      for (const [p, v] of u) n[p] = v;
-      return n;
-    }));
+    const answer = part === 'out' || part === 'in' ? this.edges(cloud, i, space, id, part, from) : this.linked(space, id, part, from);
+    this.state.update((s) => ({ ...s, [part]: from ? { ...from, more: false } : LOADING }));
+    this.slots[part].run(answer.pipe(this.giveUp()), (v) => this.state.update((s) => ({ ...s, [part]: v })));
   }
 
-  /** A read that fails or does not answer in time is its groups' error state, never an error of the whole tab. */
-  private giveUp(parts: readonly Part[]): (o: Observable<Update>) => Observable<Update> {
+  /** A read that fails or does not answer in time is its group's error state, never an error of the whole tab. */
+  private giveUp(): (o: Observable<PartState>) => Observable<PartState> {
     return (o) => o.pipe(
       timeout(WAIT_GIVE_UP_MS),
-      catchError((err: unknown) => {
-        const reason = err instanceof TimeoutError ? gaveUpText(this.transloco) : loadFailureText(this.transloco, err);
-        return of(parts.map((p): readonly [Part, PartState] => [p, { kind: 'failed', reason }]));
-      }),
+      catchError((err: unknown) => of<PartState>({ kind: 'failed', reason: err instanceof TimeoutError ? gaveUpText(this.transloco) : loadFailureText(this.transloco, err) })),
     );
+  }
+
+  /** The facts or chrono entries that mention the record, a page at a time from where `from` stopped; the count is how many the server holds. */
+  private linked(space: string, id: string, part: 'facts' | 'chrono', from: Shown | null): Observable<PartState> {
+    const skip = from?.sent ?? 0;
+    const page$: Observable<LinkedPage<Row>> = part === 'facts'
+      ? linkedFactsPage(this.http, space, id, skip, RELATIONS_PAGE_SIZE).pipe(map((p) => ({ ...p, rows: p.rows.map((f): Row => ({ id: f._id, label: '', name: f.fact, kind: '' })) })))
+      : linkedChronoPage(this.http, space, id, skip, RELATIONS_PAGE_SIZE).pipe(map((p) => ({ ...p, rows: p.rows.map((c): Row => ({ id: c._id, label: '', name: c.title, kind: '' })) })));
+    return page$.pipe(map((p): PartState => ({
+      kind: 'shown', rows: [...(from?.rows ?? []), ...p.rows], count: p.total, sent: p.sent, total: p.total, more: p.sent < p.total,
+    })));
   }
 
   /**
    * Record `i`'s edges in `direction` that its cloud does not hold, read page by page from where `from` stopped (or from the first), until a
-   * page of them is read, the edges run out, or `MAX_PAGES_PER_READ` pages were read. The count is the record's edges in this direction less
-   * those the cloud holds.
+   * page of them is read, the edges the cloud's count leaves are all listed, the edges run out, or `MAX_PAGES_PER_READ` pages were read. The cloud
+   * was read before this, so its count of the record's edges can be stale: Show more stays while the server has edges unread, and the count is
+   * the server's total less the cloud's edges until every edge is read, then the rows listed.
    */
-  private edges(cloud: GraphCloud, i: number, space: string, id: string, direction: RelationDirection, from: Extract<PartState, { kind: 'shown' }> | null): Observable<Update> {
+  private edges(cloud: GraphCloud, i: number, space: string, id: string, direction: RelationDirection, from: Shown | null): Observable<PartState> {
     const near = new Set<string>();
     let held = 0;
     for (let k = cloud.neighbourStart[i] ?? 0, end = cloud.neighbourStart[i + 1] ?? 0; k < end; k++) {
@@ -289,19 +280,22 @@ export class GraphRecordRelationsComponent {
     }
     const base = from?.rows.length ?? 0;
     const outside = (r: Relation): boolean => r.otherKind !== 'entity' || r.otherId === id || !near.has(r.otherId);
-    const step = (skip: number, rows: readonly Row[], pages: number): Observable<Update> =>
+    const step = (skip: number, rows: readonly Row[], pages: number): Observable<PartState> =>
       relationsPage(this.http, space, id, direction, skip).pipe(switchMap((page) => {
         const sent = skip + page.relations.length;
-        const kept = [...rows, ...page.relations.filter(outside).map((r): Row => ({ id: r.edge._id, label: r.edge.label, name: r.otherName, kind: r.otherKind }))];
+        // a relation written between two page reads shifts the order, so a later page can repeat an edge already listed: it is listed once
+        const kept = [...rows], listed = new Set(rows.map((r) => r.id));
+        for (const r of page.relations) {
+          if (!outside(r) || listed.has(r.edge._id)) continue;
+          listed.add(r.edge._id);
+          kept.push({ id: r.edge._id, label: r.edge.label, name: r.otherName, kind: r.otherKind });
+        }
         const left = page.relations.length > 0 && sent < page.total;
-        if (left && kept.length - base < RELATIONS_PAGE_SIZE && pages + 1 < MAX_PAGES_PER_READ) return step(sent, kept, pages + 1);
-        const count = Math.max(kept.length, page.total - held);
-        return of<Update>([[direction, { kind: 'shown', rows: kept, count, sent, total: page.total, more: left && kept.length < count }]]);
+        const unheld = page.total - held;
+        if (left && kept.length - base < RELATIONS_PAGE_SIZE && kept.length < unheld && pages + 1 < MAX_PAGES_PER_READ) return step(sent, kept, pages + 1);
+        const count = left ? Math.max(kept.length, unheld) : kept.length;
+        return of<PartState>({ kind: 'shown', rows: kept, count, sent, total: page.total, more: left });
       }));
     return from ? step(from.sent, from.rows, 0) : step(0, [], 0);
   }
-}
-
-function shownAll(rows: readonly Row[]): PartState {
-  return { kind: 'shown', rows, count: rows.length, sent: rows.length, total: rows.length, more: false };
 }

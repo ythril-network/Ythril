@@ -148,7 +148,7 @@ describe('Copy name is announced (finding 5)', () => {
   it('says Copied in a polite live region, and nothing before', async () => {
     withClipboard(async () => undefined);
     const p = mount();
-    const region = (): HTMLElement => el(p).querySelector('[aria-live="polite"]') as HTMLElement;
+    const region = (): HTMLElement => el(p).querySelector('.rec-acts [aria-live="polite"]') as HTMLElement;
     expect(region().textContent?.trim()).toBe('');
     (el(p).querySelector('button.rec-copy') as HTMLButtonElement).click();
     await Promise.resolve(); await Promise.resolve();

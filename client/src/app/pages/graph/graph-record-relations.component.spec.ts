@@ -77,6 +77,12 @@ function readOf(b: Body): string {
   return b.collection;
 }
 
+/** The records of `all` whose id the read names (`_id: { $in }`), as the filter door answers it; all of them when it names none. */
+function byIds(all: object[] | undefined, b: Body): object[] {
+  const ids = (b.filter['_id'] as { $in?: string[] } | undefined)?.$in;
+  return (all ?? []).filter((r) => !ids || ids.includes((r as { _id: string })._id));
+}
+
 /** Answer every read in flight, and the reads those answers start, from `held`; a read named in `fail` answers a server fault. */
 function serve(p: Page, held: Held, fail: readonly string[] = []): string[] {
   const seen: string[] = [];
@@ -84,6 +90,8 @@ function serve(p: Page, held: Held, fail: readonly string[] = []): string[] {
     const reqs = pending(p);
     if (reqs.length === 0) break;
     for (const r of reqs) {
+      // a read the component cancelled (a newer read of the same group replaced it) is not answered, as the browser answers none
+      if (r.cancelled) continue;
       const b = body(r), read = readOf(b);
       seen.push(read);
       if (fail.includes(read)) { r.flush({ error: 'boom' }, { status: SERVER_FAULT, statusText: 'Server Error' }); continue; }
@@ -92,7 +100,7 @@ function serve(p: Page, held: Held, fail: readonly string[] = []): string[] {
         read === 'out' ? held.out ?? [] : read === 'in' ? held.in ?? []
           : read === 'factLinks' ? (held.factLinks ?? []).map((f) => ({ from: f, fromKind: 'fact', to: id, toKind: 'entity' }))
             : read === 'chronoLinks' ? (held.chronoLinks ?? []).map((c) => ({ from: c, fromKind: 'chrono', to: id, toKind: 'entity' }))
-              : read === 'facts' ? held.facts ?? [] : read === 'chrono' ? held.chrono ?? [] : [];
+              : read === 'facts' ? byIds(held.facts, b) : read === 'chrono' ? byIds(held.chrono, b) : [];
       // the edge reads are paged as the filter door pages them: `limit` rows from `skip`, beside the total
       const req = r.request.body as { skip?: number; limit?: number };
       const skip = read === 'out' || read === 'in' ? req.skip ?? 0 : 0;
@@ -301,5 +309,161 @@ describe('a second pick (C1)', () => {
     expect(groups(p).map((g) => g.label)).toEqual(['checks']);
     const second = pending(p).map(body).filter((b) => b.collection === 'edges');
     expect(second).toEqual(expect.arrayContaining([expect.objectContaining({ filter: { from: 'phase-review' } })]));
+  });
+});
+
+describe('the paged groups after the review of C1 (Q-1078)', () => {
+  /** A record joined to no record of the cloud: every edge it has is one the tab lists. */
+  const alone = (): GraphCloud => cloudOf('y-flows', [[PHASE, 'Phase'], ['x', 'Phase'], ['y', 'Phase']], [['x', 'knows', 'y']]);
+  const edgeRows = (direction: 'out' | 'in', n: number, first = 1): object[] => Array.from({ length: n }, (_, k) => {
+    const at = first + k;
+    return direction === 'out'
+      ? { _id: `o${at}`, from: PHASE, to: `far-o${at}`, toName: `Far out ${at}`, label: 'near' }
+      : { _id: `i${at}`, from: `far-i${at}`, fromName: `Far in ${at}`, to: PHASE, label: 'near' };
+  });
+  const showMore = (p: Page, part: string): HTMLButtonElement | null => paged(p, part)?.querySelector<HTMLButtonElement>('button.rel-more') ?? null;
+  const retry = (p: Page, part: string): HTMLButtonElement | null => paged(p, part)?.querySelector<HTMLButtonElement>('app-error-state button') ?? null;
+  const manyFacts = (n: number): { factLinks: string[]; facts: object[] } => {
+    const ids = Array.from({ length: n }, (_, k) => `f-${k + 1}`);
+    return { factLinks: ids, facts: ids.map((id) => ({ _id: id, fact: `Fact ${id}` })) };
+  };
+
+  it('Show more on one group and then on another, before the first answers, keeps both groups\' rows and their Show more', () => {
+    const p = mount(alone());
+    const held = { out: edgeRows('out', 25), in: edgeRows('in', 25) };
+    serve(p, held);
+    expect(rows(p, 'out')).toHaveLength(10);
+    expect(rows(p, 'in')).toHaveLength(10);
+    showMore(p, 'out')!.click();
+    showMore(p, 'in')!.click();
+    p.f.detectChanges();
+    serve(p, held);
+    expect(rows(p, 'out')).toHaveLength(20);
+    expect(rows(p, 'in')).toHaveLength(20);
+    expect(count(p, 'out')).toBe('25');
+    expect(count(p, 'in')).toBe('25');
+    expect(showMore(p, 'out')).not.toBeNull();
+    expect(showMore(p, 'in')).not.toBeNull();
+  });
+
+  it('Retry of a failed group while another group\'s Show more is in flight does not drop that read', () => {
+    const p = mount(alone());
+    const held = { out: edgeRows('out', 25), in: edgeRows('in', 3) };
+    serve(p, held, ['in']);
+    expect(retry(p, 'in')).not.toBeNull();
+    showMore(p, 'out')!.click();
+    retry(p, 'in')!.click();
+    p.f.detectChanges();
+    serve(p, held);
+    expect(rows(p, 'out')).toHaveLength(20);
+    expect(rows(p, 'in')).toHaveLength(3);
+  });
+
+  it('a facts read that fails is an error with Retry, not a hidden section, and Retry reads the facts again', () => {
+    const p = mount();
+    serve(p, HELD, ['factLinks']);
+    expect(paged(p, 'facts')?.querySelector('app-error-state')).toBeInstanceOf(HTMLElement);
+    expect(count(p, 'facts')).toBe('');
+    expect(rows(p, 'chrono')).toHaveLength(2);
+    retry(p, 'facts')!.click();
+    p.f.detectChanges();
+    serve(p, HELD);
+    expect(paged(p, 'facts')?.querySelector('app-error-state')).toBeNull();
+    expect(rows(p, 'facts')).toEqual(['The phase runs once per ticket']);
+  });
+
+  it('a chrono read that fails is an error with Retry, not a hidden section, and Retry reads the chrono again', () => {
+    const p = mount();
+    serve(p, HELD, ['chrono']);
+    expect(paged(p, 'chrono')?.querySelector('app-error-state')).toBeInstanceOf(HTMLElement);
+    expect(rows(p, 'facts')).toHaveLength(1);
+    retry(p, 'chrono')!.click();
+    p.f.detectChanges();
+    expect(serve(p, HELD)).toEqual(['chronoLinks', 'chrono']);
+    expect(paged(p, 'chrono')?.querySelector('app-error-state')).toBeNull();
+    expect(rows(p, 'chrono')).toHaveLength(2);
+  });
+
+  it('counts the facts the server holds for the record, lists ten, and Show more lists the next page', () => {
+    const p = mount(alone());
+    const held = manyFacts(120);
+    serve(p, held);
+    expect(count(p, 'facts')).toBe('120');
+    expect(rows(p, 'facts')).toHaveLength(10);
+    showMore(p, 'facts')!.click();
+    p.f.detectChanges();
+    serve(p, held);
+    expect(rows(p, 'facts')).toHaveLength(20);
+    expect(rows(p, 'facts')[10]).toBe('Fact f-11');
+    expect(count(p, 'facts')).toBe('120');
+  });
+
+  it('lists the chrono past the first page with Show more, which goes when the last is listed', () => {
+    const ids = Array.from({ length: 12 }, (_, k) => `c-${k + 1}`);
+    const held = { chronoLinks: ids, chrono: ids.map((id) => ({ _id: id, title: `Entry ${id}` })) };
+    const p = mount(alone());
+    serve(p, held);
+    expect(count(p, 'chrono')).toBe('12');
+    expect(rows(p, 'chrono')).toHaveLength(10);
+    showMore(p, 'chrono')!.click();
+    p.f.detectChanges();
+    serve(p, held);
+    expect(rows(p, 'chrono')).toHaveLength(12);
+    expect(showMore(p, 'chrono')).toBeNull();
+  });
+
+  it('lists a relation a later page repeats once: one written between two reads shifts the order, and the row is not listed twice', () => {
+    const p = mount(alone());
+    const first = pending(p).find((r) => readOf(body(r)) === 'out')!;
+    const all = edgeRows('out', 12);
+    first.flush({ ok: true, data: { results: all.slice(0, 10), total: 12, limit: 10, skip: 0, truncated: false } });
+    p.f.detectChanges();
+    showMore(p, 'out')!.click();
+    p.f.detectChanges();
+    const next = pending(p).find((r) => readOf(body(r)) === 'out')!;
+    // a new edge was written at the head: the tenth row comes again, then the last two
+    next.flush({ ok: true, data: { results: [all[9], all[10], all[11]], total: 13, limit: 10, skip: 10, truncated: false } });
+    p.f.detectChanges();
+    const names = rows(p, 'out');
+    expect(names).toHaveLength(12);
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  it('a record whose every edge the cloud holds reads one page of edges in a direction, not five', () => {
+    const p = mount();
+    const seen = serve(p, { out: storedEdges(CLOUD, AT, 'out', [], []), in: storedEdges(CLOUD, AT, 'in', [], []) });
+    expect(seen.filter((r) => r === 'out')).toHaveLength(1);
+    expect(seen.filter((r) => r === 'in')).toHaveLength(1);
+    expect(paged(p, 'out')).toBeNull();
+  });
+
+  it('reads at most five pages of edges in one read, then Show more reads on from where it stopped', () => {
+    const wide = cloudOf('y-flows', [[PHASE, 'Phase'], ...Array.from({ length: 60 }, (_, k) => [`n${k}`, 'Phase'] as const)],
+      Array.from({ length: 60 }, (_, k) => [PHASE, 'contains', `n${k}`] as const));
+    const p = mount(wide);
+    const held = { out: storedEdges(wide, 0, 'out', edgeRows('out', 5), [60, 61, 62, 63, 64]) };
+    expect(serve(p, held).filter((r) => r === 'out')).toHaveLength(5);
+    expect(rows(p, 'out')).toHaveLength(0);
+    expect(count(p, 'out')).toBe('5');
+    showMore(p, 'out')!.click();
+    p.f.detectChanges();
+    expect(serve(p, held).filter((r) => r === 'out')).toHaveLength(2);
+    expect(rows(p, 'out')).toHaveLength(5);
+    expect(showMore(p, 'out')).toBeNull();
+  });
+
+  it('keeps Show more while the server says edges are left unread, though the cloud holds more of the record\'s edges than the server does now', () => {
+    // 3 of the 11 edges the cloud holds were deleted since it loaded, and 12 edges to records outside it are there: 20 edges, 9 by the cloud's count
+    const held = { out: [...edgeRows('out', 12), ...storedEdges(CLOUD, AT, 'out', [], []).slice(0, 8)], in: storedEdges(CLOUD, AT, 'in', [], []) };
+    const p = mount();
+    serve(p, held);
+    expect(rows(p, 'out')).toHaveLength(10);
+    expect(showMore(p, 'out')).not.toBeNull();
+    showMore(p, 'out')!.click();
+    p.f.detectChanges();
+    serve(p, held);
+    expect(rows(p, 'out')).toHaveLength(12);
+    expect(count(p, 'out')).toBe('12');
+    expect(showMore(p, 'out')).toBeNull();
   });
 });

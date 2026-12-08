@@ -12,7 +12,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { readFileSync } from 'node:fs';
-import { BETA, HUB, answer, el, entity, mount, reads, text, type Page } from './graph-record-panel.fixture';
+import { BETA, EN, HUB, answer, el, entity, mount, reads, text, type Page } from './graph-record-panel.fixture';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -196,5 +196,41 @@ describe('the Relations tab (C1)', () => {
     expect(alpha).toBeDefined();
     alpha!.click();
     expect(picked).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it('Home and End on the tablist select the first and the last tab, moving the focus', () => {
+    const p = mount();
+    document.body.appendChild(p.f.nativeElement as HTMLElement);
+    const [data, relations] = tabs(p);
+    data!.focus();
+    key(data!, 'End');
+    p.f.detectChanges();
+    expect(document.activeElement).toBe(relations);
+    expect(tabs(p).map((t) => t.getAttribute('aria-selected'))).toEqual(['false', 'true']);
+    key(relations!, 'Home');
+    p.f.detectChanges();
+    expect(document.activeElement).toBe(data);
+    expect(tabs(p).map((t) => t.getAttribute('aria-selected'))).toEqual(['true', 'false']);
+    (p.f.nativeElement as HTMLElement).remove();
+  });
+
+  it('a pick from the Relations tab moves the focus to the record\'s heading, which the pick may have taken the focused button from, and says which record is shown', () => {
+    const p = mount(HUB, { ...EN, 'graph.record.rel.picked': 'Showing {{name}}' });
+    document.body.appendChild(p.f.nativeElement as HTMLElement);
+    tabs(p)[1]!.click();
+    p.f.detectChanges();
+    const alpha = Array.from(el(p).querySelectorAll<HTMLButtonElement>('button.rel-btn')).find((b) => b.textContent?.includes('Alpha'))!;
+    alpha.focus();
+    expect(document.activeElement).toBe(alpha);
+    alpha.click();
+    // the cloud picks Alpha: the panel gets its record, whose relations have no `knows` outgoing, so the focused button goes
+    p.f.componentRef.setInput('record', { id: 'a', name: 'Alpha', type: 'thing', relations: 1, space: 'work' });
+    p.f.componentRef.setInput('index', 1);
+    p.f.detectChanges();
+    expect(Array.from(el(p).querySelectorAll('button.rel-btn')).includes(alpha)).toBe(false);
+    const heading = el(p).querySelector('.rec-name') as HTMLElement;
+    expect(document.activeElement).toBe(heading);
+    expect(text(p, '.rec-picked')).toBe('Showing Alpha');
+    (p.f.nativeElement as HTMLElement).remove();
   });
 });

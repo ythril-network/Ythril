@@ -2471,6 +2471,7 @@
   "graph.record.rel.reading": "Odczytywanie…",
   "graph.record.rel.readFailed": "Nie udało się odczytać tych relacji.",
   "graph.record.rel.showMore": "Pokaż więcej",
+  "graph.record.rel.picked": "Wyświetlany rekord: {{name}}",
   "graph.record.rel.kind.entity": "rekord",
   "graph.record.rel.kind.fact": "fakt",
   "graph.record.rel.kind.chrono": "wpis chronologiczny",
