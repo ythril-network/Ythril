@@ -62,6 +62,10 @@ import { carriesAfterTypeChange, typeAllowedByMark } from './type-schema-edits';
 import { SchemaCarriesFieldComponent, type LayerUnit } from './schema-carries-field.component';
 import type { Observable } from 'rxjs';
 import type { UnitStampNotice } from '../../core/conversion.types';
+import { HelpToggleComponent } from '../../shared/help-toggle.component';
+import { fieldIssueText, type DeclarationMark } from '../../core/declaration-refusal-words';
+import { draftMarks, type DraftMap } from './type-declarations';
+import { SchemaTypeDeclarationsComponent } from './schema-type-declarations.component';
 
 export type { LayerUnit };
 
@@ -81,7 +85,8 @@ export interface LayerMark {
   selector: 'app-schema-type-editor',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, TranslocoPipe, PhIconComponent, HscrollTopDirective, RuleRowsComponent, SchemaTypeNameComponent, SchemaCarriesFieldComponent],
+  imports: [FormsModule, TranslocoPipe, PhIconComponent, HscrollTopDirective, RuleRowsComponent, SchemaTypeNameComponent, SchemaCarriesFieldComponent,
+    HelpToggleComponent, SchemaTypeDeclarationsComponent],
   // Neither of these is decoration, and BOTH came loose when this editor was extracted out of the schema tab.
   // Angular scopes styles, so a class this template renders and this array does not define gets browser
   // defaults — with no error, in a component that still works perfectly.
@@ -107,7 +112,10 @@ export interface LayerMark {
       // At phone width the Constraints column is hidden, as designed, and the table keeps to its wrapper: fixed columns, the property's name
       // and Required pill wrapping under each other, so an open detail card (the carries group) never widens it past the wrapper.
       + ' @media (max-width: 520px) { .prop-table .col-constraints { display:none; } .prop-table { table-layout:fixed; } .prop-table th.col-prop { width:auto !important; }'
-      + ' .prop-name { flex-wrap:wrap; } .pdet { min-width:0; } }'],
+      + ' .prop-name { flex-wrap:wrap; } .pdet { min-width:0; } }',
+    // Q-775: a control and its help button on one wrapping line; the opened help box and a field's issue take a line of their own under it.
+    '.ctl-line { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; margin-top:6px; } .ctl-line > .sch-msg { flex-basis:100%; margin:2px 0 0; }'
+      + ' .ends-count { font-weight:normal; color:var(--text-secondary); margin-inline-start:6px; }'],
   template: `
 @if (libRef(); as libRef) {
   <!-- Linked library schema — editable only after unlinking; shown read-only meanwhile. -->
@@ -263,16 +271,20 @@ export interface LayerMark {
        NOTE: no backticks in this comment — one ends the template string and the error points at
        @Component instead of at the line. -->
   @if (knowledgeType() === 'edge') {
-    <div class="sch-section-label">{{ 'spaces.schema.ends.label' | transloco }}
-      <span class="sch-hint">{{ 'spaces.schema.ends.hint' | transloco }}</span>
+   <!-- Q-775, the owner's green-lit variant 1: each "at most one" check stands under the list it counts, and every explainer sits behind
+        its own help button, never as hint text under a control. -->
+   <div data-testid="edge-pane">
+    <div class="ctl-line"><span class="sch-section-label">{{ 'spaces.schema.ends.label' | transloco }}</span>
+      <app-help-toggle label="spaces.schema.ends.helpAria"><p>{{ 'spaces.schema.ends.hint' | transloco }}</p></app-help-toggle>
     </div>
     @if (!entityTypeNames().length) {
-      <div class="sch-hint" style="margin-bottom:6px;">{{ 'spaces.schema.ends.noEntityTypes' | transloco }}</div>
+      <div class="sch-msg info" style="margin-bottom:6px;">{{ 'spaces.schema.ends.noEntityTypes' | transloco }}</div>
     }
     <div class="ends-row">
       @for (side of SIDES; track side) {
         <div class="field" style="margin:0;">
-          <label>{{ (side === 'from' ? 'spaces.schema.ends.from' : 'spaces.schema.ends.to') | transloco }}</label>
+          <label>{{ (side === 'from' ? 'spaces.schema.ends.from' : 'spaces.schema.ends.to') | transloco }}
+            <span class="ends-count">{{ isAnyEnd(side) ? ('spaces.schema.ends.anyType' | transloco) : ('spaces.schema.ends.restricted' | transloco: { count: picked(side).length }) }}</span></label>
           <div class="ends-list">
             @for (name of endNames(); track name) {
               <label class="ends-opt">
@@ -290,13 +302,23 @@ export interface LayerMark {
               </label>
             }
           </div>
-          <div class="sch-hint" style="margin-top:3px;">
-            @if (isAnyEnd(side)) {
-              {{ 'spaces.schema.ends.anyType' | transloco }}
-            } @else {
-              {{ 'spaces.schema.ends.restricted' | transloco: { count: picked(side).length } }}
-            }
-          </div>
+          @if (side === 'from') {
+            <div class="ctl-line" data-field="functional">
+              <label class="ends-opt"><input type="checkbox" data-testid="end-check-from" [checked]="d().functional === true" (change)="onToggleFunctional()"
+                [attr.aria-invalid]="marksAt('functional').length ? true : null" />
+                <span>{{ 'spaces.schema.ends.functional' | transloco }}</span></label>
+              <app-help-toggle label="spaces.schema.ends.functionalAria"><p>{{ 'spaces.schema.ends.functionalHint' | transloco }}</p></app-help-toggle>
+              @for (m of marksAt('functional'); track m.reason) { <div class="sch-msg err" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
+            </div>
+          } @else {
+            <div class="ctl-line" data-field="inverseFunctional">
+              <label class="ends-opt"><input type="checkbox" data-testid="end-check-to" [checked]="d().inverseFunctional === true" (change)="onToggleInverseFunctional()"
+                [attr.aria-invalid]="marksAt('inverseFunctional').length ? true : null" />
+                <span>{{ 'spaces.schema.ends.inverseFunctional' | transloco }}</span></label>
+              <app-help-toggle label="spaces.schema.ends.inverseFunctionalAria"><p>{{ 'spaces.schema.ends.inverseFunctionalHint' | transloco }}</p></app-help-toggle>
+              @for (m of marksAt('inverseFunctional'); track m.reason) { <div class="sch-msg err" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
+            </div>
+          }
         </div>
       }
     </div>
@@ -311,13 +333,13 @@ export interface LayerMark {
         </div>
       </div>
     }
-    <div class="field">
-      <label class="ends-opt">
-        <input type="checkbox" [checked]="d().functional === true" (change)="onToggleFunctional()" />
-        <span>{{ 'spaces.schema.ends.functional' | transloco }}</span>
-      </label>
-      <div class="sch-hint" style="margin-top:3px;">{{ 'spaces.schema.ends.functionalHint' | transloco }}</div>
-    </div>
+    <app-schema-type-declarations [knowledgeType]="knowledgeType()" [draft]="d()" [typeName]="typeName()" [typeMap]="draftMap()" [rdfOn]="rdfOn()"
+      [marks]="marks()" (changed)="endsTick.update(n => n + 1)" />
+   </div>
+  } @else if (rdfOn()) {
+    <!-- The type hierarchy and what it brings in (layout A). With RDF off the pane starts at the property schemas: nothing here. -->
+    <app-schema-type-declarations [knowledgeType]="knowledgeType()" [draft]="d()" [typeName]="typeName()" [typeMap]="draftMap()" [rdfOn]="rdfOn()"
+      [marks]="marks()" (changed)="endsTick.update(n => n + 1)" />
   }
   <!-- Per-type tag suggestions were retired here. The editor reached nothing: not the Brain
        record forms (they suggest from tags already in use) and not the schema guidance sent to
@@ -638,6 +660,36 @@ export class SchemaTypeEditorComponent {
     d.functional = d.functional === true ? false : true;
     this.endsTick.update(n => n + 1);
   }
+  /** The target end's check (Q-773, Q-775): one edge into each target record; unticking states `false`, as for functional. */
+  onToggleInverseFunctional(): void {
+    const d = this.draft();
+    d.inverseFunctional = d.inverseFunctional !== true;
+    this.endsTick.update(n => n + 1);
+  }
+
+  // ── D-75 declarations (Q-775) ─────────────────────────────────────────────────────────────────────────────────────────────────────
+  /** Every staged type of every kind (the host's map): the declarations are judged with all of them, and the pickers offer the kind's. */
+  readonly typeMap = input<DraftMap>({});
+  /** Whether RDF is on in the dialog's draft: the type hierarchy means something, and is shown, only then. */
+  readonly rdfOn = input<boolean>(false);
+  /** The causes of the last refused save, as marks: those about this type show at their fields beside the draft's own. */
+  readonly declarationRefusal = input<readonly DeclarationMark[]>([]);
+  /** The host's map with this draft in it, so a host that passes no map still has this type judged. */
+  protected readonly draftMap = computed<DraftMap>(() => {
+    const kt = this.knowledgeType(), map = this.typeMap();
+    return { ...map, [kt]: { ...(map[kt] ?? {}), [this.typeName()]: this.draft() } };
+  });
+  /** The contradictions at this type's fields: the draft's, judged by the package's tables once loaded, and the last refusal's. */
+  protected readonly marks = computed<DeclarationMark[]>(() => {
+    this.endsTick();
+    const kt = this.knowledgeType(), name = this.typeName(), tables = this.companions.rules();
+    const live = tables ? draftMarks(tables, this.draftMap(), this.rdfOn(), kt, name) : [];
+    const refused = this.declarationRefusal().filter(m => m.kind === kt && m.type === name);
+    const seen = new Set<string>();
+    return [...live, ...refused].filter(m => { const k = `${m.field}\u0000${m.reason}\u0000${m.other ?? ''}`; return !seen.has(k) && !!seen.add(k); });
+  });
+  protected marksAt(field: string): DeclarationMark[] { return this.marks().filter(m => m.field === field); }
+  protected issueText(m: DeclarationMark): string { return fieldIssueText((k, p) => this.transloco.translate(k, p), m); }
 
   /**
    * The draft is mutated IN PLACE by the host, so a computed over it would never recompute.
@@ -646,7 +698,7 @@ export class SchemaTypeEditorComponent {
    * the draft is a plain object, so nothing marks the view dirty on its own. Every edit here bumps this, and
    * the pair preview reads it.
    */
-  private readonly endsTick = signal(0);
+  protected readonly endsTick = signal(0);
 
   /** Every pair this label permits — the cross product, which is the thing the layout does not say. */
   readonly pairs = computed<string[]>(() => { this.endsTick(); return endpointPairs(this.draft()); });
@@ -720,6 +772,8 @@ export class SchemaTypeEditorComponent {
   constructor() {
     // The rules (and, for a quantity, the table) load when the type marks a property; a choice of quantity asks for the table then.
     effect(() => { void this.companions.ensure([schemaMapOf(this.draft())]); });
+    // The declaration tables (Q-775), when the pane shows declarations: an edge label's, or a type's hierarchy while RDF is on.
+    effect(() => { if (this.knowledgeType() === 'edge' || this.rdfOn()) void this.companions.loadClosure(); });
   }
 
   typeAllowed(p: PropEntry, type: PropertySchema['type']): boolean { return typeAllowedByMark(p, type); }

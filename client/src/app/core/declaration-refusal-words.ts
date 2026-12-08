@@ -1,0 +1,145 @@
+import { isPlainObject } from './plain-object';
+import type { LabelDeclarationReason, TypeRelationReason } from './companion-rules';
+import { answerCode, refusalCauses, type RefusalTranslator } from './refusal-text';
+
+type Translate = (key: string, params?: Record<string, unknown>) => string;
+
+/** The code of the refusal of type relations that contradict (the schema package's `TYPE_RELATION_REFUSED`). */
+export const TYPE_RELATION_REFUSED = 'type_relation_refused';
+/** The code of the refusal of edge-label declarations that contradict (the schema package's `LABEL_DECLARATION_REFUSED`, Q-775). */
+export const LABEL_DECLARATION_REFUSED = 'label_declaration_refused';
+
+/**
+ * Each reason a relation is refused (the schema package's `TypeRelationReason`) and its sentence, every key spelled whole so the unused-key
+ * gate reads it. Typed by the package's union (design O-3 (c)): a reason the package adds without a sentence here is a tsc error.
+ */
+export const REASON_KEYS: Readonly<Record<TypeRelationReason, string>> = {
+  'edge-scoped': 'rdf.refusal.typeRelation.edge-scoped',
+  'rdf-off': 'rdf.refusal.typeRelation.rdf-off',
+  'self': 'rdf.refusal.typeRelation.self',
+  'missing': 'rdf.refusal.typeRelation.missing',
+  'other-kind': 'rdf.refusal.typeRelation.other-kind',
+  'cycle': 'rdf.refusal.typeRelation.cycle',
+  'disjoint-with-equivalent': 'rdf.refusal.typeRelation.disjoint-with-equivalent',
+  'disjoint-with-related': 'rdf.refusal.typeRelation.disjoint-with-related',
+  'shared-subtype': 'rdf.refusal.typeRelation.shared-subtype',
+  'redefined-type': 'rdf.refusal.typeRelation.redefined-type',
+  'redefined-pattern': 'rdf.refusal.typeRelation.redefined-pattern',
+  'redefined-carries': 'rdf.refusal.typeRelation.redefined-carries',
+  'enum-widens': 'rdf.refusal.typeRelation.enum-widens',
+  'enum-empty': 'rdf.refusal.typeRelation.enum-empty',
+  'parents-disagree': 'rdf.refusal.typeRelation.parents-disagree',
+};
+
+/**
+ * Each reason an edge-label declaration is refused (the package's `LabelDeclarationReason`) and its words, said at the control the reason is
+ * about and how to clear it (`{{label}}` the label, `{{name}}` the name it names). Not an RDF refusal: labels are declared with RDF off too.
+ * Typed by the package's union, as {@link REASON_KEYS} is.
+ */
+export const LABEL_REASON_KEYS: Readonly<Record<LabelDeclarationReason, string>> = {
+  'self': 'spaces.schema.refusal.label.self',
+  'names-a-label': 'spaces.schema.refusal.label.names-a-label',
+  'reserved': 'spaces.schema.refusal.label.reserved',
+  'claimed-twice': 'spaces.schema.refusal.label.claimed-twice',
+  'inverse-and-symmetric': 'spaces.schema.refusal.label.inverse-and-symmetric',
+  'transitive-and-functional': 'spaces.schema.refusal.label.transitive-and-functional',
+  'unequal-endpoints': 'spaces.schema.refusal.label.unequal-endpoints',
+  'transitive-and-inverse-functional': 'spaces.schema.refusal.label.transitive-and-inverse-functional',
+  'inverse-functional-and-symmetric': 'spaces.schema.refusal.label.inverse-functional-and-symmetric',
+  'functional-on-inverse-name': 'spaces.schema.refusal.label.functional-on-inverse-name',
+};
+
+/**
+ * One contradicting declaration, where the editor shows it: the kind and type (an edge label is `edge` and the label), the field, the
+ * reason and the other type or name it names. What the package's tables answer while a draft is edited, and what a refusal's causes say.
+ */
+export interface DeclarationMark {
+  readonly kind: string;
+  readonly type: string;
+  readonly field: string;
+  readonly reason: string;
+  readonly other?: string;
+}
+
+/** The fields an edge-label declaration is made in (`LabelDeclarationIssue['field']`); a relation on an edge type (`edge-scoped`) is none. */
+const LABEL_FIELDS: ReadonlySet<string> = new Set(['inverseOf', 'symmetric', 'transitive', 'inverseFunctional', 'functional']);
+/** Whether a mark is an edge label's declaration (worded by its label reason), not a type relation (an edge type's included). */
+const isLabelMark = (m: DeclarationMark): boolean => m.kind === 'edge' && LABEL_FIELDS.has(m.field);
+
+const PROPERTY_FIELD = 'propertySchemas.';
+const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+const hasKey = <T extends object>(table: T, k: string): k is Extract<keyof T, string> => Object.hasOwn(table, k);
+
+/**
+ * The marks a refusal's `causes` name: each relation (`causes.relations`) and each label declaration (`causes.labels`, kind `edge`). A cause
+ * not in the shape the server sends is left out, so a body the server changes never marks a field it does not name.
+ */
+export function declarationMarksOf(causes: unknown): DeclarationMark[] {
+  if (!isPlainObject(causes)) return [];
+  const out: DeclarationMark[] = [];
+  const list = (k: string): unknown[] => (Array.isArray(causes[k]) ? causes[k] as unknown[] : []);
+  for (const c of list('labels')) {
+    if (!isPlainObject(c) || !str(c['label']) || !str(c['field']) || !str(c['reason'])) continue;
+    out.push({ kind: 'edge', type: str(c['label']), field: str(c['field']), reason: str(c['reason']), ...(str(c['other']) ? { other: str(c['other']) } : {}) });
+  }
+  for (const c of list('relations')) {
+    if (!isPlainObject(c) || !str(c['kind']) || !str(c['type']) || !str(c['field']) || !str(c['reason'])) continue;
+    out.push({ kind: str(c['kind']), type: str(c['type']), field: str(c['field']), reason: str(c['reason']), ...(str(c['other']) ? { other: str(c['other']) } : {}) });
+  }
+  return out;
+}
+
+/**
+ * The words of one mark, at its field: a label reason's (`{{label}}`, `{{name}}`), or a relation reason's (`{{type}}`, `{{other}}`,
+ * `{{property}}`). '' for a reason this client has no words for, so a reason the server adds later prints no raw id.
+ */
+export function fieldIssueText(translate: Translate, m: DeclarationMark): string {
+  if (isLabelMark(m)) {
+    return hasKey(LABEL_REASON_KEYS, m.reason)
+      ? translate(LABEL_REASON_KEYS[m.reason], { label: m.type, name: m.other || translate('rdf.refusal.typeRelation.word.anotherType') }) : '';
+  }
+  if (!hasKey(REASON_KEYS, m.reason)) return '';
+  return translate(REASON_KEYS[m.reason], {
+    type: m.type,
+    other: m.other || translate('rdf.refusal.typeRelation.word.anotherType'),
+    property: m.field.startsWith(PROPERTY_FIELD) && m.field.length > PROPERTY_FIELD.length ? m.field.slice(PROPERTY_FIELD.length) : translate('rdf.refusal.typeRelation.word.aProperty'),
+  });
+}
+
+/** Each distinct sentence, in order. */
+const distinct = (xs: string[]): string[] => [...new Set(xs.filter(Boolean))];
+
+/**
+ * The sentences of a refusal of type relations (`type_relation_refused`, drive DR3, the owner's rule that these refusals are always capable
+ * and expected), one per cause the body names: the type, the other type it names and, for a property the hierarchy gives two meanings, the
+ * property, in plain words. A cause the body does not carry in the shape the server sends, or with a reason this client has no words for,
+ * is left out and the headline still stands, so a body the server changes never prints a raw id or throws.
+ *
+ * ## What it prevents
+ *
+ * The server's English with ids in German and Polish, which is what a refused cycle, disjointness, dangling target or target of another
+ * kind showed before it was worded. The field's own name (`subTypeOf`) is never printed: each reason says what it means.
+ */
+export function typeRelationParts(translate: Translate, causes: unknown): string[] {
+  return distinct(declarationMarksOf(causes).filter(m => !isLabelMark(m)).map(m => fieldIssueText(translate, m)));
+}
+
+/** Whether the answer is a refusal of edge-label declarations, which {@link labelRefusalText} words. */
+export function isLabelRefusal(err: unknown): boolean {
+  return answerCode(err) === LABEL_DECLARATION_REFUSED;
+}
+
+/**
+ * The words of a refusal of edge-label declarations (`label_declaration_refused`, Q-775): the headline, then each label cause as
+ * "<label>: <what is wrong and how to clear it>", then any relation the same save left contradicting. Never the server's English.
+ */
+export function labelRefusalText(t: RefusalTranslator, err: unknown): string {
+  const translate: Translate = (k, p) => t.translate(k, p);
+  const headline = t.translate('spaces.schema.refusal.label_declaration_refused');
+  const marks = declarationMarksOf(refusalCauses(err));
+  const labels = distinct(marks.filter(isLabelMark).map(m => {
+    const text = fieldIssueText(translate, m);
+    return text ? translate('spaces.schema.refusal.label.at', { label: m.type, text }) : '';
+  }));
+  return [headline, ...labels, ...typeRelationParts(translate, refusalCauses(err))].join(' ');
+}

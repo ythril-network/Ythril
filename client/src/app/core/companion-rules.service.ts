@@ -66,6 +66,14 @@ export class CompanionRulesService {
     return rules.then(r => (r && quantity ? this.loadTable(r) : undefined));
   }
 
+  /**
+   * Load the module for its declaration tables (Q-775: the type editor judges edge readings and type relations by the package's own
+   * tables), whatever the schemas mark. The same module and the same single load as the companion rules; read it from {@link rules}.
+   */
+  loadClosure(): Promise<void> {
+    return this.loadRules().then(() => undefined);
+  }
+
   /** The rules module, or null once it failed to load (never a rejection: a caller that does not wait must not leave one unhandled). */
   private loadRules(): Promise<CompanionRules | null> {
     this.rulesLoad ??= import('./companion-rules').then(m => { this.rulesSignal.set(m); return m; })

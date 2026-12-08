@@ -371,7 +371,7 @@ const suggestedAddAsName = (name: string): string => name + '-2';
           [typeName]="name" [countHolding]="feeds.counterFor(kt,name)" [layerUnits]="feeds.unitsFor(kt,name)" [unitStamps]="state.unitStamps()"
           (proposeTo)="onProposeProperty(kt,name,$event)"
           [spaceWindowDays]="spaceWindow(kt)"
-          [entityTypeNames]="state.typeNames('entity')"
+          [entityTypeNames]="state.typeNames('entity')" [typeMap]="state.schTypeSchemas" [rdfOn]="state.rdfForm.enabled" [declarationRefusal]="state.declarationRefusal()"
           (unlink)="unlinkType(kt,name)" />
       } @else {
         <div class="sch-detail-empty">{{ kt === 'edge' ? ('spaces.schema.detail.emptyEdge' | transloco) : ('spaces.schema.detail.empty' | transloco) }}</div>

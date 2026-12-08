@@ -332,7 +332,9 @@ a wrong type; whether it is refused when written is the space's *Strict linkage*
 
 **Both are set on the Schema tab**, under **Permitted ends** when an edge type is selected. (An edge type there is
 named for the edge's *label*; the free-text `type` property an edge may also carry is not validated by any schema.) Two lists — the
-types allowed at the **From** end and at the **To** end — and a checkbox for the cardinality. A list you leave
+types allowed at the **From** end and at the **To** end — and under each list its own check: **At most one edge from each
+source record** under From, **At most one edge into each target record** under To. Each control's explanation is behind its
+**?** button. A list you leave
 untouched means *any entity type*, which is not the same as an empty one: unticking the last box returns that
 end to *any* rather than forbidding every edge of the label.
 
@@ -382,8 +384,10 @@ One relationship is one link, whichever end you stand on. An edge label can say 
 Nothing is refused for using the inverse name: the label's rules about its ends and about one-or-many judge the link
 as it is stored. A declaration that contradicts itself — an inverse name that is already a label, two labels
 claiming the same inverse, an inverse name on a symmetric label, a transitive label that is also one-per-subject —
-is refused when you save the schema. The schema editor carries these three fields along but has no control of its own
-for them yet: set them with `schema_update` or the schema API.
+is refused when you save the schema. On the Schema tab, under **Reading from the other end**, one list **Read from the
+other end as** holds the two readings that exclude each other (**The same label from both ends**, or **Another name** with
+its name field), and **Carries along a chain** is a checkbox. A combination the save would refuse is said under the control
+it is about while you edit, in your language; Save stays available, and a refused save opens the label and marks the field.
 
 **Links stored before the declaration stay as they are.** A link saved as *Fluffy ownedBy Mia* before `owns`
 declared its inverse is not rewritten. It is found under both names, and **Validate** judges it as *Mia owns
@@ -402,8 +406,11 @@ of the space's own types of the same kind:
 
 Asking the Brain for **Animal** then lists the cats and dogs too, and the filter chip reads *Type: Animal (and its subtypes)*.
 A relation that contradicts itself, a cycle of *subtype of* or a type related to itself, is refused when you save the schema,
-naming the types. The schema editor carries these lists along but has no control of its own for them yet: set them with
-`schema_update` or the schema API. **Renaming a type in the editor** renames it in every list that names it, and **removing a
+naming the types. On the Schema tab, while RDF names are on, a type's **Type hierarchy** has a picker for each list (**Is a
+kind of**, **Means the same as**, **Can never also be**) offering the other types of its kind; a target since deleted stays in
+its list, marked, until you remove it. Under it, **Inherited** lists, read-only, each property and rule the type takes from
+another, grouped by the type it comes from. A contradiction shows at its picker while you edit, and a refused save opens the
+type its cause names. With RDF names off the pane starts at the property schemas. **Renaming a type in the editor** renames it in every list that names it, and **removing a
 type** takes it out of those lists, and the Schema tab says which types it was taken from. Both stay a draft until you save.
 
 **Switching RDF names off deletes nothing.** Unticking the switch shows a warning in the RDF names card before you save: each type

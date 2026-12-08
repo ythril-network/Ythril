@@ -28,6 +28,16 @@ import type { WireRow } from './refusal-text';
 export { UCUM_TABLE_VERSION };
 export type { UcumTable };
 
+/*
+ * The declaration tables (Q-775): the package's own judge of edge-label declarations and type relations, the closure and the folded
+ * schemas, through its leaf entry `./closure`. Here, in the one lazy module, so the type editor judges a draft by the server's very tables
+ * while the entry stays out of the settings popup's chunk; `CompanionRulesService.loadClosure` loads it when an editor needs them.
+ */
+export {
+  labelDeclarationIssues, typeRelationIssues, typeClosure, effectiveTypeSchemas, inheritedFromOf, withRdfFixedDefinitions,
+} from '@ythril-network/schema/closure';
+export type { LabelDeclarationReason, TypeRelationReason } from '@ythril-network/schema/closure';
+
 type Schema = Readonly<Record<string, PropertySchema>> | null | undefined;
 const typeOf = (schema: Schema) => ({ propertySchemas: schema ?? {} });
 

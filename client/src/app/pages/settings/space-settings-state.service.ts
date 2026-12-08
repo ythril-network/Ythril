@@ -12,6 +12,7 @@ import type { SchemaLayersView } from '../../core/schema-api.service';
 import { UnsavedEdits } from '../../core/unsaved-edits';
 import { rdfOfForm, type RdfSetting } from '../../core/rdf-names';
 import { followRelations } from '../../core/type-relations';
+import { declarationMarksOf, type DeclarationMark } from '../../core/declaration-refusal-words';
 import {
   addProp as addPropTo,
   removeProp as removePropFrom,
@@ -522,6 +523,8 @@ export class SpaceSettingsState {
    * request to the tab to open and focus the row again.
    */
   ruleRefusal = signal<RuleRefusal | null>(null);
+  /** The causes of the last refused save of declarations (Q-775), as marks the type editor shows at their fields. */
+  declarationRefusal = signal<DeclarationMark[]>([]);
   /**
    * The unit stamps the last accepted save answered that left records out of the new bounds (Q5): the Schema tab shows each under the usual
    * unit it is about. Cleared when a space opens and before every save, so a number of an earlier save is never read as this one's.
@@ -692,6 +695,7 @@ export class SpaceSettingsState {
     this.settingsSaving.set(false);
     this.settingsConflict.set(false);
     this.ruleRefusal.set(null);
+    this.declarationRefusal.set([]);
     this.rdfFocus.set(0);
     this.storedCheckFocus.set(0);
     this.stForm = { label: s.label, purpose: s.meta?.purpose ?? '', usageNotes: s.meta?.usageNotes ?? '', maxGiB: s.maxGiB ?? null, documentExtraction: s.documentExtraction ?? '',
@@ -757,6 +761,22 @@ export class SpaceSettingsState {
       return true;
     }
     return false;
+  }
+
+  /**
+   * A refused save of declarations (`type_relation_refused`, `label_declaration_refused`, Q-775): its causes become the marks the editor
+   * shows at their fields, and the first cause about a type the dialog holds opens it, as {@link showRuleRefusal} opens a rule. Returns
+   * whether a type was opened.
+   */
+  showDeclarationRefusal(causes: unknown): boolean {
+    const marks = declarationMarksOf(causes);
+    this.declarationRefusal.set(marks);
+    const at = marks.find(m => (KNOWLEDGE_TYPES as readonly string[]).includes(m.kind) && !!this.schTypeSchemas[m.kind as KnowledgeType]?.[m.type]);
+    if (!at) return false;
+    this.settingsTab.set('schema');
+    this.schemaCollTab.set(at.kind as KnowledgeType);
+    this.schSelectedType = { kt: at.kind as KnowledgeType, name: at.type };
+    return true;
   }
 
   // ── unsaved-changes tracking (U4) ────────────────────────────────────────────

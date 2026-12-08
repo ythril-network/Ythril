@@ -65,7 +65,8 @@ import { SpaceSchemaTabComponent } from './space-schema-tab.component';
 import { SpaceDuplicatesTabComponent } from './space-duplicates-tab.component';
 import { SpaceDangerTabComponent } from './space-danger-tab.component';
 import { SPACE_DIALOG_STYLES } from './space-dialog.styles';
-import { describeRefusal, refusalIssues } from '../../core/refusal-text';
+import { answerCode, describeRefusal, refusalCauses, refusalIssues } from '../../core/refusal-text';
+import { TYPE_RELATION_REFUSED, isLabelRefusal, labelRefusalText } from '../../core/declaration-refusal-words';
 import { isRdfRefusal, rdfRefusalText } from '../../core/rdf-refusal';
 import { RDF_SWITCHED_ON, switchWarningParts } from '../../core/rdf-switch-warning-words';
 import { formatList } from '../../core/list-format';
@@ -410,6 +411,7 @@ export class SpaceSettingsPopupComponent implements ConvertRunHost {
     this.state.settingsAdvice.set('');
     this.state.settingsConflict.set(false);
     this.state.ruleRefusal.set(null);
+    this.state.declarationRefusal.set([]);
     /*
      * ONLY WHAT CHANGED. See `changedSettings()` for why, and for the two fields that are not a plain diff.
      *
@@ -557,10 +559,13 @@ export class SpaceSettingsPopupComponent implements ConvertRunHost {
         this.state.settingsSaving.set(false);
         const view = describeRefusal(this.transloco, '', err, 'spaces.error.saveFailed');
         // The refusals of the RDF setting (a base another space holds, or nests with) are worded in the RDF family: the networks one has none.
-        const text = isRdfRefusal(err) ? rdfRefusalText(this.transloco, err) : view.text;
+        // A refusal of edge-label declarations is worded from its causes (Q-775): it is not an RDF refusal, labels are declared with RDF off too.
+        const text = isLabelRefusal(err) ? labelRefusalText(this.transloco, err) : isRdfRefusal(err) ? rdfRefusalText(this.transloco, err) : view.text;
         this.state.settingsError.set(text);
-        // 412: somebody changed the schema first - offer to read the current one. Anything else that names a rule opens that rule.
-        const ruleShown = view.reload ? false : this.state.showRuleRefusal(refusalIssues(err), text);
+        // 412: somebody changed the schema first - offer to read the current one. Anything else that names a rule opens that rule; a refused
+        // declaration (a relation or an edge label) opens the type its cause names, and the editor marks the field.
+        const declared = isLabelRefusal(err) || answerCode(err) === TYPE_RELATION_REFUSED;
+        const ruleShown = view.reload ? false : declared ? this.state.showDeclarationRefusal(refusalCauses(err)) : this.state.showRuleRefusal(refusalIssues(err), text);
         if (view.reload) this.state.settingsConflict.set(true);
         // The dialog keeps a refusal it can word and the user can act on from there (a bad step, the rate limit, the lock, a conversion already
         // running); a stale schema or a rule is answered in the popup, so the dialog goes and the popup says it.

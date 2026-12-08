@@ -1,6 +1,6 @@
 import type { Network } from './api.types';
 import { voteTally, type VoteRound } from './vote-round-view';
-import { TYPE_RELATION_REFUSED } from './type-relation-words';
+import { TYPE_RELATION_REFUSED } from './declaration-refusal-words';
 
 /**
  * What the screens show of a space's RDF names (Q-942, layout D "one list of bases"): the base this space holds, every base a network
@@ -208,6 +208,6 @@ export const RDF_REFUSAL_CODES = [
   // A save of the setting while an act holds the space, and an id that became personal views: every door answers these.
   'space_retired', 'space_being_deleted', 'space_being_wiped', 'space_being_renamed', 'space_being_restored', 'space_being_migrated',
   'space_being_rdf_imported', 'space_being_imported',
-  // A save of type relations that contradict (a cycle, a disjointness, a dangling target, ...; drive DR3): worded from its `causes`, `type-relation-words.ts`.
+  // A save of type relations that contradict (a cycle, a disjointness, a dangling target, ...; drive DR3): worded from its `causes`, `declaration-refusal-words.ts`.
   TYPE_RELATION_REFUSED,
 ] as const;
