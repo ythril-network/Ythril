@@ -97,7 +97,7 @@ export async function recordFileConflict(
     // Handed to the queue as well as named in the entry, so the match can read which networks the conflict is about (Q-148).
     networks,
     entry: () => ({
-      path: originalPath, conflictPath, peer: { instanceId: peer.instanceId, label: eventText(peer.label) },
+      path: originalPath, conflictPath, peer: { instanceId: eventText(peer.instanceId), label: eventText(peer.label) },
       networks: networks.map(n => ({ id: n.id, label: eventText(n.label) })), detectedAt: conflictDoc.detectedAt,
     }),
   });
