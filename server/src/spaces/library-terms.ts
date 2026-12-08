@@ -24,7 +24,7 @@
 import { NamespaceIriZ, PrefixZ, libraryEntryNameOf, type KnowledgeType } from '@ythril-network/schema';
 import { getConfig, getSchemaLibrary } from '../config/loader.js';
 import type { SpaceConfig, SpaceMeta, TypeSchema } from '../config/types.js';
-import { typeSchemasRefusal, typeSchemasRefusalBody, type ParsedLibraryEntry } from './body-schemas.js';
+import type { ParsedLibraryEntry } from './body-schemas.js';
 import { libraryTermIri, resolveTermIri, termClashes, termOwnerName } from '../rdf/term-iri.js';
 import { RDF_BASE_STANDS_STATUS } from './rdf-settle.js';
 import { log, peerText } from '../util/log.js';
@@ -97,7 +97,7 @@ export interface LibraryRdfRefusal {
 }
 
 /** `meta` with each `$ref` type replaced by its entry in `state`, namespaces applied: the meta the resolver names the space by in that state. */
-function resolvedUnder(meta: SpaceMeta, state: LibraryState): SpaceMeta {
+export function resolvedUnder(meta: SpaceMeta, state: LibraryState): SpaceMeta {
   const types = (meta.typeSchemas ?? {}) as Record<string, Record<string, TypeSchema> | undefined>;
   const out: Record<string, Record<string, TypeSchema>> = {};
   for (const [kind, map] of Object.entries(types)) {
@@ -140,33 +140,6 @@ export function libraryRdfGuard(spaces: readonly SpaceConfig[], before: LibraryS
   return renameRefusal(renamed, rebase, 'library change');
 }
 
-/** The status of a library edit refused for the schema a space with RDF off would be left with: the schema refusal's own (`SCHEMA_REFUSED_STATUS`). */
-export const LIBRARY_EDIT_REFUSED_STATUS = 422;
-
-/**
- * The refusal of a library write that would give a space with RDF OFF a type relation its own doors would refuse (final review SU3): a space that
- * links an entry holds the entry's definition without storing it, so an edit of the entry that adds `subTypeOf` reached it unjudged, and RDF read
- * it the moment the space was switched on. Each such space is judged as its own save would be, its map resolved under the library before and
- * after, so a relation the space already held through the entry is no change. `null` when no space is given one. Pure.
- */
-function libraryRdfOffRefusal(spaces: readonly SpaceConfig[], before: LibraryState, after: LibraryState): { status: number; body: Record<string, unknown> } | null {
-  for (const space of spaces) {
-    const meta = space.meta;
-    if (meta?.typeSchemas === undefined || meta.rdf?.enabled === true || !linksAnEntry(meta, [...before.library, ...after.library])) continue;
-    const refusal = typeSchemasRefusal(resolvedUnder(meta, after).typeSchemas,
-      { library: after.library, before: resolvedUnder(meta, before).typeSchemas, rdf: { before: false, after: false } });
-    if (refusal === null) continue;
-    const body = typeSchemasRefusalBody(refusal);
-    return { status: LIBRARY_EDIT_REFUSED_STATUS, body: { ...body, error: `in space ${peerText(space.id)}: ${body.error}`, space: space.id } };
-  }
-  return null;
-}
-
-/** The refusal of a library edit: the RDF terms it would clash or rename (`libraryRdfGuard`), else the schema it would leave a space with RDF off (`libraryRdfOffRefusal`). `null` when neither. Pure. */
-export function libraryEditRefusal(spaces: readonly SpaceConfig[], before: LibraryState, after: LibraryState, rebase: boolean) {
-  return libraryRdfGuard(spaces, before, after, rebase) ?? libraryRdfOffRefusal(spaces, before, after);
-}
-
 /**
  * What a write of ONE space's schema from `before` to `after` does to its RDF terms under the library as it stands (review finding 9: a
  * group apply replaces a type by a namespaced entry): `null` when nothing is renamed or clashes, or the space has RDF off afterwards; 409
@@ -203,7 +176,7 @@ function renameRefusal(renamed: readonly string[], rebase: boolean, what: string
 }
 
 /** Does `meta` reference one of `library`'s entries by `$ref`? */
-function linksAnEntry(meta: SpaceMeta, library: readonly ParsedLibraryEntry[]): boolean {
+export function linksAnEntry(meta: SpaceMeta, library: readonly ParsedLibraryEntry[]): boolean {
   const names = new Set(library.map(e => e.name));
   for (const map of Object.values((meta.typeSchemas ?? {}) as Record<string, Record<string, TypeSchema> | undefined>)) {
     for (const def of Object.values(map ?? {})) {
