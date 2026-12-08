@@ -61,7 +61,7 @@ import {
   stripServerOwnedMeta, stripServerOwnedSpace,
 } from './body-schemas.js';
 import { actsLocallyOn } from '../networks/network-role.js';
-import { commitOwnMetaEdit } from './effective-meta.js';
+import { commitOwnMetaEdit, rdfRunsWhenOwnSwitchIs } from './effective-meta.js';
 import type { TypeSchemasZ, ParsedSpaceMeta } from './body-schemas.js';
 import { metaFieldKind } from './meta-fields.js';
 import type { z } from 'zod';
@@ -733,10 +733,9 @@ export function planSpaceMetaUpdate(input: {
   // Q-769/Q-770: the switch as the space has it and as this write leaves it (`meta.rdf` is settled above). A switch-off is judged on what the
   // space RUNS after the write, its effective map, so a relation a network layer brought is kept unchanged and named in the warning too (Q-1069).
   const sentRdf = (parsed.data.meta as { rdf?: SpaceMeta['rdf'] } | undefined)?.rdf;
-  const rdfSwitch = {
-    before: rdfIsOn(space.meta),
-    after: sentRdf !== undefined ? sentRdf.enabled === true : acceptRdf !== undefined ? acceptRdf.enabled === true : rdfIsOn(space.meta),
-  };
+  const sentOn = sentRdf !== undefined ? sentRdf.enabled === true : acceptRdf !== undefined ? acceptRdf.enabled === true : rdfIsOn(space.meta);
+  // SU2: a write of the own definitions leaves the space running what the layers it holds leave of the switch, which a layer outranks.
+  const rdfSwitch = { before: rdfIsOn(space.meta), after: targetNetwork === undefined ? rdfRunsWhenOwnSwitchIs(spaceId, sentOn) : sentOn };
   // An accepted offer takes `meta` out of the write (it lands alone) and may still move `enabled`: the switch is asked of it too, of the schema
   // the space runs, whatever path set the switch.
   // The merged meta is read BEFORE the declarations are judged (fix round 3, H2): a body malformed only beside what the space already holds (the rule count)

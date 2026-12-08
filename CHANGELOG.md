@@ -312,6 +312,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Sync:** a sync run queued behind a running one for a network that is deleted before it starts ends with one info line.
 - **Sync:** a peer's upload over a file that changed here lands beside it as a conflict copy, not over it.
 - **Import/export:** a client still sending an upload the server refused early reads the refusal, not a cut after five seconds.
+- **Schema:** a passed round keeps an edge-label declaration its proposer made after proposing it; a local RDF switch is no longer logged as the networks', and `rdf_switched_off` answers only when RDF stops running; a conversion write conflict is retried, not listed `functional_taken`.
 - **Install:** the stack starts on a 2-core host: `OLLAMA_CPUS`, `WHISPER_CPUS` and `UNSTRUCTURED_CPUS` default to 2.0, not 8.0 and 4.0, which Docker refused; raise one in `.env` to your core count at most.
 - **SPARQL:** a `sparql_update` (and `POST .../sparql/update`) that states a relation into a record that exists answered `500`. It is now planned and judged: one Update can swap `sameAs` and `differentFrom` between two records, and a contradiction is refused `identity_contradiction`.
 

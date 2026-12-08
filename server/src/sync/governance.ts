@@ -301,7 +301,7 @@ export function planPassedMetaChange(net: NetworkConfig, round: VoteRound): Meta
   // The proposer's own edit goes through its own definitions (F-39.2) so a layered space keeps it. A proposal TO a network (F-39.5)
   // is not one: it was that network's definition all along. Anyone else: the NETWORK decided it, so it lands in that network's layer
   // (F-39.4), and replaying an old round on a late joiner can only refresh the layer, never overwrite what this instance defined.
-  const own = ownEdit ? parseMetaRound(space?.ownMeta ?? space?.meta, proposal) : undefined;
+  const own = ownEdit ? parseMetaRound(space?.ownMeta ?? space?.meta, proposal, { ownDefinitions: true }) : undefined;
   // Q-60: and the network's layer, where this instance holds one. Every other member keeps the passed round in that layer, and a
   // layer outranks own definitions — so a proposer that wrote only its own kept the layer's OLD value in front of its own edit, and
   // was the one instance on which its change could not be seen.

@@ -294,13 +294,21 @@ async function rewrite(spaceId: string, kind: KnowledgeType, record: ReadRecord,
   }
 }
 
+/**
+ * Did the write not reach the record because another write kept changing it (`RecordWriteRaceLost`, `WriteConflict`)? Nothing was written, and
+ * retrying is the remedy (`moved`: a later pass reads the record again). A conflict says nothing about a slot: it is never `functional_taken`, which
+ * says a functional label's slot is held by another edge (SU4).
+ */
+function writeNotReached(err: unknown): boolean {
+  return err instanceof RecordWriteRaceLost || err instanceof WriteConflict;
+}
+
 /** The reason class of a refusal the record itself drew, or `undefined` for anything else (judged by {@link pageFailure} and the record's bound). */
 function refusalOf(err: unknown): { reason: UnconvertedReason; violations: readonly SchemaViolation[] } | undefined {
   if (err instanceof ConversionNotConforming) return { reason: 'not_conforming', violations: err.violations };
   // The update function's own strict refusal, made before the guard runs: the record's refusal too (design 5.3's table; lens sweep S4).
   if (err instanceof SchemaViolationError) return { reason: 'not_conforming', violations: err.check.all };
   if (err instanceof EdgeIdentityTaken) return { reason: 'relationship_exists', violations: [] };
-  if (err instanceof WriteConflict) return { reason: 'functional_taken', violations: [] };
   if (err instanceof RecordVersionAtCeiling) return { reason: 'version_ceiling', violations: [] };
   if (err instanceof ForkRowReadOnly) return { reason: 'fork', violations: [] };
   return undefined;
@@ -398,7 +406,7 @@ export async function convertRecordsPage(
     } catch (err) {
       // A record with no numeric `seq` has no version to name, so its rewrite retries and, on its last miss, throws the lost race instead of answering
       // null: nothing was written, which is what `moved` says, and a later run passes the record again (bundle-378, Q-976 review R6).
-      if (err instanceof RecordWriteRaceLost) { out[i] = { outcome: 'moved' }; continue; }
+      if (writeNotReached(err)) { out[i] = { outcome: 'moved' }; continue; }
       const refusal = refusalOf(err);
       if (refusal) { out[i] = unconverted(refusal.reason, refusal.violations, change); continue; }
       // The store's or the write gate's condition fails the page, which the run retries; it says nothing about this record.
@@ -431,7 +439,7 @@ async function stampAloneThenList(
   try {
     return (await rewrite(spaceId, kind, record, alone, true)).written ? listed : { outcome: 'moved' };
   } catch (err) {
-    if (err instanceof RecordWriteRaceLost) return { outcome: 'moved' };
+    if (writeNotReached(err)) return { outcome: 'moved' };
     if (refusalOf(err)) return listed;
     throw err;
   }

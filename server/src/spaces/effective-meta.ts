@@ -37,7 +37,22 @@ import { heldRebaseEpochs, layerRdfConflict, recordRdfOffers } from './rdf-settl
 export { layersFor };
 
 /**
+ * Whether `spaceId` runs RDF once its own definitions say `enabled` (SU2): a network's layer takes the switch at once and outranks the own
+ * definitions, so what a door sends is the own value, and the space runs what the layers leave of it. A space that holds no layer runs what is sent.
+ */
+export function rdfRunsWhenOwnSwitchIs(spaceId: string, enabled: boolean): boolean {
+  const cfg = getConfig();
+  const space = cfg.spaces.find(s => s.id === spaceId);
+  const layers = layersFor(cfg, spaceId);
+  if (!space?.ownMeta || layers.length === 0) return enabled;
+  return rdfIsOn(effectiveMeta({ ...space.ownMeta, rdf: { ...space.ownMeta.rdf, enabled } }, layers));
+}
+
+/**
  * Rebuild `space.meta` from `ownMeta` and the layers; writes only when it changed. @returns whether it did.
+ *
+ * `says`: whether a move of the RDF switch is said as the networks' doing. A door's own edit of the own definitions says none (it is no network's, and the
+ * door answers its own `warnings` row); everything a network decided says it.
  *
  * `persist` says the CALLER changed stored state (a layer, the own definitions) that must be saved even when the
  * effective meta comes out the same. Without it an unchanged recompute writes nothing — this runs for every space
@@ -46,7 +61,7 @@ export { layersFor };
  * A layer's RDF switch applies here, in this synchronous recompute, in both directions (Q-1069): switching off keeps the declarations and the
  * `sameAs`/`differentFrom` edges as plain data, so nothing is left to hold it for.
  */
-export function recomputeEffectiveMeta(spaceId: string, persist = false): boolean {
+export function recomputeEffectiveMeta(spaceId: string, persist = false, says = true): boolean {
   const cfg = getConfig();
   const space = cfg.spaces.find(s => s.id === spaceId);
   if (!space) return false;
@@ -75,7 +90,7 @@ export function recomputeEffectiveMeta(spaceId: string, persist = false): boolea
   // operator's reorder, a space leaving a network), so each says it once and none can forget to.
   const wasOn = rdfIsOn(space.meta);
   updateSpace(spaceId, { meta: derivedFromStored(next) });
-  sayRdfSwitched(spaceId, next, wasOn);
+  if (says) sayRdfSwitched(spaceId, next, wasOn);
   return true;
 }
 
@@ -159,7 +174,7 @@ export function commitOwnMetaEdit(spaceId: string, edit: (base: SpaceMeta) => Pa
   const space = getConfig().spaces.find(s => s.id === spaceId);
   if (!space) return null;
   assertSchemaWritable(spaceId);
-  return writeOwnMetaEdit(spaceId, edit);
+  return writeOwnMetaEdit(spaceId, edit, false);
 }
 
 /**
@@ -168,7 +183,7 @@ export function commitOwnMetaEdit(spaceId: string, edit: (base: SpaceMeta) => Pa
  * calls this; its edit is `commitOwnMetaEdit`, which meets the import's gate.
  */
 export function applyDecidedOwnMetaEdit(spaceId: string, edit: (base: SpaceMeta) => ParsedSpaceMeta): SpaceConfig | null {
-  return applyingWhatTheNetworkDecided(() => writeOwnMetaEdit(spaceId, edit));
+  return applyingWhatTheNetworkDecided(() => writeOwnMetaEdit(spaceId, edit, true));
 }
 
 /**
@@ -180,7 +195,8 @@ export function recomputeAfterMembershipChange(spaceId: string): boolean {
   return applyingWhatTheNetworkDecided(() => recomputeEffectiveMeta(spaceId, true));
 }
 
-function writeOwnMetaEdit(spaceId: string, edit: (base: SpaceMeta) => ParsedSpaceMeta): SpaceConfig | null {
+/** `decided`: the edit is what a network decided (a passed round's own edit), so a move of the switch is said as the network's; a door's edit says none (SU2). */
+function writeOwnMetaEdit(spaceId: string, edit: (base: SpaceMeta) => ParsedSpaceMeta, decided: boolean): SpaceConfig | null {
   const space = getConfig().spaces.find(s => s.id === spaceId);
   if (!space) return null;
   if (!space.ownMeta) {
@@ -188,11 +204,11 @@ function writeOwnMetaEdit(spaceId: string, edit: (base: SpaceMeta) => ParsedSpac
     const wasOn = rdfIsOn(space.meta);
     const edited = edit(space.meta ?? {});
     const written = updateSpace(spaceId, { meta: edited });
-    sayRdfSwitched(spaceId, edited, wasOn);
+    if (decided) sayRdfSwitched(spaceId, edited, wasOn);
     return written;
   }
   space.ownMeta = replicatedMetaOf(edit(space.ownMeta)) as SpaceMeta;
-  recomputeEffectiveMeta(spaceId, true);
+  recomputeEffectiveMeta(spaceId, true, decided);
   return getConfig().spaces.find(s => s.id === spaceId) ?? null;
 }
 
