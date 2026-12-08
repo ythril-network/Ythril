@@ -14,7 +14,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { of } from 'rxjs';
-import { EN, customers, doneStatus, mountPopup, okStatus } from '../../testing/popup-convert-fixtures';
+import { EN, customers, doneStatus, mountPopup, okStatus, type HarnessOptions } from '../../testing/popup-convert-fixtures';
 import { runningStatus } from '../../testing/review-unconverted-fixtures';
 
 const BASE = 'https://rdf.example.org/ld/';
@@ -24,7 +24,7 @@ const ROW = {
 };
 const STARTED = { state: 'started', types: [{ kind: 'entity', type: 'person' }], toFp: 'fp1' };
 
-function mountSwitchingOn(update: Parameters<typeof mountPopup>[0]['update'], extra: Parameters<typeof mountPopup>[0] = {}) {
+function mountSwitchingOn(update: HarnessOptions['update'], extra: HarnessOptions = {}) {
   const h = mountPopup({ ...extra, update });
   h.open();
   h.state.rdfStored = { enabled: false, base: BASE } as never;
