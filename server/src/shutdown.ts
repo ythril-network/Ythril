@@ -14,14 +14,16 @@
  *  2. Scheduling closes, a reload in flight is waited for; then every job and worker is stopped, so nothing starts during the drain.
  *  3. The HTTP drain, and ALONGSIDE it the wait for sync cycles in flight: a running cycle stops at its next page and answers, bounded by
  *     {@link CYCLE_WAIT_MS} and never by more than the drain has left, so the two share one budget (Docker's 10 s stop grace) instead of adding up.
- *  4. The triple index rebuilds in flight are awaited, bounded ({@link REBUILD_WAIT_MS}); the final flushes, the config, `closeMongo`, `exit`.
+ *  4. The triple index rebuilds in flight are awaited, bounded ({@link REBUILD_WAIT_MS}), then the background work still running
+ *     ({@link BACKGROUND_WAIT_MS}); the final flushes, the config, `closeMongo`, `exit`.
  */
 import type { Server } from 'http';
 import { getConfig, flushConfig } from './config/loader.js';
 import { beginShutdown, isShuttingDown } from './lifecycle.js';
 import { closeMongo } from './db/mongo.js';
 import { stopSyncScheduler } from './sync/scheduler.js';
-import { isNetworkSyncing, syncCyclesInFlight, syncCyclesSettled } from './sync/engine.js';
+import { isNetworkSyncing } from './sync/engine.js';
+import { backgroundSettledWithin, backgroundWorkInFlight, describeBackgroundJobs } from './util/background-work.js';
 import { stopBackupScheduler } from './db/backup-scheduler.js';
 import { stopDupeScanner } from './brain/dupe-scanner.js';
 import { stopChunkCleanup } from './files/chunk-cleanup-job.js';
@@ -50,16 +52,23 @@ const CYCLE_WAIT_MS = 5_000;
 const REBUILD_WAIT_MS = 5_000;
 
 /**
+ * The most a shutdown waits for the background work still running (`util/background-work.ts`): an audit row, a snapshot, a sweep is a write
+ * or a few, far under it. Every such job is resumed from disk or redone after the next start, so one cut by the close loses nothing.
+ */
+const BACKGROUND_WAIT_MS = 3_000;
+
+/**
  * Wait, bounded, for the sync cycles running now to stop at their page and answer. A cycle that does not stop in time is named (by network) and
  * left: the database closing ends it, the page it was on is re-sent next cycle, and its mark has not passed that page.
  */
 async function waitForSyncCycles(ms: number): Promise<void> {
-  const running = syncCyclesInFlight();
+  const running = backgroundWorkInFlight({ kind: 'sync-cycle' }).length;
   if (running === 0) return;
   log.info(`Shutdown: waiting up to ${ms}ms for ${running} sync cycle(s) to stop at their next page`);
-  if ((await syncCyclesSettled(ms)).finished) return;
+  const verdict = await backgroundSettledWithin({ kind: 'sync-cycle' }, ms);
+  if (verdict.finished) return;
   const networks = getConfig().networks.filter(n => isNetworkSyncing(n.id)).map(n => `'${peerText(n.label)}'`);
-  log.warn(`Shutdown: ${syncCyclesInFlight()} sync cycle(s) still running after ${ms}ms${networks.length > 0 ? ` (networks ${networks.join(', ')})` : ''}`
+  log.warn(`Shutdown: ${verdict.pending.length} sync cycle(s) still running after ${ms}ms${networks.length > 0 ? ` (networks ${networks.join(', ')})` : ''}`
     + ' — ended by the database closing; the page each was on is re-sent next cycle');
 }
 
@@ -209,6 +218,13 @@ export async function runShutdown(opts: ShutdownOptions): Promise<void> {
   const { awaitTripleIndexRebuilds } = await import('./rdf/triple-index/rebuild.js');
   if (!(await awaitTripleIndexRebuilds(REBUILD_WAIT_MS))) {
     log.warn(`Shutdown: a triple index rebuild still ran after ${REBUILD_WAIT_MS}ms — ended by the database closing; its index is rebuilt after the next start`);
+  }
+  // The work the server started and did not wait for (an audit row, a snapshot, a sweep), bounded: none of it writes into a closed store
+  // unless it outlived the bound, and that one is named. What a request started while the HTTP drain ran is in it too.
+  const background = await backgroundSettledWithin({}, BACKGROUND_WAIT_MS);
+  if (!background.finished) {
+    log.warn(`Shutdown: ${background.pending.length} background job(s) still running after ${BACKGROUND_WAIT_MS}ms: ${describeBackgroundJobs(background.pending)}`
+      + ' — ended by the database closing; each is resumed or redone after the next start');
   }
   // The final flush: what requests that finished during the drain above emitted is in the dispatcher's rows now, and `closeMongo` is
   // below. Before the inference stop, which is slower and has nothing to do with the retry queue.

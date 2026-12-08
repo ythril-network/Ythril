@@ -13,7 +13,9 @@
  * ## The rule
  *
  * A rerun whose network no longer exists ends with one log line and no rejection. A rerun of a network that exists runs a
- * cycle, and any OTHER failure of a rerun is still raised, not swallowed: only the gone network is expected.
+ * cycle, and any OTHER failure of a rerun is still a failure, not swallowed: only the gone network is expected. Since Q-1096 the rerun
+ * runs as background work (`util/background-work.ts`), so that failure is one line at error, never an unhandled rejection, which by
+ * default ends the process.
  *
  * ## What each case drives
  *
@@ -64,9 +66,12 @@ describe('a rerun requested for a network deleted before the rerun runs', () => 
     assert.deepEqual(unhandled, [], 'a rerun of a live network raised a rejection');
   });
 
-  it('a rerun that fails for any other reason is still raised, not swallowed', () => {
-    const { unhandled, calls } = run('other-failure');
+  it('a rerun that fails for any other reason is logged once at error, not swallowed and not an unhandled rejection', () => {
+    const { unhandled, calls, lines } = run('other-failure');
     assert.equal(calls, 2, 'fixture: the rerun did not run');
-    assert.deepEqual(unhandled, ['Error: rerun-store-down'], 'a rerun that failed for another reason was swallowed');
+    assert.deepEqual(unhandled, [], 'a failed rerun became an unhandled rejection');
+    const failed = lines.filter(l => /rerun-store-down/.test(l));
+    assert.equal(failed.length, 1, `a rerun that failed for another reason was swallowed or said twice: ${JSON.stringify(lines)}`);
+    assert.match(failed[0], /^error: .*failed: .*rerun-store-down/);
   });
 });

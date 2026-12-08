@@ -75,8 +75,11 @@ export const DIAGNOSE_MS = 2_000;
 /** What a probe that outlasted the deadline resolves to in the race against it. Never a value a condition returns. */
 const DEADLINE = Symbol('the deadline came first');
 
-/** Append one wait to the timing destination, if there is one. Never throws. */
-function record(line) {
+/**
+ * Append one wait to the timing destination, if there is one. Never throws. Exported for the other waits a test makes
+ * (`background-settled.mjs`), so every wait is recorded in the one shape the timing report reads.
+ */
+export function recordWait(line) {
   const destination = process.env[WAIT_TIMING_ENV];
   if (!destination) return;
   try {
@@ -182,7 +185,7 @@ export async function waitFor(condition, timeout = 15_000, interval = 500, diagn
         last = { kind: 'pending' };
       } else if (answer) {
         const ms = Date.now() - start;
-        record({ what, ms, held: true });
+        recordWait({ what, ms, held: true });
         if (thinMargin) warnIfTight(ms, timeout);
         return true;
       } else {
@@ -190,7 +193,7 @@ export async function waitFor(condition, timeout = 15_000, interval = 500, diagn
       }
     } catch (error) {
       if (!(typeof tolerate === 'function' && tolerate(error))) {
-        record({ what, ms: Date.now() - start, held: false });
+        recordWait({ what, ms: Date.now() - start, held: false });
         throw error;
       }
       last = { kind: 'threw', message: error?.message ?? String(error) };
@@ -201,7 +204,7 @@ export async function waitFor(condition, timeout = 15_000, interval = 500, diagn
     await new Promise((resolve) => setTimeout(resolve, Math.min(interval, Math.max(0, deadline - Date.now()))));
   }
 
-  record({ what, ms: Date.now() - start, held: false });
+  recordWait({ what, ms: Date.now() - start, held: false });
   const detail = await diagnosisOf(diagnose, diagnoseMs);
   const lastSaid = last.kind === 'threw' ? `last probe threw: ${last.message}`
     : last.kind === 'pending' ? 'last probe still pending'

@@ -111,7 +111,7 @@ import { storeIsNotAnswering } from '../db/store-condition.js';
 import { reportSpaceFailure, reportSpaceRecovered } from '../util/space-failure.js';
 import { declareStep } from '../util/housekeeping-signals.js';
 import { spaceCollection } from '../db/space-collection.js';
-import { DetachedWork } from '../util/detached-work.js';
+import { startInBackground, untilBackgroundSettled } from '../util/background-work.js';
 import { inChunks } from '../util/chunks.js';
 import { encodeIsoCursor, ISO_READ_START, type IsoPosition } from '../util/seq-keyset.js';
 import {
@@ -493,8 +493,8 @@ async function readFileRows(spaceId: string, ids: readonly string[]): Promise<{ 
   }
 }
 
-/** Drops still running, so a test (and nothing else) can wait for them: `whenPendingFileTombstoneDropsSettle`. */
-const drops = new DetachedWork('dropPendingFileTombstones');
+/** The most `whenPendingFileTombstoneDropsSettle` waits for the drops: one delete per act, far under it on a healthy store. */
+const DROPS_SETTLE_MS = 30_000;
 
 /** The tombstones an act wrote pending, to confirm once its bytes are gone or to drop if it fails. */
 export interface PendingFileTombstones {
@@ -624,7 +624,7 @@ export async function actUnderPendingTombstones(
 export function dropPendingFileTombstones(pending: PendingFileTombstones): void {
   if (pending.docs.length === 0) return;
   const ids = pending.docs.map(d => d._id);
-  drops.start(async () => {
+  startInBackground('tombstone-drop', pending.spaceId, async () => {
     try {
       await dropPendingById(pending.spaceId, ids);
     } catch (err) {
@@ -634,9 +634,12 @@ export function dropPendingFileTombstones(pending: PendingFileTombstones): void 
   });
 }
 
-/** Resolves when every drop started so far has finished. For tests: the act answers before its drop does. */
+/**
+ * Resolves when every drop started so far has finished; throws naming the drops still running after {@link DROPS_SETTLE_MS}. For tests: the act
+ * answers before its drop does.
+ */
 export async function whenPendingFileTombstoneDropsSettle(): Promise<void> {
-  await drops.settled();
+  await untilBackgroundSettled({ kind: 'tombstone-drop' }, DROPS_SETTLE_MS);
 }
 
 /** What settling some pending tombstones from the disk did. */

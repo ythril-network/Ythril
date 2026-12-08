@@ -46,7 +46,7 @@ import { isWellFormedRef, collectionForStoredKind, edgeEndpointKind } from '../b
 import { isStrictLinkage } from '../spaces/space-lookup.js';
 import { emitWebhookEvent } from '../webhooks/dispatcher.js';
 import { log, peerText } from '../util/log.js';
-import { DetachedWork } from '../util/detached-work.js';
+import { startInBackground, untilBackgroundSettled } from '../util/background-work.js';
 import type { RefKind } from '../config/types-knowledge.js';
 import type { LinkViolationDoc } from '../config/types.js';
 import type { SpacePart } from '../db/space-collection.js';
@@ -145,16 +145,16 @@ export class LinkageCheck {
    * the check only records, so nothing the answer says depends on it.
    */
   start(opts: { stillToCome?: readonly SpacePart[] } = {}): void {
-    started.start(() => this.run(opts));
+    startInBackground('linkage-check', this.spaceId, () => this.run(opts));
   }
 }
 
-/** Checks started and not yet finished (`start`). */
-const started = new DetachedWork('strict-linkage check');
+/** The most `whenLinkageChecksSettle` waits: a check is one read per target kind and one write, far under it on a healthy store. */
+const CHECKS_SETTLE_MS = 30_000;
 
-/** Test seam: resolves once every check already started has finished. Never called by the server. */
+/** Test seam: resolves once every check already started has finished; throws naming the checks still running after its bound. Never called by the server. */
 export async function whenLinkageChecksSettle(): Promise<void> {
-  await started.settled();
+  await untilBackgroundSettled({ kind: 'linkage-check' }, CHECKS_SETTLE_MS);
 }
 
 /**

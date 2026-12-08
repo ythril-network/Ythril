@@ -173,7 +173,7 @@ export const FROZEN = {
   // LOWERED 406 -> 405 with bundle-81 I2 (the cycle's accounting moved to `sync/cycle-outcome.ts`, the 5.x refusal is one fold).
   // LOWERED 405 -> 368 with bundle-39 (Q-220): both doors classify a member's turn in `sync/cycle-outcome.ts`, which now holds the
   // failure counting and PEER UNREACHABLE the engine carried twice. LOWERED 368 -> 367 with bundle-39 D5: the in-flight counter became a
-  // `DetachedWork` (`util/detached-work.ts`). LOWERED 367 -> 360 with the bundle-39 duplicated-rule merge: both doors run a member's turn through
+  // tracker of detached work (now `util/background-work.ts`). LOWERED 367 -> 360 with the bundle-39 duplicated-rule merge: both doors run a member's turn through
   // `CycleOutcome.runMember` (`sync/cycle-outcome.ts`), which holds the stop guard and the thrown-turn read the engine wrote twice.
   // LOWERED 360 -> 353 with bundle-231 (Q-675): the progress holder and the sync-cycle boundary grew the file to 372, and the per-network cycle runner
   // (the coalescing runner, the progress type, the cycle counter, `isNetworkSyncing`) moved out to `sync/network-cycle-runner.ts` to pay it back.

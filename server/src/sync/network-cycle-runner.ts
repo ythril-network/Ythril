@@ -7,7 +7,7 @@
  * while a cycle runs joins it, and schedules exactly one follow-up (the coalescing and rerun-once behaviour is `./coalescing-runner.ts`).
  */
 import { createCoalescingRunner } from './coalescing-runner.js';
-import { DetachedWork } from '../util/detached-work.js';
+import { backgroundSettledWithin, backgroundWorkInFlight, trackInBackground, type BackgroundVerdict } from '../util/background-work.js';
 import { log, peerText } from '../util/log.js';
 import type { MemberResult, SyncVerdict } from './cycle-outcome.js';
 
@@ -56,11 +56,10 @@ export function isNetworkSyncing(networkId: string): boolean {
 }
 
 // Every cycle, network and single-peer alike, is counted here the moment it starts: the quiescence a test waits for, and what a shutdown
-// waits for (bounded) before it closes the database (`runShutdown`, bundle-39 D5).
-const cycles = new DetachedWork('sync cycle');
-export function syncCyclesInFlight(): number { return cycles.size; }
-export function syncCyclesSettled(ms: number): ReturnType<DetachedWork['settledWithin']> { return cycles.settledWithin(ms); }
-export const inCycle = <T>(run: () => Promise<T>): Promise<T> => cycles.track(run());
+// waits for (bounded) before it closes the database (`runShutdown`, bundle-39 D5). Held as background work of kind `sync-cycle`, for the instance.
+export function syncCyclesInFlight(): number { return backgroundWorkInFlight({ kind: 'sync-cycle' }).length; }
+export function syncCyclesSettled(ms: number): Promise<BackgroundVerdict> { return backgroundSettledWithin({ kind: 'sync-cycle' }, ms); }
+export const inCycle = <T>(run: () => Promise<T>): Promise<T> => trackInBackground('sync-cycle', null, run());
 
 /**
  * The job the runner runs for a network: one cycle, counted, handed the progress holder of its run. Shared by `runNetworkCycle` and `joinNetworkCycle`.
@@ -69,9 +68,9 @@ export const inCycle = <T>(run: () => Promise<T>): Promise<T> => cycles.track(ru
  */
 function cycleJob(networkId: string, cycle: NetworkCycle) {
   return (progress: NetworkCycleProgress): Promise<NetworkCycleResult> => {
-    // The runner starts a queued rerun and lets its promise go: nobody awaits it, so a failure is an unhandled rejection. A network deleted
-    // between the request and the rerun is no failure (the scheduled door ends the same way, `sync/scheduler.ts`): one line, and the rerun is over.
-    // Any other failure of a rerun is raised as before. A first run is not touched: its caller holds the promise and answers the error.
+    // The runner starts a queued rerun as background work nobody awaits: a failure is logged once, at error. A network deleted between the
+    // request and the rerun is no failure (the scheduled door ends the same way, `sync/scheduler.ts`): one line at info, and the rerun is over.
+    // Any other failure of a rerun stays a failure. A first run is not touched: its caller holds the promise and answers the error.
     const isRerun = _rerunsStarting.delete(networkId);
     const run = inCycle(() => cycle(networkId, progress));
     if (!isRerun) return run;
