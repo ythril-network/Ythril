@@ -1,6 +1,7 @@
 /**
- * An integration test that triggers a network's sync cycle through `POST /api/networks/:id/sync` waits for the cycle, or says why it needs no
- * wait (Q-148, the check the review of aff04044f's network-filter case would have been caught by).
+ * An integration test that triggers a network's sync cycle through `POST /api/networks/:id/sync`, the `triggerSync` helper or the MCP tool
+ * `network_sync` waits for the cycle, or says why it needs no wait (Q-148, the check the review of aff04044f's network-filter case would
+ * have been caught by).
  *
  * ## What it prevents
  *
@@ -11,10 +12,16 @@
  *
  * ## The rule
  *
- * Every trigger of a network's sync under `testing/integration/` (the network door, never the peer door, `/api/networks/peers/:id/sync`) carries
- * `wait=true`, or is named in {@link WAIVERS} with the reason a wait changes nothing: it polls for the cycle's own record, it is refused before
- * any cycle runs, or the answer it reads is the fire-and-forget answer itself. A waiver that matches no site, or more sites than it says, fails:
- * a stale waiver is a rule nobody applies.
+ * Every trigger of a network's sync under `testing/integration/` carries `wait=true`, or is named in {@link WAIVERS} with the reason a wait
+ * changes nothing: it polls for the cycle's own record, it is refused before any cycle runs, or the answer it reads is the fire-and-forget
+ * answer itself. A waiver that matches no site, or more sites than it says, fails: a stale waiver is a rule nobody applies. There are three
+ * shapes, and the rule reads each:
+ *
+ * - the network door's URL in a string (`/api/networks/<id>/sync`, with `?wait=true`), never the peer door (`/api/networks/peers/:id/sync`);
+ * - the `triggerSync(base, token, networkId, { wait: true })` helper of `testing/sync/helpers.js`, which posts the door's URL from a string
+ *   the first shape cannot see, and answers when the cycle has only been started unless it is told to wait;
+ * - the MCP tool: `callTool('network_sync', { wait: true })`. The tool waits by default, but a default is the thing that moves; a call that
+ *   names a `peerId` is the peer door's, like the URL's.
  *
  * ## Seen red
  *
@@ -31,6 +38,12 @@ import { REPO_ROOT, trackedTestFiles } from './_sources.mjs';
 
 /** The network door's sync trigger in a string or template literal: `/api/networks/<id>/sync` and its query, not `/peers/` and not `/sync-history`. */
 const TRIGGER = /\/api\/networks\/(?!peers\/)[^'"`\s]*?\/sync(?:\?([^'"`\s]*))?['"`]/g;
+/** A call of the helper `triggerSync(...)`; group 1 is its arguments. A definition or an import has no argument list after the name. */
+const HELPER = /\btriggerSync\(([^)]*)\)/g;
+/** A call of the MCP tool `network_sync`; group 1 is its arguments, if any. */
+const MCP_TOOL = /\bcallTool\(\s*['"`]network_sync['"`]\s*(?:,([^)]*))?\)/g;
+/** The argument that makes either wait. */
+const WAITS = /\bwait:\s*true\b/;
 
 /**
  * The triggers in `text` that carry no `wait=true`, as `{ line, text }` (1-based line, the line trimmed).
@@ -45,6 +58,11 @@ export function unwaitedSyncTriggers(text) {
     for (const m of raw.matchAll(TRIGGER)) {
       const query = new URLSearchParams(m[1] ?? '');
       if (query.get('wait') !== 'true') found.push({ line: i + 1, text: raw.trim() });
+    }
+    for (const m of raw.matchAll(HELPER)) if (!WAITS.test(m[1] ?? '')) found.push({ line: i + 1, text: raw.trim() });
+    for (const m of raw.matchAll(MCP_TOOL)) {
+      const args = m[1] ?? '';
+      if (!/\bpeerId\b/.test(args) && !WAITS.test(args)) found.push({ line: i + 1, text: raw.trim() });
     }
   });
   return found;
@@ -102,8 +120,16 @@ describe('an integration test that triggers a sync waits for the cycle', () => {
       "const g = await post(INSTANCES.a, token, `/api/networks/${n}/sync?wait=false`, {});",
       ' * `POST /api/networks/:id/sync` is the network door',
       "// post(INSTANCES.a, token, `/api/networks/${n}/sync`, {});",
+      'await triggerSync(INSTANCES.a, tokenA, networkId);',
+      'await triggerSync(INSTANCES.a, tokenA, networkId, { wait: true });',
+      "const r = await session.callTool('network_sync', {});",
+      "const r = await session.callTool('network_sync');",
+      "const r = await session.callTool('network_sync', { wait: false });",
+      "const r = await session.callTool('network_sync', { wait: true });",
+      "const r = await session.callTool('network_sync', { peerId: FAKE_PEER_ID });",
+      'import { triggerSync, waitFor } from "../sync/helpers.js";',
     ].join('\n');
-    assert.deepEqual(unwaitedSyncTriggers(planted).map(t => t.line), [1, 5, 6, 7]);
+    assert.deepEqual(unwaitedSyncTriggers(planted).map(t => t.line), [1, 5, 6, 7, 10, 12, 13, 14]);
   });
 
   it('a planted file with an unwaited trigger and no waiver is a problem; a waiver that covers nothing is one too', () => {
