@@ -36,6 +36,7 @@ import { WAIT_EXPLAIN_MS } from './graph-load-watch';
 import { GraphCloudComponent } from './graph-cloud.component';
 import { By } from '@angular/platform-browser';
 import { PULL_MEMBER_CAP } from '../../core/graph-cloud/neighbourhood';
+import { NO_PICK, type Selection } from '../../core/graph-cloud/selection';
 import { declaredText } from './declared-style.fixture';
 import { GraphRecordPanelComponent } from './graph-record-panel.component';
 
@@ -431,6 +432,85 @@ describe('deselecting (B3, mockup C)', () => {
     click(page, x2, y2);
     page.frames.run(2);
     expect(dotAlpha(page).every((a) => Math.abs(a - BASE_DOT_ALPHA) < 1e-6)).toBe(true);
+  });
+});
+
+describe('the five deselect ways go through one selection reducer (C2, Q-1079)', () => {
+  const corner: [number, number] = [2, 2];
+  const selection = (p: Page): Selection => priv<() => Selection>(p, 'selection')();
+  const escapeFrom = (p: Page, from: Element): void => {
+    from.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    p.fixture.detectChanges();
+  };
+  const panelButton = (p: Page): HTMLButtonElement => panelOf(p)?.querySelector('[role="tab"]') as HTMLButtonElement;
+  /** A page with record 0 picked, its camera landed (reduced motion), so a dot is clicked where it is drawn. */
+  async function pickedPage(): Promise<Page> {
+    reducedMotion();
+    const page = await loaded();
+    const [x, y] = screenOf(0);
+    click(page, x, y);
+    page.frames.run(1);
+    page.fixture.detectChanges();
+    expect(panelOf(page), 'record 0 is picked').not.toBeNull();
+    return page;
+  }
+  const ways: ReadonlyArray<[string, (p: Page) => void]> = [
+    ['a click on empty space', (p) => click(p, corner[0], corner[1])],
+    ['a click on the picked dot', (p) => { const [x, y] = screenOf(0, camera(p)); click(p, x, y); }],
+    ['Escape with the focus inside the record panel', (p) => { panelButton(p).focus(); escapeFrom(p, panelButton(p)); }],
+    ['the panel\'s close', (p) => { (panelOf(p)?.querySelector('button.rec-close') as HTMLButtonElement).click(); p.fixture.detectChanges(); }],
+    ['Whole cloud', (p) => { el(p).querySelector<HTMLButtonElement>('.cloud-whole')?.click(); p.fixture.detectChanges(); }],
+  ];
+
+  for (const [way, act] of ways) {
+    it(`${way} clears the pick in the reducer's state: the panel gone, every dot back`, async () => {
+      const page = await pickedPage();
+      act(page);
+      page.frames.run(2);
+      expect(panelOf(page)).toBeNull();
+      expect(dotAlpha(page).every((a) => Math.abs(a - BASE_DOT_ALPHA) < 1e-6)).toBe(true);
+      expect(selection(page).picked).toBe(NO_PICK);
+    });
+  }
+
+  it('Escape from inside the record panel puts the focus on the canvas, as the panel\'s close does', async () => {
+    const page = await pickedPage();
+    panelButton(page).focus();
+    escapeFrom(page, panelButton(page));
+    expect(panelOf(page)).toBeNull();
+    expect(document.activeElement).toBe(canvas(page));
+  });
+
+  it('Escape from a text field inside the tab is the field\'s: the pick stays, where the same key from a button clears it', async () => {
+    const page = await pickedPage();
+    const field = document.createElement('input');
+    panelOf(page)?.querySelector('section')?.appendChild(field);
+    field.focus();
+    escapeFrom(page, field);
+    expect(panelOf(page), 'the pick stays').not.toBeNull();
+    expect(document.activeElement, 'the field keeps the focus').toBe(field);
+    escapeFrom(page, panelButton(page));
+    expect(panelOf(page), 'Escape from a button clears the pick').toBeNull();
+    expect(selection(page).picked).toBe(NO_PICK);
+  });
+
+  it('a pick from the Relations tab is the reducer\'s pick, so the five ways clear it', async () => {
+    const page = await pickedPage();
+    panelButton(page).parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1]?.click();
+    page.fixture.detectChanges();
+    Array.from(panelOf(page)?.querySelectorAll<HTMLButtonElement>('button.rel-btn') ?? []).find((b) => b.textContent?.includes('Alpha'))?.click();
+    page.fixture.detectChanges();
+    expect(panelOf(page)?.querySelector('.rec-name')?.textContent?.trim()).toBe('Alpha');
+    expect(selection(page)).toEqual({ picked: IDS.indexOf('a'), search: '' });
+    escapeFrom(page, canvas(page));
+    expect(selection(page).picked).toBe(NO_PICK);
+  });
+
+  it('no second path sets the pick: the component writes the reducer\'s state in one place and the pick nowhere else', () => {
+    const code = readFileSync('src/app/pages/graph/graph-cloud.component.ts', 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+    expect(code.match(/\bselection\.set\(/g) ?? [], 'one write of the reducer\'s state').toHaveLength(1);
+    expect(code.match(/\bselectionStep\(/g) ?? [], 'one call of the reducer').toHaveLength(1);
+    expect(code.match(/\bselected\.set\(/g) ?? [], 'the picked index is read from the reducer\'s state, never set').toEqual([]);
   });
 });
 
