@@ -20,6 +20,7 @@ import { SchemaApi } from '../../core/schema-api.service';
 import { ToastService } from '../../core/toast.service';
 import { ConfirmDialogService } from '../../core/confirm-dialog.service';
 import type { Space } from '../../core/api.types';
+import { TranslocoService } from '@jsverse/transloco';
 import { getTranslocoModule } from '../../testing/transloco-testing';
 import { SpaceSettingsPopupComponent } from './space-settings-popup.component';
 import { SpaceSettingsState, emptyTypeSchemaState } from './space-settings-state.service';
@@ -30,7 +31,7 @@ const LAYERS_EMPTY = { spaceId: 'notes', own: {}, layers: [], precedence: [], cl
 const BASE = 'https://rdf.example.org/ld/';
 
 /** The dialog over space `notes`; its Save answers `answer` when one is given, else is refused with `refusal`. */
-function mount(refusal: unknown, answer?: unknown) {
+function mount(refusal: unknown, answer?: unknown, i18n: Parameters<typeof getTranslocoModule>[0] = { translation: { en: EN } }) {
   TestBed.resetTestingModule();
   const api = {
     listSpaces: () => of({ spaces: [] }), getActivity: () => of({ spaces: [] }),
@@ -39,7 +40,7 @@ function mount(refusal: unknown, answer?: unknown) {
     getSchemaLayers: () => of(LAYERS_EMPTY), typeList: () => of({ supported: false }), getSpaceStats: () => of({ spaceId: 'notes', facts: 0, entities: 0, edges: 0, chrono: 0, files: 0 }),
   };
   TestBed.configureTestingModule({
-    imports: [SpaceSettingsPopupComponent, getTranslocoModule({ translation: { en: EN } })],
+    imports: [SpaceSettingsPopupComponent, getTranslocoModule(i18n)],
     providers: [
       SpaceSettingsState, SpacesStore,
       { provide: SpacesApi, useValue: api }, { provide: NetworksApi, useValue: api }, { provide: SchemaApi, useValue: api },
@@ -143,6 +144,45 @@ describe('switching RDF names on warns after the save, with a way to the stored-
   it('nothing is put back any longer: a switch the server took stays as the user set it', () => {
     const { state } = saveOn();
     expect((state as unknown as Record<string, unknown>)['restoreRdfForm'], 'the refused switch-off\'s restore is still there').toBeUndefined();
+  });
+
+  it('its way to the check is a button, not a click-only link (lens L4.4)', () => {
+    const { el } = saveOn();
+    const check = el.querySelector('[data-testid="rdf-switch-on-check"]');
+    expect(check?.tagName).toBe('BUTTON');
+    expect(check?.getAttribute('type')).toBe('button');
+    el.remove();
+  });
+
+  it('its words follow a language switch made while the dialog is open (final review, the frozen string)', async () => {
+    const DE: Record<string, string> = JSON.parse(readFileSync(resolve(__dirname, '../../../../public/assets/i18n/de.json'), 'utf8'));
+    const { f, state } = mount(null, answer, { langs: { en: EN, de: DE }, translocoConfig: { availableLangs: ['en', 'de'], defaultLang: 'en' } });
+    state.schTypeSchemas = { entity: { Cat: emptyTypeSchemaState({ subTypeOf: ['Animal'] }), Animal: emptyTypeSchemaState() } } as never;
+    state.rdfStored = { enabled: false, base: BASE } as never;
+    state.rdfForm = { enabled: true, base: BASE, vocab: '' };
+    f.componentInstance.saveSettings();
+    f.detectChanges();
+    TestBed.inject(TranslocoService).setActiveLang('de');
+    f.detectChanges();
+    await f.whenStable();
+    f.detectChanges();
+    const warning = (f.nativeElement as HTMLElement).querySelector('[data-testid="rdf-switch-on-warning"]');
+    expect(warning?.textContent).toContain(DE['rdf.switchWarning.on.headline']);
+    expect(warning?.textContent).not.toContain(EN['rdf.switchWarning.on.headline']);
+  });
+});
+
+describe('an accepted save refreshes the stored RDF setting on every path that keeps the dialog open (final review F5)', () => {
+  it('a switch-off applied in one network and held in another: the stored setting is the answer\'s, so the card warns no more', () => {
+    const answer = { space: { id: 'notes', label: 'Notes', maxGiB: 10, meta: { rdf: { enabled: false, base: BASE } } },
+      layers: [{ networkLabel: 'A', outcome: 'applied' }, { networkLabel: 'B', outcome: 'vote_pending' }] };
+    const { f, state } = mount(null, answer);
+    state.rdfStored = { enabled: true, base: BASE } as never;
+    state.rdfForm = { enabled: false, base: BASE, vocab: '' };
+    f.componentInstance.saveSettings();
+    f.detectChanges();
+    expect(state.settingsSpace()?.id, 'the dialog closed: this path does not keep it open').toBe('notes');
+    expect(state.rdfStored?.enabled).toBe(false);
   });
 });
 

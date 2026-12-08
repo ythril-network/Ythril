@@ -8,7 +8,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { switchWarningParts, RDF_SWITCHED_OFF, RDF_SWITCHED_ON } from './rdf-switch-warning-words';
+import { switchOffWarning, switchWarningParts, RDF_SWITCHED_OFF, RDF_SWITCHED_ON } from './rdf-switch-warning-words';
 
 const LANGS = ['en', 'de', 'pl'] as const;
 const dictOf = (lang: string) =>
@@ -60,6 +60,41 @@ describe('the RDF switch warnings, in en, de and pl', () => {
     const t = wordsOf('en');
     expect(switchWarningParts(t, 'en', RDF_SWITCHED_OFF, { declarations: [42, 'nonsense'], storedEdges: { sameAs: 'x' } })).toEqual([t('rdf.switchWarning.off.headline')]);
     expect(switchWarningParts(t, 'en', RDF_SWITCHED_OFF, null)).toEqual([t('rdf.switchWarning.off.headline')]);
+  });
+});
+
+describe('the switch-off warning as the mockup draws it (final drive DR1, review F6, lenses L3.7 and L4.1)', () => {
+  it.each(LANGS)('%s: says what saving keeps, with both counts, and what switching on again does; each declaration and label is its own item', (lang) => {
+    const t = wordsOf(lang);
+    const w = switchOffWarning(t, lang, ROW, TARGETS);
+    expect(w.keeps).toBe(`${t('rdf.switchWarning.off.keeps', { declarations: 3, edges: 17 })} ${t('rdf.switchWarning.off.again')}`);
+    expect(w.keeps).not.toMatch(/MISSING|UNFILLED/);
+    expect(w.declarations.map(d => `${d.kind}:${d.type}.${d.field}`)).toEqual(ROW.declarations);
+    expect(w.declarations[0]!.text).toBe(t('rdf.switchWarning.relation.subTypeOf', { type: 'Cat', targets: 'Animal' }));
+    expect(w.edges.map(e => [e.label, e.text])).toEqual([
+      ['sameAs', t('rdf.switchWarning.off.edges', { label: 'sameAs', count: 14 })],
+      ['differentFrom', t('rdf.switchWarning.off.edges', { label: 'differentFrom', count: 3 })],
+    ]);
+    expect(w.edgeState).toBeNull();
+  });
+
+  it.each(LANGS)('%s: a count the read cut short is said as "about N", in the sentence and per label', (lang) => {
+    const t = wordsOf(lang);
+    const w = switchOffWarning(t, lang, ROW, TARGETS, { approximate: true });
+    expect(w.keeps).toBe(`${t('rdf.switchWarning.off.keepsAbout', { declarations: 3, edges: 17 })} ${t('rdf.switchWarning.off.again')}`);
+    expect(w.edges[0]!.text).toBe(t('rdf.switchWarning.off.edgesAbout', { label: 'sameAs', count: 14 }));
+    expect([w.keeps, ...w.edges.map(e => e.text)].join(' ')).not.toMatch(/MISSING|UNFILLED/);
+  });
+
+  it.each(LANGS)('%s: while the count loads, and when it failed, the warning says so and names no count', (lang) => {
+    const t = wordsOf(lang);
+    for (const [state, key] of [['loading', 'rdf.switchWarning.off.edgesLoading'], ['failed', 'rdf.switchWarning.off.edgesUnavailable']] as const) {
+      const w = switchOffWarning(t, lang, { declarations: ROW.declarations }, TARGETS, { state });
+      expect(w.edgeState, state).toBe(t(key));
+      expect(w.edgeState, state).not.toMatch(/MISSING/);
+      expect(w.edges, state).toEqual([]);
+      expect(w.keeps, state).toBe(`${t('rdf.switchWarning.off.keepsUncounted')} ${t('rdf.switchWarning.off.again')}`);
+    }
   });
 });
 

@@ -15,13 +15,15 @@ import { TestBed } from '@angular/core/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 import { dictionary, LOCALES, type Locale } from '../../testing/i18n-dictionary';
 import { getTranslocoModule } from '../../testing/transloco-testing';
-import type { KnowledgeType } from '../../core/api.types';
+import type { KnowledgeType, Space } from '../../core/api.types';
 import { CompanionRulesService } from '../../core/companion-rules.service';
 import { SchemaTypeEditorComponent } from './schema-type-editor.component';
-import { emptyTypeSchemaState, typeSchemaFromState, typeStateFromSchema, type TypeSchemaState } from './space-settings-state.service';
+import { of } from 'rxjs';
+import { SpacesApi } from '../../core/spaces-api.service';
+import { SpaceSettingsState, emptyTypeSchemaState, typeSchemaFromState, typeStateFromSchema, type TypeSchemaState } from './space-settings-state.service';
 
 type DraftMap = Partial<Record<KnowledgeType, Record<string, TypeSchemaState>>>;
-interface Mount { kt: KnowledgeType; name: string; map: DraftMap; rdfOn?: boolean; lang?: Locale; refusal?: unknown[] }
+interface Mount { kt: KnowledgeType; name: string; map: DraftMap; rdfOn?: boolean; lang?: Locale; refusal?: unknown[]; beforeTables?: (el: HTMLElement) => void }
 
 async function mount(o: Mount) {
   TestBed.resetTestingModule();
@@ -36,6 +38,7 @@ async function mount(o: Mount) {
   f.componentRef.setInput('rdfOn', o.rdfOn ?? false);
   f.componentRef.setInput('declarationRefusal', o.refusal ?? []);
   f.detectChanges();
+  o.beforeTables?.(f.nativeElement as HTMLElement);
   // The tables load lazily; the editor asks for them itself, and waiting on the same single load lets the spec see them arrive.
   await (TestBed.inject(CompanionRulesService) as Partial<CompanionRulesService>).loadClosure?.();
   f.detectChanges();
@@ -189,7 +192,71 @@ describe('the type hierarchy (layout A, RDF on)', () => {
     expect(m.q('[data-testid="type-hierarchy"]')).toBeNull();
     expect(m.q('[data-testid="inherited"]')).toBeNull();
     expect(m.el.textContent).not.toMatch(/\bRDF\b|Animal|Place/);
-    expect(typeSchemaFromState('entity', drafts.entity!['Cat']!)).toMatchObject({ subTypeOf: ['Animal'], disjointWith: ['Place'] });
+  });
+
+  it('with RDF off, the save of a space whose type declares relations sends them as stored, beside the edit (final review, the weak d75 test)', () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      imports: [getTranslocoModule()],
+      providers: [SpaceSettingsState, { provide: SpacesApi, useValue: { getSpaceStats: () => of({ spaceId: 'zoo', facts: 0, entities: 0, edges: 0, chrono: 0, files: 0 }) } }],
+    });
+    const state = TestBed.inject(SpaceSettingsState);
+    state.openSettings({ id: 'zoo', label: 'Zoo', meta: { rdf: { enabled: false, base: 'https://example.org/ld/zoo/' }, typeSchemas: { entity: {
+      Animal: {}, Place: {}, Cat: { subTypeOf: ['Animal'], disjointWith: ['Place'], description: 'stored' },
+    } } } } as unknown as Space);
+    state.typeState('entity', 'Cat').description = 'edited';
+    expect(state.buildMeta().typeSchemas!.entity!['Cat']).toEqual({ description: 'edited', subTypeOf: ['Animal'], disjointWith: ['Place'] });
+  });
+});
+
+describe('every refusal mark is tied to its control (final review F2, lens L4.3)', () => {
+  const tied = (el: HTMLElement) => {
+    const msgs = [...el.querySelectorAll<HTMLElement>('.sch-msg.err[data-reason]')];
+    expect(msgs.length).toBeGreaterThan(0);
+    for (const msg of msgs) {
+      expect(msg.id, `a mark without an id: ${msg.textContent}`).toBeTruthy();
+      expect(el.querySelector(`[aria-describedby~="${msg.id}"]`), `no control names mark ${msg.id} (${msg.getAttribute('data-reason')})`).not.toBeNull();
+    }
+  };
+
+  it('an edge label: the reading, the other name, the chain and both end checks', async () => {
+    const at = (field: string, reason: string) => ({ kind: 'edge', type: 'knows', field, reason });
+    const refusal = [at('symmetric', 'inverse-and-symmetric'), at('transitive', 'transitive-and-functional'), at('functional', 'transitive-and-functional'),
+      at('inverseFunctional', 'inverse-functional-and-symmetric'), at('inverseOf', 'self')];
+    tied((await mount({ kt: 'edge', name: 'knows', map: edges({ knows: {} }), refusal })).el);
+    tied((await mount({ kt: 'edge', name: 'knows', map: edges({ knows: { inverseOf: 'knows' } }), refusal })).el);
+  });
+
+  it('a type\'s hierarchy pickers', async () => {
+    const m = await mount({ kt: 'entity', name: 'Cat', map: { entity: { Cat: emptyTypeSchemaState(), Animal: emptyTypeSchemaState() } }, rdfOn: true,
+      refusal: [{ kind: 'entity', type: 'Cat', field: 'subTypeOf', reason: 'cycle', other: 'Animal' }, { kind: 'entity', type: 'Cat', field: 'disjointWith', reason: 'self' }] });
+    tied(m.el);
+  });
+});
+
+describe('the hierarchy pickers keep the keyboard and drop a mark once its field is edited', () => {
+  it('a removed chip hands the focus to its picker (lens L4.2)', async () => {
+    const m = await mount({ kt: 'entity', name: 'Cat', map: { entity: { Cat: emptyTypeSchemaState({ disjointWith: ['Dog'] }), Dog: emptyTypeSchemaState() } }, rdfOn: true });
+    m.q<HTMLButtonElement>('[data-field="disjointWith"] .chip[data-name="Dog"] .chip-rm')!.click();
+    m.f.detectChanges();
+    expect(document.activeElement?.getAttribute('data-testid')).toBe('add-disjointWith');
+  });
+
+  it('a refused mark goes with the next edit of its type (final review F4)', async () => {
+    const m = await mount({ kt: 'entity', name: 'Cat', map: { entity: { Cat: emptyTypeSchemaState(), Animal: emptyTypeSchemaState() } }, rdfOn: true,
+      refusal: [{ kind: 'entity', type: 'Cat', field: 'subTypeOf', reason: 'cycle', other: 'Animal' }] });
+    expect(m.q('[data-field="subTypeOf"] .sch-msg[data-reason="cycle"]')).not.toBeNull();
+    m.change('[data-testid="add-subTypeOf"]', 'Animal');
+    expect(m.q('[data-field="subTypeOf"] .sch-msg[data-reason="cycle"]'), 'the refused mark stayed after the field was edited').toBeNull();
+  });
+
+  it('says the declaration tables are loading until they arrive (lens L4.1)', async () => {
+    let early: string | null | undefined;
+    const m = await mount({ kt: 'entity', name: 'Cat', map: { entity: { Cat: emptyTypeSchemaState() } }, rdfOn: true,
+      beforeTables: el => { early = el.querySelector('[data-testid="closure-loading"]')?.textContent?.trim(); } });
+    expect(early, 'no line while the tables load').toBeTruthy();
+    expect(early).toBe(dictionary('en')['spaces.schema.closureLoading']);
+    expect(m.q('[data-testid="closure-loading"]')).toBeNull();
   });
 });
 

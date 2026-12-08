@@ -8,7 +8,7 @@
 import { TestBed } from '@angular/core/testing';
 import { describe, it, expect, vi } from 'vitest';
 import { provideRouter } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { NEVER, of, throwError, type Observable } from 'rxjs';
 import { SpacesStore } from './spaces-store.service';
 import { AdminApi } from '../../core/admin-api.service';
 import { readFileSync } from 'node:fs';
@@ -40,7 +40,7 @@ const vote = (networkId: string, yes: number): VoteRound => ({
   rebase: { base: NEW, vocab: `${NEW}vocab/`, epoch: 1 },
 });
 
-interface Opts { space?: Partial<Space>; networks?: unknown[]; networksFail?: boolean; rounds?: Record<string, VoteRound[]>; admin?: boolean; confirm?: boolean; update?: () => unknown; publicUrl?: string; er?: (id: string) => unknown }
+interface Opts { space?: Partial<Space>; networks?: unknown[]; networksFail?: boolean; rounds?: Record<string, VoteRound[]>; admin?: boolean; confirm?: boolean; update?: () => unknown; publicUrl?: string; er?: (id: string) => unknown; erRead?: () => Observable<unknown> }
 
 async function setup(o: Opts = {}) {
   const updateSpace = vi.fn(o.update ?? (() => of({ space: { id: 'platform', label: 'Platform', meta: { rdf: { enabled: true, base: KIEL, baseEpoch: 0 } } } })));
@@ -55,7 +55,7 @@ async function setup(o: Opts = {}) {
       { provide: NetworksApi, useValue: { listNetworks: () => (o.networksFail ? throwError(() => ({ status: 403 })) : of({ networks: o.networks ?? [] })), listVotes: (id: string) => of({ rounds: o.rounds?.[id] ?? [] }) } },
       { provide: AdminApi, useValue: { getAbout: () => of({ ...(o.publicUrl ? { publicUrl: o.publicUrl } : {}) }) } },
       // What the space holds, as the meta answer's `actualSchema` says it: the switch-off warning's edge counts before the save.
-      { provide: BrainApi, useValue: { getErModel: (id: string) => of(o.er?.(id) ?? { spaceId: 'platform', entityTypes: [], relationships: [
+      { provide: BrainApi, useValue: { getErModel: (id: string) => o.erRead?.() ?? of(o.er?.(id) ?? { spaceId: 'platform', entityTypes: [], relationships: [
         { from: 'Cat', to: 'Cat', label: 'sameAs', count: 9 }, { from: 'Dog', to: 'Dog', label: 'sameAs', count: 5 },
         { from: 'Cat', to: 'Dog', label: 'differentFrom', count: 3 }, { from: 'Cat', to: 'Dog', label: 'knows', count: 40 },
       ] }) } },
@@ -410,5 +410,59 @@ describe('RDF names card, the stored edges are read for the space shown (Q-1069 
     const text = q('rdf-switch-warning')?.textContent ?? '';
     expect(text, 'the warning of the second space names the edges of the first').not.toContain('14');
     expect(text).toContain('2');
+  });
+});
+
+describe('RDF names card, the switch-off warning as the mockup draws it (final drive DR1, review F6, lenses L3.1, L3.7, L4.1)', () => {
+  const fill = (key: string, p: Record<string, unknown> = {}) => en[key]!.replace(/\{\{\s*(\w+)\s*\}\}/g, (_m, n: string) => String(p[n]));
+  async function switchOff(o: Opts = {}) {
+    const m = await setup({ space: ON, ...o });
+    m.state.schTypeSchemas = { entity: { Cat: emptyTypeSchemaState({ subTypeOf: ['Animal'] }), Animal: emptyTypeSchemaState() } } as never;
+    (m.q('rdf-switch') as HTMLInputElement).click();
+    m.fixture.detectChanges();
+    await m.fixture.whenStable();
+    m.fixture.detectChanges();
+    return m;
+  }
+
+  it('says what saving keeps and what switching on again does; each declaration opens its type, each fixed label its edges in Brain', async () => {
+    const { q, el, state, fixture } = await switchOff();
+    const text = q('rdf-switch-warning')?.textContent ?? '';
+    expect(text).toContain(fill('rdf.switchWarning.off.keeps', { declarations: 1, edges: 17 }));
+    expect(text).toContain(en['rdf.switchWarning.off.again']);
+    const brain = [...el.querySelectorAll<HTMLAnchorElement>('[data-testid="rdf-edges-in-brain"]')];
+    expect(brain.map(a => a.textContent?.trim())).toEqual([en['rdf.switchWarning.off.showInBrain'], en['rdf.switchWarning.off.showInBrain']]);
+    expect(brain.map(a => a.getAttribute('href'))).toEqual(['/brain?space=platform&tab=edges&type=sameAs', '/brain?space=platform&tab=edges&type=differentFrom']);
+    const decl = el.querySelectorAll<HTMLButtonElement>('[data-testid="rdf-decl-link"]');
+    expect(decl.length).toBe(1);
+    expect(decl[0]!.tagName).toBe('BUTTON');
+    expect(decl[0]!.textContent).toContain('Cat is a kind of Animal');
+    decl[0]!.click();
+    fixture.detectChanges();
+    expect(state.settingsTab()).toBe('schema');
+    expect(state.schemaCollTab()).toBe('entity');
+    expect(state.schSelectedType).toEqual({ kt: 'entity', name: 'Cat' });
+  });
+
+  it('a cut count is said as "about N"', async () => {
+    const { q } = await switchOff({ er: () => ({ spaceId: 'platform', entityTypes: [], relationships: [{ from: 'Cat', to: 'Cat', label: 'sameAs', count: 14 }], truncated: { scan: 'edges', limit: 5000 } }) });
+    const text = q('rdf-switch-warning')?.textContent ?? '';
+    expect(text).toContain(fill('rdf.switchWarning.off.keepsAbout', { declarations: 1, edges: 14 }));
+    expect(text).toContain(fill('rdf.switchWarning.off.edgesAbout', { label: 'sameAs', count: 14 }));
+  });
+
+  it('says it is counting while the read runs, and that the count is unavailable when the read failed', async () => {
+    const loading = await switchOff({ erRead: () => NEVER });
+    expect(loading.q('rdf-edges-state')?.textContent?.trim()).toBe(en['rdf.switchWarning.off.edgesLoading']);
+    expect(loading.q('rdf-edges-in-brain')).toBeNull();
+    const failed = await switchOff({ erRead: () => throwError(() => ({ status: 500 })) });
+    expect(failed.q('rdf-edges-state')?.textContent?.trim()).toBe(en['rdf.switchWarning.off.edgesUnavailable']);
+    expect(failed.q('rdf-switch-warning')?.textContent).toContain(en['rdf.switchWarning.off.keepsUncounted']);
+  });
+
+  it('counts the labels the schema package fixes, imported, never a copy of its list (L3.1)', () => {
+    const source = readFileSync(join(process.cwd(), 'src', 'app', 'pages', 'settings', 'space-rdf-card.component.ts'), 'utf8');
+    expect(source).toMatch(/import \{[^}]*\bRDF_FIXED_LABELS\b[^}]*\} from '@ythril-network\/schema\/closure'/);
+    expect(source).not.toMatch(/\[\s*'sameAs'\s*,\s*'differentFrom'\s*\]/);
   });
 });
