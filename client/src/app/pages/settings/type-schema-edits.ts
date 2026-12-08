@@ -386,3 +386,60 @@ export function carriesAfterTypeChange(entry: PropEntry): void {
   const kind = entry.s.carries?.kind;
   if (kind && !typeHolds(kind, entry.s.type)) delete entry.s.carries;
 }
+
+// ── D-75 declarations (Q-775): an edge label's reading from its other end, and a type's place among its kind's types ─────────────────────
+
+/**
+ * How an edge label reads from its other end: not at all, as itself (`symmetric`), or under another name (`inverseOf`). One value, because
+ * the server refuses an inverse name beside `symmetric` (`inverse-and-symmetric`) and the owner asked for the two to exclude each other.
+ */
+export type EdgeReading = 'none' | 'symmetric' | 'inverseOf';
+
+/** The reading a label's draft holds. An inverse name being typed (still empty) is "another name", so its field stays shown. */
+export function readingOf(state: TypeSchemaState): EdgeReading {
+  if (state.inverseOf !== undefined) return 'inverseOf';
+  return state.symmetric === true ? 'symmetric' : 'none';
+}
+
+/**
+ * Set the reading, clearing the one it excludes. A `symmetric` the label stated stays a statement (`false`), one it never stated stays
+ * unstated, so choosing "not read" on an untouched label sends nothing new.
+ */
+export function setReading(state: TypeSchemaState, reading: EdgeReading): void {
+  const unsaid = state.symmetric === undefined;
+  if (reading === 'symmetric') { state.symmetric = true; state.inverseOf = undefined; return; }
+  state.symmetric = unsaid ? undefined : false;
+  if (reading === 'inverseOf') state.inverseOf ??= '';
+  else state.inverseOf = undefined;
+}
+
+/** The type-relation fields, in the order the hierarchy pickers show them. */
+export const RELATION_FIELDS = ['subTypeOf', 'equivalentTo', 'disjointWith'] as const;
+export type RelationField = (typeof RELATION_FIELDS)[number];
+
+/**
+ * The types a relation picker offers to add: the kind's own types (a relation joins types of one kind, `other-kind`), never the type itself
+ * (`self`) nor one already in the list, sorted.
+ */
+export function relationChoicesFor(sameKind: readonly string[], self: string, picked: readonly string[] | undefined): string[] {
+  const have = new Set(picked ?? []);
+  return sameKind.filter(n => n !== self && !have.has(n)).sort((a, b) => a.localeCompare(b));
+}
+
+/** A picked target the kind no longer declares: kept in its list and marked, so the declaration can be seen and removed (as B-16 for ends). */
+export function isStaleRelationTarget(sameKind: readonly string[], name: string): boolean {
+  return !sameKind.includes(name);
+}
+
+/** Add a target to a relation list, once. */
+export function addRelation(state: TypeSchemaState, field: RelationField, name: string): void {
+  if (!name) return;
+  const list = state[field] ?? [];
+  if (!list.includes(name)) state[field] = [...list, name];
+}
+
+/** Remove a target; an emptied list is dropped, so the save sends no empty list. */
+export function removeRelation(state: TypeSchemaState, field: RelationField, name: string): void {
+  const rest = (state[field] ?? []).filter(n => n !== name);
+  state[field] = rest.length ? rest : undefined;
+}

@@ -1,0 +1,97 @@
+/**
+ * What the type editor shows of a draft's D-75 declarations (Q-775): each contradiction at its field, and what a type inherits.
+ *
+ * ## What it prevents
+ *
+ * A contradiction found only when the server refuses the save, in a sentence that names no field. The draft is judged here by the schema
+ * package's own tables (`labelDeclarationIssues`, `typeRelationIssues`, `effectiveTypeSchemas`, read through the lazy rules module), the
+ * very ones every save door asks, so what the editor marks while the operator types is what the save would refuse, and a refusal the
+ * server still answers (a stale client) is mapped by its causes onto the same fields.
+ */
+import type { KnowledgeType, PropertySchema } from '../../core/api.types';
+import type { CompanionRules } from '../../core/companion-rules.service';
+import type { DeclarationMark } from '../../core/declaration-refusal-words';
+import { typeSchemaFromState, type TypeSchemaState } from './space-settings-state.service';
+
+/** The tables the editor judges a draft by: the lazy module's declaration half. */
+export type DeclarationTables = Pick<CompanionRules,
+  'labelDeclarationIssues' | 'typeRelationIssues' | 'typeClosure' | 'effectiveTypeSchemas' | 'inheritedFromOf' | 'withRdfFixedDefinitions'>;
+
+/** The staged type definitions of every kind, as the settings state holds them. */
+export type DraftMap = Partial<Record<KnowledgeType, Record<string, TypeSchemaState>>>;
+
+type WireMap = Record<string, Record<string, Record<string, unknown>>>;
+
+/** The meta the fixed-label fold takes: the package's own typing of a wire map, which `wireOf` builds by `typeSchemaFromState`. */
+type FixedDefinitionsIn = Parameters<DeclarationTables['withRdfFixedDefinitions']>[0];
+
+/** The draft as the save would send it, every kind (a linked type is its `$ref`, which the tables do not judge). */
+function wireOf(map: DraftMap): WireMap {
+  const out: WireMap = {};
+  for (const [kt, defs] of Object.entries(map) as [KnowledgeType, Record<string, TypeSchemaState>][]) {
+    out[kt] = Object.fromEntries(Object.entries(defs ?? {}).map(([name, s]) => [name,
+      s._libRef ? { $ref: `library:${s._libRef}` } : typeSchemaFromState(kt, s) as Record<string, unknown>]));
+  }
+  return out;
+}
+
+/**
+ * The contradictions of type `name` of kind `kt` in the draft: for an edge label, its declarations judged with every label (RDF on adds the
+ * fixed labels, as the save does); for any other kind, its relations judged over every kind. Empty while RDF is off for a non-edge type:
+ * the relations mean nothing then, and the pane shows none of them.
+ */
+export function draftMarks(t: DeclarationTables, map: DraftMap, rdfOn: boolean, kt: KnowledgeType, name: string): DeclarationMark[] {
+  const wire = wireOf(map);
+  if (kt === 'edge') {
+    const meta = t.withRdfFixedDefinitions({ rdf: { enabled: rdfOn }, typeSchemas: wire as FixedDefinitionsIn['typeSchemas'] });
+    return t.labelDeclarationIssues(meta.typeSchemas?.edge)
+      .filter(i => i.label === name)
+      .map(i => ({ kind: 'edge', type: i.label, field: i.field, reason: i.reason, ...(i.name ? { other: i.name } : {}) }));
+  }
+  if (!rdfOn) return [];
+  return t.typeRelationIssues(wire, true)
+    .filter(i => i.kind === kt && i.type === name)
+    .map(i => ({ kind: i.kind, type: i.type, field: i.field, reason: i.reason, ...(i.name ? { other: i.name } : {}) }));
+}
+
+/** One source a type inherits from, and what it gives: the properties it holds that the type does not declare, and its rules. */
+export interface InheritedGroup {
+  readonly source: string;
+  /** How the type reaches it: a kind of it (directly, or through `through`), or the same as it. */
+  readonly relation: 'kindOf' | 'sameAs';
+  readonly through?: string;
+  readonly props: readonly { key: string; s: PropertySchema }[];
+  readonly rules: readonly string[];
+}
+
+/**
+ * What type `name` inherits while RDF is on, grouped by the type each part comes from (`inheritedFromOf` over the folded schema), nearest
+ * source first. Only properties the type does not declare itself: a constraint folded onto its own property shows on that property's row.
+ */
+export function inheritedGroups(t: DeclarationTables, map: DraftMap, rdfOn: boolean, kt: KnowledgeType, name: string): InheritedGroup[] {
+  if (!rdfOn || kt === 'edge') return [];
+  const wire = wireOf(map);
+  const folded = (t.effectiveTypeSchemas(wire, true) as WireMap)[kt]?.[name];
+  const from = folded ? t.inheritedFromOf(folded) : undefined;
+  if (!folded || !from) return [];
+  const closure = t.typeClosure(wire, true);
+  const props = (folded['propertySchemas'] ?? {}) as Record<string, PropertySchema>;
+  const rules = Object.keys((folded['rules'] ?? {}) as Record<string, unknown>);
+  const groups = new Map<string, { props: { key: string; s: PropertySchema }[]; rules: string[] }>();
+  const group = (source: string) => groups.get(source) ?? groups.set(source, { props: [], rules: [] }).get(source)!;
+  for (const [place, source] of Object.entries(from)) {
+    if (Object.hasOwn(props, place)) group(source).props.push({ key: place, s: props[place]! });
+  }
+  for (const rule of rules) {
+    const dot = rule.indexOf('.');
+    if (dot > 0 && Object.hasOwn(map[kt] ?? {}, rule.slice(0, dot)) && rule.slice(0, dot) !== name) group(rule.slice(0, dot)).rules.push(rule.slice(dot + 1));
+  }
+  const parents = closure.parentsOf(kt, name);
+  const equivalents = new Set(closure.equivalentsOf(kt, name));
+  return [...groups].map(([source, g]) => {
+    if (equivalents.has(source)) return { source, relation: 'sameAs' as const, ...g };
+    const through = parents.includes(source) ? undefined
+      : parents.find(p => closure.ancestorsOf(kt, p).includes(source) || closure.equivalentsOf(kt, p).includes(source));
+    return { source, relation: 'kindOf' as const, ...(through ? { through } : {}), ...g };
+  });
+}

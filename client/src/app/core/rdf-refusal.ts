@@ -1,6 +1,6 @@
 import { answerCode, refusalCauses, refusalText, withRequestId, type RefusalSource, type RefusalTranslator } from './refusal-text';
 import { RDF_REFUSAL_CODES } from './rdf-names';
-import { TYPE_RELATION_REFUSED, typeRelationParts } from './type-relation-words';
+import { TYPE_RELATION_REFUSED, typeRelationParts } from './declaration-refusal-words';
 
 /** The key family the RDF doors' refusals are worded under. */
 export const RDF_REFUSAL_PREFIX = 'rdf.refusal';
