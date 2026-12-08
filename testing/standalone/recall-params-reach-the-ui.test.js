@@ -32,6 +32,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { balancedFrom } from './_structural-window.mjs';
 import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 
 import { delegatesCleanly, delegationOf } from './_delegating-routes.mjs';
 
@@ -184,14 +185,30 @@ describe('recall parameters reach the UI', () => {
     const api = stripComments(readFileSync(API, 'utf8'));
     // Same conversion: the subject is the request body TYPE, bounded by its own brace.
     const bodyAt = api.indexOf('traverseGraph(spaceId: string, body: {');
-    assert.ok(bodyAt > -1, `traverseGraph's request body type not found in ${API}`);
-    const bodyType = balancedFrom(api, api.indexOf('{', bodyAt), 'the traverseGraph body type');
-    const declared = new Set([...bodyType.matchAll(/(\w+)\??:/g)].map(m => m[1]));
-    const missing = params.filter(p => !declared.has(p));
-    assert.deepEqual(missing, [],
-      `the traverse route accepts ${missing.join(', ')} and the client body type does not declare it`);
-    const closed = [...UI_GAP.keys()].filter(k => declared.has(k) || !schemaKeys.includes(k));
-    assert.deepEqual(closed, [], `these UI_GAP rows no longer describe a gap — delete them: ${closed.join(', ')}`);
+    if (bodyAt === -1) {
+      /*
+       * The client has no traverse call since F-48 bundle-440 (Q-1081): the Graph tab reads the space's cloud, and the cytoscape view that
+       * walked from a record left with its `traverseGraph`. With no caller there is no body to fall behind the route, so the comparison
+       * waits for one: any client source that names the route again must come back through `traverseGraph` in the API service, where
+       * this case reads its body.
+       */
+      let found = '';
+      try {
+        found = execFileSync('git', ['grep', '-l', '-E', String.raw`/traverse['"\x60]`, '--', 'client/src'], { encoding: 'utf8' });
+      } catch (e) {
+        if (e.status !== 1) throw e;   // git grep exits 1 for no match, which is the answer; anything else is a failed read
+      }
+      const callers = found.split('\n').filter(Boolean);
+      assert.deepEqual(callers, [], `a client source posts to the traverse route without \`traverseGraph\` in ${API}`);
+    } else {
+      const bodyType = balancedFrom(api, api.indexOf('{', bodyAt), 'the traverseGraph body type');
+      const declared = new Set([...bodyType.matchAll(/(\w+)\??:/g)].map(m => m[1]));
+      const missing = params.filter(p => !declared.has(p));
+      assert.deepEqual(missing, [],
+        `the traverse route accepts ${missing.join(', ')} and the client body type does not declare it`);
+      const closed = [...UI_GAP.keys()].filter(k => declared.has(k) || !schemaKeys.includes(k));
+      assert.deepEqual(closed, [], `these UI_GAP rows no longer describe a gap — delete them: ${closed.join(', ')}`);
+    }
 
     // MCP is the other consumer, and its schema is `additionalProperties: false` — an undeclared flag is not
     // merely undocumented there, it is REJECTED. So the tool schema has to carry each one.

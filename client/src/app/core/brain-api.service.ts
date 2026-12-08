@@ -8,7 +8,7 @@ import { filterCall } from './filter-call';
 import { hydrateLinks, recordsLinkingTo, type LinkFromKind } from './record-links';
 import type {
   Fact, Entity, Edge, ChronoEntry, ChronoType, ChronoStatus,
-  QueryCollection, QueryResult, RecallKnowledgeType, RecallResponse, TraverseResult, EmbeddingQueue,
+  QueryCollection, QueryResult, RecallKnowledgeType, RecallResponse, EmbeddingQueue,
   TokenAccessEntry, ErModel,
 } from './api.types';
 import type { CascadePreview } from './cascade-preview.types';
@@ -573,41 +573,6 @@ export class BrainApi {
       case 'edge':   return this.getEdge(spaceId, id);
       default: throw new Error(`getRecord: unknown record type '${type}'`);
     }
-  }
-
-  /**
-   * Walk the graph from an entity. The three `include*` flags decide what the answer CONTAINS, not what is
-   * walked: edges are always followed, and `includeEdges: false` only drops the edge list from the response.
-   * `includeMemories` is opt-in because facts are usually the most numerous record type and every node
-   * counts against `limit`.
-   */
-  traverseGraph(spaceId: string, body: {
-    startId: string;
-    direction?: 'outbound' | 'inbound' | 'both';
-    edgeLabels?: string[];
-    maxDepth?: number;
-    limit?: number;
-    /** One BCP 47 tag: languages-marked properties answer in it, as for recall. Absent means as stored. */
-    lang?: string;
-    includeChrono?: boolean;
-    includeMemories?: boolean;
-    includeFiles?: boolean;
-    includeEdges?: boolean;
-  }): Observable<TraverseResult> {
-    /*
-     * EVERY page, joined (`Q-109`). The walk pages its nodes under the byte budget and says so with `nextSkip`; one
-     * POST was one page, so a large neighbourhood was drawn as its first part under a canvas that promises the whole.
-     * Each page carries the edges from its nodes back to nodes already sent, so joining them in order is the graph.
-     * `truncated` is then only the WALK's cut — `limitReached` — which reading on cannot reach.
-     */
-    type Page = TraverseResult & { nextSkip?: number; limitReached?: boolean };
-    return readEveryPage<Page>(skip => this.http.post<Page>(`/api/brain/spaces/${spaceId}/traverse`, skip ? { ...body, skip } : body)).pipe(
-      map(pages => ({
-        nodes: pages.flatMap(p => p.nodes),
-        edges: pages.flatMap(p => p.edges),
-        truncated: pages.some(p => p.limitReached === true),
-      })),
-    );
   }
 
   // ── Brain — chrono ──────────────────────────────────────────────────────

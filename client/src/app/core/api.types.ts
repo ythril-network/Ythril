@@ -694,35 +694,6 @@ export interface RecallResponse extends RecallGraphReport, SpillReport {
   degraded?: string[];
 }
 
-export interface TraverseNode {
-  _id: string;
-  name: string;
-  type: string;
-  depth: number;
-  description?: string;
-  tags?: string[];
-  /**
-   * WHICH collection this node lives in — absent for an entity, so every pre-existing response is unchanged.
-   * A chrono entry or memory reached through its `linkEntities` link carries its kind, because a caller that
-   * follows `_id` needs to know where to look it up and `type` cannot say: a chrono's is `event`/`deadline`/…,
-   * a memory's is optional entirely, and an entity's is whatever the space calls it.
-   */
-  kind?: 'chrono' | 'fact' | 'file';
-}
-
-export interface TraverseEdge {
-  _id: string;
-  from: string;
-  to: string;
-  label: string;
-}
-
-export interface TraverseResult {
-  nodes: TraverseNode[];
-  edges: TraverseEdge[];
-  truncated: boolean;
-}
-
 export interface WipeResult {
   facts: number;
   entities: number;
