@@ -91,6 +91,16 @@ export class UnknownWebhookEventError extends Error {
   }
 }
 
+/**
+ * Is `id` an event that is about networks (scope `network` or `both`)? Such an event carries its networks even when they come out empty (a
+ * file conflict whose peer is in no carrying network), and a subscription limited to networks must refuse it then; an id the catalogue does
+ * not hold is about none. The one answer both the first delivery and a retry read, so neither lets a network-limited subscription through.
+ */
+export function isAboutNetworks(id: string): boolean {
+  const scope = BY_ID.get(id)?.scope;
+  return scope === 'network' || scope === 'both';
+}
+
 /** The catalogue's row for `id`. Throws {@link UnknownWebhookEventError} for an id it does not hold; never answers an empty row. */
 export function catalogueRow(id: string): WebhookEventRow {
   const row = BY_ID.get(id);

@@ -14,6 +14,7 @@ import { SAY_ONCE_WINDOW_MS, warnOnce } from '../util/warn-once.js';
 import { backoffDelayMs } from '../util/backoff.js';
 import { encryptSecret, decryptSecret, isEncrypted } from '../util/crypto.js';
 import type { WebhookSubscription, WebhookDelivery, WebhookEventType } from './types.js';
+import { isAboutNetworks } from './event-catalogue.js';
 import { subscriptionAfterRetiredIds } from '../config/migrate-proxies-to-views.js';
 
 const COLLECTION = '_webhooks';
@@ -158,7 +159,8 @@ export function filterTakes(
   if (sub.events.length > 0 && !sub.events.includes(event)) return false;
   if (spaceId !== undefined && sub.spaces.length > 0 && !sub.spaces.includes(spaceId)) return false;
   const networks = sub.networks ?? [];
-  if (networkIds.length > 0 && networks.length > 0 && !networkIds.some(n => networks.includes(n))) return false;
+  // An event about networks that names none (a conflict whose carrying networks came out empty) belongs to no network a subscription lists.
+  if ((networkIds.length > 0 || isAboutNetworks(event)) && networks.length > 0 && !networkIds.some(n => networks.includes(n))) return false;
   return true;
 }
 
