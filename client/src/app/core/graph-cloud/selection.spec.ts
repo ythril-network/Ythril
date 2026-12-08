@@ -93,6 +93,25 @@ describe('Escape from a text field is the field\'s, not the pick\'s', () => {
   });
 });
 
+describe('Escape from an input that takes no text is the pick\'s', () => {
+  const typed = ['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date', 'datetime-local', 'month', 'week', 'time'];
+  const untyped = ['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file', 'image'];
+  it.each(typed)('an input of type %s keeps its Escape', (type) => {
+    const before = picked(TYPED);
+    expect(selectionStep(before, { kind: 'escape', target: { tagName: 'INPUT', type } })).toBe(before);
+  });
+  it.each(untyped)('an input of type %s clears the pick', (type) => {
+    expect(selectionStep(picked(TYPED), { kind: 'escape', target: { tagName: 'INPUT', type } }).picked).toBe(NO_PICK);
+  });
+  it('a real checkbox element clears the pick, a real text input does not', () => {
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    expect(selectionStep(picked(), { kind: 'escape', target: box }).picked).toBe(NO_PICK);
+    const text = document.createElement('input');
+    expect(selectionStep(picked(), { kind: 'escape', target: text }).picked).toBe(PICKED);
+  });
+});
+
 describe('a new load forgets the pick of the old cloud', () => {
   it('clears the pick, whose index read the old cloud, and keeps the search text', () => {
     expect(selectionStep(picked(TYPED), { kind: 'reload' })).toEqual({ picked: NO_PICK, search: TYPED });
