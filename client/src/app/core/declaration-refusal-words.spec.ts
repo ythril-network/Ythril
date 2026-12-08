@@ -71,3 +71,30 @@ describe('a refusal of label declarations is worded from its causes (label_decla
     expect(text).toContain('holds');
   });
 });
+
+describe('final review F3: a reason this client has no words for is still said', () => {
+  it.each([...LOCALES])('%s: a relation or label reason the server adds later is one generic sentence, never an empty box or a raw id', (lang) => {
+    const { translate } = words(lang);
+    const generic = translate('spaces.schema.refusal.generic');
+    expect(generic).not.toMatch(/MISSING/);
+    for (const m of [
+      { kind: 'entity', type: 'Cat', field: 'subTypeOf', reason: 'a-reason-from-later' },
+      { kind: 'edge', type: 'owns', field: 'symmetric', reason: 'a-reason-from-later' },
+    ]) {
+      const text = fieldIssueText(translate, m);
+      expect(text, m.kind).toBe(generic);
+      expect(text, m.kind).not.toContain('a-reason-from-later');
+    }
+  });
+});
+
+describe('final review F1: the RDF-off refusal names only what the RDF-off pane can do', () => {
+  it.each([...LOCALES])('%s: it says to switch RDF names on to change the relations, never to remove one (the pane has no control for that)', (lang) => {
+    const { dict, translate } = words(lang);
+    const text = fieldIssueText(translate, { kind: 'entity', type: 'Cat', field: 'subTypeOf', reason: 'rdf-off' });
+    expect(text).toContain('Cat');
+    const remove = { en: /\bremove\b/i, de: /\bentfern/i, pl: /\busu[ńn]/i }[lang];
+    expect(text, `${lang} tells the user to remove a relation the RDF-off pane cannot reach`).not.toMatch(remove);
+    expect(dict['rdf.refusal.typeRelation.rdf-off']).toMatch({ en: /switch RDF names on/i, de: /RDF-Namen ein/i, pl: /włącz nazwy RDF/i }[lang]);
+  });
+});
