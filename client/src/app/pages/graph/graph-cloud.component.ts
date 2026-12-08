@@ -10,9 +10,10 @@
  * frame or a pointer move writes Angular state but a pick, which writes signals.
  *
  * A pick fades every record outside its neighbourhood (depth 1 to 3 over the edges) and flies the camera to fit it, or under Pull forward lays
- * the neighbourhood out in front of the rest; reduced motion lands both at once. A click on empty space, or on the picked dot, clears the pick.
- * A pick also opens the record panel (Q-1077) beside the stage, its header from the cloud; the panel's close clears the pick the same way, and
- * an entry of its Relations tab (Q-1078) picks that record through the same `select` a click on its dot takes.
+ * the neighbourhood out in front of the rest; reduced motion lands both at once. A pick also opens the record panel (Q-1077) beside the stage,
+ * its header from the cloud. The pick is the state of one pure reducer (`selectionStep`, Q-1079): a click or Enter on a dot, an entry of the
+ * panel's Relations tab (Q-1078) and the focus record are its pick events, and its five clears are a click on empty space, a click on the picked
+ * dot, Escape from anywhere in the tab but a text field, the panel's close and Whole cloud. `dispatch` is the one place its state is written.
  *
  * What it prevents:
  * - A blank canvas. A slow read says it is waiting and why (`GraphLoadWatch`), gives up after `WAIT_GIVE_UP_MS` with Retry, and the wait goes on
@@ -24,13 +25,14 @@
  *   back to the whole cloud after a deselect.
  * - A frozen canvas: a step of the frame loop that throws shows the error state with Retry; a neighbourhood past `PULL_MEMBER_CAP` is not laid
  *   out on the page's thread by Pull forward (it fades and flies, and the bar says so); a record saved through the panel is renamed and retyped
- *   in the cloud; the panel's close puts the focus on the canvas; Whole cloud fits from the default view for the canvas as it is.
+ *   in the cloud; the panel's close and an Escape that clears the pick put the focus on the canvas; Whole cloud fits from the default view for
+ *   the canvas as it is.
  * - A frame drawn after the tab is gone: destroy cancels the pending frame, and a frame that still fires returns before it draws or asks again.
  * - A layout kept for a scope the reader lost: a refused read (403, 404) asks `GraphCloudLayouts.forget`, which aborts this scope's running
  *   layout and then deletes its stored one; sign-out clears them all (`AuthService.logout`).
  */
 import {
-  AfterViewInit, ChangeDetectionStrategy, Component, ElementRef, Input, NgZone, OnDestroy, Renderer2, inject, signal, viewChild,
+  AfterViewInit, ChangeDetectionStrategy, Component, ElementRef, Input, NgZone, OnDestroy, Renderer2, computed, inject, signal, viewChild,
 } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Subscription, TimeoutError, timeout } from 'rxjs';
@@ -41,6 +43,7 @@ import { NO_LAYOUT_STORE, layoutCloud } from '../../core/graph-cloud/layout-cach
 import {
   MAX_DEPTH, MIN_DEPTH, PULL_MEMBER_CAP, narrowedAlpha, neighbourhood, pullForwardLayout, pulledPositions, type CloudAlpha, type Neighbourhood, type PullForward,
 } from '../../core/graph-cloud/neighbourhood';
+import { CLICK_SLOP_PX, NO_PICK, NO_SELECTION, selectionStep, type Selection, type SelectionEvent } from '../../core/graph-cloud/selection';
 import { prefersReducedMotion } from '../../core/prefers-reduced-motion';
 import { WebGl2UnavailableError, createCloudRenderer, type CloudRenderer } from '../../core/graph-cloud/renderer';
 import { GRAPH_CLOUD_LAYOUT_RUNNER, GraphCloudLayouts } from '../../core/graph-cloud-layouts.service';
@@ -56,8 +59,6 @@ import { chooseLabels } from './graph-labels';
 import { GraphRecordPanelComponent, panelRecordOf, type PanelRecord, type SavedRecord } from './graph-record-panel.component';
 import { GRAPH_CLOUD_STYLES } from './graph-cloud.styles';
 
-/** A press that travels less than this many CSS pixels is a click, not a drag (mockup C). */
-export const CLICK_SLOP_PX = 4;
 /** How long a pull forward, or back, takes, ms; reduced motion lands it at once. */
 export const PULL_MS = 650;
 /** Radians of orbit per CSS pixel dragged, the zoom per wheel delta unit, and the keyboard's steps (mockup C). */
@@ -150,6 +151,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   private readonly http = inject(HttpClient);
   private readonly zone = inject(NgZone);
   private readonly dom = inject(Renderer2);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly transloco = inject(TranslocoService);
   private readonly plural = inject(PluralText);
   private readonly layouts = inject(GraphCloudLayouts);
@@ -174,7 +176,10 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   /** Said beside the counts: the focus record is not in the cloud, or its id is held by two member spaces of the view. */
   protected readonly focusNote = signal<'graph.cloud.focusMissing' | 'graph.cloud.focusAmbiguous' | null>(null);
   protected readonly drawn = signal(false);
-  protected readonly selected = signal(-1);
+  /** The pick and the search, as the selection reducer answers them; written only by `dispatch`. */
+  protected readonly selection = signal<Selection>(NO_SELECTION);
+  /** The picked record's index in the cloud, or `NO_PICK`. */
+  protected readonly selected = computed(() => this.selection().picked);
   protected readonly depth = signal(MIN_DEPTH);
   protected readonly pulled = signal(false);
   /** Pull forward is on but the neighbourhood is past `PULL_MEMBER_CAP`: it is faded and flown to instead, and the bar says so. */
@@ -367,32 +372,47 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     this.drawn.set(false);
   }
 
-  /** Back to the whole cloud: the pick cleared (and Pull forward undone with it), the camera flown to frame everything. */
+  /**
+   * The one place the selection is written: the reducer's answer to `event`, and, when the pick moved, the panel's record and the fade, fly
+   * and pull for it. Answers whether anything changed.
+   */
+  private dispatch(event: SelectionEvent): boolean {
+    const before = this.selection(), next = selectionStep(before, event);
+    if (next === before) return false;
+    this.selection.set(next);
+    if (next.picked !== before.picked) {
+      // a record picked answers the note that the focus record could not be
+      if (next.picked !== NO_PICK) this.focusNote.set(null);
+      this.picked.set(this.cloud && next.picked !== NO_PICK ? panelRecordOf(this.cloud, next.picked) : null);
+      this.narrow();
+    }
+    return true;
+  }
+
+  /** Back to the whole cloud: the pick and the search cleared (and Pull forward undone with them), the camera flown to frame everything. */
   protected whole(): void {
-    this.deselect();
+    this.dispatch({ kind: 'whole' });
     // from the default view, as the first fit was made, for the canvas as it is now: not from wherever the reader has turned the camera since
     if (this.base) this.flyToFit(this.base, null, DEFAULT_CAMERA);
   }
 
-  /** The one pick path: a click or Enter on a dot, and an entry of the record panel's Relations tab. */
+  /** A record picked: a click or Enter on a dot, an entry of the record panel's Relations tab, the focus record a table sent. */
   protected select(i: number): void {
-    this.focusNote.set(null);
-    this.selected.set(i);
-    if (this.cloud) this.picked.set(panelRecordOf(this.cloud, i));
-    this.narrow();
-  }
-
-  /** The one way a pick is cleared: a click on empty space or on the picked dot, Escape, and the record panel's close. */
-  protected deselect(): void {
-    if (this.selected() < 0) return;
-    this.selected.set(-1);
-    this.picked.set(null);
-    this.narrow();
+    this.dispatch({ kind: 'pick', index: i });
   }
 
   /** The panel's close removes the button that holds the focus: the focus goes to the canvas, where Escape, the arrows and Enter work, not to the page. */
   protected closePanel(): void {
-    this.deselect();
+    this.dispatch({ kind: 'close' });
+    this.canvas().nativeElement.focus();
+  }
+
+  /** Escape anywhere in the tab but a text field clears the pick; the panel it may have come from is gone, so the focus goes to the canvas. */
+  private onEscape(e: KeyboardEvent): void {
+    // a control inside the tab that took Escape for itself (a dialog's close) has said so; its Escape is not the pick's
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (!this.dispatch({ kind: 'escape', target: e.target instanceof Element ? e.target : null })) return;
+    e.preventDefault();
     this.canvas().nativeElement.focus();
   }
 
@@ -532,13 +552,12 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     this.pulling = null; this.flight = null; this.hover = -1; this.moved = false;
     this.presses.clear(); this.pinch = 0; this.pinched = false;
     this.drawn.set(false);
-    this.selected.set(-1);
-    this.picked.set(null);
+    this.dispatch({ kind: 'reload' });
     this.pullCapped.set(false);
     for (const span of this.labelSpans) this.dom.setStyle(span, 'display', 'none');
   }
 
-  /** The pointer, wheel and keyboard on the canvas, and the stage's size; added outside NgZone. */
+  /** The pointer, wheel and keyboard on the canvas, Escape on the whole tab, and the stage's size; added outside NgZone. */
   private listen(): void {
     const canvas = this.canvas().nativeElement;
     const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, options?: AddEventListenerOptions): void => {
@@ -553,6 +572,10 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     on('pointerleave', () => this.setHover(-1));
     on('wheel', (e) => { e.preventDefault(); this.flight = null; this.moved = true; this.camera = zoom(this.camera, Math.exp(e.deltaY * ZOOM_PER_WHEEL)); this.dirty = true; }, { passive: false });
     on('keydown', (e) => this.onKey(e));
+    // Escape is heard on the whole tab, so it clears the pick with the focus in the record panel as on the canvas
+    const host = this.host.nativeElement, escape = (e: KeyboardEvent): void => this.onEscape(e);
+    host.addEventListener('keydown', escape);
+    this.unlisten.push(() => host.removeEventListener('keydown', escape));
     if (typeof ResizeObserver === 'function') {
       this.resizeWatch = new ResizeObserver(() => this.resize());
       this.resizeWatch.observe(this.stage().nativeElement);
@@ -628,12 +651,12 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     this.lift(e);
     // the lifting of a pinch, and a press of any button but the primary one, is no click: it neither picks nor clears a pick
     if (!p || pinching || e.button !== PRIMARY_BUTTON) return;
+    if (!this.renderer) return;
     const [x, y] = this.local(e);
-    if (Math.hypot(x - p.x, y - p.y) >= CLICK_SLOP_PX || !this.renderer) return;
-    const i = this.renderer.pick(this.camera, x, y);
-    // a click on another dot picks it; on empty space, or on the picked dot again, it clears the pick (owner, 2026-12-04)
-    if (i >= 0 && i !== this.selected()) this.select(i);
-    else this.deselect();
+    const travel = Math.hypot(x - p.x, y - p.y);
+    // the reducer tells a click from a drag and a pick from a clear; a drag does not ask which dot it ended on
+    const hit = travel < CLICK_SLOP_PX ? this.renderer.pick(this.camera, x, y) : NO_PICK;
+    this.dispatch({ kind: 'click', hit, travel });
   }
 
   private onKey(e: KeyboardEvent): void {
@@ -648,7 +671,6 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
       '=': move((c) => zoom(c, KEY_ZOOM)),
       '-': move((c) => zoom(c, 1 / KEY_ZOOM)),
       '0': () => { if (this.base) this.flyToFit(this.base, this.hood?.members ?? null); },
-      Escape: () => this.deselect(),
       Enter: () => { if (this.hover >= 0) this.select(this.hover); },
     };
     const act = keys[e.key];
