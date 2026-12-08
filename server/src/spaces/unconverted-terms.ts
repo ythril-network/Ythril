@@ -22,7 +22,8 @@ import { boundedViolationParams, type ViolationParams } from './schema-violation
 /**
  * Why a record was not converted. `could_not_evaluate` is a split condition the engine could not answer on the record (its own class);
  * `conversion_failed` is a rewrite that failed for a reason no other class names, on as many passes as a run allows one record, its violation
- * naming the error's kind and never its words.
+ * naming the error's kind and never its words. `functional_taken` is kept for items stored by earlier releases: no conversion produces it now (a
+ * write conflict is retried and never listed as it), so the list still reads and filters those items.
  */
 export const UNCONVERTED_REASONS = [
   'not_conforming', 'no_case_matched', 'both_set', 'could_not_evaluate',
