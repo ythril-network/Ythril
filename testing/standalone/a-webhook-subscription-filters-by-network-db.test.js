@@ -295,6 +295,20 @@ describe('a webhook subscription filters by network beside its spaces', { skip }
     assert.deepEqual((await call('GET', `/${c.body.id}`)).body.networks, [NET1.id], 'a refused update changed the stored list');
   });
 
+  it('a subscription an older release stored with a repeated id can be saved by an edit that resends its list: the repeat is dropped, not refused', async () => {
+    await clearSubscriptions();
+    const id = (await store.createWebhook({ url: SINK, secret: 'whsec_q148_stored_dup', spaces: ['notes'], networks: [NET1.id] })).id;
+    // What an older release could store: the list as the caller sent it, a repeat included. The store is told directly, as the row would be.
+    await store.updateWebhook(id, { spaces: ['notes', 'notes'], networks: [NET1.id, NET2.id, NET1.id] });
+    const resend = await call('PATCH', `/${id}`, { spaces: ['notes', 'notes'], networks: [NET1.id, NET2.id, NET1.id], enabled: true });
+    assert.equal(resend.status, 200, `an edit resending the stored list, repeats included, was refused: ${JSON.stringify(resend.body)}`);
+    assert.deepEqual([resend.body.spaces, resend.body.networks], [['notes'], [NET1.id, NET2.id]], 'the repeats were stored again');
+    assert.deepEqual([(await call('GET', `/${id}`)).body.spaces, (await call('GET', `/${id}`)).body.networks], [['notes'], [NET1.id, NET2.id]]);
+    // A repeat of an id the subscription does not hold is still the caller's mistake.
+    const fresh = await call('PATCH', `/${id}`, { spaces: ['general', 'general'] });
+    assert.equal(fresh.status, 400, `a repeat of an id the subscription never held was accepted: ${JSON.stringify(fresh.body)}`);
+  });
+
   it('an unknown id is escaped once and cut once: its omitted count is the real one', async () => {
     await clearSubscriptions();
     const id = `${'x'.repeat(5_000)}\nline two`;
