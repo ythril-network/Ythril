@@ -1,6 +1,6 @@
 /**
- * Preflight must not silently skip a test it says it runs. (Since Q-588 it runs no database test file at all, and says how many
- * it leaves to CI's Full run; this file is about the split between files that need a live server and the rest.)
+ * Preflight must not silently skip a test it says it runs. (Since Q-1094 it runs only the database test files a branch reaches, and
+ * says how many it leaves to CI's Full run; this file is about the split between files that need a live server and the rest.)
  *
  * ## What went wrong
  *

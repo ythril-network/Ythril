@@ -3,7 +3,8 @@
  *
  * ## The question, and why the report is a pure function
  *
- * Owner decision (2026-10-22): local preflight runs no database test file; CI's Full run runs them. Whether that trade is good is a
+ * Owner decision (2026-10-22): local preflight runs no database test file; CI's Full run runs them (since Q-1094 it runs the ones a
+ * branch reaches, within a time budget). Whether that trade is good is a
  * measurement: how often the database step of a Full run fails (what a local run would have caught earlier), and how much CI time
  * the skip saves against what the failures cost. `tradeReport({ runs, cutoverSha, isAncestor })` is that measurement over data
  * already read (the listing is `gh`'s, through `scripts/_shared/ci-run-reader.mjs`), so every row of the counting rules below is a

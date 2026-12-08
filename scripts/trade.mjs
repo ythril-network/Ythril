@@ -1,5 +1,6 @@
 /**
- * What does it cost, and what does it save, that local preflight runs no database test file? (Q-588)
+ * What does it cost, and what does it save, that local preflight leaves the database test files to CI's Full run? (Q-588: none ran
+ * locally; since Q-1094 local preflight runs the ones a branch reaches, within a time budget, and leaves the rest.)
  *
  * `node scripts/trade.mjs [--limit N] [--line <ref>...]` reads the push runs of `full-run.yml` through `gh` and counts them by
  * their DATABASE STEP: the step of `ci.yml` that runs `npm run test:standalone:db`, found by what it runs (the shared reader,
@@ -331,7 +332,7 @@ const ids = (list) => (list.length ? list.join(', ') : 'none');
 export function reportLines(report, { cutoverSha, limit, notes = [] }) {
   const { after, before, named } = report;
   const lines = [
-    'trade: local preflight runs no database test file; CI\'s Full run runs them (Q-588).',
+    'trade: local preflight runs only the database test files a branch reaches (Q-1094; none before, Q-588); CI\'s Full run runs them all.',
     `Scope: push runs of full-run.yml, the latest ${limit} at most. Pull request runs of ci.yml are outside this report: a bundle's database failure at pull-request time shows in its pull request.`,
     'Saved is CI time (the database step of each Full run), a proxy: the local skip happens per preflight and its local time is not measured.',
     cutoverSha ? `Cut-over: ${cutoverSha.slice(0, 8)}, the first commit on origin/main that holds scripts/trade.mjs.` : 'Cut-over: unknown (scripts/trade.mjs is not on origin/main yet), so every run is reported as before.',
