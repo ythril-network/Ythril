@@ -180,7 +180,7 @@ function checkFixture(files) {
   const options = { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, lib: ['lib.es2022.d.ts'], strict: true, noEmit: true, types: [] };
   const host = ts.createCompilerHost(options);
   const read = host.getSourceFile.bind(host);
-  host.getSourceFile = (name, lang) => (files[name] !== undefined ? ts.createSourceFile(name, files[name], lang, true) : read(name, lang));
+  host.getSourceFile = (name, lang) => (files[name] !== undefined ? parseSource(name, files[name]) : read(name, lang));
   host.fileExists = (name) => files[name] !== undefined || ts.sys.fileExists(name);
   host.readFile = (name) => files[name] ?? ts.sys.readFile(name);
   const program = ts.createProgram({ rootNames: Object.keys(files), options, host });
