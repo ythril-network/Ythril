@@ -74,8 +74,9 @@ export function everythingReason(file) {
 }
 
 /**
- * The selection for `changed` over `sources`: `{ everything, why, files, near }`. `files` are the standalone test files reached (every one when
- * `everything`), sorted; `near(steps)` the ones that import a changed file within `steps` imports (a changed test file is 0 steps from itself).
+ * The selection for `changed` over `sources`: `{ everything, why, files, near, nearest }`. `files` are the standalone test files reached (every one when
+ * `everything`), sorted; `near(steps)` the ones that import a changed file within `steps` imports (a changed test file is 0 steps from itself);
+ * `nearest(steps)` the same files nearest first (0 steps, then 1, then 2), which is the order a budget narrows by.
  * Never an empty set where the answer is unknown: an unplaced file answers everything, with that file in `why`.
  *
  * @param {{ changed: string[], sources: { file: string, code: string }[], deleted?: string[] }} input
@@ -92,8 +93,14 @@ export function selectReached({ changed, sources, deleted = [] }) {
     }
     return [...seen].filter(isStandaloneTest).sort();
   };
-  const all = (why) => ({ everything: true, why, files: tests, near });
-  if (changed.length === 0) return { everything: false, why: 'no file changed', files: [], near };
+  // `near`'s files in order of distance: the changed tests themselves, then one import away, then two (what a budget narrows by).
+  const nearest = (steps) => {
+    const out = [];
+    for (let i = 0; i <= steps; i++) for (const f of near(i)) if (!out.includes(f)) out.push(f);
+    return out;
+  };
+  const all = (why) => ({ everything: true, why, files: tests, near, nearest });
+  if (changed.length === 0) return { everything: false, why: 'no file changed', files: [], near, nearest };
 
   const gone = new Set(deleted);
   const entries = [];
@@ -115,7 +122,7 @@ export function selectReached({ changed, sources, deleted = [] }) {
   const files = [...reachingTo(edges, entries)].filter(isStandaloneTest).sort();
   const why = `${changed.length} changed file(s) reach ${files.length} standalone test file(s) through their imports`
     + (placedBy.length ? `; ${placedBy.length} reach none (docs, client or deleted tests)` : '');
-  return { everything: false, why, files, near };
+  return { everything: false, why, files, near, nearest };
 }
 
 const git = (root, args) => execFileSync('git', args, { cwd: root, maxBuffer: 64 * 1024 * 1024 }).toString('utf8');
@@ -181,7 +188,8 @@ export const NEAR_STEPS = 2;
 
 /**
  * The database files to run of `reached`, by their recorded seconds (`times`, repository path to seconds; a file it does not name weighs the
- * median of the ones it does, or 60 s with none): all of them within `budget`, else the `near` ones, with the rest `left` to the Full run.
+ * median of the ones it does, or 60 s with none): all of them within `budget`, else the `near` ones, nearest first, for as long as their own seconds
+ * fit the same `budget`, with the rest `left` to the Full run. `near` is `selectReached(...).nearest(NEAR_STEPS)`: nearest first, which is the order kept.
  *
  * @param {string[]} reached database test paths
  * @param {{ times?: Record<string, number> | null, near: string[], budget?: number }} opts
@@ -193,8 +201,18 @@ export function boundDatabaseFiles(reached, { times, near, budget = DB_BUDGET_SE
   const weight = (f) => (typeof times?.[f] === 'number' ? times[f] : fallback);
   const seconds = Math.round(reached.reduce((s, f) => s + weight(f), 0));
   if (seconds <= budget) return { run: reached, left: [], seconds, why: `${reached.length} reached database file(s), ${seconds} s recorded, within the ${budget / 60}-minute budget` };
-  const close = new Set(near);
-  const run = reached.filter(f => close.has(f));
-  const left = reached.filter(f => !close.has(f));
-  return { run, left, seconds, why: `${reached.length} reached database file(s) record ${seconds} s, over the ${budget / 60}-minute budget: the ${run.length} within ${NEAR_STEPS} imports of a changed file run, ${left.length} are left to the Full run` };
+  // Over the budget: the near files, nearest first, are summed against the same budget with the same weights, and the first one that does not
+  // fit ends the run (a nearer file is never passed over for a farther one), so no path runs past the budget however many files are near.
+  const reachedSet = new Set(reached);
+  const run = [];
+  let runSeconds = 0;
+  for (const f of near) {
+    if (!reachedSet.has(f) || run.includes(f)) continue;
+    if (runSeconds + weight(f) > budget) break;
+    run.push(f);
+    runSeconds += weight(f);
+  }
+  const kept = new Set(run);
+  const left = reached.filter(f => !kept.has(f));
+  return { run, left, seconds, why: `${reached.length} reached database file(s) record ${seconds} s, over the ${budget / 60}-minute budget: the ${run.length} nearest a changed file (within ${NEAR_STEPS} imports, ${Math.round(runSeconds)} s recorded) run, ${left.length} are left to the Full run` };
 }

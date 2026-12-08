@@ -622,29 +622,46 @@ stage('test:standalone (reached database files)', async () => {
   const dbFiles = runs.flatMap(r => r.files);
   const recorded = readSnapshot(RESULTS_DIR, FILE_TIMES_ALL_FILE, { validate: (s) => s && typeof s.files === 'object' });
   const seconds = recorded.snapshot ? Object.fromEntries(Object.entries(recorded.snapshot.files).map(([f, ms]) => [f, ms / 1000])) : null;
-  const bound = boundDatabaseFiles(onlyReached(runs, reach).flatMap(r => r.files), { times: seconds, near: reach.near(NEAR_STEPS) });
+  const bound = boundDatabaseFiles(onlyReached(runs, reach).flatMap(r => r.files), { times: seconds, near: reach.nearest(NEAR_STEPS) });
   console.log(`preflight: ran ${bound.run.length} of ${dbFiles.length} database files: ${reach.why}; ${bound.why}${seconds ? '' : ` (no recorded times: ${recorded.why})`}`);
   if (bound.left.length > 0) console.log(`  left to the Full run (${bound.left.length}): ${bound.left.slice(0, 20).map(f => f.split('/').pop()).join(', ')}${bound.left.length > 20 ? ', ...' : ''}`);
   if (bound.run.length === 0) return;
 
+  // What `own-up` printed (`<name> <port>`) while a database this stage started is up, else null: the one thing the removal and the interrupt handler read.
+  // The container runner path (YTHRIL_TEST_MONGO_HOST set) never reaches `own-up`, so there is nothing of ours to remove there.
+  let up = null;
+  const removeStarted = () => {
+    if (up === null) return;
+    const name = up.split(' ')[0];
+    up = null;
+    try { execFileSync('node', ['testing/_init/db-shard-stack.mjs', 'own-down', name], { stdio: 'inherit', env: testChildEnv() }); } catch {
+      console.log(`  the database ${name} could not be removed: node testing/_init/db-shard-stack.mjs own-down ${name}`);
+    }
+  };
+  const onSignal = () => { removeStarted(); process.exit(1); };
   let database;
   if (process.env.YTHRIL_TEST_MONGO_HOST) {
-    database = { env: { YTHRIL_TEST_MONGO_HOST: process.env.YTHRIL_TEST_MONGO_HOST, YTHRIL_TEST_MONGO_PORT: process.env.YTHRIL_TEST_MONGO_PORT ?? '' }, name: null };
+    database = { env: { YTHRIL_TEST_MONGO_HOST: process.env.YTHRIL_TEST_MONGO_HOST, YTHRIL_TEST_MONGO_PORT: process.env.YTHRIL_TEST_MONGO_PORT ?? '' } };
     console.log(`  against the database the runner started for this run (${database.env.YTHRIL_TEST_MONGO_HOST}:${database.env.YTHRIL_TEST_MONGO_PORT})`);
   } else {
     try {
-      const last = execFileSync('node', ['testing/_init/db-shard-stack.mjs', 'own-up', 'preflight'], { encoding: 'utf8', env: testChildEnv(), stdio: ['ignore', 'pipe', 'inherit'] }).trim().split('\n').pop();
-      const [name, port] = last.split(' ');
-      database = { env: { YTHRIL_TEST_MONGO_HOST: '127.0.0.1', YTHRIL_TEST_MONGO_PORT: port }, name };
-      console.log(`  against a database started for this run (${name}, port ${port}), removed after`);
+      up = execFileSync('node', ['testing/_init/db-shard-stack.mjs', 'own-up', 'preflight'], { encoding: 'utf8', env: testChildEnv(), stdio: ['ignore', 'pipe', 'inherit'] }).trim().split('\n').pop();
     } catch (err) {
       failures.push({ name: DATABASE_STAGE, why: `${bound.run.length} reached database file(s) need a database: the runner gave none (YTHRIL_TEST_MONGO_HOST) and none could be started (${String(err?.message ?? err).split('\n')[0]})` });
       return;
     }
   }
-  const units = onlyReached(runs, { everything: false, files: bound.run })
-    .map((r, i) => ({ files: r.files, args: r.args, flags: timingReporterFlags({ suite: 'preflight', batch: `db-${i + 1}`, dir: RESULTS_DIR, scope: STATIC ? 'static' : 'subset' }) }));
+  // The guard opens on the statement after the start: nothing that can throw sits between them, so every way out (a throw, an interrupt) removes the database.
   try {
+    process.once('SIGINT', onSignal);
+    process.once('SIGTERM', onSignal);
+    if (up !== null) {
+      const [name, port] = up.split(' ');
+      database = { env: { YTHRIL_TEST_MONGO_HOST: '127.0.0.1', YTHRIL_TEST_MONGO_PORT: port } };
+      console.log(`  against a database started for this run (${name}, port ${port}), removed after`);
+    }
+    const units = onlyReached(runs, { everything: false, files: bound.run })
+      .map((r, i) => ({ files: r.files, args: r.args, flags: timingReporterFlags({ suite: 'preflight', batch: `db-${i + 1}`, dir: RESULTS_DIR, scope: STATIC ? 'static' : 'subset' }) }));
     const { failed } = await runTestUnits(units.map(u => u.files), {
       width: 1,
       args: (files, i) => [...units[i].args, ...units[i].flags.args],
@@ -655,11 +672,10 @@ stage('test:standalone (reached database files)', async () => {
     });
     if (failed > 0) failures.push({ name: DATABASE_STAGE, why: 'a database file this branch reaches fails: the Full run would have found it an hour later' });
   } finally {
-    if (database.name) {
-      try { execFileSync('node', ['testing/_init/db-shard-stack.mjs', 'own-down', database.name], { stdio: 'inherit', env: testChildEnv() }); } catch {
-        console.log(`  the database ${database.name} could not be removed: node testing/_init/db-shard-stack.mjs own-down ${database.name}`);
-      }
-    }
+    removeStarted();
+    // Off again once the database is gone: a later stage's interrupt must not try to remove one that no longer exists.
+    process.removeListener('SIGINT', onSignal);
+    process.removeListener('SIGTERM', onSignal);
   }
 });
 

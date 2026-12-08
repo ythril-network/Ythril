@@ -98,10 +98,10 @@ const fact = (space, i) => ({ _id: `${space}-f${i}`, spaceId: space, fact: `fact
  * @param {string} prefix
  */
 export function scannerIsolationCases(prefix) {
-  const only = SCANNERS.find(s => s.prefix === prefix);
-  if (!only) throw new Error(`no scanner has the prefix ${JSON.stringify(prefix)}; the prefixes are ${SCANNER_PREFIXES.join(', ')}`);
-  const ALL = [FAIL(only), HANG(only), SEEDTO(only), SEEDFAIL(only), OK];
-  const suite = { title: `a failing or hung space does not stop the ${only.name}`, skip, scanner: only.name, cases: [] };
+  const scanner = SCANNERS.find(s => s.prefix === prefix);
+  if (!scanner) throw new Error(`no scanner has the prefix ${JSON.stringify(prefix)}; the prefixes are ${SCANNER_PREFIXES.join(', ')}`);
+  const ALL = [FAIL(scanner), HANG(scanner), SEEDTO(scanner), SEEDFAIL(scanner), OK];
+  const suite = { title: `a failing or hung space does not stop the ${scanner.name}`, skip, scanner: scanner.name, cases: [] };
   const it = (title, options, fn) => suite.cases.push({ title, options, fn });
   let door; let proto; let realFindOne; let StoreTimeout;
   /** The `findOne` calls the patch saw, per collection, and the collections it is armed to answer with a timeout. */
@@ -110,7 +110,7 @@ export function scannerIsolationCases(prefix) {
 
   suite.before = async () => {
     // Each name a literal, so the harness-name sweep (a-db-harness-name-is-unique) sees both claims; a third scanner adds its own here.
-    door = await openPushDoor({ suite: only.prefix === 'dupe' ? 'scanisol-dupe' : 'scanisol-contra', spaces: ALL.map(id => ({ id, label: id, folders: [] })) });
+    door = await openPushDoor({ suite: scanner.prefix === 'dupe' ? 'scanisol-dupe' : 'scanisol-contra', spaces: ALL.map(id => ({ id, label: id, folders: [] })) });
     const available = await door.mongo.checkVectorSearchAvailability();
     assert.equal(available.available, true, 'the harness Mongo has no $vectorSearch: the scanners return before reading anything, so every case below would pass for no reason');
     ({ StoreTimeout } = await import('../../server/dist/db/write-timeout.js'));
@@ -142,107 +142,102 @@ export function scannerIsolationCases(prefix) {
     await door.coll(OK, 'facts').insertMany([1, 2, 3].map(i => fact(OK, i)));
   };
 
-  const cursorOf = async (scanner, space) => (await door.mongo.col('ythril_dupe_scan_state').findOne({ _id: scanner.cursorId(space) }))?.cursorSeq ?? null;
+  const cursorOf = async (of, space) => (await door.mongo.col('ythril_dupe_scan_state').findOne({ _id: of.cursorId(space) }))?.cursorSeq ?? null;
   const said = (lines, step, space) => lines.filter(l => l.includes(`${step} failed for space '${space}'`));
 
-  const scanner = only;
   let run;
   suite.beforeScanner = async () => { run = await scanner.load(); };
-  {
-    {
 
-      it('a space whose read FAILS is reported once in the shared words, and the space behind it is scanned', { timeout: 60_000 }, async () => {
-        const space = FAIL(scanner);
-        const db = door.mongo.getDb();
-        await db.collection(`${space}_facts_src`).insertOne({ _id: 'bad', spaceId: space, seq: 1, pos: 1, posAtSeq: 1, f: 'not a number' });
-        let first; let second;
-        try {
-          // The stage sits on the SOURCE and the scanner's batch filter on the view: the read throws when the bad document reaches it.
-          await withCollectionAsView(db, `${space}_facts`, `${space}_facts_src`, async () => {
-            first = await logLinesDuring(() => run());
-            second = await logLinesDuring(() => run());
-          }, { pipeline: [{ $addFields: { _x: { $toInt: '$f' } } }] });
-        } finally {
-          await db.collection(`${space}_facts_src`).drop().catch(() => {});
-        }
-        assert.equal(await cursorOf(scanner, OK), 3, 'the space behind the failing one sits after it in the config and was not scanned');
-        assert.ok(scanner.summary(first.lines), `the pass still reports what it scanned: ${first.lines.join(' | ')}`);
-        const said1 = said(first.lines, scanner.step, space);
-        assert.equal(said1.length, 1, `one line, in the reporter's words: ${first.lines.join(' | ')}`);
-        assert.match(said1[0], /— retried next cycle$/, 'and when it is tried again');
-        assert.equal(said(second.lines, scanner.step, space).length, 0, 'a failure that repeats is a rate, not a line, inside the reporter\'s window');
-      });
-
-      it('a space whose read HANGS ends at the housekeeping bound, is reported once, and the space behind it is scanned', { timeout: 60_000 }, async () => {
-        const space = HANG(scanner);
-        const db = door.mongo.getDb();
-        // The scanner's own batch read, built by the function the scanners' reader builds it with (`positionKeysetFilters`,
-        // `util/position-keyset.ts`, reached through `readAfterPosition` by `brain/dupe-scanner.ts` and `brain/contradiction-scanner.ts`), from the cursor a fresh
-        // space starts at and below the settled cap: not a copy of what the seeds happen to match.
-        const { positionKeysetFilters } = await import('../../server/dist/util/position-keyset.js');
-        const { settledPositionCap } = await import('../../server/dist/util/position-clock.js');
-        const { recordPositions } = await import('../../server/dist/sync/record-position-stream.js');
-        const readerFilter = positionKeysetFilters({ pos: 0 }, await settledPositionCap(recordPositions, space)).range;
-        // Documents that filter lets through, so each one pays the sleep (the fixture's own default seeds carry no `spaceId`).
-        const seed = Array.from({ length: Math.ceil(STALL_MS / STALL_STEP_MS) }, (_, i) => fact(space, i + 1));
-        const lookMs = await hungReadLookMs({ boundMs: BOUND_MS, stallMs: STALL_MS });
-        let outcome; let lines;
-        // The one case that needs the short bound: it asserts the pass ends at it.
-        await withWriteBound({ housekeepingOpMs: BOUND_MS }, () => withStalledReads(db, `${space}_facts`, `${space}_facts_src`, { ms: STALL_MS, readerFilter, seed }, async () => {
-          ({ lines, result: outcome } = await logLinesDuring(() => settleWithin(run(), lookMs)));
-          if (!outcome.settled) await outcome.rest;   // the stall's own end is waited for before the view is put back
-        }));
-        assert.ok(outcome.settled, `the pass was still waiting after ${outcome.elapsedMs} ms on a read that stalls for ${STALL_MS} ms: nothing ended it at the ${BOUND_MS} ms bound`);
-        assert.equal(outcome.ok, true, `the pass returns for a hung space: ${outcome.error}`);
-        assert.equal(await cursorOf(scanner, OK), 3, 'the space behind the hung one was not scanned');
-        const said1 = said(lines, scanner.step, space);
-        assert.equal(said1.length, 1, `reported once: ${lines.join(' | ')}`);
-        assert.match(said1[0], new RegExp(`time bound of ${BOUND_MS} ms`), 'in the words of the bound it ran into');
-      });
-
-      it('a timeout inside a seed ends the SPACE after ONE read; a seed with no stored vector is merely skipped', { timeout: 60_000 }, async () => {
-        const space = SEEDTO(scanner);
-        await door.coll(space, 'facts').deleteMany({});
-        await door.coll(space, 'facts').insertMany(Array.from({ length: SEEDS }, (_, i) => fact(space, i + 1)));
-        armed.set(`${space}_facts`, () => new StoreTimeout(`the read of ${space}_facts`));
-        let lines;
-        try {
-          ({ lines } = await logLinesDuring(() => run()));
-        } finally {
-          armed.clear();
-          // Left behind, the seeds would be scanned (and counted) by the next scanner's pass.
-          await door.coll(space, 'facts').deleteMany({});
-        }
-
-        assert.equal(findOneSeen.get(`${space}_facts`), 1,
-          `the space's seeds were asked ${findOneSeen.get(`${space}_facts`)} times: a timeout was read as one record's trouble and the scan paid for each of its ${SEEDS} records`);
-        const said1 = said(lines, scanner.step, space);
-        assert.equal(said1.length, 1, `the space is reported once: ${lines.join(' | ')}`);
-        assert.equal(await cursorOf(scanner, space), null, 'the cursor moved past a seed that was never answered');
-        assert.equal(await cursorOf(scanner, OK), 3, 'the space behind it was scanned');
-        assert.equal(said(lines, scanner.step, OK).length, 0, 'a record with no stored vector is skipped, not a failure of its space');
-      });
-
-      it('an ordinary failure of a seed is said ONCE under its type, the other seeds are still asked, and the cursor moves past them', { timeout: 60_000 }, async () => {
-        const space = SEEDFAIL(scanner);
-        await door.coll(space, 'facts').deleteMany({});
-        await door.coll(space, 'facts').insertMany(Array.from({ length: SEEDS }, (_, i) => fact(space, i + 1)));
-        armed.set(`${space}_facts`, () => new Error('this seed cannot be read'));
-        let lines;
-        try {
-          ({ lines } = await logLinesDuring(() => run()));
-        } finally {
-          armed.clear();
-          await door.coll(space, 'facts').deleteMany({});
-        }
-        const said1 = lines.filter(l => l.includes(`${scanner.step} failed for space '${space}' (fact)`));
-        assert.equal(said1.length, 1, `one line naming the unit, not one per seed and not silence: ${lines.join(' | ')}`);
-        assert.match(said1[0], /— retried next cycle$/);
-        assert.equal(findOneSeen.get(`${space}_facts`), SEEDS, 'a seed that failed ended the scan of the seeds behind it');
-        assert.equal(await cursorOf(scanner, space), SEEDS, 'a seed that fails every time would hold the cursor: it moves past it, as it always did');
-        assert.equal(await cursorOf(scanner, OK), 3, 'the space behind it was scanned');
-      });
+  it('a space whose read FAILS is reported once in the shared words, and the space behind it is scanned', { timeout: 60_000 }, async () => {
+    const space = FAIL(scanner);
+    const db = door.mongo.getDb();
+    await db.collection(`${space}_facts_src`).insertOne({ _id: 'bad', spaceId: space, seq: 1, pos: 1, posAtSeq: 1, f: 'not a number' });
+    let first; let second;
+    try {
+      // The stage sits on the SOURCE and the scanner's batch filter on the view: the read throws when the bad document reaches it.
+      await withCollectionAsView(db, `${space}_facts`, `${space}_facts_src`, async () => {
+        first = await logLinesDuring(() => run());
+        second = await logLinesDuring(() => run());
+      }, { pipeline: [{ $addFields: { _x: { $toInt: '$f' } } }] });
+    } finally {
+      await db.collection(`${space}_facts_src`).drop().catch(() => {});
     }
-  }
+    assert.equal(await cursorOf(scanner, OK), 3, 'the space behind the failing one sits after it in the config and was not scanned');
+    assert.ok(scanner.summary(first.lines), `the pass still reports what it scanned: ${first.lines.join(' | ')}`);
+    const said1 = said(first.lines, scanner.step, space);
+    assert.equal(said1.length, 1, `one line, in the reporter's words: ${first.lines.join(' | ')}`);
+    assert.match(said1[0], /— retried next cycle$/, 'and when it is tried again');
+    assert.equal(said(second.lines, scanner.step, space).length, 0, 'a failure that repeats is a rate, not a line, inside the reporter\'s window');
+  });
+
+  it('a space whose read HANGS ends at the housekeeping bound, is reported once, and the space behind it is scanned', { timeout: 60_000 }, async () => {
+    const space = HANG(scanner);
+    const db = door.mongo.getDb();
+    // The scanner's own batch read, built by the function the scanners' reader builds it with (`positionKeysetFilters`,
+    // `util/position-keyset.ts`, reached through `readAfterPosition` by `brain/dupe-scanner.ts` and `brain/contradiction-scanner.ts`), from the cursor a fresh
+    // space starts at and below the settled cap: not a copy of what the seeds happen to match.
+    const { positionKeysetFilters } = await import('../../server/dist/util/position-keyset.js');
+    const { settledPositionCap } = await import('../../server/dist/util/position-clock.js');
+    const { recordPositions } = await import('../../server/dist/sync/record-position-stream.js');
+    const readerFilter = positionKeysetFilters({ pos: 0 }, await settledPositionCap(recordPositions, space)).range;
+    // Documents that filter lets through, so each one pays the sleep (the fixture's own default seeds carry no `spaceId`).
+    const seed = Array.from({ length: Math.ceil(STALL_MS / STALL_STEP_MS) }, (_, i) => fact(space, i + 1));
+    const lookMs = await hungReadLookMs({ boundMs: BOUND_MS, stallMs: STALL_MS });
+    let outcome; let lines;
+    // The one case that needs the short bound: it asserts the pass ends at it.
+    await withWriteBound({ housekeepingOpMs: BOUND_MS }, () => withStalledReads(db, `${space}_facts`, `${space}_facts_src`, { ms: STALL_MS, readerFilter, seed }, async () => {
+      ({ lines, result: outcome } = await logLinesDuring(() => settleWithin(run(), lookMs)));
+      if (!outcome.settled) await outcome.rest;   // the stall's own end is waited for before the view is put back
+    }));
+    assert.ok(outcome.settled, `the pass was still waiting after ${outcome.elapsedMs} ms on a read that stalls for ${STALL_MS} ms: nothing ended it at the ${BOUND_MS} ms bound`);
+    assert.equal(outcome.ok, true, `the pass returns for a hung space: ${outcome.error}`);
+    assert.equal(await cursorOf(scanner, OK), 3, 'the space behind the hung one was not scanned');
+    const said1 = said(lines, scanner.step, space);
+    assert.equal(said1.length, 1, `reported once: ${lines.join(' | ')}`);
+    assert.match(said1[0], new RegExp(`time bound of ${BOUND_MS} ms`), 'in the words of the bound it ran into');
+  });
+
+  it('a timeout inside a seed ends the SPACE after ONE read; a seed with no stored vector is merely skipped', { timeout: 60_000 }, async () => {
+    const space = SEEDTO(scanner);
+    await door.coll(space, 'facts').deleteMany({});
+    await door.coll(space, 'facts').insertMany(Array.from({ length: SEEDS }, (_, i) => fact(space, i + 1)));
+    armed.set(`${space}_facts`, () => new StoreTimeout(`the read of ${space}_facts`));
+    let lines;
+    try {
+      ({ lines } = await logLinesDuring(() => run()));
+    } finally {
+      armed.clear();
+      // Left behind, the seeds would be scanned (and counted) by the next scanner's pass.
+      await door.coll(space, 'facts').deleteMany({});
+    }
+
+    assert.equal(findOneSeen.get(`${space}_facts`), 1,
+      `the space's seeds were asked ${findOneSeen.get(`${space}_facts`)} times: a timeout was read as one record's trouble and the scan paid for each of its ${SEEDS} records`);
+    const said1 = said(lines, scanner.step, space);
+    assert.equal(said1.length, 1, `the space is reported once: ${lines.join(' | ')}`);
+    assert.equal(await cursorOf(scanner, space), null, 'the cursor moved past a seed that was never answered');
+    assert.equal(await cursorOf(scanner, OK), 3, 'the space behind it was scanned');
+    assert.equal(said(lines, scanner.step, OK).length, 0, 'a record with no stored vector is skipped, not a failure of its space');
+  });
+
+  it('an ordinary failure of a seed is said ONCE under its type, the other seeds are still asked, and the cursor moves past them', { timeout: 60_000 }, async () => {
+    const space = SEEDFAIL(scanner);
+    await door.coll(space, 'facts').deleteMany({});
+    await door.coll(space, 'facts').insertMany(Array.from({ length: SEEDS }, (_, i) => fact(space, i + 1)));
+    armed.set(`${space}_facts`, () => new Error('this seed cannot be read'));
+    let lines;
+    try {
+      ({ lines } = await logLinesDuring(() => run()));
+    } finally {
+      armed.clear();
+      await door.coll(space, 'facts').deleteMany({});
+    }
+    const said1 = lines.filter(l => l.includes(`${scanner.step} failed for space '${space}' (fact)`));
+    assert.equal(said1.length, 1, `one line naming the unit, not one per seed and not silence: ${lines.join(' | ')}`);
+    assert.match(said1[0], /— retried next cycle$/);
+    assert.equal(findOneSeen.get(`${space}_facts`), SEEDS, 'a seed that failed ended the scan of the seeds behind it');
+    assert.equal(await cursorOf(scanner, space), SEEDS, 'a seed that fails every time would hold the cursor: it moves past it, as it always did');
+    assert.equal(await cursorOf(scanner, OK), 3, 'the space behind it was scanned');
+  });
   return suite;
 }
