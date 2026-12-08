@@ -42,7 +42,7 @@ export const GRAPH_CLOUD_STYLES = `
   .cloud-tools-toggle { display: none; }
 
   .cloud-main { display: flex; flex: 1; min-height: 0; gap: 10px; }
-  .cloud-panel { flex: 0 0 340px; max-width: 40%; }
+  .cloud-panel { flex: 0 0 380px; max-width: 40%; }
   @media (max-width: 700px) {
     :host { display: flex; height: auto; min-height: 0; }
     .cloud-tools-toggle { display: inline-flex; align-items: center; gap: 4px; }
@@ -51,9 +51,14 @@ export const GRAPH_CLOUD_STYLES = `
     .cloud-main { flex: none; position: relative; }
     /* the stage is the screen's height under the bar, so the cloud is usable at once */
     .cloud-stage { flex: none; width: 100%; height: max(320px, calc(100dvh - 8rem)); }
-    /* the record a pick opens is a bottom sheet over the lower part of the stage, its top 42 % still the cloud; its grip raises it to full height */
-    .cloud-panel { position: absolute; left: 0; right: 0; bottom: 0; top: 42%; z-index: 6; max-width: none; border-radius: 14px 14px 0 0; box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.45); }
-    .cloud-panel.sheet-full { top: 6%; }
+    /*
+     * the record a pick opens is a bottom sheet (mockup C): while it is open the stage is the 42 % row and the sheet the row below it, under the
+     * same height the stage had alone, so the cloud is framed for the part that shows; its grip raises the sheet over the stage to full height
+     */
+    .cloud-main.record-open { flex-direction: column; height: max(320px, calc(100dvh - 8rem)); }
+    .cloud-stage.record-open { flex: 0 0 42%; height: auto; }
+    .cloud-panel { position: relative; flex: 1 1 0; max-width: none; margin-top: -10px; z-index: 6; border-radius: 14px 14px 0 0; box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.45); }
+    .cloud-panel.sheet-full { position: absolute; left: 0; right: 0; bottom: 0; top: 6%; margin-top: 0; }
   }
 
   .cloud-stage {
@@ -89,12 +94,14 @@ export const GRAPH_CLOUD_STYLES = `
 
   .loading-overlay {
     position: absolute;
+    z-index: 1;
     inset: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 14px;
+    outline: none;
   }
   .loading-spinner {
     width: 36px;
@@ -113,6 +120,7 @@ export const GRAPH_CLOUD_STYLES = `
 
   .cloud-state {
     position: absolute;
+    z-index: 1;
     inset: 0;
     display: flex;
     flex-direction: column;

@@ -38,6 +38,7 @@ import { PULL_MEMBER_CAP } from '../../core/graph-cloud/neighbourhood';
 import { CLICK_SLOP_PX, NO_PICK, type Selection } from '../../core/graph-cloud/selection';
 import { declared, declaredText } from './declared-style.fixture';
 import { GraphRecordPanelComponent } from './graph-record-panel.component';
+import { GRAPH_CLOUD_STYLES } from './graph-cloud.styles';
 
 /** The refusals and faults the cloud read can answer with, and the keys pressed to move the camera away from its first fit. */
 const NOT_FOUND = 404, SERVER_FAULT = 500, KEY_TURNS = 5;
@@ -529,11 +530,13 @@ describe('the five deselect ways go through one selection reducer (C2, Q-1079)',
 
   it('after the tab is destroyed an Escape on the page body changes nothing and the listener is gone', async () => {
     const page = await pickedPage();
-    const remove = vi.spyOn(document, 'removeEventListener');
+    // the tab's own handler is watched: a listener left on the document would still call it, whatever other keydown listener was removed
+    const handler = vi.spyOn(page.c as unknown as { onEscape: (e: KeyboardEvent) => void }, 'onEscape');
     page.fixture.destroy();
-    expect(remove.mock.calls.some(([type]) => type === 'keydown')).toBe(true);
-    remove.mockRestore();
-    expect(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))).not.toThrow();
+    const after = selection(page);
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(handler, 'the document listener is gone: the Escape never reaches the destroyed tab').not.toHaveBeenCalled();
+    expect(selection(page), 'and the destroyed tab\'s state is not written').toBe(after);
   });
 
   describe('a pointer that went far and came back is a drag, not a click', () => {
@@ -1122,14 +1125,29 @@ describe('on a phone the record panel is a bottom sheet, and the bar folds into 
     return page;
   }
 
-  it('below 700 px the panel is a sheet over the lower part of the stage, and at full height leaves only the stage\'s top', async () => {
-    await loaded();
+  it('below 700 px a picked record makes the stage a 42 % row and the sheet the row below it; only the full-height state overlays the stage (mockup C)', async () => {
+    const page = await pickedPage();
+    // while a record is open the stage and the main box carry the state the rules below read
+    expect(el(page).querySelector('.cloud-stage')?.classList.contains('record-open')).toBe(true);
+    expect(el(page).querySelector('.cloud-main')?.classList.contains('record-open')).toBe(true);
+    const main = declaredText('.cloud-main.record-open', PHONE);
+    expect(main).toMatch(/flex-direction:\s*column/);
+    expect(main, 'the rows share the height the stage had alone').toContain('100dvh');
+    const stage = declaredText('.cloud-stage.record-open', PHONE);
+    expect(stage).toMatch(/flex:\s*0 0 42%/);
+    expect(stage).toMatch(/height:\s*auto/);
     const sheet = declaredText('.cloud-panel', PHONE);
-    expect(sheet).toMatch(/position:\s*absolute/);
-    expect(sheet).toMatch(/bottom:\s*0/);
-    expect(sheet).toMatch(/top:\s*42%/);
-    expect(declaredText('.cloud-panel.sheet-full', PHONE)).toMatch(/top:\s*6%/);
+    expect(sheet, 'the sheet is the row below the stage, not laid over it').toMatch(/position:\s*relative/);
+    expect(sheet).toMatch(/flex:\s*1 1 0/);
+    const full = declaredText('.cloud-panel.sheet-full', PHONE);
+    expect(full).toMatch(/position:\s*absolute/);
+    expect(full).toMatch(/top:\s*6%/);
+    expect(full).toMatch(/bottom:\s*0/);
     expect(declaredText('.cloud-main', PHONE)).toMatch(/position:\s*relative/);
+    el(page).remove();
+    // with no record the stage keeps the whole height
+    const none = await loaded();
+    expect(el(none).querySelector('.cloud-stage')?.classList.contains('record-open')).toBe(false);
     const styles = Array.from(document.querySelectorAll('style')).map((s) => s.textContent ?? '').filter((t) => t.includes('.cloud-stage'));
     expect(styles.some((t) => t.includes('max-width: 720px')), 'the old 720 px breakpoint is gone').toBe(false);
   });
@@ -1217,8 +1235,12 @@ describe('on a phone the record panel is a bottom sheet, and the bar folds into 
       const [x, y] = screenOf(0);
       touch(page, 'pointerdown', FINGER_A, x, y);
       touch(page, 'pointermove', FINGER_A, x + DRAG_PX, y);
-      touch(page, 'pointerup', FINGER_A, x + DRAG_PX, y);
       expect(camera(page).theta).not.toBeCloseTo(startCamera().theta, 3);
+      // the finger is lifted over another dot (where the turned camera draws record 1): a drag does not pick the dot it ends on
+      const [ux, uy] = screenOf(1, camera(page));
+      touch(page, 'pointerup', FINGER_A, ux, uy);
+      expect(Math.hypot(ux - x, uy - y), 'the finger ended well away from where it went down').toBeGreaterThan(CLICK_SLOP_PX);
+      expect(selection(page).picked).toBe(NO_PICK);
       expect(panelOf(page)).toBeNull();
     });
 
@@ -1265,5 +1287,251 @@ describe('a saved edit reaches the cloud (finding 2)', () => {
     expect(labels).toContain('Alpha, renamed');
     expect(priv<{ names: string[] }>(page, 'cloud').names[IDS.indexOf('a')]).toBe('Alpha, renamed');
     expect(el(page).querySelector('app-graph-record-panel .rec-type')?.textContent?.trim()).toBe('organisation');
+  });
+});
+
+describe('fix round 3 of bundle-440 (C3 and C4 reviews, the drive)', () => {
+  const PHONE_WIDTH_QUERY = '(max-width: 700px)';
+  const SHEET_SHARE = 0.42, PANEL_WIDTH = 380, DEPTH_TWO = 2, PHONE_W = 390, PHONE_H = 844;
+  const selection = (p: Page): Selection => priv<() => Selection>(p, 'selection')();
+  const fold = (p: Page): HTMLButtonElement => el(p).querySelector('button.cloud-tools-toggle') as HTMLButtonElement;
+  /** A page on the document with record 0 picked (reduced motion, so the camera lands at once). */
+  async function pickedPage(): Promise<Page> {
+    reducedMotion();
+    const page = await loaded();
+    document.body.appendChild(el(page));
+    const [x, y] = screenOf(0);
+    click(page, x, y);
+    page.frames.run(1);
+    page.fixture.detectChanges();
+    expect(panelOf(page), 'record 0 is picked').not.toBeNull();
+    return page;
+  }
+  /** A ResizeObserver that keeps its callback, so a case says when the stage changed size. */
+  const watchResizes = (): { fire: () => void } => {
+    const seen: { cb: (() => void) | null } = { cb: null };
+    vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { seen.cb = cb; } observe(): void { /* the case calls the callback */ } disconnect(): void { /* nothing held */ } });
+    return { fire: () => { expect(seen.cb, 'the tab watches its stage').not.toBeNull(); seen.cb?.(); } };
+  };
+
+  describe('the stage under a sheet (items 1 and 13)', () => {
+    it('frames the neighbourhood for the stage\'s 42 % row once the record opens, not for the full height the sheet would cover', async () => {
+      reducedMotion();
+      // a phone: portrait while the stage has its full height, landscape once it is the 42 % row, so the fit differs
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(PHONE_W);
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(PHONE_H);
+      const watch = watchResizes();
+      const page = await loaded();
+      const first = fitCamera(DEFAULT_CAMERA, FINAL, null, PHONE_W, PHONE_H);
+      const dots = projectDots(FINAL, SIZES, first, PHONE_W, PHONE_H);
+      click(page, dots[0], dots[1]);
+      page.frames.run(1);
+      const full = fitCamera(first, FINAL, [0, 1, 2], PHONE_W, PHONE_H);
+      expect(camera(page).distance, 'the pick flew to the fit for the full height, read before the stage shrank').toBeCloseTo(full.distance, 3);
+      const shrunk = Math.round(PHONE_H * SHEET_SHARE);
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(shrunk);
+      watch.fire();
+      page.frames.run(2);
+      const want = fitCamera(first, FINAL, [0, 1, 2], PHONE_W, shrunk);
+      expect(want.distance, 'the two heights frame differently, or this case proves nothing').not.toBeCloseTo(full.distance, 1);
+      expect(camera(page).distance).toBeCloseTo(want.distance, 3);
+    });
+
+    it('a camera the reader turned is not framed again by a resize, nor is the cloud after its pick is cleared', async () => {
+      reducedMotion();
+      const watch = watchResizes();
+      const page = await loaded();
+      const [x, y] = screenOf(0);
+      click(page, x, y);
+      page.frames.run(1);
+      canvas(page).dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true }));
+      const turned = camera(page).distance;
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(Math.round(H * SHEET_SHARE));
+      watch.fire();
+      page.frames.run(2);
+      expect(camera(page).distance, 'the reader\'s zoom stays').toBeCloseTo(turned, 6);
+      click(page, 2, 2);
+      page.frames.run(3);
+      const after = camera(page).distance;
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(H);
+      watch.fire();
+      page.frames.run(4);
+      expect(camera(page).distance, 'a cleared pick leaves nothing to frame again').toBeCloseTo(after, 6);
+    });
+  });
+
+  describe('the fold and the focus (items 2, 3, 14)', () => {
+    const controls: ReadonlyArray<[string, (p: Page) => HTMLButtonElement]> = [
+      ['a depth button', (p) => button(p, '.cloud-depth button', String(DEPTH_TWO))],
+      ['Pull forward', (p) => button(p, '.cloud-pull')],
+      ['Whole cloud', (p) => button(p, '.cloud-whole')],
+    ];
+    it.each(controls)('%s pressed in the open fold closes it and puts the focus on the fold\'s button, not on the page', async (_, control) => {
+      const page = await pickedPage();
+      fold(page).click();
+      page.fixture.detectChanges();
+      const target = control(page);
+      target.focus();
+      expect(document.activeElement).toBe(target);
+      target.click();
+      page.fixture.detectChanges();
+      expect(fold(page).getAttribute('aria-expanded')).toBe('false');
+      expect(document.activeElement, 'the focus is on the fold\'s button').toBe(fold(page));
+      el(page).remove();
+    });
+
+    it('a control pressed while the bar is not folded keeps the focus it has (the fold\'s button is not shown there)', async () => {
+      const page = await pickedPage();
+      const pull = button(page, '.cloud-pull');
+      pull.focus();
+      pull.click();
+      page.fixture.detectChanges();
+      expect(document.activeElement).toBe(pull);
+      el(page).remove();
+    });
+
+    it('an open fold is closed when the width widens past 700 px, so a later Escape is the pick\'s', async () => {
+      const listeners: Array<(e: { matches: boolean }) => void> = [];
+      vi.stubGlobal('matchMedia', (q: string) => ({
+        matches: q.includes('reduce'),
+        addEventListener: (_: string, fn: (e: { matches: boolean }) => void) => { if (q === PHONE_WIDTH_QUERY) listeners.push(fn); },
+        removeEventListener: () => undefined,
+      }));
+      const page = await loaded();
+      document.body.appendChild(el(page));
+      const [x, y] = screenOf(0);
+      click(page, x, y);
+      fold(page).click();
+      page.fixture.detectChanges();
+      expect(fold(page).getAttribute('aria-expanded')).toBe('true');
+      expect(listeners.length, 'the tab listens for the width crossing 700 px').toBeGreaterThan(0);
+      for (const fn of listeners) fn({ matches: false });
+      page.fixture.detectChanges();
+      expect(fold(page).getAttribute('aria-expanded'), 'the fold shut as the width widened').toBe('false');
+      fold(page).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      page.fixture.detectChanges();
+      expect(selection(page).picked, 'the Escape reached the pick').toBe(NO_PICK);
+      el(page).remove();
+    });
+  });
+
+  describe('a lost WebGL context while Pull forward is capped (item 4)', () => {
+    it('takes the capped note with the pick: Retry stands alone', async () => {
+      reducedMotion();
+      const page = await loaded('work', 'hub', undefined, onALine, star(PULL_MEMBER_CAP));
+      el(page).querySelector<HTMLButtonElement>('.cloud-pull')?.click();
+      page.fixture.detectChanges();
+      expect(el(page).querySelector('.cloud-pull-capped'), 'the hub is past the cap').not.toBeNull();
+      canvas(page).dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+      page.fixture.detectChanges();
+      expect(el(page).querySelector('.cloud-state .retry-btn')).not.toBeNull();
+      expect(el(page).querySelector('.cloud-pull-capped'), 'a note about a pick that is gone').toBeNull();
+    });
+  });
+
+  describe('Retry keeps the keyboard on the tab (item 7, Q-209)', () => {
+    const failWith = (p: Page): void => { p.http.expectOne(urlOf('work')).flush({ error: 'down' }, { status: SERVER_FAULT, statusText: 'Down' }); p.fixture.detectChanges(); };
+    const active = (): HTMLElement | null => document.activeElement as HTMLElement | null;
+    function failedPage(): Page {
+      const page = mount();
+      document.body.appendChild(el(page));
+      failWith(page);
+      return page;
+    }
+    const pressRetry = (p: Page): void => {
+      const retry = el(p).querySelector<HTMLButtonElement>('.cloud-state .retry-btn') as HTMLButtonElement;
+      retry.focus();
+      expect(document.activeElement).toBe(retry);
+      retry.click();
+      p.fixture.detectChanges();
+    };
+
+    it('after a second failure the focus is on the new error\'s Retry', async () => {
+      const page = failedPage();
+      pressRetry(page);
+      failWith(page);
+      await vi.waitFor(() => {
+        page.fixture.detectChanges();
+        expect(active()?.classList.contains('retry-btn'), 'the Retry button of the new error').toBe(true);
+      }, { timeout: 1500 });
+      el(page).remove();
+    });
+
+    it('while it loads the focus is in the tab, not on the page body; after a success it is on the canvas', async () => {
+      const page = failedPage();
+      pressRetry(page);
+      await vi.waitFor(() => {
+        expect(active(), 'not the page body').not.toBe(document.body);
+        expect(active()?.closest('.loading-overlay'), 'the loading box holds it').toBeTruthy();
+      }, { timeout: 1500 });
+      page.http.expectOne(urlOf('work')).flush(answer('work'));
+      await settle();
+      page.frames.run(0);
+      await vi.waitFor(() => {
+        page.fixture.detectChanges();
+        expect(active(), 'the canvas the cloud is drawn in').toBe(canvas(page));
+      }, { timeout: 1500 });
+      el(page).remove();
+    });
+
+    it('a lost WebGL context\'s Retry hands the focus on the same way', async () => {
+      const page = await loaded();
+      document.body.appendChild(el(page));
+      canvas(page).dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+      page.fixture.detectChanges();
+      pressRetry(page);
+      page.http.expectOne(urlOf('work')).flush(answer('work'));
+      await settle();
+      page.frames.run(0);
+      await vi.waitFor(() => {
+        page.fixture.detectChanges();
+        expect(active()).toBe(canvas(page));
+      }, { timeout: 1500 });
+      el(page).remove();
+    });
+  });
+
+  describe('a focus record set after the cloud is drawn (item 11)', () => {
+    it('is picked at once: its record panel open, the depth 2 the table link opens at', async () => {
+      reducedMotion();
+      const page = await loaded();
+      expect(selection(page).picked).toBe(NO_PICK);
+      page.fixture.componentRef.setInput('focusEntityId', 'c');
+      page.fixture.detectChanges();
+      expect(selection(page).picked).toBe(IDS.indexOf('c'));
+      expect(panelOf(page)).not.toBeNull();
+      expect(priv<() => number>(page, 'depth')()).toBe(DEPTH_TWO);
+    });
+  });
+
+  describe('the record panel is 380 px wide beside the stage (item 15, row C3)', () => {
+    it('its flex basis in the tab\'s styles is 380 px', () => {
+      const rule = /\.cloud-panel\s*\{[^}]*\}/.exec(GRAPH_CLOUD_STYLES)?.[0] ?? '';
+      expect(rule).toMatch(new RegExp(`flex:\\s*0 0 ${PANEL_WIDTH}px`));
+    });
+  });
+
+  describe('a press whose pointerup never comes (the lost pointer capture)', () => {
+    const FINGER_A = 21, FINGER_B = 22, DRAG_PX = 60;
+    const touch = (p: Page, type: string, id: number, x: number, y: number): void => {
+      const ev = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, button: 0 });
+      Object.defineProperty(ev, 'pointerId', { value: id });
+      Object.defineProperty(ev, 'pointerType', { value: 'touch' });
+      canvas(p).dispatchEvent(ev);
+      p.fixture.detectChanges();
+    };
+
+    it('ends the press, so the next one finger is a drag that orbits, not the second pointer of a pinch', async () => {
+      const page = await loaded();
+      const [x, y] = screenOf(0);
+      const first = camera(page);
+      touch(page, 'pointerdown', FINGER_A, x, y);
+      // the browser took the capture away (the tab was hidden under the finger): the pointerup goes elsewhere
+      touch(page, 'lostpointercapture', FINGER_A, x, y);
+      touch(page, 'pointerdown', FINGER_B, x, y);
+      touch(page, 'pointermove', FINGER_B, x + DRAG_PX, y);
+      expect(camera(page).theta, 'one finger orbits').not.toBeCloseTo(first.theta, 3);
+      expect(camera(page).distance, 'and does not zoom').toBeCloseTo(first.distance, 6);
+    });
   });
 });
