@@ -9,6 +9,7 @@
  */
 import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { withinBound } from '../_shared/within-bound.mjs';
 
 const { checkViewSparql, firstKeywordAfterPrologue } = await import('../../server/dist/rdf/view-construct.js');
 
@@ -39,10 +40,9 @@ describe('a view query the parser refuses is judged in time linear in its text',
     assert.ok(Buffer.byteLength(query, 'utf8') <= 16 * 1024, 'the text fits the 16 KiB bound, so the size refusal does not answer');
     const { answer } = await timed(query);
     assert.equal(answer.problem, 'sparqlNotConstruct', JSON.stringify(answer));
-    const start = performance.now();
     assert.equal(firstKeywordAfterPrologue(query), 'INSERT');
-    const ms = performance.now() - start;
-    assert.ok(ms < BOUND_MS, `scanned in ${ms.toFixed(1)} ms, over ${BOUND_MS} ms`);
+    // A scan that ran over the bound on a loaded machine runs once more before it is a finding (58.7 ms in one loaded preflight).
+    withinBound(() => firstKeywordAfterPrologue(query), BOUND_MS, { label: 'the prologue scan of 16 KiB of declarations' });
   });
 
   // Each row: a text, and what the save answers it as. The Updates the parser of queries refuses are named as Updates after any prologue,
