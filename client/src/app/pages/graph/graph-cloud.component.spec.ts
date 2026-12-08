@@ -258,14 +258,17 @@ describe('loading and drawing the cloud (B2)', () => {
     expect(el(page).querySelector('.cloud-counts')?.textContent?.trim()).toBe('6 records · 4 edges');
   });
 
-  it('opens on the focus record a table sent: its neighbourhood lit, the rest faded', async () => {
+  it('opens on the focus record a table sent (row C4): picked once drawn, its record panel open, its neighbourhood at depth 2 lit, the rest faded', async () => {
     reducedMotion();
     const page = await loaded('work', 'c');
     page.frames.run(1);
+    page.fixture.detectChanges();
+    expect(el(page).querySelector('app-graph-record-panel .rec-name')?.textContent?.trim(), 'the focus record\'s panel is open').toBe('Gamma');
+    expect(button(page, '.cloud-depth button', '2').getAttribute('aria-pressed'), 'the depth is 2').toBe('true');
     const alpha = dotAlpha(page);
-    expect(alpha[IDS.indexOf('c')]).toBe(1);
-    expect(alpha[IDS.indexOf('a')]).toBe(1);
-    expect(alpha[IDS.indexOf('hub')]).toBeCloseTo(FADED, 6);
+    // c-a is one step and a-hub the second; hub-b is the third, and d-e is not joined to c at all
+    for (const id of ['c', 'a', 'hub']) expect(alpha[IDS.indexOf(id)], `${id} is within depth 2`).toBe(1);
+    for (const id of ['b', 'd', 'e']) expect(alpha[IDS.indexOf(id)], `${id} is beyond depth 2`).toBeCloseTo(FADED, 6);
   });
 
   it('labels no dot of the first picture, and labels the hovered one', async () => {
