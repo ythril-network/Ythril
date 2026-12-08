@@ -57,7 +57,7 @@ reloading or closing the browser tab asks before discarding it. Choose **Keep ed
 
 There is no global space selector in the sidebar. Space switching happens per page — the Brain page shows a row of space chips **above the tab strip**, and every tab inside it, the Graph included, follows that choice. Everything you see is scoped to the space you pick there.
 
-> This said the Graph tab has *"its own space picker in the toolbar"*. It does not: that toolbar holds an > entity search, a depth slider, direction pills, a labels toggle, stats, fit and reset. The Graph page > does have space chips of its own, and they are hidden when it is embedded in the Brain — which is the > only way you reach it as a tab.
+> The Graph tab has no space picker of its own: its bar holds the record and edge counts, the depth buttons that appear with a picked record, **Pull forward**, **Whole cloud** and the help box, and the space is the one the chips above the tab strip chose. See [Graph](02b-graph.md#graph).
 
 **Embedded mode:** loading the app with `?embedded=1` on the URL hides the topbar (logo and **Sign out**) so Ythril can sit cleanly inside a host portal's own chrome. Navigation is unaffected — it lives in the sidebar. A host page can also make help explanations start open with `?help=shown` (see [Help explanations from the host](../integration-guide/15-about-and-embedding.md#help-explanations-from-the-host)). Trusted host origins that may iframe Ythril, push theme tokens and set the help default are listed in `embed.allowedOrigins` in the config; empty or absent means same-origin only.
 
