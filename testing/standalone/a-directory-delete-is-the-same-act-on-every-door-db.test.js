@@ -44,7 +44,6 @@ import { adminRights } from './_cel-doors.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { openFileActDoors } from './_file-act-doors.mjs';
 import { driverWriteFailures, failWrites } from './_write-faults.mjs';
-import { waitFor } from '../_shared/wait-for.mjs';
 import { A_FEED_MARKER, NOT_A_FEED_MARKER } from './_feed-marker-row.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
@@ -400,11 +399,12 @@ describe('delete_file deletes a directory with confirm, as the same act on every
         await seedTree();
         await acts.seed('one.txt');
         assert.ok(!acts.failed(await del(via, 'd', true)));
-        await waitFor(async () => (await entries()).length === 1, 10_000, 100, 'no audit entry for the directory delete', { what: 'the audit entry' });
+        // `entries` reads once the audit inserts this process started have settled, so the count is final when it is read.
+        assert.equal((await entries()).length, 1, 'no single audit entry for the directory delete once the audit inserts settled');
         const [entry] = await entries();
         assert.deepEqual(entry.changes, [{ field: 'kind', to: 'directory' }]);
         assert.ok(!acts.failed(await del(via, 'one.txt')));
-        await waitFor(async () => (await entries()).length === 2, 10_000, 100, 'no audit entry for the file delete', { what: 'the audit entry' });
+        assert.equal((await entries()).length, 2, 'no audit entry for the file delete once the audit inserts settled');
         const single = (await entries()).find(e => e._id !== entry._id);
         assert.equal(single.changes, undefined, 'a single file delete records a change list: it records nothing');
       });

@@ -24,7 +24,6 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor } from './_schema-convert.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const SPACES = ['arrmin', 'arrmax'];
@@ -38,7 +37,7 @@ describe('the arrival recorder judges a record as it means (real MongoDB)', { sk
     door = await openConvertDoor({ name: 'b392arrive', spaces: SPACES, metaOf: () => typesIn('kg') });
     for (const s of SPACES) {
       fpKg[s] = door.fp(s);
-      await waitForValue(() => door.mongo.col(door.spaceCollection(s, 'schemaSnapshots')).findOne({ _id: fpKg[s] }), 10_000, 50, undefined, { what: `the kg snapshot of ${s}` });
+      await door.snapshotKept(s, fpKg[s]);
       door.setMeta(s, typesIn('g', BOUND[s]));
     }
     recording = await import('../../server/dist/sync/arrival-recording.js');

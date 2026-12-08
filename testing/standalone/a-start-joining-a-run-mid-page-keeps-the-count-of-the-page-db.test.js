@@ -25,7 +25,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor } from './_schema-convert.mjs';
-import { waitForReading, waitForValue } from '../_shared/wait-for.mjs';
+import { waitForReading } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const qty = (unit) => ({ type: 'number', carries: { kind: 'quantity', unit } });
@@ -38,7 +38,7 @@ describe('a start joining a run mid-page keeps the count of the page (real Mongo
   before(async () => {
     door = await openConvertDoor({ name: 'b392join', spaces: ['join'], metaOf: () => productIn('kg') });
     fpKg = door.fp('join');
-    await waitForValue(() => door.mongo.col(door.spaceCollection('join', 'schemaSnapshots')).findOne({ _id: fpKg }), 10_000, 50, undefined, { what: 'the kg snapshot' });
+    await door.snapshotKept('join', fpKg);
   });
   after(async () => { (await door?.runModule().catch(() => null))?.stopSchemaConvertWatcher(); await door?.close(); });
 

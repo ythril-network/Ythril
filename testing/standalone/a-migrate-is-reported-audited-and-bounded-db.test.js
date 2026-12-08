@@ -205,8 +205,9 @@ describe('a migrate is reported, audited and bounded like a restore', { skip }, 
     assert.ok(typeof body.lastError === 'string' && body.lastError.includes(body.backupId), `the report's lastError does not name the backup: ${JSON.stringify(body)}`);
     assert.ok(!DRIVER_TEXT.test(body.lastError) && !body.lastError.includes(TARGET_HOST), `the report carries driver text or the URI: ${body.lastError}`);
     for (const s of body.spaces) assert.equal(s.state, 'migrate_abandoned', `space ${s.id}: ${JSON.stringify(s)}`);
-    await until(async () => (await auditRows(fixture, SOURCE_DB, 'data.migrate.failed')).length > 0, 'a data.migrate.failed row in the database kept', 10_000);
+    // `auditRows` reads once the audit inserts this process started have settled: the set's end started the failure row.
     const [row] = await auditRows(fixture, SOURCE_DB, 'data.migrate.failed');
+    assert.ok(row, 'no data.migrate.failed row in the database kept once the audit inserts settled');
     assert.ok(row.path.includes(out.body.migrateId) && row.path.includes(body.backupId), `the failure row names neither the migrate nor the backup: ${row.path}`);
     assert.ok(!JSON.stringify(row).includes(TARGET_HOST), 'the failure row carries the URI');
   });

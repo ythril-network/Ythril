@@ -23,7 +23,6 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor } from './_schema-convert.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const SPACES = ['n1min', 'n1max'];
@@ -49,7 +48,7 @@ describe('an upsert judges a caller\'s value in the unit it stores it in (real M
     chrono = await import('../../server/dist/brain/chrono.js');
     for (const s of SPACES) {
       const fpKg = door.fp(s);
-      await waitForValue(() => door.mongo.col(door.spaceCollection(s, 'schemaSnapshots')).findOne({ _id: fpKg }), 10_000, 50, undefined, { what: `the kg snapshot of ${s}` });
+      await door.snapshotKept(s, fpKg);
       ids[s] = { entities: randomUUID(), facts: randomUUID(), chrono: randomUUID() };
       await door.seed(s, 'entities', [{ _id: ids[s].entities, name: 'R', type: 'Product', properties: { weight: 2 }, schemaFingerprint: fpKg }]);
       await door.seed(s, 'facts', [{ _id: ids[s].facts, fact: 'a reading', type: 'Reading', properties: { weight: 2 }, schemaFingerprint: fpKg }]);

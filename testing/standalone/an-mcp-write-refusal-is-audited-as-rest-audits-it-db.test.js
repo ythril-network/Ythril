@@ -41,7 +41,6 @@ import { randomUUID } from 'node:crypto';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { auditRowsOf } from './_audit-rows.mjs';
 import { openToolDoor } from './_tool-door.mjs';
-import { waitForValue, holdsWithin } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -90,9 +89,12 @@ const REFUSED = {
 };
 
 const rowsOf = (tokenId) => auditRowsOf(door.mongo, { tokenId });
-/** The rows a call left, once at least one has landed (the writer is fire-and-forget, so the row arrives after the answer). */
-const rowsAfter = async (tokenId) => waitForValue(async () => { const r = await rowsOf(tokenId); return r.length > 0 ? r : undefined; }, 10_000, 50, undefined,
-  { what: `an audit row for ${tokenId}` });
+/** The rows a call left, read once the audit inserts this process started have settled (the row is written after the answer): at least one. */
+const rowsAfter = async (tokenId) => {
+  const r = await rowsOf(tokenId);
+  assert.ok(r.length > 0, `no audit row for ${tokenId} once the audit inserts settled`);
+  return r;
+};
 
 describe('callTool audits a write tool\'s refusal as REST audits its twin', { skip }, () => {
   before(async () => {
@@ -178,6 +180,7 @@ describe('callTool audits a write tool\'s refusal as REST audits its twin', { sk
     assert.deepEqual([row.operation, row.status], ['entity.update', 200]);
     const read = await door.call('filter', { space: SPACE, collection: 'entities' });
     assert.equal(read.status, 200, read.text);
-    assert.equal(await holdsWithin(async () => (await rowsOf(read.tokenId)).length > 0, 600, 50), false, 'a read left an audit row with logReads off');
+    // Read once the audit inserts settled: a row the read had started would be there now.
+    assert.equal((await rowsOf(read.tokenId)).length, 0, 'a read left an audit row with logReads off');
   });
 });

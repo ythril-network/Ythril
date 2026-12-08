@@ -48,7 +48,6 @@ import { mongoSkipReason } from './_mongo-harness.mjs';
 import { auditRowsOf } from './_audit-rows.mjs';
 import { openPushDoor, build } from './_push-door.mjs';
 import { parkWrites, withCollectionAsView } from './_write-faults.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const SUITE = 'strayfm';
@@ -95,10 +94,11 @@ async function within(p, what) {
   try { return await Promise.race([p, late]); } finally { clearTimeout(timer); }
 }
 
-/** The audit write is fire-and-forget, so wait for the entry rather than read once. */
+/** The audit write is fire-and-forget: `auditRowsOf` reads once the audit inserts this process started have settled, and the entry is there. */
 async function auditFor(space, operation) {
-  return waitForValue(async () => (await auditRowsOf(door.mongo, { spaceId: space, operation }))[0], 5000, 50, undefined,
-    { what: `an audit entry for ${operation} in ${space}` });
+  const [row] = await auditRowsOf(door.mongo, { spaceId: space, operation });
+  assert.ok(row, `no audit entry for ${operation} in ${space} once the audit inserts settled`);
+  return row;
 }
 
 describe('file metadata a 4.0-5.6.1 pull left in <space>_filemeta is recovered into the space files', { skip }, () => {

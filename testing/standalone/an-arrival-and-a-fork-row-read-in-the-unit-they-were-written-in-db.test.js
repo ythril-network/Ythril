@@ -29,7 +29,6 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor } from './_schema-convert.mjs';
 import { initForkFixtures, seedFork } from './_fork-kinds.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const SPACES = ['arr', 'fin', 'orph'];
@@ -51,7 +50,7 @@ describe('an arrival, a fork row and an orphan keep read a value in the unit it 
     door = await openConvertDoor({ name: 'b392arrfork', spaces: SPACES, metaOf: () => productIn('kg') });
     for (const s of SPACES) {
       fpKg[s] = door.fp(s);
-      await waitForValue(() => door.mongo.col(door.spaceCollection(s, 'schemaSnapshots')).findOne({ _id: fpKg[s] }), 10_000, 50, undefined, { what: `the kg snapshot of ${s}` });
+      await door.snapshotKept(s, fpKg[s]);
     }
     recording = await import('../../server/dist/sync/arrival-recording.js');
     arrivals = await import('../../server/dist/sync/arrivals.js');
