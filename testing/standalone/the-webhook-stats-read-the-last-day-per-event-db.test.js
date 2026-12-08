@@ -9,10 +9,12 @@
  *
  * ## What holds now
  *
- * - **The window**: an attempt older than 24 hours is not counted; one inside is.
+ * - **The window counts only**: an attempt older than 24 hours is not counted in `sent` or `failed`; one inside is.
  * - **Per event**: `sent` counts the attempts of the event in the window, `failed` the failed ones.
- * - **The latest attempt decides**: an event whose latest attempt in the window failed reads `lastSuccess: false` even after earlier
- *   successes; one whose latest attempt succeeded after failures reads `lastSuccess: true`, with that attempt's time and status.
+ * - **The latest attempt decides, however old**: an event whose latest attempt failed reads `lastSuccess: false` even after earlier
+ *   successes, and still does when that attempt is older than the window (a failing subscription is sent no real delivery, so its last
+ *   failure leaves the window and the slot must not turn green with it); one whose latest attempt succeeded after failures reads
+ *   `lastSuccess: true`. An event whose attempts are all older than the window is listed with `sent: 0, failed: 0` and its latest.
  * - **Per subscription**: `lastAt`, `lastStatus` and `lastSuccess` are its latest attempt still retained, also when that is older than the
  *   window (the page's Last delivery column), and nothing of another subscription is mixed in.
  * - **Rights**: the route stays instance-admin with MFA, like its siblings: a token that is no admin is refused, and with MFA enabled a
@@ -38,7 +40,7 @@ const SINK = 'https://sink-q149.ythril-test.invalid/hook';
 
 describe('the webhook stats read the last day of attempts per event', { skip }, () => {
   let mongo, server, store, tokens, totp, key;
-  let busy, quiet, other;
+  let busy, quiet, other, stale;
   let seq = 0;
   const ago = (hours) => new Date(Date.now() - hours * HOUR_MS).toISOString();
   /** One delivery attempt of `event` to `webhookId`, `hours` ago, through the dispatcher's own writer. */
@@ -59,6 +61,7 @@ describe('the webhook stats read the last day of attempts per event', { skip }, 
     busy = (await store.createWebhook({ url: SINK, secret: 'whsec_q149_busy', events: ['fact.created', 'entity.created', 'edge.created'] })).id;
     quiet = (await store.createWebhook({ url: SINK, secret: 'whsec_q149_quiet', events: [] })).id;
     other = (await store.createWebhook({ url: SINK, secret: 'whsec_q149_other', events: [] })).id;
+    stale = (await store.createWebhook({ url: SINK, secret: 'whsec_q149_stale', events: [] })).id;
     // fact.created: two successes, then the latest fails; and one failure 30 hours ago that the window drops.
     await attempt(busy, 'fact.created', 30, false);
     await attempt(busy, 'fact.created', 5, true);
@@ -72,6 +75,12 @@ describe('the webhook stats read the last day of attempts per event', { skip }, 
     await attempt(busy, 'edge.created', 25, true);
     // The quiet subscription's only attempt is three days old.
     await attempt(quiet, 'fact.created', 72, true);
+    // A failing subscription is sent nothing real: its last failures are older than the window.
+    await attempt(stale, 'fact.created', 50, true);
+    await attempt(stale, 'fact.created', 25, false);
+    await attempt(stale, 'entity.created', 40, false);
+    await attempt(stale, 'entity.created', 30, true);
+    await attempt(stale, 'edge.created', 29 * 24, false);
     // Another subscription's recent failures must not reach the busy one.
     await attempt(other, 'fact.created', 0.5, false);
     await attempt(other, 'entity.created', 0.5, false);
@@ -101,7 +110,20 @@ describe('the webhook stats read the last day of attempts per event', { skip }, 
     assert.deepEqual([fact?.sent, fact?.failed], [3, 1], `fact.created counted the 30-hour-old failure or missed one: ${JSON.stringify(fact)}`);
     const entity = eventOf(hook, 'entity.created');
     assert.deepEqual([entity?.sent, entity?.failed], [3, 2], `entity.created miscounted: ${JSON.stringify(entity)}`);
-    assert.equal(eventOf(hook, 'edge.created'), undefined, 'an event whose only attempt is 25 hours old is counted');
+    const edge = eventOf(hook, 'edge.created');
+    assert.deepEqual([edge?.sent, edge?.failed], [0, 0], `an event whose only attempt is 25 hours old is counted in the window, or is not listed: ${JSON.stringify(edge)}`);
+  });
+
+  it('reads an event failed from its latest attempt even when that attempt is older than the window, and good after a later success', async () => {
+    const hook = hookOf((await stats()).body, stale);
+    assert.ok(hook, 'no stats for the stale subscription');
+    const fact = eventOf(hook, 'fact.created');
+    assert.deepEqual([fact?.sent, fact?.failed, fact?.lastSuccess, fact?.lastStatus], [0, 0, false, 502], `fact.created's failure 25 hours ago does not read failed: ${JSON.stringify(fact)}`);
+    const entity = eventOf(hook, 'entity.created');
+    assert.deepEqual([entity?.sent, entity?.lastSuccess], [0, true], `entity.created's success after a failure reads failed: ${JSON.stringify(entity)}`);
+    const edge = eventOf(hook, 'edge.created');
+    assert.deepEqual([edge?.sent, edge?.lastSuccess], [0, false], `a failure 29 days ago, still retained, does not read failed: ${JSON.stringify(edge)}`);
+    assert.ok(Date.parse(fact.lastAt) < Date.parse(ago(24)), `fact.created's lastAt is not the attempt 25 hours ago: ${fact.lastAt}`);
   });
 
   it('reads an event failed when its latest attempt failed after successes, and good when its latest succeeded after failures', async () => {
@@ -122,10 +144,36 @@ describe('the webhook stats read the last day of attempts per event', { skip }, 
     assert.ok(Date.parse(hook.lastAt) > Date.parse(ago(1.5)), `the busy subscription's lastAt is another subscription's or an older attempt: ${hook.lastAt}`);
     const q = hookOf(body, quiet);
     assert.ok(q, 'a subscription with no attempt in the window is missing from the stats');
-    assert.deepEqual(q.events, [], `the quiet subscription's three-day-old attempt is counted in the window: ${JSON.stringify(q)}`);
+    assert.deepEqual(q.events.map(e => [e.event, e.sent, e.failed]), [['fact.created', 0, 0]], `the quiet subscription's three-day-old attempt is counted in the window, or its event is not listed: ${JSON.stringify(q)}`);
     assert.equal(q.lastStatus, 200, `the quiet subscription's last delivery is not its three-day-old attempt: ${JSON.stringify(q)}`);
     assert.ok(Date.parse(q.lastAt) < Date.parse(ago(71)), `the quiet subscription's lastAt is not three days ago: ${q.lastAt}`);
     assert.deepEqual(hookOf(body, other)?.events?.map(e => e.event).sort(), ['entity.created', 'fact.created'], 'the other subscription lost its own attempts');
+  });
+
+  it('reads each event\'s latest attempt from one key per event: 300 retained attempts older than the window are not read', async () => {
+    const bulk = (await store.createWebhook({ url: SINK, secret: 'whsec_q149_bulk', events: [] })).id;
+    for (const event of ['fact.created', 'entity.created', 'edge.created']) {
+      for (let i = 0; i < 100; i++) await attempt(bulk, event, 48 + i / 10, i % 2 === 0);
+    }
+    await store.initWebhookDeliveryIndexes();
+    const proto = Object.getPrototypeOf(mongo.col('_webhook_deliveries'));
+    const original = proto.aggregate;
+    const cursors = [];
+    proto.aggregate = function (...args) { const c = original.apply(this, args); if (this.collectionName === '_webhook_deliveries') cursors.push(c); return c; };
+    let figures;
+    try { figures = await store.webhookDeliveryStats([bulk]); } finally { proto.aggregate = original; }
+    assert.deepEqual(figures[0].events.map(e => [e.event, e.sent]), [['edge.created', 0], ['entity.created', 0], ['fact.created', 0]], `the figures of the bulk subscription: ${JSON.stringify(figures)}`);
+    assert.ok(cursors.length >= 2, `the stats made ${cursors.length} aggregates of the deliveries: the spy saw none of them`);
+    const stages = []; const examined = [];
+    const walk = (n) => {
+      if (!n || typeof n !== 'object') return;
+      if (typeof n.stage === 'string') stages.push(n.stage);
+      if (typeof n.totalDocsExamined === 'number') examined.push(n.totalDocsExamined);
+      for (const v of Object.values(n)) { if (Array.isArray(v)) v.forEach(walk); else walk(v); }
+    };
+    for (const c of cursors) walk(await c.clone().explain('executionStats'));
+    assert.ok(stages.includes('DISTINCT_SCAN'), `no read of the stats is a DISTINCT_SCAN on the event index: ${[...new Set(stages)].join(', ')}`);
+    assert.ok(Math.max(...examined) <= 10, `a read of the stats examined ${Math.max(...examined)} documents of the 300 retained for 3 events: it is not bounded by the events`);
   });
 
   it('stays instance-admin with MFA: no admin is refused, and with MFA on a request without a code is refused', async () => {
