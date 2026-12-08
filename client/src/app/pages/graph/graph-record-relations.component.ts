@@ -71,6 +71,8 @@ const LOADING: PartState = { kind: 'loading' };
  * edges in both directions.
  *
  * What it prevents:
+ * - A blank first section: a record with no relation in the cloud says so. That sentence cannot stand for a failed read, since the groups come
+ *   from the cloud in memory, which is loaded before any record can be picked.
  * - A late answer filling the next record's tab: every read goes through one `LatestWins` slot, so a new pick cancels the reads in flight.
  * - A failed or hanging read shown as an empty group: a group whose read fails, or does not answer in `WAIT_GIVE_UP_MS`, is an error with
  *   Retry; Retry reads again every group not shown, so no read in flight is dropped by the slot.
@@ -130,13 +132,12 @@ const LOADING: PartState = { kind: 'loading' };
           </ul>
           @if (g.records.length > shownCap) {
             <button type="button" class="rel-more" [attr.aria-expanded]="isOpen(g)" (click)="toggle(g)">
-              {{ (isOpen(g) ? 'graph.record.rel.showFewer' : 'graph.record.rel.showAll') | transloco: { count: g.records.length } }}
+              {{ (isOpen(g) ? 'graph.record.rel.showFewer' : 'graph.record.rel.showAll') | transloco }}
             </button>
           }
         </div>
-      } @empty {
-        <p class="rel-none">{{ 'graph.record.rel.none' | transloco }}</p>
       }
+      @if (groups().length === 0) { <p class="rel-none">{{ 'graph.record.rel.none' | transloco }}</p> }
     </section>
     @for (part of parts; track part) {
       @let s = state()[part];

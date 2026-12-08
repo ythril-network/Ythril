@@ -2461,7 +2461,7 @@
   "graph.record.rel.outgoing": "ausgehend",
   "graph.record.rel.incoming": "eingehend",
   "graph.record.rel.open": "{{name}} öffnen, {{type}}",
-  "graph.record.rel.showAll": "Alle {{count}} zeigen",
+  "graph.record.rel.showAll": "Alle zeigen",
   "graph.record.rel.showFewer": "Weniger zeigen",
   "graph.record.rel.none": "Keine Beziehungen zu anderen Datensätzen im Graph.",
   "graph.record.rel.outsideOut": "Beziehungen von hier zu Datensätzen außerhalb des Graphen",
