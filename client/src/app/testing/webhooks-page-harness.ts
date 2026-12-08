@@ -16,6 +16,7 @@ import { ToastService } from '../core/toast.service';
 import { ConfirmDialogService } from '../core/confirm-dialog.service';
 import { WebhooksComponent } from '../pages/settings/webhooks.component';
 import type { WebhookSubscription } from '../core/api.types';
+import type { WebhookEventType } from '../core/webhook.types';
 
 export const LANGS = ['en', 'de', 'pl'] as const;
 export type Lang = (typeof LANGS)[number];
@@ -43,7 +44,7 @@ const hook = (over: Partial<WebhookSubscription>): WebhookSubscription => ({
   createdAt: '2026-09-01T10:00:00.000Z', updatedAt: '2026-09-01T10:00:00.000Z', status: 'active', consecutiveFailures: 0, ...over,
 });
 // Created: alpha oldest, gamma newest. Last delivery: gamma oldest, beta newest.
-export const ALPHA = hook({ id: 'wa', url: 'https://alpha.example.com/h', events: ALL_IDS.filter(id => /^(fact|entity|sync)\./.test(id)), createdAt: '2026-06-02T08:00:00.000Z' });
+export const ALPHA = hook({ id: 'wa', url: 'https://alpha.example.com/h', events: ALL_IDS.filter(id => /^(fact|entity|sync)\./.test(id)) as WebhookEventType[], createdAt: '2026-06-02T08:00:00.000Z' });
 export const BETA = hook({ id: 'wb', url: 'https://beta.example.com/h', status: 'failing', consecutiveFailures: 6, createdAt: '2026-08-21T09:02:00.000Z' });
 export const GAMMA = hook({ id: 'wc', url: 'https://gamma.example.com/h', status: 'disabled', enabled: false, spaces: ['notes'], networks: ['n1'], createdAt: '2026-09-28T16:45:00.000Z' });
 // One line each, so each number sits on the line of its own constant.
