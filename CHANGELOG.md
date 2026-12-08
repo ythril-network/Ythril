@@ -216,6 +216,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Testing:** the local preflight starts the pure test files that took 15 s or more in recent CI runs first, each alone (times in `test-results/file-times.json`).
 - **Testing:** every local preflight run records a `Preflight-Run` with each stage's time and outcome; `node scripts/test-times.mjs --preflight-trend` prints the stage times over runs.
 - **Testing:** the CI-run recorder lists main's runs without GitHub's `status=completed` filter and keeps the completed ones itself; a run that filter still lacked is now found.
+- **Testing:** the local preflight runs only the test files a branch's changes reach (pure, client and, against a database of its own, at most 10 recorded minutes of database files), and every file when a change touches the dependencies, the test harness or a file it cannot place.
 - **Testing:** `--preflight-costs` also writes `test-results/file-times-all.json`, the per-file times of every CI test job on main (a rerun counts once), only when every job has times.
 - **Testing:** CI runs the pure standalone files as three jobs (`test:standalone:pure -- --shard=<k>/3`) and database files as six.
 - **Testing:** `--record-ci` records every attempt of a run and reads a run's artifact listing to its end; a record cut for size keeps every failed test's name and every file name, and says what it left out.

@@ -23,7 +23,7 @@
  * ## How a scan is observed
  *
  * Neither scanner is stubbed. A record with no stored vector is skipped by its seed (`findSimilar` throws `NotFoundError`), which
- * is the cheapest honest stand-in for "not embedded yet" (`a-failing-space-does-not-stop-the-scanners-db.test.js` says the same),
+ * is the cheapest honest stand-in for "not embedded yet" (`_scanner-isolation.mjs` says the same),
  * and what a seed costs is ONE `findOne` of its record on `<space>_facts`: that call is recorded, by `_id`, and is what "scanned"
  * means here. The cursor is read from `ythril_dupe_scan_state`.
  *

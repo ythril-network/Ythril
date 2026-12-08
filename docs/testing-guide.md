@@ -11,10 +11,15 @@ Two rules run through everything below, because both were learned the expensive 
 
 ## Running the suites
 
-Run `npm run preflight` first, always. It runs every structural check that needs no Docker and no test database, in one command, and
-`scripts/preflight.mjs` is the list: it runs the pure standalone test files and no database test file, in either mode, and says how many
-database test files it did not run (those are CI's Full run). `npm run preflight:static` also leaves out the client unit tests, the
-production build and its budgets, and is never a push
+Run `npm run preflight` first, always. It runs the structural checks in one command, and `scripts/preflight.mjs` is the list. It runs the
+test files the branch's changes reach, as `testing/_shared/reached-test-files.mjs` answers from the import graph against the merge base
+with `origin/main`: the pure standalone files they reach (`ran N of M pure files: <why>`), the client specs vitest's `--changed <merge base>`
+reaches, and, in the stage `test:standalone (reached database files)`, the database test files they reach, against a MongoDB of the run's
+own (the one the container runner starts for it, `YTHRIL_TEST_MONGO_HOST`, else one the stage starts and removes), at most 10 recorded
+minutes of them; over that it runs the ones within two imports of a changed file and names the rest as left to CI's Full run. A change
+to a package file, a lockfile, a tsconfig, the test harness (`testing/_init/`, `testing/_shared/`, `scripts/preflight.mjs`,
+`scripts/_shared/`) or a file it cannot place runs every file, and says which file. `npm run preflight:static` also leaves out the client
+unit tests, the production build and its budgets and the database files, and is never a push
 pass. Its changelog step compares a branch with the release line it tracks (`origin/release/<line>`), else with `origin/main`;
 `PREFLIGHT_CHANGELOG_BASE` names another base. Its first step, `scripts/unregistered-local-files.mjs`, fails when the checkout holds a file git does not track that no rule naming a
 place registers: a file `git status` lists as untracked, or one that only a catch-all ignore rule (`*.log`, `*.txt`, any `*.<ext>` or other
@@ -813,7 +818,7 @@ Every variable the scripts and runners in `scripts/` and `testing/_init/` read i
 
 | Variable | Read by | Meaning |
 |---|---|---|
-| `YTHRIL_TEST_MONGO_HOST`, `YTHRIL_TEST_MONGO_PORT` | `testing/_shared/test-mongo-address.mjs` | Where the database-backed standalone tests find the test MongoDB (CI's Full run and `npm run test:up`; local preflight runs none of them). Defaults are the test stack's loopback address and published port. |
+| `YTHRIL_TEST_MONGO_HOST`, `YTHRIL_TEST_MONGO_PORT` | `testing/_shared/test-mongo-address.mjs` | Where the database-backed standalone tests find the test MongoDB (CI's Full run and `npm run test:up`; local preflight's database stage sets them for the files it reaches). Defaults are the test stack's loopback address and published port. |
 | `YTHRIL_TEST_DB_SHARDS`, `YTHRIL_TEST_DB_SHARD_WIDTH` | `testing/_init/db-shard-stack.mjs` | How many fresh MongoDBs the database third is spread over (1 is the one at `YTHRIL_TEST_MONGO_PORT`; default from the Docker VM, at most 4; up to 8) and how many files run at once on each (default 4). |
 | `YTHRIL_TEST_DB_SHARDS_STARTED` | `testing/_init/db-shard-stack.mjs` | `1`: the shard MongoDBs were started outside this run (`db-shard-stack.mjs up`), so the run checks each answers, uses them and does not remove them. Needs `YTHRIL_TEST_DB_SHARDS` of 2 or more; any other value is refused. |
 | `YTHRIL_TEST_DB_SHARD_INDEX` | `testing/_shared/db-shard-plan.mjs` (`dbFilesThisProcessRuns`) | With `YTHRIL_TEST_DB_SHARDS`, run exactly one shard of the database third (the files of `planDbShards(files, count)[index]`) against the MongoDB at `YTHRIL_TEST_MONGO_PORT`, starting none; CI sets it from its matrix. An index with no count, or outside 0 to the count minus one, is refused (non-zero). Only with `--only=db`. |

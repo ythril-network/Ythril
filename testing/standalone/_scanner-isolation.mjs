@@ -35,8 +35,14 @@
  * that filter (`readerFilter`), built by the keyset module as the scanners build it. The fixture's own default seeds carry no `seq`
  * in range and would cost the scan nothing.
  *
- * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then
- *      node --test testing/standalone/a-failing-space-does-not-stop-the-scanners-db.test.js
+ * ## Why it is a helper (bundle-445)
+ *
+ * One file held both scanners and took 72.1 s crowded on main CI 47449762418, over the 60 s per-file budget. Each scanner is a shard file of its
+ * own (`a-failing-space-does-not-stop-the-<scanner>-scanner-db.test.js`) that calls {@link describeScannerIsolation} with its prefix; the dupe
+ * shard holds that the shard files name every scanner exactly once. A process per scanner also keeps the `findOne` patch and the process-wide
+ * quarantine of a hung space to one scanner.
+ *
+ * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then one of the shard files
  * (requires a prior `npm run build:server`)
  */
 import { describe, it, before, after, beforeEach } from 'node:test';
@@ -78,19 +84,33 @@ const SEEDTO = (s) => `${s.prefix}-seedto`;
 const SEEDFAIL = (s) => `${s.prefix}-seedfail`;
 /** Last in the config, so a pass that stops at the first failure leaves exactly this one unscanned. */
 const OK = 'scan-ok';
-const ALL = [...SCANNERS.flatMap(s => [FAIL(s), HANG(s), SEEDTO(s), SEEDFAIL(s)]), OK];
+/** The scanners by prefix, for the shard files and their coverage check. */
+export const SCANNER_PREFIXES = Object.freeze(SCANNERS.map(s => s.prefix));
 
 // A scanner reads by POSITION (bundle-81), and a carried row's position is its seq.
 const fact = (space, i) => ({ _id: `${space}-f${i}`, spaceId: space, fact: `fact ${i} of ${space}`, seq: i, pos: i, posAtSeq: i, createdAt: '2025-01-01T00:00:00.000Z' });
 
-describe('a failing or hung space does not stop the scanners', { skip }, () => {
+/**
+ * The cases for the scanner `prefix` names (one of {@link SCANNER_PREFIXES}); THROWS for any other, so a shard file with a typo fails loudly.
+ *
+ * @param {string} prefix
+ */
+export function describeScannerIsolation(prefix) {
+  const only = SCANNERS.find(s => s.prefix === prefix);
+  if (!only) throw new Error(`no scanner has the prefix ${JSON.stringify(prefix)}; the prefixes are ${SCANNER_PREFIXES.join(', ')}`);
+  const ALL = [FAIL(only), HANG(only), SEEDTO(only), SEEDFAIL(only), OK];
+  describeCases(only, ALL);
+}
+
+function describeCases(only, ALL) {
+describe(`a failing or hung space does not stop the ${only.name}`, { skip }, () => {
   let door; let proto; let realFindOne; let StoreTimeout;
   /** The `findOne` calls the patch saw, per collection, and the collections it is armed to answer with a timeout. */
   const findOneSeen = new Map();
   const armed = new Map();
 
   before(async () => {
-    door = await openPushDoor({ suite: 'scanisol', spaces: ALL.map(id => ({ id, label: id, folders: [] })) });
+    door = await openPushDoor({ suite: `scanisol-${only.prefix}`, spaces: ALL.map(id => ({ id, label: id, folders: [] })) });
     const available = await door.mongo.checkVectorSearchAvailability();
     assert.equal(available.available, true, 'the harness Mongo has no $vectorSearch: the scanners return before reading anything, so every case below would pass for no reason');
     ({ StoreTimeout } = await import('../../server/dist/db/write-timeout.js'));
@@ -125,7 +145,7 @@ describe('a failing or hung space does not stop the scanners', { skip }, () => {
   const cursorOf = async (scanner, space) => (await door.mongo.col('ythril_dupe_scan_state').findOne({ _id: scanner.cursorId(space) }))?.cursorSeq ?? null;
   const said = (lines, step, space) => lines.filter(l => l.includes(`${step} failed for space '${space}'`));
 
-  for (const scanner of SCANNERS) {
+  for (const scanner of [only]) {
     describe(scanner.name, () => {
       let run;
       before(async () => { run = await scanner.load(); });
@@ -224,3 +244,4 @@ describe('a failing or hung space does not stop the scanners', { skip }, () => {
     });
   }
 });
+}

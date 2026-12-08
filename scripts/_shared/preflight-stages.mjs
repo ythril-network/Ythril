@@ -67,6 +67,12 @@ export const BUILT_GATES = Object.freeze([
   ['audit-route-coverage', 'a mutating route with no audit rule leaves no trace of who changed what'],
 ].map(Object.freeze));
 
+/**
+ * The stage that runs the database (`-db`) standalone files the branch reaches (Q-1094), against a database of its own, within a 10-minute
+ * recorded budget (`testing/_shared/reached-test-files.mjs`). `static: false`: a static run runs none.
+ */
+export const DATABASE_STAGE = 'test:standalone (reached database files)';
+
 /** The one stage every other source stage waits for: it asks git alone, and `test files parse` writes sibling files. */
 const FIRST_STAGE = 'unregistered-local-files';
 const AFTER_FIRST = Object.freeze([FIRST_STAGE]);
@@ -104,6 +110,7 @@ export const PREFLIGHT_STAGES = Object.freeze([
 
   { name: 'client unit tests', kind: 'test', static: false },
   { name: 'test:standalone (offline subset)', kind: 'test', needs: ['build:server', 'build:prod'] },
+  { name: DATABASE_STAGE, kind: 'test', static: false, needs: ['build:server'] },
 ].map(s => Object.freeze(s.needs ? { ...s, needs: Object.freeze([...s.needs]) } : s)));
 
 const rankOf = (kind) => STAGE_KINDS.indexOf(kind);
