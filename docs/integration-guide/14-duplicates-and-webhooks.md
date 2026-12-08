@@ -837,7 +837,7 @@ whitespace are not preserved by a parse/stringify round trip.
 - **A subscription is marked `failing` after six exhausted retry schedules in a row**, each the full set of attempts of one
   event; a delivered event resets the count to 0. A failing subscription receives no new events, and the retries already
   queued for it are dropped when they come due (counted in `ythril_webhook_retries_dropped_total`, by `reason`: `deleted`,
-  `disabled` or `failing`); a dropped retry stays dropped after the subscription recovers. A subscription whose `enabled`
+  `disabled`, `failing` or `filtered`, a subscription narrowed while the retry waited); a dropped retry stays dropped after the subscription recovers. A subscription whose `enabled`
   is not `true` takes no deliveries.
 - **A failing subscription recovers by itself.** The retry poll probes it with a `test.ping` event whose `entry` carries
   `"probe": true`, signed like every delivery. The first probe goes out within a tick of the subscription being marked
