@@ -93,8 +93,8 @@ function afterLibraryEdit(names: readonly string[]): void {
  * terms one address (Q-748, `libraryRdfGuard`): then answer the 409 and store nothing. Every library write that changes entries saves here.
  */
 function savedUnlessRdfRefuses(next: ParsedLibraryEntry[], rebase: boolean, res: import('express').Response): boolean {
-  const after = { library: next, namespaces: libraryNamespaces() };
-  const refused = libraryRdfGuard(getConfig().spaces, currentLibraryState(), after, rebase) ?? libraryRdfOffRefusal(getConfig().spaces, currentLibraryState(), after);
+  const refused = libraryRdfGuard(getConfig().spaces, currentLibraryState(), { library: next, namespaces: libraryNamespaces() }, rebase)
+    ?? libraryRdfOffRefusal(getConfig().spaces, currentLibraryState(), { library: next, namespaces: libraryNamespaces() });
   if (refused) { res.status(refused.status).json(refused.body); return false; }
   saveSchemaLibrary(next);
   forgetNamespacesOfEmptyGroups(next);
