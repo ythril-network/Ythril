@@ -30,9 +30,16 @@
  */
 
 import { isShuttingDown } from '../lifecycle.js';
+import { startInBackground, trackInBackground, type BackgroundKind } from '../util/background-work.js';
 
 /** Optional hooks, used by the sync engine for its debug logging. */
 export interface CoalescingRunnerHooks {
+  /**
+   * The kind of background work this runner's flights are (`util/background-work.ts`): every flight it starts, its queued rerun included, is
+   * held under this kind and the run's key, so a test and the shutdown wait for it. Without one the runner counts nothing but its rerun, which
+   * nobody awaits and which runs as `coalesced-rerun` work of the instance.
+   */
+  kind?: BackgroundKind;
   /** A trigger arrived while a job was in flight and a rerun was queued. */
   onQueued?(key: string): void;
   /** A queued rerun is starting. */
@@ -77,7 +84,8 @@ export function createCoalescingRunner<T, P extends object = object>(hooks: Coal
   const running = new Map<string, CoalescingJoin<T, P>>();
   const rerunRequested = new Set<string>();
 
-  function join(key: string, job: (progress: P) => Promise<T>): CoalescingJoin<T, P> {
+  /** `asRerun`: the runner's own queued rerun, which the module already holds as started work, so it is not counted a second time. */
+  function join(key: string, job: (progress: P) => Promise<T>, asRerun = false): CoalescingJoin<T, P> {
     const inflight = running.get(key);
     if (inflight) {
       // Join the running job and ask for one more pass after it. `add` on a Set is what makes this
@@ -93,6 +101,7 @@ export function createCoalescingRunner<T, P extends object = object>(hooks: Coal
     const progress = {} as P;
     let started: Promise<T>;
     try { started = job(progress); } catch (err) { started = Promise.reject(err); }
+    if (hooks.kind !== undefined && !asRerun) started = trackInBackground(hooks.kind, key, started);
     const promise = started.finally(() => {
       // Release FIRST, so the rerun below sees a free key rather than joining the job that is ending.
       running.delete(key);
@@ -100,7 +109,10 @@ export function createCoalescingRunner<T, P extends object = object>(hooks: Coal
       // (bundle-39 D5). What it was asked for is picked up by the first cycle after the next start.
       if (rerunRequested.delete(key) && !isShuttingDown()) {
         hooks.onRerun?.(key);
-        void join(key, job).promise;
+        // Joined at once, so the key is taken before any caller of the ending flight resumes. Nobody awaits the rerun: it is started work,
+        // whose failure is logged once, never an unhandled rejection.
+        const rerun = join(key, job, true).promise;
+        startInBackground(hooks.kind ?? 'coalesced-rerun', hooks.kind !== undefined ? key : null, () => rerun);
       }
     });
     const flight: CoalescingJoin<T, P> = { promise, progress };

@@ -16,10 +16,12 @@
  * wait for ever or forget to wait: it waits up to `SPACE_ACT_SEARCH_INDEX_MS` for the drop to settle and, when one is still
  * running, refuses with {@link SpaceStillBeingRemoved}, which every door answers as a retryable `503` with the same code.
  *
- * In memory only: the drops it tracks die with the process, and a boot resume of a delete (`dropSpaceData` again) registers its own.
+ * The drops are held as background work of kind `search-index-drop`, keyed by the space id (`util/background-work.ts`), so the shutdown's
+ * drain waits for them too. In memory only: the drops it tracks die with the process, and a boot resume of a delete (`dropSpaceData` again)
+ * registers its own.
  */
 import { spaceActKnob } from './space-act-contract.js';
-import { isTimeBoundEnded, withinTimeBound } from '../util/time-bound.js';
+import { backgroundSettledWithin, trackInBackground } from '../util/background-work.js';
 
 /** The machine name of the refusal, in `body.code` on REST and `structuredContent.code` on MCP. */
 export const SPACE_STILL_BEING_REMOVED = 'space_still_being_removed';
@@ -36,22 +38,12 @@ export class SpaceStillBeingRemoved extends Error {
   }
 }
 
-const running = new Map<string, Set<Promise<unknown>>>();
-
 /**
- * Register `drop` against `spaceId` until it settles and return it unchanged. The entry is removed in a `finally`, however the drop
+ * Register `drop` against `spaceId` until it settles, and return its own outcome. The entry is removed in a `finally`, however the drop
  * ends, so a failed drop never holds an id.
  */
 export function trackSearchIndexDrop<T>(spaceId: string, drop: Promise<T>): Promise<T> {
-  let set = running.get(spaceId);
-  if (!set) running.set(spaceId, set = new Set());
-  const mine = set;
-  const entry = drop.then(() => undefined, () => undefined).finally(() => {
-    mine.delete(entry);
-    if (mine.size === 0 && running.get(spaceId) === mine) running.delete(spaceId);
-  });
-  mine.add(entry);
-  return drop;
+  return trackInBackground('search-index-drop', spaceId, drop);
 }
 
 /**
@@ -59,12 +51,6 @@ export function trackSearchIndexDrop<T>(spaceId: string, drop: Promise<T>): Prom
  * when one still is. Returns at once when none is registered, which is every call but the one that races a slow mongot.
  */
 export async function settleSearchIndexDropsOf(spaceId: string): Promise<void> {
-  const set = running.get(spaceId);
-  if (!set || set.size === 0) return;
-  try {
-    await withinTimeBound(Promise.all([...set]), spaceActKnob('SPACE_ACT_SEARCH_INDEX_MS'), `the search-index drops of ${spaceId}`);
-  } catch (err) {
-    if (isTimeBoundEnded(err)) throw new SpaceStillBeingRemoved(spaceId);
-    throw err;
-  }
+  const verdict = await backgroundSettledWithin({ kind: 'search-index-drop', key: spaceId }, spaceActKnob('SPACE_ACT_SEARCH_INDEX_MS'));
+  if (!verdict.finished) throw new SpaceStillBeingRemoved(spaceId);
 }
