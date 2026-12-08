@@ -38,14 +38,14 @@
  * ## Why it is a helper (bundle-445)
  *
  * One file held both scanners and took 72.1 s crowded on main CI 47449762418, over the 60 s per-file budget. Each scanner is a shard file of its
- * own (`a-failing-space-does-not-stop-the-<scanner>-scanner-db.test.js`) that calls {@link describeScannerIsolation} with its prefix; the dupe
+ * own (`a-failing-space-does-not-stop-the-<scanner>-scanner-db.test.js`) that declares the cases {@link scannerIsolationCases} returns for its
+ * prefix (the cases are data here and declared in the test file, so node records them under the file that ran them); the dupe
  * shard holds that the shard files name every scanner exactly once. A process per scanner also keeps the `findOne` patch and the process-wide
  * quarantine of a hung space to one scanner.
  *
  * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then one of the shard files
  * (requires a prior `npm run build:server`)
  */
-import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openPushDoor } from './_push-door.mjs';
@@ -91,25 +91,24 @@ export const SCANNER_PREFIXES = Object.freeze(SCANNERS.map(s => s.prefix));
 const fact = (space, i) => ({ _id: `${space}-f${i}`, spaceId: space, fact: `fact ${i} of ${space}`, seq: i, pos: i, posAtSeq: i, createdAt: '2025-01-01T00:00:00.000Z' });
 
 /**
- * The cases for the scanner `prefix` names (one of {@link SCANNER_PREFIXES}); THROWS for any other, so a shard file with a typo fails loudly.
+ * The cases for the scanner `prefix` names (one of {@link SCANNER_PREFIXES}), as data the shard file declares:
+ * `{ title, skip, before, after, beforeEach, scanner, beforeScanner, cases: [{ title, options, fn }] }`. THROWS for any other prefix, so a
+ * shard file with a typo fails loudly.
  *
  * @param {string} prefix
  */
-export function describeScannerIsolation(prefix) {
+export function scannerIsolationCases(prefix) {
   const only = SCANNERS.find(s => s.prefix === prefix);
   if (!only) throw new Error(`no scanner has the prefix ${JSON.stringify(prefix)}; the prefixes are ${SCANNER_PREFIXES.join(', ')}`);
   const ALL = [FAIL(only), HANG(only), SEEDTO(only), SEEDFAIL(only), OK];
-  describeCases(only, ALL);
-}
-
-function describeCases(only, ALL) {
-describe(`a failing or hung space does not stop the ${only.name}`, { skip }, () => {
+  const suite = { title: `a failing or hung space does not stop the ${only.name}`, skip, scanner: only.name, cases: [] };
+  const it = (title, options, fn) => suite.cases.push({ title, options, fn });
   let door; let proto; let realFindOne; let StoreTimeout;
   /** The `findOne` calls the patch saw, per collection, and the collections it is armed to answer with a timeout. */
   const findOneSeen = new Map();
   const armed = new Map();
 
-  before(async () => {
+  suite.before = async () => {
     door = await openPushDoor({ suite: `scanisol-${only.prefix}`, spaces: ALL.map(id => ({ id, label: id, folders: [] })) });
     const available = await door.mongo.checkVectorSearchAvailability();
     assert.equal(available.available, true, 'the harness Mongo has no $vectorSearch: the scanners return before reading anything, so every case below would pass for no reason');
@@ -129,26 +128,27 @@ describe(`a failing or hung space does not stop the ${only.name}`, { skip }, () 
       }
       return realFindOne.call(this, filter, ...rest);
     };
-  });
-  after(async () => {
+  };
+  suite.after = async () => {
     if (proto && realFindOne) proto.findOne = realFindOne;
     await door?.close();
-  });
-  beforeEach(async () => {
+  };
+  suite.beforeEach = async () => {
     findOneSeen.clear();
     armed.clear();
     await door.mongo.col('ythril_dupe_scan_state').deleteMany({});
     await door.coll(OK, 'facts').deleteMany({});
     await door.coll(OK, 'facts').insertMany([1, 2, 3].map(i => fact(OK, i)));
-  });
+  };
 
   const cursorOf = async (scanner, space) => (await door.mongo.col('ythril_dupe_scan_state').findOne({ _id: scanner.cursorId(space) }))?.cursorSeq ?? null;
   const said = (lines, step, space) => lines.filter(l => l.includes(`${step} failed for space '${space}'`));
 
-  for (const scanner of [only]) {
-    describe(scanner.name, () => {
-      let run;
-      before(async () => { run = await scanner.load(); });
+  const scanner = only;
+  let run;
+  suite.beforeScanner = async () => { run = await scanner.load(); };
+  {
+    {
 
       it('a space whose read FAILS is reported once in the shared words, and the space behind it is scanned', { timeout: 60_000 }, async () => {
         const space = FAIL(scanner);
@@ -241,7 +241,7 @@ describe(`a failing or hung space does not stop the ${only.name}`, { skip }, () 
         assert.equal(await cursorOf(scanner, space), SEEDS, 'a seed that fails every time would hold the cursor: it moves past it, as it always did');
         assert.equal(await cursorOf(scanner, OK), 3, 'the space behind it was scanned');
       });
-    });
+    }
   }
-});
+  return suite;
 }

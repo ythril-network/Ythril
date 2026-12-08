@@ -20,6 +20,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { selectReached, boundDatabaseFiles, graphSources } from '../_shared/reached-test-files.mjs';
+import { escapeRegExp } from '../../scripts/_shared/escape-regexp.mjs';
 
 const S = (file, code = '') => ({ file, code });
 
@@ -72,7 +73,7 @@ describe('reached-test-files: which standalone files a change reaches', () => {
     it(`a change to ${trigger} answers everything, naming that file`, () => {
       const r = selectReached({ changed: ['server/src/db/leaf.ts', trigger], sources: TREE });
       assert.equal(r.everything, true, `${trigger} left the answer partial: ${r.why}`);
-      assert.match(r.why, new RegExp(trigger.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      assert.match(r.why, new RegExp(escapeRegExp(trigger)));
       assert.equal(r.files.length, TREE.filter(s => s.file.endsWith('.test.js')).length);
     });
   }

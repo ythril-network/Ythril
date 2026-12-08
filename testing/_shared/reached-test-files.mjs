@@ -25,7 +25,7 @@
 import { execFileSync } from 'node:child_process';
 import { posix } from 'node:path';
 import { graphOf, reachingTo } from '../../tools/flow-checks/_import-graph.mjs';
-import { readTrackedSources, trackedSources, REPO_ROOT } from '../standalone/_sources.mjs';
+import { readTrackedSources, trackedSources, isTestFile, REPO_ROOT } from '../standalone/_sources.mjs';
 
 /** A changed file matching one of these answers everything: `[pattern, what it is]`. */
 export const EVERYTHING_TRIGGERS = Object.freeze([
@@ -43,8 +43,8 @@ export const EVERYTHING_TRIGGERS = Object.freeze([
 /** Changed files that reach no imported test: the text-only files and the source gates read them, and those run in every preflight. */
 const TEXT_ONLY = /^docs\/|\.md$/;
 
-/** The standalone test files: the set a selection is drawn from. */
-const isStandaloneTest = (f) => /^testing\/standalone\/[^/]+\.test\.js$/.test(f);
+/** The standalone test files: the set a selection is drawn from (a test file, as `_sources.mjs` defines one, directly under testing/standalone). */
+const isStandaloneTest = (f) => posix.dirname(f) === 'testing/standalone' && isTestFile(f);
 
 /** The graph's own sources, by extension; a `.json` is a node with no imports, so a JSON import names it. */
 const GRAPH_EXT = ['.ts', '.js', '.mjs', '.cjs'];
