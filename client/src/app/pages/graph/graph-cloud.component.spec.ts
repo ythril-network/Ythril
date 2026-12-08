@@ -1164,7 +1164,7 @@ describe('on a phone the record panel is a bottom sheet, and the bar folds into 
     page.fixture.detectChanges();
     expect(fold(page).getAttribute('aria-expanded')).toBe('true');
     expect(region.classList.contains('open')).toBe(true);
-    expect(declared('.cloud-tools-toggle').display).toBe('none');
+    expect(declared('.cloud-tools-toggle')['display']).toBe('none');
     expect(declaredText('.cloud-tools-toggle', PHONE)).toMatch(/display:\s*inline-flex/);
     expect(declaredText('.cloud-tools', PHONE)).toMatch(/display:\s*none/);
     expect(declaredText('.cloud-tools.open', PHONE)).toMatch(/display:\s*flex/);

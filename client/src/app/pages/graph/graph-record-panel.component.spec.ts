@@ -278,7 +278,7 @@ describe('the bottom sheet on a phone (C3, Q-1080)', () => {
 
   it('the grip shows only on a phone, sticky over the header, which moves down by its height', () => {
     mount();
-    expect(declared('.rec-grip').display).toBe('none');
+    expect(declared('.rec-grip')['display']).toBe('none');
     expect(declaredText('.rec-grip', PHONE)).toMatch(/display:\s*flex/);
     expect(declaredText('.rec-grip', PHONE)).toMatch(/position:\s*sticky/);
     expect(declaredText('.rec-head', PHONE)).toMatch(/top:\s*20px/);
