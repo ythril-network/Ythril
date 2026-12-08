@@ -292,9 +292,7 @@ export class SpaceRdfCardComponent {
 
   /** The Schema tab on `kind:type`: the switch-off warning's way to a declaration (mockup r2 scene 4). */
   openType(kind: string, type: string): void {
-    this.state.settingsTab.set('schema');
-    this.state.schemaCollTab.set(kind as KnowledgeType);
-    this.state.selectType(kind as KnowledgeType, type);
+    this.state.showType(kind as KnowledgeType, type);
   }
   /**
    * The base the server will store for a switch-on with none typed: the instance's public address, `/ld/` and the space id

@@ -103,7 +103,7 @@ export const TYPE_HEAD_STYLES = `
         (keydown.enter)="onEnter()" (keydown.escape)="onEscape($event)" (blur)="commit()" (click)="$event.stopPropagation()"
         [attr.aria-label]="labelKey() | transloco: labelParams()" />
     } @else {
-      <span class="nm-text" [class]="nameClass()" [attr.title]="name()">{{ name() }}</span>
+      <span class="nm-text" [class]="nameClass()" [attr.title]="name()" tabindex="-1">{{ name() }}</span>
       <button #pencil class="icon-btn" type="button" (click)="$event.stopPropagation(); start()"
         [attr.title]="titleKey() | transloco" [attr.aria-label]="labelKey() | transloco: labelParams()"><ph-icon name="pencil-simple" [size]="13"/></button>
     }

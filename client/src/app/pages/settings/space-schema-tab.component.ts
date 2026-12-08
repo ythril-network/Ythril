@@ -39,7 +39,7 @@ import { StatusPillComponent, type StatusVariant } from '../../shared/status-pil
 import { httpErrorReason } from '../../core/http-error';
 import { libraryEntryDisplayName, type NamedLibraryEntry } from '../../core/library-entry-display-name';
 import { saveBlob } from '../../core/authenticated-download';
-import { answerStoredCheckFocus } from './stored-check-focus';
+import { answerStoredCheckFocus, answerTypeFocus } from './stored-check-focus';
 
 import { SCHEMA_MD_STYLES } from './schema-styles';
 import { SchemaTypeEditorComponent } from './schema-type-editor.component';
@@ -515,6 +515,7 @@ export class SpaceSchemaTabComponent implements OnInit {
     inject(DestroyRef).onDestroy(() => this.kindReads?.unsubscribe());
     // Q-1069: the switch-on warning's link puts the check on the stored data and focuses its button, once; the user runs it (a heavy call).
     answerStoredCheckFocus(this.state, this.host, () => this.setValidateMode('stored'));
+    answerTypeFocus(this.state, this.host);
   }
 
   /**
