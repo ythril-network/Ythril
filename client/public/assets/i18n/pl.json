@@ -1453,7 +1453,7 @@
   "spaces.schema.inherited.through": "(rodzaj, przez {{type}})",
   "spaces.schema.inherited.sameAs": "(to samo co)",
   "spaces.schema.inherited.rule": "Reguła {{name}}",
-  "spaces.schema.refusal.label_declaration_refused": "Te deklaracje krawędzi przeczą sobie, więc schematu nie zapisano.",
+  "spaces.schema.refusal.label.headline": "Te deklaracje krawędzi przeczą sobie, więc schematu nie zapisano.",
   "spaces.schema.refusal.label.at": "{{label}}: {{text}}",
   "spaces.schema.refusal.label.self": "Nazwa od drugiego końca to ta sama krawędź. Dla krawędzi czytanej tak samo od obu końców wybierz „Ta sama krawędź od obu końców”.",
   "spaces.schema.refusal.label.names-a-label": "{{name}} jest już krawędzią tej przestrzeni: jeden związek to jedna krawędź czytana od obu końców. Wybierz inną nazwę albo zadeklaruj to tylko przy jednej z nich.",

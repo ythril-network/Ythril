@@ -1453,7 +1453,7 @@
   "spaces.schema.inherited.through": "(Art von, über {{type}})",
   "spaces.schema.inherited.sameAs": "(dasselbe wie)",
   "spaces.schema.inherited.rule": "Regel {{name}}",
-  "spaces.schema.refusal.label_declaration_refused": "Diese Angaben zu Kanten widersprechen sich, deshalb wurde das Schema nicht gespeichert.",
+  "spaces.schema.refusal.label.headline": "Diese Angaben zu Kanten widersprechen sich, deshalb wurde das Schema nicht gespeichert.",
   "spaces.schema.refusal.label.at": "{{label}}: {{text}}",
   "spaces.schema.refusal.label.self": "Der Name vom anderen Ende ist diese Kante selbst. Für eine Kante, die von beiden Enden gleich gelesen wird, wähle „Von beiden Enden dieselbe Kante“.",
   "spaces.schema.refusal.label.names-a-label": "{{name}} ist schon eine Kante dieses Space: Eine Verbindung ist eine Kante, von beiden Enden gelesen. Wähle einen anderen Namen, oder gib es nur an einer der beiden an.",

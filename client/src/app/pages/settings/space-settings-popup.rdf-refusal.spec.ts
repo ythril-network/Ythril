@@ -174,7 +174,7 @@ describe('a refused declaration opens the type its cause names and marks the fie
     expect(state.schemaCollTab()).toBe('edge');
     expect(state.schSelectedType).toEqual({ kt: 'edge', name: 'knows' });
     expect(state.declarationRefusal()).toEqual([{ kind: 'edge', type: 'knows', field: 'symmetric', reason: 'inverse-and-symmetric' }]);
-    expect(state.settingsError()).toContain(EN['spaces.schema.refusal.label_declaration_refused']);
+    expect(state.settingsError()).toContain(EN['spaces.schema.refusal.label.headline']);
     expect(state.settingsError()).not.toContain('server English');
   });
 });
