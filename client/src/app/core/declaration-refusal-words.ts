@@ -1,6 +1,9 @@
 import { isPlainObject } from './plain-object';
 import type { LabelDeclarationReason, TypeRelationReason } from './companion-rules';
-import { answerCode, refusalCauses, type RefusalTranslator } from './refusal-text';
+import { answerCode, refusalCauses, refusalText, type RefusalSource, type RefusalTranslator } from './refusal-text';
+
+/** The family the Schema tab's own refusals are worded in (`spaces.schema.refusal.<code>`), read through `refusal-text.ts`. */
+export const SCHEMA_REFUSAL_PREFIX = 'spaces.schema.refusal';
 
 type Translate = (key: string, params?: Record<string, unknown>) => string;
 
@@ -135,7 +138,7 @@ export function isLabelRefusal(err: unknown): boolean {
  */
 export function labelRefusalText(t: RefusalTranslator, err: unknown): string {
   const translate: Translate = (k, p) => t.translate(k, p);
-  const headline = t.translate('spaces.schema.refusal.label_declaration_refused');
+  const headline = refusalText(t, err as RefusalSource, 'spaces.schema.refusal.label_declaration_refused', SCHEMA_REFUSAL_PREFIX);
   const marks = declarationMarksOf(refusalCauses(err));
   const labels = distinct(marks.filter(isLabelMark).map(m => {
     const text = fieldIssueText(translate, m);
