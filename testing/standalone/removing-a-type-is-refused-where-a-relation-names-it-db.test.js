@@ -13,7 +13,7 @@
  * - The REST DELETE and the MCP replace both answer 422, in the same sentence naming the type that declares the relation and the target
  *   that is gone, and the space keeps both types.
  * - A removal nothing names is stored (204), and a removal of the declaring type first, then its target, is stored: the order is the user's.
- * - A space with RDF off declares no relation (the switch-off refusal holds them out), so its removal is not held to them.
+ * - A space with RDF off is not held to a relation at a removal: RDF does not read the relations while it is off.
  *
  * Run: node --test testing/standalone/removing-a-type-is-refused-where-a-relation-names-it-db.test.js   (requires a prior server build and the test MongoDB)
  */

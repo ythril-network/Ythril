@@ -75,27 +75,27 @@ export interface TypeSchemaState {
   description:     string;
   namingPattern:   string;
   /**
-   * Edge-only, and carried rather than edited — there is no control for either yet.
+   * Edge-only: the end lists and the source end's "at most one" check in the type editor.
    *
-   * They are HERE because `typeSchemaFromState` rebuilds the type object from scratch (`const ts: TypeSchema =
+   * They are HERE, carried as well as edited, because `typeSchemaFromState` rebuilds the type object from scratch (`const ts: TypeSchema =
    * {}`), so a field this state does not hold is DELETED the next time an operator saves any type schema in the
    * UI. An operator who declared endpoint types through the API and later renamed a property in the editor would
    * have silently lost the declaration.
    *
-   * That is why "no control" and "not carried" are different decisions, and only the first is on the table:
-   * `type-schema-editable.test.js` exempts a field from needing an input, never from surviving a save.
+   * "No control" and "not carried" were always different decisions: `type-schema-editable.test.js` exempts a field from needing an
+   * input, never from surviving a save.
    */
   endpoints?:  { from?: string[]; to?: string[] };
   functional?: boolean;
-  /** Q-773: one edge per object, carried rather than edited (no control yet: C3), for the reason the two fields above are carried. */
+  /** Q-773: one edge per object, set by the target end's check (Q-775), and carried for the reason the two fields above are. */
   inverseFunctional?: boolean;
   /** Q-748: the type's RDF address, carried rather than edited (no control yet), for the reason the two fields above are carried. */
   iri?: string;
-  /** Q-765: an edge label's inverse name, symmetry and transitivity, carried rather than edited (no control yet), for the same reason. */
+  /** Q-765: an edge label's inverse name, symmetry and transitivity, set by "Read from the other end as" and "Carries along a chain" (Q-775), and carried for the same reason. */
   inverseOf?: string;
   symmetric?: boolean;
   transitive?: boolean;
-  /** Q-770: an entity, fact or chrono type's place in the type hierarchy, carried rather than edited (no control yet: C3), for the same reason. */
+  /** Q-770: an entity, fact or chrono type's place in the type hierarchy, set by its pickers while RDF is on (Q-775) and carried while it is off, for the same reason. */
   subTypeOf?: string[];
   equivalentTo?: string[];
   disjointWith?: string[];

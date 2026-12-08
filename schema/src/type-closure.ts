@@ -62,7 +62,7 @@ const quoteAll = (xs: Iterable<string>): string => sorted(xs).map(q).join(', ');
 
 /**
  * The relation fields (of `among`: all three by default) a type schema declares, each a non-empty list. THE one reading of "does this type
- * declare a relation": the switch-off refusal's list, the arrival check, a rule's "inherits" and an extraction's proposal all ask it, so
+ * declare a relation": the switch-off warning's list, the arrival check, a rule's "inherits" and an extraction's proposal all ask it, so
  * none can read a list that is not empty differently.
  */
 export function declaredRelationFields(schema: unknown, among: readonly string[] = RDF_TYPE_RELATION_FIELDS): string[] {
