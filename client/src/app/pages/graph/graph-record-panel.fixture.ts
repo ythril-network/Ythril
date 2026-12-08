@@ -16,23 +16,22 @@ export const BETA: PanelRecord = { id: 'b', name: 'Beta', type: 'thing', relatio
 
 /** The cloud HUB and BETA come from: Hub knows Alpha and Beta, and Gamma knows Hub. */
 export function smallCloud(): GraphCloud {
-  return parseGraphCloud({
-    space: 'work', revision: 'r1', members: ['work'], memberRecords: [4], ids: ['hub', 'a', 'b', 'c'], names: ['Hub', 'Alpha', 'Beta', 'Gamma'],
-    types: ['person', 'thing'], type: [0, 1, 1, 0], labels: ['knows'], edges: [0, 1, 0, 2, 3, 0], edgeLabel: [0, 0, 0], edgesLeftOut: 0,
-  });
+  return cloudOf('work', [['Hub', 'person', 'hub'], ['Alpha', 'thing', 'a'], ['Beta', 'thing', 'b'], ['Gamma', 'person', 'c']],
+    [['Hub', 'knows', 'Alpha'], ['Hub', 'knows', 'Beta'], ['Gamma', 'knows', 'Hub']]);
 }
 
 /** One edge of a cloud built by {@link cloudOf}: from, label, to, each by record name. */
 export type Link = readonly [string, string, string];
 
-/** A cloud of `records` (name and type each; the id is the name) joined by `links`: the shape the graph-cloud read answers. */
-export function cloudOf(space: string, records: readonly (readonly [string, string])[], links: readonly Link[]): GraphCloud {
+/** A cloud of `records` (name, type and id each; the id is the name when not given) joined by `links`: the shape the graph-cloud read answers. */
+export function cloudOf(space: string, records: readonly (readonly [string, string, string?])[], links: readonly Link[]): GraphCloud {
   const names = records.map(([n]) => n);
+  const ids = records.map(([n, , id]) => id ?? n);
   const types = [...new Set(records.map(([, t]) => t))];
   const labels = [...new Set(links.map(([, l]) => l))];
   const at = (n: string): number => { const i = names.indexOf(n); if (i < 0) throw new Error(`no record ${n}`); return i; };
   return parseGraphCloud({
-    space, revision: 'r1', members: [space], memberRecords: [names.length], ids: names, names, types,
+    space, revision: 'r1', members: [space], memberRecords: [names.length], ids, names, types,
     type: records.map(([, t]) => types.indexOf(t)), labels, edges: links.flatMap(([f, , t]) => [at(f), at(t)]),
     edgeLabel: links.map(([, l]) => labels.indexOf(l)), edgesLeftOut: 0,
   });
@@ -75,8 +74,9 @@ export function mount(record: PanelRecord = HUB, words: Record<string, string> =
   });
   const f = TestBed.createComponent(GraphRecordPanelComponent);
   f.componentRef.setInput('record', record);
-  f.componentRef.setInput('cloud', smallCloud());
-  f.componentRef.setInput('index', record.id === BETA.id ? 2 : 0);
+  const cloud = smallCloud();
+  f.componentRef.setInput('cloud', cloud);
+  f.componentRef.setInput('index', cloud.ids.indexOf(record.id));
   f.detectChanges();
   return { f, c: f.componentInstance, http: TestBed.inject(HttpTestingController) };
 }
