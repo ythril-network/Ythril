@@ -43,7 +43,7 @@ const FLOOR_OF_DOWNLOAD_STEPS = 2;
 
 const isDownload = (s) => usesOf(s)?.action === DOWNLOAD;
 /** The test-image download of a test job: the 959 MB one that stalled. The results downloads feed the merge gate, which must be able to fail, so they only time out. */
-const isImage = (s) => typeof s.with?.name === 'string' && s.with.name.startsWith('ythril-test-image');
+const isImage = (s) => typeof s.with?.name === 'string' && (s.with.name.startsWith('ythril-test-image') || /^\$\{\{\s*needs\.[\w-]+\.outputs\.[\w-]+\s*\}\}$/.test(s.with.name));
 const sameDownload = (a, b) => a.uses === b.uses && JSON.stringify(a.with ?? null) === JSON.stringify(b.with ?? null);
 const retryCondition = (id) => `steps.${id}.outcome == 'failure'`;
 const hasTimeout = (s) => Number.isInteger(s['timeout-minutes']) && s['timeout-minutes'] > 0 && s['timeout-minutes'] <= MOST_MINUTES_PER_ATTEMPT;
