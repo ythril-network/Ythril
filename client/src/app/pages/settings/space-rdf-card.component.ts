@@ -242,7 +242,9 @@ export class SpaceRdfCardComponent {
   readonly vocab = computed(() => vocabOf(this.stored()));
   readonly canAdmin = computed(() => holdsSchemaAdmin(this.rights(), this.spaceId()));
   /** The `sameAs` / `differentFrom` edges the space holds, per label, as the meta answer's `actualSchema` counts them; null until read. */
-  private readonly fixedEdges = signal<Record<string, number> | null>(null);
+  private readonly fixedEdgesRead = signal<{ space: string; counts: Record<string, number> } | null>(null);
+  /** The counts of the space shown now: a count read for another space is no count of this one (Q-1069 review Lb), so it is read again. */
+  private readonly fixedEdges = computed(() => { const read = this.fixedEdgesRead(); return read !== null && read.space === this.spaceId() ? read.counts : null; });
   /** Whether the stored-on switch is unticked in the draft: what the switch-off warning answers (Q-1069). */
   private readonly switchingOff = computed(() => { this.touched(); this.state.rdfFormRead(); return this.state.rdfStored?.enabled === true && !this.state.rdfForm.enabled; });
   /**
@@ -304,7 +306,7 @@ export class SpaceRdfCardComponent {
         if (!model || id !== this.spaceId()) return;
         const counts: Record<string, number> = {};
         for (const r of model.relationships ?? []) if (RDF_FIXED_LABELS.includes(r.label)) counts[r.label] = (counts[r.label] ?? 0) + r.count;
-        this.fixedEdges.set(counts);
+        this.fixedEdgesRead.set({ space: id, counts });
       }));
     });
     // A link to the card (the Schema tab's, the Overview's) brings it into view in the container that scrolls and gives it focus, once: the

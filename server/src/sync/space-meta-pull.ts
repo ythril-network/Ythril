@@ -29,7 +29,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { NetworkConfig, NetworkMember } from '../config/types.js';
 import { getConfig } from '../config/loader.js';
 import { readPeerMeta, withoutBrokenLibraryRefs } from '../spaces/body-schemas.js';
-import { typeClosure, rdfIsOn, ownFixedLabelsOf, relationDeclarationsOf } from '@ythril-network/schema/internal';
+import { typeClosure, rdfIsOn, ownFixedLabelsOf } from '@ythril-network/schema/internal';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
 import { storeNetworkLayer } from '../spaces/effective-meta.js';
 import { reservedEdgeNames } from '../spaces/reserved-edge-names.js';
@@ -170,11 +170,9 @@ export function takeNetworkLayer(networkId: string, spaceId: string, incoming: u
       log.warn(`Schema from ${peerText(from)} for '${peerText(spaceId)}': left out ${peerList(kept.dropped, ', ')}, which reference schema library entries neither side holds; the rest is merged`);
     }
     // Kept as this network's layer; the effective meta is rebuilt from own ⊕ layers in precedence.
-    const wasOn = rdfIsOn(getSpaceMeta(spaceId));
     const changed = storeNetworkLayer(networkId, spaceId, kept.meta, [...read.unknown, ...read.contradictory]);
     if (changed) log.info(`Schema for '${peerText(spaceId)}' merged from ${peerText(from)} (network ${peerText(networkId)})`);
-    // Q-1069: a layer's RDF switch applies at once, in both directions, and is said once: on the pull that moved it, never on a later one.
-    if (changed && rdfIsOn(getSpaceMeta(spaceId)) !== wasOn) sayLayerSwitchedRdf(spaceId, from, networkId, !wasOn);
+    // Q-1069: a layer's RDF switch applies at once, in both directions, in the recompute that stores it, which says it (`recomputeEffectiveMeta`).
     // Q-770: a relation the layer holds whose target is missing (or whose space has RDF off) is kept, not dropped: it heals when the target
     // arrives. Until then the space's closure ignores it, and it is named here, read from what the space now runs.
     const effective = changed ? getSpaceMeta(spaceId) : undefined;
@@ -195,21 +193,6 @@ export function takeNetworkLayer(networkId: string, spaceId: string, incoming: u
     log.warn(`Schema from ${peerText(from)} for '${peerText(spaceId)}': ${peerText(err)}`);
     return { changed: false, refused: false };
   }
-}
-
-/**
- * The one line a layer's RDF switch is said with (Q-1069): what RDF stops or starts reading. Off keeps the declarations and the fixed edges as plain
- * data; on reads them again, and what was written while off was not checked, so the line names the dry run. The edges are not counted here (the
- * pull path does not ask the store); the line says they are kept.
- */
-function sayLayerSwitchedRdf(spaceId: string, from: string, networkId: string, on: boolean): void {
-  const relations = relationDeclarationsOf(getSpaceMeta(spaceId)?.typeSchemas).length;
-  const counted = `${relations} type relation${relations === 1 ? '' : 's'}`;
-  const head = `Schema for '${peerText(spaceId)}' from ${peerText(from)}: network ${peerText(networkId)} switched RDF ${on ? 'on' : 'off'} here`;
-  log.warn(on
-    ? `${head}; RDF reads ${counted} and any sameAs/differentFrom edges again, and what was written while it was off was not checked against its rules: `
-      + `POST /api/spaces/${peerText(spaceId)}/validate-schema (schema_validate, against "current") lists any that break them`
-    : `${head}; RDF stops reading ${counted} and any sameAs/differentFrom edges, which are kept as plain data (nothing is deleted)`);
 }
 
 /** {@link takeNetworkLayer}, answering only whether the local meta changed: for the stores that carry the whole schema (a passed `space_addition`, an accepted pending space). */

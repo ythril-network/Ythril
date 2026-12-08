@@ -24,6 +24,8 @@ import type { Config, SpaceConfig, SpaceMeta } from '../config/types.js';
 import { getConfig, saveConfig } from '../config/loader.js';
 import { effectiveMeta, replicatedMetaOf } from '../sync/replicated-meta.js';
 import { PER_TYPE_META_FIELD } from './meta-fields.js';
+import { rdfIsOn, relationDeclarationsOf } from '@ythril-network/schema/internal';
+import { log, peerText } from '../util/log.js';
 import { derivedFromStored, type ParsedSpaceMeta, type ParsedTypeSchema } from './body-schemas.js';
 import { updateSpace } from './spaces.js';
 import { applyingWhatTheNetworkDecided, assertSchemaWritable } from './schema-write-gate.js';
@@ -69,8 +71,30 @@ export function recomputeEffectiveMeta(spaceId: string, persist = false): boolea
   //
   // The effective meta is DERIVED: the own definitions laid under each layer, every one of which was parsed when it was stored
   // (`derivedFromStored`, the named trusted source). Nothing arrives here from outside.
+  // Q-1069 (review L4): the switch is compared here, where every way a network's schema reaches the space ends (a pull, a passed round, an
+  // operator's reorder, a space leaving a network), so each says it once and none can forget to.
+  const wasOn = rdfIsOn(space.meta);
   updateSpace(spaceId, { meta: derivedFromStored(next) });
+  sayRdfSwitched(spaceId, next, wasOn);
   return true;
+}
+
+/**
+ * The one line a switch of RDF made by what a network sent is said with (Q-1069): what RDF stops or starts reading, said when the effective meta
+ * moved the switch (`wasOn` against `runs`) and never when it left it. Off keeps the declarations and the fixed edges as plain data; on reads
+ * them again, and what was written while off was not checked, so the line names the dry run. The edges are not counted here (a recompute
+ * does not ask the store); the line says they are kept.
+ */
+function sayRdfSwitched(spaceId: string, runs: SpaceMeta, wasOn: boolean): void {
+  const on = rdfIsOn(runs);
+  if (on === wasOn) return;
+  const relations = relationDeclarationsOf(runs.typeSchemas).length;
+  const counted = `${relations} type relation${relations === 1 ? '' : 's'}`;
+  const head = `Schema for '${peerText(spaceId)}': what the networks send switched RDF ${on ? 'on' : 'off'} here`;
+  log.warn(on
+    ? `${head}; RDF reads ${counted} and any sameAs/differentFrom edges again, and what was written while it was off was not checked against its rules: `
+      + `POST /api/spaces/${peerText(spaceId)}/validate-schema (schema_validate, against "current") lists any that break them`
+    : `${head}; RDF stops reading ${counted} and any sameAs/differentFrom edges, which are kept as plain data (nothing is deleted)`);
 }
 
 /**
@@ -159,7 +183,14 @@ export function recomputeAfterMembershipChange(spaceId: string): boolean {
 function writeOwnMetaEdit(spaceId: string, edit: (base: SpaceMeta) => ParsedSpaceMeta): SpaceConfig | null {
   const space = getConfig().spaces.find(s => s.id === spaceId);
   if (!space) return null;
-  if (!space.ownMeta) return updateSpace(spaceId, { meta: edit(space.meta ?? {}) });
+  if (!space.ownMeta) {
+    // No layer yet, so the edit is the effective meta itself: a passed round's own edit that moves the switch is said here, as the recompute below says it.
+    const wasOn = rdfIsOn(space.meta);
+    const edited = edit(space.meta ?? {});
+    const written = updateSpace(spaceId, { meta: edited });
+    sayRdfSwitched(spaceId, edited, wasOn);
+    return written;
+  }
   space.ownMeta = replicatedMetaOf(edit(space.ownMeta)) as SpaceMeta;
   recomputeEffectiveMeta(spaceId, true);
   return getConfig().spaces.find(s => s.id === spaceId) ?? null;

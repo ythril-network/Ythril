@@ -11,7 +11,8 @@
  *   names the stored-data dry run that lists what breaks them (`against: 'current'`: the stamp mode judges a record by the version it was
  *   written under, which while off folded nothing, so it would answer "nothing breaks" for exactly these records).
  * - **A count told past the records area, or one nobody made.** `nameEdges: false` leaves `storedEdges` out of the row and its message;
- *   `counted: false` says the store did not answer, and no number is named.
+ *   `counted: false` says the store did not answer, and no number is named. The same caller is sent the row whatever the store holds, and
+ *   in general words ("any edges"), so neither its presence nor a sentence tells whether fixed edges exist.
  */
 
 /** The code of the warning a switch of RDF off answers with: what RDF stops reading; nothing is deleted. */
@@ -29,7 +30,7 @@ export interface RdfSwitchUse {
   readonly counted: boolean;
   /** Whether the space closes its edge labels: while RDF is off a new `sameAs` breaks the allowlist as any undeclared label does (Q6). */
   readonly edgeAllowlist?: boolean;
-  /** Whether the caller may read the space's records; false leaves the count out. Absent: it may. */
+  /** Whether the caller may read the space's records; false leaves the count out and says the effect in general words, row or not. Absent: it may. */
   readonly nameEdges?: boolean;
 }
 
@@ -61,8 +62,11 @@ const edgesOf = (n: number, label: string): string => `${n} ${label} edge${n ===
 export function rdfSwitchWarning(direction: 'off' | 'on', use: RdfSwitchUse, spaceId: string): RdfSwitchWarning | null {
   const declarations = [...use.declarations].sort();
   const edges = Object.entries(use.storedEdges ?? {}).filter(([, n]) => n > 0);
-  if (declarations.length === 0 && edges.length === 0 && use.counted) return null;
-  const named = use.nameEdges !== false && use.storedEdges !== undefined;
+  // A caller who may not read records is told the effect in general words and always (La): a row that is absent for a space with no fixed edge,
+  // or a sentence that says "the edges stored", tells that edges exist, which is a read of the records.
+  const blind = use.nameEdges === false;
+  if (!blind && declarations.length === 0 && edges.length === 0 && use.counted) return null;
+  const named = !blind && use.storedEdges !== undefined;
   const row = { declarations, ...(named ? { storedEdges: { ...use.storedEdges } } : {}), counted: use.counted };
   if (direction === 'on') {
     const path = `/api/spaces/${encodeURIComponent(spaceId)}/validate-schema`;
@@ -74,9 +78,9 @@ export function rdfSwitchWarning(direction: 'off' | 'on', use: RdfSwitchUse, spa
   }
   const parts: string[] = [];
   if (declarations.length > 0) parts.push(`the type relations ${declarations.join(', ')} are kept in the schema as written; nothing is inherited from them and none is checked`);
-  if (!use.counted) parts.push('the edges under the fixed labels could not be counted; any stored are kept as ordinary edges');
+  if (blind) parts.push('any edges stored under the fixed labels are kept as ordinary edges');
+  else if (!use.counted) parts.push('the edges under the fixed labels could not be counted; any stored are kept as ordinary edges');
   else if (edges.length > 0 && named) parts.push(`${edges.map(([label, n]) => edgesOf(n, label)).join(' and ')} ${edges.length === 1 && edges[0]![1] === 1 ? 'is' : 'are'} kept as ordinary edges`);
-  else if (edges.length > 0) parts.push('the edges stored under the fixed labels are kept as ordinary edges');
   if (use.edgeAllowlist === true) parts.push('the space has an edge allowlist, so a new edge under a fixed label breaks it as any undeclared label does');
   return {
     code: RDF_SWITCHED_OFF, ...row, ...(use.edgeAllowlist === true ? { edgeAllowlist: true as const } : {}),

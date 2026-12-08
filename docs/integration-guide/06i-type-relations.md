@@ -71,7 +71,7 @@ A refusal that also holds a rule of an inheriting type, or an own definition of 
 its `error` says all of it.
 
 A relation list is a set: it is stored in code-unit order whatever order it was sent in, so a schema exported as RDF and imported reads back
-as the one stored. A network layer's RDF switch applies at once, in both directions, in the recompute that takes the layer: off keeps the
+as the one stored. A network layer's RDF switch applies at once, in both directions, in the recompute that applies it (a layer a pull takes, a passed round, a reorder of the networks' precedence, a space leaving a network): off keeps the
 relations and edges as plain data, and on beside a member's own `sameAs` keeps that definition as the space's own. The member's log says
 the switch once, with the dry run on a switch-on.
 
@@ -166,11 +166,13 @@ Switching RDF off is accepted on every door while relations are declared or `sam
 ([RDF names](06f-exports.md#rdf-names-metardf-and-iri)). Nothing is deleted or rewritten: the declarations stay in the schema as written
 and the edges stay as they are, read as plain data while RDF is off (no subtype, no inherited requirement, no identity check; in a space
 with an edge allowlist a new `sameAs` breaks it as any undeclared label does). A new or changed relation is still refused
-`type_relation_refused` while off; one the write keeps unchanged is not.
+`type_relation_refused` while off, whether RDF was already off or the write switches it off; one the write keeps unchanged is not, and the
+same names in another order are unchanged.
 
 The answer's `warnings` (200 and 202 alike, REST and MCP) carries one row:
 
-- `rdf_switched_off`: `declarations` (`kind:Type.field`), `storedEdges` per label (only to a caller who may read records), `counted`
+- `rdf_switched_off`: `declarations` (`kind:Type.field`), `storedEdges` per label (only to a caller who may read records; that caller is sent the
+  row whatever the store holds, and a caller who may not is told the effect in general words, never whether such edges exist), `counted`
   (`false` when the store did not answer: the switch still applies), `edgeAllowlist` where the space has one, and `message`.
 - `rdf_switched_on`, when the space declares a relation or stores such an edge: the same fields and `dryRun`, which names the stored-data
   check, `POST /api/spaces/:id/validate-schema` or MCP `schema_validate` with `against: "current"`. Records and edges written while RDF
