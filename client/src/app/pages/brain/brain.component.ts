@@ -328,7 +328,7 @@ interface SpaceView {
           <div class="loading-overlay loading-overlay--float"><span class="spinner"></span></div>
         }
 
-        <!-- Graph + Files carry heavy libraries (cytoscape; the file-manager's markdown/mermaid/xlsx
+        <!-- Graph + Files carry heavy code (the WebGL cloud; the file-manager's markdown/mermaid/xlsx
              renderers). They must MOUNT only while their tab is active — an if-block on activeTab() does
              that (same storm-safe "gate on activeTab() alone" rule as the record tabs), and crucially
              UNMOUNTS them again when you leave, so they can't linger over another tab. A defer block

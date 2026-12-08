@@ -45,10 +45,6 @@ const EXEMPT: Record<string, string> = {
     'The 2D data model panel, which the Overview drew until D-96 moved the data model into a Brain tab of its own (Q-1052). '
     + 'Its dangling-edge and truncation warnings are not drawn by the 3D tab yet; the panel and er-layout.ts are removed with D-96 bundle E, '
     + 'which ports those warnings. Remove this entry with the file.',
-  'graph.component.ts':
-    'The cytoscape Graph tab, which the Brain page mounted until F-48 bundle-439 (Q-1075) put the whole-space cloud under its selector. '
-    + 'Its record cards, linked records and specs stay until the cloud carries what survives of them; bundle-440 (row C4) removes the '
-    + 'file with them. Remove this entry with the file.',
 };
 
 const strip = (src: string): string => src

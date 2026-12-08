@@ -324,7 +324,7 @@ describe('BrainComponent (OnPush)', () => {
   });
 
   // ── Regression: Graph/Files must UNMOUNT when you leave their tab ────────────
-  // They are lazy-loaded with @defer to keep cytoscape + the file-manager renderers off the landing
+  // They are lazy-loaded with @defer to keep the WebGL cloud + the file-manager renderers off the landing
   // chunk. The bug: `@defer (when activeTab()==='graph')` is a ONE-WAY load trigger — it renders the
   // block when the tab is first entered but never removes it, so Graph/Files lingered over every later
   // tab. The fix wraps each @defer in `@if (activeTab()===…)` so leaving the tab unmounts it. This test

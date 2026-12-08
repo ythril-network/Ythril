@@ -138,8 +138,8 @@ describe('a chip class in a template can reach a rule for it', () => {
     // caused the reported defect. They were confirmed identical before consolidating, so it changed no pixels.
     //
     // **A SECOND family exists and is deliberately left alone.** `brain-form.styles.ts` defines `.chip`, `.chip-name`,
-    // `.chip-remove` and `.chip-list` — a visually different chip used across the brain tabs — and `graph.styles.ts`
-    // has its own. Folding those into one constant would change how the brain UI looks, which is not something to do
+    // `.chip-remove` and `.chip-list` — a visually different chip used across the brain tabs. Folding those into one
+    // constant would change how the brain UI looks, which is not something to do
     // as a side effect of fixing an unstyled button. Asserting one home for ALL chip rules would have demanded exactly
     // that, so this asserts one home for the family that was broken and names the family that was not.
     //

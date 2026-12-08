@@ -50,9 +50,6 @@ const EXEMPT: Record<string, string> = {
     'component is never created. Its two empty states are "you have no tokens yet" and "the search matched ' +
     'nothing", and the second exists BECAUSE the distinction matters: an operator who filters to nothing must ' +
     'not be told their tokens are gone.',
-  'src/app/pages/graph/graph-linked-records.component.ts':
-    'Presentational: it receives its rows as an input and makes no request of its own, so it has no failure to distinguish. ' +
-    'The panel that DOES fetch (graph.component) has the error state.',
   'src/app/pages/settings/space-duplicates-tab.component.ts':
     "Its @empty covers the duplicate-rule list inside the settings form — local, unsaved state that is never " +
     'fetched, so there is no request to fail. (The file does have a `state.dupeError()` branch, but that is the ' +

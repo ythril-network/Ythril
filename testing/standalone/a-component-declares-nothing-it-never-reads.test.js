@@ -7,7 +7,7 @@
  * string as far as the compiler is concerned. So an extraction leaves the original behind — the markup moves
  * to a child component, the members it used stay, and nothing anywhere says so.
  *
- * `graph.component.ts` was carrying six when this was written, and they are the two shapes it takes:
+ * The old cytoscape graph page was carrying six when this was written, and they are the two shapes it takes:
  *
  *   - **Never wired in at all.** `panelTitle` was a computed that returned exactly what the panel headers
  *     render inline. It was written for the extraction that would use it, and the extraction did not happen,
@@ -22,7 +22,8 @@
  *
  * ## Scoped, deliberately
  *
- * Only the graph page, and only members declared at one indent inside the class. A repo-wide version would
+ * Only the graph page, and only members declared at one indent inside the class. The page is the Graph tab's cloud since F-48 bundle-440
+ * removed the cytoscape page (row C4); the cloud is the same kind of page, a canvas whose panel and bar move out into children. A repo-wide version would
  * need to model every way a member can be reached — a parent's template binding, a spec, `@Input`,
  * `@ViewChild` — and each of those is a place to be wrong. This asks a narrower question with an exact answer:
  * does anything in the client mention this name at all?
@@ -34,7 +35,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
-const FILE = 'client/src/app/pages/graph/graph.component.ts';
+const FILE = 'client/src/app/pages/graph/graph-cloud.component.ts';
 
 /** Decorator keys and lifecycle hooks — declared to be CALLED by Angular, never by us. */
 const NOT_OURS = new Set([
@@ -72,7 +73,7 @@ describe('the graph page declares nothing it never reads', () => {
       try {
         elsewhere = execFileSync('git', ['grep', '-lw', name, '--', 'client/src'], { encoding: 'utf8' });
       } catch { /* no matches at all — git grep exits 1, which is the answer */ }
-      const others = elsewhere.split('\n').filter(f => f && !f.endsWith('graph.component.ts'));
+      const others = elsewhere.split('\n').filter(f => f && f !== FILE);
       if (others.length === 0) { orphans.push(name); continue; }
 
       /*
