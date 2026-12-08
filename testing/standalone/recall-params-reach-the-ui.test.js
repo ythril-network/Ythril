@@ -36,6 +36,9 @@ import { execFileSync } from 'node:child_process';
 
 import { delegatesCleanly, delegationOf } from './_delegating-routes.mjs';
 
+/** The end of the traverse route in a client source (ERE): its quote, or the backtick that closes a template literal. */
+const TRAVERSE_URL_END = '/traverse[\'"`]';
+
 const { ALL_TOOLS } = await import('../../server/dist/mcp/tools/index.js');
 const { pageBudgetSchema } = await import('../../server/dist/mcp/tools/_page-budget-schema.js');
 
@@ -185,6 +188,8 @@ describe('recall parameters reach the UI', () => {
     const api = stripComments(readFileSync(API, 'utf8'));
     // Same conversion: the subject is the request body TYPE, bounded by its own brace.
     const bodyAt = api.indexOf('traverseGraph(spaceId: string, body: {');
+    /** The keys the client's body type declares; none while the client has no traverse call. */
+    let clientDeclared = new Set();
     if (bodyAt === -1) {
       /*
        * The client has no traverse call since F-48 bundle-440 (Q-1081): the Graph tab reads the space's cloud, and the cytoscape view that
@@ -194,7 +199,8 @@ describe('recall parameters reach the UI', () => {
        */
       let found = '';
       try {
-        found = execFileSync('git', ['grep', '-l', '-E', String.raw`/traverse['"\x60]`, '--', 'client/src'], { encoding: 'utf8' });
+        // the route as a quoted string or a template literal (the backtick closes it: `/api/brain/spaces/${spaceId}/traverse`, the deleted call's own form)
+        found = execFileSync('git', ['grep', '-l', '-E', TRAVERSE_URL_END, '--', 'client/src'], { encoding: 'utf8' });
       } catch (e) {
         if (e.status !== 1) throw e;   // git grep exits 1 for no match, which is the answer; anything else is a failed read
       }
@@ -203,12 +209,15 @@ describe('recall parameters reach the UI', () => {
     } else {
       const bodyType = balancedFrom(api, api.indexOf('{', bodyAt), 'the traverseGraph body type');
       const declared = new Set([...bodyType.matchAll(/(\w+)\??:/g)].map(m => m[1]));
+      clientDeclared = declared;
       const missing = params.filter(p => !declared.has(p));
       assert.deepEqual(missing, [],
         `the traverse route accepts ${missing.join(', ')} and the client body type does not declare it`);
-      const closed = [...UI_GAP.keys()].filter(k => declared.has(k) || !schemaKeys.includes(k));
-      assert.deepEqual(closed, [], `these UI_GAP rows no longer describe a gap — delete them: ${closed.join(', ')}`);
     }
+    // A UI_GAP row stops describing a gap when the route drops the key, or (with a client body) when the client declares it; the route half
+    // holds with no client body too, or a dropped `projection` would stay in the table unflagged while the client has no traverse call.
+    const closed = [...UI_GAP.keys()].filter(k => clientDeclared.has(k) || !schemaKeys.includes(k));
+    assert.deepEqual(closed, [], `these UI_GAP rows no longer describe a gap — delete them: ${closed.join(', ')}`);
 
     // MCP is the other consumer, and its schema is `additionalProperties: false` — an undeclared flag is not
     // merely undocumented there, it is REJECTED. So the tool schema has to carry each one.
