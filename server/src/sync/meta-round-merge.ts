@@ -261,7 +261,7 @@ export type MetaRoundParse =
  * today is not made unreadable by it — and if any changed part does not parse the round is NOT applied, in whole or in part.
  * Never throws; `reason` names the failing types (bounded) and is what the round's view and `space_schema_layers` show.
  */
-export function parseMetaRound(current: SpaceMeta | undefined, round: MetaRoundProposal): MetaRoundParse {
+export function parseMetaRound(current: SpaceMeta | undefined, round: MetaRoundProposal, options: { ownDefinitions?: boolean } = {}): MetaRoundParse {
   const applied = applyMetaRound(current, round);
   // Tolerant, as a peer's layer is read (`readKnownMeta`, R6-7): a key a later release added inside a type, a property schema or the
   // kinds is named and left out, not a reason to refuse the round — a member that refused it would cast no yes. A KNOWN field that is
@@ -272,12 +272,27 @@ export function parseMetaRound(current: SpaceMeta | undefined, round: MetaRoundP
   // `current` meta: that depends on which rounds the member applied before this one, so two members that applied the same rounds in another order stored
   // different layers. A round with no provenance (applied wholesale) is judged against nothing held, as a peer's meta is on a pull.
   const roundBase = !applied.wholesale && isPlainObject(round.metaBase) ? round.metaBase : undefined;
-  const { meta: tolerated, dropped } = withoutContradictoryDeclarations(applied.meta, reservedEdgeNames(), roundBase);
+  // SU1: what is applied to the member's OWN definitions is judged against what they hold too. They are the member's alone (no other member
+  // stores them, so no order of rounds can make two members differ), and a label declared there after the round's base was taken is in no base:
+  // judged against the base alone it was the side that lost, and its declaration was dropped from its own meta.
+  const held = options.ownDefinitions === true ? heldWithOwn(roundBase, current) : roundBase;
+  const { meta: tolerated, dropped } = withoutContradictoryDeclarations(applied.meta, reservedEdgeNames(), held);
   const parsed = parseSpaceMeta(tolerated, { against: current ?? {}, tolerant: true });
   if (!parsed.ok) return { ok: false, reason: parsed.failed.join('; ') };
   const unknownFields = parsed.unknown.length > 0 ? [...new Set([...applied.unknownFields, ...parsed.unknown])] : applied.unknownFields;
   return { ok: true, meta: parsed.meta, conflicts: applied.conflicts, wholesale: applied.wholesale, unknownFields, contradictory: boundedNames(dropped),
     ...(applied.rdfConflict ? { rdfConflict: applied.rdfConflict } : {}) };
+}
+
+/** The edge labels the round's base holds, with the labels `own` holds laid over them (a label both hold is the member's own). */
+function heldWithOwn(base: unknown, own: SpaceMeta | undefined): unknown {
+  const edgesOf = (meta: unknown): Record<string, unknown> => {
+    const types = isPlainObject(meta) ? meta[PER_TYPE_META_FIELD] : undefined;
+    const edges = isPlainObject(types) ? types['edge'] : undefined;
+    return isPlainObject(edges) ? edges : {};
+  };
+  const edges = { ...edgesOf(base), ...edgesOf(own) };
+  return Object.keys(edges).length === 0 ? base : { ...(isPlainObject(base) ? base : {}), [PER_TYPE_META_FIELD]: { edge: edges } };
 }
 
 /**
