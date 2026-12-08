@@ -46,7 +46,8 @@ function instanceWideSpaceKeyed() {
     const s = src(f);
     // A collection name held as a bare string constant — `const COLLECTION = '_x'`, `= 'space_activity'`.
     const named = /^\s*(?:export\s+)?const\s+\w*COLLECTION\w*\s*(?::\s*string\s*)?=\s*'([^']+)'/m.exec(s);
-    if (!named) continue;
+    // A name no collection can have is a sentinel, not a collection: the write observer's `EVERY_COLLECTION = '*'` means "any one".
+    if (!named || !/^[A-Za-z0-9_.-]+$/.test(named[1])) continue;
     // Interpolating the id anywhere means it is per-space after all, and the prefix drop reaches it.
     if (/collection[<(][^)]*\$\{spaceId\}/.test(s) || named[1].includes('${')) continue;
     if (!/\bspaceId\b|\bspace:\s/.test(s)) continue;
