@@ -27,7 +27,7 @@ import type { WebhookEventType } from '../webhooks/types.js';
 import { WEBHOOK_EVENT_CATALOGUE, WEBHOOK_EVENT_GROUPS } from '../webhooks/event-catalogue.js';
 import type { WebhookSubscription } from '../webhooks/types.js';
 import { getConfig } from '../config/loader.js';
-import { log, peerText, refusalOfParse } from '../util/log.js';
+import { log, refusalOfParse } from '../util/log.js';
 import { MAX_SPACE_IDS } from '../util/request-bounds.js';
 import { parseLimit } from '../util/pagination.js';
 import { sendCaughtFailure } from './send-failure.js';
@@ -87,7 +87,7 @@ function parsedWithKnownIds<S extends z.ZodType<IdLists>>(
   return null;
 }
 
-/** `refusalOfParse`'s body for the ids of `body` this instance does not know and `held` does not hold, or null when there are none. */
+/** `refusalOfParse`'s body for the ids of `body` this instance does not know and `held` does not hold, or that a list names twice, or null when there are none. */
 function refusalOfUnknownIds(body: IdLists, held?: Pick<WebhookSubscription, 'spaces' | 'networks'>): ReturnType<typeof refusalOfParse> | null {
   const issues = unknownIdIssues(body, held);
   return issues.length === 0 ? null : refusalOfParse({ issues });
@@ -99,9 +99,14 @@ function unknownIdIssues(body: IdLists, held?: Pick<WebhookSubscription, 'spaces
   const noun = { spaces: 'space', networks: 'network' } as const;
   const issues: UnknownIdIssue[] = [];
   for (const field of ['spaces', 'networks'] as const) {
+    const seen = new Set<string>();
+    // The id goes in as it came: `refusalOfParse` renders every message once, escaped and cut, and a first pass here would be cut a second time.
     (body[field] ?? []).forEach((id, i) => {
-      if (known[field].has(id) || (held?.[field] ?? []).includes(id)) return;
-      issues.push({ code: 'custom', path: [field, i], message: `${peerText(id)} is not a ${noun[field]} this instance knows` });
+      if (seen.has(id)) issues.push({ code: 'custom', path: [field, i], message: `${id} is named twice in ${field}` });
+      else if (!known[field].has(id) && !(held?.[field] ?? []).includes(id)) {
+        issues.push({ code: 'custom', path: [field, i], message: `${id} is not a ${noun[field]} this instance knows` });
+      }
+      seen.add(id);
     });
   }
   return issues;
