@@ -9,18 +9,18 @@ import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { vi } from 'vitest';
 import { of, type Observable } from 'rxjs';
 import { TranslocoService, TranslocoTestingModule } from '@jsverse/transloco';
-import { AdminApi } from '../../core/admin-api.service';
-import { SpacesApi } from '../../core/spaces-api.service';
-import { NetworksApi } from '../../core/networks-api.service';
-import { ToastService } from '../../core/toast.service';
-import { ConfirmDialogService } from '../../core/confirm-dialog.service';
-import { WebhooksComponent } from './webhooks.component';
-import type { WebhookSubscription } from '../../core/api.types';
+import { AdminApi } from '../core/admin-api.service';
+import { SpacesApi } from '../core/spaces-api.service';
+import { NetworksApi } from '../core/networks-api.service';
+import { ToastService } from '../core/toast.service';
+import { ConfirmDialogService } from '../core/confirm-dialog.service';
+import { WebhooksComponent } from '../pages/settings/webhooks.component';
+import type { WebhookSubscription } from '../core/api.types';
 
 export const LANGS = ['en', 'de', 'pl'] as const;
 export type Lang = (typeof LANGS)[number];
 export const dict = (lang: string): Record<string, string> =>
-  JSON.parse(readFileSync(resolve(__dirname, `../../../../public/assets/i18n/${lang}.json`), 'utf8'));
+  JSON.parse(readFileSync(resolve(__dirname, `../../../public/assets/i18n/${lang}.json`), 'utf8'));
 
 export const CATALOGUE = {
   groups: [
@@ -43,21 +43,17 @@ const hook = (over: Partial<WebhookSubscription>): WebhookSubscription => ({
   createdAt: '2026-09-01T10:00:00.000Z', updatedAt: '2026-09-01T10:00:00.000Z', status: 'active', consecutiveFailures: 0, ...over,
 });
 // Created: alpha oldest, gamma newest. Last delivery: gamma oldest, beta newest.
-export const ALPHA = hook({ id: 'wa', url: 'https://alpha.example.com/h', events: ['fact.created', 'entity.created', 'sync.cycle.failed'], createdAt: '2026-06-02T08:00:00.000Z' });
+export const ALPHA = hook({ id: 'wa', url: 'https://alpha.example.com/h', events: ALL_IDS.filter(id => /^(fact|entity|sync)\./.test(id)), createdAt: '2026-06-02T08:00:00.000Z' });
 export const BETA = hook({ id: 'wb', url: 'https://beta.example.com/h', status: 'failing', consecutiveFailures: 6, createdAt: '2026-08-21T09:02:00.000Z' });
 export const GAMMA = hook({ id: 'wc', url: 'https://gamma.example.com/h', status: 'disabled', enabled: false, spaces: ['notes'], networks: ['n1'], createdAt: '2026-09-28T16:45:00.000Z' });
-export const STATS = {
-  since: '2026-09-28T00:00:00.000Z',
-  webhooks: [
-    { id: 'wa', lastAt: '2026-09-29T08:00:00.000Z', lastStatus: 200, lastSuccess: true, events: [
-      // fact.created: the latest attempt failed after a success; entity.created: the latest succeeded after failures.
-      { event: 'fact.created', sent: 5, failed: 2, lastAt: '2026-09-29T07:00:00.000Z', lastStatus: 502, lastSuccess: false },
-      { event: 'entity.created', sent: 4, failed: 3, lastAt: '2026-09-29T08:00:00.000Z', lastStatus: 200, lastSuccess: true },
-    ] },
-    { id: 'wb', lastAt: '2026-09-29T09:05:40.000Z', lastStatus: 502, lastSuccess: false, events: [] },
-    { id: 'wc', lastAt: '2026-07-11T10:30:00.000Z', lastStatus: 200, lastSuccess: true, events: [] },
-  ],
-};
+// One line each, so each number sits on the line of its own constant.
+// fact.created: the latest attempt failed after a success; entity.created: the latest succeeded after failures.
+const FACT_FIGURES = { event: 'fact.created', sent: 5, failed: 2, lastAt: '2026-09-29T07:00:00.000Z', lastStatus: 502, lastSuccess: false };
+const ENTITY_FIGURES = { event: 'entity.created', sent: 4, failed: 3, lastAt: '2026-09-29T08:00:00.000Z', lastStatus: 200, lastSuccess: true };
+const ALPHA_FIGURES = { id: 'wa', lastAt: '2026-09-29T08:00:00.000Z', lastStatus: 200, lastSuccess: true, events: [FACT_FIGURES, ENTITY_FIGURES] };
+const BETA_FIGURES = { id: 'wb', lastAt: '2026-09-29T09:05:40.000Z', lastStatus: 502, lastSuccess: false, events: [] };
+const GAMMA_FIGURES = { id: 'wc', lastAt: '2026-07-11T10:30:00.000Z', lastStatus: 200, lastSuccess: true, events: [] };
+export const STATS = { since: '2026-09-28T00:00:00.000Z', webhooks: [ALPHA_FIGURES, BETA_FIGURES, GAMMA_FIGURES] };
 
 /** What the page asks of the API; a spec replaces one of them. */
 export interface AdminMock {
