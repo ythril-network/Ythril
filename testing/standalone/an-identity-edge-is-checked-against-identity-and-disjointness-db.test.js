@@ -719,3 +719,45 @@ describe('G1: a bulk item refused for its new type leaves that type noted for no
     assert.equal(await hasEdge(STRICT, Z, 'sameAs', P2), false, `the member re-typed in this bulk was judged by its old type: ${JSON.stringify(res.errors).slice(0, 600)}`);
   });
 });
+
+describe('K1: a record this bulk mints counts by its type for the later identity edges (bundle-276 fix round 6)', { skip }, () => {
+  // Z is a stored Thing, P1 a stored Person. The new Company `$ref:m` joins Z by a sameAs (accepted); then `Z sameAs P1` would join a Company and a
+  // Person through Z.
+  const minted = { $ref: 'm', name: 'Mint', type: 'Company' };
+  const joinsZ = { from: '$ref:m', to: Z, label: 'sameAs' };
+
+  it('new Company sameAs Z, then Z sameAs a Person in one bulk: the second is refused identity_disjoint_types and not stored', async () => {
+    await seed(STRICT);
+    const res = await bulkWrite(STRICT, { entities: [minted], edges: [joinsZ, { from: Z, to: P1, label: 'sameAs' }] });
+    assert.deepEqual(res.errors.map(e => [e.type, e.index]), [['edge', 1]], JSON.stringify(res.errors).slice(0, 700));
+    assert.deepEqual(codesAt(res, 1), ['identity_disjoint_types'], JSON.stringify(res.errors).slice(0, 700));
+    assert.equal(await hasEdge(STRICT, Z, 'sameAs', P1), false, 'a Company and a Person were stored as one thing');
+    assert.equal(await door.coll(STRICT, 'entities').countDocuments({ name: 'Mint' }), 1, 'the first item was not stored');
+  });
+
+  it('the same with the Person on the other end (P1 sameAs Z) is refused alike', async () => {
+    await seed(STRICT);
+    const res = await bulkWrite(STRICT, { entities: [minted], edges: [joinsZ, { from: P1, to: Z, label: 'sameAs' }] });
+    assert.deepEqual(codesAt(res, 1), ['identity_disjoint_types'], JSON.stringify(res.errors).slice(0, 700));
+    assert.equal(await hasEdge(STRICT, P1, 'sameAs', Z), false);
+  });
+
+  it('a new Person in place of the Company is no contradiction: `Z sameAs P1` is stored (the control)', async () => {
+    await seed(STRICT);
+    const res = await bulkWrite(STRICT, { entities: [{ ...minted, type: 'Person' }], edges: [joinsZ, { from: Z, to: P1, label: 'sameAs' }] });
+    assert.deepEqual(res.errors, [], JSON.stringify(res.errors).slice(0, 700));
+    assert.equal(await hasEdge(STRICT, Z, 'sameAs', P1), true);
+  });
+});
+
+describe('Ka: a re-typed record refused at commit for its version ceiling (bundle-276 fix round 6)', { skip }, () => {
+  it('the Person at the ceiling re-typed to Thing, then `P1 sameAs Company` in one bulk: no Person is stored as one thing with a Company', async () => {
+    await seed(STRICT);
+    const { MAX_INGEST_SEQ } = await import('../../server/dist/util/seq.js');
+    await door.coll(STRICT, 'entities').updateOne({ _id: P1 }, { $set: { seq: MAX_INGEST_SEQ } });
+    const res = await bulkWrite(STRICT, { entities: [{ id: P1, name: 'Pia', type: 'Thing' }], edges: [{ from: P1, to: K1, label: 'sameAs' }] });
+    const stored = (await door.coll(STRICT, 'entities').findOne({ _id: P1 })).type;
+    const joined = await hasEdge(STRICT, P1, 'sameAs', K1);
+    assert.ok(!(stored === 'Person' && joined), `a ${stored} and a Company were stored as one thing: ${JSON.stringify(res.errors).slice(0, 700)}`);
+  });
+});
