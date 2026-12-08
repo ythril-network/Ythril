@@ -50,8 +50,7 @@ import { ActiveLanguage } from '../../core/active-language';
 import { switchOffWarning, type EdgeCountState, type SwitchOffWarning } from '../../core/rdf-switch-warning-words';
 import { TYPE_RELATION_FIELDS, type RelationLists, type TypeRelationField } from '../../core/type-relations';
 import type { KnowledgeType } from '../../core/api.types';
-// The labels RDF fixes while it is on: the edges the switch-off warning counts, from the package, never a copy (lens L3.1).
-import { RDF_FIXED_LABELS } from '@ythril-network/schema/closure';
+import { CompanionRulesService } from '../../core/companion-rules.service';
 
 const PILL_VARIANT: Readonly<Record<RdfPill, StatusVariant>> = { off: 'off', on: 'active', vote: 'pending', conflict: 'warn' };
 /** The base the example address is drawn on while the card knows none (an instance with no public address, nothing typed yet). */
@@ -230,6 +229,7 @@ export class SpaceRdfCardComponent {
   private readonly transloco = inject(TranslocoService);
   private readonly host = inject(ElementRef<HTMLElement>);
   private readonly brainApi = inject(BrainApi);
+  private readonly companions = inject(CompanionRulesService);
   private readonly active = inject(ActiveLanguage);
 
   readonly baseLooksValid = baseLooksValid;
@@ -332,14 +332,22 @@ export class SpaceRdfCardComponent {
       untracked(() => this.loadRounds(id, nets));
     });
     // Q-1069: the space's fixed edges are read once the switch is being turned off, for the warning; a failed read says the count is unavailable.
+    // The labels RDF fixes come from the package through the lazy rules module, never a copy, and never into this chunk (lens L3.1).
     effect((onCleanup) => {
       const id = this.spaceId();
       if (!this.switchingOff() || !id || untracked(() => this.fixedEdgesRead())?.space === id) return;
+      const rules = this.companions.rules();
+      if (!rules) {
+        if (this.companions.rulesFailed()) untracked(() => this.fixedEdgesRead.set({ space: id, failed: true }));
+        else void this.companions.loadClosure();
+        return;
+      }
+      const fixed: readonly string[] = rules.RDF_FIXED_LABELS;
       const sub = untracked(() => this.brainApi.getErModel(id).pipe(catchError(() => of(null))).subscribe(model => {
         if (id !== this.spaceId()) return;
         if (!model) { this.fixedEdgesRead.set({ space: id, failed: true }); return; }
         const counts: Record<string, number> = {};
-        for (const r of model.relationships ?? []) if (RDF_FIXED_LABELS.includes(r.label)) counts[r.label] = (counts[r.label] ?? 0) + r.count;
+        for (const r of model.relationships ?? []) if (fixed.includes(r.label)) counts[r.label] = (counts[r.label] ?? 0) + r.count;
         this.fixedEdgesRead.set({ space: id, counts, truncated: !!model.truncated });
       }));
       onCleanup(() => sub.unsubscribe());

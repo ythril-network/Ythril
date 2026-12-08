@@ -17,6 +17,7 @@ import { getTranslocoModule } from '../../testing/transloco-testing';
 import { SpaceRdfCardComponent } from './space-rdf-card.component';
 import { SpaceSettingsState, emptyTypeSchemaState } from './space-settings-state.service';
 import { BrainApi } from '../../core/brain-api.service';
+import { CompanionRulesService } from '../../core/companion-rules.service';
 import { SpacesApi } from '../../core/spaces-api.service';
 import { NetworksApi } from '../../core/networks-api.service';
 import { AuthApi } from '../../core/auth-api.service';
@@ -63,6 +64,8 @@ async function setup(o: Opts = {}) {
       { provide: ConfirmDialogService, useValue: { confirm } },
     ],
   });
+  // The fixed labels come from the lazily loaded rules module; a zoneless whenStable does not wait for that import, so it is loaded here.
+  await TestBed.inject(CompanionRulesService).loadClosure();
   const state = TestBed.inject(SpaceSettingsState);
   state.openSettings({ id: 'platform', label: 'Platform', ...o.space } as Space);
   const fixture = TestBed.createComponent(SpaceRdfCardComponent);
@@ -460,9 +463,11 @@ describe('RDF names card, the switch-off warning as the mockup draws it (final d
     expect(failed.q('rdf-switch-warning')?.textContent).toContain(en['rdf.switchWarning.off.keepsUncounted']);
   });
 
-  it('counts the labels the schema package fixes, imported, never a copy of its list (L3.1)', () => {
+  it('counts the labels the schema package fixes, read from the lazy rules module, never a copy and never a direct import (L3.1)', () => {
+    // The package's closure entry stays out of the settings popup's chunk (only-companion-rules-imports-the-schema-entries).
     const source = readFileSync(join(process.cwd(), 'src', 'app', 'pages', 'settings', 'space-rdf-card.component.ts'), 'utf8');
-    expect(source).toMatch(/import \{[^}]*\bRDF_FIXED_LABELS\b[^}]*\} from '@ythril-network\/schema\/closure'/);
+    expect(source).toMatch(/\.RDF_FIXED_LABELS\b/);
+    expect(source).not.toMatch(/from '@ythril-network\/schema/);
     expect(source).not.toMatch(/\[\s*'sameAs'\s*,\s*'differentFrom'\s*\]/);
   });
 });
