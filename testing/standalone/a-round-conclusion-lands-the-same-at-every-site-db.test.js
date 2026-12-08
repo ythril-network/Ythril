@@ -192,7 +192,7 @@ describe('every via audits what it did, but the one that is the operator\'s requ
 
   /**
    * Audit writes are queued, not awaited, so a count read right after quiescence can precede the insert it counts. It waits until the writer
-   * has no insert on the wire (`auditWritesPending`), which makes a zero a zero. A sentinel entry written last and waited for did NOT: the
+   * has no insert on the wire (the background work of kind `audit-row`), which makes a zero a zero. A sentinel entry written last and waited for did NOT: the
    * inserts run concurrently on the pool, so an earlier entry can land after it — on CI a wipe's entry landed after the barrier, the row
    * read 0, and the next row (after its own deleteMany) read 2 (Full run 39078417297).
    */

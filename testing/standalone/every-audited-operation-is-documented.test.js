@@ -141,13 +141,13 @@ describe('every audited operation is documented', () => {
     // Both writers: `logInternalAudit` (Q-219) wraps `logAuditEntry` for the server's own work, and a scan of the one
     // name alone would stop reading every module that moved onto the other.
     const DISPATCHERS = new Set(['server/src/audit/middleware.ts', 'server/src/mcp/call-tool.ts']);
-    const WRITER = /\b(?:logAuditEntry|logInternalAudit)\(/;
+    const WRITER = /\b(?:logAuditEntry(?:InBackground)?|logInternalAudit)\(/;
     const callers = trackedSources(SERVER_CODE_ROOTS, { floor: 50 })
       .filter(f => !DISPATCHERS.has(f))
       .filter(f => WRITER.test(stripComments(readFileSync(f, 'utf8'))));
     assert.ok(callers.some(f => /\blogInternalAudit\(\{/.test(stripComments(readFileSync(f, 'utf8')))),
       'no logInternalAudit caller found — the scan reads none of the server\'s own audit entries');
-    const literal = callers.filter(f => /\b(?:logAuditEntry|logInternalAudit)\(\{[\s\S]*?\boperation:\s*['"`]/.test(
+    const literal = callers.filter(f => /\b(?:logAuditEntry(?:InBackground)?|logInternalAudit)\(\{[\s\S]*?\boperation:\s*['"`]/.test(
       stripComments(readFileSync(f, 'utf8'))));
     assert.deepEqual(literal, [],
       'these log an audit operation spelled as a literal: export it from audit/middleware.ts beside '

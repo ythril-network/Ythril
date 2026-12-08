@@ -31,7 +31,7 @@
  */
 import { getConfig } from '../config/loader.js';
 import { currentRequestId } from '../util/log.js';
-import { logAuditEntry } from '../audit/audit.js';
+import { logAuditEntryInBackground } from '../audit/audit.js';
 import { auditChanges, explicitChanges, recordsChangesAtStatus, type AuditChange } from '../audit/audit-changes.js';
 import { mcpAuditOperation, mcpActOperation, isMcpReadOperation } from './audit-map.js';
 import type { ToolCaller } from './call-tool.js';
@@ -114,7 +114,7 @@ function recordToolCall(caller: ToolCaller, toolName: string, status: number, du
   // The one filter, as REST's: a READ is a row only when the log records reads, at every status. An act is never a read.
   if (!act && isMcpReadOperation(operation) && !getConfig().audit?.logReads) return;
   const { snapshots, writtenId, viewSpaces, auditSpace } = facts;
-  logAuditEntry({
+  logAuditEntryInBackground({
     requestId: currentRequestId() ?? null,
     tokenId: caller.tokenId ?? null,
     tokenLabel: caller.tokenLabel ?? null,

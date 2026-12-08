@@ -47,6 +47,7 @@ import { withLandingStamp, localRow, type LocalLanding } from '../../sync/record
 import { inChunks } from '../../util/chunks.js';
 import { readStoredById, READ_CHUNK } from '../../db/read-by-id.js';
 import { log, peerText } from '../../util/log.js';
+import { startInBackground } from '../../util/background-work.js';
 import { bulkWriteFailures, phraseWriteFailure, onlyDuplicateKeys, DUPLICATE_KEY } from '../../db/write-errors.js';
 import { CONVERTED } from '../../sync/local-only-fields.js';
 import type { GuardField } from '../guard-names-its-edge.js';
@@ -675,12 +676,15 @@ export async function runAfterCommit(spaceId: string, effects: AfterCommitEffect
   return { edgesTakenBack, linksTakenBack, failed };
 }
 
-/** Insert-time duplicate rules for the landed records that asked for them — bounded, and never awaited by the write. */
+/**
+ * Insert-time duplicate rules for the landed records that asked for them — bounded, and never awaited by the write. Held as background work
+ * of kind `dupe-rules` under the space (`util/background-work.ts`), the import included, so a shutdown and a test wait for it.
+ */
 function runDupeRules(spaceId: string, records: ReadonlyArray<{ kind: PlanKind; id: string }>): void {
   if (records.length === 0) return;
   // The dynamic import avoids a static cycle with dupe-scanner.js.
-  void import('../dupe-scanner.js').then(m => mapLimit(records, DUPE_RULE_CONCURRENCY, async (p) => {
+  startInBackground('dupe-rules', spaceId, () => import('../dupe-scanner.js').then(m => mapLimit(records, DUPE_RULE_CONCURRENCY, async (p) => {
     try { await m.evaluateRecordForDuplicates(spaceId, p.kind as Parameters<typeof m.evaluateRecordForDuplicates>[1], p.id); }
     catch { /* best-effort: a duplicate rule never fails the write it follows */ }
-  })).catch(() => { /* best-effort */ });
+  })).catch(() => { /* best-effort */ }));
 }
