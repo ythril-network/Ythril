@@ -40,3 +40,17 @@ export const CHIP_STYLES = `
 .chip-rm:hover { color:var(--danger); }
 .chip-field { border:none; background:none; outline:none; font-size:12px; min-width:100px; flex:1; color:var(--text-primary); font-family:var(--font); padding:1px 0; }
 `;
+
+/**
+ * The pill chip, in ONE place: the rounded, bordered chip of a read-only list of picks (the webhook overview's "from" chips) and of a
+ * picker's picks with their remove button (the webhook multi-picker). Each caller writes only its own size (font and padding) beside it.
+ *
+ * It is a family of its own beside `CHIP_STYLES` (the chip-input) and the brain's: it never defines `.chip`, so a component can apply it
+ * with either. Written twice before this (the picker's `.mp-chip` and the overview's `.from-chip`), which is how the two drift.
+ */
+export const PILL_CHIP_STYLES = `
+.chip-pill { display:inline-flex; align-items:center; gap:4px; background:var(--bg-overlay); border:1px solid var(--border); border-radius:999px; white-space:nowrap; }
+.chip-pill.all { color:var(--text-secondary); }
+.chip-pill-rm { background:none; border:0; color:var(--text-muted); cursor:pointer; padding:0 3px; border-radius:999px; display:inline-grid; place-items:center; }
+.chip-pill-rm:hover { color:var(--text-primary); background:var(--bg-elevated); }
+`;
