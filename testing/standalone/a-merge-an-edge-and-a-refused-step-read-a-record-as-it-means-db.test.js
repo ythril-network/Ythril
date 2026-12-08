@@ -24,7 +24,6 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor } from './_schema-convert.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const qty = (unit, extra = {}) => ({ type: 'number', carries: { kind: 'quantity', unit }, ...extra });
@@ -41,7 +40,7 @@ describe('a merge, an edge and a refused step read a record as it means (real Mo
     // The kg variation's snapshot (the era of every kg-stamped row) is written detached by the meta write: wait for each space's row.
     for (const s of Object.keys(METAS)) {
       const fp = door.fp(s);
-      await waitForValue(() => door.mongo.col(door.spaceCollection(s, 'schemaSnapshots')).findOne({ _id: fp }), 10_000, 50, undefined, { what: `the kg snapshot of ${s}` });
+      await door.snapshotKept(s, fp);
     }
     entities = await import('../../server/dist/brain/entities.js');
     edges = await import('../../server/dist/brain/edges.js');

@@ -21,7 +21,6 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor } from './_schema-convert.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
 import { elapse } from '../_shared/sleep.mjs';
 
 const skip = await mongoSkipReason();
@@ -35,7 +34,7 @@ describe('the drive of a run waits for the sweeper that holds its lease (real Mo
   before(async () => {
     door = await openConvertDoor({ name: 'b392drive', spaces: ['held'], metaOf: () => productIn('kg') });
     fpKg = door.fp('held');
-    await waitForValue(() => door.mongo.col(door.spaceCollection('held', 'schemaSnapshots')).findOne({ _id: fpKg }), 10_000, 50, undefined, { what: 'the kg snapshot' });
+    await door.snapshotKept('held', fpKg);
   });
   after(async () => { (await door?.runModule().catch(() => null))?.stopSchemaConvertWatcher(); await door?.close(); });
 

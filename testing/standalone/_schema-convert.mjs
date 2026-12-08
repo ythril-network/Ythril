@@ -20,6 +20,7 @@
 import assert from 'node:assert/strict';
 import { openB81cDoor, moduleOrNull } from './_b81c-door.mjs';
 import { holdsWithin } from '../_shared/wait-for.mjs';
+import { backgroundSettled } from '../_shared/background-settled.mjs';
 
 /** How long a drive waits for the sweeper that holds a run's lease, and how often it looks again. */
 const DRIVE_WAIT_MS = 30_000;
@@ -115,5 +116,18 @@ export async function openConvertDoor({ name, spaces, metaOf = () => CONVERT_MET
     return doc;
   }
 
-  return { ...door, setMeta, fp, runModule, recordModule, itemsModule, seed, runDoc, itemRows, driveToEnd, spaceCollection };
+  /**
+   * The snapshot row of `fingerprint` in `space` (default the fingerprint a write stamps now), once the snapshot keeps the meta write and the
+   * stamping writes started have settled: the server holds each keep as background work of kind `kg-snapshot`, so this waits for the keeps
+   * themselves and then reads the row once. A row still absent then is a keep the server started untracked, and fails naming the space.
+   */
+  async function snapshotKept(space, fingerprint = fp(space)) {
+    const what = `the kg snapshot of ${space}`;
+    await backgroundSettled({ space, kind: 'kg-snapshot' }, { what });
+    const row = await door.mongo.col(spaceCollection(space, 'schemaSnapshots')).findOne({ _id: fingerprint });
+    assert.ok(row, `${what} is not kept once its keeps settled: a snapshot keep ran untracked`);
+    return row;
+  }
+
+  return { ...door, setMeta, fp, runModule, recordModule, itemsModule, seed, runDoc, itemRows, driveToEnd, spaceCollection, snapshotKept };
 }

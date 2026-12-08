@@ -27,7 +27,6 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor } from './_schema-convert.mjs';
 import { moduleOrNull } from './_b81c-door.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'touched';
@@ -45,8 +44,7 @@ describe('a record touched after a unit change keeps what it says (real MongoDB)
     door = await openConvertDoor({ name: 'b392touch', spaces: [S], metaOf: () => metaIn('kg') });
     fpKg = door.fp(S);
     // The kg variation's snapshot is kept detached by the meta write: wait for its row, which the era is read from.
-    await waitForValue(() => door.mongo.col(door.spaceCollection(S, 'schemaSnapshots')).findOne({ _id: fpKg }), 10_000, 50, undefined,
-      { what: 'the kg snapshot row' });
+    await door.snapshotKept(S, fpKg);
     await door.seed(S, 'entities', [
       { _id: 'desc', name: 'Desc', type: 'Product', properties: { weight: 300 }, schemaFingerprint: fpKg },
       { _id: 'value', name: 'Value', type: 'Product', properties: { weight: 300 }, schemaFingerprint: fpKg },

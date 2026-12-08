@@ -102,13 +102,18 @@ describe('a finished run, a start and a dismissal are audited, and no entry hold
     return await complete(space);
   }
   const rowsOf = async (filter) => await auditRowsOf(mongo, filter);
-  const rowsAppearing = (filter, what) => waitForValue(async () => { const r = await rowsOf(filter); return r.length ? r : null; }, 15_000, 100, undefined, { what });
+  /** The rows matching `filter`, read once the audit inserts this process started have settled: at least one, or the step audited nothing. */
+  const rowsLanded = async (filter, what) => {
+    const r = await rowsOf(filter);
+    assert.ok(r.length > 0, `${what}: no row once the audit inserts settled`);
+    return r;
+  };
   const itemOf = async (space) => (await door.itemRows(space)).find(r => r.recordId === 'bad')._id;
 
   describe('a finished run', () => {
     it('writes one internal entry: no token, the space, how it started, its types and its counts', async () => {
       await converted(RUN);
-      const rows = await rowsAppearing({ operation: 'schema.convert.run', spaceId: RUN }, 'the entry of the finished run');
+      const rows = await rowsLanded({ operation: 'schema.convert.run', spaceId: RUN }, 'the entry of the finished run');
       assert.equal(rows.length, 1, `a run wrote ${rows.length} entries: ${JSON.stringify(rows.map(r => r.changes))}`);
       const [row] = rows;
       assert.equal(row.tokenId, null, 'the entry of a run the server did names a token');
@@ -127,8 +132,6 @@ describe('a finished run, a start and a dismissal are audited, and no entry hold
       const started = await run.startSchemaConvertRun({ spaceId: RUN, types: [...PERSON, { kind: 'fact', type: 'claim' }], steps: [], source: { kind: 'act' } });
       assert.equal(started.ok, true, JSON.stringify(started));
       await waitForValue(async () => { const d = await door.runDoc(RUN); return d?.state === 'complete' && d.types.length === 2 ? d : null; }, 30_000, 100, undefined, { what: 'the second run' });
-      await waitForValue(async () => ((await rowsOf({ operation: 'schema.convert.run', spaceId: RUN })).length > before ? true : null), 15_000, 100, undefined, { what: 'the second entry' });
-      await untilAuditWritesLanded();
       const rows = await rowsOf({ operation: 'schema.convert.run', spaceId: RUN });
       assert.equal(rows.length, before + 1, `the second run wrote ${rows.length - before} entries`);
       assert.deepEqual(changeOf(rows.at(-1), 'types')?.added, ['entity:person', 'fact:claim']);
@@ -141,14 +144,14 @@ describe('a finished run, a start and a dismissal are audited, and no entry hold
       const answer = await mounted.rest(who.admin.key, 'POST', `/api/spaces/${START_ROUTE}/schema-convert`, { types: PERSON, steps: [RENAME] });
       assert.equal(answer.status, 202, `the start was not accepted: ${JSON.stringify(answer)}`);
       await complete(START_ROUTE);
-      const rows = await rowsAppearing({ operation: 'schema.convert.start', spaceId: START_ROUTE }, 'the entry of the start');
+      const rows = await rowsLanded({ operation: 'schema.convert.start', spaceId: START_ROUTE }, 'the entry of the start');
       assert.equal(rows.length, 1);
       const [row] = rows;
       assert.deepEqual([row.method, row.path, row.status, row.tokenId], ['POST', `/api/spaces/${START_ROUTE}/schema-convert`, 202, who.admin.id]);
       assert.deepEqual(changeOf(row, 'types')?.added, ['entity:person'], JSON.stringify(row.changes));
       assert.equal(changeOf(row, 'steps')?.to, 1, JSON.stringify(row.changes));
       assert.ok(!JSON.stringify(row).includes('nick'), 'the entry holds a step\'s text');
-      assert.equal((await rowsAppearing({ operation: 'schema.convert.run', spaceId: START_ROUTE }, 'the entry of the run it started')).length, 1, 'the run a start made did not write its one entry');
+      assert.equal((await rowsLanded({ operation: 'schema.convert.run', spaceId: START_ROUTE }, 'the entry of the run it started')).length, 1, 'the run a start made did not write its one entry');
     });
 
     it('is one `schema.convert.start` through the registered tool too, the same operation and the same changes', async () => {
@@ -156,7 +159,7 @@ describe('a finished run, a start and a dismissal are audited, and no entry hold
       const answer = await mounted.mcp(who.admin.key, 'space_schema_convert', { space: START_TOOL, types: PERSON, steps: [RENAME] });
       assert.equal(answer.isError, false, `the start was not accepted: ${answer.text}`);
       await complete(START_TOOL);
-      const rows = await rowsAppearing({ operation: 'schema.convert.start', spaceId: START_TOOL }, 'the entry of the tool start');
+      const rows = await rowsLanded({ operation: 'schema.convert.start', spaceId: START_TOOL }, 'the entry of the tool start');
       assert.equal(rows.length, 1);
       const [row] = rows;
       assert.deepEqual([row.method, row.path, row.status, row.tokenId], ['MCP', 'http:space_schema_convert', 200, who.admin.id]);
@@ -184,8 +187,8 @@ describe('a finished run, a start and a dismissal are audited, and no entry hold
       assert.equal(route.status, 200, `the dismiss was not served: ${JSON.stringify(route)}`);
       const tool = await mounted.mcp(who.writer.key, 'dismiss_unconverted', { space: DISMISS_TOOL, itemId: toolItem });
       assert.equal(tool.isError, false, tool.text);
-      const [rowOfRoute] = await rowsAppearing({ operation: 'unconverted.dismiss', spaceId: DISMISS_ROUTE }, 'the entry of the route dismiss');
-      const [rowOfTool] = await rowsAppearing({ operation: 'unconverted.dismiss', spaceId: DISMISS_TOOL }, 'the entry of the tool dismiss');
+      const [rowOfRoute] = await rowsLanded({ operation: 'unconverted.dismiss', spaceId: DISMISS_ROUTE }, 'the entry of the route dismiss');
+      const [rowOfTool] = await rowsLanded({ operation: 'unconverted.dismiss', spaceId: DISMISS_TOOL }, 'the entry of the tool dismiss');
       assert.equal(rowOfRoute.entryId, routeItem, 'the route entry does not name the item');
       for (const [row, item] of [[rowOfRoute, routeItem], [rowOfTool, toolItem]]) {
         assert.equal(changeOf(row, 'itemId')?.to, item, `the entry does not carry the item id: ${JSON.stringify(row.changes)}`);
@@ -200,8 +203,8 @@ describe('a finished run, a start and a dismissal are audited, and no entry hold
       assert.deepEqual([route.status, route.body], [200, { dismissed: 1 }], JSON.stringify(route));
       const tool = await mounted.mcp(who.writer.key, 'dismiss_unconverted_shown', { space: SHOWN_TOOL, kind: 'entity', reason: 'not_conforming', expect: 1 });
       assert.deepEqual([tool.isError, tool.body], [false, { dismissed: 1 }], tool.text);
-      const [rowOfRoute] = await rowsAppearing({ operation: 'unconverted.dismiss_shown', spaceId: SHOWN_ROUTE }, 'the entry of the route bulk dismiss');
-      const [rowOfTool] = await rowsAppearing({ operation: 'unconverted.dismiss_shown', spaceId: SHOWN_TOOL }, 'the entry of the tool bulk dismiss');
+      const [rowOfRoute] = await rowsLanded({ operation: 'unconverted.dismiss_shown', spaceId: SHOWN_ROUTE }, 'the entry of the route bulk dismiss');
+      const [rowOfTool] = await rowsLanded({ operation: 'unconverted.dismiss_shown', spaceId: SHOWN_TOOL }, 'the entry of the tool bulk dismiss');
       for (const row of [rowOfRoute, rowOfTool]) {
         const changes = Object.fromEntries((row.changes ?? []).map(c => [c.field, c.to]));
         assert.deepEqual(changes, { kind: 'entity', reason: 'not_conforming', expect: 1, dismissed: 1 }, `the entry does not carry the filter, expect and count: ${JSON.stringify(row.changes)}`);

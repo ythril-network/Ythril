@@ -31,7 +31,6 @@ import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor } from './_schema-convert.mjs';
 import { rdfMeta, baseOf } from './_rdf-export-doors.mjs';
 import { termKey, indexedStatements } from './_triple-index.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const SPACE = 'rdfera';
@@ -48,7 +47,7 @@ describe('a unit-less value is written in its era unit on every RDF door (real M
   before(async () => {
     door = await openConvertDoor({ name: 'b392rdfera', spaces: [SPACE], metaOf: () => metaIn('kg') });
     const fpKg = door.fp(SPACE);
-    await waitForValue(() => door.mongo.col(door.spaceCollection(SPACE, 'schemaSnapshots')).findOne({ _id: fpKg }), 10_000, 50, undefined, { what: 'the kg snapshot' });
+    await door.snapshotKept(SPACE, fpKg);
     [seeded] = await door.seed(SPACE, 'entities', [{ _id: 'two', name: 'Two', type: 'Product', properties: { weight: 2 }, schemaFingerprint: fpKg }]);
     door.setMeta(SPACE, metaIn('g'));
     const { getConfig } = await import('../../server/dist/config/loader.js');

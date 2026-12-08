@@ -23,7 +23,6 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor } from './_schema-convert.mjs';
 import { callRoute } from './_vote-round-instance.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const SPACES = ['vmin', 'vmax'];
@@ -38,7 +37,7 @@ describe('the stored-data check judges a record as it means (real MongoDB)', { s
     ({ SPACE_AREAS: AREAS } = await import('../../server/dist/config/rights-shape.js'));
     for (const s of SPACES) {
       const fpKg = door.fp(s);
-      await waitForValue(() => door.mongo.col(door.spaceCollection(s, 'schemaSnapshots')).findOne({ _id: fpKg }), 10_000, 50, undefined, { what: `the kg snapshot of ${s}` });
+      await door.snapshotKept(s, fpKg);
       await door.seed(s, 'entities', [{ _id: 'r', name: 'R', type: 'Product', properties: { weight: 2 }, schemaFingerprint: fpKg }]);
       door.setMeta(s, typesIn('g', BOUND[s]));
     }

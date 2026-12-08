@@ -24,7 +24,6 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor } from './_schema-convert.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'mergedunit';
@@ -34,8 +33,7 @@ const metaIn = (unit) => ({ validationMode: 'strict', typeSchemas: { entity: { P
 describe('a merge stores the survivor as the record its check judged (real MongoDB)', { skip }, () => {
   let door, entities, merge;
   const ids = {};
-  const waitForSnapshot = () => waitForValue(() => door.mongo.col(door.spaceCollection(S, 'schemaSnapshots')).findOne({ _id: door.fp(S) }), 10_000, 50, undefined,
-    { what: 'the snapshot row of the current variation' });
+  const waitForSnapshot = () => door.snapshotKept(S);
   before(async () => {
     door = await openConvertDoor({ name: 'b392merged', spaces: [S], metaOf: () => metaIn('kg') });
     await waitForSnapshot();

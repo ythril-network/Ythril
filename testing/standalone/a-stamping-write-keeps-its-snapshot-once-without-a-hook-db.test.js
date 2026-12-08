@@ -26,7 +26,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { mongoSkipReason, openTestMongo, closeTestMongo } from './_mongo-harness.mjs';
-import { waitFor, holdsWithin } from '../_shared/wait-for.mjs';
+import { backgroundSettled } from '../_shared/background-settled.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -70,11 +70,11 @@ describe('a stamping write keeps its snapshot, once, with no hook to install', {
         const op = stamp.stampOp(write, { all: [] });
         assert.equal(op.$set?.schemaFingerprint, fp, 'a conforming write is stamped');
       }
-      await waitFor(async () => (await rows().findOne({ _id: fp })) !== null, 15_000, 100,
-        () => 'no snapshot row appeared: the stamping writes kept nothing (the backstop is a hook nobody installed in this process)');
-      // A late duplicate would arrive after the row: give the detached writes a second to show themselves.
-      const duplicated = await holdsWithin(() => upserts.length > 1, 1_000, 100);
-      assert.equal(duplicated || upserts.length !== 1, false, `${upserts.length} upserts for one fingerprint: each stamping write scheduled its own until the first landed`);
+      // Every keep the burst started is background work of the space: once it settled, the row is there and every upsert has been sent.
+      await backgroundSettled({ space: SPACE, kind: 'kg-snapshot' }, { what: `the snapshot keeps of ${SPACE}` });
+      assert.notEqual(await rows().findOne({ _id: fp }), null,
+        'no snapshot row once the keeps settled: the stamping writes kept nothing, or kept it untracked (the backstop is a hook nobody installed in this process)');
+      assert.equal(upserts.length, 1, `${upserts.length} upserts for one fingerprint: each stamping write scheduled its own until the first landed`);
     } finally { client.off('commandStarted', listen); }
   });
 });

@@ -41,7 +41,6 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor } from './_schema-convert.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const SPACES = ['plain', 'nostep', 'renamed', 'later-prop', 'later-type', 'above', 'off'];
@@ -56,8 +55,7 @@ const STAMP_KG = { op: 'stampUnit', kind: 'entity', type: 'Product', property: '
 
 describe('a row with an era is stamped with the unit it was stored in (real MongoDB)', { skip }, () => {
   let door, entities, era, stamp;
-  const waitForSnapshot = (space) => waitForValue(() => door.mongo.col(door.spaceCollection(space, 'schemaSnapshots')).findOne({ _id: door.fp(space) }), 10_000, 50, undefined,
-    { what: `the snapshot row of ${space}'s current variation` });
+  const waitForSnapshot = (space) => door.snapshotKept(space);
   const set = async (space, meta) => { door.setMeta(space, meta); await waitForSnapshot(space); };
   const row = (space, id) => door.coll(space, 'entities').findOne({ _id: id });
   const startAndDrive = async (space, steps) => {

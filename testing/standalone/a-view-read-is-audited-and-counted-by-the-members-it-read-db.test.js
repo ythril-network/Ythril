@@ -26,7 +26,6 @@ import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openViewDoors, viewOf } from './_view-doors.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
 import { untilAuditWritesLanded } from './_audit-rows.mjs';
 import { metricSeries, metricValue } from './_metric-series.mjs';
 
@@ -48,9 +47,12 @@ async function mustCreate(key, name, members) {
 const both = () => ({ [QA]: d.row({ knowledge: 'read' }), [OPS]: d.row({ knowledge: 'read' }) });
 
 const auditRows = async (tokenId, extra = {}) => { await untilAuditWritesLanded(); return d.col('audit_log').find({ tokenId, ...extra }).toArray(); };
-/** The rows a token's calls left, once at least `min` have landed (the writer is fire-and-forget). */
-const rowsAfter = (tokenId, min = 1, extra = {}) => waitForValue(async () => { const r = await auditRows(tokenId, extra); return r.length >= min ? r : undefined; },
-  10_000, 50, undefined, { what: `${min} audit row(s) for ${tokenId}` });
+/** The rows a token's calls left, read once the audit inserts this process started have settled (the writer is fire-and-forget): at least `min`. */
+const rowsAfter = async (tokenId, min = 1, extra = {}) => {
+  const r = await auditRows(tokenId, extra);
+  assert.ok(r.length >= min, `${r.length} audit row(s) for ${tokenId} once the audit inserts settled, want at least ${min}`);
+  return r;
+};
 
 /** Every `key: value` pair anywhere in a document, for "is it recorded somewhere" questions. */
 function pairs(doc, out = [], at = '') {
