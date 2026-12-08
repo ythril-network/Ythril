@@ -355,8 +355,11 @@ export async function sparqlUpdateAct(input: SparqlUpdateInput): Promise<SparqlU
       const mode = sparqlUpdateModeOf(state.meta);
       let planned: Awaited<ReturnType<typeof planChangeSet>>;
       try {
-        planned = await planChangeSet(input.spaceId, state.meta, mode, changes,
-          () => (input.fingerprintOf ?? schemaFingerprintOf)(getConfig().spaces.find(s => s.id === input.spaceId)) !== state.fingerprint);
+        // A space gone since the read is a space that moved: the Update runs again and meets its refusal.
+        planned = await planChangeSet(input.spaceId, state.meta, mode, changes, () => {
+          const now = getConfig().spaces.find(s => s.id === input.spaceId);
+          return now === undefined || (input.fingerprintOf ?? schemaFingerprintOf)(now) !== state.fingerprint;
+        });
       } catch (err) {
         // A read of the plan that failed (the holders of an address the Update adds) is the refusal every read of the family answers, never the generic 500.
         const r = sparqlRefusalOf(err);
