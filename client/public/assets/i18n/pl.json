@@ -1436,6 +1436,7 @@
   "spaces.schema.reading.transitiveHelp": "Jeśli Rome partOf Italy i Italy partOf Europe, to Rome partOf Europe. Nic więcej nie jest zapisywane; odczyty i sprawdzenia idą wzdłuż łańcucha.",
   "spaces.schema.hierarchy.title": "Hierarchia typów",
   "spaces.schema.closureLoading": "Wczytywanie reguł, które sprawdzają te deklaracje…",
+  "spaces.schema.closureFailed": "Reguły sprawdzające te deklaracje się nie wczytały, więc tu żadna nie jest sprawdzana. Sprawdzi je zapis.",
   "spaces.schema.hierarchy.hint": "po czym ten typ dziedziczy i czym nigdy nie może być",
   "spaces.schema.hierarchy.subTypeOf": "Jest rodzajem",
   "spaces.schema.hierarchy.equivalentTo": "Oznacza to samo co",
