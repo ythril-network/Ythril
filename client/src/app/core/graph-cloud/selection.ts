@@ -31,10 +31,11 @@ export interface Selection {
 /** No pick and no search. */
 export const NO_SELECTION: Selection = Object.freeze({ picked: NO_PICK, search: '' });
 
-/** What a key went to: an element's tag name and whether its text is editable. */
+/** What a key went to: an element's tag name, whether its text is editable, and for an input its `type` (absent is `text`). */
 export interface KeyTarget {
   readonly tagName: string;
   readonly isContentEditable?: boolean;
+  readonly type?: string;
 }
 
 /** Every way the selection changes. */
@@ -53,11 +54,16 @@ export type SelectionEvent =
   | { readonly kind: 'reload' };
 
 /** The elements whose Escape is their own (a typed value, an open list). */
-const TEXT_FIELD_TAGS: ReadonlySet<string> = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
+const TEXT_FIELD_TAGS: ReadonlySet<string> = new Set(['TEXTAREA', 'SELECT']);
+/** The input types that take typed text or a typed date or time; a checkbox, a radio, a button or a slider takes none. */
+const TEXT_INPUT_TYPES: ReadonlySet<string> = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date', 'datetime-local', 'month', 'week', 'time']);
 
-/** Whether a key sent to `target` belongs to a text field: an input, a textarea, a select or an editable element. */
+/** Whether a key sent to `target` belongs to a text field: a text-like input, a textarea, a select or an editable element. */
 export function isTextField(target: KeyTarget | null): boolean {
-  return !!target && (TEXT_FIELD_TAGS.has(target.tagName.toUpperCase()) || target.isContentEditable === true);
+  if (!target) return false;
+  const tag = target.tagName.toUpperCase();
+  if (tag === 'INPUT') return TEXT_INPUT_TYPES.has((target.type ?? 'text').toLowerCase());
+  return TEXT_FIELD_TAGS.has(tag) || target.isContentEditable === true;
 }
 
 const withPick = (state: Selection, picked: number): Selection =>
