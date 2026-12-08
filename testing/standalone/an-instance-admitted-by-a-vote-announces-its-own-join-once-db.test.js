@@ -82,6 +82,33 @@ describe('an instance admitted by a vote announces its own join once', { skip },
     }
   });
 
+  it('a join held by a vote and then answered joined through another inviter announces once and clears the mark, so no later roster announces it again', async () => {
+    const net = await start();
+    record(net, 'vote_pending');
+    joinRemote.recordInviterOnRoster(net, WHO, { ...INVITER, instanceId: 'inviter-b' }, 'joined');
+    const [body] = await rig.seen('network.member.joined');
+    assert.deepEqual(body.entry.member, { instanceId: SELF, label: SELF_LABEL });
+    assert.equal('joinUnannouncedAs' in net, false, 'a join answered joined leaves the earlier pending mark set');
+    const again = introductions.mergePeerRoster(net, SELF, M3, peerRoster(M3, SELF), []);
+    assert.equal(again.changed, false, 'a roster listing this instance still found a mark to clear');
+    await rig.settle('notes');
+    assert.equal(rig.of('network.member.joined').length, 1, 'the join was announced a second time by the first roster that listed this instance');
+  });
+
+  it('leaving a network whose join was never announced raises no network.member.left; one announced still does', async () => {
+    const roster = await import('../../server/dist/networks/roster.js');
+    const net = await start();
+    record(net, 'vote_pending');
+    roster.announceOwnDeparture(net, WHO, 'left', 'self');
+    await rig.settle('notes');
+    assert.deepEqual(rig.of('network.member.left'), [], 'a departure from a join never announced was announced');
+    const joined = await start();
+    record(joined, 'joined');
+    roster.announceOwnDeparture(joined, WHO, 'left', 'self');
+    const [left] = await rig.seen('network.member.left');
+    assert.deepEqual([left.entry.member, left.entry.via], [{ instanceId: SELF, label: SELF_LABEL }, 'self']);
+  });
+
   for (const type of ['closed', 'club', 'braintree']) {
     it(`${type}: the first roster that lists this instance announces the join, and a second sync announces nothing`, async () => {
       const net = await start(type);
