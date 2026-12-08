@@ -16,7 +16,8 @@ test files the branch's changes reach, as `testing/_shared/reached-test-files.mj
 with `origin/main`: the pure standalone files they reach (`ran N of M pure files: <why>`), the client specs vitest's `--changed <merge base>`
 reaches, and, in the stage `test:standalone (reached database files)`, the database test files they reach, against a MongoDB of the run's
 own (the one the container runner starts for it, `YTHRIL_TEST_MONGO_HOST`, else one the stage starts and removes), at most 10 recorded
-minutes of them; over that it runs the ones within two imports of a changed file and names the rest as left to CI's Full run. A change
+minutes of them; over that it runs the ones within two imports of a changed file, nearest first, while they fit the same 10 minutes, and
+names the rest as left to CI's Full run. A change
 to a package file, a lockfile, a tsconfig, the test harness (`testing/_init/`, `testing/_shared/`, `scripts/preflight.mjs`,
 `scripts/_shared/`) or a file it cannot place runs every file, and says which file. `npm run preflight:static` also leaves out the client
 unit tests, the production build and its budgets and the database files, and is never a push
