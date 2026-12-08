@@ -508,6 +508,8 @@ export interface NetworkConfig {
   introductions?: MemberIntroduction[];
   /** The member whose invite admitted this instance, recorded at join: on a voted network its roster vouches (`Q-154`). */
   admittedVia?: string;
+  /** Set while this instance's join waits on a vote (the label it joined under): the first roster to list this instance announces the join, once (`Q-147`). */
+  joinUnannouncedAs?: string;
   /** Club only: members removed here, newest last and bounded, answered to peers beside the roster (`Q-135`). */
   removedMembers?: MemberRemoval[];
   pendingRounds: VoteRound[];

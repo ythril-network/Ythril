@@ -53,6 +53,20 @@ export function admitToRoster(net: NetworkConfig, member: NetworkMember, via: Ro
   if (!SILENT_VIAS.has(via)) announce(net, 'network.member.joined', announced ?? member, via);
 }
 
+/**
+ * This instance joined by a vote: the first answer of a peer's roster that lists it announces `network.member.joined` for it, once. A join
+ * answered `vote_pending` adds its inviter silently and marks the network (`joinUnannouncedAs`, the label it joined under); the round passing
+ * on the inviter is only ever seen here, as this instance appearing in a roster. The mark goes with the announcement, so no later roster says
+ * it again. Answers whether it announced, so the caller saves the cleared mark.
+ */
+export function announceOwnJoinOnceListed(net: NetworkConfig, selfId: string, peerMembers: readonly Partial<NetworkMember>[]): boolean {
+  const label = net.joinUnannouncedAs;
+  if (label === undefined || !peerMembers.some(m => m.instanceId === selfId)) return false;
+  delete net.joinUnannouncedAs;
+  announce(net, 'network.member.joined', { instanceId: selfId, label }, 'join');
+  return true;
+}
+
 /** Take the member `instanceId` off `net`'s roster and raise `left` or `ejected` by `cause`. Answers the member removed, or undefined. */
 export function takeOffRoster(net: NetworkConfig, instanceId: string, cause: DepartureCause, via: RosterVia): NetworkMember | undefined {
   const idx = net.members.findIndex(m => m.instanceId === instanceId);
