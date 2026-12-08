@@ -34,7 +34,7 @@ const FIRST_REFUSAL_STATUS = 400;
     .url-cell { font-family:var(--font-mono); font-size:12px; word-break:break-all; max-width:320px; }
     th .filter { display:block; margin-top:5px; width:100%; font-size:12px; padding:3px 7px; }
     th .sort { background:none; border:0; color:inherit; font:inherit; cursor:pointer; padding:0; display:inline-flex; gap:4px; align-items:center; }
-    th .dir { color:var(--accent); font-size:11px; }
+    th .sort-dir { color:var(--accent); font-size:11px; }
     tbody tr[data-testid=webhook-row] { cursor:pointer; }
     tbody tr[data-testid=webhook-row]:hover td { background:var(--bg-surface); }
     .from { display:flex; flex-wrap:wrap; gap:4px; }
@@ -87,9 +87,9 @@ const FIRST_REFUSAL_STATUS = 400;
                   <option value="disabled">{{ 'webhooks.status.disabled' | transloco }}</option>
                 </select></th>
               <th><button type="button" class="sort" data-testid="sort-lastAt" (click)="sortBy('lastAt')">{{ 'webhooks.col.lastDelivery' | transloco }}
-                <span class="dir" aria-hidden="true">{{ arrow('lastAt') }}</span></button></th>
+                <span class="sort-dir" aria-hidden="true">{{ arrow('lastAt') }}</span></button></th>
               <th><button type="button" class="sort" data-testid="sort-createdAt" (click)="sortBy('createdAt')">{{ 'webhooks.col.created' | transloco }}
-                <span class="dir" aria-hidden="true">{{ arrow('createdAt') }}</span></button></th>
+                <span class="sort-dir" aria-hidden="true">{{ arrow('createdAt') }}</span></button></th>
               <th></th>
             </tr></thead>
             <tbody>
