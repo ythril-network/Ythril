@@ -10,7 +10,8 @@
  *   `scripts/_shared/**`) and a file the graph cannot place each answer EVERYTHING, with that file named as the reason: the guard is inside
  *   the module, so no caller can drop it, and an unknown answer is never an empty selection;
  * - the database budget runs every reached file within 10 recorded minutes, else the ones within two imports of a changed file, and names
- *   the rest as left to the Full run.
+ *   the rest as left to the Full run; the near files are kept nearest first and only while their recorded seconds fit the same budget, so no
+ *   path runs past it.
  *
  * The planted trees are in memory (`selectReached` takes the sources); one case reads the real checkout, so the dist mapping is held against
  * the imports the repository really writes.
@@ -90,6 +91,16 @@ describe('reached-test-files: which standalone files a change reaches', () => {
     assert.deepEqual(r.near(2), ['testing/standalone/a-leaf-is-pure.test.js', 'testing/standalone/a-route-writes-db.test.js', 'testing/standalone/an-unrelated.test.js']);
   });
 
+  it('nearest(2) lists the same files nearest first: a changed test, then one import away, then two', () => {
+    const r = selectReached({ changed: ['server/src/db/leaf.ts', 'testing/standalone/an-unrelated.test.js'], sources: TREE });
+    assert.deepEqual(r.nearest(2), [
+      'testing/standalone/an-unrelated.test.js',
+      'testing/standalone/a-leaf-is-pure.test.js',
+      'testing/standalone/a-route-writes-db.test.js',
+    ]);
+    assert.deepEqual(r.nearest(0), ['testing/standalone/an-unrelated.test.js']);
+  });
+
   it('the real checkout: a server source a -db file imports through server/dist selects that file', () => {
     const sources = graphSources();
     const db = sources.find(s => /-db\.test\.js$/.test(s.file) && /server\/dist\/[\w/-]+\.js/.test(s.code));
@@ -114,6 +125,21 @@ describe('reached-test-files: the 10-minute database budget', () => {
     assert.deepEqual(b.run, ['c-db.test.js']);
     assert.deepEqual(b.left, ['a-db.test.js', 'b-db.test.js']);
     assert.match(b.why, /left to the Full run/);
+  });
+  it('a near set that alone records more than the budget is kept nearest first until the budget is spent, and the rest named as left', () => {
+    const big = { 'n0-db.test.js': 300, 'n1-db.test.js': 200, 'n1b-db.test.js': 200, 'n2-db.test.js': 150, 'far-db.test.js': 500 };
+    const reached = ['far-db.test.js', 'n2-db.test.js', 'n1b-db.test.js', 'n1-db.test.js', 'n0-db.test.js'];
+    const nearestFirst = ['n0-db.test.js', 'n1-db.test.js', 'n1b-db.test.js', 'n2-db.test.js'];
+    const b = boundDatabaseFiles(reached, { times: big, near: nearestFirst });
+    assert.deepEqual(b.run, ['n0-db.test.js', 'n1-db.test.js']);
+    assert.deepEqual(b.left, ['far-db.test.js', 'n2-db.test.js', 'n1b-db.test.js']);
+    assert.ok(b.run.reduce((s, f) => s + big[f], 0) <= 600, 'the files run record more than the 10-minute budget');
+    assert.match(b.why, /left to the Full run/);
+  });
+  it('a near file that is not reached is never run, and the nearest reached file that alone exceeds the budget stops the run there', () => {
+    const b = boundDatabaseFiles(['heavy-db.test.js', 'light-db.test.js'], { times: { 'heavy-db.test.js': 900, 'light-db.test.js': 10 }, near: ['gone-db.test.js', 'heavy-db.test.js', 'light-db.test.js'] });
+    assert.deepEqual(b.run, []);
+    assert.deepEqual(b.left, ['heavy-db.test.js', 'light-db.test.js']);
   });
   it('a file with no recorded time weighs the median of the recorded ones, never nothing', () => {
     const b = boundDatabaseFiles(['a-db.test.js', 'b-db.test.js', 'new-db.test.js'], { times, near: [] });
