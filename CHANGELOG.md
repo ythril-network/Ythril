@@ -46,7 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Webhooks:** sync cycles, file conflicts, members joining, leaving or ejected, and vote rounds send webhooks; a subscription can filter by `networks` (1 000 ids); payloads carry `group`, `displayName`, `description` and `kind`; `GET /api/admin/webhooks/events` lists the events and `/stats` their latest deliveries; Settings → Webhooks shows each event's last delivery; `ythril_webhook_network_emits_dropped_total`.
+- **Webhooks:** sync cycles, file conflicts, members joining, leaving or ejected, and vote rounds send webhooks; payloads carry `group`, `displayName`, `description` and `kind`; `GET /api/admin/webhooks/events` lists every event.
+- **Webhooks:** a subscription can filter by `networks` (1 000 ids); Settings → Webhooks shows each event's last delivery from `GET /api/admin/webhooks/stats`; `ythril_webhook_network_emits_dropped_total` counts network events dropped.
 - **Tokens:** a token's expiry can be changed after minting, in the token editor (a date or Never expires) and as `expiresAt` on `PATCH /api/tokens/:id`, without rotating its secret; a past date is refused (revoke ends a token now). A peer token keeps the expiry its network sets.
 - **Tokens:** the token table shows the address a token was last used from, under the last-use date; `GET /api/tokens` and MCP `list_tokens` return it as `lastUsedIp`; other callers see only their own token's. Only the last address is kept.
 - **Models:** the Decision model card has Test connection and Verify (`"target": "decision"` on both routes). Test connection sends no key until the host is acknowledged and then says the key was not checked; Verify asks the decision slot alone and sends nothing before the host is acknowledged.
