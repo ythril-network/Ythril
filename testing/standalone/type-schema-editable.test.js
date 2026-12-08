@@ -101,6 +101,59 @@ function apiTypeSchemaKeys() {
   return [...inline.matchAll(/^\s{4}([a-zA-Z][\w]*):\s*(?:z\.|[A-Z][\w]*Z\b)/gm)].map(m => m[1]);
 }
 
+/** The inline template of a component source, HTML comments blanked (a comment naming `d().inverseOf` binds nothing). */
+function templateOf(src) {
+  const start = src.indexOf('template: `');
+  if (start < 0) return '';
+  const body = src.slice(start + 'template: `'.length, src.indexOf('`,', start));
+  return body.replace(/<!--[\s\S]*?-->/g, '');
+}
+
+/**
+ * The templates the type editor renders: its own, and each component's whose selector its template uses (the D-75 controls sit in a child
+ * component). Derived from the selectors, so a control moved into another child is still read and none is listed by hand.
+ */
+function editorTemplates() {
+  const own = templateOf(read(BODY));
+  const children = HOSTS.filter(f => f !== BODY).map(f => ({ f, src: read(f) }))
+    .filter(({ src }) => { const sel = /selector:\s*'([\w-]+)'/.exec(src)?.[1]; return sel && own.includes(`<${sel}`); })
+    .map(({ src }) => templateOf(src));
+  return [own, ...children];
+}
+
+/**
+ * Fields set through a handler rather than a `d().<field>` binding, each with the binding that sets it. A field whose state is spelled
+ * otherwise (retention is two numbers) or whose control is not a plain input (a three-way select, a toggle, a picker per relation field).
+ */
+const BOUND_BY = {
+  // A list of rows: each row's controls bind the property it renders, and the add row appends one.
+  propertySchemas: [/@for \(p of d\(\)\.propertySchemas;/, /\(click\)="onAddProp\(\)"/],
+  // The state splits `retention` into its two windows.
+  retention: [/\[\(ngModel\)\]="d\(\)\.retentionDays"/],
+  // Three-state selects: "inherit" is null in the state, so the select maps its value.
+  suppressEmbeddings: [/\(ngModelChange\)="setSuppress\(\$event\)"/],
+  whenDuePasses: [/\(ngModelChange\)="setWhenDue\(\$event\)"/],
+  // Toggles: a click flips the list or the flag in place.
+  endpoints: [/\(change\)="onToggleEnd\(side, name\)"/],
+  functional: [/\(change\)="onToggleFunctional\(\)"/],
+  inverseFunctional: [/\(change\)="onToggleInverseFunctional\(\)"/],
+  // One dropdown holds the readings that exclude each other: symmetric is one of its values (inverseOf has its own name input).
+  symmetric: [/\(change\)="onReading\(/],
+  // One picker per relation field, rendered over the three: the loop and the handler that writes the field it is given.
+  subTypeOf: [/@for \(field of RELATION_FIELDS;/, /\(change\)="onAddRelation\(field, /],
+  equivalentTo: [/@for \(field of RELATION_FIELDS;/, /\(change\)="onAddRelation\(field, /],
+  disjointWith: [/@for \(field of RELATION_FIELDS;/, /\(change\)="onAddRelation\(field, /],
+};
+
+/** The API's fields outside NO_CONTROL that no template binds: `[...]="d().<field>` (a property binding) or the field's BOUND_BY bindings. */
+function unboundFields(templates) {
+  const all = templates.join('\n');
+  return apiTypeSchemaKeys().filter(k => !(k in NO_CONTROL)).filter(k => {
+    if (new RegExp(String.raw`\[[\w.()]+\]="d\(\)\.${k}\b`).test(all)) return false;
+    return !(BOUND_BY[k] ?? [/$^/]).every(re => re.test(all));
+  });
+}
+
 describe('a space type schema is editable in the UI', () => {
   it('parsed the API schema — the pattern still matches', () => {
     const keys = apiTypeSchemaKeys();
@@ -174,6 +227,24 @@ describe('a space type schema is editable in the UI', () => {
     // hint beside it, so a bare mention passed with the preview itself deleted. Found by mutating it.
     assert.match(body, /@for \(p of shownPairs\(\); track p\)/, `no pair preview under the two ends lists (${BODY})`);
     assert.match(body, /spaces\.schema\.ends\.pairs/, 'the pair count is not stated anywhere');
+  });
+
+  it('every field outside NO_CONTROL is BOUND to a control in the editor template, not only carried (Q-775)', () => {
+    /*
+     * The serialiser check above passes for a field `typeSchemaFromState` merely CARRIES: the D-75 declarations (`inverseOf`, `symmetric`,
+     * `transitive`, `inverseFunctional`, the type hierarchy) were written by it for two bundles while no operator could set one, which is the
+     * intent this file's own comment states and the serialiser check could not see. Checked against the templates the editor renders.
+     */
+    const unbound = unboundFields(editorTemplates());
+    assert.deepEqual(unbound, [], `these fields are carried by a save but no control in the type editor sets them:\n  ${unbound.join('\n  ')}\n\n`
+      + `Bind a control to d().<field> (or name the handler in BOUND_BY with its reason), or add the field to NO_CONTROL with the reason it has none.`);
+  });
+
+  it('the binding check goes red when the inverse-name input is deleted from the template (the planted mutation)', () => {
+    const templates = editorTemplates();
+    const planted = templates.map(t => t.replace(/<input\b[^>]*="d\(\)\.inverseOf\b[^>]*>/, ''));
+    assert.notDeepEqual(planted, templates, 'no input bound to d().inverseOf was found to delete');
+    assert.ok(unboundFields(planted).includes('inverseOf'), 'the check stayed green with the inverse-name input deleted');
   });
 
   it('the ends vocabulary is passed IN, and every host passes it', () => {

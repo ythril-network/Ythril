@@ -145,3 +145,36 @@ describe('switching RDF names on warns after the save, with a way to the stored-
     expect((state as unknown as Record<string, unknown>)['restoreRdfForm'], 'the refused switch-off\'s restore is still there').toBeUndefined();
   });
 });
+
+describe('a refused declaration opens the type its cause names and marks the field (Q-775)', () => {
+  function refuse(error: Record<string, unknown>) {
+    const { f, state } = mount({ status: 422, error });
+    state.schTypeSchemas = {
+      entity: { Cat: emptyTypeSchemaState({ subTypeOf: ['Kitten'] }), Kitten: emptyTypeSchemaState({ subTypeOf: ['Cat'] }) },
+      edge: { owns: emptyTypeSchemaState(), knows: emptyTypeSchemaState({ inverseOf: 'knownBy', symmetric: true }) },
+    } as never;
+    state.stForm.purpose = 'a changed purpose';
+    f.componentInstance.saveSettings();
+    f.detectChanges();
+    return state;
+  }
+
+  it('type_relation_refused: the Schema tab opens on Cat, and its subTypeOf field is marked', () => {
+    const state = refuse({ error: 'entity "Cat" is on a subTypeOf cycle (server English)', code: 'type_relation_refused',
+      causes: { relations: [{ kind: 'entity', type: 'Cat', field: 'subTypeOf', reason: 'cycle', other: 'Kitten' }] } });
+    expect(state.settingsTab()).toBe('schema');
+    expect(state.schemaCollTab()).toBe('entity');
+    expect(state.schSelectedType).toEqual({ kt: 'entity', name: 'Cat' });
+    expect(state.declarationRefusal()).toEqual([{ kind: 'entity', type: 'Cat', field: 'subTypeOf', reason: 'cycle', other: 'Kitten' }]);
+  });
+
+  it('label_declaration_refused: the edge tab opens on knows, its symmetric field is marked, and the footer is the client\'s words', () => {
+    const state = refuse({ error: 'edge "knows" declares both inverseOf and symmetric (server English)', code: 'label_declaration_refused',
+      causes: { labels: [{ label: 'knows', field: 'symmetric', reason: 'inverse-and-symmetric' }] } });
+    expect(state.schemaCollTab()).toBe('edge');
+    expect(state.schSelectedType).toEqual({ kt: 'edge', name: 'knows' });
+    expect(state.declarationRefusal()).toEqual([{ kind: 'edge', type: 'knows', field: 'symmetric', reason: 'inverse-and-symmetric' }]);
+    expect(state.settingsError()).toContain(EN['spaces.schema.refusal.label_declaration_refused']);
+    expect(state.settingsError()).not.toContain('server English');
+  });
+});
