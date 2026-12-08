@@ -558,6 +558,19 @@ export class SpaceSettingsState {
    * link). The tab answers it once and sets it back to 0, as {@link rdfFocus} is answered.
    */
   storedCheckFocus = signal(0);
+  /**
+   * Raised by {@link showType} to put the keyboard on the opened type's heading (lens A1). The link that opened the type is destroyed with the
+   * tab it sat in, so the focus would fall to the page. The Schema tab answers it once and sets it back to 0, as {@link storedCheckFocus} is.
+   */
+  typeFocus = signal(0);
+
+  /** The Schema tab on `kt:name`, with the keyboard on that type's heading: the way in for a link that names a declaration. */
+  showType(kt: KnowledgeType, name: string): void {
+    this.settingsTab.set('schema');
+    this.schemaCollTab.set(kt);
+    this.selectType(kt, name);
+    this.typeFocus.update(n => n + 1);
+  }
 
   /** The Schema tab with the check of the stored data focused, not run: the check is a heavy call, so the user starts it. */
   showStoredCheck(): void {
@@ -698,6 +711,7 @@ export class SpaceSettingsState {
     this.declarationRefusal.set([]);
     this.rdfFocus.set(0);
     this.storedCheckFocus.set(0);
+    this.typeFocus.set(0);
     this.stForm = { label: s.label, purpose: s.meta?.purpose ?? '', usageNotes: s.meta?.usageNotes ?? '', maxGiB: s.maxGiB ?? null, documentExtraction: s.documentExtraction ?? '',
       imageAnalysis: s.imageAnalysis ?? '', audioAnalysis: s.audioAnalysis ?? '', videoAnalysis: s.videoAnalysis ?? '', textAnalysis: s.textAnalysis ?? '' };
     this.rdfStored = s.meta?.rdf ? { ...s.meta.rdf } : undefined;
