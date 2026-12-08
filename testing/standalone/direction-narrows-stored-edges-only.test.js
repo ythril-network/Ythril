@@ -77,8 +77,8 @@ describe('and every surface that offers `direction` says so', () => {
     // own part, and a gate that names the page it used to be on asserts about whatever is left there.
     [guidePartOwning('Graph-Augmented Recall'), /narrows stored edges only/i],
     ['docs/integration-guide/04b-graph-api.md', /narrows stored edges and never links/i],
-    // The operator's own words — no jargon, and the one surface a UI user ever sees.
-    ['docs/userguide/02b-graph.md', /not to the facts, timeline entries and files that merely MENTION/],
+    // The operator's own words were on the user guide's Graph page while the tab offered a Direction control. The cloud (F-48 bundle-440)
+    // has none, so no UI surface offers `direction` any more and the guide says nothing of it; a control that comes back brings its sentence.
   ];
 
   for (const [file, pattern] of SURFACES) {

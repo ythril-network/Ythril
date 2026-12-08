@@ -6,65 +6,93 @@
 
 > Graph is a **tab inside Brain**, not a separate page. Open Brain and click the **Graph** tab.
 
-The Graph view lets you explore how entities relate to each other visually.
+The Graph tab draws the **whole space at once** as a cloud in three dimensions. Every record of the space is a
+dot, coloured by its type and sized by how many edges it has; the edges between two records are the lines
+between their dots. You turn the cloud, zoom into it, and click a dot to see that record and what it is
+connected to. Nothing has to be searched for first: the whole space is already on the stage.
 
 **Getting started:**
 
 1. Open the **Graph** tab in Brain.
-2. Select a space from the **space chips above the tab strip** — not from the tab's own toolbar, which has no space control.
-3. Type an entity name in the search bar and click the result to load its graph.
+2. Select a space from the **space chips above the tab strip** — not from the tab's own bar, which has no space control.
+3. The cloud draws itself. The bar above it counts the records and the edges it shows.
+4. Click a dot. The record opens in a panel beside the cloud, and every record outside that dot's neighbourhood fades.
 
-**Or jump straight there from a table.** The **Entities** and **Edges** tables carry a graph button beside
-each row's *View details* eye. It opens this tab rooted at that node with **both directions at depth 2**, so
-you land on the neighbourhood rather than on a lone node — then adjust with the toolbar as usual. From the
-Edges table the view is centred on the edge's **from** endpoint; the `to` endpoint is one hop away, so the
-edge itself is always on the canvas.
+A personal view works the same way: choose the view and the cloud holds the records of all the spaces it reads.
 
-**When the graph takes a while, it says why.** After three seconds of waiting the canvas says the server has
+**Or jump straight there from a table.** The **Entities** and **Edges** tables, and the matching rows of the
+Query tab, carry a **View in graph** button beside each row. It opens this tab with that record already
+picked, at **depth 2** — the record, its neighbours and theirs — and its record panel open, so you land on
+the neighbourhood rather than on a lone dot. From the Edges table the record is the edge's **from** end; the
+`to` end is one step away, so the edge itself is always in view. If the record is not in the cloud (it was
+deleted since, or it is a record the cloud does not draw), the bar says so and the cloud is shown as it is.
+
+**When the graph takes a while, it says why.** After three seconds of waiting the stage says the server has
 not answered yet and names what it knows the space is doing: its search indexes being built (for example right
 after an upgrade), or records still waiting to be embedded. After thirty seconds without an answer the wait
 ends in an error with the same reasons and a **Retry** button, so a busy instance never shows an empty spinner.
+Pressing **Retry** keeps the keyboard where it was: the focus waits on the stage while the cloud loads and lands
+on the cloud, or on the new error's **Retry**, when it ends.
 
-The Facts, Chrono and Files tables have no such button, because the search bar here finds entities.
-Those records are reachable *within* a graph — turn on the matching toggle and a walk brings back the facts,
-timeline entries and files that MENTION what it passes through, and the ones that mention each other as
-well. Use the **Entities** column in those tables to find the entity you want, then open the graph from
-there.
+**When there is nothing to draw, it says that too.** A space with no records says so instead of showing an
+empty stage. A browser without WebGL2 says it cannot draw the graph and what to try (turn on hardware
+acceleration, or use another browser). If the browser takes the graphics context away while the cloud is on
+screen, the stage says so with a **Retry** button that draws it again.
 
-**A record you drew an EDGE to appears whether or not its toggle is on, and that is the difference between
-the two.** A toggle governs mentions — a fact that happens to name an entity — and those are numerous enough
-that showing them all by default would bury the entities you came to look at. An edge is something you drew
-on purpose, so there are only as many as you meant, and the graph shows them — including an edge you drew
-from one fact to another.
-
-**Two more kinds of relationship are drawn.** A record joined to ITSELF — a status that routes on its own
-state, a task that blocks itself — draws as a small loop at that node. And where you drew **two different
-edges between the same pair**, both are drawn side by side instead of one standing in for both.
-
-**Toolbar controls:**
+**The bar's controls:**
 
 | Control | What it does |
 |---------|-------------|
-| **Search** | Find and load an entity as the root node |
-| **Depth** | How many hops out from the root to show (1–10). The graph asks for the depth once the slider comes to rest, so dragging across several steps is one request for where you stopped, and the canvas always shows the depth the slider reads — never a slower answer for a step you dragged past |
-| **Direction** | Show outbound edges, inbound edges, or both. It applies to the edges you drew between entities — not to the facts, timeline entries and files that merely MENTION an entity. A mention runs one way, from the record to the entity, so there is no second direction to choose and those are always reached the same way |
-| **Labels** | Toggle edge labels. The pill is lit when labels are SHOWN, so switching it off hides them. By default a label is shown only on the edges of the node you have selected, and on an edge you hover — labelling every edge at once is unreadable on a dense graph, because the labels overlap each other and the nodes |
-| **Fit** | Zoom to fit the whole graph in view |
-| **Reset** | Clear the graph |
+| **Depth** 1, 2, 3 | Shown while a record is picked. How many steps out from the picked record stay lit: 1 is the record and its direct neighbours, 2 adds theirs, 3 one more step. Every record beyond is faded, not removed, so you never lose where you are in the cloud |
+| **Pull forward** | Lays the picked record's neighbourhood out in front of the cloud, on its own, instead of flying the camera to it; press it again to put it back. A neighbourhood of more than 1,200 records is too large to lay out on the page, so there the bar says so and shows it the usual way: the rest faded, the camera flown to it |
+| **Whole cloud** | Clears the pick and flies the camera back to frame the whole space |
+| **About the graph** | The help box: what the dots mean and how to move. It stays closed until you open it (or the host page starts help open) |
 
-**Interacting with the graph:**
+**Moving the cloud:**
 
-- **Single-click** a node to select it and open the detail panel below.
-- **Double-click** a node to make it the new root.
-- **Click** an edge to see its details in a popup.
-- The **👁** icon on nodes and edges opens a full detail popup.
+- **Drag** to orbit, **scroll** to zoom, **right-drag** or **Shift-drag** to pan.
+- On a touch screen, **one finger** orbits and **two fingers** pinch to zoom.
+- From the keyboard, focus the cloud and use the **arrow keys** to orbit, **+** and **-** to zoom and **0** to fit
+  what is framed. **Enter** picks the dot the pointer is over.
+- Names appear as you zoom in, hover a dot or pick it; the picked dot is drawn in the accent colour.
 
-The detail panel below the canvas shows all facts and chrono entries linked to the selected entity. Use the type filter and description filter to narrow what you see.
+**Picking a record, and putting it down again.** A pick fades everything outside the record's neighbourhood
+and flies the camera to frame it (a user who prefers reduced motion gets the framing at once, with no flight).
+A click on another dot moves the pick to it. There are five ways to clear it, and any one of them is enough:
+
+1. Click on **empty space** in the cloud. (A drag is never a click: a press that moves more than a few pixels
+   only turns the cloud.)
+2. Click the **picked dot** again.
+3. Press **Escape**, from anywhere in the tab — the cloud, the record panel, or the page after you clicked plain text — except in a text field, where Escape is the field's.
+4. Close the record panel with its close button.
+5. Press **Whole cloud**.
+
+After the panel's close and after Escape the focus is put on the cloud, so the arrow keys and Enter work again
+without a trip through the page.
+
+**The record panel.** A pick opens the record beside the cloud, 380 px wide. Its header shows the record's type,
+how many relations it has in the graph and its name, with **Open in Brain**, **Copy name** and a close button.
+**Open in Brain** opens the record in the same editor the Brain tables use; a record you save there is renamed
+and retyped in the cloud as well. The record's own content is in two tabs, never one long page — use the Left and
+Right arrow keys on the tab strip to switch:
+
+- **Data** shows the record: its description (long text is cut to four lines, with **Show all**), when it was
+  created and last updated, its properties as a table or as JSON, and its tags.
+- **Relations** lists the record's relations by label, **outgoing** first, then **incoming**, six per label with
+  **Show all** for the rest. Each entry is a button that picks the record at the other end, exactly as a click
+  on its dot does, and the panel and the neighbourhood become that record's. Relations to records that are not
+  in the cloud (a fact, a chrono entry or a file the record is joined to) are listed in their own groups, and so are
+  the facts and chrono entries that **mention** the record, each with its count.
+
+**On a phone** (a window narrower than 700 px) the bar's controls fold behind one **View controls** button, so
+the stage keeps the screen. Press it to open them; choosing a control closes the fold again and the focus
+goes back to the **View controls** button. Escape closes an open fold without clearing the pick. The record panel
+is a **bottom sheet**: the cloud keeps the upper part of the screen and the sheet fills the rest, and the cloud
+is framed for the part you can see, so the record you picked is never hidden under the sheet. The sheet's grip
+raises it over the cloud to nearly full height and lowers it again; closing it clears the pick.
 
 **For an assistant or a script, one call brings the whole neighbourhood with its content.** The graph API
 normally returns just the names and connections it walked; ask it for a `projection` (for example
 `{"description": 1, "properties": 1}`) and every node and every connection comes back with those fields too,
-so reading a whole subgraph needs no second lookup per record. The Graph tab itself loads a record's details
-when you click it. See the integration guide's graph page, *Bodies in one call*.
-
-**Editing from the graph:** click any fact or chrono row in that panel to open the same editable detail drawer used on the Brain tabs — including tag suggestions, the entity and fact pickers, and the property fields defined by the record type's schema. Saving updates the row in the panel behind it.
+so reading a whole subgraph needs no second lookup per record. The Graph tab itself reads the whole space's
+cloud once and loads a record's details when you pick it. See the integration guide's graph page, *Bodies in one call*.
