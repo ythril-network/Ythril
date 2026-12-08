@@ -105,7 +105,7 @@ describe('a webhook retry whose resolver never answers fails at its timeout, and
       dueJobs: async () => ticks[state.dueCalls++] ?? [],
       removeJob: async () => {},
       getWebhook: async (id) => ({
-        id, secret: 's', enabled: true,
+        id, secret: 's', spaces: [], events: [], enabled: true,
         url: id === 'sink-hangs' ? `https://${HANGING_HOST}/hook` : 'https://answers.example.invalid/hook',
       }),
       deliver: async (sub, j) => {

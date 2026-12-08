@@ -1139,12 +1139,12 @@ export const webhookRetryTicksCutTotal = counterMirroringTally({
 
 /**
  * Queued retries the retry poll removed and did not deliver, by `reason`: the subscription was deleted while the retry waited (`deleted`),
- * switched off or never switched on (`disabled`), or marked failing (`failing`). The row is gone either way (it is removed before a
+ * switched off or never switched on (`disabled`), marked failing (`failing`), or narrowed so its filter no longer takes the event (`filtered`). The row is gone either way (it is removed before a
  * delivery is attempted), so this is the only trace of the event a subscriber was not sent; the dispatcher says it once per window too.
  */
 export const webhookRetriesDroppedTotal = counterMirroringTally({
   name: 'ythril_webhook_retries_dropped_total',
-  help: 'Queued webhook retries dropped without a delivery attempt, by reason: deleted (the subscription is gone), disabled (switched off) or failing (marked failing after its schedule ran out)',
+  help: 'Queued webhook retries dropped without a delivery attempt, by reason: deleted (the subscription is gone), disabled (switched off), failing (marked failing after its schedule ran out) or filtered (its filter was narrowed so it no longer takes the event)',
   labelName: 'reason',
   read: webhookRetriesDroppedCounts,
 });

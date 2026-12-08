@@ -53,7 +53,7 @@ function rig({ due = [], deliver = async () => ok } = {}) {
   const deps = {
     dueJobs: async () => { state.dueCalls++; return typeof due === 'function' ? due(state.dueCalls) : due; },
     removeJob: async (id) => { events.push(`remove ${id}`); },
-    getWebhook: async (id) => ({ id, url: `https://example.invalid/${id}`, secret: 's', enabled: true }),
+    getWebhook: async (id) => ({ id, url: `https://example.invalid/${id}`, secret: 's', spaces: [], events: [], enabled: true }),
     deliver: async (sub, j) => {
       events.push(`deliver ${j._id}`);
       state.inFlight++; state.peak = Math.max(state.peak, state.inFlight);
@@ -321,7 +321,7 @@ describe('a dropped retry is counted by reason and said once per window', () => 
 
   it('every reason is on the scrape at 0 before anything is dropped', async () => {
     const text = await register.getSingleMetricAsString('ythril_webhook_retries_dropped_total');
-    for (const reason of ['deleted', 'disabled', 'failing']) {
+    for (const reason of ['deleted', 'disabled', 'failing', 'filtered']) {
       assert.match(text, new RegExp(`ythril_webhook_retries_dropped_total\\{reason="${reason}"\\} \\d`), `no series for reason=${reason}: not declared at zero`);
     }
   });

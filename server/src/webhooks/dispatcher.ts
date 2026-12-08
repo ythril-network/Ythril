@@ -15,7 +15,7 @@ import crypto from 'node:crypto';
 import { v4 as uuidv4 } from 'uuid';
 import type { Filter, Sort } from 'mongodb';
 import {
-  getMatchingWebhooks, getWebhookFull, recordDelivery, markWebhookSuccess, markWebhookFailure, acceptsDeliveries, claimDueProbe,
+  getMatchingWebhooks, filterTakes, getWebhookFull, recordDelivery, markWebhookSuccess, markWebhookFailure, acceptsDeliveries, claimDueProbe,
   markProbeRecovered, FAILING_AFTER,
 } from './store.js';
 import { asDoc, col } from '../db/mongo.js';
@@ -79,6 +79,8 @@ export interface RetryJob {
   /** The space of a record event; absent on a network event, which names `networkId` instead (Q-147). Never `''`. */
   spaceId?: string;
   networkId?: string;
+  /** Every network the event is about (a file conflict names several, `networkId` none): what the retry's filter match reads. Absent when there are none. */
+  networkIds?: string[];
   deliveryId: string;
   attempt: number;
   scheduledAt: Date;
@@ -184,7 +186,7 @@ export function productionRetryPollDeps(): RetryPollDeps {
     deliver: (sub, job) => attemptDelivery(sub, job.body, job.event, job.spaceId, job.deliveryId, job.networkId),
     markSuccess: markWebhookSuccess,
     markFailure: markWebhookFailure,
-    requeue: (job) => writeRetryRow(retryJobFor(job.webhookId, job.body, job.event, { spaceId: job.spaceId, networkId: job.networkId }, job.deliveryId, job.attempt + 1)),
+    requeue: (job) => writeRetryRow(retryJobFor(job.webhookId, job.body, job.event, { spaceId: job.spaceId, networkId: job.networkId, networkIds: job.networkIds }, job.deliveryId, job.attempt + 1)),
     claimDueProbe,
     deliverProbe: attemptDelivery,
     markProbeRecovered,
@@ -308,6 +310,9 @@ async function retryOne(deps: RetryPollDeps, job: RetryJob): Promise<void> {
     // subscription. A burst to a sink that went down leaves a row per event; once the subscription is marked failing, delivering the rest
     // is an attempt at a sink the dispatcher has stopped sending to. Counted and said, because the row was the event's only copy.
     if (!acceptsDeliveries(sub)) { dropRetry(sub.status === 'failing' ? 'failing' : 'disabled', job.webhookId); return; }
+    // Narrowed while the retry waited: the subscription's CURRENT filter takes the event or the retry is dropped, by the matcher the first
+    // delivery used. A conflict names its networks in `networkIds`; an older row names its one network in `networkId`.
+    if (!filterTakes(sub, job.event, job.spaceId, job.networkIds ?? (job.networkId ? [job.networkId] : []))) { dropRetry('filtered', job.webhookId); return; }
 
     const result = await deps.deliver(sub, job);
 
@@ -418,11 +423,11 @@ async function probeOne(
 }
 
 /** Why a queued retry was removed and not delivered; the labels of `ythril_webhook_retries_dropped_total`. */
-const RETRY_DROP_REASONS = ['deleted', 'disabled', 'failing'] as const;
+const RETRY_DROP_REASONS = ['deleted', 'disabled', 'failing', 'filtered'] as const;
 type RetryDropReason = typeof RETRY_DROP_REASONS[number];
 
 /** The tally behind `ythril_webhook_retries_dropped_total`, every reason present at 0 so every series is on the scrape from the start. */
-const retriesDropped: Record<RetryDropReason, number> = { deleted: 0, disabled: 0, failing: 0 };
+const retriesDropped: Record<RetryDropReason, number> = { deleted: 0, disabled: 0, failing: 0, filtered: 0 };
 export function webhookRetriesDroppedCounts(): Readonly<Record<RetryDropReason, number>> {
   return { ...retriesDropped };
 }
@@ -440,7 +445,7 @@ function retryJobFor(
   webhookId: string,
   body: string,
   event: WebhookEventType,
-  about: DeliveryAbout,
+  about: DeliveryAbout & { networkIds?: readonly string[] | undefined },
   deliveryId: string,
   attempt: number,
 ): RetryJob {
@@ -454,6 +459,7 @@ function retryJobFor(
     body,
     event,
     ...aboutFields(about),
+    ...(about.networkIds && about.networkIds.length > 0 ? { networkIds: [...about.networkIds] } : {}),
     deliveryId,
     attempt,
     scheduledAt: new Date(Date.now() + delayMs),
@@ -657,7 +663,7 @@ async function _emitAsync(opts: QueuedEmit, at: string): Promise<void> {
     const full = await getWebhookFull(sub.id);
     if (!full) continue;
 
-    offerFirstDelivery({ sub: full, body, event, spaceId, networkId: network?.id, deliveryId: uuidv4() });
+    offerFirstDelivery({ sub: full, body, event, spaceId, networkId: network?.id, networkIds, deliveryId: uuidv4() });
   }
 }
 
@@ -689,6 +695,7 @@ interface FirstDelivery {
   event: WebhookEventType;
   spaceId: string | undefined;
   networkId?: string | undefined;
+  networkIds?: readonly string[] | undefined;
   deliveryId: string;
 }
 
@@ -791,7 +798,7 @@ const pendingRetryRows = drainedQueue<{ job: RetryJob; overflow: boolean }>(
 
 /** `overflow`: the delivery was refused by its subscription's bound, and is counted as overflowed once its row is written (a shutdown's are not). */
 function persistForRetry(d: FirstDelivery, { overflow }: { overflow: boolean }): void {
-  pendingRetryRows.push({ job: retryJobFor(d.sub.id, d.body, d.event, { spaceId: d.spaceId, networkId: d.networkId }, d.deliveryId, 2), overflow });
+  pendingRetryRows.push({ job: retryJobFor(d.sub.id, d.body, d.event, { spaceId: d.spaceId, networkId: d.networkId, networkIds: d.networkIds }, d.deliveryId, 2), overflow });
 }
 
 /**
@@ -839,7 +846,7 @@ export async function settledRetryWrites(): Promise<void> {
  * If delivery fails, enqueue for retry instead of sleeping.
  */
 async function deliverFirst(d: FirstDelivery): Promise<void> {
-  const { sub, body, event, spaceId, networkId, deliveryId } = d;
+  const { sub, body, event, spaceId, networkId, networkIds, deliveryId } = d;
   const result = await (firstDeliveryOverride
     ? firstDeliveryOverride.deliver(sub, body, event, spaceId, deliveryId, networkId)
     : attemptDelivery(sub, body, event, spaceId, deliveryId, networkId));
@@ -849,7 +856,7 @@ async function deliverFirst(d: FirstDelivery): Promise<void> {
   } else {
     // Enqueue first retry (attempt 2). A write that fails is counted by what the queue holds; one that left no copy goes on to the
     // limiter's reporter, which names it.
-    await writeRetryRow(retryJobFor(sub.id, body, event, { spaceId, networkId }, deliveryId, 2));
+    await writeRetryRow(retryJobFor(sub.id, body, event, { spaceId, networkId, networkIds }, deliveryId, 2));
     sayDeliveryFailureOnce('first', sub.id, () => { log.warn(`Webhook first delivery failed for ${peerText(sub.id)}: ${peerText(result.error ?? `HTTP ${result.responseStatus}`)} — queued for retry`); });
   }
 }
