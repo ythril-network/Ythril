@@ -63,8 +63,8 @@ import { SchemaCarriesFieldComponent, type LayerUnit } from './schema-carries-fi
 import type { Observable } from 'rxjs';
 import type { UnitStampNotice } from '../../core/conversion.types';
 import { HelpToggleComponent } from '../../shared/help-toggle.component';
-import { fieldIssueText, markId, marksDescribedBy, type DeclarationMark } from '../../core/declaration-refusal-words';
-import { draftMarks, type DraftMap } from './type-declarations';
+import { fieldIssueText, markId, marksDescribedBy, paneId, type DeclarationMark } from '../../core/declaration-refusal-words';
+import { typeMarks, type DraftMap } from './type-declarations';
 import { SchemaTypeDeclarationsComponent } from './schema-type-declarations.component';
 
 export type { LayerUnit };
@@ -73,9 +73,6 @@ type PropEntry = TypeSchemaState['propertySchemas'][number];
 
 /** A type's declared properties by key, as the companion rules read a type. */
 const schemaMapOf = (state: TypeSchemaState): Record<string, PropertySchema> => Object.fromEntries(state.propertySchemas.map(e => [e.key, e.s]));
-
-/** Numbers each editor, so the ids that tie its marks to their controls are its own. */
-let editorSeq = 0;
 
 /** A property whose definition a network layer supplies: the network that applies, and the networks holding another definition. */
 export interface LayerMark {
@@ -683,7 +680,7 @@ export class SchemaTypeEditorComponent {
   private readonly refusalEdited = signal<readonly DeclarationMark[] | null>(null);
   /** The declaration tables are being loaded for a pane that shows declarations (lens L4.1): said, until they arrive or fail. */
   protected readonly closureLoading = computed(() => !this.companions.rules() && !this.companions.rulesFailed());
-  private readonly uid = `sch-ed-${++editorSeq}`;
+  private readonly uid = paneId('sch-ed');
   protected msgId(field: string, n: number): string { return markId(this.uid, field, n); }
   protected describedBy(field: string): string | null { return marksDescribedBy(this.uid, f => this.marksAt(f), [field]); }
 
@@ -702,12 +699,7 @@ export class SchemaTypeEditorComponent {
   /** The contradictions at this type's fields: the draft's, judged by the package's tables once loaded, and the last refusal's. */
   protected readonly marks = computed<DeclarationMark[]>(() => {
     this.endsTick();
-    const kt = this.knowledgeType(), name = this.typeName(), tables = this.companions.rules();
-    const live = tables ? draftMarks(tables, this.draftMap(), this.rdfOn(), kt, name) : [];
-    const refusal = this.declarationRefusal();
-    const refused = refusal === this.refusalEdited() ? [] : refusal.filter(m => m.kind === kt && m.type === name);
-    const seen = new Set<string>();
-    return [...live, ...refused].filter(m => { const k = `${m.field}\u0000${m.reason}\u0000${m.other ?? ''}`; return !seen.has(k) && !!seen.add(k); });
+    return typeMarks(this.companions.rules(), this.draftMap(), this.rdfOn(), this.knowledgeType(), this.typeName(), this.declarationRefusal(), this.refusalEdited());
   });
   protected marksAt(field: string): DeclarationMark[] { return this.marks().filter(m => m.field === field); }
   protected issueText(m: DeclarationMark): string { return fieldIssueText((k, p) => this.transloco.translate(k, p), m); }

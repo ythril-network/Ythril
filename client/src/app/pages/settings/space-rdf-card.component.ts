@@ -332,16 +332,17 @@ export class SpaceRdfCardComponent {
       untracked(() => this.loadRounds(id, nets));
     });
     // Q-1069: the space's fixed edges are read once the switch is being turned off, for the warning; a failed read says the count is unavailable.
-    effect(() => {
+    effect((onCleanup) => {
       const id = this.spaceId();
       if (!this.switchingOff() || !id || untracked(() => this.fixedEdgesRead())?.space === id) return;
-      untracked(() => this.brainApi.getErModel(id).pipe(catchError(() => of(null))).subscribe(model => {
+      const sub = untracked(() => this.brainApi.getErModel(id).pipe(catchError(() => of(null))).subscribe(model => {
         if (id !== this.spaceId()) return;
         if (!model) { this.fixedEdgesRead.set({ space: id, failed: true }); return; }
         const counts: Record<string, number> = {};
         for (const r of model.relationships ?? []) if (RDF_FIXED_LABELS.includes(r.label)) counts[r.label] = (counts[r.label] ?? 0) + r.count;
         this.fixedEdgesRead.set({ space: id, counts, truncated: !!model.truncated });
       }));
+      onCleanup(() => sub.unsubscribe());
     });
     // A link to the card (the Schema tab's, the Overview's) brings it into view in the container that scrolls and gives it focus, once: the
     // signal is set back, as the tab is built again on every visit and a raised signal would take the focus each time.
