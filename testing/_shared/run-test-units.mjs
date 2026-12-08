@@ -11,6 +11,8 @@
  *   hangs after its tests cannot hold a run for ever; the timer is cleared when the child ends;
  * - every child gets `testChildEnv(...)`, so the recorder's credentials and the runner's context never reach a test;
  * - a unit never rejects: a non-zero exit, a kill, an 'error' event and a `spawn` that throws each become one failed unit, and the rest still run;
+ * - a child's console reporter is tap whatever the caller's flags name (`forPipedChild`): its stdout is a pipe held here, and the time-out retry
+ *   below reads the `failureType` lines only tap writes, so a runner on a terminal (which names spec) cannot turn the retry off;
  * - a unit whose only failures are time-outs (`timedOutOnly`, b440) is not failed yet: after the pool has ended it runs once more, ALONE (no
  *   other child alive), and the line saying so is written (`pitfall-slow-load-reported-as-failure`). A time-out under other runners' load is not
  *   a defect; only a second time-out, or any other failure (which is never retried), counts. A unit killed at its batch bound is not retried. The
@@ -33,6 +35,7 @@ import { poolEach } from './pool.mjs';
 import { boundedTestArgs, batchTimeoutMs } from './test-file-bound.mjs';
 import { testChildEnv } from './test-child-env.mjs';
 import { timedOutOnly } from './timed-out-only.mjs';
+import { forPipedChild } from './timing-reporter-flags.mjs';
 import { TIMING_ENV } from './timing-reporter.mjs';
 
 /**
@@ -69,7 +72,7 @@ export async function runTestUnits(units, {
     write(`# ${label} ${retry ? 'started again, alone' : 'started'}: ${files.length} file(s)\n`);
     let child;
     try {
-      child = spawn('node', boundedTestArgs(...args(files, index), ...files),
+      child = spawn('node', boundedTestArgs(...forPipedChild(args(files, index)), ...files),
         { env: testChildEnv(envOf(files, index)), stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
       out.push(Buffer.from(`${label} did not start: ${e?.message ?? e}\n`));

@@ -23,6 +23,11 @@
  * On aaa844c61 a unit that fails by time-out is counted failed with no second run: the planted slow-once case ends with `failed: 1` and one
  * spawn instead of `failed: 0` and two.
  *
+ * A runner whose own stdout is a terminal names the spec reporter for its children (`timingReporterFlags` follows the runner's stdout), but a child
+ * runTestUnits starts writes to a pipe, and the spec reporter writes no `failureType` line, so the retry never fired on a console (review of eac3cb6ac,
+ * item 7; the retry's tests all forced tap). The two `terminal` cases run the real node with the flags a terminal gets, forcing nothing: on
+ * eac3cb6ac the slow-once case ends `failed: 1` with no retry line.
+ *
  * Run: node --test testing/standalone/a-test-unit-whose-only-failures-are-time-outs-runs-once-more-alone.test.js
  */
 import { describe, it, mock } from 'node:test';
@@ -31,6 +36,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, appendFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { TIMING_ENV } from '../_shared/timing-reporter.mjs';
+import { timingReporterFlags } from '../_shared/timing-reporter-flags.mjs';
 import { scratchRoot as scratchRootOf } from '../../scripts/_shared/scratch-root.mjs';
 
 const loadUnits = () => import('../_shared/run-test-units.mjs');
@@ -203,7 +209,7 @@ describe('a unit whose only failures are time-outs runs once more, alone', () =>
 
 describe('the same rule over the real node and a short --test-timeout', () => {
   /** Runs one fixture file through the real runner with a 300 ms test timeout and TAP on stdout. */
-  async function real(body) {
+  async function real(body, { terminal = false } = {}) {
     const { runTestUnits } = await loadUnits();
     const root = scratchRootOf();
     mkdirSync(root, { recursive: true });
@@ -213,9 +219,13 @@ describe('the same rule over the real node and a short --test-timeout', () => {
       const file = join(dir, 'x.test.js');
       writeFileSync(file, `import { it } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { existsSync, writeFileSync } from 'node:fs';\nconst marker = ${JSON.stringify(marker)};\n${body}\n`);
       const written = [];
+      // `terminal`: the flags a runner builds when ITS stdout is a terminal (the reporter named is spec), as preflight does on a console; the
+      // child's own stdout is a pipe all the same, and nothing here forces the tap reporter.
+      const flags = terminal ? timingReporterFlags({ suite: 'retry-terminal', batch: 1, dir: join(dir, 'results'), stdoutIsTTY: true }) : null;
       const result = await runTestUnits([[file]], {
         width: 1,
-        args: () => ['--test-timeout=300', '--test-reporter=tap'],
+        args: () => ['--test-timeout=300', ...(flags ? flags.args : ['--test-reporter=tap'])],
+        envOf: () => flags?.env ?? {},
         write: (chunk) => { written.push(String(chunk)); },
       });
       return { result, text: written.join(''), marked: existsSync(marker) };
@@ -229,6 +239,18 @@ describe('the same rule over the real node and a short --test-timeout', () => {
     const { result, text } = await real(`it('slow once', async () => { if (!existsSync(marker)) { writeFileSync(marker, 'x'); ${SLOW} } });`);
     assert.deepEqual(result, { ran: 1, failed: 0 }, text);
     assert.match(text, /once more/);
+  });
+
+  it('with the flags a runner on a terminal builds (spec named), a test slow on its first run only still passes on the retry', async () => {
+    const { result, text } = await real(`it('slow once', async () => { if (!existsSync(marker)) { writeFileSync(marker, 'x'); ${SLOW} } });`, { terminal: true });
+    assert.deepEqual(result, { ran: 1, failed: 0 }, text);
+    assert.match(text, /once more/);
+  });
+
+  it('with the flags a runner on a terminal builds, an assertion failure beside a time-out still fails at once', async () => {
+    const { result, text } = await real(`it('wrong', () => { assert.equal(1, 2); });\nit('slow', async () => { ${SLOW} });`, { terminal: true });
+    assert.deepEqual(result, { ran: 1, failed: 1 }, text);
+    assert.ok(!/once more/.test(text), text);
   });
 
   it('a test that is slow every time fails after two tries', async () => {
