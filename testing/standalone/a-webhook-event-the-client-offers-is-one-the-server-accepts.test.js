@@ -19,14 +19,18 @@
 import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { trackedSources, REPO_ROOT } from './_sources.mjs';
+import { stripComments } from './_strip-comments.mjs';
 
 let ALL_WEBHOOK_EVENTS;
 before(async () => { ({ ALL_WEBHOOK_EVENTS } = await import('../../server/dist/webhooks/types.js')); });
 
 const TYPES = 'client/src/app/core/webhook.types.ts';
-/** Comments out, so a docblock that names an event or the old list is not read as code. */
-const code = (path) => readFileSync(path, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+/** Comments out (the shared stripper), so a docblock that names an event or the old list is not read as code. */
+const code = (path) => stripComments(readFileSync(join(REPO_ROOT, path), 'utf8'));
+/** The tracked client sources, specs out: the product's own code. */
+const clientSources = () => trackedSources(['client/src/app'], { specs: false });
 
 function clientType() {
   const m = /export type WebhookEventType =([^;]+);/.exec(code(TYPES));
@@ -36,8 +40,7 @@ function clientType() {
 
 /** Client sources (not specs) that hold an array literal of two or more quoted event ids: a hand-kept event list. */
 function handKeptLists() {
-  const files = execFileSync('git', ['ls-files', 'client/src/app'], { encoding: 'utf8' }).split('\n')
-    .filter(f => f.endsWith('.ts') && !f.endsWith('.spec.ts'));
+  const files = clientSources();
   const ids = [...ALL_WEBHOOK_EVENTS].map(e => e.replace(/[.]/g, '\\.')).join('|');
   const list = new RegExp(`\\[\\s*'(?:${ids})'\\s*,\\s*'(?:${ids})'`);
   return files.filter(f => list.test(code(f)));
@@ -47,8 +50,7 @@ describe('the webhook picker and the server agree on event names', () => {
   it('the client holds no list of events of its own: the picker reads the server catalogue', () => {
     assert.doesNotMatch(code(TYPES), /WEBHOOK_EVENT_GROUPS/, 'webhook.types.ts still keeps an event list beside the server catalogue');
     assert.deepEqual(handKeptLists(), [], 'a client source keeps a list of event ids the catalogue should give it');
-    const fetches = execFileSync('git', ['grep', '-l', "'/api/admin/webhooks/events'", '--', 'client/src/app'], { encoding: 'utf8' })
-      .split('\n').filter(f => f && !f.endsWith('.spec.ts'));
+    const fetches = clientSources().filter(f => code(f).includes("'/api/admin/webhooks/events'"));
     assert.ok(fetches.length > 0, 'no client source asks GET /api/admin/webhooks/events: the picker has no source of events');
   });
 
