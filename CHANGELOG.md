@@ -317,6 +317,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Install:** the stack starts on a 2-core host: `OLLAMA_CPUS`, `WHISPER_CPUS` and `UNSTRUCTURED_CPUS` default to 2.0, not 8.0 and 4.0, which Docker refused; raise one in `.env` to your core count at most.
 - **SPARQL:** a `sparql_update` (and `POST .../sparql/update`) that states a relation into a record that exists answered `500`. It is now planned and judged: one Update can swap `sameAs` and `differentFrom` between two records, and a contradiction is refused `identity_contradiction`.
 - **Testing:** a re-run of the failed jobs of CI downloads the test image that `prepare` built in the first attempt: a suite job that failed on a stalled download passes on that re-run, where it failed with `Artifact not found`.
+- **Testing:** a unit of standalone test files whose only failures are time-outs runs once more, alone, after the others and prints that it did; a second time-out, or any other failure, fails the stage.
 
 ### Security
 
