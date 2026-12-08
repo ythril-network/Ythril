@@ -2461,7 +2461,7 @@
   "graph.record.rel.outgoing": "outgoing",
   "graph.record.rel.incoming": "incoming",
   "graph.record.rel.open": "Open {{name}}, {{type}}",
-  "graph.record.rel.showAll": "Show all {{count}}",
+  "graph.record.rel.showAll": "Show all",
   "graph.record.rel.showFewer": "Show fewer",
   "graph.record.rel.none": "No relations to other records in the graph.",
   "graph.record.rel.outsideOut": "Relations from it to records not in the graph",
