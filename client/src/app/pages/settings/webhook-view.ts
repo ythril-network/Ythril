@@ -7,7 +7,8 @@
  *   ticked; it never sends an empty event list for "none", which the server would read as all (`eventsToSend` answers null for it).
  * - **A slot's colour** is `off` when the subscription does not take the event, `failed` when the latest attempt of it that is still
  *   retained failed (however old: a failing subscription is sent nothing, so its last failure leaves the last day and must not turn the
- *   slot green with it; the last day only bounds the counts), `good` otherwise. The row's own status stays the subscription's.
+ *   slot green with it; the last day only bounds the counts), `good` otherwise, and `unknown` for a subscribed event while the figures
+ *   could not be read. The row's own status stays the subscription's.
  * - **Dates sort by instant** through the shared reader (`toEpochMs`), never by their text; a row with no date sorts last both ways.
  */
 import { toEpochMs } from '../../core/date-format';
@@ -18,11 +19,15 @@ import type {
 /** The kind of an event someone should look at; the Needs attention preset ticks these. */
 export const NEEDS_ATTENTION = 'needs_attention';
 
-export type SlotState = 'off' | 'failed' | 'good';
+export type SlotState = 'off' | 'failed' | 'good' | 'unknown';
 
-/** The colour of one event's slot in a subscription's strip. */
-export function slotState(event: string, subscribed: readonly string[], stats: WebhookEventStats | undefined): SlotState {
+/**
+ * The colour of one event's slot in a subscription's strip. `statsFailed` (the figures could not be read) leaves a subscribed slot
+ * `unknown`: with no figures nothing is known to be good, and a slot must not read green for it.
+ */
+export function slotState(event: string, subscribed: readonly string[], stats: WebhookEventStats | undefined, statsFailed = false): SlotState {
   if (subscribed.length > 0 && !subscribed.includes(event)) return 'off';
+  if (statsFailed) return 'unknown';
   return stats && !stats.lastSuccess ? 'failed' : 'good';
 }
 
