@@ -349,7 +349,7 @@ those three are what decide *what* is searched; everything below them decides ho
 what shape.
 
 **Three fields are never shown, whatever the two cards say:** the embedding vector, the instance a record arrived
-from (`deliveredBy`) and an edge's write guard (`_functionalGuard`). They belong to this instance, not to the
+from (`deliveredBy`) and an edge's write guards (`_functionalGuard`, `_inverseFunctionalGuard` and `_symmetricGuard`). They belong to this instance, not to the
 record. A projection that names one simply leaves it out — `{"embedding": 1}` and `{"_id": 1}` both answer each
 record's id and nothing else — and a filter that names one directly (`{"deliveredBy": "…"}`, or `"$embedding"`
 inside `$expr`) is refused with a message naming the field, in the Semantic Search and the Filter mode alike.

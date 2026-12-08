@@ -26,15 +26,18 @@ export function sweepRetiredRdfSwitchOffers(config: ConflictsPart): boolean {
   for (const net of config.networks ?? []) {
     const conflicts = net.rdfBaseConflicts;
     if (!conflicts) continue;
+    // Whether THIS network lost an offer: an empty map of a network the sweep did not touch is not the sweep's to drop.
+    let netChanged = false;
     for (const [spaceId, conflict] of Object.entries(conflicts)) {
       if (!conflict) continue;
       const offered = conflict.offered.filter(o => !('enabled' in o));
       if (offered.length === conflict.offered.length) continue;
-      changed = true;
+      netChanged = true;
       if (offered.length > 0) conflicts[spaceId] = { ...conflict, offered };
       else delete conflicts[spaceId];
     }
-    if (changed && Object.keys(conflicts).length === 0) delete net.rdfBaseConflicts;
+    if (netChanged && Object.keys(conflicts).length === 0) delete net.rdfBaseConflicts;
+    changed ||= netChanged;
   }
   return changed;
 }

@@ -153,12 +153,25 @@ export function edgeWant(spaceId: string, sent: EdgeInput, subject?: EdgeSubject
 function cardinalityWant(
   readings: LabelReadings, e: { from: string; to: string; label: string }, rules: CardinalityRules, minted?: string,
 ): Pick<ReadWant, 'functional' | 'inverseFunctional'> {
-  const both = rules.functional && rules.symmetric;
-  const subjects = [...(rules.functional ? [e.from] : []), ...(both ? [e.to] : [])].filter(id => id !== minted);
-  const objects = [...(rules.inverseFunctional || both ? [e.to] : []), ...(both ? [e.from] : [])].filter(id => id !== minted);
+  const counted = countedEnds(e, rules);
+  const subjects = counted.subjects.filter(id => id !== minted);
+  const objects = counted.objects.filter(id => id !== minted);
   return {
     ...(subjects.length > 0 ? { functional: subjects.map(id => functionalSubjectOf(readings, id, e.label)) } : {}),
     ...(objects.length > 0 ? { inverseFunctional: objects.map(id => inverseFunctionalObjectOf(readings, id, e.label)) } : {}),
+  };
+}
+
+/**
+ * The ends a label's counts are read at, THE one place "a symmetric functional label counts at both ends" (B-773-4) is written: the ends whose
+ * subject count (`subjects`) and object count (`objects`) the edge joins. The subject's own end comes first in each list, the other end after
+ * it only for a symmetric functional label. The want (`cardinalityWant`) and the arrival page's earlier edges (`resolveEdgeEndsOfPage`) both ask it.
+ */
+function countedEnds(e: { from: string; to: string }, rules: CardinalityRules): { subjects: string[]; objects: string[] } {
+  const both = rules.functional && rules.symmetric;
+  return {
+    subjects: [...(rules.functional ? [e.from] : []), ...(both ? [e.to] : [])],
+    objects: [...(rules.inverseFunctional || both ? [e.to] : []), ...(both ? [e.from] : [])],
   };
 }
 
@@ -348,10 +361,13 @@ export async function resolveEdgeEndsOfPage(spaceId: string, edges: readonly Edg
   for (const { at, fork, input, rules, flipped } of judged) {
     const S = `S${functionalSubjectKey(input.from, input.label)}`;
     const O = `O${inverseFunctionalObjectKey(input.to, input.label)}`;
-    const both = rules.functional && rules.symmetric;
-    const before = [...listAt(S), ...listAt(O), ...(both ? [...listAt(`O${inverseFunctionalObjectKey(input.from, input.label)}`), ...listAt(`S${functionalSubjectKey(input.to, input.label)}`)] : [])];
+    // The earlier edges at the subject's and the object's own ends, and, for a symmetric functional label, at the other end of each too.
+    const counted = countedEnds(input, rules);
+    const before = [...listAt(S), ...listAt(O),
+      ...counted.objects.slice(1).flatMap(id => listAt(`O${inverseFunctionalObjectKey(id, input.label)}`)),
+      ...counted.subjects.slice(1).flatMap(id => listAt(`S${functionalSubjectKey(id, input.label)}`))];
     // A fork row is judged with no meta for identity (it is no class member); every other identity edge beside the page's earlier ones.
-    const ends = resolvedEnds(view, input, rules, fork ? undefined : meta, undefined, before, forkEnds, earlierIdentity);
+    const ends = resolvedEnds(view, input, rules, fork ? undefined : meta, { sameBody: before, forkEnds, identityBody: earlierIdentity });
     if (!fork && identityLabelIn(meta, input.label)) earlierIdentity.push({ from: input.from, to: input.to, label: input.label });
     out[at] = flipped ? storedOrientation(ends) : ends;
     if (rules.functional || rules.inverseFunctional) {
@@ -385,9 +401,12 @@ function storedOrientation(ends: ResolvedEdgeEnds): ResolvedEdgeEnds {
  * - **The count excludes the edge being written.** An edge is not its own duplicate; without the exclusion a
  *   `functional` label can be written once and never touched again.
  */
+/** What `resolvedEnds` judges beside the edge: the subject, the same-body edges the counts exclude, how a fork row reads, the earlier identity edges. */
+interface ResolvedEndsOptions { subject?: EdgeSubject; sameBody?: readonly Triplet[]; forkEnds?: ForkRows; identityBody?: readonly Triplet[] }
+
 function resolvedEnds(
   view: ReadSet, input: Pick<EdgeInput, 'from' | 'to' | 'label' | 'opts'>, rules: CardinalityRules, meta: SpaceMeta | undefined,
-  subject?: EdgeSubject, sameBody: readonly Triplet[] = [], forkEnds: ForkRows = 'refuse', identityBody: readonly Triplet[] = sameBody,
+  { subject, sameBody = [], forkEnds = 'refuse', identityBody = sameBody }: ResolvedEndsOptions = {},
 ): ResolvedEdgeEnds {
   const out: ResolvedEdgeEnds = {};
   // The subject's type is the type its record will HAVE, so it is never read back from the store (which holds the old one).
@@ -493,7 +512,7 @@ export function edgeRefusal(
    * validation and only on an INSERT.
    */
   const withDefaults = existing ? properties : applyPropertyDefaults(write.meta?.typeSchemas?.edge?.[label], properties);
-  const ends = resolvedEnds(view, input, cardinalityIn(write.meta, readings, label), write.meta, subject, passed);
+  const ends = resolvedEnds(view, input, cardinalityIn(write.meta, readings, label), write.meta, { subject, sameBody: passed });
   // The removals, after the merge: what the edge is LEFT with, and what the converge sets and unsets (`foldRemovals`).
   const folded = foldRemovals('edge', existing, existing ? {
     ...(input.tags !== undefined ? { tags: mergeTagsOrKeep(existing.tags, input.tags) } : {}),

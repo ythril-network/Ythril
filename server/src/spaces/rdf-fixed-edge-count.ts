@@ -16,9 +16,10 @@ import { kindHasAllowlist } from './schema-validation.js';
 import { col, asFilter } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { CHOSEN_VERSION_ROWS } from '../brain/chosen-versions.js';
+import { withinTimeBound } from '../util/time-bound.js';
 import type { EdgeDoc, SpaceMeta } from '../config/types.js';
 
-/** The longest the store may spend on one label's count, ms: a slow store ends the read, which is then a count not made. */
+/** The longest the request waits for the count, ms, and the longest the store may spend on one label's count: either ends the read, which is then a count not made. */
 const FIXED_EDGE_READ_BOUND_MS = 10_000;
 
 /** How many edges the space stores under each fixed label, every label named (0 included). Throws when the store does not answer. */
@@ -47,8 +48,12 @@ export function rdfSwitchMoveOf(on: boolean, runs: SpaceMeta['typeSchemas']): Rd
  * The `warnings` row of a write of `spaceId` that moved the switch, or `null` when the space uses nothing of RDF (no declaration, no fixed
  * edge). The count is taken once; a failed one is said as not counted, never thrown. `nameEdges`: the caller may read the space's records.
  */
-export async function rdfSwitchWarningOf(spaceId: string, move: RdfSwitchMove, nameEdges: boolean): Promise<RdfSwitchWarning | null> {
-  const storedEdges = await storedFixedEdges(spaceId).catch(() => undefined);
+export async function rdfSwitchWarningOf(
+  spaceId: string, move: RdfSwitchMove, nameEdges: boolean,
+  /** The count and its bound, a parameter so a spec can hand a store that never answers: the request waits for the count at most `boundMs`. */
+  count: (spaceId: string) => Promise<Record<string, number>> = storedFixedEdges, boundMs: number = FIXED_EDGE_READ_BOUND_MS,
+): Promise<RdfSwitchWarning | null> {
+  const storedEdges = await withinTimeBound(count(spaceId), boundMs, 'the count of stored fixed edges').catch(() => undefined);
   return rdfSwitchWarning(move.direction, {
     declarations: move.declarations, counted: storedEdges !== undefined, edgeAllowlist: move.edgeAllowlist, nameEdges,
     ...(storedEdges !== undefined ? { storedEdges } : {}),

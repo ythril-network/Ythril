@@ -243,11 +243,25 @@ export function removeSpaceFromNetwork(networkId: string, localId: string, why: 
   saveConfig(cfg);
   log.info(`Network ${networkId}: space '${localId}' left the network (${why}); this instance keeps it as a local space`);
   if (hadLayer) {
-    void import('../spaces/effective-meta.js')
-      .then(({ recomputeAfterMembershipChange }) => recomputeAfterMembershipChange(localId))
-      .catch((err: unknown) => log.warn(`Network ${networkId}: schema of '${localId}' not rebuilt after it left: ${err}`));
+    const rebuild: Promise<void> = import('../spaces/effective-meta.js')
+      .then(async ({ recomputeAfterMembershipChange }) => { await recomputeAfterMembershipChange(localId); })
+      .catch((err: unknown) => log.warn(`Network ${networkId}: schema of '${localId}' not rebuilt after it left: ${err}`))
+      .finally(() => { if (rebuildsAfterLeaving.get(localId) === rebuild) rebuildsAfterLeaving.delete(localId); });
+    rebuildsAfterLeaving.set(localId, rebuild);
   }
   return true;
+}
+
+/** The schema rebuild each space's leaving started and that has not ended; the last one started stands. */
+const rebuildsAfterLeaving = new Map<string, Promise<void>>();
+
+/**
+ * Resolves once the schema rebuild a space's leaving started has ended (at once when none runs), whether it rebuilt or failed: it never
+ * rejects, since the failure is warned where it happens. The leave itself does not wait for it; a caller or a spec that needs the effective
+ * schema without the layer waits here, never on a poll.
+ */
+export function rebuiltAfterLeaving(localId: string): Promise<void> {
+  return rebuildsAfterLeaving.get(localId) ?? Promise.resolve();
 }
 
 /**

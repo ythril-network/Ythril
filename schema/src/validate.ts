@@ -329,7 +329,20 @@ function typeRelationRefusal(
   // keeps every declaration); one the write adds or changes is still refused. By the field's value as the closure reads it, a SET (L2: the same
   // names in another order are the same relation), never by its place alone; the issues of `WRITTEN_AS_ISSUES` are excused only so.
   const targets = (m: ResolvedMap | undefined, i: TypeRelationIssue): string | undefined => JSON.stringify(relationTargetsOf(m?.[i.kind]?.[i.type], i.field));
-  const kept = (i: TypeRelationIssue): boolean => WRITTEN_AS_ISSUES.has(i.reason) && before !== undefined && targets(before, i) !== undefined && targets(before, i) === targets(after, i);
+  const kept = (i: TypeRelationIssue): boolean => WRITTEN_AS_ISSUES.has(i.reason) && before !== undefined && targets(before, i) !== undefined
+    && (targets(before, i) === targets(after, i) || (i.reason === 'rdf-off' && onlyWeakened(before, after, i)));
+  /**
+   * Final review F1: while RDF is off a removal or a rename of a type follows into the lists that name it, and no control of the pane can
+   * undo that. A list that only LOST entries weakens a declaration, and a name that stands where a renamed type stood keeps its meaning;
+   * neither adds a declaration. Each new name needs its own lost entry of a type the write took out, and must be a type the write put in.
+   */
+  const onlyWeakened = (was: ResolvedMap, now: ResolvedMap, i: TypeRelationIssue): boolean => {
+    const stored = new Set(relationTargetsOf(was[i.kind]?.[i.type], i.field));
+    const written = relationTargetsOf(now[i.kind]?.[i.type], i.field) ?? [];
+    const added = written.filter(n => !stored.has(n));
+    const lost = [...stored].filter(n => !written.includes(n) && was[i.kind]?.[n] !== undefined && now[i.kind]?.[n] === undefined);
+    return added.every(n => was[i.kind]?.[n] === undefined && now[i.kind]?.[n] !== undefined) && added.length <= lost.length;
+  };
   const issues = typeRelationIssues(after, rdf.after).filter(i => !held.has(key(i)) && !kept(i));
   const messages = issues.map(i => `${relationMessage(i, named, library)}.`);
   const failed = issues.map(i => `${i.kind}:${i.type} — ${i.field}`);

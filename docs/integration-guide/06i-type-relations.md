@@ -149,6 +149,12 @@ not checked when neither record's chain ends within the bound (one that ends wit
 a `sameAs` when either does not. A bulk's own earlier items count: `sameAs A B` then `differentFrom A B` in one call is refused at the
 second. In `warn` a contradiction is stored and reported; in `off` nothing is said; with RDF off the labels are plain labels.
 
+**Two cases the write cannot see.** The concurrent case is not closed: two writers racing `sameAs A B` and `differentFrom A B` each find
+the other not stored yet, because the two edges carry no guard in common, and both can be stored. And a record re-typed after it was joined
+by `sameAs` (`update_entity` of a Person held `sameAs` another Person, to a type the first is disjoint with) is stored, since an entity
+write judges the entity, not the identity edges around it. The dry run (`validate-schema`) reports either result on the edges of one page,
+`identity_contradiction` for the first and `identity_disjoint_types` for the second; delete or relabel one of the edges.
+
 The dry run (`POST /api/spaces/:id/validate-schema`, `schema_validate`) reports both edges of a contradiction it finds within one page of
 stored edges. An identity edge that arrives from a peer is recorded, never refused. `graph_merge` reports, in `endpointRuleWarnings`
 with field `identity`, a contradiction the merge makes: merging two records says they are one, so a `differentFrom` it moves onto a record

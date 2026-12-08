@@ -62,7 +62,7 @@ import { notFoundSentence } from '../util/errors.js';
 import { sendLostSpace } from './write-target-answer.js';
 import { restartSchemaConvertInTurn } from '../sync/governance.js';
 import { schemaRoomRefusal } from '../spaces/schema-room.js';
-import { currentLibraryState, libraryNamespaces, libraryRdfGuard, namespaceOfGroup, spaceEditRdfGuard } from '../spaces/library-terms.js';
+import { currentLibraryState, libraryNamespaces, libraryRdfGuard, libraryRdfOffRefusal, namespaceOfGroup, spaceEditRdfGuard } from '../spaces/library-terms.js';
 import { deleteNamespace, forgetNamespacesOfEmptyGroups, putNamespace } from './schema-library-namespaces.js';
 import { SCHEMA_REFUSED_STATUS, answeredIfEntryContradicts, kindChangeRefusal } from './schema-library-entry-refusals.js';
 
@@ -93,7 +93,8 @@ function afterLibraryEdit(names: readonly string[]): void {
  * terms one address (Q-748, `libraryRdfGuard`): then answer the 409 and store nothing. Every library write that changes entries saves here.
  */
 function savedUnlessRdfRefuses(next: ParsedLibraryEntry[], rebase: boolean, res: import('express').Response): boolean {
-  const refused = libraryRdfGuard(getConfig().spaces, currentLibraryState(), { library: next, namespaces: libraryNamespaces() }, rebase);
+  const after = { library: next, namespaces: libraryNamespaces() };
+  const refused = libraryRdfGuard(getConfig().spaces, currentLibraryState(), after, rebase) ?? libraryRdfOffRefusal(getConfig().spaces, currentLibraryState(), after);
   if (refused) { res.status(refused.status).json(refused.body); return false; }
   saveSchemaLibrary(next);
   forgetNamespacesOfEmptyGroups(next);

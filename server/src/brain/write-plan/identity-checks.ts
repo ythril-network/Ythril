@@ -67,8 +67,14 @@ const askKey = (a: IdentityAsk): string => [a.label, ...[a.from, a.to].sort()].j
 const worse = (a: IdentityWalkBound | undefined, b: IdentityWalkBound | undefined): IdentityWalkBound | undefined =>
   (a === 'documents' || b === 'documents' ? 'documents' : a ?? b);
 
-/** A class: each member's distance from the start, and the first edge of its path (the `other` a contradiction names). */
-type Class = Map<string, { dist: number; first: string }>;
+/** The id prefix of the edge a merge holds for its pair: made up for the judgement, stored nowhere, so no row names it. */
+const MERGE_EDGE_PREFIX = 'merge:';
+
+/**
+ * A class: each member's distance from the start, and the first STORED edge of its path (the `other` a contradiction names, the guide's "the
+ * chain's first edge"); `''` for a member reached only by the merge's own edge, and `first` for such a member is that edge, the last resort.
+ */
+type Class = Map<string, { dist: number; first: string; stored: string }>;
 
 /**
  * What is held about the identity edges: the walked and planned `sameAs` and `differentFrom` edges, the nodes whose edges were read whole, the
@@ -168,6 +174,8 @@ export class IdentityHeld {
   typed(id: string): boolean { return this.types.has(id); }
   diffWasRead(id: string): boolean { return this.diffRead.has(id); }
   markDiffRead(id: string, cut: boolean): void { this.diffRead.add(id); if (cut) this.diffCut.add(id); }
+  /** A joint read that overflowed says nothing about any one node: each is read again under its own bound. */
+  unmarkDiffRead(id: string): void { this.diffRead.delete(id); this.diffCut.delete(id); }
 
   /** Why the node's `sameAs` edges are not known whole, or `undefined` when they are (explored, or never reached: nothing stored). */
   cutOf(id: string): IdentityWalkBound | undefined {
@@ -180,7 +188,7 @@ export class IdentityHeld {
 
   /** The `sameAs` class of `start` over what is held, minus the edges `skip` names. */
   classOf(start: string, skip: (edgeId: string) => boolean = () => false): Class {
-    const out: Class = new Map([[start, { dist: 0, first: '' }]]);
+    const out: Class = new Map([[start, { dist: 0, first: '', stored: '' }]]);
     let layer = [start];
     while (layer.length > 0) {
       const next: string[] = [];
@@ -188,7 +196,7 @@ export class IdentityHeld {
         const at = out.get(n)!;
         for (const [edgeId, other] of this.sameAsOf(n)) {
           if (skip(edgeId) || out.has(other)) continue;
-          out.set(other, { dist: at.dist + 1, first: at.dist === 0 ? edgeId : at.first });
+          out.set(other, { dist: at.dist + 1, first: at.dist === 0 ? edgeId : at.first, stored: at.stored || (edgeId.startsWith(MERGE_EDGE_PREFIX) ? '' : edgeId) });
           next.push(other);
         }
       }
@@ -231,7 +239,7 @@ export function identityViolations(held: IdentityHeld, edge: Pick<IdentityEdge, 
   if (label === 'differentFrom') {
     const cx = held.classOf(x);
     const met = cx.get(y);
-    if (met) return [schemaViolation('identity_contradiction', { label, other: met.first, via: met.dist }, at)];
+    if (met) return [schemaViolation('identity_contradiction', { label, other: met.stored || met.first, via: met.dist }, at)];
     const cutX = held.cutIn(cx);
     const cutY = cutX && held.cutIn(held.classOf(y));
     return cutX && cutY ? notChecked(worse(cutX, cutY)!) : [];
@@ -301,6 +309,11 @@ export function identityOfPage(meta: SpaceMeta, docs: readonly RowOfPage[], type
   const held = new IdentityHeld();
   for (const d of docs) { const e = identityRow(meta, d); if (e) held.add(e); }
   for (const [id, t] of typeOf) held.noteType(id, t);
+  return identityAnswerOf(held, meta);
+}
+
+/** Each row's `identity` answer over what `held` holds: the one reading of a stored row as an identity edge and its violations, for the page and the merge. */
+function identityAnswerOf(held: IdentityHeld, meta: SpaceMeta): (doc: RowOfPage) => { identity?: SchemaViolation[] } {
   const closure = typeClosureOf(meta);
   return (doc) => {
     const e = identityRow(meta, doc);
@@ -334,13 +347,8 @@ export async function identityOfMerge(
     if (doc !== undefined) held.noteType(n, typeof doc.type === 'string' ? doc.type : null);
   }
   await walkIdentity(spaceId, held, [merged, ...edges.map(e => ({ label: e.label as IdentityLabel, from: e.from, to: e.to }))]);
-  held.add({ _id: `merge:${absorbedId}`, ...merged });
-  const closure = typeClosureOf(meta);
-  return (doc) => {
-    const e = identityRow(meta, doc);
-    const rows = e ? identityViolations(held, e, closure, meta) : [];
-    return rows.length > 0 ? { identity: rows } : {};
-  };
+  held.add({ _id: `${MERGE_EDGE_PREFIX}${absorbedId}`, ...merged });
+  return identityAnswerOf(held, meta);
 }
 
 /** Whether what is held already decides `a`: for `sameAs`, both classes known whole; for `differentFrom`, met or one class known whole. */
@@ -433,20 +441,34 @@ async function readSameAsEvidence(spaceId: string, held: IdentityHeld, asks: rea
   // that runs between them is evidence whatever the classes' extent, so a hub never hides a contradiction already known (the ends' own types
   // are the caller's, `identityOfAsked`).
   const wholeMembers = new Set<string>();
-  const ends = new Set<string>();
+  const nodesOf: string[][] = [];
   for (const a of asks) {
     const skip = directSameAs(held, a.from, a.to);
     const [cx, cy] = [held.classOf(a.from, skip), held.classOf(a.to, skip)];
-    if (!held.cutIn(cx) && !held.cutIn(cy)) for (const n of [...cx.keys(), ...cy.keys()]) wholeMembers.add(n);
-    else { ends.add(a.from); ends.add(a.to); }
+    const whole = !held.cutIn(cx) && !held.cutIn(cy);
+    const mine = whole ? [...cx.keys(), ...cy.keys()] : [a.from, a.to];
+    if (whole) for (const n of mine) wholeMembers.add(n);
+    nodesOf.push(mine);
   }
   const members = [...wholeMembers];
-  const unread = [...new Set([...members, ...ends])].filter(n => !held.diffWasRead(n));
+  const unread = [...new Set(nodesOf.flat())].filter(n => !held.diffWasRead(n));
   if (unread.length > 0) {
-    const found = await col<EdgeDoc>(spaceCollection(spaceId, 'edges')).find(asFilter<EdgeDoc>(eitherSideEdgeQuery(spaceId, unread, ['differentFrom'])),
-      { projection: EDGE_PROJECTION }).limit(budget + 1).toArray() as EdgeDoc[];
-    for (const e of found.slice(0, budget)) held.add(e);
-    for (const n of unread) held.markDiffRead(n, found.length > budget);
+    const read = async (nodes: readonly string[], limit: number): Promise<boolean> => {
+      const found = await col<EdgeDoc>(spaceCollection(spaceId, 'edges')).find(asFilter<EdgeDoc>(eitherSideEdgeQuery(spaceId, [...nodes], ['differentFrom'])),
+        { projection: EDGE_PROJECTION }).limit(limit + 1).toArray() as EdgeDoc[];
+      for (const e of found.slice(0, limit)) held.add(e);
+      for (const n of nodes) held.markDiffRead(n, found.length > limit);
+      return found.length <= limit;
+    };
+    // One joint read for the load. When it overflows, one busy record must cut only its own ask (as the hop read does, R1): each ask reads its
+    // own members under its own bound, and only an ask whose own read overflows is passed as not checked.
+    if (!await read(unread, budget)) {
+      for (const n of unread) held.unmarkDiffRead(n);
+      for (const mine of nodesOf) {
+        const own = [...new Set(mine)].filter(n => !held.diffWasRead(n));
+        if (own.length > 0) await read(own, IDENTITY_WALK.documents);
+      }
+    }
   }
   const untyped = members.filter(n => !held.typed(n));
   if (untyped.length === 0) return;
