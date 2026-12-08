@@ -5,6 +5,7 @@ import { PhIconComponent } from '../../shared/ph-icon.component';
 import { ModalDirective } from '../../shared/modal.directive';
 import { HelpToggleComponent } from '../../shared/help-toggle.component';
 import { holdUnsavedEdits } from '../../core/unsaved-edits';
+import { PluralPipe } from '../../core/plural.pipe';
 import type { WebhookCatalogue, WebhookSubscription, WebhookUpsert } from '../../core/webhook.types';
 import { WebhookMultiPickerComponent, type PickerOption } from './webhook-multi-picker.component';
 import {
@@ -23,7 +24,7 @@ export interface WebhookSave { id: string | null; body: WebhookUpsert }
 @Component({
   selector: 'app-webhook-editor',
   standalone: true,
-  imports: [FormsModule, TranslocoPipe, PhIconComponent, ModalDirective, HelpToggleComponent, WebhookMultiPickerComponent],
+  imports: [FormsModule, TranslocoPipe, PluralPipe, PhIconComponent, ModalDirective, HelpToggleComponent, WebhookMultiPickerComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [`
     .dialog-backdrop { position:fixed; inset:0; background:var(--bg-scrim); display:flex; align-items:center; justify-content:center; z-index:100; }
@@ -140,7 +141,7 @@ export interface WebhookSave { id: string | null; body: WebhookUpsert }
         </div>
 
         <div class="actions">
-          <span class="summary">{{ 'webhooks.editor.summary' | transloco: { on: ticked().size, total: catalogue().events.length } }}</span>
+          <span class="summary">{{ catalogue().events.length | plural:'webhooks.editor.summary':{ on: ticked().size } }}</span>
           <button class="btn btn-secondary btn-sm" type="button" (click)="requestClose()">{{ 'common.cancel' | transloco }}</button>
           <button class="btn btn-primary" type="button" data-testid="webhook-save" (click)="submit()" [disabled]="saving()">
             @if (saving()) { <span class="spinner" style="width:12px;height:12px;border-width:2px;"></span> }
