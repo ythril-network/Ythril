@@ -37,7 +37,7 @@ import { GraphCloudComponent } from './graph-cloud.component';
 import { By } from '@angular/platform-browser';
 import { PULL_MEMBER_CAP } from '../../core/graph-cloud/neighbourhood';
 import { CLICK_SLOP_PX, NO_PICK, type Selection } from '../../core/graph-cloud/selection';
-import { declaredText } from './declared-style.fixture';
+import { declared, declaredText } from './declared-style.fixture';
 import { GraphRecordPanelComponent } from './graph-record-panel.component';
 
 /** The refusals and faults the cloud read can answer with, and the keys pressed to move the camera away from its first fit. */
@@ -1100,6 +1100,154 @@ describe('a narrow screen (drive 1 and 4)', () => {
     } finally {
       delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     }
+  });
+});
+
+describe('on a phone the record panel is a bottom sheet, and the bar folds into one button (C3, Q-1080)', () => {
+  const PHONE = 'max-width: 700px';
+  const LANGS = ['en', 'de', 'pl'];
+  const DEPTH_TWO = 2;
+  const selection = (p: Page): Selection => priv<() => Selection>(p, 'selection')();
+  const fold = (p: Page): HTMLButtonElement => el(p).querySelector('button.cloud-tools-toggle') as HTMLButtonElement;
+  const tools = (p: Page): HTMLElement | null => el(p).querySelector('.cloud-tools');
+  async function pickedPage(): Promise<Page> {
+    reducedMotion();
+    const page = await loaded();
+    document.body.appendChild(el(page));
+    const [x, y] = screenOf(0);
+    click(page, x, y);
+    page.frames.run(1);
+    page.fixture.detectChanges();
+    expect(panelOf(page), 'record 0 is picked').not.toBeNull();
+    return page;
+  }
+
+  it('below 700 px the panel is a sheet over the lower part of the stage, and at full height leaves only the stage\'s top', async () => {
+    await loaded();
+    const sheet = declaredText('.cloud-panel', PHONE);
+    expect(sheet).toMatch(/position:\s*absolute/);
+    expect(sheet).toMatch(/bottom:\s*0/);
+    expect(sheet).toMatch(/top:\s*42%/);
+    expect(declaredText('.cloud-panel.sheet-full', PHONE)).toMatch(/top:\s*6%/);
+    expect(declaredText('.cloud-main', PHONE)).toMatch(/position:\s*relative/);
+    const styles = Array.from(document.querySelectorAll('style')).map((s) => s.textContent ?? '').filter((t) => t.includes('.cloud-stage'));
+    expect(styles.some((t) => t.includes('max-width: 720px')), 'the old 720 px breakpoint is gone').toBe(false);
+  });
+
+  it('the sheet holds the grip and both tabs; raised to full height and closed from there, the pick is cleared through the reducer', async () => {
+    const page = await pickedPage();
+    const sheet = panelOf(page) as HTMLElement;
+    expect(sheet.classList.contains('cloud-panel')).toBe(true);
+    expect(sheet.querySelectorAll('[role="tab"]')).toHaveLength(2);
+    const grip = sheet.querySelector('button.rec-grip') as HTMLButtonElement;
+    expect(grip, 'the sheet has a grip').not.toBeNull();
+    grip.click();
+    page.fixture.detectChanges();
+    expect(sheet.classList.contains('sheet-full')).toBe(true);
+    expect(grip.getAttribute('aria-expanded')).toBe('true');
+    (sheet.querySelector('button.rec-close') as HTMLButtonElement).click();
+    page.fixture.detectChanges();
+    expect(selection(page).picked).toBe(NO_PICK);
+    expect(panelOf(page)).toBeNull();
+    expect(document.activeElement).toBe(canvas(page));
+    el(page).remove();
+  });
+
+  it('the bar\'s controls fold into one button on a phone, shown there only, opening a region that holds depth, Pull forward and Whole cloud', async () => {
+    const page = await pickedPage();
+    expect(fold(page), 'one button folds the bar').not.toBeNull();
+    expect(fold(page).getAttribute('aria-expanded')).toBe('false');
+    const region = tools(page) as HTMLElement;
+    expect(fold(page).getAttribute('aria-controls')).toBe(region.id);
+    for (const sel of ['.cloud-depth', '.cloud-pull', '.cloud-whole']) expect(region.querySelector(sel), sel).not.toBeNull();
+    fold(page).click();
+    page.fixture.detectChanges();
+    expect(fold(page).getAttribute('aria-expanded')).toBe('true');
+    expect(region.classList.contains('open')).toBe(true);
+    expect(declared('.cloud-tools-toggle').display).toBe('none');
+    expect(declaredText('.cloud-tools-toggle', PHONE)).toMatch(/display:\s*inline-flex/);
+    expect(declaredText('.cloud-tools', PHONE)).toMatch(/display:\s*none/);
+    expect(declaredText('.cloud-tools.open', PHONE)).toMatch(/display:\s*flex/);
+    el(page).remove();
+  });
+
+  it('the fold button is named by its text in en, de and pl', async () => {
+    const page = await loaded();
+    const key = fold(page)?.textContent?.trim() ?? '';
+    expect(key, 'the button shows a translation key the test words leave untranslated').toMatch(/^graph\./);
+    for (const lang of LANGS) {
+      const words = JSON.parse(readFileSync(`public/assets/i18n/${lang}.json`, 'utf8')) as Record<string, string>;
+      expect(words[key] ?? '', `${lang}: ${key}`).toMatch(/\p{L}/u);
+    }
+  });
+
+  it('Escape closes the open fold and keeps the pick, the focus back on its button; a pick in it closes it', async () => {
+    const page = await pickedPage();
+    fold(page).click();
+    page.fixture.detectChanges();
+    const pull = tools(page)?.querySelector('.cloud-pull') as HTMLButtonElement;
+    pull.focus();
+    pull.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    page.fixture.detectChanges();
+    expect(fold(page).getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(fold(page));
+    expect(selection(page).picked, 'the Escape was the fold\'s, not the pick\'s').toBe(0);
+    fold(page).click();
+    page.fixture.detectChanges();
+    expect(fold(page).getAttribute('aria-expanded')).toBe('true');
+    button(page, '.cloud-depth button', String(DEPTH_TWO)).click();
+    page.fixture.detectChanges();
+    expect(priv<() => number>(page, 'depth')()).toBe(DEPTH_TWO);
+    expect(fold(page).getAttribute('aria-expanded')).toBe('false');
+    el(page).remove();
+  });
+
+  describe('touch (pointerType touch)', () => {
+    const FINGER_A = 11, FINGER_B = 12, DRAG_PX = 60, SPREAD_PX = 200;
+    const touch = (p: Page, type: string, id: number, x: number, y: number): void => {
+      const ev = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, button: 0 });
+      Object.defineProperty(ev, 'pointerId', { value: id });
+      Object.defineProperty(ev, 'pointerType', { value: 'touch' });
+      canvas(p).dispatchEvent(ev);
+      p.fixture.detectChanges();
+    };
+
+    it('one finger dragged orbits the camera and picks nothing', async () => {
+      const page = await loaded();
+      const [x, y] = screenOf(0);
+      touch(page, 'pointerdown', FINGER_A, x, y);
+      touch(page, 'pointermove', FINGER_A, x + DRAG_PX, y);
+      touch(page, 'pointerup', FINGER_A, x + DRAG_PX, y);
+      expect(camera(page).theta).not.toBeCloseTo(startCamera().theta, 3);
+      expect(panelOf(page)).toBeNull();
+    });
+
+    it('two fingers spread zoom in, and lifting them over the picked dot neither picks nor clears', async () => {
+      const page = await pickedPage();
+      const before = camera(page).distance;
+      const [x, y] = screenOf(0, camera(page));
+      touch(page, 'pointerdown', FINGER_A, x, y);
+      touch(page, 'pointerdown', FINGER_B, x + SPREAD_PX, y);
+      touch(page, 'pointermove', FINGER_B, x + SPREAD_PX + SPREAD_PX, y);
+      expect(camera(page).distance).toBeLessThan(before);
+      touch(page, 'pointerup', FINGER_B, x + SPREAD_PX + SPREAD_PX, y);
+      touch(page, 'pointerup', FINGER_A, x, y);
+      expect(selection(page).picked, 'the pick stays').toBe(0);
+      expect(panelOf(page)).not.toBeNull();
+      el(page).remove();
+    });
+
+    it('a pinch over an unpicked dot, lifted, picks nothing', async () => {
+      const page = await loaded();
+      const [x, y] = screenOf(0);
+      touch(page, 'pointerdown', FINGER_A, x, y);
+      touch(page, 'pointerdown', FINGER_B, x + SPREAD_PX, y);
+      touch(page, 'pointermove', FINGER_B, x + SPREAD_PX - DRAG_PX, y);
+      touch(page, 'pointerup', FINGER_A, x, y);
+      touch(page, 'pointerup', FINGER_B, x + SPREAD_PX - DRAG_PX, y);
+      expect(selection(page).picked).toBe(NO_PICK);
+      expect(panelOf(page)).toBeNull();
+    });
   });
 });
 

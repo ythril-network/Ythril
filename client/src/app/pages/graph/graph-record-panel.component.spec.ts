@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { readFileSync } from 'node:fs';
 import { BETA, EN, HUB, answer, el, entity, mount, reads, text, type Page } from './graph-record-panel.fixture';
+import { declared, declaredText } from './declared-style.fixture';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -232,5 +233,54 @@ describe('the Relations tab (C1)', () => {
     expect(document.activeElement).toBe(heading);
     expect(text(p, '.rec-picked')).toBe('Showing Alpha');
     (p.f.nativeElement as HTMLElement).remove();
+  });
+});
+
+describe('the bottom sheet on a phone (C3, Q-1080)', () => {
+  const PHONE = 'max-width: 700px';
+  const grip = (p: Page): HTMLButtonElement => el(p).querySelector('button.rec-grip') as HTMLButtonElement;
+
+  it.each(['en', 'de', 'pl'])('the grip is a button with a name in %s', (lang) => {
+    const words = JSON.parse(readFileSync(`public/assets/i18n/${lang}.json`, 'utf8')) as Record<string, string>;
+    const p = mount(HUB, words);
+    expect(grip(p), 'a grip in the sheet').not.toBeNull();
+    const name = grip(p).getAttribute('aria-label') ?? '';
+    expect(name, `${lang}: the grip's name`).toMatch(/\p{L}/u);
+    expect(name.startsWith('graph.'), `${lang}: ${name}`).toBe(false);
+  });
+
+  it('the grip is lowered at first; activating it raises the sheet to full height, and again lowers it, with aria-expanded saying which', () => {
+    const p = mount();
+    const host = el(p);
+    // a native button: Enter and Space activate it as a click does, so the click is its one handler
+    expect(grip(p)?.tagName).toBe('BUTTON');
+    expect(grip(p).getAttribute('type')).toBe('button');
+    expect(grip(p).getAttribute('aria-expanded')).toBe('false');
+    expect(host.classList.contains('sheet-full')).toBe(false);
+    grip(p).click();
+    p.f.detectChanges();
+    expect(grip(p).getAttribute('aria-expanded')).toBe('true');
+    expect(host.classList.contains('sheet-full')).toBe(true);
+    grip(p).click();
+    p.f.detectChanges();
+    expect(grip(p).getAttribute('aria-expanded')).toBe('false');
+    expect(host.classList.contains('sheet-full')).toBe(false);
+  });
+
+  it('the grip comes first in the sheet, so the keyboard reaches it, then close, the actions and both tabs', () => {
+    const p = mount();
+    const order = Array.from(el(p).querySelectorAll<HTMLElement>('button')).filter((b) => b.getAttribute('tabindex') !== '-1');
+    expect(order[0]).toBe(grip(p));
+    const after = (sel: string): boolean => order.indexOf(el(p).querySelector(sel) as HTMLElement) > 0;
+    expect(after('button.rec-close') && after('button.rec-open') && after('[role="tab"][aria-selected="true"]')).toBe(true);
+    expect(el(p).querySelectorAll('[role="tab"]')).toHaveLength(2);
+  });
+
+  it('the grip shows only on a phone, sticky over the header, which moves down by its height', () => {
+    mount();
+    expect(declared('.rec-grip').display).toBe('none');
+    expect(declaredText('.rec-grip', PHONE)).toMatch(/display:\s*flex/);
+    expect(declaredText('.rec-grip', PHONE)).toMatch(/position:\s*sticky/);
+    expect(declaredText('.rec-head', PHONE)).toMatch(/top:\s*20px/);
   });
 });
