@@ -27,6 +27,10 @@
  *   out on the page's thread by Pull forward (it fades and flies, and the bar says so); a record saved through the panel is renamed and retyped
  *   in the cloud; the panel's close and an Escape that clears the pick put the focus on the canvas; Whole cloud fits from the default view for
  *   the canvas as it is.
+ * - A pick framed under the sheet: on a phone a record open makes the stage the sheet's 42 % row, and the stage's resize frames the camera again for
+ *   the size it has now (unless the reader has moved it by hand); a press whose pointerup never comes ends on the lost capture.
+ * - The keyboard dropped to the page: a control pressed in the open fold hands the focus to the fold's button; Retry's focus is handed on by
+ *   `appFocusHandoff` (Q-209) to the error's Retry or the canvas; a fold left open is closed when the width widens past the phone's.
  * - A frame drawn after the tab is gone: destroy cancels the pending frame, and a frame that still fires returns before it draws or asks again.
  * - A layout kept for a scope the reader lost: a refused read (403, 404) asks `GraphCloudLayouts.forget`, which aborts this scope's running
  *   layout and then deletes its stored one; sign-out clears them all (`AuthService.logout`).
@@ -53,6 +57,7 @@ import { WAIT_GIVE_UP_MS } from '../../core/wait-give-up';
 import { loadFailureText } from '../../core/load-failure-text';
 import { ErrorStateComponent } from '../../shared/error-state.component';
 import { HelpToggleComponent } from '../../shared/help-toggle.component';
+import { FocusHandoffDirective } from '../../shared/focus-handoff.directive';
 import { GraphLoadWatch } from './graph-load-watch';
 import { readinessText, type ReadinessReason } from './graph-readiness';
 import { chooseLabels } from './graph-labels';
@@ -76,6 +81,8 @@ const FORBIDDEN = 403;
 const NOT_FOUND = 404;
 /** The depths offered, as buttons. */
 const DEPTHS: readonly number[] = Array.from({ length: MAX_DEPTH - MIN_DEPTH + 1 }, (_, k) => MIN_DEPTH + k);
+/** The width at or below which the record panel is a sheet and the bar folds; the styles' media block is this query too. */
+const PHONE_QUERY = '(max-width: 700px)';
 /** The depth a table's "view in graph" link opens its record at (row C4): the record, its neighbours and theirs. */
 const FOCUS_DEPTH = 2;
 
@@ -90,7 +97,7 @@ interface Pulling { from: number; to: number; start: number; }
   selector: 'app-graph-view',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TranslocoPipe, ErrorStateComponent, HelpToggleComponent, GraphRecordPanelComponent],
+  imports: [TranslocoPipe, ErrorStateComponent, HelpToggleComponent, GraphRecordPanelComponent, FocusHandoffDirective],
   styles: [GRAPH_CLOUD_STYLES],
   template: `
     <div class="cloud-bar">
@@ -118,14 +125,15 @@ interface Pulling { from: number; to: number; start: number; }
         <p>{{ 'graph.cloud.pullHint' | transloco }}</p>
       </app-help-toggle>
     </div>
-    <div class="cloud-main">
-    <div class="cloud-stage" #stage>
-      <canvas #canvas class="cloud-canvas" tabindex="0" role="application"
-        [attr.aria-label]="'graph.cloud.canvasLabel' | transloco: { counts: counts() ? countsText(counts()!.records, counts()!.edges) : '' }"
-        [style.visibility]="drawn() ? 'visible' : 'hidden'"></canvas>
-      <div #labels class="cloud-labels" aria-hidden="true"></div>
+    <div class="cloud-main" [class.record-open]="picked() !== null">
+    <div class="cloud-stage" #stage [class.record-open]="picked() !== null">
+      <!--
+        The loading box, then the states, then the canvas, in this order (their z-index keeps the box and the states over the canvas): the box is made
+        while Retry, which the same change removes, is still on the page, so it takes the focus Retry had; and when it goes, an error's Retry comes
+        before the canvas in the document, so the focus handoff finds Retry first and the canvas only when there is no error (Q-209).
+      -->
       @if (loading()) {
-        <div class="loading-overlay">
+        <div class="loading-overlay" tabindex="-1" appFocusHandoff=".retry-btn, .cloud-canvas">
           <div class="loading-spinner"></div>
           @if (waiting()) {
             <div class="loading-waiting" role="status">
@@ -147,6 +155,10 @@ interface Pulling { from: number; to: number; start: number; }
       } @else if (emptyCloud()) {
         <div class="cloud-state cloud-empty" role="status">{{ 'graph.cloud.empty' | transloco }}</div>
       }
+      <canvas #canvas class="cloud-canvas" tabindex="0" role="application"
+        [attr.aria-label]="'graph.cloud.canvasLabel' | transloco: { counts: counts() ? countsText(counts()!.records, counts()!.edges) : '' }"
+        [style.visibility]="drawn() ? 'visible' : 'hidden'"></canvas>
+      <div #labels class="cloud-labels" aria-hidden="true"></div>
     </div>
     @if (picked(); as p) {
       @if (cloud; as c) {
@@ -216,6 +228,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   private hover = -1;
   private dirty = false;
   private moved = false;
+  /** What the camera was last flown to frame, until the reader moves it by hand or the pick is cleared: a resize of the stage frames it again for the new size. */
+  private fitted: { positions: Float32Array; members: ArrayLike<number> | null } | null = null;
   /** The pointers held down, by id: one orbits or pans, two pinch. `pinch` is the gap between the two last seen; `pinched` is set until all are lifted. */
   private readonly presses = new Map<number, Press>();
   private pinch = 0;
@@ -386,6 +400,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     this.renderer = null;
     // the pick and its panel went with the picture: Escape and the panel's close would focus a hidden canvas
     this.dispatch({ kind: 'reload' });
+    // and with the pick the note that Pull forward was capped for it
+    this.pullCapped.set(false);
     this.contextLost.set(true);
     this.drawn.set(false);
   }
@@ -425,9 +441,15 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     this.canvas().nativeElement.focus();
   }
 
-  /** A control picked in the folded bar closes the fold, as a menu closes on its choice; a click on the fold's own ground does not. */
+  /**
+   * A control picked in the open fold closes it, as a menu closes on its choice, and the focus goes to the fold's button: the control that
+   * held it is hidden with the fold, and the focus would fall to the page. A click on the fold's own ground does not close it; with the bar
+   * not folded (the button is not shown) there is nothing to close and the control keeps its focus.
+   */
   protected onToolsClick(e: MouseEvent): void {
-    if (e.target instanceof Element && e.target.closest('button')) this.toolsOpen.set(false);
+    if (!this.toolsOpen() || !(e.target instanceof Element && e.target.closest('button'))) return;
+    this.toolsOpen.set(false);
+    this.toolsToggle().nativeElement.focus();
   }
 
   /**
@@ -482,6 +504,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     } else {
       if (this.pull) this.startPull(0);
       if (this.hood) this.flyToFit(base, this.hood.members);
+      // a cleared pick leaves the camera where it is: nothing for a resize to frame again
+      else this.fitted = null;
     }
     this.dirty = true;
   }
@@ -490,6 +514,13 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   private flyToFit(positions: Float32Array, members: ArrayLike<number> | null, from: OrbitCamera = this.camera): void {
     const to = fitCamera(from, positions, members, ...this.size());
     this.flight = { f: flyTo(this.camera, to, prefersReducedMotion()), start: -1 };
+    this.fitted = { positions, members };
+  }
+
+  /** The reader moved the camera: a streamed layout step does not fit it back, and a resize does not frame it again. */
+  private byHand(): void {
+    this.moved = true;
+    this.fitted = null;
   }
 
   private startPull(to: number): void {
@@ -577,6 +608,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   private resize(): void {
     const [w, h] = this.size();
     this.renderer?.resize(w, h, typeof devicePixelRatio === 'number' ? devicePixelRatio : 1);
+    // the stage changes size when a record opens or closes (a phone's sheet takes the stage's lower part): what the camera framed is framed again for the size now
+    if (this.fitted && this.renderer) this.flyToFit(this.fitted.positions, this.fitted.members);
     this.dirty = true;
   }
 
@@ -587,7 +620,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     this.renderer?.destroy();
     this.renderer = null;
     this.cloud = null; this.base = null; this.hood = null; this.alpha = null; this.pull = null; this.pullT = 0;
-    this.pulling = null; this.flight = null; this.hover = -1; this.moved = false;
+    this.pulling = null; this.flight = null; this.fitted = null; this.hover = -1; this.moved = false;
     this.presses.clear(); this.pinch = 0; this.pinched = false;
     this.drawn.set(false);
     this.dispatch({ kind: 'reload' });
@@ -607,8 +640,10 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     on('pointermove', (e) => this.onMove(e));
     on('pointerup', (e) => this.onUp(e));
     on('pointercancel', (e) => this.lift(e));
+    // the browser took the capture away (the tab hidden under a finger): the pointerup goes elsewhere, and a press left in the map would make the next finger a pinch
+    on('lostpointercapture', (e) => this.lift(e));
     on('pointerleave', () => this.setHover(-1));
-    on('wheel', (e) => { e.preventDefault(); this.flight = null; this.moved = true; this.camera = zoom(this.camera, Math.exp(e.deltaY * ZOOM_PER_WHEEL)); this.dirty = true; }, { passive: false });
+    on('wheel', (e) => { e.preventDefault(); this.flight = null; this.byHand(); this.camera = zoom(this.camera, Math.exp(e.deltaY * ZOOM_PER_WHEEL)); this.dirty = true; }, { passive: false });
     on('keydown', (e) => this.onKey(e));
     // Escape is heard on the document, so it clears the pick with the focus in the record panel, on the canvas, or fallen to the page body
     const escape = (e: KeyboardEvent): void => this.onEscape(e);
@@ -617,6 +652,13 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     if (typeof ResizeObserver === 'function') {
       this.resizeWatch = new ResizeObserver(() => this.resize());
       this.resizeWatch.observe(this.stage().nativeElement);
+    }
+    // the fold is a phone's: widened past it the fold's button is gone, and a fold left open would swallow a later Escape that is the pick's
+    const phone = typeof matchMedia === 'function' ? matchMedia(PHONE_QUERY) : null;
+    if (phone) {
+      const widened = (e: { matches: boolean }): void => { if (!e.matches) this.zone.run(() => this.toolsOpen.set(false)); };
+      phone.addEventListener?.('change', widened);
+      this.unlisten.push(() => phone.removeEventListener?.('change', widened));
     }
   }
 
@@ -670,7 +712,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     if (this.presses.size === PINCH_POINTERS) {
       const gap = this.spread();
       this.flight = null;
-      this.moved = true;
+      this.byHand();
       if (this.pinch > 0 && gap > 0) this.camera = zoom(this.camera, this.pinch / gap);
       this.pinch = gap;
       this.dirty = true;
@@ -680,7 +722,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     p.far = Math.max(p.far, Math.hypot(x - p.x, y - p.y));
     if (p.far < CLICK_SLOP_PX) return;
     this.flight = null;
-    this.moved = true;
+    this.byHand();
     this.camera = p.pans ? pan(this.camera, dx, dy, this.size()[1]) : orbit(this.camera, -dx * ORBIT_PER_PX, -dy * ORBIT_PER_PX);
     this.dirty = true;
   }
@@ -702,7 +744,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
 
   private onKey(e: KeyboardEvent): void {
     // a key that moves the camera marks it moved, so a streamed layout step does not fit it back (as a drag or the wheel do)
-    const move = (to: (c: OrbitCamera) => OrbitCamera) => (): void => { this.moved = true; this.camera = to(this.camera); };
+    const move = (to: (c: OrbitCamera) => OrbitCamera) => (): void => { this.byHand(); this.camera = to(this.camera); };
     const keys: Record<string, () => void> = {
       ArrowLeft: move((c) => orbit(c, -KEY_ORBIT, 0)),
       ArrowRight: move((c) => orbit(c, KEY_ORBIT, 0)),
