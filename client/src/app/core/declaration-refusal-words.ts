@@ -91,19 +91,35 @@ export function declarationMarksOf(causes: unknown): DeclarationMark[] {
 
 /**
  * The words of one mark, at its field: a label reason's (`{{label}}`, `{{name}}`), or a relation reason's (`{{type}}`, `{{other}}`,
- * `{{property}}`). '' for a reason this client has no words for, so a reason the server adds later prints no raw id.
+ * `{{property}}`). One generic sentence for a reason this client has no words for, so a reason the server adds later prints no raw id and
+ * draws no empty red box (final review F3).
  */
 export function fieldIssueText(translate: Translate, m: DeclarationMark): string {
   if (isLabelMark(m)) {
     return hasKey(LABEL_REASON_KEYS, m.reason)
-      ? translate(LABEL_REASON_KEYS[m.reason], { label: m.type, name: m.other || translate('rdf.refusal.typeRelation.word.anotherType') }) : '';
+      ? translate(LABEL_REASON_KEYS[m.reason], { label: m.type, name: m.other || translate('rdf.refusal.typeRelation.word.anotherType') })
+      : translate('spaces.schema.refusedUnknownReason');
   }
-  if (!hasKey(REASON_KEYS, m.reason)) return '';
+  if (!hasKey(REASON_KEYS, m.reason)) return translate('spaces.schema.refusedUnknownReason');
   return translate(REASON_KEYS[m.reason], {
     type: m.type,
     other: m.other || translate('rdf.refusal.typeRelation.word.anotherType'),
     property: m.field.startsWith(PROPERTY_FIELD) && m.field.length > PROPERTY_FIELD.length ? m.field.slice(PROPERTY_FIELD.length) : translate('rdf.refusal.typeRelation.word.aProperty'),
   });
+}
+
+/**
+ * The id of the `n`th mark shown at `field` in the pane `prefix` names. The marks a control's field holds are named by that control's
+ * `aria-describedby` ({@link marksDescribedBy}), so a screen reader reads a refusal with the control it is about (final review F2, lens L4.3).
+ */
+export function markId(prefix: string, field: string, n: number): string {
+  return `${prefix}-m-${field.replace(/[^\w-]/g, '_')}-${n}`;
+}
+
+/** A control's `aria-describedby`: its own `ids` (a hint), then the id of every mark at `fields`; null when there is none. */
+export function marksDescribedBy(prefix: string, marksAt: (field: string) => readonly unknown[], fields: readonly string[], ...ids: string[]): string | null {
+  const all = [...ids, ...fields.flatMap(f => marksAt(f).map((_, n) => markId(prefix, f, n)))];
+  return all.length > 0 ? all.join(' ') : null;
 }
 
 /** Each distinct sentence, in order. */
@@ -112,8 +128,8 @@ const distinct = (xs: string[]): string[] => [...new Set(xs.filter(Boolean))];
 /**
  * The sentences of a refusal of type relations (`type_relation_refused`, drive DR3, the owner's rule that these refusals are always capable
  * and expected), one per cause the body names: the type, the other type it names and, for a property the hierarchy gives two meanings, the
- * property, in plain words. A cause the body does not carry in the shape the server sends, or with a reason this client has no words for,
- * is left out and the headline still stands, so a body the server changes never prints a raw id or throws.
+ * property, in plain words. A cause the body does not carry in the shape the server sends is left out, and one with a reason this client has
+ * no words for is said in one generic sentence, so a body the server changes never prints a raw id or throws.
  *
  * ## What it prevents
  *

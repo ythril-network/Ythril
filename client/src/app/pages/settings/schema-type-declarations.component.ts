@@ -12,11 +12,11 @@
  * host's draft in place and never saves; each edit is told to the editor (`changed`), which judges the draft again. The marks it shows at
  * each field are the editor's: the draft's contradictions by the package's tables, and a refused save's causes.
  */
-import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, input, output, signal } from '@angular/core';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import type { KnowledgeType } from '../../core/api.types';
 import { CompanionRulesService } from '../../core/companion-rules.service';
-import { fieldIssueText, type DeclarationMark } from '../../core/declaration-refusal-words';
+import { fieldIssueText, markId, marksDescribedBy, type DeclarationMark } from '../../core/declaration-refusal-words';
 import { HelpToggleComponent } from '../../shared/help-toggle.component';
 import { PhIconComponent } from '../../shared/ph-icon.component';
 import { CHIP_STYLES } from '../../shared/chip.styles';
@@ -56,7 +56,8 @@ let declSeq = 0;
       <label class="ctl-label" [for]="uid + '-rd-sel'">{{ 'spaces.schema.reading.as' | transloco }}</label>
       <div class="ctl-line">
         <select [id]="uid + '-rd-sel'" data-testid="edge-reading" [value]="reading()" (change)="onReading($any($event.target).value)"
-          [attr.aria-invalid]="marksAt('symmetric').length ? true : null">
+          [attr.aria-invalid]="marksAt('symmetric').length ? true : null"
+          [attr.aria-describedby]="describedBy(reading() === 'inverseOf' ? ['symmetric'] : ['symmetric', 'inverseOf'])">
           <option value="none">{{ 'spaces.schema.reading.none' | transloco }}</option>
           <option value="symmetric">{{ 'spaces.schema.reading.symmetric' | transloco }}</option>
           <option value="inverseOf">{{ 'spaces.schema.reading.inverseOf' | transloco }}</option>
@@ -66,30 +67,31 @@ let declSeq = 0;
           <p>{{ 'spaces.schema.reading.helpSymmetric' | transloco }}</p>
           <p>{{ 'spaces.schema.reading.helpExclusive' | transloco }}</p>
         </app-help-toggle>
-        @for (m of marksAt('symmetric'); track m.reason) { <div class="sch-msg err" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
+        @for (m of marksAt('symmetric'); track m.reason) { <div class="sch-msg err" [id]="msgId('symmetric', $index)" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
       </div>
     </div>
     @if (reading() === 'inverseOf') {
       <div class="ctl-line" data-field="inverseOf">
         <input type="text" data-testid="edge-inverse-name" [value]="d().inverseOf ?? ''" (input)="onInverseName($any($event.target).value)"
-          [attr.aria-label]="'spaces.schema.reading.nameAria' | transloco" [attr.aria-invalid]="marksAt('inverseOf').length ? true : null" />
-        @for (m of marksAt('inverseOf'); track m.reason) { <div class="sch-msg err" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
+          [attr.aria-label]="'spaces.schema.reading.nameAria' | transloco" [attr.aria-invalid]="marksAt('inverseOf').length ? true : null"
+          [attr.aria-describedby]="describedBy(['inverseOf'])" />
+        @for (m of marksAt('inverseOf'); track m.reason) { <div class="sch-msg err" [id]="msgId('inverseOf', $index)" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
       </div>
     } @else {
-      @for (m of marksAt('inverseOf'); track m.reason) { <div class="sch-msg err" data-field="inverseOf" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
+      @for (m of marksAt('inverseOf'); track m.reason) { <div class="sch-msg err" data-field="inverseOf" [id]="msgId('inverseOf', $index)" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
     }
     <div class="ctl-line" data-field="transitive">
       <label class="ends-opt"><input type="checkbox" data-testid="edge-transitive" [checked]="d().transitive === true" (change)="onToggleTransitive()"
-        [attr.aria-invalid]="marksAt('transitive').length ? true : null" />
+        [attr.aria-invalid]="marksAt('transitive').length ? true : null" [attr.aria-describedby]="describedBy(['transitive'])" />
         <span>{{ 'spaces.schema.reading.transitive' | transloco }}</span></label>
       <app-help-toggle label="spaces.schema.reading.transitiveAria"><p>{{ 'spaces.schema.reading.transitiveHelp' | transloco }}</p></app-help-toggle>
-      @for (m of marksAt('transitive'); track m.reason) { <div class="sch-msg err" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
+      @for (m of marksAt('transitive'); track m.reason) { <div class="sch-msg err" [id]="msgId('transitive', $index)" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
     </div>
   </div>
 } @else {
   <div class="sch-section-label" [id]="uid + '-h'">{{ 'spaces.schema.hierarchy.title' | transloco }}
     <span class="sch-hint">{{ 'spaces.schema.hierarchy.hint' | transloco }}</span></div>
-  <div data-testid="type-hierarchy" role="group" [attr.aria-labelledby]="uid + '-h'">
+  <div data-testid="type-hierarchy" role="group" [attr.aria-labelledby]="uid + '-h'" [attr.aria-describedby]="describedBy(['props'])">
     @for (field of RELATION_FIELDS; track field) {
       <div class="field" [attr.data-field]="field">
         <label [for]="uid + '-' + field">{{ FIELD_KEYS[field].label | transloco }}</label>
@@ -99,7 +101,7 @@ let declSeq = 0;
               type="button" class="chip-rm" (click)="onRemoveRelation(field, n)"
               [attr.aria-label]="'spaces.schema.hierarchy.remove' | transloco: { name: n, list: (FIELD_KEYS[field].label | transloco) }"><ph-icon name="x" [size]="12"/></button></span>
           }
-          <select [id]="uid + '-' + field" [attr.data-testid]="'add-' + field" [attr.aria-describedby]="uid + '-' + field + '-h'"
+          <select [id]="uid + '-' + field" [attr.data-testid]="'add-' + field" [attr.aria-describedby]="describedBy([field], uid + '-' + field + '-h')"
             [attr.aria-invalid]="marksAt(field).length ? true : null" (change)="onAddRelation(field, $any($event.target).value); $any($event.target).value = ''">
             <option value="">{{ 'spaces.schema.hierarchy.add' | transloco }}</option>
             @for (n of choices(field); track n) { <option [value]="n">{{ n }}</option> }
@@ -107,11 +109,11 @@ let declSeq = 0;
         </div>
         <div class="sch-hint" [id]="uid + '-' + field + '-h'">{{ FIELD_KEYS[field].hint | transloco }}</div>
         @for (n of staleIn(field); track n) { <div class="sch-msg info">{{ 'spaces.schema.hierarchy.staleNote' | transloco: { name: n } }}</div> }
-        @for (m of marksAt(field); track m.reason + (m.other ?? '')) { <div class="sch-msg err" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
+        @for (m of marksAt(field); track m.reason + (m.other ?? '')) { <div class="sch-msg err" [id]="msgId(field, $index)" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
       </div>
     }
     <!-- A property the hierarchy gives two meanings is named at the type (field propertySchemas.<name>): said above what it inherits. -->
-    @for (m of propertyMarks(); track m.field + m.reason) { <div class="sch-msg err" [attr.data-field]="m.field" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
+    @for (m of propertyMarks(); track m.field + m.reason) { <div class="sch-msg err" [id]="msgId('props', $index)" [attr.data-field]="m.field" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
   </div>
   @if (inherited().length) {
     <div data-testid="inherited">
@@ -142,6 +144,7 @@ let declSeq = 0;
 export class SchemaTypeDeclarationsComponent {
   private readonly transloco = inject(TranslocoService);
   private readonly companions = inject(CompanionRulesService);
+  private readonly host = inject(ElementRef);
 
   readonly knowledgeType = input.required<KnowledgeType>();
   /** The draft being edited, in place: the host's. */
@@ -171,8 +174,11 @@ export class SchemaTypeDeclarationsComponent {
     return tables ? inheritedGroups(tables, this.typeMap(), this.rdfOn(), this.knowledgeType(), this.typeName()) : [];
   });
 
-  protected marksAt(field: string): readonly DeclarationMark[] { return this.marks().filter(m => m.field === field); }
+  /** The marks at a field; `props` is every property the hierarchy gives two meanings, said at the type. */
+  protected marksAt(field: string): readonly DeclarationMark[] { return field === 'props' ? this.propertyMarks() : this.marks().filter(m => m.field === field); }
   protected propertyMarks(): readonly DeclarationMark[] { return this.marks().filter(m => m.field.startsWith('propertySchemas.')); }
+  protected msgId(field: string, n: number): string { return markId(this.uid, field, n); }
+  protected describedBy(fields: readonly string[], ...ids: string[]): string | null { return marksDescribedBy(this.uid, f => this.marksAt(f), fields, ...ids); }
   protected issueText(m: DeclarationMark): string { return fieldIssueText((k, p) => this.transloco.translate(k, p), m); }
   protected choices(field: RelationField): string[] { this.tick(); return relationChoicesFor(this.sameKind(), this.typeName(), this.draft()[field]); }
   protected isStale(name: string): boolean { return isStaleRelationTarget(this.sameKind(), name); }
@@ -186,5 +192,10 @@ export class SchemaTypeDeclarationsComponent {
   onInverseName(value: string): void { this.draft().inverseOf = value; this.edited(); }
   onToggleTransitive(): void { const d = this.draft(); d.transitive = d.transitive !== true; this.edited(); }
   onAddRelation(field: RelationField, name: string): void { addRelation(this.draft(), field, name); this.edited(); }
-  onRemoveRelation(field: RelationField, name: string): void { removeRelation(this.draft(), field, name); this.edited(); }
+  /** The chip's button goes with its chip, so the focus goes to the field's picker, never to the page (lens L4.2). */
+  onRemoveRelation(field: RelationField, name: string): void {
+    removeRelation(this.draft(), field, name);
+    this.edited();
+    (this.host.nativeElement as HTMLElement).querySelector<HTMLSelectElement>(`#${this.uid}-${field}`)?.focus();
+  }
 }
