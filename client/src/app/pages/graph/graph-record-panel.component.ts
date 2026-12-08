@@ -79,6 +79,8 @@ const TABS: readonly Tab[] = ['data', 'relations'];
  * - A header, a Copy name and a cloud that keep the name a record had before an edit: the header takes the name and type the read answers, and
  *   a read that follows a save (`saved` or `savedWithWarnings` of the editor) tells the cloud (`saved`), which renames and retypes that record.
  * - An editor that opens read-only for a moment: the permission to edit is read once when the panel is made, not when the editor opens.
+ * - A pick from the Relations tab that drops the focus to the page, or leaves it on an entry that now names another record: the focus moves to
+ *   the record's heading and a polite live region says which record is shown.
  * - A pick that lands focus on the page: the panel scrolls itself into view on a narrow screen, where it sits below the stage.
  */
 @Component({
@@ -102,7 +104,7 @@ const TABS: readonly Tab[] = ['data', 'relations'];
     .rec-acts button:hover:not(:disabled) { border-color: var(--text-muted); }
     .rec-acts button:disabled { opacity: 0.55; cursor: default; }
     .rec-open { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)) !important; }
-    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    button:focus-visible, .rec-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .rec-tabs { display: flex; gap: 4px; padding: 0 14px; border-bottom: 1px solid var(--border); }
     .rec-tabs button { padding: 7px 10px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-secondary); font: inherit; font-size: 12.5px; cursor: pointer; }
     .rec-tabs button[aria-selected='true'] { border-bottom-color: var(--accent); color: var(--text-primary); }
@@ -116,7 +118,8 @@ const TABS: readonly Tab[] = ['data', 'relations'];
           <span class="rec-relations">{{ relationsText() }}</span>
           <button type="button" class="rec-close" [attr.aria-label]="'graph.record.close' | transloco" (click)="closed.emit()"><ph-icon name="x" [size]="16" /></button>
         </div>
-        <h2 class="rec-name">{{ head().name }}</h2>
+        <h2 class="rec-name" tabindex="-1">{{ head().name }}</h2>
+        <span class="sr-only rec-picked" aria-live="polite">{{ picked() }}</span>
         <div class="rec-acts">
           <button type="button" class="rec-open" [disabled]="read().kind !== 'shown'" (click)="open()">{{ 'graph.record.openInBrain' | transloco }}</button>
           <button type="button" class="rec-copy" (click)="copyName()">{{ copyLabel() | transloco }}</button>
@@ -139,7 +142,7 @@ const TABS: readonly Tab[] = ['data', 'relations'];
       </div>
       <div role="tabpanel" [id]="bodyIds.relations" [attr.aria-labelledby]="tabIds.relations" [hidden]="tab() !== 'relations'">
         @if (tab() === 'relations') {
-          <app-graph-record-relations [cloud]="cloud()" [index]="index()" [space]="record().space" (pick)="pick.emit($event)" />
+          <app-graph-record-relations [cloud]="cloud()" [index]="index()" [space]="record().space" (pick)="onRelationPick($event)" />
         }
       </div>
     </section>
@@ -189,6 +192,8 @@ export class GraphRecordPanelComponent implements AfterViewInit {
   protected readonly relationsText = computed(() => this.plural.text('graph.record.relations', this.record().relations));
   protected readonly shown = computed(() => { const r = this.read(); return r.kind === 'shown' ? r.entity : null; });
   protected readonly failedReason = computed(() => { const r = this.read(); return r.kind === 'failed' ? r.reason : ''; });
+  /** What a screen reader is told after a pick from the Relations tab: which record the panel shows now. */
+  protected readonly picked = signal('');
   protected readonly copyLabel = computed(() => ({ idle: 'graph.record.copyName', copied: 'graph.record.copied', failed: 'graph.record.copyFailed' })[this.copied()]);
 
   constructor() {
@@ -249,6 +254,16 @@ export class GraphRecordPanelComponent implements AfterViewInit {
   protected afterWarnings(): void {
     this.followsSave = true;
     this.load(this.record());
+  }
+
+  /**
+   * A record picked from the Relations tab: the entry that held the focus names the record before it, and goes when the next record has no such
+   * group, which drops the focus to the page. So the focus moves to the record's heading, and the record now shown is announced.
+   */
+  protected onRelationPick(v: number): void {
+    this.picked.set(this.transloco.translate('graph.record.rel.picked', { name: this.cloud().names[v] ?? '' }));
+    this.host.nativeElement.querySelector<HTMLElement>('.rec-name')?.focus();
+    this.pick.emit(v);
   }
 
   /** The tablist's keys: Left and Right move to the tab before and after (round), Home and End to the first and last; the focus follows. */

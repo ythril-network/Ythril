@@ -2471,6 +2471,7 @@
   "graph.record.rel.reading": "Wird gelesen…",
   "graph.record.rel.readFailed": "Diese Beziehungen konnten nicht gelesen werden.",
   "graph.record.rel.showMore": "Mehr zeigen",
+  "graph.record.rel.picked": "{{name}} wird angezeigt",
   "graph.record.rel.kind.entity": "Datensatz",
   "graph.record.rel.kind.fact": "Fakt",
   "graph.record.rel.kind.chrono": "Chrono-Eintrag",
