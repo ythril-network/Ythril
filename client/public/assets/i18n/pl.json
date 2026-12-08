@@ -2232,7 +2232,6 @@
   "titles.setup": "Konfiguracja",
   "brain.error.deleteFileMetaFailed": "Nie udało się usunąć rekordu metadanych pliku.",
   "common.delete": "Usuń",
-  "common.edit": "Edytuj",
   "common.viewDetailsOf": "Zobacz szczegóły „{{name}}”",
   "common.viewInGraphOf": "Pokaż „{{name}}” w grafie",
   "common.removeNamed": "Usuń „{{name}}”",
