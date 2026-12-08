@@ -25,7 +25,6 @@ import { tempInstanceDir } from './_vote-round-instance.mjs';
 import { bootSchemaInstance } from './_schema-doors.mjs';
 import { logLinesDuring } from './_log-lines.mjs';
 import { SELF, P1 } from './_vote-round-sites.mjs';
-import { waitFor } from '../_shared/wait-for.mjs';
 
 const dir = tempInstanceDir('ythril-rdf-switch-said-');
 const skip = await mongoSkipReason();
@@ -127,7 +126,7 @@ describe('a switch of RDF from a network is said once, wherever it lands', { ski
     assert.equal(on('leave'), true, 'the layer does not win the switch over the own definitions');
     const { lines } = await logLinesDuring(async () => {
       networkSpaces.removeSpaceFromNetwork('net-l', 'leave', 'test');
-      await waitFor(() => !on('leave'), 5000, 10);
+      await networkSpaces.rebuiltAfterLeaving('leave');
     });
     assert.equal(on('leave'), false, 'the space kept the switch of the network it left');
     assert.equal(said(lines, 'leave', 'off').length, 1, `the switch was not said once: ${JSON.stringify(lines)}`);

@@ -1,0 +1,7 @@
+{
+  "entries": [
+    { "file": "server/src/brain/embed-worker.ts", "count": 1, "reason": "The duplicate scan after an embed is best effort: nothing waits on it (judged in bundle-276, lens 2; Q-1096 tracks the three sites).", "reviewBy": "2027-06-30" },
+    { "file": "server/src/brain/write-plan/commit.ts", "count": 1, "reason": "The duplicate scan after a write commit is best effort: the write has answered, and no caller or spec waits on the scan (judged in bundle-276, lens 2; Q-1096).", "reviewBy": "2027-06-30" },
+    { "file": "server/src/spaces/schema-stamp.ts", "count": 1, "reason": "Keeping the stamped schema snapshot is best effort: no caller waits on it (judged in bundle-276, lens 2; Q-1096).", "reviewBy": "2027-06-30" }
+  ]
+}

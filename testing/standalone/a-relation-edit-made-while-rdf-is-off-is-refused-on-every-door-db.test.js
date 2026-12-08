@@ -28,6 +28,11 @@ const DOORS = ['space-patch', 'mcp-schema-update'];
 const SPACES = Object.fromEntries([...DOORS, 'reordered'].map(id => [id, { validationMode: 'strict', rdf: { enabled: false }, typeSchemas: ZOO }]));
 SPACES.reordered = { validationMode: 'strict', rdf: ON, typeSchemas: { entity: { Animal: {}, Pet: {}, Cat: { subTypeOf: ['Animal', 'Pet'] } } } };
 SPACES['mcp-reordered'] = structuredClone(SPACES.reordered);
+// F1 (final review): a delete, a rename or an added name over a list stored while RDF is off, one space per case.
+const F1_STORED = Object.freeze({ entity: { Animal: {}, Dog: {}, Bird: {}, Cat: { disjointWith: ['Dog', 'Bird'] } } });
+const F1_CASES = ['delete', 'rename', 'add'];
+const F1_DOORS = ['space-patch-replace', 'mcp-schema-update'];
+for (const door of F1_DOORS) for (const c of F1_CASES) SPACES[`f1-${c}-${door}`] = { validationMode: 'strict', rdf: { enabled: false }, typeSchemas: F1_STORED };
 
 describe('a relation edited while RDF is off is refused on every inline door', { skip }, () => {
   let inst;
@@ -76,11 +81,37 @@ describe('a relation edited while RDF is off is refused on every inline door', {
   });
 
   it('MCP schema_update: a switch-off over the same names in another order is applied; a changed list is refused', async () => {
-    const changed = await inst.doors['mcp-schema-update']('mcp-reordered', { rdf: { enabled: false }, typeSchemas: { entity: { Cat: { subTypeOf: ['Pet'] } } } });
+    const changed = await inst.doors['mcp-schema-update']('mcp-reordered', { rdf: { enabled: false }, typeSchemas: { entity: { Fish: {}, Cat: { subTypeOf: ['Animal', 'Pet', 'Fish'] } } } });
     assert.equal(changed.status, 422, changed.text.slice(0, 400));
     assert.deepEqual(causes(changed), ['entity:Cat.subTypeOf rdf-off']);
     const out = await inst.doors['mcp-schema-update']('mcp-reordered', { rdf: { enabled: false }, typeSchemas: { entity: { Cat: { subTypeOf: ['Pet', 'Animal'] } } } });
     assert.equal(out.status, 200, out.text.slice(0, 400));
     assert.equal(inst.heldMeta('mcp-reordered').rdf?.enabled, false);
   });
+
+  // F1 (final review): the settings dialog follows a removal or a rename into the lists, and while RDF is off no control can undo that.
+  // The whole map goes over REST and 'replace' over MCP, as the dialog and an agent send it.
+  const F1_WRITES = {
+    delete: { typeSchemas: { entity: { Animal: {}, Bird: {}, Cat: { disjointWith: ['Bird'] } } } },
+    rename: { typeSchemas: { entity: { Animal: {}, Hound: {}, Bird: {}, Cat: { disjointWith: ['Hound', 'Bird'] } } } },
+    add: { typeSchemas: { entity: { Animal: {}, Dog: {}, Bird: {}, Cat: { disjointWith: ['Dog', 'Bird', 'Animal'] } } } },
+  };
+  for (const door of F1_DOORS) {
+    const send = (c) => inst.doors[door](`f1-${c}-${door}`, door === 'mcp-schema-update' ? { ...F1_WRITES[c], typeSchemasMode: 'replace' } : F1_WRITES[c]);
+    it(`${door}: deleting a type a stored list names saves while RDF is off`, async () => {
+      const out = await send('delete');
+      assert.equal(out.status, 200, out.text.slice(0, 400));
+      assert.deepEqual(inst.heldMeta(`f1-delete-${door}`).typeSchemas.entity.Cat, { disjointWith: ['Bird'] });
+    });
+    it(`${door}: renaming a type a stored list names saves while RDF is off`, async () => {
+      const out = await send('rename');
+      assert.equal(out.status, 200, out.text.slice(0, 400));
+      assert.deepEqual(inst.heldMeta(`f1-rename-${door}`).typeSchemas.entity.Cat, { disjointWith: ['Bird', 'Hound'] });
+    });
+    it(`${door}: adding a type to a stored list is still refused rdf-off`, async () => {
+      const out = await send('add');
+      assert.equal(out.status, 422, out.text.slice(0, 400));
+      assert.deepEqual(causes(out), ['entity:Cat.disjointWith rdf-off']);
+    });
+  }
 });

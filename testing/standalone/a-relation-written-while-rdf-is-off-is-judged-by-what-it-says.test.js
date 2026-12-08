@@ -59,6 +59,35 @@ describe('L1: an edit made while RDF is already off is judged by its value', () 
   });
 });
 
+describe('F1 (final review): while RDF is off a list that only shrinks, or follows a rename, is plain data kept', () => {
+  const pets = (cat, types = ['Animal', 'Dog', 'Bird']) => ({ entity: { ...Object.fromEntries(types.map(t => [t, {}])), Cat: cat } });
+  const stored = pets({ disjointWith: ['Dog', 'Bird'] });
+  it('deleting a type the list names saves: the list lost an entry, which weakens the declaration', () => {
+    assert.equal(refused(pets({ disjointWith: ['Bird'] }, ['Animal', 'Bird']), stored, OFF), null);
+  });
+  it('renaming a type the list names saves: the new name stands where the old one stood', () => {
+    assert.equal(refused(pets({ disjointWith: ['Hound', 'Bird'] }, ['Animal', 'Hound', 'Bird']), stored, OFF), null);
+  });
+  it('every relation field follows so', () => {
+    for (const field of ['subTypeOf', 'equivalentTo', 'disjointWith']) {
+      const was = pets({ [field]: ['Dog', 'Bird'] });
+      assert.equal(refused(pets({ [field]: ['Bird'] }, ['Animal', 'Bird']), was, OFF), null, `${field}: a delete was refused while off`);
+      assert.equal(refused(pets({ [field]: ['Hound', 'Bird'] }, ['Animal', 'Hound', 'Bird']), was, OFF), null, `${field}: a rename was refused while off`);
+    }
+  });
+  it('adding a type to the list is still refused, a new type or one the space already holds', () => {
+    assert.deepEqual(refused(pets({ disjointWith: ['Dog', 'Bird', 'Animal'] }), stored, OFF), ['entity:Cat.disjointWith rdf-off']);
+    assert.deepEqual(refused(pets({ disjointWith: ['Dog', 'Bird', 'Fish'] }, ['Animal', 'Dog', 'Bird', 'Fish']), stored, OFF), ['entity:Cat.disjointWith rdf-off']);
+  });
+  it('a name added beside a deleted one is no rename when the added type is old, or when nothing was renamed', () => {
+    assert.deepEqual(refused(pets({ disjointWith: ['Animal', 'Bird'] }, ['Animal', 'Bird']), stored, OFF), ['entity:Cat.disjointWith rdf-off']);
+    assert.deepEqual(refused(pets({ disjointWith: ['Bird', 'Animal'] }), pets({ disjointWith: ['Bird'] }), OFF), ['entity:Cat.disjointWith rdf-off']);
+  });
+  it('one deleted type does not pay for two new names', () => {
+    assert.deepEqual(refused(pets({ disjointWith: ['Hound', 'Pup', 'Bird'] }, ['Animal', 'Hound', 'Pup', 'Bird']), stored, OFF), ['entity:Cat.disjointWith rdf-off']);
+  });
+});
+
 describe('L2: a reordered list is no change', () => {
   const stored = zoo({ subTypeOf: ['Animal', 'Pet'] });
   it('a switch-off sending the same names in another order is accepted', () => {
@@ -67,8 +96,8 @@ describe('L2: a reordered list is no change', () => {
   it('while already off, a reordered list is accepted too', () => {
     assert.equal(refused(zoo({ subTypeOf: ['Pet', 'Animal'] }), stored, OFF), null);
   });
-  it('a really changed list is still refused, a name fewer or another', () => {
-    assert.deepEqual(refused(zoo({ subTypeOf: ['Pet'] }), stored, SWITCH_OFF), ['entity:Cat.subTypeOf rdf-off']);
+  it('a really changed list is still refused, a name more or another (a name fewer only weakens it: F1 below)', () => {
+    assert.deepEqual(refused(zoo({ subTypeOf: ['Pet', 'Cat'] }), stored, SWITCH_OFF), ['entity:Cat.subTypeOf rdf-off']);
     assert.deepEqual(refused(zoo({ subTypeOf: ['Pet', 'Animal', 'Cat'] }), stored, SWITCH_OFF), ['entity:Cat.subTypeOf rdf-off']);
   });
 });
