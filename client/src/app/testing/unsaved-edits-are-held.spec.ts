@@ -73,6 +73,8 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
   'src/app/pages/settings/schema-carries-field.component.ts': 'edits one property of its host\'s type draft in place (what a value carries, Q-1005): the settings schema editor is held by SpaceSettingsState.isDirty(), the Brain panel by its own draft',
   'src/app/shared/rule-rows.component.ts': 'edits the rule list of its host\'s draft: schema-library.component.ts holds the library form, and the settings schema editor is held by SpaceSettingsState.isDirty()',
   'src/app/shared/entity-search.component.ts': 'a finder: it holds a typed query and reports a pick; a pick lands in its host\'s draft (edges-tab.component.ts holds the edge form) and a typed query alone is no edit',
+  'src/app/pages/settings/webhooks-overview.component.ts': 'filters (endpoint, from, status) that narrow the webhook list; every edit happens in the editor, which holds its own draft',
+  'src/app/pages/settings/webhook-multi-picker.component.ts': 'a picker whose search box finds a space or network; the picked ids land in its host\'s draft, which webhook-editor.component.ts holds',
   'src/app/pages/settings/space-settings-tab.component.ts': 'edits the SpaceSettingsState form, whose draft spaces.component.ts holds (and brain.component.ts holds when the pop-up is hosted there)',
   'src/app/pages/settings/space-duplicates-tab.component.ts': 'edits the SpaceSettingsState duplicate-rule draft, which spaces.component.ts holds (and brain.component.ts when the pop-up is hosted there)',
   'src/app/pages/settings/schema-type-editor.component.ts': 'edits a type draft in SpaceSettingsState, which spaces.component.ts holds (and brain.component.ts when hosted there)',
