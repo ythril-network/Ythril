@@ -169,6 +169,11 @@ describe('sync cycles and file conflicts raise their webhooks', { skip }, () => 
     await engine.runSyncForNetwork('net-empty');
     await fileAgreement.recordFileConflict('notes', 'docs/b.md', 'docs/b.conflict-m1.md', { instanceId: M1, label: 'ma1' });
     assert.ok(dispatcher.networkEmitsDropped() >= before + 2, 'the dropped emits were not counted');
+    // The count is on /metrics too, as the retries dropped are: a count only a test reads is one nobody alerts on.
+    const { register } = await import('../../server/dist/metrics/registry.js');
+    const scraped = await register.getSingleMetricAsString('ythril_webhook_network_emits_dropped_total');
+    const value = Number(/^ythril_webhook_network_emits_dropped_total (\d+)$/m.exec(scraped)?.[1]);
+    assert.equal(value, dispatcher.networkEmitsDropped(), `/metrics says ${value} dropped network emits, the dispatcher ${dispatcher.networkEmitsDropped()}: ${scraped}`);
     dispatcher.setNetworkEmitFaultForTest(null);
     await rig.settle('notes');
     assert.equal(rig.of('sync.cycle.completed').length + rig.of('sync.file_conflict.created').length, 0, 'an emit that threw still delivered');
