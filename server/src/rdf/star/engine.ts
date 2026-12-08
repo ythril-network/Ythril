@@ -212,8 +212,14 @@ export interface StarReady { plan: StarPlan; snapshot: StarView; member: RdfMemb
 /** Why the existing engine answers. */
 export type StarFallback = 'refused' | 'index' | 'none' | 'behind';
 
+/**
+ * What the existing engine gets on a fallback: why, and the verdict the door read for the member when it read one (S13h1), so the engine
+ * reads the same verdict at the same W and never reads or waits for it a second time (`quad-source.ts` `verdicts`).
+ */
+export interface StarFallbackOf { fallback: StarFallback; verdict?: { space: string; verdict: IndexVerdict } }
+
 /** A fallback with the reason it is counted under (`ythril_sparql_star_fallbacks_total`, S13h0): finer than {@link StarFallback}. */
-interface CountedFallback { fallback: StarFallback; reason: string }
+interface CountedFallback { fallback: StarFallback; reason: string; verdict?: { space: string; verdict: IndexVerdict } }
 
 /** Run `fn`, as the request's `phase` when `timed`. */
 const timed = <T>(on: boolean, phase: 'plan' | 'verdict', fn: () => T): T => (on ? timePhase(phase, fn) : fn());
@@ -226,7 +232,7 @@ const timed = <T>(on: boolean, phase: 'plan' | 'verdict', fn: () => T): T => (on
  * the one function that decides, so no return of it goes uncounted; a failure that is not a refusal counts as `error` (the caller then
  * answers from the existing engine).
  */
-export async function readyStar(q: StarQuery, timedAs: boolean): Promise<StarReady | { fallback: StarFallback }> {
+export async function readyStar(q: StarQuery, timedAs: boolean): Promise<StarReady | StarFallbackOf> {
   let ready: StarReady | CountedFallback;
   try {
     ready = await starReadiness(q, timedAs);
@@ -236,10 +242,10 @@ export async function readyStar(q: StarQuery, timedAs: boolean): Promise<StarRea
   }
   if (!('fallback' in ready)) return ready;
   starFallbacksTotal.inc({ reason: ready.reason });
-  return { fallback: ready.fallback };
+  return { fallback: ready.fallback, ...(ready.verdict ? { verdict: ready.verdict } : {}) };
 }
 
-/** {@link readyStar}'s decision, each fallback with its counted reason. */
+/** {@link readyStar}'s decision, each fallback with its counted reason; from the verdict on, with the verdict it read. */
 async function starReadiness(q: StarQuery, timedAs: boolean): Promise<StarReady | CountedFallback> {
   // No member (a view whose members are all left out) is nothing to read from memory; more than one the router refuses.
   if (q.members.length !== 1) return { fallback: 'refused', reason: 'refused' };
@@ -247,15 +253,17 @@ async function starReadiness(q: StarQuery, timedAs: boolean): Promise<StarReady 
   if ('refused' in decided) return { fallback: 'refused', reason: 'refused' };
   const member = q.members[0]!;
   const verdict = await timed(timedAs, 'verdict', () => starVerdict(member.space, member.meta, q.deadline, q.judged));
+  // S13h1: every fallback from here on hands the engine this verdict, so the query reads it once.
+  const handed = { verdict: { space: member.space, verdict } };
   if (verdict.read !== 'index') {
     if (GONE.has(verdict.why)) snapshots.drop(member.space);
-    return { fallback: 'index', reason: `index:${verdict.why}` };
+    return { fallback: 'index', reason: `index:${verdict.why}`, ...handed };
   }
   const snapshot = snapshots.get(member.space);
   const stamp = { buildId: verdict.buildId, writes: verdict.writes };
   if (snapshot === undefined || snapshot.buildId !== verdict.buildId) {
     bringCurrent(member.space, verdict);
-    return snapshot === undefined ? { fallback: 'none', reason: 'none' } : { fallback: 'behind', reason: 'behind' };
+    return snapshot === undefined ? { fallback: 'none', reason: 'none', ...handed } : { fallback: 'behind', reason: 'behind', ...handed };
   }
   // S13c: a snapshot whose load the writes landed under is one state only with its overlay, at its counter too.
   if (snapshot.seq === verdict.writes && snapshot.from === snapshot.seq) return { plan: decided.plan, snapshot, member, stamp, overlay: false };
@@ -267,12 +275,12 @@ async function starReadiness(q: StarQuery, timedAs: boolean): Promise<StarReady 
   if (typeof view === 'object') return { plan: decided.plan, snapshot: view, member, stamp, overlay: true };
   // S13d: a snapshot newer than the verdict (a fold swapped in between the verdict and here, or a load the writes landed under): this read
   // falls back, and nothing is started: the snapshot is current.
-  if (view === 'older') return { fallback: 'behind', reason: 'older' };
+  if (view === 'older') return { fallback: 'behind', reason: 'older', ...handed };
   // The commit landed and its event has not: this read falls back and starts nothing, unless the event is overdue (a write no event names).
-  if (view === 'ahead' && overlay.aheadFor(now) <= STAR_OVERLAY_AHEAD_MS) return { fallback: 'behind', reason: 'ahead' };
+  if (view === 'ahead' && overlay.aheadFor(now) <= STAR_OVERLAY_AHEAD_MS) return { fallback: 'behind', reason: 'ahead', ...handed };
   if (view === 'ahead') overlay.close('silent');
   bringCurrent(member.space, verdict);
-  return { fallback: 'behind', reason: 'behind' };
+  return { fallback: 'behind', reason: 'behind', ...handed };
 }
 
 /** The first wait before a load that failed at one index state and limits is started again; it doubles per failure. */

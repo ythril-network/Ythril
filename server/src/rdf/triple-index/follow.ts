@@ -53,6 +53,7 @@ import {
 } from './store.js';
 import { clearableJournalRows, journalAsksForRebuild, journalRecordWrites } from './journal.js';
 import { catchUpTripleIndexWith } from './read.js';
+import { followInFlightWrites } from './in-flight.js';
 
 /** The most records one batch applies, in one transaction. */
 export const BATCH_RECORDS = 500;
@@ -104,6 +105,8 @@ const FOLLOW_AFTER_SETTLE: SettledHook<number> = { after: (spaceId, settledCap) 
  */
 export function followRecordWrites(): void {
   onSettled(recordPositions, FOLLOW_AFTER_SETTLE);
+  // Q-961 S13h1: the writes in flight are kept where a follower runs; a process without one passes no row above `appliedPos`.
+  followInFlightWrites();
   journalRecordWrites(wakeFollower);
   catchUpTripleIndexWith(followTripleIndexNow);
 }

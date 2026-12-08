@@ -65,7 +65,7 @@ import {
   SPARQL_RETRY_AFTER_SECONDS, SPARQL_STORE_UNAVAILABLE, SPARQL_UNAVAILABLE, SparqlRefusal, sparqlRefusalOf, indexReadCapRefusal,
   timeoutRefusal, tooMuchReadRefusal,
 } from './sparql-refusal.js';
-import { IndexRead, indexVerdict, indexBuildOf, type IndexStamp } from './triple-index/read.js';
+import { IndexRead, indexVerdict, indexBuildOf, type IndexStamp, type IndexVerdict } from './triple-index/read.js';
 import { rdfIndexReadsTotal } from '../metrics/rdf-index-metrics.js';
 import type { RdfCaller, FingerprintOf } from './rdf-space-state.js';
 
@@ -108,6 +108,11 @@ export interface QuadSourceOptions {
    * swapped while it ran ({@link QuadSource.indexesSwapped}, design-r2 R5).
    */
   recordsFor?: readonly string[];
+  /**
+   * The verdict the star door already read for a member in this query (`star/engine.ts`, Q-961 S13h1): the same verdict at the same W, used
+   * instead of reading (and waiting for) it a second time. A member in `recordsFor` is read from its records whatever it says.
+   */
+  verdicts?: ReadonlyMap<string, IndexVerdict>;
   /** Ends every read when the caller goes away. */
   signal?: AbortSignal;
 }
@@ -457,8 +462,9 @@ export function createQuadSource(scope: QuadScope, opts: QuadSourceOptions): Qua
   const pathOf = (member: RdfMember): Promise<'index' | 'records'> => {
     let p = verdicts.get(member.space);
     if (p === undefined) {
+      const handed = opts.verdicts?.get(member.space);
       const verdict = mayReadIndex && !toRecords.has(member.space)
-        ? timePhase('verdict', () => indexVerdict(member.space, member.meta, opts.deadline)).then((v) => {
+        ? (handed !== undefined ? Promise.resolve(handed) : timePhase('verdict', () => indexVerdict(member.space, member.meta, opts.deadline))).then((v) => {
           if (v.read === 'index') pinned.set(member.space, { buildId: v.buildId, writes: v.writes });
           return v.read;
         })
