@@ -14,6 +14,10 @@
  * 2. **`--static` leaves out the client unit suite, the production build and the bundle budgets, and is never the push pass.**
  *    Its verdict says "not a push pass" (the words `~/.claude/hooks/preflight-mark.js` refuses to record on exit 0); the full
  *    run's verdict says "Preflight PASSED" and never "not a push pass".
+ * 3. **The database the stage started is removed on every way out** (Q-1094). The stage starts one with `own-up` when the runner gave none; the
+ *    statement after the one that starts it is the `try` whose `finally` removes it (no statement that can throw sits between a take and its
+ *    guard), and the stage registers a SIGINT and a SIGTERM handler inside that `try` that removes it too, taken off again in the `finally`
+ *    (`databaseGuardProblems`, over the real file and over a literal sample mutated one way at a time).
  *
  * ## The failure this prevents
  *
@@ -1239,5 +1243,135 @@ describe('the preflight rules, over literal samples', () => {
 
   it('is red when the step scan finds nothing (the floor), not green about an empty file', () => {
     assert.ok(analyse("const STATIC = process.argv.includes('--static');\n").some(x => x.region === 'steps'));
+  });
+});
+
+// ─────────────────────────── the database the stage started is removed on every way out (Q-1094) ───────────────────────────
+
+/**
+ * Every way the database stage of `src` can leave the database it started behind, as plain sentences; empty means none. The take is the call that runs
+ * `own-up`; its guard is the statement of the stage body right after the one holding it, which must be a `try` with a `finally` that removes the database
+ * (a call that reaches `own-down`) and takes off the SIGINT and SIGTERM handlers the `try` registered, each of which removes the database too.
+ */
+function databaseGuardProblems(src) {
+  const sf = parsed(src, 'db-guard');
+  let stage = null;
+  visit(sf, (n) => { if (isStageCall(n) && stageNameOf(n) === DB_STAGE) stage = n; });
+  if (!stage) return [`no stage ${JSON.stringify(DB_STAGE)} is registered`];
+  const fn = stage.arguments[1];
+  if (!ts.isBlock(fn.body)) return ['the database stage body is not a block'];
+  const body = fn.body;
+  const declared = new Map();
+  for (const st of body.statements) {
+    if (ts.isVariableStatement(st)) {
+      for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && d.initializer && ts.isFunctionLike(d.initializer)) declared.set(d.name.text, d.initializer);
+    }
+    if (ts.isFunctionDeclaration(st) && st.name) declared.set(st.name.text, st);
+  }
+  /** Does running `node` reach `own-down`, directly or through a function the stage body declares? */
+  const removes = (node, seen = new Set()) => stringsIn(node).includes('own-down')
+    || callsIn(node).some((name) => {
+      const d = declared.get(name);
+      if (!d || seen.has(name)) return false;
+      seen.add(name);
+      return removes(d, seen);
+    });
+  const takes = [];
+  visit(body, (n) => { if (isRunner(n) && n.arguments.some(a => stringsIn(a).includes('own-up'))) takes.push(n); });
+  if (takes.length === 0) return ['the database stage never starts a database with own-up: the rule has nothing to read, so the scan is broken or the start moved'];
+  const out = [];
+  for (const take of takes) {
+    let holder = take;
+    while (holder.parent !== body) holder = holder.parent;
+    const at = `line ${lineOf(sf, holder)}`;
+    const guard = body.statements[body.statements.indexOf(holder) + 1];
+    if (!guard || !ts.isTryStatement(guard) || !guard.finallyBlock) {
+      out.push(`the statement after the one that starts the database (${at}) is not a try with a finally: a statement between a take and its guard that throws leaves the database up`);
+      continue;
+    }
+    if (!removes(guard.finallyBlock)) out.push(`the finally of the guard after the start (${at}) does not remove the database`);
+    for (const signal of ['SIGINT', 'SIGTERM']) {
+      let handler = null;
+      visit(guard.tryBlock, (n) => {
+        if (ts.isCallExpression(n) && ['once', 'on'].includes(calleeName(n)) && n.arguments[0] && isString(n.arguments[0]) && n.arguments[0].text === signal) handler = n.arguments[1];
+      });
+      if (!handler) { out.push(`no ${signal} handler is registered inside the guarded block (${at}): an interrupted run leaves the database up`); continue; }
+      const handlerFn = ts.isIdentifier(handler) ? declared.get(handler.text) : handler;
+      if (!handlerFn || !removes(handlerFn)) out.push(`the ${signal} handler (${at}) does not remove the database`);
+      let off = false;
+      visit(guard.finallyBlock, (n) => {
+        if (ts.isCallExpression(n) && ['removeListener', 'off'].includes(calleeName(n)) && n.arguments[0] && isString(n.arguments[0]) && n.arguments[0].text === signal) off = true;
+      });
+      if (!off) out.push(`the ${signal} handler is not taken off in the finally (${at}): a later stage's interrupt would try to remove a database that is gone`);
+    }
+  }
+  return out;
+}
+
+/** The right shape, small: the take, then straight away the guard that registers the handlers and removes in its finally. */
+const DB_GUARD_SAMPLE = `
+import { execFileSync } from 'node:child_process';
+const stage = (name, body) => {};
+stage('${DB_STAGE}', async () => {
+  let up = null;
+  const removeStarted = () => {
+    if (up === null) return;
+    const name = up.split(' ')[0];
+    up = null;
+    try { execFileSync('node', ['testing/_init/db-shard-stack.mjs', 'own-down', name]); } catch { console.log('could not remove'); }
+  };
+  const onSignal = () => { removeStarted(); process.exit(1); };
+  let database;
+  if (process.env.HOST) { database = {}; } else {
+    try { up = execFileSync('node', ['testing/_init/db-shard-stack.mjs', 'own-up', 'preflight']).trim(); } catch (err) { return; }
+  }
+  try {
+    process.once('SIGINT', onSignal);
+    process.once('SIGTERM', onSignal);
+    const units = onlyReached(runs, {});
+    await runTestUnits(units);
+  } finally {
+    removeStarted();
+    process.removeListener('SIGINT', onSignal);
+    process.removeListener('SIGTERM', onSignal);
+  }
+});
+`;
+
+describe('the database stage removes the database it started, on every way out', () => {
+  const mutate = (from, to) => { const m = DB_GUARD_SAMPLE.replace(from, to); assert.notEqual(m, DB_GUARD_SAMPLE, `the sample no longer holds ${JSON.stringify(from)}`); return m; };
+
+  it('the real preflight holds the rule', () => {
+    const v = databaseGuardProblems(REAL);
+    assert.deepEqual(v, [], v.join('\n'));
+  });
+
+  it('the sample holds the rule', () => {
+    assert.deepEqual(databaseGuardProblems(DB_GUARD_SAMPLE), []);
+  });
+
+  it('is red when a statement that can throw sits between the start and the guard (the units built before the try)', () => {
+    const v = databaseGuardProblems(mutate("  try {\n    process.once('SIGINT'", "  const units0 = onlyReached(runs, {});\n  try {\n    process.once('SIGINT'"));
+    assert.ok(v.some(x => /not a try with a finally/.test(x)), v.join('\n'));
+  });
+
+  it('is red when the guard has no finally, or its finally does not remove the database', () => {
+    assert.ok(databaseGuardProblems(mutate('} finally {', '} catch (e) {')).some(x => /not a try with a finally/.test(x)));
+    assert.ok(databaseGuardProblems(mutate('    removeStarted();\n    process.removeListener', '    process.removeListener')).some(x => /does not remove the database/.test(x)));
+  });
+
+  it('is red when an interrupt is not answered: no SIGINT or SIGTERM handler, or one that does not remove the database', () => {
+    assert.ok(databaseGuardProblems(mutate("    process.once('SIGINT', onSignal);\n", '')).some(x => /no SIGINT handler/.test(x)));
+    assert.ok(databaseGuardProblems(mutate("    process.once('SIGTERM', onSignal);\n", '')).some(x => /no SIGTERM handler/.test(x)));
+    assert.ok(databaseGuardProblems(mutate('const onSignal = () => { removeStarted(); process.exit(1); };', 'const onSignal = () => { process.exit(1); };')).some(x => /handler .* does not remove/.test(x)));
+  });
+
+  it('is red when the handlers stay on the process after the database is removed', () => {
+    assert.ok(databaseGuardProblems(mutate("    process.removeListener('SIGINT', onSignal);\n", '')).some(x => /SIGINT handler is not taken off/.test(x)));
+    assert.ok(databaseGuardProblems(mutate("    process.removeListener('SIGTERM', onSignal);\n", '')).some(x => /SIGTERM handler is not taken off/.test(x)));
+  });
+
+  it('is red when the stage starts no database (the scan would otherwise read nothing and pass)', () => {
+    assert.ok(databaseGuardProblems(mutate("'own-up'", "'own-sideways'")).some(x => /never starts a database/.test(x)));
   });
 });
