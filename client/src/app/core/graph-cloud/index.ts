@@ -23,4 +23,5 @@ export * from './pick';
 export * from './renderer';
 export * from './shaders';
 export * from './neighbourhood';
+export * from './selection';
 export type { LayoutMessage, LayoutRequest } from './layout.worker';
