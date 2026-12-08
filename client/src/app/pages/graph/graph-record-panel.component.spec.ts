@@ -12,7 +12,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { readFileSync } from 'node:fs';
-import { BETA, HUB, answer, el, entity, mount, reads, text } from './graph-record-panel.fixture';
+import { BETA, HUB, answer, el, entity, mount, reads, text, type Page } from './graph-record-panel.fixture';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -134,19 +134,67 @@ describe('access (B4)', () => {
     for (const b of buttons) expect((b.textContent ?? '').trim().startsWith('graph.'), `${lang}: ${b.textContent}`).toBe(false);
   });
 
-  it('the tabs are buttons in a tablist, reachable from the keyboard, each naming the panel it controls; Relations is not shown until it is built', () => {
+  it('Data and Relations are buttons in a tablist, each naming the panel it controls; the active one alone is in the tab order and shown', () => {
     const p = mount();
     const list = el(p).querySelector('[role="tablist"]') as HTMLElement;
     expect(list.getAttribute('aria-label')).toBe('graph.record.tabs');
     const tabs = Array.from(list.querySelectorAll<HTMLElement>('[role="tab"]'));
-    expect(tabs.map((t) => t.textContent?.trim())).toEqual(['graph.record.tab.data']);
-    for (const t of tabs) {
+    expect(tabs.map((t) => t.textContent?.trim())).toEqual(['graph.record.tab.data', 'graph.record.tab.relations']);
+    expect(tabs.map((t) => t.getAttribute('aria-selected'))).toEqual(['true', 'false']);
+    expect(tabs.map((t) => t.getAttribute('tabindex'))).toEqual(['0', '-1']);
+    const panels = tabs.map((t) => el(p).querySelector(`#${t.getAttribute('aria-controls')}`) as HTMLElement);
+    tabs.forEach((t, k) => {
       expect(t.tagName).toBe('BUTTON');
-      expect(t.getAttribute('tabindex')).not.toBe('-1');
-      expect(t.getAttribute('aria-selected')).toBe('true');
-      const panel = el(p).querySelector(`#${t.getAttribute('aria-controls')}`) as HTMLElement;
-      expect(panel.getAttribute('role')).toBe('tabpanel');
-      expect(panel.getAttribute('aria-labelledby')).toBe(t.id);
-    }
+      expect(panels[k]!.getAttribute('role')).toBe('tabpanel');
+      expect(panels[k]!.getAttribute('aria-labelledby')).toBe(t.id);
+    });
+    expect(panels.map((x) => x.hidden)).toEqual([false, true]);
+    expect(el(p).querySelector('app-graph-record-relations')).toBeNull();
+  });
+});
+
+describe('the Relations tab (C1)', () => {
+  const tabs = (p: Page): HTMLButtonElement[] => Array.from(el(p).querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  const key = (t: HTMLElement, k: string): void => { t.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); };
+  const shownPanels = (p: Page): HTMLElement[] => Array.from(el(p).querySelectorAll<HTMLElement>('[role="tabpanel"]')).filter((x) => !x.hidden);
+
+  it('Right and Left switch between Data and Relations, moving the focus, the selection and the tab order; one tab panel shows at a time', () => {
+    const p = mount();
+    document.body.appendChild(p.f.nativeElement as HTMLElement);
+    const [data, relations] = tabs(p);
+    data!.focus();
+    key(data!, 'ArrowRight');
+    p.f.detectChanges();
+    expect(document.activeElement).toBe(relations);
+    expect(tabs(p).map((t) => t.getAttribute('aria-selected'))).toEqual(['false', 'true']);
+    expect(tabs(p).map((t) => t.getAttribute('tabindex'))).toEqual(['-1', '0']);
+    expect(shownPanels(p).map((x) => x.id)).toEqual([relations!.getAttribute('aria-controls')]);
+    expect(shownPanels(p)[0]!.querySelector('app-graph-record-relations')).not.toBeNull();
+    expect(shownPanels(p)[0]!.querySelector('app-graph-record-data, .rec-state')).toBeNull();
+    key(relations!, 'ArrowRight');
+    p.f.detectChanges();
+    expect(document.activeElement).toBe(data);
+    expect(tabs(p).map((t) => t.getAttribute('aria-selected'))).toEqual(['true', 'false']);
+    key(data!, 'ArrowLeft');
+    p.f.detectChanges();
+    expect(document.activeElement).toBe(relations);
+    key(relations!, 'ArrowLeft');
+    p.f.detectChanges();
+    expect(document.activeElement).toBe(data);
+    expect(shownPanels(p).map((x) => x.id)).toEqual([data!.getAttribute('aria-controls')]);
+    expect(el(p).querySelector('app-graph-record-relations')).toBeNull();
+    (p.f.nativeElement as HTMLElement).remove();
+  });
+
+  it('a click on Relations shows the picked record\'s relations, and an entry there asks the cloud to pick its record', () => {
+    const p = mount();
+    const picked = vi.fn();
+    p.c.pick.subscribe(picked);
+    tabs(p)[1]!.click();
+    p.f.detectChanges();
+    const alpha = Array.from(el(p).querySelectorAll<HTMLButtonElement>('button.rel-btn')).find((b) => b.textContent?.includes('Alpha'));
+    expect(alpha).toBeDefined();
+    alpha!.click();
+    expect(picked).toHaveBeenCalledExactlyOnceWith(1);
   });
 });

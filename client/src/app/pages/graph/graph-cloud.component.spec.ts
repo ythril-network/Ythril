@@ -501,6 +501,25 @@ describe('a pick opens the record panel (B4)', () => {
     click(page, corner[0], corner[1]);
     expect(panel(page)).toBeNull();
   });
+
+  it('an entry of the Relations tab picks its record the way a click on its dot does: the panel and the neighbourhood are that record\'s (C1)', async () => {
+    const page = await loaded();
+    const [x, y] = screenOf(0);
+    click(page, x, y);
+    (panel(page)?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1] as HTMLButtonElement).click();
+    page.fixture.detectChanges();
+    const alpha = Array.from(panel(page)?.querySelectorAll<HTMLButtonElement>('button.rel-btn') ?? []).find((b) => b.textContent?.includes('Alpha'));
+    expect(alpha).toBeDefined();
+    alpha!.click();
+    page.fixture.detectChanges();
+    page.frames.run(1);
+    expect(panelText(page, '.rec-name')).toBe('Alpha');
+    expect(reads(page).map((r) => r.request.body)).toContainEqual(expect.objectContaining({ collection: 'entities', filter: { _id: { $in: ['a'] } } }));
+    const alpha2 = dotAlpha(page);
+    for (const i of [0, 1, 3]) expect(alpha2[i], IDS[i]).toBe(1);
+    for (const i of [2, 4, 5]) expect(alpha2[i], IDS[i]).toBeCloseTo(FADED, 6);
+    expect(panel(page)?.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim()).toBe('graph.record.tab.relations');
+  });
 });
 
 /** A gate a case opens when it wants a slow part to go on. */
