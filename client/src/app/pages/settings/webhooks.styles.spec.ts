@@ -15,7 +15,7 @@ import { stripComments } from '../../testing/strip-comments';
 
 const dir = resolve(__dirname);
 const read = (name: string) => stripComments(readFileSync(resolve(dir, name), 'utf8'));
-const pageSources = readdirSync(dir).filter(f => /^webhooks?[.-].*\.ts$/.test(f) && !/\.(spec|harness)\.ts$/.test(f));
+const pageSources = readdirSync(dir).filter(f => /^webhooks?[.-].*\.ts$/.test(f) && !/\.spec\.ts$/.test(f));
 const APPLIES = (src: string, constant: string) => new RegExp(`styles:\\s*\\[[^\\]]*\\b${constant}\\b`).test(src);
 
 describe('the webhooks page styles', () => {

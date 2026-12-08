@@ -18,7 +18,7 @@ import { describe, it, expect } from 'vitest';
 import { DateFormatService } from '../../core/date-format.service';
 import {
   ALL_IDS, ALPHA, ATTENTION_IDS, BETA, LANGS, click, dict, editor, mount, order, rowOf, settle, slotOf, slots, ticked, type,
-} from './webhooks.page.harness';
+} from '../../testing/webhooks-page-harness';
 
 describe('the webhooks page rows (Q-149)', () => {
   it('a click on a row opens the editor with that subscription, and the row has no edit button and no native title', async () => {

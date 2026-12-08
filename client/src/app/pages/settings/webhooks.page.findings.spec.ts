@@ -15,7 +15,7 @@ import { describe, it, expect } from 'vitest';
 import { of, Subject, throwError } from 'rxjs';
 import {
   CATALOGUE, LANGS, STATS, byId, click, dict, editor, mount, order, rowOf, settle, slotOf, slots, type Lang,
-} from './webhooks.page.harness';
+} from '../../testing/webhooks-page-harness';
 
 const boom = () => throwError(() => new Error('boom'));
 const alphaOf = (p: Awaited<ReturnType<typeof mount>>) => rowOf(p, 'alpha.example.com')!;
