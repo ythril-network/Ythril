@@ -212,14 +212,11 @@ const spaceOfWrite = new WeakMap<MetaForWrite, string>();
  * (`util/background-work.ts`), so a wait for the space's snapshot keeps covers the import too.
  */
 function keepStampedSnapshotLater(spaceId: string, stamp: Stamp): void {
-  startInBackground('kg-snapshot', spaceId, async () => {
-    const store = await import('./schema-snapshot-store.js').catch((err: unknown) => {
-      log.error(`Schema snapshot writer could not be loaded, so the snapshot of fingerprint ${peerText(fpPrefix(stamp.fp))} of space '${peerText(spaceId)}' `
-        + `was not kept: ${peerText(err)}`);
-      return null;
-    });
-    store?.keepStampedSnapshot(spaceId, stamp);
-  });
+  // `.then(store => …)`, not `const store = await import(…)`: the call graph the door-parity probes walk reads an awaited import as the writer's
+  // namespace, and would then count the meta parse the snapshot keep reaches as the request body schema of every route that stamps a write.
+  startInBackground('kg-snapshot', spaceId, () => import('./schema-snapshot-store.js').then(store => store.keepStampedSnapshot(spaceId, stamp),
+    (err: unknown) => log.error(`Schema snapshot writer could not be loaded, so the snapshot of fingerprint ${peerText(fpPrefix(stamp.fp))} of space '${peerText(spaceId)}' `
+      + `was not kept: ${peerText(err)}`)));
 }
 
 /**
