@@ -17,7 +17,8 @@
  *
  * The three highest-impact groups: the **Brain tab strip** (6 buttons, primary navigation), the **schema-library page
  * tabs**, and the **graph toolbar** (`aria-pressed` on the direction/label toggles, `aria-current` on the space chips —
- * a single-select set is not a set of independent toggles).
+ * a single-select set is not a set of independent toggles). That toolbar left with the cytoscape page (F-48 bundle-440);
+ * the Graph tab's cloud carries `aria-pressed` on its depth buttons and Pull forward, asserted below.
  *
  * **25 remain, in 8 files, and they are enumerated below rather than described.** The allowlist is the point: it makes
  * the debt finite and visible, a NEW control cannot skip ARIA, and no listed file may get worse. It can only shrink.
@@ -132,21 +133,19 @@ describe('the groups fixed here stay fixed', () => {
     assert.equal(silent, 0, `${silent} Brain tab(s) still do not report aria-selected`);
   });
 
-  it('the graph toolbar distinguishes a toggle from a single-select set', () => {
+  it('the Graph tab\'s depth buttons and Pull forward report their pressed state', () => {
     /*
-     * `aria-pressed` on independent toggles; `aria-current` on the space chips, where exactly one is active.
-     * Using pressed for both would tell a screen reader that several spaces are simultaneously on.
-     *
-     * Read from the two files that RENDER them, which stopped being one file when the toolbar was extracted
-     * (G-7). Asserting both against the page would have gone quiet the moment the markup moved — and it would
-     * have looked like the gate still covering the toolbar, which is worse than it failing.
+     * The bar's depth buttons are a set of which one is pressed, and Pull forward is a toggle: each says so with
+     * `aria-pressed`, bound to the state it shows. Read from the file that renders them, the cloud page.
      */
-    const page = readFileSync(join('client', 'src', 'app', 'pages', 'graph', 'graph.component.ts'), 'utf8');
-    const toolbar = readFileSync(join('client', 'src', 'app', 'pages', 'graph', 'graph-toolbar.component.ts'), 'utf8');
-    assert.match(toolbar, /aria-pressed/, 'the direction/label toggles must report pressed state');
-    assert.match(page, /aria-current/, 'the space chips are a single-select set, so aria-current is the right one');
-    assert.doesNotMatch(page, /aria-pressed/,
-      'a toggle came back to the page — either move it to the toolbar or widen this gate deliberately');
+    const page = readFileSync(join('client', 'src', 'app', 'pages', 'graph', 'graph-cloud.component.ts'), 'utf8');
+    const buttons = [...page.matchAll(/<button\b[^>]*>/g)].map(m => m[0]);
+    const depth = buttons.filter(t => /setDepth\(/.test(t));
+    const pull = buttons.filter(t => /cloud-pull/.test(t));
+    assert.equal(depth.length, 1, 'the depth buttons are rendered by one @for — re-anchor this gate');
+    assert.match(depth[0], /\[attr\.aria-pressed\]="depth\(\) === d"/, 'a depth button must report whether it is the depth shown');
+    assert.equal(pull.length, 1, 'Pull forward is one button — re-anchor this gate');
+    assert.match(pull[0], /\[attr\.aria-pressed\]="pulled\(\)"/, 'Pull forward must report whether it is on');
   });
 
   it('the pattern this copied is still there to copy', () => {

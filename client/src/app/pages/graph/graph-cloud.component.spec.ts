@@ -31,7 +31,6 @@ import { GlRecord, fakeGl } from '../../core/graph-cloud/fake-webgl2.fixture';
 import { RecordingLayoutStore } from '../../core/graph-cloud/recording-layout-store.fixture';
 import { GRAPH_CLOUD_LAYOUT_RUNNER, GRAPH_CLOUD_LAYOUT_STORE, GraphCloudLayouts } from '../../core/graph-cloud-layouts.service';
 import { BrainComponent } from '../brain/brain.component';
-import { GraphComponent } from './graph.component';
 import { WAIT_EXPLAIN_MS } from './graph-load-watch';
 import { GraphCloudComponent } from './graph-cloud.component';
 import { By } from '@angular/platform-browser';
@@ -216,11 +215,9 @@ describe('the tab mounts as the Brain page mounts it (B2)', () => {
     const mirror = reflectComponentType(GraphCloudComponent);
     expect(mirror?.selector).toBe('app-graph-view');
     expect(mirror?.inputs.map((i) => i.propName).sort()).toEqual(['embeddedSpaceId', 'focusEntityId']);
-    expect(reflectComponentType(GraphComponent)?.selector, 'the retired view no longer claims the selector').not.toBe('app-graph-view');
     const deps = (BrainComponent as unknown as { ɵcmp: { dependencies: unknown } }).ɵcmp.dependencies;
     const list = (typeof deps === 'function' ? (deps as () => unknown[])() : deps) as unknown[];
     expect(list).toContain(GraphCloudComponent);
-    expect(list).not.toContain(GraphComponent);
   });
 });
 

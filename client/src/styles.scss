@@ -143,16 +143,10 @@
   --graph-type-9:  #56d364;
   --graph-type-10: #ff6eb4;
 
-  /* ── Graph canvas colours (read by Cytoscape via getComputedStyle) ── */
-  --graph-node-bg:     #0d1117;
-  --graph-node-text:   #c9d1d9;
+  /* ── Diagram edge colours (the data model's scene and panel) ── */
   --graph-edge:        #3d444d;
   --graph-edge-label:  #6e7681;
-  --graph-node-root:   #ceff80;
-  --graph-node-select: #a0ff80;
-  --graph-edge-select: #a0ff80;
   --graph-edge-hover:  #58a6ff;
-  --graph-fallback:    #8b949e;
 
   --radius-sm: 4px;
   --radius-md: 8px;
@@ -276,9 +270,9 @@ select {
  * input does, so folding them in would set five properties that do nothing and one that breaks them. What they do
  * need is the one property that list cannot give them.
  *
- * Without this every checkbox in the app rendered the platform default blue, while `--accent` is lime. The graph
- * toolbar had already fixed it locally (`graph.styles.ts`), for its own toggles only — so the product had two
- * answers to "what colour is a ticked box", and the wrong one was the default everywhere else.
+ * Without this every checkbox in the app rendered the platform default blue, while `--accent` is lime. The old graph
+ * toolbar had already fixed it locally, for its own toggles only — so the product had two answers to "what colour
+ * is a ticked box", and the wrong one was the default everywhere else.
  *
  * Found by SCREENSHOT, which is the whole point and is the third time on this file: the comment above the input
  * rule records the same lesson, and it says the drift sweep missed its case because the tool and the CSS shared one

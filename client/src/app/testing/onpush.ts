@@ -16,7 +16,7 @@ import type { Type } from '@angular/core';
  *
  * ## Why the check is worth having at all
  *
- * OnPush is not cosmetic in this app: the graph page's cytoscape handlers fire OUTSIDE Angular, and they are
+ * OnPush is not cosmetic in this app: the Graph tab's canvas handlers fire OUTSIDE Angular, and they are
  * safe only because every one of them writes a signal. A component that silently lost OnPush would keep
  * working and quietly undo the change-detection work those specs exist to pin.
  */

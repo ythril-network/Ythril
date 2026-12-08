@@ -7,7 +7,7 @@
  * `gaveUpMessage()` is the one sentence that error state says, so the two loads that can give up cannot word it
  * differently.
  *
- * Split out of `graph.component.ts` when it exceeded its size limit (`Q-162`). The in-flight flag, the timer, the
+ * Split out of the old graph page when it exceeded its size limit (`Q-162`). The in-flight flag, the timer, the
  * readiness lookup and the signals move together because they are one question: nothing else on the page reads
  * the timer, and a reason list refreshed without the clock that asked for it would describe a wait nobody is in.
  *

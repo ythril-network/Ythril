@@ -72,7 +72,7 @@ describe('every refusal key in the dictionaries has a caller that can show it', 
   });
 
   it('rule 2: the sources that must use loadFailureText do (the Brain tabs, the files listing, the graph)', () => {
-    for (const f of ['src/app/pages/brain/record-list-state.service.ts', 'src/app/pages/files/file-listing.store.ts', 'src/app/pages/graph/graph.component.ts']) {
+    for (const f of ['src/app/pages/brain/record-list-state.service.ts', 'src/app/pages/files/file-listing.store.ts', 'src/app/pages/graph/graph-cloud.component.ts']) {
       expect(/\bloadFailureText\(/.test(source(f)), `${f} does not call loadFailureText`).toBe(true);
     }
   });
