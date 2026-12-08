@@ -109,6 +109,20 @@ export function timingReporterFlags({
 }
 
 /**
+ * `args` as a child whose stdout is a pipe the runner holds reads them: the console reporter is tap, whatever the runner's own stdout is.
+ *
+ * `timingReporterFlags` names spec when the RUNNER's stdout is a terminal, which is right for a child that inherits it. A child the runner
+ * pipes (`runTestUnits`) never writes to that terminal, and the spec reporter writes no `failureType` line, so what the time-out retry reads
+ * (`timedOutOnly`) was missing on a console and the retry never fired (review of eac3cb6ac, item 7). The one caller that reads a pipe applies
+ * this, so no runner can name spec for a child it reads. The reporters stay paired by position: only the name changes.
+ *
+ * @param {readonly string[]} args the args of a `node --test` child, `timingReporterFlags(...).args` among them
+ */
+export function forPipedChild(args) {
+  return args.map((a) => (a === '--test-reporter=spec' ? '--test-reporter=tap' : a));
+}
+
+/**
  * Remove the files an earlier run of `suite` left in `dir` (`<suite>-*`, files only), so a run's results are
  * only its own. Never throws: a folder that is not there has nothing to clear.
  *
