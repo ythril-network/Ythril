@@ -20,6 +20,7 @@ import { GRAPH_PHONE_MAX_WIDTH } from './graph-cloud.styles';
 import { GraphRecordDataComponent } from './graph-record-data.component';
 import { GraphRecordRelationsComponent } from './graph-record-relations.component';
 import { gaveUpText } from './graph-load-watch';
+import { GraphRecordRowComponent } from './graph-record-row.component';
 
 /** What the cloud knows of a picked record, enough for the panel's header before the record is read. */
 export interface PanelRecord {
@@ -91,7 +92,7 @@ const TABS: readonly Tab[] = ['data', 'relations'];
   selector: 'app-graph-record-panel',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TranslocoPipe, PhIconComponent, ErrorStateComponent, EntryPopupComponent, GraphRecordDataComponent, GraphRecordRelationsComponent],
+  imports: [TranslocoPipe, PhIconComponent, ErrorStateComponent, EntryPopupComponent, GraphRecordDataComponent, GraphRecordRelationsComponent, GraphRecordRowComponent],
   host: { '[class.sheet-full]': 'sheetFull()' },
   styles: [`
     :host { display: flex; flex-direction: column; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface); }
@@ -114,6 +115,10 @@ const TABS: readonly Tab[] = ['data', 'relations'];
     .rec-tabs button { padding: 7px 10px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-secondary); font: inherit; font-size: 12.5px; cursor: pointer; }
     .rec-tabs button[aria-selected='true'] { border-bottom-color: var(--accent); color: var(--text-primary); }
     .rec-state { margin: 0; padding: 16px 14px; color: var(--text-muted); font-size: 13px; }
+    .rec-hood { margin: 0; padding: 10px 14px 14px; border-top: 1px solid var(--border); }
+    .rec-hood summary { min-height: 24px; cursor: pointer; font-size: 12.5px; color: var(--text-secondary); }
+    .rec-hood summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .rec-hood-list { list-style: none; margin: 6px 0 0; padding: 0; }
     .rec-grip { display: none; }
     @media (max-width: ${GRAPH_PHONE_MAX_WIDTH}px) {
       .rec-grip { display: flex; justify-content: center; align-items: center; position: sticky; top: 0; z-index: 2; width: 100%; height: 20px; padding: 0;
@@ -159,6 +164,18 @@ const TABS: readonly Tab[] = ['data', 'relations'];
           <app-graph-record-relations [cloud]="cloud()" [index]="index()" [space]="record().space" (pick)="onRelationPick($event)" />
         }
       </div>
+      @if (members(); as hood) {
+        @if (hood.length > 0) {
+          <details class="rec-hood">
+            <summary>{{ 'graph.record.neighbourhood' | transloco: { count: hood.length } }}</summary>
+            <ul class="rec-hood-list">
+              @for (i of hood; track i) {
+                <li><app-graph-record-row [cloud]="cloud()" [index]="i" [current]="i === index()" (press)="onRelationPick($event)" /></li>
+              }
+            </ul>
+          </details>
+        }
+      }
     </section>
     @if (editing(); as e) {
       <app-entry-popup [record]="e" recordType="entity" [spaceId]="record().space" [canEdit]="canEdit()"
@@ -182,6 +199,13 @@ export class GraphRecordPanelComponent implements AfterViewInit {
   /** The cloud the record was picked in, and its index there: the Relations tab lists the record's relations from it. */
   readonly cloud = input.required<GraphCloud>();
   readonly index = input.required<number>();
+  /**
+   * The records in view for this pick (`recordsInView`, the open record first): the Neighbourhood list, the same array the tab's screen-reader
+   * list names, so every record named there is a button here (R28, challenge F9). Null or empty: no Neighbourhood section.
+   */
+  readonly members = input<Int32Array | null>(null);
+  /** The panel opened from a side list: its heading takes the focus when it is made, so the focus is not lost with the row that held it (challenge F8). */
+  readonly takeFocus = input(false);
   /** A record the Relations tab asks to pick, by its index in the cloud. */
   readonly pick = output<number>();
   readonly closed = output<void>();
@@ -233,6 +257,7 @@ export class GraphRecordPanelComponent implements AfterViewInit {
   /** A pick brings the panel into view: on a phone the sheet's lower part may be under the fold when the page is scrolled up. */
   ngAfterViewInit(): void {
     this.host.nativeElement.scrollIntoView?.({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    if (this.takeFocus()) this.host.nativeElement.querySelector<HTMLElement>('.rec-name')?.focus();
   }
 
   /** Read `r` by id from the space that holds it; a pick that comes before the answer cancels it, and one that never comes is given up on. */
@@ -273,8 +298,9 @@ export class GraphRecordPanelComponent implements AfterViewInit {
   }
 
   /**
-   * A record picked from the Relations tab: the entry that held the focus names the record before it, and goes when the next record has no such
-   * group, which drops the focus to the page. So the focus moves to the record's heading, and the record now shown is announced.
+   * A record picked from the Relations tab or the Neighbourhood list: the entry that held the focus names the record before it, and goes when
+   * the next record has no such entry, which drops the focus to the page. So the focus moves to the record's heading, and the record now shown
+   * is announced.
    */
   protected onRelationPick(v: number): void {
     this.pickedAnnouncement.set(this.transloco.translate('graph.record.rel.picked', { name: this.cloud().names[v] ?? '' }));
