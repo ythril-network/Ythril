@@ -1,0 +1,79 @@
+/**
+ * The second statement of an edge the same import window inserts is no write of its own, and what it states is kept (bundle-277 final review, H1;
+ * `rdf/import-unchanged.ts`).
+ *
+ * ## The rule
+ *
+ * - `insertRestatedBy` finds the insert of the same edge id in a window for a converge of an edge, and answers -1 for anything else (an insert, a
+ *   converge of another kind or id, a window with no insert of the id).
+ * - `foldRestatement` lays the fields the converge STATES over the insert and nothing else: equal fields leave the insert as it is (the same
+ *   object); a differing stated field is taken into `doc` and `result`; a field the converge does not state is never taken, whatever the planner
+ *   left in its result, so a plain statement after a statement with details cannot clear the details.
+ *
+ * ## Seen red
+ *
+ * Expected on b9c14016e: neither function is exported (the module answered the question with the id alone, and a converge with other details counted
+ * unchanged).
+ *
+ * Run: node --test testing/standalone/a-converge-onto-an-inserted-edge-folds-the-fields-it-states.test.js (after the server build)
+ */
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+
+const unchanged = await import('../../server/dist/rdf/import-unchanged.js').catch(() => ({}));
+const fn = (name) => { assert.equal(typeof unchanged[name], 'function', `${name} is not exported by server/src/rdf/import-unchanged.ts`); return unchanged[name]; };
+
+const edge = (op, id, result, doc) => ({ kind: 'edge', op, id, result, ...(doc === undefined ? {} : { doc }) });
+const PLAIN = { weight: 1, description: undefined, tags: [], properties: {} };
+
+describe('insertRestatedBy', () => {
+  it('a converge of an edge finds the insert of its id, wherever it stands in the window', () => {
+    const converge = edge('converge', 'e1', PLAIN);
+    assert.equal(fn('insertRestatedBy')(converge, [edge('insert', 'e0', PLAIN), edge('insert', 'e1', PLAIN), converge]), 1);
+    assert.equal(fn('insertRestatedBy')(converge, [null, edge('insert', 'e1', PLAIN)]), 1);
+  });
+  it('an insert, a converge of another kind and a converge with no insert of its id answer -1', () => {
+    const insert = edge('insert', 'e1', PLAIN);
+    assert.equal(fn('insertRestatedBy')(insert, [insert]), -1);
+    assert.equal(fn('insertRestatedBy')({ ...edge('converge', 'e1', PLAIN), kind: 'fact' }, [insert]), -1);
+    assert.equal(fn('insertRestatedBy')(edge('converge', 'e2', PLAIN), [insert]), -1);
+    assert.equal(fn('insertRestatedBy')(edge('converge', 'e1', PLAIN), [edge('converge', 'e1', PLAIN), null]), -1);
+    assert.equal(fn('insertRestatedBy')(edge('converge', 'e1', PLAIN), [{ ...insert, kind: 'fact' }]), -1);
+  });
+});
+
+describe('foldRestatement', () => {
+  const STATED = ['weight', 'description', 'tags', 'properties'];
+  it('a converge that states what the insert says leaves the insert as it is', () => {
+    const insert = edge('insert', 'e1', { weight: 1, description: 'd', tags: ['t'], properties: { a: 1 } }, { weight: 1, description: 'd', tags: ['t'], properties: { a: 1 } });
+    const converge = edge('converge', 'e1', { weight: 1, description: 'd', tags: ['t'], properties: { a: 1 } });
+    assert.equal(fn('foldRestatement')(insert, converge, STATED), insert);
+  });
+
+  it('a stated field that differs is taken into the insert, its document and its result alike, and the insert given is not changed', () => {
+    const insert = edge('insert', 'e1', { weight: 1, description: undefined, tags: [], properties: {} }, { weight: 1, tags: [], properties: {} });
+    const converge = edge('converge', 'e1', { weight: 1, description: 'met in Paris', tags: ['paris'], properties: { since: 2001 } });
+    const folded = fn('foldRestatement')(insert, converge, ['description', 'tags', 'properties']);
+    assert.deepEqual(folded.result, { weight: 1, description: 'met in Paris', tags: ['paris'], properties: { since: 2001 } });
+    assert.deepEqual(folded.doc, { weight: 1, description: 'met in Paris', tags: ['paris'], properties: { since: 2001 } });
+    assert.equal(insert.result.description, undefined, 'the insert given was edited');
+    assert.equal(folded.op, 'insert');
+  });
+
+  it('a field the converge does not state is never taken, whatever its result holds', () => {
+    const insert = edge('insert', 'e1', { weight: 5, description: 'kept', tags: ['t'], properties: {} }, { weight: 5, description: 'kept', tags: ['t'], properties: {} });
+    // A plain statement after a statement with details: the planner left the defaults in its result; it states none of the fields.
+    const converge = edge('converge', 'e1', { weight: 1, description: undefined, tags: [], properties: {} });
+    assert.equal(fn('foldRestatement')(insert, converge, []), insert);
+    // It states its tag only: the weight and description of its result are not taken.
+    const some = fn('foldRestatement')(insert, edge('converge', 'e1', { weight: 1, description: undefined, tags: ['t', 'u'], properties: {} }), ['tags']);
+    assert.deepEqual(some.result, { weight: 5, description: 'kept', tags: ['t', 'u'], properties: {} });
+  });
+
+  it('an insert with no document gets the fields in its result only', () => {
+    const insert = edge('insert', 'e1', { weight: 1, tags: [], properties: {} });
+    const folded = fn('foldRestatement')(insert, edge('converge', 'e1', { weight: 2, tags: [], properties: {} }), ['weight']);
+    assert.equal(folded.result.weight, 2);
+    assert.equal('doc' in folded, false);
+  });
+});
