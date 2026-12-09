@@ -199,6 +199,11 @@ function statementFinds(label: string, s: PatternSlot, o: PatternSlot, n: Names)
  * The finds of the edges of an {@link ANY_LABEL} predicate's labels, one find with the ends a bound subject or object gives (the labels `$in`): no
  * link and no other row of a bound record states one of them. Null when an alternative's address is not the address of the label it names, so the
  * pattern is read as one with its predicate free.
+ *
+ * Two branches look unreachable from the one caller and stay: the slot is made by the exported {@link anyLabelOf} from any map of spellings, so an
+ * {@link ANY_LABEL} predicate with one alternative (a space whose only spelled label has one address; its find takes the label itself, not an `$in` of
+ * one) and one with none (a pattern with no label to read, answered by no find rather than by a find with an empty `$in`) are both values a caller
+ * can build.
  */
 function anyLabelFinds(p: PatternTerm, s: PatternSlot, o: PatternSlot, n: Names): CandidateFind[] | null {
   const labels = (p.of ?? []).map(a => a.label);

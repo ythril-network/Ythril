@@ -89,7 +89,7 @@ const USAGE = [
   '  --token-file  a file holding the bearer token (read on the source, knowledge and schema write on the target)',
   '  --source      the space to round-trip: RDF on, at least one record',
   '  --target      an empty space with RDF on, strict for the useful answer',
-  `  --timeout-ms  how long the import may take in all, and how long the traversal comparison may take (each once; default ${IMPORT_TIMEOUT_MS})`,
+  `  --timeout-ms  how long the import may take in all (the wait for a busy door and for the end share one bound), and how long the traversal comparison may take (a bound of its own); the reads of the schema, the export and the snapshots are bounded one by one, not by this (default ${IMPORT_TIMEOUT_MS})`,
   'exit: 0 equal, 1 differs (each difference printed), 2 command line wrong, 3 the run could not finish',
 ].join('\n');
 
