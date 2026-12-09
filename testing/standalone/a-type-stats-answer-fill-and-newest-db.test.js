@@ -48,6 +48,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openPushDoor, build } from './_push-door.mjs';
+import { elapse } from '../_shared/sleep.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -141,7 +142,6 @@ let door, entityTypeStatsAnswer, typeStatsRefusal, subscribeLogLines, Collection
 const fieldMap = (member) => Object.fromEntries(member.fields.map(f => [f.name, { declared: f.declared, filled: f.filled }]));
 const at = (end) => (end?.at == null ? null : new Date(end.at).toISOString());
 const show = (v) => JSON.stringify(v).slice(0, 600);
-const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
 async function only(spaceId, typeName = TYPE, opts, rights = ADMIN) {
   const answer = await entityTypeStatsAnswer(spaceId, [spaceId], typeName, rights, opts);
@@ -358,7 +358,7 @@ describe('the type statistics answer: exact fill, newest and last changed by ide
 
   it('the key pass and the fill pass share one deadline: the fill pass gets what the key pass left of maxTimeMS', async () => {
     const maxTimeMS = 3000;
-    const spy = spyAggregate(TIMING, { before: (pipeline) => (isFillPass(pipeline) ? undefined : sleep(80)) });
+    const spy = spyAggregate(TIMING, { before: (pipeline) => (isFillPass(pipeline) ? undefined : elapse(80, 'simulated latency: the key pass takes 80 ms of the deadline, which the fill pass must not be given again')) });
     try { await only(TIMING, TYPE, { maxTimeMS, fillWork: 999 }); } finally { spy.restore(); }
     const fill = spy.calls.find(c => isFillPass(c.pipeline));
     const keys = spy.calls.find(c => !isFillPass(c.pipeline));
