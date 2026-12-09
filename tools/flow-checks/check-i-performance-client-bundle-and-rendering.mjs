@@ -15,8 +15,9 @@
  *     pages. A finding is `route <path>` or `import <name>`.
  *   - DEBOUNCED. A search box is an `<input>` of `type="search"`, or one whose placeholder or label names a search. When it asks something
  *     (its change handler calls a method, rather than only setting a local signal), the component, or a module it imports from the client tree, must
- *     hold a debounce (`debounceTime(`, `debounce(`, `setTimeout(`, or the `latestWins` helper whose `after` is the shared one). A finding is
- *     `search <file>`.
+ *     hold a debounce (`debounceTime(`, `debounce(`, `setTimeout(`, or the `latestWins` helper whose `after` is the shared one). A box whose
+ *     handler only emits (a shared search box) hands the asking up: each component whose template places it by its selector owes the debounce
+ *     instead, so a host that searches per keystroke behind a quiet box is still found. A finding is `search <file>`.
  *   - Exceptions live only in `check-i-performance-client-bundle-and-rendering.allow.json` beside this file (`{ id, reason, reviewBy }`), through
  *     `_allow.mjs`. The verdict says how many it used.
  *
@@ -118,9 +119,15 @@ export function searchBoxes(code) {
     if (!/\btype\s*=\s*["']search["']/.test(tag) && !/(?:placeholder|aria-label)[^>]*?search/i.test(tag)) continue;
     const handler = /\((?:input|ngModelChange)\)\s*=\s*"([^"]*)"/.exec(tag)?.[1] ?? '';
     const bound = /\[\(ngModel\)\]|\bformControl(?:Name)?\b/.test(tag);
-    out.push({ asks: bound || (handler !== '' && !/\.(?:set|update|emit)\s*\(/.test(handler)) });
+    out.push({ asks: bound || (handler !== '' && !/\.(?:set|update|emit)\s*\(/.test(handler)), emits: /\.emit\s*\(/.test(handler) });
   }
   return out;
+}
+
+/** The file and the client files it imports (one level), as keys of `byFile`. */
+function reachOf(file, byFile) {
+  const imported = [...byFile.get(file).matchAll(/from\s*['"](\.[^'"]+)['"]/g)].map((m) => posix.normalize(posix.join(posix.dirname(file), m[1])));
+  return [file, ...imported.flatMap((p) => [`${p}.ts`, `${p}/index.ts`]).filter((p) => byFile.has(p))];
 }
 
 /**
@@ -133,10 +140,20 @@ export function undebouncedSearches(sources) {
   const out = [];
   for (const { file } of sources) {
     const code = byFile.get(file);
-    if (!searchBoxes(code).some((b) => b.asks)) continue;
-    const imported = [...code.matchAll(/from\s*['"](\.[^'"]+)['"]/g)].map((m) => posix.normalize(posix.join(posix.dirname(file), m[1])));
-    const reach = [file, ...imported.flatMap((p) => [`${p}.ts`, `${p}/index.ts`]).filter((p) => byFile.has(p))];
-    if (!reach.some((p) => debounceRe().test(byFile.get(p)))) out.push({ id: `search ${file}`, text: `${file} has a search box that asks on every change and no debounce reaches it` });
+    const boxes = searchBoxes(code);
+    const debounced = (f) => reachOf(f, byFile).some((p) => debounceRe().test(byFile.get(p)));
+    if (boxes.some((b) => b.asks)) {
+      if (!debounced(file) && !out.some((f) => f.id === `search ${file}`)) out.push({ id: `search ${file}`, text: `${file} has a search box that asks on every change and no debounce reaches it` });
+      continue;
+    }
+    // a box that only emits hands the asking to each template that places it: each such host owes the debounce
+    const selector = /selector:\s*['"]([a-z][\w-]*)['"]/.exec(code)?.[1];
+    if (!selector || !boxes.some((b) => b.emits)) continue;
+    const tag = new RegExp(`<${selector}[\\s>/]`);
+    for (const host of byFile.keys()) {
+      if (host === file || !tag.test(byFile.get(host)) || debounced(host) || out.some((f) => f.id === `search ${host}`)) continue;
+      out.push({ id: `search ${host}`, text: `${host} places the search box of ${file}, which emits on every change, and no debounce reaches it` });
+    }
   }
   return out;
 }
