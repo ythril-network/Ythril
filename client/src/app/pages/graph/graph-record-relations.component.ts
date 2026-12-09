@@ -13,13 +13,26 @@ import { WAIT_GIVE_UP_MS } from '../../core/wait-give-up';
 import { ErrorStateComponent } from '../../shared/error-state.component';
 import { gaveUpText } from './graph-load-watch';
 import { linkedChronoPage, linkedFactsPage, type LinkedPage } from './graph-linked-fetch';
+import { linkWordKey } from './graph-cloud-lines';
+import { RECORD_KINDS } from '../../core/record-kinds';
 
-/** One label's relations of a record to other records of the cloud, in one direction: the far records by index, in the cloud's edge order. */
+/**
+ * One label's relations of a record to other records of the cloud, in one direction: the far records by index, in the cloud's edge order, and
+ * beside each the line that joins them. `link` marks a group of link lines, whose label is a class token shown by its word.
+ */
 export interface LabelGroup {
   readonly out: boolean;
   readonly label: string;
+  readonly link: boolean;
   readonly records: readonly number[];
+  readonly lines: readonly number[];
 }
+
+/** A line's kind in `GraphCloud.edgeKind`: a link record. */
+const LINK = 1;
+
+/** The key a record of the cloud is known by outside it: its kind and its id, so a fact with an entity's id is not that entity (D-F2). */
+const kindKeyOf = (kind: string, id: string): string => `${kind}\u0000${id}`;
 
 /**
  * What the cloud shows under its filters, for the Relations tab's mark (bundle-441, the owner's Relations decision of 2026-12-09): the Graph
@@ -45,14 +58,15 @@ const MAX_PAGES_PER_READ = 5;
  * then by label. A record joined to another twice under one label lists it twice, as the cloud holds two edges.
  */
 export function cloudRelationGroups(cloud: GraphCloud, i: number): LabelGroup[] {
-  const groups = new Map<string, { out: boolean; label: string; records: number[] }>();
+  const groups = new Map<string, { out: boolean; label: string; link: boolean; records: number[]; lines: number[] }>();
   for (let k = cloud.neighbourStart[i] ?? 0, end = cloud.neighbourStart[i + 1] ?? 0; k < end; k++) {
     const e = cloud.neighbourEdge[k] ?? 0;
-    const out = cloud.src[e] === i, label = cloud.labels[cloud.label[e] ?? -1] ?? '';
-    const key = `${out ? 'o' : 'i'}\u0000${label}`;
+    const out = cloud.src[e] === i, label = cloud.labels[cloud.label[e] ?? -1] ?? '', link = cloud.edgeKind[e] === LINK;
+    const key = `${out ? 'o' : 'i'}\u0000${link ? 'l' : 'e'}\u0000${label}`;
     let g = groups.get(key);
-    if (!g) { g = { out, label, records: [] }; groups.set(key, g); }
+    if (!g) { g = { out, label, link, records: [], lines: [] }; groups.set(key, g); }
     g.records.push(cloud.neighbours[k] ?? 0);
+    g.lines.push(e);
   }
   return [...groups.values()].sort((a, b) => Number(b.out) - Number(a.out) || b.records.length - a.records.length || a.label.localeCompare(b.label));
 }
@@ -112,6 +126,9 @@ const LOADING: PartState = { kind: 'loading' };
  * - A hub drawn whole: a label's records are listed `RELATIONS_SHOWN`, then `RELATIONS_STEP` more for each press of its button, so a record with
  *   thousands of neighbours under one label adds no thousands of buttons at once.
  * - The link list read again for every page: a mentions group reads it for its first page and Show more reads only the next page of records.
+ * - A relation listed twice, or a cloud relation taken for one outside it (bundle-443, D-F2): the cloud holds facts, chrono entries and files
+ *   too, so a far record is in the cloud by its kind and id, never by its id alone; a fact with an entity's id is not that entity.
+ * - A line reached only by a pointer (C-F5, WCAG 2.1.1): each row of the cloud's relations has a button that opens its line (`pickEdge`).
  */
 @Component({
   selector: 'app-graph-record-relations',
@@ -133,6 +150,11 @@ const LOADING: PartState = { kind: 'loading' };
     .rel-btn { display: flex; align-items: center; gap: 7px; width: 100%; padding: 4px 6px 4px 18px; border: 0; border-radius: 4px; background: none;
       color: var(--text-primary); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
     .rel-btn:hover, .rel-btn:focus-visible { background: var(--bg-elevated, var(--bg-surface)); }
+    .rel-item { display: flex; align-items: center; gap: 2px; }
+    .rel-item .rel-btn { flex: 1; min-width: 0; }
+    .rel-edge { flex: none; min-width: 24px; min-height: 24px; padding: 0 6px; border: 1px solid transparent; border-radius: 4px; background: none;
+      color: var(--text-muted); font: inherit; font-size: 12px; cursor: pointer; }
+    .rel-edge:hover { border-color: var(--border); color: var(--text-primary); }
     .rel-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .rel-type { margin-left: auto; flex: none; color: var(--text-muted); font-size: 11px; }
     .rel-hidden { flex: none; color: var(--text-muted); font-size: 11px; font-style: italic; }
@@ -149,17 +171,17 @@ const LOADING: PartState = { kind: 'loading' };
   template: `
     <section class="rel-sec">
       <h3 tabindex="-1">{{ 'graph.record.rel.inGraph' | transloco }} <span class="rel-n">{{ inGraph() }}</span></h3>
-      @for (g of groups(); track g.out + g.label) {
+      @for (g of groups(); track g.out + g.label + g.link) {
         <div class="rel-group">
           <h4>
             <span class="rel-arrow" aria-hidden="true">{{ g.out ? '→' : '←' }}</span>
-            <span class="rel-label">{{ g.label }}</span>
+            <span class="rel-label">{{ g.link ? (linkKey(g.label) | transloco) : g.label }}</span>
             <span class="sr-only rel-dir">{{ (g.out ? 'graph.record.rel.outgoing' : 'graph.record.rel.incoming') | transloco }}</span>
             <span class="rel-n">{{ g.records.length }}</span>
           </h4>
           <ul class="rel-list">
             @for (v of listed(g); track $index) {
-              <li>
+              <li class="rel-item">
                 @let hidden = hiddenByFilter(v);
                 <button type="button" class="rel-btn"
                   [attr.aria-label]="('graph.record.rel.open' | transloco: { name: nameOf(v), type: typeOf(v) }) + (hidden ? ', ' + ('graph.record.rel.hiddenByFilter' | transloco) : '')"
@@ -168,6 +190,9 @@ const LOADING: PartState = { kind: 'loading' };
                   @if (hidden) { <span class="rel-hidden">{{ 'graph.record.rel.hiddenByFilter' | transloco }}</span> }
                   <span class="rel-type">{{ typeOf(v) }}</span>
                 </button>
+                <!-- the line itself, with no pointer (C-F5, WCAG 2.1.1): opens the edge panel for this row's line -->
+                <button type="button" class="rel-edge" [attr.aria-label]="'graph.record.rel.openEdge' | transloco: { name: nameOf(v) }"
+                  [attr.title]="'graph.record.rel.openEdge' | transloco: { name: nameOf(v) }" (click)="pickEdge.emit(g.lines[$index])">{{ g.out ? '→' : '←' }}</button>
               </li>
             }
           </ul>
@@ -240,6 +265,8 @@ export class GraphRecordRelationsComponent {
   readonly space = input.required<string>();
   /** A relation's far record, by its index in the cloud, to be picked as a click on its dot picks it. */
   readonly pick = output<number>();
+  /** A relation row's line, by its index in the cloud's `src`/`dst`, to be opened in the edge panel (bundle-443, C-F5). */
+  readonly pickEdge = output<number>();
 
   protected readonly parts = PARTS;
   protected readonly shownCap = RELATIONS_SHOWN;
@@ -271,6 +298,7 @@ export class GraphRecordRelationsComponent {
   }
 
   protected nameOf(v: number): string { return this.cloud().names[v] ?? ''; }
+  protected linkKey(label: string): string { return linkWordKey(label); }
   protected typeOf(v: number): string { const c = this.cloud(); return c.types[c.type[v] ?? -1] ?? ''; }
   /**
    * Whether the cloud's filters hide record `v`: it is still listed and opens on a click (the owner: "if i search for a node i still want to see
@@ -280,7 +308,7 @@ export class GraphRecordRelationsComponent {
     const dots = this.shown?.shownDots();
     return !!dots && dots[v] !== 1;
   }
-  private keyOf(g: LabelGroup): string { return `${g.out ? 'o' : 'i'}\u0000${g.label}`; }
+  private keyOf(g: LabelGroup): string { return `${g.out ? 'o' : 'i'}\u0000${g.link ? 'l' : 'e'}\u0000${g.label}`; }
   /** How many of the group's records are listed: the first six, then a step of `RELATIONS_STEP` for each press, never more than the group holds. */
   protected shownOf(g: LabelGroup): number { return Math.min(g.records.length, this.revealed().get(this.keyOf(g)) ?? RELATIONS_SHOWN); }
   protected allShown(g: LabelGroup): boolean { return this.shownOf(g) >= g.records.length; }
@@ -391,10 +419,13 @@ export class GraphRecordRelationsComponent {
       const e = cloud.neighbourEdge[k] ?? 0;
       if ((direction === 'out') !== (cloud.src[e] === i)) continue;
       held++;
-      near.add(cloud.ids[cloud.neighbours[k] ?? 0] ?? '');
+      const v = cloud.neighbours[k] ?? 0;
+      near.add(kindKeyOf(RECORD_KINDS[cloud.kind[v] ?? 0] ?? 'entity', cloud.ids[v] ?? ''));
     }
     const base = from?.rows.length ?? 0;
-    const outside = (r: Relation): boolean => r.otherKind !== 'entity' || r.otherId === id || !near.has(r.otherId);
+    // the cloud holds a far record of every kind: it is in the cloud when its kind and id are, never by its id alone (D-F2)
+    const self = kindKeyOf(RECORD_KINDS[cloud.kind[i] ?? 0] ?? 'entity', id);
+    const outside = (r: Relation): boolean => { const key = kindKeyOf(r.otherKind, r.otherId); return key === self || !near.has(key); };
     const step = (skip: number, rows: readonly Row[], pages: number): Observable<PartState> =>
       relationsPage(this.http, space, id, direction, skip).pipe(switchMap((page) => {
         const sent = skip + page.relations.length;

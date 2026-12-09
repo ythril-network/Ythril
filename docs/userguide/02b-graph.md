@@ -7,8 +7,9 @@
 > Graph is a **tab inside Brain**, not a separate page. Open Brain and click the **Graph** tab.
 
 The Graph tab draws the **whole space at once** as a cloud in three dimensions. Every record of the space is a
-dot, coloured by its type and sized by how many edges it has; the edges between two records are the lines
-between their dots. You turn the cloud, zoom into it, and click a dot to see that record and what it is
+dot sized by how many lines it has: an entity a round dot coloured by its type, a memory (fact), a chrono entry
+and a file each in its own colour and shape. The edges between two records, and the links a memory, a chrono
+entry or a file holds to another record, are the lines between their dots. You turn the cloud, zoom into it, and click a dot to see that record and what it is
 connected to. Nothing has to be searched for first: the whole space is already on the stage.
 
 **Getting started:**
@@ -48,18 +49,33 @@ the Data model tab.
 
 | Control | What it does |
 |---------|-------------|
+| **Entities**, **Memories**, **Chrono**, **Files** | One pill per kind of record the cloud holds, each with its kind's colour. Press one off to hide that kind's dots and every line at them; press it again to bring them back |
 | **Search** | Lights the shown records whose names hold what you type, dims the rest, frames the matches and lists them in the side panel (see *Searching*). The field takes up to 200 characters, and shows how many records match |
 | **Entity types** | A checkbox per record type, each with how many records carry it, and **All** and **None**. A type you switch off is hidden (see *Showing only some types or labels*). The button is marked while any type is off |
 | **Edge labels** | The same for the labels of the edges: a label you switch off hides its lines, and a pick's neighbourhood no longer walks along them |
 | **Depth** 1, 2, 3 | Shown while a record is picked. How many steps out from the picked record stay lit: 1 is the record and its direct neighbours, 2 adds theirs, 3 one more step. Every record beyond is faded, not removed, so you never lose where you are in the cloud |
 | **Pull forward** | Lays the picked record's neighbourhood out in front of the cloud, on its own, instead of flying the camera to it; press it again to put it back. A neighbourhood of more than 1,200 records is too large to lay out on the page, so there the bar says so and shows it the usual way: the rest faded, the camera flown to it |
-| **Reset view** | Shows every type and label again, clears the search and the pick, and frames the whole cloud. Offered while the cloud is drawn, and whenever a filter is set |
+| **Direction** | Draws each line from its start, faint, to its end, bright. While a record is picked it also offers **Outbound only** and **Inbound only**: Outbound walks the neighbourhood only along lines that leave a record, Inbound only along lines that come in, both pressed walk both ways. One of the two always stays pressed; switch Direction off to walk both ways again |
+| **Labels** | Names every drawn record, the most connected first, up to 45 names, whatever their size on screen, and the lines of a picked neighbourhood. A pick or a search keeps its own names |
+| **Reset view** | Shows every kind, type and label again, clears the search and the pick, and frames the whole cloud. Offered while the cloud is drawn, and whenever a filter is set |
 | **Zoom to fit** | Frames the picked neighbourhood, else the matches, else the whole cloud, as the **0** key does |
 
 While explanations start open (**Help explanations** in **Settings → Preferences**, or the embedding page asking for them),
-the whole-space panel says under its title what the dots mean, how to move the camera and clear a pick, how to search and
-what **Pull forward** does, and one short line of keys is written at the foot of the stage; while they start closed the tab
+the whole-space panel says under its title what the dots mean, how to move the camera and clear a pick, how to search,
+what **Pull forward** does, what the kind pills hide and how **Direction** and **Labels** work, one short line of keys is
+written at the foot of the stage, and the edge panel and the cut notice say what they show; while they start closed the tab
 shows none of it.
+
+**A space larger than the cloud reads at once.** The cloud reads up to its ceiling of records, entities first, then memories,
+chrono entries and files. A space that holds more says so under the counts, "Loaded 50,000 of 1,200,345 records", with
+**Load all**: it reads the whole space, which can take up to a minute; the button waits, disabled, until the answer comes,
+and a read that fails or takes longer than a minute and a half says so and keeps the cloud you have. Load all shows at most
+1,000,000 records; above that the notice says Load all cannot show more.
+
+**Clicking a line.** A click on a line where no dot is opens the **edge panel** in the record panel's place: the edge's
+label (a link shows what kind of link it is, for example *Chrono entry names an entity*), both ends as buttons that open
+their record, and once the edge is read its properties and dates, with **Open in Brain**. A click on the same line again,
+on empty space, or Escape closes it.
 
 **Whole cloud**, in the top-left corner of the stage, clears the pick and the search and flies the camera back to
 frame the whole space; the type and label filters stay as they are.
@@ -121,11 +137,13 @@ and retyped in the cloud as well. The record's own content is in two tabs, never
 Right arrow keys on the tab strip to switch:
 
 - **Data** shows the record: its description (long text is cut to four lines, with **Show all**), when it was
-  created and last updated, its properties as a table or as JSON, and its tags.
+  created and last updated, its properties as a table or as JSON, and its tags. A memory shows its whole statement,
+  a chrono entry its type, status, start and end, and a file its path; a file is not opened in Brain's editor.
 - **Relations** lists the record's relations by label, **outgoing** first, then **incoming**, six per label with
   **Show all** for the rest. Each entry is a button that picks the record at the other end, exactly as a click
-  on its dot does, and the panel and the neighbourhood become that record's. Relations to records that are not
-  in the cloud (a fact, a chrono entry or a file the record is joined to) are listed in their own groups, and so are
+  on its dot does, and the panel and the neighbourhood become that record's; the arrow button beside it opens the
+  line itself in the edge panel, so every line is reachable from the keyboard. Relations to records that are not
+  in the cloud (one the cloud left out, or a kind you switched off) are listed in their own groups, and so are
   the facts and chrono entries that **mention** the record, each with its count. Relations ignore the filters:
   a related record whose type or label is switched off is still listed, marked *hidden by a filter*, and it
   still opens; it is drawn while it is open.

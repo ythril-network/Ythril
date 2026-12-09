@@ -1,10 +1,11 @@
 import { AfterViewInit, ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
-import { TimeoutError, catchError, map, of, timeout } from 'rxjs';
-import type { Entity } from '../../core/api.types';
+import { TimeoutError, catchError, map, of, timeout, type Observable } from 'rxjs';
 import { AuthApi } from '../../core/auth-api.service';
 import { BrainApi } from '../../core/brain-api.service';
+import { FilesApi } from '../../core/files-api.service';
+import { RECORD_KINDS, type RecordKind } from '../../core/record-kinds';
 import { LatestWins } from '../../core/latest-wins';
 import { loadFailureText } from '../../core/load-failure-text';
 import { PluralText } from '../../core/plural-text.service';
@@ -17,7 +18,7 @@ import { ErrorStateComponent } from '../../shared/error-state.component';
 import { PhIconComponent } from '../../shared/ph-icon.component';
 import { rovingIndex } from '../../shared/roving-focus';
 import { GRAPH_PHONE_MAX_WIDTH } from './graph-cloud.styles';
-import { GraphRecordDataComponent } from './graph-record-data.component';
+import { GraphRecordDataComponent, type ShownRecord } from './graph-record-data.component';
 import { GraphRecordRelationsComponent } from './graph-record-relations.component';
 import { gaveUpText } from './graph-load-watch';
 import { GraphRecordRowComponent } from './graph-record-row.component';
@@ -30,7 +31,15 @@ export interface PanelRecord {
   readonly relations: number;
   /** The space that holds the record: the cloud's own, or on a personal view the member it came from. */
   readonly space: string;
+  /** Which kind of record it is (bundle-443): the read and the Data tab follow it. Absent: an entity. */
+  readonly kind?: RecordKind;
 }
+
+/** A record as its read answered it: its id, and the fields the Data tab shows. */
+type ReadRecord = ShownRecord & { readonly _id?: string; readonly name?: string };
+
+/** The record editor's type for each kind it opens; a file is not opened there. */
+const EDITOR_TYPE: Readonly<Record<RecordKind, 'entity' | 'fact' | 'chrono' | null>> = { entity: 'entity', fact: 'fact', chrono: 'chrono', file: null };
 
 /** A record as an edit through the panel's editor saved it: what the cloud takes for that record's name and type. */
 export interface SavedRecord {
@@ -46,13 +55,13 @@ export interface SavedRecord {
 export function panelRecordOf(cloud: GraphCloud, i: number): PanelRecord {
   return {
     id: cloud.ids[i] ?? '', name: cloud.names[i] ?? '', type: cloud.types[cloud.type[i] ?? -1] ?? '',
-    relations: cloud.degree[i] ?? 0, space: cloud.members[cloud.member[i] ?? -1] ?? cloud.space,
+    relations: cloud.degree[i] ?? 0, space: cloud.members[cloud.member[i] ?? -1] ?? cloud.space, kind: RECORD_KINDS[cloud.kind[i] ?? 0] ?? 'entity',
   };
 }
 
 type RecordRead =
   | { readonly kind: 'loading' }
-  | { readonly kind: 'shown'; readonly entity: Entity }
+  | { readonly kind: 'shown'; readonly entity: ReadRecord }
   | { readonly kind: 'gone' }
   | { readonly kind: 'failed'; readonly reason: string };
 
@@ -141,7 +150,7 @@ const TABS: readonly Tab[] = ['data', 'relations'];
         <h2 class="rec-name" tabindex="-1">{{ head().name }}</h2>
         <span class="sr-only rec-picked" aria-live="polite">{{ pickedAnnouncement() }}</span>
         <div class="rec-acts">
-          <button type="button" class="rec-open" [disabled]="read().kind !== 'shown'" (click)="open()">{{ 'graph.record.openInBrain' | transloco }}</button>
+          <button type="button" class="rec-open" [disabled]="read().kind !== 'shown' || !editorType()" (click)="open()">{{ 'graph.record.openInBrain' | transloco }}</button>
           <button type="button" class="rec-copy" (click)="copyName()">{{ copyLabel() | transloco }}</button>
           <span class="sr-only" aria-live="polite">{{ copied() === 'idle' ? '' : (copyLabel() | transloco) }}</span>
         </div>
@@ -157,12 +166,12 @@ const TABS: readonly Tab[] = ['data', 'relations'];
           @case ('loading') { <p class="rec-state" role="status">{{ 'graph.record.loading' | transloco }}</p> }
           @case ('gone') { <p class="rec-state rec-gone" role="status">{{ 'graph.record.gone' | transloco }}</p> }
           @case ('failed') { <app-error-state [message]="'graph.record.readFailed' | transloco" [reason]="failedReason()" (retry)="load(record())" /> }
-          @default { @if (shown(); as e) { <app-graph-record-data [entity]="e" /> } }
+          @default { @if (shown(); as e) { <app-graph-record-data [entity]="e" [kind]="kind()" /> } }
         }
       </div>
       <div role="tabpanel" [id]="bodyIds.relations" [attr.aria-labelledby]="tabIds.relations" [hidden]="tab() !== 'relations'">
         @if (tab() === 'relations') {
-          <app-graph-record-relations [cloud]="cloud()" [index]="index()" [space]="record().space" (pick)="onRelationPick($event)" />
+          <app-graph-record-relations [cloud]="cloud()" [index]="index()" [space]="record().space" (pick)="onRelationPick($event)" (pickEdge)="pickEdge.emit($event)" />
         }
       </div>
       @if (members(); as hood) {
@@ -180,13 +189,14 @@ const TABS: readonly Tab[] = ['data', 'relations'];
       }
     </section>
     @if (editing(); as e) {
-      <app-entry-popup [record]="e" recordType="entity" [spaceId]="record().space" [canEdit]="canEdit()"
+      <app-entry-popup [record]="e" [recordType]="editorType() ?? 'entity'" [spaceId]="record().space" [canEdit]="canEdit()"
         (closed)="editing.set(null)" (saved)="afterSave()" (savedWithWarnings)="afterWarnings()" />
     }
   `,
 })
 export class GraphRecordPanelComponent implements AfterViewInit {
   private readonly brain = inject(BrainApi);
+  private readonly files = inject(FilesApi);
   private readonly auth = inject(AuthApi);
   private readonly transloco = inject(TranslocoService);
   private readonly plural = inject(PluralText);
@@ -215,6 +225,8 @@ export class GraphRecordPanelComponent implements AfterViewInit {
   readonly takeFocus = input(false);
   /** A record the Relations tab asks to pick, by its index in the cloud. */
   readonly pick = output<number>();
+  /** A line a relation row's open-edge button asks to open, by its index in the cloud (bundle-443, C-F5). */
+  readonly pickEdge = output<number>();
   readonly closed = output<void>();
   /** The record as an edit through the editor saved it, once its read after the save answered. */
   readonly saved = output<SavedRecord>();
@@ -236,6 +248,9 @@ export class GraphRecordPanelComponent implements AfterViewInit {
   private readonly named = signal<{ name: string; type: string } | null>(null);
 
   protected readonly head = computed(() => this.named() ?? this.record());
+  protected readonly kind = computed<RecordKind>(() => this.record().kind ?? 'entity');
+  /** The record editor's type for this kind, or null for a file, which Open in Brain does not open. */
+  protected readonly editorType = computed(() => EDITOR_TYPE[this.kind()]);
   protected readonly relationsText = computed(() => this.plural.text('graph.record.relations', this.record().relations));
   protected readonly shown = computed(() => { const r = this.read(); return r.kind === 'shown' ? r.entity : null; });
   protected readonly failedReason = computed(() => { const r = this.read(); return r.kind === 'failed' ? r.reason : ''; });
@@ -247,7 +262,7 @@ export class GraphRecordPanelComponent implements AfterViewInit {
     effect(() => {
       const r = this.record();
       untracked(() => {
-        const key = `${r.space}\u0000${r.id}`;
+        const key = `${r.space}\u0000${r.kind ?? 'entity'}\u0000${r.id}`;
         if (key === this.shownKey) return;
         this.shownKey = key;
         this.named.set(null);
@@ -270,22 +285,31 @@ export class GraphRecordPanelComponent implements AfterViewInit {
   /** Read `r` by id from the space that holds it; a pick that comes before the answer cancels it, and one that never comes is given up on. */
   protected load(r: PanelRecord): void {
     this.read.set({ kind: 'loading' });
-    const one = this.brain.getEntitiesByIds(r.space, [r.id]).pipe(
-      map((a) => a.entities.find((e) => e._id === r.id) ?? null),
-      timeout(WAIT_GIVE_UP_MS),
-    );
-    this.slot.run(one, {
+    this.slot.run(this.readOf(r).pipe(timeout(WAIT_GIVE_UP_MS)), {
       next: (e) => this.answered(r, e),
       error: (err) => this.read.set({ kind: 'failed', reason: err instanceof TimeoutError ? gaveUpText(this.transloco) : loadFailureText(this.transloco, err) }),
     });
   }
 
-  private answered(r: PanelRecord, e: Entity | null): void {
+  /**
+   * Record `r` read from its own kind's collection (D-F6): an entity and a fact or a chrono entry by id through the filter door, a file through
+   * the files client by its path (its metadata, then its links). A record of one kind is never read as another, so a fact with an entity's id
+   * shows the fact.
+   */
+  private readOf(r: PanelRecord): Observable<ReadRecord | null> {
+    const kind = r.kind ?? 'entity';
+    if (kind === 'file') return this.files.getFileMeta(r.space, r.id);
+    if (kind === 'entity') return this.brain.getEntitiesByIds(r.space, [r.id]).pipe(map((a) => a.entities.find((e) => e._id === r.id) ?? null));
+    return this.brain.getRecordsByIds<ReadRecord>(r.space, kind === 'fact' ? 'facts' : 'chrono', [r.id]).pipe(map((rows) => rows.find((x) => x._id === r.id) ?? null));
+  }
+
+  private answered(r: PanelRecord, e: ReadRecord | null): void {
     this.read.set(e ? { kind: 'shown', entity: e } : { kind: 'gone' });
-    if (!e) return;
-    const type = e.type ?? '';
-    this.named.set({ name: e.name, type });
-    if (this.followsSave) { this.followsSave = false; this.saved.emit({ id: r.id, name: e.name, type }); }
+    // the header takes an entity's name and type from its read; another kind keeps the cloud's name (a fact's whole statement is on the Data tab)
+    if (!e || (r.kind ?? 'entity') !== 'entity') return;
+    const type = e.type ?? '', name = e.name ?? '';
+    this.named.set({ name, type });
+    if (this.followsSave) { this.followsSave = false; this.saved.emit({ id: r.id, name, type }); }
   }
 
   protected open(): void {

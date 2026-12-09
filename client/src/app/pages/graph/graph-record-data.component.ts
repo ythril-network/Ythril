@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
-import type { Entity } from '../../core/api.types';
+import type { RecordKind } from '../../core/record-kinds';
 import { InstantComponent } from '../../shared/instant.component';
 import { PropertiesViewComponent } from '../../shared/properties-view.component';
 
@@ -15,9 +15,29 @@ export function isLongProse(text: string): boolean {
 }
 
 /**
+ * A record of any kind as its read answers it, the fields the Data tab shows (an entity, a fact, a chrono entry or a file's metadata). A fact's
+ * whole statement is `fact`; a chrono entry's `type`, `status`, `startsAt` and `endsAt`; a file's `path`.
+ */
+export interface ShownRecord {
+  readonly description?: string;
+  readonly tags?: readonly string[];
+  readonly properties?: Readonly<Record<string, unknown>>;
+  readonly createdAt?: string;
+  readonly updatedAt?: string;
+  readonly fact?: string;
+  readonly type?: string;
+  readonly status?: string;
+  readonly startsAt?: string;
+  readonly endsAt?: string;
+  readonly path?: string;
+}
+
+/**
  * The Data tab of the Graph tab's record panel (Q-1077; row B4 of the f48 decomposition, mockup C): what today's record card shows, from the
  * record's own read. The description (long prose clamped to four lines with Show all), created and updated through the shared date formatter
  * (`<app-instant>`), the properties through the shared properties view (its Table and JSON switch; JSON lays them out indented), and the tags.
+ * For the other kinds of record (bundle-443, D-F6): a fact's whole statement (the cloud's name is cut), a chrono entry's type, status and dates,
+ * a file's path.
  *
  * What it prevents: a blank heading over nothing. A section the record has nothing for is left out; the two times always show.
  */
@@ -46,7 +66,23 @@ export function isLongProse(text: string): boolean {
     <div class="data-dates">
       <span class="data-date data-created"><span class="data-k">{{ 'graph.data.created' | transloco }}</span><app-instant [value]="entity().createdAt" /></span>
       <span class="data-date data-updated"><span class="data-k">{{ 'graph.data.updated' | transloco }}</span><app-instant [value]="entity().updatedAt" /></span>
+      @if (kind() === 'chrono') {
+        @if (entity().startsAt; as s) { <span class="data-date"><span class="data-k">{{ 'graph.data.starts' | transloco }}</span><app-instant [value]="s" /></span> }
+        @if (entity().endsAt; as s) { <span class="data-date"><span class="data-k">{{ 'graph.data.ends' | transloco }}</span><app-instant [value]="s" /></span> }
+      }
     </div>
+    @if (kind() === 'fact' && entity().fact; as f) {
+      <section class="data-sec"><h3>{{ 'graph.data.statement' | transloco }}</h3><p class="data-desc">{{ f }}</p></section>
+    }
+    @if (kind() === 'file' && entity().path; as path) {
+      <section class="data-sec"><h3>{{ 'graph.data.path' | transloco }}</h3><p class="data-desc">{{ path }}</p></section>
+    }
+    @if (kind() === 'chrono') {
+      <section class="data-sec data-chrono">
+        @if (entity().type; as t) { <span class="data-date"><span class="data-k">{{ 'graph.data.chronoType' | transloco }}</span>{{ t }}</span> }
+        @if (entity().status; as s) { <span class="data-date"><span class="data-k">{{ 'graph.data.status' | transloco }}</span>{{ s }}</span> }
+      </section>
+    }
     @if (entity().description; as d) {
       <section class="data-sec">
         <h3>{{ 'common.form.description' | transloco }}</h3>
@@ -75,7 +111,10 @@ export function isLongProse(text: string): boolean {
   `,
 })
 export class GraphRecordDataComponent {
-  readonly entity = input.required<Entity>();
+  /** The record as its read answered it (named `entity` since the tab showed entities alone). */
+  readonly entity = input.required<ShownRecord>();
+  /** Which kind of record it is: the fields shown beside the shared ones follow it. */
+  readonly kind = input<RecordKind>('entity');
 
   protected readonly expanded = signal(false);
   protected readonly long = computed(() => isLongProse(this.entity().description ?? ''));

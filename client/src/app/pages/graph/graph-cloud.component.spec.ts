@@ -28,7 +28,7 @@ import { WAIT_EXPLAIN_MS } from './graph-load-watch';
 import { GraphCloudComponent } from './graph-cloud.component';
 import { By } from '@angular/platform-browser';
 import { PULL_MEMBER_CAP } from '../../core/graph-cloud/neighbourhood';
-import { CLICK_SLOP_PX, NO_PICK, type Selection } from '../../core/graph-cloud/selection';
+import { CLICK_SLOP_PX, NO_EDGE, NO_PICK, type Selection } from '../../core/graph-cloud/selection';
 import { declared, declaredText } from './declared-style.fixture';
 import { GraphRecordPanelComponent } from './graph-record-panel.component';
 import { GRAPH_CLOUD_STYLES } from './graph-cloud.styles';
@@ -326,7 +326,7 @@ describe('the five deselect ways go through one selection reducer (C2, Q-1079)',
     Array.from(panelOf(page)?.querySelectorAll<HTMLButtonElement>('button.rel-btn') ?? []).find((b) => b.textContent?.includes('Alpha'))?.click();
     page.fixture.detectChanges();
     expect(panelOf(page)?.querySelector('.rec-name')?.textContent?.trim()).toBe('Alpha');
-    expect(selection(page)).toEqual({ picked: IDS.indexOf('a'), search: '' });
+    expect(selection(page)).toEqual({ picked: IDS.indexOf('a'), edge: NO_EDGE, search: '' });
     escapeFrom(page, canvas(page));
     expect(selection(page).picked).toBe(NO_PICK);
   });

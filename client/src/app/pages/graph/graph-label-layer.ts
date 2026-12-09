@@ -9,7 +9,9 @@
  * - A label left over from the last cloud: `hide` hides every span when the cloud goes.
  */
 import type { Renderer2 } from '@angular/core';
-import type { PlacedLabel } from './graph-labels';
+
+/** A label as the layer draws it: its text at `x`, `y`, its `kind` its class (a dot's `PlacedLabel`, a line's `LineLabel`). */
+interface Drawn { readonly text: string; readonly x: number; readonly y: number; readonly kind: string }
 
 export class LabelLayer {
   private readonly spans: HTMLSpanElement[] = [];
@@ -18,7 +20,7 @@ export class LabelLayer {
   constructor(private readonly dom: Renderer2, private readonly layer: () => HTMLElement) {}
 
   /** Draw `placed`, one span each, and hide the rest. */
-  show(placed: readonly PlacedLabel[]): void {
+  show(placed: readonly Drawn[]): void {
     while (this.spans.length < placed.length) {
       const span = this.dom.createElement('span') as HTMLSpanElement;
       this.dom.appendChild(this.layer(), span);

@@ -18,6 +18,17 @@ import { prefersReducedMotion } from '../../core/prefers-reduced-motion';
 /** How long a pull forward, or back, takes, ms; reduced motion lands it at once. */
 export const PULL_MS = 650;
 
+/**
+ * Whether two neighbourhoods hold the same records in the same order, so a pull laid out for one still stands for the other (vet g2 P2); a
+ * walk answers a fresh list, so identity says nothing (bundle-443: moved here out of `GraphCloudComponent`, held at its size limit).
+ */
+export function sameMembers(a: Int32Array, b: Int32Array): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) return false;
+  return true;
+}
+
 /** What the camera was last flown to frame: a resize of the stage frames it again for the new size. */
 interface Framing { readonly positions: Float32Array; readonly members: ArrayLike<number> | null; }
 

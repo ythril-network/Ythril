@@ -1,0 +1,64 @@
+import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
+import { TranslocoPipe } from '@jsverse/transloco';
+import type { CloudCut } from '../../core/graph-cloud/cloud';
+import { PluralText } from '../../core/plural-text.service';
+import { GRAPH_PHONE_MAX_WIDTH } from './graph-cloud.styles';
+import { ALL_MAX_RECORDS } from './graph-cloud-read';
+
+/**
+ * The cut notice under the Graph tab's counts (bundle-443, Q-1101; design revision 2: C-F6, A-F2): a cloud the server cut to its ceiling says
+ * "Loaded N of M records", in the counts' one wording with the language's plural forms and number format, in a status region, with Load all.
+ *
+ * What it prevents:
+ * - A cut cloud read as the whole space: the notice is drawn whenever the answer carries a cut, and only then.
+ * - A press that asks twice, or a wait that says nothing: Load all is disabled and aria-busy while its read is in flight, and a refusal or a
+ *   give-up is said in words beside it.
+ * - A promise Load all cannot keep: past the hard maximum of an `all=1` read (`ALL_MAX_RECORDS`) the notice says Load all cannot show more.
+ * - Help on the page with the Help setting off: the notice's explanation is drawn only with `help`.
+ */
+@Component({
+  selector: 'app-graph-cut-notice',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [TranslocoPipe],
+  styles: [`
+    :host { position: absolute; right: 10px; bottom: 10px; z-index: 2; display: flex; flex-direction: column; align-items: flex-end; gap: 4px;
+      max-width: calc(100% - 20px); font-size: 11.5px; color: var(--text-muted); }
+    .cut-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; padding: 4px 8px;
+      background: color-mix(in srgb, var(--bg-primary) 85%, transparent); border: 1px solid var(--border); border-radius: 6px; }
+    .cut-text { margin: 0; font-variant-numeric: tabular-nums; color: var(--text-primary); }
+    .cut-note, .cut-help { margin: 0; max-width: 360px; text-align: right; }
+    .cut-failed { color: var(--danger, var(--text-primary)); }
+    .cut-load { min-height: 24px; padding: 0 9px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-elevated); color: var(--text-primary);
+      font: inherit; cursor: pointer; }
+    .cut-load:disabled { cursor: default; opacity: 0.6; }
+    .cut-load:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    @media (forced-colors: active) { .cut-row { border-color: CanvasText; } }
+    @media (max-width: ${GRAPH_PHONE_MAX_WIDTH}px) { :host { right: 6px; bottom: 6px; font-size: 10.5px; } }
+  `],
+  template: `
+    @if (help()) { <p class="cut-help">{{ 'graph.cloud.help.cut' | transloco }}</p> }
+    <div class="cut-row" role="status">
+      <p class="cut-text">{{ text() }}</p>
+      <button type="button" class="cut-load" [disabled]="busy()" [attr.aria-busy]="busy() ? 'true' : null" (click)="loadAll.emit()">{{ 'graph.cloud.cut.loadAll' | transloco }}</button>
+    </div>
+    @if (failed()) { <p class="cut-note cut-failed" role="alert">{{ 'graph.cloud.cut.failed' | transloco }}</p> }
+    @if (overMax()) { <p class="cut-note">{{ 'graph.cloud.cut.max' | transloco: { limit: limit } }}</p> }
+  `,
+})
+export class GraphCutNoticeComponent {
+  private readonly plural = inject(PluralText);
+
+  readonly cut = input.required<CloudCut>();
+  /** Load all is waiting for its answer. */
+  readonly busy = input(false);
+  /** The last Load all was refused or gave up. */
+  readonly failed = input(false);
+  /** The app's Help setting is on. */
+  readonly help = input(false);
+  readonly loadAll = output<void>();
+
+  protected readonly limit = ALL_MAX_RECORDS;
+  protected readonly text = computed(() => this.plural.text('graph.cloud.cut.notice', this.cut().records.total, { shown: this.cut().records.shown }));
+  protected readonly overMax = computed(() => this.cut().records.total > ALL_MAX_RECORDS);
+}

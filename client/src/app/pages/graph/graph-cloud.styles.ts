@@ -86,6 +86,8 @@ export const GRAPH_CLOUD_STYLES = `
   }
   /* Whole cloud in the stage's top-left corner; its look is the shared pill's (vb-pill, VIEW_BAR_TOKENS), only its place is here */
   .vb-corner { position: absolute; top: 10px; left: 10px; z-index: 2; }
+  /* a cut cloud's notice (app-graph-cut-notice) takes the foot's right corner: the counts move to the top-right corner above it */
+  .cloud-stage.cut .cloud-counts { bottom: auto; top: 10px; }
   @media (forced-colors: active) { .cloud-counts { border-color: CanvasText; } }
 
   .cloud-main { display: flex; flex: 1; min-height: 0; gap: 10px; }
@@ -148,6 +150,23 @@ export const GRAPH_CLOUD_STYLES = `
   .cloud-labels span.hover { color: #fff; }
   /* the pick's label: dark text on the accent (about 16:1); white on the dimmed accent read 2.26:1, under WCAG's 4.5:1 (the drive's axe scan) */
   .cloud-labels span.pick { color: var(--bg-primary); background: var(--accent); font-weight: 600; }
+  /* the lines' labels (bundle-443): the focused lines' with Labels on, the picked line's always, at each line's middle, in italics beside the names */
+  .cloud-line-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .cloud-line-labels span {
+    position: absolute;
+    left: 0;
+    top: 0;
+    padding: 0 4px;
+    border-radius: 4px;
+    background: rgba(13, 17, 23, 0.6);
+    color: #8b949e;
+    font-size: 10.5px;
+    font-style: italic;
+    line-height: 13px;
+    white-space: nowrap;
+    will-change: transform;
+  }
+  .cloud-line-labels span.picked { color: var(--bg-primary); background: var(--accent); font-style: normal; font-weight: 600; }
 
   .loading-overlay {
     position: absolute;
