@@ -729,7 +729,10 @@ the answer and its refusals are exactly the ones above, so a client written for 
 Files are the space's live files, as the file listing shows them, and only for a token that may read the space's files (`files: read`); for any other
 token the file count is 0 and no path is sent. An end of an edge or a link is a record of the kind it names, so an edge to a fact is drawn to the fact
 even when an entity has the same id, and `edgesLeftOut` counts only the lines whose end is no record of the answer (missing, or a kind you may not read).
-The revision moves on a write to any of the space's records (entities, edges, facts, chrono entries, files, links), a delete included.
+The revision moves on a write to any of the space's records (entities, edges, facts, chrono entries, files, links), a delete included. For a token that may
+not read a space's files the revision holds a fixed marker for that space's files instead of their top and count, so no write of a file moves it, no count of
+files reaches it, and it is never the revision a token that reads them is given. `cut.edges.total` counts the lines of the cloud this token reads: a link
+from a file it may not read is not one of them. A record deleted between the count and the read is counted as cut once; the next read corrects it.
 
 Over 250 000 records or 1 000 000 lines the answer is **cut**, never refused, and `cut` says how much: entities are kept first, then facts, chrono
 entries and files, each kind spread over the view's members in order; edges and links are kept only between records that are shown, edges first, and
