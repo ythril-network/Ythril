@@ -24,6 +24,7 @@ import { TestBed } from '@angular/core/testing';
 import { TranslocoService } from '@jsverse/transloco';
 import { PROJECTED, projectDots } from '../../core/graph-cloud/pick';
 import { EntryPopupComponent } from '../../shared/entry-popup.component';
+import { edgeAtOrdinal } from './graph-edge-panel.component';
 import { H, W, camera, click, el, mount, openRelations, panelOf, reducedMotion, settle, urlOf, type Page } from './graph-cloud.harness.fixture';
 import { kindsAnswer, type KindRow, type KindsBuilt } from './graph-cloud-kinds.fixture';
 
@@ -80,7 +81,7 @@ function clickLine(p: Page, built: Built, from: string, to: string): void {
   p.fixture.detectChanges();
 }
 
-type Body = { space: string; collection: string; filter: Record<string, unknown>; skip?: number };
+type Body = { space: string; collection: string; filter: Record<string, unknown>; skip?: number; limit?: number };
 const edgeReads = (p: Page): TestRequest[] => p.http.match((r) => r.url === '/api/filter' && (r.body as Body).collection === 'edges');
 const bodyOf = (r: TestRequest): Body => r.request.body as Body;
 const EDGE_DOC = {
@@ -117,9 +118,42 @@ describe('a click on a line opens the edge panel (Q-1091)', () => {
     clickLine(p, built, 'hub', 'a');
     const reads = edgeReads(p);
     expect(reads, 'one read of the edge').toHaveLength(1);
-    expect(bodyOf(reads[0])).toMatchObject({ space: 'work', collection: 'edges', filter: { from: 'hub', to: 'a', label: 'knows' }, skip: 0 });
-    expect(bodyOf(reads[0]).filter['fromKind'] ?? 'entity', 'an entity end names no other kind').toBe('entity');
-    expect(bodyOf(reads[0]).filter['toKind'] ?? 'entity').toBe('entity');
+    expect(bodyOf(reads[0])).toMatchObject({ space: 'work', collection: 'edges', filter: { from: 'hub', to: 'a', label: 'knows' } });
+    expect(bodyOf(reads[0]).filter, 'an entity end names its kind too: absent or entity (review of 2026-12-09, S1)').toMatchObject({
+      fromKind: { $in: ['entity', null] }, toKind: { $in: ['entity', null] },
+    });
+  });
+
+  // The filter door answers newest landing first and takes no `_id` sort (`SORTABLE_FIELDS`), while the cloud counts a pair's lines in `_id`
+  // order: the panel reads every edge of the pair and label and takes the ordinal among them in `_id` order itself.
+  it.each([[0, 'first'], [1, 'second']])('reads every edge of the pair and label, with no skip, and shows line %i of the pair as the edge at that place in id order, whatever order the answer is in (S1)', async (line, since) => {
+    reducedMotion();
+    const built = kindsAnswer({ space: 'work', members: ['work'], rows: WORK, edges: [['hub', 'a', 'knows'], ['hub', 'a', 'knows']], links: [] });
+    const p = mount('work', undefined, undefined, built.runner);
+    p.http.expectOne(isRead('work')).flush(built.body);
+    await settle();
+    p.frames.run(0);
+    p.fixture.detectChanges();
+    const projected = projectDots(built.positions, SIZES_OF(built.ids.length), camera(p), W, H);
+    click(p, projected[0], projected[1]);
+    p.frames.run(frameAt++);
+    p.fixture.detectChanges();
+    const open = Array.from((openRelations(p) as HTMLElement).querySelectorAll<HTMLElement>('.rel-group li'))
+      .filter((r) => norm(r.querySelector('.rel-name')) === 'Alpha')
+      .map((r) => r.querySelector<HTMLButtonElement>('button.rel-edge') as HTMLButtonElement);
+    expect(open, 'two lines of one pair and label, two rows').toHaveLength(2);
+    open[line].click();
+    p.fixture.detectChanges();
+    // the record panel's Relations tab reads edges of its own; the panel's read is the one for the pair and label
+    const read = edgeReads(p).find((r) => bodyOf(r).filter['label'] === 'knows' && bodyOf(r).filter['to'] === 'a') as TestRequest;
+    expect(read, 'the picked edge is read').toBeDefined();
+    expect(bodyOf(read).skip, 'no skip: the order of the store\'s answer is not the cloud\'s').toBeUndefined();
+    expect(bodyOf(read).limit, 'every edge of the pair, not one').toBeGreaterThan(1);
+    // Newest landing first, as the store answers: the edge of the highest id is first.
+    const newestFirst = [{ ...EDGE_DOC, _id: 'e-b', properties: { since: 'second' } }, { ...EDGE_DOC, _id: 'e-a', properties: { since: 'first' } }];
+    read.flush({ ok: true, data: { results: newestFirst, total: 2, limit: 1000, skip: 0, truncated: false } });
+    p.fixture.detectChanges();
+    expect(norm(edgePanel(p)), `line ${line} of the pair is the edge ${line} in id order`).toContain(since);
   });
 
   it('names the kind of an end that is not an entity in the read, so a fact with an entity\'s id is not that entity (D-F1)', async () => {
@@ -128,7 +162,7 @@ describe('a click on a line opens the edge panel (Q-1091)', () => {
     const reads = edgeReads(p);
     expect(reads).toHaveLength(1);
     expect(bodyOf(reads[0])).toMatchObject({ collection: 'edges', filter: { from: 'hub', to: 'f1', label: 'cites', toKind: 'fact' } });
-    expect(bodyOf(reads[0]).filter['fromKind'] ?? 'entity').toBe('entity');
+    expect(bodyOf(reads[0]).filter['fromKind'], 'the entity end is absent or entity').toEqual({ $in: ['entity', null] });
   });
 
   it('on a personal view reads the edge from the member that holds its start record, not from the view', async () => {
@@ -139,6 +173,15 @@ describe('a click on a line opens the edge panel (Q-1091)', () => {
     expect(reads).toHaveLength(1);
     expect(bodyOf(reads[0]).space, 'the member of the edge\'s start record').toBe('work');
     expect(bodyOf(reads[0]).filter).toMatchObject({ from: 'hub', to: 'a', label: 'knows' });
+  });
+});
+
+describe('the place of a line among the edges of its pair (S1)', () => {
+  it('counts in the store\'s id order, which is code point order, not UTF-16\'s', () => {
+    const astral = { _id: '\u{1F600}' }, fullwidth = { _id: '～' };
+    expect(edgeAtOrdinal([astral, fullwidth], 0), 'U+FF5E before U+1F600, as the store orders them').toBe(fullwidth);
+    expect(edgeAtOrdinal([astral, fullwidth], 1)).toBe(astral);
+    expect(edgeAtOrdinal([astral, fullwidth], 2), 'no edge at a place past the last').toBeNull();
   });
 });
 

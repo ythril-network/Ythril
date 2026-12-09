@@ -21,30 +21,54 @@ import { gaveUpText } from './graph-load-watch';
 
 /** A line's kind in `GraphCloud.edgeKind`: an edge record, read and opened as one; a link is a record's reference, shown from the cloud. */
 const EDGE = 0;
-/** An end's kind index for an entity, which the edge names by leaving its kind out. */
-const ENTITY = 0;
+/** A record's kind index in `GraphCloud.kind` for an entity, which an edge names by leaving its kind out. */
+export const ENTITY = 0;
+
+/** The most edges of one pair and label the panel reads to find the line's place among them; past it the panel says it cannot tell which. */
+export const SAME_PAIR_READ_LIMIT = 1000;
+
+/** The stored `fromKind` or `toKind` of an entity end: absent (the edge names no kind) or `entity`. */
+const ENTITY_END = { $in: ['entity', null] } as const;
 
 /** Where line `e` of `cloud` is read: its member, its ends with their kinds, its label, and its ordinal among the same (member, ends, label). */
 export interface EdgeAddress {
   readonly space: string;
-  readonly filter: Readonly<Record<string, string>>;
-  readonly skip: number;
+  readonly filter: Readonly<Record<string, unknown>>;
+  /** The line's place among the edges of that member, pair and label, counted in `_id` order, from 0. */
+  readonly ordinal: number;
 }
 
 /**
  * The read of edge line `e` (D-F1): through the member that holds its start record (a personal view's cloud draws every member's edges), with
- * the kind of each end that is not an entity (a fact with an entity's id is not that entity), and its ordinal among the cloud's edges of the same
- * member, ends and label, so a pair joined twice under one label reads the edge the reader clicked.
+ * the kind of each end (an entity's is absent or `entity`, so a fact with an entity's id is not that entity and the filter names both ends), and
+ * its ordinal among the cloud's edges of the same member, ends and label, so a pair joined twice under one label opens the edge the reader clicked.
  */
 export function edgeAddress(cloud: GraphCloud, e: number): EdgeAddress {
   const a = cloud.src[e] ?? 0, b = cloud.dst[e] ?? 0, label = cloud.label[e] ?? 0;
-  const filter: Record<string, string> = { from: cloud.ids[a] ?? '', to: cloud.ids[b] ?? '', label: cloud.labels[label] ?? '' };
-  if ((cloud.kind[a] ?? ENTITY) !== ENTITY) filter['fromKind'] = RECORD_KINDS[cloud.kind[a] ?? ENTITY] ?? 'entity';
-  if ((cloud.kind[b] ?? ENTITY) !== ENTITY) filter['toKind'] = RECORD_KINDS[cloud.kind[b] ?? ENTITY] ?? 'entity';
-  let skip = 0;
+  const endKind = (i: number): unknown => ((cloud.kind[i] ?? ENTITY) !== ENTITY ? RECORD_KINDS[cloud.kind[i] ?? ENTITY] ?? 'entity' : ENTITY_END);
+  const filter = { from: cloud.ids[a] ?? '', to: cloud.ids[b] ?? '', label: cloud.labels[label] ?? '', fromKind: endKind(a), toKind: endKind(b) };
+  let ordinal = 0;
   // the same start and end index is the same member, kind and id: the ordinal counts the edges before it of that pair and label
-  for (let k = 0; k < e; k++) if (cloud.src[k] === a && cloud.dst[k] === b && cloud.label[k] === label && cloud.edgeKind[k] === EDGE) skip++;
-  return { space: cloud.members[cloud.member[a] ?? -1] ?? cloud.space, filter, skip };
+  for (let k = 0; k < e; k++) if (cloud.src[k] === a && cloud.dst[k] === b && cloud.label[k] === label && cloud.edgeKind[k] === EDGE) ordinal++;
+  return { space: cloud.members[cloud.member[a] ?? -1] ?? cloud.space, filter, ordinal };
+}
+
+/** Stored ids in the store's order, which is code point order: UTF-16's `<` disagrees with it above U+D7FF. */
+function byCodePoint(a: string, b: string): number {
+  const x = Array.from(a), y = Array.from(b);
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const d = (x[i]?.codePointAt(0) ?? 0) - (y[i]?.codePointAt(0) ?? 0);
+    if (d !== 0) return d;
+  }
+  return x.length - y.length;
+}
+
+/**
+ * The edge of `ordinal` among `edges` in `_id` order, the order the cloud lists its lines in; null when there is none. The filter door answers
+ * newest landing first and takes no `_id` sort, so the order is made here, over every edge of the pair and label.
+ */
+export function edgeAtOrdinal<T extends { readonly _id: string }>(edges: readonly T[], ordinal: number): T | null {
+  return [...edges].sort((p, q) => byCodePoint(p._id, q._id))[ordinal] ?? null;
 }
 
 type EdgeRead =
@@ -62,8 +86,11 @@ type EdgeRead =
  * editor as an edge.
  *
  * What it prevents:
- * - Another member's edge, or the edge to a fact's entity twin, shown for the line clicked: the read names its member, its end kinds and its
- *   ordinal (`edgeAddress`).
+ * - Another member's edge, or the edge to a fact's entity twin, shown for the line clicked: the read names its member and both end kinds
+ *   (`edgeAddress`).
+ * - The other of two edges of one pair and label shown for the line clicked: the cloud counts them in `_id` order and the filter door answers
+ *   newest first with no `_id` sort, so the panel reads every edge of the pair and label and takes the line's ordinal among them in `_id` order
+ *   itself (`edgeAtOrdinal`).
  * - A late answer filling the next line's panel: the read goes through one `LatestWins` slot; one that never answers gives up after
  *   `WAIT_GIVE_UP_MS` into the failed state with Retry.
  * - Open in Brain on nothing: it waits for the read, and a link line, which is not an edge record, has none.
@@ -178,8 +205,13 @@ export class GraphEdgePanelComponent {
     if (this.link()) { this.read.set({ kind: 'link' }); return; }
     this.read.set({ kind: 'loading' });
     const a = this.address();
-    const one = filterCall<{ results: Edge[] }>(this.http, { space: a.space, collection: 'edges', filter: a.filter, limit: 1, skip: a.skip }).pipe(
-      map((r) => r.results?.[0] ?? null),
+    const one = filterCall<{ results: Edge[]; total?: number }>(this.http, { space: a.space, collection: 'edges', filter: a.filter, limit: SAME_PAIR_READ_LIMIT }).pipe(
+      map((r) => {
+        const rows = r.results ?? [];
+        // a place among edges can only be told from all of them: a wrong edge shown is worse than none
+        if ((r.total ?? rows.length) > rows.length) throw new Error(`${r.total} edges join this pair under this label; the panel reads ${rows.length}`);
+        return edgeAtOrdinal(rows, a.ordinal);
+      }),
       timeout(WAIT_GIVE_UP_MS),
     );
     this.slot.run(one, {

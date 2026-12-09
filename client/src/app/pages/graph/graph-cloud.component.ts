@@ -87,7 +87,7 @@ import { CloudLines } from './graph-cloud-lines';
 import { LoadAll, cloudRead } from './graph-cloud-read';
 import { CloudWalk } from './graph-cloud-walk';
 import { GraphCutNoticeComponent } from './graph-cut-notice.component';
-import { GraphEdgePanelComponent } from './graph-edge-panel.component';
+import { ENTITY, GraphEdgePanelComponent } from './graph-edge-panel.component';
 import { labelMenu as labelMenuOf } from './graph-cloud-label-menu';
 import { GraphKindPillsComponent } from './graph-kind-pills.component';
 import { GraphWalkGroupComponent } from './graph-walk-group.component';
@@ -419,8 +419,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     return readinessText(this.transloco, this.plural, reason);
   }
 
-  /** Read the cloud of the space or view and lay it out; Retry calls it again. `body`: Load all's answer, laid out in place of a read. */
-  load(body?: unknown): void {
+  /** Read the cloud of the space or view and lay it out; Retry calls it again. `loaded`: Load all's answer, parsed, laid out in place of a read. */
+  load(loaded?: GraphCloud): void {
     const space = this.space();
     if (!space || !this.viewReady) return;
     this.stopLoad();
@@ -433,14 +433,14 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     const run = this.layouts.begin(space);
     this.run = run;
     // the wait goes on past the read: it ends at the first frame drawn, or at whatever ends the load without one (`layOut`, `show`)
-    this.read = (body === undefined ? cloudRead(this.http, space).pipe(timeout(WAIT_GIVE_UP_MS)) : of(body)).subscribe({
-      next: (answer) => { void this.layOut(answer, run); },
+    this.read = (loaded === undefined ? cloudRead(this.http, space).pipe(timeout(WAIT_GIVE_UP_MS)) : of(loaded)).subscribe({
+      next: (answer) => { void this.layOut(answer, run, loaded); },
       error: (e: unknown) => { this.loadWatch.end(); this.readFailed(space, run, e); },
     });
   }
 
-  /** Load all: the space read again with the raised ceilings; a failure is said in the notice and the cloud drawn stays. */
-  protected loadAllRecords(): void { this.loadAll.start(cloudRead(this.http, this.space(), true), (body) => this.load(body)); }
+  /** Load all: the space read again with the raised ceilings; a failure, an answer of the wrong shape too, is said in the notice and the cloud drawn stays. */
+  protected loadAllRecords(): void { this.loadAll.start(cloudRead(this.http, this.space(), true), parseGraphCloud, (cloud) => this.load(cloud)); }
 
   protected setDepth(d: number): void {
     this.depth.set(d);
@@ -461,9 +461,9 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     this.loadError.set(loadFailureText(this.transloco, e));
   }
 
-  private async layOut(body: unknown, run: AbortController): Promise<void> {
+  private async layOut(body: unknown, run: AbortController, loaded?: GraphCloud): Promise<void> {
     let cloud: GraphCloud;
-    try { cloud = parseGraphCloud(body); } catch (e) {
+    try { cloud = loaded ?? parseGraphCloud(body); } catch (e) {
       this.layouts.end(run);
       this.loadWatch.end();
       this.loadError.set(e instanceof Error ? e.message : String(e));
@@ -531,7 +531,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     if (!id || !cloud) return;
     this.pendingFocus = null;
     // an id held by two member spaces of a view cannot be told apart from the id alone: neither is picked, and the tab says so
-    const held = cloud.ids.flatMap((recordId, k) => (recordId === id ? [k] : []));
+    // a table names an entity: a fact, a chrono entry or a file that has the same id is not the record it sent
+    const held = cloud.ids.flatMap((recordId, k) => (recordId === id && cloud.kind[k] === ENTITY ? [k] : []));
     if (held.length === 1) {
       this.depth.set(FOCUS_DEPTH);
       this.select(held[0]);
