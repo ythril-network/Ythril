@@ -209,7 +209,9 @@ export function classifyOperation(operation: string): CallClass | null {
   // WRITING to the space, which is a question about the space's contents and is the step before a
   // migration. Excluded, the careful operator who checks first would register less demand than the one
   // who converts blind.
-  if (/\.(list|get|stats|er_model|traverse|export|search|validate|cascade_preview|convert_preflight)$/.test(operation)) return 'read';
+  //
+  // `entity_type_stats` (Q-1050) is `stats` narrowed to one entity type: the same read of what a space contains.
+  if (/\.(list|get|stats|entity_type_stats|er_model|traverse|export|search|validate|cascade_preview|convert_preflight)$/.test(operation)) return 'read';
 
   // A Linked Data address read (Q-758) reads a record as `entity.get` does.
   if (operation === 'ld.read') return 'read';
