@@ -31,8 +31,6 @@ import { auditRowsOf, untilAuditWritesLanded } from './_audit-rows.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { openFileActDoors } from './_file-act-doors.mjs';
 import { seedClaim, jobOf } from './_media-claim.mjs';
-import { waitFor } from '../_shared/wait-for.mjs';
-import { elapse } from '../_shared/sleep.mjs';
 import { NOW, METRICS, fileRow, derivedRow, runPass, repairSteps, spaceEntry, addedKeys, fileTombstoneRow, repairCountersOrZero, repairCounters, counterDelta } from './_leaked-rows-repair.mjs';
 import { metricValue } from './_metric-series.mjs';
 
@@ -159,7 +157,7 @@ describe('the leaked-rows repair reads and reports what it did (real MongoDB)', 
 
   it('O4: a pass that removed rows writes one audit entry for the space, and a pass that removed nothing writes none', async () => {
     await runPass();     // nothing to remove
-    await elapse(300, 'absence window: no audit entry for a pass that removed nothing (the positive control, a pass that removed rows, follows in this case)');   // an absence: the audit write is not awaited by the pass, so its window has to elapse in full
+    await untilAuditWritesLanded();   // an absence: the audit write is not awaited by the pass, but it is background work a wait can end on
     assert.deepEqual(await auditRows(), [], 'a pass that removed nothing was audited');
 
     await files().insertMany([derivedRow(S, 'gone.pdf#chunk0', 'gone.pdf'), derivedRow(S, 'gone2.pdf#chunk0', 'gone2.pdf')]);
@@ -167,7 +165,7 @@ describe('the leaked-rows repair reads and reports what it did (real MongoDB)', 
     for (const k of addedKeys(entry, knownKeys)) delete entry[k];
     await runPass();
 
-    await waitFor(async () => (await auditRows()).length >= 1, 5000, 50, 'no audit entry', { what: 'the repair\'s audit entry' }).catch(() => {});
+    await untilAuditWritesLanded();
     const audit = await auditRows();
     assert.equal(audit.length, 1, `a pass that removed rows wrote ${audit.length} audit entries (one per space per pass): ${JSON.stringify(audit)}`);
     assert.equal(audit[0].operation, 'file.leaked_rows.repair');

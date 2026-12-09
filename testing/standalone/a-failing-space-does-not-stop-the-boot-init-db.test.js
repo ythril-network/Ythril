@@ -38,7 +38,7 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openPushDoor } from './_push-door.mjs';
 import { withCollectionAsView } from './_write-faults.mjs';
-import { waitFor } from '../_shared/wait-for.mjs';
+import { backgroundSettled } from '../_shared/background-settled.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -54,7 +54,11 @@ describe('boot init isolates a failing space, and every initialised space is con
   let door, lifecycle, loader, db, unsubscribe;
   const lines = [];
   const statusOf = (id) => loader.getConfig().spaces.find(s => s.id === id)?.indexStatus;
-  const settled = (id) => waitFor(() => SETTLED.includes(statusOf(id)), 30_000, 50, undefined, { what: `the index confirmation to reach a verdict for '${id}'` });
+  /** The confirmation is background work of the space: once it settled, its verdict is written. */
+  const settled = async (id) => {
+    await backgroundSettled({ space: id, kind: 'index-confirm' }, { what: `the index confirmation of '${id}'`, timeout: 30_000 });
+    assert.ok(SETTLED.includes(statusOf(id)), `'${id}' reads ${statusOf(id)} once its index confirmation settled: the confirmation ran untracked`);
+  };
   const initWarnsFor = (id) => lines.filter(l => l.includes('WARN') && l.includes(`${STEP} failed for space '${id}'`));
   const indexCount = async (id) => (await db.collection(`${id}_facts`).indexes()).length;
 

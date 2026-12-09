@@ -41,6 +41,7 @@ import path from 'node:path';
 import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
 import { unitAt, queryAxis, startStubEmbedder, createSpaceCollections, waitUntilServing, waitUntilTrue } from './_vector-harness.mjs';
 import { elapse } from '../_shared/sleep.mjs';
+import { searchPresenceSettled } from './_search-presence-settled.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -131,7 +132,7 @@ describe('a search index exists only while its collection holds a record', { ski
     const atOnce = await recallAll(SPACE);
     assert.deepEqual(atOnce.ids, ['first'], 'the fresh-write channel must answer for a record whose index is still building');
 
-    await presence.searchIndexPresenceSettled(SPACE);
+    await searchPresenceSettled(SPACE);
     assert.deepEqual(await names(coll), [`${coll}_embedding`], 'the first write did not bring an index up');
     for (const s of SUFFIXES.filter(x => x !== 'entities')) assert.deepEqual(await names(`${SPACE}_${s}`), []);
     await waitUntilServing(mongo, coll, `${coll}_embedding`, { dims: DIMS, n: 1 });
@@ -144,7 +145,7 @@ describe('a search index exists only while its collection holds a record', { ski
   it('an index built after records exist ingests every one of them', async () => {
     const coll = `${SPACE}_chrono`;
     await mongo.col(coll).insertMany(['c1', 'c2', 'c3', 'c4', 'c5'].map(id => rec(id, { title: id })));
-    await presence.searchIndexPresenceSettled(SPACE);
+    await searchPresenceSettled(SPACE);
     assert.deepEqual(await names(coll), [`${coll}_embedding`]);
     await waitUntilServing(mongo, coll, `${coll}_embedding`, { dims: DIMS, n: 5 });
   });
@@ -164,14 +165,14 @@ describe('a search index exists only while its collection holds a record', { ski
       const coll = `${SPACE}_edges`;
       for (let round = 0; round < 3; round++) {
         await mongo.col(coll).insertOne(rec(`e-seed-${order}-${round}`));
-        await presence.searchIndexPresenceSettled(SPACE);
+        await searchPresenceSettled(SPACE);
         await mongo.col(coll).deleteMany({});
         const id = `e-${order}-${round}`;
         const both = order === 'check first'
           ? [presence.checkEmptinessNow(coll), mongo.col(coll).insertOne(rec(id))]
           : [mongo.col(coll).insertOne(rec(id)), presence.checkEmptinessNow(coll)];
         await Promise.all(both);
-        await presence.searchIndexPresenceSettled(SPACE);
+        await searchPresenceSettled(SPACE);
         // The real invariant, asked of the index itself rather than of the catalogue: it serves the record.
         await waitUntilServing(mongo, coll, `${coll}_embedding`, { dims: DIMS, n: 1 });
         await mongo.col(coll).deleteMany({});

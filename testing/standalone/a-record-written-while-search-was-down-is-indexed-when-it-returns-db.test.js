@@ -45,6 +45,7 @@ import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness
 import { unitAt, queryAxis, startStubEmbedder, createSpaceCollections, waitUntilServing, waitUntilTrue } from './_vector-harness.mjs';
 import { installSearchOutage } from './_search-outage.mjs';
 import { elapse } from '../_shared/sleep.mjs';
+import { searchPresenceSettled } from './_search-presence-settled.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -112,7 +113,7 @@ describe('a record written while search was down is indexed when it returns', { 
     await startOutage();
     const coll = `${SPACE}_entities`;
     await mongo.col(coll).insertOne(rec(SPACE, 'first'));
-    await presence.searchIndexPresenceSettled(SPACE);
+    await searchPresenceSettled(SPACE);
     assert.equal(presence._presenceBeliefOf(coll), 'deferred',
       'an `unavailable` outcome was recorded as something a write will never revisit');
     assert.deepEqual(await names(coll), [], 'an index appeared although search was down');
@@ -123,7 +124,7 @@ describe('a record written while search was down is indexed when it returns', { 
     const coll = `${SPACE}_entities`;
     const readsBefore = outage.calls('findOne', coll);
     for (let i = 0; i < 6; i++) await mongo.col(coll).insertOne(rec(SPACE, `more-${i}`));
-    await presence.searchIndexPresenceSettled(SPACE);
+    await searchPresenceSettled(SPACE);
     await elapse(300, 'absence window: a reconcile a write to a deferred collection started would probe the store inside it');
     assert.equal(outage.calls('findOne', coll), readsBefore,
       'a write to a deferred collection started a reconcile — with search down, every write would retry the probe path');
@@ -134,7 +135,7 @@ describe('a record written while search was down is indexed when it returns', { 
     const coll = `${SPACE}_entities`;
     outage.setDown(false);
     await eventually(`${coll}'s index being built after the heal`, async () => (await names(coll)).includes(`${coll}_embedding`) || await names(coll));
-    await presence.searchIndexPresenceSettled(SPACE);
+    await searchPresenceSettled(SPACE);
     assert.equal(presence._presenceBeliefOf(coll), 'indexed');
     await waitUntilServing(mongo, coll, `${coll}_embedding`, { dims: DIMS, n: 7 });
     // Past the fresh-write window only the index can answer: the records must be in it.
@@ -153,7 +154,7 @@ describe('a record written while search was down is indexed when it returns', { 
       await mongo.col(coll).insertOne(rec(space, `r-${depth}`));
       await eventually(`${coll} getting its index (flip ${depth} microtasks after the window)`,
         async () => (await names(coll)).includes(`${coll}_embedding`) || await names(coll), 60_000);
-      await presence.searchIndexPresenceSettled(space);
+      await searchPresenceSettled(space);
     }
   });
 
@@ -161,7 +162,7 @@ describe('a record written while search was down is indexed when it returns', { 
     await startOutage();
     const coll = `${RESTORED}_facts`;
     await mongo.col(coll).insertOne(rec(RESTORED, 'kept'));
-    await presence.searchIndexPresenceSettled(RESTORED);
+    await searchPresenceSettled(RESTORED);
     assert.equal(presence._presenceBeliefOf(coll), 'deferred');
 
     mongo.reportDatabaseReplaced();

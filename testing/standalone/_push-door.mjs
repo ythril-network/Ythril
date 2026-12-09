@@ -38,6 +38,7 @@ import { wipeParts, RECORD_PARTS } from './_space-snapshot.mjs';
 import { drainWrites } from './_active-operations.mjs';
 import { refuseConflictingPushDoorOptions } from './_push-door-options.mjs';
 import { initSpacesTogether } from './_init-spaces-together.mjs';
+import { searchPresenceSettled } from './_search-presence-settled.mjs';
 
 /** A peer-bound token that reaches every space by its own scope (an unknown peer falls through to space scope). */
 export const PEER_TOKEN = Object.freeze({
@@ -210,9 +211,8 @@ async function assemblePushDoor({ suite, spaces, monitorCommands, mongo, tmpDir,
   const { resolveNetworkSpaceAlias } = await import('../../server/dist/api/sync/space-alias.js');
   const { initSpace } = await import('../../server/dist/spaces/lifecycle.js');
   await initSpacesTogether(spaces.map(s => s.id), initSpace);
-  const { searchIndexPresenceSettled } = await import('../../server/dist/spaces/search-index-presence.js');
   /** Every search-index presence reconcile queued so far on the door's spaces has finished. */
-  const presenceSettled = () => Promise.all(spaces.map(s => searchIndexPresenceSettled(s.id)));
+  const presenceSettled = () => Promise.all(spaces.map(s => searchPresenceSettled(s.id)));
 
   // ── The counter probe: the highest value a COMPLETED counter write left, per space ─────────────────────────
   const landed = new Map();

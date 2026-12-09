@@ -26,6 +26,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { logLinesDuring } from './_log-lines.mjs';
+import { backgroundSettled } from '../_shared/background-settled.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ythril-cfg-beside-'));
 const CONFIG_PATH = path.join(dir, 'config.json');
@@ -53,8 +54,11 @@ const realUnwatchFile = fs.unwatchFile;
 /** Deliver one poll of the watcher, as `fs.watchFile` does when the file's stat changed, and let the reload it starts finish. */
 async function poll() {
   listener({ mtimeMs: Date.now() }, { mtimeMs: 0 });
-  await loader.configReloadsSettled({ withinMs: 5000 });
+  await reloadsSettled();
 }
+
+/** Every reload of config.json the watcher or the reload door started has ended: background work the server holds by its kind. */
+const reloadsSettled = () => backgroundSettled({ kind: 'config-reload' }, { what: 'the config reloads', timeout: 5000 });
 
 /** Hold the background flush's next temp-file write until released. */
 function holdFlushWrite() {
@@ -159,7 +163,7 @@ describe('an edit to config.json beside a server write', () => {
       hold.restore();
     }
     for (let i = 0; i < 500 && reloads === 0; i++) await turn();
-    await loader.configReloadsSettled({ withinMs: 5000 });
+    await reloadsSettled();
     assert.equal(reloads, 1, 'the change skipped while a write of ours was in flight was never judged again: the edit waits for the next change to the file');
     assert.equal(loader.getConfig().spaces[0].label, 'Edited While In Flight');
     assert.equal(loader.getConfig().instanceLabel, 'in flight', 'the reload dropped the change the flush wrote');
@@ -175,7 +179,7 @@ describe('an edit to config.json beside a server write', () => {
     loader.saveConfig(held);
     const disk = readDisk();
     open();
-    await loader.configReloadsSettled({ withinMs: 5000 });
+    await reloadsSettled();
     assert.equal(disk.spaces[0].label, 'Claimed Not Yet Reloaded', 'a save before the watcher\'s reload ran erased the edit the watcher had claimed');
     assert.equal(loader.getConfig().spaces[0].label, 'Claimed Not Yet Reloaded');
     assert.equal(loader.getConfig().instanceLabel, 'in the gap');

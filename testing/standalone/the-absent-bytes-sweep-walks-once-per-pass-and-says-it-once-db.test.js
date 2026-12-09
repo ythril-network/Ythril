@@ -34,7 +34,6 @@ import { mongoSkipReason } from './_mongo-harness.mjs';
 import { auditRowsOf, untilAuditWritesLanded } from './_audit-rows.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { openFileActDoors } from './_file-act-doors.mjs';
-import { waitFor } from '../_shared/wait-for.mjs';
 import { elapse } from '../_shared/sleep.mjs';
 import { NOW, DAY, after as at, SHA_PRESENT, runPass, sweepSteps, resetSweepSteps, sweepOperation, orphan, retired } from './_absent-bytes-sweep.mjs';
 
@@ -133,8 +132,8 @@ describe('the absent-bytes sweep walks once per pass and says it once (real Mong
     await untilComplete(LATER);
     assert.ok(retired(await rowOf('a-gone.txt')) && retired(await rowOf('z-gone.txt')), 'fixture: the second pass did not remove both rows');
 
-    await waitFor(async () => (await auditRows()).length >= 1, 5000, 50, 'no audit entry', { what: 'the sweep\'s audit entry' }).catch(() => {});
-    await elapse(300, 'absence window: a second audit entry of the same pass');
+    // Every audit insert the passes started has landed once the audit work settled: a second entry of the same pass would be there now.
+    await untilAuditWritesLanded();
     const audit = await auditRows();
     assert.equal(audit.length, 1, `one pass wrote ${audit.length} audit entries: ${JSON.stringify(audit.map(a => a.changes))}`);
     const said = JSON.stringify(audit[0]);
