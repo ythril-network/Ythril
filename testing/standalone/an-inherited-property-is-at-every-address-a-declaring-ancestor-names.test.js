@@ -42,6 +42,7 @@ const { schemaFromRdf } = await import('../../server/dist/rdf/schema-from-rdf.js
 const { quadsToOps, recordKey } = await import('../../server/dist/rdf/quads-to-ops.js');
 const { addressNames, termOfIri } = await import('../../server/dist/rdf/term-reverse.js');
 const { termClashes, prefixesFor } = await import('../../server/dist/rdf/term-iri.js');
+const { resolveMetaRefs } = await import('../../server/dist/spaces/schema-validation.js');
 const { quadCandidates } = await import('../../server/dist/rdf/quad-candidates.js');
 const { typeRelationIssues, effectiveTypeSchemas } = await import('../../schema/dist/internal.js');
 
@@ -104,7 +105,7 @@ function schemaBack(m) {
 function translate(m, quads, { stored = [], minted = [] } = {}) {
   const names = addressNames(m);
   const ctx = contextFor({
-    meta: m, names, quads, mode: m.validationMode,
+    meta: resolveMetaRefs(m), names, quads, mode: m.validationMode,
     stored: new Map(stored.map(id => [recordKey('entity', id), { doc: { _id: id } }])),
     minted: new Map(minted.map(([key, id]) => [key, { kind: 'entity', id }])),
   });
@@ -153,7 +154,9 @@ describe('S1 a diamond: the record writes every namer\'s address', () => {
 
   it('SPARQL `?s <Worker#name2> ?v` reads the Employee records', () => {
     const finds = quadCandidates([{ termType: 'Variable', value: 's' }, { termType: 'NamedNode', value: at('Worker', 'name2') }, { termType: 'Variable', value: 'v' }, undefined], { meta: DIAMOND });
-    assert.ok(finds.some(f => f.kind === 'entity' && (f.walk || f.filter.type === 'Employee')), `no find reads an Employee: ${JSON.stringify(finds)}`);
+    // L4-9: a find that walks every entity would pass any check; the Employee records are found by a filter on their type (the type itself, or a list that has it).
+    const names = (type) => (typeof type === 'string' ? [type] : Array.isArray(type?.$in) ? type.$in : []);
+    assert.ok(finds.some(f => f.kind === 'entity' && !f.walk && names(f.filter?.type).includes('Employee')), `no find reads the Employee records by their type: ${JSON.stringify(finds)}`);
   });
 });
 
@@ -339,6 +342,28 @@ function hierarchyOf(seed) {
   });
   return types;
 }
+
+// The import translates under the EFFECTIVE meta (the hierarchy folded into each type, `resolveMetaRefs`), while the record form is written under the
+// stored one: a folded copy of an ancestor's property, and of an equivalent's, must give no record another property or another address.
+describe('S11 a record of a small hierarchy reads back under the effective meta as it was written under the stored one', () => {
+  it(`over ${SEEDS.length} seeded hierarchies, every type's record`, () => {
+    let judged = 0;
+    for (const seed of SEEDS) {
+      const types = hierarchyOf(seed);
+      const m = meta(types);
+      if (typeRelationIssues(m.typeSchemas, true).length > 0 || termClashes(m).length > 0) continue;
+      const effective = effectiveTypeSchemas(m.typeSchemas, true).entity;
+      for (const [i, type] of Object.keys(types).entries()) {
+        const properties = {};
+        for (const [p, ps] of Object.entries(effective[type]?.propertySchemas ?? {})) properties[p] = Array.isArray(ps.enum) ? ps.enum[0] : 'v';
+        const doc = record(`r${i}`, type, properties);
+        assert.deepEqual(propertiesBack(m, doc) ?? {}, properties, `seed ${seed}: the ${type} record of ${JSON.stringify(types)}`);
+        judged++;
+      }
+    }
+    assert.ok(judged > 0, 'no hierarchy was judged');
+  });
+});
 
 describe('S10 every exported record of a small hierarchy conforms to the exported shapes', () => {
   it(`over ${SEEDS.length} seeded hierarchies of at most ${MAX_TYPES} types`, async () => {
