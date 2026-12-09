@@ -82,6 +82,7 @@ import { onRecordCollectionWrite } from '../db/mongo.js';
 import { keyedLock } from '../util/keyed-lock.js';
 import { EVERY_COLLECTION, type MethodEffect } from '../db/record-write-observer.js';
 import { log, peerText } from '../util/log.js';
+import { startInBackground, trackInBackground } from '../util/background-work.js';
 import { envInt } from '../config/env-num.js';
 import {
   VECTOR_INDEXED_COLLECTIONS, type VectorIndexedCollection,
@@ -152,7 +153,8 @@ function schedule(name: string, opts: ReconcileOpts = {}): Promise<Belief | unde
     return reconcileNow(name, st, opts);
   });
   if (!opts.explicit) st.queued = task;
-  return task;
+  // Every reconcile, whoever asked for it, is background work of its space: a test and the shutdown wait for it there.
+  return trackInBackground('search-presence', parseIndexedCollection(name)?.spaceId ?? null, task);
 }
 
 async function reconcileNow(name: string, st: CollectionState, opts: ReconcileOpts): Promise<Belief | undefined> {
@@ -233,7 +235,10 @@ function onRecordWrite(name: string, effect: MethodEffect): void {
     return;
   }
   const st = stateOf(name);
-  if (effect.write && st.belief !== 'indexed' && st.belief !== 'deferred') void schedule(name);
+  if (effect.write && st.belief !== 'indexed' && st.belief !== 'deferred') {
+    const reconcile = schedule(name);
+    startInBackground('search-presence', parseIndexedCollection(name)?.spaceId ?? null, () => reconcile);
+  }
   if (effect.delete) armDropCheck(name);
 }
 
@@ -275,14 +280,6 @@ export function forgetSpaceSearchIndexWaiters(spaceId: string): void {
     forgetSearchWaiter(waiterKey(name));
     const st = states.get(name);
     if (st?.belief === 'deferred') st.belief = undefined;
-  }
-}
-
-/** Wait until every reconcile queued so far on a space's collections has finished. For tests and shutdown. */
-export async function searchIndexPresenceSettled(spaceId: string): Promise<void> {
-  for (const suffix of VECTOR_INDEXED_COLLECTIONS) {
-    const name = `${spaceId}_${suffix}`;
-    if (states.has(name)) await reconciles.idle(name);
   }
 }
 

@@ -36,7 +36,7 @@ export const BACKGROUND_KINDS = Object.freeze([
   'space-act', 'rdf-import-sweep', 'ingest', 'boot-resume', 'boot-sweep', 'suppression-sweep', 'reindex-sweep',
   'index-confirm', 'ttl-index', 'search-presence', 'search-readiness', 'config-reload', 'config-flush', 'network-note',
   'member-notice', 'sync-cycle', 'sync-trigger', 'linkage-check', 'tombstone-drop', 'search-index-drop',
-  'webhook-success-check', 'write-observer', 'at-rest-migration', 'retry-queue-indexes', 'coalesced-rerun',
+  'webhook-success-check', 'write-observer', 'at-rest-migration', 'retry-queue-indexes', 'query-indexes', 'coalesced-rerun',
 ] as const);
 export type BackgroundKind = typeof BACKGROUND_KINDS[number];
 

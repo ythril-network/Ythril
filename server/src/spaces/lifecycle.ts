@@ -15,11 +15,12 @@ import { invalidateUsageCache } from '../quota/quota.js';
 import { log, peerList, peerText } from '../util/log.js';
 import type { Config, SpaceConfig, FactDoc } from '../config/types.js';
 import type { ParsedSpaceMeta } from './body-schemas.js';
-import { VECTOR_INDEXED_COLLECTIONS, finalizeSpaceIndexReady, dropCollectionSearchIndexes } from './vector-index.js';
+import { VECTOR_INDEXED_COLLECTIONS, dropCollectionSearchIndexes } from './vector-index.js';
 import { spaceActKnob } from './space-act-contract.js';
 import { withinTimeBound } from '../util/time-bound.js';
 import { armSearchIndexPresence, reconcileSpaceSearchIndexes, forgetSpaceSearchIndexWaiters } from './search-index-presence.js';
-import { afterSearchUp, forgetSearchWaiter } from './search-readiness.js';
+import { forgetSearchWaiter } from './search-readiness.js';
+import { confirmIndexesBehind, confirmWaiterKey } from './index-confirmation.js';
 import { SPACE_COLLECTIONS, repairStaleSpaceIds, dropLegacyPrefixedIndexes, dropSupersededEdgeIdentityIndex, pendingOpConflictMessage, pendingOpStillFailingMessage, setReindexNeeded } from './_shared.js';
 import {
   runSpaceAct, registerOwnSpaceAct, releaseSpaceActWaiter, defineSpaceActBody, spaceActRunning, SpaceActsClosedError, canonicalWipeTypes,
@@ -47,7 +48,6 @@ import { retireEmbedWorkOfRemovedRows } from '../files/file-embed-work.js';
 import { buildSpaceIndexesAtInit, forgetSpaceIndexWarnings } from './space-indexes.js';
 import { edgesHoldNoRow } from './edge-identity-index.js';
 import { RECORD_TYPE_OF } from '../sync/replicated-families.js';
-import { envInt } from '../config/env-num.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { eachSpace, type WalkResult } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
@@ -178,22 +178,8 @@ export async function initSpace(
   }
 }
 
-/**
- * How long the background pass waits for one space's indexes, in ms.
- *
- * Ten minutes, not the 60 seconds the boot path used. The old ceiling existed because boot was blocked
- * on it, so it had to be short — and being short is exactly why it always expired on a real migration
- * and reported `failed` for indexes that were building perfectly well. Off the boot path nothing is
- * waiting on this but a status label, so it can afford to be long enough to be TRUE.
- */
-const STARTUP_INDEX_READY_TIMEOUT_MS = envInt('INDEX_READY_TIMEOUT_MS', 10 * 60_000);
-
-/** How many spaces confirm their index builds at once, once boot has already finished. */
-const FINALIZE_CONCURRENCY = 3;
-
 /** The step names the walks below report under (`util/housekeeping-walk.ts`), declared once so their counters start at 0. */
 const SPACE_INIT_STEP = declareStep('space init');
-const INDEX_CONFIRMATION_STEP = declareStep('index confirmation');
 /** A deleted space's search-index drop (`dropSpaceData`), said through the shared reporter and not a line of its own: once per window, and counted. */
 const INDEX_DROP_STEP = declareStep('space delete search-index drop');
 const INDEX_DROP_RETRIED = 'by the collection drop that follows';
@@ -266,7 +252,7 @@ interface OwedInitPass {
  *  - **its own walk step** (`eachSpace`): a failure is said once through the shared reporter (`space init failed for space '<id>': …
  *    — retried next reload`), the others are still initialised, and a store that is not answering ends the walk once;
  *  - **owed until it lands**: a failed space stays in {@link spacesOwedInit} and the next reload initialises it again;
- *  - **confirmed**: every space whose init landed is marked `building` and handed to `confirmSpaceIndexesInBackground`, which settles it
+ *  - **confirmed**: every space whose init landed is marked `building` and handed to the confirmation (`index-confirmation.ts`), which settles it
  *    to `ready`/`failed` (or defers it while search is down). Initialisation never waits for the index builds (`initAllSpaces`
  *    explains why), so the confirmation is how a space gets a verdict, whichever of the three ways it was initialised.
  *
@@ -306,7 +292,7 @@ async function initOwedSpaces(): Promise<OwedInitPass> {
       }
     });
     log.info(`Initialised ${ids.length} space(s); confirming vector index readiness in the background.`);
-    void confirmSpaceIndexesInBackground(ids);
+    confirmIndexesBehind(ids);
   }
   return { toInit, landed, failures, walk };
 }
@@ -358,9 +344,6 @@ export async function initAddedSpaces({ added, audit, rearm, reservedBefore }: A
     `Space init failed for ${peerList(stillOwed, ', ')}.${why} ${stillOwed.length === 1 ? 'It is' : 'They are'} initialised again by the next reload.`);
 }
 
-/** The key a space's deferred confirmation waits under (`afterSearchUp`): one per space, removed with the space. */
-const confirmWaiterKey = (spaceId: string): string => `confirm-space:${spaceId}`;
-
 /**
  * Initialise all spaces defined in config.
  *
@@ -403,78 +386,6 @@ export async function initAllSpaces(): Promise<void> {
   // The reload's own init walk (`initOwedSpaces`): each space in its own step, so a space that cannot be initialised is said once
   // and stays owed to the next reload while the others are initialised and confirmed. It used to stop the boot's init at that space.
   await initOwedSpaces();
-}
-
-/**
- * Confirm index readiness after boot, a few spaces at a time.
- *
- * Bounded because the alternative is unbounded: one `finalizeSpaceIndexReady` per space, each polling
- * every collection's index once a second. Thirteen spaces would be ~65 pollers hitting
- * `listSearchIndexes` every second for as long as the builds take — replacing a startup stall with a
- * self-inflicted load spike on the database that is doing the building.
- *
- * Deliberately not awaited by the caller, and deliberately never throwing: nothing downstream of boot
- * depends on the outcome, and an unhandled rejection here would take down a process whose only pending
- * work is a status label.
- */
-async function confirmSpaceIndexesInBackground(spaceIds: readonly string[]): Promise<void> {
-  const failed: string[] = [];
-  const deferred: string[] = [];
-  /*
-   * One walk, `FINALIZE_CONCURRENCY` spaces at a time (`eachSpace`, `limit`): a space's failure is reported in the walk's own
-   * line and the others are still confirmed, and a store that is not answering ends the pass once instead of costing one
-   * bound per space. The POLLING inside `finalizeSpaceIndexReady` keeps its own deadline (`STARTUP_INDEX_READY_TIMEOUT_MS`) —
-   * it waits on a build, which is not an operation a per-op bound can be right for — and `listSearchIndexes` / `createIndex`
-   * are the stated exemptions to the housekeeping bound (`db/write-bound.ts`).
-   */
-  const walk = await eachSpace(INDEX_CONFIRMATION_STEP, spaceIds, async (spaceId) => {
-    const verdict = await finalizeSpaceIndexReady(spaceId, { timeoutMs: STARTUP_INDEX_READY_TIMEOUT_MS });
-    if (verdict === 'deferred') deferred.push(spaceId);
-    else if (!verdict) failed.push(spaceId);
-  }, { limit: FINALIZE_CONCURRENCY, when: 'next boot' });
-  // A space that threw, was in quarantine, or sat behind a stop was not confirmed: it did not reach ready.
-  const answered = new Set(walk.outcomes.filter(o => o.status === 'ok').map(o => o.spaceId));
-  for (const spaceId of spaceIds) if (!answered.has(spaceId) && !failed.includes(spaceId)) failed.push(spaceId);
-
-  /*
-   * A space whose confirmation was DEFERRED (database search was not answering, Q-113) is neither confirmed nor
-   * failed: it stays `building` and is confirmed again when the service returns. The late run is THIS function,
-   * so it goes through the same `eachSpace(…, { limit: FINALIZE_CONCURRENCY })` walk and, as a waiter, the same three at a
-   * time; it runs on the same `STARTUP_INDEX_READY_TIMEOUT_MS`, which therefore starts at the confirmation and
-   * not at boot (a service back after eleven minutes must not find every waiting space already past its window).
-   * It builds first — boot's `initSpace` could not, search was down — and the polling that follows would
-   * otherwise wait for an index nobody is going to create.
-   */
-  for (const spaceId of deferred) {
-    if (!getConfig().spaces.some(s => s.id === spaceId)) continue;   // deleted while the verdict was coming
-    afterSearchUp(confirmWaiterKey(spaceId), async () => {
-      if (!getConfig().spaces.some(s => s.id === spaceId)) return;
-      await reconcileSpaceSearchIndexes(spaceId);
-      await confirmSpaceIndexesInBackground([spaceId]);
-    });
-  }
-
-  // Say what happened, rather than announcing success unconditionally.
-  //
-  // This line used to read `Vector index readiness confirmed for all spaces.` no matter the outcome —
-  // and on a deployment where every space failed it printed IMMEDIATELY AFTER the lines saying so. A
-  // reporter quoted all three together. Two log lines a paragraph apart that contradict each other do
-  // not just fail to inform; they teach an operator that this log is not worth reading.
-  if (deferred.length > 0) {
-    log.warn(
-      `Vector index readiness is deferred for ${deferred.length} of ${spaceIds.length} space(s): database search is `
-      + 'not answering yet. They stay "building" and are confirmed by themselves when it returns.'
-      + (failed.length > 0 ? ` ${failed.length} other(s) did not reach ready: ${peerList(failed, ', ')}.` : ''),
-    );
-  } else if (failed.length === 0) {
-    log.info(`Vector index readiness confirmed for all ${spaceIds.length} space(s).`);
-  } else {
-    log.warn(
-      `Vector indexes did not reach ready for ${failed.length} of ${spaceIds.length} space(s): ` +
-      `${peerList(failed, ', ')}. Recall may still work — check the per-index lines above for what was ` +
-      'actually observed, and Settings → Space → Danger Zone can rebuild them.',
-    );
-  }
 }
 
 /** Ensure the built-in 'general' space exists in config and MongoDB */
@@ -618,7 +529,7 @@ async function createClaimedSpace(opts: CreateSpaceOptions, creator: SpaceCreato
   }
   // The same confirmation boot runs: a space created while search is down is deferred, not failed, and is
   // confirmed when the service returns.
-  void confirmSpaceIndexesInBackground([opts.id]);
+  confirmIndexesBehind([opts.id]);
   return space;
 }
 

@@ -53,6 +53,7 @@ import { membersBehindConversionSteps, membersBehindNewKeys, membersBehindRoundT
 import { visibleNetworks } from '../auth/network-rights.js';
 import { proposeRound } from '../networks/propose-round.js';
 import { log, NAME_QUOTED, peerList, peerText, refusalOfParse } from '../util/log.js';
+import { startInBackground } from '../util/background-work.js';
 import { capDocExtractionMode } from '../files/converters/extraction-level.js';
 import { checkMetaPrecondition, preconditionErrorBody } from './meta-precondition.js';
 import { normaliseRecordTtl } from './record-ttl.js';
@@ -948,7 +949,7 @@ export async function applySpaceMetaUpdate(plan: MetaUpdatePlan): Promise<MetaUp
   if (plan.hasRecordTtl) {
     updateSpace(id, { recordTtlDays: plan.recordTtlDays });
     // The sweep's indexes (the declaration's `SWEEP_INDEXES`): each failed one is said with the index named, and the sweep tries again.
-    if (plan.recordTtlDays !== undefined) void ensureTtlIndexes(id).catch(err => log.warn(`TTL sweep indexes of space '${peerText(id)}': ${peerText(err)}`));
+    if (plan.recordTtlDays !== undefined) startInBackground('ttl-index', id, () => ensureTtlIndexes(id).catch(err => log.warn(`TTL sweep indexes of space '${peerText(id)}': ${peerText(err)}`)));
   }
 
   // `M-2`: the conversion marker. Local like the two above and applied here for the same reason plus one of

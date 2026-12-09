@@ -215,7 +215,7 @@ export function startBrainEmbeddingWorker(): void {
 
   // One-shot, and not awaited: the reset of a dead process's claims, then the version's revive (see `runEmbedBootSweeps`). A space
   // either could not finish is reported by the walk and retried by the stall tick below.
-  void runEmbedBootSweeps().catch(err => log.warn(`Brain embedding worker: startup sweeps failed: ${err instanceof Error ? err.message : String(err)}`));
+  startInBackground('boot-sweep', null, () => runEmbedBootSweeps().catch(err => log.warn(`Brain embedding worker: startup sweeps failed: ${err instanceof Error ? err.message : String(err)}`)));
 
   stallJob.start();
 

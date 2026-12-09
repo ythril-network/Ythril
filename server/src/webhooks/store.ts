@@ -10,6 +10,7 @@ import type { Document, Filter, UpdateFilter, Sort } from 'mongodb';
 import { col } from '../db/mongo.js';
 import { ensureExpiryIndex } from '../db/expiry-index.js';
 import { log, peerText } from '../util/log.js';
+import { startInBackground } from '../util/background-work.js';
 import { SAY_ONCE_WINDOW_MS, warnOnce } from '../util/warn-once.js';
 import { backoffDelayMs } from '../util/backoff.js';
 import { encryptSecret, decryptSecret, isEncrypted } from '../util/crypto.js';
@@ -535,9 +536,9 @@ function checkAfterSuccess(id: string): void {
   const last = successCheckStartedAt.get(id);
   if (last !== undefined && now - last < CACHE_TTL_MS) return;
   successCheckStartedAt.set(id, now);
-  void resetAfterSuccess(id).catch((err: unknown) => {
+  startInBackground('webhook-success-check', null, () => resetAfterSuccess(id).catch((err: unknown) => {
     successCheckFailed(id, () => { log.warn(`Webhook ${peerText(id)}: the check after a delivery success failed (a failure counted by another instance may stand until a later success): ${peerText(err)}`); });
-  });
+  }));
 }
 
 /**

@@ -1,5 +1,6 @@
 import { log } from './util/log.js';
 import { afterListening } from './util/after-listening.js';
+import { startInBackground } from './util/background-work.js';
 
 /**
  * Initialise space collections + indexes and start every background service a
@@ -86,10 +87,9 @@ export async function startConfiguredInstanceServices(): Promise<void> {
 
   // The webhook retry queue's indexes as a step of their OWN, not awaited (Q-483): a build over a large queue must not hold the boot, and
   // the poll works without them, only slower. The replaced { scheduledAt: 1 } is dropped only once both compounds are listed.
-  void (async () => {
-    const { initRetryQueueIndexes } = await import('./webhooks/dispatcher.js');
-    await initRetryQueueIndexes();
-  })().catch((err: unknown) => { log.warn(`Webhook retry queue indexes could not be ensured (the retry poll reads the queue unindexed until they are): ${err}`); });
+  startInBackground('retry-queue-indexes', null, () => import('./webhooks/dispatcher.js')
+    .then(({ initRetryQueueIndexes }) => initRetryQueueIndexes())
+    .catch((err: unknown) => { log.warn(`Webhook retry queue indexes could not be ensured (the retry poll reads the queue unindexed until they are): ${err}`); }));
 
   // ── Phase 1: DB initialisation (best-effort) ──────────────────────────────
   // Every space reads as owing its positions until the re-upgrade detector has run (`sync/positions-owed.ts`): armed here, before anything else can fail, so a
@@ -157,7 +157,7 @@ export async function startConfiguredInstanceServices(): Promise<void> {
   // Space acts on disk (a deletion, wipe or rename registered and not completed) are finished AFTER listen, each space isolated, never
   // in phase 1: a body that throws there would skip the rest of the boot. Until then their spaces already take no writes.
   const { resumeSpaceActs } = await import('./spaces/space-act-runner.js');
-  afterListening(() => void resumeSpaceActs().catch(err => log.warn('Resume of space acts stopped:', err)));
+  afterListening(() => { startInBackground('boot-resume', null, () => resumeSpaceActs().catch(err => log.warn('Resume of space acts stopped:', err))); });
   const { startBackupScheduler } = await import('./db/backup-scheduler.js');
   startBackupScheduler();
   const { startDupeScanner } = await import('./brain/dupe-scanner.js');
@@ -176,7 +176,7 @@ export async function startConfiguredInstanceServices(): Promise<void> {
   // compounds among it, with the bare seq index they replace dropped once each is confirmed — is built here.
   // Idempotent — `createIndex` is a no-op when the index exists — and best-effort per space.
   const { ensureQueryIndexes } = await import('./spaces/ensure-query-indexes.js');
-  void ensureQueryIndexes().then(n => { if (n > 0) log.debug(`Read-path indexes ensured (${n} calls)`); });
+  startInBackground('query-indexes', null, () => ensureQueryIndexes().then(n => { if (n > 0) log.debug(`Read-path indexes ensured (${n} calls)`); }));
   // The per-space usefulness counters accumulate in memory at ~19 ns per request and are written down once a
   // minute — one upsert per space that was actually used, so the write cost does not scale with traffic. The
   // timer is unref'd, and `stopSpaceActivityFlush` on the shutdown path writes the last partial minute.
@@ -234,7 +234,7 @@ export async function startConfiguredInstanceServices(): Promise<void> {
   // runs this function; local derived fields only, so it is not a migration of synced data. Once the server listens,
   // one space at a time (bundle-30 I8): a scan per kind of every space must not compete with the boot.
   const { sweepEverySpaceAtBoot } = await import('./brain/suppression-sweep.js');
-  afterListening(() => { void sweepEverySpaceAtBoot().catch(err => log.warn('Boot suppression sweep stopped:', err)); });
+  afterListening(() => { startInBackground('boot-sweep', null, () => sweepEverySpaceAtBoot().catch(err => log.warn('Boot suppression sweep stopped:', err))); });
 
   // The converted quantities (Q-992) of every space whose marks or UCUM table changed while it was down: local state only, once the server listens,
   // one space at a time; the sync cycle and the meta-update door run the same pass for a change that lands while it runs.
@@ -242,15 +242,15 @@ export async function startConfiguredInstanceServices(): Promise<void> {
   // A meta write that lands while the server runs restamps its space (the writer announces, `spaces/meta-stored-listeners.ts`); the pass never throws.
   const { onSpaceMetaStored } = await import('./spaces/meta-stored-listeners.js');
   onSpaceMetaStored((spaceId) => { restampConvertedBehind(spaceId); });
-  afterListening(() => { void restampConvertedAtBoot().catch(err => log.warn('Boot converted-value sweep stopped:', err)); });
+  afterListening(() => { startInBackground('boot-sweep', null, () => restampConvertedAtBoot().catch(err => log.warn('Boot converted-value sweep stopped:', err))); });
 
   // Reindex runs this instance had when it stopped: here, beside the worker that rebuilds their records, because
   // every configured start runs this function — a first run included — where the database phase can be skipped.
   const { resumeReindexRuns } = await import('./brain/reindex.js');
-  void resumeReindexRuns().catch(err => log.warn('Reindex: could not resume runs:', err));
+  startInBackground('boot-resume', null, () => resumeReindexRuns().catch(err => log.warn('Reindex: could not resume runs:', err)));
 
   // Schema conversion runs a restart cut short (Q-746): here, beside the reindex resume, for the same reason. Each space is its own unit of the
   // walk inside, so a space that cannot be read is reported there and retried by the watcher's tick; nothing it does is awaited by the boot.
   const { resumeSchemaConvertRuns } = await import('./spaces/schema-convert-run.js');
-  void resumeSchemaConvertRuns().catch(err => log.warn('Schema conversion: could not resume runs:', err));
+  startInBackground('boot-resume', null, () => resumeSchemaConvertRuns().catch(err => log.warn('Schema conversion: could not resume runs:', err)));
 }

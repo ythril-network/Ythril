@@ -30,6 +30,8 @@ import { readFileSync } from 'node:fs';
 import { balancedFrom, bodyOf } from './_structural-window.mjs';
 
 const LIFECYCLE = readFileSync('server/src/spaces/lifecycle.ts', 'utf8');
+/** The background confirmation the init hands its spaces to: its own module since Q-1096 S5 (bundle-446). */
+const CONFIRMATION = readFileSync('server/src/spaces/index-confirmation.ts', 'utf8');
 const VECTOR = readFileSync('server/src/spaces/vector-index.ts', 'utf8');
 
 /**
@@ -74,9 +76,11 @@ describe('startup does not block on index readiness', () => {
   });
 
   it('hands readiness to a background pass', () => {
-    assert.match(body, /void confirmSpaceIndexesInBackground\(/,
+    assert.match(body, /confirmIndexesBehind\(/,
       'readiness must still be confirmed — deferred, not dropped');
-    assert.match(LIFECYCLE, /finalizeSpaceIndexReady\(spaceId, \{ timeoutMs: STARTUP_INDEX_READY_TIMEOUT_MS \}\)/);
+    assert.match(CONFIRMATION, /export function confirmIndexesBehind[\s\S]*?confirmSpaceIndexesInBackground\(spaceIds\)/,
+      'the hand-over no longer starts the background pass');
+    assert.match(CONFIRMATION, /finalizeSpaceIndexReady\(spaceId, \{ timeoutMs: STARTUP_INDEX_READY_TIMEOUT_MS \}\)/);
   });
 
   it('marks spaces building so the deferred state is visible, not invented', () => {
@@ -88,13 +92,13 @@ describe('startup does not block on index readiness', () => {
   it('bounds how many spaces are confirmed at once', () => {
     // One finalize per space, each polling every collection once a second, is ~65 pollers hammering
     // listSearchIndexes — swapping a startup stall for a load spike on the database doing the building.
-    assert.match(LIFECYCLE, /FINALIZE_CONCURRENCY\s*=\s*\d+/);
-    const conc = Number(/FINALIZE_CONCURRENCY\s*=\s*(\d+)/.exec(LIFECYCLE)?.[1]);
+    assert.match(CONFIRMATION, /FINALIZE_CONCURRENCY\s*=\s*\d+/);
+    const conc = Number(/FINALIZE_CONCURRENCY\s*=\s*(\d+)/.exec(CONFIRMATION)?.[1]);
     assert.ok(conc >= 1 && conc <= 8, `concurrency should be a small bound, got ${conc}`);
     // The pool is the housekeeping walk (`eachSpace`, `limit`), which runs its spaces through the shared bounded helper, which
     // sizes itself by the smaller of the limit and the list — so the "never more workers than spaces" guarantee is asserted
     // where it now lives, not re-derived here (bundle-53 G21: the confirmation moved from a bare `mapLimit` into the walk).
-    const fn = bodyOf(LIFECYCLE, 'confirmSpaceIndexesInBackground', 'the background pass');
+    const fn = bodyOf(CONFIRMATION, 'confirmSpaceIndexesInBackground', 'the background pass');
     assert.match(fn, /eachSpace\(INDEX_CONFIRMATION_STEP, spaceIds, [\s\S]*?\{ limit: FINALIZE_CONCURRENCY\b/,
       'the confirmation no longer runs through the bounded walk');
     assert.match(readFileSync('server/src/util/housekeeping-walk.ts', 'utf8'), /mapLimit\(spaces, limit,/,
@@ -112,7 +116,7 @@ describe('startup does not block on index readiness', () => {
     //
     // The per-space guard is the walk's own (`eachSpace` catches each space's failure, reports it and goes on), so what is held
     // here is the two halves of that: the pass goes through the walk, and it never throws out of it.
-    const fn = bodyOf(LIFECYCLE, 'confirmSpaceIndexesInBackground', 'the background pass');
+    const fn = bodyOf(CONFIRMATION, 'confirmSpaceIndexesInBackground', 'the background pass');
     assert.match(fn, /await eachSpace\(/, 'each space must be individually guarded: the pass is not a walk any more');
     const code = fn.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
     assert.doesNotMatch(code, /\bthrow\b/, 'the pass rethrows: a status-label task would take the process down');
@@ -122,7 +126,7 @@ describe('startup does not block on index readiness', () => {
 });
 
 describe('a search service that is down defers the confirmation instead of failing it (Q-113)', () => {
-  const fn = bodyOf(LIFECYCLE, 'confirmSpaceIndexesInBackground', 'the background pass');
+  const fn = bodyOf(CONFIRMATION, 'confirmSpaceIndexesInBackground', 'the background pass');
 
   it('the boot pass registers for the service\'s return and re-runs the SAME confirmation, bounded the same way', () => {
     // "The same confirm" is the point: building and then polling is ONE function, so a space confirmed late
@@ -149,7 +153,7 @@ describe('a search service that is down defers the confirmation instead of faili
   it('the readiness timeout is measured from the confirmation, not from boot', () => {
     // The 10 minute ceiling belongs to a BUILD. Started at boot, a service that returned after eleven minutes would
     // find every waiting space already past its window and mark each failed for being late.
-    assert.match(LIFECYCLE, /finalizeSpaceIndexReady\(spaceId, \{ timeoutMs: STARTUP_INDEX_READY_TIMEOUT_MS \}\)/);
+    assert.match(CONFIRMATION, /finalizeSpaceIndexReady\(spaceId, \{ timeoutMs: STARTUP_INDEX_READY_TIMEOUT_MS \}\)/);
     const from = fn.indexOf('afterSearchUp(');
     assert.ok(from > -1, 'the late confirmation is gone — re-anchor this gate');
     const late = fn.slice(from);
@@ -203,7 +207,7 @@ describe('the readiness timeout is a parameter, and generous off the boot path',
     // about the CEILING rather than how it is read, caught the refactor. Keeping both shapes means the next
     // refactor of the same kind does not have to touch a test whose subject has not changed.
     const m = /STARTUP_INDEX_READY_TIMEOUT_MS = (?:Number\(process\.env\['INDEX_READY_TIMEOUT_MS'\] \?\? ([^)]+)\)|envInt\('INDEX_READY_TIMEOUT_MS',\s*([^)]+)\))/
-      .exec(LIFECYCLE);
+      .exec(CONFIRMATION);
     assert.ok(m, 'startup timeout should be defined and env-overridable');
     m[1] = m[1] ?? m[2];
     const ms = eval(m[1].replaceAll('_', ''));

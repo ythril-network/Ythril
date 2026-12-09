@@ -47,6 +47,7 @@
  */
 import { col, asFilter } from '../db/mongo.js';
 import { log, peerText } from '../util/log.js';
+import { startInBackground } from '../util/background-work.js';
 import { RECORD_SUPPRESS_FIELD } from './suppress-embeddings.js';
 import { suppressionTiers } from './suppression-tiers.js';
 import type { KnowledgeType, SpaceMeta } from '../config/types.js';
@@ -205,7 +206,9 @@ export async function dropFileVectors(spaceId: string, fileIds: readonly string[
  * every such write with a warning that meant nothing (`Q-74`).
  */
 export function sweepAfterMetaWrite(id: string, meta: SpaceMeta | undefined): void {
-  void queueSweep(id, meta);
+  // Queued in the caller's turn, so writes of one turn still sweep once; held as background work of the space, a rerun included.
+  const sweep = queueSweep(id, meta);
+  startInBackground('suppression-sweep', id, () => sweep);
 }
 
 /**
@@ -224,7 +227,7 @@ const nextSweep = new Map<string, SpaceMeta>();
 
 /** What a sweep that failed hands back, when it left the saying to the walk that awaits it. */
 interface HandedFailure { readonly error: unknown }
-const metaSweeps = createCoalescingRunner<HandedFailure | undefined>();
+const metaSweeps = createCoalescingRunner<HandedFailure | undefined>({ kind: 'suppression-sweep' });
 
 /** One run of the sweep job per space, while it is in flight: the state a joining walk marks, and the job reads when it fails. */
 interface SweepRun { walkAwaits: boolean }
