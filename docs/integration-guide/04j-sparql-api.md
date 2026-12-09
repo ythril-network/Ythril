@@ -85,6 +85,8 @@ A query reads the records as the space's schema reads them, as [graph traversal 
 - **A query, not a store.** CONSTRUCT and DESCRIBE over a plain query return the statements the readings add, so their answer is no export.
   The [RDF export](06f-exports.md), the `/ld/` pages, a [SPARQL view](#a-sparql-view) (its query and its export) and an Update's `WHERE`
   read the stored form: an edge as it is stored, a record of its own type only.
+- **Who sees the readings.** A caller with `knowledge: read` and no `schema: read` is answered the inverse names and super-types the schema
+  declares: graph traversal and `filter` give the same readings to the same callers, so the query door shows nothing they could not ask there.
 
 The readings follow the OWL 2 RL rules for inverse and symmetric properties and for sub- and equivalent classes (`prp-inv1`, `prp-inv2`,
 `prp-symp`, `cax-sco`, `cax-eqc`). No transitive closure and no `owl:sameAs` substitution is made, and no `sd:entailmentRegime` is
@@ -234,13 +236,16 @@ An Update that deletes every statement of a record deletes the record, behind it
 
 **A removal of what the record does not hold** is a no-op, as SPARQL says: a template `DELETE { ?s :p "x" } WHERE { ... }` states a removal for
 every match, held or not, and the ones no record holds change nothing. It is not a no-op when the record changed since the Update read it
-(its version differs from the one read) or when the record was read and is gone: that is a lost race ([Isolation](#isolation)).
+(its version differs from the one read) or when the record was read and is gone: that is a lost race ([Isolation](#isolation)). An insert of a type the record already has by its
+sub-type (an entailed type) is a no-op too, unless the same Update removes a type statement of that record. A statement of an edge finds the
+stored edge under any spelling of its label (its inverse name, either end of a symmetric label), and a refusal of it (`edge-ends-change`)
+names every stored edge of that relationship in the reason's `records`.
 Removing an edge's asserted triple (`<from> <label> <to>`) is refused (`edge-ends-change`): an edge is deleted by deleting its record
 (`DELETE WHERE { <edge address> ?p ?o }`).
 
 **The answer** (`200`): `inserted`, `converged` and `deleted`, each counted by kind (`entity`, `fact`, `chrono`, `edge`); `recordsChanged`;
 `attempts`; `ids`, the ids of the records it inserted, by kind; `statements`, the statements of the Update by what became of them: `taken`
-(part of a write; `removed` and `inserted` count only these), `noops` (a removal no record holds, an insert a record already holds) and
+(part of a write; `removed` and `inserted` count only these), `noops` (a removal no record holds, an insert a record already holds, an insert of a type a record already has by its sub-type) and
 `notTaken` (left out: the space's mode recorded and dropped them, or the server owns them). `reasons` names each recorded statement by its
 subject and predicate and its value by kind and length, with the rule (`code`, `message`, `kept`, `count`, `statements`); `notTaken`
 (the list) names each group of statements left out on purpose the same way. An Update whose every statement was dropped changes no record,
