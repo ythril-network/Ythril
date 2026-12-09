@@ -21,7 +21,8 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
-import { openSparqlDoors, baseOf } from './_sparql-doors.mjs';
+import { openSparqlDoors, baseOf, rdfMeta, rowTexts } from './_sparql-doors.mjs';
+import { holdToRecords, buildIndex } from './_source-address-fixture.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'spq-door-own';
@@ -34,13 +35,28 @@ const ENTITY_LABELS = `?s <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <htt
 const LABELS = `SELECT ?n WHERE { ${ENTITY_LABELS} }`;
 const GRAPHS = `SELECT ?g ?n WHERE { GRAPH ?g { ${ENTITY_LABELS} } }`;
 
+/*
+ * Q-1099 (bundle-277, A5, A22, A30): the entailing source over a view. FED_A declares `owns` with the inverse name `ownedBy`; FED_B has a
+ * plain label `ownedBy`; FED_HIDDEN is a member its caller no longer reads, holding a secret under the same labels.
+ */
+const FED_A = 'spq-fed-a';
+const FED_B = 'spq-fed-b';
+const FED_HIDDEN = 'spq-fed-hidden';
+const FED_VIEW = 'spqfed';
+const FED_SECRET = 'FedHiddenSecret';
+const FED_SPACES = [
+  { id: FED_A, meta: rdfMeta(FED_A, { typeSchemas: { entity: { Person: {} }, edge: { owns: { inverseOf: 'ownedBy' } } } }) },
+  { id: FED_B, meta: rdfMeta(FED_B, { typeSchemas: { entity: { Person: {} }, edge: { ownedBy: {} } } }) },
+  { id: FED_HIDDEN, meta: rdfMeta(FED_HIDDEN, { typeSchemas: { entity: { Person: {} }, edge: { owns: { inverseOf: 'ownedBy' } } } }) },
+];
+
 let d, tok;
 const fmt = (a) => `${a.status} ${(a.text ?? '').slice(0, 300)}`;
 const labelsOf = (body) => (body?.results?.bindings ?? []).map(b => b.n?.value);
 
 describe('a SPARQL query reads only the spaces its caller reads', { skip }, () => {
   before(async () => {
-    d = await openSparqlDoors({ suite: 'q757-door-rights', spaces: [{ id: S }, { id: OUTSIDE }] });
+    d = await openSparqlDoors({ suite: 'q757-door-rights', spaces: [{ id: S }, { id: OUTSIDE }, ...FED_SPACES] });
     await d.seed(S, 'entity', [{ _id: 'own-1', name: 'OwnName', type: 'Person', createdAt: STAMP, updatedAt: STAMP }]);
     await d.seed(OUTSIDE, 'entity', [{ _id: 'out-1', name: SECRET, type: 'Person', createdAt: STAMP, updatedAt: STAMP }]);
     tok = await d.mint('spq-door-own', { [S]: d.row({ knowledge: 'read' }) });
@@ -92,6 +108,46 @@ describe('a SPARQL query reads only the spaces its caller reads', { skip }, () =
       assert.ok(!m.isError, `${what} on MCP: ${m.text.slice(0, 300)}`);
       assert.deepEqual(labelsOf(m.body), [], `${what} on MCP: rows of a space the caller does not read`);
       assert.ok(!m.text.includes(SECRET), `${what} on MCP: the outside space's data is in the answer`);
+    }
+  });
+
+  describe('over a view, each member reads by its own schema and an unreadable member is never read (Q-1099)', () => {
+    let fed;
+    const person = (space, id, name) => ({ _id: id, name, type: 'Person', createdAt: STAMP, updatedAt: STAMP });
+    const edge = (id, from, to, label) => ({ _id: id, from, to, label, createdAt: STAMP, updatedAt: STAMP });
+    const OWNED_BY = `?x ?p ?y FILTER(STRENDS(STR(?p), "/vocab/edge/ownedBy"))`;
+    const at = (space, id) => `uri:${baseOf(space)}entity/${id}`;
+    before(async () => {
+      await d.seed(FED_A, 'entity', [person(FED_A, 'mia', 'Mia'), person(FED_A, 'fluffy', 'Fluffy')]);
+      await d.seed(FED_A, 'edge', [edge('a-owns', 'mia', 'fluffy', 'owns')]);
+      await d.seed(FED_B, 'entity', [person(FED_B, 'tom', 'Tom'), person(FED_B, 'rex', 'Rex')]);
+      await d.seed(FED_B, 'edge', [edge('b-owned', 'rex', 'tom', 'ownedBy')]);
+      await d.seed(FED_HIDDEN, 'entity', [person(FED_HIDDEN, 'h1', FED_SECRET), person(FED_HIDDEN, 'h2', 'Hidden two')]);
+      await d.seed(FED_HIDDEN, 'edge', [edge('h-owns', 'h1', 'h2', 'owns')]);
+      fed = await d.mint('spq-fed', { [FED_A]: d.row({ knowledge: 'read' }), [FED_B]: d.row({ knowledge: 'read' }), [FED_HIDDEN]: d.row({ knowledge: 'read' }) });
+      const made = await d.rest(fed.key, 'POST', '/api/views', { name: FED_VIEW, members: [FED_A, FED_B, FED_HIDDEN] });
+      assert.ok(made.status < 300, `the view: ${made.status} ${JSON.stringify(made.body)}`);
+      // The member planted unreadable: the caller's rights on it are taken away after its view is made.
+      d.setRights(fed.id, (rights) => { delete rights.perSpace[FED_HIDDEN]; });
+    });
+
+    for (const path of ['records', 'index']) {
+      it(`${path} path: each member answers the label by its own schema, a bound GRAPH reads one member, the unreadable member nothing`, async () => {
+        for (const space of [FED_A, FED_B, FED_HIDDEN]) {
+          if (path === 'records') await holdToRecords(d, space); else await buildIndex(space);
+        }
+        const all = await d.sparqlPost(fed.key, `@${FED_VIEW}`, `SELECT ?x ?y WHERE { ${OWNED_BY} }`);
+        assert.equal(all.status, 200, fmt(all));
+        assert.deepEqual(rowTexts(all.body), [`x=${at(FED_A, 'fluffy')} y=${at(FED_A, 'mia')}`, `x=${at(FED_B, 'rex')} y=${at(FED_B, 'tom')}`].sort(),
+          'the view\'s inverse-name read misses FED_A\'s stored edge or reads FED_B\'s plain label turned round');
+        assert.ok(!all.text.includes(FED_SECRET) && !all.text.includes(baseOf(FED_HIDDEN)), 'the unreadable member was read');
+        const one = await d.sparqlPost(fed.key, `@${FED_VIEW}`, `SELECT ?x ?y WHERE { GRAPH <${baseOf(FED_B)}> { ${OWNED_BY} } }`);
+        assert.equal(one.status, 200, fmt(one));
+        assert.deepEqual(rowTexts(one.body), [`x=${at(FED_B, 'rex')} y=${at(FED_B, 'tom')}`], 'a bound GRAPH answered another member');
+        const hidden = await d.sparqlPost(fed.key, `@${FED_VIEW}`, `SELECT ?x ?y WHERE { GRAPH <${baseOf(FED_HIDDEN)}> { ${OWNED_BY} } }`);
+        assert.deepEqual(rowTexts(hidden.body), [], 'a GRAPH naming the unreadable member answered its rows');
+        assert.ok(!hidden.text.includes(FED_SECRET));
+      });
     }
   });
 });

@@ -28,7 +28,7 @@ import { openSparqlDoors, rdfMeta, baseOf } from './_sparql-doors.mjs';
 const skip = await mongoSkipReason();
 const SP = 'orsparql';
 const STAMP = '2026-03-04T05:06:07.000Z';
-const SCHEMAS = { entity: { person: {}, pet: {} }, edge: { owns: { inverseOf: 'ownedBy' }, marriedTo: { symmetric: true } } };
+const SCHEMAS = { entity: { person: {}, pet: {}, cat: { subTypeOf: ['pet'] } }, edge: { owns: { inverseOf: 'ownedBy' }, marriedTo: { symmetric: true } } };
 const at = (kind, id) => `${baseOf(SP)}${kind}/${id}`;
 const vocab = (rest) => `${baseOf(SP)}vocab/${rest}`;
 const entity = (id, name, type) => ({ _id: id, spaceId: SP, name, type, properties: {}, seq: 1, createdAt: STAMP, updatedAt: STAMP });
@@ -78,5 +78,38 @@ describe('a SPARQL Update meets a stored edge under every spelling of its relati
     assert.equal(a.status, 200, `${a.door} ${a.status} ${a.code} ${(a.text ?? '').slice(0, 300)}`);
     const left = (await d.col(d.spaceCollection(SP, 'edges')).find({}).toArray()).map(e => e._id).sort();
     assert.deepEqual(left, ['k-legacy', 'k-wed'], 'the removal reached a row it did not name, or did not delete the one it did');
+  });
+
+  /*
+   * Q-1099 (bundle-277, F7, F8): SPARQL Update under the query door's statements, defined because the Entailment Regimes leave it open.
+   * An INSERT of a type statement that is already entailed (a cat is a pet) is a no-op; a DELETE of a type statement that exists only by
+   * entailment is a no-op, as for a triple not in the graph; and a DELETE of a relation reaches every stored spelling of it, a legacy row
+   * under the inverse name included, so the answer names both rows, not only the one stored in the statement's own spelling.
+   * The fold of subject-changes.ts onto spellingsOf is held by the three spelling cases above (green before and after).
+   */
+  const typeOf = async (id) => (await d.col(d.spaceCollection(SP, 'entities')).findOne({ _id: id }))?.type;
+
+  it('F7: an INSERT of an entailed type statement, and a DELETE of one, are no-ops that keep the record\'s own type', async () => {
+    await seed();
+    await d.seed(SP, 'entity', [entity('kit', 'Kit', 'cat')]);
+    const before_ = await d.col(d.spaceCollection(SP, 'entities')).findOne({ _id: 'kit' });
+    const insert = await d.sparqlUpdate('rest', key, SP, `INSERT DATA { <${at('entity', 'kit')}> a <${vocab('entity/pet')}> }`);
+    assert.equal(insert.status, 200, `${insert.status} ${insert.code} ${(insert.text ?? '').slice(0, 300)}`);
+    assert.equal(await typeOf('kit'), 'cat', 'INSERT DATA of an entailed type changed the record');
+    const remove = await d.sparqlUpdate('rest', key, SP, `DELETE DATA { <${at('entity', 'kit')}> a <${vocab('entity/pet')}> }`);
+    assert.equal(remove.status, 200, `${remove.status} ${remove.code} ${(remove.text ?? '').slice(0, 300)}`);
+    const after_ = await d.col(d.spaceCollection(SP, 'entities')).findOne({ _id: 'kit' });
+    assert.equal(after_?.type, 'cat', 'DELETE DATA of a type that holds only by entailment changed or removed the record');
+    assert.equal(after_?.seq, before_?.seq, 'a no-op wrote the record');
+  });
+
+  it('F8: a DELETE of the inverse-name statement, with the relationship stored under both spellings, reaches both stored rows', async () => {
+    await seed();
+    await d.seed(SP, 'edge', [edgeDoc('k-legacy', 'fluffy', 'mia', 'ownedBy')]);
+    const a = await remove('fluffy', 'ownedBy', 'mia');
+    assert.equal(a.status, 422, `${a.door} ${a.status} ${a.code} ${(a.text ?? '').slice(0, 300)}`);
+    assert.ok((a.body?.reasons ?? []).some(r => r.code === 'edge-ends-change'), `no reason names the edge: ${(a.text ?? '').slice(0, 300)}`);
+    for (const id of ['k-owns', 'k-legacy']) assert.ok((a.text ?? '').includes(id), `the answer does not name the stored row ${id}: ${(a.text ?? '').slice(0, 400)}`);
+    assert.equal(await d.col(d.spaceCollection(SP, 'edges')).countDocuments({}), 3, 'an edge was removed');
   });
 });
