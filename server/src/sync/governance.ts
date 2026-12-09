@@ -9,7 +9,7 @@
  * is why both the HTTP surfaces and the sync engine can safely drive conclusion.
  */
 import { getConfig, saveConfig } from '../config/loader.js';
-import { revokePeerCredentialsBehind } from '../auth/tokens.js';
+import { revokePeerCredentialsAfterTick } from '../auth/tokens.js';
 import { log, peerList, peerText, refusalOfParse } from '../util/log.js';
 import { takeOffRoster } from '../networks/roster.js';
 import { convertRecordsSignedByProposer } from '../util/signing.js';
@@ -117,10 +117,7 @@ export function concludeRoundIfReady(
     // to justify them — revoke unless something else still references the
     // instance. Deferred a tick so the caller's saveConfig runs first.
     if (round.type === 'join' && round.subjectInstanceId) {
-      const rejectedId = round.subjectInstanceId;
-      setImmediate(() => {
-        revokePeerCredentialsBehind(rejectedId, true);
-      });
+      revokePeerCredentialsAfterTick(round.subjectInstanceId, 'rejected joiner');
     }
     return false;
   }
@@ -141,12 +138,7 @@ export function concludeRoundIfReady(
       // Revoke the ejected peer's credentials once it holds no membership anywhere.
       // Deferred a tick so the caller's saveConfig (and the member_removed notify,
       // which still needs our outbound token) run first.
-      const ejectedId = round.subjectInstanceId;
-      if (ejectedId) {
-        setImmediate(() => {
-          revokePeerCredentialsBehind(ejectedId);
-        });
-      }
+      if (round.subjectInstanceId) revokePeerCredentialsAfterTick(round.subjectInstanceId);
     }
     // On meta_change round pass: apply the fields this round proposed to the space's CURRENT meta.
     //
