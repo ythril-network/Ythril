@@ -259,7 +259,8 @@ async function answerGraph(req: Request, res: Response): Promise<void> {
 /**
  * `GET /ld/:spaceId/?sourceAddress=<iri>` (Q-967, design Q6): the record of the space that keeps `<iri>` as a source address. One holder:
  * `303 See Other` to the record's own address (Cool URIs for the Semantic Web §4.2; RFC 9110 §15.4.4). Two or more: `300 Multiple Choices`
- * (RFC 9110 §15.4.1) with `<record> owl:sameAs <iri>` for each, in the chosen format. None, or a value that is no address: the one not-found
+ * (RFC 9110 §15.4.1) with `<record> owl:sameAs <iri>` for each, in the chosen format. These statements name a source address (no record
+ * address): a sameAs edge between two records is written by the export, not here (Q-1098). None, or a value that is no address: the one not-found
  * body, as a caller with no rung gets it. The audit row counts the holders, never the address.
  */
 async function answerSourceAddress(req: Request, res: Response, member: RdfMember, asked: unknown, format: Parameters<typeof renderGraph>[0]): Promise<void> {
@@ -289,6 +290,7 @@ async function answerSourceAddress(req: Request, res: Response, member: RdfMembe
   if (holders.length === 0) { sendNotFound(res); return; }
   const addresses = holders.map(h => recordIri(member.meta, h.kind, h.id));
   if (addresses.length === 1) { res.status(SEE_OTHER).setHeader('Location', addresses[0]!); res.end(); return; }
+  // owl:sameAs here states a source address; a sameAs edge links two record addresses and is never answered by this door.
   const statements = addresses.map(a => ({ subject: iri(a), predicate: iri(OWL_SAME_AS), object: iri(asked) }));
   const rendered = renderGraph(format, statements);
   if ('code' in rendered) { sendProblem(res, { status: rendered.status, title: 'Not writable', detail: rendered.error, code: rendered.code }); return; }
