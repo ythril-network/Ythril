@@ -60,7 +60,7 @@ import { yieldToEventLoop } from '../../util/yield-to-event-loop.js';
 import { languageKeyOf, RDF_LANG_STRING, xsd, type Term } from '../literals.js';
 import { toRdfJsTerm, type RdfJsTerm } from '../rdf-js-terms.js';
 import { RDF_KIND_COLLECTIONS } from '../rdf-members.js';
-import { isBound, type PatternSlot, type PatternTerm } from '../quad-candidates.js';
+import { ANY_LABEL, isBound, type PatternSlot, type PatternTerm } from '../quad-candidates.js';
 import { IDS_PER_FIND, MAX_TERM_ID, idsOfStoredKeys, storedKeyOf, type TermRow } from './terms.js';
 import { formKeyOf, packStatement, readTripleIndexState, type TripleIndexState } from './store.js';
 
@@ -223,6 +223,8 @@ export function keysOfTerm(t: PatternTerm): string[] {
       if (dt === '' || dt === xsd('string')) return [`L${JSON.stringify([t.value, '', ''])}`, `L${JSON.stringify([t.value, xsd('string'), ''])}`];
       return [`L${JSON.stringify([t.value, dt, ''])}`];
     }
+    // A predicate slot of several edge labels (`quad-candidates.ts`): the keys of each, so the read finds the rows of any of them.
+    case ANY_LABEL: return (t.of ?? []).flatMap(keysOfTerm);
     case 'Quad': {
       if (!t.subject || !t.predicate || !t.object || !isGround(t)) return [];
       const out: string[] = [];

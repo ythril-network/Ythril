@@ -59,7 +59,7 @@ import { recordIri, graphIri } from './term-iri.js';
 import { languageKeyOf, RDF_LANG_STRING, xsd } from './literals.js';
 import { rdfKindCollection, rdfMembersReusing, rdfRowFilter, type RdfMember, type RdfMemberLeftOut } from './rdf-members.js';
 import { timePhase } from '../http/phase-timer.js';
-import { isBound, mergedFinds, quadCandidates, type CandidateFind, type PatternSlot, type PatternTerm, type QuadPattern } from './quad-candidates.js';
+import { ANY_LABEL, isBound, mergedFinds, quadCandidates, type CandidateFind, type PatternSlot, type PatternTerm, type QuadPattern } from './quad-candidates.js';
 import { toRdfJs } from './rdf-js-terms.js';
 import {
   SPARQL_RETRY_AFTER_SECONDS, SPARQL_STORE_UNAVAILABLE, SPARQL_TOO_LARGE, SPARQL_TOO_MUCH_READ, SPARQL_UNAVAILABLE, SparqlRefusal, sparqlRefusalOf,
@@ -267,6 +267,7 @@ export function termKeyOf(t: ValueTerm): string {
 /** Does the value `v` fit the pattern slot `p` (unbound fits anything; a triple term is compared by its parts, variables inside it free)? */
 export function fits(p: PatternSlot, v: ValueTerm | undefined): boolean {
   if (!isBound(p)) return true;
+  if (p.termType === ANY_LABEL) return v !== undefined && v.termType === 'NamedNode' && (p.of ?? []).some(a => a.value === v.value);
   if (v === undefined || p.termType !== v.termType) return false;
   if (p.termType === 'Literal') {
     return p.value === v.value && languageKeyOf(p.language, p.direction) === languageKeyOf(v.language, v.direction) && datatypeOf(p) === datatypeOf(v);

@@ -14,7 +14,8 @@
  * - **A type** `?x a C` matches C, its equivalents and every sub-type of either (`TypeClosure.readingOf`, the reading `filter` asks); `<x> a ?c`
  *   answers the record's type with its ancestors and equivalents.
  * - **An unbound predicate** reads the same: `?s ?p ?o FILTER(?p = :x)` answers as `?s :x ?o` does. It is read once, and each row it answers is
- *   mapped to every spelling it entails; the one other read it needs is the pattern with its ends swapped (a bound subject's incoming edges, a
+ *   mapped to every spelling it entails; the one other read it needs is the pattern with its ends swapped and its predicate the labels that have
+ *   other spellings (a bound subject's incoming edges of those labels, a
  *   bound object's outgoing ones), so the number of labels with other spellings never multiplies it.
  *
  * Departed, by the D-75 cost rule: no transitive closure of a label and no owl:sameAs substitution; no `sd:entailmentRegime` is advertised.
@@ -47,7 +48,7 @@ import { resolveTermIri, graphIri, type TermKind } from './term-iri.js';
 import { addressNames, recordOfAddress, type AddressNames } from './term-reverse.js';
 import { STANDARD_PREFIXES } from './ythril-vocabulary.js';
 import { batchMatcherOf, fits, quadKeyOf, termKeyOf, withBatchMatcher, type BatchMatcher, type BoundPattern, type QuadSource } from './quad-source.js';
-import { isBound, type PatternSlot, type PatternTerm } from './quad-candidates.js';
+import { ANY_LABEL, anyLabelOf, isBound, type PatternSlot, type PatternTerm } from './quad-candidates.js';
 import { SparqlRefusal, SPARQL_TOO_LARGE, SPARQL_TOO_MUCH_READ, sparqlRefusalOf } from './sparql-refusal.js';
 import { peerText } from '../util/log.js';
 import type { RdfMember } from './rdf-members.js';
@@ -71,6 +72,8 @@ interface MemberReading {
   readonly names: AddressNames;
   /** By address: the edge labels with more than one spelling (a symmetric label, a label with an inverse name, an inverse name). */
   readonly spelled: ReadonlyMap<string, string>;
+  /** The labels of `spelled` as one predicate slot: the read of the edges that state a relationship from its other end names no other label. */
+  readonly spelledLabels: PatternTerm;
   /** By address: the own types the closure relates to another (a type may share its address with another). */
   readonly classes: ReadonlyMap<string, ReadonlyArray<{ kind: string; type: string }>>;
   /**
@@ -116,7 +119,7 @@ function readingOf(meta: SpaceMeta): MemberReading {
     }
   }
   const made: MemberReading = {
-    readings, closure, names: addressNames(meta), spelled, classes, spellingsOfLabel, labelIri,
+    readings, closure, names: addressNames(meta), spelled, spelledLabels: anyLabelOf(spelled), classes, spellingsOfLabel, labelIri,
     classIri: (kind, type) => resolveTermIri(meta, kind as TermKind, type),
   };
   READINGS.set(meta, made);
@@ -128,7 +131,7 @@ interface Sub { readonly pattern: BoundPattern; readonly raw: boolean }
 /** How one pattern is read in one member: its rewritten patterns, whether any answer is entailed, and whether they are read in one batch call. */
 interface Plan { readonly member: RdfMember; readonly reading: MemberReading; readonly graph: N3.NamedNode; readonly subs: Sub[]; readonly entails: boolean; readonly batched: boolean }
 
-const slotKey = (t: PatternSlot): string => (isBound(t) ? termKeyOf(t) : '?');
+const slotKey = (t: PatternSlot): string => (!isBound(t) ? '?' : t.termType === ANY_LABEL ? JSON.stringify([ANY_LABEL, (t.of ?? []).map(a => a.value)]) : termKeyOf(t));
 const named = (t: PatternSlot): t is PatternTerm => isBound(t) && t.termType === 'NamedNode';
 
 /** The too-large refusal for `what` (the pattern that matched too many, as the caller wrote it), past {@link ENTAILED_PATTERNS_MAX}. */
@@ -166,7 +169,9 @@ function canBeEdgeEnd(reading: MemberReading, t: PatternSlot): boolean {
  * direction); none when an end cannot be an edge's, since no edge row then states it.
  */
 function addTurnedEnds(reading: MemberReading, subs: SubPatterns, s: PatternSlot, o: PatternSlot): void {
-  if (canBeEdgeEnd(reading, s) && canBeEdgeEnd(reading, o)) subs.add(o, undefined, s);
+  // Only the labels with other spellings state anything from the other end, so the turned read names them: a hub's every other edge stays unread.
+  // With both ends free the asked pattern reads every edge already.
+  if ((isBound(s) || isBound(o)) && canBeEdgeEnd(reading, s) && canBeEdgeEnd(reading, o)) subs.add(o, reading.spelledLabels, s);
 }
 
 /** The patterns of `label`'s spellings, each read with its own label and from its own end. */
