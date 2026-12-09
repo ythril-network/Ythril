@@ -28,6 +28,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { escapeRegExp } from '../../scripts/_shared/escape-regexp.mjs';
 import { REPO_ROOT } from './_sources.mjs';
 import { stripComments } from './_strip-comments.mjs';
 import { argumentsOf, balancedFrom, statementFrom } from './_structural-window.mjs';
@@ -154,6 +155,20 @@ export function indexWithoutWalkCallbacks(index, names) {
  * `.flatMap` with a closure) and `mapLimit(…)`. `vars` are the names the loop binds (`for (const [a, b] of …)` -> a, b; a closure's
  * first parameter), `body` the text the loop repeats, `at` its offset in `text`.
  */
+/** `list[v]`, `this.list[v]` or `list.at(v)` as a pattern (non-null `!` after it is the caller's). */
+const indexedBy = (v) => `[\\w$.]+(?:\\[\\s*${escapeRegExp(v)}\\s*\\]|\\.at\\(\\s*${escapeRegExp(v)}\\s*\\))`;
+
+/**
+ * The index a loop walks a list by, when its header binds no element: `for (let i = 0; i < xs.length; i++)` (the declared name), and a
+ * `while (i < xs.length)` (a name of the header the body subscripts). The element is then `xs[i]`, never named by the header, so a loop over
+ * the owing spaces read by index hands `owing[i]` to a `space…` parameter and says no `space` anywhere in its head.
+ */
+function indexVarsOf(head, body) {
+  const declared = /^\(\s*(?:let|var)\s+([A-Za-z_$][\w$]*)\s*=/.exec(head);
+  if (declared) return [declared[1]];
+  return [...new Set(head.match(/[A-Za-z_$][\w$]*/g) ?? [])].filter(v => new RegExp(indexedBy(v)).test(body));
+}
+
 export function loopsIn(text) {
   const out = [];
   for (const m of text.matchAll(/(?<![\w$.])(for\s*(?:await\s*)?\(|while\s*\()/g)) {
@@ -168,7 +183,12 @@ export function loopsIn(text) {
     } catch { /* a head with no body is not a loop worth reading */ }
     const binding = /^\(\s*(?:const|let|var)\s+([^]*?)\s+(?:of|in)\b/.exec(head);
     const vars = binding ? [...binding[1].matchAll(/[A-Za-z_$][\w$]*/g)].map(v => v[0]) : [];
-    out.push({ kind: m[1].replace(/\s*\($/, '').replace(/\s+/g, ' '), at: m.index, head, vars, body });
+    const indexVars = binding ? [] : indexVarsOf(head, body);
+    // What the loop takes out of the list by its index (`const id = owing[i]`) is the loop's variable too.
+    for (const v of indexVars) {
+      for (const a of body.matchAll(new RegExp(`(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*(?::[^=;]+)?=\\s*${indexedBy(v)}\\s*!?\\s*[;\\n]`, 'g'))) vars.push(a[1]);
+    }
+    out.push({ kind: m[1].replace(/\s*\($/, '').replace(/\s+/g, ' '), at: m.index, head, vars, indexVars, body });
   }
   for (const m of text.matchAll(/\.\s*(map|forEach|flatMap)\s*\(\s*(?:async\s*)?(?:\(([^)]*)\)|([A-Za-z_$][\w$]*))\s*(?::[^=)]*)?=>/g)) {
     const open = text.indexOf('(', m.index);
@@ -397,7 +417,10 @@ export function spaceLoopsIn(index, entry, reachers) {
       if (!param || !/space/i.test(param)) continue;
       let args;
       try { args = argumentsOf(loop.body, site.paren, `the call of ${site.name}`); } catch { continue; }
-      if (loop.vars.some(v => new RegExp(`^${v}(?:\\.\\w+)?$`).test((args[0] ?? '').trim()))) hands = true;
+      // A non-null `!` after the argument is a type, not another expression (`restamp(owing[i]!)`).
+      const arg = (args[0] ?? '').trim().replace(/\s*!$/, '');
+      if (loop.vars.some(v => new RegExp(`^${escapeRegExp(v)}(?:\\.\\w+)?$`).test(arg))) hands = true;
+      if ((loop.indexVars ?? []).some(v => new RegExp(`^${indexedBy(v)}$`).test(arg))) hands = true;
     }
     if (!header && !hands) continue;
     const reaches = SPACE_PRIMITIVE.test(loop.body)
