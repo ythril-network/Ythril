@@ -86,6 +86,9 @@ export const GRAPH_CLOUD_STYLES = `
     .cloud-tools { display: none; }
     .cloud-tools.open { display: flex; flex-basis: 100%; justify-content: center; }
     .cloud-counts { font-size: 10.5px; bottom: 6px; right: 6px; }
+    /* too narrow to sit beside the counts: the keys line spans the stage just above them */
+    .cloud-hint { left: 6px; right: 6px; bottom: 32px; max-width: none; font-size: 10.5px; }
+    .cloud-stage.record-open .cloud-hint { bottom: 16px; }
     /* the sheet's top edge is laid over the stage's foot: the counts move to its top-right, where the sheet does not reach */
     .cloud-stage.record-open .cloud-counts { bottom: auto; top: 6px; }
     .cloud-main { flex: none; position: relative; }

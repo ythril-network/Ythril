@@ -57,8 +57,9 @@ the Data model tab.
 | **Zoom to fit** | Frames the picked neighbourhood, else the matches, else the whole cloud, as the **0** key does |
 
 While explanations start open (**Help explanations** in **Settings → Preferences**, or the embedding page asking for them),
-the whole-space panel says under its title what the dots mean, how to search and what **Pull forward** does, and the keys are
-written at the foot of the stage; while they start closed the tab shows none of it.
+the whole-space panel says under its title what the dots mean, how to move the camera and clear a pick, how to search and
+what **Pull forward** does, and one short line of keys is written at the foot of the stage; while they start closed the tab
+shows none of it.
 
 **Whole cloud**, in the top-left corner of the stage, clears the pick and the search and flies the camera back to
 frame the whole space; the type and label filters stay as they are.

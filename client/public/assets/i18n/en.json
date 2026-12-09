@@ -2409,6 +2409,8 @@
   "graph.cloud.pullCapped": "This neighbourhood holds more than {{limit}} records, too many to lay out in front of the cloud: it is shown the way it is without Pull forward: the rest faded, the camera flown to it.",
   "graph.cloud.help.whole": "Every record of the space is a dot, coloured by its type and sized by how many edges it has. Names appear as you zoom in, hover or pick a dot.",
   "graph.cloud.help.orbit": "Drag to orbit, scroll to zoom, right-drag or Shift-drag to pan. Click a dot to pick it and fade the rest; click an empty spot or the picked dot to clear the pick. Escape, the record panel's close and Whole cloud clear it too, and so do typing in Search and a filter that hides the open record. Reset view also shows every type and label again, clears the search and frames the whole cloud. On a touch screen one finger orbits and two pinch to zoom.",
+
+  "graph.cloud.help.keys": "Drag to orbit · scroll to zoom · right-drag or Shift-drag to pan · click a dot to pick it",
   "graph.cloud.search.label": "Search records by name",
   "graph.cloud.search.count.one": "{{count}} match",
   "graph.cloud.search.count.few": "{{count}} matches",

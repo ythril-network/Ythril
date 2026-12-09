@@ -206,8 +206,8 @@ function sameValues(a: Int32Array, b: Int32Array): boolean {
       @if (drawn()) {
         <button type="button" class="cloud-whole vb-pill vb-corner" [attr.title]="'graph.cloud.wholeHint' | transloco" (click)="onWholeClick()">{{ 'graph.cloud.whole' | transloco }}</button>
       }
-      <!-- help follows the app's Help switch, as mockup C r2 places it: the keys at the stage's foot, the rest in the whole-space panel -->
-      @if (helpShown() && drawn()) { <p class="cloud-hint">{{ 'graph.cloud.help.orbit' | transloco }}</p> }
+      <!-- help follows the app's Help switch, as mockup C r2 places it: one short keys line at the stage's foot, the rest in the whole-space panel -->
+      @if (helpShown() && drawn()) { <p class="cloud-hint">{{ 'graph.cloud.help.keys' | transloco }}</p> }
       @if (shownText(); as shown) { <p class="cloud-counts">{{ shown }}</p> }
     </div>
     @if (picked(); as p) {

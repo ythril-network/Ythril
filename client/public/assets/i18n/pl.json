@@ -2409,6 +2409,8 @@
   "graph.cloud.pullCapped": "To sąsiedztwo ma więcej niż {{limit}} rekordów, za dużo, by rozłożyć je przed chmurą: jest pokazane wygaszone, jak bez wysunięcia do przodu.",
   "graph.cloud.help.whole": "Każdy rekord przestrzeni to kropka, pokolorowana według typu i tym większa, im więcej ma krawędzi. Nazwy pojawiają się po przybliżeniu, najechaniu lub wybraniu kropki.",
   "graph.cloud.help.orbit": "Przeciągnij, aby obracać, przewiń, aby przybliżać, przeciągnij prawym przyciskiem lub z Shift, aby przesuwać. Kliknij kropkę, aby ją wybrać i przygasić resztę; kliknij puste miejsce lub wybraną kropkę, aby wyczyścić wybór. Czyści go też Escape, zamknięcie panelu rekordu i „Cała chmura”, a także pisanie w wyszukiwaniu i filtr, który ukrywa otwarty rekord. „Przywróć widok” pokazuje też z powrotem każdy typ i każdą etykietę, czyści wyszukiwanie i mieści w kadrze całą chmurę. Na ekranie dotykowym jeden palec obraca, a dwa przybliżają.",
+
+  "graph.cloud.help.keys": "Przeciągnij, by obrócić · przewiń, by przybliżyć · przeciągnij prawym lub z Shift, by przesunąć · kliknij punkt, by go wybrać",
   "graph.cloud.search.label": "Szukaj rekordów po nazwie",
   "graph.cloud.search.count.one": "{{count}} trafienie",
   "graph.cloud.search.count.few": "{{count}} trafienia",

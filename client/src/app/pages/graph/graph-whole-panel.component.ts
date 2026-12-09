@@ -58,6 +58,7 @@ let wholePanels = 0;
       <h2 class="whole-title" tabindex="-1" [id]="titleId">{{ 'graph.cloud.panel.title' | transloco }}</h2>
       @if (help()) {
         <p class="whole-help">{{ 'graph.cloud.help.whole' | transloco }}</p>
+        <p class="whole-help">{{ 'graph.cloud.help.orbit' | transloco }}</p>
         <p class="whole-help">{{ 'graph.cloud.help.search' | transloco }}</p>
         <p class="whole-help">{{ 'graph.cloud.pullHint' | transloco }}</p>
       }
