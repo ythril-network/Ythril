@@ -19,13 +19,20 @@
  * - Placed without an import edge: docs and Markdown (the text-only files and the source gates read them, and run whatever this answers), a
  *   client file (the client stage asks vitest's own `--changed`), and a file a standalone test or helper names by its path or file name (a
  *   test that reads it as text).
+ * - **Tree readers** (Q-1100), returned apart as `readers` and run beside the reached files by the pure stage (`pureSelection`): a test that
+ *   lists the tracked tree or walks a folder reads files no import names, so the import walk never selects it. bundle-429's preflight passed
+ *   while its first Full run failed four such gates. A test is a reader when it, or a module it reaches by import in any directory, calls
+ *   trackedSources, readTrackedSources, testFiles or testBodies, runs `git ls-files`, or walks a folder (`TREE_LISTING`, comments stripped).
+ *   Limit: a reader that loads its lister by a dynamic import or spawns it by a path is not seen. The database stage keeps the reached files
+ *   alone (Q-1094's owner answer "Run reached ones"); CI's Full run runs every file.
  *
- * Built-ins only, plus the graph module and the tracked-file listing.
+ * Built-ins only, plus the graph module, the tracked-file listing and the comment stripper.
  */
 import { execFileSync } from 'node:child_process';
 import { posix } from 'node:path';
 import { graphOf, reachingTo } from '../../tools/flow-checks/_import-graph.mjs';
 import { readTrackedSources, trackedSources, isTestFile, REPO_ROOT } from '../standalone/_sources.mjs';
+import { stripComments } from '../standalone/_strip-comments.mjs';
 
 /** A changed file matching one of these answers everything: `[pattern, what it is]`. */
 export const EVERYTHING_TRIGGERS = Object.freeze([
@@ -67,6 +74,52 @@ export function testGraph(sources) {
   return edges;
 }
 
+/**
+ * A source that lists the tracked tree or walks a folder: a call of one of the shared listing helpers, `git ls-files`, or a directory walk.
+ * Built fresh per use, never shared as a global regex.
+ */
+const TREE_LISTING = () => /\b(?:trackedSources|readTrackedSources|testFiles|testBodies|readdirSync|readdir|globSync|opendirSync)\s*\(|['"]ls-files['"]/;
+
+/**
+ * Where a lister counts: the test side. A server or client module that walks a folder reads its data or build folder, not the tracked tree,
+ * and nearly every test imports the server, so a server walk would make every test a reader.
+ */
+const TEST_SIDE = /^(testing|tools|scripts)\//;
+
+/**
+ * A module that defines a listing helper. It is no lister by that alone: a test that imports it for `REPO_ROOT` reads no tree, and one that
+ * calls the helper is found by its own call.
+ */
+const DEFINES_LISTER = () => /\bexport\s+(?:async\s+)?function\s+(?:trackedSources|readTrackedSources|testFiles|testBodies)\b/;
+
+/**
+ * The standalone test files that read the tracked tree (the rule in the header): each one that lists it itself or imports, through any chain,
+ * a module that does. The listing modules are the seeds and `reachingTo` walks to everything that imports them, as the selection itself
+ * does, so an import cycle neither loops nor hides a reader.
+ *
+ * @param {{ file: string, code: string }[]} sources
+ * @param {Map<string, string[]>} [edges] the graph of `sources`, when the caller has built it
+ * @returns {string[]} sorted
+ */
+export function treeReaders(sources, edges = testGraph(sources)) {
+  const listers = sources
+    .filter(s => TEST_SIDE.test(s.file) && edges.has(s.file))
+    .filter(s => { const code = stripComments(s.code); return TREE_LISTING().test(code) && !DEFINES_LISTER().test(code); })
+    .map(s => s.file);
+  return [...reachingTo(edges, listers)].filter(isStandaloneTest).sort();
+}
+
+/**
+ * The selection the pure stage runs: the reached files and the tree readers together, in one sorted list. An `everything` answer already
+ * holds every file, and a branch that changed nothing selects nothing.
+ *
+ * @param {{ everything: boolean, files: string[], readers?: string[] }} reach a `selectReached` answer
+ */
+export function pureSelection(reach) {
+  if (reach.everything || reach.files.length === 0 && (reach.readers ?? []).length === 0) return reach;
+  return { ...reach, files: [...new Set([...reach.files, ...(reach.readers ?? [])])].sort() };
+}
+
 /** The reason a changed file answers everything, or null. */
 export function everythingReason(file) {
   const hit = EVERYTHING_TRIGGERS.find(([re]) => re.test(file));
@@ -76,7 +129,8 @@ export function everythingReason(file) {
 /**
  * The selection for `changed` over `sources`: `{ everything, why, files, near, nearest }`. `files` are the standalone test files reached (every one when
  * `everything`), sorted; `near(steps)` the ones that import a changed file within `steps` imports (a changed test file is 0 steps from itself);
- * `nearest(steps)` the same files nearest first (0 steps, then 1, then 2), which is the order a budget narrows by.
+ * `nearest(steps)` the same files nearest first (0 steps, then 1, then 2), which is the order a budget narrows by. A partial answer also
+ * carries `readers`, the tree readers (`treeReaders`), which the pure stage adds through `pureSelection`; `files` stays what imports reach.
  * Never an empty set where the answer is unknown: an unplaced file answers everything, with that file in `why`.
  *
  * @param {{ changed: string[], sources: { file: string, code: string }[], deleted?: string[] }} input
@@ -122,7 +176,7 @@ export function selectReached({ changed, sources, deleted = [] }) {
   const files = [...reachingTo(edges, entries)].filter(isStandaloneTest).sort();
   const why = `${changed.length} changed file(s) reach ${files.length} standalone test file(s) through their imports`
     + (placedBy.length ? `; ${placedBy.length} reach none (docs, client or deleted tests)` : '');
-  return { everything: false, why, files, near, nearest };
+  return { everything: false, why, files, readers: treeReaders(sources, edges), near, nearest };
 }
 
 const git = (root, args) => execFileSync('git', args, { cwd: root, maxBuffer: 64 * 1024 * 1024 }).toString('utf8');

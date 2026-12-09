@@ -67,7 +67,7 @@ import { readStageCosts, readFileTimes, readSnapshot, FILE_TIMES_ALL_FILE } from
 import { slowFirstUnits } from './_shared/slow-first-units.mjs';
 import { buildPreflightRunPayload, preflightRunIdentity, recordPreflightRun } from './_shared/preflight-run-record.mjs';
 import { changelogBase } from './_shared/changelog-base.mjs';
-import { reachedTestFiles, onlyReached, boundDatabaseFiles, NEAR_STEPS } from '../testing/_shared/reached-test-files.mjs';
+import { reachedTestFiles, onlyReached, pureSelection, boundDatabaseFiles, NEAR_STEPS } from '../testing/_shared/reached-test-files.mjs';
 
 /**
  * `--static`, and nothing else: an unknown argument is refused rather than ignored, because `--statc` falling through
@@ -571,10 +571,14 @@ stage('test:standalone (offline subset)', async () => {
    * batches only, and the gate `a-preflight-runs-only-reached-database-files-and-static-is-never-a-push-pass` holds that for both modes.
    */
   const runs = offlineRuns(standaloneSplit, { ciOnly: false }).filter(r => r.kind === 'pure');
-  // Only the pure files this branch reaches (Q-1095), in the same batches and order; every one when the selector cannot tell.
+  // Only the pure files this branch reaches (Q-1095), and every pure gate that reads the tracked tree, which no import reaches (Q-1100), in
+  // the same batches and order; every one when the selector cannot tell. The line says how many tree readers were added beside the reached.
   const reach = reached();
-  const reachedRuns = onlyReached(runs, reach);
-  console.log(`preflight: ran ${reachedRuns.flatMap(r => r.files).length} of ${runs.flatMap(r => r.files).length} pure files: ${reach.why}`);
+  const byImport = onlyReached(runs, reach).flatMap(r => r.files).length;
+  const reachedRuns = onlyReached(runs, pureSelection(reach));
+  const ranPure = reachedRuns.flatMap(r => r.files).length;
+  const readersAdded = reach.everything ? '' : ` (${byImport} reached by import + ${ranPure - byImport} tree reader(s) that list the tracked tree)`;
+  console.log(`preflight: ran ${ranPure} of ${runs.flatMap(r => r.files).length} pure files${readersAdded}: ${reach.why}`);
   // The slowest pure files start first and wait behind nothing (Q-869): the recorded per-file times (`test-results/file-times.json`, written by
   // the host, never fetched here) put each file of 15 s or more in a unit of its own, slowest first, at the front; at most 2 x UNIT_WIDTH of
   // them, so the units that run alone do not outnumber the workers. The other files stay in the batches `offlineRuns` cut. With no usable
