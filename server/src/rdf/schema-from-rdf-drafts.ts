@@ -21,7 +21,7 @@ import { isDeclarableTypeName, isObjectInternalKey } from '@ythril-network/schem
 import type { IriTerm, BlankTerm } from './literals.js';
 import { recordOfAddress, termOfIri, type AddressNames } from './term-reverse.js';
 import { FIXED_TERM_IRIS } from './term-iri.js';
-import { plainText, stmtRef, type Ledger, type Place, type SchemaSource, type StatementRef, type Stmt, type Store } from './schema-from-rdf-store.js';
+import { OWL, RDFS, plainText, stmtRef, type Ledger, type Place, type SchemaSource, type StatementRef, type Stmt, type Store } from './schema-from-rdf-store.js';
 
 /** One statement's claim on a field of a type or a property (`field` is a path: `minimum`, `retention.days`, `endpoints.from`, `rules.<name>`). */
 export interface Claim { field: string; value: unknown; stmt: Stmt; source: SchemaSource; order: number }
@@ -162,6 +162,44 @@ export function isFixedLabelTerm(read: TermReading, iri: string): boolean {
 }
 /** What a fixed label's declaration is named with. */
 export const FIXED_LABEL_TEXT = 'a fixed label of a space with RDF on (OWL\'s own owl:sameAs or owl:differentFrom): the space has it by construction, so it is no edge type of its own';
+
+/** The `owl:equivalentClass` statements of a file read backwards (object to subjects), made once per file: an equivalence holds both ways. */
+const EQUIVALENTS_BACK = new WeakMap<Store, ReadonlyMap<string, readonly string[]>>();
+/** The answers of {@link classesInheritedFrom} per file, by class: bounded by the file's classes. */
+const INHERITED_FROM = new WeakMap<Store, Map<string, ReadonlySet<string>>>();
+
+function equivalentsBack(store: Store): ReadonlyMap<string, readonly string[]> {
+  const held = EQUIVALENTS_BACK.get(store);
+  if (held !== undefined) return held;
+  const out = new Map<string, string[]>();
+  for (const { quad } of store.all) {
+    if (quad.predicate.value !== OWL('equivalentClass') || quad.subject.kind !== 'iri' || quad.object.kind !== 'iri') continue;
+    (out.get(quad.object.value) ?? out.set(quad.object.value, []).get(quad.object.value)!).push(quad.subject.value);
+  }
+  EQUIVALENTS_BACK.set(store, out);
+  return out;
+}
+
+/**
+ * The classes the file makes the class at `termIri` inherit from: up its `rdfs:subClassOf` statements and across its `owl:equivalentClass`
+ * statements either way, transitively, never the class itself. Read from the statements, so it answers before any type is built. A shape of a
+ * sub-type whose path is the address such a class holds a property at is the sub-type's redeclaration of it (bundle-277 H2, design Q2).
+ */
+export function classesInheritedFrom(ctx: Pick<ReadContext, 'store'>, termIri: string): ReadonlySet<string> {
+  const memo = INHERITED_FROM.get(ctx.store) ?? INHERITED_FROM.set(ctx.store, new Map()).get(ctx.store)!;
+  const held = memo.get(termIri);
+  if (held !== undefined) return held;
+  const back = equivalentsBack(ctx.store);
+  const out = new Set<string>();
+  const stack = [termIri];
+  while (stack.length > 0) {
+    const at = stack.pop()!;
+    const up = [...ctx.store.ofIri(at, RDFS('subClassOf')), ...ctx.store.ofIri(at, OWL('equivalentClass'))].flatMap(s => (s.quad.object.kind === 'iri' ? [s.quad.object.value] : []));
+    for (const next of [...up, ...(back.get(at) ?? [])]) if (next !== termIri && !out.has(next)) { out.add(next); stack.push(next); }
+  }
+  memo.set(termIri, out);
+  return out;
+}
 
 /** The key of a type by kind and name. */
 export const nameKey = (kind: KnowledgeType, name: string): string => `${kind}\u0000${name}`;

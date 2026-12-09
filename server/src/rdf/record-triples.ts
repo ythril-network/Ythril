@@ -30,7 +30,7 @@ import {
   declaredTypeOf, iri, literalForBoolean, literalForDecimal, literalForInteger, literalForTemporal, literalForValue, plain, stdIri, tagged, temporalKind, triple, typeSchemaOf, ucumLiteral,
   type EdgeDetails, type IriTerm, type LeftOutReason, type LiteralTerm, type Quad, type StandardPrefix, type Term, type TemporalKind,
 } from './literals.js';
-import { agentIri, edgeClassIri, graphIri, recordAddressable, recordIri, resolveTermIri, versionIri, type TermKind } from './term-iri.js';
+import { agentIri, edgeClassIri, graphIri, propertyTermIris, recordAddressable, recordIri, resolveTermIri, versionIri, type TermKind } from './term-iri.js';
 import { ythrilIri } from './ythril-vocabulary.js';
 import { writableSourceAddress } from './source-address-values.js';
 
@@ -286,7 +286,8 @@ class Form {
     if (!isBag(raw)) { this.skip('properties', 'not-a-plain-value'); return; }
     const typeSchema = markedTypeOf(this.meta, termKind, type);
     const read = typeSchema === undefined ? undefined : companionsOf(raw, typeSchema);
-    const term = (key: string): IriTerm => iri(resolveTermIri(this.meta, termKind, type, key));
+    // Every address the property has for this type (each namer's along the hierarchy, `property-home.ts`): the record meets every shape that targets it.
+    const terms = (key: string): IriTerm[] => propertyTermIris(this.meta, termKind, type, key).map(iri);
     // The keys are visited in code-unit order, so two members' exports of one record agree whatever the order a store gave its keys.
     const entries = Object.entries(raw);
     entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
@@ -305,14 +306,14 @@ class Form {
         const kept = read?.byProperty.get(companion.property)?.languages.get(companion.tag.language);
         if (kept?.key !== key) this.skip(key, 'language-repeated');
         else if (typeof value !== 'string') this.skip(key, 'does-not-fit-its-declared-type');
-        else this.add(subject, term(companion.property), tagged(value, companion.tag));
+        else for (const t of terms(companion.property)) this.add(subject, t, tagged(value, companion.tag));
         continue;
       }
       const mark = typeSchema?.propertySchemas?.[key]?.carries;
-      if (mark?.kind === 'quantity') { this.quantity(subject, term(key), key, value, this.unitOf(read?.byProperty.get(key)?.unit, key), mark.unit); continue; }
+      if (mark?.kind === 'quantity') { this.quantity(subject, terms(key), key, value, this.unitOf(read?.byProperty.get(key)?.unit, key), mark.unit); continue; }
       const outcome = literalForValue(value, declaredTypeOf(this.meta, termKind, type, key));
       if (outcome.kind === 'left-out') { this.skip(key, outcome.reason); continue; }
-      if (outcome.kind === 'literal') this.add(subject, term(key), outcome.literal);
+      if (outcome.kind === 'literal') for (const t of terms(key)) this.add(subject, t, outcome.literal);
     }
   }
 
@@ -331,14 +332,15 @@ class Form {
    * `cdt:ucum` literal when a unit is stored. A unit that does not convert writes the UCUM literal alone and names the value; a unit that is
    * no code (not a string, holding a space, or longer than a UCUM code) writes nothing of it.
    */
-  private quantity(subject: IriTerm, predicate: IriTerm, key: string, value: unknown, unit: unknown, usual: string): void {
+  private quantity(subject: IriTerm, predicates: readonly IriTerm[], key: string, value: unknown, unit: unknown, usual: string): void {
     if (typeof value !== 'number' || !Number.isFinite(value)) { this.skip(key, 'does-not-fit-its-declared-type'); return; }
-    if (unit === undefined || unit === null) { this.add(subject, predicate, literalForDecimal(value)!); return; }
+    const addEach = (object: Term): void => { for (const p of predicates) this.add(subject, p, object); };
+    if (unit === undefined || unit === null) { addEach(literalForDecimal(value)!); return; }
     if (typeof unit !== 'string' || unit === '' || unit.length > UCUM_CODE_MAX || /\s/.test(unit)) { this.skip(key, 'unit-not-convertible'); return; }
     const converted = quantityInUsualUnit(value, unit, usual);
     if (converted === undefined) this.skip(key, 'unit-not-convertible');
-    else this.add(subject, predicate, literalForDecimal(converted)!);
-    this.add(subject, predicate, ucumLiteral(value, unit)!);
+    else addEach(literalForDecimal(converted)!);
+    addEach(ucumLiteral(value, unit)!);
   }
 }
 
