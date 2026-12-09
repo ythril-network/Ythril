@@ -20,18 +20,18 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openRdfImportDoors, baseOf } from './_rdf-import-doors.mjs';
-import { shopMeta, shopTurtle, entityNamed, recordAddress, select, valuesOf, holdToRecords, buildIndex, P1, P2, F1, O1 } from './_source-address-fixture.mjs';
+import { shopMeta, shopTurtle, entityNamed, recordAddress, select, valuesOf, update, holdToRecords, buildIndex, P1, P2, F1, O1 } from './_source-address-fixture.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'srcaddrsparql';
 const RDFS = 'http://www.w3.org/2000/01/rdf-schema#';
 
 describe('a SPARQL query finds a record by its source address (real routes, real MongoDB)', { skip, timeout: 180_000 }, () => {
-  let d, reader, at;
+  let d, reader, at, writer;
   const v = `${baseOf(S)}vocab/`;
   before(async () => {
     d = await openRdfImportDoors({ suite: 'src_addr_sparql', spaces: [{ id: S, meta: shopMeta(S) }] });
-    const writer = await d.mint('src-addr-sparql-writer', { [S]: d.row({ knowledge: 'write', schema: 'read' }) });
+    writer = await d.mint('src-addr-sparql-writer', { [S]: d.row({ knowledge: 'write', schema: 'read' }) });
     reader = await d.mint('src-addr-sparql-reader', { [S]: d.row({ knowledge: 'read', schema: 'read' }) });
     const r = await d.importRest(writer.key, S, shopTurtle(S));
     assert.equal(r.body?.status, 'completed', r.text.slice(0, 500));
@@ -65,4 +65,61 @@ describe('a SPARQL query finds a record by its source address (real routes, real
       assert.deepEqual(wrong, [], wrong.join('\n'));
     });
   }
+
+  /*
+   * Q-1098 (A2): owl:sameAs has two meanings in one space, a record's source address (Q-967) and a sameAs edge between two records
+   * (owl:differentFrom has the edge's only). A query finds each for what it is, on both paths, and an Update DELETE reaches each for what it
+   * is: the edge as every other edge label's statement is answered, the address as an address, neither touching the other.
+   */
+  const OWL = 'http://www.w3.org/2002/07/owl#';
+  const idOf = async (name) => (await entityNamed(d, S, name))._id;
+  /** The sameAs and differentFrom edges, put back as they were before each case. */
+  async function seedEdges() {
+    await d.col(d.spaceCollection(S, 'edges')).deleteMany({ _id: { $in: ['q1098-same', 'q1098-diff'] } });
+    await d.seed(S, 'edge', [
+      { _id: 'q1098-same', from: await idOf('Alpha'), to: await idOf('Beta'), label: 'sameAs' },
+      { _id: 'q1098-diff', from: await idOf('Alpha'), to: await idOf('Offer one'), label: 'differentFrom' },
+    ]);
+  }
+
+  for (const path of ['records', 'index']) {
+    it(`${path} path: a query finds each meaning of owl:sameAs, and owl:differentFrom between records`, async () => {
+      await seedEdges();
+      if (path === 'records') await holdToRecords(d, S); else await buildIndex(S);
+      const wrong = [];
+      for (const [name, query, variable, expected] of [
+        ['<p1> owl:sameAs ?x: its source address and the record its edge names', `SELECT ?x WHERE { <${at.p1}> <${OWL}sameAs> ?x }`, 'x', [P1, at.p2].sort()],
+        ['?x owl:sameAs <p2>: the edge by its object', `SELECT ?x WHERE { ?x <${OWL}sameAs> <${at.p2}> }`, 'x', [at.p1]],
+        ['?r owl:sameAs <P1>: the address still finds its record only', `SELECT ?r WHERE { ?r <${OWL}sameAs> <${P1}> }`, 'r', [at.p1]],
+        ['<p1> owl:differentFrom ?y', `SELECT ?y WHERE { <${at.p1}> <${OWL}differentFrom> ?y }`, 'y', [at.o1]],
+      ]) {
+        const a = await select(d, reader.key, S, query);
+        assert.equal(a.status, 200, `${name}: ${a.text.slice(0, 300)}`);
+        const got = valuesOf(a, variable);
+        if (JSON.stringify(got) !== JSON.stringify(expected)) wrong.push(`${name}: got ${JSON.stringify(got)}, expected ${JSON.stringify(expected)}`);
+      }
+      assert.deepEqual(wrong, [], wrong.join('\n'));
+    });
+  }
+
+  it('an Update DELETE reaches each meaning for what it is: the edge as an edge, the address as an address', async () => {
+    const edges = () => d.col(d.spaceCollection(S, 'edges')).find({ _id: { $in: ['q1098-same', 'q1098-diff'] } }).map(e => e._id).toArray();
+    await seedEdges();
+    await holdToRecords(d, S);
+    // The control: the same removal for an edge of an own label (Alpha hasFeature Shiny), answered as an edge's asserted triple is.
+    const features = await d.col(d.spaceCollection(S, 'edges')).countDocuments({ label: 'hasFeature' });
+    const control = await update(d, writer.key, S, `DELETE DATA { <${at.p1}> <${v}edge/hasFeature> <${at.f1}> }`);
+    const featuresLeft = await d.col(d.spaceCollection(S, 'edges')).countDocuments({ label: 'hasFeature' });
+    for (const [what, statement, id] of [['owl:sameAs', `${OWL}sameAs`, 'q1098-same'], ['owl:differentFrom', `${OWL}differentFrom`, 'q1098-diff']]) {
+      await seedEdges();
+      const object = id === 'q1098-same' ? at.p2 : at.o1;
+      const a = await update(d, writer.key, S, `DELETE DATA { <${at.p1}> <${statement}> <${object}> }`);
+      assert.equal(a.status, control.status, `${what} between two records is answered ${a.status} ${a.text.slice(0, 300)}, an edge of an own label ${control.status}`);
+      assert.equal(a.body?.code, control.body?.code, `${what}: ${a.text.slice(0, 300)}`);
+      assert.equal((await edges()).includes(id), featuresLeft === features, `${what}: the edge was ${featuresLeft === features ? 'removed' : 'kept'}, where an own label's edge was not`);
+    }
+    await seedEdges();
+    await update(d, writer.key, S, `DELETE DATA { <${at.p1}> <${OWL}sameAs> <${P1}> }`);
+    assert.deepEqual((await edges()).sort(), ['q1098-diff', 'q1098-same'], 'removing the source address removed an edge');
+  });
 });
