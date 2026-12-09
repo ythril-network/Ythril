@@ -49,7 +49,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openUndeclaredKeyDoors, storedAll, storedWithKey, namesTheKey } from './_undeclared-key-doors.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
+import { backgroundSettled } from '../_shared/background-settled.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -131,13 +131,13 @@ const withKey = (kind, key) => storedWithKey(door(), SPACE, kind, key);
 const allOf = (kind) => storedAll(door(), SPACE, kind);
 const write = (x) => writeExtraction(SPACE, x, { schemaEntries, claimType: CLAIM_TYPE, transcripts: false });
 
-/** The run's final state, polled from the door's own status read until it ends. */
+/** The run's final state, read once from the door's own status read after the server's ingest work has settled. */
 async function finishedRun(read, runId) {
-  let last;
-  return waitForValue(async () => {
-    last = await read(runId);
-    return last && ['done', 'failed'].includes(last.phase) ? last : undefined;
-  }, 30_000, 100, () => `last run state: ${JSON.stringify(last)}`, { what: `ingest run ${runId} to end` });
+  await backgroundSettled({ kind: 'ingest' }, { what: `ingest run ${runId} to end`, timeout: 30_000 });
+  const last = await read(runId);
+  assert.ok(last && ['done', 'failed'].includes(last.phase),
+    `ingest run ${runId} had not ended once the server's ingest work settled, so the run was started untracked: ${JSON.stringify(last)}`);
+  return last;
 }
 const restRun = (runId) => doors.rest('GET', `/api/brain/spaces/${SPACE}/ingest/${runId}`).then(r => r.body);
 const mcpRun = (runId) => doors.mcp('ingest_status', { space: SPACE, runId }).then(r => r.body);

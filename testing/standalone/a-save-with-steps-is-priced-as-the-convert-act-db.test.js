@@ -22,7 +22,7 @@ import assert from 'node:assert/strict';
 import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
 import { tempInstanceDir, callRoute } from './_vote-round-instance.mjs';
 import { bootSchemaInstance } from './_schema-doors.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
+import { conversionSettled } from './_conversion-settled.mjs';
 
 const dir = tempInstanceDir('ythril-save-priced-');
 const skip = await mongoSkipReason();
@@ -102,8 +102,9 @@ describe('a save with convertRecords is priced as the Convert act', { skip }, ()
       const rights = rightsOf(true);
       const token = key('shared');
       // An act behind an unfinished run is refused before it is priced: the runs the cases before started are let finish first.
-      await waitForValue(async () => { const s = await run.schemaConvertStatus(SPACE); return !s || s.state !== 'running'; },
-        15_000, 100, undefined, { what: 'the runs of the cases before to finish' });
+      await conversionSettled(SPACE, { what: 'the runs of the cases before to finish' });
+      const before = await run.schemaConvertStatus(SPACE);
+      assert.ok(!before || before.state !== 'running', `a run of the cases before still ran once its conversion work settled: ${JSON.stringify(before)}`);
       const act = await acts.schemaConvertStartAct(SPACE, { types: [{ kind: 'entity', type: 'Person' }] }, { rights, rateKey: token });
       assert.equal(act.status, 202, `the act: ${JSON.stringify(act.body)}`);
       for (let i = 1; i < heavy.HEAVY_CALLS_PER_WINDOW; i++) {

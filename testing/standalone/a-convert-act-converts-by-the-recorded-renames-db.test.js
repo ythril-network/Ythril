@@ -22,7 +22,7 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor } from './_schema-convert.mjs';
 import { moduleOrNull } from './_b81c-door.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
+import { conversionSettled } from './_conversion-settled.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -61,8 +61,12 @@ describe('the Convert act converts by the renames the schema records (real Mongo
     { _id: 'v1', name: 'V1', type: 'creature', properties: { fullName: 'Ann' } },
     { _id: 'v2', name: 'V2', type: 'being', properties: { name: 'Bo' } },
   ]);
-  const completed = (space) => waitForValue(async () => { const d = await door.runDoc(space); return d?.state === 'complete' ? d : null; },
-    30_000, 100, undefined, { what: `the run of ${space} to complete` });
+  const completed = async (space) => {
+    await conversionSettled(space, { what: `the run of ${space} to complete`, timeout: 30_000 });
+    const d = await door.runDoc(space);
+    assert.equal(d?.state, 'complete', `the run of ${space} was not complete once its conversion work settled: ${JSON.stringify(d)}`);
+    return d;
+  };
   const row = (space, id) => door.coll(space, 'entities').findOne({ _id: id });
 
   it('a start with no steps converts records of version 1 and version 2 to version 3, and says which steps came from the schema', async () => {
