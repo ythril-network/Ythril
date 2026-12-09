@@ -52,16 +52,18 @@ describe('the Graph tab and the Data model tab share one bar (R21, R22)', () => 
     expect(bar(dataModelTab()).frame, 'Data model').not.toBeNull();
   });
 
-  it('both tabs draw Reset view and Zoom to fit as the shared pill, with the same words, last in the tools before "?"', async () => {
-    for (const [name, tab] of [['Graph', await graphTab()], ['Data model', dataModelTab()]] as const) {
+  it('both tabs draw Reset view and Zoom to fit as the shared pill, with the same words, last in the tools (a "?" only after them)', async () => {
+    // the Graph tab's help follows the app's Help explanations switch and has no "?" in the bar (mockup C r2); the Data model tab keeps its own
+    for (const [name, tab, hasHelp] of [['Graph', await graphTab(), false], ['Data model', dataModelTab(), true]] as const) {
       const b = bar(tab);
       expect(b.reset, `${name}: Reset view is the shared pill, worded viewBar.resetView`).toBeDefined();
       expect(b.fit, `${name}: Zoom to fit is the shared pill, worded viewBar.zoomToFit`).toBeDefined();
       const resetAt = b.buttons.indexOf(b.reset?.querySelector('button') as HTMLButtonElement);
       const fitAt = b.buttons.indexOf(b.fit?.querySelector('button') as HTMLButtonElement);
       const helpAt = b.buttons.findIndex((x) => x.classList.contains('area-info'));
-      expect(helpAt, `${name}: the help "?" is in the bar`).toBeGreaterThan(-1);
-      expect([fitAt - resetAt, helpAt - fitAt], `${name}: Reset view, then Zoom to fit, then "?"`).toEqual([1, 1]);
+      expect(fitAt - resetAt, `${name}: Reset view, then Zoom to fit`).toBe(1);
+      if (hasHelp) expect(helpAt - fitAt, `${name}: then "?"`).toBe(1);
+      else expect([helpAt, b.buttons.length - 1 - fitAt], `${name}: no "?", and Zoom to fit is the last button`).toEqual([-1, 0]);
       expect(b.reset?.closest('[vbTools]'), `${name}: in the tools slot`).not.toBeNull();
     }
   });

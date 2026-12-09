@@ -33,7 +33,8 @@ let wholePanels = 0;
     :host { display: flex; flex-direction: column; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface);
       scroll-padding-top: 8px; }
     .whole { padding: 12px 14px; }
-    .whole-title { margin: 0 0 10px; font-size: 15px; font-weight: 600; color: var(--text-primary); }
+    .whole-title { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--text-primary); }
+    .whole-help { margin: 0 0 8px; font-size: 12.5px; line-height: 1.5; color: var(--text-secondary); }
     .whole-head { display: flex; align-items: baseline; gap: 6px; margin: 14px 0 6px; font-size: 12px; font-weight: 600; text-transform: uppercase;
       letter-spacing: 0.04em; color: var(--text-secondary); }
     .whole-head:first-of-type { margin-top: 0; }
@@ -55,6 +56,11 @@ let wholePanels = 0;
     <section class="whole" [attr.aria-labelledby]="titleId">
       <!-- the tab's focus home without WebGL2, where the canvas is hidden (review-c 2): focusable by script, not a Tab stop -->
       <h2 class="whole-title" tabindex="-1" [id]="titleId">{{ 'graph.cloud.panel.title' | transloco }}</h2>
+      @if (help()) {
+        <p class="whole-help">{{ 'graph.cloud.help.whole' | transloco }}</p>
+        <p class="whole-help">{{ 'graph.cloud.help.search' | transloco }}</p>
+        <p class="whole-help">{{ 'graph.cloud.pullHint' | transloco }}</p>
+      }
       @if (searching()) {
         <h3 class="whole-head">{{ 'graph.cloud.panel.matches' | transloco }} <span class="whole-count">{{ all().length }}</span></h3>
         <!-- no live region of its own: the tab's polite region already says the count (review-c 6) -->
@@ -100,6 +106,8 @@ export class GraphWholePanelComponent {
   readonly search = input('');
   /** How many records the filters show: the most-connected list, capped, says how many of them it does not list (review-c 4). */
   readonly shownCount = input.required<number>();
+  /** The app's Help switch is on: what the panel and search do is said under the title (mockup C r2). */
+  readonly help = input(false);
   /** A record picked from a list, by its index in the cloud. */
   readonly pick = output<number>();
   /** Only this type shown: every other hidden, the labels as they were. */

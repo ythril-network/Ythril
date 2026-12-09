@@ -9,6 +9,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { getTranslocoModule } from '../../testing/transloco-testing';
+import { componentTemplates, formElements } from '../../testing/component-templates';
 import { ViewBarSearchComponent } from './view-bar-search.component';
 
 /** The cap the user-quantities-capped check asks every input to carry (design 4.2). */
@@ -110,6 +111,13 @@ describe('the shared search field', () => {
     const up = press(m, 'ArrowUp');
     expect(m.steps).toEqual([]);
     expect(down.defaultPrevented || up.defaultPrevented).toBe(false);
+  });
+
+  it('every host that binds (step) also sets [stepping]="true", or its arrows would never step (review-d 7)', () => {
+    const uses = componentTemplates().flatMap((t) => formElements(t).filter((e) => e.name === 'app-view-bar-search').map((e) => ({ ...e, file: t.file })));
+    expect(uses.length, 'the Graph tab hosts the search').toBeGreaterThan(0);
+    const silent = uses.filter((e) => /\(step\)\s*=/.test(e.attrs) && !/\[stepping\]\s*=\s*"true"/.test(e.attrs)).map((e) => `${e.file}:${e.line}`);
+    expect(silent, 'binds (step) with stepping off').toEqual([]);
   });
 
   it('focus() puts the focus in the field', () => {

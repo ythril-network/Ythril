@@ -20,6 +20,7 @@
  * so the reducer and the Data model scene read one function.
  */
 import { isTextField, type KeyTarget } from '../text-field';
+import { isSearching } from './search';
 
 export { isTextField, type KeyTarget } from '../text-field';
 
@@ -74,7 +75,7 @@ export function selectionStep(state: Selection, event: SelectionEvent): Selectio
     case 'search':
       if (event.text === state.search) return state;
       // a blank text matches nothing, so it lights nothing in place of the pick: only text that can match clears it (challenge F1)
-      return Object.freeze({ picked: event.text.trim() === '' ? state.picked : NO_PICK, search: event.text });
+      return Object.freeze({ picked: isSearching(event.text) ? NO_PICK : state.picked, search: event.text });
     case 'hide':
       // a short or stale bitset reads undefined, never 1, so it clears the pick instead of keeping it on a guess (vet g3 S2)
       return state.picked === NO_PICK || event.dot[state.picked] === 1 ? state : withPick(state, NO_PICK);

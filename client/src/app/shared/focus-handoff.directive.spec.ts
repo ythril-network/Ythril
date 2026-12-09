@@ -22,7 +22,7 @@ import { FocusHandoffDirective } from './focus-handoff.directive';
     <div id="zone">
       @if (showBox()) { <div id="box" tabindex="-1" appFocusHandoff=".answer, .fallback"></div> }
       @if (showControl()) { <button id="control" type="button">go</button> }
-      @if (showAnswer()) { <button class="answer" type="button">answer</button> }
+      @if (showAnswer()) { <button class="answer" type="button" [style.visibility]="answerHidden() ? 'hidden' : 'visible'">answer</button> }
       <div class="fallback" tabindex="-1"></div>
       <button id="other" type="button">other</button>
     </div>`,
@@ -31,6 +31,7 @@ class HostComponent {
   readonly showBox = signal(false);
   readonly showControl = signal(true);
   readonly showAnswer = signal(false);
+  readonly answerHidden = signal(false);
 }
 
 const tick = () => new Promise<void>(r => setTimeout(r, 0));
@@ -54,6 +55,16 @@ beforeEach(() => TestBed.resetTestingModule());
 afterEach(() => { (document.activeElement as HTMLElement | null)?.blur(); document.body.replaceChildren(); });
 
 describe('the focus handoff', () => {
+  it('passes over a target that is on the page but hidden, to the next shown one (bundle-441 review-d 1: a canvas with no picture)', async () => {
+    const { q, host, press, finish } = mount();
+    q('#control')!.focus();
+    await press();
+    host.answerHidden.set(true);
+    await finish(true);
+    expect(q('.answer'), 'the hidden target is there').not.toBeNull();
+    expect(document.activeElement).toBe(q('.fallback'));
+  });
+
   it('a box that replaces the focused control takes the focus', async () => {
     const { q, press } = mount();
     q('#control')!.focus();

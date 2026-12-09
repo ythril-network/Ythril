@@ -359,12 +359,17 @@ describe('check-i-accessibility-i18n-deep-untranslated-and-unused', () => {
   });
 
   it('reads no test-only client file as product source: a key a fixture alone quotes is unused (bundle-441)', () => {
-    for (const f of ['client/src/app/pages/graph/graph-cloud.harness.fixture.ts', 'client/src/app/x.spec.ts', 'client/src/testing/words.ts']) {
+    for (const f of ['client/src/app/pages/graph/graph-cloud.harness.fixture.ts', 'client/src/app/x.spec.ts', 'client/src/testing/words.ts',
+      'client/src/app/pages/brain/data-model/scene-test-harness.ts']) {
       assert.match(f, i18n.TEST_ONLY_SOURCE, f);
     }
     for (const f of ['client/src/app/pages/graph/graph-cloud.component.ts', 'client/src/app/core/fixture-words.ts']) {
       assert.doesNotMatch(f, i18n.TEST_ONLY_SOURCE, f);
     }
+    // the real input reads with the rule: no test-only file is among the sources it counts, and the app's own files are (review-d 6)
+    const files = input.sourceFiles;
+    assert.ok(files.includes('client/src/app/pages/graph/graph-cloud.component.ts'), 'the Graph tab is read');
+    assert.deepEqual(files.filter((f) => i18n.TEST_ONLY_SOURCE.test(f)), [], 'a test-only file is read as app source');
   });
 
   it('flattens a nested dictionary to dotted keys', () => {

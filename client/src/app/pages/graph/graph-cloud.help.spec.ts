@@ -1,71 +1,43 @@
 /**
- * Help on the Graph tab (bundle-441, Q-1084: R24 and R25; vet g2 D1).
+ * Help on the Graph tab (bundle-441, Q-1084: R24 and R25; vet g2 D1; the drive's mockup comparison).
  *
- * The orbit hint, the whole-space line and the search line sit in the tab bar's one "?" toggle, which starts open when HelpModeService says
- * shown (the reader's choice, `localStorage['ythril.help']`). With help closed none of the three is shown anywhere in the tab; with help shown
- * all three are. "Shown" is read as the toggle hides its box: no ancestor carries `hidden` (design section 2: the box is hidden, not removed).
+ * The tab's help follows the app's Help switch (HelpModeService, `localStorage['ythril.help']`), never a toggle of its own, and sits where
+ * mockup C r2 places it: the keys at the stage's foot, what the panel and search do under the whole-space panel's title. With help off none of
+ * the lines is on the page; with help on all of them are, and the bar keeps its height.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { el, loaded, type Page } from './graph-cloud.harness.fixture';
 
-const LINES = ['graph.cloud.help.orbit', 'graph.cloud.help.whole', 'graph.cloud.help.search'];
+const PANEL_LINES = ['graph.cloud.help.whole', 'graph.cloud.help.search', 'graph.cloud.pullHint'];
+const STAGE_LINE = 'graph.cloud.help.orbit';
 /** Where the reader's help choice is kept (core/help-mode.service.ts). */
 const HELP_PREFERENCE = 'ythril.help';
 
-/** Every element whose own text is one of the lines, by line. */
+/** Every element whose own text is the line. */
 function holders(p: Page, line: string): HTMLElement[] {
   return Array.from(el(p).querySelectorAll<HTMLElement>('*')).filter((n) => Array.from(n.childNodes).some((c) => c.nodeType === Node.TEXT_NODE && c.textContent?.includes(line)));
 }
-const shown = (n: HTMLElement): boolean => n.closest('[hidden]') === null;
 
 afterEach(() => localStorage.removeItem(HELP_PREFERENCE));
 
-describe('the help toggle of the Graph tab (R24)', () => {
-  it('the orbit, whole-space and search lines are inside the tab bar\'s one help toggle', async () => {
+describe('the Graph tab\'s help (R24, R25)', () => {
+  it('with the Help switch off, no help line is on the page, and the tab has no help toggle of its own', async () => {
     const p = await loaded();
-    const toggles = el(p).querySelectorAll('app-help-toggle');
-    expect(toggles, 'one help toggle in the tab').toHaveLength(1);
-    expect(toggles[0].closest('app-view-bar'), 'in the tab\'s bar').not.toBeNull();
-    for (const line of LINES) {
+    for (const line of [...PANEL_LINES, STAGE_LINE]) expect(holders(p, line), line).toEqual([]);
+    expect(el(p).querySelector('app-help-toggle'), 'the app\'s switch governs, not a "?" in the bar').toBeNull();
+  });
+
+  it('with the Help switch on, the keys are at the stage\'s foot and the rest under the whole-space panel\'s title', async () => {
+    localStorage.setItem(HELP_PREFERENCE, 'shown');
+    const p = await loaded();
+    const stage = holders(p, STAGE_LINE);
+    expect(stage, STAGE_LINE).toHaveLength(1);
+    expect(stage[0].closest('.cloud-stage'), 'at the stage').not.toBeNull();
+    for (const line of PANEL_LINES) {
       const found = holders(p, line);
       expect(found, line).toHaveLength(1);
-      expect(found[0].closest('app-help-toggle'), line).toBe(toggles[0]);
+      expect(found[0].closest('app-graph-whole-panel'), `${line} in the whole-space panel`).not.toBeNull();
     }
-  });
-
-  it('the help toggle starts open when HelpModeService says shown', async () => {
-    localStorage.setItem(HELP_PREFERENCE, 'shown');
-    const p = await loaded();
-    expect(el(p).querySelector('app-help-toggle button')?.getAttribute('aria-expanded')).toBe('true');
-  });
-});
-
-describe('help closed and shown (R25)', () => {
-  it('with help closed none of the three lines is shown, and none appears elsewhere in the tab', async () => {
-    const p = await loaded();
-    expect(el(p).querySelector('app-help-toggle button')?.getAttribute('aria-expanded')).toBe('false');
-    for (const line of LINES) {
-      const found = holders(p, line);
-      expect(found.length, line).toBeGreaterThan(0);
-      expect(found.filter(shown), `${line} is shown with help closed`).toEqual([]);
-      expect(found.every((n) => n.closest('app-help-toggle') !== null), `${line} sits outside the toggle`).toBe(true);
-    }
-  });
-
-  it('with help shown all three lines are shown', async () => {
-    localStorage.setItem(HELP_PREFERENCE, 'shown');
-    const p = await loaded();
-    for (const line of LINES) {
-      const found = holders(p, line);
-      expect(found.length, line).toBeGreaterThan(0);
-      expect(found.every(shown), `${line} is hidden with help shown`).toBe(true);
-    }
-  });
-
-  it('a click on "?" shows all three with help closed by default', async () => {
-    const p = await loaded();
-    el(p).querySelector<HTMLButtonElement>('app-help-toggle button')?.click();
-    p.fixture.detectChanges();
-    for (const line of LINES) expect(holders(p, line).every(shown), line).toBe(true);
+    expect(el(p).querySelector('app-view-bar')?.textContent, 'the bar holds no help text').not.toContain('graph.cloud.help');
   });
 });

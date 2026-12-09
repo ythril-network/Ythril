@@ -55,7 +55,10 @@ the Data model tab.
 | **Pull forward** | Lays the picked record's neighbourhood out in front of the cloud, on its own, instead of flying the camera to it; press it again to put it back. A neighbourhood of more than 1,200 records is too large to lay out on the page, so there the bar says so and shows it the usual way: the rest faded, the camera flown to it |
 | **Reset view** | Shows every type and label again, clears the search and the pick, and frames the whole cloud. Offered while the cloud is drawn, and whenever a filter is set |
 | **Zoom to fit** | Frames the picked neighbourhood, else the matches, else the whole cloud, as the **0** key does |
-| **About the graph** | The help box: what the dots mean, how to search and how to move. It stays closed until you open it (or the host page starts help open) |
+
+While explanations start open (**Help explanations** in **Settings → Preferences**, or the embedding page asking for them),
+the whole-space panel says under its title what the dots mean, how to search and what **Pull forward** does, and the keys are
+written at the foot of the stage; while they start closed the tab shows none of it.
 
 **Whole cloud**, in the top-left corner of the stage, clears the pick and the search and flies the camera back to
 frame the whole space; the type and label filters stay as they are.

@@ -227,8 +227,9 @@ export const priv = <T>(p: Page, k: string): T => (p.c as unknown as Record<stri
 
 /** Real time passing: the search's typing wait and the live region's settle run on real timers, as the read and the layout do. */
 export const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-/** The search waits this long after the last keystroke before it runs (challenge F11's unproven list, taken: as the mockup does). */
-export const SEARCH_WAIT_MS = 120;
+/** The search waits this long after the last keystroke before it runs: the tab's own constant, not a copy of it. */
+import { SEARCH_WAIT_MS } from './graph-search-wait';
+export { SEARCH_WAIT_MS };
 /** The live region of the counts waits this long after the last change before it speaks (design G6). */
 export const COUNT_SETTLE_MS = 700;
 /** Slack over a timer, for a loaded runner. */

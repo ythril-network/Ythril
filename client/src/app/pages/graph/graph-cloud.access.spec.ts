@@ -190,6 +190,16 @@ describe('the live region (R30, F10)', () => {
     el(p).remove();
   });
 
+  it('an empty space announces no count beside its empty notice (review-d 3)', async () => {
+    const p = mount();
+    const say = vi.spyOn(priv<{ say: (s: string) => void }>(p, 'live'), 'say');
+    p.http.expectOne(urlOf('work')).flush({ ...answer('work'), memberRecords: [0], ids: [], names: [], type: [], edges: [], edgeLabel: [] });
+    await settle();
+    p.fixture.detectChanges();
+    expect(el(p).querySelector('.cloud-empty'), 'the empty notice').not.toBeNull();
+    expect(say).not.toHaveBeenCalled();
+  });
+
   it('a reload says the counts again, even when they read as the last ones did (review-c 7)', async () => {
     const p = await attached();
     const live = priv<{ say: (s: string) => void }>(p, 'live');

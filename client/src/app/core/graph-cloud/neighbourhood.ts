@@ -152,6 +152,23 @@ const median = (values: number[]): number => {
   return sorted[sorted.length >> 1];
 };
 
+/**
+ * Whether two visible-edge masks show the same edges among `members`: the only edges `pullForwardLayout` reads. A filter that hides a label
+ * no edge of the neighbourhood carries changes the cloud's mask but not the pull's layout, so the layout and the camera stay (vet g2 P2,
+ * bundle-441 review-d 2).
+ */
+export function sameEdgesAmong(cloud: GraphCloud, members: ArrayLike<number>, a: Uint8Array, b: Uint8Array): boolean {
+  assertPerEdge(cloud, a, 'sameEdgesAmong a');
+  assertPerEdge(cloud, b, 'sameEdgesAmong b');
+  if (a === b) return true;
+  const inHood = new Uint8Array(cloud.ids.length);
+  for (let k = 0; k < members.length; k++) inHood[members[k]] = 1;
+  for (let e = 0; e < cloud.src.length; e++) {
+    if (inHood[cloud.src[e]] === 1 && inHood[cloud.dst[e]] === 1 && a[e] !== b[e]) return false;
+  }
+  return true;
+}
+
 /** The members of `hood` laid out on their own over the visible edges between them, centred where they stood in `positions`. */
 export function pullForwardLayout(cloud: GraphCloud, positions: Float32Array, hood: Neighbourhood, edgeVisible: Uint8Array | null = null): PullForward {
   if (edgeVisible) assertPerEdge(cloud, edgeVisible, 'pullForwardLayout edgeVisible');

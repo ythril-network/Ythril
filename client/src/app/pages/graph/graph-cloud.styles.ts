@@ -61,6 +61,19 @@ export const GRAPH_CLOUD_STYLES = `
     border-radius: 6px;
     pointer-events: none;
   }
+  /* the keys, at the stage's foot left of the counts while the app's Help switch is on (r2 .hint) */
+  .cloud-hint {
+    position: absolute;
+    left: 10px;
+    bottom: 10px;
+    z-index: 2;
+    max-width: calc(100% - 300px);
+    margin: 0;
+    font-size: 11.5px;
+    line-height: 1.4;
+    color: var(--text-muted);
+    pointer-events: none;
+  }
   /* Whole cloud in the stage's top-left corner; its look is the shared pill's (vb-pill, VIEW_BAR_TOKENS), only its place is here */
   .vb-corner { position: absolute; top: 10px; left: 10px; z-index: 2; }
   @media (forced-colors: active) { .cloud-counts { border-color: CanvasText; } }
@@ -120,7 +133,8 @@ export const GRAPH_CLOUD_STYLES = `
     will-change: transform;
   }
   .cloud-labels span.hover { color: #fff; }
-  .cloud-labels span.pick { color: #fff; background: color-mix(in srgb, var(--accent) 70%, #0d1117); font-weight: 600; }
+  /* the pick's label: dark text on the accent (about 16:1); white on the dimmed accent read 2.26:1, under WCAG's 4.5:1 (the drive's axe scan) */
+  .cloud-labels span.pick { color: var(--bg-primary); background: var(--accent); font-weight: 600; }
 
   .loading-overlay {
     position: absolute;
