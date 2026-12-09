@@ -157,7 +157,7 @@ describe('a SPARQL edge pattern reads every spelling of its label', { skip, time
         const got = rowTexts(r.body);
         for (const e of expected) if (!got.includes(e)) wrong.push(`${path} path: ${name}: ${e} is not among ${JSON.stringify(got)}`);
       }
-      const described = await d.sparqlPost(admin.key, WIDE, `DESCRIBE <${at('bo')}>`, { headers: { Accept: 'application/n-triples' } });
+      const described = await d.sparqlPost(admin.key, WIDE, `DESCRIBE <${at('bo')}>`, { headers: { Accept: 'application/n-quads' } });
       if (described.status !== 200) wrong.push(`${path} path: DESCRIBE over 300 labels with an inverse name: ${described.status} ${described.text.slice(0, 200)}`);
       else if (!described.text.includes(`<${at('bo')}> <${wide('l0inv')}> <${at('ann')}>`)) wrong.push(`${path} path: DESCRIBE <bo> does not state the inverse name of the edge that ends at bo: ${described.text.slice(0, 300)}`);
       assert.deepEqual(wrong, [], wrong.join('\n'));
