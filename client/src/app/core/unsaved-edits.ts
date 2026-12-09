@@ -14,8 +14,8 @@
  * - A component that holds a draft calls `holdUnsavedEdits(() => <the draft differs from what it was opened with>)` in its
  *   constructor. The check is removed when the component is destroyed, inside this call, so no page can leave a check behind that
  *   prompts on the next page. A child (a tab, a drawer, a dialog) holds its own draft; its page does not have to collect it.
- * - `guardEveryPage` adds `unsavedEditsGuard` to every route that loads a component, so no route can forget it. The guard asks only
- *   when a live check is dirty.
+ * - `guardEveryPage` adds `unsavedEditsGuard` to every page (a route that loads a component and wraps no routes), so no page can forget it
+ *   and a navigation asks once however deep the page is nested. The guard asks only when a live check is dirty.
  * - One `beforeunload` listener warns on reload or tab close while a check is dirty.
  * - `confirmDiscard(dirty)` is the same question for an in-page discard of one draft (a tab switch, a dialog's own close).
  * - `holdUnsavedEdits` returns the draft's `HeldDraft`: `dirty()` and `closeIfConfirmed(close)`. A dialog that holds a draft keeps it and
@@ -121,10 +121,16 @@ export const unsavedEditsGuard: CanDeactivateFn<unknown> = function unsavedEdits
   return inject(UnsavedEdits).confirmLeave();
 };
 
-/** The route table with `unsavedEditsGuard` on every route that loads a component, at any depth; guards already there are kept. */
+/**
+ * The route table with `unsavedEditsGuard` on every page, at any depth; guards already there are kept. A page is a route that loads a
+ * component and has no routes under it: the question belongs to the page a draft lives on. A route that wraps others (the settings layout
+ * around its pages) is deactivated by the same navigation as the page inside it, and the router asks every deactivated route, so a guard
+ * on both asked the same question once per level and stacked two dialogs (final drive 2, G3). A wrapper holds no draft of its own: a
+ * component that does is a page, and a navigation that keeps the wrapper (one settings page to the next) deactivates the page.
+ */
 export function guardEveryPage(routes: Routes): Routes {
   return routes.map((r): Route => {
-    const loads = !!(r.loadComponent || r.component);
+    const loads = !!(r.loadComponent || r.component) && !r.children?.length;
     const guards = r.canDeactivate ?? [];
     return {
       ...r,

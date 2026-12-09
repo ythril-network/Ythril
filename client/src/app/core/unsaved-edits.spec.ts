@@ -132,7 +132,7 @@ describe('guardEveryPage (Q-701)', () => {
   const page = () => Promise.resolve(class {});
   const other = () => true;
 
-  it('adds the guard to every route that loads a component, at any depth, and keeps guards already there', () => {
+  it('adds the guard to every page (a route that loads a component and wraps none), at any depth, and keeps guards already there', () => {
     const out = guardEveryPage([
       { path: 'login', loadComponent: page },
       { path: '', loadComponent: page, children: [
@@ -144,7 +144,10 @@ describe('guardEveryPage (Q-701)', () => {
     const flat = (rs: Route[]): Route[] => rs.flatMap(r => [r, ...flat(r.children ?? [])]);
     const loaders = flat(out).filter(r => r.loadComponent);
     expect(loaders).toHaveLength(4);
-    for (const r of loaders) expect(r.canDeactivate).toContain(unsavedEditsGuard);
+    const pages = loaders.filter(r => !r.children?.length);
+    expect(pages).toHaveLength(3);
+    for (const r of pages) expect(r.canDeactivate).toContain(unsavedEditsGuard);
+    expect(flat(out).find(r => r.path === '')!.canDeactivate, 'a route that wraps pages is left alone: its pages ask').toBeUndefined();
     expect(flat(out).find(r => r.path === 'a')!.canDeactivate).toEqual([other, unsavedEditsGuard]);
     expect(flat(out).find(r => r.path === 'old')!.canDeactivate, 'a redirect loads nothing and is left alone').toBeUndefined();
   });

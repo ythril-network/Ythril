@@ -108,8 +108,13 @@ const holdsADraft = (file: string): boolean =>
   /\bholdUnsavedEdits\s*\(/.test(stripComments(readFileSync(resolve(CLIENT_ROOT, file), 'utf8')));
 
 describe('a page never loses an edit on navigation without asking (Q-701)', () => {
-  it('every route that loads a page carries unsavedEditsGuard', () => {
-    const pages = walk(routes).filter(x => x.route.loadComponent || x.route.component);
+  it('every route that loads a page carries unsavedEditsGuard, and a route that wraps pages does not (a navigation asks once)', () => {
+    const loaders = walk(routes).filter(x => x.route.loadComponent || x.route.component);
+    const pages = loaders.filter(x => !x.route.children?.length);
+    const wrappers = loaders.filter(x => x.route.children?.length)
+      .filter(x => (x.route.canDeactivate ?? []).some(g => typeof g === 'function' && g.name === 'unsavedEditsGuard'))
+      .map(x => `/${x.path}`);
+    expect(wrappers, 'these routes wrap pages and still ask: leaving a page inside them asks once per level, and two dialogs stack').toEqual([]);
     expect(pages.length, 'the route table yielded too few pages to judge').toBeGreaterThanOrEqual(ROUTE_FLOOR);
     const bare = pages
       .filter(x => !(x.route.canDeactivate ?? []).some(g => typeof g === 'function' && g.name === 'unsavedEditsGuard'))
