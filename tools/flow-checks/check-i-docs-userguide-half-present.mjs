@@ -35,8 +35,7 @@ import { CAPABILITIES } from '../../testing/standalone/_capability-map.mjs';
 import { readTrackedSources } from '../../testing/standalone/_sources.mjs';
 import { stripComments } from '../../testing/standalone/_strip-comments.mjs';
 import { markdownSectionWithSubsections, markdownHeadings } from '../../testing/standalone/_structural-window.mjs';
-import { readFileSync } from 'node:fs';
-import { userguideParts, printsName, restSurface, toolSurface, allowProblem, readAllowFile, exceptionTail } from './_docs-surface.mjs';
+import { userguideParts, printsName, restSurface, toolSurface, allowProblem, readAllowFile, readJsonBesideProbe, exceptionTail } from './_docs-surface.mjs';
 
 const CHECK = 'check-i-docs-userguide-half-present';
 
@@ -68,7 +67,7 @@ export function pageNames(text, name) {
 }
 
 /** The section map beside this file: capability section -> `[{ file, heading }]`. */
-export const readSectionMap = () => JSON.parse(readFileSync(new URL(`./${CHECK}.sections.json`, import.meta.url), 'utf8'));
+export const readSectionMap = (metaUrl = import.meta.url) => readJsonBesideProbe(metaUrl, CHECK, '.sections.json');
 
 /**
  * The text of the user-guide sections `rows` name, and why any row names none: `{ text, missing: [why] }`. A row names a page by its tracked
@@ -77,7 +76,9 @@ export const readSectionMap = () => JSON.parse(readFileSync(new URL(`./${CHECK}.
 export function sectionText(parts, rows) {
   const texts = [];
   const missing = [];
-  for (const { file, heading } of rows) {
+  for (const row of rows) {
+    if (typeof row?.file !== 'string' || typeof row.heading !== 'string') { missing.push(`${JSON.stringify(row)} is not a { file, heading } row`); continue; }
+    const { file, heading } = row;
     const page = parts.find(p => p.file === file);
     if (!page) { missing.push(`${file} is not a user-guide page`); continue; }
     const m = /^(#{1,6}) (\S.*)$/.exec(heading);
@@ -124,7 +125,7 @@ export function decide({ rest, tools, parts, client, allow, today, sections, cap
     if (!missing.length) textOf.set(section, text);
   }
   for (const section of Object.keys(sections)) if (!used.has(section)) mapFaults.add(`the section map has a row for ${section}, which no capability names`);
-  const wholePages = Object.values(sections).flat().filter(row => /^# /.test(row.heading)).length;
+  const wholePages = Object.values(sections).flat().filter(row => /^# /.test(row?.heading)).length;
   for (const [section, tool, routeSpec] of capabilities) {
     const t = byTool.get(tool);
     const r = routes.get(routeSpec);
