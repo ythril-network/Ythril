@@ -178,6 +178,17 @@ describe('the words bundle-443 adds (en, de, pl)', () => {
     for (const lang of ['de', 'pl'] as const) expect(words[lang]['graph.cloud.cut.notice.other'], `${lang} is translated`).not.toBe(words.en['graph.cloud.cut.notice.other']);
   });
 
+  it('the cut notice\'s per-kind line ("Facts: 3 of 5") has the plural forms each language needs, with the kind and both numbers', () => {
+    expect(words.en['graph.cloud.cut.kind.other'], 'en, other').toBe('{{kind}}: {{shown}} of {{count}}');
+    for (const lang of LANGS) {
+      for (const k of pluralKeys(lang, 'graph.cloud.cut.kind')) {
+        const text = words[lang][k] ?? '';
+        for (const param of ['{{kind}}', '{{shown}}', '{{count}}']) expect(text, `${lang}: ${k} names ${param}`).toContain(param);
+      }
+    }
+    for (const lang of ['de', 'pl'] as const) expect(words[lang]['graph.cloud.cut.kind.other'], `${lang} is translated`).not.toBe(words.en['graph.cloud.cut.kind.other']);
+  });
+
   it('the Outbound and Inbound pills use the words the recall form already has, in all three languages', () => {
     for (const lang of LANGS) for (const k of ['brain.query.direction.outbound', 'brain.query.direction.inbound']) {
       expect(/\p{L}/u.test(words[lang][k] ?? ''), `${lang}: ${k}`).toBe(true);
