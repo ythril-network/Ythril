@@ -184,13 +184,14 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
     size[i] = baseSize[i];
   }
   let picked = -1, hovered = -1;
-  /** Dot `i` as it is drawn now: the picked or hovered one in the accent, larger; a hovered faded one lifted so it reads as the one a click would take. */
+  /** Dot `i` as it is drawn now: the picked or hovered one in the accent, larger; a hovered faded one lifted so it reads as the one a click would take, a hidden one (alpha 0) never. */
   const paint = (i: number): void => {
     if (i < 0 || i >= n) return;
     const emphasised = i === picked || i === hovered;
     colour.set(emphasised ? ACCENT_RGB : typeColour(i), i * RGB);
     size[i] = baseSize[i] * (i === hovered ? HOVER_SIZE_FACTOR : i === picked ? PICKED_SIZE_FACTOR : 1);
-    alpha[i] = i === hovered ? Math.max(HOVER_MIN_ALPHA, baseAlpha[i]) : baseAlpha[i];
+    // a dot at no alpha is hidden by a filter: hovering where it stands must not lift it into view (G3)
+    alpha[i] = i === hovered && baseAlpha[i] > 0 ? Math.max(HOVER_MIN_ALPHA, baseAlpha[i]) : baseAlpha[i];
   };
   const ends = new Float32Array(m * ENDS * DIM), lineColour = new Float32Array(m * ENDS * RGBA);
   const lineAlpha = baseEdgeAlpha(m);

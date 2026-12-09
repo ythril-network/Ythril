@@ -43,9 +43,10 @@ import { Subscription, TimeoutError, timeout } from 'rxjs';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { DEFAULT_CAMERA, ease, fitCamera, flyTo, orbit, pan, zoom, type Flight, type OrbitCamera } from '../../core/graph-cloud/camera';
 import { editRecord, parseGraphCloud, type GraphCloud } from '../../core/graph-cloud/cloud';
+import { NO_FILTER, cloudVisibility } from '../../core/graph-cloud/filters';
 import { NO_LAYOUT_STORE, layoutCloud } from '../../core/graph-cloud/layout-cache';
 import {
-  MAX_DEPTH, MIN_DEPTH, PULL_MEMBER_CAP, narrowedAlpha, neighbourhood, pullForwardLayout, pulledPositions, type CloudAlpha, type Neighbourhood, type PullForward,
+  MAX_DEPTH, MIN_DEPTH, PULL_MEMBER_CAP, cloudAlpha, neighbourhood, pullForwardLayout, pulledPositions, type CloudAlpha, type Neighbourhood, type PullForward,
 } from '../../core/graph-cloud/neighbourhood';
 import { CLICK_SLOP_PX, NO_PICK, NO_SELECTION, selectionStep, type Selection, type SelectionEvent } from '../../core/graph-cloud/selection';
 import { prefersReducedMotion } from '../../core/prefers-reduced-motion';
@@ -369,7 +370,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
         this.loadWatch.end();
         return;
       }
-      this.alpha = narrowedAlpha(cloud, null);
+      this.alpha = cloudAlpha(cloud, { visibility: cloudVisibility(cloud, NO_FILTER), hood: null, matches: null });
       this.resize();
       this.drawn.set(true);
       this.loadWatch.end();
@@ -494,7 +495,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     if (!cloud || !base || !r) return;
     const sel = this.selected();
     this.hood = sel >= 0 ? neighbourhood(cloud, sel, this.depth()) : null;
-    this.alpha = narrowedAlpha(cloud, this.hood);
+    // S2: no filter is set yet, so every record shows and the picture is the pick's as before; S5 passes the tab's filter
+    this.alpha = cloudAlpha(cloud, { visibility: cloudVisibility(cloud, NO_FILTER), hood: this.hood, matches: null });
     r.setAlpha(this.alpha.dots, this.alpha.edges);
     r.setEmphasis(sel, this.hover);
     // the force layout of a pull runs on this thread: a neighbourhood past the cap is faded and flown to instead, and the bar says so

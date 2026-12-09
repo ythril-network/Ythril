@@ -4,8 +4,10 @@
  *
  * - `neighbourhood` walks breadth first from the pick over the cloud's neighbour index, one ring per depth, each record once, skipping an edge
  *   the caller hides; the depth is held within {@link MIN_DEPTH} and {@link MAX_DEPTH}.
- * - `narrowedAlpha` is the picture of a pick: members at full alpha, every other record at {@link FADED_DOT_ALPHA}; an edge with both ends in
- *   the neighbourhood lit at {@link LIT_EDGE_ALPHA}, every other one at {@link FADED_EDGE_ALPHA}. With no pick it is the renderer's base picture.
+ * - `cloudAlpha` is the picture: of a pick, members at full alpha, every other record at {@link FADED_DOT_ALPHA}, an edge with both ends in
+ *   the neighbourhood lit at {@link LIT_EDGE_ALPHA} and every other one at {@link FADED_EDGE_ALPHA}; of a search with matches and no pick, the
+ *   matches at full alpha and the rest faded; else the renderer's base picture. A record or edge the filter hides is 0 in every picture, so
+ *   it is neither seen nor picked; the open record alone is drawn whatever the filter.
  * - `pullForwardLayout` lays the members out on their own with the force layout, sized to their dots and centred where they stood; and
  *   `pulledPositions` blends the cloud towards that at `t` from 0 (as it stood) to 1 (pulled): each member to its own place, every other record
  *   stepped back from the centre by up to {@link STEP_BACK} of its distance, so the neighbourhood stands clear in front of the rest.
@@ -14,11 +16,15 @@
  * - A walk that crosses a hidden edge, or visits a record twice through a pair joined twice: the visited marks are the hops themselves.
  * - A depth past what the tab offers (a slider left at 10 walks a large space whole) or below one (a pick that lights nothing).
  * - A pulled layout that throws for a neighbourhood of one record: a lone member stands at its own place.
+ * - A hidden record drawn faded, or picked, because a caller forgot to zero it: `cloudAlpha` requires the visibility and zeroes inside.
+ * - A visibility read for the wrong cloud: a bitset that is not one per record or per edge throws a `RangeError`.
  */
 import { createForceLayout3d } from '../diagram-layout/force-layout-3d';
 import { DIM } from '../diagram-layout/placement-3d';
 import { boundingSphere, type Vec3 } from './camera';
 import type { GraphCloud } from './cloud';
+import { assertPerEdge, assertPerRecord } from './bitset-length';
+import type { CloudVisibility } from './filters';
 import { BASE_DOT_ALPHA, baseEdgeAlpha, dotSize } from './renderer';
 
 /** The depths the tab offers. */
@@ -58,8 +64,9 @@ export interface Neighbourhood {
   readonly hops: Int8Array;
 }
 
-/** The records within `depth` of `root` over the edges `edgeVisible` keeps (all when null). */
+/** The records within `depth` of `root` over the edges `edgeVisible` keeps (all when null); an `edgeVisible` not one per edge throws. */
 export function neighbourhood(cloud: GraphCloud, root: number, depth: number, edgeVisible: Uint8Array | null = null): Neighbourhood {
+  if (edgeVisible) assertPerEdge(cloud, edgeVisible, 'neighbourhood edgeVisible');
   const d = Math.min(MAX_DEPTH, Math.max(MIN_DEPTH, Math.round(depth) || MIN_DEPTH));
   const n = cloud.ids.length;
   const hops = new Int8Array(n).fill(NOT_REACHED);
@@ -91,15 +98,43 @@ export interface CloudAlpha {
   readonly edges: Float32Array;
 }
 
-/** The alpha of every dot and line with `hood` picked, or the base picture with nothing picked. */
-export function narrowedAlpha(cloud: GraphCloud, hood: Neighbourhood | null): CloudAlpha {
+/** What the cloud's picture is drawn from: what the filter shows, the picked neighbourhood (or null) and the search's matches (or null). */
+export interface CloudScene {
+  readonly visibility: CloudVisibility;
+  readonly hood: Neighbourhood | null;
+  readonly matches: ArrayLike<number> | null;
+}
+
+/**
+ * The alpha of every dot and line. With a pick: its members at full alpha, the rest faded, an edge inside lit. Else with matches: each match
+ * at full alpha, the rest faded, an edge between two matches at the base alpha. Else the base picture. Then every record and edge the
+ * visibility hides is 0, except the open record (the pick's root), which a filter may hide after it was opened from Relations and which is
+ * always drawn. A visibility that is not one per record and one per edge throws.
+ */
+export function cloudAlpha(cloud: GraphCloud, scene: CloudScene): CloudAlpha {
+  const { visibility, hood, matches } = scene;
+  assertPerRecord(cloud, visibility.dot, 'cloudAlpha visibility.dot');
+  assertPerEdge(cloud, visibility.edge, 'cloudAlpha visibility.edge');
   const n = cloud.ids.length, m = cloud.src.length;
-  if (!hood) return { dots: new Float32Array(n).fill(BASE_DOT_ALPHA), edges: new Float32Array(m).fill(baseEdgeAlpha(m)) };
   const dots = new Float32Array(n), edges = new Float32Array(m);
-  for (let i = 0; i < n; i++) dots[i] = hood.hops[i] === NOT_REACHED ? FADED_DOT_ALPHA : 1;
-  for (let e = 0; e < m; e++) {
-    edges[e] = hood.hops[cloud.src[e]] !== NOT_REACHED && hood.hops[cloud.dst[e]] !== NOT_REACHED ? LIT_EDGE_ALPHA : FADED_EDGE_ALPHA;
+  if (hood) {
+    for (let i = 0; i < n; i++) dots[i] = hood.hops[i] === NOT_REACHED ? FADED_DOT_ALPHA : 1;
+    for (let e = 0; e < m; e++) {
+      edges[e] = hood.hops[cloud.src[e]] !== NOT_REACHED && hood.hops[cloud.dst[e]] !== NOT_REACHED ? LIT_EDGE_ALPHA : FADED_EDGE_ALPHA;
+    }
+  } else if (matches && matches.length > 0) {
+    const matched = new Uint8Array(n);
+    dots.fill(FADED_DOT_ALPHA);
+    for (let k = 0; k < matches.length; k++) { matched[matches[k]] = 1; dots[matches[k]] = 1; }
+    const lit = baseEdgeAlpha(m);
+    for (let e = 0; e < m; e++) edges[e] = matched[cloud.src[e]] && matched[cloud.dst[e]] ? lit : FADED_EDGE_ALPHA;
+  } else {
+    dots.fill(BASE_DOT_ALPHA);
+    edges.fill(baseEdgeAlpha(m));
   }
+  for (let i = 0; i < n; i++) if (visibility.dot[i] !== 1) dots[i] = 0;
+  for (let e = 0; e < m; e++) if (visibility.edge[e] !== 1) edges[e] = 0;
+  if (hood && hood.root >= 0 && hood.root < n) dots[hood.root] = 1;
   return { dots, edges };
 }
 
@@ -119,6 +154,7 @@ const median = (values: number[]): number => {
 
 /** The members of `hood` laid out on their own over the visible edges between them, centred where they stood in `positions`. */
 export function pullForwardLayout(cloud: GraphCloud, positions: Float32Array, hood: Neighbourhood, edgeVisible: Uint8Array | null = null): PullForward {
+  if (edgeVisible) assertPerEdge(cloud, edgeVisible, 'pullForwardLayout edgeVisible');
   const members = hood.members;
   const k = members.length;
   const centre = boundingSphere(positions, members)?.centre ?? ([0, 0, 0] as Vec3);
