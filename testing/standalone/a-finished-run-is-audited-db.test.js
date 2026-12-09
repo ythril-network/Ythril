@@ -93,8 +93,14 @@ describe('a finished run, a start and a dismissal are audited, and no entry hold
     // Conforming already: stamped, no new version.
     { _id: 'fine', name: 'Fine', type: 'person', properties: { alias: 'a' } },
   ]);
-  const complete = (space, after = 0) => waitForValue(async () => { const d = await door.runDoc(space); return d?.state === 'complete' && Date.parse(d.finishedAt ?? 0) >= after ? d : null; },
-    30_000, 100, undefined, { what: `the run of ${space} to complete` });
+  // The run's own entry is written as the run ends, after its document reads `complete`: the run is waited for (background work of its space) before the
+  // rows are read, as the second case does. Read straight after the document, a loaded runner read no entry yet (preflight of the b446 fix round).
+  const complete = async (space, after = 0) => {
+    const doc = await waitForValue(async () => { const d = await door.runDoc(space); return d?.state === 'complete' && Date.parse(d.finishedAt ?? 0) >= after ? d : null; },
+      30_000, 100, undefined, { what: `the run of ${space} to complete` });
+    await backgroundSettled({ space, kind: 'schema-convert' }, { what: `the run of ${space} to end` });
+    return doc;
+  };
   /** Seed `space` and run the conversion of `person` with the rename through the run module, to its end. */
   async function converted(space) {
     await seedRecords(space);
