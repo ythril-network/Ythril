@@ -23,7 +23,8 @@
  */
 import { ChangeDetectionStrategy, Component, ElementRef, Injector, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { Location } from '@angular/common';
+import { Router, RouterLink } from '@angular/router';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { firstValueFrom, forkJoin, of, catchError, map } from 'rxjs';
 import { SettingsCardComponent } from '../../shared/settings-card.component';
@@ -87,8 +88,15 @@ const EXAMPLE_BASE = 'https://example.org/ld/space/';
     .foot-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
     .reason { font-size: 12px; color: var(--text-muted); }
     .warn-line { color: var(--warning); font-size: 12.5px; margin: 0 0 8px; }
-    .switch-warning { font-size: 12.5px; line-height: 1.5; margin: -4px 0 14px; display: flex; flex-direction: column; gap: 3px; }
+    .switch-warning { font-size: 12.5px; line-height: 1.5; margin: -4px 0 14px; }
+    .sw-h { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+    .sw-h5 { margin: 0 0 2px; font-size: 12.5px; font-weight: 600; }
+    .sw-p { margin: 0 0 4px; }
+    .sw-cause { margin-top: 10px; }
+    .sw-cause .kept { color: var(--text-secondary); margin: 4px 0 0; }
     .sw-list { margin: 0; padding-inline-start: 18px; }
+    .sw-list .key { font-family: var(--font-mono, monospace); }
+    .sw-list .say { color: var(--text-secondary); }
     .linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-align: start; text-decoration: underline; }
     .change { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; margin-top: 12px; }
     .change .field { flex: 1 1 280px; margin: 0; }
@@ -112,25 +120,33 @@ const EXAMPLE_BASE = 'https://example.org/ld/space/';
   </label>
   <!-- Q-1069 (mockup r2 scene 4): unticking the stored-on switch warns what RDF stops reading; it is information, Save stays available. -->
   @if (switchOffWarning(); as w) {
-    <div class="alert alert-warning switch-warning" role="status" data-testid="rdf-switch-warning">
-      <b>{{ w.headline }}</b>
-      @if (w.keeps) { <div data-testid="rdf-switch-keeps">{{ w.keeps }}</div> }
-      @if (w.declarations.length) {
-        <ul class="sw-list">
-          @for (d of w.declarations; track d.kind + ':' + d.type + '.' + d.field) {
-            <li><button type="button" class="linkish" data-testid="rdf-decl-link" (click)="openType(d.kind, d.type)">{{ d.text }}</button></li>
-          }
-        </ul>
-        <div>{{ w.declarationsWhat }}</div>
+    <div class="alert alert-warning switch-warning" role="status" data-testid="rdf-switch-warning" aria-labelledby="rdf-switch-warning-h">
+      <h4 class="sw-h" id="rdf-switch-warning-h">{{ w.headline }}</h4>
+      @if (w.keeps) { <p class="sw-p" data-testid="rdf-switch-keeps">{{ w.keeps }}</p> }
+      @if (w.declarations; as d) {
+        <section class="sw-cause" data-testid="rdf-switch-declarations">
+          <h5 class="sw-h5">{{ d.heading }}</h5>
+          <p class="sw-p">{{ d.what }}</p>
+          <ul class="sw-list">
+            @for (item of d.items; track item.kind + ':' + item.type + '.' + item.field; let i = $index) {
+              <li><button type="button" class="linkish" data-testid="rdf-decl-link" [attr.aria-describedby]="'rdf-decl-targets-' + i" (click)="openType(item.kind, item.type)">{{ item.lead }}</button>&ngsp;<span class="say" [id]="'rdf-decl-targets-' + i">{{ item.targets }}</span></li>
+            }
+          </ul>
+          <p class="sw-p kept">{{ d.kept }}</p>
+        </section>
       }
-      @if (w.edgeState) { <div data-testid="rdf-edges-state">{{ w.edgeState }}</div> }
-      @if (w.edges.length) {
-        <ul class="sw-list">
-          @for (e of w.edges; track e.label) {
-            <li>{{ e.text }} <a routerLink="/brain" [queryParams]="{ space: spaceId(), tab: 'edges', type: e.label }" data-testid="rdf-edges-in-brain">{{ 'rdf.switchWarning.off.showInBrain' | transloco }}</a></li>
-          }
-        </ul>
-        <div>{{ w.edgesKept }}</div>
+      @if (w.edgeState) { <p class="sw-p" data-testid="rdf-edges-state">{{ w.edgeState }}</p> }
+      @if (w.edges; as e) {
+        <section class="sw-cause" data-testid="rdf-switch-edges">
+          <h5 class="sw-h5">{{ e.heading }}</h5>
+          <p class="sw-p">{{ e.what }}</p>
+          <ul class="sw-list">
+            @for (item of e.items; track item.label) {
+              <li><span class="key">{{ item.label }}</span>&ngsp;<span class="say">{{ item.text }}</span>&ngsp;<a [href]="brainEdgesHref(item.label)" data-testid="rdf-edges-in-brain" (click)="showInBrain($event, item.label)">{{ 'rdf.switchWarning.off.showInBrain' | transloco }}</a></li>
+            }
+          </ul>
+          <p class="sw-p kept">{{ e.kept }}</p>
+        </section>
       }
     </div>
   }
@@ -231,6 +247,8 @@ export class SpaceRdfCardComponent {
   private readonly brainApi = inject(BrainApi);
   private readonly companions = inject(CompanionRulesService);
   private readonly active = inject(ActiveLanguage);
+  private readonly router = inject(Router);
+  private readonly location = inject(Location);
 
   readonly baseLooksValid = baseLooksValid;
   /** Bumped by the switch: the form is a plain object, so the computeds that read it are told it moved. */
@@ -289,6 +307,26 @@ export class SpaceRdfCardComponent {
     const edges = this.fixedEdges();
     return switchOffWarning((k, p) => this.transloco.translate(k, p), language, { declarations, storedEdges: edges.counts }, targetsOf, edges.count);
   });
+
+  /** Where the edges of one fixed label are listed in Brain: the address "Show them in Brain" opens (a new tab opens the same one). */
+  protected brainEdgesHref(label: string): string {
+    return this.location.prepareExternalUrl(this.router.serializeUrl(this.router.createUrlTree(['/brain'], { queryParams: { space: this.spaceId(), tab: 'edges', type: label } })));
+  }
+
+  /**
+   * "Show them in Brain": the settings dialog closes, through its own unsaved-changes guard, and then Brain shows the edges (final drive 2,
+   * G2: the dialog stayed open over the result). The unticked switch is an unsaved edit, so the guard asks; a declined answer changes
+   * nothing. The dialog is closed before the navigation, so the page's own route guard finds no draft and asks nothing a second time (G3).
+   * A click that asks for another tab or window (a modifier, the middle button) is the browser's.
+   */
+  protected async showInBrain(event: MouseEvent, label: string): Promise<void> {
+    if (event.button !== 0 || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
+    event.preventDefault();
+    const space = this.spaceId();   // read before the dialog closes: the id is the open dialog's
+    if (!(await this.state.confirmDiscardIfDirty())) return;
+    this.state.closeSettings();
+    await this.router.navigate(['/brain'], { queryParams: { space, tab: 'edges', type: label } });
+  }
 
   /** The Schema tab on `kind:type`: the switch-off warning's way to a declaration (mockup r2 scene 4). */
   openType(kind: string, type: string): void {
