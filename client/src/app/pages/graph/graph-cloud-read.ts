@@ -35,13 +35,21 @@ export class LoadAll {
   readonly failed = signal(false);
   private read: Subscription | null = null;
 
-  /** Read `read$` (`cloudRead(..., true)`) and hand its answer to `answered`; nothing while a read is in flight. */
-  start(read$: Observable<unknown>, answered: (body: unknown) => void): void {
+  /**
+   * Read `read$` (`cloudRead(..., true)`), `parse` its answer and hand the result to `answered`; nothing while a read is in flight. An answer
+   * `parse` throws on (a body of the wrong shape) is a failed Load all like a refused one: the notice says so and the cloud that is drawn stays.
+   */
+  start<T>(read$: Observable<unknown>, parse: (body: unknown) => T, answered: (parsed: T) => void): void {
     if (this.busy()) return;
     this.busy.set(true);
     this.failed.set(false);
     this.read = read$.pipe(timeout(ALL_WAIT_MS)).subscribe({
-      next: (body) => { this.end(); answered(body); },
+      next: (body) => {
+        this.end();
+        let parsed: T;
+        try { parsed = parse(body); } catch { this.failed.set(true); return; }
+        answered(parsed);
+      },
       error: () => { this.end(); this.failed.set(true); },
     });
   }
