@@ -68,18 +68,21 @@ and last changed entity. MCP `entity_type_stats` (`space`, `type`) answers the s
 - **Filled is not complete:** a value is filled unless it is `null`, `''` or `[]` (`' '`, `0`, `false` and `{}` are filled); completeness
   (`GET /api/spaces/:id/completeness`) counts a key that is present, so a key holding `''` is complete and not filled.
 - **`fields`:** the declared keys in the schema's order, then the keys the first `fieldsSampled` entities use, by name; at most 50
-  (`truncated.fields` when more existed). Keys are literal: `dims.width` is that key. A declared key nobody fills is listed only to a
-  token with `schema: read` there. An unchosen version awaiting review (a fork) is neither counted nor named.
+  (`truncated.fields` when more existed). Keys are literal: `dims.width` is that key. `fieldsSampled` is the number of entities the key pass read: at most 1000, fewer for a smaller type.
+  An unchosen version awaiting review (a fork) is neither counted nor named.
+- **The schema is told only to a caller who may read it:** in a member where the token does not read the schema (an instance
+  administrator reads every schema), the declared keys and the `declared` flag are left out of `fields`: it lists the keys the first
+  `fieldsSampled` entities use and nothing the schema alone says.
 - **Bounds, always said:** `count`, `newest` and `lastChanged` are exact up to 200 000 entities; past that `truncated` has
-  `scan: "entities"` and `limit`, `count` is the limit and both ends carry `partial: true`. The fill is counted over the first `scanned`
-  entities, fewer on a large type with many fields, and then `truncated.fill` is `{ scanned, of }`: read each `filled` as a share of
+  `scan: "entities"` and `limit`, `count` is the limit; `newest` and `lastChanged` stay exact, each read from an index. The fill is counted over the first `scanned`
+  entities (never more than `count`), fewer on a large type with many fields, and then `truncated.fill` is `{ scanned, of }`: read each `filled` as a share of
   `scanned`. `truncated` is `null` when nothing bit.
-- **Time:** a count the store does not finish in time is `503` `{ error, code: "type_stats_busy", retryable: true }`; ask again. A
+- **Time:** a count the store does not finish in time is `503` `{ error, code: "type_stats_busy", retryable: true }` with a `Retry-After` header; ask again. The passes share one deadline, so a call waits that limit once. A
   repeated read is free until an entity of the space is written.
 
 ```json
 { "spaceId": "eng-kb", "members": [{
-  "spaceId": "eng-kb", "type": "Service", "count": 412, "scanned": 412, "fieldsSampled": 1000,
+  "spaceId": "eng-kb", "type": "Service", "count": 412, "scanned": 412, "fieldsSampled": 412,
   "fields": [{ "name": "owner", "declared": true, "filled": 398 }, { "name": "repo", "declared": false, "filled": 377 }],
   "newest": { "id": "a1f0c2", "name": "billing-api", "at": "2026-12-01T09:14:02.000Z" },
   "lastChanged": { "id": "77b3e9", "name": "search-gateway", "at": "2026-12-08T17:40:51.000Z" },
