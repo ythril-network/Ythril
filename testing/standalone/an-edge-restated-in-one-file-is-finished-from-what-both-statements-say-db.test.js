@@ -32,8 +32,9 @@ import { openRdfImportDoors, rdfMeta, baseOf } from './_rdf-import-doors.mjs';
 import { recordAddress } from './_source-address-fixture.mjs';
 
 const skip = await mongoSkipReason();
+const { MAX_SOURCE_ADDRESSES } = await import('../../server/dist/util/request-bounds.js');
 const SRC = 'restate-src';
-const T = { bound: 'restate-bound', unit: 'restate-unit', addr: 'restate-addr', both: 'restate-both', step: 'restate-step', over: 'restate-over' };
+const T = { win: 'restate-win', bound:'restate-bound', unit: 'restate-unit', addr: 'restate-addr', both: 'restate-both', step: 'restate-step', over: 'restate-over' };
 const YTHRIL = 'https://w3id.org/ythril/ns#';
 const OWL_SAME_AS = 'http://www.w3.org/2002/07/owl#sameAs';
 const SCHEMA = 'http://schema.org/';
@@ -173,7 +174,32 @@ describe('one relationship a file states twice is finished from what both statem
     ];
     const r = await d.importRest(writer.key, T.over, lines.join('\n'), { format: 'turtle', params: { sourceBase: baseOf(SRC) } });
     const reasons = r.body?.report?.reasons ?? r.body?.reasons ?? [];
-    assert.ok(reasons.some(x => x.code === 'source-addresses-over-bound'), `no source-addresses-over-bound: ${fmt(r)}`);
+    const over = reasons.find(x => x.code === 'source-addresses-over-bound');
+    assert.ok(over !== undefined, `no source-addresses-over-bound: ${fmt(r)}`);
     assert.equal((await d.records(T.over, 'edges')).length, 0, 'an edge was written with a trimmed list of addresses');
+    // L5-6: in a warn space the import is refused whole (409 rdf_import_refused), the reason is a refused one, and it names the count and the bound (L5-4).
+    assert.equal(r.status, 409, fmt(r));
+    assert.equal(r.body?.code, 'rdf_import_refused', fmt(r));
+    assert.equal(over.outcome, 'refused', `the reason is ${over.outcome}: ${fmt(r)}`);
+    assert.match(over.message, new RegExp(`\\b${MAX_SOURCE_ADDRESSES}\\b`), `the bound is not named: ${over.message}`);
+    assert.match(over.message, /name \d+ source addresses/, `the count is not named: ${over.message}`);
+  });
+
+  // R5-U1: the two statements of one relationship may land in two windows (a window ends where the spool's order of one kind has gone on far enough).
+  // The second window plans a converge onto the edge the first stored, and a converge leaves the addresses its own statement names: the first
+  // statement's must stay.
+  it('two statements of one relationship planned in two windows keep the source addresses of both', async () => {
+    const act = await import('../../server/dist/spaces/rdf-import-act.js');
+    const lines = [
+      person('a1', 'Ada1'), person('b1', 'Bea1'),
+      `<${src('a1')}> <${vocab('edge/knows')}> <${src('b1')}> .`, `<${src('b1')}> <${vocab('edge/knows')}> <${src('a1')}> .`,
+      `<https://zz.example.org/reifiers/w1> a <${vocab('edge/knows')}> ; <${RDF}reifies> <<( <${src('a1')}> <${vocab('edge/knows')}> <${src('b1')}> )>> ; <${vocab('edge/knows#since')}> "1999"^^<${DECIMAL}> .`,
+      `<https://zz.example.org/reifiers/v1> a <${vocab('edge/knows')}> ; <${RDF}reifies> <<( <${src('b1')}> <${vocab('edge/knows')}> <${src('a1')}> )>> ; <${vocab('edge/knows#since')}> "1998"^^<${DECIMAL}> .`,
+    ];
+    act.setRdfImportKnobsForTest({ window: 1 });
+    try { await importDone(T.win, lines); } finally { act.setRdfImportKnobsForTest(null); }
+    const edges = await d.records(T.win, 'edges');
+    assert.equal(edges.length, 1, `one relationship, ${edges.length} edges`);
+    assert.deepEqual([...(edges[0].sourceAddresses ?? [])].sort(), ['https://zz.example.org/reifiers/v1', 'https://zz.example.org/reifiers/w1'], 'the source addresses of one statement were replaced by the other\'s');
   });
 });

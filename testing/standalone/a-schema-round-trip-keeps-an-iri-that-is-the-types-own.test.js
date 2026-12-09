@@ -116,23 +116,59 @@ describe('L4-2 the classes a class inherits from are a bounded walk', () => {
   const cls = (i) => `https://ext.example.org/c/C${i}`;
   const chain = Array.from({ length: DEPTH }, (_, i) => ({ subject: iri(cls(i)), predicate: iri(`${RDFS}subClassOf`), object: iri(cls(i + 1)) }));
 
-  it('a chain of classes gives each class at most the bound, and its nearest ancestors', () => {
-    const { classesInheritedFrom, INHERITED_FROM_MAX } = drafts;
-    assert.equal(typeof INHERITED_FROM_MAX, 'number', 'INHERITED_FROM_MAX is not exported by schema-from-rdf-drafts: the walk has no bound');
-    const ctx = { store: new Store(chain) };
-    for (const i of [0, 1, 500, DEPTH - 300, DEPTH - 1]) {
-      const held = classesInheritedFrom(ctx, cls(i));
-      assert.ok(held.size <= INHERITED_FROM_MAX, `C${i} inherits from ${held.size} classes, past the bound ${INHERITED_FROM_MAX}`);
-      assert.ok(held.has(cls(i + 1)), `C${i} does not inherit from its parent`);
-    }
-  });
-
-  it('a whole file of the chain, each class with a property shape, is read without a walk of the whole chain per class', () => {
-    const { INHERITED_FROM_MAX } = drafts;
+  // L5-5: a time bound on the walk, and the whole chain read class by class (the second `it` of this block only repeated the first and could not fail alone).
+  it('a chain of classes gives each class at most the bound, and its nearest ancestors; a walk that stopped at the bound says so', { timeout: 30_000 }, () => {
+    const { classesInheritedFrom, inheritedFromWasCut, INHERITED_FROM_MAX } = drafts;
     assert.equal(typeof INHERITED_FROM_MAX, 'number', 'INHERITED_FROM_MAX is not exported by schema-from-rdf-drafts: the walk has no bound');
     const ctx = { store: new Store(chain) };
     let total = 0;
-    for (let i = 0; i < DEPTH; i++) total += drafts.classesInheritedFrom(ctx, cls(i)).size;
+    for (let i = 0; i < DEPTH; i++) {
+      const held = classesInheritedFrom(ctx, cls(i));
+      total += held.size;
+      assert.ok(held.size <= INHERITED_FROM_MAX, `C${i} inherits from ${held.size} classes, past the bound ${INHERITED_FROM_MAX}`);
+      assert.ok(held.has(cls(i + 1)), `C${i} does not inherit from its parent`);
+      assert.equal(inheritedFromWasCut(held), DEPTH - i > INHERITED_FROM_MAX, `C${i}: the walk's cut is not said exactly`);
+    }
     assert.ok(total <= DEPTH * INHERITED_FROM_MAX, `${total} classes inherited from in all, past ${DEPTH} times the bound`);
+  });
+});
+
+describe('L5-1 a class whose parent has many equivalents', () => {
+  const OWL_EQ = 'http://www.w3.org/2002/07/owl#equivalentClass';
+  const c = (name) => `https://ext.example.org/f/${name}`;
+
+  it('300 equivalents of one parent give an answer of at most the bound, and the walk says it stopped', { timeout: 30_000 }, () => {
+    const { classesInheritedFrom, inheritedFromWasCut, INHERITED_FROM_MAX } = drafts;
+    const quads = [{ subject: iri(c('Child')), predicate: iri(`${RDFS}subClassOf`), object: iri(c('Parent')) }];
+    for (let i = 0; i < 300; i++) quads.push({ subject: iri(c('Parent')), predicate: iri(OWL_EQ), object: iri(c(`E${i}`)) });
+    const held = classesInheritedFrom({ store: new Store(quads) }, c('Child'));
+    assert.ok(held.size <= INHERITED_FROM_MAX, `inherits from ${held.size} classes, past the bound ${INHERITED_FROM_MAX}`);
+    assert.ok(held.has(c('Parent')), 'the parent is not inherited from');
+    assert.equal(inheritedFromWasCut(held), true, 'the cut is not said');
+  });
+
+  it('a class with 256 ancestors exactly is no cut', { timeout: 30_000 }, () => {
+    const { classesInheritedFrom, inheritedFromWasCut, INHERITED_FROM_MAX } = drafts;
+    const quads = Array.from({ length: INHERITED_FROM_MAX }, (_, i) => ({ subject: iri(c('Child')), predicate: iri(`${RDFS}subClassOf`), object: iri(c(`P${i}`)) }));
+    const held = classesInheritedFrom({ store: new Store(quads) }, c('Child'));
+    assert.equal(held.size, INHERITED_FROM_MAX);
+    assert.equal(inheritedFromWasCut(held), false);
+  });
+});
+
+describe('R5-3 an inherited iri whose holder lies past the bound of the walk is named, never kept without a word', () => {
+  const X = 'https://ext.example.org/far-x';
+  // Employee subTypeOf 32 parents, each of 8 parents, the last of which has Q: Q is the 289th class from Employee, past the 256 the walk takes.
+  const types = { Q: { propertySchemas: { x: { type: 'string', iri: X } } }, Employee: { subTypeOf: Array.from({ length: 32 }, (_, i) => `P${i}`), propertySchemas: { x: { required: true } } } };
+  for (let i = 0; i < 32; i++) types[`P${i}`] = { subTypeOf: Array.from({ length: 8 }, (_, j) => `G${i}_${j}`) };
+  for (let i = 0; i < 32; i++) for (let j = 0; j < 8; j++) types[`G${i}_${j}`] = i === 31 && j === 7 ? { subTypeOf: ['Q'] } : {};
+  const m = meta(types);
+
+  it('the iri Employee states at Q\'s address is named too-large, with the property it is of', { timeout: 60_000 }, () => {
+    assertHeld(m);
+    const back = schemaBack(m);
+    const named = back.notTaken.filter(n => n.why === 'too-large' && n.where?.type === 'Employee' && n.where?.prop === 'x');
+    assert.equal(named.length, 1, `the iri is kept with no reason: ${JSON.stringify(back.notTaken.map(n => `${n.why}:${n.where?.type}.${n.where?.prop}`).slice(0, 12))}`);
+    assert.match(named[0].message, /256/, 'the bound is not named');
   });
 });

@@ -14,6 +14,11 @@
  *   In a strict space the Update was refused.
  * - R4-2 `DELETE DATA {<e> Person#name2 "a"}` was counted taken and changed nothing: `Worker#name2` still gave the value.
  *
+ * - R5-1 an Update that also retypes the record (`DELETE { <e> a Employee . <e> Person#name2 "a" } INSERT { <e> a Contractor . <e> Person#name2 "b" }`)
+ *   turned the rule off: the old Worker#name2 stayed beside the new Person#name2, the reader named `inherited-values-differ` and the record lost
+ *   name2 (strict: refused). A removed statement applies at every address of the OLD type, an inserted one at every address of the NEW type.
+ * - G1-3 the counts of the answer are of the statements the Update states, not of what it implies at the other addresses.
+ *
  * Both spaces run in one harness (two harnesses cannot share a process).
  *
  * Run: a Mongo the harness accepts, npm run build:server, then
@@ -31,6 +36,8 @@ const SCHEMAS = {
     Person: { propertySchemas: { name2: { type: 'string' } } },
     Worker: { propertySchemas: { name2: { type: 'string' } } },
     Employee: { subTypeOf: ['Person', 'Worker'] },
+    Contractor: { subTypeOf: ['Person', 'Worker'] },
+    Clerk: { subTypeOf: ['Person'] },
   },
 };
 const MODES = ['warn', 'strict'];
@@ -80,6 +87,48 @@ describe('a SPARQL Update of an inherited property, in a warn and in a strict sp
       const a = await update(`DELETE DATA { ${e} ${addr(space, 'Worker')} "a" }`);
       assert.equal(a.status, 200, said(a));
       assert.equal(await nameOf(), undefined, 'the value of name2 is still stored');
+    });
+
+    // R5-1: an Update that also retypes the record. A removed statement applies at every address of the OLD type, an inserted one at every address of the NEW type.
+    const typeIri = (type) => `<${baseOf(space)}vocab/entity/${type}>`;
+    const typeOf = async () => (await d.col(d.spaceCollection(space, 'entities')).findOne({ _id: 'e1' }))?.type;
+
+    it(`R5-1 (${mode}): a retype that replaces the value at one address replaces it at both (Employee to Contractor, both name2 addresses)`, async () => {
+      await seed();
+      const a = await update(`DELETE { ${e} a ${typeIri('Employee')} . ${e} ${addr(space, 'Person')} "a" } INSERT { ${e} a ${typeIri('Contractor')} . ${e} ${addr(space, 'Person')} "b" } WHERE {}`);
+      assert.equal(a.status, 200, said(a));
+      assert.equal(await typeOf(), 'Contractor');
+      assert.equal(await nameOf(), 'b', 'the record does not hold the inserted value of name2');
+    });
+
+    it(`R5-1 (${mode}): a retype that removes the value at one address removes it at the other`, async () => {
+      await seed();
+      const a = await update(`DELETE { ${e} a ${typeIri('Employee')} . ${e} ${addr(space, 'Person')} "a" } INSERT { ${e} a ${typeIri('Contractor')} } WHERE {}`);
+      assert.equal(a.status, 200, said(a));
+      assert.equal(await typeOf(), 'Contractor');
+      assert.equal(await nameOf(), undefined, 'the value of name2 is still stored');
+      assert.equal(a.body?.statements?.taken, 3, `every statement of the Update is taken once: ${JSON.stringify(a.body?.statements)}`);
+    });
+
+    it(`R5-1 (${mode}): a retype to a type with one address of name2 removes the old type's two and states the new one at its one`, async () => {
+      await seed();
+      const a = await update(`DELETE { ${e} a ${typeIri('Employee')} . ${e} ${addr(space, 'Worker')} "a" } INSERT { ${e} a ${typeIri('Clerk')} . ${e} ${addr(space, 'Person')} "b" } WHERE {}`);
+      assert.equal(a.status, 200, said(a));
+      assert.equal(await typeOf(), 'Clerk');
+      assert.equal(await nameOf(), 'b', 'the record does not hold the inserted value of name2');
+    });
+
+    // G1-3: the counts are of the statements the Update states; what it implies at the other addresses is not counted as a statement of its own.
+    it(`G1-3 (${mode}): a removal counts as one statement taken, and a removal of a value the record does not hold takes nothing and changes nothing`, async () => {
+      await seed();
+      const gone = await update(`DELETE DATA { ${e} ${addr(space, 'Person')} "a" }`);
+      assert.equal(gone.status, 200, said(gone));
+      assert.deepEqual(gone.body?.statements, { removed: 1, inserted: 0, taken: 1, noops: 0, notTaken: 0 });
+      await seed();
+      const stale = await update(`DELETE DATA { ${e} ${addr(space, 'Person')} "zz" }`);
+      assert.equal(stale.status, 200, said(stale));
+      assert.equal(stale.body?.statements?.taken, 0, JSON.stringify(stale.body?.statements));
+      assert.equal(await nameOf(), 'a', 'a removal of a value the record does not hold changed the record');
     });
 
     it(`(${mode}) INSERT DATA of a first value at one address stores it (green before the fix: the control)`, async () => {
