@@ -45,7 +45,7 @@ let searchSeq = 0;
   `],
   template: `
     <input #field type="search" class="vb-field" [attr.aria-label]="label()" [attr.placeholder]="label()" [attr.maxlength]="maxLength()"
-      [value]="value()" [attr.aria-describedby]="count() ? countId : null" (input)="onInput($event)" (keydown)="onKey($event)" />
+      [value]="value()" [attr.aria-describedby]="count() ? countId : null" (input)="valueChange.emit(field.value)" (keydown)="onKey($event)" />
     <ng-content select="[vbSearchMode]" />
     @if (count(); as c) { <span class="vb-count" [id]="countId">{{ c }}</span> }
     @if (note(); as n) { <span class="vb-note">{{ n }}</span> }
@@ -75,10 +75,6 @@ export class ViewBarSearchComponent {
 
   /** The text in the field now, which may be ahead of `value` while the host waits to run it. */
   text(): string { return this.field().nativeElement.value; }
-
-  protected onInput(e: Event): void {
-    this.valueChange.emit((e.target as HTMLInputElement).value);
-  }
 
   protected onKey(e: KeyboardEvent): void {
     const field = this.field().nativeElement;

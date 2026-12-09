@@ -465,6 +465,20 @@ describe('check-i-performance-client-bundle-and-rendering', () => {
     assert.equal(bundle.undebouncedSearches(src(`template: \`${box('load($event)')}\`; x.pipe(debounceTime(300));`)).length, 0);
   });
 
+  it('follows a search box that only emits to every template that places it, and finds the host with no debounce', () => {
+    const shared = { file: 'client/src/app/shared/s.component.ts', text: `selector: 'app-s', template: \`<input type="search" (input)="valueChange.emit(f.value)" />\`` };
+    const host = (body) => ({ file: 'client/src/app/pages/h.component.ts', text: `template: \`<app-s (valueChange)="load($event)" />\`; ${body}` });
+    const ids = (body) => bundle.undebouncedSearches([shared, host(body)]).map((f) => f.id);
+    assert.deepEqual(ids(''), ['search client/src/app/pages/h.component.ts']);
+    assert.deepEqual(ids('setTimeout(() => run(), 120);'), []);
+    // the real tree: the Graph tab's wait taken out, the host that places the shared box is found
+    const placesShared = input.sources.filter((s) => /<app-view-bar-search[\s>/]/.test(s.text)).map((s) => `search ${s.file}`);
+    assert.ok(placesShared.length >= 1, 'no template places the shared search box');
+    const strip = (t) => t.replace(/\b(debounceTime|debounce|setTimeout|latestWins)\s*\(/g, 'noop(');
+    const found = bundle.undebouncedSearches(input.sources.map((s) => ({ ...s, text: strip(s.text) }))).map((f) => f.id);
+    for (const id of placesShared) assert.ok(found.includes(id), `${id} kept passing with its wait taken out`);
+  });
+
   it('cannot answer without a build, and holds or is violated on the real tree when there is one', () => {
     if (input.dist === null) {
       assert.throws(() => decideOf(bundle, input, allowOf(import.meta.url.replace(/[^/]+$/, '../../tools/flow-checks/check-i-performance-client-bundle-and-rendering.mjs')), TODAY), /npm run build:client/);
