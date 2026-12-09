@@ -161,3 +161,56 @@ describe('the ticket\'s ten SPARQL queries answer exactly', () => {
       { g: uri(base(SA)), n: lit('Ada') }, { g: uri(base(SA)), n: lit('Charles') }, { g: uri(base(SA)), n: lit('Engines Ltd') },
     ] } }));
 });
+
+/*
+ * D-75 (bundle-277, Q-777 with Q-1098 and Q-1099): four more queries over a space whose schema declares an inverse name, a symmetric label
+ * and a sub-type, and holds a sameAs edge, each answered exactly on the live instance. The records go in through the ordinary REST doors; an
+ * edge written under the inverse name is stored under its declared label, so query 11 reads a stored `owns` edge turned round.
+ */
+describe('the D-75 readings answer exactly on a live instance', () => {
+  const SD = `sparql-fixed-d75-${RUN}`;
+  const d75 = {};
+  before(async () => {
+    const sp = await post(INSTANCES.a, admin, '/api/spaces', { id: SD, label: SD });
+    assert.equal(sp.status, 201, `create ${SD}: ${JSON.stringify(sp.body)}`);
+    const on = await patch(INSTANCES.a, admin, `/api/spaces/${SD}`, { meta: { validationMode: 'strict', rdf: { enabled: true, base: base(SD) }, typeSchemas: {
+      entity: { Person: {}, Pet: {}, Cat: { subTypeOf: ['Pet'] } },
+      edge: { owns: { inverseOf: 'ownedBy' }, marriedTo: { symmetric: true } },
+    } } });
+    assert.ok(on.status < 300, `RDF and the schema on ${SD}: ${on.status} ${JSON.stringify(on.body)}`);
+    const P = async (rest, body) => {
+      const r = await post(INSTANCES.a, admin, `/api/brain/spaces/${SD}${rest}`, body);
+      assert.ok(r.status < 300 && r.body?._id, `${rest}: ${r.status} ${JSON.stringify(r.body)}`);
+      return r.body._id;
+    };
+    d75.ada = await P('/entities', { name: 'Ada', type: 'Person' });
+    d75.adaTwo = await P('/entities', { name: 'Ada two', type: 'Person' });
+    d75.bob = await P('/entities', { name: 'Bob', type: 'Person' });
+    d75.fluffy = await P('/entities', { name: 'Fluffy', type: 'Cat' });
+    await P('/edges', { from: d75.fluffy, to: d75.ada, label: 'ownedBy' });
+    await P('/edges', { from: d75.bob, to: d75.ada, label: 'marriedTo' });
+    await P('/edges', { from: d75.ada, to: d75.adaTwo, label: 'sameAs' });
+  });
+  after(async () => {
+    await fetch(`${INSTANCES.a}/api/spaces/${SD}`, {
+      method: 'DELETE', headers: { Authorization: `Bearer ${admin}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true }),
+    }).catch(() => {});
+  });
+
+  it('11. an inverse name reads the stored edge turned round', () => expectAnswer(admin, SD,
+    `SELECT ?p ?o WHERE { ?x <${vocab(SD)}edge/ownedBy> ?y . ?x rdfs:label ?p . ?y rdfs:label ?o }`,
+    { head: { vars: ['p', 'o'] }, results: { bindings: [{ p: lit('Fluffy'), o: lit('Ada') }] } }));
+
+  it('12. a symmetric label from both ends', () => expectAnswer(admin, SD,
+    `SELECT ?a ?b WHERE { ?x <${vocab(SD)}edge/marriedTo> ?y . ?x rdfs:label ?a . ?y rdfs:label ?b } ORDER BY ?a`,
+    { head: { vars: ['a', 'b'] }, results: { bindings: [{ a: lit('Ada'), b: lit('Bob') }, { a: lit('Bob'), b: lit('Ada') }] } }));
+
+  it('13. a type matches its sub-type', () => expectAnswer(admin, SD,
+    `SELECT ?n WHERE { ?s a <${vocab(SD)}entity/Pet> ; rdfs:label ?n }`,
+    { head: { vars: ['n'] }, results: { bindings: [{ n: lit('Fluffy') }] } }));
+
+  // owl:sameAs is read symmetric and not transitive (A20): the one stored edge answers from both ends.
+  it('14. a sameAs edge is owl:sameAs between the records, from both ends', () => expectAnswer(admin, SD,
+    'SELECT ?a ?b WHERE { ?x <http://www.w3.org/2002/07/owl#sameAs> ?y . ?x rdfs:label ?a . ?y rdfs:label ?b } ORDER BY ?a',
+    { head: { vars: ['a', 'b'] }, results: { bindings: [{ a: lit('Ada'), b: lit('Ada two') }, { a: lit('Ada two'), b: lit('Ada') }] } }));
+});

@@ -158,4 +158,34 @@ describe('an RDF export is read by an independent parser', { skip }, () => {
     assert.equal(mcp.structured.complete, true);
     assert.ok(!JSON.stringify(mcp.structured).includes('@prefix'), 'structuredContent carries no document');
   });
+
+  /*
+   * D-75 (bundle-277, Q-777 with Q-1098; A31): the fixed labels' edges are standard OWL an independent parser reads: `<a> owl:sameAs <b>`
+   * and `<a> owl:differentFrom <c>` between two records, the same in all four formats, and no statement under the vocabulary's edge/sameAs.
+   * Seeded here and removed after, so the cases above keep their record set.
+   */
+  it('a sameAs and a differentFrom edge are owl:sameAs and owl:differentFrom triples between the records, alike in all four formats', async () => {
+    const OWL = 'http://www.w3.org/2002/07/owl#';
+    const at = (id) => `${baseOf(SPACE)}entity/${id}`;
+    await d.seed(SPACE, 'entity', [{ _id: 'd75a', name: 'D75 A', type: 'Person' }, { _id: 'd75b', name: 'D75 B', type: 'Person' }, { _id: 'd75c', name: 'D75 C', type: 'Person' }]);
+    await d.seed(SPACE, 'edge', [{ _id: 'd75-same', from: 'd75a', to: 'd75b', label: 'sameAs' }, { _id: 'd75-diff', from: 'd75a', to: 'd75c', label: 'differentFrom' }]);
+    try {
+      const seen = {};
+      for (const format of ['turtle', 'trig', 'nquads', 'jsonld']) {
+        const r = await d.exportRest(admin.key, SPACE, { format, maxChars: BIG });
+        assert.equal(r.status, 200, r.text.slice(0, 300));
+        const quads = await parseRdf(format, r.text);
+        const owl = quads.filter(q => q.predicate.value === `${OWL}sameAs` || q.predicate.value === `${OWL}differentFrom`)
+          .filter(q => q.subject.value.startsWith(baseOf(SPACE)) && q.object.value.startsWith(baseOf(SPACE)))
+          .map(q => `${q.subject.value} ${q.predicate.value.slice(OWL.length)} ${q.object.value}`).sort();
+        assert.deepEqual(owl, [`${at('d75a')} differentFrom ${at('d75c')}`, `${at('d75a')} sameAs ${at('d75b')}`], `${format}: no owl:sameAs triple between the records: ${JSON.stringify(owl)}`);
+        assert.equal(quads.filter(q => /\/vocab\/edge\/(sameAs|differentFrom)$/.test(q.predicate.value)).length, 0, `${format}: a statement uses the vocabulary's edge/sameAs`);
+        seen[format] = owl;
+      }
+      for (const format of ['trig', 'nquads', 'jsonld']) assert.deepEqual(seen[format], seen.turtle, `${format} states other owl triples than turtle`);
+    } finally {
+      await d.col(d.spaceCollection(SPACE, 'edges')).deleteMany({ _id: { $in: ['d75-same', 'd75-diff'] } });
+      await d.col(d.spaceCollection(SPACE, 'entities')).deleteMany({ _id: { $in: ['d75a', 'd75b', 'd75c'] } });
+    }
+  });
 });
