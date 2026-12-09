@@ -37,8 +37,11 @@ import { CHOSEN_VERSION_ROWS } from '../brain/chosen-versions.js';
 import { declaredEntityTypes, ER_ENTITY_SCAN_LIMIT } from '../brain/er-model.js';
 import { PROPERTIES_SCAN_MAX_MS } from '../brain/tag-filter.js';
 
-/** The record-field reads the fill pass may make per member (records times keys). Set from the measured run of bundle-429. */
-export const FILL_WORK = 1_500_000;
+/**
+ * The record-field reads the fill pass may make per member (records times keys). Set from the measured run of bundle-429 (200 000 entities, 2
+ * CPUs): the planned 1 500 000 ran past the 3 s `maxTimeMS` at 50 keys and 1 000 000 once at 10 keys; this answered in 0.8 to 1.8 s at both.
+ */
+export const FILL_WORK = 750_000;
 /** At most this many fields are counted, declared keys first. */
 export const FIELD_CAP = 50;
 /** The records whose keys are read to find the keys no schema declares. */
@@ -149,12 +152,12 @@ async function readMember(memberId: string, typeName: string, declaredKeys: read
     const limit = Math.min(scanCap, Math.floor(fillWork / keys.length));
     const sums: Record<string, unknown> = { seen: { $sum: 1 } };
     keys.forEach((k, i) => {
-      sums[`f${i}`] = { $sum: { $cond: [{ $in: [{ $ifNull: [{ $getField: { field: { $literal: k }, input: '$p' } }, null] }, UNFILLED] }, 0, 1] } };
+      sums[`f${i}`] = { $sum: { $cond: [{ $in: [{ $ifNull: [{ $getField: { field: { $literal: k }, input: '$properties' } }, null] }, UNFILLED] }, 0, 1] } };
     });
+    // `properties` read in place: a stage that first narrowed it to an object doubled the pass (bundle-429 measurement). A record without it reads
+    // every key as unfilled; a scalar `properties`, which no write door stores, would fail the pass and be answered as the fault it is.
     const [row] = limit > 0 ? await aggregate<Record<string, number>>(memberId, [
-      match, { $limit: limit },
-      { $project: { _id: 0, p: { $cond: [{ $eq: [{ $type: '$properties' }, 'object'] }, '$properties', null] } } },
-      { $group: { _id: null, ...sums } },
+      match, { $limit: limit }, { $group: { _id: null, ...sums } },
     ], maxTimeMS) : [];
     return { keys, capped: all.length > FIELD_CAP, seen: row?.['seen'] ?? 0, filled: keys.map((_, i) => row?.[`f${i}`] ?? 0), limit };
   })();
