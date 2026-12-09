@@ -82,18 +82,21 @@ describe('a conforming space conforms to its own shapes', { skip }, () => {
    * Q-751 with D-75 (bundle-277, Q-1099): a sub-type's record is held to its super-type's shape. The shapes target the super-type's class,
    * and a SHACL validator reaches a record of a sub-type through rdfs:subClassOf in the data graph (SHACL 1.0 §2.1.3.2), so the test's data
    * graph includes the schema export's rdfs:subClassOf triples, as a consumer validating the two exports together reads them.
+   *
+   * A pin on 05fb57eb7 (the export already writes rdfs:subClassOf for subTypeOf, and the validator does the rest): it states the Q-751 rule the
+   * design extends and fails a build that drops or reshapes those triples, or that makes the shapes inherit so the triples stop mattering.
    */
   it('with the schema\'s rdfs:subClassOf triples, a sub-type\'s record conforms to its super-type\'s shape, and one that breaks it does not', async () => {
     const SUB_CLASS_OF = 'http://www.w3.org/2000/01/rdf-schema#subClassOf';
     const s = await d.schemaRest(admin.key, SPACE, { format: 'turtle' });
     const subClassOf = (await parseRdf('turtle', s.text)).filter(q => q.predicate.value === SUB_CLASS_OF);
     assert.ok(subClassOf.some(q => q.subject.value.endsWith('/Employee') && q.object.value.endsWith('/Person')), 'the schema export states no rdfs:subClassOf from Employee to Person');
-    const validateWithHierarchy = async () => {
+    const validateWithHierarchy = async (hierarchy = subClassOf) => {
       const r = await d.exportRest(admin.key, SPACE, { format: 'nquads', edgeDetails: 'reification', maxChars: BIG });
       assert.equal(r.status, 200, r.text.slice(0, 300));
       const quads = await parseRdf('nquads', r.text);
       const reports = reportGraphs(quads, vocab.YTHRIL_NS);
-      const data = datasetFactory.dataset([...quads.filter(q => !reports.has(q.graph.value)), ...subClassOf].map(q => DataFactory.quad(q.subject, q.predicate, q.object)));
+      const data = datasetFactory.dataset([...quads.filter(q => !reports.has(q.graph.value)), ...hierarchy].map(q => DataFactory.quad(q.subject, q.predicate, q.object)));
       return new SHACLValidator(await shapes()).validate(data);
     };
     await d.seed(SPACE, 'entity', [{ _id: 'e1', name: 'Eve', type: 'Employee', properties: { name2: 'Eve', age: 41 } }]);
@@ -104,6 +107,10 @@ describe('a conforming space conforms to its own shapes', { skip }, () => {
       const bad = await validateWithHierarchy();
       assert.equal(bad.conforms, false, 'a sub-type\'s record that breaks its super-type\'s shape conforms');
       assert.ok(bad.results.some(x => x.focusNode?.value === `${baseOf(SPACE)}entity/e2`), 'the breaking record is not the one named');
+      // The control: without the hierarchy the shapes never reach a sub-type's record, so the triples are what holds it to the shape (the case
+      // could not fail for the hierarchy if the shapes reached it anyway).
+      const without = await validateWithHierarchy([]);
+      assert.equal(without.conforms, true, 'without rdfs:subClassOf the super-type\'s shape already holds the sub-type\'s record: the hierarchy triples prove nothing');
     } finally {
       await d.col(d.spaceCollection(SPACE, 'entities')).deleteMany({ _id: { $in: ['e1', 'e2'] } });
     }

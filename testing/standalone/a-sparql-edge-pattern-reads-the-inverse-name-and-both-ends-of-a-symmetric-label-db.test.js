@@ -14,6 +14,8 @@
  * - An unbound predicate filtered to the label (`?x ?p ?y FILTER(?p = ownedBy)`) answers as the bound pattern (SPARQL 1.1 requires it).
  * - The statements are read at the query door only (F6): the records export and the quad source `createQuadSource` (which the CONSTRUCT view
  *   export, the /ld/ pages and SPARQL Update read) state the stored spelling and nothing else.
+ * - A SPARQL view's statements are the stored form (A17): its CONSTRUCT and the query asked of the view are not entailed, on the query door and
+ *   on the view's export alike. This case is a pin on 05fb57eb7 (nothing entails yet): it fails the build that wraps a view's CONSTRUCT.
  * - Past ENTAILED_PATTERNS_MAX sub-patterns for one pattern (an unbound predicate over a schema of that many labels with other spellings)
  *   the query is refused with the existing too-large refusal (A23).
  *
@@ -100,6 +102,34 @@ describe('a SPARQL edge pattern reads every spelling of its label', { skip, time
     const got = await drain(source.match(undefined, { termType: 'NamedNode', value: label('ownedBy') }, undefined, undefined));
     assert.deepEqual(got.map(q => q.subject.value.split('/').at(-1)).sort(), ['fluffy'], 'the quad source read a spelling no record stores');
   });
+
+  // A17 (S-N6): a SPARQL view's statements are the CONSTRUCT's graph over the stored form, on both its doors: the CONSTRUCT is not entailed, and the
+  // query asked of the view is not entailed over what the CONSTRUCT made. A view is not the query door of a space.
+  for (const path of ['records', 'index']) {
+    it(`${path} path: a SPARQL view's statements are the stored form: no inverse name, one end of a symmetric label, on the query and the export alike`, async () => {
+      if (path === 'records') await holdToRecords(d, S); else await buildIndex(S);
+      const viewer = await d.mint(`q1099-viewer-${path}`, { [S]: d.row({ knowledge: 'read' }) });
+      const name = `q1099-all-${path}`;
+      const made = await d.rest(viewer.key, 'POST', '/api/views', { name, members: [S], sparql: { query: 'CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }' } });
+      assert.ok(made.status < 300, `the view: ${made.status} ${JSON.stringify(made.body)}`);
+      const wrong = [];
+      for (const [what, query, expected] of [
+        ['?x ownedBy ?y', `SELECT ?x ?y WHERE { ?x <${label('ownedBy')}> ?y }`, [row('fluffy', 'mia')]],
+        ['?x owns ?y', `SELECT ?x ?y WHERE { ?x <${label('owns')}> ?y }`, [row('mia', 'fluffy'), row('tom', 'rex')]],
+        ['?x marriedTo ?y', `SELECT ?x ?y WHERE { ?x <${label('marriedTo')}> ?y }`, [row('mia', 'bob')]],
+      ]) {
+        const r = await d.sparqlPost(viewer.key, `@${name}`, query);
+        assert.equal(r.status, 200, `${what}: ${r.status} ${r.text.slice(0, 300)}`);
+        if (JSON.stringify(rowTexts(r.body)) !== JSON.stringify(expected)) wrong.push(`${path} path: over the view ${what}: got ${JSON.stringify(rowTexts(r.body))}, the stored form is ${JSON.stringify(expected)}`);
+      }
+      const exported = await fetch(`${d.server.url}/api/brain/spaces/${encodeURIComponent(`@${name}`)}/export/rdf?format=nquads`, { headers: { Authorization: `Bearer ${viewer.key}` }, signal: AbortSignal.timeout(60_000) });
+      const text = await exported.text();
+      assert.equal(exported.status, 200, text.slice(0, 300));
+      const stated = (await parseRdf('nquads', text)).filter(q => q.predicate.value.startsWith(`${baseOf(S)}vocab/edge/`)).map(q => `${q.subject.value.split('/').at(-1)} ${q.predicate.value.split('/').at(-1)} ${q.object.value.split('/').at(-1)}`).sort();
+      if (JSON.stringify(stated) !== JSON.stringify(['fluffy ownedBy mia', 'mia marriedTo bob', 'mia owns fluffy', 'tom owns rex'])) wrong.push(`${path} path: the view's export states ${JSON.stringify(stated)}, not the stored spellings`);
+      assert.deepEqual(wrong, [], wrong.join('\n'));
+    });
+  }
 
   it('past ENTAILED_PATTERNS_MAX sub-patterns for one pattern the query is refused too-large, and at the cap it is answered', async () => {
     const mod = await import('../../server/dist/rdf/entailing-quad-source.js').catch(() => ({}));
