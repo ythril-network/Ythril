@@ -14,6 +14,7 @@
  */
 import type { Config, NetworkConfig, SpaceActEntry } from '../config/types.js';
 import { settledWithin } from '../util/time-bound.js';
+import { startInBackground } from '../util/background-work.js';
 import { runSpaceAct, releaseSpaceActWaiter, spaceActAnswerMs, spaceActDueAt, SpaceActsClosedError } from './space-act-runner.js';
 import { settleRounds, type SettledSpaceRound } from '../networks/round-conclusion.js';
 import { roundAnswer, type RoundAnswer } from '../networks/vote-acts.js';
@@ -124,4 +125,14 @@ export async function awaitDoorActs<T>(acts: readonly string[], settled: readonl
   } finally {
     for (const id of new Set(acts)) releaseSpaceActWaiter(id);
   }
+}
+
+/**
+ * Start the act of entry `entryId` for a door that answers without waiting for it (a migrate, a restore): queued in the door's turn, never
+ * awaited and never rejecting (the run answers what happened). The run itself is background work of its space, as the runner makes every
+ * run; this start is held as the instance's.
+ */
+export function startSpaceAct(entryId: string): void {
+  const run = runSpaceAct(entryId, { via: 'door' });
+  startInBackground('space-act', null, () => run);
 }

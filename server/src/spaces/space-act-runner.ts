@@ -600,15 +600,6 @@ export function runSpaceAct(entryId: string, opts: { waiter?: boolean; via?: str
   return job;
 }
 
-/**
- * Start the act of entry `entryId` behind the caller, a door that answers before the act ends: queued in the caller's turn, never awaited
- * here and never rejecting (the run answers what happened). The run is background work of its space, as every run is.
- */
-export function startSpaceAct(entryId: string, opts: { via?: string } = {}): void {
-  const run = runSpaceAct(entryId, opts);
-  startInBackground('space-act', readEntry(entryId)?.localId ?? null, () => run);
-}
-
 /** A door that waited for an act has answered: a completion from now on is audited, because nobody is told of it. */
 export function releaseSpaceActWaiter(entryId: string): void {
   const n = (waiters.get(entryId) ?? 0) - 1;
@@ -762,16 +753,15 @@ function complete(id: string, entry: SpaceActEntry, outcome: SpaceActBodyOutcome
 }
 
 /**
- * Start the body's after-completion step once the completion write removed the entry, in this turn, as background work of the act's space:
+ * Start the body's after-completion step once the completion write removed the entry, as background work of the act's space:
  * nobody awaits it, a test and a shutdown wait for it there. A failure, thrown or rejected, is said once and changes nothing.
  */
 function afterCompletion(entry: SpaceActEntry, outcome: SpaceActBodyOutcome): void {
-  if (!outcome.afterCompletion) return;
+  const step = outcome.afterCompletion;
+  if (!step) return;
   const said = (err: unknown): void => { log.error(`the ${entry.kind} of '${peerText(entry.localId)}' completed and its follow-up failed: ${peerText(err)}`); };
-  let step: void | Promise<void>;
-  try { step = outcome.afterCompletion(); }
-  catch (err) { said(err); return; }
-  startInBackground('space-act', entry.localId, () => Promise.resolve(step).catch(said));
+  // Registered before the act's run settles, so a wait for the run waits for its step; a throw becomes the rejection `said` takes.
+  startInBackground('space-act', entry.localId, () => new Promise<void>(resolve => resolve(step())).catch(said));
 }
 
 /** The audit operation of an act with no round that completed after its door answered (or with no door at all). Declared beside the
