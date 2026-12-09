@@ -143,7 +143,7 @@ describe('the record drawer lists the relations of the open record (Q-949)', () 
     more!.click();
     const next = filterReqs(m.ctl, 'edges', f => f['to'] === 'bob');
     expect(next.length).toBe(1);
-    expect(next[0]!.request.body).toEqual({ space: 'work', collection: 'edges', filter: { to: 'bob', from: { $ne: 'bob' } }, limit: 10, skip: 10 });
+    expect(next[0]!.request.body).toEqual({ space: 'work', collection: 'edges', filter: { to: 'bob', toKind: { $nin: ['fact', 'chrono', 'file'] }, $nor: [{ from: 'bob', fromKind: { $nin: ['fact', 'chrono', 'file'] } }] }, limit: 10, skip: 10 });
     flush(next[0]!, page(10), 33);
     await settle(m.fixture);
     expect([...groups(m.host)[1]!.querySelectorAll('.rel-name')].map(text)).toEqual([...page(0), ...page(10)].map(e => e.fromName));
