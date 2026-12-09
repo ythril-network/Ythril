@@ -14,6 +14,9 @@
  *   write can state (`convergeChanges`), and the translator already fills every field the file does not state from the stored record. So a property
  *   the export leaves out, a tag list in the stored order, a number the file writes as `36.0` where `36` is stored, a record stored with no tag list
  *   or no property bag where the plan leaves an empty one, all read the same and are no change. Server-owned fields (`updatedAt`, `seq`, the stamp, the vector) are the write's own, never a difference.
+ * - **A source address the file adds called unchanged.** The addresses are no field a write states ({@link STATED_FIELDS}), so a converge whose only
+ *   change is an address the stored record does not hold (an edge restated under a reifier of a new address, an `owl:sameAs` the record lacks) would be
+ *   counted unchanged and never written, and the address would be lost (D4, 06f: "the source addresses of both are kept"). One the stored record lacks is a change.
  * - **A link the file adds called unchanged.** A fact's and a chrono entry's converge rewrites the link rows from the plan's desired set; a stored
  *   row the set leaves out is taken away and a row it adds is made, and both are a change. A record whose stored links could not be read whole
  *   is never called unchanged.
@@ -124,6 +127,8 @@ export function changesNothing(before: ConvergeBefore | null, plan: PlanLike): b
   const doc = { ...before.doc, tags: before.doc['tags'] ?? [], properties: before.doc['properties'] ?? {} };
   const changes = convergeChanges(doc, plan, before.links);
   if (changes.changed.length > 0 || changes.removed.length > 0 || Object.keys(changes.linksTakenAway).length > 0) return false;
+  const held = storedSourceAddresses(before.doc);
+  if (storedSourceAddresses(plan.result).some(a => !held.includes(a))) return false;
   if (plan.links === undefined) return true;
   // The plan names link classes: what it names must be known, and every end it wants must already be a row.
   if (before.links === undefined) return false;

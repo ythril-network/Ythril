@@ -51,6 +51,7 @@ const T = {
   win: 'restate-win', bound: 'restate-bound', unit: 'restate-unit', addr: 'restate-addr', both: 'restate-both', step: 'restate-step', over: 'restate-over',
   heldWarn: 'restate-held-warn', heldStrict: 'restate-held-strict', winOver: 'restate-win-over',
   twoKeep: 'restate-two-keep', twoOverWarn: 'restate-two-over-warn', twoOverStrict: 'restate-two-over-strict',
+  againWarn: 'restate-again-warn', againStrict: 'restate-again-strict', newAddrWarn: 'restate-newaddr-warn', newAddrStrict: 'restate-newaddr-strict',
 };
 const YTHRIL = 'https://w3id.org/ythril/ns#';
 const OWL_SAME_AS = 'http://www.w3.org/2002/07/owl#sameAs';
@@ -61,7 +62,7 @@ const RDFS_LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
 const DECIMAL = 'http://www.w3.org/2001/XMLSchema#decimal';
 const UCUM = 'https://w3id.org/cdt/ucum';
 const meta = (id) => rdfMeta(id, {
-  validationMode: id === T.heldStrict || id === T.twoOverStrict ? 'strict' : 'warn',
+  validationMode: id === T.heldStrict || id === T.twoOverStrict || id === T.againStrict || id === T.newAddrStrict ? 'strict' : 'warn',
   typeSchemas: {
     entity: { Person: {} },
     edge: { knows: { symmetric: true, propertySchemas: { since: { type: 'number', maximum: 2020 }, dist: { type: 'number', carries: { kind: 'quantity', unit: 'm' } } } } },
@@ -79,7 +80,7 @@ const indexOf = (who) => Number(who.replace(/\D/g, ''));
 const pairs = Array.from({ length: PAIRS }, (_, i) => i);
 
 let d, writer;
-const fmt = (r) => `${r.status} ${r.body?.code ?? ''} ${JSON.stringify(r.body?.report?.reasons ?? r.body?.reasons ?? []).slice(0, 1500)} ${(r.text ?? '').slice(0, 300)}`;
+const fmt = (r) => `${r.status} ${r.body?.code ?? ''} ${JSON.stringify((r.body?.report?.reasons ?? r.body?.reasons ?? []).map(({ statements: _statements, ...rest }) => rest)).slice(0, 1500)} ${(r.text ?? '').slice(0, 300)}`;
 const importDone = async (space, lines) => {
   const r = await d.importRest(writer.key, space, lines.join('\n'), { format: 'turtle', params: { sourceBase: baseOf(SRC) } });
   assert.equal(r.status, 200, fmt(r));
@@ -318,6 +319,60 @@ describe('one relationship a file states twice is finished from what both statem
       }
     });
   }
+
+  // D3 (round 10): the file of the F2 case (a stored edge stated twice under two reifiers) imported a second time states the same edges under the same foreign
+  // reifier addresses, which the edge now keeps as its source addresses. An address an edge keeps reads as that edge's own: the second import is unchanged,
+  // never "contradicting-kind" (the second reifier states the edge from its other end, a symmetric label, and that is the stored edge as well as its reverse).
+  // An address held by another edge, or by a record of another kind, still contradicts (an-rdf-edge-address-converges-only-onto-its-own-edge.test.js).
+  for (const [mode, space] of [['warn', T.againWarn], ['strict', T.againStrict]]) {
+    it(`the file of a stored edge stated twice under two reifiers, imported a second time (${mode}), answers unchanged and writes nothing`, async () => {
+      await importDone(space, [person('a1', 'Ada1'), person('b1', 'Bea1'), ...heldLines(space, src, 'https://zz.example.org/reifiers/h1', [], false)]);
+      const lines = twice(await storedOf(space));
+      await importDone(space, lines);
+      const before = await d.records(space, 'edges');
+      assert.equal(before.length, 1);
+      assert.deepEqual([...(before[0].sourceAddresses ?? [])].sort(), ['https://zz.example.org/reifiers/h1', 'https://zz.example.org/reifiers/t1', 'https://zz.example.org/reifiers/t2', 'https://zz.example.org/same/t1', 'https://zz.example.org/same/t2'].sort());
+      const again = await importDone(space, lines);
+      const body = again.report ?? again;
+      assert.deepEqual((body.reasons ?? []).map(r => r.code), [], `reasons of the second import: ${JSON.stringify(body.reasons)}`);
+      assert.deepEqual({ ...body.kinds?.edge, unchanged: body.unchanged?.edge }, { inserted: 0, converged: 2, unchanged: 2 }, `counts: ${JSON.stringify(body.kinds)} ${JSON.stringify(body.unchanged)}`);
+      const after = await d.records(space, 'edges');
+      assert.deepEqual(after.map(e => [e._id, e.seq]), before.map(e => [e._id, e.seq]), 'the second import wrote the edge');
+    });
+  }
+
+  // D4 (round 10): a stored edge restated under a reifier of a new address, with no other detail, keeps that address (06f: "the source addresses of both are kept")
+  // and the report counts it converged: a converge whose only change is a source address the edge lacks is a change.
+  for (const [mode, space] of [['warn', T.newAddrWarn], ['strict', T.newAddrStrict]]) {
+    it(`a stored edge restated under a new reifier with no other detail keeps the new address and is counted converged (${mode})`, async () => {
+      await importDone(space, [person('a1', 'Ada1'), person('b1', 'Bea1'), ...heldLines(space, src, 'https://zz.example.org/reifiers/n0', [], false).slice(0, 2)]);
+      const [before] = await d.records(space, 'edges');
+      assert.deepEqual(before.sourceAddresses ?? [], [], 'the plain statements give the edge a source address');
+      const reifier = 'https://zz.example.org/reifiers/n1';
+      const second = await importDone(space, heldLines(space, await storedOf(space), reifier, [], false));
+      const [after] = await d.records(space, 'edges');
+      assert.deepEqual(after.sourceAddresses ?? [], [reifier], 'the new address was not kept');
+      const body = second.report ?? second;
+      // The file states the edge twice (the plain statement of each direction, one of them the reifier's): the first statement is the write, converged; the
+      // second is folded into it and counted converged and unchanged, as in the F2 case above (06f).
+      assert.deepEqual({ ...body.kinds?.edge, unchanged: body.unchanged?.edge }, { inserted: 0, converged: 2, unchanged: 1 }, `counts: ${JSON.stringify(body.kinds)} ${JSON.stringify(body.unchanged)}`);
+    });
+  }
+
+  // The same rule for every record kind (the defect shape of D4): an entity restated with an `owl:sameAs` address it lacks and nothing else is a change.
+  it('a stored entity restated with a further source address and nothing else keeps the address and is counted converged', async () => {
+    const space = T.newAddrWarn;
+    const at = 'https://zz.example.org/ent/e1';
+    const further = 'https://zz.example.org/same/e1';
+    const lines = (...more) => [`<${at}> a <${vocab('entity/Person')}> ; <${RDFS_LABEL}> "Eve1"${more.join('')} .`];
+    await importDone(space, lines());
+    const find = async () => (await d.records(space, 'entities')).filter(e => e.name === 'Eve1');
+    assert.deepEqual((await find()).map(e => e.sourceAddresses), [[at]], 'the first import did not keep the address of the entity');
+    const r = await importDone(space, lines(` ; <${OWL_SAME_AS}> <${further}>`));
+    assert.deepEqual((await find()).map(e => [...(e.sourceAddresses ?? [])].sort()), [[at, further].sort()], 'the further address was not kept');
+    const body = r.report ?? r;
+    assert.deepEqual({ ...body.kinds?.entity, unchanged: body.unchanged?.entity }, { inserted: 0, converged: 1, unchanged: 0 }, `counts: ${JSON.stringify(body.kinds)} ${JSON.stringify(body.unchanged)}`);
+  });
 
   // G6-4: the two statements fall in two windows, and what the first window stored with the second statement's addresses passes the bound: the edge is
   // this file's own, so the import is refused in every mode, naming the count, with nothing written.
