@@ -25,8 +25,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { testChildEnv } from '../_shared/test-child-env.mjs';
 import { readTrackedSources, REPO_ROOT } from './_sources.mjs';
 import { CannotAnswer } from '../../tools/flow-checks/_verdict.mjs';
@@ -305,6 +307,30 @@ describe('check-i-docs-userguide-half-present', () => {
     const v = decideUserguide({ ...input, sections: { ...sections, [planted.section]: [] }, capabilities });
     assert.equal(v.holds, false);
     assert.ok(v.reason.includes(`${planted.key} (`), v.reason);
+  });
+
+  // The section map and the allow list are read by one reader, so a map that is gone or not JSON is "cannot answer", never a raw ENOENT or SyntaxError.
+  it('answers "cannot answer" when the section map is missing or is not JSON, as the allow list does', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'b434-map-'));
+    try {
+      const probeUrl = pathToFileURL(join(dir, 'check-i-docs-userguide-half-present.mjs')).href;
+      assert.throws(() => readSectionMap(probeUrl), CannotAnswer, 'a missing map');
+      writeFileSync(join(dir, 'check-i-docs-userguide-half-present.sections.json'), '{ "Brain — facts": [ ');
+      assert.throws(() => readSectionMap(probeUrl), CannotAnswer, 'an invalid map');
+      writeFileSync(join(dir, 'check-i-docs-userguide-half-present.allow.json'), 'not json');
+      assert.throws(() => readAllowFile(probeUrl, 'check-i-docs-userguide-half-present'), CannotAnswer, 'an invalid allow list');
+      writeFileSync(join(dir, 'check-i-docs-userguide-half-present.sections.json'), '{ "Files": [] }');
+      assert.deepEqual(readSectionMap(probeUrl), { Files: [] });
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('reports a map row that is not { file, heading } as a map fault, never throws on it', () => {
+    for (const row of [null, 'docs/userguide/02-brain.md', { file: 'docs/userguide/02-brain.md' }, { heading: '### Facts' }, { file: 7, heading: '### Facts' }]) {
+      assert.match(sectionText(userguide, [row]).missing[0], /is not a \{ file, heading \} row/, JSON.stringify(row));
+      const v = decideUserguide({ ...input, sections: { ...sections, 'Brain — facts': [row] } });
+      assert.equal(v.holds, false, JSON.stringify(row));
+      assert.ok(v.reason.includes("the section map's row for Brain — facts: "), v.reason);
+    }
   });
 
   it('answers "cannot answer" over a surface it could not read, and fails an entry past its date', () => {
