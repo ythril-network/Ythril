@@ -33,7 +33,9 @@ import { recordAddress } from './_source-address-fixture.mjs';
 
 const skip = await mongoSkipReason();
 const SRC = 'restate-src';
-const T = { bound: 'restate-bound', unit: 'restate-unit', addr: 'restate-addr', both: 'restate-both', step: 'restate-step' };
+const T = { bound: 'restate-bound', unit: 'restate-unit', addr: 'restate-addr', both: 'restate-both', step: 'restate-step', over: 'restate-over' };
+const YTHRIL = 'https://w3id.org/ythril/ns#';
+const OWL_SAME_AS = 'http://www.w3.org/2002/07/owl#sameAs';
 const SCHEMA = 'http://schema.org/';
 const PAIRS = 12;
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
@@ -64,6 +66,7 @@ const importDone = async (space, lines) => {
   const r = await d.importRest(writer.key, space, lines.join('\n'), { format: 'turtle', params: { sourceBase: baseOf(SRC) } });
   assert.equal(r.status, 200, fmt(r));
   assert.equal(r.body?.status, 'completed', fmt(r));
+  return r.body;
 };
 const edgesOf = async (space) => {
   const names = new Map((await d.records(space, 'entities')).map(e => [e._id, e.name]));
@@ -122,8 +125,8 @@ describe('one relationship a file states twice is finished from what both statem
   // onto a stored edge (tags joined, properties merged by key): the second import of this case converges onto the edge the first stored.
   it('both statements stating tags and properties give the tags joined and the properties merged, as a converge onto the stored edge gives', async () => {
     const details = (i, side) => (side === 1
-      ? `<${vocab('edge/knows#since')}> "1999"^^<${DECIMAL}> ; <${SCHEMA}keywords> "first${i}"`
-      : `<${vocab('edge/knows#dist')}> "2 km"^^<${UCUM}>, "2000"^^<${DECIMAL}> ; <${SCHEMA}keywords> "second${i}"`);
+      ? `<${vocab('edge/knows#since')}> "1999"^^<${DECIMAL}> ; <${SCHEMA}keywords> "first${i}" ; <${YTHRIL}weight> "0.1"^^<${DECIMAL}>`
+      : `<${vocab('edge/knows#dist')}> "2 km"^^<${UCUM}>, "2000"^^<${DECIMAL}> ; <${SCHEMA}keywords> "second${i}" ; <${YTHRIL}weight> "0.9"^^<${DECIMAL}>`);
     // `at(name)`: the address a person is stated by: the file's own for the one file, the stored record's address once the first import stored it.
     const reifier = (r, s, o, rest, at) => `<${r}> a <${vocab('edge/knows')}> ; <${RDF}reifies> <<( <${at(s)}> <${vocab('edge/knows')}> <${at(o)}> )>> ; ${rest} .`;
     const people = (i) => [person(`a${i}`, `Ada${i}`), person(`b${i}`, `Bea${i}`)];
@@ -131,7 +134,13 @@ describe('one relationship a file states twice is finished from what both statem
     const first = (i, at) => reifier(reifierOf('p', i), `a${i}`, `b${i}`, details(i, 1), at);
     const second = (i, at) => reifier(`https://zz.example.org/reifiers/q${i}`, `b${i}`, `a${i}`, details(i, 2), at);
     const own = (id) => src(id);
-    await importDone(T.both, pairs.flatMap(i => [...people(i), ...plain(i, own), first(i, own), second(i, own)]));
+    const report = await importDone(T.both, pairs.flatMap(i => [...people(i), ...plain(i, own), first(i, own), second(i, own)]));
+    // L4-10, 06f: the second statement is no write of its own, so the report counts it converged and unchanged, and the edge inserted; the weight both
+    // state is the one the import reads second (the order of the subjects' addresses: the second reifier's address sorts after the first's in every pair).
+    assert.equal(report.report?.kinds?.edge?.inserted ?? report.kinds?.edge?.inserted, PAIRS, `edges inserted: ${JSON.stringify(report.kinds ?? report.report?.kinds)}`);
+    assert.equal(report.report?.kinds?.edge?.converged ?? report.kinds?.edge?.converged, PAIRS, `edges converged: ${JSON.stringify(report.kinds ?? report.report?.kinds)}`);
+    assert.equal(report.report?.unchanged?.edge ?? report.unchanged?.edge, PAIRS, `edges unchanged: ${JSON.stringify(report.unchanged ?? report.report?.unchanged)}`);
+    assert.deepEqual((await d.records(T.both, 'edges')).map(e => e.weight), pairs.map(() => 0.9), 'the weight is not the second statement\'s');
     await importDone(T.step, pairs.flatMap(i => [...people(i), ...plain(i, own), first(i, own)]));
     const ids = new Map((await d.records(T.step, 'entities')).map(e => [e.name, e._id]));
     const stored = (name) => recordAddress(T.step, 'entity', ids.get(name.replace(/^a/, 'Ada').replace(/^b/, 'Bea')));
@@ -145,5 +154,23 @@ describe('one relationship a file states twice is finished from what both statem
     assert.deepEqual(stepwise.map(e => e.tags), pairs.map(i => [`first${i}`, `second${i}`]), 'the converge onto the stored edge joins the tags');
     assert.deepEqual(stepwise.map(e => e.properties), pairs.map(() => ({ since: 1999, dist: 2, 'dist@unit': 'km' })), 'the converge onto the stored edge merges the properties');
     assert.deepEqual(together, stepwise, 'two statements of one file give the edge a converge onto the stored one gives');
+    assert.deepEqual((await d.records(T.step, 'edges')).map(e => e.weight), pairs.map(() => 0.9), 'the converge onto the stored edge takes the second statement\'s weight');
+  });
+
+  // L4-1: the source addresses of the two statements together may pass what one record keeps. The fold used to cut the surplus off without a word; it is
+  // now named `source-addresses-over-bound` and the import is refused, with nothing trimmed.
+  it('two statements of one relationship whose source addresses together pass the most a record keeps are refused, naming source-addresses-over-bound', async () => {
+    const reifierWith = (reifier, s, o, addresses) =>
+      `<${reifier}> a <${vocab('edge/knows')}> ; <${RDF}reifies> <<( <${src(s)}> <${vocab('edge/knows')}> <${src(o)}> )>> ; <${OWL_SAME_AS}> ${addresses.map(a => `<${a}>`).join(', ')} .`;
+    const more = (tag) => Array.from({ length: 5 }, (_, k) => `https://zz.example.org/same/${tag}${k}`);
+    const lines = [
+      person('a1', 'Ada1'), person('b1', 'Bea1'),
+      `<${src('a1')}> <${vocab('edge/knows')}> <${src('b1')}> .`, `<${src('b1')}> <${vocab('edge/knows')}> <${src('a1')}> .`,
+      reifierWith('https://zz.example.org/reifiers/o1', 'a1', 'b1', more('one')), reifierWith('https://zz.example.org/reifiers/o2', 'b1', 'a1', more('two')),
+    ];
+    const r = await d.importRest(writer.key, T.over, lines.join('\n'), { format: 'turtle', params: { sourceBase: baseOf(SRC) } });
+    const reasons = r.body?.report?.reasons ?? r.body?.reasons ?? [];
+    assert.ok(reasons.some(x => x.code === 'source-addresses-over-bound'), `no source-addresses-over-bound: ${fmt(r)}`);
+    assert.equal((await d.records(T.over, 'edges')).length, 0, 'an edge was written with a trimmed list of addresses');
   });
 });
