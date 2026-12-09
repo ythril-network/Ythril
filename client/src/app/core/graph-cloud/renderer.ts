@@ -21,7 +21,7 @@ import { DIM } from '../diagram-layout/placement-3d';
 import type { GraphCloud } from './cloud';
 import type { OrbitCamera } from './camera';
 import { viewProjection } from './camera';
-import { pickDot, projectDots } from './pick';
+import { pickAt, projectDots } from './pick';
 import {
   LINE_ATTRIBUTES, LINE_FRAGMENT_SHADER, LINE_VERTEX_SHADER, POINT_ATTRIBUTES, POINT_FRAGMENT_SHADER, POINT_VERTEX_SHADER, UNIFORMS,
 } from './shaders';
@@ -102,7 +102,7 @@ export interface CloudRenderer {
   draw(camera: OrbitCamera): void;
   /** The record whose dot is under `x`, `y` (CSS pixels from the view's top left) seen by `camera`, or -1. */
   pick(camera: OrbitCamera, x: number, y: number): number;
-  /** Draw each dot at `dots[i]` and each line at `edges[e]` (a pick fading the rest); a faded dot is picked after an opaque one (`pickDot`). */
+  /** Draw each dot at `dots[i]` and each line at `edges[e]` (a pick fading the rest); a faded dot is picked after an opaque one (`pickAt`). */
   setAlpha(dots: Float32Array, edges: Float32Array): void;
   /** The picked record and the hovered one (-1 for none) are drawn in the accent colour and larger (mockup C); the hovered one is lifted out of a fade. */
   setEmphasis(picked: number, hovered: number): void;
@@ -275,7 +275,7 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
       gl.bindVertexArray(null);
     },
     pick(camera: OrbitCamera, x: number, y: number): number {
-      return pickDot(projectDots(dots, size, camera, cssWidth, cssHeight), baseAlpha, x, y);
+      return pickAt(dots, size, baseAlpha, camera, cssWidth, cssHeight, x, y);
     },
     setEmphasis(nextPicked: number, nextHovered: number): void {
       if (destroyed) return;

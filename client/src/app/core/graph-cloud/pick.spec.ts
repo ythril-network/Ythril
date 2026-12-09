@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CAMERA, type OrbitCamera } from './camera';
-import { PICK_ALPHA_MIN, PROJECTED, PROJECTED_RADIUS, PROJECTED_SX, PROJECTED_SY, pickDot, projectDots } from './pick';
+import { HIT_SLOP_PX, MIN_HIT_PX, PICK_ALPHA_MIN, PROJECTED, PROJECTED_RADIUS, PROJECTED_SX, PROJECTED_SY, pickAt, pickDot, projectDots } from './pick';
 import { MIN_POINT_PX, POINT_VERTEX_SHADER } from './shaders';
 
 describe('the one point-size floor and the offsets of a projected dot', () => {
@@ -95,5 +95,34 @@ describe('picking', () => {
     expect(pickDot(p, Float32Array.of(OPAQUE), W / 2, H / 2)).toBe(-1);
     const front = projectDots(Float32Array.of(0, 0, 0), Float32Array.of(SIZE), CAM, W, H);
     expect(pickDot(front, Float32Array.of(OPAQUE), W / 2, H / 2)).toBe(0);
+  });
+});
+
+describe('the one-pass pick the renderer runs', () => {
+  it('answers what pickDot over projectDots answers: hidden, faded and opaque dots, dots behind the camera, and pointers at a reach\'s edge', () => {
+    let seed = 11;
+    const next = (): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    const DOTS = 3000, SPREAD = 900, PROBES = 400;
+    // a dense scatter, some of it behind the camera (z past its distance), sizes from a speck to large
+    const pos = Float32Array.from({ length: DOTS * 3 }, () => (next() - 0.5) * SPREAD);
+    const sizes = Float32Array.from({ length: DOTS }, () => next() * SIZE * 2);
+    const alpha = Float32Array.from({ length: DOTS }, (_, i) => [0, PICK_ALPHA_MIN, OPAQUE][i % 3]);
+    const p = projectDots(pos, sizes, CAM, W, H);
+    let hits = 0, edges = 0;
+    for (let k = 0; k < PROBES; k++) {
+      const i = Math.floor(next() * DOTS);
+      const d = dot(p, i);
+      if (!Number.isFinite(d.x)) continue;
+      // on a centre, and exactly at the reach's edge to the right, where a rounding difference would show
+      const reach = Math.max(MIN_HIT_PX, d.radius + HIT_SLOP_PX);
+      for (const [x, y] of [[d.x, d.y], [d.x + reach, d.y]] as const) {
+        const want = pickDot(p, alpha, x, y);
+        expect(pickAt(pos, sizes, alpha, CAM, W, H, x, y), `pointer at ${x}, ${y}`).toBe(want);
+        if (want >= 0) hits++;
+      }
+      edges++;
+    }
+    expect(edges, 'the probes reached drawn dots').toBeGreaterThan(PROBES / 2);
+    expect(hits, 'the probes picked something').toBeGreaterThan(edges / 2);
   });
 });
