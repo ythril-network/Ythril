@@ -6,9 +6,11 @@
  *
  * - `insertRestatedBy` finds the insert of the same edge id in a window for a converge of an edge, and answers -1 for anything else (an insert, a
  *   converge of another kind or id, a window with no insert of the id).
- * - `foldRestatement` lays the fields the converge STATES over the insert and nothing else: equal fields leave the insert as it is (the same
- *   object); a differing stated field is taken into `doc` and `result`; a field the converge does not state is never taken, whatever the planner
- *   left in its result, so a plain statement after a statement with details cannot clear the details.
+ * - `foldRestatement` makes the edge the converge's result, which was planned onto the insert: equal fields leave the insert as it is (the same
+ *   object); a differing stated field is taken into `doc` and `result`; a content field the converge does not state is never taken, whatever the
+ *   planner left in its result, so a plain statement after a statement with details cannot clear the details. What is derived from the content
+ *   (the stamp, the converted quantities, the job owed) is the converge's, a stamp it unsets is gone (R3-F3); the insert keeps its time of
+ *   making, and the source addresses are the union of the two statements'.
  *
  * ## Seen red
  *
@@ -68,6 +70,44 @@ describe('foldRestatement', () => {
     // It states its tag only: the weight and description of its result are not taken.
     const some = fn('foldRestatement')(insert, edge('converge', 'e1', { weight: 1, description: undefined, tags: ['t', 'u'], properties: {} }), ['tags']);
     assert.deepEqual(some.result, { weight: 5, description: 'kept', tags: ['t', 'u'], properties: {} });
+  });
+
+  // R3-F3: the fields derived from the content are the planner's own over the edge both statements leave, never the insert's for its own content.
+  it('the stamp, the converted quantities and the job owed are those of the converge, which was planned onto the insert: a stamp it unsets is gone', () => {
+    // The text and the vector made from it (the pair an insert under `waitForEmbedding` carries) are such a field too: the converge made them over the merged edge.
+    const insert = edge('insert', 'e1', { weight: 1, tags: [], properties: { since: 2001 }, schemaFingerprint: 'fp', _converted: { dist: 5 }, matchedText: 'old text', embedding: [1] }, { weight: 1, tags: [], properties: { since: 2001 }, schemaFingerprint: 'fp', _converted: { dist: 5 }, matchedText: 'old text', embedding: [1] });
+    const converge = { ...edge('converge', 'e1', { weight: 1, tags: [], properties: { since: 2030, dist: 2 }, _converted: { dist: 2 }, matchedText: 'new text', embedding: [2], seq: 0 }), enqueue: true };
+    const folded = fn('foldRestatement')({ ...insert, enqueue: false }, converge, ['properties']);
+    assert.equal('schemaFingerprint' in folded.result, false, 'the insert\'s stamp stands over a value that breaks the schema');
+    assert.equal('schemaFingerprint' in folded.doc, false);
+    assert.deepEqual(folded.result._converted, { dist: 2 });
+    assert.equal(folded.result.matchedText, 'new text');
+    assert.deepEqual(folded.result.embedding, [2]);
+    assert.deepEqual(folded.doc, folded.result);
+    assert.equal('seq' in folded.result, false, 'the commit allocates the position');
+    assert.equal(folded.enqueue, true);
+  });
+
+  it('the insert keeps the time it was made; the source addresses are the union of the two statements\', the insert\'s first, at most the bound', () => {
+    const insert = edge('insert', 'e1', { weight: 1, tags: [], properties: {}, createdAt: 'T0', updatedAt: 'T0', sourceAddresses: ['https://a.example/1'] });
+    const converge = edge('converge', 'e1', { weight: 1, tags: [], properties: {}, createdAt: 'T0', updatedAt: 'T1', sourceAddresses: ['https://b.example/2'] });
+    const folded = fn('foldRestatement')(insert, converge, []);
+    assert.equal(folded.result.updatedAt, 'T0');
+    assert.deepEqual(folded.result.sourceAddresses, ['https://a.example/1', 'https://b.example/2']);
+    const full = Array.from({ length: 8 }, (_, i) => `https://full.example/${i}`);
+    const over = fn('foldRestatement')(edge('insert', 'e1', { tags: [], properties: {}, sourceAddresses: full }), edge('converge', 'e1', { tags: [], properties: {}, sourceAddresses: ['https://extra.example/9'] }), []);
+    assert.deepEqual(over.result.sourceAddresses, full, 'a record keeps at most eight source addresses, the earlier ones');
+  });
+
+  // G3-2: both statements state tags and properties. The converge's own result is what the planner leaves for a converge onto a stored edge
+  // (`converge-changes.ts`: tags joined in the stored order, properties merged by key), so that is the edge the insert becomes.
+  it('both statements stating tags and properties give the join of the tags and the merge of the properties, as a converge onto a stored edge', () => {
+    const insert = edge('insert', 'e1', { weight: 1, tags: ['a'], properties: { x: 1 } }, { weight: 1, tags: ['a'], properties: { x: 1 } });
+    const converge = edge('converge', 'e1', { weight: 1, tags: ['a', 'b'], properties: { x: 1, y: 2 } });
+    const folded = fn('foldRestatement')(insert, converge, ['tags', 'properties']);
+    assert.deepEqual(folded.result.tags, ['a', 'b']);
+    assert.deepEqual(folded.result.properties, { x: 1, y: 2 });
+    assert.deepEqual(folded.doc, folded.result);
   });
 
   it('an insert with no document gets the fields in its result only', () => {

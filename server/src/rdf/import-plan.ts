@@ -30,6 +30,7 @@ import { plannedMissingField } from '../brain/record-checks.js';
 import type { ChronoStatus, ChronoType } from '../config/types.js';
 import { ReadSet, mergeWants, type SeedKind } from '../brain/write-plan/read-set.js';
 import { changesNothing, foldRestatement, insertRestatedBy, type ConvergeBefore } from './import-unchanged.js';
+import { STATED_FIELDS } from '../brain/write-plan/converge-changes.js';
 import { trustedPlan, type PlanTrust } from '../brain/write-plan/trust.js';
 import { planEntity, entityWant, type EntityInput } from '../brain/write-plan/plan-entity.js';
 import { planFact, factWant, type FactInput } from '../brain/write-plan/plan-fact.js';
@@ -277,14 +278,12 @@ async function planWindow(spaceId: string, ops: readonly RecordOp[], view: ReadS
   return { ...planned, plans, items, unchanged };
 }
 
-/** The edge fields an operation states, as the planner's stated fields name them (`STATED_FIELDS`): a weight, a type, a description when given, tags and properties when not empty. */
+/** The edge fields an operation states, of the planner's own list (`STATED_FIELDS.edge`): a field when given, tags and properties when not empty. */
 function statedEdgeFields(op: RecordOp): string[] {
   if (op.kind !== 'edge') return [];
-  const f = op.fields;
-  return [
-    ...(['weight', 'type', 'description'] as const).filter(field => f[field] !== undefined),
-    ...(f.tags.length > 0 ? ['tags'] : []), ...(Object.keys(f.properties).length > 0 ? ['properties'] : []),
-  ];
+  const given: Readonly<Record<string, unknown>> = { ...op.fields };
+  return STATED_FIELDS.edge.filter(field => (field === 'tags' || field === 'properties'
+    ? Object.keys(given[field] as object).length > 0 : given[field] !== undefined));
 }
 
 /**
