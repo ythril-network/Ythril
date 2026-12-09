@@ -20,6 +20,14 @@
 /** One test's, and one file's, limit: well above the slowest file the suite has (a -db file alone runs for a few minutes). */
 export const TEST_FILE_TIMEOUT_MS = 15 * 60 * 1000;
 
+/**
+ * The wall-clock the time-out retries of one run take together, whatever the number of units that need one (`runTestUnits`): one file's bound
+ * more, in all. A retry used to get a whole file bound of its own, so a run with several units that timed out under load could add that bound
+ * for each of them, in series, past the job's `timeout-minutes`, and the job was cancelled instead of failing with the unit's time-out. The
+ * worst case of a run is now its pool (each unit at most {@link batchTimeoutMs}) plus this: the sum a job's `timeout-minutes` has to cover.
+ */
+export const RETRY_BUDGET_MS = TEST_FILE_TIMEOUT_MS;
+
 /** `node --test` with the per-test bound, then the caller's flags and files. */
 export function boundedTestArgs(...rest) {
   return ['--test', `--test-timeout=${TEST_FILE_TIMEOUT_MS}`, ...rest];

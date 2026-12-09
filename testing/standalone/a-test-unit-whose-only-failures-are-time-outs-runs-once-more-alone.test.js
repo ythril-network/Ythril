@@ -13,7 +13,11 @@
  *  2. the retry passing makes the unit pass; the retry failing, by time-out or otherwise, fails it, and it is not run a third time;
  *  3. a unit with any other failure (an assertion, a throw, a load error, an exit with no TAP at all) fails at once and is never run again;
  *  4. a unit killed at its own batch bound is not retried (it did not finish in 15 minutes, which is not load);
- *  5. the retry's timing file replaces the first run's: two runs in one file would be two sentinels, which readers refuse.
+ *  5. the retry's timing file replaces the first run's: two runs in one file would be two sentinels, which readers refuse;
+ *  6. the retries of one call share one wall-clock budget (`RETRY_BUDGET_MS`, one file's bound): a unit whose first run took what is left of it
+ *     is not retried and fails with its time-out, and a retry is ended where the budget ends. Each retry used to get a whole file bound of
+ *     its own, so a run with several such units ran past its job's `timeout-minutes` and was cancelled, naming no unit (fix round 4, item 8).
+ *     The budget cases run on a clock the fake children move, so no case waits for real time.
  *
  * The planted cases drive a fake child over TAP as node writes it (the failure types are the ones in the preflight log); three more run the
  * real `node --test` over fixture files with a short `--test-timeout`, so a fake that agrees with the module but not with node is seen.
@@ -204,6 +208,63 @@ describe('a unit whose only failures are time-outs runs once more, alone', () =>
   it('onUnitDone is called once per unit, a retried one included', async () => {
     const { done } = await run([['a.js'], ['b.js']], { 'a.js': [{ code: 1, out: tap(TIMEOUT) }, { code: 0 }] });
     assert.equal(done, 2);
+  });
+});
+
+describe('the retries share one wall-clock budget (fix round 4, item 8)', () => {
+  /** A clock the fake children move: a child's run takes the `took` its script entry names, so a unit's first run and its retry have a length. */
+  function clockedRun(units, script, over = {}) {
+    const clock = { t: 1_000_000 };
+    const fake = fakeSpawn(script);
+    const spawn = (command, args, options) => {
+      const file = args.filter((a) => a.endsWith('.js'))[0];
+      const runs = script[file] ?? [{ code: 0 }];
+      const how = runs[Math.min((fake.calls.filter((c) => c.file === file).length), runs.length - 1)];
+      const child = fake.spawn(command, args, options);
+      if (how !== 'hang') clock.t += how.took ?? 0;
+      return child;
+    };
+    const written = [];
+    const promise = loadUnits().then(({ runTestUnits }) => runTestUnits(units, {
+      width: 2, spawn, write: (chunk) => { written.push(String(chunk)); }, now: () => clock.t, ...over,
+    }));
+    return { promise, fake, clock, text: () => written.join('') };
+  }
+  const slow = (took) => ({ code: 1, out: tap(TIMEOUT), took });
+
+  it('a unit whose first run outlasted the retry budget is not retried, and the line says why', async () => {
+    const { promise, fake, text } = clockedRun([['a.js']], { 'a.js': [slow(5000), { code: 0 }] }, { retryBudgetMs: 1000 });
+    assert.deepEqual(await promise, { ran: 1, failed: 1 }, text());
+    assert.equal(fake.calls.length, 1, 'a unit that took longer than the whole budget ran again');
+    assert.match(text(), /retry budget/);
+  });
+
+  it('the retries together take no more than the budget: the unit that no longer fits is failed with its first time-out', async () => {
+    const run = () => [slow(400), { code: 0, took: 400 }];
+    const { promise, fake, text } = clockedRun([['a.js'], ['b.js'], ['c.js']], { 'a.js': run(), 'b.js': run(), 'c.js': run() }, { retryBudgetMs: 1000, width: 1 });
+    const result = await promise;
+    const retried = fake.calls.filter((c) => c.run === 2).map((c) => c.file);
+    assert.deepEqual(retried, ['a.js', 'b.js'], text());
+    assert.deepEqual(result, { ran: 3, failed: 1 });
+    assert.equal(text().split('\n').filter((l) => /retry budget/.test(l)).length >= 1, true, text());
+  });
+
+  it('a retry that does not end within what is left of the budget is ended there and fails the unit', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const { promise, fake, text } = clockedRun([['a.js']], { 'a.js': [slow(100), 'hang'] }, { retryBudgetMs: 1000, width: 1 });
+      for (let k = 0; k < 50 && fake.calls.length < 2; k++) await new Promise((r) => setImmediate(r));
+      assert.equal(fake.calls.length, 2, 'the retry did not start');
+      mock.timers.tick(900);
+      // a runner that bounds the retry by nothing but a file's own bound is ended there, so the unit is not left hanging
+      const { TEST_FILE_TIMEOUT_MS } = await import('../_shared/test-file-bound.mjs');
+      mock.timers.tick(TEST_FILE_TIMEOUT_MS);
+      assert.deepEqual(await promise, { ran: 1, failed: 1 }, text());
+      assert.match(text(), /retry budget/);
+      assert.ok(fake.calls[1].child.killed.includes('SIGKILL'));
+    } finally {
+      mock.timers.reset();
+    }
   });
 });
 
