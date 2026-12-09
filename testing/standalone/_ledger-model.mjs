@@ -18,7 +18,8 @@
  *  - writes: `stamp` / `stampMore` (position blocks, the hook of the writer: `add(first, count, atSeq, ids)`), `commit` (the rows stand in the
  *    store, all at once), `land`, `release` (acknowledged), `abort` (never commits). A record is touched by one uncommitted write at a time;
  *  - the follower: `run` (reads the cap), `readPart` (one collection's rows above the run's `after`, read at its own moment), `mark` (the
- *    batch is assembled and its positions are marked, `applyingPositions`), `end` (the transaction: committed at a counter, wrote nothing, or
+ *    batch is assembled and its positions are marked, `applyingPositions`, with the range the batch covers, so a position of it at which the
+ *    batch found no row because a later write moved it is said), `end` (the transaction: committed at a counter, wrote nothing, or
  *    never ended with its commit unknown); `extra` re-applies a standing record at its own position (a re-read);
  *  - `unknown` (`stampedSoFarIsUnknown`), `bump` (the counter rises by a commit the ledger never heard of), `flood` (more than
  *    `APPLIED_KEPT_MAX` positions applied at once: the ledger forgets them all);
@@ -268,7 +269,9 @@ export async function play(mods, sequence, { trace = false, only = null } = {}) 
             changes.push({ rec: s.extra, pos: again.pos, at: again.at, id: RECORDS[s.extra].id, part: RECORDS[s.extra].part });
           }
           const target = full ? Math.min(lastPos, run.cap - 1) : run.cap - 1;
-          apply = { mark: ledger.applyingPositions(space, changes.map(({ pos, id, part }) => ({ pos, id, part }))), changes, target, full, lastPos };
+          // The follower says the range its batch covers (`follow.ts` `followPositions`): a position of it that no change names (its row was taken
+          // by a later write) is a position the batch found no row at.
+          apply = { mark: ledger.applyingPositions(space, changes.map(({ pos, id, part }) => ({ pos, id, part })), { after: run.after, upTo: target }), changes, target, full, lastPos };
           break;
         }
         case 'end': {

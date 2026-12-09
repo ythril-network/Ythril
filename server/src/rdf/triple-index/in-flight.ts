@@ -9,18 +9,26 @@
  * (S13g: 26.9 % star share and a 2.9 s read median at 5 writes a second). Only this process knows which of those rows belong to a write that
  * has not answered yet, or that its own follower applied at a counter at most W; nothing in the store says so.
  *
- * ## The rule (design section 1, with the amendment of section 7)
+ * ## The rule (S13h fix 8: over every position of every write, not over the rows the command read)
  *
- * The rows are grouped by the write that stamped them, so all rows of one write pass or fail together:
+ * Eight fix rounds judged a write by the rows the command read and the entries still standing, and each left an interleaving that neither
+ * shows: a position whose row a later write moved before the follower applied it, a position whose entry was forgotten, an acknowledged
+ * write whose rows a held write took. A verdict is now decided by the state of EVERY position of EVERY write the ledger keeps (the command
+ * has the rows above `appliedPos` too, and each must still be a row of a write not acknowledged, or applied at a counter at most W):
  *
- *  - **A write not acknowledged when the query started** (held when the ledger is read, or released after the command started): its rows
- *    pass when the index at W holds none of it or all of it. None: no apply of this process touched it at a counter at most W, or one still
- *    running, and every position of it is above `appliedPos` and above what the ledger forgot. All: it had landed before the command started
- *    and every row of it the command read is applied, at a counter at most W. One apply that covers every row read (running, or committed at
- *    any counter) also gives none or all. A part of it is never passed: the records path sees a write whole or not at all, and so must this.
- *  - **Any other row** passes only when this process applied it at a counter at most W: a write acknowledged before the query started is
- *    then in the index at W. A row of another process, a restore, a failed or skipped follower run, or an apply after W is not passed, and
- *    the query takes the strict path (lag, catch-up, records).
+ *  - **A position is held at W** when it is at or below `appliedPos` (every row of that range was applied, `follow.ts` R1) and the follower
+ *    did not find its row missing when it applied that range; or when an entry of the write's own record stands at it, committed at a counter
+ *    at most W of the build the command read. It is **running** when such an entry's apply has not ended (it may or may not be visible at W).
+ *    It is **not held** when none of that stands, or the follower found no row at it (a later write moved the row, or the write never committed:
+ *    {@link applyingPositions}'s `covers`), until `appliedPos` passes everything stamped when it found that. It is **unknown** when the ledger
+ *    forgot it (above `appliedPos` and at or below what {@link stampedSoFarIsUnknown} marked), or an apply of it never ended (`lost`), or its
+ *    entry is of another build: a forgotten position is never "not held".
+ *  - **A write acknowledged when the command started** (released at or before it) needs every position held. A moved row (the follower applied
+ *    the record in the same batch, at the row's own position) is entered at the old position too, so it is held.
+ *  - **Any other write** passes when its positions are all held or none is: held and not held mixed is a write in part, which the records path
+ *    never shows. Running positions pass only when no other position is held or not held and one apply runs them all (it commits all or none).
+ *  - **No position that decides a write is unknown**, and a write a failed or skipped follower run left unjudged is kept (below) rather than
+ *    forgotten, or the strict path decides until `appliedPos` passes what was stamped.
  *
  * ## What it does that a copy would drop
  *
@@ -29,23 +37,28 @@
  *    the `finally` after the settled hook).
  *  - **An applied position counts only with its counter at most W**, the W read in the same command as the rows. An apply is marked before
  *    its transaction starts ({@link applyingPositions}), so a commit the command saw and whose counter this process has not recorded yet
- *    is never taken for "not applied".
+ *    is never taken for "not applied": its positions are running.
  *  - **A counter is of its own build, and a row is tied by what it states.** An applied position keeps the build its counter belongs to and
- *    the record applied there; it passes only for the build the state row names in the same command, and for that record. Another process
- *    that swapped in a build, or a row of its own that falls on a position of this process, is read, never passed. A row is tied to a write
- *    of this process by its position AND the version AND the record id the write stamped there (`util/position-clock.ts` `atSeq`, `ids`:
+ *    the record applied there; it passes only for the build the state row names in the same command, and for that record. A row is tied to a
+ *    write of this process by its position AND the version AND the record id the write stamped there (`util/position-clock.ts` `atSeq`, `ids`:
  *    an arrival of another process may state the same version at the same position); a row the writer did not say them of ties to no write.
  *    A position that another record takes starts its counter again (the counter kept was the old record's). An applied position is kept by
- *    its part AND its position: a tombstone (its `_id` is its record's) of another process that stands at the position this process applied
- *    the same record at is a row of another part, and is read, never passed.
+ *    its part AND its position: a tombstone of another process that stands at the position this process applied the same record at is a row of
+ *    another part, and is read, never passed.
  *  - **Every position the command saw is named.** A row that moved or went (its record updated or deleted) between the command and the
  *    naming of its rows is a row nobody judged: the rows do not pass.
  *  - **An apply that never ended is unknown for good.** The next apply that marks a position still running keeps it `lost` until
  *    `appliedPos` passes it: the apply that threw may have committed a part of a write that no later apply makes whole in the ledger.
+ *  - **A write is kept until every position of it is settled**: at or below the highest `appliedPos` this ledger heard, with no row found
+ *    missing that `appliedPos` has not passed since. An acknowledged write whose rows are applied above `appliedPos` (the cap is held below
+ *    them) is therefore judged by every verdict until `appliedPos` reaches it, and a write acknowledged long ago is not. Settled counts only for the
+ *    commands that started after it was seen settled: a command that read its state earlier judges the write by that state (an apply that
+ *    ended after the command read W is not in the index it read).
  *  - **No follower registered, no pass**: a process that runs no follower ({@link followInFlightWrites} never called) answers unknown, and
  *    the strict rule holds.
- *  - **Bounded**: applied positions are forgotten once `appliedPos` passes them, or all at once past {@link APPLIED_KEPT_MAX}; a forgotten
- *    position is unknown, never "not applied".
+ *  - **Bounded**: applied positions are forgotten once `appliedPos` passes them, or all at once past {@link APPLIED_KEPT_MAX}; the writes kept
+ *    are at most {@link WRITES_KEPT_MAX}, past which the oldest are forgotten and every verdict is the strict path until `appliedPos` passes
+ *    what was stamped. A forgotten position is unknown, never "not applied".
  *
  * A write of this process applied in part by another process's follower is not seen here (one follower per space, by lease; a second
  * process following the same space is the case this does not cover).
@@ -56,6 +69,8 @@ import { onTripleIndexReplaced } from './index-replaced.js';
 
 /** The most applied positions the ledger keeps for one space; past it, it forgets them all and answers unknown at or below them. */
 export const APPLIED_KEPT_MAX = 100_000;
+/** The most writes the ledger keeps for one space; past it, the oldest released ones are forgotten and the strict path decides until `appliedPos` passes what was stamped. */
+export const WRITES_KEPT_MAX = 50_000;
 
 /**
  * One write of this process: its position blocks (with the version and the record id each row states at its position, `atSeq` and `ids`,
@@ -65,18 +80,35 @@ export const APPLIED_KEPT_MAX = 100_000;
 interface Write {
   readonly ranges: Array<readonly [first: number, count: number, atSeq: readonly number[] | undefined, ids: ReadonlyArray<string | undefined> | undefined]>;
   landed: number | null; released: number | null;
+  /** The ledger step at which every position of it was first seen settled (`settled`), or `null`: a command that started before it has a state that may predate it. */
+  settledAt: number | null;
 }
 /**
  * A position this process's follower applied above `appliedPos`: the record it applied there, the first counter it committed at and the
  * build that counter belongs to, the apply running over it now, and whether an apply of it never ended (`lost`: part of a write may be in
- * the index, unknown for good until `appliedPos` passes it).
+ * the index, unknown for good until `appliedPos` passes it). Part `moved` is a position of a write whose row a later write took, entered where
+ * the batch applied that record at the row's own position.
  */
-interface Applied { part: string; pos: number; counter: number | null; buildId: string | null; id: string; by: number | null; running: number | null; lost: boolean }
+interface Applied { part: string; pos: number; counter: number | null; buildId: string | null; id: string; by: number | null; running: number | null; lost: boolean;
+  /** The ledger step at which `appliedPos` passed it, or `null`: it is kept until no command that started before that step is open (such a command's state may predate the pass). */
+  passedAt: number | null;
+}
+/** A position at which a batch found no row: what had been stamped then, and the step `appliedPos` passed that at (`null`: not yet; kept like an entry passed). */
+interface Gone { at: number; passedAt: number | null }
 /** A position the barrier saw above `appliedPos` in one part (a record collection or the tombstones): positions are the part's own, two parts may stand at one. */
 export interface PositionAbove { readonly part: string; readonly pos: number }
 /** A row the barrier read above `appliedPos`: its part, its position, its record's `_id`, and the version it states beside the position. */
 export interface RowAbove extends PositionAbove { readonly id: string; readonly at: number | null }
-interface SpaceLedger { writes: Set<Write>; applied: Map<string, Applied>; forgotten: number; highest: number }
+/**
+ * `applied` and `atPos` hold the same entries (`putApplied`, `dropApplied`: the one place that changes them): by part and position, and by position
+ * alone. `gone`: a position of a write at which a follower batch found no row, with what had been stamped then (`highest`): not held until
+ * `appliedPos` passes that. `top`: the highest `appliedPos` this ledger heard a commit move to. `blocked`: while `appliedPos` is below it, no
+ * verdict passes (writes were forgotten that the ledger could not judge).
+ */
+interface SpaceLedger {
+  writes: Set<Write>; applied: Map<string, Applied>; atPos: Map<number, Applied[]>; gone: Map<number, Gone>; passed: Applied[];
+  forgotten: number; highest: number; top: number; blocked: number;
+}
 
 /**
  * The key of an applied position: its part AND its position, as the rows the barrier names are tied (`passes`). A record row and a
@@ -96,8 +128,32 @@ let marks = 0;
 
 function ledgerOf(spaceId: string): SpaceLedger {
   let l = spaces.get(spaceId);
-  if (l === undefined) { l = { writes: new Set(), applied: new Map(), forgotten: 0, highest: 0 }; spaces.set(spaceId, l); }
+  if (l === undefined) {
+    l = { writes: new Set(), applied: new Map(), atPos: new Map(), gone: new Map(), passed: [], forgotten: 0, highest: 0, top: 0, blocked: 0 };
+    spaces.set(spaceId, l);
+  }
   return l;
+}
+
+/** Enter `a` by its part and position, and by its position. */
+function putApplied(l: SpaceLedger, a: Applied): void {
+  l.applied.set(appliedKey(a.part, a.pos), a);
+  const at = l.atPos.get(a.pos);
+  if (at === undefined) l.atPos.set(a.pos, [a]); else at.push(a);
+}
+
+/** Forget `a`. */
+function dropApplied(l: SpaceLedger, a: Applied): void {
+  l.applied.delete(appliedKey(a.part, a.pos));
+  const at = l.atPos.get(a.pos);
+  if (at === undefined) return;
+  const rest = at.filter(x => x !== a);
+  if (rest.length === 0) l.atPos.delete(a.pos); else l.atPos.set(a.pos, rest);
+}
+
+/** Forget every applied position at or below `upTo`. */
+function dropAppliedUpTo(l: SpaceLedger, upTo: number): void {
+  for (const a of [...l.applied.values()]) if (a.pos <= upTo) dropApplied(l, a);
 }
 
 /** How many writes `spaceId`'s ledger holds now (released ones nobody can still count included): what the leak specs and a diagnosis read. */
@@ -105,21 +161,67 @@ export const heldWrites = (spaceId: string): number => spaces.get(spaceId)?.writ
 
 const oldestOpen = (): number | undefined => (open.size === 0 ? undefined : Math.min(...open.values()));
 
-/** Drop the released writes no command in flight can still count as unacknowledged. */
+/** Whether every position of `w` is settled: at or below the highest `appliedPos` this ledger heard, and no row found missing that `appliedPos` has not passed. */
+const settled = (l: SpaceLedger, w: Write): boolean => w.ranges.every(([first, count]) => {
+  if (first + count - 1 > l.top) return false;
+  for (let p = first; p < first + count; p++) if (l.gone.get(p)?.passedAt === null) return false;
+  return true;
+});
+
+/**
+ * Stamp the ledger step on every write that is settled now and was not stamped: a command's state may be older than this ledger's `top`, and
+ * it then judges a write by the index it read (an apply that ended after the command read W is not in it), so a write counts as settled only
+ * for the commands that started after this step. Called where `top` or `gone` changes, and where a write is released.
+ */
+function markSettled(l: SpaceLedger): void {
+  for (const w of l.writes) if (w.settledAt === null && settled(l, w)) w.settledAt = ++step;
+}
+
+/**
+ * Forget the applied positions, and the positions found missing, that `appliedPos` passed before the oldest command still open started: no
+ * command is left whose state predates the pass, so the position is held by `appliedPos` alone from now on.
+ */
+function sweepPassed(l: SpaceLedger, oldest: number | undefined): void {
+  let done = 0;
+  while (done < l.passed.length && (oldest === undefined || l.passed[done]!.passedAt! <= oldest)) {
+    const a = l.passed[done++]!;
+    if (l.applied.get(appliedKey(a.part, a.pos)) === a) dropApplied(l, a);
+  }
+  if (done > 0) l.passed.splice(0, done);
+  for (const [pos, g] of l.gone) if (g.passedAt !== null && (oldest === undefined || g.passedAt <= oldest)) l.gone.delete(pos);
+}
+
+/**
+ * Drop the released writes no command in flight can still count as unacknowledged, and that need no verdict: one that never landed (it
+ * aborted: no row of it stands) or whose positions are all settled. A released write that is not settled is judged by every verdict, as an
+ * acknowledged write whose rows an apply left above `appliedPos`, or one whose row was found missing. Past {@link WRITES_KEPT_MAX} the oldest
+ * are dropped as well, and the strict path decides until `appliedPos` passes what was stamped.
+ */
 function dropReleased(l: SpaceLedger): void {
   const oldest = oldestOpen();
-  for (const w of l.writes) if (w.released !== null && (oldest === undefined || w.released <= oldest)) l.writes.delete(w);
+  sweepPassed(l, oldest);
+  for (const w of l.writes) {
+    if (w.released === null || (oldest !== undefined && w.released > oldest)) continue;
+    if (w.landed === null) { l.writes.delete(w); continue; }
+    // Settled for a command only when `appliedPos` passed it BEFORE that command started (`markSettled`).
+    if (w.settledAt !== null && (oldest === undefined || w.settledAt <= oldest)) l.writes.delete(w);
+  }
+  if (l.writes.size <= WRITES_KEPT_MAX) return;
+  for (const w of l.writes) {
+    if (l.writes.size <= WRITES_KEPT_MAX) break;
+    if (w.released !== null && (oldest === undefined || w.released <= oldest)) { l.writes.delete(w); l.blocked = Math.max(l.blocked, l.highest); }
+  }
 }
 
 const HOOK: StampedHook = {
   opened(spaceId: string): WriteInFlight {
     const l = ledgerOf(spaceId);
-    const w: Write = { ranges: [], landed: null, released: null };
+    const w: Write = { ranges: [], landed: null, released: null, settledAt: null };
     l.writes.add(w);
     return {
       add(first, count, atSeq, ids) { w.ranges.push([first, count, atSeq, ids]); l.highest = Math.max(l.highest, first + count - 1); },
       landed() { if (w.landed === null) w.landed = ++step; },
-      release() { if (w.released === null) { w.released = ++step; dropReleased(l); } },
+      release() { if (w.released === null) { markSettled(l); w.released = ++step; dropReleased(l); } },
     };
   },
 };
@@ -138,6 +240,11 @@ onTripleIndexReplaced((spaceId) => {
   const l = spaces.get(spaceId);
   if (l === undefined) return;
   l.applied.clear();
+  l.atPos.clear();
+  l.gone.clear();
+  l.passed.length = 0;
+  l.top = 0;
+  for (const w of l.writes) w.settledAt = null;
   l.forgotten = Math.max(l.forgotten, l.highest);
 });
 
@@ -149,7 +256,7 @@ onTripleIndexReplaced((spaceId) => {
 export function stampedSoFarIsUnknown(spaceId: string, upTo = 0): void {
   const l = ledgerOf(spaceId);
   l.forgotten = Math.max(l.forgotten, l.highest, upTo);
-  for (const [key, a] of l.applied) if (a.pos <= l.forgotten) l.applied.delete(key);
+  dropAppliedUpTo(l, l.forgotten);
 }
 
 /**
@@ -159,12 +266,24 @@ export function stampedSoFarIsUnknown(spaceId: string, upTo = 0): void {
 export interface ApplyMark { ended(committed: { counter: number; buildId: string } | null, appliedPos: number): void }
 
 /**
+ * The positions a batch covers: those above `after` and at most `upTo` (the `appliedPos` it moves to). Every row at those positions was read
+ * by the batch, so a position of a write that no change names is one the batch found no row at: a later write moved the row, or the write
+ * never committed.
+ */
+export interface BatchRange { readonly after: number; readonly upTo: number }
+
+/**
  * Mark `changes` (each record applied, at its position in its part: the record collection or the tombstones it was read from) as being applied to `spaceId`'s index now, before the transaction that applies them
  * starts (`store.ts`). A mark never ended (the transaction threw, so it may or may not have committed) leaves them running; the next apply
  * to mark the same position finds that and keeps it unknown for good (`lost`), until `appliedPos` passes it: an apply that never ended may
  * hold a part of a write that the next one does not make whole, so no later apply may take its place.
+ *
+ * `covers` is the range of positions the batch read every row of (`BatchRange`). A position of a write of this ledger in it that no change
+ * names (by position and record) is one the batch found no row at. When the batch applies that record at another position (the row moved),
+ * the position is entered here as applied by this batch, so it is held once the batch commits; otherwise the record's row is not in this batch
+ * and the position is `gone` until `appliedPos` passes what was stamped so far. A caller that gives none says nothing of missing rows.
  */
-export function applyingPositions(spaceId: string, changes: ReadonlyArray<{ pos: number; id: string; part: string }>): ApplyMark {
+export function applyingPositions(spaceId: string, changes: ReadonlyArray<{ pos: number; id: string; part: string }>, covers?: BatchRange): ApplyMark {
   const l = ledgerOf(spaceId);
   const id = ++applies;
   // The types require a part. A change from JavaScript that names none is applied at a position the barrier cannot name: dropping it would let
@@ -172,10 +291,11 @@ export function applyingPositions(spaceId: string, changes: ReadonlyArray<{ pos:
   let partless = -1;
   for (const c of changes) if (typeof c.part !== 'string') partless = Math.max(partless, c.pos);
   if (partless >= 0) stampedSoFarIsUnknown(spaceId, partless);
-  const mine = changes.filter(c => typeof c.part === 'string' && c.pos > l.forgotten);
+  const named = changes.filter(c => typeof c.part === 'string');
+  const mine = [...named, ...noRowChanges(l, named, covers)].filter(c => c.pos > Math.max(l.forgotten, l.top));
   for (const { pos, part, id: record } of mine) {
     const a = l.applied.get(appliedKey(part, pos));
-    if (a === undefined) l.applied.set(appliedKey(part, pos), { part, pos, counter: null, buildId: null, id: record, by: null, running: id, lost: false });
+    if (a === undefined) putApplied(l, { part, pos, counter: null, buildId: null, id: record, by: null, running: id, lost: false, passedAt: null });
     else if (a.running !== null) a.lost = true;
     else {
       a.running = id;
@@ -193,21 +313,55 @@ export function applyingPositions(spaceId: string, changes: ReadonlyArray<{ pos:
         if (committed !== null && (a.counter === null || a.buildId !== committed.buildId)) {
           a.counter = committed.counter; a.buildId = committed.buildId; a.by = id;
         }
-        if (a.counter === null && !a.lost) l.applied.delete(appliedKey(part, pos));
+        if (a.counter === null && !a.lost) dropApplied(l, a);
       }
       const counter = committed?.counter ?? null;
       if (counter === null) return;
-      // At or below `appliedPos` every row is applied (`follow.ts` R1): the ledger forgets those positions and answers unknown for them.
-      if (appliedPos > l.forgotten) {
-        l.forgotten = appliedPos;
-        for (const [key, a] of l.applied) if (a.pos <= appliedPos) l.applied.delete(key);
+      // At or below `appliedPos` every row is applied (`follow.ts` R1): the ledger forgets those entries, and a position at or below it is held.
+      if (appliedPos > l.top) {
+        l.top = appliedPos;
+        // Not forgotten yet: a command that read its state before this one judges those positions by the index it read (`sweepPassed`).
+        const passedAt = ++step;
+        for (const a of l.applied.values()) if (a.pos <= appliedPos && a.passedAt === null) { a.passedAt = passedAt; l.passed.push(a); }
+        for (const g of l.gone.values()) if (g.at <= appliedPos && g.passedAt === null) g.passedAt = passedAt;
+        markSettled(l);
+        dropReleased(l);
       }
       if (l.applied.size > APPLIED_KEPT_MAX) {
         for (const a of l.applied.values()) if (a.pos > l.forgotten) l.forgotten = a.pos;
         l.applied.clear();
+        l.atPos.clear();
+        l.passed.length = 0;
       }
     },
   };
+}
+
+/**
+ * The positions of the writes this ledger keeps, inside `covers`, that no change of `named` is at (a change of that record at that position):
+ * the batch read every row of that range and found none there. Where the batch applied the record at another position they come back as
+ * changes of part `moved` (applied with the batch); the others are marked `gone` (nothing of them is in the index until `appliedPos` passes what
+ * was stamped). The one place that decides a missing row.
+ */
+function noRowChanges(l: SpaceLedger, named: ReadonlyArray<{ pos: number; id: string }>, covers: BatchRange | undefined): Array<{ pos: number; id: string; part: string }> {
+  if (covers === undefined || covers.upTo <= covers.after) return [];
+  const at = new Set(named.map(c => `${c.pos}\u0000${c.id}`));
+  const positions = new Set(named.map(c => c.pos));
+  const records = new Set(named.map(c => c.id));
+  const moved: Array<{ pos: number; id: string; part: string }> = [];
+  for (const w of l.writes) {
+    for (const [first, count, , ids] of w.ranges) {
+      for (let i = 0; i < count; i++) {
+        const pos = first + i;
+        if (pos <= covers.after || pos > covers.upTo) continue;
+        const record = ids?.[i];
+        if (record === undefined ? positions.has(pos) : at.has(`${pos}\u0000${record}`)) continue;
+        if (record !== undefined && records.has(record)) moved.push({ pos, id: record, part: 'moved' });
+        else l.gone.set(pos, { at: Math.max(l.gone.get(pos)?.at ?? 0, l.highest), passedAt: null });
+      }
+    }
+  }
+  return moved;
 }
 
 /**
@@ -244,8 +398,6 @@ export function forgetInFlightLedger(spaceId: string): void {
   spaces.delete(spaceId);
 }
 
-const inBlocks = (w: Write, p: number): boolean => w.ranges.some(([first, count]) => p >= first && p < first + count);
-
 /**
  * Whether `row` is a row of write `w`: its position is in a block of `w` AND it states the version AND the record id `w` stamped for that
  * position. A row of another process can fall on a position of this process's block, and carry the version an arrival states (the issuer's,
@@ -256,11 +408,70 @@ const ownedBy = (w: Write, row: RowAbove): boolean =>
   w.ranges.some(([first, count, atSeq, ids]) => row.pos >= first && row.pos < first + count
     && atSeq !== undefined && atSeq[row.pos - first] === row.at && ids !== undefined && ids[row.pos - first] === row.id);
 
+/** What the command read: W, the build, and where `appliedPos` stood, all from one command. */
+interface Read { appliedPos: number; writes: number; buildId: string }
+
+/** How a position of a write stands in the index at W: `by` is the apply that runs it. */
+type Hold = { kind: 'held' } | { kind: 'not' } | { kind: 'unknown' } | { kind: 'running'; by: number };
+const HELD: Hold = { kind: 'held' };
+const NOT: Hold = { kind: 'not' };
+const UNKNOWN: Hold = { kind: 'unknown' };
+
+/**
+ * How position `pos` (of the record `id` when the writer said it) stands in the index the command read. The one place that says it, so no
+ * caller can judge a position by the rows read or the entries still standing alone.
+ */
+function holdOf(l: SpaceLedger, pos: number, id: string | undefined, read: Read): Hold {
+  // A batch read every row up to its end and found none here: nothing of this position is in the index, whatever `appliedPos` says, until
+  // `appliedPos` passes what had been stamped (the record's row then stands applied or moved again).
+  // An earlier apply may have put the record in at this very position (a row read then, moved since): an entry that holds it outranks the miss.
+  const gone = l.gone.get(pos);
+  const missing = gone !== undefined && read.appliedPos < gone.at;
+  let running: Hold | null = null;
+  let unknown = false;
+  for (const a of l.atPos.get(pos) ?? []) {
+    if (id !== undefined && a.id !== id) continue;
+    if (a.lost) { unknown = true; continue; }
+    if (a.counter !== null) {
+      if (a.buildId !== read.buildId) { unknown = true; continue; }
+      if (a.counter <= read.writes) return HELD;
+    }
+    if (a.running !== null) running = { kind: 'running', by: a.running };
+  }
+  if (pos > read.appliedPos && pos <= l.forgotten) return UNKNOWN;
+  if (!missing && pos <= read.appliedPos) return HELD;
+  if (unknown) return UNKNOWN;
+  return running ?? NOT;
+}
+
+/**
+ * Whether write `w` may be in the answer the command read: an acknowledged write (released at or before the command started) needs every
+ * position held; any other has all its positions held or none, or all running under one apply. A position that is unknown refuses.
+ */
+function writeMayPass(l: SpaceLedger, w: Write, since: number, read: Read): boolean {
+  if (w.released !== null && w.landed === null) return true;
+  const acknowledged = w.released !== null && w.released <= since;
+  let held = 0;
+  let not = 0;
+  const running = new Set<number>();
+  for (const [first, count, , ids] of w.ranges) {
+    for (let i = 0; i < count; i++) {
+      const hold = holdOf(l, first + i, ids?.[i], read);
+      if (hold.kind === 'unknown') return false;
+      if (acknowledged && hold.kind !== 'held') return false;
+      if (hold.kind === 'held') held++; else if (hold.kind === 'not') not++; else running.add(hold.by);
+    }
+  }
+  if (running.size === 0) return held === 0 || not === 0;
+  return held === 0 && not === 0 && running.size === 1;
+}
+
 /**
  * Whether every row of `rows` passes, judged with the ledger now, for a command started at ledger step `since`. Every position the command
  * saw above `appliedPos` must have a row named IN THE PART it saw it in: a row that moved or went before it was named (its record was
  * updated or deleted) is a row nobody judged, and the verdict is not passed, though another part's row stands at the same position
- * (positions of two processes' clocks may collide). The one place that decides it, so no caller can drop it.
+ * (positions of two processes' clocks may collide). Then every write the ledger keeps is judged by every position of it
+ * ({@link writeMayPass}), read or not. The one place that decides it, so no caller can drop it.
  */
 function passes(spaceId: string, since: number, rows: RowsAbove): boolean {
   if (rows.positions.length === 0) return true;
@@ -270,76 +481,16 @@ function passes(spaceId: string, since: number, rows: RowsAbove): boolean {
   if (!followed) return false;
   const l = spaces.get(spaceId);
   if (l === undefined) return false;
-  // The row is in the index at W: this process applied that record at that position, at a counter at most W, of the build the state names now.
-  const inIndexAtW = (r: RowAbove): boolean => {
-    const a = l.applied.get(appliedKey(r.part, r.pos));
-    return a !== undefined && !a.lost && a.counter !== null && a.counter <= rows.writes && a.buildId === rows.buildId && a.id === r.id;
-  };
+  const read: Read = { appliedPos: rows.appliedPos, writes: rows.writes, buildId: rows.buildId };
+  if (read.appliedPos < l.blocked) return false;
   // The writes not acknowledged when the command started: held now, or released after it started.
   const unacknowledged = [...l.writes].filter(w => w.released === null || w.released > since);
-  const seen = new Map<Write, RowAbove[]>();
   for (const r of rows.rows) {
-    const w = unacknowledged.find(x => ownedBy(x, r));
-    if (w !== undefined) { const rs = seen.get(w); if (rs) rs.push(r); else seen.set(w, [r]); continue; }
-    if (!inIndexAtW(r)) return false;
+    if (unacknowledged.some(w => ownedBy(w, r))) continue;
+    // Any other row passes only when this process applied that record at that position, at a counter at most W, of the build the state names now.
+    const a = l.applied.get(appliedKey(r.part, r.pos));
+    if (!(a !== undefined && !a.lost && a.counter !== null && a.counter <= read.writes && a.buildId === read.buildId && a.id === r.id)) return false;
   }
-  // A write is judged when the command read a row of it, and ALSO when the follower put a row of it into the index (an entry of this ledger
-  // in its blocks) though the command read none: the row the follower applied may have moved (a later write updated the record) or be
-  // the only one standing, and the write is then in the index in part with no row of it above `appliedPos` to say so (seventh review, finding 3).
-  const entries = new Map<Write, Applied[]>();
-  for (const a of l.applied.values()) {
-    for (const w of unacknowledged) {
-      if (!inBlocks(w, a.pos)) continue;
-      const es = entries.get(w);
-      if (es) es.push(a); else entries.set(w, [a]);
-    }
-  }
-  for (const w of new Set([...seen.keys(), ...entries.keys()])) if (!wholeOrNone(l, w, seen.get(w) ?? [], entries.get(w) ?? [], since, rows, inIndexAtW)) return false;
-  return true;
-}
-
-/**
- * Whether the index at W holds all of write `w` or none of it, given the rows of it the command read (`seen`, possibly none) and the
- * entries of this ledger that stand in its blocks (`entries`).
- */
-function wholeOrNone(l: SpaceLedger, w: Write, seen: readonly RowAbove[], entries: readonly Applied[], since: number, rows: RowsAbove, inIndexAtW: (r: RowAbove) => boolean): boolean {
-  const W = rows.writes;
-  const landed = w.landed !== null && w.landed <= since;
-  const first = Math.min(...w.ranges.map(([f]) => f));
-  // Part of it may be at or below `appliedPos`, or forgotten: only all of it, each row read applied at W, is known whole. A write none of whose
-  // rows was read has nothing here to judge.
-  if (first <= rows.appliedPos || first <= l.forgotten) return seen.length === 0 || (landed && seen.every(inIndexAtW));
-  // The applies that may have put a row of it into the index at W: committed at most W (of the build the state names), or running. An
-  // apply of one of its positions that never ended (`lost`) may hold a part of it that nothing here can count: never passed.
-  const touching: Array<{ part: string; p: number; by: number; known: boolean }> = [];
-  for (const a of entries) {
-    if (a.lost) return false;
-    if (a.counter !== null && (a.buildId !== rows.buildId || a.counter <= W)) touching.push({ part: a.part, p: a.pos, by: a.by!, known: true });
-    if (a.running !== null) touching.push({ part: a.part, p: a.pos, by: a.running, known: false });
-  }
-  if (touching.length === 0) return true;
-  if (!landed || !seen.every(r => touching.some(t => t.part === r.part && t.p === r.pos))) return false;
-  // Some of it is in the index: all of it must be, or the answer holds a part. Every position of its blocks needs an entry of its record that
-  // is in the index at W (committed at most W, of this build) or running. A position no apply named (its row was taken away by a later write,
-  // or a retry burnt it) has none: the write takes the strict path, which is slower and never wrong.
-  if (!everyPositionIsHeld(w, entries, W, rows.buildId)) return false;
-  if (touching.every(t => t.known)) return seen.every(inIndexAtW);
-  return new Set(touching.map(t => t.by)).size === 1;
-}
-
-/**
- * Whether every position of `w`'s blocks has an entry in `entries` (the entries standing in its blocks) that holds the record the write
- * stamped there, committed at a counter at most `W` of build `buildId`, or running. The record is compared only where the writer said it.
- */
-function everyPositionIsHeld(w: Write, entries: readonly Applied[], W: number, buildId: string): boolean {
-  const at = new Map<number, Applied[]>();
-  for (const a of entries) { const es = at.get(a.pos); if (es) es.push(a); else at.set(a.pos, [a]); }
-  const held = (a: Applied): boolean => a.running !== null || (a.counter !== null && a.buildId === buildId && a.counter <= W);
-  for (const [first, count, , ids] of w.ranges) {
-    for (let i = 0; i < count; i++) {
-      const id = ids?.[i];
-      if (!(at.get(first + i) ?? []).some(a => (id === undefined || a.id === id) && held(a))) return false;
-    }
-  }
+  for (const w of l.writes) if (!writeMayPass(l, w, since, read)) return false;
   return true;
 }

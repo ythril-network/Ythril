@@ -48,7 +48,7 @@ import { termIds, MAX_TERM_ID, type TermRow } from './terms.js';
 import { RAISE_WRITES } from './write-counter.js';
 import { tripleIndexReplaced } from './index-replaced.js';
 import { tripleIndexApplied, tripleIndexApplyHeard, type AppliedQuad, type TripleIndexApplied } from './applied.js';
-import { applyingPositions } from './in-flight.js';
+import { applyingPositions, type BatchRange } from './in-flight.js';
 
 /** The space collections the index is: a backup leaves them out, since they are derived from the records and a restore drops them. */
 export const TRIPLE_INDEX_PARTS: readonly SpacePart[] = Object.freeze(['rdfTerms', 'rdfQuads', 'rdfRecords', 'rdfState', 'rdfDirty'] satisfies SpacePart[]);
@@ -323,6 +323,8 @@ export interface TripleIndexBatch {
   /** The follower's lease owner. */
   owner: string;
   changes: readonly PositionedChange[];
+  /** The positions the batch read every row of (above `after`, at most where `appliedPos` moves to): the ledger learns which positions it found no row at (`in-flight.ts`). A journal batch reads by name, not by position, and gives none. */
+  covers?: BatchRange;
   /** Where `appliedPos` moves to (never backwards), and the status after the batch (left as it is when omitted: a journal batch). */
   appliedPos: number;
   status?: Exclude<TripleIndexStatus, 'stale'>;
@@ -338,7 +340,7 @@ export interface TripleIndexBatch {
 export async function applyTripleIndexBatch(spaceId: string, batch: TripleIndexBatch): Promise<BatchOutcome> {
   // Q-961 S13h1: the positions are marked before the transaction starts and given the counter it committed after (`in-flight.ts`), so a
   // commit the query barrier saw is never taken for "not applied". A throw leaves them marked running: unknown, never "not applied".
-  const mark = applyingPositions(spaceId, batch.changes);
+  const mark = applyingPositions(spaceId, batch.changes, batch.covers);
   try {
     const { outcome, applied, writes, buildId } = await applyInTransaction(spaceId, batch);
     if (outcome !== 'applied') mark.ended(null, batch.appliedPos);

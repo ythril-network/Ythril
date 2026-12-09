@@ -34,6 +34,15 @@
  *    barrier read no row of it. Fails when `passes` judges only the writes that own a row read.
  *  - **(6)** The same write with both positions applied at a counter at most W: the rows read are W3's alone and the verdict passes (the
  *    write is all in the index at W), and with a row of W2 read too. The control of (5): a write applied whole is never refused.
+ *  - **(7)** (S13h fix 8, review 8, T2) W2's second position was applied at a counter above W: the index at W holds a part of it, no pass.
+ *    Fails when an entry counts as held whatever its counter or build.
+ *  - **(8)** (review 8, T3) One apply running over both positions of W2 passes (it commits all or none); two applies running one position each
+ *    do not. Fails when a running entry is not taken for a possible hold, or when two applies are taken for one.
+ *  - **(9)** (review 8, T3) An entry of another record at one position of W2, the other position applied: no pass. Fails when an entry
+ *    holds a position whatever record it applied there.
+ *  - **(10)** (S13h fix 8, checker class 3) A write that is acknowledged and that no apply has reached is kept after its release (the next
+ *    answer must not pass over it while the index lacks it), the rows of a held write alone are not passed over it, and once the follower's
+ *    `appliedPos` is past both, the ledger holds nothing. (1), (3) and (4) release writes the follower has passed, as the door does.
  *
  * Needs a MongoDB (`npm run test:up`).
  *
@@ -99,8 +108,14 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
     return { release: () => held.open(), ended };
   }
 
-  /** One write of `spaceId`, released when this answers: positions stamped and held, no row written. */
-  const writeOnce = (spaceId, id) => stream.withLandingStamp(spaceId, [stream.localRow(1, id)], async () => undefined, 'q961.s13h.fix3');
+  /**
+   * One write of `spaceId`, released when this answers: positions stamped and held, no row written. Its follower applies the position and moves
+   * `appliedPos` past it before the write answers, as the door does (S13h fix 8: a released write that no apply has reached is kept, since an
+   * answer may not pass over an acknowledged write the index lacks; one the follower passed is dropped when no command can count it).
+   */
+  const writeOnce = (spaceId, id) => stream.withLandingStamp(spaceId, [stream.localRow(1, id)], async (patches) => {
+    ledger.applyingPositions(spaceId, [{ pos: patches[0].pos, id, part: 'entities' }]).ended({ counter: 5, buildId: 'build-a' }, patches[0].pos);
+  }, 'q961.s13h.fix3');
 
   it('(1) a write of one space released while a command of another space is open is gone from its ledger once that command ends', async () => {
     const command = openCommand('barrier-space');
@@ -173,6 +188,8 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
       await w3;
       settleGate = null;
       settled = () => undefined;
+      // Each case judges its own writes: a write released here and not passed by an apply is kept (see `writeOnce`), and would be judged by the next case.
+      ledger.forgetInFlightLedger('keeper');
     }
   }
   const applied = (pos, id, part) => ledger.applyingPositions('keeper', [{ pos, id, part }]).ended({ counter: 5, buildId: 'build-a' }, 0);
@@ -192,6 +209,55 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
       rows: [{ part: 'facts', pos: first + 1, id: 'six-b-y', at: 1 }, { part: 'entities', pos: third, id: 'six-b-x3', at: 1 }],
     }));
     assert.equal(one.passed, true, 'W2 is whole in the index at W: its row read and the row of W3 pass');
+  });
+
+  it('(7) a write whose second position was applied at a counter above W does not pass: the index at W holds a part of it (review 8, T2)', async () => {
+    const lateSecond = (first) => {
+      ledger.applyingPositions('keeper', [{ pos: first, id: 'seven-x', part: 'entities' }]).ended({ counter: 5, buildId: 'build-a' }, 0);
+      ledger.applyingPositions('keeper', [{ pos: first + 1, id: 'seven-y', part: 'facts' }]).ended({ counter: 9, buildId: 'build-a' }, 0);
+    };
+    const { passed } = await judged('seven', lateSecond, rowOfW3('seven'));
+    assert.equal(passed, false, 'W2\'s first position is in the index at W = 5, its second only from counter 9: the answer would hold a part of it');
+  });
+
+  it('(8) a write whose two positions one running apply holds passes (it is whole or not at all), and not with a second apply running one of them (review 8, T3)', async () => {
+    const one = await judged('eight-a', (first) => {
+      ledger.applyingPositions('keeper', [{ pos: first, id: 'eight-a-x', part: 'entities' }, { pos: first + 1, id: 'eight-a-y', part: 'facts' }]);
+    }, rowOfW3('eight-a'));
+    assert.equal(one.passed, true, 'one apply that never ended holds both positions: all of it commits or none of it does');
+    const two = await judged('eight-b', (first) => {
+      ledger.applyingPositions('keeper', [{ pos: first, id: 'eight-b-x', part: 'entities' }]);
+      ledger.applyingPositions('keeper', [{ pos: first + 1, id: 'eight-b-y', part: 'facts' }]);
+    }, rowOfW3('eight-b'));
+    assert.equal(two.passed, false, 'two applies are running, each one position: one may commit and not the other');
+  });
+
+  it('(9) an entry of another record at a position of the write is no hold of it (review 8, T3)', async () => {
+    const { passed } = await judged('nine', (first) => {
+      ledger.applyingPositions('keeper', [{ pos: first, id: 'nine-other', part: 'entities' }]).ended({ counter: 5, buildId: 'build-a' }, 0);
+      ledger.applyingPositions('keeper', [{ pos: first + 1, id: 'nine-y', part: 'facts' }]).ended({ counter: 5, buildId: 'build-a' }, 0);
+    }, rowOfW3('nine'));
+    assert.equal(passed, false, 'W2\'s second position is in the index, its first holds another record: the write is in part');
+  });
+
+  it('(10) a released write no apply has reached is kept, and an answer that reads only the rows of a held write is not passed over it; once the follower passes it, it is dropped (checker class 3)', async () => {
+    ledger.forgetInFlightLedger('keeper');
+    let first = 0;
+    await stream.withLandingStamp('keeper', [stream.localRow(1, 'ten-x')], async (patches) => { first = patches[0].pos; }, 'q961.s13h.fix8');
+    assert.equal(ledger.heldWrites('keeper'), 1, 'the write is acknowledged and no apply has put its row into the index: the ledger must keep it to judge the next answer');
+    const held = gate();
+    const stamped = gate();
+    const heldWrite = stream.withLandingStamp('keeper', [stream.localRow(1, 'ten-y')], async (patches) => { held.pos = patches[0].pos; stamped.open(); await held.shut; }, 'q961.s13h.fix8');
+    await stamped.shut;
+    const { passed } = await ledger.judgedAbove('keeper', async () => null, () => ({
+      appliedPos: 0, writes: 5, buildId: 'build-a', positions: [{ part: 'entities', pos: held.pos }], rows: [{ part: 'entities', pos: held.pos, id: 'ten-y', at: 1 }],
+    }));
+    assert.equal(passed, false, 'the index lacks the acknowledged write ten-x: the row of the held write alone must not pass');
+    held.open();
+    await heldWrite;
+    ledger.applyingPositions('keeper', [{ pos: first, id: 'ten-x', part: 'entities' }, { pos: held.pos, id: 'ten-y', part: 'entities' }]).ended({ counter: 5, buildId: 'build-a' }, held.pos);
+    assert.equal(ledger.heldWrites('keeper'), 0, 'the follower passed both writes: nothing of them is left to judge');
+    ledger.forgetInFlightLedger('keeper');
   });
 
   it('(2) a deleted space leaves no entry in the ledger, though a command of another space is still open', async () => {
