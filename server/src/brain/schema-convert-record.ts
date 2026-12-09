@@ -57,6 +57,7 @@ import { EdgeIdentityTaken } from './edge-rekey.js';
 import { WriteConflict } from './write-plan/types.js';
 import { RecordVersionAtCeiling } from './write-precondition.js';
 import { ForkRowReadOnly, RecordWriteRaceLost } from '../util/errors.js';
+import { log, peerText } from '../util/log.js';
 import { TYPE_FIELD } from './ttl.js';
 import type { UnconvertedReason } from './schema-convert-items.js';
 import { yieldToEventLoop } from '../util/yield-to-event-loop.js';
@@ -437,11 +438,21 @@ export async function convertRecordsPage(
     if (!landed) continue;
     const rewritten = { outcome: 'rewritten' as const, edgesRestamped: 0 };
     out[i] = rewritten;
+    let restampFailure: { readonly err: unknown } | null = null;
     try {
       if (kind === 'entity' && change.type !== undefined) rewritten.edgesRestamped = await restampEdgesAt(spaceId, record._id, pair);
-    } finally {
-      await opts.onLanded?.([rewritten], [record]);
+    } catch (err) {
+      restampFailure = { err };
     }
+    // Called after the restamp, never in a `finally` of it: a count that threw there replaced the restamp's error, the cause (G2). The record is counted
+    // whether the restamp succeeded or threw (F14); when both failed, the restamp's error is the page's and the count's is said here.
+    try {
+      await opts.onLanded?.([rewritten], [record]);
+    } catch (countErr) {
+      if (restampFailure === null) throw countErr;
+      log.warn(`Schema conversion: counting the record '${peerText(record._id)}' of '${peerText(spaceId)}' failed after the restamp of its edges failed; the restamp's error ends the page: ${peerText(countErr)}`);
+    }
+    if (restampFailure !== null) throw restampFailure.err;
   }
 
   const stamped = await stampQuietly(spaceId, kind, pair, toStamp.map(s => s.record), toStamp.map(s => s.check));
