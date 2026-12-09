@@ -34,18 +34,22 @@ describe('testChildEnv: what a child inherits', () => {
     YTHRIL_TEST_RUNS_TOKEN: 'secret',
     YTHRIL_TEST_RUNS_FUTURE_THING: 'x',
     YTHRIL_TEST_RESULTS_DIR: '/somewhere/else/test-results',
+    // The parent's own results file: a child (or a fake spawn) that inherited it wrote into it, and the count in its closing line no longer
+    // matched (bundle-440's Full run 48222588617: 25 `run n` lines in standalone-pure-1of3-2.jsonl).
+    YTHRIL_TIMING_DESTINATION: '/somewhere/else/test-results/standalone-pure-1of3-2.jsonl',
     ythril_test_runs_lower: 'y',
     YTHRIL_URL: 'https://not-the-recorder.example',
     HOME: '/home/x',
   };
 
-  it('drops the runner wire, the results folder and every recorder variable, whatever its case', () => {
+  it('drops the runner wire, the results folder, the parent\'s results file and every recorder variable, whatever its case', () => {
     const env = testChildEnv({}, base);
     assert.deepEqual(Object.keys(env).sort(), ['HOME', 'PATH', 'YTHRIL_URL']);
   });
 
   it('what the caller adds is kept untouched, even from the dropped families', () => {
-    const env = testChildEnv({ YTHRIL_TEST_RUNS_URL: 'http://127.0.0.1:1', NODE_TEST_CONTEXT: 'on-purpose', X: '1' }, base);
+    const env = testChildEnv({ YTHRIL_TEST_RUNS_URL: 'http://127.0.0.1:1', NODE_TEST_CONTEXT: 'on-purpose', YTHRIL_TIMING_DESTINATION: '/own.jsonl', X: '1' }, base);
+    assert.equal(env.YTHRIL_TIMING_DESTINATION, '/own.jsonl', 'a runner hands each child its own results file through extra');
     assert.equal(env.YTHRIL_TEST_RUNS_URL, 'http://127.0.0.1:1');
     assert.equal(env.NODE_TEST_CONTEXT, 'on-purpose');
     assert.equal(env.X, '1');
