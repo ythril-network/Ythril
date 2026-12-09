@@ -41,6 +41,7 @@ import { reportSlowSpaceActs, retryOwedSpaceActs } from '../spaces/space-act-run
 import { roundSpaceLocalId } from '../sync/space-map.js';
 import { eachNetwork } from '../util/housekeeping-walk.js';
 import { intervalJob } from '../util/interval-job.js';
+import { startInBackground } from '../util/background-work.js';
 import { log, peerText } from '../util/log.js';
 import { SKIP_WARNING_WINDOW_MS } from '../util/single-flight.js';
 import { warnOnce } from '../util/warn-once.js';
@@ -134,8 +135,10 @@ export function runRoundExpiryTick(now: number = Date.now()): void {
   }
   if (failures > 0) roundExpiryFailuresTotal.inc(failures);
   // The runner's retry clock: every owed act whose `retryAt` has passed at `now` is started (it joins a run already going). Never
-  // awaited and never rejected — a run answers, and a failure leaves its entry owed with the next `retryAt`.
-  void retryOwedSpaceActs(now);
+  // awaited and never rejected — a run answers, and a failure leaves its entry owed with the next `retryAt`. Started in this turn; each run
+  // is background work of its own space, and the retry as a whole is the instance's.
+  const retry = retryOwedSpaceActs(now);
+  startInBackground('space-act', null, () => retry);
   // The same clock reports an act that has run past the slow bound: reported once per window, never cut. Nothing else asks, so an act
   // stuck mid-body would otherwise run for hours with no line saying so.
   reportSlowSpaceActs(now);

@@ -51,7 +51,7 @@ import { redactUri } from '../config/mongo-uri.js';
 import { resolveMasterSecret, isEnvelope, encryptForWriting, decryptEnvelope } from '../config/secretbox.js';
 import { configuredSpaces } from '../spaces/space-lookup.js';
 import {
-  defineSpaceActBody, defineSpaceActSetHooks, registerSpaceActSet, runSpaceAct, instanceWideActStanding, spaceActSetTarget,
+  defineSpaceActBody, defineSpaceActSetHooks, registerSpaceActSet, startSpaceAct, instanceWideActStanding, spaceActSetTarget,
   noteSpaceActSetBackup, spaceActSetOf, closeEveryWriteUntilExit, SpaceActInputFailure, type SpaceActBodyContext, type SpaceActBodyOutcome,
 } from '../spaces/space-act-runner.js';
 import { setMaintenanceActive } from '../maintenance.js';
@@ -127,7 +127,7 @@ export function startMigrate(uri: string): MigrateStarted | null {
   const spaces = configuredSpaces().map(s => s.id);
   const { set, entryIds } = registerSpaceActSet({ kind: KIND, localIds: spaces, target: sealTarget(uri) });
   // Any member's run is the set's one run; the first is asked.
-  if (entryIds[0]) void runSpaceAct(entryIds[0], { via: 'door' });
+  if (entryIds[0]) startSpaceAct(entryIds[0], { via: 'door' });
   log.info(`migrate ${peerText(set.id)} to ${peerText(redactUri(uri))} registered on ${spaces.length} space(s)`);
   return { migrateId: set.id, spaces };
 }

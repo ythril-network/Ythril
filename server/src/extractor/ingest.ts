@@ -29,6 +29,7 @@ import { ingestRuns, type IngestRun } from './ingest-runs.js';
 import { collectingSearchDegraded } from './conversation/shortlist.js';
 import type { DegradedReason } from '../brain/degraded-reasons.js';
 import { log, peerText } from '../util/log.js';
+import { startInBackground } from '../util/background-work.js';
 import { unknownBodyFields } from '../brain/query.js';
 import { extractionCountError } from '../util/request-bounds.js';
 
@@ -218,6 +219,8 @@ export async function runIngest(
 export function startIngest(spaceId: string, request: IngestRequest, ctx: IngestSpaceContext, deps: IngestDeps, grants: IngestGrants): IngestRun {
   const run = ingestRuns.create(spaceId);
   run.conversationId = request.conversationId;
-  void runIngest(run, spaceId, request, ctx, deps, grants);
+  // Started in this turn, so the run's first phase is set before the caller answers; never rejects (a failure is the run's `failed` phase).
+  const ingest = runIngest(run, spaceId, request, ctx, deps, grants);
+  startInBackground('ingest', spaceId, () => ingest);
   return run;
 }

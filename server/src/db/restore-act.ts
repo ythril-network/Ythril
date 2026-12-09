@@ -57,7 +57,7 @@ import { restartLeakedRowScans } from '../files/leaked-rows-repair.js';
 import { forgetConvertedKeys } from '../brain/converted-sweep.js';
 import { restartAbsentBytesSweeps } from '../files/absent-bytes-sweep.js';
 import {
-  defineSpaceActBody, defineSpaceActSetHooks, registerSpaceActSet, runSpaceAct, instanceWideActStanding, spaceActSetOf, spaceActKnob,
+  defineSpaceActBody, defineSpaceActSetHooks, registerSpaceActSet, startSpaceAct, instanceWideActStanding, spaceActSetOf, spaceActKnob,
   SpaceActInputFailure, type SpaceActBodyContext, type SpaceActBodyOutcome,
 } from '../spaces/space-act-runner.js';
 import type { SpaceActKind, SpaceActSet } from '../config/types.js';
@@ -201,7 +201,7 @@ export function startRestore(plan: Extract<RestorePlan, { ok: true }>): RestoreS
   const { set, entryIds } = registerSpaceActSet({
     kind: KIND, localIds: plan.spaces, backupId: plan.backupId, emptied: plan.emptied, leftOut: plan.leftOut,
   });
-  for (const id of entryIds) void runSpaceAct(id, { via: 'door' });
+  for (const id of entryIds) startSpaceAct(id, { via: 'door' });
   return { restoreId: set.id, backupId: plan.backupId, spaces: plan.spaces, emptied: plan.emptied, leftOut: plan.leftOut };
 }
 

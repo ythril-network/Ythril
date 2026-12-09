@@ -57,6 +57,7 @@ import type { SpaceActEntry } from '../config/types.js';
 import { importBodyMaxBytes } from '../config/body-limits.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
 import { isMissingPath } from '../util/path-present.js';
+import { startInBackground } from '../util/background-work.js';
 import { checkQuota, QuotaError } from '../quota/quota.js';
 import { emitWebhookEvent } from '../webhooks/dispatcher.js';
 import { planMetaFor, schemaFingerprintOf } from './schema-stamp.js';
@@ -657,7 +658,8 @@ const standingNames = (id: string): boolean => spaceActsOfKind(getConfig(), KIND
 
 defineSpaceActBody(KIND, rdfImportBody);
 defineSpaceActBootSweep(KIND, () => {
-  void sweepRdfImportOrphans(standingNames).catch(err => log.warn(`the RDF import sweep failed: ${peerText(err)}`));
+  const sweep = sweepRdfImportOrphans(standingNames).catch(err => log.warn(`the RDF import sweep failed: ${peerText(err)}`));
+  startInBackground('rdf-import-sweep', null, () => sweep);
 });
 
 /** Does an RDF import stand now, on any space. */
@@ -840,7 +842,8 @@ async function readAndRun(
     });
     await keepReport(report);
     kept = report;
-    void sweepReports(Date.now()).catch(err => log.warn(`the RDF import report sweep failed: ${peerText(err)}`));
+    const reportSweep = sweepReports(Date.now()).catch(err => log.warn(`the RDF import report sweep failed: ${peerText(err)}`));
+    startInBackground('rdf-import-sweep', null, () => reportSweep);
     await knobs.hooks?.beforeRegister?.();
     // Asked in the step that registers the act, nothing awaited between: from the registration on a caller's schema write is refused (the gate), so the
     // addressing the act reads under its hold is the one asked here. A space the import can no longer be made in is the act's first answer, not this.

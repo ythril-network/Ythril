@@ -64,6 +64,7 @@ import { SAY_ONCE_WINDOW_MS, warnOnce } from '../util/warn-once.js';
 import { backoffDelayMs } from '../util/backoff.js';
 import { withinTimeBound, withinFsBound, isTimeBoundEnded } from '../util/time-bound.js';
 import { eachSpace } from '../util/housekeeping-walk.js';
+import { startInBackground, trackInBackground } from '../util/background-work.js';
 import { log, peerText } from '../util/log.js';
 import { logInternalAudit, logAuditEntryInBackground, internalAuditInput } from '../audit/audit.js';
 import { withinSpaceActScope } from './space-act-scope.js';
@@ -585,16 +586,27 @@ export function runSpaceAct(entryId: string, opts: { waiter?: boolean; via?: str
   if (!entry) return Promise.resolve(result(undefined, entryId, { ok: true }));
   if (closed) return Promise.resolve(interrupted(entry, entryId));
   const via = opts.via ?? 'door';
-  const job = new Promise<SpaceRoundSettled>(resolve => {
+  // Every run, whoever started it (a door, the resume after a start, the tick), is background work of its space: a shutdown and a test
+  // wait for it there. `jobs` stays the runner's own answer to "is this entry's run going", which a second start joins.
+  const job = trackInBackground('space-act', entry.localId, new Promise<SpaceRoundSettled>(resolve => {
     const item: Queued = {
       start: () => runJob(entryId, via).then(resolve),
       abandon: () => resolve(interrupted(entry, entryId)),
     };
     if (spaceOrder.submit(entry.localId, item) === 'refused') resolve(interrupted(entry, entryId));
-  });
+  }));
   jobs.set(entryId, job);
   void job.finally(() => { if (jobs.get(entryId) === job) jobs.delete(entryId); });
   return job;
+}
+
+/**
+ * Start the act of entry `entryId` behind the caller, a door that answers before the act ends: queued in the caller's turn, never awaited
+ * here and never rejecting (the run answers what happened). The run is background work of its space, as every run is.
+ */
+export function startSpaceAct(entryId: string, opts: { via?: string } = {}): void {
+  const run = runSpaceAct(entryId, opts);
+  startInBackground('space-act', readEntry(entryId)?.localId ?? null, () => run);
 }
 
 /** A door that waited for an act has answered: a completion from now on is audited, because nobody is told of it. */
@@ -749,11 +761,17 @@ function complete(id: string, entry: SpaceActEntry, outcome: SpaceActBodyOutcome
   });
 }
 
-/** Run the body's after-completion step once the completion write removed the entry; a throw is said and changes nothing. */
+/**
+ * Start the body's after-completion step once the completion write removed the entry, in this turn, as background work of the act's space:
+ * nobody awaits it, a test and a shutdown wait for it there. A failure, thrown or rejected, is said once and changes nothing.
+ */
 function afterCompletion(entry: SpaceActEntry, outcome: SpaceActBodyOutcome): void {
   if (!outcome.afterCompletion) return;
-  try { outcome.afterCompletion(); }
-  catch (err) { log.error(`the ${entry.kind} of '${peerText(entry.localId)}' completed and its follow-up failed: ${peerText(err)}`); }
+  const said = (err: unknown): void => { log.error(`the ${entry.kind} of '${peerText(entry.localId)}' completed and its follow-up failed: ${peerText(err)}`); };
+  let step: void | Promise<void>;
+  try { step = outcome.afterCompletion(); }
+  catch (err) { said(err); return; }
+  startInBackground('space-act', entry.localId, () => Promise.resolve(step).catch(said));
 }
 
 /** The audit operation of an act with no round that completed after its door answered (or with no door at all). Declared beside the
