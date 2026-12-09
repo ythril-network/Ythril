@@ -8,7 +8,8 @@ import { describe, expect, it } from 'vitest';
 import { parseGraphCloud, type GraphCloud } from './cloud';
 import { NO_FILTER, type CloudFilter } from './filters';
 import { NO_PICK } from './selection';
-import { applyView } from './apply-view';
+import { applyView, viewOf } from './apply-view';
+import { cloudVisibility } from './filters';
 
 /** hub(person) joined to alpha(thing) by knows and to beta(thing) by cites; alpha to gamma(thing) by knows; delta(person) on its own. */
 const IDS = ['hub', 'alpha', 'beta', 'gamma', 'delta'];
@@ -51,5 +52,17 @@ describe('applyView', () => {
       else expect(alpha.dots[i], IDS[i]).toBe(0);
     }
     expect(ids(Array.from(visibility.dot.keys()).filter((i) => visibility.dot[i] === 0))).toEqual(['delta', 'hub']);
+  });
+});
+
+describe('viewOf: a search, a pick or a save under the current filter', () => {
+  it('keeps an open record its type hides and draws it, where a filter change would close it (F3, vet g3 S1)', () => {
+    const c = sample();
+    const hidden = cloudVisibility(c, f(['thing']));
+    const view = viewOf(c, hidden, '', at('alpha'), 1);
+    expect(view.picked).toBe(at('alpha'));
+    expect(view.hood?.root).toBe(at('alpha'));
+    expect(view.alpha.dots[at('alpha')], 'the open record is drawn though its type is hidden').toBeGreaterThan(0);
+    expect(applyView(c, f(['thing']), '', at('alpha'), 1).picked, 'the filter change itself still closes it').toBe(NO_PICK);
   });
 });
