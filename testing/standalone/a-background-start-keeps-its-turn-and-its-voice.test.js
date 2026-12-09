@@ -56,14 +56,12 @@ describe('a background start keeps its turn and its voice', () => {
 
   it('2. the deferred confirmation of a space goes through confirmIndexesBehind, which holds it under the space', () => {
     const file = 'spaces/index-confirmation.ts';
-    const sf = parseSource(file, read(file));
     const waiter = callsOf(file, 'afterSearchUp').find(({ n }) => n.arguments[1] && (ts.isArrowFunction(n.arguments[1]) || ts.isFunctionExpression(n.arguments[1])));
     assert.ok(waiter, `${file} has no afterSearchUp waiter with a body`);
     const inside = [];
     walkEveryNode(waiter.n.arguments[1], (m) => { if (ts.isCallExpression(m) && ts.isIdentifier(m.expression)) inside.push(m.expression.text); });
     assert.ok(inside.includes('confirmIndexesBehind'), `the deferred re-run does not call confirmIndexesBehind (calls: ${inside.join(', ')})`);
     assert.ok(!inside.includes('confirmSpaceIndexesInBackground'), 'the deferred re-run calls confirmSpaceIndexesInBackground directly: held with no space, a wait for the space returns at once');
-    assert.ok(sf);
   });
 
   it('3. the mark of a converted round has its own try, whose catch logs', () => {
