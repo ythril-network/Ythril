@@ -15,19 +15,29 @@
  *
  * ## What the model plays (each a step, see {@link generate})
  *
- *  - writes: `stamp` / `stampMore` (position blocks, the hook of the writer: `add(first, count, atSeq, ids)`), `commit` (the rows stand in the
- *    store, all at once), `land`, `release` (acknowledged), `abort` (never commits). A record is touched by one uncommitted write at a time;
+ *  - writes: `stamp` / `stampMore` (position blocks, the hook of the writer: `add(first, count, atSeq, ids)`; a writer that gives no version
+ *    or id, `noIds`, says `add(first, count)`), `commit` (the rows stand in the store: all at once, or one collection at a time with `part`,
+ *    as the server writes them; a write is committed when its last collection is), `land`, `release` (acknowledged), `abort` (never commits).
+ *    A record is touched by one uncommitted write at a time;
  *  - the follower: `run` (reads the cap), `readPart` (one collection's rows above the run's `after`, read at its own moment), `mark` (the
  *    batch is assembled and its positions are marked, `applyingPositions`, with the range the batch covers, so a position of it at which the
  *    batch found no row because a later write moved it is said), `end` (the transaction: committed at a counter, wrote nothing, or
- *    never ended with its commit unknown); `extra` re-applies a standing record at its own position (a re-read);
- *  - `unknown` (`stampedSoFarIsUnknown`), `bump` (the counter rises by a commit the ledger never heard of), `flood` (more than
+ *    never ended with its commit unknown); `extra` re-applies a standing record at its own position (a re-read). A run is of one process:
+ *    `p: 2` is a second server process on the same database, whose follower applies into the same index by turns (one run holds the lease
+ *    from its start to its end, `follow.ts`) and whose applies the ledger of process 1 is never told of (the sequences of `twoProc`);
+ *  - `unknown` (`stampedSoFarIsUnknown`), `bump` (the counter rises by a commit the ledger never heard of: another process's), `raise` (the
+ *    counter rises by this process's own commit that applies no rows, `setBuiltStatus`, which tells the ledger), `flood` (more than
  *    `APPLIED_KEPT_MAX` positions applied at once: the ledger forgets them all);
+ *  - a space whose follower never applies (the `mute` sequences: RDF off, no build yet, a stale index): no run of process 1 happens, and
+ *    once every write is released and no command is open, the ledger keeps none of the released ones (`REASONS.leak`);
  *  - a barrier read: `bStart` (the command reads W, the state's `appliedPos` and the positions standing above it) and `bEnd` (the rows are named, the
  *    ledger judges, the oracle checks a passed verdict).
  *
- * Not expressed: deletes and tombstones, a build swap or a stale index (`onTripleIndexReplaced`), another process's applies and rows, writers
- * that give no version or id, more than one barrier command open, more than 64 rows above `appliedPos`.
+ * Not expressed: deletes and tombstones, a build swap or a stale index (`onTripleIndexReplaced`), more than one barrier command open, more
+ * than 64 rows above `appliedPos`. Not expressed because the server cannot do it: an apply of an older version of a record (an apply runs
+ * under the lease, which `applyInTransaction` checks inside its transaction, `store.ts`, so applies never overlap and the index only rises),
+ * and a second process whose follower moves `appliedPos` past a position another process still holds (its cap is its own holds, so it
+ * loses the row for the strict path as well; the model gives process 2 the cap of every uncommitted write).
  */
 
 /** The records of the space: the part (a record collection) each stands in. `initial`: stored and in the index before the first step. */
@@ -38,8 +48,8 @@ export const RECORDS = [
   { id: 'f1', part: 'facts', initial: false },
   { id: 'l0', part: 'links', initial: false },
 ];
-/** The two things a passed verdict can get wrong; `play`'s `only` asks for one. */
-export const REASONS = { part: 'write in part', missing: 'acknowledged write missing' };
+/** The things a passed verdict can get wrong, and one a quiet space can; `play`'s `only` asks for one. */
+export const REASONS = { part: 'write in part', missing: 'acknowledged write missing', leak: 'write kept in a space whose follower never applies' };
 const PARTS = ['entities', 'facts', 'links'];
 const BASE = 1_000_000;
 const BATCHES_PER_RUN = 3;
@@ -61,6 +71,7 @@ export function rngOf(seed) {
  * The steps of one sequence of `seed`: 20 to 60 of them, every one data (a write is named by its number, a record by its index), so a sequence
  * with steps dropped still plays (a step whose subject is gone does nothing). The generator tracks only the stage of each write, the
  * records the uncommitted writes hold and whether an apply is marked or a barrier command is open, to pick steps that can happen.
+ * One seed in four is a `twoProc` sequence (a second process follows too), one in five of the rest a `mute` one (no follower applies).
  */
 export function generate(seed) {
   const rng = rngOf(seed);
@@ -69,6 +80,8 @@ export function generate(seed) {
   const sample = (xs, k) => { const left = [...xs]; const out = []; while (out.length < k) out.push(left.splice(int(0, left.length - 1), 1)[0]); return out; };
   const length = int(20, 60);
   const batch = int(2, 4);
+  const twoProc = seed % 4 === 3;
+  const mute = !twoProc && seed % 5 === 4;
   const steps = [];
   const stage = new Map();
   const heldRecords = new Set();
@@ -76,6 +89,7 @@ export function generate(seed) {
   let nextWrite = 1;
   let marked = false;
   let barrier = false;
+  const proc = () => (twoProc && rng() < 0.4 ? 2 : 1);
   while (steps.length < length) {
     const options = [];
     const free = RECORDS.map((_r, i) => i).filter(i => !heldRecords.has(i));
@@ -84,28 +98,33 @@ export function generate(seed) {
       const w = nextWrite++;
       const recs = sample(free, int(1, Math.min(3, free.length)));
       stage.set(w, 'stamped'); recordsOf.set(w, recs); for (const r of recs) heldRecords.add(r);
-      return { k: 'stamp', w, recs, gap: int(0, 2) };
+      return { k: 'stamp', w, recs, gap: int(0, 2), ...(rng() < 0.15 ? { noIds: true } : {}) };
     }]);
     if (free.length > 0 && writesAt('stamped').length > 0) options.push([3, () => {
       const w = pick(writesAt('stamped'));
       const recs = sample(free, int(1, Math.min(2, free.length)));
       for (const r of recs) heldRecords.add(r);
       recordsOf.get(w).push(...recs);
-      return { k: 'stampMore', w, recs, gap: int(0, 2) };
+      return { k: 'stampMore', w, recs, gap: int(0, 2), ...(rng() < 0.15 ? { noIds: true } : {}) };
     }]);
     const done = (w) => { for (const r of recordsOf.get(w)) heldRecords.delete(r); };
     if (writesAt('stamped').length > 0) {
-      options.push([11, () => { const w = pick(writesAt('stamped')); stage.set(w, 'committed'); done(w); return { k: 'commit', w }; }]);
+      options.push([8, () => { const w = pick(writesAt('stamped')); stage.set(w, 'committed'); done(w); return { k: 'commit', w }; }]);
+      // The server writes a write's collections one after the other: the rows of one collection stand before the rows of the next.
+      options.push([6, () => {
+        const w = pick(writesAt('stamped'));
+        return { k: 'commit', w, part: pick([...new Set(recordsOf.get(w).map(r => RECORDS[r].part))]) };
+      }]);
       options.push([1.5, () => { const w = pick(writesAt('stamped')); stage.set(w, 'aborted'); done(w); return { k: 'abort', w }; }]);
     }
     if (writesAt('committed').length > 0) options.push([9, () => { const w = pick(writesAt('committed')); stage.set(w, 'landed'); return { k: 'land', w }; }]);
     if (writesAt('landed', 'aborted').length > 0) options.push([8, () => { const w = pick(writesAt('landed', 'aborted')); stage.set(w, 'released'); return { k: 'release', w }; }]);
-    options.push([4, () => ({ k: 'run' })]);
-    options.push([9, () => ({ k: 'readPart', part: pick(PARTS) })]);
-    if (!marked) options.push([9, () => { marked = true; return { k: 'mark', ...(rng() < 0.25 ? { extra: int(0, RECORDS.length - 1) } : {}) }; }]);
+    options.push([4, () => ({ k: 'run', p: proc() })]);
+    options.push([9, () => ({ k: 'readPart', part: pick(PARTS), p: proc() })]);
+    if (!marked) options.push([9, () => { marked = true; return { k: 'mark', p: proc(), ...(rng() < 0.25 ? { extra: int(0, RECORDS.length - 1) } : {}) }; }]);
     if (marked) options.push([12, () => { marked = false; return { k: 'end', how: pick(['commit', 'commit', 'commit', 'commit', 'nothing', 'lostCommit', 'lostRollback']) }; }]);
     options.push([2.5, () => ({ k: 'unknown', up: rng() < 0.3 ? 'high' : 'none' })]);
-    options.push([1.5, () => ({ k: 'bump' })]);
+    options.push([1.5, () => (twoProc ? { k: 'bump' } : { k: 'raise' })]);
     if (!barrier) options.push([6, () => { barrier = true; return { k: 'bStart' }; }]);
     if (barrier) options.push([9, () => { barrier = false; return { k: 'bEnd' }; }]);
     const total = options.reduce((s, [wt]) => s + wt, 0);
@@ -113,21 +132,27 @@ export function generate(seed) {
     for (const [wt, make] of options) { at -= wt; if (at <= 0) { steps.push(make()); break; } }
   }
   // A flood is slow (more than APPLIED_KEPT_MAX entries): one sequence in 200 has one.
-  if (seed % 200 === 0) steps.splice(int(0, steps.length), 0, { k: 'flood' });
-  return { seed, batch, steps };
+  if (seed % 200 === 0 && !mute) steps.splice(int(0, steps.length), 0, { k: 'flood' });
+  return { seed, batch, ...(twoProc ? { twoProc: true } : {}), ...(mute ? { mute: true } : {}), steps };
 }
 
 /** One step as a line a person reads. */
 export function describeStep(s) {
   const recs = (xs) => xs.map(i => RECORDS[i].id).join(',');
+  const who = s.p === 2 ? ' [process 2]' : '';
+  const ids = s.noIds ? ', gives no ids' : '';
   switch (s.k) {
-    case 'stamp': return `stamp W${s.w} touches [${recs(s.recs)}] (gap ${s.gap})`;
-    case 'stampMore': return `stampMore W${s.w} touches [${recs(s.recs)}] (a second block, gap ${s.gap})`;
-    case 'commit': case 'land': case 'release': case 'abort': return `${s.k} W${s.w}`;
-    case 'readPart': return `readPart ${s.part}`;
-    case 'mark': return `mark the batch${s.extra === undefined ? '' : ` + re-read of ${RECORDS[s.extra].id}`}`;
+    case 'stamp': return `stamp W${s.w} touches [${recs(s.recs)}] (gap ${s.gap}${ids})`;
+    case 'stampMore': return `stampMore W${s.w} touches [${recs(s.recs)}] (a second block, gap ${s.gap}${ids})`;
+    case 'commit': return s.part === undefined ? `commit W${s.w}` : `commit W${s.w}: its ${s.part} rows only`;
+    case 'land': case 'release': case 'abort': return `${s.k} W${s.w}`;
+    case 'run': return `run${who}`;
+    case 'readPart': return `readPart ${s.part}${who}`;
+    case 'mark': return `mark the batch${who}${s.extra === undefined ? '' : ` + re-read of ${RECORDS[s.extra].id}`}`;
     case 'end': return `end the apply: ${s.how}`;
     case 'unknown': return `stampedSoFarIsUnknown(${s.up === 'high' ? 'highest stamped' : '0'})`;
+    case 'bump': return 'bump: another process raised the counter';
+    case 'raise': return 'raise: this process raised the counter, no rows';
     default: return s.k;
   }
 }
@@ -141,14 +166,15 @@ function deferred() {
 let spaces = 0;
 
 /**
- * Play `sequence` ({ seed, batch, steps }) against the ledger. `mods` is `{ ledger, stream }`: the built in-flight module and the records
- * position stream (whose `stamped` hook is the ledger's, once `followInFlightWrites()` was called). Answers `{ failure, barriers, passed,
- * trace }`: `failure` is `null` or `{ at, reason, detail }`; `trace` is one line per step with the model's state, when `trace` is asked for.
+ * Play `sequence` ({ seed, batch, steps, twoProc?, mute? }) against the ledger. `mods` is `{ ledger, stream }`: the built in-flight module and
+ * the records position stream (whose `stamped` hook is the ledger's, once `followInFlightWrites()` was called). Answers `{ failure, barriers,
+ * passed, trace }`: `failure` is `null` or `{ at, reason, detail }`; `trace` is one line per step with the model's state, when `trace` is asked for.
  */
 export async function play(mods, sequence, { trace = false, only = null } = {}) {
   const { ledger, stream, keptMax } = mods;
   const space = `fuzz-${++spaces}`;
   const hooks = stream.stamped;
+  const mute = sequence.mute === true;
   const out = { failure: null, barriers: 0, passed: 0, trace: [] };
   const store = RECORDS.map((r, i) => (r.initial ? { pos: BASE - 10 + i, at: 0, w: 0 } : null));
   const index = RECORDS.map(r => (r.initial ? 0 : -1));
@@ -160,13 +186,17 @@ export async function play(mods, sequence, { trace = false, only = null } = {}) 
 
   const inStore = (part, after, limit) => store.map((row, rec) => (row !== null && RECORDS[rec].part === part && row.pos > after ? { rec, pos: row.pos, at: row.at } : null))
     .filter(r => r !== null).sort((a, b) => a.pos - b.pos).slice(0, limit);
-  const heldRecords = () => new Set([...writes.values()].filter(w => !w.committed && !w.aborted).flatMap(w => w.blocks.flatMap(b => b.items.map(i => i.rec))));
-  const block = (w, recs, gap) => {
+  const uncommitted = () => [...writes.values()].filter(w => !w.committed && !w.aborted);
+  const heldRecords = () => new Set(uncommitted().flatMap(w => w.blocks.flatMap(b => b.items.map(i => i.rec))));
+  /** A run of `proc` takes the cap below every uncommitted write and starts above where `appliedPos` stands, as the follower does. */
+  const openRun = (proc) => ({ cap: Math.min(S.nextPos, ...uncommitted().flatMap(w => w.blocks.map(b => b.first))), after: S.appliedPos, batches: 1, read: new Map(), proc });
+  const block = (w, recs, gap, noIds) => {
     const first = S.nextPos;
-    const items = recs.map((rec, i) => ({ rec, pos: first + i, at: S.nextAt++ }));
+    const items = recs.map((rec, i) => ({ rec, pos: first + i, at: S.nextAt++, visible: false }));
     S.nextPos += recs.length + gap;
     w.blocks.push({ first, items });
-    w.hook.add(first, items.length, items.map(i => i.at), items.map(i => RECORDS[i.rec].id));
+    if (noIds) w.hook.add(first, items.length);
+    else w.hook.add(first, items.length, items.map(i => i.at), items.map(i => RECORDS[i.rec].id));
   };
   const commitCounter = (changes, target) => {
     S.counter++;
@@ -204,25 +234,32 @@ export async function play(mods, sequence, { trace = false, only = null } = {}) 
           if (writes.has(s.w) || s.recs.some(r => heldRecords().has(r))) break;
           const w = { id: s.w, hook: hooks.opened(space), blocks: [], committed: false, landed: false, released: false, aborted: false };
           writes.set(s.w, w);
-          block(w, s.recs, s.gap);
+          block(w, s.recs, s.gap, s.noIds === true);
           break;
         }
         case 'stampMore': {
           const w = writes.get(s.w);
           if (w === undefined || w.committed || w.aborted || s.recs.some(r => heldRecords().has(r))) break;
-          block(w, s.recs, s.gap);
+          block(w, s.recs, s.gap, s.noIds === true);
           break;
         }
         case 'commit': {
           const w = writes.get(s.w);
           if (w === undefined || w.committed || w.aborted) break;
-          w.committed = true;
-          for (const b of w.blocks) for (const it of b.items) store[it.rec] = { pos: it.pos, at: it.at, w: w.id };
+          // The rows of one collection stand (`part`), or every row not standing yet; the write is committed when its last row stands.
+          for (const b of w.blocks) {
+            for (const it of b.items) {
+              if (it.visible || (s.part !== undefined && RECORDS[it.rec].part !== s.part)) continue;
+              it.visible = true;
+              store[it.rec] = { pos: it.pos, at: it.at, w: w.id };
+            }
+          }
+          w.committed = w.blocks.every(b => b.items.every(it => it.visible));
           break;
         }
         case 'abort': {
           const w = writes.get(s.w);
-          if (w === undefined || w.committed || w.aborted) break;
+          if (w === undefined || w.committed || w.aborted || w.blocks.some(b => b.items.some(it => it.visible))) break;
           w.aborted = true;
           break;
         }
@@ -239,26 +276,19 @@ export async function play(mods, sequence, { trace = false, only = null } = {}) 
           break;
         }
         case 'run': {
-          if (run !== null || apply !== null) break;
-          const held = [...writes.values()].filter(w => !w.committed && !w.aborted).flatMap(w => w.blocks.map(b => b.first));
-          run = { cap: Math.min(S.nextPos, ...held), after: S.appliedPos, batches: 1, read: new Map() };
+          if (run !== null || apply !== null || mute) break;
+          run = openRun(s.p ?? 1);
           break;
         }
         case 'readPart': {
-          if (apply !== null) break;
-          if (run === null) {
-            const held = [...writes.values()].filter(w => !w.committed && !w.aborted).flatMap(w => w.blocks.map(b => b.first));
-            run = { cap: Math.min(S.nextPos, ...held), after: S.appliedPos, batches: 1, read: new Map() };
-          }
+          if (apply !== null || mute) break;
+          run ??= openRun(s.p ?? 1);
           if (!run.read.has(s.part)) run.read.set(s.part, inStore(s.part, run.after, sequence.batch));
           break;
         }
         case 'mark': {
-          if (apply !== null) break;
-          if (run === null) {
-            const held = [...writes.values()].filter(w => !w.committed && !w.aborted).flatMap(w => w.blocks.map(b => b.first));
-            run = { cap: Math.min(S.nextPos, ...held), after: S.appliedPos, batches: 1, read: new Map() };
-          }
+          if (apply !== null || mute) break;
+          run ??= openRun(s.p ?? 1);
           for (const p of PARTS) if (!run.read.has(p)) run.read.set(p, inStore(p, run.after, sequence.batch));
           const read = [...run.read.values()].flat().sort((a, b) => a.pos - b.pos).slice(0, sequence.batch);
           const full = read.length === sequence.batch;
@@ -270,8 +300,9 @@ export async function play(mods, sequence, { trace = false, only = null } = {}) 
           }
           const target = full ? Math.min(lastPos, run.cap - 1) : run.cap - 1;
           // The follower says the range its batch covers (`follow.ts` `followPositions`): a position of it that no change names (its row was taken
-          // by a later write) is a position the batch found no row at.
-          apply = { mark: ledger.applyingPositions(space, changes.map(({ pos, id, part }) => ({ pos, id, part })), { after: run.after, upTo: target }), changes, target, full, lastPos };
+          // by a later write) is a position the batch found no row at. A batch of process 2 is never told to the ledger of process 1.
+          const mark = run.proc === 1 ? ledger.applyingPositions(space, changes.map(({ pos, id, part }) => ({ pos, id, part })), { after: run.after, upTo: target }) : null;
+          apply = { mark, changes, target, full, lastPos };
           break;
         }
         case 'end': {
@@ -280,10 +311,10 @@ export async function play(mods, sequence, { trace = false, only = null } = {}) 
           apply = null;
           if (s.how === 'commit') {
             commitCounter(a.changes, a.target);
-            a.mark.ended({ counter: S.counter, buildId: BUILD }, a.target);
+            a.mark?.ended({ counter: S.counter, buildId: BUILD }, a.target);
             if (a.full && run !== null && run.batches < BATCHES_PER_RUN) { run.after = a.lastPos; run.batches++; run.read = new Map(); } else run = null;
           } else if (s.how === 'nothing') {
-            a.mark.ended(null, a.target);
+            a.mark?.ended(null, a.target);
             run = null;
           } else {
             if (s.how === 'lostCommit') commitCounter(a.changes, a.target);
@@ -296,7 +327,14 @@ export async function play(mods, sequence, { trace = false, only = null } = {}) 
           break;
         }
         case 'bump': S.counter++; break;
+        case 'raise': {
+          S.counter++;
+          // The ledger's own call for a commit of this process that raises the counter and applies no row (`setBuiltStatus`); a ledger built before it has none.
+          ledger.countedByThisProcess?.(space, { counter: S.counter, buildId: BUILD });
+          break;
+        }
         case 'flood': {
+          if (mute) break;
           const ghosts = [];
           for (let g = 0; g <= keptMax; g++) ghosts.push({ pos: S.nextPos + g, id: `ghost-${g}`, part: 'ghost' });
           S.nextPos += keptMax + 2;
@@ -341,6 +379,12 @@ export async function play(mods, sequence, { trace = false, only = null } = {}) 
     barrier.gate.open();
     const { passed } = await barrier.verdict;
     if (out.failure === null) { check(barrier.snap, passed); if (out.failure !== null) out.failure.at = steps.length; }
+  }
+  // A space whose follower never applies keeps no released write once no command is open: nothing will ever settle it.
+  if (mute && out.failure === null && (only === null || only === REASONS.leak)) {
+    const unreleased = [...writes.values()].filter(w => !w.released).length;
+    const kept = ledger.heldWrites(space);
+    if (kept > unreleased) out.failure = { at: steps.length, reason: REASONS.leak, detail: `${kept} writes are kept, ${unreleased} are not released: the follower of this space never applies, so no release is ever settled` };
   }
   ledger.forgetInFlightLedger(space);
   return out;

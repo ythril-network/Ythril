@@ -48,7 +48,7 @@ import { termIds, MAX_TERM_ID, type TermRow } from './terms.js';
 import { RAISE_WRITES } from './write-counter.js';
 import { tripleIndexReplaced } from './index-replaced.js';
 import { tripleIndexApplied, tripleIndexApplyHeard, type AppliedQuad, type TripleIndexApplied } from './applied.js';
-import { applyingPositions, type BatchRange } from './in-flight.js';
+import { applyingPositions, countedByThisProcess, type BatchRange } from './in-flight.js';
 
 /** The space collections the index is: a backup leaves them out, since they are derived from the records and a restore drops them. */
 export const TRIPLE_INDEX_PARTS: readonly SpacePart[] = Object.freeze(['rdfTerms', 'rdfQuads', 'rdfRecords', 'rdfState', 'rdfDirty'] satisfies SpacePart[]);
@@ -246,6 +246,8 @@ export async function setBuiltStatus(spaceId: string, buildId: string, status: T
       asUpdate<TripleIndexState>({ $set: { status }, ...RAISE_WRITES }), { session, returnDocument: 'after', projection: { writes: 1 } });
     return row?.writes;
   });
+  // This process raised the counter: the in-flight ledger must not read it as another process's apply (`in-flight.ts` `noteOwnCommit`).
+  if (typeof writes === 'number') countedByThisProcess(spaceId, { counter: writes, buildId });
   if (typeof writes === 'number') tripleIndexApplied({ spaceId, writes, quads: [], terms: [] });
 }
 /** The write journal (`journal.ts`): the apply clears the rows it was handed, in its own transaction. */

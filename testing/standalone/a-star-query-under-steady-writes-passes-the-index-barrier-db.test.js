@@ -387,6 +387,9 @@ describe('a star query under steady writes passes the index barrier, and a write
 
   it('(9) a bulk write is seen whole or not at all: none while it is held, none or all once its follower applied part of it', async () => {
     const N = 20;
+    // This process's follower has applied since the index was installed: a ledger that heard no apply of its own since then cannot tell another
+    // process's applies from its own (S13h fix 9, review 9 F3) and sends the read to the records. One ordinary write, applied before it answers.
+    await landHeld(sp.d, S, tagged('nine-0', 1), async () => undefined);
     // (9a) N records committed, the write held before it answers: none of it is applied, so each engine answers none.
     const held = gate();
     let landed;

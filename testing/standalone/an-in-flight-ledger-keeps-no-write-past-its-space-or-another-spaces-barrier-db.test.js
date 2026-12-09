@@ -42,7 +42,15 @@
  *    holds a position whatever record it applied there.
  *  - **(10)** (S13h fix 8, checker class 3) A write that is acknowledged and that no apply has reached is kept after its release (the next
  *    answer must not pass over it while the index lacks it), the rows of a held write alone are not passed over it, and once the follower's
- *    `appliedPos` is past both, the ledger holds nothing. (1), (3) and (4) release writes the follower has passed, as the door does.
+ *    `appliedPos` is past both, the ledger holds nothing. Its follower has applied an earlier position first: a space whose follower never
+ *    applied keeps nothing (12).
+ *  - **(11)** (review 9, F2) A write the follower applied (`appliedWriteOnce`) is kept while a command that started before its release is
+ *    open and dropped when it ends. (1), (3), (4) and (2) release writes no apply reached (`writeOnce`), as the server does whenever the
+ *    follower returns before applying (RDF off, no build yet, a stale index, a tied position, a nested floor, a follower that threw).
+ *  - **(12)** (review 9, F1) 10 000 writes released in a space whose follower never applies leave at most one in its ledger, and one barrier
+ *    command of another space costs little CPU. Fails when a released write is dropped only once it is settled: nothing ever settles it.
+ *  - **(13)** (review 9, F3) Another process applied W2's second position at counter 6, which this ledger never heard of: a command that read
+ *    W = 6, above every counter this process committed, is not passed; one that read W = 5 is. Fails when only this process's own entries decide.
  *
  * Needs a MongoDB (`npm run test:up`).
  *
@@ -109,11 +117,17 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
   }
 
   /**
-   * One write of `spaceId`, released when this answers: positions stamped and held, no row written. Its follower applies the position and moves
-   * `appliedPos` past it before the write answers, as the door does (S13h fix 8: a released write that no apply has reached is kept, since an
-   * answer may not pass over an acknowledged write the index lacks; one the follower passed is dropped when no command can count it).
+   * One write of `spaceId`, released when this answers: positions stamped and held, no row written, and no apply of its follower. The server
+   * acknowledges such a write whenever the follower returns before applying (RDF off, an index with no build yet or a stale one, a position
+   * tied with another, a nested floor, a follower that threw: `follow.ts` and `position-clock.ts`), so the cases that release writes no apply
+   * reached use this one (review 9, F2).
    */
-  const writeOnce = (spaceId, id) => stream.withLandingStamp(spaceId, [stream.localRow(1, id)], async (patches) => {
+  const writeOnce = (spaceId, id) => stream.withLandingStamp(spaceId, [stream.localRow(1, id)], async () => undefined, 'q961.s13h.fix3');
+  /**
+   * One write of `spaceId` whose follower applied its position and moved `appliedPos` past it before the write answered (S13h fix 8): the
+   * ledger keeps it while a command may count it unacknowledged, and drops it once nothing is left to judge.
+   */
+  const appliedWriteOnce = (spaceId, id) => stream.withLandingStamp(spaceId, [stream.localRow(1, id)], async (patches) => {
     ledger.applyingPositions(spaceId, [{ pos: patches[0].pos, id, part: 'entities' }]).ended({ counter: 5, buildId: 'build-a' }, patches[0].pos);
   }, 'q961.s13h.fix3');
 
@@ -192,8 +206,10 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
       ledger.forgetInFlightLedger('keeper');
     }
   }
-  const applied = (pos, id, part) => ledger.applyingPositions('keeper', [{ pos, id, part }]).ended({ counter: 5, buildId: 'build-a' }, 0);
-  const rowOfW3 = (tag) => (first, third) => ({ positions: [{ part: 'entities', pos: third }], rows: [{ part: 'entities', pos: third, id: `${tag}-x3`, at: 1 }] });
+  /** This process's follower committed `pos` at `counter`; every own commit raises the counter by one, so cases that apply twice give two counters. */
+  const applied = (pos, id, part, counter = 5) => ledger.applyingPositions('keeper', [{ pos, id, part }]).ended({ counter, buildId: 'build-a' }, 0);
+  /** The barrier read W3's row alone, at W = `writes`. */
+  const rowOfW3 = (tag, writes = 5) => (first, third) => ({ writes, positions: [{ part: 'entities', pos: third }], rows: [{ part: 'entities', pos: third, id: `${tag}-x3`, at: 1 }] });
 
   it('(5) a write of two positions that the follower applied one of, whose other row a later write took away, does not pass although the barrier reads no row of it', async () => {
     const { passed } = await judged('five', (first) => applied(first + 1, 'five-y', 'facts'), rowOfW3('five'));
@@ -201,10 +217,11 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
   });
 
   it('(6) a write whose two positions are applied at a counter at most W passes, with none of its rows read and with one read', async () => {
-    const both = (tag) => (first) => { applied(first, `${tag}-x`, 'entities'); applied(first + 1, `${tag}-y`, 'facts'); };
-    const none = await judged('six-a', both('six-a'), rowOfW3('six-a'));
+    const both = (tag) => (first) => { applied(first, `${tag}-x`, 'entities', 5); applied(first + 1, `${tag}-y`, 'facts', 6); };
+    const none = await judged('six-a', both('six-a'), rowOfW3('six-a', 6));
     assert.equal(none.passed, true, 'W2 is whole in the index at W: the row of W3 passes');
     const one = await judged('six-b', both('six-b'), (first, third) => ({
+      writes: 6,
       positions: [{ part: 'facts', pos: first + 1 }, { part: 'entities', pos: third }],
       rows: [{ part: 'facts', pos: first + 1, id: 'six-b-y', at: 1 }, { part: 'entities', pos: third, id: 'six-b-x3', at: 1 }],
     }));
@@ -214,18 +231,20 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
   it('(7) a write whose second position was applied at a counter above W does not pass: the index at W holds a part of it (review 8, T2)', async () => {
     const lateSecond = (first) => {
       ledger.applyingPositions('keeper', [{ pos: first, id: 'seven-x', part: 'entities' }]).ended({ counter: 5, buildId: 'build-a' }, 0);
-      ledger.applyingPositions('keeper', [{ pos: first + 1, id: 'seven-y', part: 'facts' }]).ended({ counter: 9, buildId: 'build-a' }, 0);
+      ledger.applyingPositions('keeper', [{ pos: first + 1, id: 'seven-y', part: 'facts' }]).ended({ counter: 6, buildId: 'build-a' }, 0);
     };
     const { passed } = await judged('seven', lateSecond, rowOfW3('seven'));
-    assert.equal(passed, false, 'W2\'s first position is in the index at W = 5, its second only from counter 9: the answer would hold a part of it');
+    assert.equal(passed, false, 'W2\'s first position is in the index at W = 5, its second only from counter 6: the answer would hold a part of it');
   });
 
   it('(8) a write whose two positions one running apply holds passes (it is whole or not at all), and not with a second apply running one of them (review 8, T3)', async () => {
     const one = await judged('eight-a', (first) => {
+      applied(1, 'eight-a-filler', 'entities');
       ledger.applyingPositions('keeper', [{ pos: first, id: 'eight-a-x', part: 'entities' }, { pos: first + 1, id: 'eight-a-y', part: 'facts' }]);
     }, rowOfW3('eight-a'));
     assert.equal(one.passed, true, 'one apply that never ended holds both positions: all of it commits or none of it does');
     const two = await judged('eight-b', (first) => {
+      applied(1, 'eight-b-filler', 'entities');
       ledger.applyingPositions('keeper', [{ pos: first, id: 'eight-b-x', part: 'entities' }]);
       ledger.applyingPositions('keeper', [{ pos: first + 1, id: 'eight-b-y', part: 'facts' }]);
     }, rowOfW3('eight-b'));
@@ -235,13 +254,15 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
   it('(9) an entry of another record at a position of the write is no hold of it (review 8, T3)', async () => {
     const { passed } = await judged('nine', (first) => {
       ledger.applyingPositions('keeper', [{ pos: first, id: 'nine-other', part: 'entities' }]).ended({ counter: 5, buildId: 'build-a' }, 0);
-      ledger.applyingPositions('keeper', [{ pos: first + 1, id: 'nine-y', part: 'facts' }]).ended({ counter: 5, buildId: 'build-a' }, 0);
-    }, rowOfW3('nine'));
+      ledger.applyingPositions('keeper', [{ pos: first + 1, id: 'nine-y', part: 'facts' }]).ended({ counter: 6, buildId: 'build-a' }, 0);
+    }, rowOfW3('nine', 6));
     assert.equal(passed, false, 'W2\'s second position is in the index, its first holds another record: the write is in part');
   });
 
   it('(10) a released write no apply has reached is kept, and an answer that reads only the rows of a held write is not passed over it; once the follower passes it, it is dropped (checker class 3)', async () => {
     ledger.forgetInFlightLedger('keeper');
+    // The follower of this space applies (it passed an earlier position): a write it has not reached yet is one to judge, not one of a space it never follows.
+    await appliedWriteOnce('keeper', 'ten-primer');
     let first = 0;
     await stream.withLandingStamp('keeper', [stream.localRow(1, 'ten-x')], async (patches) => { first = patches[0].pos; }, 'q961.s13h.fix8');
     assert.equal(ledger.heldWrites('keeper'), 1, 'the write is acknowledged and no apply has put its row into the index: the ledger must keep it to judge the next answer');
@@ -255,9 +276,45 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
     assert.equal(passed, false, 'the index lacks the acknowledged write ten-x: the row of the held write alone must not pass');
     held.open();
     await heldWrite;
-    ledger.applyingPositions('keeper', [{ pos: first, id: 'ten-x', part: 'entities' }, { pos: held.pos, id: 'ten-y', part: 'entities' }]).ended({ counter: 5, buildId: 'build-a' }, held.pos);
+    ledger.applyingPositions('keeper', [{ pos: first, id: 'ten-x', part: 'entities' }, { pos: held.pos, id: 'ten-y', part: 'entities' }]).ended({ counter: 6, buildId: 'build-a' }, held.pos);
     assert.equal(ledger.heldWrites('keeper'), 0, 'the follower passed both writes: nothing of them is left to judge');
     ledger.forgetInFlightLedger('keeper');
+  });
+
+  it('(11) a write whose follower applied it is kept while a command that started before its release is open, and dropped when that command ends', async () => {
+    const command = openCommand('barrier-space');
+    try {
+      await appliedWriteOnce('keeper', 'applied-1');
+      assert.equal(ledger.heldWrites('keeper'), 1, 'a write released while a command is open is kept for it');
+    } finally { command.release(); }
+    await command.ended;
+    assert.equal(ledger.heldWrites('keeper'), 0, 'the follower passed the write and no command is open: nothing is left to judge');
+  });
+
+  it('(12) a space whose follower never applies keeps a bounded ledger: 10 000 released writes leave at most one, and a barrier command of another space stays cheap (review 9, F1)', async () => {
+    ledger.forgetInFlightLedger('victim');
+    for (let n = 0; n < 10_000; n++) await writeOnce('victim', `quiet-${n}`);
+    const kept = ledger.heldWrites('victim');
+    const started = process.cpuUsage();
+    await ledger.judgedAbove('barrier-space', async () => null, () => null);
+    const used = process.cpuUsage(started);
+    const ms = (used.user + used.system) / 1000;
+    console.log(`10 000 writes of a space that never applies: ${kept} kept; one barrier command of another space took ${ms.toFixed(3)} ms of CPU`);
+    ledger.forgetInFlightLedger('victim');
+    assert.ok(kept <= 1, `${kept} writes are kept for a space nothing ever settles: they stay for the life of the process, and every barrier command of every space scans them`);
+    assert.ok(ms < 5, `one barrier command of another space took ${ms.toFixed(3)} ms of CPU with 10 000 writes kept`);
+  });
+
+  it('(13) an apply another process committed is not heard: a verdict at a counter above this process\'s own applies does not pass, and one at its own counter does (review 9, F3)', async () => {
+    // This process applied a position at counter 5. Another process applied W2's second position at counter 6, which this ledger never hears
+    // of: W2 is in the index in part. The barrier reads W3's row alone.
+    ledger.forgetInFlightLedger('keeper');
+    const own = (first) => ledger.applyingPositions('keeper', [{ pos: 1, id: 'thirteen-filler', part: 'entities' }]).ended({ counter: 5, buildId: 'build-a' }, 0);
+    const rowOfW3 = (tag, writes) => (first, third) => ({ writes, positions: [{ part: 'entities', pos: third }], rows: [{ part: 'entities', pos: third, id: `${tag}-x3`, at: 1 }] });
+    const foreign = await judged('thirteen-a', own, rowOfW3('thirteen-a', 6));
+    assert.equal(foreign.passed, false, 'the counter the command read is above every counter this process committed: another process applied, and this ledger cannot tell what');
+    const mine = await judged('thirteen-b', own, rowOfW3('thirteen-b', 5));
+    assert.equal(mine.passed, true, 'the counter is this process\'s own: the control, W2 is none of the index at W');
   });
 
   it('(2) a deleted space leaves no entry in the ledger, though a command of another space is still open', async () => {
