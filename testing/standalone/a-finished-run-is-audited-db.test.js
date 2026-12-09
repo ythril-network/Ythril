@@ -35,6 +35,7 @@ import { openConvertDoor, CONVERT_META } from './_schema-convert.mjs';
 import { openMountedDoor } from './_mounted-door.mjs';
 import { auditRowsOf, untilAuditWritesLanded } from './_audit-rows.mjs';
 import { waitForValue } from '../_shared/wait-for.mjs';
+import { backgroundSettled } from '../_shared/background-settled.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -132,6 +133,8 @@ describe('a finished run, a start and a dismissal are audited, and no entry hold
       const started = await run.startSchemaConvertRun({ spaceId: RUN, types: [...PERSON, { kind: 'fact', type: 'claim' }], steps: [], source: { kind: 'act' } });
       assert.equal(started.ok, true, JSON.stringify(started));
       await waitForValue(async () => { const d = await door.runDoc(RUN); return d?.state === 'complete' && d.types.length === 2 ? d : null; }, 30_000, 100, undefined, { what: 'the second run' });
+      // The run's own entry is written as it ends: wait for the run itself (background work of its space) before the rows are read.
+      await backgroundSettled({ space: RUN, kind: 'schema-convert' }, { what: 'the second run to end' });
       const rows = await rowsOf({ operation: 'schema.convert.run', spaceId: RUN });
       assert.equal(rows.length, before + 1, `the second run wrote ${rows.length - before} entries`);
       assert.deepEqual(changeOf(rows.at(-1), 'types')?.added, ['entity:person', 'fact:claim']);

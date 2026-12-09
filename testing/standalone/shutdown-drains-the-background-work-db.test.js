@@ -162,6 +162,9 @@ describe('shutdown drains the background work', { skip }, () => {
     assert.match(ingest, /ingest of '/);
     assert.match(ingest, /not resumed/i, 'an ingest run lives in memory only: the warning must not say it is resumed or redone');
     assert.doesNotMatch(ingest, /each is resumed or redone/);
+    // A second shutdown in the same lifecycle is the first one's no-op: end the first one's state, as the afterEach does between cases.
+    lifecycle.resetLifecycleForTests();
+    if (!dbOpen()) { mongo._resetDbName?.(); await mongo.connectMongo(); }
     const other = held();
     bg.startInBackground('kg-snapshot', SPACE, () => other.promise);
     const { lines: more } = await logLinesDuring(async () => {
