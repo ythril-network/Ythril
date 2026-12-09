@@ -242,6 +242,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Testing:** 17 more flow-check probes (`tools/flow-checks`) decide the docs, security, deployment, interface, architecture and licence lens checks from the code, instead of "cannot answer".
 - **Testing:** a flow-check probe can run against its own booked scratch stack (`tools/flow-checks/_stack.mjs`, never the owner's instance); the readiness check is the first, and nine deep checks now decide from the code.
 - **Testing:** a standalone test fails a tracked .js, .mjs or .ts file with two blank lines in a row outside a template literal; `node scripts/collapse-blank-lines.mjs` removes them.
+- **Testing:** local preflight also runs every pure test that reads the repository's files, not only those a change reaches by import, and its log says how many it added.
 - **Testing:** `npm run test:down` leaves a test-stack container another session holds (hold files in `YTHRIL_TEST_STACK_HOLDS_DIR`), `test:up` refuses to start beside one, `test:down:all` ignores holds; `test:down:clean` drops `--rmi local`.
 - **Testing:** `node testing/_init/db-shard-stack.mjs own-up <label>` starts one test database of your own and prints its name and port; `own-list` lists them and `own-down <name>` removes one; a start refuses when 8 exist.
 - **Tooling:** `machine:free -Wipe` asks every refusal of the wipe (data guard, pending record, free space, registries) before it removes the test stack or prunes; the workstation guide names what the guard cannot see.
