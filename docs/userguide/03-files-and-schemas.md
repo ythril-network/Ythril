@@ -206,7 +206,7 @@ Clicking a file opens a **docked detail pane** to the right of the list (the lis
 
 - **File meta** *(in the Brain)* — the editable metadata record: **description**, **tags**, and links to **entities**, **facts** and **chrono** entries, plus a **Retry** action to re-queue embedding for a failed or partial file. This is where the former *File Meta* tab's editing now lives. (On the standalone Files page, outside the Brain, the pane shows preview + description only.) The chrono search box under the links picks the chrono entries the file is linked to, and **Save** sends the chips left in the box as the file's `linkChronos`, so a chip you remove is unlinked.
 
-  The Files page has no change feed. A tool that mirrors a space's files reads one through the API and sends back the `cursor` its last answer gave, to be told only what changed since; with no `cursor` it receives the whole listing to start from.
+  The Files page has no change feed. A tool that mirrors a space's files reads one through the API and sends back the `nextCursor` its last answer gave, as `cursor`, to be told only what changed since; with no `cursor` the feed pages from the start, and the listing is whole once it has been paged to the end.
 
 - **Extract** *(in the Brain, and only for files that have been processed)* — **what retrieval actually
   sees.** This is the tab to open when a document is in the system and still answers questions badly:
