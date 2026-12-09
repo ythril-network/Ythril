@@ -52,7 +52,7 @@ import {
 } from '../brain/schema-convert-items.js';
 import { schemaConvertRecordsTotal, schemaConvertRunsInProgress } from '../metrics/schema-convert-metrics.js';
 import { createCoalescingRunner } from '../sync/coalescing-runner.js';
-import { startInBackground } from '../util/background-work.js';
+import { holdInBackground } from '../util/background-work.js';
 import { outsideWriteBound, withinHousekeepingBound } from '../db/write-bound.js';
 import { eachSpace, type WalkResult } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
@@ -794,7 +794,7 @@ function runInBackground(spaceId: string, deps: SchemaConvertDeps = {}): void {
   // database operation of them ended at the housekeeping figure, and no deadline across a pass that converts as many records as it holds.
   outsideWriteBound(() => {
     // Taken (or joined) here, in the caller's turn, so the key is held before the caller goes on; a join is held as the space's work too.
-    const run = background.run(spaceId, () => withinHousekeepingBound(async () => {
+    holdInBackground('schema-convert', spaceId, background.run(spaceId, () => withinHousekeepingBound(async () => {
       try {
         for (;;) {
           const after = await driveSchemaConvertRun(spaceId, deps);
@@ -803,8 +803,7 @@ function runInBackground(spaceId: string, deps: SchemaConvertDeps = {}): void {
       } catch (err) {
         reportSpaceFailure(PASS_STEP, spaceId, err, { when: WHEN });
       }
-    }));
-    startInBackground('schema-convert', spaceId, () => run);
+    })));
   });
 }
 

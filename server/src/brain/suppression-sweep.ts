@@ -47,7 +47,7 @@
  */
 import { col, asFilter } from '../db/mongo.js';
 import { log, peerText } from '../util/log.js';
-import { startInBackground } from '../util/background-work.js';
+import { holdInBackground } from '../util/background-work.js';
 import { RECORD_SUPPRESS_FIELD } from './suppress-embeddings.js';
 import { suppressionTiers } from './suppression-tiers.js';
 import type { KnowledgeType, SpaceMeta } from '../config/types.js';
@@ -207,8 +207,7 @@ export async function dropFileVectors(spaceId: string, fileIds: readonly string[
  */
 export function sweepAfterMetaWrite(id: string, meta: SpaceMeta | undefined): void {
   // Queued in the caller's turn, so writes of one turn still sweep once; held as background work of the space, a rerun included.
-  const sweep = queueSweep(id, meta);
-  startInBackground('suppression-sweep', id, () => sweep);
+  holdInBackground('suppression-sweep', id, queueSweep(id, meta));
 }
 
 /**

@@ -11,11 +11,17 @@
  *   A test waits here instead, for the work of one space or one kind (`testing/_shared/background-settled.mjs`).
  * - **A shutdown that closes the store under work still running**: `runShutdown` waits here, bounded, before `closeMongo`.
  *
- * ## The two ways in
+ * ## The three ways in
  *
- * - {@link startInBackground}: the caller lets the work go. Never awaited, never rejecting, forgotten once it settles.
+ * - {@link startInBackground}: the caller lets the work go, and the work begins a microtask later. Never awaited, never rejecting, forgotten
+ *   once it settles. For work whose first read can wait that long.
+ * - {@link holdInBackground}: the work has begun already, in the caller's turn (`const run = f(); holdInBackground(kind, key, run)`), and
+ *   the caller does not wait for it. The same guard: never rejecting, a failure logged once, forgotten once it settles. For work whose first
+ *   read must happen before the caller goes on (a note read while the network still carries its space, a state a reader asks about at once).
+ *   A site that begins the work itself never wraps it in `startInBackground(kind, key, () => run)`: the gate refuses that shape.
  * - {@link trackInBackground}: the caller already holds the work and awaits it itself (a sync cycle: its caller wants the answer), and it is
- *   counted so a shutdown or a test can wait for it too. Its value or its rejection stays the caller's: nothing is logged here.
+ *   counted so a shutdown or a test can wait for it too. Its value or its rejection stays the caller's: nothing is logged here, so the
+ *   caller logs a failure itself, once, where it handles the result. A promise is registered once: tracked or held, never both.
  *
  * ## The waits
  *
@@ -25,7 +31,7 @@
  * on the bound; {@link untilBackgroundSettled}, the test's shape of the same wait, throws {@link BackgroundStillRunning} naming each job.
  *
  * It grew from the tracker of the push door's linkage check and the dropped file tombstones (bundle-30 I13 to I15), which every kind now shares.
- * In memory only: what it tracks dies with the process, and every kind is resumed from disk or redone after the next start.
+ * In memory only: what it tracks dies with the process. Every kind but {@link NOT_RESUMED_KINDS} is resumed from disk or redone after the next start.
  */
 import { log, peerText } from './log.js';
 import { settledWithin } from './time-bound.js';
@@ -37,8 +43,12 @@ export const BACKGROUND_KINDS = Object.freeze([
   'index-confirm', 'ttl-index', 'search-presence', 'search-readiness', 'config-reload', 'config-flush', 'network-note',
   'member-notice', 'sync-cycle', 'sync-trigger', 'linkage-check', 'tombstone-drop', 'search-index-drop',
   'webhook-success-check', 'write-observer', 'at-rest-migration', 'retry-queue-indexes', 'query-indexes', 'coalesced-rerun',
+  'webhook-emit', 'webhook-retry-write', 'webhook-delivery-record', 'triple-index-follow', 'peer-credential-revoke', 'chunk-cleanup', 'webhook-test-delivery',
 ] as const);
 export type BackgroundKind = typeof BACKGROUND_KINDS[number];
+
+/** The kinds a restart does NOT pick up again: an ingest run lives in memory only (`extractor/ingest-runs.ts`), so one cut by the close is lost. */
+export const NOT_RESUMED_KINDS: readonly BackgroundKind[] = Object.freeze(['ingest'] as const);
 
 /** Who the work is about: the LOCAL space id, or null for work that belongs to the instance. */
 export type BackgroundKey = string | null;
@@ -96,9 +106,19 @@ export function describeBackgroundJobs(jobs: readonly BackgroundJob[]): string {
  */
 export function startInBackground(kind: BackgroundKind, key: BackgroundKey, work: () => Promise<unknown>): void {
   assertKind(kind);
+  holdInBackground(kind, key, Promise.resolve().then(work));
+}
+
+/**
+ * Hold work the caller has already begun, in its own turn, and does not wait for: registered at once, never rejecting, forgotten once it settles.
+ * A failure is logged once, at error, naming the kind and the key (a site that words its own failure keeps its `.catch` on the promise it holds).
+ * The one place the log-once guard and the removal live: {@link startInBackground} is this over a promise that begins a microtask later. Throws
+ * only for a kind not in {@link BACKGROUND_KINDS}; a promise that rejected before the call is handled here, so it cannot become an unhandled rejection.
+ */
+export function holdInBackground(kind: BackgroundKind, key: BackgroundKey, work: Promise<unknown>): void {
+  assertKind(kind);
   const startedAt = Date.now();
-  const settled: Promise<void> = Promise.resolve()
-    .then(work)
+  const settled: Promise<void> = Promise.resolve(work)
     .then(ignore, (err: unknown) => { log.error(`${nameOf(kind, key)} failed: ${peerText(err)}`); })
     .finally(() => { entries.delete(entry); });
   const entry: Entry = { kind, key, startedAt, settled };
@@ -118,15 +138,21 @@ export function trackInBackground<T>(kind: BackgroundKind, key: BackgroundKey, w
   return tracked;
 }
 
+/** A filter's kinds are checked like a start's: a typo'd kind would match nothing, and a wait on it would pass without waiting. */
+function assertFilter(filter: BackgroundFilter): void {
+  if (filter.kind === undefined) return;
+  for (const kind of typeof filter.kind === 'string' ? [filter.kind] : filter.kind) assertKind(kind);
+}
+
 function matches(entry: Entry, filter: BackgroundFilter): boolean {
   if (filter.key !== undefined && entry.key !== filter.key) return false;
   if (filter.kind === undefined) return true;
   return typeof filter.kind === 'string' ? entry.kind === filter.kind : filter.kind.includes(entry.kind);
 }
 
-const matching = (filter: BackgroundFilter): Entry[] => [...entries].filter(e => matches(e, filter));
+const matching = (filter: BackgroundFilter): Entry[] => { assertFilter(filter); return [...entries].filter(e => matches(e, filter)); };
 
-/** What runs now, matching `filter`: kind, key and age. For diagnostics and the waits' messages. */
+/** What runs now, matching `filter`: kind, key and age. For diagnostics and the waits' messages. Throws for a kind not in {@link BACKGROUND_KINDS}. */
 export function backgroundWorkInFlight(filter: BackgroundFilter = {}): readonly BackgroundJob[] {
   const now = Date.now();
   return matching(filter).map(e => ({ kind: e.kind, key: e.key, ageMs: now - e.startedAt }));

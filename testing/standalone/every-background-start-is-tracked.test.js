@@ -231,8 +231,9 @@ export function floatingPromisesIn(sourceFiles, checker, pathOf) {
         return;
       }
       if (ts.isBinaryExpression(e) && ASSIGNMENTS.has(e.operatorToken.kind)) {
-        const stored = unwrapExpression(e.right);
-        if (stored && ts.isCallExpression(stored) && isSlot(checker, unwrapExpression(e.left), n) && isThenable(checker, checker.getTypeAtLocation(stored))) {
+        let stored = e.right;   // not `unwrapExpression`: it reads through an `await`, and `x = await f()` stores no promise
+        while (ts.isParenthesizedExpression(stored)) stored = stored.expression;
+        if (ts.isCallExpression(stored) && isSlot(checker, unwrapExpression(e.left), n) && isThenable(checker, checker.getTypeAtLocation(stored))) {
           site(n, callNameOf(stored, sf));
         }
       }
@@ -373,6 +374,7 @@ describe('every background start is tracked', () => {
         '  local = f();',
         '  await local;',
         '  this_.run = f();',
+        '  slot = await g();',
         '}',
         '',
       ].join('\n');

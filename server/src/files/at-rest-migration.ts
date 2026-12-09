@@ -25,7 +25,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { getDataRoot } from '../config/loader.js';
 import { log, peerText } from '../util/log.js';
-import { startInBackground } from '../util/background-work.js';
+import { holdInBackground } from '../util/background-work.js';
 import { activeSecret, encryptInPlace, isStoredEncrypted, isMissingPath } from './stored-bytes.js';
 import { seedFileHash } from './manifest.js';
 import { getFileMeta } from './file-meta.js';
@@ -63,11 +63,10 @@ export function startAtRestMigration(): void {
   if (started) return;
   started = true;
   // Started in this turn, so the state reads `running` once this returns, as it did before the pass was held.
-  const pass = runAtRestMigration().catch(err => {
+  holdInBackground('at-rest-migration', null, runAtRestMigration().catch(err => {
     state = { ...state, phase: 'stopped', stoppedBecause: err instanceof Error ? err.message : String(err) };
     log.error(`Files at rest: the background pass failed: ${state.stoppedBecause}`);
-  });
-  startInBackground('at-rest-migration', null, () => pass);
+  }));
 }
 
 /** One pass over every space's files. Tests call it directly; production starts it through {@link startAtRestMigration}. */

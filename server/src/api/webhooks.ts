@@ -27,6 +27,7 @@ import type { WebhookEventType, WebhookSubscription } from '../webhooks/types.js
 import { WEBHOOK_EVENT_CATALOGUE, WEBHOOK_EVENT_GROUPS } from '../webhooks/event-catalogue.js';
 import { getConfig } from '../config/loader.js';
 import { log, refusalOfParse } from '../util/log.js';
+import { holdInBackground } from '../util/background-work.js';
 import { MAX_NETWORK_IDS, MAX_SPACE_IDS } from '../util/request-bounds.js';
 import { parseLimit } from '../util/pagination.js';
 import { sendCaughtFailure } from './send-failure.js';
@@ -258,9 +259,9 @@ webhooksRouter.post('/:id/test', async (req, res) => {
     });
 
     // Deliver directly to THIS webhook only — not broadcast via emitWebhookEvent
-    deliverToWebhook(full, JSON.stringify(payload), 'test.ping', '_test').catch(err => {
+    holdInBackground('webhook-test-delivery', null, deliverToWebhook(full, JSON.stringify(payload), 'test.ping', '_test').catch(err => {
       log.warn(`Test webhook delivery error for ${full.id}: ${err}`);
-    });
+    }));
 
     res.json({ ok: true, message: 'Test event queued for delivery' });
   } catch (err) {

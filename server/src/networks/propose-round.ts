@@ -24,7 +24,7 @@ import { getConfig } from '../config/loader.js';
 import { makeSignedOwnCast } from '../util/signing.js';
 import { localToRemote, networkSpaceKey, remoteToLocal } from '../sync/space-map.js';
 import { queueGeneratedNote } from '../sync/change-notes.js';
-import { startInBackground } from '../util/background-work.js';
+import { holdInBackground, startInBackground } from '../util/background-work.js';
 import { canonicalWipeTypes, spaceActDueAt, spaceActOfRound, type SpaceRoundSettled } from '../spaces/space-act-runner.js';
 import type { SpaceActEntry } from '../config/types.js';
 import { openRoundHere } from './round-local-state.js';
@@ -86,7 +86,7 @@ export function proposeRound(net: NetworkConfig, cfg: Config, proposal: RoundPro
   // reads no carried list, so it still reaches the members after the space left.
   if (isSpaceActRound(round.type) && localSpace !== undefined && publishesOn(net)) {
     const notice = publisherNotice(cfg, net, round.type, snapshot.spaceLabel ?? localSpace);
-    startInBackground('network-note', localSpace, () => queueGeneratedNote(net.id, notice, [localSpace]));
+    holdInBackground('network-note', localSpace, queueGeneratedNote(net.id, notice, [localSpace]));
   }
   // 1-3. Store it, then sign this instance's yes over the round as stored.
   openRoundHere(net, round);

@@ -28,6 +28,7 @@
  * adopting or serving a round strips it.
  */
 import { log, peerText } from '../util/log.js';
+import { holdInBackground } from '../util/background-work.js';
 import type { Config, NetworkConfig, VoteRound } from '../config/types.js';
 import type { WipeCollectionType } from './lifecycle.js';
 import { getConfig, saveConfig, configWriteGeneration } from '../config/loader.js';
@@ -239,6 +240,10 @@ export function applyConcludedSpaceRounds(
     saveIfUnsaved(cfg, generation, `the space rounds of network ${peerText(net.id)}`);
     resolve(Promise.all(acts.map(id => runSpaceAct(id, { waiter: opts.waiter === true, via }))));
   }));
+
+  // Held now, before the turn of the loop the acts wait for: a wait made right after the round settled finds the work, and the runner's own
+  // per-space entries follow it (a door or tick that starts acts holds them as the instance's, as `startSpaceAct` does).
+  holdInBackground('space-act', null, started);
 
   return {
     settled: Promise.all([started, Promise.all(additions)]).then(([a, b]) => [...a, ...b]),

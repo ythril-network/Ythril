@@ -30,7 +30,7 @@
  */
 
 import { isShuttingDown } from '../lifecycle.js';
-import { startInBackground, trackInBackground, type BackgroundKind } from '../util/background-work.js';
+import { holdInBackground, trackInBackground, type BackgroundKind } from '../util/background-work.js';
 
 /** Optional hooks, used by the sync engine for its debug logging. */
 export interface CoalescingRunnerHooks {
@@ -111,8 +111,7 @@ export function createCoalescingRunner<T, P extends object = object>(hooks: Coal
         hooks.onRerun?.(key);
         // Joined at once, so the key is taken before any caller of the ending flight resumes. Nobody awaits the rerun: it is started work,
         // whose failure is logged once, never an unhandled rejection.
-        const rerun = join(key, job, true).promise;
-        startInBackground(hooks.kind ?? 'coalesced-rerun', hooks.kind !== undefined ? key : null, () => rerun);
+        holdInBackground(hooks.kind ?? 'coalesced-rerun', hooks.kind !== undefined ? key : null, join(key, job, true).promise);
       }
     });
     const flight: CoalescingJoin<T, P> = { promise, progress };

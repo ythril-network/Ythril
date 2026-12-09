@@ -6,6 +6,7 @@
  */
 import { getConfig, saveConfig } from '../config/loader.js';
 import { log, peerText } from '../util/log.js';
+import { holdInBackground } from '../util/background-work.js';
 import type { Config, SpaceConfig, SpaceMeta, DupeActionRule, DocExtractionMode, ImageLevel, AudioLevel, VideoLevel, TextLevel, RecordTtlWindows, UnknownWriteFieldAnswer } from '../config/types.js';
 import type { TokenRights } from '../config/rights-shape.js';
 import { isInstanceAdmin } from '../auth/instance-admin.js';
@@ -194,8 +195,8 @@ export function updateSpace(
     // changing so an unrelated meta edit (purpose, tag suggestions) does no index work.
     const schemaChanged = JSON.stringify(prev?.typeSchemas ?? null) !== JSON.stringify(updates.meta.typeSchemas ?? null);
     if (schemaChanged) {
-      reconcileSpaceSearchIndexes(spaceId, { waitForReady: false }).catch(err =>
-        log.warn(`P6: vector filter-field rebuild after schema change on '${peerText(spaceId)}': ${peerText(err)}`));
+      holdInBackground('search-presence', spaceId, reconcileSpaceSearchIndexes(spaceId, { waitForReady: false }).catch(err =>
+        log.warn(`P6: vector filter-field rebuild after schema change on '${peerText(spaceId)}': ${peerText(err)}`)));
     }
   }
 

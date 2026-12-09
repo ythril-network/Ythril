@@ -82,7 +82,7 @@ import { onRecordCollectionWrite } from '../db/mongo.js';
 import { keyedLock } from '../util/keyed-lock.js';
 import { EVERY_COLLECTION, type MethodEffect } from '../db/record-write-observer.js';
 import { log, peerText } from '../util/log.js';
-import { startInBackground, trackInBackground } from '../util/background-work.js';
+import { holdInBackground, trackInBackground } from '../util/background-work.js';
 import { envInt } from '../config/env-num.js';
 import {
   VECTOR_INDEXED_COLLECTIONS, type VectorIndexedCollection,
@@ -144,8 +144,11 @@ interface ReconcileOpts {
   force?: boolean;
 }
 
-/** Queue a reconcile on the collection's chain. Report-triggered ones coalesce into one that has not started. */
-function schedule(name: string, opts: ReconcileOpts = {}): Promise<Belief | undefined> {
+/** The key a collection's reconciles are background work under: its space, or null for a name that is no space's collection. */
+const presenceKeyOf = (name: string): string | null => parseIndexedCollection(name)?.spaceId ?? null;
+
+/** Queue a reconcile on the collection's chain. Report-triggered ones coalesce into one that has not started. Not yet registered as background work. */
+function queueReconcile(name: string, opts: ReconcileOpts): Promise<Belief | undefined> {
   const st = stateOf(name);
   if (!opts.explicit && st.queued) return st.queued;
   const task = reconciles.run(name, async () => {
@@ -153,8 +156,20 @@ function schedule(name: string, opts: ReconcileOpts = {}): Promise<Belief | unde
     return reconcileNow(name, st, opts);
   });
   if (!opts.explicit) st.queued = task;
-  // Every reconcile, whoever asked for it, is background work of its space: a test and the shutdown wait for it there.
-  return trackInBackground('search-presence', parseIndexedCollection(name)?.spaceId ?? null, task);
+  return task;
+}
+
+/**
+ * Queue a reconcile and hand its outcome to a caller that awaits it. Every reconcile, whoever asked for it, is background work of its space: a
+ * test and the shutdown wait for it there. The caller holds the promise, so it is tracked, and the failure stays the caller's.
+ */
+function schedule(name: string, opts: ReconcileOpts = {}): Promise<Belief | undefined> {
+  return trackInBackground('search-presence', presenceKeyOf(name), queueReconcile(name, opts));
+}
+
+/** Queue a reconcile for a caller that does not wait for it (a record write): held once, with a failure logged once by the module. */
+function scheduleBehind(name: string): void {
+  holdInBackground('search-presence', presenceKeyOf(name), queueReconcile(name, {}));
 }
 
 async function reconcileNow(name: string, st: CollectionState, opts: ReconcileOpts): Promise<Belief | undefined> {
@@ -236,8 +251,7 @@ function onRecordWrite(name: string, effect: MethodEffect): void {
   }
   const st = stateOf(name);
   if (effect.write && st.belief !== 'indexed' && st.belief !== 'deferred') {
-    const reconcile = schedule(name);
-    startInBackground('search-presence', parseIndexedCollection(name)?.spaceId ?? null, () => reconcile);
+    scheduleBehind(name);
   }
   if (effect.delete) armDropCheck(name);
 }

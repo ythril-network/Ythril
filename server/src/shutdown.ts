@@ -23,7 +23,7 @@ import { beginShutdown, isShuttingDown } from './lifecycle.js';
 import { closeMongo } from './db/mongo.js';
 import { stopSyncScheduler } from './sync/scheduler.js';
 import { isNetworkSyncing } from './sync/engine.js';
-import { backgroundSettledWithin, backgroundWorkInFlight, describeBackgroundJobs } from './util/background-work.js';
+import { backgroundSettledWithin, backgroundWorkInFlight, describeBackgroundJobs, NOT_RESUMED_KINDS } from './util/background-work.js';
 import { stopBackupScheduler } from './db/backup-scheduler.js';
 import { stopDupeScanner } from './brain/dupe-scanner.js';
 import { stopChunkCleanup } from './files/chunk-cleanup-job.js';
@@ -53,7 +53,8 @@ const REBUILD_WAIT_MS = 5_000;
 
 /**
  * The most a shutdown waits for the background work still running (`util/background-work.ts`): an audit row, a snapshot, a sweep is a write
- * or a few, far under it. Every such job is resumed from disk or redone after the next start, so one cut by the close loses nothing.
+ * or a few, far under it. Cut down to what the drain's budget has left, never added to it. A job cut by the close is resumed from disk or redone
+ * after the next start, except the kinds of `NOT_RESUMED_KINDS` (an ingest run lives in memory only), which the warning names.
  */
 const BACKGROUND_WAIT_MS = 3_000;
 
@@ -154,8 +155,9 @@ export async function runShutdown(opts: ShutdownOptions): Promise<void> {
   // The background check after a webhook delivery success: none starts from here on, so none lands after `closeMongo`.
   const { stopSuccessChecks } = await import('./webhooks/store.js');
   stopSuccessChecks();
-  // Space acts: refused from now on, and nothing waits for one. Each is on disk, so it resumes after the next start; a body that
-  // fails from here on (the store closes under it) records nothing.
+  // Space acts: refused from now on, and none is waited for here by itself; the background wait below holds the shutdown for the work the acts
+  // started (bounded), and an act it cuts is on disk, so it resumes after the next start. A body that fails from here on (the store closes
+  // under it) records nothing.
   const { closeSpaceActs } = await import('./spaces/space-act-runner.js');
   const { left } = closeSpaceActs();
   if (left.length > 0) {
@@ -221,10 +223,17 @@ export async function runShutdown(opts: ShutdownOptions): Promise<void> {
   }
   // The work the server started and did not wait for (an audit row, a snapshot, a sweep), bounded: none of it writes into a closed store
   // unless it outlived the bound, and that one is named. What a request started while the HTTP drain ran is in it too.
-  const background = await backgroundSettledWithin({}, BACKGROUND_WAIT_MS);
+  // Bounded by what is left of the drain's budget (ready grace + drain is sized to the orchestrator's stop grace), never more than BACKGROUND_WAIT_MS:
+  // after a slow HTTP drain there is little or nothing left, and `flushConfig` and `closeMongo` below must still run before the kill.
+  const backgroundMs = Math.min(BACKGROUND_WAIT_MS, Math.max(0, DRAIN_MS - (Date.now() - settleStarted)));
+  const background = await backgroundSettledWithin({}, backgroundMs);
   if (!background.finished) {
-    log.warn(`Shutdown: ${background.pending.length} background job(s) still running after ${BACKGROUND_WAIT_MS}ms: ${describeBackgroundJobs(background.pending)}`
-      + ' — ended by the database closing; each is resumed or redone after the next start');
+    const lost = [...new Set(background.pending.filter(j => NOT_RESUMED_KINDS.includes(j.kind)).map(j => j.kind))];
+    const rest = background.pending.length > background.pending.filter(j => NOT_RESUMED_KINDS.includes(j.kind)).length;
+    log.warn(`Shutdown: ${background.pending.length} background job(s) still running after ${backgroundMs}ms: ${describeBackgroundJobs(background.pending)}`
+      + ' — ended by the database closing; '
+      + (lost.length === 0 ? 'each is resumed or redone after the next start'
+        : `${lost.join(', ')} not resumed after the next start (kept in memory only)${rest ? '; the rest are resumed or redone' : ''}`));
   }
   // The final flush: what requests that finished during the drain above emitted is in the dispatcher's rows now, and `closeMongo` is
   // below. Before the inference stop, which is slower and has nothing to do with the retry queue.

@@ -3,6 +3,7 @@ import bcrypt from 'bcrypt';
 import { v4 as uuidv4 } from 'uuid';
 import { getConfig, saveConfig, mutateConfig, getSecrets, saveSecrets } from '../config/loader.js';
 import { log, peerText } from '../util/log.js';
+import { holdInBackground } from '../util/background-work.js';
 import type { TokenRecord, Config } from '../config/types.js';
 import type { Request } from 'express';
 import { requestAddress } from '../audit/request-address.js';
@@ -601,6 +602,16 @@ export async function revokePeerCredentialsIfOrphaned(instanceId: string): Promi
     log.info(`Dropped outbound peer token for departed instance ${peerText(instanceId)}`);
   }
   return revoked;
+}
+
+/**
+ * {@link revokePeerCredentialsIfOrphaned} behind a caller that does not wait for it (a removal, an ejection, a rejected joiner): begun now, held as
+ * background work of the instance so the shutdown waits for it before the store closes, and a failure is logged once, naming `who`. Never rejects.
+ * `who` says whose credentials, in the log line's words (`for rejected joiner <id>`).
+ */
+export function revokePeerCredentialsBehind(instanceId: string, who: string = peerText(instanceId)): void {
+  holdInBackground('peer-credential-revoke', null,
+    revokePeerCredentialsIfOrphaned(instanceId).then(() => undefined, err => { log.error(`peer credential revocation for ${who}: ${peerText(err)}`); }));
 }
 
 /** Rotate a token: generate a new plaintext/hash for an existing record.

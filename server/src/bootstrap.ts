@@ -1,6 +1,6 @@
 import { log } from './util/log.js';
 import { afterListening } from './util/after-listening.js';
-import { startInBackground } from './util/background-work.js';
+import { holdInBackground, startInBackground } from './util/background-work.js';
 
 /**
  * Initialise space collections + indexes and start every background service a
@@ -203,7 +203,7 @@ export async function startConfiguredInstanceServices(): Promise<void> {
   startAuditChangeRetention();
 
   const { cleanupStaleChunks } = await import('./files/chunks.js');
-  cleanupStaleChunks().catch(err => log.error(`Stale chunk cleanup failed: ${err}`));
+  holdInBackground('chunk-cleanup', null, cleanupStaleChunks().catch(err => log.error(`Stale chunk cleanup failed: ${err}`)));
 
   // Stored files (F-43). Orphaned temp files first — nothing has written yet, so any that exist were left by a
   // crash — then the one check that makes every file write fail if it is wrong, then the background pass that

@@ -13,9 +13,10 @@ import { z } from 'zod';
 import { requireAuth, isInstanceAdmin } from '../auth/middleware.js';
 import { notifyRateLimit } from '../rate-limit/middleware.js';
 import { getConfig, saveConfig } from '../config/loader.js';
-import { revokePeerCredentialsIfOrphaned } from '../auth/tokens.js';
+import { revokePeerCredentialsBehind } from '../auth/tokens.js';
 import { peerBoundTo } from '../auth/peer-bound.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
+import { holdInBackground } from '../util/background-work.js';
 import { takeOffRoster, announceOwnDeparture } from '../networks/roster.js';
 import { isShuttingDown } from '../lifecycle.js';
 import { NOTIFY_DATA_MAX_BYTES, NOTIFY_RING_MAX_BYTES } from '../util/request-bounds.js';
@@ -171,15 +172,15 @@ notifyRouter.post('/', notifyRateLimit, requireAuth, (req, res) => {
   // space_rebase (Q-748, which renames every address of a space): each is irreversible and space-scoped, so the round wants to be in front of an operator now rather than at the next scheduled cycle —
   // a deadline that expires unseen is a vote nobody got to cast.
   if ((SYNC_TRIGGER_EVENTS as readonly string[]).includes(event)) {
-    import('../sync/engine.js').then(({ runSyncForNetwork }) => {
+    holdInBackground('sync-trigger', null, import('../sync/engine.js').then(({ runSyncForNetwork }) => {
       // Checked AFTER the import, where the decision is made: a notice that arrived before shutdown began but whose import settled after it
       // would otherwise start a cycle the wait for cycles has already stopped waiting for (bundle-39 D5). Said once, at debug: a refused wake
       // is not a fault, the next start syncs anyway.
       if (isShuttingDown()) { log.debug(`Triggered sync (${peerText(event)}) for network ${peerText(networkId)} not started: shutting down`); return; }
-      runSyncForNetwork(networkId).catch(err =>
+      return runSyncForNetwork(networkId).catch(err =>
         log.error(`Triggered sync (${peerText(event)}) for network ${peerText(networkId)} failed: ${peerText(err)}`),
       );
-    }).catch(err => log.error(`Failed to import sync engine (${peerText(event)}): ${peerText(err)}`));
+    }).catch(err => log.error(`Failed to import sync engine (${peerText(event)}): ${peerText(err)}`)));
   }
 
   // N-7: when a member departs, auto-adopt its children as direct children of this instance
@@ -220,8 +221,7 @@ notifyRouter.post('/', notifyRateLimit, requireAuth, (req, res) => {
     }
     // The departing peer's PAT stays valid only while it is still a member of
     // some other shared network; otherwise revoke it (and our outbound token).
-    revokePeerCredentialsIfOrphaned(instanceId)
-      .catch(err => log.error(`peer credential revocation for ${instanceId}: ${err}`));
+    revokePeerCredentialsBehind(instanceId);
   }
 
   // We have been ejected from this network — mark as ejected and remove it locally
@@ -245,8 +245,7 @@ notifyRouter.post('/', notifyRateLimit, requireAuth, (req, res) => {
     // cannot keep hitting our data endpoints after the ejection.
     for (const memberId of formerMembers) {
       if (memberId === cfgEject.instanceId) continue;
-      revokePeerCredentialsIfOrphaned(memberId)
-        .catch(err => log.error(`peer credential revocation for ${memberId}: ${err}`));
+      revokePeerCredentialsBehind(memberId);
     }
   }
 

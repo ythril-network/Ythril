@@ -135,7 +135,7 @@ describe('a search service that is down defers the confirmation instead of faili
     assert.match(fn, /afterSearchUp\(/, 'a deferred space is never revisited: nothing waits for the service to come back');
     const at = fn.indexOf('afterSearchUp(');
     const registered = balancedFrom(fn, at + 'afterSearchUp'.length - 1, 'the afterSearchUp call');
-    assert.match(registered, /confirmSpaceIndexesInBackground\(/,
+    assert.match(registered, /confirm(?:SpaceIndexesInBackground|IndexesBehind)\(/,   // `confirmIndexesBehind` holds that same function's run under the space
       'the late confirmation must be the same function as the boot one, so it runs under the same concurrency bound');
   });
 
