@@ -116,6 +116,15 @@ describe('an inverse pair keeps the direction with data on every door', { skip, 
     assert.ok((past.body?.notTaken ?? []).some(n => n.why === 'too-large'), `${cap + 2} labels (a pair past the cap of ${cap}) named nothing too-large`);
   });
 
+  // L2 (fix round 1): the probe's reads are chunked and each bounded; without one deadline over them all, a slow store took a read's bound per
+  // chunk (the cap's chunks times the per-read bound) before the import failed.
+  it('the probe has one deadline over all its reads, below what a bound per chunk would allow', () => {
+    const { INVERSE_PROBE_TOTAL_MS: total, INVERSE_PROBE_MAX_MS: each, INVERSE_PROBE_CHUNK: chunk, INVERSE_PROBE_LABELS_MAX: cap } = actModule;
+    assert.ok(Number.isInteger(total) && total > 0, 'INVERSE_PROBE_TOTAL_MS is not exported by server/src/spaces/schema-rdf-import-act.ts');
+    const chunks = Math.ceil(cap / chunk);
+    assert.ok(chunks > 1 && total >= each && total < each * chunks, `the probe may take ${total} ms in all, and ${each} ms a read over ${chunks} reads: the overall deadline bounds nothing`);
+  });
+
   it('the dropped IRI is named with its text bounded, and no answer carries a raw control character', async () => {
     const long = `${EX}${'x'.repeat(5_000)}`;
     await d.col(d.spaceCollection(TEXT, 'edges')).insertOne(edgeDoc(TEXT, 'text-e1', 'short'));

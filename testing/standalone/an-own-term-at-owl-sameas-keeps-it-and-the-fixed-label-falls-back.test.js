@@ -76,4 +76,27 @@ describe('the fixed labels resolve to OWL\'s own properties', () => {
     const kinds = Object.keys(typeSchemas).length + 1;
     assert.ok(enumerations <= kinds, `1 500 resolutions enumerated the type maps ${enumerations} times (at most ${kinds}: once per resolved meta)`);
   });
+
+  // L5 (fix round 1): the resolved meta is the key of every per-meta cache (the type closure, the label readings, the claimed term addresses),
+  // so the same input meta must give the same resolved object, or each request rebuilds them.
+  it('the same input meta resolves to the same object, and an edited meta to a fresh one (L5)', () => {
+    const input = { rdf: { enabled: true, base: BASE, vocab: VOCAB, baseEpoch: 0 }, typeSchemas: { entity: { Person: {} }, edge: { knows: {} } } };
+    const first = schemaPackage.withRdfFixedDefinitions(input);
+    assert.ok(first.typeSchemas.edge.sameAs, 'the fixed labels are merged in');
+    assert.equal(schemaPackage.withRdfFixedDefinitions(input), first, 'two calls with one meta returned two objects, so every cache keyed on the result is rebuilt per call');
+    const edited = { ...input, typeSchemas: { ...input.typeSchemas, edge: { knows: {}, likes: {} } } };
+    const second = schemaPackage.withRdfFixedDefinitions(edited);
+    assert.notEqual(second, first);
+    assert.ok(second.typeSchemas.edge.likes && second.typeSchemas.edge.sameAs, 'an edited meta is merged afresh');
+    assert.equal(first.typeSchemas.edge.likes, undefined, 'the first answer was not changed by the second');
+    const own = { ...input, typeSchemas: { ...input.typeSchemas, edge: { sameAs: { description: 'mine' } } } };
+    assert.equal(schemaPackage.withRdfFixedDefinitions(own).typeSchemas.edge.sameAs.description, 'mine', 'an own definition is never overwritten');
+  });
+
+  // L8 (fix round 1): the fixed-term row is derived from the list of fixed labels, so the two name the same labels.
+  it('the fixed-term row names exactly the fixed labels (L8)', () => {
+    assert.deepEqual(Object.keys(termIri.FIXED_TERM_IRIS).sort(), [...schemaPackage.RDF_FIXED_LABELS].sort(), 'FIXED_TERM_IRIS and RDF_FIXED_LABELS name different labels');
+    assert.equal(termIri.FIXED_TERM_IRIS.sameAs, OWL_SAME_AS);
+    assert.equal(termIri.FIXED_TERM_IRIS.differentFrom, OWL_DIFFERENT_FROM);
+  });
 });
