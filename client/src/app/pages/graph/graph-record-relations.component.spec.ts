@@ -19,6 +19,7 @@ import { parseGraphCloud, type GraphCloud, type GraphCloudAnswer } from '../../c
 import { WAIT_GIVE_UP_MS } from '../../core/wait-give-up';
 import { GraphRecordRelationsComponent } from './graph-record-relations.component';
 import { PHASE, cloudOf, yFlowsCloud } from './graph-record-panel.fixture';
+import { kindsAnswer } from './graph-cloud-kinds.fixture';
 
 interface Page { f: ComponentFixture<GraphRecordRelationsComponent>; c: GraphRecordRelationsComponent; http: HttpTestingController; }
 
@@ -208,10 +209,24 @@ describe('relations the cloud does not hold (C1)', () => {
     const p = mount();
     const edges = pending(p).map(body).filter((b) => b.collection === 'edges');
     expect(edges).toEqual(expect.arrayContaining([
-      expect.objectContaining({ space: 'y-flows', filter: { from: PHASE } }),
-      expect.objectContaining({ space: 'y-flows', filter: { to: PHASE, from: { $ne: PHASE } } }),
+      expect.objectContaining({ space: 'y-flows', filter: { from: PHASE, fromKind: { $nin: ['fact', 'chrono', 'file'] } } }),
+      expect.objectContaining({ space: 'y-flows', filter: { to: PHASE, toKind: { $nin: ['fact', 'chrono', 'file'] }, $nor: [{ from: PHASE, fromKind: { $nin: ['fact', 'chrono', 'file'] } }] } }),
     ]));
     expect(edges).toHaveLength(2);
+  });
+
+  it('reads a picked fact\'s edges by the fact\'s kind at that end, never an entity\'s that shares its id (D-F2)', () => {
+    const cloud = parseGraphCloud(kindsAnswer({
+      space: 'work', rows: [{ id: 'same', name: 'An entity', kind: 'entity', at: [0, 0, 0] }, { id: 'same', name: 'A fact', kind: 'fact', at: [1, 0, 0] }], edges: [], links: [],
+    }).body);
+    const p = mount(cloud, 'same');
+    p.f.componentRef.setInput('index', 1);
+    p.f.detectChanges();
+    // the entity's reads, started by the first pick, were cancelled by this one
+    const edges = pending(p).filter((r) => !r.cancelled).map(body).filter((b) => b.collection === 'edges').map((b) => b.filter);
+    expect(edges).toHaveLength(2);
+    expect(edges).toContainEqual({ from: 'same', fromKind: 'fact' });
+    expect(edges).toContainEqual({ to: 'same', toKind: 'fact', $nor: [{ from: 'same', fromKind: 'fact' }] });
   });
 
   it('lists every edge the cloud does not hold by label and far name with its kind, reading past a page of edges the cloud holds', () => {
@@ -308,7 +323,7 @@ describe('a second pick (C1)', () => {
     expect(first.every((r) => r.cancelled)).toBe(true);
     expect(groups(p).map((g) => g.label)).toEqual(['checks']);
     const second = pending(p).map(body).filter((b) => b.collection === 'edges');
-    expect(second).toEqual(expect.arrayContaining([expect.objectContaining({ filter: { from: 'phase-review' } })]));
+    expect(second).toEqual(expect.arrayContaining([expect.objectContaining({ filter: { from: 'phase-review', fromKind: { $nin: ['fact', 'chrono', 'file'] } } })]));
   });
 });
 

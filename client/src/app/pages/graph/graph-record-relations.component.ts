@@ -288,7 +288,8 @@ export class GraphRecordRelationsComponent {
     effect(() => {
       const cloud = this.cloud(), i = this.index(), space = this.space();
       untracked(() => {
-        const key = `${space}\u0000${cloud.ids[i] ?? ''}`;
+        // a record is its kind and id: picking the fact that shares the open entity's id reads the fact's relations anew
+        const key = kindKeyOf(`${space}\u0000${RECORD_KINDS[cloud.kind[i] ?? 0] ?? 'entity'}`, cloud.ids[i] ?? '');
         if (key === this.shownKey) return;
         this.shownKey = key;
         this.revealed.set(new Map());
@@ -427,7 +428,7 @@ export class GraphRecordRelationsComponent {
     const self = kindKeyOf(RECORD_KINDS[cloud.kind[i] ?? 0] ?? 'entity', id);
     const outside = (r: Relation): boolean => { const key = kindKeyOf(r.otherKind, r.otherId); return key === self || !near.has(key); };
     const step = (skip: number, rows: readonly Row[], pages: number): Observable<PartState> =>
-      relationsPage(this.http, space, id, direction, skip).pipe(switchMap((page) => {
+      relationsPage(this.http, space, id, direction, skip, RECORD_KINDS[cloud.kind[i] ?? 0] ?? 'entity').pipe(switchMap((page) => {
         const sent = skip + page.relations.length;
         // a relation written between two page reads shifts the order, so a later page can repeat an edge already listed: it is listed once
         const kept = [...rows], listed = new Set(rows.map((r) => r.id));
