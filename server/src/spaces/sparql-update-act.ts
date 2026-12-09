@@ -186,7 +186,11 @@ const statementWords = (q: Quad): { subject: string; predicate: string; object: 
 /** The statements a reason names, at most this many each; the rest counted. */
 const NAMED_MAX = 20;
 function reasonsBody(reasons: readonly ReasonEntry[]): Array<Record<string, unknown>> {
-  return reasons.map(r => ({ code: r.code, message: r.message, ...(r.outcome === 'recorded' ? { kept: r.kept } : {}), statements:r.quads.slice(0, NAMED_MAX).map(statementWords), count: r.quads.length }));
+  return reasons.map(r => ({
+    code: r.code, message: r.message, ...(r.outcome === 'recorded' ? { kept: r.kept } : {}), statements: r.quads.slice(0, NAMED_MAX).map(statementWords), count: r.quads.length,
+    // The stored rows a reason names beyond its statements (a relationship stored under two spellings): as the import's report lists them.
+    ...(r.records ? { records: r.records.slice(0, NAMED_MAX) } : {}),
+  }));
 }
 /** The statements left out on purpose, grouped by why, each group named as a reason is. */
 function notTakenBody(entries: readonly NotTakenEntry[]): Array<Record<string, unknown>> {

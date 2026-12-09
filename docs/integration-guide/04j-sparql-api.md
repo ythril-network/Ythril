@@ -247,7 +247,7 @@ Removing an edge's asserted triple (`<from> <label> <to>`) is refused (`edge-end
 `attempts`; `ids`, the ids of the records it inserted, by kind; `statements`, the statements of the Update by what became of them: `taken`
 (part of a write; `removed` and `inserted` count only these), `noops` (a removal no record holds, an insert a record already holds, an insert of a type a record already has by its sub-type) and
 `notTaken` (left out: the space's mode recorded and dropped them, or the server owns them). `reasons` names each recorded statement by its
-subject and predicate and its value by kind and length, with the rule (`code`, `message`, `kept`, `count`, `statements`); `notTaken`
+subject and predicate and its value by kind and length, with the rule (`code`, `message`, `kept`, `count`, `statements`, and `records`, the ids of the stored edges it names, which is both rows of a relationship stored under two spellings); `notTaken`
 (the list) names each group of statements left out on purpose the same way. An Update whose every statement was dropped changes no record,
 and says so here. MCP gives the same object in `structuredContent` and in the second text block.
 

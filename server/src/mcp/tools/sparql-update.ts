@@ -31,7 +31,7 @@ export const SPARQL_UPDATE_OUTPUT_SCHEMA = {
       type: 'object', description: 'What became of the Update\'s statements: taken (part of a write; `removed` and `inserted` count only these), noops (no record held the removed value, or already held the inserted one) and notTaken (left out: recorded and dropped by the space\'s mode, or owned by the server).',
       properties: { removed: { type: 'integer' }, inserted: { type: 'integer' }, taken: { type: 'integer' }, noops: { type: 'integer' }, notTaken: { type: 'integer' } },
     },
-    reasons: { type: 'array', description: 'The statements the space\'s mode recorded and dropped, named by their subject and predicate and the value\'s kind and length, with the rule (`code`, `message`, `kept`, `count`).', items: { type: 'object' } },
+    reasons: { type: 'array', description: 'The statements the space\'s mode recorded and dropped, named by their subject and predicate and the value\'s kind and length, with the rule (`code`, `message`, `kept`, `count`, and `records`: the ids of the stored edges it names).', items: { type: 'object' } },
     notTaken: { type: 'array', description: 'The statements left out on purpose (the server owns them), grouped by why, named as `reasons` are.', items: { type: 'object' } },
   },
   required: ['inserted', 'converged', 'deleted', 'recordsChanged', 'attempts'],
