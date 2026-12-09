@@ -164,6 +164,16 @@ const LIST_ORDER_INDEXES: readonly SpaceIndex[] = (Object.keys(SORTABLE_FIELDS) 
     };
   }));
 
+/**
+ * The type statistics' two ends (Q-1050, `spaces/entity-type-stats.ts` `typeEndQuery`): the newest and the last changed entity of one type,
+ * each a sorted `find` with `limit(1)` that walks its index from the latest key, where grouping the type took 0.9 to 2.3 s on 200 000 entities
+ * (bundle-429). Not boot-safe: the build reads every entity, so on an existing collection it is the background pass's. `report`: until it
+ * stands the read sorts the type in memory, slowly and correctly, inside its `maxTimeMS`.
+ */
+const TYPE_END_INDEXES: readonly SpaceIndex[] = (['createdAt', 'updatedAt'] as const).map((field): SpaceIndex => ({
+  part: 'entities', keys: { type: 1, [field]: -1 as const, _id: 1 }, options: { name: `type_stats_${field}` }, policy: 'report', bootSafe: false,
+}));
+
 /** An index every builder runs the same way: `throw` and built at every boot. */
 const plain = (part: SpacePart, keys: SpaceIndex['keys'], options: SpaceIndexOptions = {}): SpaceIndex =>
   ({ part, keys, options, policy: 'throw', bootSafe: true });
@@ -255,6 +265,7 @@ export const SPACE_INDEXES: readonly SpaceIndex[] = Object.freeze([
   // boot, as it was; the others are new on collections that may be large, so on an existing one they are the background pass's (built at init on a new one).
   ...FORKING_FAMILIES.flatMap(part => FORK_INDEXES.map((ix): SpaceIndex => ({ ...plain(part, ix.keys, declaredOptions(ix)), bootSafe: part === 'facts' }))),
   plain('entities', { name: 1, type: 1 }),
+  ...TYPE_END_INDEXES,
   /*
    * The edges' identity: unique over `(from, to, label, fromKind, toKind)` OVER THE ROWS WHOSE `forkOf` IS NULL OR ABSENT (Q-624: a fork edge shares its subject's
    * five fields and sits outside the slot), the guarantee `edgeIdFor` derives an id from. NOT boot-safe and still `throw`: a new or empty collection is built here by

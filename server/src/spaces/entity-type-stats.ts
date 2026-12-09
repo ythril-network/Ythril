@@ -14,7 +14,8 @@
  *   `$price` is a key, and a declared lookup asks `Object.hasOwn`, so a type named `__proto__` or `constructor` is a type and nothing else.
  * - **A read that hangs a request.** Every pass carries `maxTimeMS`; a pass the store stops is {@link TypeStatsBusy}, answered `503
  *   type_stats_busy` in our words on both doors, never the store's own text. The fill pass reads at most `floor(fillWork / keys)` records,
- *   so its cost is bounded whatever the type's size or field count; the whole-type pass reads at most `scanCap` records.
+ *   so its cost is bounded whatever the type's size or field count; the count reads at most one past `scanCap` records,
+ *   and each end one record through its index.
  * - **A field list that tells a caller what it may not read.** A declared key nobody fills is the schema speaking, so it is listed only
  *   where the caller reads the member's schema (`schemaReadable`); a filled key is the records speaking and is always listed.
  * - **Paying twice for one answer.** An answer is held per member, type and bounds until an entity of that member is written
@@ -22,8 +23,9 @@
  *
  * ## The passes, per member, in parallel
  *
- *  1. The whole type: the count, and the newest and last changed record (`$top`, ties to the lower `_id`), over at most `scanCap` records,
- *     with an existence check one past the cap that sets `truncated.scan` and marks both ends `partial`.
+ *  1. The whole type: the count, to at most one past `scanCap` (past the cap it sets `truncated.scan` and marks both ends `partial`), and
+ *     the newest and last changed record, each one sorted read of an index ({@link typeEndQuery}; ties to the lower `_id`). Grouping the
+ *     type to find its ends took 0.9 to 2.3 s on 200 000 entities (bundle-429 measurement); the indexed read takes one key.
  *  2. The keys: the declared keys of the type, then the keys the first `KEY_SAMPLE` records use, by name; at most `FIELD_CAP` in all.
  *  3. The fill, after 2: one `$group` over the first `floor(fillWork / keys)` records, a key filled when its value is not null, '' or [].
  */
@@ -112,14 +114,31 @@ const endOf = (row: EndRow | null | undefined, partial: boolean): TypeStatsEnd |
   : null;
 const atOf = (v: unknown): string | null => v instanceof Date ? v.toISOString() : typeof v === 'string' ? v : null;
 
-/** Run one aggregation of a member's entities, a stopped pass answered as {@link TypeStatsBusy}. */
-async function aggregate<T extends Document>(memberId: string, pipeline: object[], maxTimeMS: number): Promise<T[]> {
+/** Run one read of the store, a pass it stopped at its `maxTimeMS` answered as {@link TypeStatsBusy}. */
+async function bounded<T>(read: () => Promise<T>): Promise<T> {
   try {
-    return await col(spaceCollection(memberId, 'entities')).aggregate<T>(pipeline, { maxTimeMS }).toArray();
+    return await read();
   } catch (err) {
     if (isMaxTimeExpired(err)) throw new TypeStatsBusy();
     throw err;
   }
+}
+
+/** Run one aggregation of a member's entities through {@link bounded}. */
+const aggregate = <T extends Document>(memberId: string, pipeline: object[], maxTimeMS: number): Promise<T[]> =>
+  bounded(() => col(spaceCollection(memberId, 'entities')).aggregate<T>(pipeline, { maxTimeMS }).toArray());
+
+/** The two ends of a type: the field each is the latest of. */
+export type TypeEndField = 'createdAt' | 'updatedAt';
+/**
+ * The query of one end of `typeName`: its chosen rows, latest `field` first, the lower `_id` winning a tie. Served by the `{ type, field, _id }`
+ * indexes of `spaces/space-indexes.ts` (`TYPE_END_INDEXES`), so `limit(1)` reads one index key and one record whatever the type's size; without
+ * them the store sorts the whole type. `a-type-stats-ends-ride-an-index-db` holds the plan.
+ */
+export function typeEndQuery(typeName: string, field: TypeEndField): { filter: Document; sort: Record<string, 1 | -1> } {
+  const sort: Record<string, 1 | -1> = { [field]: -1 };
+  sort['_id'] = 1;
+  return { filter: { type: typeName, ...CHOSEN_VERSION_ROWS }, sort };
 }
 
 /** The declared keys of `typeName` in `memberId`, in the schema's order. */
@@ -131,12 +150,16 @@ function declaredKeysOf(memberId: string, typeName: string): string[] {
 
 async function readMember(memberId: string, typeName: string, declaredKeys: readonly string[], fillWork: number, scanCap: number, maxTimeMS: number): Promise<TypeStatsMember> {
   const match = { $match: { type: typeName, ...CHOSEN_VERSION_ROWS } };
-  const end = (field: string) => ({ $top: { sortBy: { [field]: -1, _id: 1 }, output: { id: '$_id', name: '$name', at: `$${field}` } } });
+  const rows = col<Document>(spaceCollection(memberId, 'entities'));
+  const end = async (field: TypeEndField): Promise<EndRow | undefined> => {
+    const { filter, sort } = typeEndQuery(typeName, field);
+    const [row] = await bounded(() => rows.find(filter, { projection: { _id: 1, name: 1, [field]: 1 }, sort, limit: 1, maxTimeMS }).toArray());
+    return row ? { id: String(row._id), name: row['name'], at: row[field] } : undefined;
+  };
+  // One past the cap: a type larger than `scanCap` is counted to the cap and said (`truncated.scan`), never counted to its end.
   const whole = Promise.all([
-    aggregate<{ n: number; newest: EndRow; lastChanged: EndRow }>(memberId, [
-      match, { $limit: scanCap }, { $group: { _id: null, n: { $sum: 1 }, newest: end('createdAt'), lastChanged: end('updatedAt') } },
-    ], maxTimeMS),
-    aggregate<{ _id: unknown }>(memberId, [match, { $skip: scanCap }, { $limit: 1 }, { $project: { _id: 1 } }], maxTimeMS),
+    bounded(() => rows.countDocuments({ type: typeName, ...CHOSEN_VERSION_ROWS }, { limit: scanCap + 1, maxTimeMS })),
+    end('createdAt'), end('updatedAt'),
   ]);
   const keyed = (async () => {
     const [found] = await aggregate<{ keys: string[] }>(memberId, [
@@ -161,9 +184,9 @@ async function readMember(memberId: string, typeName: string, declaredKeys: read
     ], maxTimeMS) : [];
     return { keys, capped: all.length > FIELD_CAP, seen: row?.['seen'] ?? 0, filled: keys.map((_, i) => row?.[`f${i}`] ?? 0), limit };
   })();
-  const [[[top], over], fill] = await Promise.all([whole, keyed]);
-  const count = top?.n ?? 0;
-  const scanBit = over.length > 0;
+  const [[counted, newest, lastChanged], fill] = await Promise.all([whole, keyed]);
+  const count = Math.min(counted, scanCap);
+  const scanBit = counted > scanCap;
   const scanned = fill.keys.length === 0 ? count : fill.seen;
   const truncated: TypeStatsTruncated = {
     ...(scanBit ? { scan: 'entities' as const, limit: scanCap } : {}),
@@ -178,8 +201,8 @@ async function readMember(memberId: string, typeName: string, declaredKeys: read
     scanned,
     fields: fill.keys.map((name, i) => ({ name, declared: declared.has(name), filled: fill.filled[i] ?? 0 })),
     fieldsSampled: KEY_SAMPLE,
-    newest: count > 0 ? endOf(top?.newest, scanBit) : null,
-    lastChanged: count > 0 ? endOf(top?.lastChanged, scanBit) : null,
+    newest: count > 0 ? endOf(newest, scanBit) : null,
+    lastChanged: count > 0 ? endOf(lastChanged, scanBit) : null,
     truncated: Object.keys(truncated).length > 0 ? truncated : null,
   };
 }
