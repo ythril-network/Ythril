@@ -11,10 +11,9 @@ import { resolveMasterSecret, isEnvelope, encryptForWriting, decryptEnvelope } f
 import { envIntOpt } from './env-num.js';
 import { migrateTokenRightsOnBoot } from '../auth/backfill-token-rights.js';
 import { keyedLock } from '../util/keyed-lock.js';
-import { startInBackground } from '../util/background-work.js';
+import { startInBackground, trackInBackground } from '../util/background-work.js';
 import { renameOverSync } from '../util/rename-over.js';
 import { pathPresentSync } from '../util/path-present.js';
-import { settledWithin } from '../util/time-bound.js';
 import { migrateProxiesToViews, holdsLegacyProxies } from './migrate-proxies-to-views.js';
 import { validateViews } from './view-shape.js';
 import { validateConfigLimits } from './config-limits.js';
@@ -758,18 +757,10 @@ function judgeOwedChange(): void {
 
 /**
  * Run a reload of config.json under the one reload lock, so the watcher's reloads and `POST /api/admin/reload-config`
- * never overlap and {@link configReloadsSettled} waits for both kinds.
+ * never overlap, held as `config-reload` background work, so the scheduling close and a test wait for both kinds there.
  */
 export function runConfigReload<T>(reload: () => Promise<T>): Promise<T> {
-  return _reloadLock.run(RELOAD_KEY, reload);
-}
-
-/**
- * Resolve once no reload is running, or after `withinMs`, whichever is first; true when they settled. A reload stuck in a
- * space's init must not hold a shutdown or a test teardown for ever.
- */
-export async function configReloadsSettled({ withinMs }: { withinMs: number }): Promise<boolean> {
-  return (await settledWithin(_reloadLock.idle(RELOAD_KEY), withinMs)).finished;
+  return trackInBackground('config-reload', null, _reloadLock.run(RELOAD_KEY, reload));
 }
 
 /** Stop watching config.json: removes exactly the listener `startConfigWatcher` registered. Idempotent. */
@@ -837,8 +828,9 @@ export function startConfigWatcher(
     // save must merge rather than take the claimed file for its own (Q-1044).
     configFile.claim(now!);
     log.info('config.json changed on disk — reloading');
-    // The lock never lets one reload's failure stop the next; the failure is handled inside, because nobody awaits it.
-    void runConfigReload(async () => {
+    // The lock never lets one reload's failure stop the next; the failure is handled inside, because nobody awaits it. Queued on the lock
+    // in this turn, as the reload door's are, and held as `config-reload` background work as theirs are.
+    const reload = _reloadLock.run(RELOAD_KEY, async () => {
       try {
         await onExternalChange();
         configFile.record();
@@ -859,6 +851,7 @@ export function startConfigWatcher(
         log.error(`Reload after external config change failed; keeping current config: ${err}`);
       }
     });
+    startInBackground('config-reload', null, () => reload);
   };
   const listener = (curr: fs.Stats): void => { if (curr.mtimeMs !== 0) judge(); };   // 0: removed, or mid-replace
   _judgeChange = judge;

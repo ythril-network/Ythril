@@ -26,6 +26,8 @@ import { bodyOf, blockAfter } from './_structural-window.mjs';
 const src = (f) => stripComments(readFileSync(f, 'utf8'));
 const BOOT_FN = 'startConfiguredInstanceServices';
 const SWEEP = 'sweepEverySpaceAtBoot';
+/** A tracked start whose work is the call that follows it, and nothing else: `startInBackground('boot-sweep', null, () => `. */
+const TRACKED_START = /^startInBackground\(\s*'[a-z-]+'\s*,\s*[A-Za-z_.]+\s*,\s*(?:async\s*)?\(\)\s*=>\s*$/;
 
 /**
  * Whether the statement holding `at` sits at the top level of `block` (the text between its braces) with nothing
@@ -71,7 +73,11 @@ describe('the suppression sweep runs at every start', () => {
     const blockInner = block.slice(1, -1);
     const sweepAt = blockInner.search(new RegExp(`\\b${SWEEP}\\(`));
     assert.ok(sweepAt > -1, 'the afterListening callback does not start the sweep');
-    assert.ok(unconditionalAt(blockInner, sweepAt),
+    // The sweep is started as tracked background work (Q-1096 S5): the statement is a `startInBackground(kind, key, () => …)` whose work
+    // is the sweep's call itself, with nothing between that could make it conditional. Else the call is the statement, as before.
+    const tracked = blockInner.lastIndexOf('startInBackground(', sweepAt);
+    const startAt = tracked > -1 && TRACKED_START.test(blockInner.slice(tracked, sweepAt)) ? tracked : sweepAt;
+    assert.ok(unconditionalAt(blockInner, startAt),
       `the boot sweep is started under a condition inside the afterListening callback: ${blockInner.trim().split('\n')[0]}`);
   });
 });

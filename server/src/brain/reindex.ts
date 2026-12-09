@@ -59,6 +59,8 @@ import { needsReindex, clearReindexFlag, setReindexNeeded } from '../spaces/_sha
 import { configuredSpaces } from '../spaces/space-lookup.js';
 import { reindexInProgress } from '../metrics/registry.js';
 import { log, peerText } from '../util/log.js';
+import { startInBackground } from '../util/background-work.js';
+import { yieldToEventLoop } from '../util/yield-to-event-loop.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { queueEmbedSweep, countUnswept, type SweepCursor } from './queue-embed-sweep.js';
 import { EMBED_PRIORITY, getEmbedJobCounts } from './embed-queue.js';
@@ -212,10 +214,11 @@ export async function startReindex(plan: ReindexPlan): Promise<void> {
 
 /**
  * Start (or resume) a run's sweep on the next turn, so the caller's response is not held behind it. The caller HOLDS the run's
- * lease (it created the run, or `takeSweepLease` returned it): the sweep renews it and never asks for it.
+ * lease (it created the run, or `takeSweepLease` returned it): the sweep renews it and never asks for it. Held as background work of
+ * the space from this call on, so a wait made once the caller returned covers the sweep; `sweepRun` says its own failure.
  */
 function sweepInBackground(spaceId: string): void {
-  setImmediate(() => { void sweepRun(spaceId); });
+  startInBackground('reindex-sweep', spaceId, () => yieldToEventLoop().then(() => sweepRun(spaceId)));
 }
 
 /**

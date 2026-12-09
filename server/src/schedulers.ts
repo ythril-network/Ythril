@@ -32,7 +32,8 @@
  */
 import { log } from './util/log.js';
 import { closeCronArming } from './util/cron-arming.js';
-import { configReloadsSettled, stopConfigWatcher } from './config/loader.js';
+import { stopConfigWatcher } from './config/loader.js';
+import { backgroundSettledWithin } from './util/background-work.js';
 
 /**
  * Re-arm every scheduler whose cron expression is captured at start time.
@@ -85,7 +86,7 @@ export async function rearmCronSchedulers(): Promise<void> {
  */
 export async function closeScheduling({ withinMs }: { withinMs: number }): Promise<void> {
   stopConfigWatcher();
-  if (!(await configReloadsSettled({ withinMs }))) {
+  if (!(await backgroundSettledWithin({ kind: 'config-reload' }, withinMs)).finished) {
     log.warn(`Stopping schedulers: a config reload was still running after ${withinMs} ms; it can no longer arm anything`);
   }
   closeCronArming();

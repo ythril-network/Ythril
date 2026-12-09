@@ -71,6 +71,7 @@ import { backoffDelayMs } from '../util/backoff.js';
 import { mapLimit } from '../util/map-limit.js';
 import { singleFlight } from '../util/single-flight.js';
 import { warnOnce } from '../util/warn-once.js';
+import { startInBackground } from '../util/background-work.js';
 
 export type SearchState = 'unknown' | 'up' | 'down' | 'absent';
 
@@ -235,7 +236,9 @@ export function createSearchReadiness(deps: SearchReadinessDeps) {
     if (was === 'down' || was === 'absent') {
       log.info(`Database search is back after ${Math.round((now() - (since ?? now())) / 1000)}s; resuming ${waiters.size} waiting item(s).`);
     }
-    void emit().catch(err => log.warn(`Search readiness: resuming waiters failed (${describeError(err)})`));
+    // Started in this turn, so the waiters are taken before anything else runs; held so a test and the shutdown can wait for them.
+    const resumed = emit().catch(err => log.warn(`Search readiness: resuming waiters failed (${describeError(err)})`));
+    startInBackground('search-readiness', null, () => resumed);
   }
 
   function nextDelayMs(): number {
@@ -340,7 +343,7 @@ export function createSearchReadiness(deps: SearchReadinessDeps) {
    * replaces the first. Bounded: past {@link MAX_WAITERS} distinct keys a NEW key is refused and said so once.
    */
   function afterSearchUp(key: string, callback: () => unknown): void {
-    if (state === 'up') { void runWaiter(key, callback); return; }
+    if (state === 'up') { const run = runWaiter(key, callback); startInBackground('search-readiness', null, () => run); return; }
     if (!waiters.has(key) && waiters.size >= MAX_WAITERS) {
       overflowSaid(OVERFLOW, () => {
         log.warn(`Search readiness: ${MAX_WAITERS} items are already waiting for database search; further ones are not kept. A rebuild after it returns covers them.`);
