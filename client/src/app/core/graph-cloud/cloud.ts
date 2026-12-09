@@ -47,6 +47,11 @@ export interface GraphCloud {
   readonly edgesLeftOut: number;
   /** Record i's degree: the ends of edges at it. */
   readonly degree: Int32Array;
+  /**
+   * Every record's index, most connected first, ties by index: built once in the parse, since no edit changes a degree, so the search and
+   * the "most connected" lists walk it and stop at their cap instead of sorting on each keystroke.
+   */
+  readonly byDegree: Int32Array;
   /** The neighbours of record i are `neighbours[neighbourStart[i] .. neighbourStart[i + 1])`, one per edge end, so a pair joined twice is there twice. */
   readonly neighbourStart: Int32Array;
   readonly neighbours: Int32Array;
@@ -77,6 +82,19 @@ export function editRecord(cloud: GraphCloud, i: number, name: string, type: str
 
 /** The two ends of an edge in the flat `edges` list. */
 const ENDS = 2;
+
+/** The records ordered by degree, highest first, ties by index: a counting sort, one pass over the records and one over the degrees. */
+function degreeOrder(degree: Int32Array): Int32Array {
+  let top = 0;
+  for (let i = 0; i < degree.length; i++) if (degree[i] > top) top = degree[i];
+  // start[k]: where the records of degree top - k begin in the order
+  const start = new Int32Array(top + 2);
+  for (let i = 0; i < degree.length; i++) start[top - degree[i] + 1]++;
+  for (let k = 1; k < start.length; k++) start[k] += start[k - 1];
+  const order = new Int32Array(degree.length);
+  for (let i = 0; i < degree.length; i++) order[start[top - degree[i]]++] = i;
+  return order;
+}
 
 function list(answer: Record<string, unknown>, field: string, length?: number): unknown[] {
   const v = answer[field];
@@ -172,6 +190,7 @@ export function parseGraphCloud(answer: unknown): GraphCloud {
   }
   return {
     space: word(a, 'space'), revision: word(a, 'revision'), members, member, ids, names, types, type, labels,
-    src, dst, label, selfLoops, edgesLeftOut: count(a, 'edgesLeftOut'), degree, neighbourStart, neighbours, neighbourEdge,
+    src, dst, label, selfLoops, edgesLeftOut: count(a, 'edgesLeftOut'), degree, byDegree: degreeOrder(degree), neighbourStart, neighbours,
+    neighbourEdge,
   };
 }

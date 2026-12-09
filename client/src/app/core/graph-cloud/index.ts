@@ -24,4 +24,6 @@ export * from './renderer';
 export * from './shaders';
 export * from './neighbourhood';
 export * from './selection';
+export * from './filters';
+export * from './in-view';
 export type { LayoutMessage, LayoutRequest } from './layout.worker';

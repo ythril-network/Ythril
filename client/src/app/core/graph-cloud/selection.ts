@@ -5,17 +5,19 @@
  * ## What it answers
  *
  * `selectionStep(state, event)`: the selection after a pick (a dot, Enter on the hovered dot, an entry of the Relations tab, a focus record), a
- * click on the canvas, Escape, the record panel's close, Whole cloud or a new load. An event that changes nothing answers the same state object,
- * so a caller tells "nothing happened" by identity; one that changes it answers a new frozen object, and the old one is never written.
+ * click on the canvas, Escape, the record panel's close, Whole cloud, a new load, a search text or a filter (bundle-441). An event that changes
+ * nothing answers the same state object, so a caller tells "nothing happened" by identity; one that changes it answers a new frozen object, and
+ * the old one is never written.
  *
  * ## What it prevents
  *
- * A selection that cannot be cleared (D-97). The five ways to clear it are five events of one function, each pinned by its spec, so none is
- * forgotten in one place or broken unseen in another: a click on empty space that travelled under {@link CLICK_SLOP_PX} (a drag of that or more
- * is a camera move and changes nothing), a click on the picked dot, Escape from anything but a text field (a field's Escape is the field's),
- * the panel's close, and Whole cloud, which clears the search text too. The folder imports nothing of Angular or the app, so the rules run
- * without a browser. Whether a key belongs to a text field is `core/text-field.ts`'s answer, re-exported here, so the reducer and the Data model
- * scene read one function.
+ * A selection that cannot be cleared (D-97). Every way to clear it is an event of one function, each pinned by its spec, so none is forgotten
+ * in one place or broken unseen in another: a click on empty space that travelled under {@link CLICK_SLOP_PX} (a drag of that or more is a
+ * camera move and changes nothing), a click on the picked dot, Escape from anything but a text field (a field's Escape is the field's), the
+ * panel's close, Whole cloud, which clears the search text too, a search text, so its matches are what is lit, and a filter that hides the
+ * picked record (`hide` keeps the pick only where the visibility's byte is exactly 1, so a short or stale bitset clears it). The rules import
+ * nothing of Angular, so they run without a browser. Whether a key belongs to a text field is `core/text-field.ts`'s answer, re-exported here,
+ * so the reducer and the Data model scene read one function.
  */
 import { isTextField, type KeyTarget } from '../text-field';
 
@@ -48,7 +50,11 @@ export type SelectionEvent =
   /** Whole cloud: the pick and the search cleared. */
   | { readonly kind: 'whole' }
   /** A new cloud is read: the picked index named a record of the old one, so it goes; the search text stays. */
-  | { readonly kind: 'reload' };
+  | { readonly kind: 'reload' }
+  /** The search text changed: text clears the pick, so the matches are what is lit; an empty text (the field's own Escape) keeps it. */
+  | { readonly kind: 'search'; readonly text: string }
+  /** A filter changed: its visibility, one byte per record; the pick stays only where its byte is exactly 1. */
+  | { readonly kind: 'hide'; readonly dot: Uint8Array };
 
 const withPick = (state: Selection, picked: number): Selection =>
   state.picked === picked ? state : Object.freeze({ ...state, picked });
@@ -65,5 +71,12 @@ export function selectionStep(state: Selection, event: SelectionEvent): Selectio
     case 'close':
     case 'reload': return withPick(state, NO_PICK);
     case 'whole': return state.picked === NO_PICK && state.search === '' ? state : NO_SELECTION;
+    case 'search':
+      if (event.text === state.search) return state;
+      // a blank text matches nothing, so it lights nothing in place of the pick: only text that can match clears it (challenge F1)
+      return Object.freeze({ picked: event.text.trim() === '' ? state.picked : NO_PICK, search: event.text });
+    case 'hide':
+      // a short or stale bitset reads undefined, never 1, so it clears the pick instead of keeping it on a guess (vet g3 S2)
+      return state.picked === NO_PICK || event.dot[state.picked] === 1 ? state : withPick(state, NO_PICK);
   }
 }
