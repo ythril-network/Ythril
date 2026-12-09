@@ -53,8 +53,6 @@ export const STREAMED = FINAL.map((v) => v / 2);
 export const SIZES = Float32Array.from([2, 2, 1, 1, 1, 1], (d) => dotSize(d));
 
 export const EN = {
-  'graph.cloud.records.one': '{{count}} record', 'graph.cloud.records.other': '{{count}} records',
-  'graph.stats.edges.one': '{{count}} edge', 'graph.stats.edges.other': '{{count}} edges',
   'graph.record.relations.one': '{{count}} relation', 'graph.record.relations.other': '{{count}} relations',
   'graph.cloud.depthButton': 'Depth {{depth}}',
   // bundle-441: the counts read shown of total, the search counts its matches, and the live region and the lists read these words
@@ -133,6 +131,9 @@ export const reducedMotion = (): void => {
 export type Runner = (req: LayoutRequest, onPositions?: (p: Float32Array) => void) => Promise<Float32Array>;
 
 export function mount(space = 'work', focus?: string, store = new RecordingLayoutStore(), runner?: Runner): Page {
+  // every tab draws into its own fake context: a second mount in one case would otherwise read the first tab's buffers (bundle-441's
+  // reduced-motion case read the first tab's positions and saw Pull forward move nothing)
+  freshGl();
   const runs: LayoutRequest[] = [];
   TestBed.resetTestingModule();
   TestBed.configureTestingModule({

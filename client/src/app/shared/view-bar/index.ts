@@ -7,7 +7,7 @@ import { ViewBarMenuComponent } from './view-bar-menu.component';
 import { ViewBarPillComponent } from './view-bar-pill.component';
 import { ViewBarSearchComponent } from './view-bar-search.component';
 
-export { ViewBarComponent, ViewBarSwitchesSlotDirective } from './view-bar.component';
+export { ViewBarComponent, ViewBarSwitchesSlotDirective, VIEW_BAR_MIN_HEIGHT } from './view-bar.component';
 export { ViewBarMenuComponent, MENU_LISTED_CAP, type MenuEntry } from './view-bar-menu.component';
 export { ViewBarPillComponent } from './view-bar-pill.component';
 export { ViewBarSearchComponent, SEARCH_MAX_CHARS } from './view-bar-search.component';

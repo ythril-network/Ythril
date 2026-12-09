@@ -21,11 +21,16 @@ import { foldName } from './fold-name';
 
 export { foldName } from './fold-name';
 
+/** Whether `text` searches at all: a text that folds to nothing matches nothing and is no search, so the lists show what they show unsearched. */
+export function isSearching(text: string): boolean {
+  return foldName(text.trim()) !== '';
+}
+
 /** The shown records whose name holds `text`, most connected first, ties by index; none for an empty or blank text. */
 export function searchMatches(cloud: GraphCloud, text: string, dot: Uint8Array): Int32Array {
   assertPerRecord(cloud, dot, 'searchMatches dot');
+  if (!isSearching(text)) return new Int32Array(0);
   const wanted = foldName(text.trim());
-  if (wanted === '') return new Int32Array(0);
   const order = cloud.byDegree, folded = cloud.folded;
   const out = new Int32Array(order.length);
   let k = 0;

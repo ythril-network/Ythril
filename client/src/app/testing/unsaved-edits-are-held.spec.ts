@@ -41,6 +41,8 @@ const HOLDER_FLOOR = 20;
  */
 const NOT_A_DRAFT: Readonly<Record<string, string>> = {
   // Filters, queries and controls that act at once.
+  'src/app/shared/view-bar/view-bar-menu.component.ts': 'the view bar\'s checkbox menus hide or show names in the picture at once; a filter of what is seen, nothing is stored or lost',
+  'src/app/shared/view-bar/view-bar-search.component.ts': 'the view bar\'s search lights the matching records as it is typed; a query of what is seen, its host keeps the text across a reload',
   'src/app/pages/brain/rdf-export-panel.component.ts': 'the RDF export\'s format and edge choice only shape a download its button starts; nothing is stored',
   'src/app/pages/settings/schema-rdf-export.component.ts': 'the schema export\'s format only shapes a download its button starts; nothing is stored',
   'src/app/pages/settings/space-rdf-card.component.ts': 'the switch, base and vocabulary are fields of the settings dialog\'s draft, which SpaceSettingsState holds; the new base of a base change is sent by its own confirmed act at once',

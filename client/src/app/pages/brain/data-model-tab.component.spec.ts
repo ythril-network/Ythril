@@ -15,6 +15,7 @@ import { DataModelTabComponent } from './data-model-tab.component';
 import { yflowsErModel } from './data-model/er-model.fixture';
 import { FIT_MARGIN, OPEN_ZOOM_MAX } from './data-model/look-defaults';
 import { stubFrames } from './data-model/scene-test-harness';
+import { VIEW_BAR_MIN_HEIGHT } from '../../shared/view-bar';
 
 /** Where the tab starts on the page (the app's header, the Brain's space chips and tab strip), and what the page puts below it, px. */
 const TAB_TOP = 150, BELOW = 16;
@@ -84,7 +85,8 @@ const ROUNDING = 0.5, ZOOM_SLACK = 1e-3, FILLS = 0.97;
 /** The windows the tab is checked in (width, height), the larger and smaller of them for the resize, and the bar's height the scene stub leaves. */
 const WINDOWS = [[1280, 900], [1600, 1000], [1100, 700]] as const;
 const WIDE = WINDOWS[1], NARROW = WINDOWS[2];
-const BAR_H = 40;
+/** jsdom lays nothing out: the scene stub leaves the shared view bar its least height, the bar's own constant. */
+const BAR_H = VIEW_BAR_MIN_HEIGHT;
 
 /** Every drawn box lies inside the scene, with the fit margin on each side (half a pixel of rounding allowed). */
 function expectFramed(el: HTMLElement, w: number, h: number): void {

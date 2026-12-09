@@ -13,9 +13,8 @@
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { NgZone, reflectComponentType } from '@angular/core';
+import { reflectComponentType } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
 import { WAIT_GIVE_UP_MS } from '../../core/wait-give-up';
 import { DEFAULT_CAMERA, FLY_MS, boundingSphere, fitCamera } from '../../core/graph-cloud/camera';
 import type { GraphCloudAnswer } from '../../core/graph-cloud/cloud';
@@ -34,7 +33,7 @@ import { declared, declaredText } from './declared-style.fixture';
 import { GraphRecordPanelComponent } from './graph-record-panel.component';
 import { GRAPH_CLOUD_STYLES } from './graph-cloud.styles';
 import {
-  NOT_FOUND, SERVER_FAULT, KEY_TURNS, HOSTILE, W, H, FADED, NAMES, IDS, answer, urlOf, FINAL, STREAMED, SIZES, type Page, frames, rec, gl, freshGl,
+  NOT_FOUND, SERVER_FAULT, KEY_TURNS, HOSTILE, W, H, FADED, NAMES, IDS, answer, urlOf, FINAL, STREAMED, SIZES, type Page,
   reducedMotion, type Runner, mount, settle, loaded, el, canvas, camera, startCamera, screenOf, click, dotAlpha, dotPositions, labels, button, gate,
   overlay, notice, key, pointer, panelOf, withoutWebGl,
 } from './graph-cloud.harness.fixture';
@@ -69,7 +68,6 @@ describe('loading and drawing the cloud (B2)', () => {
     expect(first.runs.length).toBe(1);
     await settle();
     first.fixture.destroy();
-    freshGl();
     const again = await loaded('work', undefined, store);
     expect(again.runs.length, 'the stored layout is drawn, not laid out again').toBe(0);
     expect(dotPositions(again)).toEqual(Array.from(FINAL));

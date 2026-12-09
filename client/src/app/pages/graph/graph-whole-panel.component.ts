@@ -17,6 +17,7 @@ import { TranslocoPipe } from '@jsverse/transloco';
 import type { GraphCloud } from '../../core/graph-cloud/cloud';
 import type { MenuEntry } from '../../core/graph-cloud/filters';
 import { IN_VIEW_CAP } from '../../core/graph-cloud/in-view';
+import { isSearching } from '../../core/graph-cloud/search';
 import { PluralText } from '../../core/plural-text.service';
 import { GraphRecordRowComponent } from './graph-record-row.component';
 import { namedTypeSwatch } from './graph-type-swatch';
@@ -52,10 +53,12 @@ let wholePanels = 0;
   `],
   template: `
     <section class="whole" [attr.aria-labelledby]="titleId">
-      <h2 class="whole-title" [id]="titleId">{{ 'graph.cloud.panel.title' | transloco }}</h2>
+      <!-- the tab's focus home without WebGL2, where the canvas is hidden (review-c 2): focusable by script, not a Tab stop -->
+      <h2 class="whole-title" tabindex="-1" [id]="titleId">{{ 'graph.cloud.panel.title' | transloco }}</h2>
       @if (searching()) {
         <h3 class="whole-head">{{ 'graph.cloud.panel.matches' | transloco }} <span class="whole-count">{{ all().length }}</span></h3>
-        @if (all().length === 0) { <p class="whole-none" role="status">{{ 'graph.cloud.search.none' | transloco }}</p> }
+        <!-- no live region of its own: the tab's polite region already says the count (review-c 6) -->
+        @if (all().length === 0) { <p class="whole-none">{{ 'graph.cloud.search.none' | transloco }}</p> }
       } @else {
         <h3 class="whole-head">{{ 'graph.cloud.panel.mostConnected' | transloco }}</h3>
       }
@@ -95,17 +98,20 @@ export class GraphWholePanelComponent {
   readonly hiddenTypes = input.required<ReadonlySet<string>>();
   /** The search text applied; blank lists the most connected. */
   readonly search = input('');
+  /** How many records the filters show: the most-connected list, capped, says how many of them it does not list (review-c 4). */
+  readonly shownCount = input.required<number>();
   /** A record picked from a list, by its index in the cloud. */
   readonly pick = output<number>();
   /** Only this type shown: every other hidden, the labels as they were. */
   readonly onlyType = output<string>();
 
   protected readonly titleId = `graph-whole-title-${++wholePanels}`;
-  protected readonly searching = computed(() => this.search().trim() !== '' && this.matches() !== null);
-  /** The records the list stands for, before the cap. */
+  protected readonly searching = computed(() => isSearching(this.search()) && this.matches() !== null);
+  /** The records the list stands for: every match, or the most connected, which come capped already. */
   protected readonly all = computed(() => (this.searching() ? this.matches() ?? new Int32Array(0) : this.mostConnected()));
   protected readonly listed = computed(() => this.all().subarray(0, IN_VIEW_CAP));
-  protected readonly notListed = computed(() => this.all().length - this.listed().length);
+  /** The records the list stands for but does not name: matches past the cap, or shown records past the most connected. */
+  protected readonly notListed = computed(() => Math.max(0, (this.searching() ? this.all().length : this.shownCount()) - this.listed().length));
   protected readonly moreText = computed(() => this.plural.text('graph.cloud.panel.more', this.notListed()));
 
   protected typeSwatchOf(name: string): string { return namedTypeSwatch(this.cloud(), name); }

@@ -12,7 +12,7 @@
  * - without WebGL2 the tab says so, and search, filters, the side lists, the record panel and a focus record work (R32);
  * - a pick from a side list puts the focus on the record panel; a filter that closes the record from there puts it on the canvas (F8).
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fitCamera } from '../../core/graph-cloud/camera';
 import {
   COUNT_SETTLE_MS, FINAL, H, IDS, SEARCH_WAIT_MS, TIMER_SLACK_MS, W, answer, button, camera, canvas, dotPositions, el, key, keyOnSearch, loaded,
@@ -117,6 +117,26 @@ describe('every record in view is reachable by Tab (R28, R29)', () => {
     el(p).remove();
   });
 
+  it('a search that matches nothing leaves the SR list empty, never the most connected that no button lists (review-c 1)', async () => {
+    const p = await attached();
+    await typeSearch(p, 'zzz');
+    expect(srNames(p)).toEqual([]);
+    expect(wholeButtons(p)).toEqual([]);
+    el(p).remove();
+  });
+
+  it('pressing the open record\'s own Neighbourhood row announces nothing and keeps the record (review-c 8)', async () => {
+    const p = await attached();
+    pickDotOf(p, at('hub'));
+    const own = Array.from(panelOf(p)?.querySelectorAll<HTMLButtonElement>('details.rec-hood button') ?? []).find((b) => b.getAttribute('aria-current') === 'true');
+    expect(own, 'the open record\'s row').toBeDefined();
+    own?.click();
+    p.fixture.detectChanges();
+    expect(openName(p)).toBe('Hub');
+    expect(panelOf(p)?.querySelector('.rec-picked')?.textContent?.trim(), 'no "picked" announcement').toBe('');
+    el(p).remove();
+  });
+
   it('with a pick at depth 3, every neighbourhood member is a button in the record panel\'s Relations tab or its Neighbourhood list', async () => {
     reducedMotion();
     const p = await attached();
@@ -167,6 +187,19 @@ describe('the live region (R30, F10)', () => {
     await wait(COUNT_SETTLE_MS + TIMER_SLACK_MS);
     p.fixture.detectChanges();
     expect(liveText(p)).toBe('6 of 6 records · 4 of 4 edges');
+    el(p).remove();
+  });
+
+  it('a reload says the counts again, even when they read as the last ones did (review-c 7)', async () => {
+    const p = await attached();
+    const live = priv<{ say: (s: string) => void }>(p, 'live');
+    const say = vi.spyOn(live, 'say');
+    p.c.load();
+    p.http.expectOne(urlOf('work')).flush(answer('work'));
+    await settle();
+    p.frames.run(5);
+    p.fixture.detectChanges();
+    expect(say).toHaveBeenCalledWith('6 of 6 records · 4 of 4 edges');
     el(p).remove();
   });
 
@@ -241,6 +274,18 @@ describe('without WebGL2 (R32)', () => {
     p.fixture.detectChanges();
     expect(el(p).querySelector('.cloud-counts')?.textContent?.trim(), 'the filter applies without a renderer').toBe('4 of 6 records · 1 of 4 edges');
     expect(el(p).querySelector('.cloud-reset'), 'Reset view is offered while a filter is set, without WebGL').not.toBeNull();
+    el(p).remove();
+  });
+
+  it('without WebGL2 the panel\'s close puts the focus on the whole-space panel\'s title, never on the hidden canvas (review-c 2)', async () => {
+    const p = await noGl('a');
+    expect(openName(p)).toBe('Alpha');
+    button(p, '.rec-close').click();
+    p.fixture.detectChanges();
+    await p.fixture.whenStable();
+    p.fixture.detectChanges();
+    expect(document.activeElement, 'not the hidden canvas').not.toBe(canvas(p));
+    expect(document.activeElement?.classList.contains('whole-title'), 'the whole-space panel\'s title').toBe(true);
     el(p).remove();
   });
 

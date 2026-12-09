@@ -698,6 +698,13 @@ const CITED = [
     text: (v) => new RegExp(`${v} most connected`),
   },
   {
+    what: 'the most records the Neighbourhood list and the Tab order of the side lists name (review-c 5)',
+    source: 'client/src/app/core/graph-cloud/in-view.ts',
+    code: /export const IN_VIEW_CAP = ([0-9_]+);/,
+    doc: 'docs/userguide/02b-graph.md',
+    text: (v) => new RegExp(`lists up to ${v} of the records the pick lights`),
+  },
+  {
     what: 'the most characters the Graph search field takes',
     source: 'client/src/app/shared/view-bar/view-bar-search.component.ts',
     code: /export const SEARCH_MAX_CHARS = ([0-9_]+);/,

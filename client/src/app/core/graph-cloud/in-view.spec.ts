@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { parseGraphCloud, type GraphCloud } from './cloud';
 import { NO_FILTER, cloudVisibility, type CloudVisibility } from './filters';
 import { neighbourhood } from './neighbourhood';
-import { IN_VIEW_CAP, mostConnected, recordsInView } from './in-view';
+import { IN_VIEW_CAP, mostConnected, recordsInView, recordsInViewCount } from './in-view';
 
 /** The cap the ticket names: "the 200 most connected". */
 const TICKET_CAP = 200;
@@ -37,31 +37,50 @@ describe('recordsInView (R29)', () => {
     const c = star(6, 2);
     const v = visible(c);
     const hood = neighbourhood(c, 1, 1, v.edge);
-    const withPick = recordsInView(c, { hood, matches: Int32Array.from([5, 6]), visibility: v });
+    const withPick = recordsInView(c, { hood, matches: Int32Array.from([5, 6]), searching: true, visibility: v });
     expect(withPick[0], 'the open record first').toBe(1);
     expect(ids(c, withPick).sort()).toEqual(['r0', 'r1', 'r2', 'r3']);
-    const withMatches = recordsInView(c, { hood: null, matches: Int32Array.from([5, 6, 4]), visibility: v });
+    const withMatches = recordsInView(c, { hood: null, matches: Int32Array.from([5, 6, 4]), searching: true, visibility: v });
     expect(ids(c, withMatches), 'the matches, in their order').toEqual(['r5', 'r6', 'r4']);
-    const neither = recordsInView(c, { hood: null, matches: new Int32Array(0), visibility: v });
+    const neither = recordsInView(c, { hood: null, matches: new Int32Array(0), searching: false, visibility: v });
     expect(ids(c, neither), 'the most connected, then ties by index').toEqual(ids(c, mostConnected(c, v.dot)));
     expect(ids(c, neither).slice(0, 2)).toEqual(['r0', 'r1']);
     const hidingOdd = visible(c, ['odd']);
-    const filtered = recordsInView(c, { hood: null, matches: new Int32Array(0), visibility: hidingOdd });
+    const filtered = recordsInView(c, { hood: null, matches: new Int32Array(0), searching: false, visibility: hidingOdd });
     expect(ids(c, filtered).every((id) => Number(id.slice(1)) % 2 === 0), 'no odd record is named').toBe(true);
     expect(ids(c, filtered)).toContain('r0');
+  });
+
+  it('counts what the answer stands for before the cap: the shown members, the open record whatever the filter (review-c 3)', () => {
+    const c = star(450);
+    const v = visible(c);
+    const hood = neighbourhood(c, 0, 1, v.edge);
+    const scene = { hood, matches: new Int32Array(0), searching: false, visibility: v };
+    expect(recordsInView(c, scene).length).toBe(TICKET_CAP);
+    expect(recordsInViewCount(c, scene), 'the hub and its 450 leaves').toBe(451);
+    const odd = visible(c, ['odd']);
+    const hiddenRoot = neighbourhood(c, 1, 1, null);
+    const named = recordsInView(c, { hood: hiddenRoot, matches: new Int32Array(0), searching: false, visibility: odd });
+    expect(recordsInViewCount(c, { hood: hiddenRoot, matches: new Int32Array(0), searching: false, visibility: odd })).toBe(named.length);
+    expect(recordsInViewCount(c, { hood: null, matches: new Int32Array(0), searching: false, visibility: odd })).toBe(odd.shownRecords);
+  });
+
+  it('a search that matches nothing names nothing, not the most connected in its place (review-c 1)', () => {
+    const c = star(6, 2);
+    expect(recordsInView(c, { hood: null, matches: new Int32Array(0), searching: true, visibility: visible(c) }).length).toBe(0);
   });
 
   it('a match a filter has since hidden is not named', () => {
     const c = star(6);
     const v = visible(c, ['odd']);
-    expect(ids(c, recordsInView(c, { hood: null, matches: Int32Array.from([2, 3, 4]), visibility: v }))).toEqual(['r2', 'r4']);
+    expect(ids(c, recordsInView(c, { hood: null, matches: Int32Array.from([2, 3, 4]), searching: true, visibility: v }))).toEqual(['r2', 'r4']);
   });
 
   it('names the open record even when a filter hides its type, and no other hidden member (S5)', () => {
     const c = star(6);
     const v = visible(c, ['odd']);
     const hood = neighbourhood(c, 1, 1, null);
-    const named = ids(c, recordsInView(c, { hood, matches: new Int32Array(0), visibility: v }));
+    const named = ids(c, recordsInView(c, { hood, matches: new Int32Array(0), searching: false, visibility: v }));
     expect(named[0], 'the open record, hidden by its type, is still first').toBe('r1');
     expect(named.slice(1).sort()).toEqual(['r0', 'r2']);
     expect(named).not.toContain('r3');
@@ -71,13 +90,13 @@ describe('recordsInView (R29)', () => {
     expect(IN_VIEW_CAP).toBe(TICKET_CAP);
     const c = star(450);
     const v = visible(c);
-    const most = recordsInView(c, { hood: null, matches: new Int32Array(0), visibility: v });
+    const most = recordsInView(c, { hood: null, matches: new Int32Array(0), searching: false, visibility: v });
     expect(most.length).toBe(TICKET_CAP);
     const hood = neighbourhood(c, 0, 1, v.edge);
-    const picked = recordsInView(c, { hood, matches: new Int32Array(0), visibility: v });
+    const picked = recordsInView(c, { hood, matches: new Int32Array(0), searching: false, visibility: v });
     expect(picked.length).toBe(TICKET_CAP);
     expect(picked[0]).toBe(0);
-    expect(recordsInView(c, { hood, matches: new Int32Array(0), visibility: v }, 10).length).toBe(10);
+    expect(recordsInView(c, { hood, matches: new Int32Array(0), searching: false, visibility: v }, 10).length).toBe(10);
   });
 });
 

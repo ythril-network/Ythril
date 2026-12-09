@@ -17,7 +17,7 @@
 import type { GraphCloud } from './cloud';
 import { cloudVisibility, type CloudFilter, type CloudVisibility } from './filters';
 import { cloudAlpha, neighbourhood, type CloudAlpha, type Neighbourhood } from './neighbourhood';
-import { searchMatches } from './search';
+import { isSearching, searchMatches } from './search';
 import { NO_PICK, selectionStep } from './selection';
 
 /** What the cloud shows for one filter, search text, pick and depth. */
@@ -25,6 +25,8 @@ export interface AppliedView {
   readonly visibility: CloudVisibility;
   /** The shown records whose name holds the search text, most connected first. */
   readonly matches: Int32Array;
+  /** A search is set (`isSearching`): with none matching, the lists name no record rather than the most connected. */
+  readonly searching: boolean;
   /** The pick after the filter: {@link NO_PICK} when the filter hides it. */
   readonly picked: number;
   /** The pick's neighbourhood over the shown edges, or null with no pick. */
@@ -50,5 +52,5 @@ export function viewOf(cloud: GraphCloud, visibility: CloudVisibility, search: s
   const matches = searchMatches(cloud, search, visibility.dot);
   const hood = picked === NO_PICK ? null : neighbourhood(cloud, picked, depth, visibility.edge);
   const alpha = cloudAlpha(cloud, { visibility, hood, matches });
-  return { visibility, matches, picked, hood, alpha };
+  return { visibility, matches, searching: isSearching(search), picked, hood, alpha };
 }

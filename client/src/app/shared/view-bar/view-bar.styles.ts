@@ -25,7 +25,7 @@ export const VIEW_BAR_TOKENS = `
     cursor: pointer;
     transition: border-color var(--transition);
   }
-  .vb-pill:hover { border-color: var(--text-muted); }
+  .vb-pill:not(.vb-on):not([aria-pressed='true']):hover { border-color: var(--text-muted); }
   .vb-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .vb-pill[aria-pressed='true'], .vb-on {
     border-color: var(--accent);
@@ -34,8 +34,8 @@ export const VIEW_BAR_TOKENS = `
   }
   @media (prefers-reduced-motion: reduce) { .vb-pill { transition: none; } }
   @media (forced-colors: active) {
-    .vb-pill { border-color: ButtonText; forced-color-adjust: none; color: ButtonText; background: ButtonFace; }
-    .vb-pill[aria-pressed='true'], .vb-on { border-color: Highlight; color: Highlight; box-shadow: inset 0 0 0 1px Highlight; }
+    .vb-pill, .vb-pill:not(.vb-on):not([aria-pressed='true']):hover { border-color: ButtonText; forced-color-adjust: none; color: ButtonText; background: ButtonFace; }
+    .vb-pill.vb-pill[aria-pressed='true'], .vb-pill.vb-on { border-color: Highlight; color: Highlight; box-shadow: inset 0 0 0 1px Highlight; }
     .vb-pill:focus-visible { outline-color: Highlight; }
   }
 `;

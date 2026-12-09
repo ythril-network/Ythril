@@ -67,12 +67,12 @@ frame the whole space; the type and label filters stay as they are.
 - From the keyboard, focus the cloud and use the **arrow keys** to orbit, **+** and **-** to zoom and **0** to fit
   what is framed. **Enter** picks the dot the pointer is over. **/** puts the focus in **Search**; in Search,
   **Escape** clears the text, and Escape in an empty field takes you back to the cloud.
-- **Tab** past the cloud reaches the side panel, where every record the picture shows is a button: the
-  whole-space panel's list with nothing picked, the record panel's **Neighbourhood** list with a pick.
+- **Tab** past the cloud reaches the side panel, where the records the picture shows are buttons, up to 200 of
+  them: the whole-space panel's list with nothing picked, the record panel's **Neighbourhood** list with a pick.
 - Names appear as you zoom in, hover a dot or pick it; the picked dot is drawn in the accent colour.
 
 **Searching.** Type in **Search** and the shown records whose names hold the text light up where they are; the
-rest dim, and the camera frames the matches. Case does not count, and a space matches a dash, so `my note` finds
+rest dim, and the camera frames the matches. Case does not count, and a gap between words matches a dash, so `my note` finds
 *My-note*. The side panel lists the matches, the most connected first, with how many there are; **Enter** opens the
 first of them. Typing a search clears a pick, so the matches are what you see. A record a filter hides is never
 a match.
@@ -108,6 +108,7 @@ A click on another dot moves the pick to it. Any one of these clears it:
 
 After the panel's close and after Escape the focus is put on the cloud, so the arrow keys and Enter work again
 without a trip through the page; so it is after a filter closed the record while the focus was in its panel.
+Where no cloud is drawn (a browser without WebGL2), the focus goes to the whole-space panel's title instead.
 
 **The record panel.** A pick opens the record beside the cloud, 380 px wide. Its header shows the record's type,
 how many relations it has in the graph and its name, with **Open in Brain**, **Copy name** and a close button.
@@ -125,9 +126,10 @@ Right arrow keys on the tab strip to switch:
   a related record whose type or label is switched off is still listed, marked *hidden by a filter*, and it
   still opens; it is drawn while it is open.
 
-Below the tabs, **Neighbourhood** lists every record the pick lights at the chosen depth, the picked record
-first, each a button that opens it. It is the same list a screen reader is given, so a record two or three steps
-away is reachable from the keyboard too.
+Below the tabs, **Neighbourhood** lists up to 200 of the records the pick lights at the chosen depth, the picked
+record first, each a button that opens it; its heading counts them all, and a longer neighbourhood says how many
+more are not listed. It is the same list a screen reader is given, so a record two or three steps away is
+reachable from the keyboard too.
 
 **On a phone** (a window narrower than 700 px) **Search** stays in the bar, and the other controls fold behind
 one **View controls** button, so the stage keeps the screen. Press it to open them; choosing a control closes

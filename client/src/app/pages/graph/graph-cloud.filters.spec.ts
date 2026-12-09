@@ -19,7 +19,7 @@ import type { GraphCloudAnswer } from '../../core/graph-cloud/cloud';
 import { LINE_ATTRIBUTES } from '../../core/graph-cloud/shaders';
 import { GraphRecordPanelComponent } from './graph-record-panel.component';
 import {
-  FADED, IDS, answer, camera, click, dotAlpha, el, keyOnSearch, loaded, openName, openRelations, panelOf, pickDotOf, reducedMotion, screenOf, settle,
+  FADED, IDS, answer, camera, click, dotAlpha, el, keyOnSearch, loaded, openName, openRelations, panelOf, pickDotOf, priv, reducedMotion, screenOf, settle,
   typeSearch, urlOf, type Page,
 } from './graph-cloud.harness.fixture';
 
@@ -245,6 +245,24 @@ describe('Only, Reset view, a reload and another space (R14, T5, R4)', () => {
     p.fixture.detectChanges();
     expect(counts(p)).toBe('6 of 6 records · 4 of 4 edges');
     expect(menu(p, 'types').querySelector('details')?.classList.contains('marked')).toBe(false);
+    el(p).remove();
+  });
+});
+
+describe('Pull forward and a filter change (review-b 3, vet g2 P2)', () => {
+  it('a filter change that leaves every line as shown keeps the pull\'s layout: it is not laid out again', async () => {
+    const p = await page();
+    pickDotOf(p, at('hub'), 6);
+    el(p).querySelector<HTMLButtonElement>('.cloud-pull button')?.click();
+    p.fixture.detectChanges();
+    p.frames.run(7);
+    const laid = priv<unknown>(p, 'pull');
+    expect(laid, 'Pull forward laid the neighbourhood out').not.toBeNull();
+    // "All" on a menu with nothing hidden: a fresh filter and a fresh visibility, the same lines shown
+    priv<(types: ReadonlySet<string>) => void>(p, 'setHiddenTypes').call(p.c, new Set());
+    p.fixture.detectChanges();
+    p.frames.run(8);
+    expect(priv<unknown>(p, 'pull'), 'the same layout object').toBe(laid);
     el(p).remove();
   });
 });

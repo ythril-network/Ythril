@@ -16,8 +16,10 @@ describe('the phone breakpoint of the Graph tab', () => {
     expect(GRAPH_CLOUD_STYLES).toContain(`@media (max-width: ${GRAPH_PHONE_MAX_WIDTH}px)`);
     // the number is the constant's, whatever it is moved to: the spelling looked for is built from it
     const spelling = new RegExp(`\\b${GRAPH_PHONE_MAX_WIDTH}\\b`);
+    // in the components a width is spelled as pixels or as a width; a wait of as many milliseconds is not the breakpoint
+    const widthSpelling = new RegExp(`\\b${GRAPH_PHONE_MAX_WIDTH}px\\b|width\\W{0,3}${GRAPH_PHONE_MAX_WIDTH}\\b|WIDTH\\s*=\\s*${GRAPH_PHONE_MAX_WIDTH}\\b`, 'i');
     for (const file of ['graph-cloud.component.ts', 'graph-record-panel.component.ts']) {
-      expect(code(file), `${file} spells the breakpoint out`).not.toMatch(spelling);
+      expect(code(file), `${file} spells the breakpoint out`).not.toMatch(widthSpelling);
     }
     // the stylesheet's own file holds the number once: the exported constant's declaration
     expect(code('graph-cloud.styles.ts').match(new RegExp(spelling, 'g')), 'the width is spelled once').toHaveLength(1);

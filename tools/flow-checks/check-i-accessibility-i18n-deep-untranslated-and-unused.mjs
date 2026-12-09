@@ -94,6 +94,12 @@ export function unusedKeys(sourceDict, texts, refusalFamilies = [], answered = u
   return Object.keys(sourceDict).filter((k) => !reached(k) && !(PLURAL_FORM.test(k) && reached(k.replace(PLURAL_FORM, ''))));
 }
 
+/**
+ * The client files only tests read: specs, the testing folder and fixtures. A key quoted by a test's fixture alone is unused all the same
+ * (bundle-441: the Graph tab's harness fixture kept two retired plural bases reached after the tab stopped reading them).
+ */
+export const TEST_ONLY_SOURCE = /\.spec\.ts$|\.fixture\.ts$|\/testing\//;
+
 /** The forms a plural base is stored under. */
 const PLURAL_FORM = /\.(?:zero|one|two|few|many|other)$/;
 
@@ -134,7 +140,7 @@ export function realInput() {
   const files = trackedSources(['client/public/assets/i18n'], { ext: ['.json'], floor: 2 });
   const dicts = Object.fromEntries(files.map((f) => [posix.basename(f, '.json'), flatten(JSON.parse(readFileSync(join(REPO_ROOT, f), 'utf8')))]));
   const config = readFileSync(join(REPO_ROOT, CLIENT_CONFIG), 'utf8');
-  const sources = trackedSources(['client/src'], { ext: ['.ts', '.html'], floor: 100, specs: false }).filter((f) => !/\.spec\.ts$|\/testing\//.test(f));
+  const sources = trackedSources(['client/src'], { ext: ['.ts', '.html'], floor: 100, specs: false }).filter((f) => !TEST_ONLY_SOURCE.test(f));
   const app = trackedSources(['client/src/app'], { ext: ['.ts'], floor: 100 }).filter((f) => !/\.spec\.ts$/.test(f));
   const read = refusalPrefixes(app.map((f) => ({ file: f, src: readFileSync(join(REPO_ROOT, f), 'utf8') })));
   if (read.unresolved.length) throw new CannotAnswer(`a refusal prefix argument this reader cannot resolve: ${read.unresolved.join('; ')}`);

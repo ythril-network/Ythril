@@ -7,6 +7,9 @@ import { ChangeDetectionStrategy, Component, Directive, contentChild } from '@an
 @Directive({ selector: '[vbSwitches]', standalone: true })
 export class ViewBarSwitchesSlotDirective {}
 
+/** The least height of the bar, in px: one row of 24 px pills with its padding. A host that lays a stage out under the bar reads this. */
+export const VIEW_BAR_MIN_HEIGHT = 44;
+
 /**
  * The shared view bar's frame (bundle-441, design 4.1; r2's `.bar#sq-bar`): the bar over the Graph tab's cloud and the Data model tab's scene.
  * It owns the layout only, in three slots filled by content projection: `[vbSwitches]` at the left, `[vbSearch]` and `[vbTools]` at the
@@ -32,7 +35,7 @@ export class ViewBarSwitchesSlotDirective {}
       grid-template-columns: minmax(180px, 320px) minmax(0, 1fr);
       align-items: center;
       gap: 6px 12px;
-      min-height: 44px;
+      min-height: ${VIEW_BAR_MIN_HEIGHT}px;
       box-sizing: border-box;
       padding: 7px 12px;
       background: var(--bg-surface);
