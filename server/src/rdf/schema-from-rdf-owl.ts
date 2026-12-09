@@ -23,7 +23,7 @@ import { MERGE_FNS, type KnowledgeType } from '@ythril-network/schema';
 import { byCodePoint, storedSideOfInversePair } from '@ythril-network/schema/internal';
 import type { Term } from './literals.js';
 import {
-  OWL, RDF, RDFS, XSD, YTHRIL, isIntegerDatatype, keyOf, literalValue, numberValue, plainText, renamedFromOf, RENAMED_FROM_UNREADABLE,
+  INVERSE_NAME_TEXT, OWL, RDF, RDFS, XSD, YTHRIL, isIntegerDatatype, keyOf, literalValue, numberValue, plainText, renamedFromOf, RENAMED_FROM_UNREADABLE,
   type Ledger, type NotTakenWhy, type Stmt,
 } from './schema-from-rdf-store.js';
 import {
@@ -214,8 +214,6 @@ function labelDraftAt(ctx: ReadContext, iri: string | null): TypeDraft | undefin
   return draft !== undefined && !draft.broken && draft.kind === 'edge' && draft.name !== undefined ? draft : undefined;
 }
 
-const INVERSE_NAME_TEXT = (stored: string): string =>
-  `the other property of an owl:inverseOf pair: it is kept as the inverse name of the label ${stored}, never as a label of its own`;
 const INVERSE_TOO_LARGE_TEXT = 'the file\'s inverse pairs name more labels than the import probes for stored edges: the pair is left undecided, each property a label of its own';
 
 /**
@@ -319,7 +317,7 @@ function classDraftAt(ctx: ReadContext, member: Term): TypeDraft | undefined {
  * `owl:AllDisjointClasses` with `owl:members` (Q-776, F12, A8): the pairwise `owl:disjointWith` claims the axiom means (OWL 2 Mapping to RDF),
  * each on the member first in code-point order of its address, as `disjointWith.<other>`. A member that is no class the file declares (a foreign
  * class, a literal), a member listed twice and a list of fewer than two classes are named; a node of more than {@link ALL_DISJOINT_MEMBERS_MAX}
- * members, or one whose pairs would pass {@link ALL_DISJOINT_PAIRS_MAX} for the file, is named `too-large` whole.
+ * classes read (a foreign member or a repeat is not one), or one whose pairs would pass {@link ALL_DISJOINT_PAIRS_MAX} for the file, is named `too-large` whole.
  */
 function readAllDisjointClasses(ctx: ReadContext): void {
   const { ledger } = ctx;
@@ -334,15 +332,20 @@ function readAllDisjointClasses(ctx: ReadContext): void {
     };
     const members = memberStmts.length === 1 ? ctx.store.list(memberStmts[0]!.quad.object) : null;
     if (members === null) { nameAll('unreadable-value', 'an AllDisjointClasses node names its classes in one list of owl:members'); continue; }
-    if (members.length > ALL_DISJOINT_MEMBERS_MAX) { nameAll('too-large', `an AllDisjointClasses node is read with at most ${ALL_DISJOINT_MEMBERS_MAX} classes: this one is not read`); continue; }
     const membersStmt = memberStmts[0]!;
+    // The cap counts the classes READ, not the entries of the list (R2-2): a foreign member or a repeat builds no target, so it makes a node no larger.
+    // The members are named after the count, so a node past the cap is named whole (`too-large`) and no member of it is named another way first.
     const read: TypeDraft[] = [];
+    const problems = new Map<NotTakenWhy, string>();
     for (const member of members) {
       const draft = classDraftAt(ctx, member);
-      if (draft === undefined) ledger.name(membersStmt, 'no-owner', 'a member that is no class the file declares (a foreign class, a literal) names no type: the other members are read');
-      else if (read.includes(draft)) ledger.name(membersStmt, 'second-value', 'a class listed twice: a type is never disjoint with itself');
+      if (draft === undefined) problems.set('no-owner', 'a member that is no class the file declares (a foreign class, a literal) names no type: the other members are read');
+      else if (read.includes(draft)) problems.set('second-value', 'a class listed twice: a type is never disjoint with itself');
       else read.push(draft);
+      if (read.length > ALL_DISJOINT_MEMBERS_MAX) break;
     }
+    if (read.length > ALL_DISJOINT_MEMBERS_MAX) { nameAll('too-large', `an AllDisjointClasses node is read with at most ${ALL_DISJOINT_MEMBERS_MAX} classes: this one is not read`); continue; }
+    for (const [why, message] of problems) ledger.name(membersStmt, why, message);
     if (read.length < 2) { nameAll('no-field', 'an AllDisjointClasses node of fewer than two classes the file declares states no disjointness'); continue; }
     const pairs = (read.length * (read.length - 1)) / 2;
     if (pairs > pairsLeft) { nameAll('too-large', `the AllDisjointClasses nodes of one file make at most ${ALL_DISJOINT_PAIRS_MAX} pairs: this node is not read`); continue; }
