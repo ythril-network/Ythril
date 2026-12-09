@@ -48,7 +48,7 @@ export async function openViewDoors({ suite, spaces, openDoor }) {
     const text = await r.text();
     let json = null; try { json = JSON.parse(text); } catch { /* not JSON */ }
     const error = typeof json?.error === 'string' ? json.error : '';
-    return { status: r.status, body: json, text, error };
+    return { status: r.status, body: json, text, error, retryAfter: r.headers.get('retry-after') };
   }
 
   async function mcp(key, name, args) {
