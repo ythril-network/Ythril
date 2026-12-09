@@ -12,24 +12,18 @@
  * one frame and answering fixed positions, into an in-memory store.
  */
 import { readFileSync } from 'node:fs';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { NgZone, reflectComponentType } from '@angular/core';
-import { TestBed, type ComponentFixture } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
-import { getTranslocoModule } from '../../testing/transloco-testing';
-import { SpacesApi } from '../../core/spaces-api.service';
 import { WAIT_GIVE_UP_MS } from '../../core/wait-give-up';
-import { DEFAULT_CAMERA, FLY_MS, boundingSphere, fitCamera, type OrbitCamera } from '../../core/graph-cloud/camera';
+import { DEFAULT_CAMERA, FLY_MS, boundingSphere, fitCamera } from '../../core/graph-cloud/camera';
 import type { GraphCloudAnswer } from '../../core/graph-cloud/cloud';
-import type { LayoutRequest } from '../../core/graph-cloud/layout.worker';
-import { PROJECTED, projectDots } from '../../core/graph-cloud/pick';
-import { ACCENT_COLOUR, BASE_DOT_ALPHA, dotSize } from '../../core/graph-cloud/renderer';
+import { projectDots } from '../../core/graph-cloud/pick';
+import { ACCENT_COLOUR, BASE_DOT_ALPHA } from '../../core/graph-cloud/renderer';
 import { POINT_ATTRIBUTES } from '../../core/graph-cloud/shaders';
-import { GlRecord, fakeGl } from '../../core/graph-cloud/fake-webgl2.fixture';
 import { RecordingLayoutStore } from '../../core/graph-cloud/recording-layout-store.fixture';
-import { GRAPH_CLOUD_LAYOUT_RUNNER, GRAPH_CLOUD_LAYOUT_STORE, GraphCloudLayouts } from '../../core/graph-cloud-layouts.service';
+import { GraphCloudLayouts } from '../../core/graph-cloud-layouts.service';
 import { BrainComponent } from '../brain/brain.component';
 import { WAIT_EXPLAIN_MS } from './graph-load-watch';
 import { GraphCloudComponent } from './graph-cloud.component';
@@ -39,177 +33,11 @@ import { CLICK_SLOP_PX, NO_PICK, type Selection } from '../../core/graph-cloud/s
 import { declared, declaredText } from './declared-style.fixture';
 import { GraphRecordPanelComponent } from './graph-record-panel.component';
 import { GRAPH_CLOUD_STYLES } from './graph-cloud.styles';
-
-/** The refusals and faults the cloud read can answer with, and the keys pressed to move the camera away from its first fit. */
-const NOT_FOUND = 404, SERVER_FAULT = 500, KEY_TURNS = 5;
-const HOSTILE = '<img src=x onerror=window.__hostile=1>';
-
-const W = 800, H = 600;
-/** Row B3: a record outside the picked neighbourhood is drawn at this alpha. */
-const FADED = 0.05;
-/** Turns of the event loop the read, the store and the layout take to settle. */
-const SETTLE_TURNS = 8;
-const STEP = 200;
-
-const NAMES = ['Hub', 'Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon'];
-const IDS = ['hub', 'a', 'b', 'c', 'd', 'e'];
-/** hub-a, hub-b, a-c, and the pair d-e on their own. */
-const EDGES = [0, 1, 0, 2, 1, 3, 4, 5];
-
-function answer(space: string, members: string[] = [space], memberRecords: number[] = [IDS.length]): GraphCloudAnswer {
-  return {
-    space, revision: 'rev-1', members, memberRecords, ids: IDS, names: NAMES, types: ['person', 'thing'], type: [0, 1, 1, 1, 0, 1],
-    labels: ['knows'], edges: EDGES, edgeLabel: EDGES.filter((_, k) => k % 2 === 0).map(() => 0), edgesLeftOut: 0,
-  };
-}
-const urlOf = (space: string): string => `/api/brain/spaces/${encodeURIComponent(space)}/graph-cloud`;
-
-/** The layout's answer: record i on the x axis, `STEP` apart, round the origin. */
-const FINAL = Float32Array.from({ length: IDS.length * 3 }, (_, k) => (k % 3 === 0 ? (k / 3 - (IDS.length - 1) / 2) * STEP : 0));
-const STREAMED = FINAL.map((v) => v / 2);
-const SIZES = Float32Array.from([2, 2, 1, 1, 1, 1], (d) => dotSize(d));
-
-const EN = {
-  'graph.cloud.records.one': '{{count}} record', 'graph.cloud.records.other': '{{count}} records',
-  'graph.stats.edges.one': '{{count}} edge', 'graph.stats.edges.other': '{{count}} edges',
-  'graph.record.relations.one': '{{count}} relation', 'graph.record.relations.other': '{{count}} relations',
-  'graph.cloud.depthButton': 'Depth {{depth}}',
-};
-
-/** The frame queue that stands in for requestAnimationFrame. */
-class Frames {
-  private queue: Array<{ id: number; cb: FrameRequestCallback }> = [];
-  private next = 1;
-  readonly requested: Array<{ id: number; outside: boolean }> = [];
-  readonly cancelled: number[] = [];
-  outside = false;
-  request = (cb: FrameRequestCallback): number => {
-    const id = this.next++;
-    this.queue.push({ id, cb });
-    this.requested.push({ id, outside: this.outside });
-    return id;
-  };
-  cancel = (id: number): void => { this.cancelled.push(id); this.queue = this.queue.filter((f) => f.id !== id); };
-  pending(): Array<{ id: number; cb: FrameRequestCallback }> { return [...this.queue]; }
-  run(at: number): void { const due = this.queue; this.queue = []; for (const f of due) f.cb(at); }
-}
-
-interface Page {
-  fixture: ComponentFixture<GraphCloudComponent>;
-  c: GraphCloudComponent;
-  http: HttpTestingController;
-  rec: GlRecord;
-  gl: WebGL2RenderingContext;
-  store: RecordingLayoutStore;
-  runs: LayoutRequest[];
-  frames: Frames;
-  controllers: AbortController[];
-}
-
-let frames: Frames;
-let rec: GlRecord;
-let gl: WebGL2RenderingContext;
-let webgl: boolean;
-
-/** A fresh fake context for the next mount: the canvas hands out this one (its enums are numbered by first use, so a case reads through it). */
-function freshGl(): void {
-  rec = new GlRecord();
-  gl = fakeGl(rec);
-}
-
-beforeEach(() => {
-  frames = new Frames();
-  freshGl();
-  webgl = true;
-  vi.stubGlobal('requestAnimationFrame', frames.request);
-  vi.stubGlobal('cancelAnimationFrame', frames.cancel);
-  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(W);
-  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(H);
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => (webgl ? gl : null)) as never);
-});
-
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-  TestBed.resetTestingModule();
-});
-
-const reducedMotion = (): void => {
-  vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce'), addEventListener: () => undefined, removeEventListener: () => undefined }));
-};
-
-type Runner = (req: LayoutRequest, onPositions?: (p: Float32Array) => void) => Promise<Float32Array>;
-
-function mount(space = 'work', focus?: string, store = new RecordingLayoutStore(), runner?: Runner): Page {
-  const runs: LayoutRequest[] = [];
-  TestBed.resetTestingModule();
-  TestBed.configureTestingModule({
-    imports: [GraphCloudComponent, getTranslocoModule({ translation: { en: EN } })],
-    providers: [
-      provideHttpClient(), provideHttpClientTesting(),
-      { provide: SpacesApi, useValue: { listSpaces: () => of({ spaces: [{ id: space, indexStatus: 'building' }] }), getSpaceStats: () => of({ embedQueue: { pending: 0, processing: 0, failed: 0 } }) } },
-      { provide: GRAPH_CLOUD_LAYOUT_STORE, useValue: async () => store },
-      {
-        provide: GRAPH_CLOUD_LAYOUT_RUNNER,
-        useValue: async (req: LayoutRequest, onPositions?: (p: Float32Array) => void) => {
-          runs.push(req);
-          if (runner) return runner(req, onPositions);
-          onPositions?.(STREAMED.slice());
-          return FINAL.slice();
-        },
-      },
-    ],
-  });
-  const zone = TestBed.inject(NgZone);
-  vi.spyOn(zone, 'runOutsideAngular').mockImplementation(<T>(fn: () => T): T => {
-    frames.outside = true;
-    try { return fn(); } finally { frames.outside = false; }
-  });
-  const layouts = TestBed.inject(GraphCloudLayouts);
-  const controllers: AbortController[] = [];
-  const begin = layouts.begin.bind(layouts);
-  vi.spyOn(layouts, 'begin').mockImplementation((scope: string) => { const c = begin(scope); controllers.push(c); return c; });
-  store.watched = controllers;
-  const fixture = TestBed.createComponent(GraphCloudComponent);
-  fixture.componentRef.setInput('embeddedSpaceId', space);
-  if (focus) fixture.componentRef.setInput('focusEntityId', focus);
-  fixture.detectChanges();
-  return { fixture, c: fixture.componentInstance, http: TestBed.inject(HttpTestingController), rec, gl, store, runs, frames, controllers };
-}
-
-const settle = async (): Promise<void> => { for (let k = 0; k < SETTLE_TURNS; k++) await new Promise((r) => setTimeout(r)); };
-
-/** A mounted tab whose cloud has loaded and been laid out, one frame drawn. */
-async function loaded(space = 'work', focus?: string, store?: RecordingLayoutStore, runner?: Runner, body?: GraphCloudAnswer): Promise<Page> {
-  const page = mount(space, focus, store, runner);
-  page.http.expectOne(urlOf(space)).flush(body ?? answer(space));
-  await settle();
-  page.frames.run(0);
-  page.fixture.detectChanges();
-  return page;
-}
-
-const el = (p: Page): HTMLElement => p.fixture.nativeElement as HTMLElement;
-const canvas = (p: Page): HTMLCanvasElement => el(p).querySelector('canvas') as HTMLCanvasElement;
-const camera = (p: Page): OrbitCamera => (p.c as unknown as { camera: OrbitCamera }).camera;
-const startCamera = (): OrbitCamera => fitCamera(DEFAULT_CAMERA, FINAL, null, W, H);
-/** Where record `i` is drawn in the first picture. */
-function screenOf(i: number, cam = startCamera()): [number, number] {
-  const p = projectDots(FINAL, SIZES, cam, W, H);
-  return [p[i * PROJECTED], p[i * PROJECTED + 1]];
-}
-function click(p: Page, x: number, y: number, travel = 0): void {
-  canvas(p).dispatchEvent(new MouseEvent('pointerdown', { clientX: x, clientY: y, bubbles: true, button: 0 }));
-  canvas(p).dispatchEvent(new MouseEvent('pointerup', { clientX: x + travel, clientY: y, bubbles: true, button: 0 }));
-  p.fixture.detectChanges();
-}
-const dotAlpha = (p: Page): number[] => Array.from(p.rec.attribute(p.gl.POINTS, POINT_ATTRIBUTES.alpha));
-const dotPositions = (p: Page): number[] => Array.from(p.rec.attribute(p.gl.POINTS, POINT_ATTRIBUTES.position));
-const labels = (p: Page): string[] => Array.from(el(p).querySelectorAll<HTMLElement>('.cloud-labels span')).filter((s) => s.style.display !== 'none').map((s) => s.textContent ?? '');
-const button = (p: Page, sel: string, text?: string): HTMLButtonElement =>
-  Array.from(el(p).querySelectorAll<HTMLButtonElement>(sel)).find((b) => text === undefined || b.textContent?.trim() === text) as HTMLButtonElement;
+import {
+  NOT_FOUND, SERVER_FAULT, KEY_TURNS, HOSTILE, W, H, FADED, NAMES, IDS, answer, urlOf, FINAL, STREAMED, SIZES, type Page, frames, rec, gl, freshGl,
+  reducedMotion, type Runner, mount, settle, loaded, el, canvas, camera, startCamera, screenOf, click, dotAlpha, dotPositions, labels, button, gate,
+  overlay, notice, key, pointer, panelOf, withoutWebGl,
+} from './graph-cloud.harness.fixture';
 
 describe('the tab mounts as the Brain page mounts it (B2)', () => {
   it('keeps the selector app-graph-view and the inputs embeddedSpaceId and focusEntityId, and the Brain page mounts it', () => {
@@ -232,7 +60,7 @@ describe('loading and drawing the cloud (B2)', () => {
     page.fixture.detectChanges();
     expect(dotPositions(page)).toEqual(Array.from(FINAL));
     expect(page.rec.draws.some((d) => d.mode === page.gl.POINTS)).toBe(true);
-    expect(el(page).querySelector('.cloud-counts')?.textContent?.trim()).toBe('6 records · 4 edges');
+    expect(el(page).querySelector('.cloud-counts')?.textContent?.trim()).toBe('6 of 6 records · 4 of 4 edges');
   });
 
   it('draws a cloud whose layout is stored from the store, with no layout run', async () => {
@@ -253,7 +81,7 @@ describe('loading and drawing the cloud (B2)', () => {
     await settle();
     page.frames.run(0);
     page.fixture.detectChanges();
-    expect(el(page).querySelector('.cloud-counts')?.textContent?.trim()).toBe('6 records · 4 edges');
+    expect(el(page).querySelector('.cloud-counts')?.textContent?.trim()).toBe('6 of 6 records · 4 of 4 edges');
   });
 
   it('opens on the focus record a table sent (row C4): picked once drawn, its record panel open, its neighbourhood at depth 2 lit, the rest faded', async () => {
@@ -319,11 +147,11 @@ describe('a slow load, a failed one, and no WebGL2 (B2)', () => {
   });
 
   it('shows a state message, not a blank canvas, where the browser has no WebGL2', async () => {
-    webgl = false;
+    withoutWebGl();
     const page = await loaded();
     expect(el(page).querySelector('.cloud-nowebgl')?.textContent).toContain('graph.cloud.noWebGl');
     expect(canvas(page).style.visibility).toBe('hidden');
-    expect(el(page).querySelector('.cloud-counts')?.textContent?.trim()).toBe('6 records · 4 edges');
+    expect(el(page).querySelector('.cloud-counts')?.textContent?.trim()).toBe('6 of 6 records · 4 of 4 edges');
   });
 
   it('a space the reader can no longer read deletes its stored layout, after aborting the running layout', async () => {
@@ -390,7 +218,7 @@ describe('a pick (B3)', () => {
     const [x, y] = screenOf(0);
     click(page, x, y);
     page.frames.run(1);
-    const pull = button(page, '.cloud-pull');
+    const pull = button(page, '.cloud-pull button');
     expect(pull.getAttribute('aria-pressed')).toBe('false');
     pull.click();
     page.fixture.detectChanges();
@@ -733,22 +561,6 @@ describe('a pick opens the record panel (B4)', () => {
   });
 });
 
-/** A gate a case opens when it wants a slow part to go on. */
-function gate(): { open: () => void; opened: Promise<void> } {
-  let open: () => void = () => undefined;
-  const opened = new Promise<void>((resolve) => { open = resolve; });
-  return { open, opened };
-}
-const overlay = (p: Page): Element | null => el(p).querySelector('.loading-overlay');
-const notice = (p: Page): string => Array.from(el(p).querySelectorAll('.cloud-state, .cloud-note')).map((n) => n.textContent ?? '').join(' ');
-const key = (p: Page, k: string): void => { canvas(p).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); };
-const pointer = (p: Page, type: string, id: number, x: number, y: number, button = 0): void => {
-  const ev = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, button });
-  Object.defineProperty(ev, 'pointerId', { value: id });
-  canvas(p).dispatchEvent(ev);
-};
-const panelOf = (p: Page): HTMLElement | null => el(p).querySelector('app-graph-record-panel');
-
 describe('the wait lasts until the first frame is drawn (Q-1075)', () => {
   it('keeps the wait and the hidden stage while a slow store has not answered, and ends them at the first frame', async () => {
     const slow = gate();
@@ -880,7 +692,7 @@ describe('the states the tab says in words (Q-1075)', () => {
     expect(notice(page)).toContain('graph.cloud.empty');
     expect(overlay(page)).toBeNull();
     expect(page.rec.draws.length).toBe(0);
-    expect(el(page).querySelector('.cloud-counts')?.textContent?.trim()).toBe('0 records · 0 edges');
+    expect(el(page).querySelector('.cloud-counts')?.textContent?.trim()).toBe('0 of 0 records · 0 of 0 edges');
   });
 
   it('a lost WebGL context says so, with Retry that reads the cloud again', async () => {
@@ -921,15 +733,16 @@ describe('the states the tab says in words (Q-1075)', () => {
 });
 
 describe('help sits behind its toggle (Q-1075)', () => {
-  it('Pull forward carries no explanation of its own; its sentence is in the closed help box', async () => {
+  // bundle-441 (challenge F11, R26): Pull forward now names its purpose in a title; its long sentence stays in the closed help box only.
+  it('Pull forward names its purpose in its title, and its long sentence is in the closed help box only', async () => {
     const page = await loaded();
-    expect(button(page, '.cloud-pull').hasAttribute('title')).toBe(false);
+    const title = button(page, '.cloud-pull button').getAttribute('title') ?? '';
+    expect(title, 'Pull forward says what it does').not.toBe('');
+    expect(title, 'the title is not the help box\'s sentence').not.toContain('graph.cloud.pullHint');
     const sentences = Array.from(el(page).querySelectorAll('p')).filter((p) => p.textContent?.includes('graph.cloud.pullHint'));
     expect(sentences).toHaveLength(1);
     expect(sentences[0].closest('app-help-toggle')).not.toBeNull();
     expect(sentences[0].closest('[hidden]'), 'closed help shows no explanation').not.toBeNull();
-    const titled = Array.from(el(page).querySelectorAll('[title]'));
-    expect(titled.every((t) => t.closest('app-help-toggle') !== null), 'nothing outside the toggle explains by title').toBe(true);
   });
 });
 
@@ -986,7 +799,7 @@ describe('Pull forward on a hub (review of Q-1076)', () => {
   async function pulledHub(members: number): Promise<Page> {
     reducedMotion();
     const page = await loaded('work', 'hub', undefined, onALine, star(members - 1));
-    el(page).querySelector<HTMLButtonElement>('.cloud-pull')?.click();
+    el(page).querySelector<HTMLButtonElement>('.cloud-pull button')?.click();
     page.fixture.detectChanges();
     return page;
   }
@@ -1218,13 +1031,18 @@ describe('on a phone the record panel is a bottom sheet, and the bar folds into 
     el(page).remove();
   });
 
-  it('the bar\'s controls fold into one button on a phone, shown there only, opening a region that holds depth, Pull forward and Whole cloud', async () => {
+  // bundle-441 (design 4.6, Q-a): the fold holds the two menus, depth, Pull forward, Reset view and Zoom to fit; search and Whole cloud stay out of it.
+  it('the bar\'s controls fold into one button on a phone, shown there only, opening a region that holds the menus, depth, Pull forward, Reset view and Zoom to fit', async () => {
     const page = await pickedPage();
     expect(fold(page), 'one button folds the bar').not.toBeNull();
     expect(fold(page).getAttribute('aria-expanded')).toBe('false');
     const region = tools(page) as HTMLElement;
     expect(fold(page).getAttribute('aria-controls')).toBe(region.id);
-    for (const sel of ['.cloud-depth', '.cloud-pull', '.cloud-whole']) expect(region.querySelector(sel), sel).not.toBeNull();
+    for (const sel of ['.cloud-depth', '.cloud-pull', '.cloud-reset', '.cloud-fit']) expect(region.querySelector(sel), sel).not.toBeNull();
+    expect(region.querySelectorAll('app-view-bar-menu'), 'the Entity types and Edge labels menus fold too').toHaveLength(2);
+    expect(region.querySelector('.cloud-whole'), 'Whole cloud is in the stage corner, not in the fold').toBeNull();
+    expect(region.querySelector('app-view-bar-search'), 'search is never folded').toBeNull();
+    expect(el(page).querySelector('.cloud-stage .cloud-whole'), 'Whole cloud is in the stage').not.toBeNull();
     fold(page).click();
     page.fixture.detectChanges();
     expect(fold(page).getAttribute('aria-expanded')).toBe('true');
@@ -1250,7 +1068,7 @@ describe('on a phone the record panel is a bottom sheet, and the bar folds into 
     const page = await pickedPage();
     fold(page).click();
     page.fixture.detectChanges();
-    const pull = tools(page)?.querySelector('.cloud-pull') as HTMLButtonElement;
+    const pull = tools(page)?.querySelector('.cloud-pull button') as HTMLButtonElement;
     pull.focus();
     pull.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     page.fixture.detectChanges();
@@ -1410,7 +1228,7 @@ describe('fix round 3 of bundle-440 (C3 and C4 reviews, the drive)', () => {
   describe('the fold and the focus (items 2, 3, 14)', () => {
     const controls: ReadonlyArray<[string, (p: Page) => HTMLButtonElement]> = [
       ['a depth button', (p) => button(p, '.cloud-depth button', String(DEPTH_TWO))],
-      ['Pull forward', (p) => button(p, '.cloud-pull')],
+      ['Pull forward', (p) => button(p, '.cloud-pull button')],
       ['Whole cloud', (p) => button(p, '.cloud-whole')],
     ];
     it.each(controls)('%s pressed in the open fold closes it and puts the focus on the fold\'s button, not on the page', async (_, control) => {
@@ -1429,7 +1247,7 @@ describe('fix round 3 of bundle-440 (C3 and C4 reviews, the drive)', () => {
 
     it('a control pressed while the bar is not folded keeps the focus it has (the fold\'s button is not shown there)', async () => {
       const page = await pickedPage();
-      const pull = button(page, '.cloud-pull');
+      const pull = button(page, '.cloud-pull button');
       pull.focus();
       pull.click();
       page.fixture.detectChanges();
@@ -1466,7 +1284,7 @@ describe('fix round 3 of bundle-440 (C3 and C4 reviews, the drive)', () => {
     it('takes the capped note with the pick: Retry stands alone', async () => {
       reducedMotion();
       const page = await loaded('work', 'hub', undefined, onALine, star(PULL_MEMBER_CAP));
-      el(page).querySelector<HTMLButtonElement>('.cloud-pull')?.click();
+      el(page).querySelector<HTMLButtonElement>('.cloud-pull button')?.click();
       page.fixture.detectChanges();
       expect(el(page).querySelector('.cloud-pull-capped'), 'the hub is past the cap').not.toBeNull();
       canvas(page).dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
