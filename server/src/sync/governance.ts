@@ -119,7 +119,7 @@ export function concludeRoundIfReady(
     if (round.type === 'join' && round.subjectInstanceId) {
       const rejectedId = round.subjectInstanceId;
       setImmediate(() => {
-        revokePeerCredentialsBehind(rejectedId, `rejected joiner ${peerText(rejectedId)}`);
+        revokePeerCredentialsBehind(rejectedId, true);
       });
     }
     return false;

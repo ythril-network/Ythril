@@ -606,12 +606,12 @@ export async function revokePeerCredentialsIfOrphaned(instanceId: string): Promi
 
 /**
  * {@link revokePeerCredentialsIfOrphaned} behind a caller that does not wait for it (a removal, an ejection, a rejected joiner): begun now, held as
- * background work of the instance so the shutdown waits for it before the store closes, and a failure is logged once, naming `who`. Never rejects.
- * `who` says whose credentials, in the log line's words (`for rejected joiner <id>`).
+ * background work of the instance so the shutdown waits for it before the store closes, and a failure is logged once, naming the instance.
+ * Never rejects. `rejectedJoiner` says so in the line (`for rejected joiner <id>`).
  */
-export function revokePeerCredentialsBehind(instanceId: string, who: string = peerText(instanceId)): void {
+export function revokePeerCredentialsBehind(instanceId: string, rejectedJoiner = false): void {
   holdInBackground('peer-credential-revoke', null,
-    revokePeerCredentialsIfOrphaned(instanceId).then(() => undefined, err => { log.error(`peer credential revocation for ${who}: ${peerText(err)}`); }));
+    revokePeerCredentialsIfOrphaned(instanceId).then(() => undefined, err => { log.error(`peer credential revocation for ${rejectedJoiner ? 'rejected joiner ' : ''}${peerText(instanceId)}: ${peerText(err)}`); }));
 }
 
 /** Rotate a token: generate a new plaintext/hash for an existing record.
