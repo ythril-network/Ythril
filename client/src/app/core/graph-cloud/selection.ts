@@ -14,8 +14,12 @@
  * forgotten in one place or broken unseen in another: a click on empty space that travelled under {@link CLICK_SLOP_PX} (a drag of that or more
  * is a camera move and changes nothing), a click on the picked dot, Escape from anything but a text field (a field's Escape is the field's),
  * the panel's close, and Whole cloud, which clears the search text too. The folder imports nothing of Angular or the app, so the rules run
- * without a browser.
+ * without a browser. Whether a key belongs to a text field is `core/text-field.ts`'s answer, re-exported here, so the reducer and the Data model
+ * scene read one function.
  */
+import { isTextField, type KeyTarget } from '../text-field';
+
+export { isTextField, type KeyTarget } from '../text-field';
 
 /** A press that travels less than this many CSS pixels is a click, not a drag (mockup C). */
 export const CLICK_SLOP_PX = 4;
@@ -31,13 +35,6 @@ export interface Selection {
 /** No pick and no search. */
 export const NO_SELECTION: Selection = Object.freeze({ picked: NO_PICK, search: '' });
 
-/** What a key went to: an element's tag name, whether its text is editable, and for an input its `type` (absent is `text`). */
-export interface KeyTarget {
-  readonly tagName: string;
-  readonly isContentEditable?: boolean;
-  readonly type?: string;
-}
-
 /** Every way the selection changes. */
 export type SelectionEvent =
   /** A record picked by index: a dot clicked or Entered, an entry of the Relations tab, the focus record a table sent. */
@@ -52,19 +49,6 @@ export type SelectionEvent =
   | { readonly kind: 'whole' }
   /** A new cloud is read: the picked index named a record of the old one, so it goes; the search text stays. */
   | { readonly kind: 'reload' };
-
-/** The elements whose Escape is their own (a typed value, an open list). */
-const TEXT_FIELD_TAGS: ReadonlySet<string> = new Set(['TEXTAREA', 'SELECT']);
-/** The input types that take typed text or a typed date or time; a checkbox, a radio, a button or a slider takes none. */
-const TEXT_INPUT_TYPES: ReadonlySet<string> = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date', 'datetime-local', 'month', 'week', 'time']);
-
-/** Whether a key sent to `target` belongs to a text field: a text-like input, a textarea, a select or an editable element. */
-export function isTextField(target: KeyTarget | null): boolean {
-  if (!target) return false;
-  const tag = target.tagName.toUpperCase();
-  if (tag === 'INPUT') return TEXT_INPUT_TYPES.has((target.type ?? 'text').toLowerCase());
-  return TEXT_FIELD_TAGS.has(tag) || target.isContentEditable === true;
-}
 
 const withPick = (state: Selection, picked: number): Selection =>
   state.picked === picked ? state : Object.freeze({ ...state, picked });

@@ -29,6 +29,7 @@ import {
 } from './look-defaults';
 import { SCENE_3D_STYLES } from './scene-3d.styles';
 import { oncePerFrame } from './per-frame';
+import { isTextField } from '../../../core/text-field';
 
 /** The size the scene assumes while it has none of its own (not laid out yet, or a test without layout), px. */
 const UNMEASURED: Viewport = { width: 960, height: 600 };
@@ -515,7 +516,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   onKey(e: KeyboardEvent): void {
     const a = document.activeElement as HTMLElement | null;
     if (a && a !== document.body && !(this.keyRoot() ?? this.host.nativeElement).contains(a)) return;
-    if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable)) return;
+    if (isTextField(a)) return;
     if (e.key === 'Escape') { if (this.selection() || this.hoverPair()) { this.hoverPair.set(null); this.select(null); e.preventDefault(); } return; }
     if (e.key === 'Home') { e.preventDefault(); this.animateTo(this.open(), HOME_MS, true); return; }
     const next = keyed(this.cam(), e.key, e.shiftKey);

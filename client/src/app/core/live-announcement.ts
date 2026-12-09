@@ -14,19 +14,24 @@ export const EMPTY_FOR_MS = 100;
  *
  * Construct it in an injection context (a field initialiser): the pending put-back is dropped when the owner is destroyed. A call
  * made while one is pending replaces it, so the region only ever ends on the latest sentence.
+ *
+ * A settle time (`settleMs`, bundle-441 guard G6) makes a burst of calls one announcement: each call restarts the wait, and only the last
+ * sentence is put back, `settleMs` after the last call (never sooner than {@link EMPTY_FOR_MS}), so a count that changes on every keystroke is
+ * read once, when the typing stops.
  */
 export class LiveAnnouncement {
   /** The text for the live region. Empty between two announcements. */
   readonly text = signal('');
   private timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor() {
+  /** @param settleMs how long after the last {@link say} the sentence is put back; one below {@link EMPTY_FOR_MS} waits that gap instead. */
+  constructor(private readonly settleMs = EMPTY_FOR_MS) {
     inject(DestroyRef).onDestroy(() => clearTimeout(this.timer));
   }
 
   say(sentence: string): void {
     clearTimeout(this.timer);
     this.text.set('');
-    this.timer = setTimeout(() => this.text.set(sentence), EMPTY_FOR_MS);
+    this.timer = setTimeout(() => this.text.set(sentence), Math.max(EMPTY_FOR_MS, this.settleMs));
   }
 }
