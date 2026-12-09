@@ -578,7 +578,7 @@ refused, because there a schema change is the network's vote: the refusal hands 
 Two OWL statements are read with care. An `owl:inverseOf` pair of two properties becomes one edge label with the other as its
 inverse name: a label the space already declares keeps its direction; otherwise the side whose label already has edges stored
 keeps it, and in a space with none the subject of the file's one statement is the stored side (as the export writes it). The other
-side is no label of its own, and its statements are listed as not read (`inverse-name`). An `owl:AllDisjointClasses` list makes
+side is no label of its own, and its statements are listed as not read (`inverse-name`, or `kept-as-stored` when `expand` keeps a stored label as it is). An `owl:AllDisjointClasses` list makes
 every pair of its classes disjoint with each other. A list too long, or a file whose inverse pairs name too many labels to look up,
 is not read and is listed as `too-large`; nothing is guessed. An OWL or RDFS term no type schema holds is listed as not read too.
 A whole space's schema and records round-trip through OWL with `scripts/owl-round-trip.mjs`
