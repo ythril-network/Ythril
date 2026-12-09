@@ -26,4 +26,6 @@ export * from './neighbourhood';
 export * from './selection';
 export * from './filters';
 export * from './in-view';
+export * from './search';
+export * from './apply-view';
 export type { LayoutMessage, LayoutRequest } from './layout.worker';
