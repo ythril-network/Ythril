@@ -23,7 +23,7 @@
  * home space's meta.
  */
 import { companionOf, companionsOf, UCUM_CODE_MAX, type KnowledgeType, type SpaceMeta } from '@ythril-network/schema';
-import { SCHEMA_FINGERPRINT_FIELD } from '@ythril-network/schema/internal';
+import { byCodePoint, SCHEMA_FINGERPRINT_FIELD } from '@ythril-network/schema/internal';
 import { isRefKind, type RefKind } from '../config/types-knowledge.js';
 import { quantityInUsualUnit } from '../spaces/quantities-in-usual-unit.js';
 import {
@@ -288,9 +288,9 @@ class Form {
     const read = typeSchema === undefined ? undefined : companionsOf(raw, typeSchema);
     // Every address the property has for this type (each namer's along the hierarchy, `property-home.ts`): the record meets every shape that targets it.
     const terms = (key: string): IriTerm[] => propertyTermIris(this.meta, termKind, type, key).map(iri);
-    // The keys are visited in code-unit order, so two members' exports of one record agree whatever the order a store gave its keys.
+    // The keys are visited in code-point order, so two members' exports of one record agree whatever the order a store gave its keys.
     const entries = Object.entries(raw);
-    entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    entries.sort(([a], [b]) => byCodePoint(a, b));
     for (const [key, value] of entries) {
       if (value === null || value === undefined) continue;
       if (key === '') { this.skip(key, 'key-has-no-address'); continue; }

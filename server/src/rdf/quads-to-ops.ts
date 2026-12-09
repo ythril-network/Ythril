@@ -35,7 +35,7 @@
  * ({@link tripletsOfGroup} over every group). The module reads no store, makes no request and holds no state.
  */
 import { companionOf, type SpaceMeta } from '@ythril-network/schema';
-import { convergedProperties, markOf, readMarked, readUnmarked, shapeOfValue, type MarkedEntry, type MarkedTypeSchema, type MarkReaders } from './marked-statements.js';
+import { convergedProperties, distinctObjects, markOf, readMarked, readUnmarked, shapeOfValue, type MarkedEntry, type MarkedTypeSchema, type MarkReaders } from './marked-statements.js';
 import { isRefKind, type RefKind } from '../config/types-knowledge.js';
 import { IMPORT_REASONS, NOT_TAKEN, reasonOutcome, type ImportMode, type ImportReasonCode, type NotTakenCode } from './import-reasons.js';
 import { CDT_UCUM, stdIri, temporalKind, type BlankTerm, type IriTerm, type LiteralTerm, type Quad, type Term } from './literals.js';
@@ -483,8 +483,7 @@ function decideKind(L: Ledger, subject: Subject, types: readonly Quad[], statesS
 
 /** The values a field or property takes from its quads, with the reasons the rest earn. */
 function readValues(L: Ledger, quads: readonly Quad[], target: Target, multi: boolean, keepable: boolean): PropertyValue[] {
-  const distinct = new Set(quads.map(q => JSON.stringify(q.object)));
-  if (!multi && distinct.size > 1) { L.reason('several-values', quads); return []; }
+  if (!multi && distinctObjects(quads) > 1) { L.reason('several-values', quads); return []; }
   const values: PropertyValue[] = [];
   for (const q of quads) {
     const read = readLiteral(q.object, target);
@@ -493,6 +492,22 @@ function readValues(L: Ledger, quads: readonly Quad[], target: Target, multi: bo
     if (kept && read.lexical !== undefined) values.push(read.lexical);
   }
   return multi ? values : values.slice(0, 1);
+}
+
+/**
+ * The plain properties of a record, each from the statements at the addresses it states it at. One property at several addresses (an inherited one,
+ * written at each namer's): one value is the property, and one address alone is enough; two values at two addresses are no choice the import makes
+ * (`inherited-values-differ`).
+ */
+function readPlainProperties(
+  L: Ledger, kind: OpKind, type: string | null | undefined, plain: ReadonlyMap<string, readonly (readonly Quad[])[]>, ctx: QuadsToOpsContext, properties: Properties,
+): void {
+  for (const [prop, byAddress] of plain) {
+    const all = byAddress.flat();
+    if (byAddress.length > 1 && byAddress.every(qs => distinctObjects(qs) === 1) && distinctObjects(all) > 1) { L.reason('inherited-values-differ', all); continue; }
+    const values = readValues(L, all, declaredTarget(ctx.meta, kind, type ?? null, prop), false, true);
+    if (values[0] !== undefined) properties[prop] = values[0];
+  }
 }
 
 /** The writable fields and properties the group's statements give a record of `kind` and `type`. */
@@ -548,21 +563,17 @@ function readFields(
         (marked.get(base) ?? marked.set(base, []).get(base)!).push({ key: prop, quads: qs, ...(companion?.kind === 'language' ? { tag: companion.tag } : {}) });
         continue;
       }
-      if (qs.some(q => ['tagged', 'ucum'].includes(shapeOfValue(q.object, readers)))) { unmarked.set(prop, [...(unmarked.get(prop) ?? []), ...qs]); continue; }
+      if (qs.some(q => ['tagged', 'ucum'].includes(shapeOfValue(q.object, readers)))) {
+        const held = unmarked.get(prop);
+        if (held === undefined) unmarked.set(prop, [...qs]); else held.push(...qs);
+        continue;
+      }
       (plain.get(prop) ?? plain.set(prop, []).get(prop)!).push(qs);
       continue;
     }
     L.reason(t.answer === 'mapper-predicate' || t.answer === 'product' ? 'field-not-of-this-kind' : 'predicate-without-term', qs);
   }
-  for (const [prop, byAddress] of plain) {
-    // One property at several addresses (an inherited one, written at each namer's): one value is the property, and one address alone is enough;
-    // two values at two addresses are no choice the import makes.
-    const all = byAddress.flat();
-    const distinct = (qs: readonly Quad[]): number => new Set(qs.map(q => JSON.stringify(q.object))).size;
-    if (byAddress.length > 1 && byAddress.every(qs => distinct(qs) === 1) && distinct(all) > 1) { L.reason('inherited-values-differ', all); continue; }
-    const values = readValues(L, all, declaredTarget(ctx.meta, kind, type ?? null, prop), false, true);
-    if (values[0] !== undefined) properties[prop] = values[0];
-  }
+  readPlainProperties(L, kind, type, plain, ctx, properties);
   for (const [base, entries] of marked) readMarked(L, readers, base, markOf(typeSchema, base)!, entries, properties);
   for (const [prop, qs] of unmarked) readUnmarked(L, readers, prop, qs, properties);
   if (Object.keys(recurrence).length > 0) fields['recurrence'] = recurrence;

@@ -67,6 +67,11 @@ function typeDefOf(meta: SpaceMeta, kind: string, type: string): TypeDef | undef
   return typeSchemaOf(meta, kind, type) as TypeDef | undefined;
 }
 
+/** The document of a type under the vocab: `<vocab><kind>/<type>`, and `<vocab><kind>` for an untyped record or a file, whose properties it holds. */
+function documentOf(vocab: string, kind: TermKind, type: string | null): string {
+  return kind === 'file' || type === null ? vocab.concat(kind) : [vocab.concat(kind), iriSegment(type)].join('/');
+}
+
 /**
  * The address of a type (no `prop`) or of a property of it. `type` is `null` for an untyped entity and for a file. An explicit `iri` on the
  * type or the property wins; otherwise the vocab names it.
@@ -74,7 +79,7 @@ function typeDefOf(meta: SpaceMeta, kind: string, type: string): TypeDef | undef
 export function resolveTermIri(meta: SpaceMeta, kind: TermKind, type: string | null, prop?: string): string {
   const { vocab } = namesOf(meta);
   const def = kind !== 'file' && type !== null ? typeDefOf(meta, kind, type) : undefined;
-  const document = kind === 'file' || type === null ? vocab.concat(kind) : [vocab.concat(kind), iriSegment(type)].join('/');
+  const document = documentOf(vocab, kind, type);
   if (prop === undefined) {
     if (typeof def?.iri === 'string') return def.iri;
     if (type === null) return YTHRIL_NS.concat('Untyped');
@@ -99,8 +104,7 @@ function ownPropertyIriSpelling(meta: SpaceMeta, kind: TermKind, prop: string): 
     const def = kind !== 'file' && owner !== null ? typeDefOf(meta, kind, owner) : undefined;
     const own = def?.propertySchemas && Object.hasOwn(def.propertySchemas, prop) ? def.propertySchemas[prop] : undefined;
     if (typeof own?.iri === 'string') return own.iri;
-    const document = kind === 'file' || owner === null ? vocab.concat(kind) : [vocab.concat(kind), iriSegment(owner)].join('/');
-    return [document, iriFragment(prop)].join('#');
+    return [documentOf(vocab, kind, owner), iriFragment(prop)].join('#');
   };
 }
 
