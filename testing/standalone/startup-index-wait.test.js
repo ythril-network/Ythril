@@ -132,8 +132,8 @@ describe('a search service that is down defers the confirmation instead of faili
     // A call-shape pin, said as one: the walk is a background job that ends on a store's own time, and a behaviour spec would need a search service
     // that is down at the boot pass and back after it. The shape that matters is the pair: held under the space AND awaited by the waiter.
     const registered = balancedFrom(fn, fn.indexOf('afterSearchUp(') + 'afterSearchUp'.length - 1, 'the afterSearchUp call');
-    assert.match(registered, /await\s+holdConfirmation\(\[spaceId\]\)/, 'the waiter returns before the late confirmation ends: the walk runs outside the waiter\'s own hold');
-    assert.match(CONFIRMATION, /function holdConfirmation[\s\S]*?holdInBackground\('index-confirm', spaceId, confirmation\)[\s\S]*?return confirmation/,
+    assert.match(registered, /await\s+confirmIndexesBehind\(\[spaceId\]\)/, 'the waiter returns before the late confirmation ends: the walk runs outside the waiter\'s own hold');
+    assert.match(CONFIRMATION, /function confirmIndexesBehind[\s\S]*?holdInBackground\('index-confirm', spaceId, confirmation\)[\s\S]*?return confirmation/,
       'the late confirmation is not held under its space, or not handed back to be awaited');
   });
 
