@@ -81,6 +81,10 @@ export type NotTakenWhy =
   | 'no-field' | 'looser-field' | 'unreadable-value' | 'space-level' | 'export-description' | 'second-value' | 'kept-as-stored' | 'no-owner'
   | 'inverse-name' | 'too-large';
 
+/** What the other property of an `owl:inverseOf` pair is named, while its label `stored` holds it as its inverse name (`inverse-name`). */
+export const INVERSE_NAME_TEXT = (stored: string): string =>
+  `the other property of an owl:inverseOf pair: it is kept as the inverse name of the label ${stored}, never as a label of its own`;
+
 /** A statement taken: the field it set (a pseudo-field in parentheses when it names rather than sets), and the value. */
 export interface TakenEntry {
   source: SchemaSource; subject: string; constraint: string; object: string; field: string; where: Place; value?: unknown;
@@ -244,6 +248,21 @@ export class Ledger {
   /** A taken entry that a mode will not apply is named instead, once per statement. */
   keepAsStored(where: Place, field: string, message: string): number {
     return this.retire(where, field, 'kept-as-stored', message);
+  }
+
+  /**
+   * The statements named `from` with exactly `message`, named `to` with `text` instead: the one move from named to named. A reading that settled
+   * under one assumption and found it did not hold (a pair's inverse name kept as the stored label's, while the mode kept the stored label whole)
+   * says what became of the statement, not what it would have become.
+   */
+  renameNamed(from: NotTakenWhy, message: string, to: NotTakenWhy, text: string): number {
+    let moved = 0;
+    for (const held of this.namedHeld) {
+      if (held.entry.why !== from || held.entry.message !== message) continue;
+      held.entry = { ...held.entry, why: to, message: text };
+      moved++;
+    }
+    return moved;
   }
 
   /** The taken entries that set `field` of `where`, named not taken instead (`why`): the one move from taken to named. */
