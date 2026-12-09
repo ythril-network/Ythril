@@ -48,9 +48,10 @@ export { OVERLAY_MAX_STATEMENTS };
 
 /**
  * Why an overlay serves nothing: a gap in the counters, a term neither the snapshot nor the tail holds (or an inserted row out of order),
- * its bound, a snapshot with no counter, or a counter no event named for too long.
+ * its bound, a snapshot with no counter, a counter no event named for too long, or (S13i fix) it left the cache: `replaced` by another
+ * overlay of the space (a fold's swap), `dropped` with its snapshot.
  */
-export type OverlayClosed = 'gap' | 'term' | 'full' | 'no-counter' | 'silent';
+export type OverlayClosed = 'gap' | 'term' | 'full' | 'no-counter' | 'silent' | 'replaced' | 'dropped';
 
 /** Why there is no view at a counter: the overlay is closed, the counter is past its head, or before its snapshot. */
 export type NoView = 'closed' | 'ahead' | 'older';
@@ -148,17 +149,23 @@ export class StarOverlay {
 
   /**
    * S13i: whether the head reaches `writes` within `waitMs` (the commit landed and its event has not, `ahead`): `true` at once when it has,
-   * else when the event that reaches it is taken; `false` when the overlay is closed or closes meanwhile (a gap, its bound), when `waitMs`
-   * passes first (or is not positive), and at once past {@link OVERLAY_MAX_WAITERS} waiting reads. The bound is here, so no caller can wait
-   * unbounded or pile up waiters. The read then takes the view at `writes` itself: the barrier's counter, so the answer holds every write
-   * acknowledged before the query.
+   * else when the event that reaches it is taken; `false` when the overlay is closed or closes meanwhile (a gap, its bound, a swap or a drop
+   * that took it out of the cache), when `waitMs` passes first (or is not positive), when `signal` aborts (the caller went: S13i fix), and at
+   * once past {@link OVERLAY_MAX_WAITERS} waiting reads. The bound is here, so no caller can wait unbounded or pile up waiters. The read then
+   * takes the view at `writes` itself: the barrier's counter, so the answer holds every write acknowledged before the query.
    */
-  reached(writes: number, waitMs: number): Promise<boolean> {
+  reached(writes: number, waitMs: number, signal?: AbortSignal): Promise<boolean> {
     if (this.why !== null) return Promise.resolve(false);
     if (writes <= this.headAt) return Promise.resolve(true);
-    if (!(waitMs > 0) || this.waiters.size >= OVERLAY_MAX_WAITERS) return Promise.resolve(false);
+    if (!(waitMs > 0) || signal?.aborted === true || this.waiters.size >= OVERLAY_MAX_WAITERS) return Promise.resolve(false);
     return new Promise<boolean>((resolve) => {
-      const waiter: Waiter = { writes, answer: resolve, timer: setTimeout(() => this.answer(waiter, false), waitMs) };
+      const onAbort = (): void => this.answer(waiter, false);
+      const waiter: Waiter = {
+        writes,
+        answer: (reached) => { signal?.removeEventListener('abort', onAbort); resolve(reached); },
+        timer: setTimeout(() => this.answer(waiter, false), waitMs),
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
       this.waiters.add(waiter);
     });
   }

@@ -15,7 +15,8 @@
  *   heard), `older` (the snapshot newer than the verdict), `index:<why>` (the index verdict's reason), `error` (the path failed).
  * - `ythril_rdf_index_catch_up_waits_total{outcome}`: one per catch-up wait in the index verdict, by what it led to: `index` or `records`.
  * - `ythril_sparql_star_ahead_waits_total{outcome}`, `ythril_sparql_star_ahead_wait_seconds` (S13i): one per wait of a star read for its
- *   overlay to reach the verdict's counter (`ahead`), by how it ended: `served` (the event came), `closed` (a gap, the bound) or `timeout`
+ *   overlay to reach the verdict's counter (`ahead`), by how it ended: `served` (the event came), `closed` (a gap, the bound, a drop, or the
+ *   caller going: no overlay left to serve it) or `timeout`
  *   (`STAR_AHEAD_WAIT_MS` or the query's deadline passed, or too many reads waited), and its time.
  *
  * No series carries a space: up to 10 000 spaces would make them unbounded. What it prevents: the S13g sampler reading overlay sizes and
@@ -97,7 +98,7 @@ export const starFallbacksTotal = new Counter({
   registers: [register],
 });
 
-/** How a star read's wait for an ahead overlay ended: the event came, the overlay closed (a gap, its bound), or the wait passed. */
+/** How a star read's wait for an ahead overlay ended: the event came, no overlay was left to serve it (a gap, its bound, a drop, the caller gone), or the wait passed. */
 export type StarAheadWaitOutcome = 'served' | 'closed' | 'timeout';
 
 /** The ahead wait buckets, in seconds: the wait is at most `STAR_AHEAD_WAIT_MS` (250 ms, `rdf/star/engine.ts`). */

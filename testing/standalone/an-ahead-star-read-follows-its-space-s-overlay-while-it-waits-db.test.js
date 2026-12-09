@@ -1,0 +1,173 @@
+/**
+ * A star read that waits for its overlay's event follows the space's overlay while it waits, is timed as its own phase, and ends with its
+ * caller (Q-961, slice S13i fix, findings 1 and 2 and the signal suspicion of the S13i review; `server/src/rdf/star/engine.ts`
+ * `starReadiness`, `server/src/rdf/star/limits.ts` `SnapshotCache`, `server/src/rdf/star/overlay.ts` `reached`).
+ *
+ * ## The rules
+ *
+ * A read whose counter W is past its overlay's head waits for the event of W (S13i, at most 250 ms) and holds one of the two instance-wide
+ * SPARQL slots meanwhile. The event goes to the overlay the space holds when it comes, so:
+ *
+ * 1. **A fold swap.** The fold installs a new overlay over the folded snapshot (the same build, standing at the old overlay's head) and the
+ *    event of W goes to it. The old overlay is closed by the swap, the read looks up the space's overlay, takes the view at W from the new
+ *    one (still W, the barrier's counter: it holds every write acknowledged before the read) and answers from the star path as the event
+ *    comes, not at its own timer.
+ * 2. **A drop.** The snapshot is dropped (a swap or stale mark of the index, `tripleIndexReplaced`) during the wait: the read has no overlay
+ *    to wait on, falls back at once (counted `closed`, not `timeout`) and its answer holds the write.
+ * 3. **Its own phase (finding 2).** The wait is named `ahead` in `Server-Timing`, once; the verdict is named once (`n=1`) on a read that
+ *    waited, whether it was served or fell back (the S13h1 rule: a non-star answer reads the verdict once).
+ * 4. **A caller that goes (signal).** A client that aborts during the wait gives its slot back at once, not at the wait's timer.
+ *
+ * ## Seen red
+ *
+ * On 8cdad855b: rule 1 fails at `the star path answers` (the read waited on the replaced overlay, timed out and fell back); rule 2 at `the
+ * wait ended as closed` (counted `timeout`, after the full wait); rule 3 at `the read named the verdict once` (n=2) and `named the wait as its
+ * own phase ahead`; rule 4 at `the slot of a caller that went was given back at once`.
+ *
+ * Run: a Mongo the harness accepts, npm run build:server, then
+ *      node --test testing/standalone/an-ahead-star-read-follows-its-space-s-overlay-while-it-waits-db.test.js
+ */
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { performance } from 'node:perf_hooks';
+import { mongoSkipReason } from './_mongo-harness.mjs';
+import { openStarSpace, RDFS_LABEL } from './_star-evaluator.mjs';
+import { waitForValue } from '../_shared/wait-for.mjs';
+import { setStarPath, answeredByStar, untilSnapshotCurrent, answered, rowsOf, metricsText, sampleOf, commitWithLateEvent, applyFoldingBatch,
+  phasesOf, verdictsRead, starEngine } from './_star-path.mjs';
+
+const skip = await mongoSkipReason();
+const S = 'q961-ahead-follow';
+let sp, tok, slots;
+
+const ask = () => sp.d.sparqlPost(sp.readKey, S, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> "nobody at all" }`);
+const labelled = (text) => `SELECT ?s WHERE { ?s <${RDFS_LABEL}> ${JSON.stringify(text)} }`;
+const subjectsOf = (r) => rowsOf(r).map(row => row[0].replace(/^uri:/, '')).sort();
+/** The ahead waits counted by their outcome, read from the text `/metrics` sends. */
+async function outcomes() {
+  const text = await metricsText();
+  return Object.fromEntries(['served', 'closed', 'timeout'].map(o => [o, sampleOf(text, 'ythril_sparql_star_ahead_waits_total', { outcome: o }) ?? 0]));
+}
+const delta = (now, was) => Object.fromEntries(Object.keys(now).map(k => [k, now[k] - was[k]]));
+/**
+ * Wait until a read waits on `overlay` for its event: the read asked for a counter past its head, which stamps `aheadFor` (`overlay.ts`
+ * `viewAt`) in the same turn that starts its wait.
+ */
+const untilWaitingOn = (overlayOf) => waitForValue(() => (overlayOf()?.aheadFor(Date.now() + 1) > 0 ? overlayOf() : undefined), 10_000, 5, () => 'no read is waiting on the overlay');
+/** Whether the caller's slot is free now: taken and given back at once. */
+const slotFree = () => { const s = slots.takeSlot('sparql', tok.id); s?.release(); return s !== null; };
+
+describe('an ahead star read follows its space\'s overlay while it waits', { skip }, () => {
+  before(async () => {
+    sp = await openStarSpace('q961-ahead-follow', S);
+    setStarPath(sp.d, 'on');
+    tok = await sp.d.mint('q961-ahead-follow-slot', { [S]: sp.d.row({ knowledge: 'read' }) });
+    slots = await import('../../server/dist/util/slots.js');
+  });
+  after(async () => { await sp?.d.close(); });
+
+  it('a fold swaps in a new overlay during the wait and the event goes to it: the read answers from the star path as the event comes', async () => {
+    const { heldStarOverlay } = await starEngine();
+    const { SnapshotCache } = await import('../../server/dist/rdf/star/limits.js');
+    await untilSnapshotCurrent(sp.d, S, ask);
+    // The fold the batch starts is held at its first step until the spec lets it go, so the read meets the overlay the fold will replace.
+    const original = SnapshotCache.prototype.fold;
+    let letGo;
+    const gate = new Promise((resolve) => { letGo = resolve; });
+    let held;
+    const folding = new Promise((resolve) => { held = resolve; });
+    SnapshotCache.prototype.fold = function fold(spaceId, opts = {}) {
+      return original.call(this, spaceId, { ...opts, betweenSteps: async () => { held(); await gate; } });
+    };
+    let pending;
+    try {
+      await applyFoldingBatch(sp, S);
+      await folding;
+      const old = heldStarOverlay(S);
+      assert.ok(old !== undefined && old.closed === null, 'the overlay the fold will replace serves');
+      const was = await outcomes();
+      const late = await commitWithLateEvent(sp, S, 0, { held: true });
+      pending = answered(sp.d, sp.readKey, S, labelled(late.text));
+      pending.catch(() => undefined);
+      assert.equal(await untilWaitingOn(() => old), old);
+      letGo();
+      await waitForValue(() => (heldStarOverlay(S) !== old ? true : undefined), 20_000, 5, () => 'the fold did not swap a new overlay in');
+      const sent = performance.now();
+      late.announce();
+      const r = await pending;
+      const sinceEvent = performance.now() - sent;
+      console.log(`# S13i fix, F1 fold swap: the waited read answered ${sinceEvent.toFixed(1)} ms after the event, star ${answeredByStar(r)}`);
+      assert.equal(answeredByStar(r), true, 'the star path answers: the read waited on the replaced overlay, then fell back');
+      assert.deepEqual(subjectsOf(r), [...late.subjects].sort(), 'the answer holds the write');
+      assert.ok(sinceEvent < 150, `the read answered as the event came, not at its own timer: ${sinceEvent} ms`);
+      assert.deepEqual(delta(await outcomes(), was), { served: 1, closed: 0, timeout: 0 }, 'one wait, served');
+    } finally {
+      SnapshotCache.prototype.fold = original;
+      letGo();
+      await pending?.catch(() => undefined);
+    }
+  });
+
+  it('a drop of the snapshot during the wait: the read falls back at once, counted closed, with the write', async () => {
+    const { tripleIndexReplaced } = await import('../../server/dist/rdf/triple-index/index-replaced.js');
+    await untilSnapshotCurrent(sp.d, S, ask);
+    const was = await outcomes();
+    const late = await commitWithLateEvent(sp, S, 0, { held: true });
+    const pending = answered(sp.d, sp.readKey, S, labelled(late.text));
+    pending.catch(() => undefined);
+    const { heldStarOverlay } = await starEngine();
+    await untilWaitingOn(() => heldStarOverlay(S));
+    const dropped = performance.now();
+    tripleIndexReplaced(S);
+    const r = await pending;
+    const sinceDrop = performance.now() - dropped;
+    console.log(`# S13i fix, F1 drop: the waited read answered ${sinceDrop.toFixed(1)} ms after the drop, star ${answeredByStar(r)}`);
+    assert.equal(answeredByStar(r), false, 'the existing engine answers: no overlay is left to wait on');
+    assert.deepEqual(subjectsOf(r), [...late.subjects].sort(), 'the fallback\'s answer holds the write');
+    assert.deepEqual(delta(await outcomes(), was), { served: 0, closed: 1, timeout: 0 }, 'the wait ended as closed, not at its timer');
+    assert.ok(sinceDrop < 150, `the read fell back at once, not after the wait: ${sinceDrop} ms`);
+    late.announce();
+    await late.announced;
+  });
+
+  it('a read that waited names the verdict once and the wait as its own phase, served or not', async () => {
+    await untilSnapshotCurrent(sp.d, S, ask);
+    // The event is held until the read waits for it (a late event the read may not meet at all is no case for the wait's phase).
+    const served = await commitWithLateEvent(sp, S, 0, { held: true });
+    const reading = answered(sp.d, sp.readKey, S, labelled(served.text));
+    reading.catch(() => undefined);
+    const { heldStarOverlay } = await starEngine();
+    await untilWaitingOn(() => heldStarOverlay(S));
+    served.announce();
+    const a = await reading;
+    assert.equal(answeredByStar(a), true, 'the event came during the wait: the star path answers');
+    assert.equal(verdictsRead(a), 1, `the read named the verdict once: ${a.headers['server-timing']}`);
+    assert.equal(phasesOf(a).get('ahead')?.count, 1, `the read named the wait as its own phase ahead: ${a.headers['server-timing']}`);
+    await untilSnapshotCurrent(sp.d, S, ask);
+    const late = await commitWithLateEvent(sp, S, 0, { held: true });
+    const b = await answered(sp.d, sp.readKey, S, labelled(late.text));
+    assert.equal(answeredByStar(b), false, 'an event past the wait: the existing engine answers');
+    assert.equal(verdictsRead(b), 1, `the fallback that waited named the verdict once (the S13h1 rule): ${b.headers['server-timing']}`);
+    assert.equal(phasesOf(b).get('ahead')?.count, 1, `the fallback named the wait as its own phase ahead: ${b.headers['server-timing']}`);
+    late.announce();
+    await late.announced;
+  });
+
+  it('a client that aborts during the wait gives its slot back at once', async () => {
+    const { heldStarOverlay } = await starEngine();
+    await untilSnapshotCurrent(sp.d, S, ask);
+    const late = await commitWithLateEvent(sp, S, 0, { held: true });
+    const gone = new AbortController();
+    const pending = sp.d.sparqlPost(tok.key, S, labelled(late.text), { signal: gone.signal });
+    pending.catch(() => undefined);
+    await untilWaitingOn(() => heldStarOverlay(S));
+    assert.equal(slotFree(), false, 'the waiting read holds the caller\'s slot');
+    const aborted = performance.now();
+    gone.abort();
+    const freed = await waitForValue(() => (slotFree() ? performance.now() - aborted : undefined), 2_000, 2, () => 'the slot of the caller that went was never given back');
+    console.log(`# S13i fix, signal: the slot was free ${freed.toFixed(1)} ms after the abort`);
+    assert.ok(freed < 120, `the slot of a caller that went was given back at once, not at the wait's timer: ${freed} ms`);
+    late.announce();
+    await late.announced;
+  });
+});

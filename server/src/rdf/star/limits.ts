@@ -91,13 +91,25 @@ export class SnapshotCache {
     return snap;
   }
 
-  /** Drop the snapshot of `spaceId` and its overlay, if one is held. */
-  drop(spaceId: string): void { this.held.delete(spaceId); this.overlays.delete(spaceId); }
+  /**
+   * Drop the snapshot of `spaceId` and its overlay, if one is held. The overlay is closed (S13i fix): a read waiting for its event is
+   * answered at once, never at its timer, and no event reaches it again.
+   */
+  drop(spaceId: string): void {
+    this.held.delete(spaceId);
+    this.overlays.get(spaceId)?.close('dropped');
+    this.overlays.delete(spaceId);
+  }
 
-  /** S13d: hold `overlay` beside the snapshot it was made over, which must be the one held for `spaceId`; it replaces the one held before. */
+  /**
+   * S13d: hold `overlay` beside the snapshot it was made over, which must be the one held for `spaceId`; it replaces the one held before,
+   * which is closed (S13i fix, as {@link SnapshotCache.drop} closes one).
+   */
   holdOverlay(spaceId: string, overlay: StarOverlay): void {
     if (this.held.get(spaceId) !== overlay.base) throw new Error(`the overlay of space '${spaceId}' is over a snapshot the cache does not hold`);
+    const left = this.overlays.get(spaceId);
     this.overlays.set(spaceId, overlay);
+    if (left !== undefined && left !== overlay) left.close('replaced');
   }
 
   /** S13d: the overlay held beside `spaceId`'s snapshot, or `undefined`. */
@@ -146,9 +158,10 @@ export class SnapshotCache {
         const { spaceBytes } = this.limits();
         if (snapshot.bytes > spaceBytes) throw new SnapshotRefused(spaceId, 'space-limit-measured', snapshot.bytes, spaceBytes);
         if (this.held.get(spaceId) !== base || this.overlays.get(spaceId) !== overlay) throw new FoldAbandoned(spaceId, 'its snapshot was dropped or replaced');
-        // One assignment each: a read finds the old snapshot and overlay or the new ones, never one of each.
+        // One assignment each: a read finds the old snapshot and overlay or the new ones, never one of each. The old overlay is closed after
+        // them (S13i fix): a read waiting for its event wakes now and looks the space's overlay up again (`engine.ts`), the event goes to the new one.
         this.held.set(spaceId, snapshot);
-        this.overlays.set(spaceId, new StarOverlay(snapshot));
+        this.holdOverlay(spaceId, new StarOverlay(snapshot));
       },
     }).finally(() => { this.loading.delete(spaceId); this.reserved.delete(spaceId); });
     this.loading.set(spaceId, p);

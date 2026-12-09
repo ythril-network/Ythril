@@ -40,7 +40,8 @@
  * engine answers: the overlay closed (a gap in the counters, a term neither the snapshot nor the overlay's tail holds, its bound; since S13b2 new subjects and terms are served), which starts a load as
  * above; or W past its head (the commit landed and its event has not), which starts nothing until it lasts {@link STAR_OVERLAY_AHEAD_MS}.
  * Since S13i a read with `starPath` `on` first waits for that event, at most {@link STAR_AHEAD_WAIT_MS} and never past its deadline
- * (`StarOverlay.reached`), and answers from the view at W when it comes.
+ * (`StarOverlay.reached`), and answers from the view at W when it comes. The wait is the request's `ahead` phase, ends with its caller,
+ * and follows a fold's swap to the new overlay of the same build, which takes the event ({@link aheadView}); a drop ends it at once.
  *
  * ## Folding the writes in (S13d)
  *
@@ -204,6 +205,8 @@ export interface StarQuery {
   deadline: number;
   /** The query's judgement of the store, shared with its holders lookup (`verdict-mirror.ts`); without it the verdict judges alone. */
   judged?: StoreJudgement;
+  /** The caller's abort signal (S13i fix): a caller that goes ends the wait for an ahead overlay at once. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -225,7 +228,7 @@ export interface StarFallbackOf { fallback: StarFallback; verdict?: { space: str
 interface CountedFallback { fallback: StarFallback; reason: string; verdict?: { space: string; verdict: IndexVerdict } }
 
 /** Run `fn`, as the request's `phase` when `timed`. */
-const timed = <T>(on: boolean, phase: 'plan' | 'verdict', fn: () => T): T => (on ? timePhase(phase, fn) : fn());
+const timed = <T>(on: boolean, phase: 'plan' | 'verdict' | 'ahead', fn: () => T): T => (on ? timePhase(phase, fn) : fn());
 
 /**
  * Whether `q` may be answered from a snapshot now (the module docblock gives the rule). `timedAs`: the request's `plan` and `verdict`
@@ -281,12 +284,11 @@ async function starReadiness(q: StarQuery, timedAs: boolean): Promise<StarReady 
   if (view === 'older') return { fallback: 'behind', reason: 'older', ...handed };
   // The commit landed and its event has not: unless the event is overdue (a write no event names), this read waits a bounded time for it
   // (S13i) and answers at the verdict's counter, the barrier's, so it holds every write acknowledged before it; past the wait it falls
-  // back and starts nothing. A fold during the wait is harmless: the view at the counter is built from this overlay and is immutable.
+  // back and starts nothing. The wait is its own phase (`ahead`), so a read that waited names the verdict once. A fold swapped in during
+  // the wait is followed (S13i fix): see `aheadView`.
   if (view === 'ahead' && overlay.aheadFor(now) <= STAR_OVERLAY_AHEAD_MS) {
-    if (timedAs && await timed(timedAs, 'verdict', () => aheadWaited(overlay, verdict.writes, q.deadline))) {
-      const reached = overlay.viewAt(verdict.writes);
-      if (typeof reached === 'object') return { plan: decided.plan, snapshot: reached, member, stamp, overlay: true };
-    }
+    const reached = timedAs ? await timed(timedAs, 'ahead', () => aheadView(member.space, overlay, verdict.writes, verdict.buildId, q.deadline, q.signal)) : null;
+    if (reached !== null) return { plan: decided.plan, snapshot: reached, member, stamp, overlay: true };
     return { fallback: 'behind', reason: 'ahead', ...handed };
   }
   if (view === 'ahead') overlay.close('silent');
@@ -302,14 +304,38 @@ async function starReadiness(q: StarQuery, timedAs: boolean): Promise<StarReady 
 export const STAR_AHEAD_WAIT_MS = 250;
 
 /**
- * Wait for `overlay` to reach `writes`, at most {@link STAR_AHEAD_WAIT_MS} or until `deadline` (epoch ms) if that comes first; the wait is
- * counted once by how it ended and its time observed (`ythril_sparql_star_ahead_waits_total`, `..._ahead_wait_seconds`).
+ * The view at `writes` (the verdict's counter, the barrier's: the answer holds every write acknowledged before the query) once the space's
+ * overlay reaches it, waiting at most {@link STAR_AHEAD_WAIT_MS} in all or until `deadline` (epoch ms) if that comes first; `null` when there
+ * is none by then. `first`: the overlay the read met; `buildId`: the build the verdict stands at.
+ *
+ * What it follows (S13i fix, review finding 1): a fold swaps a new overlay in and a drop takes the space's out, and either closes the one a
+ * read waits on, so the read wakes at once. A swap's overlay stands over a snapshot of the same build and takes the event of `writes` (the
+ * listener feeds the space's overlay, not the one the read met): the read looks the space's overlay up and goes on waiting on it for the time
+ * left, the view it takes still the barrier's counter. Only an overlay of the same build may serve it. A drop leaves none, and the read falls
+ * back at once. `signal`: a caller that goes ends the wait at once, so its slot is free.
+ *
+ * Counted once by how it ended and its time observed (`ythril_sparql_star_ahead_waits_total`, `..._ahead_wait_seconds`): `served` with a
+ * view, `closed` when no overlay was left to serve it (a gap, the bound, a drop, a newer snapshot, the caller gone), else `timeout`.
  */
-async function aheadWaited(overlay: StarOverlay, writes: number, deadline: number): Promise<boolean> {
+async function aheadView(spaceId: string, first: StarOverlay, writes: number, buildId: string, deadline: number, signal: AbortSignal | undefined): Promise<StarView | null> {
   const started = performance.now();
-  const reached = await overlay.reached(writes, Math.min(STAR_AHEAD_WAIT_MS, deadline - Date.now()));
-  countAheadWait(reached ? 'served' : overlay.closed !== null ? 'closed' : 'timeout', performance.now() - started);
-  return reached;
+  const left = (): number => Math.min(STAR_AHEAD_WAIT_MS - (performance.now() - started), deadline - Date.now());
+  let on = first;
+  let outcome: 'served' | 'closed' | 'timeout';
+  let served: StarView | null = null;
+  for (;;) {
+    await on.reached(writes, left(), signal);
+    const view = on.viewAt(writes);
+    if (typeof view === 'object') { served = view; outcome = 'served'; break; }
+    if (on.closed === 'replaced') {
+      const next = snapshots.overlayOf(spaceId);
+      if (next !== undefined && next !== on && next.base.buildId === buildId && signal?.aborted !== true && left() > 0) { on = next; continue; }
+    }
+    outcome = on.closed !== null || view === 'older' || signal?.aborted === true ? 'closed' : 'timeout';
+    break;
+  }
+  countAheadWait(outcome, performance.now() - started);
+  return served;
 }
 
 /** The first wait before a load that failed at one index state and limits is started again; it doubles per failure. */

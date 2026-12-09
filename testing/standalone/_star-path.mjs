@@ -391,10 +391,10 @@ let lateCommits = 0;
  * the event names the second: a counter no event named, which closes the overlay. The statement gives product `prod-(10+n)` the label of
  * product `prod-(50+n)`. Answers the counter the commit wrote, the label (`text`), every subject address it names after the commit, sorted
  * (`subjects`), and `announced`,
- * which resolves once the event was sent. What it prevents: a "late event" made by holding the whole apply, which holds its commit too, so
+ * which resolves once the event was sent. With `held`, `delayMs` is ignored and `announce()` sends the event. What it prevents: a "late event" made by holding the whole apply, which holds its commit too, so
  * the read never meets a counter past the overlay's head.
  */
-export async function commitWithLateEvent(sp, space, delayMs, { gap = false } = {}) {
+export async function commitWithLateEvent(sp, space, delayMs, { gap = false, held = false } = {}) {
   const { Binary } = await import('mongodb');
   const store = await import('../../server/dist/rdf/triple-index/store.js');
   const { tripleIndexApplied } = await import('../../server/dist/rdf/triple-index/applied.js');
@@ -415,7 +415,32 @@ export async function commitWithLateEvent(sp, space, delayMs, { gap = false } = 
   await quads.insertOne({ _id: new Binary(store.packStatement(s, label, o)), s, p: label, o, nK: 1, nF: 0 });
   const row = await sp.d.col(`${space}_rdf_state`).findOneAndUpdate({ _id: 'state' }, { $inc: { writes: gap ? 2 : 1 } }, { returnDocument: 'after' });
   const writes = row.writes;
-  const announced = elapse(delayMs, 'simulated latency: the commit\'s event is announced this long after the commit')
-    .then(() => tripleIndexApplied({ spaceId: space, writes, quads: [{ s, p: label, o, nK: 1, nF: 0, deleted: false }], terms: [] }));
-  return { writes, text, subjects, announced };
+  const send = () => tripleIndexApplied({ spaceId: space, writes, quads: [{ s, p: label, o, nK: 1, nF: 0, deleted: false }], terms: [] });
+  // `held` (S13i fix): the event is sent when the spec calls `announce()`, not after a delay, so a spec holds it until the read it tests is waiting.
+  let announce = () => undefined;
+  const announced = held ? new Promise((resolve) => { announce = () => { send(); resolve(); }; })
+    : elapse(delayMs, 'simulated latency: the commit\'s event is announced this long after the commit').then(send);
+  return { writes, text, subjects, announced, announce };
+}
+
+/** How many batches {@link applyFoldingBatch} has applied: each names its products from it. */
+let foldingBatches = 0;
+
+/**
+ * Apply one batch to `space`'s index that puts its overlay past the fold threshold (`fold.ts` `foldDue`), so exactly one fold starts: 1 200
+ * statements in 200 new products (a type, a number and four labels each), past the 1 024 from which an overlay over a snapshot this small (its
+ * bytes past a sixteenth of the snapshot's) is folded. Answers the write counter after it (S13i fix; the recipe of the metrics spec).
+ */
+export async function applyFoldingBatch(sp, space) {
+  const batch = foldingBatches++;
+  const num1 = `I${sp.iri.num1}`;
+  const label = `I${RDFS_LABEL}`;
+  const value = (await recordStatements(sp.d, space, 'entity', 'prod-0')).find(st => st[1] === num1)[2];
+  const literal = (text) => `L${JSON.stringify([text, '', ''])}`;
+  const product = (n) => `I${sp.at('prod-0').replace(/prod-0$/, `q961-fold-${batch}-${n}`)}`;
+  return applyRecords(sp.d, space, Array.from({ length: 200 }, (_, n) => {
+    const s = product(n);
+    return { kind: 'entity', id: `q961-fold-${batch}-${n}`, statements: [[s, `I${sp.iri.productType}`, `I${sp.iri.types[n % 3]}`], [s, num1, value],
+      ...[0, 1, 2, 3].map(j => [s, label, literal(`q961 fold ${batch} product ${n} ${j}`)])] };
+  }));
 }

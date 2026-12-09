@@ -443,7 +443,7 @@ export async function answerSparql(input: SparqlQueryInput, p: PreparedSparql): 
     // The path plans the algebra the engine runs: a source address a record holds is that record's address first (Q-967), one lookup for both.
     const star = mode === 'off' ? null
       : await canonicalOf(deadline)
-        .then(algebra => readyStar({ algebra, members: p.scope.members, constructView: input.construct !== undefined, deadline, ...(judged ? { judged } : {}) }, mode === 'on'))
+        .then(algebra => readyStar({ algebra, members: p.scope.members, constructView: input.construct !== undefined, deadline, ...(judged ? { judged } : {}), ...(input.signal ? { signal: input.signal } : {}) }, mode === 'on'))
         .catch((err: unknown) => { if (mode === 'on' && sparqlRefusalOf(err)) throw err; return null; });
     if (mode === 'on' && star !== null && !('fallback' in star)) {
       const fromStar = await answerFromStar(star, deadline, maxIndexRowsRead, maxResultBytes);

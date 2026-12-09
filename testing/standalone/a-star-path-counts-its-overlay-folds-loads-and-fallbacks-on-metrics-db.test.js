@@ -35,8 +35,8 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openStarSpace, RDFS_LABEL } from './_star-evaluator.mjs';
 import { bendState, holdLease, restore } from './_triple-index-read.mjs';
-import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, starEngine, applyRecords, rewriteRecord, recordStatements,
-  metricsText, sampleOf, commitWithLateEvent } from './_star-path.mjs';
+import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, starEngine, rewriteRecord, recordStatements,
+  metricsText, sampleOf, commitWithLateEvent, applyFoldingBatch } from './_star-path.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'q961-star-metrics';
@@ -99,18 +99,8 @@ describe('the star path counts its overlay, folds, loads and fallbacks on /metri
     const busies = sentOrZero(was, 'ythril_sparql_star_fold_seconds_count', { part: 'busy' });
     const wallSum = sentOrZero(was, 'ythril_sparql_star_fold_seconds_sum', { part: 'wall' });
     const busySum = sentOrZero(was, 'ythril_sparql_star_fold_seconds_sum', { part: 'busy' });
-    const num1 = `I${sp.iri.num1}`;
-    const label = `I${RDFS_LABEL}`;
-    const value = (await recordStatements(sp.d, S, 'entity', 'prod-0')).find(st => st[1] === num1)[2];
-    const literal = (text) => `L${JSON.stringify([text, '', ''])}`;
-    const product = (n) => `I${sp.at('prod-0').replace(/prod-0$/, `q961-s13h0-${n}`)}`;
-    // One apply, so exactly one fold starts: 1 200 statements in 200 new products (a type, a number and four labels each), past the
-    // 1 024 from which an overlay over a snapshot this small (its bytes past a sixteenth of the snapshot's) is folded (`fold.ts` foldDue).
-    await applyRecords(sp.d, S, Array.from({ length: 200 }, (_, n) => {
-      const s = product(n);
-      return { kind: 'entity', id: `q961-s13h0-${n}`, statements: [[s, `I${sp.iri.productType}`, `I${sp.iri.types[n % 3]}`], [s, num1, value],
-        ...[0, 1, 2, 3].map(j => [s, label, literal(`q961 s13h0 product ${n} ${j}`)])] };
-    }));
+    // One apply, so exactly one fold starts (`_star-path.mjs` `applyFoldingBatch`: 1 200 statements, past the fold threshold of a snapshot this small).
+    await applyFoldingBatch(sp, S);
     let seen = 'nothing held';
     await waitForValue(async () => {
       const held = heldStarSnapshot(S);
