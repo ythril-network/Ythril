@@ -25,6 +25,14 @@ export const TEST_FILE_TIMEOUT_MS = 15 * 60 * 1000;
  * more, in all. A retry used to get a whole file bound of its own, so a run with several units that timed out under load could add that bound
  * for each of them, in series, past the job's `timeout-minutes`, and the job was cancelled instead of failing with the unit's time-out. The
  * worst case of a run is now its pool (each unit at most {@link batchTimeoutMs}) plus this: the sum a job's `timeout-minutes` has to cover.
+ *
+ * The sum, per job, with the retry budget at 15 minutes and a file's bound at 15: the jobs that reach the runner are `standalone-pure`,
+ * `standalone-db` and `standalone-instance` (`.github/workflows/ci.yml`), each `timeout-minutes: 30`, which is exactly one file's bound (15) plus
+ * the budget (15): no slack above a single unit that runs to its bound and is then followed by retries, and none for a unit of two files (a bound of
+ * 30 alone). The pool's waves are the job's own to keep short (a few minutes a file in practice); the floor the budget puts under every such job
+ * is held by the gate a-ci-job-that-runs-test-units-has-a-timeout-that-covers-a-file-bound-and-the-retry-budget, which derives the jobs, reads
+ * their `timeout-minutes` and fails below that sum. Preflight calls `runTestUnits` three times (`scripts/preflight.mjs`: the text, pure and
+ * database stages), each with a budget of its own, and has no job timeout: its worst case is three budgets, run in series, on top of its pools.
  */
 export const RETRY_BUDGET_MS = TEST_FILE_TIMEOUT_MS;
 
