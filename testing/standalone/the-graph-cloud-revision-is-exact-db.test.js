@@ -19,7 +19,8 @@
  * 6. **`kinds=all` holds the rows that are records, and only those**: a file chunk row and a deleted file are not files, a live row under a
  *    legacy key is, a fact with an entity's id is a record of its own and an edge ends at the kind it names, a link is a line.
  * 7. **Over a ceiling `kinds=all` cuts, and says what it cut**; without it the read is refused as it was. `all=1` raises the ceilings to
- *    `allRecords` and `allEdges`, one such read runs at a time (a second is 503 with `Retry-After`), and a read whose client left stops.
+ *    `allRecords` and `allEdges` and bounds the names together (`allNameChars`); one such read runs at a time per caller and two per
+ *    instance (a read past either is 503 with `Retry-After`), and a read whose client left stops. A cut says how many of each kind it shows.
  *    These need the ceilings lowered, which only a server in this process allows: the stack's server (`graph-cloud-kinds.test.js`) cannot.
  *
  * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), npm run build:server, then
@@ -422,6 +423,8 @@ describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
       assert.deepEqual(idsOf(r.body), ['c-e1', 'c-e2', 'c-e3', 'c-f1', 'c-f2', 'd-e1', 'd-e2', 'd-f1']);
       assert.equal(r.body.cut.records.shown, 8);
       assert.equal(r.body.cut.records.total, 14, 'the total is every record of every kind and member the caller reads');
+      // Peer review (KNOWL 2026-12-09): the notice and the kind pills say how many of each kind were loaded, in `kinds` order.
+      assert.deepEqual(r.body.cut.records.byKind, [{ shown: 5, total: 5 }, { shown: 3, total: 5 }, { shown: 0, total: 3 }, { shown: 0, total: 1 }]);
     } finally { mods.cloud.setGraphCloudCeilingsForTest(undefined); }
   });
 
@@ -432,7 +435,10 @@ describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
       assert.equal(r.status, 200, r.text.slice(0, 300));
       assert.deepEqual(r.body.memberKindRecords, [3, 0, 0, 0, 1, 0, 0, 0]);
       assert.deepEqual(idsOf(r.body), ['c-e1', 'c-e2', 'c-e3', 'd-e1']);
-      assert.deepEqual(r.body.cut.records, { shown: 4, total: 14 });
+      assert.deepEqual(r.body.cut.records, {
+        shown: 4, total: 14,
+        byKind: [{ shown: 4, total: 5 }, { shown: 0, total: 5 }, { shown: 0, total: 3 }, { shown: 0, total: 1 }],
+      });
     } finally { mods.cloud.setGraphCloudCeilingsForTest(undefined); }
   });
 
@@ -455,7 +461,10 @@ describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
       assert.equal(r.status, 200, `edges are cut under kinds=all, never refused: ${r.status} ${r.text.slice(0, 300)}`);
       assert.deepEqual(lines(r.body, r.body.edges, r.body.edgeLabel), ['c-e1>c-e2:contains', 'c-e1>c-f1:about'], 'the first two edges of the first member, in id order');
       assert.deepEqual(r.body.links ?? [], []);
-      assert.deepEqual(r.body.cut, { records: { shown: 14, total: 14 }, edges: { shown: 2, total: 8 } });
+      assert.deepEqual(r.body.cut, {
+        records: { shown: 14, total: 14, byKind: [{ shown: 5, total: 5 }, { shown: 5, total: 5 }, { shown: 3, total: 3 }, { shown: 1, total: 1 }] },
+        edges: { shown: 2, total: 8 },
+      });
     } finally { mods.cloud.setGraphCloudCeilingsForTest(undefined); }
   });
 
@@ -491,11 +500,31 @@ describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
       assert.equal(r.status, 200, r.text.slice(0, 300));
       assert.equal(r.body.ids.length, 10, 'the five entities and the five facts');
       assert.equal(pick(r.body, 'chrono', 'c-c1'), -1);
-      assert.deepEqual(r.body.cut.records, { shown: 10, total: 14 });
+      assert.deepEqual(r.body.cut.records, {
+        shown: 10, total: 14,
+        byKind: [{ shown: 5, total: 5 }, { shown: 5, total: 5 }, { shown: 0, total: 3 }, { shown: 0, total: 1 }],
+      });
       // Six of the eight lines lie between shown records; five are kept, the four edges first and then the first link.
       assert.deepEqual(r.body.cut.edges, { shown: 5, total: 8 });
       assert.equal(r.body.edgeLabel.length, 4);
       assert.deepEqual(lines(r.body, r.body.links, r.body.linkLabel), ['c-f1>c-e3:fact.entityIds']);
+    } finally { mods.cloud.setGraphCloudCeilingsForTest(undefined); }
+  });
+
+  // Peer review (KNOWL 2026-12-09): under all=1 the names together are bounded too, and past the bound records are cut as past the record ceiling.
+  it('all=1 is held to allNameChars: the records whose names pass it are cut in the cut\'s own order, entities first', async () => {
+    // Entity names are 14 code points (5 of them: 70), fact names 12: 106 holds the entities and three facts, and not the fourth.
+    mods.cloud.setGraphCloudCeilingsForTest({ allRecords: 20, allEdges: 20, allNameChars: 106 });
+    try {
+      const r = await readView('kinds=all&all=1');
+      assert.equal(r.status, 200, r.text.slice(0, 300));
+      assert.deepEqual(idsOf(r.body), ['c-e1', 'c-e2', 'c-e3', 'c-f1', 'c-f2', 'd-e1', 'd-e2', 'd-f1']);
+      assert.deepEqual(r.body.memberKindRecords, [3, 2, 0, 0, 2, 1, 0, 0]);
+      assert.deepEqual(r.body.cut.records, {
+        shown: 8, total: 14,
+        byKind: [{ shown: 5, total: 5 }, { shown: 3, total: 5 }, { shown: 0, total: 3 }, { shown: 0, total: 1 }],
+      });
+      assert.ok(r.body.names.reduce((n, s) => n + [...s].length, 0) <= 106, 'the names together stay within the bound');
     } finally { mods.cloud.setGraphCloudCeilingsForTest(undefined); }
   });
 
@@ -504,12 +533,13 @@ describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
      * Holds the first read of `collectionName` by a cursor: its rows are not given until `release()`. The driver's own `find` and
      * `aggregate` still read the real collection; only the delivery waits, so a read can be in flight while a second is asked for.
      */
-    function holdFirstRead(collectionName) {
+    function holdFirstRead(collectionName, { every = false } = {}) {
       const proto = Object.getPrototypeOf(d.col(d.spaceCollection(CUT_C, 'entities')));
       const real = { find: proto.find, aggregate: proto.aggregate };
       const reads = [];
       let release; const gate = new Promise((resolve) => { release = resolve; });
       let held = false;
+      let heldCount = 0;
       const waiting = (cursor) => {
         for (const method of ['toArray', 'next', 'hasNext', 'forEach']) {
           const original = cursor[method];
@@ -526,17 +556,17 @@ describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
         proto[name] = function observed(...args) {
           const cursor = real[name].apply(this, args);
           if (/^gcrev-cut-[cd]_/.test(this.collectionName)) reads.push(this.collectionName);
-          if (!held && this.collectionName === collectionName) { held = true; return waiting(cursor); }
+          if ((every || !held) && this.collectionName === collectionName) { held = true; heldCount++; return waiting(cursor); }
           return cursor;
         };
       }
       return {
-        release, reads, isHeld: () => held,
+        release, reads, isHeld: () => held, heldCount: () => heldCount,
         restore() { proto.find = real.find; proto.aggregate = real.aggregate; },
       };
     }
 
-    it('a second all=1 while the first reads answers 503 with Retry-After, a plain read goes on, and the next all=1 after the first is answered', async () => {
+    it('a second all=1 from the same caller while the first reads answers 503 with Retry-After, a plain read goes on, and the next all=1 after the first is answered', async () => {
       mods.cloud.setGraphCloudCeilingsForTest({ allRecords: 20, allEdges: 20 });
       const hold = holdFirstRead(`${CUT_C}_entities`);
       let first;
@@ -575,6 +605,32 @@ describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
         const next = await readView('kinds=all&all=1');
         assert.equal(next.status, 200, 'the place the gone client held is free');
       } finally { hold.release(); hold.restore(); }
+    });
+
+    // Peer review (KNOWL 2026-12-09): one all=1 per caller, and at most two on the instance, whoever asks.
+    it('two callers\' all=1 reads run at once; a third caller\'s answers 503 with Retry-After, and is answered once one has ended', async () => {
+      mods.cloud.setGraphCloudCeilingsForTest({ allRecords: 20, allEdges: 20 });
+      const keys = [];
+      for (const name of ['gcrev-cap-1', 'gcrev-cap-2', 'gcrev-cap-3']) keys.push((await d.mint(name, { [CUT_C]: d.row({ knowledge: 'read' }) })).key);
+      const readAs = (key) => cloud(CUT_C, {}, 'kinds=all&all=1', key);
+      const hold = holdFirstRead(`${CUT_C}_entities`, { every: true });
+      // Settled, never rejected, so a failure below leaves no read of this case running unobserved past its end.
+      let first = Promise.resolve(null), second = Promise.resolve(null), third = null;
+      try {
+        first = readAs(keys[0]).catch((err) => ({ status: 0, text: String(err) }));
+        await waitFor(() => hold.heldCount() >= 1, HOLD_OPENS_MS, HOLD_POLL_MS, undefined, { what: 'the first caller\'s all=1 read to reach its entities' });
+        second = readAs(keys[1]).catch((err) => ({ status: 0, text: String(err) }));
+        await waitFor(() => hold.heldCount() >= 2, HOLD_OPENS_MS, HOLD_POLL_MS, undefined, { what: 'the second caller\'s all=1 read to reach its entities' });
+        third = await readAs(keys[2]).catch((err) => ({ status: 0, text: String(err), retryAfter: null }));
+      } finally { hold.release(); hold.restore(); }
+      const [a, b] = await Promise.all([first, second]);
+      assert.equal(third.status, 503, `a third all=1 on the instance while two run: ${third.status} ${third.text.slice(0, 200)}`);
+      assert.match(third.retryAfter ?? '', /^\d+$/, 'Retry-After says when to ask again, in seconds');
+      assert.equal(a.status, 200, `the first caller's read: ${a.text.slice(0, 200)}`);
+      assert.equal(b.status, 200, `the second caller's read, run beside the first: ${b.text.slice(0, 200)}`);
+      const after = await readAs(keys[2]);
+      assert.equal(after.status, 200, 'the two reads have ended: the third caller is answered');
+      mods.cloud.setGraphCloudCeilingsForTest(undefined);
     });
   });
   });
