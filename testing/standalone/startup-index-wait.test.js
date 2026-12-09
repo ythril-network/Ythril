@@ -127,12 +127,14 @@ describe('startup does not block on index readiness', () => {
 
 describe('a search service that is down defers the confirmation instead of failing it (Q-113)', () => {
   const fn = bodyOf(CONFIRMATION, 'confirmSpaceIndexesInBackground', 'the background pass');
+  // The registration of the late confirmation: one waiter per walk, in a function of its own (R3).
+  const late = bodyOf(CONFIRMATION, 'deferConfirmation', 'the late confirmation');
 
   it('the waiter ends only when the late confirmation has (F1): it awaits the walk it holds, so the work the waiter is held as covers the walk', () => {
     // A call-shape pin, said as one: the walk is a background job that ends on a store's own time, and a behaviour spec would need a search service
     // that is down at the boot pass and back after it. The shape that matters is the pair: held under the space AND awaited by the waiter.
-    const registered = balancedFrom(fn, fn.indexOf('afterSearchUp(') + 'afterSearchUp'.length - 1, 'the afterSearchUp call');
-    assert.match(registered, /await\s+confirmIndexesBehind\(\[spaceId\]\)/, 'the waiter returns before the late confirmation ends: the walk runs outside the waiter\'s own hold');
+    const registered = balancedFrom(late, late.indexOf('afterSearchUp(') + 'afterSearchUp'.length - 1, 'the afterSearchUp call');
+    assert.match(registered, /await\s+confirmIndexesBehind\(confirm\)/, 'the waiter returns before the late confirmation ends: the walk runs outside the waiter\'s own hold');
     assert.match(CONFIRMATION, /function confirmIndexesBehind[\s\S]*?holdInBackground\('index-confirm', spaceId, confirmation\)[\s\S]*?return confirmation/,
       'the late confirmation is not held under its space, or not handed back to be awaited');
   });
@@ -141,9 +143,10 @@ describe('a search service that is down defers the confirmation instead of faili
     // "The same confirm" is the point: building and then polling is ONE function, so a space confirmed late
     // goes through the same `mapLimit(…, FINALIZE_CONCURRENCY, …)` as one confirmed at boot. A second copy that
     // confirmed late would need its own bound, and would be the unbounded poll the concurrency exists to prevent.
-    assert.match(fn, /afterSearchUp\(/, 'a deferred space is never revisited: nothing waits for the service to come back');
-    const at = fn.indexOf('afterSearchUp(');
-    const registered = balancedFrom(fn, at + 'afterSearchUp'.length - 1, 'the afterSearchUp call');
+    assert.match(fn, /deferConfirmation\(deferred\)/, 'a deferred space is never revisited: the pass registers nothing for the service\'s return');
+    assert.match(late, /afterSearchUp\(/, 'a deferred space is never revisited: nothing waits for the service to come back');
+    const at = late.indexOf('afterSearchUp(');
+    const registered = balancedFrom(late, at + 'afterSearchUp'.length - 1, 'the afterSearchUp call');
     assert.match(registered, /confirm(?:SpaceIndexesInBackground|IndexesBehind)\(/,   // `confirmIndexesBehind` holds that same function's run under the space
       'the late confirmation must be the same function as the boot one, so it runs under the same concurrency bound');
   });
@@ -154,19 +157,19 @@ describe('a search service that is down defers the confirmation instead of faili
     assert.doesNotMatch(fn, /verdict === 'deferred'[^;]*failed\.push/, 'a deferred space was pushed onto the failed list');
   });
 
-  it('the registration is keyed by space, so a deleted or renamed space can be forgotten', () => {
-    assert.match(LIFECYCLE, /forgetSearchWaiter\(/,
-      'deleting a space leaves its waiter behind, to confirm a space that no longer exists when the service returns');
+  it('a space deleted while it waited is skipped when the one waiter of its walk runs (R3)', () => {
+    // One waiter per walk is not forgotten per space: it leaves a deleted space out of what it reconciles and confirms.
+    assert.match(late, /deferred\.filter\(spaceId => getConfig\(\)\.spaces\.some\(s => s\.id === spaceId\)\)/,
+      'the waiter confirms a space that no longer exists when the service returns');
   });
 
   it('the readiness timeout is measured from the confirmation, not from boot', () => {
     // The 10 minute ceiling belongs to a BUILD. Started at boot, a service that returned after eleven minutes would
     // find every waiting space already past its window and mark each failed for being late.
     assert.match(CONFIRMATION, /finalizeSpaceIndexReady\(spaceId, \{ timeoutMs: STARTUP_INDEX_READY_TIMEOUT_MS \}\)/);
-    const from = fn.indexOf('afterSearchUp(');
+    const from = late.indexOf('afterSearchUp(');
     assert.ok(from > -1, 'the late confirmation is gone — re-anchor this gate');
-    const late = fn.slice(from);
-    assert.doesNotMatch(late, /Date\.now\(\)\s*[-+]|deadline|bootedAt/, 'the late confirmation computes its window from an earlier moment');
+    assert.doesNotMatch(late.slice(from), /Date\.now\(\)\s*[-+]|deadline|bootedAt/, 'the late confirmation computes its window from an earlier moment');
   });
 });
 

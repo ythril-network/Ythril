@@ -32,8 +32,30 @@ const FINALIZE_CONCURRENCY = 3;
 /** The step the confirmation walk reports under (`util/housekeeping-walk.ts`), declared once so its counter starts at 0. */
 const INDEX_CONFIRMATION_STEP = declareStep('index confirmation');
 
-/** The key a space's deferred confirmation waits under (`afterSearchUp`): one per space, removed with the space. */
-export const confirmWaiterKey = (spaceId: string): string => `confirm-space:${spaceId}`;
+/** The step the reconcile of the deferred spaces reports under, once database search is back. */
+const LATE_RECONCILE_STEP = declareStep('index reconcile after search returns');
+
+/** How many walks registered a late confirmation: each waits under a key of its own, so a later walk's waiter never replaces an earlier one's. */
+let lateWalks = 0;
+
+/**
+ * Register the late confirmation of the `deferred` spaces of one walk for the return of database search: ONE waiter for the whole walk, not one per space.
+ * Waiters run `EMIT_CONCURRENCY` at a time (`search-readiness.ts`), and this one awaits the confirmation behind it (F1), which polls for up to
+ * {@link STARTUP_INDEX_READY_TIMEOUT_MS}: a waiter per space held a slot each for that long, so a fourth deferred space and every waiter after them (the
+ * search-index-presence reconcile of a collection) waited behind the polls. The confirmation stays bounded by its own {@link FINALIZE_CONCURRENCY}.
+ * A space deleted while it waited is skipped when the waiter runs. It builds first: boot's `initSpace` could not, search was down, and the polling
+ * that follows would otherwise wait for an index nobody is going to create.
+ */
+export function deferConfirmation(deferred: readonly string[]): void {
+  if (deferred.length === 0) return;
+  afterSearchUp(`confirm-deferred:${++lateWalks}`, async () => {
+    const present = (): string[] => deferred.filter(spaceId => getConfig().spaces.some(s => s.id === spaceId));
+    await eachSpace(LATE_RECONCILE_STEP, present(), spaceId => reconcileSpaceSearchIndexes(spaceId), { limit: FINALIZE_CONCURRENCY, when: 'next boot' });
+    const confirm = present();
+    // Held under each space, so a wait for its confirmation finds it, and awaited, so this waiter ends with the walk.
+    if (confirm.length > 0) await confirmIndexesBehind(confirm);
+  });
+}
 
 /**
  * Start the confirmation of these spaces behind the caller, held as background work of each space: one walk, one entry per space. Answers the walk,
@@ -79,20 +101,12 @@ async function confirmSpaceIndexesInBackground(spaceIds: readonly string[]): Pro
   /*
    * A space whose confirmation was DEFERRED (database search was not answering, Q-113) is neither confirmed nor
    * failed: it stays `building` and is confirmed again when the service returns. The late run is THIS function,
-   * so it goes through the same `eachSpace(…, { limit: FINALIZE_CONCURRENCY })` walk and, as a waiter, the same three at a
-   * time; it runs on the same `STARTUP_INDEX_READY_TIMEOUT_MS`, which therefore starts at the confirmation and
-   * not at boot (a service back after eleven minutes must not find every waiting space already past its window).
-   * It builds first — boot's `initSpace` could not, search was down — and the polling that follows would
-   * otherwise wait for an index nobody is going to create.
+   * so it goes through the same `eachSpace(…, { limit: FINALIZE_CONCURRENCY })` walk, as ONE waiter for all the deferred
+   * spaces of this walk (`deferConfirmation`); it runs on the same `STARTUP_INDEX_READY_TIMEOUT_MS`, which therefore
+   * starts at the confirmation and not at boot (a service back after eleven minutes must not find every waiting space
+   * already past its window).
    */
-  for (const spaceId of deferred) {
-    if (!getConfig().spaces.some(s => s.id === spaceId)) continue;   // deleted while the verdict was coming
-    afterSearchUp(confirmWaiterKey(spaceId), async () => {
-      if (!getConfig().spaces.some(s => s.id === spaceId)) return;
-      await reconcileSpaceSearchIndexes(spaceId);
-      await confirmIndexesBehind([spaceId]);   // held under the space, so a wait for its confirmation finds it, and awaited, so this waiter ends with it
-    });
-  }
+  deferConfirmation(deferred);
 
   // Say what happened, rather than announcing success unconditionally.
   //

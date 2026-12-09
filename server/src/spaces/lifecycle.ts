@@ -19,8 +19,7 @@ import { VECTOR_INDEXED_COLLECTIONS, dropCollectionSearchIndexes } from './vecto
 import { spaceActKnob } from './space-act-contract.js';
 import { withinTimeBound } from '../util/time-bound.js';
 import { armSearchIndexPresence, reconcileSpaceSearchIndexes, forgetSpaceSearchIndexWaiters } from './search-index-presence.js';
-import { forgetSearchWaiter } from './search-readiness.js';
-import { confirmIndexesBehind, confirmWaiterKey } from './index-confirmation.js';
+import { confirmIndexesBehind } from './index-confirmation.js';
 import { SPACE_COLLECTIONS, repairStaleSpaceIds, dropLegacyPrefixedIndexes, dropSupersededEdgeIdentityIndex, pendingOpConflictMessage, pendingOpStillFailingMessage, setReindexNeeded } from './_shared.js';
 import {
   runSpaceAct, registerOwnSpaceAct, releaseSpaceActWaiter, defineSpaceActBody, spaceActRunning, SpaceActsClosedError, canonicalWipeTypes,
@@ -782,7 +781,8 @@ export function removeSpaceFromConfig(cfg: Config, spaceId: string): void {
  * Commit a deletion whose data is dropped: remove the space from config and clear the marker in ONE write (`write` runs it - the direct
  * delete on the config it holds, the resumed delete through `mutateConfig`), then forget what this process keeps for it. Both delete paths
  * end here, so the resumed one cannot leave behind what the direct one forgets: nothing waits for a space that no longer exists (its
- * deferred confirmation, its collections' index waiters), and no Merkle leaves or space shape outlive it (both caches are bounded; a
+ * collections' index waiters; the late confirmation of the deferred spaces is one waiter per walk and skips a deleted space when it runs,
+ * `index-confirmation.ts`), and no Merkle leaves or space shape outlive it (both caches are bounded; a
  * deleted space's entry would only take a slot).
  */
 function commitSpaceDeletion(spaceId: string, write: (apply: (cfg: Config) => void) => void): void {
@@ -792,7 +792,6 @@ function commitSpaceDeletion(spaceId: string, write: (apply: (cfg: Config) => vo
     // Only here, with the collections already dropped: a space created later under the id starts without a mark of the old one.
     forgetVersionMark(cfg, spaceId);
   });
-  forgetSearchWaiter(confirmWaiterKey(spaceId));
   forgetSpaceSearchIndexWaiters(spaceId);
   forgetMerkleLeaves(spaceId);
   forgetSpaceShape(spaceId);
