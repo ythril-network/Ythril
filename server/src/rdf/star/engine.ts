@@ -328,6 +328,10 @@ async function aheadView(spaceId: string, first: StarOverlay, writes: number, bu
     const view = on.viewAt(writes);
     if (typeof view === 'object') { served = view; outcome = 'served'; break; }
     if (on.closed === 'replaced') {
+      // Invariant (S13i fix 7, review T3): an overlay is replaced only by `holdOverlay`, called at a fold's swap (`limits.ts` `fold`, which
+      // keeps the build: `fold.ts`) and by `overlayOf` above, which finds a held overlay over another snapshot than the cache's; the cache
+      // sets a snapshot and its overlay together (`fold`'s swap) or drops both first (`load`), so that second case does not arise. The build
+      // test is a guard against a future caller that breaks it, no spec reaches it. The caller test is reached: a swap and an abort in one turn.
       const next = snapshots.overlayOf(spaceId);
       if (next !== undefined && next !== on && next.base.buildId === buildId && signal?.aborted !== true && left() > 0) { on = next; continue; }
     }
