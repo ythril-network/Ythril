@@ -114,16 +114,32 @@ describe('owl:AllDisjointClasses reads as pairwise disjointWith', () => {
     assert.ok(namedAbout(answer, 'wide').some(n => n.why === 'second-value'), 'the repeated member is not named');
   });
 
-  // V8 (final review, checked): the class first in code-point order of one node may be first in another too. Their targets add up on that class, so
-  // the cap per node does not bound them; the type the file builds then holds more targets than a type relation lists, and the read refuses it, by
-  // name, as it refuses a type stated with that many owl:disjointWith statements. It is a refusal that names the type, never a write the schema refuses.
-  it('two nodes that give one class more targets together than a type relation lists are refused by the type\'s name', () => {
+  // V8 (final review, checked; round 3, not disproved): the class first in code-point order of one node may be first in another too. Their targets add
+  // up on that class, so the cap per node does not bound them; the node that would give a class more targets than a type relation lists is named
+  // too-large whole (06f), and the first node's claims stand. Before round 3 the type the file built held the extra target and the read refused it by
+  // the type's name, a whole schema write refused for it (the expectation changed here: the docs, 06f, state the node is named too-large).
+  it('two nodes that give one class more targets together than a type relation lists: the second is named too-large, the first is read', () => {
     const { members } = caps();
     const at = Array.from({ length: members }, (_, i) => `M${String(i).padStart(6, '0')}`);
     const extra = 'Zextra';
     const answer = read([...classes(...at, extra), ...allDisjoint('one', at.map(n => I(ex(n)))), ...allDisjoint('two', [I(ex(at[0])), I(ex(extra))])], { from: ['declared'] });
-    assert.ok(answer.refusals.length >= 1, `${members} targets on one class were not refused: ${JSON.stringify(disjointOf(answer, at[0]).length)}`);
-    assert.ok(JSON.stringify(answer.refusals).includes(at[0]), `the refusal does not name the type: ${JSON.stringify(answer.refusals).slice(0, 400)}`);
+    assert.deepEqual(answer.refusals, [], `the file's types were refused: ${JSON.stringify(answer.refusals).slice(0, 400)}`);
+    assert.ok(namedAbout(answer, 'two').some(n => n.why === 'too-large'), 'the second node was not named too-large');
+    assert.deepEqual(namedAbout(answer, 'one').filter(n => n.why === 'too-large'), [], 'the first node was named too-large');
+    assert.equal(disjointOf(answer, at[0]).length, members - 1, 'the first node was not read whole');
+  });
+
+  // R3 V8 (not disproved): the targets a type holds are counted over every node and every owl:disjointWith statement of the file together. A node
+  // of the cap in classes beside one owl:disjointWith on the class first in code-point order would give that class one target more than a type
+  // relation lists: the node is named too-large (06f), and no type the schema refuses is built, so the write is not refused whole by a type's name.
+  it('a node at the cap beside one owl:disjointWith on its first class is named too-large, and no type is refused', () => {
+    const { members } = caps();
+    const at = Array.from({ length: members }, (_, i) => `M${String(i).padStart(6, '0')}`);
+    const answer = read([...classes(...at, 'Zextra'), Q(ex(at[0]), 'owl:disjointWith', I(ex('Zextra'))), ...allDisjoint('wide', at.map(n => I(ex(n))))], { from: ['declared'] });
+    assert.deepEqual(answer.refusals, [], `the file's types were refused: ${JSON.stringify(answer.refusals).slice(0, 400)}`);
+    assert.ok(tooLarge(answer).length >= 1, 'the node that would give a class more targets than a type relation lists was not named too-large');
+    assert.deepEqual(disjointOf(answer, at[0]), ['Zextra'], 'the type holds the one statement of its own and no target of the node');
+    assert.equal(answer.counts.outside, 0);
   });
 
   it('pairs per file: nodes of two members up to the cap are read, one pair past it is named too-large', () => {

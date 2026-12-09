@@ -26,8 +26,9 @@
  *
  * Pure: it reads the plans and the stored record the caller handed it, and writes nothing.
  */
-import { convergeChanges, type DesiredLinks, type PlanLike } from '../brain/write-plan/converge-changes.js';
+import { convergeChanges, STATED_FIELDS, type DesiredLinks, type PlanLike } from '../brain/write-plan/converge-changes.js';
 import { canonicalJson } from '../util/canonical-json.js';
+import { MAX_SOURCE_ADDRESSES, SOURCE_ADDRESSES_FIELD, storedSourceAddresses, unionOfAddresses } from './source-address-values.js';
 
 /**
  * The index in `window` of the edge insert `plan` is the converge of (the same edge id), or -1: `plan` is no converge of an edge, or no plan of the
@@ -41,24 +42,40 @@ export function insertRestatedBy(plan: PlanLike & { readonly id: string }, windo
 }
 
 /** A plan with the document it stores, as an insert has it (`WritePlan.doc`). */
-export type InsertLike = PlanLike & { readonly doc?: Readonly<Record<string, unknown>> };
+export type InsertLike = PlanLike & { readonly doc?: Readonly<Record<string, unknown>>; readonly enqueue?: boolean };
+
+/** The fields an insert is its own in, whatever a converge onto it says: its identity and the time it was made. */
+const INSERTS_OWN = ['createdAt', 'updatedAt'] as const;
 
 /**
- * The insert of an edge with the fields a second statement of the same edge states, laid over it (H1, bundle-277 final review). One relationship
- * stated twice in one window is one edge written once, and what each statement says must stay: the converge of the second statement is no
- * write, so what it states and the insert does not say goes into the insert, or the second statement's details (a weight, a description, tags,
- * properties) would be dropped without a word. Only the fields the statement STATES (`stated`) are taken from the converge's result: the others
- * are what the planner left for a statement that says nothing of them, and never replace what the insert says. The insert itself when the
- * converge changes nothing it states.
+ * The insert of an edge with what a second statement of the same edge states, laid over it (H1, bundle-277 final review; R3-F3 of its third
+ * round). One relationship stated twice in one window is one edge written once, and what each statement says must stay: the converge of the
+ * second statement is no write, so what it states and the insert does not say goes into the insert, or the second statement's details (a
+ * weight, a description, tags, properties) would be dropped without a word.
+ *
+ * The edge is the converge's, not a copy of the insert with some fields laid over it: the converge was planned onto the insert as the read set
+ * held it, so its result IS the edge both statements leave, and the fields derived from the content (the schema stamp, the converted quantities,
+ * the vector and its text, whether a job is owed) are the planner's own over that edge. A stamp the insert computed for its own content, laid
+ * over a second statement's value, would say "conforms" of an edge that does not.
+ *
+ * What of the converge's result is NOT taken: a content field the statement does not STATE (`stated`, the fields of `STATED_FIELDS.edge` it
+ * names) keeps the insert's value, whatever the planner left in its result for a statement that says nothing of it; the insert's own time of
+ * making stays; the source addresses are the union of the two statements' (a converge sets the list as the plan leaves it, and each statement
+ * only knows its own subject), at most {@link MAX_SOURCE_ADDRESSES}, the insert's first. The insert itself when the converge changes nothing.
  */
-export function foldRestatement<P extends InsertLike>(insert: P, converge: PlanLike, stated: readonly string[]): P {
-  const taken: Record<string, unknown> = {};
-  for (const field of stated) {
-    const value = converge.result[field];
-    if (value !== undefined && canonicalJson(value) !== canonicalJson(insert.result[field])) taken[field] = value;
-  }
-  if (Object.keys(taken).length === 0) return insert;
-  return { ...insert, ...(insert.doc !== undefined ? { doc: { ...insert.doc, ...taken } } : {}), result: { ...insert.result, ...taken } };
+export function foldRestatement<P extends InsertLike>(insert: P, converge: InsertLike, stated: readonly string[]): P {
+  const { seq: _seq, ...left } = converge.result as Record<string, unknown>;
+  const merged: Record<string, unknown> = { ...left };
+  const keep = (field: string): void => { if (insert.result[field] === undefined) delete merged[field]; else merged[field] = insert.result[field]; };
+  for (const field of STATED_FIELDS.edge) if (!stated.includes(field)) keep(field);
+  for (const field of INSERTS_OWN) keep(field);
+  const own = storedSourceAddresses(insert.result);
+  const more = storedSourceAddresses(converge.result).filter(a => !own.includes(a)).slice(0, Math.max(0, MAX_SOURCE_ADDRESSES - own.length));
+  const addresses = unionOfAddresses(own, more);
+  if (addresses.length > 0) merged[SOURCE_ADDRESSES_FIELD] = addresses; else delete merged[SOURCE_ADDRESSES_FIELD];
+  const enqueue = converge.enqueue ?? insert.enqueue;
+  if (canonicalJson(merged) === canonicalJson(insert.result) && enqueue === insert.enqueue) return insert;
+  return { ...insert, ...(insert.doc !== undefined ? { doc: merged } : {}), result: merged, ...(enqueue !== undefined ? { enqueue } : {}) };
 }
 
 /** A stored record a converge addresses, read BEFORE its plan was made (the read set holds the record as planned afterwards): its document and, for a kind that holds links, its link rows. */
