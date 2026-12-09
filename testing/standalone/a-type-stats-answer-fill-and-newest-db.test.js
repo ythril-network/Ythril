@@ -15,7 +15,9 @@
  *  - `truncated`: null, or what bit. The fill pass reads at most floor(fillWork / keys) records and then says `fill: { scanned, of }`,
  *    while count, newest and lastChanged stay exact. The scan cap bites only past `scanCap` records (`.skip(cap).limit(1)`), and then
  *    the ends are `partial: true`;
- *  - a member whose schema the caller cannot read (`schemaReadable` false) lists no declared key nobody fills.
+ *  - a member whose schema the caller cannot read (`schemaReadable` false) lists no declared key nobody fills;
+ *  - a pass the store stops at its `maxTimeMS` is refused as `503 type_stats_busy` (`typeStatsRefusal`, the answer both doors send), in
+ *    our words: the store's own text never reaches a caller.
  *
  * The probe-sized limits are passed in (`fillWork`, `scanCap`), so each bound is crossed with a handful of records. The answer is held
  * in a stamp cache keyed by the member, type and field set: the calls below with different bounds on one unchanged space hold that the
@@ -38,6 +40,8 @@ const skip = await mongoSkipReason();
 const S1 = 'tstat-one';
 const S2 = 'tstat-two';
 const CAPS = 'tstat-caps';
+/** A space only the busy case reads, so no earlier answer of it is held in the cache. */
+const BUSY = 'tstat-busy';
 const TYPE = 'Book';
 const META = Object.freeze({ suppressEmbeddings: true });
 const BOOK_SCHEMA = {
@@ -89,8 +93,10 @@ const S1_DECOYS = [
 const S2_BOOKS = [book(S2, 'z1', { title: 'z' }, day(7), day(7)), book(S2, 'z2', { title: 'zz' }, day(8), day(8))];
 /** Five records for the scan cap: crossed at cap 4, met at 5, under at 6. */
 const CAPS_BOOKS = [1, 2, 3, 4, 5].map(i => book(CAPS, `c${i}`, { title: `t${i}` }, day(i), day(i)));
+/** Enough records that a pass over them outlasts a 1 ms `maxTimeMS`. */
+const BUSY_BOOKS = Array.from({ length: 30_000 }, (_, i) => book(BUSY, `k${i}`, { title: `t${i}`, n: i }, day(1 + (i % 28)), day(1 + (i % 28))));
 
-let door, entityTypeStatsAnswer;
+let door, entityTypeStatsAnswer, typeStatsRefusal;
 
 const fieldMap = (member) => Object.fromEntries(member.fields.map(f => [f.name, { declared: f.declared, filled: f.filled }]));
 const at = (end) => (end?.at == null ? null : new Date(end.at).toISOString());
@@ -112,12 +118,14 @@ describe('the type statistics answer: exact fill, newest and last changed by ide
         { id: S1, label: S1, folders: [], meta: { ...META, ...BOOK_SCHEMA } },
         { id: S2, label: S2, folders: [], meta: META },
         { id: CAPS, label: CAPS, folders: [], meta: META },
+        { id: BUSY, label: BUSY, folders: [], meta: META },
       ],
     });
     await door.coll(S1, 'entities').insertMany([...S1_BOOKS, ...S1_DECOYS]);
     await door.coll(S2, 'entities').insertMany(S2_BOOKS);
     await door.coll(CAPS, 'entities').insertMany(CAPS_BOOKS);
-    ({ entityTypeStatsAnswer } = await import('../../server/dist/spaces/entity-type-stats.js'));
+    await door.coll(BUSY, 'entities').insertMany(BUSY_BOOKS);
+    ({ entityTypeStatsAnswer, typeStatsRefusal } = await import('../../server/dist/spaces/entity-type-stats.js'));
   });
   after(async () => { await door?.close(); });
 
@@ -207,5 +215,17 @@ describe('the type statistics answer: exact fill, newest and last changed by ide
     assert.ok(asked.includes(S1), `schemaReadable was not asked about ${S1}: ${show(asked)}`);
     const expected = Object.fromEntries(Object.entries(EXPECTED_FILL).filter(([, v]) => v.filled > 0));
     assert.deepEqual(fieldMap(m), expected, `a declared key nobody fills was listed to a caller without schema read: ${show(m.fields)}`);
+  });
+
+  it('a pass over maxTimeMS is refused 503 type_stats_busy in our words, never the store\'s text', async () => {
+    const err = await entityTypeStatsAnswer(BUSY, [BUSY], TYPE, { maxTimeMS: 1 }).then(
+      (answer) => assert.fail(`30 000 records were read within 1 ms: ${show(answer)}`), (e) => e);
+    const refusal = typeStatsRefusal(err);
+    assert.ok(refusal, `the timeout is not answered as busy: ${err?.stack ?? err}`);
+    assert.equal(refusal.status, 503);
+    assert.equal(refusal.body.code, 'type_stats_busy');
+    assert.equal(refusal.body.retryable, true);
+    assert.doesNotMatch(JSON.stringify(refusal.body), /time limit|MaxTimeMS|operation exceeded/i, `the store's text reached the answer: ${show(refusal.body)}`);
+    assert.equal(typeStatsRefusal(new Error('something else')), undefined, 'another failure is answered as busy');
   });
 });
