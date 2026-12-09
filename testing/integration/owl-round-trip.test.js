@@ -32,7 +32,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { INSTANCES, post, patch, get } from '../sync/helpers.js';
+import { INSTANCES, post, patch, get, readCollection } from '../sync/helpers.js';
 import { testChildEnv } from '../_shared/test-child-env.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -101,13 +101,18 @@ after(async () => {
   }
 });
 
-/** The edges of `space` as `fromName -label-> toName`, read through the ordinary door. */
+/**
+ * The edges of `space` as `fromName -label-> toName`, read through `filter` (the list routes of the collections no longer exist: `readCollection`
+ * is the one way a test reads a page). A read that is not a 200 fails the test with its status, never reads as an empty space.
+ */
 async function edgesByName(space) {
-  const entities = await get(INSTANCES.a, token, `/api/brain/spaces/${space}/entities?limit=100`);
-  const edges = await get(INSTANCES.a, token, `/api/brain/spaces/${space}/edges?limit=100`);
-  const rows = (b) => (Array.isArray(b) ? b : b?.items ?? b?.results ?? b?.entities ?? b?.edges ?? []);
-  const names = new Map(rows(entities.body).map(e => [e._id, e.name]));
-  return rows(edges.body).map(e => `${names.get(e.from)} -${e.label}-> ${names.get(e.to)}`).sort();
+  const page = async (collection) => {
+    const r = await readCollection(INSTANCES.a, token, space, collection, { limit: 500 });
+    assert.equal(r.status, 200, `reading the ${collection} of ${space} answered ${r.status}: ${JSON.stringify(r.body).slice(0, 200)}`);
+    return r.results;
+  };
+  const names = new Map((await page('entities')).map(e => [e._id, e.name]));
+  return (await page('edges')).map(e => `${names.get(e.from)} -${e.label}-> ${names.get(e.to)}`).sort();
 }
 
 describe('a space round-trips through OWL over the live routes', () => {
