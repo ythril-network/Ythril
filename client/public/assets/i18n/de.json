@@ -2417,7 +2417,7 @@
   "graph.cloud.pullCapped": "Diese Nachbarschaft hat mehr als {{limit}} Datensätze, zu viele, um sie vor der Wolke auszulegen: sie wird abgeblendet gezeigt, wie ohne Vorziehen.",
   "graph.cloud.help.label": "Über den Graphen",
   "graph.cloud.help.whole": "Jeder Datensatz des Space ist ein Punkt, gefärbt nach seinem Typ und so groß, wie er Kanten hat. Namen erscheinen, wenn Sie hineinzoomen, darüberfahren oder einen Punkt wählen.",
-  "graph.cloud.help.orbit": "Ziehen dreht, Scrollen zoomt, mit rechter Maustaste oder Umschalt ziehen verschiebt. Ein Klick auf einen Punkt wählt ihn und blendet den Rest aus; ein Klick ins Leere oder auf den gewählten Punkt hebt die Auswahl auf.",
+  "graph.cloud.help.orbit": "Ziehen dreht, Scrollen zoomt, mit rechter Maustaste oder Umschalt ziehen verschiebt. Ein Klick auf einen Punkt wählt ihn und blendet den Rest aus; ein Klick ins Leere oder auf den gewählten Punkt hebt die Auswahl auf. Auch Escape, das Schließen der Datensatz-Ansicht und „Ganze Wolke“ heben sie auf. Auf einem Touchscreen dreht ein Finger, zwei Finger zoomen.",
   "graph.record.label": "Datensatz {{name}}",
   "graph.record.relations.one": "{{count}} Beziehung im Graph",
   "graph.record.relations.few": "{{count}} Beziehungen im Graph",
