@@ -126,66 +126,101 @@ function tooManyPatterns(what: string): SparqlRefusal {
     `The pattern on ${what} reads more than ${ENTAILED_PATTERNS_MAX} types or spellings once the schema's sub-types, equivalents and inverse names are read, so nothing of it is answered: name a narrower type`);
 }
 
+/** The patterns one pattern is rewritten into in one member, each once (the asked pattern first), every one read in the member's graph. */
+class SubPatterns {
+  private readonly subs = new Map<string, Sub>();
+  constructor(private readonly graph: N3.NamedNode) {}
+  get size(): number { return this.subs.size; }
+  add(s: PatternSlot, p: PatternSlot, o: PatternSlot, raw = false): void {
+    const key = `${slotKey(s)} ${slotKey(p)} ${slotKey(o)}`;
+    if (!this.subs.has(key)) this.subs.set(key, { pattern: [s, p, o, this.graph], raw });
+  }
+  all(): Sub[] { return [...this.subs.values()]; }
+}
+
+/** What a pattern's rewrite makes of the answer: whether any statement is entailed, and whether the patterns are read in one batch call (a type's). */
+interface Entailing { readonly entails: boolean; readonly batched: boolean }
+const NOTHING: Entailing = { entails: false, batched: false };
+
+/** Can the slot be an end of an edge: unbound, or the address of a record that is no edge (an agent, a class or a literal never is)? */
+function canBeEdgeEnd(reading: MemberReading, t: PatternSlot): boolean {
+  if (!isBound(t)) return true;
+  if (!named(t)) return false;
+  const end = recordOfAddress(t.value, reading.names);
+  return end.answer === 'record' && end.kind !== 'edge';
+}
+
+/**
+ * The pattern `(s, ?, o)` with its ends swapped, for the rows that state it from the other end (an inverse name, a symmetric label's other
+ * direction); none when an end cannot be an edge's, since no edge row then states it.
+ */
+function addTurnedEnds(reading: MemberReading, subs: SubPatterns, s: PatternSlot, o: PatternSlot): void {
+  if (canBeEdgeEnd(reading, s) && canBeEdgeEnd(reading, o)) subs.add(o, undefined, s);
+}
+
+/** The patterns of `label`'s spellings, each read with its own label and from its own end. */
+function addSpellings(reading: MemberReading, subs: SubPatterns, label: string, s: PatternSlot, o: PatternSlot): void {
+  for (const sp of spellingsOf(reading.readings, { from: SUBJECT_END, to: OBJECT_END, label })) {
+    const turned = sp.from === OBJECT_END;
+    if (turned && isBound(o) && o.termType === 'Literal') continue;
+    const pi = DataFactory.namedNode(reading.labelIri(sp.label));
+    if (turned) subs.add(o, pi, s); else subs.add(s, pi, o);
+  }
+}
+
+/**
+ * The types `?x a o` matches besides o itself, each its own pattern, read in one batch call (one `$in` find of the records, one find of an index,
+ * A5; the object is bound, so every pattern of the plan is a narrowed read). True when `o` is a type the closure relates to another.
+ */
+function addMatchedTypes(reading: MemberReading, subs: SubPatterns, s: PatternSlot, o: PatternSlot): boolean {
+  if (!named(o)) return false;
+  let related = false;
+  for (const { kind, type } of reading.classes.get(o.value) ?? []) {
+    const matched = reading.closure.readingOf(kind, type);
+    if (matched.length <= 1) continue;
+    related = true;
+    for (const t of matched) subs.add(s, DataFactory.namedNode(RDF_TYPE), DataFactory.namedNode(reading.classIri(kind, t)));
+  }
+  return related;
+}
+
+/** A read of `rdf:type` statements: the matched types of a bound object, or the ancestors of each type statement read for an unbound one. */
+function typeRead(reading: MemberReading, subs: SubPatterns, s: PatternSlot, o: PatternSlot): Entailing {
+  if (reading.classes.size === 0) return NOTHING;
+  if (!isBound(o)) return { entails: true, batched: false };
+  const related = addMatchedTypes(reading, subs, s, o);
+  return { entails: related, batched: related };
+}
+
+/**
+ * An unbound predicate is read once, and each row is answered under every spelling it entails (`entailedBy`): a row stored under `owns` answers as
+ * `ownedBy` too, whatever the labels. The one other read is the pattern with its ends swapped, so the number of labels never multiplies it.
+ */
+function unboundPredicate(reading: MemberReading, subs: SubPatterns, s: PatternSlot, o: PatternSlot): Entailing {
+  const spelled = reading.spelled.size > 0;
+  if (spelled) addTurnedEnds(reading, subs, s, o);
+  const types = typeRead(reading, subs, s, o);
+  return { entails: spelled || types.entails, batched: types.batched };
+}
+
+/** A predicate that names a label with other spellings reads each of them; `rdf:type` reads the type rule; any other predicate reads as it is. */
+function boundPredicate(reading: MemberReading, subs: SubPatterns, p: PatternTerm, s: PatternSlot, o: PatternSlot): Entailing {
+  const label = reading.spelled.get(p.value);
+  if (label !== undefined) {
+    addSpellings(reading, subs, label, s, o);
+    return { entails: true, batched: false };
+  }
+  return p.value === RDF_TYPE ? typeRead(reading, subs, s, o) : NOTHING;
+}
+
 /** The plan of `(s, p, o)` in `member`, its graph `graph`. Throws the too-large refusal past {@link ENTAILED_PATTERNS_MAX}. */
 function planOf(member: RdfMember, graph: N3.NamedNode, s: PatternSlot, p: PatternSlot, o: PatternSlot): Plan {
   const reading = readingOf(member.meta);
-  const subs = new Map<string, Sub>();
-  const add = (ps: PatternSlot, pp: PatternSlot, po: PatternSlot, raw: boolean): void => {
-    const key = `${slotKey(ps)} ${slotKey(pp)} ${slotKey(po)}`;
-    if (!subs.has(key)) subs.set(key, { pattern: [ps, pp, po, graph], raw });
-  };
-  add(s, p, o, true);
-  let entails = false;
-  let batched = false;
-  /** Can the slot be an end of an edge: unbound, or the address of a record that is no edge (an agent, a class or a literal never is)? */
-  const canBeEdgeEnd = (t: PatternSlot): boolean => {
-    if (!isBound(t)) return true;
-    if (!named(t)) return false;
-    const end = recordOfAddress(t.value, reading.names);
-    return end.answer === 'record' && end.kind !== 'edge';
-  };
-  /** The types `?x a o` matches besides o itself, each its own pattern. */
-  const typeSubs = (): void => {
-    if (!named(o)) return;
-    for (const { kind, type } of reading.classes.get(o.value) ?? []) {
-      const matched = reading.closure.readingOf(kind, type);
-      if (matched.length <= 1) continue;
-      // One batch call reads every matched type: one `$in` find of the records, one find of an index (A5). The object is bound, so every
-      // pattern of the plan is a narrowed read.
-      entails = true;
-      batched = true;
-      for (const t of matched) add(s, DataFactory.namedNode(RDF_TYPE), DataFactory.namedNode(reading.classIri(kind, t)), false);
-    }
-  };
-  /** The patterns of `label`'s spellings, each read with its own label and from its own end. */
-  const spellingSubs = (label: string): void => {
-    for (const sp of spellingsOf(reading.readings, { from: SUBJECT_END, to: OBJECT_END, label })) {
-      const turned = sp.from === OBJECT_END;
-      if (turned && isBound(o) && o.termType === 'Literal') continue;
-      const pi = DataFactory.namedNode(reading.labelIri(sp.label));
-      if (turned) add(o, pi, s, false); else add(s, pi, o, false);
-    }
-  };
-  if (!isBound(p)) {
-    // An unbound predicate is read once, and each row is answered under every spelling it entails (`entailedBy`): a row stored under `owns`
-    // answers as `ownedBy` too, whatever the labels. The one other read is the pattern with its ends swapped, for the rows that state this
-    // pattern from the other end (an inverse name, a symmetric label's other direction), so the number of labels never multiplies it.
-    if (reading.spelled.size > 0) {
-      entails = true;
-      if (canBeEdgeEnd(s) && canBeEdgeEnd(o)) add(o, undefined, s, false);
-    }
-    if (reading.classes.size > 0) { if (isBound(o)) typeSubs(); else entails = true; }
-  } else if (named(p)) {
-    const label = reading.spelled.get(p.value);
-    if (label !== undefined) {
-      entails = true;
-      spellingSubs(label);
-    } else if (p.value === RDF_TYPE && reading.classes.size > 0) {
-      if (isBound(o)) typeSubs(); else entails = true;
-    }
-  }
+  const subs = new SubPatterns(graph);
+  subs.add(s, p, o, true);
+  const { entails, batched } = !isBound(p) ? unboundPredicate(reading, subs, s, o) : named(p) ? boundPredicate(reading, subs, p, s, o) : NOTHING;
   if (subs.size > ENTAILED_PATTERNS_MAX) throw tooManyPatterns(batched && named(o) ? `the type ${peerText(o.value)}` : 'its label');
-  return { member, reading, graph, subs: [...subs.values()], entails, batched };
+  return { member, reading, graph, subs: subs.all(), entails, batched };
 }
 
 /**
