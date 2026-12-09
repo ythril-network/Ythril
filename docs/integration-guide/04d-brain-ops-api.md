@@ -52,6 +52,44 @@ Through a personal view the numbers are those of the **members the view read**, 
 
 ---
 
+### Entity Type Statistics
+
+```http
+GET /api/spaces/:id/entity-types/:type/stats
+```
+
+For exactly one entity type (never its sub-types, unlike `filter`'s `type`): how many entities it holds, how many fill each field, and the newest
+and last changed entity. MCP `entity_type_stats` (`space`, `type`) answers the same body. *New in [Unreleased].*
+
+- **Rights:** `knowledge: read`, as stats above, since the body names entities; `schema: read` alone is `403`, a peer-bound token
+  `403 peer_door`, an unknown space answered as stats answers it. `HEAD` answers the status and counts nothing.
+- **`:type`:** 1 to 200 characters, URL-encoded; longer is `400`. An unknown type answers `count: 0`, `fields: []` and null ends.
+- **A personal view** is answered per member in `members`, never summed: one type name in two spaces means two things.
+- **Filled is not complete:** a value is filled unless it is `null`, `''` or `[]` (`' '`, `0`, `false` and `{}` are filled); completeness
+  (`GET /api/spaces/:id/completeness`) counts a key that is present, so a key holding `''` is complete and not filled.
+- **`fields`:** the declared keys in the schema's order, then the keys the first `fieldsSampled` entities use, by name; at most 50
+  (`truncated.fields` when more existed). Keys are literal: `dims.width` is that key. A declared key nobody fills is listed only to a
+  token with `schema: read` there. An unchosen version awaiting review (a fork) is neither counted nor named.
+- **Bounds, always said:** `count`, `newest` and `lastChanged` are exact up to 200 000 entities; past that `truncated` has
+  `scan: "entities"` and `limit`, `count` is the limit and both ends carry `partial: true`. The fill is counted over the first `scanned`
+  entities, fewer on a large type with many fields, and then `truncated.fill` is `{ scanned, of }`: read each `filled` as a share of
+  `scanned`. `truncated` is `null` when nothing bit.
+- **Time:** a count the store does not finish in time is `503` `{ error, code: "type_stats_busy", retryable: true }`; ask again. A
+  repeated read is free until an entity of the space is written.
+
+```json
+{ "spaceId": "eng-kb", "members": [{
+  "spaceId": "eng-kb", "type": "Service", "count": 412, "scanned": 412, "fieldsSampled": 1000,
+  "fields": [{ "name": "owner", "declared": true, "filled": 398 }, { "name": "repo", "declared": false, "filled": 377 }],
+  "newest": { "id": "a1f0c2", "name": "billing-api", "at": "2026-12-01T09:14:02.000Z" },
+  "lastChanged": { "id": "77b3e9", "name": "search-gateway", "at": "2026-12-08T17:40:51.000Z" },
+  "truncated": null }] }
+```
+
+An end is `{ id, name, at }` (`at` null for an entity without that date; a tie goes to the lower id), or `null` for a type with no entity.
+
+---
+
 ### Space Activity
 
 Is this space earning its keep? `stats` says how much is *in* a space; this says whether anyone is getting
