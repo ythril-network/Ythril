@@ -12,8 +12,15 @@
  * A pick fades every record outside its neighbourhood (depth 1 to 3 over the edges) and flies the camera to fit it, or under Pull forward lays
  * the neighbourhood out in front of the rest; reduced motion lands both at once. A pick also opens the record panel (Q-1077) beside the stage (on a phone a bottom sheet over it, Q-1080),
  * its header from the cloud. The pick is the state of one pure reducer (`selectionStep`, Q-1079): a click or Enter on a dot, an entry of the
- * panel's Relations tab (Q-1078) and the focus record are its pick events, and its five clears are a click on empty space, a click on the picked
- * dot, Escape from anywhere in the tab or on the page body but a text field, the panel's close and Whole cloud. `dispatch` is the one place its state is written.
+ * panel's Relations tab (Q-1078) and the focus record are its pick events, and it is cleared by a click on empty space, a click on the picked
+ * dot, Escape from anywhere in the tab or on the page body but a text field, the panel's close, Whole cloud, typing in search, and a filter
+ * that hides the open record. `dispatch` is the one place its state is written.
+ *
+ * Search and filters (bundle-441) sit in the shared view bar (`app-view-bar`, the Data model tab's too). Search lights the shown records whose
+ * names hold its text, `SEARCH_WAIT_MS` after the last keystroke, and flies to them; Enter opens the most connected. The Entity types and Edge
+ * labels menus hide records and lines: a filter change runs `applyView`, the one pipeline that may close the open record, and a search, a
+ * pick, a depth, Pull forward and a save run its tail `viewOf`, which never does. The counts at the stage's foot read shown of total; Reset
+ * view shows everything again and frames the whole cloud; Zoom to fit, and the "0" key, frame the pick, the matches or the whole.
  *
  * What it prevents:
  * - A blank canvas. A slow read says it is waiting and why (`GraphLoadWatch`), gives up after `WAIT_GIVE_UP_MS` with Retry, and the wait goes on
@@ -36,17 +43,18 @@
  *   layout and then deletes its stored one; sign-out clears them all (`AuthService.logout`).
  */
 import {
-  AfterViewInit, ChangeDetectionStrategy, Component, ElementRef, Input, NgZone, OnDestroy, Renderer2, computed, inject, signal, viewChild,
+  AfterViewInit, ChangeDetectionStrategy, Component, ElementRef, Input, NgZone, OnDestroy, Renderer2, computed, forwardRef, inject, signal, viewChild,
 } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Subscription, TimeoutError, timeout } from 'rxjs';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { DEFAULT_CAMERA, ease, fitCamera, flyTo, orbit, pan, zoom, type Flight, type OrbitCamera } from '../../core/graph-cloud/camera';
 import { editRecord, parseGraphCloud, type GraphCloud } from '../../core/graph-cloud/cloud';
-import { NO_FILTER, cloudVisibility } from '../../core/graph-cloud/filters';
+import { applyView, viewOf, type AppliedView } from '../../core/graph-cloud/apply-view';
+import { NO_FILTER, cloudVisibility, labelEntries, typeEntries, type CloudFilter } from '../../core/graph-cloud/filters';
 import { NO_LAYOUT_STORE, layoutCloud } from '../../core/graph-cloud/layout-cache';
 import {
-  MAX_DEPTH, MIN_DEPTH, PULL_MEMBER_CAP, cloudAlpha, neighbourhood, pullForwardLayout, pulledPositions, type CloudAlpha, type Neighbourhood, type PullForward,
+  MAX_DEPTH, MIN_DEPTH, PULL_MEMBER_CAP, pullForwardLayout, pulledPositions, type CloudAlpha, type Neighbourhood, type PullForward,
 } from '../../core/graph-cloud/neighbourhood';
 import { CLICK_SLOP_PX, NO_PICK, NO_SELECTION, selectionStep, type Selection, type SelectionEvent } from '../../core/graph-cloud/selection';
 import { prefersReducedMotion } from '../../core/prefers-reduced-motion';
@@ -59,10 +67,12 @@ import { loadFailureText } from '../../core/load-failure-text';
 import { ErrorStateComponent } from '../../shared/error-state.component';
 import { HelpToggleComponent } from '../../shared/help-toggle.component';
 import { FocusHandoffDirective } from '../../shared/focus-handoff.directive';
+import { VIEW_BAR, ViewBarSearchComponent } from '../../shared/view-bar';
 import { GraphLoadWatch } from './graph-load-watch';
 import { readinessText, type ReadinessReason } from './graph-readiness';
 import { chooseLabels } from './graph-labels';
 import { GraphRecordPanelComponent, panelRecordOf, type PanelRecord, type SavedRecord } from './graph-record-panel.component';
+import { CLOUD_SHOWN, type CloudShown } from './graph-record-relations.component';
 import { GRAPH_CLOUD_STYLES, GRAPH_PHONE_MAX_WIDTH } from './graph-cloud.styles';
 
 /** How long a pull forward, or back, takes, ms; reduced motion lands it at once. */
@@ -86,6 +96,10 @@ const DEPTHS: readonly number[] = Array.from({ length: MAX_DEPTH - MIN_DEPTH + 1
 const PHONE_QUERY = `(max-width: ${GRAPH_PHONE_MAX_WIDTH}px)`;
 /** The depth a table's "view in graph" link opens its record at (row C4): the record, its neighbours and theirs. */
 const FOCUS_DEPTH = 2;
+/** The search runs this long after the last keystroke, as the mockup's does; Enter runs it at once. */
+const SEARCH_WAIT_MS = 120;
+/** No match: the search is empty, or nothing shown holds its text. */
+const NO_MATCHES = new Int32Array(0);
 
 const cloudUrl = (space: string): string => `/api/brain/spaces/${encodeURIComponent(space)}/graph-cloud`;
 
@@ -94,38 +108,65 @@ interface Press { x: number; y: number; lastX: number; lastY: number; pans: bool
 let clouds = 0;
 interface Pulling { from: number; to: number; start: number; }
 
+/** Whether two member lists hold the same records in the same order. */
+function sameMembers(a: Int32Array, b: Int32Array): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) return false;
+  return true;
+}
+
 @Component({
   selector: 'app-graph-view',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TranslocoPipe, ErrorStateComponent, HelpToggleComponent, GraphRecordPanelComponent, FocusHandoffDirective],
+  imports: [TranslocoPipe, ErrorStateComponent, HelpToggleComponent, GraphRecordPanelComponent, FocusHandoffDirective, VIEW_BAR],
+  // the Relations tab marks a related record the filters hide; the record panel between them carries nothing of it
+  providers: [{ provide: CLOUD_SHOWN, useExisting: forwardRef(() => GraphCloudComponent) }],
   styles: [GRAPH_CLOUD_STYLES],
   template: `
-    <div class="cloud-bar">
-      @if (counts(); as c) { <span class="cloud-counts">{{ countsText(c.records, c.edges) }}</span> }
-      <!-- on a phone the bar's controls fold behind this one button (Q-1080); a control added to the bar later goes inside .cloud-tools -->
-      <button #toolsToggle type="button" class="btn btn-secondary btn-sm cloud-tools-toggle" [attr.aria-expanded]="toolsOpen()" [attr.aria-controls]="toolsId"
-        (click)="toolsOpen.set(!toolsOpen())" (keydown)="onToolsKey($event)">{{ 'graph.cloud.tools' | transloco }}</button>
-      <div class="cloud-tools" [id]="toolsId" [class.open]="toolsOpen()" (click)="onToolsClick($event)" (keydown)="onToolsKey($event)">
-        @if (selected() >= 0) {
-          <span class="cloud-depth-label">{{ 'graph.cloud.depthLabel' | transloco }}</span>
-          <div class="cloud-depth" role="group" [attr.aria-label]="'graph.cloud.depth' | transloco">
-            @for (d of depths; track d) {
-              <button type="button" [attr.aria-pressed]="depth() === d" [attr.aria-label]="'graph.cloud.depthButton' | transloco: { depth: d }" (click)="setDepth(d)">{{ d }}</button>
+    <app-view-bar class="cloud-bar">
+      <!-- search stays mounted while a space is set, so a reload keeps its text and its focus (vet g2 R3); it is never folded -->
+      @if (space()) {
+        <app-view-bar-search vbSearch [label]="'graph.cloud.search.label' | transloco" [value]="searchText()" [count]="matchCountText()"
+          (valueChange)="setSearch($event)" (enter)="openFirstMatch()" (keydown)="onSearchKey($event)" />
+      }
+      <span vbTools class="cloud-tools-row">
+        @if (hasRecords()) {
+          <!-- on a phone the bar's controls fold behind this one button (Q-1080); a control added to the bar later goes inside .cloud-tools -->
+          <button #toolsToggle type="button" class="btn btn-secondary btn-sm cloud-tools-toggle" [attr.title]="'graph.cloud.toolsHint' | transloco"
+            [attr.aria-expanded]="toolsOpen()" [attr.aria-controls]="toolsId" (click)="toolsOpen.set(!toolsOpen())" (keydown)="onToolsKey($event)">{{ 'graph.cloud.tools' | transloco }}</button>
+          <div class="cloud-tools" [id]="toolsId" [class.open]="toolsOpen()" (click)="onToolsClick($event)" (keydown)="onToolsKey($event)">
+            <app-view-bar-menu [label]="'graph.cloud.filter.types' | transloco" [hint]="'graph.cloud.filter.typesHint' | transloco" [entries]="typeMenu()"
+              [hidden]="filter().hiddenTypes" (hiddenChange)="setHiddenTypes($event)" />
+            <app-view-bar-menu [label]="'graph.cloud.filter.labels' | transloco" [hint]="'graph.cloud.filter.labelsHint' | transloco" [entries]="labelMenu()"
+              [hidden]="filter().hiddenLabels" (hiddenChange)="setHiddenLabels($event)" />
+            @if (selected() >= 0) {
+              <span class="cloud-depth-label">{{ 'graph.cloud.depthLabel' | transloco }}</span>
+              <div class="cloud-depth" role="group" [attr.aria-label]="'graph.cloud.depth' | transloco">
+                @for (d of depths; track d) {
+                  <button type="button" [attr.aria-pressed]="depth() === d" [attr.aria-label]="'graph.cloud.depthButton' | transloco: { depth: d }" (click)="setDepth(d)">{{ d }}</button>
+                }
+              </div>
+            }
+            <app-view-bar-pill class="cloud-pull" [pressed]="pulled()" [label]="'graph.cloud.pull' | transloco" [hint]="'graph.cloud.pullTitle' | transloco" (press)="togglePull()" />
+            @if (drawn() || filterSet()) {
+              <app-view-bar-pill class="cloud-reset" [label]="'viewBar.resetView' | transloco" [hint]="'graph.cloud.resetViewHint' | transloco" (press)="resetView()" />
+            }
+            @if (drawn()) {
+              <app-view-bar-pill class="cloud-fit" [label]="'viewBar.zoomToFit' | transloco" [hint]="'graph.cloud.zoomToFitHint' | transloco" (press)="zoomToFit()" />
             }
           </div>
         }
-        <button type="button" class="btn btn-secondary btn-sm cloud-pull" [attr.aria-pressed]="pulled()" (click)="togglePull()">{{ 'graph.cloud.pull' | transloco }}</button>
-        @if (drawn()) { <button type="button" class="btn btn-secondary btn-sm cloud-whole" (click)="whole()">{{ 'graph.cloud.whole' | transloco }}</button> }
-      </div>
-      @if (focusNote(); as note) { <span class="cloud-note" role="status">{{ note | transloco }}</span> }
-      @if (pullCapped()) { <span class="cloud-note cloud-pull-capped" role="status">{{ 'graph.cloud.pullCapped' | transloco: { limit: pullLimit } }}</span> }
-      <app-help-toggle label="graph.cloud.help.label">
-        <p>{{ 'graph.cloud.help.whole' | transloco }}</p>
-        <p>{{ 'graph.cloud.help.orbit' | transloco }}</p>
-        <p>{{ 'graph.cloud.pullHint' | transloco }}</p>
-      </app-help-toggle>
-    </div>
+        @if (focusNote(); as note) { <span class="cloud-note" role="status">{{ note | transloco }}</span> }
+        @if (pullCapped()) { <span class="cloud-note cloud-pull-capped" role="status">{{ 'graph.cloud.pullCapped' | transloco: { limit: pullLimit } }}</span> }
+        <app-help-toggle label="graph.cloud.help.label">
+          <p>{{ 'graph.cloud.help.whole' | transloco }}</p>
+          <p>{{ 'graph.cloud.help.orbit' | transloco }}</p>
+          <p>{{ 'graph.cloud.pullHint' | transloco }}</p>
+        </app-help-toggle>
+      </span>
+    </app-view-bar>
     <div class="cloud-main" [class.record-open]="picked() !== null">
     <div class="cloud-stage" #stage [class.record-open]="picked() !== null">
       <!--
@@ -157,9 +198,14 @@ interface Pulling { from: number; to: number; start: number; }
         <div class="cloud-state cloud-empty" role="status">{{ 'graph.cloud.empty' | transloco }}</div>
       }
       <canvas #canvas class="cloud-canvas" tabindex="0" role="application"
-        [attr.aria-label]="'graph.cloud.canvasLabel' | transloco: { counts: counts() ? countsText(counts()!.records, counts()!.edges) : '' }"
+        [attr.aria-label]="'graph.cloud.canvasLabel' | transloco: { counts: shownText() ?? '' }"
         [style.visibility]="drawn() ? 'visible' : 'hidden'"></canvas>
       <div #labels class="cloud-labels" aria-hidden="true"></div>
+      <!-- after the canvas in the document, so Tab reaches the cloud first (vet g1) -->
+      @if (drawn()) {
+        <button type="button" class="cloud-whole vb-corner" [attr.title]="'graph.cloud.wholeHint' | transloco" (click)="onWholeClick()">{{ 'graph.cloud.whole' | transloco }}</button>
+      }
+      @if (shownText(); as shown) { <p class="cloud-counts">{{ shown }}</p> }
     </div>
     @if (picked(); as p) {
       @if (cloud; as c) {
@@ -169,7 +215,7 @@ interface Pulling { from: number; to: number; start: number; }
     </div>
   `,
 })
-export class GraphCloudComponent implements AfterViewInit, OnDestroy {
+export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown {
   private readonly http = inject(HttpClient);
   private readonly zone = inject(NgZone);
   private readonly dom = inject(Renderer2);
@@ -189,7 +235,33 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   protected readonly waiting = this.loadWatch.waiting;
   protected readonly waitReasons = this.loadWatch.reasons;
   protected readonly space = signal('');
-  protected readonly counts = signal<{ records: number; edges: number } | null>(null);
+  /**
+   * The parsed cloud and how often it was edited since it was set (vet g2 P5): set where a cloud is parsed, cleared by `stopLoad`, and
+   * bumped only by `editCloud`, so a save that retypes a record recomputes what reads the cloud (the visibility, the menus).
+   */
+  private readonly cloudState = signal<{ cloud: GraphCloud; rev: number } | null>(null);
+  /** The names the Entity types and Edge labels menus hide; kept across a reload, cleared for another space (vet g2 R4). */
+  protected readonly filter = signal<CloudFilter>(NO_FILTER);
+  protected readonly filterSet = computed(() => this.filter().hiddenTypes.size > 0 || this.filter().hiddenLabels.size > 0);
+  /** What the filter shows of the cloud, with the counts; null with no cloud. */
+  protected readonly visibility = computed(() => { const s = this.cloudState(); return s ? cloudVisibility(s.cloud, this.filter()) : null; });
+  /** The Relations tab's mark reads this (CLOUD_SHOWN). */
+  readonly shownDots = computed(() => this.visibility()?.dot ?? null);
+  protected readonly hasRecords = computed(() => (this.cloudState()?.cloud.ids.length ?? 0) > 0);
+  protected readonly typeMenu = computed(() => { const s = this.cloudState(); return s ? typeEntries(s.cloud) : []; });
+  protected readonly labelMenu = computed(() => { const s = this.cloudState(); return s ? labelEntries(s.cloud) : []; });
+  /** The counts as shown of total ("4 of 6 records · 1 of 4 edges"), under the stage, with no WebGL too. */
+  protected readonly shownText = computed(() => {
+    const v = this.visibility();
+    if (!v) return null;
+    return `${this.plural.text('graph.cloud.shownRecords', v.totalRecords, { shown: v.shownRecords })} · ${this.plural.text('graph.cloud.shownEdges', v.totalEdges, { shown: v.shownEdges })}`;
+  });
+  /** The text in the search field, as typed; the selection's search follows it after the wait. */
+  protected readonly searchText = signal('');
+  /** How many shown records the applied search matches. */
+  private readonly matchTotal = signal(0);
+  protected readonly matchCountText = computed(() =>
+    this.selection().search.trim() === '' ? null : this.plural.text('graph.cloud.search.count', this.matchTotal()));
   protected readonly loadError = signal<string | null>(null);
   protected readonly noWebGl = signal(false);
   /** The browser took the WebGL context away after it was drawing; the space holds no record at all. */
@@ -212,17 +284,25 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   /** On a phone the bar's controls are folded behind one button (Q-1080): open while this is set; elsewhere they always show. */
   protected readonly toolsOpen = signal(false);
   protected readonly toolsId = `graph-cloud-tools-${++clouds}`;
-  private readonly toolsToggle = viewChild.required<ElementRef<HTMLButtonElement>>('toolsToggle');
+  /** Shown once a cloud with records is parsed (vet g1), so it is not always there. */
+  private readonly toolsToggle = viewChild<ElementRef<HTMLButtonElement>>('toolsToggle');
+  /** Mounted while a space is set, so not always there either (vet g2 R3). */
+  private readonly search = viewChild(ViewBarSearchComponent);
 
   /** The view the cloud is seen from; the frame loop moves it. */
   private camera: OrbitCamera = DEFAULT_CAMERA;
-  /** The parsed cloud; the record panel's Relations tab reads a picked record's relations from it. */
-  protected cloud: GraphCloud | null = null;
   private base: Float32Array | null = null;
   private renderer: CloudRenderer | null = null;
   private hood: Neighbourhood | null = null;
   private alpha: CloudAlpha | null = null;
+  /** The applied search's matches, most connected first, and the same as the labels take them. */
+  private matches: Int32Array = NO_MATCHES;
+  private matchList: number[] = [];
+  /** The search waiting for the typing to stop (vet g2 R1): cancelled on destroy, reload, Whole cloud, Reset view and Escape. */
+  private searchTimer: ReturnType<typeof setTimeout> | undefined;
   private pull: PullForward | null = null;
+  /** What `pull` was laid out for: a restyle with the same members over the same visible edges keeps it (vet g2 P2). */
+  private pullFor: { members: Int32Array; edge: Uint8Array } | null = null;
   private pullT = 0;
   private pulling: Pulling | null = null;
   private flight: { f: Flight; start: number } | null = null;
@@ -245,9 +325,14 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   private readonly labelSpans: HTMLSpanElement[] = [];
   private readonly unlisten: Array<() => void> = [];
 
+  /** The parsed cloud; the record panel's Relations tab reads a picked record's relations from it. */
+  protected get cloud(): GraphCloud | null { return this.cloudState()?.cloud ?? null; }
+
   @Input() set embeddedSpaceId(v: string | undefined) {
     if (!v || v === this.space()) return;
     this.space.set(v);
+    // another space's types and labels are other names: its cloud starts unfiltered (vet g2 R4); a reload of the same space keeps the filter
+    this.filter.set(NO_FILTER);
     if (this.viewReady) this.load();
   }
 
@@ -274,12 +359,10 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     this.raf = 0;
     for (const off of this.unlisten) off();
     this.resizeWatch?.disconnect();
+    // a search still waiting draws nothing once the tab is gone
+    this.cancelSearch();
     this.stopLoad();
     this.loadWatch.end();
-  }
-
-  protected countsText(records: number, edges: number): string {
-    return `${this.plural.text('graph.cloud.records', records)} · ${this.plural.text('graph.stats.edges', edges)}`;
   }
 
   protected reasonText(reason: ReadinessReason): string {
@@ -309,12 +392,12 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
 
   protected setDepth(d: number): void {
     this.depth.set(d);
-    if (this.selected() >= 0) this.narrow();
+    if (this.selected() >= 0) this.render(this.viewNow());
   }
 
   protected togglePull(): void {
     this.pulled.set(!this.pulled());
-    if (this.selected() >= 0) this.narrow();
+    if (this.selected() >= 0) this.render(this.viewNow());
   }
 
   private readFailed(space: string, run: AbortController, e: unknown): void {
@@ -334,8 +417,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
       this.loadError.set(e instanceof Error ? e.message : String(e));
       return;
     }
-    this.cloud = cloud;
-    this.counts.set({ records: cloud.ids.length, edges: cloud.src.length });
+    // a filter whose names this cloud lacks is kept, and marks no menu (design 4.4)
+    this.cloudState.set({ cloud, rev: 0 });
     if (cloud.ids.length === 0) {
       this.layouts.end(run);
       this.loadWatch.end();
@@ -370,7 +453,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
         this.loadWatch.end();
         return;
       }
-      this.alpha = cloudAlpha(cloud, { visibility: cloudVisibility(cloud, NO_FILTER), hood: null, matches: null });
+      // the filter and the search a reload kept are drawn from the first picture on
+      this.render(this.viewNow(), true);
       this.resize();
       this.drawn.set(true);
       this.loadWatch.end();
@@ -408,10 +492,11 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
   }
 
   /**
-   * The one place the selection is written: the reducer's answer to `event`, and, when the pick moved, the panel's record and the fade, fly
-   * and pull for it. Answers whether anything changed.
+   * The one place the selection is written: the reducer's answer to `event`, and, when the pick or the search moved (challenge F2), the
+   * panel's record and the picture for it. `view` is the picture a filter change already computed (`applyView`), used when its pick is the
+   * reducer's. Answers whether anything changed.
    */
-  private dispatch(event: SelectionEvent): boolean {
+  private dispatch(event: SelectionEvent, view: AppliedView | null = null): boolean {
     const before = this.selection(), next = selectionStep(before, event);
     if (next === before) return false;
     this.selection.set(next);
@@ -419,16 +504,106 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
       // a record picked answers the note that the focus record could not be
       if (next.picked !== NO_PICK) this.focusNote.set(null);
       this.picked.set(this.cloud && next.picked !== NO_PICK ? panelRecordOf(this.cloud, next.picked) : null);
-      this.narrow();
     }
+    if (next.picked !== before.picked || next.search !== before.search) this.render(view && view.picked === next.picked ? view : this.viewNow());
     return true;
+  }
+
+  /**
+   * The picture of the current filter, search, pick and depth, without the filter's `hide`: what a search, a pick, a depth, Pull forward and
+   * a save run (`viewOf`), so none of them closes an open record a filter hides (challenge F3, vet g3 S1). Null with no cloud.
+   */
+  private viewNow(): AppliedView | null {
+    const cloud = this.cloud, visibility = this.visibility();
+    if (!cloud || !visibility) return null;
+    const s = this.selection();
+    return viewOf(cloud, visibility, s.search, s.picked, this.depth());
+  }
+
+  /**
+   * A filter changed: `applyView` is the one pipeline for it (G1), and its pick is cleared through the reducer's `hide` when the filter hides
+   * it. The focus goes to the canvas only when it was in the record panel the hide closed, never out of the menu the change came from (vet g1).
+   */
+  private setFilter(next: CloudFilter): void {
+    this.filter.set(next);
+    const cloud = this.cloud;
+    if (!cloud) return;
+    const s = this.selection();
+    const view = applyView(cloud, next, s.search, s.picked, this.depth());
+    const panel = this.host.nativeElement.querySelector('app-graph-record-panel');
+    const inPanel = !!panel && panel.contains(document.activeElement);
+    if (!this.dispatch({ kind: 'hide', dot: view.visibility.dot }, view)) this.render(view);
+    else if (inPanel) this.canvas().nativeElement.focus();
+  }
+
+  protected setHiddenTypes(hiddenTypes: ReadonlySet<string>): void {
+    this.setFilter({ hiddenTypes, hiddenLabels: this.filter().hiddenLabels });
+  }
+
+  protected setHiddenLabels(hiddenLabels: ReadonlySet<string>): void {
+    this.setFilter({ hiddenTypes: this.filter().hiddenTypes, hiddenLabels });
+  }
+
+  /**
+   * The search field's text: blank runs at once (an Escape that emptied it), other text `SEARCH_WAIT_MS` after the last keystroke, so a burst
+   * of typing runs one pass (vet g2 R1).
+   */
+  protected setSearch(text: string): void {
+    this.searchText.set(text);
+    this.cancelSearch();
+    if (text.trim() === '') { this.dispatch({ kind: 'search', text }); return; }
+    this.searchTimer = setTimeout(() => { this.searchTimer = undefined; this.dispatch({ kind: 'search', text }); }, SEARCH_WAIT_MS);
+  }
+
+  private cancelSearch(): void {
+    clearTimeout(this.searchTimer);
+    this.searchTimer = undefined;
+  }
+
+  /** Enter in search: the field's latest text runs at once, without the wait, and its most connected match opens (R6). */
+  protected openFirstMatch(): void {
+    const text = this.search()?.text() ?? this.searchText();
+    this.cancelSearch();
+    this.searchText.set(text);
+    this.dispatch({ kind: 'search', text });
+    if (this.matches.length > 0) this.select(this.matches[0]);
+  }
+
+  /** Escape in an empty search field is left to the page by the field: here it goes back to the canvas, where the keys work (vet g1). */
+  protected onSearchKey(e: KeyboardEvent): void {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    this.cancelSearch();
+    this.canvas().nativeElement.focus();
   }
 
   /** Back to the whole cloud: the pick and the search cleared (and Pull forward undone with them), the camera flown to frame everything. */
   protected whole(): void {
+    this.cancelSearch();
+    this.searchText.set('');
     this.dispatch({ kind: 'whole' });
     // from the default view, as the first fit was made, for the canvas as it is now: not from wherever the reader has turned the camera since
     if (this.base) this.flyToFit(this.base, null, DEFAULT_CAMERA);
+  }
+
+  /** Whole cloud pressed in the stage corner: as `whole`, and a fold left open over the stage is closed, its button taking the focus. */
+  protected onWholeClick(): void {
+    this.whole();
+    if (!this.toolsOpen()) return;
+    this.toolsOpen.set(false);
+    this.toolsToggle()?.nativeElement.focus();
+  }
+
+  /** Reset view (r2): every type and label shown again through the filter's pipeline, then Whole cloud: the search and the pick cleared, the cloud framed. */
+  protected resetView(): void {
+    this.cancelSearch();
+    this.setFilter(NO_FILTER);
+    this.whole();
+  }
+
+  /** Zoom to fit, and the "0" key: frame the picked neighbourhood, else the matches, else the whole cloud. */
+  protected zoomToFit(): void {
+    if (!this.base) return;
+    this.flyToFit(this.base, this.hood?.members ?? (this.matches.length > 0 ? this.matches : null));
   }
 
   /** A record picked: a click or Enter on a dot, an entry of the record panel's Relations tab, the focus record a table sent. */
@@ -449,19 +624,21 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
    */
   protected onToolsClick(e: MouseEvent): void {
     if (!this.toolsOpen() || !(e.target instanceof Element && e.target.closest('button'))) return;
+    // All, None and a checkbox inside a menu are the menu's choices, not the fold's: the fold stays open with the menu (design section 2)
+    if (e.target.closest('app-view-bar-menu')) return;
     this.toolsOpen.set(false);
-    this.toolsToggle().nativeElement.focus();
+    this.toolsToggle()?.nativeElement.focus();
   }
 
   /**
    * Escape from the open fold, or its button, closes it and puts the focus on its button; the key is the fold's (default prevented), so it
-   * does not also clear the pick.
+   * does not also clear the pick. An Escape a control inside already took (an open menu's) is that control's, and the fold stays open.
    */
   protected onToolsKey(e: KeyboardEvent): void {
-    if (e.key !== 'Escape' || !this.toolsOpen()) return;
+    if (e.key !== 'Escape' || !this.toolsOpen() || e.defaultPrevented) return;
     e.preventDefault();
     this.toolsOpen.set(false);
-    this.toolsToggle().nativeElement.focus();
+    this.toolsToggle()?.nativeElement.focus();
   }
 
   /** Escape anywhere in the tab but a text field or an open editor or dialog clears the pick; the panel it may have come from is gone, so the focus goes to the canvas. */
@@ -480,39 +657,62 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     this.canvas().nativeElement.focus();
   }
 
-  /** The record panel saved an edit of the picked record: the cloud's name and type for it (so its label and its panel header) are the saved ones. */
+  /**
+   * The record panel saved an edit of the picked record: the cloud's name and type for it (so its label, its panel header and the menus) are
+   * the saved ones. A save restyles only (vet g2 P2): no `hide`, so a record a filter hides stays open (vet g3 S1), and no flight or relayout.
+   */
   protected onSaved(saved: SavedRecord): void {
     const cloud = this.cloud, i = this.selected();
     if (!cloud || i < 0 || cloud.ids[i] !== saved.id) return;
     editRecord(cloud, i, saved.name, saved.type);
+    this.editCloud();
     this.picked.set(panelRecordOf(cloud, i));
-    this.dirty = true;
+    this.render(this.viewNow(), true);
   }
 
-  /** Fade, fly and pull for the current pick, depth and Pull forward; with no pick, the whole cloud back. */
-  private narrow(): void {
+  /** The cloud was edited in place: what reads it (the visibility, the menus) is computed again. */
+  private editCloud(): void {
+    this.cloudState.update((s) => (s ? { cloud: s.cloud, rev: s.rev + 1 } : s));
+  }
+
+  /**
+   * Draw `view`: the alphas, the emphasis and the labels' matches; unless `restyleOnly`, the fade's flight and the pull: to the pick's
+   * neighbourhood, else to the matches (R3), else nothing to frame again. With no renderer the picture's state is still kept for the labels
+   * and the lists.
+   */
+  private render(view: AppliedView | null, restyleOnly = false): void {
+    this.hood = view?.hood ?? null;
+    this.alpha = view?.alpha ?? null;
+    this.matches = view?.matches ?? NO_MATCHES;
+    this.matchList = Array.from(this.matches);
+    this.matchTotal.set(this.matches.length);
     const cloud = this.cloud, base = this.base, r = this.renderer;
-    if (!cloud || !base || !r) return;
-    const sel = this.selected();
-    this.hood = sel >= 0 ? neighbourhood(cloud, sel, this.depth()) : null;
-    // S2: no filter is set yet, so every record shows and the picture is the pick's as before; S5 passes the tab's filter
-    this.alpha = cloudAlpha(cloud, { visibility: cloudVisibility(cloud, NO_FILTER), hood: this.hood, matches: null });
-    r.setAlpha(this.alpha.dots, this.alpha.edges);
-    r.setEmphasis(sel, this.hover);
+    if (!view || !cloud || !base || !r) return;
+    r.setAlpha(view.alpha.dots, view.alpha.edges);
+    r.setEmphasis(view.picked, this.hover);
+    this.dirty = true;
+    if (restyleOnly) return;
+    const hood = view.hood;
     // the force layout of a pull runs on this thread: a neighbourhood past the cap is faded and flown to instead, and the bar says so
-    const tooMany = !!this.hood && this.pulled() && this.hood.members.length > PULL_MEMBER_CAP;
+    const tooMany = !!hood && this.pulled() && hood.members.length > PULL_MEMBER_CAP;
     this.pullCapped.set(tooMany);
-    if (this.hood && this.pulled() && !tooMany) {
-      this.pull = pullForwardLayout(cloud, base, this.hood);
+    if (hood && this.pulled() && !tooMany) {
+      // the same members over the same visible edges, pulled or being pulled: the layout and the camera stay (vet g2 P2)
+      const pulling = this.pulling ? this.pulling.to === 1 : this.pullT === 1;
+      const same = !!this.pull && pulling && this.pullFor?.edge === view.visibility.edge && sameMembers(this.pullFor.members, hood.members);
+      if (same) return;
+      this.pull = pullForwardLayout(cloud, base, hood, view.visibility.edge);
+      this.pullFor = { members: hood.members, edge: view.visibility.edge };
       this.startPull(1);
       this.flyToFit(this.pull.local, null);
-    } else {
-      if (this.pull) this.startPull(0);
-      if (this.hood) this.flyToFit(base, this.hood.members);
-      // a cleared pick leaves the camera where it is: nothing for a resize to frame again
-      else this.fitted = null;
+      return;
     }
-    this.dirty = true;
+    this.pullFor = null;
+    if (this.pull) this.startPull(0);
+    if (hood) this.flyToFit(base, hood.members);
+    else if (view.matches.length > 0) this.flyToFit(base, view.matches);
+    // a cleared pick leaves the camera where it is: nothing for a resize to frame again
+    else this.fitted = null;
   }
 
   /** Fly to the camera that frames `members` of `positions` (all when null), turned as `from` is turned. */
@@ -586,8 +786,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     const [width, height] = this.size();
     const placed = chooseLabels({
       projected: r.project(this.camera), alpha: alpha.dots, names: cloud.names, degree: cloud.degree, width, height,
-      // no search yet (Q-1082 builds it and the matches it hands the labels), so no record is a match
-      hover: this.hover, picked: this.selected(), matches: [], members: this.hood?.members ?? null,
+      hover: this.hover, picked: this.selected(), matches: this.matchList, members: this.hood?.members ?? null,
     });
     const layer = this.labelLayer().nativeElement;
     while (this.labelSpans.length < placed.length) {
@@ -624,11 +823,18 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     if (this.run) { this.run.abort(); this.layouts.end(this.run); this.run = null; }
     this.renderer?.destroy();
     this.renderer = null;
-    this.cloud = null; this.base = null; this.hood = null; this.alpha = null; this.pull = null; this.pullT = 0;
+    this.cloudState.set(null);
+    this.base = null; this.hood = null; this.alpha = null; this.pull = null; this.pullFor = null; this.pullT = 0;
+    this.matches = NO_MATCHES; this.matchList = [];
     this.pulling = null; this.flight = null; this.fitted = null; this.hover = -1; this.moved = false;
     this.presses.clear(); this.pinch = 0; this.pinched = false;
     this.drawn.set(false);
     this.dispatch({ kind: 'reload' });
+    // a search still waiting is not run on the cloud going away: its text is the selection's at once, and the next cloud is drawn with it
+    if (this.searchTimer !== undefined) {
+      this.cancelSearch();
+      this.dispatch({ kind: 'search', text: this.searchText() });
+    }
     this.pullCapped.set(false);
     for (const span of this.labelSpans) this.dom.setStyle(span, 'display', 'none');
   }
@@ -758,7 +964,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
       '+': move((c) => zoom(c, KEY_ZOOM)),
       '=': move((c) => zoom(c, KEY_ZOOM)),
       '-': move((c) => zoom(c, 1 / KEY_ZOOM)),
-      '0': () => { if (this.base) this.flyToFit(this.base, this.hood?.members ?? null); },
+      '0': () => this.zoomToFit(),
       Enter: () => { if (this.hover >= 0) this.select(this.hover); },
     };
     const act = keys[e.key];
