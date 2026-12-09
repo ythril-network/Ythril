@@ -8,7 +8,7 @@ import { filterCall } from '../../core/filter-call';
 import type { GraphCloud } from '../../core/graph-cloud/cloud';
 import { LatestWins } from '../../core/latest-wins';
 import { loadFailureText } from '../../core/load-failure-text';
-import { RECORD_KINDS } from '../../core/record-kinds';
+import { RECORD_KINDS } from '../../core/graph-cloud/record-kinds';
 import { canWriteAnywhere } from '../../core/token-capability';
 import { WAIT_GIVE_UP_MS } from '../../core/wait-give-up';
 import { EntryPopupComponent } from '../../shared/entry-popup.component';

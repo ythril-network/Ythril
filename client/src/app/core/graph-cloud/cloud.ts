@@ -4,7 +4,7 @@
  * What search needs is built here too, at load: every name folded and the degree order, so no keystroke pays for them.
  */
 import { foldName } from './fold-name';
-import { RECORD_KINDS, type RecordKind } from '../record-kinds';
+import { RECORD_KINDS, type RecordKind } from './record-kinds';
 
 /** The wire answer, field by field. The server's own is `server/src/brain/graph-cloud.ts` (`GraphCloud`); the doc of each field is there. */
 export interface GraphCloudAnswer {

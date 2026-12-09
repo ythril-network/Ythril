@@ -5,7 +5,7 @@ import { TimeoutError, catchError, map, of, timeout, type Observable } from 'rxj
 import { AuthApi } from '../../core/auth-api.service';
 import { BrainApi } from '../../core/brain-api.service';
 import { FilesApi } from '../../core/files-api.service';
-import { RECORD_KINDS, type RecordKind } from '../../core/record-kinds';
+import { RECORD_KINDS, type RecordKind } from '../../core/graph-cloud/record-kinds';
 import { LatestWins } from '../../core/latest-wins';
 import { loadFailureText } from '../../core/load-failure-text';
 import { PluralText } from '../../core/plural-text.service';

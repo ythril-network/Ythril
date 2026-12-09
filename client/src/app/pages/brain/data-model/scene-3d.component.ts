@@ -30,7 +30,7 @@ import {
 import { SCENE_3D_STYLES } from './scene-3d.styles';
 import { oncePerFrame } from './per-frame';
 import { isTextField } from '../../../core/text-field';
-import { kindWordKey } from '../../../core/record-kinds';
+import { kindWordKey } from '../../../core/graph-cloud/record-kinds';
 
 /** The size the scene assumes while it has none of its own (not laid out yet, or a test without layout), px. */
 const UNMEASURED: Viewport = { width: 960, height: 600 };

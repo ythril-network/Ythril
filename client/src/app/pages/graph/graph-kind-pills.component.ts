@@ -1,8 +1,8 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import type { MenuEntry } from '../../core/graph-cloud/filters';
-import { KIND_TOKEN } from '../../core/kind-palette';
-import { RECORD_KINDS, isRecordKind, kindWordKey, type RecordKind } from '../../core/record-kinds';
+import { KIND_TOKEN } from '../../core/graph-cloud/kind-palette';
+import { RECORD_KINDS, isRecordKind, kindWordKey, type RecordKind } from '../../core/graph-cloud/record-kinds';
 import { ViewBarPillComponent } from '../../shared/view-bar/view-bar-pill.component';
 import { typeSwatch } from './graph-type-swatch';
 

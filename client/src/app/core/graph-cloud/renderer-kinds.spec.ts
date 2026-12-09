@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CAMERA } from './camera';
-import { KIND_HEX } from '../kind-palette';
+import { KIND_HEX } from './kind-palette';
 import { TYPE_PALETTE, createCloudRenderer, type CloudCanvas } from './renderer';
 import { POINT_ATTRIBUTES } from './shaders';
 import { GlRecord, fakeGl } from './fake-webgl2.fixture';

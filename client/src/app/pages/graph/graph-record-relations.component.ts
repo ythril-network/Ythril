@@ -14,7 +14,7 @@ import { ErrorStateComponent } from '../../shared/error-state.component';
 import { gaveUpText } from './graph-load-watch';
 import { linkedChronoPage, linkedFactsPage, type LinkedPage } from './graph-linked-fetch';
 import { linkWordKey } from './graph-cloud-lines';
-import { RECORD_KINDS } from '../../core/record-kinds';
+import { RECORD_KINDS } from '../../core/graph-cloud/record-kinds';
 
 /**
  * One label's relations of a record to other records of the cloud, in one direction: the far records by index, in the cloud's edge order, and

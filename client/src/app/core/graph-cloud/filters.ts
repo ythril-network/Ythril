@@ -18,7 +18,7 @@
  * - An empty "only this" menu entry: a type retyped away from by every record is not offered.
  */
 import type { GraphCloud } from './cloud';
-import { RECORD_KINDS, type RecordKind } from '../record-kinds';
+import { RECORD_KINDS, type RecordKind } from './record-kinds';
 
 /** The names a filter hides. Keyed by name, so it holds across an edit or a reload. */
 export interface CloudFilter {
