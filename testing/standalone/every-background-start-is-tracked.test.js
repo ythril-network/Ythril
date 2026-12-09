@@ -11,12 +11,18 @@
  *
  * ## What it refuses
  *
- * 1. **A `void` start.** A `void` whose operand is a call, or a property read off a call (`void f()`, `void a.b()`, `void import('x').then(...)`,
- *    `void (async () => {})()`, `void join(k, j).promise`), in every tracked `.ts` file under `SERVER_CODE_ROOTS`, read from the syntax tree.
- *    `void 0` and `void value` start nothing and are not read.
- * 2. **A floating promise.** A call whose type is a promise, used as a bare statement with no `void`, no `await` and no handler (`.catch(h)`,
- *    `.then(a, b)`): the same start with the `void` forgotten, which rule 1 cannot see. Read with the server's type checker (`serverProgram`):
- *    the server runs no ESLint, so `no-floating-promises` has no home there, and this is that rule over the same tree.
+ * 1. **A `void` start.** A `void` whose operand is a call, a property read off a call, or a conditional or `??`/`||` that holds one
+ *    (`void f()`, `void a.b()`, `void import('x').then(...)`, `void (async () => {})()`, `void join(k, j).promise`, `void (c ? f() : g())`), in
+ *    every tracked `.ts` file under `SERVER_CODE_ROOTS`, read from the syntax tree. `void 0` and `void value` of a non-promise start nothing.
+ * 2. **A floating promise.** A promise the code starts and lets go, read with the server's type checker (`serverProgram`): the server runs no
+ *    ESLint, so `no-floating-promises` has no home there, and this is that rule over the same tree. It is a call used as a bare statement with no
+ *    `void` and no `await` (a bare `.catch(h)` or `.then(a, b)` included: a handler stops the unhandled rejection, not the start nobody can
+ *    wait for), a `void` of a promise held in a variable (`const p = f(); void p`), and a promise stored in a slot by an assignment statement
+ *    (`draining ??= drain()`): the slot is read by whoever waits, and the start still has to be counted by the module.
+ * 3. **A begin-now start wrapped in a thunk.** `startInBackground(kind, key, () => p)` where `p` is a promise the caller began on the line
+ *    before: the work begins in the caller's turn and only its registration waits a microtask. Such a site uses `holdInBackground(kind, key, p)`.
+ *    Work whose first read must happen before the caller goes on (`queueGeneratedNote`, which reads the network's carried spaces) is never
+ *    begun inside a `startInBackground` thunk either.
  *
  * ## Exceptions
  *
@@ -24,14 +30,14 @@
  * A row names its site by file, the outermost named function around it (`within`, `<module>` at top level) and the callee up to its first
  * parenthesis (`call`), with a `count` when the same name starts more than one: never by line, so an edit above a site does not churn the
  * file. A row needs a reason of six words or more and a `reviewBy` that has not passed. `class` is `loop` (a process-lifetime worker),
- * `timer` (a tick that starts the next round), `other` (whose reason says what the caller waits on instead, so it holds the word "wait"),
- * or `pending` (a site a later slice of Q-1096 converts, named by `slice`; refused once that slice is in {@link SLICES_DONE}). A row that
- * matches fewer sites than its count is stale and fails, naming itself.
+ * `timer` (a tick that starts the next round) or `other` (whose reason says what the caller waits on instead, so it holds the word "wait").
+ * A row that matches fewer sites than its count is stale and fails, naming itself.
  *
  * ## Seen red
  *
- * Before the module existed and before any row was written, rule 1 listed the census sites of the design (`E:/TMP/Ythril/log/b446/gate-red.txt`
- * keeps the run), and each planted case below failed as it names.
+ * Before the module existed and before any row was written, rule 1 listed the census sites of the design, and each planted case below failed as it
+ * names. The final review's sites (a bare `.catch` statement, a stored drain, a `void` of a variable) were red on the tree until each started
+ * through the module.
  *
  * Run: node --test testing/standalone/every-background-start-is-tracked.test.js
  */
@@ -46,11 +52,11 @@ import { serverProgram } from '../_shared/server-program.mjs';
 const ALLOW_FILE = 'every-background-start-is-tracked.allow.json';
 const ALLOW = JSON.parse(readFileSync(new URL(`./${ALLOW_FILE}`, import.meta.url), 'utf8'));
 
-/** The slices of Q-1096 whose sites are converted: a `pending` row of one of them is refused. A slice adds its name when it ends. */
-const SLICES_DONE = Object.freeze(['S2', 'S3', 'S4', 'S5', 'S6']);
-
 /** The classes a row may have, closed. */
-const CLASSES = Object.freeze(['loop', 'timer', 'other', 'pending']);
+const CLASSES = Object.freeze(['loop', 'timer', 'other']);
+
+/** Functions whose first read must happen in the caller's turn: never begun inside a `startInBackground` thunk (rule 3). */
+const BEGUN_IN_THE_CALLERS_TURN = Object.freeze(['queueGeneratedNote']);
 
 /** A reason shorter than this many words says nothing a reviewer can check. */
 const MIN_REASON_WORDS = 6;
@@ -76,14 +82,17 @@ function callNameOf(call, sf) {
   return head === '' ? '<iife>' : head;
 }
 
-/** The call a `void` operand starts: the operand itself, or the call a property read is taken off (`join(k, j).promise`). Else null. */
-function startedCall(operand) {
-  let e = unwrapExpression(operand);
-  while (e && (ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e))) {
-    if (ts.isCallExpression(unwrapExpression(e.expression))) return unwrapExpression(e.expression);
-    e = unwrapExpression(e.expression);
-  }
-  return e && ts.isCallExpression(e) ? e : null;
+const SHORT_CIRCUIT = new Set([ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken]);
+
+/** The calls a `void` operand starts: the operand itself, the call a property read is taken off (`join(k, j).promise`), or each branch of a conditional or `??`/`||`. */
+function startedCalls(operand) {
+  const e = unwrapExpression(operand);
+  if (!e) return [];
+  if (ts.isCallExpression(e)) return [e];
+  if (ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e)) return startedCalls(e.expression);
+  if (ts.isConditionalExpression(e)) return [...startedCalls(e.whenTrue), ...startedCalls(e.whenFalse)];
+  if (ts.isBinaryExpression(e) && SHORT_CIRCUIT.has(e.operatorToken.kind)) return [...startedCalls(e.left), ...startedCalls(e.right)];
+  return [];
 }
 
 /** Rule 1 over one source: every `void` start, as `{ file, line, within, call }`. */
@@ -92,18 +101,46 @@ export function voidStartsIn(file, text) {
   const out = [];
   walkEveryNode(sf, (n) => {
     if (!ts.isVoidExpression(n)) return;
-    const call = startedCall(n.expression);
-    if (!call) return;
-    out.push({ file, line: lineOf(sf, n), within: withinOf(n), call: callNameOf(call, sf) });
+    for (const call of startedCalls(n.expression)) out.push({ file, line: lineOf(sf, n), within: withinOf(n), call: callNameOf(call, sf) });
+  });
+  return out;
+}
+
+/** The thunk's body when it is only a name (`() => p`, `() => this.run`): a promise begun elsewhere. Else null. */
+function nameOnlyBody(fn) {
+  if (!ts.isArrowFunction(fn) || fn.parameters.length > 0 || ts.isBlock(fn.body)) return null;
+  const b = unwrapExpression(fn.body);
+  let e = b;
+  while (e && ts.isPropertyAccessExpression(e)) e = unwrapExpression(e.expression);
+  return e && (ts.isIdentifier(e) || e.kind === ts.SyntaxKind.ThisKeyword) ? b : null;
+}
+
+/**
+ * Rule 3 over one source: every `startInBackground` whose thunk only returns a promise begun before it, and every thunk that begins work whose first
+ * read belongs to the caller's turn, as `{ file, line, within, call }`.
+ */
+export function beginNowStartsIn(file, text) {
+  const sf = parseSource(file, text);
+  const out = [];
+  walkEveryNode(sf, (n) => {
+    if (!ts.isCallExpression(n) || !ts.isIdentifier(n.expression) || n.expression.text !== 'startInBackground') return;
+    const thunk = n.arguments[2] ? unwrapExpression(n.arguments[2]) : undefined;
+    if (!thunk || !(ts.isArrowFunction(thunk) || ts.isFunctionExpression(thunk))) return;
+    if (nameOnlyBody(thunk)) out.push({ file, line: lineOf(sf, n), within: withinOf(n), call: 'startInBackground' });
+    walkEveryNode(thunk, (m) => {
+      if (ts.isCallExpression(m) && ts.isIdentifier(m.expression) && BEGUN_IN_THE_CALLERS_TURN.includes(m.expression.text)) {
+        out.push({ file, line: lineOf(sf, m), within: withinOf(m), call: m.expression.text });
+      }
+    });
   });
   return out;
 }
 
 /**
  * Judge the sites against the rows: `hits` are sites no row covers, `bad` are rows refused (a short reason, a past or missing review date,
- * an unknown class, an `other` that names no wait, a `pending` row of a finished slice, a stale row). Shared by both rules and the planted cases.
+ * an unknown class, an `other` that names no wait, a stale row). Shared by both rules and the planted cases.
  */
-export function judge(sites, rows, { today, slicesDone = SLICES_DONE, label = 'entries' }) {
+export function judge(sites, rows, { today, label = 'entries' }) {
   const groups = new Map();
   for (const s of sites) {
     const k = JSON.stringify([s.file, s.within, s.call]);
@@ -121,8 +158,6 @@ export function judge(sites, rows, { today, slicesDone = SLICES_DONE, label = 'e
     else if (r.reviewBy < today) bad.push(`${name}: past its review date ${r.reviewBy}`);
     if (!CLASSES.includes(r.class)) bad.push(`${name}: class '${r.class}' is not one of ${CLASSES.join(', ')}`);
     if (r.class === 'other' && !/wait/i.test(r.reason ?? '')) bad.push(`${name}: an 'other' row says what the caller waits on instead, and this reason does not`);
-    if (r.class === 'pending' && slicesDone.includes(r.slice)) bad.push(`${name}: pending for ${r.slice}, which is done: convert the site`);
-    if (r.class === 'pending' && !r.slice) bad.push(`${name}: a pending row names its slice`);
     const k = JSON.stringify([r.file, r.within, r.call]);
     const count = r.count ?? 1;
     const found = groups.get(k)?.length ?? 0;
@@ -142,14 +177,6 @@ const sources = () => trackedSources(SERVER_CODE_ROOTS, { ext: ['.ts'], floor: 1
   .filter(file => !isTestFile(file) && !isExcluded(file))
   .map(file => ({ file, text: readFileSync(join(REPO_ROOT, file), 'utf8') }));
 
-/** Handled: a `.catch(h)` or a `.then(a, b)` as the outermost call. */
-function isHandled(call) {
-  const callee = unwrapExpression(call.expression);
-  if (!ts.isPropertyAccessExpression(callee)) return false;
-  const m = callee.name.text;
-  return (m === 'catch' && call.arguments.length >= 1) || (m === 'then' && call.arguments.length >= 2);
-}
-
 /** A type a statement would leave floating: one with a callable `then`, or a union holding one. */
 function isThenable(checker, type) {
   if (type.isUnion()) return type.types.some(t => isThenable(checker, t));
@@ -159,17 +186,56 @@ function isThenable(checker, type) {
   return thenType.getCallSignatures().length > 0;
 }
 
-/** Rule 2 over source files of a program: every bare call statement whose value is a promise and nobody handles, as rule 1's sites. */
+/** The nearest function around a node, or undefined at module level. */
+function functionAround(node) {
+  for (let p = node.parent; p; p = p.parent) if (ts.isFunctionLike(p)) return p;
+  return undefined;
+}
+
+/**
+ * Is `target` a slot a promise is stored in for someone else to read: a property (`this.x`, `entry.run`), or a variable declared outside the function
+ * the statement sits in (`draining ??= drain()` in a closure's `push`)? A local assigned and awaited in its own function is not.
+ */
+function isSlot(checker, target, statement) {
+  if (!target) return false;
+  if (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) return true;
+  if (!ts.isIdentifier(target)) return false;
+  const declaration = checker.getSymbolAtLocation(target)?.valueDeclaration;
+  return declaration !== undefined && functionAround(declaration) !== functionAround(statement);
+}
+
+const ASSIGNMENTS = new Set([ts.SyntaxKind.EqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken, ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.AmpersandAmpersandEqualsToken]);
+
+/**
+ * Rule 2 over source files of a program, as rule 1's sites: every bare call statement whose value is a promise (a bare `.catch(h)` included), every
+ * `void` of a promise held in a variable, and every assignment statement that stores a promise a call made.
+ */
 export function floatingPromisesIn(sourceFiles, checker, pathOf) {
   const out = [];
   for (const sf of sourceFiles) {
     const file = pathOf(sf.fileName);
+    const site = (n, call) => out.push({ file, line: lineOf(sf, n), within: withinOf(n), call });
     walkEveryNode(sf, (n) => {
-      if (!ts.isExpressionStatement(n)) return;
+      if (ts.isVoidExpression(n)) {
+        const held = unwrapExpression(n.expression);
+        if (held && startedCalls(n.expression).length === 0 && isThenable(checker, checker.getTypeAtLocation(held))) {
+          site(n, held.getText(sf).replace(/\s+/g, ''));
+        }
+        return;
+      }
+      if (!ts.isExpressionStatement(n) || n.expression.kind === ts.SyntaxKind.AwaitExpression) return;
       const e = unwrapExpression(n.expression);
-      if (n.expression.kind === ts.SyntaxKind.AwaitExpression || !e || !ts.isCallExpression(e) || isHandled(e)) return;
-      if (!isThenable(checker, checker.getTypeAtLocation(e))) return;
-      out.push({ file, line: lineOf(sf, n), within: withinOf(n), call: callNameOf(e, sf) });
+      if (!e) return;
+      if (ts.isCallExpression(e)) {
+        if (isThenable(checker, checker.getTypeAtLocation(e))) site(n, callNameOf(e, sf));
+        return;
+      }
+      if (ts.isBinaryExpression(e) && ASSIGNMENTS.has(e.operatorToken.kind)) {
+        const stored = unwrapExpression(e.right);
+        if (stored && ts.isCallExpression(stored) && isSlot(checker, unwrapExpression(e.left), n) && isThenable(checker, checker.getTypeAtLocation(stored))) {
+          site(n, callNameOf(stored, sf));
+        }
+      }
     });
   }
   return out;
@@ -220,6 +286,13 @@ describe('every background start is tracked', () => {
     assert.deepEqual(bad, [], `${ALLOW_FILE}:\n  ${bad.join('\n  ')}`);
   });
 
+  it('rule 3: no begin-now start wrapped in a thunk, and no note begun inside one', (t) => {
+    const hits = sources().flatMap(({ file, text }) => beginNowStartsIn(file, text)).map(s => `${s.file}:${s.line} ${s.within} ${s.call}`);
+    t.diagnostic(`begin-now starts: ${hits.length}`);
+    assert.deepEqual(hits, [], 'work begun in the caller\'s turn and handed to startInBackground as a thunk: hold the promise with holdInBackground(kind, key, promise) '
+      + '(server/src/util/background-work.ts); a note is queued in the caller\'s turn, while the network still carries its space:\n  ' + hits.join('\n  '));
+  });
+
   describe('planted cases', () => {
     const file = `${ROOT}/planted.ts`;
     const day = '2026-12-08';
@@ -253,16 +326,14 @@ describe('every background start is tracked', () => {
       assert.deepEqual(bad, [`entries[0] ${file} f startSweep: its reason has 4 word(s), fewer than 6`]);
     });
 
-    it('6. a pending row whose slice is done is refused; so is a past date and an `other` that names no wait', () => {
+    it('6. a class that is not loop, timer or other is refused (no row waits for a later slice); so is a past date and an `other` that names no wait', () => {
       const sites = voidStartsIn(file, 'export function f() {\n  void startSweep();\n}\n');
-      const pending = row({ class: 'pending', slice: 'S2', reason: 'converted by the slice that owns audit rows' });
-      assert.deepEqual(judge(sites, [pending], { today: day, slicesDone: [] }).bad, []);
-      assert.deepEqual(judge(sites, [pending], { today: day, slicesDone: ['S2'] }).bad, [`entries[0] ${file} f startSweep: pending for S2, which is done: convert the site`]);
+      assert.match(judge(sites, [row({ class: 'pending' })], { today: day }).bad.join(), /class 'pending' is not one of loop, timer, other/);
       assert.match(judge(sites, [row()], { today: '2027-02-01' }).bad.join(), /past its review date 2027-01-01/);
       assert.match(judge(sites, [row({ reason: 'nothing observable follows this call at all' })], { today: day }).bad.join(), /names no wait|does not/);
     });
 
-    it('7. a floating promise is found by its type; awaited, voided, handled and non-promise calls are not', () => {
+    it('7. a floating promise is found by its type, a bare handler included; awaited, voided and non-promise calls are not', () => {
       const name = '/planted/floating.ts';
       const text = [
         'async function f(): Promise<number> { return 1; }',
@@ -281,7 +352,52 @@ describe('every background start is tracked', () => {
         '',
       ].join('\n');
       const found = checkFixture({ [name]: text });
-      assert.deepEqual(found.map(s => `${s.line} ${s.within} ${s.call}`), ['4 h f', '5 h f', '6 h f']);
+      assert.deepEqual(found.map(s => `${s.line} ${s.within} ${s.call}`), ['4 h f', '5 h f', '6 h f', '9 h f', '10 h f']);
+    });
+
+    it('8. a `void` of a promise held in a variable, a stored drain and a conditional start are found; `void` of a plain value is not', () => {
+      const name = '/planted/held.ts';
+      const text = [
+        'async function f(): Promise<number> { return 1; }',
+        'async function g(): Promise<number> { return 2; }',
+        'let slot: Promise<number> | null = null;',
+        'export async function h(c: boolean, unused: number) {',
+        '  const p = f();',
+        '  void p;',
+        '  void unused;',
+        '  slot ??= f();',
+        '  slot = g();',
+        '  const done = await f();',
+        '  void done;',
+        '  let local: Promise<number> | null = null;',
+        '  local = f();',
+        '  await local;',
+        '  this_.run = f();',
+        '}',
+        '',
+      ].join('\n');
+      const found = checkFixture({ [name]: text });
+      assert.deepEqual(found.map(s => `${s.line} ${s.within} ${s.call}`), ['6 h p', '8 h f', '9 h g', '15 h f']);
+      const { hits } = judge(voidStartsIn(file, 'export function f(c) {\n  void (c ? startA() : startB());\n  void (x ?? startC());\n}\n'), [], { today: day });
+      assert.deepEqual(hits, [`${file}:2 f startA`, `${file}:2 f startB`, `${file}:3 f startC`]);
+    });
+
+    it('9. a start handed to startInBackground as a thunk over a name is refused, and so is a note begun inside one; a held start and a thunk that begins its work are not', () => {
+      const text = [
+        'export function f(spaceId) {',
+        '  const run = begin();',
+        '  startInBackground(\'ingest\', spaceId, () => run);',
+        '  startInBackground(\'ingest\', spaceId, () => this.pass);',
+        '  startInBackground(\'network-note\', spaceId, () => queueGeneratedNote(a, b, [spaceId]));',
+        '  startInBackground(\'ingest\', spaceId, async () => { await queueGeneratedNote(a, b, []); });',
+        '  holdInBackground(\'ingest\', spaceId, run);',
+        '  startInBackground(\'ingest\', spaceId, () => begin());',
+        '  holdInBackground(\'network-note\', spaceId, queueGeneratedNote(a, b, [spaceId]));',
+        '}',
+        '',
+      ].join('\n');
+      assert.deepEqual(beginNowStartsIn(file, text).map(s => `${s.line} ${s.within} ${s.call}`),
+        ['3 f startInBackground', '4 f startInBackground', '5 f queueGeneratedNote', '6 f queueGeneratedNote']);
     });
   });
 });

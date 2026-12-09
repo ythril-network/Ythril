@@ -14,8 +14,10 @@
  * 5. **Every wait is bounded by its caller.** `withinMs` is required; `backgroundSettledWithin` answers `pending` with each job's kind, key
  *    and age and never throws on the bound; `untilBackgroundSettled` throws `BackgroundStillRunning` naming each job.
  * 6. **A wait reads its own filter**: by key, by kind; work of another space is not waited for.
- * 7. **The kinds are a closed list**: an unknown kind is refused when the work starts.
- * 8. **The test helper** (`testing/_shared/background-settled.mjs`) refuses a wait with neither a space nor a kind, and records its wait in
+ * 7. **The kinds are a closed list**: an unknown kind is refused when the work starts, and in a wait's filter (a typo'd kind would match
+ *    nothing and the wait would pass without waiting).
+ * 8. **Work begun in the caller's turn is held with the same guard** (`holdInBackground`): registered at once, a failure logged once.
+ * 9. **The test helper** (`testing/_shared/background-settled.mjs`) refuses a wait with neither a space nor a kind, and records its wait in
  *    the timing log as `waitFor` does.
  *
  * ## Seen red
@@ -159,7 +161,39 @@ describe('background work never rejects and forgets', () => {
     assert.ok(Object.isFrozen(bg.BACKGROUND_KINDS) && bg.BACKGROUND_KINDS.includes('audit-row'));
   });
 
-  it('8. the test helper refuses a wait with neither space nor kind, and records its wait in the timing log', async () => {
+  it('9. work begun in the caller\'s turn is held at once, never rejects, logs a failure once and leaves on both outcomes (holdInBackground)', async () => {
+    need();
+    assert.equal(typeof bg.holdInBackground, 'function', 'util/background-work.ts exports no holdInBackground: a site that begins its work itself has only the begin-later start');
+    const ok = held();
+    assert.equal(bg.holdInBackground('audit-row', 'bg-s9', ok.promise), undefined);
+    assert.deepEqual(bg.backgroundWorkInFlight({ key: 'bg-s9' }).map(j => [j.kind, j.key]), [['audit-row', 'bg-s9']], 'not registered in the caller\'s own turn');
+    ok.release();
+    await bg.untilBackgroundSettled({ key: 'bg-s9' }, 2_000);
+    assert.deepEqual(bg.backgroundWorkInFlight({ key: 'bg-s9' }), []);
+    const { lines } = await logLinesDuring(async () => {
+      bg.holdInBackground('kg-snapshot', 'bg-s9', Promise.reject(new Error('held-store-down')));
+      await bg.untilBackgroundSettled({ key: 'bg-s9' }, 2_000);
+      await drain();
+    });
+    const failed = lines.filter(l => /held-store-down/.test(l));
+    assert.equal(failed.length, 1, `one line for the failure: ${JSON.stringify(lines)}`);
+    assert.match(failed[0], /kg-snapshot of 'bg-s9' failed: .*held-store-down/);
+    assert.deepEqual(unhandled, [], 'a held rejection became an unhandled rejection');
+    assert.throws(() => bg.holdInBackground('no-such-kind', null, Promise.resolve()), TypeError);
+  });
+
+  it('10. an unknown kind in a wait\'s filter throws, in every function that takes a filter: a typo would otherwise match nothing and pass without waiting', async () => {
+    need();
+    const typo = { kind: 'audit-rows' };
+    assert.throws(() => bg.backgroundWorkInFlight(typo), TypeError);
+    assert.throws(() => bg.backgroundWorkInFlight({ kind: ['audit-row', 'audit-rows'] }), TypeError);
+    await assert.rejects(async () => bg.backgroundSettledWithin(typo, 20), TypeError);
+    await assert.rejects(async () => bg.backgroundSettledWithin({ kind: ['no-such'] }, 20), TypeError);
+    await assert.rejects(async () => bg.untilBackgroundSettled(typo, 20), TypeError);
+    assert.deepEqual(bg.backgroundWorkInFlight({ kind: 'audit-row', key: 'bg-s10-none' }), [], 'a known kind is still read');
+  });
+
+  it('11. the test helper refuses a wait with neither space nor kind, and records its wait in the timing log', async () => {
     need();
     const { backgroundSettled } = await import('../_shared/background-settled.mjs');
     await assert.rejects(backgroundSettled({}, { what: 'everything' }), /space or a kind/);

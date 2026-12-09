@@ -165,6 +165,22 @@ describe('pub/sub: a subscriber acts locally, the publisher acts at once and tel
     assert.deepEqual(note.pendingFor, [M1]);
   });
 
+  it('R-D40f: the notice is read in the proposer\'s turn, so a space that leaves the network the moment the proposal returns still gets it (Q-1096)', async () => {
+    const loader = await boot(dir, { spaces: ['notes'], networks: [publisherNet({ origin: 'created' })] });
+    await mongo.col('_change_notes').deleteMany({});
+    const { proposeRound } = await import('../../server/dist/networks/propose-round.js');
+    const cfg = loader.getConfig();
+    const net = cfg.networks[0];
+    proposeRound(net, cfg, {
+      type: 'space_deletion', subjectInstanceId: cfg.instanceId, subjectLabel: cfg.instanceLabel, subjectUrl: '', spaceId: 'notes', networkSpaceId: 'notes',
+    });
+    // The space leaves the network in the same turn the proposal returns: a note read a microtask later is refused for a space the network no longer carries.
+    net.spaces = net.spaces.filter(s => s !== 'notes');
+    await settleAfterAct(loader);
+    const queued = await untilOrBound(mongo, async () => (await mongo.col('_change_notes').countDocuments({ networkId: 'net-1', direction: 'out' })) > 0, 1500);
+    assert.equal(queued, true, 'no notice was queued: the note was read after the space had left the network');
+  });
+
   it('R-X10b (control): a member that declined a space and is removed and re-added comes back with no memory of the decline', async () => {
     const loader = await boot(dir, { spaces: ['notes'], networks: [publisherNet({ origin: 'created' }, { declinedSpaces: ['notes'] })] });
     assert.equal((await doors.removeMember('net-1', M1)).code, 204);

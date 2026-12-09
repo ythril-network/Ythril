@@ -33,7 +33,7 @@ describe('drainedQueue', () => {
       await tick();
       seen.push(item);
       running--;
-    }, { batchSize: 1, onError: () => assert.fail('no failure was expected') });
+    }, { kind: 'webhook-emit', batchSize: 1, onError: () => assert.fail('no failure was expected') });
     for (const n of [1, 2, 3]) q.push(n);
     await q.settled();
     assert.deepEqual(seen, [1, 2, 3]);
@@ -43,7 +43,7 @@ describe('drainedQueue', () => {
 
   it('takes everything queued per call by default, after the tick the caller yields', async () => {
     const batches = [];
-    const q = drainedQueue(async (batch) => { batches.push(batch); }, { beforeFirstBatch: tick, onError: () => assert.fail('no failure') });
+    const q = drainedQueue(async (batch) => { batches.push(batch); }, { kind: 'webhook-emit', beforeFirstBatch: tick, onError: () => assert.fail('no failure') });
     q.push('a'); q.push('b');
     await tick();
     q.push('c');
@@ -58,7 +58,7 @@ describe('drainedQueue', () => {
     q = drainedQueue(async ([item]) => {
       seen.push(item);
       if (item === 1) { await tick(); q.push(2); }
-    }, { batchSize: 1, onError: () => assert.fail('no failure') });
+    }, { kind: 'webhook-emit', batchSize: 1, onError: () => assert.fail('no failure') });
     q.push(1);
     await q.settled();
     assert.deepEqual(seen, [1, 2], 'an item pushed during the last batch was left waiting');
@@ -70,7 +70,7 @@ describe('drainedQueue', () => {
   it('a throw is reported and the items behind it are still handled; settled() does not reject', async () => {
     const seen = []; const failures = [];
     const q = drainedQueue(async ([item]) => { if (item === 2) throw new Error('boom'); seen.push(item); },
-      { batchSize: 1, onError: err => failures.push(err.message) });
+      { kind: 'webhook-emit', batchSize: 1, onError: err => failures.push(err.message) });
     for (const n of [1, 2, 3]) q.push(n);
     await q.settled();
     assert.deepEqual(seen, [1, 3]);
@@ -79,12 +79,28 @@ describe('drainedQueue', () => {
 
   it('settled() on an idle queue resolves at once', async () => {
     let handled = 0;
-    const q = drainedQueue(async () => { handled++; }, { onError: () => assert.fail('no failure was expected') });
+    const q = drainedQueue(async () => { handled++; }, { kind: 'webhook-emit', onError: () => assert.fail('no failure was expected') });
     // At once: before the next turn of the event loop, so it does not wait for a drain nobody started.
     const first = await Promise.race([q.settled().then(() => 'settled'), tick().then(() => 'waited')]);
     assert.equal(first, 'settled', 'settled() on a queue nobody pushed to held for a drain');
     assert.equal(handled, 0, 'settling an idle queue ran the handler');
     assert.equal(q.size, 0);
+  });
+});
+
+describe('the drain is background work of the queue\'s kind (Q-1096)', () => {
+  it('a push registers the drain at once under the queue\'s kind, and it leaves when the queue is empty; one drain is one entry', async () => {
+    const { backgroundWorkInFlight, untilBackgroundSettled } = await import('../../server/dist/util/background-work.js');
+    const q = drainedQueue(async () => { await tick(); }, { kind: 'webhook-retry-write', batchSize: 1, onError: () => assert.fail('no failure') });
+    q.push(1); q.push(2); q.push(3);
+    assert.deepEqual(backgroundWorkInFlight({ kind: 'webhook-retry-write' }).map(j => j.key), [null], 'the drain a push started is not held by the module');
+    await untilBackgroundSettled({ kind: 'webhook-retry-write' }, 2_000);
+    assert.equal(q.size, 0, 'the wait ended before the queue was empty');
+    assert.deepEqual(backgroundWorkInFlight({ kind: 'webhook-retry-write' }), []);
+  });
+
+  it('a queue without a kind is refused', () => {
+    assert.throws(() => drainedQueue(async () => {}, { onError: () => {} }), TypeError);
   });
 });
 

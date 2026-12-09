@@ -12,6 +12,9 @@
  *    and closes it only once the job has ended.
  * 2. **The wait is bounded.** A job that does not end within the shutdown's background budget (3 s) is named in one warning, kind, key and
  *    age, and left: the database closing ends it, and the shutdown goes on to exit.
+ *    The bound is what is left of the shutdown's own drain budget, never more than 3 s: ready grace and drain are sized to Docker's 10 s
+ *    stop grace, so a wait added after a slow HTTP drain would push `flushConfig` and `closeMongo` past the kill.
+ *    The warning says what a restart does with each job: an ingest run lives in memory only and is not resumed.
  * 3. **In the order of the sequence.** The wait comes after the HTTP drain and the triple index wait, before the final webhook flush; the
  *    sync-cycle wait reads the same module by its kind.
  *
@@ -118,7 +121,58 @@ describe('shutdown drains the background work', { skip }, () => {
     assert.match(named[0], /ended by the database closing/);
   });
 
-  it('3. the wait sits after the HTTP drain and the triple index wait, before the final webhook flush; sync cycles are read by their kind', () => {
+  it('4. the wait is what is left of the shutdown budget: a slow HTTP drain leaves it less than 3 s, and the shutdown ends inside the drain budget', async () => {
+    need();
+    const saved = process.env['SHUTDOWN_DRAIN_MS'];
+    process.env['SHUTDOWN_DRAIN_MS'] = '2000';
+    const job = held();
+    bg.startInBackground('kg-snapshot', SPACE, () => job.promise);
+    const exits = [];
+    const server = { close(cb) { setTimeout(() => cb?.(), 1_200); }, closeAllConnections() { /* nothing is connected */ } };
+    const started = Date.now();
+    try {
+      const { lines, result } = await logLinesDuring(async () => {
+        const down = runShutdown({ signal: 'SIGTERM', server, exit: (code) => { exits.push(code); } });
+        return settleWithin(down, 15_000);
+      });
+      const ms = Date.now() - started;
+      assert.ok(result.settled && exits.length === 1, 'the shutdown never ended');
+      // The HTTP drain took 1.2 s of the 2 s budget, so the background wait had 0.8 s, not 3 s: the end is near 2 s, never near 4.2 s.
+      assert.ok(ms < 3_000, `the shutdown took ${ms}ms: the background wait ran on after the HTTP drain, outside the 2000ms budget`);
+      const named = lines.filter(l => /background job\(s\) still running/.test(l));
+      assert.equal(named.length, 1, JSON.stringify(lines.filter(l => /Shutdown/.test(l))));
+      const bound = Number(/still running after (\d+)ms/.exec(named[0])?.[1]);
+      assert.ok(bound > 0 && bound < BACKGROUND_WAIT_MS, `the warning names a bound of ${bound}ms, not what was left of the budget`);
+    } finally {
+      job.release();
+      if (saved === undefined) delete process.env['SHUTDOWN_DRAIN_MS']; else process.env['SHUTDOWN_DRAIN_MS'] = saved;
+    }
+  });
+
+  it('5. the warning says what a restart does with each job it names: an ingest run is not resumed, the rest are', async () => {
+    need();
+    const job = held();
+    bg.startInBackground('ingest', SPACE, () => job.promise);
+    const { lines } = await logLinesDuring(async () => {
+      const { down } = beginTheShutdown();
+      await settleWithin(down, BACKGROUND_WAIT_MS + 15_000);
+    });
+    job.release();
+    const ingest = lines.find(l => /background job\(s\) still running/.test(l));
+    assert.match(ingest, /ingest of '/);
+    assert.match(ingest, /not resumed/i, 'an ingest run lives in memory only: the warning must not say it is resumed or redone');
+    assert.doesNotMatch(ingest, /each is resumed or redone/);
+    const other = held();
+    bg.startInBackground('kg-snapshot', SPACE, () => other.promise);
+    const { lines: more } = await logLinesDuring(async () => {
+      const { down } = beginTheShutdown();
+      await settleWithin(down, BACKGROUND_WAIT_MS + 15_000);
+    });
+    other.release();
+    assert.match(more.find(l => /background job\(s\) still running/.test(l)), /resumed or redone after the next start/);
+  });
+
+  it('6. the wait sits after the HTTP drain and the triple index wait, before the final webhook flush; sync cycles are read by their kind', () => {
     const { src, body } = readShutdownSequence('.');
     const at = (text, from = 0) => { const i = body.indexOf(text, from); assert.ok(i > -1, `the shutdown sequence has no \`${text}\``); return i; };
     const drained = at('server.close(');
