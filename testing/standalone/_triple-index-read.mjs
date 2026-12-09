@@ -18,7 +18,7 @@ export async function landAll(d, space, docs) {
   for (const [collection, rows] of byCollection) {
     for (let at = 0; at < rows.length; at += 500) {
       const part = rows.slice(at, at + 500);
-      await stream.withLandingStamp(space, part.map(() => stream.localRow(1)), async (patches) => {
+      await stream.withLandingStamp(space, part.map(doc => stream.localRow(1, doc._id)), async (patches) => {
         await d.col(d.spaceCollection(space, collection)).insertMany(part.map((doc, i) => ({ ...doc, ...patches[i] })));
       }, 'test.landing');
     }

@@ -332,7 +332,7 @@ export async function pauseFollower(space, { fail = false } = {}) {
 export async function landHeld(d, space, docs, during = async () => undefined) {
   const stream = await import('../../server/dist/sync/record-position-stream.js');
   const [collection] = docs[0];
-  return stream.withLandingStamp(space, docs.map(() => stream.localRow(1)), async (patches) => {
+  return stream.withLandingStamp(space, docs.map(([, doc]) => stream.localRow(1, doc._id)), async (patches) => {
     await during('before');
     await d.col(d.spaceCollection(space, collection)).insertMany(docs.map(([, doc], i) => ({ ...doc, ...patches[i] })));
     await during('after');

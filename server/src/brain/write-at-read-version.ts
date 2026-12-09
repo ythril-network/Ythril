@@ -57,7 +57,7 @@ export async function writeAtReadVersion<T>(
   for (let attempt = 1; ; attempt++) {
     const [stamp] = await versionsFor(spaceId, [id], { parts: [part], ...(above !== undefined ? { known: new Map([[id, above]]) } : {}) });
     const at = stamp!;
-    const done = await withLandingStamp(spaceId, [localRow(at.version)], ([patch]) => write({ ...at, patch: patch! }), holder);
+    const done = await withLandingStamp(spaceId, [localRow(at.version, id)], ([patch]) => write({ ...at, patch: patch! }), holder);
     if (done !== null) return done;
     if (ifMatchSeq !== undefined || !at.exists) return null;
     // The last miss is counted here, as the caller's own count of a missed write did when it was handed `null`: the throw skips that count.

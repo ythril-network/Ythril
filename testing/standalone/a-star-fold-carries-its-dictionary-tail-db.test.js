@@ -176,7 +176,8 @@ describe('a star fold carries its dictionary tail and compacts it past an eighth
         const carried = folded.tailTerms;
         assert.equal(typeof carried, 'number', `fold ${i}: the folded snapshot says how many tail terms it carries (tailTerms: ${String(carried)})`);
         if (carried <= tail) { compacted++; assert.equal(carried, 0, `fold ${i}: a compacted fold carries no tail (${carried})`); }
-        else assert.ok(carried * COMPACT_SHARE <= folded.dictionary.size, `fold ${i}: a carried tail stays within an eighth of the base (${carried} of ${folded.dictionary.size})`);
+        // The tail is measured against the base alone: the dictionary holds the base and the tail (`size - carried` is the base's terms).
+        else assert.ok(carried * COMPACT_SHARE <= folded.dictionary.size - carried, `fold ${i}: a carried tail stays within an eighth of the base (${carried} of a base of ${folded.dictionary.size - carried})`);
         tail = carried;
       }
       assert.equal(compacted, compaction ? 1 : 0, `${compacted} of ${FOLDS} folds compacted the tail`);

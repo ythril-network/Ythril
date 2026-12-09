@@ -53,8 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Help:** Settings → Preferences → Help explanations decides whether the explanations behind the question-mark buttons start open. An embedding page can open them with `?help=shown` or the `ythril:help` message for readers on Default; the reader's own choice wins.
 - **Operations:** `ythril_embed_jobs{lane,status}` and `ythril_embed_job_claim_age_seconds{lane}` show whether writes wait behind a reindex.
 - **Operations:** every answer carries `Server-Timing` per phase, one refused before routing (a body that is not JSON, one over the size limit) too; MCP tool results carry it in `_meta` under `ythril/server-timing`.
-- **Operations:** new metrics `ythril_cache_lookups_total{cache,result}` and `ythril_cache_entries{cache}` count the lookups and entries of the recall, SPARQL planning-count and RDF schema caches.
-- **Operations:** `ythril_write_group_aborts_total{reason}` counts SPARQL Update write groups that landed nothing; a delete still referenced is refused whole (`referenced`).
+- **Operations:** metrics `ythril_cache_lookups_total{cache,result}` and `ythril_cache_entries{cache}` count lookups and entries of the recall, planning and schema caches; `ythril_write_group_aborts_total{reason}` counts Update write groups that landed nothing (`referenced`: delete still named).
 - **Operations:** config key `sparql.starPath` is reserved (default `off`).
 - **Performance:** a recall repeated by the same token within ten minutes no longer calls the embedding model again; the saved query vector is private to that token, and no token can tell from its timing what another searched.
 - **Schema:** every schema violation row carries a stable `code` and its `params` beside its `reason` on every door, and the web app words it in your language; a bulk warning row gains `warning`; an older unconverted item has none.

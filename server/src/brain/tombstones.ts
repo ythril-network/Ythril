@@ -124,7 +124,7 @@ export async function writeTombstones(
   await admitSpaceWrite(spaceId, familiesOf(tombs), async () => {
     const coll = col<TombstoneDoc>(spaceCollection(spaceId, 'tombstones'));
     const deletedAt = new Date().toISOString();
-    await withLandingStamp(spaceId, versions.map(v => localRow(v.version)), async (patches) => {
+    await withLandingStamp(spaceId, versions.map(v => localRow(v.version, v.id)), async (patches) => {
       let next = 0;
       for (const chunk of inChunks(tombs, ROWS_PER_BULK_COMMAND)) {
         await coll.bulkWrite(asBulk<TombstoneDoc>(chunk.map(t => ({
