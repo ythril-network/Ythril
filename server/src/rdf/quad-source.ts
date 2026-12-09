@@ -59,7 +59,7 @@ import { recordIri, graphIri } from './term-iri.js';
 import { languageKeyOf, RDF_LANG_STRING, xsd } from './literals.js';
 import { rdfKindCollection, rdfMembersReusing, rdfRowFilter, type RdfMember, type RdfMemberLeftOut } from './rdf-members.js';
 import { timePhase } from '../http/phase-timer.js';
-import { isBound, quadCandidates, type CandidateFind, type PatternSlot, type PatternTerm, type QuadPattern } from './quad-candidates.js';
+import { isBound, mergedFinds, quadCandidates, type CandidateFind, type PatternSlot, type PatternTerm, type QuadPattern } from './quad-candidates.js';
 import { toRdfJs } from './rdf-js-terms.js';
 import {
   SPARQL_RETRY_AFTER_SECONDS, SPARQL_STORE_UNAVAILABLE, SPARQL_TOO_LARGE, SPARQL_TOO_MUCH_READ, SPARQL_UNAVAILABLE, SparqlRefusal, sparqlRefusalOf,
@@ -143,6 +143,11 @@ export interface QuadSource {
    * meanwhile, design-r2 R5): what such a member answered may mix two builds, so the query is asked again with them in `recordsFor`.
    */
   indexesSwapped(): Promise<string[]>;
+  /**
+   * The members this source resolved and reads, each with its resolved meta (Q-1099, amendment A22): a wrapper reads these and never resolves
+   * the scope again, so a space the caller cannot read, which resolution left out, is never touched.
+   */
+  members(): readonly RdfMember[];
 }
 
 /** A pattern of a join's right side with one binding of its left side put in: subject, predicate, object, graph. */
@@ -162,6 +167,14 @@ const batchers = new WeakMap<object, BatchMatcher>();
 /** The batch reader of `source` when it is a quad source of this module, else undefined (the join then binds one binding at a time). */
 export function batchMatcherOf(source: unknown): BatchMatcher | undefined {
   return typeof source === 'object' && source !== null ? batchers.get(source) : undefined;
+}
+/**
+ * `source` registered with its batch reader, so the batched bind join finds it ({@link batchMatcherOf}). For a source that wraps a quad
+ * source (`entailing-quad-source.ts`): a wrapper not registered here would leave every join binding one binding at a time.
+ */
+export function withBatchMatcher<S extends object>(source: S, matcher: BatchMatcher): S {
+  batchers.set(source, matcher);
+  return source;
 }
 
 /** The query one find sends: where, which rows, which fields, in what order and how many. */
@@ -230,10 +243,21 @@ export function readFailureOf(err: unknown): unknown {
 const datatypeOf = (t: { language?: string; datatype?: { value: string } }): string => (t.language ? RDF_LANG_STRING : t.datatype?.value ?? xsd('string'));
 
 /** The parts of an RDF/JS value a pattern is compared with. */
-interface ValueTerm { termType: string; value: string; language?: string; direction?: string | null; datatype?: { value: string }; subject?: ValueTerm; predicate?: ValueTerm; object?: ValueTerm }
+export interface ValueTerm { termType: string; value: string; language?: string; direction?: string | null; datatype?: { value: string }; subject?: ValueTerm; predicate?: ValueTerm; object?: ValueTerm }
+
+/** A statement's key, equal for two statements exactly when their subject, predicate and object are the same terms (literals by value, language and datatype). */
+export function quadKeyOf(q: { subject: ValueTerm; predicate: ValueTerm; object: ValueTerm }): string {
+  return `${termKeyOf(q.subject)} ${termKeyOf(q.predicate)} ${termKeyOf(q.object)}`;
+}
+/** A term's key: equal for two terms exactly when they are the same term. */
+export function termKeyOf(t: ValueTerm): string {
+  if (t.termType === 'Quad') return `<<${termKeyOf(t.subject!)} ${termKeyOf(t.predicate!)} ${termKeyOf(t.object!)}>>`;
+  if (t.termType === 'Literal') return JSON.stringify(['Literal', t.value, languageKeyOf(t.language, t.direction), datatypeOf(t)]);
+  return JSON.stringify([t.termType, t.value]);
+}
 
 /** Does the value `v` fit the pattern slot `p` (unbound fits anything; a triple term is compared by its parts, variables inside it free)? */
-function fits(p: PatternSlot, v: ValueTerm | undefined): boolean {
+export function fits(p: PatternSlot, v: ValueTerm | undefined): boolean {
   if (!isBound(p)) return true;
   if (v === undefined || p.termType !== v.termType) return false;
   if (p.termType === 'Literal') {
@@ -539,16 +563,37 @@ export function createQuadSource(scope: QuadScope, opts: QuadSourceOptions): Qua
     return n;
   }
 
-  /** The records path of one batch: each pattern read as its own match, at most {@link RECORD_MATCHES_AT_ONCE} at once (the engine's own). */
-  async function recordsBatch(patterns: ReadonlyArray<readonly [BoundPattern, number]>, graph: N3.NamedNode, out: N3.Quad[][]): Promise<void> {
-    let next = 0;
-    const worker = async (): Promise<void> => {
-      while (next < patterns.length) {
-        const [[s, p, o], i] = patterns[next++]!;
-        for await (const quad of quadsOf([s, p, o, graph], new HeldCursors())) out[i]!.push(quad);
+  /**
+   * The records path of one batch (Q-1099, amendments A5, A22): the finds of every pattern merged into one find per kind (`mergedFinds`), each
+   * row mapped once and its statements handed to every pattern they fit. A hundred bindings of a join, or the types `?x a C` matches, are a
+   * handful of finds, never one per pattern. Each pattern's statements are kept once (as the index holds each statement once).
+   */
+  async function recordsBatch(member: RdfMember, patterns: ReadonlyArray<readonly [BoundPattern, number]>, graph: N3.NamedNode, out: N3.Quad[][]): Promise<void> {
+    const plans = patterns.map(([[s, p, o], i]) => {
+      const finds = findsOf([s, p, o, graph], member);
+      return { s, p, o, i, finds, kinds: new Set(finds.map(f => f.kind)), seen: new Set<string>() };
+    });
+    const cursors = new HeldCursors();
+    const eras = rdfEraReader(member.space, member.meta);
+    for (const find of mergedFinds(plans.flatMap(pl => pl.finds))) {
+      const readers = plans.filter(pl => pl.kinds.has(find.kind));
+      for await (const doc of rowsOf(member, find, cursors)) {
+        noteRead(member.space, find.kind, doc);
+        const era = (await eras.eraOf(find.kind, [doc]))(doc);
+        const form = recordTriples(member.meta, find.kind, doc, { edgeDetails: 'rdf12', era });
+        if (form.leftOut !== undefined) continue;
+        for (const q of form.quads) {
+          const quad = toRdfJs(q, graph.value);
+          for (const pl of readers) {
+            if (!(fits(pl.s, quad.subject) && fits(pl.p, quad.predicate) && fits(pl.o, quad.object))) continue;
+            const key = quadKeyOf(quad);
+            if (pl.seen.has(key)) continue;
+            pl.seen.add(key);
+            out[pl.i]!.push(quad);
+          }
+        }
       }
-    };
-    await Promise.all(Array.from({ length: Math.min(RECORD_MATCHES_AT_ONCE, patterns.length) }, worker));
+    }
   }
 
   /** The statements of each pattern of a join's batch, per pattern ({@link BatchMatcher}): a member read from its index answers them with one find. */
@@ -560,7 +605,7 @@ export function createQuadSource(scope: QuadScope, opts: QuadSourceOptions): Qua
         const graph = graphs.get(member.space)!;
         const here = patterns.map((p, i) => [p, i] as const).filter(([p]) => fits(p[3], graph));
         if (here.length === 0) continue;
-        if (await pathOf(member) !== 'index') { await recordsBatch(here, graph, out); continue; }
+        if (await pathOf(member) !== 'index') { await recordsBatch(member, here, graph, out); continue; }
         for (let at = 0; at < here.length; at += BATCH_PATTERNS) {
           const part = here.slice(at, at + BATCH_PATTERNS);
           const found = await indexRead.matchMany(member.space, member.files, graph, part.map(([p]) => triple(p)));
@@ -625,12 +670,9 @@ export function createQuadSource(scope: QuadScope, opts: QuadSourceOptions): Qua
       for (const [space, { buildId }] of pinned) if (await indexBuildOf(space) !== buildId) swapped.push(space);
       return swapped;
     },
+    members: () => members,
   };
-  batchers.set(source, { matchBatch });
-  return source;
+  return withBatchMatcher(source, { matchBatch });
 }
-
-/** How many record matches of one batch run at once: the engine's own bind join runs four (asynciterator's default buffer). */
-const RECORD_MATCHES_AT_ONCE = 4;
 
 export type { PatternTerm };
