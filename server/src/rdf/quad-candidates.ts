@@ -31,7 +31,7 @@ import type { SpaceMeta } from '@ythril-network/schema';
 import { RDF_MAPPER_CLASS_KINDS, RDF_MAPPER_PREDICATE_KINDS, RDF_RECORD_KINDS, AUTHORED_RDF_KINDS, type RdfRecordKind } from './record-triples.js';
 import { OWL_SAME_AS } from './source-address-values.js';
 import { recordOfAddress, termOfIri, addressNames, type AddressNames } from './term-reverse.js';
-import { edgeClassIri, graphIri, namesOf, type TermOwner } from './term-iri.js';
+import { edgeClassIri, graphIri, namesOf, resolveTermIri, type TermOwner } from './term-iri.js';
 import { STANDARD_PREFIXES } from './ythril-vocabulary.js';
 
 /** Every kind a member's statements come from, in walk order (owned by the mapper: `RDF_RECORD_KINDS`). */
@@ -57,7 +57,17 @@ export interface PatternTerm {
   predicate?: PatternTerm;
   object?: PatternTerm;
   graph?: PatternTerm;
+  /** Of an {@link ANY_LABEL} slot: the edge labels it holds, each with its address. */
+  of?: ReadonlyArray<PatternTerm & { label: string }>;
 }
+/**
+ * The termType of a predicate slot that holds several edge labels at once (`anyLabelOf`): a statement fits it when its predicate is any one of
+ * the labels' addresses, so a pattern asks for the edges of a set of labels in one read, not one read per label (bundle-277, F1).
+ */
+export const ANY_LABEL = 'AnyLabel';
+/** The predicate slot of the edge labels `labels` (each `[address, label]`). */
+export const anyLabelOf = (labels: Iterable<readonly [string, string]>): PatternTerm =>
+  ({ termType: ANY_LABEL, value: '', of: [...labels].map(([iri, label]) => ({ termType: 'NamedNode', value: iri, label })) });
 export type PatternSlot = PatternTerm | undefined | null;
 /** Subject, predicate, object, graph. */
 export type QuadPattern = readonly [PatternSlot, PatternSlot, PatternSlot, PatternSlot];
@@ -94,6 +104,10 @@ export function quadCandidates(pattern: QuadPattern, member: CandidateMember, na
   const n = namesOfMember(member.meta);
   const [s, p, o, g] = pattern;
   if (isBound(g) && !(g.termType === 'NamedNode' && g.value === n.graph)) return [];
+  if (isBound(p) && p.termType === ANY_LABEL) {
+    const labelled = anyLabelFinds(p, s, o, n);
+    return labelled === null ? quadCandidates([s, undefined, o, g], member, narrow) : normalised(labelled);
+  }
   if (isBound(s)) return normalised(subjectFinds(s, p, o, n));
   if (isBound(p)) return normalised(predicateFinds(p, o, n));
   if (isBound(o)) return normalised(objectFinds(o, n));
@@ -179,6 +193,20 @@ function statementFinds(label: string, s: PatternSlot, o: PatternSlot, n: Names)
   const to = endId(o, n);
   if (from === null || to === null) return [];
   return [find('edge', { label, ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}) })];
+}
+
+/**
+ * The finds of the edges of an {@link ANY_LABEL} predicate's labels, one find with the ends a bound subject or object gives (the labels `$in`): no
+ * link and no other row of a bound record states one of them. Null when an alternative's address is not the address of the label it names, so the
+ * pattern is read as one with its predicate free.
+ */
+function anyLabelFinds(p: PatternTerm, s: PatternSlot, o: PatternSlot, n: Names): CandidateFind[] | null {
+  const labels = (p.of ?? []).map(a => a.label);
+  if ((p.of ?? []).some(a => resolveTermIri(n.meta, 'edge', a.label) !== a.value)) return null;
+  const from = endId(s, n);
+  const to = endId(o, n);
+  if (from === null || to === null || labels.length === 0) return [];
+  return [find('edge', { label: labels.length === 1 ? labels[0]! : { $in: labels }, ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}) })];
 }
 
 /** The finds of the statements of a property owner: its type's rows (an edge property its label's edges; an untyped one walks its kind). */
