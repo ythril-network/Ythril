@@ -32,7 +32,8 @@
  *
  * It grew from the tracker of the push door's linkage check and the dropped file tombstones (bundle-30 I13 to I15), which every kind now shares.
  * In memory only: what it tracks dies with the process. A job the close cuts is lost if its kind is one of {@link NOT_RESUMED_KINDS} (its work lives in
- * memory only); the work of every other kind is resumed from disk or started again by its next start, tick, write or sync.
+ * memory only); a job of {@link FINAL_FLUSH_KINDS} is finished by the final webhook flush, which logs any it loses; the work of every other kind is
+ * resumed from disk or started again by its next start, tick, write or sync.
  */
 import { log, peerText } from './log.js';
 import { settledWithin } from './time-bound.js';
@@ -53,17 +54,32 @@ export type BackgroundKind = typeof BACKGROUND_KINDS[number];
  *
  * - `ingest`: a run lives in memory (`extractor/ingest-runs.ts`).
  * - `audit-row`: the row is inserted by this job and nothing re-inserts it.
- * - `webhook-emit`: an event waits in the emit queue (`webhooks/dispatcher.ts`) until it is resolved; the first deliveries already queued per sink are
- *   persisted for retry by the shutdown's own drain, the events still in the emit queue are not.
  * - `webhook-delivery-record`: the row of a delivery's outcome.
  * - `webhook-test-delivery`: the ping an admin asked for; they ask again.
  * - `member-notice`: the notice sent to members (a pull request, a removal); a member pulls at its next sync, and the notice is not sent again.
  * - `network-note`: a generated note queued for a network's note space.
+ * - `dupe-rules`: the insert-time duplicate check of a landed record (`brain/dupe-scanner.ts`); nothing starts it again, and the pairs it would have
+ *   found wait for the scheduled scan, when one is enabled.
  *
- * Every other kind is resumed from disk or started again by its own next start, tick, write or sync.
+ * The work the final webhook flush finishes is no kind of this list: see {@link FINAL_FLUSH_KINDS}. Every other kind is resumed from disk or started
+ * again by its own next start, tick, write or sync (the schema snapshot by the housekeeping cycle that writes the rows a failed write lost; the
+ * success check of a webhook by the next success; the write observer's journal row by the follower that clears an old one; the stale chunk
+ * cleanup by its hourly job).
  */
 export const NOT_RESUMED_KINDS: readonly BackgroundKind[] = Object.freeze([
-  'ingest', 'audit-row', 'webhook-emit', 'webhook-delivery-record', 'webhook-test-delivery', 'member-notice', 'network-note',
+  'ingest', 'audit-row', 'webhook-delivery-record', 'webhook-test-delivery', 'member-notice', 'network-note', 'dupe-rules',
+] as const);
+
+/**
+ * The kinds the shutdown's final webhook flush (`drainFirstDeliveries`, `webhooks/dispatcher.ts`) finishes, after the wait for background work and
+ * before the database closes. At the warning of that wait such a job is neither lost nor resumed: it is handed to the flush, which logs any delivery
+ * it cannot write ("those deliveries are lost") within its own bound.
+ *
+ * - `webhook-emit`: an event waits in the emit queue until it is resolved; the flush resolves the ones still queued into retry rows.
+ * - `webhook-retry-write`: a batch of retry rows waits to be written; the flush waits for the write and for the single-row requeues.
+ */
+export const FINAL_FLUSH_KINDS: readonly BackgroundKind[] = Object.freeze([
+  'webhook-emit', 'webhook-retry-write',
 ] as const);
 
 /** Who the work is about: the LOCAL space id, or null for work that belongs to the instance. */

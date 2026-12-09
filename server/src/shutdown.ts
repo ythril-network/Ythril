@@ -23,7 +23,9 @@ import { beginShutdown, isShuttingDown } from './lifecycle.js';
 import { closeMongo } from './db/mongo.js';
 import { stopSyncScheduler } from './sync/scheduler.js';
 import { isNetworkSyncing } from './sync/engine.js';
-import { backgroundSettledWithin, backgroundWorkInFlight, describeBackgroundJobs, NOT_RESUMED_KINDS } from './util/background-work.js';
+import {
+  backgroundSettledWithin, backgroundWorkInFlight, describeBackgroundJobs, FINAL_FLUSH_KINDS, NOT_RESUMED_KINDS, type BackgroundKind,
+} from './util/background-work.js';
 import { stopBackupScheduler } from './db/backup-scheduler.js';
 import { stopDupeScanner } from './brain/dupe-scanner.js';
 import { stopChunkCleanup } from './files/chunk-cleanup-job.js';
@@ -54,8 +56,8 @@ const REBUILD_WAIT_MS = 5_000;
 /**
  * The most a shutdown waits for the background work still running (`util/background-work.ts`): an audit row, a snapshot, a sweep is a write
  * or a few, far under it. Cut down to what the drain's budget has left, never added to it. A job cut by the close is resumed from disk or redone
- * after the next start, except the kinds of `NOT_RESUMED_KINDS` (their work lives in memory only: an ingest run, an audit row, a webhook event, a
- * member notice, a network note), which the warning names.
+ * after the next start, except the kinds of `NOT_RESUMED_KINDS` (their work lives in memory only), which the warning names as not resumed, and the kinds
+ * of `FINAL_FLUSH_KINDS`, which the final webhook flush below finishes and the warning names as handed to it (`util/background-work.ts`).
  */
 const BACKGROUND_WAIT_MS = 3_000;
 
@@ -232,13 +234,19 @@ export async function runShutdown(opts: ShutdownOptions): Promise<void> {
   const backgroundMs = Math.min(BACKGROUND_WAIT_MS, Math.max(0, DRAIN_MS - (Date.now() - settleStarted)));
   const background = await backgroundSettledWithin({}, backgroundMs);
   if (!background.finished) {
-    const notResumed = background.pending.filter(j => NOT_RESUMED_KINDS.includes(j.kind));
-    const lost = [...new Set(notResumed.map(j => j.kind))];
-    const rest = background.pending.length > notResumed.length;
+    // What the close does to each job, by its kind's group (`util/background-work.ts`): lost, handed to the final webhook flush below (which
+    // finishes it or logs its loss: neither resumed nor lost yet), or resumed or redone after the next start.
+    const kindsIn = (group: readonly BackgroundKind[]): BackgroundKind[] => [...new Set(background.pending.filter(j => group.includes(j.kind)).map(j => j.kind))];
+    const lost = kindsIn(NOT_RESUMED_KINDS);
+    const flushed = kindsIn(FINAL_FLUSH_KINDS);
+    const rest = background.pending.some(j => !NOT_RESUMED_KINDS.includes(j.kind) && !FINAL_FLUSH_KINDS.includes(j.kind));
+    const fates = [
+      ...(lost.length > 0 ? [`${lost.join(', ')} not resumed after the next start (kept in memory only)`] : []),
+      ...(flushed.length > 0 ? [`${flushed.join(', ')} handed to the final webhook flush, which logs any it loses`] : []),
+      ...(rest ? [lost.length + flushed.length === 0 ? 'each is resumed or redone after the next start' : 'the rest are resumed or redone'] : []),
+    ];
     log.warn(`Shutdown: ${background.pending.length} background job(s) still running after ${backgroundMs}ms: ${describeBackgroundJobs(background.pending)}`
-      + ' — ended by the database closing; '
-      + (lost.length === 0 ? 'each is resumed or redone after the next start'
-        : `${lost.join(', ')} not resumed after the next start (kept in memory only)${rest ? '; the rest are resumed or redone' : ''}`));
+      + ` — ended by the database closing; ${fates.join('; ')}`);
   }
   // The final flush: what requests that finished during the drain above emitted is in the dispatcher's rows now, and `closeMongo` is
   // below. Before the inference stop, which is slower and has nothing to do with the retry queue.
