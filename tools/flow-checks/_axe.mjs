@@ -36,6 +36,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sceneRoute } from './_axe-scenes.mjs';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -51,6 +52,10 @@ export const LIVENESS_MS = 5_000;
 const PAGE_LOAD_MS = 20_000;
 const SETTLE_MS = 8_000;
 const ANALYZE_MS = 60_000;
+/** How long a scene's steps may take, all together, before the scan says it cannot answer for it. */
+const SCENE_MS = 60_000;
+/** A pause after a page settled, for the last frame of its first render. */
+const AFTER_SETTLE_MS = 300;
 
 /* ───────────────────────────── comments ───────────────────────────── */
 
@@ -268,14 +273,16 @@ const withTimeout = (promise, ms, what) => new Promise((resolveP, rejectP) => {
 /* ───────────────────────────── scanning ───────────────────────────── */
 
 /**
- * Visit every route in each scheme and run `analyze(page)` on the ones that were reached.
+ * Visit every route in each scheme and run `analyze(page)` on the ones that were reached; then, in the same scheme, bring up each scene
+ * (`_axe-scenes.mjs`) and run `analyze` on the page it leaves, reported as `<route>#<name>`. A scene whose steps fail is "cannot answer".
  *
  * @param {object} ctx from {@link axeProbe}
- * @param {{ schemes: string[], analyze: (page: object) => Promise<object> }} how
+ * @param {{ schemes: string[], analyze: (page: object) => Promise<object>, scenes?: readonly { route: string, name: string, prepare: Function }[] }} how
+ *   `scenes` only for the deep scan; the verdict counts them when `ctx.scenes` holds the same list
  * @returns {Promise<{ scans: {route: string, scheme: string, result: object}[], unreached: {route: string, scheme: string, landed: string}[], colours: Record<string, string> }>}
  *   `unreached` are routes whose URL ended elsewhere (the login page, without a token); `colours` is the body's computed colour and background per scheme
  */
-export async function scanPages(ctx, { schemes, analyze }) {
+export async function scanPages(ctx, { schemes, analyze, scenes = [] }) {
   let browser;
   try {
     browser = await ctx.modules.chromium.launch();
@@ -302,7 +309,7 @@ export async function scanPages(ctx, { schemes, analyze }) {
           try {
             await page.goto(`${ctx.origin}/${route}`, { waitUntil: 'load', timeout: PAGE_LOAD_MS });
             await page.waitForLoadState('networkidle', { timeout: SETTLE_MS }).catch(() => {});
-            await page.waitForTimeout(300);
+            await page.waitForTimeout(AFTER_SETTLE_MS);
             const landed = new URL(page.url()).pathname.replace(/\/+$/, '');
             if (landed !== `/${route}`) {
               unreached.push({ route, scheme, landed: landed || '/' });
@@ -315,6 +322,22 @@ export async function scanPages(ctx, { schemes, analyze }) {
               });
             }
             scans.push({ route, scheme, result: await withTimeout(analyze(page), ANALYZE_MS, `axe on /${route}`) });
+          } finally {
+            await page.close();
+          }
+        }
+        for (const scene of scenes) {
+          const page = await context.newPage();
+          const name = sceneRoute(scene);
+          try {
+            try {
+              await withTimeout(scene.prepare(page, { origin: ctx.origin, timeoutMs: PAGE_LOAD_MS }), SCENE_MS, `the scene ${name}`);
+            } catch (e) {
+              if (e instanceof CannotAnswer) throw e;
+              throw new CannotAnswer(`the scene ${name} could not be brought up: ${String(e?.message ?? e).split('\n')[0]}`);
+            }
+            await page.waitForTimeout(AFTER_SETTLE_MS);
+            scans.push({ route: name, scheme, result: await withTimeout(analyze(page), ANALYZE_MS, `axe on ${name}`) });
           } finally {
             await page.close();
           }
@@ -377,7 +400,9 @@ export function judgeScan(ctx, scanned, { what }) {
   }
   const problem = sameColoursProblem(colours, ctx.schemes);
   if (problem) lines.push(`violation: ${problem}`);
-  const total = ctx.routes.length * ctx.schemes.length;
+  // a scene the deep scan asked for counts as a route does: one not scanned is a scan missing, never a pass
+  const sceneCount = ctx.scenes?.length ?? 0;
+  const total = (ctx.routes.length + sceneCount) * ctx.schemes.length;
   const missed = unreachedClause(unreached, total, Boolean(ctx.token));
   const themesSaid = ctx.themes.schemed ? 'light and dark' : 'one theme';
   if (lines.length > 0) {
@@ -390,10 +415,11 @@ export function judgeScan(ctx, scanned, { what }) {
     return { verdict: 'violated', text: `${lines.length} violation(s) in ${what} (${summary}) over ${scans.length} of ${total} route scan(s), ${themesSaid}${missed ? `; ${missed}` : ''}`, lines };
   }
   if (scans.length !== total || missed) {
-    throw new CannotAnswer(`${what} scanned ${scans.length} of ${total} route scan(s) (${ctx.routes.length} routes derived from the router, ${ctx.themes.schemed ? 2 : 1} scheme(s))${missed ? `: ${missed}` : ''}`);
+    throw new CannotAnswer(`${what} scanned ${scans.length} of ${total} route scan(s) (${ctx.routes.length} routes derived from the router, ${sceneCount} scene(s), ${ctx.themes.schemed ? 2 : 1} scheme(s))${missed ? `: ${missed}` : ''}`);
   }
   const incomplete = scans.reduce((n, s) => n + (s.result.incomplete ?? 0), 0);
-  return { verdict: 'holds', text: `${what} found nothing on ${ctx.routes.length} route(s), ${themesSaid} (${incomplete} item(s) axe could not decide)`, lines: [] };
+  const scenesSaid = sceneCount > 0 ? ` and ${sceneCount} scene(s)` : '';
+  return { verdict: 'holds', text: `${what} found nothing on ${ctx.routes.length} route(s)${scenesSaid}, ${themesSaid} (${incomplete} item(s) axe could not decide)`, lines: [] };
 }
 
 /** Say why some routes were not reached, in one clause. */
