@@ -143,6 +143,8 @@ interface SchemaRdfImportKnobs {
   uploadIdleMs?: number;
   maxQuads?: number;
   entriesNamedMax?: number;
+  /** The overall deadline of the inverse-pair probe in ms, in place of {@link INVERSE_PROBE_TOTAL_MS} (a seam that shows a slow store fails the import within it). */
+  probeTotalMs?: number;
   hooks?: {
     /** Before the mapping reads the quads (a seam that shows a file over the quad bound never reaches it). */
     beforeMapping?: () => void;
@@ -336,7 +338,7 @@ async function labelsWithDataOf(spaceId: string, asked: readonly string[]): Prom
   if (asked.length > INVERSE_PROBE_LABELS_MAX) return 'too-large';
   const edges = col<{ _id: string; label: string }>(spaceCollection(spaceId, 'edges'));
   const found = new Set<string>();
-  const deadline = Date.now() + INVERSE_PROBE_TOTAL_MS;
+  const deadline = Date.now() + (knobs.probeTotalMs ?? INVERSE_PROBE_TOTAL_MS);
   for (let i = 0; i < asked.length; i += INVERSE_PROBE_CHUNK) {
     const left = deadline - Date.now();
     if (left <= 0) throw new StoreTimeout('the probe for the stored edges of the file\'s inverse pairs');
