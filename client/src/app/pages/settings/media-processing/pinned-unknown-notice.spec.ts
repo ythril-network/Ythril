@@ -53,7 +53,7 @@ describe('the notice itself', () => {
      * another component's styles, which is exactly how `.permission-help` shipped as unstyled text in the token
      * dialog while its test asserted only that the element existed.
      */
-    expect(notice).toContain('class="alert alert-warning"');
+    expect(notice).toContain('class="alert alert-warning alert-stack"');
     expect(notice).not.toMatch(/styles:\s*\[/);
   });
 });

@@ -88,14 +88,21 @@ const EXAMPLE_BASE = 'https://example.org/ld/space/';
     .foot-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
     .reason { font-size: 12px; color: var(--text-muted); }
     .warn-line { color: var(--warning); font-size: 12.5px; margin: 0 0 8px; }
-    .switch-warning { font-size: 12.5px; line-height: 1.5; margin: -4px 0 14px; }
-    .sw-h { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
-    .sw-h5 { margin: 0 0 2px; font-size: 12.5px; font-weight: 600; }
-    .sw-p { margin: 0 0 4px; }
-    .sw-cause { margin-top: 10px; }
-    .sw-cause .kept { color: var(--text-secondary); margin: 4px 0 0; }
-    .sw-list { margin: 0; padding-inline-start: 18px; }
-    .sw-list .key { font-family: var(--font-mono, monospace); }
+    /* Mockup r2 scene 4: the alert's warning colour is for its border, background and icon; the text reads in the page's own colours. */
+    .switch-warning { font-size: 12.5px; line-height: 1.5; margin: -4px 0 14px; padding: 14px 16px; color: var(--text-primary); }
+    .sw-head { display: flex; gap: 10px; align-items: flex-start; }
+    .sw-ico { color: var(--warning); flex: none; margin-top: 2px; }
+    .sw-h { margin: 0; font-size: 14px; font-weight: 600; }
+    .sw-h5 { margin: 0; font-size: 13px; font-weight: 600; }
+    .sw-p { margin: 2px 0 0; font-size: 13px; color: var(--text-secondary); max-width: 70ch; }
+    .sw-cause { border-top: 1px solid rgba(210, 153, 34, 0.28); margin-top: 12px; padding-top: 10px; }
+    .sw-cause .sw-p { font-size: 12.5px; }
+    .sw-cause .kept { color: var(--text-primary); margin: 6px 0 0; }
+    /* The tick as a character, never a CSS escape: an inline component style is compiled as a module, which refuses an octal-looking escape. */
+    .sw-cause .kept::before { content: "✓\xa0"; content: "✓\xa0" / ""; color: var(--success); font-weight: 700; }
+    .sw-list { list-style: none; margin: 6px 0; padding: 0; }
+    .sw-list li { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; padding: 3px 0; }
+    .sw-list .key { font-family: var(--font-mono, monospace); font-size: 12px; }
     .sw-list .say { color: var(--text-secondary); }
     .linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-align: start; text-decoration: underline; }
     .change { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; margin-top: 12px; }
@@ -120,9 +127,14 @@ const EXAMPLE_BASE = 'https://example.org/ld/space/';
   </label>
   <!-- Q-1069 (mockup r2 scene 4): unticking the stored-on switch warns what RDF stops reading; it is information, Save stays available. -->
   @if (switchOffWarning(); as w) {
-    <div class="alert alert-warning switch-warning" role="status" data-testid="rdf-switch-warning" aria-labelledby="rdf-switch-warning-h">
-      <h4 class="sw-h" id="rdf-switch-warning-h">{{ w.headline }}</h4>
-      @if (w.keeps) { <p class="sw-p" data-testid="rdf-switch-keeps">{{ w.keeps }}</p> }
+    <div class="alert alert-warning alert-stack switch-warning" role="status" data-testid="rdf-switch-warning" aria-labelledby="rdf-switch-warning-h">
+      <div class="sw-head">
+        <svg class="sw-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg>
+        <div>
+          <h4 class="sw-h" id="rdf-switch-warning-h">{{ w.headline }}</h4>
+          @if (w.keeps) { <p class="sw-p" data-testid="rdf-switch-keeps">{{ w.keeps }}</p> }
+        </div>
+      </div>
       @if (w.declarations; as d) {
         <section class="sw-cause" data-testid="rdf-switch-declarations">
           <h5 class="sw-h5">{{ d.heading }}</h5>
