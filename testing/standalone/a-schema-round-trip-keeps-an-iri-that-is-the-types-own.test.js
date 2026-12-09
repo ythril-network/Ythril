@@ -183,5 +183,12 @@ describe('R5-3 an inherited iri whose holder lies past the bound of the walk is 
     assert.equal(back.typeSchemas.entity.Employee.propertySchemas.x.iri, undefined, 'the iri named too-large is in the schema');
     const named = back.notTaken.filter(n => n.why === 'too-large' && n.where?.type === 'Employee' && n.where?.prop === 'x');
     assert.ok(back.counts.notTaken >= named.length, `the counts say ${back.counts.notTaken} statements were not taken, ${named.length} are named too-large`);
+    // F1 (round 8) asked for the exact count. The statement named too-large is Employee's `sh:path` of the property (the only statement that gives Employee an
+    // iri here), and no other entry takes it: Q's own `sh:path` is a statement of its own. Each entry of the named list is one statement, so the count is the
+    // list's length, and no taken entry holds the statement the named one is of.
+    assert.equal(back.counts.notTaken, back.notTaken.length, `the counts say ${back.counts.notTaken} statements were not taken, ${back.notTaken.length} are named`);
+    const statement = (e) => JSON.stringify([e.subject, e.constraint, e.object]);
+    const heldTaken = back.taken.filter(t => named.some(n => statement(n) === statement(t)));
+    assert.deepEqual(heldTaken.map(t => `${t.field}:${t.where?.type}.${t.where?.prop}`), [], 'the statement named too-large is counted taken (as the declaration of the property)');
   });
 });
