@@ -20,6 +20,7 @@ import { UCUM_CODE_MAX, readUcum, type KnowledgeType } from '@ythril-network/sch
 import { isDeclarableTypeName, isObjectInternalKey } from '@ythril-network/schema/internal';
 import type { IriTerm, BlankTerm } from './literals.js';
 import { recordOfAddress, termOfIri, type AddressNames } from './term-reverse.js';
+import { FIXED_TERM_IRIS } from './term-iri.js';
 import { plainText, stmtRef, type Ledger, type Place, type SchemaSource, type StatementRef, type Stmt, type Store } from './schema-from-rdf-store.js';
 
 /** One statement's claim on a field of a type or a property (`field` is a path: `minimum`, `retention.days`, `endpoints.from`, `rules.<name>`). */
@@ -143,6 +144,24 @@ export function readTerm(ctx: Pick<ReadContext, 'names'>, address: string): Term
     }
   }
 }
+
+const FIXED_LABEL_IRIS: ReadonlySet<string> = new Set(Object.values(FIXED_TERM_IRIS));
+const isFixedLabel = (name: string): boolean => Object.hasOwn(FIXED_TERM_IRIS, name);
+
+/**
+ * Is the term at `iri`, read as `read`, a fixed edge label (Q-769): OWL's own `owl:sameAs` or `owl:differentFrom`, or the vocabulary's
+ * `edge/sameAs` an older export wrote? A space with RDF on has them by construction, so a file's declaration of one, by an axiom or by a shape
+ * aimed at it, is no own edge type (Q-776). An own term that holds one of the OWL addresses as its `iri` keeps it, and is read as that term.
+ * ONE question for the OWL and the SHACL reader: a reader that did not ask it would build an own `sameAs` type an RDF-on space refuses.
+ */
+export function isFixedLabelTerm(read: TermReading, iri: string): boolean {
+  if (read.how === 'derived') return read.kind === 'edge' && read.prop === undefined && read.type !== null && isFixedLabel(read.type);
+  if (read.how !== 'foreign') return false;
+  if (read.stored === undefined) return FIXED_LABEL_IRIS.has(iri);
+  return read.stored.kind === 'edge' && read.stored.prop === undefined && isFixedLabel(read.stored.type);
+}
+/** What a fixed label's declaration is named with. */
+export const FIXED_LABEL_TEXT = 'a fixed label of a space with RDF on (OWL\'s own owl:sameAs or owl:differentFrom): the space has it by construction, so it is no edge type of its own';
 
 /** The key of a type by kind and name. */
 export const nameKey = (kind: KnowledgeType, name: string): string => `${kind}\u0000${name}`;
