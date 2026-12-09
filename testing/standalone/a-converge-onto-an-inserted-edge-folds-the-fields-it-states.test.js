@@ -88,15 +88,19 @@ describe('foldRestatement', () => {
     assert.equal(folded.enqueue, true);
   });
 
-  it('the insert keeps the time it was made; the source addresses are the union of the two statements\', the insert\'s first, at most the bound', () => {
+  it('the insert keeps the time it was made; the source addresses are the union of the two statements\', within the bound, and a union past it is named, never trimmed', () => {
     const insert = edge('insert', 'e1', { weight: 1, tags: [], properties: {}, createdAt: 'T0', updatedAt: 'T0', sourceAddresses: ['https://a.example/1'] });
     const converge = edge('converge', 'e1', { weight: 1, tags: [], properties: {}, createdAt: 'T0', updatedAt: 'T1', sourceAddresses: ['https://b.example/2'] });
     const folded = fn('foldRestatement')(insert, converge, []);
     assert.equal(folded.result.updatedAt, 'T0');
     assert.deepEqual(folded.result.sourceAddresses, ['https://a.example/1', 'https://b.example/2']);
     const full = Array.from({ length: 8 }, (_, i) => `https://full.example/${i}`);
-    const over = fn('foldRestatement')(edge('insert', 'e1', { tags: [], properties: {}, sourceAddresses: full }), edge('converge', 'e1', { tags: [], properties: {}, sourceAddresses: ['https://extra.example/9'] }), []);
-    assert.deepEqual(over.result.sourceAddresses, full, 'a record keeps at most eight source addresses, the earlier ones');
+    // L4-1: a union past what a record keeps is never trimmed in a fold; the planner names it (`source-addresses-over-bound`) and the fold refuses to take it.
+    const fullInsert = edge('insert', 'e1', { tags: [], properties: {}, sourceAddresses: full });
+    const extra = edge('converge', 'e1', { tags: [], properties: {}, sourceAddresses: ['https://extra.example/9'] });
+    assert.equal(fn('restatementOverBound')(fullInsert, extra), true, 'nine addresses are over what a record keeps');
+    assert.equal(fn('restatementOverBound')(insert, converge), false);
+    assert.throws(() => fn('foldRestatement')(fullInsert, extra, []), RangeError, 'a fold of an over-bound union trimmed it instead');
   });
 
   // G3-2: both statements state tags and properties. The converge's own result is what the planner leaves for a converge onto a stored edge
