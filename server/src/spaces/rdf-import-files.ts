@@ -327,19 +327,14 @@ export async function sweepRdfImportOrphans(standing: (id: string) => boolean): 
   await sweepReports(Date.now());
 }
 
-/** A sweep begun now behind a caller that does not wait for it: background work of the instance; a failure is said once, as `said`. */
-function holdSweep(said: string, sweep: Promise<unknown>): void {
-  holdInBackground('rdf-import-sweep', null, sweep.catch(err => log.warn(`the RDF import ${said} failed: ${peerText(err)}`)));
-}
-
 /** {@link sweepReports} behind a door that does not wait for it. */
 export function sweepReportsInBackground(now: number): void {
-  holdSweep('report sweep', sweepReports(now));
+  holdInBackground('rdf-import-sweep', null, sweepReports(now).catch(err => log.warn(`the RDF import report sweep failed: ${peerText(err)}`)));
 }
 
 /** {@link sweepRdfImportOrphans} behind the start's resume, which does not wait for it. */
 export function sweepRdfImportOrphansInBackground(standing: (id: string) => boolean): void {
-  holdSweep('sweep', sweepRdfImportOrphans(standing));
+  holdInBackground('rdf-import-sweep', null, sweepRdfImportOrphans(standing).catch(err => log.warn(`the RDF import sweep failed: ${peerText(err)}`)));
 }
 
 /**
