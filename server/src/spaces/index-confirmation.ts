@@ -9,7 +9,7 @@
 import { getConfig } from '../config/loader.js';
 import { envInt } from '../config/env-num.js';
 import { log, peerList } from '../util/log.js';
-import { startInBackground } from '../util/background-work.js';
+import { holdInBackground } from '../util/background-work.js';
 import { eachSpace } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
 import { finalizeSpaceIndexReady } from './vector-index.js';
@@ -38,7 +38,7 @@ export const confirmWaiterKey = (spaceId: string): string => `confirm-space:${sp
 /** Start the confirmation of these spaces behind the caller, held as background work of each space: one walk, one entry per space. */
 export function confirmIndexesBehind(spaceIds: readonly string[]): void {
   const confirmation = confirmSpaceIndexesInBackground(spaceIds);
-  for (const spaceId of spaceIds) startInBackground('index-confirm', spaceId, () => confirmation);
+  for (const spaceId of spaceIds) holdInBackground('index-confirm', spaceId, confirmation);
 }
 
 /**
@@ -86,7 +86,7 @@ async function confirmSpaceIndexesInBackground(spaceIds: readonly string[]): Pro
     afterSearchUp(confirmWaiterKey(spaceId), async () => {
       if (!getConfig().spaces.some(s => s.id === spaceId)) return;
       await reconcileSpaceSearchIndexes(spaceId);
-      await confirmSpaceIndexesInBackground([spaceId]);
+      confirmIndexesBehind([spaceId]);   // held under the space, so a wait for its confirmation finds it
     });
   }
 

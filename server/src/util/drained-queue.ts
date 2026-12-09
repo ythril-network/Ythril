@@ -1,3 +1,5 @@
+import { BACKGROUND_KINDS, holdInBackground, type BackgroundKind } from './background-work.js';
+
 /**
  * A queue that ONE drain at a time empties, started by the push that finds it idle and ended by the check that finds it empty.
  *
@@ -33,6 +35,11 @@ export interface DrainedQueue<T> {
 }
 
 export interface DrainedQueueOptions {
+  /**
+   * The kind the drain is held under in `util/background-work.ts`, required: a drain is work the server started and nobody awaits, so a test and
+   * the shutdown wait for it there, and a caller cannot leave the registration out.
+   */
+  kind: BackgroundKind;
   /** Where a failure of `handle` is reported. The drain goes on to the next batch, and the failed batch is not retried here. */
   onError: (err: unknown) => void;
   /** Items one call of `handle` takes, in arrival order. Default: everything queued. */
@@ -41,7 +48,8 @@ export interface DrainedQueueOptions {
   beforeFirstBatch?: () => Promise<void>;
 }
 
-export function drainedQueue<T>(handle: (batch: T[]) => Promise<void>, { onError, batchSize = Number.POSITIVE_INFINITY, beforeFirstBatch }: DrainedQueueOptions): DrainedQueue<T> {
+export function drainedQueue<T>(handle: (batch: T[]) => Promise<void>, { kind, onError, batchSize = Number.POSITIVE_INFINITY, beforeFirstBatch }: DrainedQueueOptions): DrainedQueue<T> {
+  if (!BACKGROUND_KINDS.includes(kind)) throw new TypeError(`a drained queue is held as background work of a kind: ${String(kind)} is none of ${BACKGROUND_KINDS.join(', ')}`);
   const items: T[] = [];
   let draining: Promise<void> | null = null;
 
@@ -61,7 +69,10 @@ export function drainedQueue<T>(handle: (batch: T[]) => Promise<void>, { onError
   return {
     push(item: T): void {
       items.push(item);
-      draining ??= drain();
+      if (draining !== null) return;
+      const run = drain();
+      draining = run;
+      holdInBackground(kind, null, run);
     },
     settled: async () => { await draining; },
     get size() { return items.length; },

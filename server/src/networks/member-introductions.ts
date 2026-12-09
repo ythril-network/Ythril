@@ -45,7 +45,7 @@
  */
 import bcrypt from 'bcrypt';
 import { getConfig, saveConfig, getSecrets, saveSecrets } from '../config/loader.js';
-import { createToken, revokeToken, adoptPeerToken, revokePeerCredentialsIfOrphaned } from '../auth/tokens.js';
+import { createToken, revokeToken, adoptPeerToken, revokePeerCredentialsBehind } from '../auth/tokens.js';
 import { peerTokenSpaces } from '../auth/peer-token-scope.js';
 import { peerSafeFetch, isPeerUrlAllowed } from '../sync/peer-fetch.js';
 import { widenPeerTokensOf } from './network-spaces.js';
@@ -241,7 +241,7 @@ export function acceptIntroduction(net: NetworkConfig, instanceId: string): bool
 /** Revoke what removed members held here, once the removal is saved. Never throws. */
 export function revokeRemoved(ids: readonly string[]): void {
   for (const id of ids) {
-    revokePeerCredentialsIfOrphaned(id).catch(err => log.error(`peer credential revocation for ${peerText(id)}: ${peerText(err)}`));
+    revokePeerCredentialsBehind(id);
   }
 }
 

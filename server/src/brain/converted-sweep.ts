@@ -33,7 +33,7 @@
  */
 import { loadedUcumTable } from '@ythril-network/schema';
 import { keyedLock } from '../util/keyed-lock.js';
-import { startInBackground, trackInBackground } from '../util/background-work.js';
+import { holdInBackground, trackInBackground } from '../util/background-work.js';
 import { nextUnheldPosition } from '../util/position-clock.js';
 import { recordPositions } from '../sync/record-position-stream.js';
 import type { KnowledgeType, SpaceConfig, SpaceMeta } from '../config/types.js';
@@ -333,8 +333,7 @@ export function forgetConvertedKeys(spaceIds: readonly string[]): void {
     delete entry.convertedKey;
     return true;
   });
-  const turn = restampOwedInTurn(spaceIds);
-  startInBackground('converted-restamp', null, () => turn);
+  holdInBackground('converted-restamp', null, restampOwedInTurn(spaceIds));
 }
 
 /**
@@ -342,8 +341,7 @@ export function forgetConvertedKeys(spaceIds: readonly string[]): void {
  * asks right after the write finds it running (`convertedStateOf`), and held as the space's background work until it ended. Never rejects.
  */
 export function restampConvertedBehind(spaceId: string): void {
-  const pass = restampConvertedIfStale(spaceId);
-  startInBackground('converted-restamp', spaceId, () => pass);
+  holdInBackground('converted-restamp', spaceId, restampConvertedIfStale(spaceId));
 }
 
 /**

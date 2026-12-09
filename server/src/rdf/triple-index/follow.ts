@@ -38,6 +38,7 @@ import { col, asFilter } from '../../db/mongo.js';
 import { spaceCollection } from '../../db/space-collection.js';
 import { readStoredById } from '../../db/read-by-id.js';
 import { log, peerText } from '../../util/log.js';
+import { holdInBackground } from '../../util/background-work.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
 import { RDF_READ_FIELDS, recordTriples, type RdfRecordKind } from '../record-triples.js';
 import { rdfEraReader, type RecordEra } from '../record-era.js';
@@ -120,8 +121,9 @@ export function followTripleIndexNow(spaceId: string): Promise<void> {
 
 /** Run `spaceId`'s follower after a journaled write, not awaited: the write has answered, and its rows keep the space outstanding meanwhile. */
 function wakeFollower(spaceId: string): void {
-  followTripleIndexNow(spaceId).catch((err: unknown) => wakeFailed(spaceId,
-    () => log.warn(`Triple index of space '${peerText(spaceId)}': the follower after a journaled write failed; the next one runs it again: ${peerText(String(err))}`)));
+  // Held as the space's background work, so a wait for the space and the shutdown's drain see the index rows this run writes.
+  holdInBackground('triple-index-follow', spaceId, followTripleIndexNow(spaceId).catch((err: unknown) => wakeFailed(spaceId,
+    () => log.warn(`Triple index of space '${peerText(spaceId)}': the follower after a journaled write failed; the next one runs it again: ${peerText(String(err))}`))));
 }
 
 /** One run: see the module docblock. */

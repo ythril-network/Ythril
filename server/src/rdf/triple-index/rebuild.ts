@@ -49,6 +49,7 @@ import { settledPositionCap } from '../../util/position-clock.js';
 import { recordPositions } from '../../sync/record-position-stream.js';
 import { log, outsideRequest, peerText } from '../../util/log.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
+import { holdInBackground } from '../../util/background-work.js';
 import { detachedWrite } from '../../db/write-bound.js';
 import { rdfIndexRebuildsTotal } from '../../metrics/rdf-index-metrics.js';
 import { isShuttingDown } from '../../lifecycle.js';
@@ -378,8 +379,8 @@ export function launchTripleIndexRebuild(spaceId: string, who: string, reason: R
   return outsideRequest(() => detachedWrite(async () => {
     const started = runOf(spaceId, reason);
     if (!started.joined) {
-      started.run.result.catch((err: unknown) => rebuildFailed(spaceId,
-        () => log.warn(`Triple index of space '${peerText(spaceId)}': the rebuild ${peerText(who)} started failed: ${peerText(String(err))}`)));
+      holdInBackground('triple-index-follow', spaceId, started.run.result.catch((err: unknown) => rebuildFailed(spaceId,
+        () => log.warn(`Triple index of space '${peerText(spaceId)}': the rebuild ${peerText(who)} started failed: ${peerText(String(err))}`))));
     }
     return started;
   }));

@@ -11,7 +11,7 @@ import { resolveMasterSecret, isEnvelope, encryptForWriting, decryptEnvelope } f
 import { envIntOpt } from './env-num.js';
 import { migrateTokenRightsOnBoot } from '../auth/backfill-token-rights.js';
 import { keyedLock } from '../util/keyed-lock.js';
-import { startInBackground, trackInBackground } from '../util/background-work.js';
+import { holdInBackground, trackInBackground } from '../util/background-work.js';
 import { renameOverSync } from '../util/rename-over.js';
 import { pathPresentSync } from '../util/path-present.js';
 import { migrateProxiesToViews, holdsLegacyProxies } from './migrate-proxies-to-views.js';
@@ -851,7 +851,7 @@ export function startConfigWatcher(
         log.error(`Reload after external config change failed; keeping current config: ${err}`);
       }
     });
-    startInBackground('config-reload', null, () => reload);
+    holdInBackground('config-reload', null, reload);
   };
   const listener = (curr: fs.Stats): void => { if (curr.mtimeMs !== 0) judge(); };   // 0: removed, or mid-replace
   _judgeChange = judge;
@@ -870,18 +870,20 @@ export function saveConfigSoon(config: Config): void {
   _writeGeneration++;
   if (_flushScheduled) return; // a flush is already queued — it will pick up the latest state
   _flushScheduled = true;
-  setImmediate(() => {
-    _flushScheduled = false;
-    // Serialize writes so two flushes never race on the temp file. Held as the instance's background work (`util/background-work.ts`), so the
-    // shutdown's drain and a test wait for the flush itself.
-    const flush = _flushLock.run(FLUSH_KEY, async () => {
-      try { await writeConfigAsync(); } catch (err) {
-        countConfigFlushFailure();
-        log.error(`Async config flush failed: config.json was not saved, so the sync bookkeeping and the version marks since the last save are not on disk yet (the next save writes them): ${peerText(err)}`);
-      }
+  // Held as the instance's background work (`util/background-work.ts`) from the moment the flush is asked for, not from its turn of the loop,
+  // so the shutdown's drain and a wait made right away find it; the promise ends with the flush itself.
+  holdInBackground('config-flush', null, new Promise<void>((resolve) => {
+    setImmediate(() => {
+      _flushScheduled = false;
+      // Serialize writes so two flushes never race on the temp file.
+      resolve(_flushLock.run(FLUSH_KEY, async () => {
+        try { await writeConfigAsync(); } catch (err) {
+          countConfigFlushFailure();
+          log.error(`Async config flush failed: config.json was not saved, so the sync bookkeeping and the version marks since the last save are not on disk yet (the next save writes them): ${peerText(err)}`);
+        }
+      }));
     });
-    startInBackground('config-flush', null, () => flush);
-  });
+  }));
 }
 
 /** Atomically write the current in-memory config, unless a newer durable write

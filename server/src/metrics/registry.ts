@@ -30,6 +30,7 @@ import { declareEmbedJobMetrics } from './embed-job-metrics.js';
 import { countEmbedJobsByLane } from '../brain/embed-queue.js';
 import { setScanHoldSink, SCAN_HOLD_SCANNERS } from './scan-hold-count.js';
 import { declareCacheMetrics } from './cache-metrics.js';
+import { declareBackgroundWorkMetrics } from './background-work-metrics.js';
 import { setSchemaSnapshotSink, SCHEMA_SNAPSHOT_OUTCOMES } from './schema-snapshot-count.js';
 import { oldestRecordPositionHoldSeconds } from '../sync/record-position-stream.js';
 import { fileActAnswerCounts } from '../files/act-answers.js';
@@ -2088,15 +2089,14 @@ recallUndecidedTotal.inc(0);
 export const scanHoldsCounter = new Counter({
   name: 'ythril_scan_holds_total',
   help: 'Types a background scan held because its vector index was not ready, by scanner',
-  labelNames: ['scanner'] as const,
-  registers: [register],
+  labelNames: ['scanner'] as const, registers: [register],
 });
 setScanHoldSink(scanner => scanHoldsCounter.labels({ scanner }).inc());
 for (const scanner of SCAN_HOLD_SCANNERS) scanHoldsCounter.labels({ scanner }).inc(0);
 
 // `ythril_cache_lookups_total{cache,result}` and `ythril_cache_entries{cache}`: the in-memory caches' lookups and size (bundle-378, Q-976); declared in
 // `metrics/cache-metrics.ts`, which the cache owners can import where they cannot import this file.
-declareCacheMetrics(register);
+declareCacheMetrics(register); declareBackgroundWorkMetrics(register);   // the second: `ythril_background_work_in_flight{kind}`, `metrics/background-work-metrics.ts`
 
 /**
  * Writes that overwrote a record another writer had changed since it was read — a LOST UPDATE.

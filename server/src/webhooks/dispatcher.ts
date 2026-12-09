@@ -22,6 +22,7 @@ import { asDoc, col } from '../db/mongo.js';
 import { getConfig } from '../config/loader.js';
 import { ssrfSafeFetch } from '../util/ssrf.js';
 import { log, peerText } from '../util/log.js';
+import { holdInBackground } from '../util/background-work.js';
 import { publishBrainChange } from '../brain/brain-events.js';
 import type { WebhookEventType, WebhookEventPayload, WebhookDelivery, WebhookSubscription } from './types.js';
 import { catalogueRow } from './event-catalogue.js';
@@ -631,7 +632,7 @@ function catalogueFields(event: string): Pick<WebhookEventPayload, 'group' | 'di
  */
 const emitQueue = drainedQueue<{ opts: QueuedEmit; at: string }>(
   async ([next]) => { await _emitAsync(next!.opts, next!.at); },
-  { batchSize: 1, onError: err => { sayDeliveryFailureOnce('emit-error', 'all', () => { log.warn(`Webhook emit error: ${peerText(err)}`); }); } },
+  { kind: 'webhook-emit', batchSize: 1, onError: err => { sayDeliveryFailureOnce('emit-error', 'all', () => { log.warn(`Webhook emit error: ${peerText(err)}`); }); } },
 );
 
 async function _emitAsync(opts: QueuedEmit, at: string): Promise<void> {
@@ -791,6 +792,7 @@ const pendingRetryRows = drainedQueue<{ job: RetryJob; overflow: boolean }>(
     }
   }),
   {
+    kind: 'webhook-retry-write',
     beforeFirstBatch: yieldToEventLoop, // the rest of the burst joins this batch
     onError: err => { sayDeliveryFailureOnce('persist', 'retry-queue', () => { log.warn(`Webhook retry queue flush failed: ${peerText(err)}`); }); },
   },
@@ -954,8 +956,9 @@ async function attemptDelivery(
     delivery.error = peerText(err, { max: 500 });
   }
 
-  // Record delivery — fire and forget
-  recordDelivery(delivery).catch(() => {});
+  // Record delivery — fire and forget: the row's write is held as background work, so the shutdown waits for it before the store closes.
+  // The row is a log of the attempt: a delivery does not fail for it, and a failed write says nothing here (the store's own condition reports it).
+  holdInBackground('webhook-delivery-record', null, recordDelivery(delivery).catch(() => {}));
 
   return delivery;
 }

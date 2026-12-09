@@ -13,7 +13,7 @@
 import bcrypt from 'bcrypt';
 import { z } from 'zod';
 import { getConfig, saveConfig, getSecrets, saveSecrets } from '../config/loader.js';
-import { revokePeerCredentialsIfOrphaned } from '../auth/tokens.js';
+import { revokePeerCredentialsBehind } from '../auth/tokens.js';
 import { buildBraintreeAncestors } from '../util/braintree.js';
 import { forceSetMemberSigningKey } from '../util/signing.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
@@ -122,8 +122,7 @@ export function removeMemberAct(networkId: string, instanceId: string): NetworkA
     // Q-135: on a club the removal travels to every member beside the roster, the way the admission did.
     recordRemoval(net, subject.instanceId);
     saveConfig(cfg);
-    revokePeerCredentialsIfOrphaned(subject.instanceId)
-      .catch(err => log.error(`peer credential revocation for ${peerText(subject.instanceId)}: ${peerText(err)}`));
+    revokePeerCredentialsBehind(subject.instanceId);
     return { status: 204 };
   }
 

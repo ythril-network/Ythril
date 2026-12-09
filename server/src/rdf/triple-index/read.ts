@@ -52,6 +52,7 @@ import type { SpaceMeta } from '@ythril-network/schema';
 import { col, asFilter } from '../../db/mongo.js';
 import { spaceCollection } from '../../db/space-collection.js';
 import { log, peerText } from '../../util/log.js';
+import { holdInBackground } from '../../util/background-work.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
 import { inChunks } from '../../util/chunks.js';
 import { keptCountKey, keptCount, keepCount } from './kept-counts.js';
@@ -115,8 +116,8 @@ const caughtUpNow = (spaceId: string): Promise<void> => (catchUp ? catchUp(space
 const followFailed = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
 function followInBackground(spaceId: string): void {
   if (!catchUp) return;
-  caughtUpNow(spaceId).catch((err: unknown) => followFailed(spaceId,
-    () => log.warn(`Triple index of space '${peerText(spaceId)}': the follower a query started failed; the next write runs it again: ${peerText(String(err))}`)));
+  holdInBackground('triple-index-follow', spaceId, caughtUpNow(spaceId).catch((err: unknown) => followFailed(spaceId,
+    () => log.warn(`Triple index of space '${peerText(spaceId)}': the follower a query started failed; the next write runs it again: ${peerText(String(err))}`))));
 }
 
 /** The time a store call may take: what is left of `deadline`, at most {@link FIND_MAX_MS}, at least 1 ms. */

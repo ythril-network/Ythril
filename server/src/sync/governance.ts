@@ -9,7 +9,7 @@
  * is why both the HTTP surfaces and the sync engine can safely drive conclusion.
  */
 import { getConfig, saveConfig } from '../config/loader.js';
-import { revokePeerCredentialsIfOrphaned } from '../auth/tokens.js';
+import { revokePeerCredentialsBehind } from '../auth/tokens.js';
 import { log, peerList, peerText, refusalOfParse } from '../util/log.js';
 import { takeOffRoster } from '../networks/roster.js';
 import { convertRecordsSignedByProposer } from '../util/signing.js';
@@ -32,7 +32,7 @@ import type { ParsedSpaceMeta } from '../spaces/body-schemas.js';
 import type { RdfBaseConflict } from '@ythril-network/schema';
 import { recordRdfConflict } from '../spaces/rdf-settle.js';
 import { keyedLock } from '../util/keyed-lock.js';
-import { startInBackground, trackInBackground } from '../util/background-work.js';
+import { holdInBackground, trackInBackground } from '../util/background-work.js';
 import { settleSpaceAct } from '../spaces/apply-wipe-round.js';
 import { reportSpaceFailure } from '../util/space-failure.js';
 import { declareStep } from '../util/housekeeping-signals.js';
@@ -119,8 +119,7 @@ export function concludeRoundIfReady(
     if (round.type === 'join' && round.subjectInstanceId) {
       const rejectedId = round.subjectInstanceId;
       setImmediate(() => {
-        revokePeerCredentialsIfOrphaned(rejectedId)
-          .catch(err => log.error(`peer credential revocation for rejected joiner ${peerText(rejectedId)}: ${peerText(err)}`));
+        revokePeerCredentialsBehind(rejectedId, `rejected joiner ${peerText(rejectedId)}`);
       });
     }
     return false;
@@ -145,8 +144,7 @@ export function concludeRoundIfReady(
       const ejectedId = round.subjectInstanceId;
       if (ejectedId) {
         setImmediate(() => {
-          revokePeerCredentialsIfOrphaned(ejectedId)
-            .catch(err => log.error(`peer credential revocation for ${peerText(ejectedId)}: ${peerText(err)}`));
+          revokePeerCredentialsBehind(ejectedId);
         });
       }
     }
@@ -368,7 +366,7 @@ export const passedMetaChange = {
     // F-42 / Q-61: the proposer tells the members below what the network just changed — on every path a round
     // passes by, at once or later. A no-op on a network with nobody below this instance.
     if (round.proposedHere) {
-      startInBackground('network-note', plan.localSpace, () => queueGeneratedNote(net.id, metaChangeNote(getConfig().instanceLabel, net.label, plan.localSpace,
+      holdInBackground('network-note', plan.localSpace, queueGeneratedNote(net.id, metaChangeNote(getConfig().instanceLabel, net.label, plan.localSpace,
         { fields: round.metaChangedFields, changedTypes: round.changedTypes, keptTypes: round.keptTypes }), [plan.localSpace]));
     }
     if (plan.unknownFields.length > 0) {
@@ -621,8 +619,7 @@ export async function restartSchemaConvertInTurn(spaceIds: readonly string[]): P
  */
 export function restartSchemaConvertBehind(spaceIds: readonly string[]): void {
   for (const spaceId of new Set(spaceIds)) {
-    const restart = restartSchemaConvertInTurn([spaceId]);
-    startInBackground('schema-convert', spaceId, () => restart);
+    holdInBackground('schema-convert', spaceId, restartSchemaConvertInTurn([spaceId]));
   }
 }
 
@@ -680,8 +677,14 @@ function startRoundConversion(net: NetworkConfig, round: VoteRound, plan: Extrac
       return notStarted(spaceId, err);
     }
   }).then((out) => {
-    if (out.ok) markRoundConverted(net.id, roundId);
-    else convertRuns?.wake();
+    if (out.ok) {
+      // The module marks a tracked promise's rejection handled and says nothing, and a round a sync pass concluded has nobody awaiting this one:
+      // a mark that cannot be saved is said here, once, and the watcher starts the round again (the run document exists, so it settles it).
+      try { markRoundConverted(net.id, roundId); } catch (err) {
+        log.error(`meta_change round ${peerText(roundId)} of network ${peerText(net.id)}: its run was started but the round could not be marked done, so it is settled again at the next tick: ${peerText(err)}`);
+        convertRuns?.wake();
+      }
+    } else convertRuns?.wake();
     return out;
   }).finally(() => { startingRounds.delete(roundId); roundConvertStarts.delete(roundId); }));
   roundConvertStarts.set(roundId, started);
@@ -732,10 +735,10 @@ export function sendMemberRemovedNotify(
   subjectInstanceId: string,
   networkId: string,
 ): void {
-  sendNotice(networkId, { instanceId: subjectInstanceId, url: subjectUrl }, 'member_removed', undefined, MEMBER_REMOVED_TIMEOUT_MS)
+  holdInBackground('member-notice', null, sendNotice(networkId, { instanceId: subjectInstanceId, url: subjectUrl }, 'member_removed', undefined, MEMBER_REMOVED_TIMEOUT_MS)
     .then(status => {
       if (status === null) log.warn(`member_removed: no outbound token for ${peerText(subjectInstanceId)} — cannot notify`);
       else if (status < 200 || status >= 300) log.warn(`member_removed notify to ${peerText(subjectInstanceId)}: HTTP ${status}`);
     })
-    .catch(err => log.warn(`member_removed notify to ${peerText(subjectInstanceId)}: ${peerText(err)}`));
+    .catch(err => log.warn(`member_removed notify to ${peerText(subjectInstanceId)}: ${peerText(err)}`)));
 }

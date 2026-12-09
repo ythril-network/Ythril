@@ -65,6 +65,7 @@ import { backoffDelayMs } from '../util/backoff.js';
 import { withinTimeBound, withinFsBound, isTimeBoundEnded } from '../util/time-bound.js';
 import { eachSpace } from '../util/housekeeping-walk.js';
 import { startInBackground, trackInBackground } from '../util/background-work.js';
+import { holdBootResume } from './boot-resume-holds.js';
 import { log, peerText } from '../util/log.js';
 import { logInternalAudit, logAuditEntryInBackground, internalAuditInput } from '../audit/audit.js';
 import { withinSpaceActScope } from './space-act-scope.js';
@@ -877,19 +878,20 @@ export async function resumeSpaceActs(now: number = Date.now()): Promise<void> {
   }
   const entries = standingEntries().filter(e => spaceActDueAt(e, now));
   if (entries.length === 0) return;
-  const bySpace = new Map<string, string[]>();
-  for (const e of entries) {
-    const ids = bySpace.get(e.localId);
-    if (ids) ids.push(e.id); else bySpace.set(e.localId, [e.id]);
-  }
-  await eachSpace('Resume of space acts', [...bySpace.keys()], async (spaceId) => {
-    for (const id of bySpace.get(spaceId) ?? []) {
-      const r = await runSpaceAct(id, { via: 'resume' });
-      // An act that failed for good (its input is gone) has ended: its entry left, its failure is said by the completion, and the walk
-      // must not report it as a space's failure "retried next cycle" (CI run 41329371938 said so of an import whose spool was gone).
-      if (!r.ok && !r.interrupted && !r.refused && readEntry(id)) throw r.cause ?? new Error(r.error);
-    }
-  }, { limit: bySpace.size });
+  // Each due space is held at once, in this turn, as the boot's work for it (`boot-resume-holds.ts`): the walk reaches a space after awaits.
+  const { bySpace, reached, end } = holdBootResume(entries);
+  try {
+    await eachSpace('Resume of space acts', [...bySpace.keys()], async (spaceId) => {
+      try {
+        for (const id of bySpace.get(spaceId) ?? []) {
+          const r = await runSpaceAct(id, { via: 'resume' });
+          // An act that failed for good (its input is gone) has ended: its entry left, its failure is said by the completion, and the walk
+          // must not report it as a space's failure "retried next cycle" (CI run 41329371938 said so of an import whose spool was gone).
+          if (!r.ok && !r.interrupted && !r.refused && readEntry(id)) throw r.cause ?? new Error(r.error);
+        }
+      } finally { reached(spaceId); }
+    }, { limit: bySpace.size });
+  } finally { end(); }
 }
 
 /** Start every owed entry whose `retryAt` has passed at `now` — the round-expiry tick's retry. Joins a run already going. */
