@@ -624,7 +624,8 @@ interface TypeSchema {
   functional?: boolean;                           // EDGE only — at most one edge with this label per subject,
                                                   //   i.e. one edge per `(from, label)`, whatever its `to`. Absent = many.
   inverseFunctional?: boolean;                    // EDGE only — at most one edge with this label per object, one per `(to, label)` (06h); not with `transitive` or `symmetric`. Exports as `owl:InverseFunctionalProperty`.
-  inverseOf?: string;                             // EDGE only — the name this label reads as from its other end (`owns`: `ownedBy`); no label of the schema. Exports as `owl:inverseOf`.
+  inverseOf?: string;                             // EDGE only — the name this label reads as from its other end (`owns`: `ownedBy`); no label of the schema. Exports as `owl:inverseOf`, the label its subject.
+                                                  //   An imported owl:inverseOf pair is one label: the stored declaration's, else the side with stored edges, else the file's subject (06f).
   symmetric?: boolean;                            // EDGE only — reads the same from both ends; not with `inverseOf`, and `endpoints.from` equals `.to`. Exports as `owl:SymmetricProperty`.
   transitive?: boolean;                           // EDGE only — a chain of this label implies the label end to end; not with `functional`. Exports as `owl:TransitiveProperty`.
   subTypeOf?: string[];                           // ENTITY, FACT, CHRONO only, RDF on — the type keys it is a subtype of (06i). Exports as `rdfs:subClassOf`.

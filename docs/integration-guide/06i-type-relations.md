@@ -105,7 +105,8 @@ A relation the space ignores (RDF off, a missing target) gives nothing.
 its equivalents and every subtype of either: `type: "Animal"` answers every `Animal`, `Cat` and `Dog`, as one indexed query. Through a
 personal view each member reads the type by its own schema. `exactType: true` answers the type alone, and so does a raw
 `filter: { "type": "Animal" }`. `recall` has no `type` argument: its `filter: { "type": "Animal" }` is exact, and `exactType` does
-not apply to it.
+not apply to it. A SPARQL `?x a :Animal` matches the sub-types and equivalents the same way, and `<x> a ?c` answers the ancestors too
+([SPARQL API](04j-sparql-api.md#what-the-schema-adds-to-a-query)); the RDF export writes each record's own type only.
 
 [Get Space Meta](06-spaces-api.md#get-space-meta) and `space_meta` answer each type's place as `typeHierarchy`, keyed per kind, for a
 space that declares a relation (absent otherwise; per member on a view). It lists each type's **direct** parents, **direct** children,

@@ -3,7 +3,8 @@
 > Part of the [Ythril Integration Guide](../integration-guide.md).
 
 A space with RDF switched on ([Exports](06f-exports.md)) answers SPARQL 1.1 queries over its records: the statements a
-query sees are exactly the ones the [RDF records export](06f-exports.md) writes, under the same addresses. A
+query sees are the ones the [RDF records export](06f-exports.md) writes, under the same addresses, and those the space's schema
+adds for its edge labels and types ([what the schema adds](#what-the-schema-adds-to-a-query)). A
 [stored index](#the-triple-index-and-when-a-query-reads-the-records) makes queries faster and changes no answer. The same capability on both doors:
 
 | | REST | MCP | rights |
@@ -60,6 +61,34 @@ Parameters, on both doors:
   `INSERT DATA { <record> owl:sameAs <X> }` / `DELETE DATA` add and remove one (an address another record holds is refused,
   `source-address-held-by-another`, `source-address-held-twice` or `source-address-claimed-twice`; a `DELETE`/`INSERT` that moves it
   from its holder to another record is not); `INSERT DATA` naming an address nobody holds is still `subject-not-an-address-here`.
+- **`owl:sameAs` between two records is an edge.** A space with RDF on writes its fixed labels `sameAs` and `differentFrom` at OWL's own
+  `owl:sameAs` and `owl:differentFrom`, so `<a> owl:sameAs <b>` with `<b>` the address of a record of the space is the `sameAs` edge between
+  them, never a source address: the replacement above leaves a record's own address as it is. `INSERT DATA { <a> owl:sameAs <b> }` writes
+  that edge and `DELETE DATA` removes it; an `owl:sameAs` whose object is no record address of the space is a source address, as above.
+
+### What the schema adds to a query
+
+A query reads the records as the space's schema reads them, as [graph traversal and `filter`](06h-edge-label-readings.md) already do:
+
+- **An edge pattern reads every spelling of its label.** `?x :ownedBy ?y` finds the edges stored as `owns`, turned round, where `owns`
+  declares `inverseOf: ownedBy` ([Edge Labels Read From Both Ends](06h-edge-label-readings.md)). A symmetric label (`marriedTo`, and the
+  fixed `sameAs` and `differentFrom`) is read from both ends: one stored edge answers `<a> :marriedTo <b>` and `<b> :marriedTo <a>`.
+  A transitive label is not followed in a chain, and `owl:sameAs` is read symmetric and not transitive: write a property path
+  (`:ancestorOf+`) for the chain.
+- **A type pattern matches the type's sub-types.** `?x a :Pet` finds the records of `Pet`, of its sub-types and of its equivalent types
+  ([Type Relations](06i-type-relations.md)), and `<x> a ?c` answers the record's type, its ancestors and their equivalents: at most one
+  row per type in that closure.
+- **Every pattern.** An unbound predicate too: `?s ?p ?o FILTER(?p = :ownedBy)` answers as `?s :ownedBy ?o` does. A statement found
+  through two spellings is answered once. Every record the readings read counts toward `sparql.maxRecordsRead`, as any record a query reads.
+  A pattern that reads more than 64 types or spellings once the sub-types, equivalents and inverse names are read
+  (`ENTAILED_PATTERNS_MAX`) is refused `413 sparql_too_much_read` and nothing is answered: name a narrower type.
+- **A query, not a store.** CONSTRUCT and DESCRIBE over a plain query return the statements the readings add, so their answer is no export.
+  The [RDF export](06f-exports.md), the `/ld/` pages, a [SPARQL view](#a-sparql-view) (its query and its export) and an Update's `WHERE`
+  read the stored form: an edge as it is stored, a record of its own type only.
+
+The readings follow the OWL 2 RL rules for inverse and symmetric properties and for sub- and equivalent classes (`prp-inv1`, `prp-inv2`,
+`prp-symp`, `cax-sco`, `cax-eqc`). No transitive closure and no `owl:sameAs` substitution is made, and no `sd:entailmentRegime` is
+advertised.
 
 ### A SPARQL view
 
@@ -69,6 +98,8 @@ the members' own:
 
 - The CONSTRUCT runs first, over the members as you read them now, with every rule above (your rights, `files: read`, the bounds). A member
   you cannot read contributes nothing.
+- Its statements are the stored form: the [readings the schema adds](#what-the-schema-adds-to-a-query) are not made, for its CONSTRUCT
+  or for your query over it.
 - Its statements are one default graph: `GRAPH ?g { ... }` finds nothing, and FROM, FROM NAMED and the dataset parameters name no graph of it.
 - It may make at most 50 000 statements. More is `413 view_construct_too_large`, and nothing of it is answered. Your query is then bound
   as any other (`sparql.maxResults`, `limit`).

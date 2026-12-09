@@ -37,7 +37,8 @@ What the declarations change, on REST and MCP alike:
 - **Reads.** A traversal or a recall expansion asking `ownedBy` finds the stored `owns` edge from Fluffy, answered under
   the asked name with `storedAs` naming the row as stored; a symmetric label is read from either end
   ([Graph API](04b-graph-api.md)). `graph_traverse` asking only transitive labels and no `maxDepth` walks to depth 10
-  instead of 3, still bounded by `limit`, and answers `transitiveDepth: true`.
+  instead of 3, still bounded by `limit`, and answers `transitiveDepth: true`. With RDF on, a SPARQL query reads both
+  spellings and both ends too, and follows no transitive chain ([SPARQL API](04j-sparql-api.md#what-the-schema-adds-to-a-query)).
 - **Rows stored before the declaration.** A row stored under the inverse name stays as stored, is found under both names,
   and is judged as the declared edge: the dry run ([Validate Schema](06a-schema-api.md#validate-schema-dry-run)) and what arrivals record
   read its ends from the other side and count `functional` at the declared subject. An edit that does not change its

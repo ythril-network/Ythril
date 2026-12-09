@@ -104,6 +104,8 @@ export const HELP_DOCS = [
       'integration-guide/06i-type-relations.md',
       // The TypeScript source of a space's types (typesOfSpaceMeta, spaceMetaFromTypeScript) came out of 06a at its ceiling.
       'integration-guide/06j-typescript-types.md',
+      // A space round-tripped through OWL (Q-777): the terms each declaration exports as, the routes by hand, and scripts/owl-round-trip.mjs.
+      'integration-guide/06k-owl.md',
       'integration-guide/07-tokens-api.md', 'integration-guide/08-networks-api.md', 'integration-guide/08a-invite-api.md',
       'integration-guide/09-sync-api.md', 'integration-guide/09a-sync-file-metadata.md',
       'integration-guide/10-mfa-and-conflicts.md',
