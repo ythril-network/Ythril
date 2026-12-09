@@ -36,7 +36,7 @@ const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
 const RDFS_LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
 const FOREIGN = 'http://foreign.example.org/people/F';
 const SRC = 'sameas-src';
-const T = { twice: 'sameas-twice', both: 'sameas-both', ends: 'sameas-ends', own: 'sameas-own' };
+const T = { twice: 'sameas-twice', both: 'sameas-both', ends: 'sameas-ends', own: 'sameas-own', reimport: 'sameas-reimport' };
 const strictMeta = (id) => rdfMeta(id, { validationMode: 'strict', typeSchemas: { entity: { Person: {} } } });
 const src = (id) => recordAddress(SRC, 'entity', id);
 const person = (id, name) => `<${src(id)}> a <${baseOf(SRC)}vocab/entity/Person> ; <${RDFS_LABEL}> "${name}" .`;
@@ -106,6 +106,25 @@ describe('a sameAs edge exports as owl:sameAs and imports back as the edge (real
     await importDone(T.twice, `<${fsrc('b')}> <${OWL_SAME_AS}> <${fsrc('a')}> .\n<${fsrc('c')}> <${OWL_DIFFERENT_FROM}> <${fsrc('a')}> .\n`, 'turtle', FB);
     assert.equal((await edgesOf(T.twice, 'sameAs')).length, 1, `a reversed re-import made a second sameAs edge: ${JSON.stringify(await edgesOf(T.twice, 'sameAs'))}`);
     assert.equal((await edgesOf(T.twice, 'differentFrom')).length, 1, 'a reversed re-import made a second differentFrom edge');
+  });
+
+  it('the export of a space of this instance, imported twice into another, mints new records the first time and is refused the second, naming the first import\'s record (V2, K6)', async () => {
+    // An address under a base of this instance is never kept as a source address, so the second import cannot converge onto what the first one
+    // made: it mints afresh, and the `owl:sameAs <P1>` the export states would make a second holder of P1, which a strict space refuses.
+    const text = await exportText(d, writer.key, SRC, 'turtle');
+    await importDone(T.reimport, text, 'turtle', baseOf(SRC));
+    const entities = async () => (await d.records(T.reimport, 'entities')).map(e => e._id).sort();
+    const first = await entities();
+    assert.equal(first.length, 3, 'the first import did not mint the three records');
+    const holders = (await d.records(T.reimport, 'entities')).filter(e => (e.sourceAddresses ?? []).includes(P1)).map(e => e._id);
+    assert.equal(holders.length, 1, 'the fixture: the first import keeps P1 on one record');
+    const again = await d.importRest(writer.key, T.reimport, text, { format: 'turtle', params: { sourceBase: baseOf(SRC) } });
+    const reasons = again.body?.report?.reasons ?? again.body?.reasons ?? [];
+    assert.equal(again.status, 409, fmt(again));
+    const held = reasons.find(x => x.code === 'source-address-held-by-another');
+    assert.ok(held, `no source-address-held-by-another: ${fmt(again)}`);
+    assert.deepEqual(held.records, holders, 'the refusal names the record that holds P1');
+    assert.deepEqual(await entities(), first, 'a refused import wrote records');
   });
 
   it('one file stating both orientations of one symmetric edge lands one edge (A21)', async () => {

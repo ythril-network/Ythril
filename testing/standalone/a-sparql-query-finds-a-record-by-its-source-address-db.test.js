@@ -74,9 +74,9 @@ describe('a SPARQL query finds a record by its source address (real routes, real
   const OWL = 'http://www.w3.org/2002/07/owl#';
   const idOf = async (name) => (await entityNamed(d, S, name))._id;
   /**
-   * The ids of the two edges: an edge's identity is its triplet (`edgeIdFor`), which is how an Update finds the stored edge a statement asserts, so a
-   * fixture that stores an edge under an id of its own making is an edge no Update can reach (the DELETE case answered a no-op for it); and the read
-   * of that edge filters on `spaceId`, which a stored edge carries, so a seeded one carries it too.
+   * The ids of the two edges: an edge's identity is its triplet (`edgeIdFor`), which is the id the server itself gives it, so a seeded edge has the
+   * one a written edge has. The Update finds a stored edge by its `spaceId` and its triplet (from, to, label), whatever the id: what the DELETE case
+   * answered a no-op for was an edge seeded without `spaceId`, which the read filters on, so a stored edge carries it and a seeded one carries it too.
    */
   const edgeIds = async () => {
     const { edgeIdFor } = await import('../../server/dist/brain/edge-id.js');
