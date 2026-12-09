@@ -42,7 +42,7 @@ describe('the kind palette repeats the CSS', () => {
     const spelled: string[] = [];
     for (const entry of readdirSync('src/app', { recursive: true, encoding: 'utf8' })) {
       const file = entry.replace(/\\/g, '/');
-      if (!/\.(ts|html|scss)$/.test(file) || /\.spec\.ts$/.test(file) || file === 'core/kind-palette.ts') continue;
+      if (!/\.(ts|html|scss)$/.test(file) || /\.spec\.ts$/.test(file) || file === 'core/graph-cloud/kind-palette.ts') continue;
       const text = readFileSync(`src/app/${file}`, 'utf8').toLowerCase();
       for (const hex of own) if (text.includes(hex)) spelled.push(`${file}: ${hex}`);
     }

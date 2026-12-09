@@ -4,7 +4,7 @@ import { map, type Observable } from 'rxjs';
 import type { Edge } from './api.types';
 import { filterCall } from './filter-call';
 import { LatestWins } from './latest-wins';
-import { RECORD_KINDS, isRecordKind, type RecordKind } from './record-kinds';
+import { RECORD_KINDS, isRecordKind, type RecordKind } from './graph-cloud/record-kinds';
 
 /**
  * The relations of one record, one page at a time (Q-949): the edges that start at it and the edges that end at it.

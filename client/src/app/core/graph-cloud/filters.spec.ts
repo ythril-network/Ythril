@@ -12,7 +12,7 @@
 import { describe, expect, it } from 'vitest';
 import { editRecord, parseGraphCloud, type GraphCloud } from './cloud';
 import { NO_FILTER, cloudVisibility, kindEntries, labelEntries, onlyType, typeEntries, type CloudFilter, type MenuEntry } from './filters';
-import type { RecordKind } from '../record-kinds';
+import type { RecordKind } from './record-kinds';
 import { kindsCloudOf, type KindsGraph } from './synthetic-cloud.fixture';
 
 /**

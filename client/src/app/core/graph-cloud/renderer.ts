@@ -22,7 +22,7 @@ import type { GraphCloud } from './cloud';
 import type { OrbitCamera } from './camera';
 import { viewProjection } from './camera';
 import { PROJECTED, pickDot, projectDots } from './pick';
-import { KIND_HEX } from '../kind-palette';
+import { KIND_HEX } from './kind-palette';
 import {
   LINE_ATTRIBUTES, LINE_FRAGMENT_SHADER, LINE_VERTEX_SHADER, POINT_ATTRIBUTES, POINT_FRAGMENT_SHADER, POINT_VERTEX_SHADER, UNIFORMS,
 } from './shaders';

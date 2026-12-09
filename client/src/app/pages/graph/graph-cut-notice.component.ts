@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output } f
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import type { CloudCut } from '../../core/graph-cloud/cloud';
 import { PluralText } from '../../core/plural-text.service';
-import { kindWordKey, type RecordKind } from '../../core/record-kinds';
+import { kindWordKey, type RecordKind } from '../../core/graph-cloud/record-kinds';
 import { GRAPH_PHONE_MAX_WIDTH } from './graph-cloud.styles';
 import { ALL_MAX_RECORDS } from './graph-cloud-read';
 

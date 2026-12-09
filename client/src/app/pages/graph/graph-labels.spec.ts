@@ -11,8 +11,9 @@ import { runLayoutRequest } from '../../core/graph-cloud/layout.worker';
 import { PICK_ALPHA_MIN, PROJECTED, projectDots } from '../../core/graph-cloud/pick';
 import { BASE_DOT_ALPHA, dotSize } from '../../core/graph-cloud/renderer';
 import yflows from '../../core/graph-cloud/yflows-cloud.fixture.json';
-import { cloudOf, kindsCloudOf } from '../../core/graph-cloud/synthetic-cloud.fixture';
-import { chooseLabels, edgeLabelsAt, LABEL_CAP, type LabelScene } from './graph-labels';
+import { cloudOf, kindsCloudOf, syntheticCloud100k } from '../../core/graph-cloud/synthetic-cloud.fixture';
+import { cpuPerRun } from '../../testing/cpu-per-run';
+import { chooseLabels, edgeLabelsAt, LABEL_CAP, type LabelScene, type PlacedLabel } from './graph-labels';
 
 const WIDTH = 1400, HEIGHT = 1000;
 /** The label rule of row B2: a dot drawn this wide or wider is named. */
@@ -148,6 +149,35 @@ describe('the Labels toggle: every dot, most connected first (bundle-443)', () =
     expect(placed).toHaveLength(45);
     expect(placed[0]).toMatchObject({ index: 0, kind: 'hover' });
     expect(placed.map((l) => l.index).sort((a, b) => a - b)).toEqual([0, ...range(56, 99)]);
+  });
+
+  it('chooses 45 labels among 100k dots too small for the 14 px rule within 8 ms, walking the head of byDegree and not sorting the cloud', () => {
+    // 8 ms: choosing by a pool of every dot sorted by degree costs 26 ms here (measured: 112,324 indexes, node, comparator sort, three runs 26.1 to 26.5 ms);
+    // the lazy walk reads about a hundred entries of the byDegree order (the 45 placed and the few that collide), so a few ms is generous for it.
+    // The cloud is the kinds cloud of the budgets at 100k (core/graph-cloud/budgets.spec.ts), on its 1280 x 800 canvas, its dots scattered as there.
+    const LABELS_ALL_MS = 8, TOO_SMALL_RADIUS = 3, PLACED_RANK_CEILING = 600, W = 1280, H = 800;
+    const kinds = syntheticCloud100k({ kinds: true });
+    const total = kinds.ids.length;
+    let seed = 7;
+    const next = (): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 - 0.5; };
+    const positions = Float32Array.from({ length: total * 3 }, () => next() * 4000);
+    const sizes = Float32Array.from(kinds.degree, (d) => dotSize(d));
+    const cam = fitCamera(DEFAULT_CAMERA, positions, null, W, H);
+    const projected = projectDots(positions, sizes, cam, W, H);
+    for (let i = 0; i < total; i++) projected[i * PROJECTED + 3] = TOO_SMALL_RADIUS;
+    const big: LabelScene = {
+      projected, alpha: new Float32Array(total).fill(BASE_DOT_ALPHA), names: kinds.names, degree: kinds.degree, byDegree: kinds.byDegree,
+      width: W, height: H, hover: -1, picked: -1, matches: [], members: null, labelsAll: true,
+    };
+    let placed: PlacedLabel[] = [];
+    const ms = cpuPerRun(LABELS_ALL_MS, 'labelsAll', () => big, (s) => { placed = chooseLabels(s); });
+    expect(placed, 'the cap, with no dot big enough for the 14 px rule').toHaveLength(45);
+    const rank = new Int32Array(total);
+    kinds.byDegree.forEach((record, k) => { rank[record] = k; });
+    const ranks = placed.map((l) => rank[l.index]);
+    expect(ranks, 'in the order of byDegree').toEqual([...ranks].sort((a, b) => a - b));
+    expect(ranks[ranks.length - 1], 'from the head of it').toBeLessThan(PLACED_RANK_CEILING);
+    expect(ms, `labelsAll ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(LABELS_ALL_MS);
   });
 });
 

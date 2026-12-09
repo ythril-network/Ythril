@@ -14,7 +14,7 @@
  * E1 adds parse and layout to this file.
  */
 import { describe, expect, it } from 'vitest';
-import { threadCpuMs } from '../../testing/thread-cpu-time';
+import { cpuPerRun } from '../../testing/cpu-per-run';
 import { DEFAULT_CAMERA, fitCamera } from './camera';
 import { parseGraphCloud, type GraphCloud } from './cloud';
 import { cloudVisibility, typeEntries, type CloudFilter } from './filters';
@@ -24,43 +24,15 @@ import { BASE_DOT_ALPHA, baseEdgeAlpha, dotSize } from './renderer';
 import { searchMatches } from './search';
 import { applyView } from './apply-view';
 import { directedFanAnswer, syntheticAnswer100k, syntheticCloud100k } from './synthetic-cloud.fixture';
-import { chooseLabels, type LabelScene, type PlacedLabel } from '../../pages/graph/graph-labels';
 
 /** DEC-F48-2's CI ceilings at 100k records, ms. */
 const SEARCH_MS = 30, FILTER_MS = 50, WALK_MS = 50, PICK_MS = 20;
-/** Runs per measured pass (vet g2 T1: 20 or more, the total divided). */
-const RUNS = 20;
 /** The text every tiled name holds ("-t<k>"): nearly every name matches, the costliest search. */
 const EVERY_NAME = '-t';
 const HITS_FLOOR = 0.9, WALK_FLOOR = 0.2;
 const DEPTH = 3;
 const W = 1280, H = 800;
 
-/** The mean thread-CPU ms of `pass` over `runs` runs; `prepare` runs before each, untimed, and hands the pass its input. */
-function meanCpu<T>(prepare: () => T, pass: (input: T) => void, runs: number): number {
-  let spent = 0;
-  for (let k = 0; k < runs; k++) {
-    const input = prepare();
-    const t0 = threadCpuMs();
-    pass(input);
-    spent += threadCpuMs() - t0;
-  }
-  return spent / runs;
-}
-
-/**
- * The mean thread-CPU ms of `pass` (see `meanCpu`), measured once more when the first measure is over `budget`, and printed when it is: a
- * loaded machine raises even thread CPU time (cache and frequency), and bundle-441's preflight 5 saw the pick at 24.5 ms against 20 while
- * other runs shared the host. A bound missed twice is the finding (pitfall-slow-load-reported-as-failure); the retry is always printed, so a
- * case that keeps needing one is seen.
- */
-function cpuPerRun<T>(budget: number, label: string, prepare: () => T, pass: (input: T) => void, runs = RUNS): number {
-  const first = meanCpu(prepare, pass, runs);
-  if (first <= budget) return first;
-  const second = meanCpu(prepare, pass, runs);
-  console.warn(`budgets: ${label} took ${first.toFixed(1)} ms against ${budget} ms; measured again: ${second.toFixed(1)} ms`);
-  return second;
-}
 const busiest = (c: GraphCloud): number => c.degree.reduce((best, d, i, all) => (d > all[best] ? i : best), 0);
 /** Five types and five labels hidden, never the busiest record's type, so the walk still starts. */
 function someHidden(c: GraphCloud): CloudFilter {
@@ -144,17 +116,17 @@ describe('budgets at 100k records (DEC-F48-2)', () => {
 });
 
 /**
- * bundle-443 (B-F1, B-F10, B-F11): what the kinds, the line pick, the directed walk and the Labels toggle add must stay inside the budgets of the
+ * bundle-443 (B-F1, B-F10, B-F11): what the kinds, the line pick, and the directed walk add must stay inside the budgets of the
  * tab at 100k records, on a cloud with the kinds mix (about 6 % facts, 3 % chrono, 2 % files, each with links: 112,324 records, 178,885 lines).
  * Each pass is timed as above and each case asserts a floor, so a pass made cheap by doing less cannot pass:
  * - the miss path of a click, the worst case of the pointer: a cold projection into the kept buffer, the dot pick over it (`pickDot`) and the line
  *   pick over it, together within the pick's own 20 ms (design B-F1: one projection per camera and size, read by both picks, never a second one);
  * - a depth-3 walk *out* from the record with the most lines starting at it, within the walk's 50 ms, over a directed fan-out cloud where it
  *   reaches most of the cloud (the y-flows tiles point mostly at a few hubs: out from their busiest source the walk reaches 74 of 112,324 records,
- *   so it carries its own, small floor);
- * - the Labels toggle's choice of labels with no dot big enough for the 14 px rule, within LABELS_ALL_MS.
+ *   so it carries its own, small floor).
+ * The Labels toggle's budget sits with the labels (pages/graph/graph-labels.spec.ts), which this folder imports nothing of.
  */
-describe('budgets of the kinds, the line pick, the directed walk and the Labels toggle at 100k (bundle-443)', () => {
+describe('budgets of the kinds, the line pick and the directed walk at 100k (bundle-443)', () => {
   const kinds = syntheticCloud100k({ kinds: true });
   const total = kinds.ids.length;
   const rand = (seed: number): (() => number) => {
@@ -266,28 +238,6 @@ describe('budgets of the kinds, the line pick, the directed walk and the Labels 
     const ms = cpuPerRun(WALK_MS, 'directed depth-3 walk (kinds)', () => edge, (e) => { reached = neighbourhood(kinds, root, DEPTH, e, 'out').members.length; });
     expect(reached).toBe(expected);
     expect(ms, `directed depth-3 walk over the kinds cloud ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(WALK_MS);
-  });
-
-  it('the Labels toggle chooses 45 labels among 100k dots too small for the 14 px rule within 8 ms, walking the head of byDegree and not sorting the cloud', () => {
-    // 8 ms: choosing by a pool of every dot sorted by degree costs 26 ms here (measured: 112,324 indexes, node, comparator sort, three runs 26.1 to 26.5 ms);
-    // the lazy walk reads about a hundred entries of the byDegree order (the 45 placed and the few that collide), so a few ms is generous for it
-    const LABELS_ALL_MS = 8, TOO_SMALL_RADIUS = 3, PLACED_RANK_CEILING = 600;
-    const { positions, sizes, cam } = scatter(kinds);
-    const projected = projectDots(positions, sizes, cam, W, H);
-    for (let i = 0; i < total; i++) projected[i * PROJECTED + 3] = TOO_SMALL_RADIUS;
-    const scene: LabelScene = {
-      projected, alpha: new Float32Array(total).fill(BASE_DOT_ALPHA), names: kinds.names, degree: kinds.degree, byDegree: kinds.byDegree,
-      width: W, height: H, hover: -1, picked: -1, matches: [], members: null, labelsAll: true,
-    };
-    let placed: PlacedLabel[] = [];
-    const ms = cpuPerRun(LABELS_ALL_MS, 'labelsAll', () => scene, (s) => { placed = chooseLabels(s); });
-    expect(placed, 'the cap, with no dot big enough for the 14 px rule').toHaveLength(45);
-    const rank = new Int32Array(total);
-    kinds.byDegree.forEach((record, k) => { rank[record] = k; });
-    const ranks = placed.map((l) => rank[l.index]);
-    expect(ranks, 'in the order of byDegree').toEqual([...ranks].sort((a, b) => a - b));
-    expect(ranks[ranks.length - 1], 'from the head of it').toBeLessThan(PLACED_RANK_CEILING);
-    expect(ms, `labelsAll ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(LABELS_ALL_MS);
   });
 
   /**

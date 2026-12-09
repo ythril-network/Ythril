@@ -8,7 +8,7 @@
  */
 
 import LOOK_VALUES from './look-defaults.json';
-import { KIND_TOKEN } from '../../../core/kind-palette';
+import { KIND_TOKEN } from '../../../core/graph-cloud/kind-palette';
 
 /** The look settings, by the names the mockup's control panel gave them. */
 export interface Look {

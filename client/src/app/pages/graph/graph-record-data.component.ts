@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
-import type { RecordKind } from '../../core/record-kinds';
+import type { RecordKind } from '../../core/graph-cloud/record-kinds';
 import { InstantComponent } from '../../shared/instant.component';
 import { PropertiesViewComponent } from '../../shared/properties-view.component';
 
