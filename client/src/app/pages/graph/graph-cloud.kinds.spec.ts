@@ -1,0 +1,456 @@
+/**
+ * The Graph tab's kinds, walk direction, labels and cut notice (bundle-443; Q-1090, Q-1092; design revision 2: C-F1 to C-F8, A-F2).
+ *
+ * Mounted with the Graph specs' harness. The cloud answers `kinds=all`: one member, five records (two entities, a fact, a chrono entry, a file)
+ * in member order, kind by kind, joined by two edges and two link lines. Each case is a clause of the contract's "Client UI":
+ * - the tab asks for the kinds, and one pill per kind present sits in the tools row, pressed, the entity pill saying the Entities word; a pill
+ *   pressed off hides that kind's dots and its lines, and Reset view presses every kind (C-F1, C-F2, C-F8);
+ * - the Entity types menu counts entities only;
+ * - Direction and Labels are pills beside Pull forward; Outbound and Inbound show only with a pick and Direction on, in a labelled group; the last
+ *   one pressed is aria-disabled and stays pressed when clicked; Direction off walks both ways (C-F3, C-F4);
+ * - a cut answer says "Loaded N of M records" under the counts (role=status, locale numbers); Load all asks with `all=1` and `kinds=all`, is
+ *   disabled and aria-busy while it waits, waits longer than the 30 s default, says a failure in words, and above the hard maximum the notice says
+ *   Load all cannot show more (C-F6, A-F2);
+ * - every new explanation sits behind the app's Help setting (the owner's "help only behind the Help setting").
+ *
+ * Contract additions these cases rely on (named in the test writer's return): host classes `cloud-kind` (with `data-kind`), `cloud-direction` and
+ * `cloud-labels-all` on the pills; the i18n keys `graph.cloud.cut.notice` (plural, `{{shown}}`, `{{count}}`), `graph.cloud.cut.loadAll`,
+ * `graph.cloud.cut.failed`, `graph.cloud.cut.max`, `graph.cloud.help.kinds`, `graph.cloud.help.walk`, `graph.cloud.help.cut`; the pill words
+ * `graph.cloud.direction`, `graph.cloud.labelsToggle`.
+ */
+import { readFileSync } from 'node:fs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { HttpRequest } from '@angular/common/http';
+import { TestBed } from '@angular/core/testing';
+import { TranslocoService } from '@jsverse/transloco';
+import { WAIT_GIVE_UP_MS } from '../../core/wait-give-up';
+import type { GraphCloudAnswer } from '../../core/graph-cloud/cloud';
+import { LINE_ATTRIBUTES } from '../../core/graph-cloud/shaders';
+import {
+  FADED, IDS, NAMES, SERVER_FAULT, answer, button, dotAlpha, el, labels, mount, pickDotOf, reducedMotion, settle, urlOf, type Page, type Runner,
+} from './graph-cloud.harness.fixture';
+
+type Kind = 'entity' | 'fact' | 'chrono' | 'file';
+const KINDS: readonly Kind[] = ['entity', 'fact', 'chrono', 'file'];
+/** The `kinds=all` answer's additive fields (contract, "Server"). */
+type KindsAnswer = GraphCloudAnswer & {
+  kinds?: string[]; memberKindRecords?: number[]; links?: number[]; linkLabel?: number[];
+  cut?: { records: { shown: number; total: number }; edges: { shown: number; total: number } };
+};
+
+/** Where `ALL_WAIT_MS` ends (contract: 90 s, above the server's 60 s deadline). */
+const ALL_WAIT = 90_000;
+const HELP_PREFERENCE = 'ythril.help';
+
+/** The records, in member order, kind by kind, and where each sits in the layout. */
+const ROWS: ReadonlyArray<{ id: string; name: string; kind: Kind; type: string; at: [number, number, number] }> = [
+  { id: 'hub', name: 'Hub', kind: 'entity', type: 'person', at: [0, 0, 0] },
+  { id: 'a', name: 'Alpha', kind: 'entity', type: 'thing', at: [300, 0, 0] },
+  { id: 'f1', name: 'Fact one', kind: 'fact', type: '', at: [0, 300, 0] },
+  { id: 'c1', name: 'Chrono one', kind: 'chrono', type: '', at: [-300, 0, 0] },
+  { id: 'docs/a.md', name: 'a.md', kind: 'file', type: '', at: [0, -300, 0] },
+];
+const EDGE_ROWS: ReadonlyArray<[string, string, string]> = [['hub', 'a', 'knows'], ['hub', 'f1', 'cites']];
+const LINK_ROWS: ReadonlyArray<[string, string, string]> = [['c1', 'hub', 'chrono.entityIds'], ['docs/a.md', 'hub', 'file.entityIds']];
+
+interface Built { body: KindsAnswer; runner: Runner; ids: string[] }
+
+/** The kinds answer of the rows whose kind is not in `without`; lines with an end gone go with it. */
+function build(options: { space?: string; without?: Kind[]; cut?: KindsAnswer['cut'] } = {}): Built {
+  const space = options.space ?? 'work';
+  const rows = ROWS.filter((r) => !(options.without ?? []).includes(r.kind));
+  const ids = rows.map((r) => r.id);
+  const types = [...new Set(rows.map((r) => r.type))];
+  const labelNames = [...new Set([...EDGE_ROWS, ...LINK_ROWS].map(([, , l]) => l))];
+  const at = (id: string): number => ids.indexOf(id);
+  const kept = (list: ReadonlyArray<[string, string, string]>): Array<[string, string, string]> => list.filter(([f, t]) => at(f) >= 0 && at(t) >= 0);
+  const edges = kept(EDGE_ROWS), links = kept(LINK_ROWS);
+  const positions = Float32Array.from(rows.flatMap((r) => r.at));
+  const body: KindsAnswer = {
+    space, revision: 'rev-k', members: [space], memberRecords: [rows.length], ids, names: rows.map((r) => r.name), types, type: rows.map((r) => types.indexOf(r.type)),
+    labels: labelNames, edges: edges.flatMap(([f, t]) => [at(f), at(t)]), edgeLabel: edges.map(([, , l]) => labelNames.indexOf(l)), edgesLeftOut: 0,
+    kinds: [...KINDS], memberKindRecords: KINDS.map((k) => rows.filter((r) => r.kind === k).length),
+    links: links.flatMap(([f, t]) => [at(f), at(t)]), linkLabel: links.map(([, , l]) => labelNames.indexOf(l)),
+    ...(options.cut ? { cut: options.cut } : {}),
+  };
+  return { body, runner: async () => positions.slice(), ids };
+}
+
+const isRead = (space: string) => (r: HttpRequest<unknown>): boolean => r.url === urlOf(space);
+const isLoadAll = (space: string) => (r: HttpRequest<unknown>): boolean => r.url === urlOf(space) && r.params.get('all') === '1' && r.params.get('kinds') === 'all';
+
+/** The English of a counted sentence; the other words of the tab are its keys, which the spec's translation echoes. */
+const WORDS = {
+  'graph.cloud.cut.notice.one': 'Loaded {{shown}} of {{count}} record',
+  'graph.cloud.cut.notice.other': 'Loaded {{shown}} of {{count}} records',
+};
+
+/** The tab mounted, its words set, the cloud read answered with `body`, laid out and drawn once. */
+async function loadedWith(body: GraphCloudAnswer, runner?: Runner, space = 'work'): Promise<Page> {
+  reducedMotion();
+  const page = mount(space, undefined, undefined, runner);
+  TestBed.inject(TranslocoService).setTranslation(WORDS, 'en');
+  page.http.expectOne(isRead(space)).flush(body);
+  await settle();
+  page.frames.run(0);
+  page.fixture.detectChanges();
+  return page;
+}
+async function kindsPage(options: Parameters<typeof build>[0] = {}): Promise<Page> {
+  const b = build(options);
+  return loadedWith(b.body, b.runner, options.space);
+}
+
+/** Draw the frame after a change, as the cases of the other Graph specs do. */
+let frameAt = 1;
+function frame(p: Page): void {
+  p.fixture.detectChanges();
+  p.frames.run(frameAt++);
+  p.fixture.detectChanges();
+}
+/** Pick record `i` of the harness cloud by a click on its dot, and draw the next frame. */
+const pickAt = (p: Page, i: number): void => pickDotOf(p, i, frameAt++);
+
+const hosts = (p: Page, cls: string): HTMLElement[] => Array.from(el(p).querySelectorAll<HTMLElement>(`app-view-bar-pill.${cls}`));
+function pillButton(p: Page, cls: string): HTMLButtonElement {
+  const host = hosts(p, cls)[0];
+  expect(host, `a .${cls} pill in the tools row`).toBeDefined();
+  return host.querySelector('button') as HTMLButtonElement;
+}
+const kindHost = (p: Page, kind: Kind): HTMLElement | undefined => hosts(p, 'cloud-kind').find((h) => h.getAttribute('data-kind') === kind);
+function kindButton(p: Page, kind: Kind): HTMLButtonElement {
+  const host = kindHost(p, kind);
+  expect(host, `a ${kind} kind pill`).toBeDefined();
+  return (host as HTMLElement).querySelector('button') as HTMLButtonElement;
+}
+const kindsPresent = (p: Page): string[] => hosts(p, 'cloud-kind').map((h) => h.getAttribute('data-kind') ?? '');
+const pressed = (b: HTMLButtonElement | null | undefined): string | null | undefined => b?.getAttribute('aria-pressed');
+
+/** Press a toggle pill until it reads `want` (so a case does not depend on which way the tab starts). */
+function setPill(p: Page, b: HTMLButtonElement, want: boolean): void {
+  if ((b.getAttribute('aria-pressed') === 'true') === want) return;
+  b.click();
+  frame(p);
+}
+const lineAlpha = (p: Page): number[] => {
+  const colour = p.rec.attribute(p.gl.LINES, LINE_ATTRIBUTES.colour);
+  return Array.from({ length: colour.length / 8 }, (_, e) => colour[e * 8 + 3]);
+};
+const statusTexts = (p: Page): string[] => Array.from(el(p).querySelectorAll('[role="status"]')).map((n) => n.textContent?.replace(/\s+/g, ' ').trim() ?? '');
+const noticeOf = (p: Page): HTMLElement | undefined => Array.from(el(p).querySelectorAll<HTMLElement>('[role="status"]')).find((n) => /Loaded/.test(n.textContent ?? ''));
+const loadAllButton = (p: Page): HTMLButtonElement => button(p, 'button', 'graph.cloud.cut.loadAll');
+const everyAlpha = (p: Page, ids: string[], pick: (id: string) => boolean): boolean[] => ids.map((id, i) => pick(id) === (dotAlpha(p)[i] > 0));
+
+afterEach(() => {
+  localStorage.removeItem(HELP_PREFERENCE);
+  frameAt = 1;
+});
+
+describe('the tab asks for the kinds (contract, client UI)', () => {
+  it('reads the cloud with kinds=all, and with no all=1 until Load all is pressed', () => {
+    reducedMotion();
+    const page = mount('work');
+    const read = page.http.expectOne(isRead('work'));
+    expect(read.request.params.get('kinds'), 'the opt-in that makes the server send facts, chrono entries and files').toBe('all');
+    expect(read.request.params.has('all'), 'the first read is never the raised ceiling').toBe(false);
+  });
+});
+
+describe('the kind pills (C-F1, C-F2, C-F8)', () => {
+  it('shows one pressed pill per kind the cloud holds, in the tools row, the entity pill saying the Entities word', async () => {
+    const p = await kindsPage();
+    expect(kindsPresent(p)).toEqual(['entity', 'fact', 'chrono', 'file']);
+    for (const k of KINDS) expect(pressed(kindButton(p, k)), `${k} starts shown`).toBe('true');
+    expect(kindButton(p, 'entity').textContent?.trim(), 'the entity pill says the Entities word, not "Types"').toBe('brain.tab.entities');
+    expect(kindHost(p, 'entity')?.closest('.cloud-tools'), 'in the tools row, not the bar\'s centring switch slot').not.toBeNull();
+    // the other three say the kind's one word, a key of the shared kind module that the three languages hold
+    const en = JSON.parse(readFileSync('public/assets/i18n/en.json', 'utf8')) as Record<string, string>;
+    const keys = KINDS.map((k) => kindButton(p, k).textContent?.trim() ?? '');
+    expect(new Set(keys).size, 'one word per kind').toBe(4);
+    for (const key of keys) expect(/\p{L}/u.test(en[key] ?? ''), `${key} is a word of en.json`).toBe(true);
+  });
+
+  it('each kind pill carries a colour swatch of its own colour, so a kind is told by colour and word', async () => {
+    const p = await kindsPage();
+    const colours = KINDS.map((k) => kindHost(p, k)?.querySelector<HTMLElement>('.vb-swatch')?.style.backgroundColor ?? '');
+    for (const [i, c] of colours.entries()) expect(c, `${KINDS[i]} has a swatch colour`).not.toBe('');
+    expect(new Set(colours).size, 'four kinds, four colours').toBe(4);
+  });
+
+  it('shows a pill only for a kind the cloud holds', async () => {
+    const p = await kindsPage({ without: ['chrono'] });
+    expect(kindsPresent(p)).toEqual(['entity', 'fact', 'file']);
+  });
+
+  it('a pill pressed off hides that kind\'s dots and the lines at them; pressed again they come back', async () => {
+    const p = await kindsPage();
+    const b = kindButton(p, 'fact');
+    expect(b, 'a fact pill').toBeDefined();
+    b.click();
+    frame(p);
+    expect(pressed(b)).toBe('false');
+    const ids = build().ids;
+    expect(everyAlpha(p, ids, (id) => id !== 'f1'), 'only the fact is drawn at no alpha').toEqual(ids.map(() => true));
+    expect(lineAlpha(p).map((a) => a > 0), 'hub-alpha, hub-fact, chrono-hub, file-hub: only the line at the fact goes').toEqual([true, false, true, true]);
+    b.click();
+    frame(p);
+    expect(pressed(b)).toBe('true');
+    expect(dotAlpha(p).every((a) => a > 0)).toBe(true);
+    expect(lineAlpha(p).every((a) => a > 0)).toBe(true);
+  });
+
+  it('Reset view presses every kind again and shows every dot', async () => {
+    const p = await kindsPage();
+    kindButton(p, 'fact').click();
+    frame(p);
+    kindButton(p, 'chrono').click();
+    frame(p);
+    expect(pressed(kindButton(p, 'chrono'))).toBe('false');
+    el(p).querySelector<HTMLButtonElement>('.cloud-reset button')?.click();
+    frame(p);
+    for (const k of KINDS) expect(pressed(kindButton(p, k)), k).toBe('true');
+    expect(dotAlpha(p).every((a) => a > 0), 'every record drawn').toBe(true);
+  });
+
+  it('the Entity types menu counts entities only, so a fact or a file is not a type', async () => {
+    const p = await kindsPage();
+    const menu = Array.from(el(p).querySelectorAll<HTMLElement>('app-view-bar-menu'))
+      .find((m) => m.querySelector('summary')?.textContent?.trim().startsWith('graph.cloud.filter.types')) as HTMLElement;
+    const details = menu.querySelector('details') as HTMLDetailsElement;
+    details.open = true;
+    details.dispatchEvent(new Event('toggle'));
+    p.fixture.detectChanges();
+    const rows = Array.from(menu.querySelectorAll('label')).map((l) => l.textContent?.replace(/\s+/g, ' ').trim() ?? '');
+    expect(rows.slice().sort()).toEqual(['person 1', 'thing 1']);
+  });
+});
+
+describe('Direction and Labels (C-F3, C-F4)', () => {
+  /** The harness cloud: hub-alpha, hub-beta, alpha-gamma, and the pair delta-epsilon. Alpha is reached from Hub and reaches Gamma. */
+  const A = IDS.indexOf('a'), HUB = IDS.indexOf('hub'), C = IDS.indexOf('c');
+  const walk = (p: Page, which: 'outbound' | 'inbound'): HTMLButtonElement => button(p, 'button', `brain.query.direction.${which}`);
+
+  async function onAlpha(): Promise<Page> {
+    reducedMotion();
+    const page = mount('work');
+    page.http.expectOne(isRead('work')).flush(answer('work'));
+    await settle();
+    page.frames.run(0);
+    page.fixture.detectChanges();
+    return page;
+  }
+  /** Alpha picked, Direction on, and both walk pills pressed: the state each case starts from. */
+  async function directedOnAlpha(): Promise<Page> {
+    const p = await onAlpha();
+    pickAt(p, A);
+    setPill(p, pillButton(p, 'cloud-direction'), true);
+    setPill(p, walk(p, 'outbound'), true);
+    setPill(p, walk(p, 'inbound'), true);
+    return p;
+  }
+
+  it('Direction and Labels are toggle pills beside Pull forward, announcing their state', async () => {
+    const p = await onAlpha();
+    for (const cls of ['cloud-direction', 'cloud-labels-all']) {
+      const b = pillButton(p, cls);
+      expect(b, cls).toBeDefined();
+      expect(['true', 'false'], `${cls} says whether it is on`).toContain(pressed(b));
+      expect(hosts(p, cls)[0].parentElement, `${cls} sits in Pull forward's row`).toBe(hosts(p, 'cloud-pull')[0].parentElement);
+    }
+    expect(pillButton(p, 'cloud-direction').textContent?.trim()).toBe('graph.cloud.direction');
+    expect(pillButton(p, 'cloud-labels-all').textContent?.trim()).toBe('graph.cloud.labelsToggle');
+  });
+
+  it('Outbound and Inbound show only with a pick and Direction on, in a labelled group', async () => {
+    const p = await onAlpha();
+    setPill(p, pillButton(p, 'cloud-direction'), true);
+    expect(walk(p, 'outbound'), 'with nothing picked there is no walk to qualify').toBeUndefined();
+    pickAt(p, A);
+    setPill(p, pillButton(p, 'cloud-direction'), false);
+    expect(walk(p, 'outbound'), 'Direction off: no Outbound').toBeUndefined();
+    expect(walk(p, 'inbound'), 'Direction off: no Inbound').toBeUndefined();
+    setPill(p, pillButton(p, 'cloud-direction'), true);
+    for (const which of ['outbound', 'inbound'] as const) {
+      expect(walk(p, which), which).toBeDefined();
+      const group = walk(p, which).closest('[role="group"]');
+      expect(group, `${which} is inside a role="group"`).not.toBeNull();
+      expect(group?.getAttribute('aria-label') ?? group?.getAttribute('aria-labelledby'), 'the group is labelled').toBeTruthy();
+      expect(group?.getAttribute('aria-label'), 'and not the Depth group\'s label').not.toBe('graph.cloud.depth');
+      expect(['true', 'false']).toContain(pressed(walk(p, which)));
+    }
+  });
+
+  it('Outbound alone lights what the pick points at, Inbound alone what points at it, both ways with both', async () => {
+    const p = await directedOnAlpha();
+    const lit = (): number[] => [dotAlpha(p)[HUB], dotAlpha(p)[C]];
+    expect(lit(), 'both pressed: Hub and Gamma are both lit').toEqual([1, 1]);
+    walk(p, 'inbound').click();
+    frame(p);
+    expect(pressed(walk(p, 'inbound'))).toBe('false');
+    expect(dotAlpha(p)[C], 'Alpha knows Gamma: reached outbound').toBe(1);
+    expect(dotAlpha(p)[HUB], 'Hub knows Alpha: not reached outbound').toBeCloseTo(FADED, 6);
+    walk(p, 'inbound').click();
+    frame(p);
+    walk(p, 'outbound').click();
+    frame(p);
+    expect(pressed(walk(p, 'outbound'))).toBe('false');
+    expect(dotAlpha(p)[HUB], 'reached inbound').toBe(1);
+    expect(dotAlpha(p)[C], 'not reached inbound').toBeCloseTo(FADED, 6);
+  });
+
+  it('the last pressed one is aria-disabled with a tooltip, focusable, and stays pressed when clicked', async () => {
+    const p = await directedOnAlpha();
+    document.body.appendChild(el(p));
+    walk(p, 'inbound').click();
+    frame(p);
+    const last = walk(p, 'outbound');
+    expect(last.getAttribute('aria-disabled'), 'the last one on cannot be switched off').toBe('true');
+    expect(last.disabled, 'aria-disabled, not disabled: it keeps the focus').toBe(false);
+    expect(last.getAttribute('title'), 'a tooltip saying why').toBeTruthy();
+    last.focus();
+    expect(document.activeElement === last || last.matches(':focus'), 'it can take the focus').toBe(true);
+    last.click();
+    frame(p);
+    expect(pressed(walk(p, 'outbound')), 'a click leaves it pressed').toBe('true');
+    expect(pressed(walk(p, 'inbound'))).toBe('false');
+    expect(walk(p, 'inbound').getAttribute('aria-disabled'), 'the other one is free to press').not.toBe('true');
+    el(p).remove();
+  });
+
+  it('Direction off walks both ways whatever the walk pills last said', async () => {
+    const p = await directedOnAlpha();
+    walk(p, 'inbound').click();
+    frame(p);
+    expect(dotAlpha(p)[HUB]).toBeCloseTo(FADED, 6);
+    setPill(p, pillButton(p, 'cloud-direction'), false);
+    expect(dotAlpha(p)[HUB], 'Hub is reached again').toBe(1);
+    expect(dotAlpha(p)[C], 'and Gamma').toBe(1);
+  });
+
+  it('Labels names the dots of the picture, and off takes the names away', async () => {
+    const p = await onAlpha();
+    expect(labels(p), 'no label before the pill is pressed').toEqual([]);
+    setPill(p, pillButton(p, 'cloud-labels-all'), true);
+    expect(labels(p).slice().sort(), 'every record is named, whatever the dots\' size').toEqual(NAMES.slice().sort());
+    setPill(p, pillButton(p, 'cloud-labels-all'), false);
+    expect(labels(p)).toEqual([]);
+  });
+});
+
+describe('a cut cloud and Load all (C-F6, A-F2)', () => {
+  const CUT = { records: { shown: 5, total: 12 }, edges: { shown: 4, total: 9 } };
+  const cutPage = (cut = CUT): Promise<Page> => kindsPage({ cut });
+
+  it('says "Loaded 5 of 12 records" in a status region under the counts, with Load all beside it', async () => {
+    const p = await cutPage();
+    const notice = noticeOf(p);
+    expect(notice, 'a notice').toBeDefined();
+    expect(notice?.textContent?.replace(/\s+/g, ' ').trim()).toContain('Loaded 5 of 12 records');
+    const counts = el(p).querySelector('.cloud-counts') as HTMLElement;
+    expect(counts, 'the counts').not.toBeNull();
+    expect(counts.compareDocumentPosition(notice as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING, 'under the counts').toBeTruthy();
+    expect(loadAllButton(p), 'a Load all button').toBeDefined();
+    expect(loadAllButton(p).disabled).toBe(false);
+    // and the same tab with nothing cut says nothing of it
+    const whole = await kindsPage();
+    expect(statusTexts(whole).filter((t) => /Loaded/.test(t)), 'no notice without a cut').toEqual([]);
+    expect(loadAllButton(whole), 'no Load all without a cut').toBeUndefined();
+  });
+
+  it('writes the numbers for the language: 50,000 of 1,200,345', async () => {
+    const p = await cutPage({ records: { shown: 50_000, total: 1_200_345 }, edges: { shown: 1, total: 2 } });
+    expect(noticeOf(p), 'a notice').toBeDefined();
+    expect(noticeOf(p)?.textContent?.replace(/\s+/g, ' ').trim()).toContain('Loaded 50,000 of 1,200,345 records');
+  });
+
+  it('above the hard maximum the notice says Load all cannot show more; below it, it does not', async () => {
+    const over = await cutPage({ records: { shown: 50_000, total: 1_200_345 }, edges: { shown: 1, total: 2 } });
+    expect(el(over).textContent, 'over a million records').toContain('graph.cloud.cut.max');
+    const under = await cutPage();
+    expect(el(under).textContent, 'Load all can show 12').not.toContain('graph.cloud.cut.max');
+  });
+
+  it('Load all asks again with all=1 and kinds=all, and is disabled and aria-busy while it waits', async () => {
+    const p = await cutPage();
+    expect(loadAllButton(p), 'Load all').toBeDefined();
+    loadAllButton(p).click();
+    p.fixture.detectChanges();
+    p.http.expectOne(isLoadAll('work'));
+    expect(loadAllButton(p).disabled, 'a second press asks nothing').toBe(true);
+    expect(loadAllButton(p).getAttribute('aria-busy')).toBe('true');
+  });
+
+  it('the answer to Load all, with no cut, takes the notice away and draws every record', async () => {
+    const p = await cutPage();
+    expect(loadAllButton(p), 'Load all').toBeDefined();
+    loadAllButton(p).click();
+    p.fixture.detectChanges();
+    p.http.expectOne(isLoadAll('work')).flush(build().body);
+    await settle();
+    p.frames.run(9);
+    p.fixture.detectChanges();
+    expect(noticeOf(p)).toBeUndefined();
+    expect(loadAllButton(p)).toBeUndefined();
+  });
+
+  it('waits longer than the 30 s every other read gives up at, and gives up with a failure text at its own bound', async () => {
+    const p = await cutPage();
+    expect(loadAllButton(p), 'Load all').toBeDefined();
+    vi.useFakeTimers();
+    loadAllButton(p).click();
+    p.fixture.detectChanges();
+    const read = p.http.expectOne(isLoadAll('work'));
+    vi.advanceTimersByTime(WAIT_GIVE_UP_MS + 1_000);
+    p.fixture.detectChanges();
+    expect(read.cancelled, 'the default wait did not end it').toBe(false);
+    expect(loadAllButton(p).disabled, 'still waiting').toBe(true);
+    expect(el(p).textContent).not.toContain('graph.cloud.cut.failed');
+    vi.advanceTimersByTime(ALL_WAIT);
+    p.fixture.detectChanges();
+    expect(read.cancelled, 'its own wait ended it').toBe(true);
+    expect(el(p).textContent, 'a failure text, in words').toContain('graph.cloud.cut.failed');
+    expect(loadAllButton(p).disabled, 'Load all can be pressed again').toBe(false);
+  });
+
+  it('a refused Load all says so and keeps the cloud that is drawn', async () => {
+    const p = await cutPage();
+    expect(loadAllButton(p), 'Load all').toBeDefined();
+    loadAllButton(p).click();
+    p.fixture.detectChanges();
+    p.http.expectOne(isLoadAll('work')).flush({ error: 'busy' }, { status: SERVER_FAULT, statusText: 'Server Error' });
+    await settle();
+    p.fixture.detectChanges();
+    expect(el(p).textContent).toContain('graph.cloud.cut.failed');
+    expect(loadAllButton(p).disabled).toBe(false);
+    expect(el(p).querySelector('.cloud-state app-error-state'), 'the cloud on the stage is not replaced by an error').toBeNull();
+    expect(noticeOf(p), 'the cut is still said').toBeDefined();
+  });
+});
+
+describe('the new explanations sit behind the Help setting', () => {
+  /** Every element whose own text is the line. */
+  const holders = (p: Page, line: string): HTMLElement[] =>
+    Array.from(el(p).querySelectorAll<HTMLElement>('*')).filter((n) => Array.from(n.childNodes).some((c) => c.nodeType === Node.TEXT_NODE && c.textContent?.includes(line)));
+  const CUT = { records: { shown: 5, total: 12 }, edges: { shown: 4, total: 9 } };
+
+  it('with the Help setting off, no help line is on the page, with a cut cloud and Direction on', async () => {
+    const p = await kindsPage({ cut: CUT });
+    setPill(p, pillButton(p, 'cloud-direction'), true);
+    expect(pillButton(p, 'cloud-direction'), 'the pill is there to explain').toBeDefined();
+    const text = el(p).textContent ?? '';
+    expect(text, 'the cut notice is there to explain').toMatch(/Loaded/);
+    expect(text.match(/graph\.[\w.]*\.help\.[\w.]+/g) ?? [], 'a help line of the tab').toEqual([]);
+  });
+
+  it('with it on, the kinds and the walk are explained once in the whole-space panel and the cut once beside its notice', async () => {
+    localStorage.setItem(HELP_PREFERENCE, 'shown');
+    const p = await kindsPage({ cut: CUT });
+    for (const line of ['graph.cloud.help.kinds', 'graph.cloud.help.walk']) {
+      const found = holders(p, line);
+      expect(found, line).toHaveLength(1);
+      expect(found[0].closest('app-graph-whole-panel'), `${line} in the whole-space panel`).not.toBeNull();
+    }
+    expect(holders(p, 'graph.cloud.help.cut'), 'the cut help').toHaveLength(1);
+    expect(el(p).querySelector('app-view-bar')?.textContent, 'the bar holds no help text').not.toContain('graph.cloud.help');
+  });
+});

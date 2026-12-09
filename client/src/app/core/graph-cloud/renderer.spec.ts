@@ -15,8 +15,9 @@ import {
   BASE_EDGE_ALPHA, HOVER_MIN_ALPHA, MAX_PIXEL_RATIO, OTHER_TYPE_COLOUR, TYPE_PALETTE, WebGl2UnavailableError, baseEdgeAlpha, createCloudRenderer, dotSize,
   type CloudCanvas,
 } from './renderer';
-import { LINE_ATTRIBUTES, POINT_ATTRIBUTES } from './shaders';
+import { LINE_ATTRIBUTES, POINT_ATTRIBUTES, POINT_VERTEX_SHADER } from './shaders';
 import { projectDots } from './pick';
+import { kindsCloudOf, type KindsGraph } from './synthetic-cloud.fixture';
 
 import { GL_KINDS as KINDS, GlRecord, fakeGl } from './fake-webgl2.fixture';
 
@@ -198,6 +199,68 @@ describe('the cloud renderer', () => {
     r.resize(800, 600, 1);
     const sizes = Float32Array.from(c.degree, (d) => dotSize(d));
     expect(Array.from(r.project(DEFAULT_CAMERA))).toEqual(Array.from(projectDots(pos, sizes, DEFAULT_CAMERA, 800, 600)));
+  });
+
+  describe('the shape and colour of each kind (bundle-443)', () => {
+    /** Seven records: entities e0 to e2, facts f0 and f1, a chrono entry c0, a file x0; five links, one from each non-entity to an entity and one more from f1. */
+    const MIX: KindsGraph = {
+      records: [
+        { id: 'e0', kind: 'entity' }, { id: 'e1', kind: 'entity' }, { id: 'e2', kind: 'entity' },
+        { id: 'f0', kind: 'fact' }, { id: 'f1', kind: 'fact' }, { id: 'c0', kind: 'chrono' }, { id: 'x0', kind: 'file' },
+      ],
+      edges: [[0, 1], [1, 2]],
+      links: [[3, 0], [4, 1], [5, 2], [6, 0], [4, 2]],
+    };
+    const mixMade = (): { rec: GlRecord; gl: WebGL2RenderingContext; c: GraphCloud; pos: Float32Array } => {
+      const rec = new GlRecord();
+      const c = kindsCloudOf(MIX);
+      return { rec, gl: fakeGl(rec), c, pos: positionsFor(c.ids.length) };
+    };
+
+    it('gives every dot a shape attribute that holds its record\'s kind: 0 entity, 1 fact, 2 chrono, 3 file', () => {
+      const { rec, gl, c, pos } = mixMade();
+      const r = createCloudRenderer(canvasWith(gl), c, pos);
+      r.draw(DEFAULT_CAMERA);
+      const shape = rec.attribute(gl.POINTS, POINT_ATTRIBUTES.shape);
+      expect(Array.from(shape)).toEqual([0, 0, 0, 1, 1, 2, 3]);
+    });
+
+    it('gives a cloud of the old shape, entities only, the shape 0 for every dot', () => {
+      const { rec, gl, c, pos } = made();
+      const r = createCloudRenderer(canvasWith(gl), c, pos);
+      r.draw(DEFAULT_CAMERA);
+      const shape = rec.attribute(gl.POINTS, POINT_ATTRIBUTES.shape);
+      expect(shape).toHaveLength(RECORDS);
+      expect(Array.from(shape).every((s) => s === 0)).toBe(true);
+    });
+
+    it('declares the shape in the dot shader at the location the renderer binds it to', () => {
+      expect(POINT_VERTEX_SHADER).toMatch(new RegExp(`layout\\(location=${POINT_ATTRIBUTES.shape}\\)\\s*in\\s+float\\s+a_shape`));
+    });
+
+    it('puts a picked or hovered non-entity dot back in its kind colour, and keeps its shape throughout', () => {
+      const { rec, gl, c, pos } = mixMade();
+      const r = createCloudRenderer(canvasWith(gl), c, pos);
+      r.draw(DEFAULT_CAMERA);
+      const colours = (): number[] => Array.from(rec.attribute(gl.POINTS, POINT_ATTRIBUTES.colour));
+      const base = colours();
+      r.setEmphasis(5, 6);
+      expect(colours().slice(15, 21), 'the picked and the hovered dot are drawn in the accent').not.toEqual(base.slice(15, 21));
+      expect(Array.from(rec.attribute(gl.POINTS, POINT_ATTRIBUTES.shape))).toEqual([0, 0, 0, 1, 1, 2, 3]);
+      r.setEmphasis(-1, -1);
+      expect(colours()).toEqual(base);
+    });
+
+    it('draws a link as a line like an edge: one line per edge and per link, between the positions of its two ends', () => {
+      const { rec, gl, c, pos } = mixMade();
+      createCloudRenderer(canvasWith(gl), c, pos).draw(DEFAULT_CAMERA);
+      expect(c.src, 'two edges and five links').toHaveLength(7);
+      expect(rec.draws.find((d) => d.mode === gl.LINES)?.count).toBe(7 * 2);
+      const ends = rec.attribute(gl.LINES, LINE_ATTRIBUTES.position);
+      const link = 2;
+      expect(Array.from(ends.subarray(link * 6, link * 6 + 3))).toEqual(Array.from(pos.subarray(c.src[link] * 3, c.src[link] * 3 + 3)));
+      expect(c.ids[c.src[link]], 'the first link starts at the fact').toBe('f0');
+    });
   });
 
   it('deletes on destroy every buffer, program, shader and vertex array it made, and draws nothing after', () => {

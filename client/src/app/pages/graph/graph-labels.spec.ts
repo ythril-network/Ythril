@@ -11,7 +11,8 @@ import { runLayoutRequest } from '../../core/graph-cloud/layout.worker';
 import { PICK_ALPHA_MIN, PROJECTED, projectDots } from '../../core/graph-cloud/pick';
 import { BASE_DOT_ALPHA, dotSize } from '../../core/graph-cloud/renderer';
 import yflows from '../../core/graph-cloud/yflows-cloud.fixture.json';
-import { chooseLabels, LABEL_CAP, type LabelScene } from './graph-labels';
+import { cloudOf, kindsCloudOf } from '../../core/graph-cloud/synthetic-cloud.fixture';
+import { chooseLabels, edgeLabelsAt, LABEL_CAP, type LabelScene } from './graph-labels';
 
 const WIDTH = 1400, HEIGHT = 1000;
 /** The label rule of row B2: a dot drawn this wide or wider is named. */
@@ -81,6 +82,116 @@ describe('the cap', () => {
     expect(names.length).toBe(B2_CAP);
     expect(LABEL_CAP).toBe(B2_CAP);
     expect(names[0]).toBe(n - B2_CAP);
+  });
+});
+
+/**
+ * bundle-443, the Labels toggle: with `labelsAll` on, no pick and no search, every dot drawn at PICK_ALPHA_MIN or more is a candidate, walked in
+ * the cloud's `byDegree` order (most connected first, ties by index) and stopped at the cap of 45 placed labels, whatever its size on screen. A
+ * pick or a search keeps its own rule, and the hovered and picked dots are named first as ever. Off, the 14 px rule is back.
+ */
+describe('the Labels toggle: every dot, most connected first (bundle-443)', () => {
+  /** The cloud's own order: highest degree first, ties by index, as `parseGraphCloud` builds `byDegree`. */
+  const orderOf = (degree: Int32Array): Int32Array =>
+    Int32Array.from(Array.from(degree, (_, i) => i).sort((a, b) => degree[b] - degree[a] || a - b));
+  /** `grid(n, 4)`: every dot far under the 14 px rule, its degree its index, so the most connected is the last. */
+  function tiny(n: number): ReturnType<typeof grid> {
+    const g = grid(n, 4);
+    for (let i = 0; i < n; i++) g.degree[i] = i;
+    return g;
+  }
+  const all = (g: ReturnType<typeof grid>, over: Partial<LabelScene> = {}): LabelScene => scene(g, { labelsAll: true, byDegree: orderOf(g.degree), ...over });
+  const range = (from: number, to: number): number[] => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+  it('names dots drawn far under 14 px, where without the toggle none is named', () => {
+    const g = tiny(30);
+    expect(labelled(all(g))).toEqual(range(0, 29));
+    expect(labelled(scene(g, { labelsAll: false, byDegree: orderOf(g.degree) })), 'the toggle off is the 14 px rule again').toEqual([]);
+  });
+
+  it('keeps the cap of 45 and takes the 45 most connected, in the order of byDegree', () => {
+    const g = tiny(100);
+    const placed = chooseLabels(all(g));
+    expect(placed).toHaveLength(45);
+    expect(placed.map((l) => l.index), 'the most connected first').toEqual(range(55, 99).reverse());
+  });
+
+  it('walks past a dot drawn under PICK_ALPHA_MIN, and names one drawn just over it', () => {
+    const g = tiny(60);
+    for (let i = 50; i < 60; i++) g.alpha[i] = PICK_ALPHA_MIN / 2;
+    g.alpha[49] = PICK_ALPHA_MIN * 1.05;
+    expect(labelled(all(g)), 'the ten faded dots are passed over and the walk goes on to fill the cap').toEqual(range(5, 49));
+  });
+
+  it('walks past a dot behind the camera, which has no screen position', () => {
+    const g = tiny(50);
+    for (let i = 45; i < 50; i++) { g.projected[i * PROJECTED] = Number.NaN; g.projected[i * PROJECTED + 1] = Number.NaN; }
+    expect(labelled(all(g))).toEqual(range(0, 44));
+  });
+
+  it('still places no two labels over each other: the dot that collides is passed over and the cap is counted in labels placed', () => {
+    const g = tiny(4);
+    g.projected[PROJECTED] = g.projected[0]; g.projected[PROJECTED + 1] = g.projected[1];
+    g.degree.set([3, 2, 1, 0]);
+    expect(labelled(all(g))).toEqual([0, 2, 3]);
+  });
+
+  it('leaves a pick and a search their own rule: the members, or the matches, are named and not every dot', () => {
+    const g = tiny(10);
+    expect(labelled(all(g, { picked: 3, members: [3, 4] }))).toEqual([3, 4]);
+    expect(labelled(all(g, { matches: [7] }))).toEqual([7]);
+  });
+
+  it('names the dot under the pointer first, within the cap, and fills the rest from the walk', () => {
+    const g = tiny(100);
+    const placed = chooseLabels(all(g, { hover: 0 }));
+    expect(placed).toHaveLength(45);
+    expect(placed[0]).toMatchObject({ index: 0, kind: 'hover' });
+    expect(placed.map((l) => l.index).sort((a, b) => a - b)).toEqual([0, ...range(56, 99)]);
+  });
+});
+
+describe('the labels of the lines (bundle-443)', () => {
+  /** A hundred and twenty dots in pairs on a grid, each pair joined by an edge 60 px long and the pairs 120 px apart: sixty lines whose labels collide with none. */
+  const PAIRS = 60;
+  const lines = cloudOf({
+    ids: Array.from({ length: PAIRS * 2 }, (_, i) => `n${i}`),
+    edges: Array.from({ length: PAIRS }, (_, k) => [`n${k * 2}`, `n${k * 2 + 1}`] as [string, string]),
+  }, 'r1');
+  const spread = (): Float32Array => {
+    const p = new Float32Array(PAIRS * 2 * PROJECTED);
+    for (let k = 0; k < PAIRS; k++) {
+      const x = LEFT + (k % COLUMNS) * COLUMN, y = TOP + Math.floor(k / COLUMNS) * ROW;
+      for (const [dot, dx] of [[k * 2, 0], [k * 2 + 1, 60]] as const) { p[dot * PROJECTED] = x + dx; p[dot * PROJECTED + 1] = y; p[dot * PROJECTED + 2] = 1; p[dot * PROJECTED + 3] = 2; }
+    }
+    return p;
+  };
+  const everyLine = Array.from({ length: PAIRS }, (_, e) => e);
+
+  it('names at most 40 lines, the first 40 of the list it is given, each with its label', () => {
+    const placed = edgeLabelsAt(lines, everyLine, spread(), WIDTH, HEIGHT, -1);
+    expect(placed).toHaveLength(40);
+    expect(placed.map((l) => l.edge)).toEqual(everyLine.slice(0, 40));
+    expect(placed.every((l) => l.text === 'joins')).toBe(true);
+  });
+
+  it('writes the label of the line\'s own kind of join: an edge its label, a link its class word', () => {
+    const c = kindsCloudOf({
+      records: [{ id: 'e0', kind: 'entity' }, { id: 'e1', kind: 'entity' }, { id: 'f0', kind: 'fact' }],
+      edges: [[0, 1]], links: [[2, 0]],
+    });
+    const p = new Float32Array(3 * PROJECTED);
+    [[100, 100], [300, 100], [200, 300]].forEach(([x, y], i) => { p[i * PROJECTED] = x; p[i * PROJECTED + 1] = y; p[i * PROJECTED + 2] = 1; p[i * PROJECTED + 3] = 4; });
+    const placed = edgeLabelsAt(c, [0, 1], p, WIDTH, HEIGHT, -1);
+    expect(placed.map((l) => [l.edge, l.text])).toEqual([[0, 'joins'], [1, 'about']]);
+  });
+
+  it('passes over a line with an end behind the camera, or whose middle lies outside the view', () => {
+    const p = spread();
+    p[0] = Number.NaN; p[1] = Number.NaN; // line 0: its first end has no screen position
+    p[(2 * 2) * PROJECTED] = WIDTH + 400; p[(2 * 2 + 1) * PROJECTED] = WIDTH + 500; // line 2: both ends far right of the view
+    const placed = edgeLabelsAt(lines, [0, 1, 2, 3], p, WIDTH, HEIGHT, -1);
+    expect(placed.map((l) => l.edge)).toEqual([1, 3]);
   });
 });
 

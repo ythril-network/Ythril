@@ -7,7 +7,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CAMERA, type OrbitCamera } from './camera';
-import { HIT_SLOP_PX, MIN_HIT_PX, PICK_ALPHA_MIN, PROJECTED, PROJECTED_RADIUS, PROJECTED_SX, PROJECTED_SY, pickAt, pickDot, projectDots } from './pick';
+import {
+  HIT_SLOP_PX, LINE_HIT_PX, LINE_PICK_ALPHA_MIN, MIN_HIT_PX, PICK_ALPHA_MIN, PROJECTED, PROJECTED_RADIUS, PROJECTED_SX, PROJECTED_SY, pickAt, pickDot, pickLine, projectDots,
+} from './pick';
 import { MIN_POINT_PX, POINT_VERTEX_SHADER } from './shaders';
 
 describe('the one point-size floor and the offsets of a projected dot', () => {
@@ -95,6 +97,123 @@ describe('picking', () => {
     expect(pickDot(p, Float32Array.of(OPAQUE), W / 2, H / 2)).toBe(-1);
     const front = projectDots(Float32Array.of(0, 0, 0), Float32Array.of(SIZE), CAM, W, H);
     expect(pickDot(front, Float32Array.of(OPAQUE), W / 2, H / 2)).toBe(0);
+  });
+});
+
+/**
+ * bundle-443: picking a line. `pickLine` reads the same projected buffer the dot pick reads (`PROJECTED` numbers per record, screen x and y first),
+ * and answers the edge nearest the pointer within LINE_HIT_PX CSS pixels of its segment, passing over a line drawn under LINE_PICK_ALPHA_MIN.
+ * The buffer is built by hand in screen pixels: the rule under test is a distance on the screen, not the camera.
+ */
+describe('picking a line (bundle-443)', () => {
+  /** Four dots at screen positions: a pair 100 px apart on one row, and a second pair 4 px below it. */
+  const SCREEN: ReadonlyArray<[number, number]> = [[100, 100], [300, 100], [100, 104], [300, 104], [500, 300]];
+  const screen = (spots: ReadonlyArray<[number, number]> = SCREEN): Float32Array => {
+    const p = new Float32Array(spots.length * PROJECTED);
+    spots.forEach(([x, y], i) => { p[i * PROJECTED + PROJECTED_SX] = x; p[i * PROJECTED + PROJECTED_SY] = y; p[i * PROJECTED + 2] = 1; p[i * PROJECTED + PROJECTED_RADIUS] = 4; });
+    return p;
+  };
+  /** Edge 0 joins dots 0 and 1 (the upper row), edge 1 dots 2 and 3 (4 px lower). */
+  const SRC = Int32Array.of(0, 2), DST = Int32Array.of(1, 3);
+  const OPAQUE_LINE = Float32Array.of(0.9, 0.9);
+  /** The line is `y = 100`: the pointer this far below it, along its middle. */
+  const below = (px: number): [number, number] => [200, 100 + px];
+
+  it('picks the line within its hit distance of the segment, and none beyond it', () => {
+    const p = screen();
+    expect(pickLine(p, Int32Array.of(0), Int32Array.of(1), Float32Array.of(0.9), ...below(0)), 'on the line').toBe(0);
+    expect(pickLine(p, Int32Array.of(0), Int32Array.of(1), Float32Array.of(0.9), ...below(LINE_HIT_PX - 0.2)), 'just inside the reach').toBe(0);
+    expect(pickLine(p, Int32Array.of(0), Int32Array.of(1), Float32Array.of(0.9), ...below(-(LINE_HIT_PX - 0.2))), 'and on the other side').toBe(0);
+    expect(pickLine(p, Int32Array.of(0), Int32Array.of(1), Float32Array.of(0.9), ...below(LINE_HIT_PX + 0.2)), 'just beyond the reach').toBe(-1);
+    expect(pickLine(p, Int32Array.of(0), Int32Array.of(1), Float32Array.of(0.9), ...below(40)), 'far from it').toBe(-1);
+  });
+
+  it('measures to the segment and not to the line through it: the ends\' reach is round, and past it nothing is hit', () => {
+    const p = screen();
+    const one = [Int32Array.of(0), Int32Array.of(1), Float32Array.of(0.9)] as const;
+    expect(pickLine(p, ...one, 100 - (LINE_HIT_PX - 0.2), 100), 'just before the first end').toBe(0);
+    expect(pickLine(p, ...one, 300 + (LINE_HIT_PX - 0.2), 100), 'just past the second end').toBe(0);
+    expect(pickLine(p, ...one, 100 - (LINE_HIT_PX + 3), 100), 'on the line\'s extension, past the reach of the end').toBe(-1);
+    expect(pickLine(p, ...one, 300 + 60, 100), 'well along the extension').toBe(-1);
+    expect(pickLine(p, ...one, 100 - 4, 100 + 4), 'near the end by the diagonal: 5.7 px away').toBe(-1);
+  });
+
+  it('answers the nearest of two lines within reach', () => {
+    const p = screen();
+    expect(pickLine(p, SRC, DST, OPAQUE_LINE, 200, 101), '1 px from the upper, 3 px from the lower').toBe(0);
+    expect(pickLine(p, SRC, DST, OPAQUE_LINE, 200, 103), '3 px from the upper, 1 px from the lower').toBe(1);
+    expect(pickLine(p, SRC, DST, OPAQUE_LINE, 200, 100 - 3), 'only the upper one is within reach').toBe(0);
+    expect(pickLine(p, SRC, DST, OPAQUE_LINE, 200, 104 + 3), 'only the lower one is within reach').toBe(1);
+  });
+
+  it('passes over a line drawn under the pick floor, and picks the one beneath it', () => {
+    const p = screen();
+    const FADED = LINE_PICK_ALPHA_MIN / 2;
+    expect(pickLine(p, SRC, DST, Float32Array.of(FADED, 0.9), 200, 100), 'the faded upper line is right under the pointer; the lower is 4 px off').toBe(1);
+    expect(pickLine(p, SRC, DST, Float32Array.of(0, 0.9), 200, 100), 'a line drawn at no alpha is not there').toBe(1);
+    expect(pickLine(p, SRC, DST, Float32Array.of(FADED, FADED), 200, 100), 'with both faded nothing is picked').toBe(-1);
+  });
+
+  it('picks a line drawn just over the floor: only what is under it is passed over', () => {
+    const faint = Math.fround(LINE_PICK_ALPHA_MIN * 1.1);
+    expect(pickLine(screen(), SRC, DST, Float32Array.of(faint, 0.9), 200, 100), 'the faint line is under the pointer, the other 4 px off').toBe(0);
+  });
+
+  it('answers -1 for no lines, and passes over a line whose end is behind the camera (no screen position)', () => {
+    const p = screen();
+    expect(pickLine(p, new Int32Array(0), new Int32Array(0), new Float32Array(0), 200, 100)).toBe(-1);
+    p[PROJECTED_SX] = Number.NaN; p[PROJECTED_SY] = Number.NaN;
+    expect(pickLine(p, SRC, DST, OPAQUE_LINE, 200, 100), 'the upper line has an end behind the camera; the lower one is 4 px away').toBe(1);
+    expect(pickLine(p, Int32Array.of(0), Int32Array.of(1), Float32Array.of(0.9), 200, 100)).toBe(-1);
+  });
+
+  it('reads the buffer projectDots makes, so a line between two dots is picked where the renderer draws it', () => {
+    const pos = Float32Array.of(-100, 0, 0, 100, 0, 0, 0, 90, 0);
+    const p = projectDots(pos, Float32Array.of(SIZE, SIZE, SIZE), CAM, W, H);
+    const a = dot(p, 0), b = dot(p, 1);
+    const midX = (a.x + b.x) / 2, midY = (a.y + b.y) / 2;
+    expect(pickLine(p, Int32Array.of(0, 1), Int32Array.of(1, 2), Float32Array.of(0.9, 0.9), midX, midY)).toBe(0);
+    expect(pickLine(p, Int32Array.of(0), Int32Array.of(1), Float32Array.of(0.9), midX, midY + 40)).toBe(-1);
+  });
+});
+
+describe('projecting into a kept buffer (bundle-443)', () => {
+  const pos = Float32Array.of(0, 0, 0, 0, 50, 0, 0, 0, 200, 0, 0, 900);
+  const sizes = Float32Array.of(SIZE, SIZE, SIZE, SIZE);
+
+  it('writes into the buffer it is given when it is long enough, and answers that buffer', () => {
+    const out = new Float32Array(4 * PROJECTED);
+    const p = projectDots(pos, sizes, CAM, W, H, out);
+    expect(p).toBe(out);
+    expect(Array.from(p)).toEqual(Array.from(projectDots(pos, sizes, CAM, W, H)));
+  });
+
+  it('answers what a fresh projection answers whatever the buffer held before: nothing stale is read', () => {
+    const fresh = projectDots(pos, sizes, CAM, W, H);
+    const out = new Float32Array(4 * PROJECTED).fill(7777);
+    projectDots(pos, sizes, CAM, W, H, out);
+    for (let i = 0; i < 4; i++) {
+      expect(dot(out, i).x, `dot ${i} x`).toEqual(dot(fresh, i).x);
+      expect(dot(out, i).y, `dot ${i} y`).toEqual(dot(fresh, i).y);
+      expect(dot(out, i).depth, `dot ${i} depth`).toEqual(dot(fresh, i).depth);
+      if (Number.isFinite(dot(fresh, i).x)) expect(dot(out, i).radius, `dot ${i} radius`).toEqual(dot(fresh, i).radius);
+    }
+    expect(Number.isNaN(dot(out, 3).x), 'the dot behind the camera has no screen position, though the buffer held one').toBe(true);
+  });
+
+  it('makes a new buffer when the one given is too short, and leaves it alone', () => {
+    const short = new Float32Array(2 * PROJECTED).fill(5);
+    const p = projectDots(pos, sizes, CAM, W, H, short);
+    expect(p).not.toBe(short);
+    expect(p).toHaveLength(4 * PROJECTED);
+    expect(Array.from(short)).toEqual(new Array(2 * PROJECTED).fill(5));
+  });
+
+  it('answers a record count by the positions given, not by the buffer, when the buffer is longer', () => {
+    const long = new Float32Array(10 * PROJECTED);
+    const p = projectDots(pos, sizes, CAM, W, H, long);
+    expect(dot(p, 1).y).toBeLessThan(dot(p, 0).y);
+    expect(dot(p, 2).depth).toBeLessThan(dot(p, 0).depth);
   });
 });
 
