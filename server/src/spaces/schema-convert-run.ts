@@ -54,7 +54,6 @@ import {
 } from '../brain/schema-convert-items.js';
 import { schemaConvertRunsInProgress } from '../metrics/schema-convert-metrics.js';
 import { createCoalescingRunner } from '../sync/coalescing-runner.js';
-import { holdInBackground } from '../util/background-work.js';
 import { outsideWriteBound, withinHousekeepingBound } from '../db/write-bound.js';
 import { eachSpace, type WalkResult } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
@@ -814,8 +813,9 @@ function runInBackground(spaceId: string, deps: SchemaConvertDeps = {}): void {
   // Out of the caller's scope (a request's hold, or the watcher's walk unit, which only kicks the run): the passes are the run's own work, each
   // database operation of them ended at the housekeeping figure, and no deadline across a pass that converts as many records as it holds.
   outsideWriteBound(() => {
-    // Taken (or joined) here, in the caller's turn, so the key is held before the caller goes on; a join is held as the space's work too.
-    holdInBackground('schema-convert', spaceId, background.run(spaceId, () => withinHousekeepingBound(async () => {
+    // Taken (or joined) here, in the caller's turn, so the key is held before the caller goes on. The runner holds each flight once (and its queued
+    // rerun): a join holds nothing more, and the job never rejects, so there is nothing to catch (F15).
+    void background.run(spaceId, () => withinHousekeepingBound(async () => {
       try {
         for (;;) {
           const after = await driveSchemaConvertRun(spaceId, deps);
@@ -824,7 +824,7 @@ function runInBackground(spaceId: string, deps: SchemaConvertDeps = {}): void {
       } catch (err) {
         reportSpaceFailure(PASS_STEP, spaceId, err, { when: WHEN });
       }
-    })));
+    }));
   });
 }
 

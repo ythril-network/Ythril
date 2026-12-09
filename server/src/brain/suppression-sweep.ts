@@ -47,7 +47,6 @@
  */
 import { col, asFilter } from '../db/mongo.js';
 import { log, peerText } from '../util/log.js';
-import { holdInBackground } from '../util/background-work.js';
 import { RECORD_SUPPRESS_FIELD } from './suppress-embeddings.js';
 import { suppressionTiers } from './suppression-tiers.js';
 import type { KnowledgeType, SpaceMeta } from '../config/types.js';
@@ -206,8 +205,9 @@ export async function dropFileVectors(spaceId: string, fileIds: readonly string[
  * every such write with a warning that meant nothing (`Q-74`).
  */
 export function sweepAfterMetaWrite(id: string, meta: SpaceMeta | undefined): void {
-  // Queued in the caller's turn, so writes of one turn still sweep once; held as background work of the space, a rerun included.
-  holdInBackground('suppression-sweep', id, queueSweep(id, meta));
+  // Queued in the caller's turn, so writes of one turn still sweep once. The runner holds the flight as background work of the space (a rerun
+  // included) once: a write that joins it holds nothing more (F15), and the job never rejects (see `sweepLatestMeta`).
+  void queueSweep(id, meta);
 }
 
 /**
