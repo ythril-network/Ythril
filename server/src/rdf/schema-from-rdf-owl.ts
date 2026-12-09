@@ -313,9 +313,12 @@ function classDraftAt(ctx: ReadContext, member: Term): TypeDraft | undefined {
   return draft !== undefined && !draft.broken && draft.kind !== undefined && draft.kind !== 'edge' && draft.name !== undefined ? draft : undefined;
 }
 
-/** How many `disjointWith` targets `draft` would hold when it also took each of `later` (of its kind) as one: the targets it holds already, each once. */
-function targetsAfter(draft: TypeDraft, later: readonly TypeDraft[]): number {
-  const targets = new Set(draft.claims.filter(c => c.field.startsWith('disjointWith.')).map(c => c.field));
+/** The `disjointWith` targets `draft` holds already, by field: its claims scanned once. */
+const disjointTargetsOf = (draft: TypeDraft): Set<string> => new Set(draft.claims.filter(c => c.field.startsWith('disjointWith.')).map(c => c.field));
+
+/** How many `disjointWith` targets `draft`, holding `held`, would have when it also took each of `later` (of its kind) as one: the targets it holds already, each once. */
+function targetsAfter(held: ReadonlySet<string>, draft: TypeDraft, later: readonly TypeDraft[]): number {
+  const targets = new Set(held);
   for (const y of later) if (y.kind === draft.kind) targets.add(`disjointWith.${y.name!}`);
   return targets.size;
 }
@@ -360,7 +363,8 @@ function readAllDisjointClasses(ctx: ReadContext): void {
     read.sort((x, y) => byCodePoint(x.termIri, y.termIri));
     // The targets a class holds are counted over every node and every owl:disjointWith statement of the file together (V8): a node at the member
     // cap beside one statement on its first class would build a type the schema refuses, and the whole write would be refused by the type's name.
-    if (read.some((x, i) => targetsAfter(x, read.slice(i + 1)) > ALL_DISJOINT_MEMBERS_MAX - 1)) {
+    const held = new Map(read.map(x => [x, disjointTargetsOf(x)] as const));
+    if (read.some((x, i) => targetsAfter(held.get(x)!, x, read.slice(i + 1)) > ALL_DISJOINT_MEMBERS_MAX - 1)) {
       nameAll('too-large', `an AllDisjointClasses node is not read when it gives a class more than ${ALL_DISJOINT_MEMBERS_MAX - 1} disjointWith targets together with the file's other statements: this one is not read`);
       continue;
     }

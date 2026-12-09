@@ -120,7 +120,7 @@ export function primaryAddressOfProperty(meta: Meta, kind: string, type: string 
   return spell(namersOfProperty(meta, kind, type, prop)[0] ?? type);
 }
 
-/** The names of the properties `type` holds: its own and every type's it inherits from, in code-unit order. Bounded by the schema. */
+/** The names of the properties `type` holds: its own and every type's it inherits from, in code-point order. Bounded by the schema. */
 export function propertiesHeldBy(meta: Meta, kind: string, type: string): string[] {
   const closure = closureOf(meta);
   const names = new Set(Object.keys(declaredBy(meta, kind, type)));

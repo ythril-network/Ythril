@@ -88,6 +88,9 @@ export function echoAgrees(value: number, code: string, n: number, usual: string
   return Math.abs(n - c) <= ECHO_TOLERANCE * Math.max(Math.abs(n), Math.abs(c));
 }
 
+/** How many different values `quads` state: a property is one value however many addresses state it, so the statements are counted by what they say. */
+export const distinctObjects = (quads: readonly Quad[]): number => new Set(quads.map(q => JSON.stringify(q.object))).size;
+
 /** The literal value the statements of one slot agree on, or a `several-values` reason over the slot. */
 function oneValue(L: MarkLedger, quads: readonly Quad[]): string | null {
   const values = new Set(quads.map(q => (q.object as LiteralTerm).value));
@@ -188,8 +191,10 @@ export function readUnmarked(L: MarkLedger, readers: MarkReaders, prop: string, 
     if (L.reason('property-not-marked-for-languages', qs, true)) properties[key] = (qs[0]!.object as LiteralTerm).value;
   }
   if (ucums.length > 0) {
-    const read = ucums.length === 1 ? ucumValueOf(ucums[0]!.object) : null;
-    if (ucums.length > 1) L.reason('several-values', ucums);
+    // One value stated at several addresses of the property is one value (R4-4): its statements are all answered, and the value is read once.
+    const several = distinctObjects(ucums) > 1;
+    const read = several ? null : ucumValueOf(ucums[0]!.object);
+    if (several) L.reason('several-values', ucums);
     else if (read === null) L.reason('datatype-refused', ucums);
     else if (L.reason('property-not-marked-as-quantity', ucums, true)) { properties[prop] = read.value; properties[companionKey(prop, 'unit')] = read.code; }
     if (numbers.length > 0) L.reason('property-not-marked-as-quantity', numbers);
