@@ -7,7 +7,7 @@
  */
 import { TestBed } from '@angular/core/testing';
 import { describe, it, expect, vi } from 'vitest';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
 import { NEVER, of, throwError, type Observable } from 'rxjs';
 import { SpacesStore } from './spaces-store.service';
 import { AdminApi } from '../../core/admin-api.service';
@@ -417,7 +417,6 @@ describe('RDF names card, the stored edges are read for the space shown (Q-1069 
 });
 
 describe('RDF names card, the switch-off warning as the mockup draws it (final drive DR1, review F6, lenses L3.1, L3.7, L4.1)', () => {
-  const fill = (key: string, p: Record<string, unknown> = {}) => en[key]!.replace(/\{\{\s*(\w+)\s*\}\}/g, (_m, n: string) => String(p[n]));
   async function switchOff(o: Opts = {}) {
     const m = await setup({ space: ON, ...o });
     m.state.schTypeSchemas = { entity: { Cat: emptyTypeSchemaState({ subTypeOf: ['Animal'] }), Animal: emptyTypeSchemaState() } } as never;
@@ -431,7 +430,7 @@ describe('RDF names card, the switch-off warning as the mockup draws it (final d
   it('says what saving keeps and what switching on again does; each declaration opens its type, each fixed label its edges in Brain', async () => {
     const { q, el, state, fixture } = await switchOff();
     const text = q('rdf-switch-warning')?.textContent ?? '';
-    expect(text).toContain(fill('rdf.switchWarning.off.keeps', { declarations: 1, edges: 17 }));
+    expect(text).toContain('Saving with RDF off keeps 1 type declaration and 17 stored edges exactly as they are, as plain data.');
     expect(text).toContain(en['rdf.switchWarning.off.again']);
     const brain = [...el.querySelectorAll<HTMLAnchorElement>('[data-testid="rdf-edges-in-brain"]')];
     expect(brain.map(a => a.textContent?.trim())).toEqual([en['rdf.switchWarning.off.showInBrain'], en['rdf.switchWarning.off.showInBrain']]);
@@ -439,7 +438,8 @@ describe('RDF names card, the switch-off warning as the mockup draws it (final d
     const decl = el.querySelectorAll<HTMLButtonElement>('[data-testid="rdf-decl-link"]');
     expect(decl.length).toBe(1);
     expect(decl[0]!.tagName).toBe('BUTTON');
-    expect(decl[0]!.textContent).toContain('Cat is a kind of Animal');
+    expect(decl[0]!.textContent?.trim()).toBe('Cat is a kind of');
+    expect(decl[0]!.closest('li')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Cat is a kind of Animal');
     decl[0]!.click();
     fixture.detectChanges();
     expect(state.settingsTab()).toBe('schema');
@@ -447,11 +447,38 @@ describe('RDF names card, the switch-off warning as the mockup draws it (final d
     expect(state.schSelectedType).toEqual({ kt: 'entity', name: 'Cat' });
   });
 
-  it('a cut count is said as "about N"', async () => {
+  it('a cut count is said as "N or more"', async () => {
     const { q } = await switchOff({ er: () => ({ spaceId: 'platform', entityTypes: [], relationships: [{ from: 'Cat', to: 'Cat', label: 'sameAs', count: 14 }], truncated: { scan: 'edges', limit: 5000 } }) });
     const text = q('rdf-switch-warning')?.textContent ?? '';
-    expect(text).toContain(fill('rdf.switchWarning.off.keepsAbout', { declarations: 1, edges: 14 }));
-    expect(text).toContain(fill('rdf.switchWarning.off.edgesAbout', { label: 'sameAs', count: 14 }));
+    expect(text).toContain('keeps 1 type declaration and 14 or more stored edges exactly');
+    expect(text).toContain('14 or more sameAs and differentFrom edges');
+    expect(text).toContain('14 or more edges');
+  });
+
+  it('draws the mockup\'s structure: the headline and what saving keeps, then each section as heading, sentence, list, what happens to them (final drive 2, G1)', async () => {
+    const { q } = await switchOff();
+    const warning = q('rdf-switch-warning')!;
+    const flat = (e: Element) => (e.textContent ?? '').replace(/\s+/g, ' ').trim();
+    // The order of the parts, not only that each is present: the declarations' list came before its heading, and the edges had no heading.
+    expect([...warning.children].map(c => c.tagName)).toEqual(['H4', 'P', 'SECTION', 'SECTION']);
+    expect(flat(warning.children[0]!)).toBe(en['rdf.switchWarning.off.headline']);
+    const [decls, edges] = [q('rdf-switch-declarations')!, q('rdf-switch-edges')!];
+    expect([...warning.children].slice(2)).toEqual([decls, edges]);
+    for (const section of [decls, edges]) expect([...section.children].map(c => c.tagName), section.getAttribute('data-testid')!).toEqual(['H5', 'P', 'UL', 'P']);
+    expect(flat(decls.children[0]!)).toBe('1 type declaration');
+    expect(flat(decls.children[1]!)).toBe('“Is a kind of”, “means the same as” and “can never also be”. While RDF is off, nothing is inherited from them and none is checked.');
+    expect([...decls.querySelectorAll('li')].map(flat)).toEqual(['Cat is a kind of Animal']);
+    expect(flat(decls.children[3]!)).toBe('Kept in the schema, as written.');
+    expect(flat(edges.children[0]!)).toBe('17 sameAs and differentFrom edges');
+    expect(flat(edges.children[1]!)).toBe('While RDF is off, these no longer count as “the same” or “different” in reads, exports and SPARQL.');
+    expect([...edges.querySelectorAll('li')].map(flat)).toEqual(['sameAs 14 edges Show them in Brain', 'differentFrom 3 edges Show them in Brain']);
+    expect(flat(edges.children[3]!)).toBe('Kept as ordinary edges.');
+  });
+
+  it('while the count runs or after it failed, the declarations section stands and the edges section is not drawn', async () => {
+    const { q } = await switchOff({ erRead: () => NEVER });
+    expect(q('rdf-switch-declarations')).not.toBeNull();
+    expect(q('rdf-switch-edges')).toBeNull();
   });
 
   it('says it is counting while the read runs, and that the count is unavailable when the read failed', async () => {
@@ -469,5 +496,69 @@ describe('RDF names card, the switch-off warning as the mockup draws it (final d
     expect(source).toMatch(/\.RDF_FIXED_LABELS\b/);
     expect(source).not.toMatch(/from '@ythril-network\/schema/);
     expect(source).not.toMatch(/\[\s*'sameAs'\s*,\s*'differentFrom'\s*\]/);
+  });
+
+  describe('"Show them in Brain" closes the dialog through its unsaved-changes guard, then Brain shows the edges (final drive 2, G2)', () => {
+    async function inBrain(o: Opts = {}) {
+      const m = await switchOff(o);
+      const router = TestBed.inject(Router);
+      // What the dialog held at the moment Brain was asked to show the edges: it must already be closed.
+      const dialogWhenNavigated: (string | null)[] = [];
+      const navigate = vi.spyOn(router, 'navigate').mockImplementation(() => { dialogWhenNavigated.push(m.state.settingsSpace()?.id ?? null); return Promise.resolve(true); });
+      const click = async (init: MouseEventInit = {}) => {
+        const link = m.el.querySelector<HTMLAnchorElement>('li a[href*="type=sameAs"]')!;
+        const ev = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...init });
+        link.dispatchEvent(ev);
+        await m.fixture.whenStable();
+        await Promise.resolve();
+        return ev;
+      };
+      return { ...m, navigate, dialogWhenNavigated, click };
+    }
+
+    it('asks once about the unsaved switch, closes the dialog, and only then opens the edges of that label', async () => {
+      const { navigate, dialogWhenNavigated, click, confirm, state } = await inBrain();
+      expect(state.isDirty(), 'the unticked switch is the unsaved edit the guard asks about').toBe(true);
+      const ev = await click();
+      expect(ev.defaultPrevented).toBe(true);
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(state.settingsSpace(), 'the dialog stayed open over Brain').toBeNull();
+      expect(navigate).toHaveBeenCalledTimes(1);
+      expect(navigate).toHaveBeenCalledWith(['/brain'], { queryParams: { space: 'platform', tab: 'edges', type: 'sameAs' } });
+      expect(dialogWhenNavigated, 'Brain was asked to show the edges while the dialog was still open').toEqual([null]);
+    });
+
+    it('a declined guard changes nothing: the dialog stays, Brain is not opened', async () => {
+      const { navigate, click, confirm, state } = await inBrain({ confirm: false });
+      await click();
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(state.settingsSpace()?.id).toBe('platform');
+      expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it('with nothing unsaved it closes without asking', async () => {
+      const { navigate, click, confirm, state, q, fixture } = await inBrain();
+      (q('rdf-switch') as HTMLInputElement).click();   // ticked again: the draft is the stored setting
+      fixture.detectChanges();
+      state.rdfForm = { enabled: false, base: BASE, vocab: '' };
+      state.markPristine();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(state.isDirty()).toBe(false);
+      await click();
+      expect(confirm).not.toHaveBeenCalled();
+      expect(state.settingsSpace()).toBeNull();
+      expect(navigate).toHaveBeenCalledTimes(1);
+    });
+
+    it('a click for another tab (a modifier key) is the browser\'s: nothing is asked, nothing closed', async () => {
+      const { navigate, click, confirm, state } = await inBrain();
+      const ev = await click({ ctrlKey: true });
+      expect(ev.defaultPrevented).toBe(false);
+      expect(confirm).not.toHaveBeenCalled();
+      expect(state.settingsSpace()?.id).toBe('platform');
+      expect(navigate).not.toHaveBeenCalled();
+    });
   });
 });
