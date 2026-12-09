@@ -322,8 +322,11 @@ describe('the fixed labels are OWL\'s own properties, never own terms of the sch
   it('the export writes no own ObjectProperty, no NodeShape and no statement about sameAs or differentFrom', () => {
     const meta = resolved();
     assert.ok(meta.typeSchemas.edge.sameAs && meta.typeSchemas.edge.differentFrom, 'the resolved meta holds the fixed labels (a floor: the case reads them)');
+    // The fixed labels live at two addresses: the vocabulary's edge/sameAs (what the export wrote before) and OWL's own IRIs they now resolve to
+    // (an export that writes `owl:sameAs a owl:ObjectProperty` or labels the OWL IRI itself makes OWL's property an own term of the space).
+    const OWL_FIXED = new Set(['http://www.w3.org/2002/07/owl#sameAs', 'http://www.w3.org/2002/07/owl#differentFrom']);
     const own = exported(meta)
-      .filter(q => q.subject.kind === 'iri' && /\/edge\/(sameAs|differentFrom)(#|$)/.test(q.subject.value))
+      .filter(q => q.subject.kind === 'iri' && (/\/edge\/(sameAs|differentFrom)(#|$)/.test(q.subject.value) || OWL_FIXED.has(q.subject.value)))
       .map(q => `${q.subject.value} ${q.predicate.value} ${q.object.value ?? q.object.id ?? ''}`);
     assert.deepEqual(own.slice(0, 8), [], `the export writes the fixed labels as own terms (${own.length} statements)`);
   });

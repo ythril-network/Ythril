@@ -102,29 +102,37 @@ describe('an inverse pair keeps the direction with data on every door', { skip, 
     });
   }
 
-  it('the probe cap: a file of labels at the cap is decided, one pair past it is left undecided and named too-large', async () => {
+  it('the probe cap: a file of exactly the cap in labels is decided, a file one pair past it is left undecided and named too-large', async () => {
     const cap = actModule.INVERSE_PROBE_LABELS_MAX;
     assert.ok(Number.isInteger(cap) && cap >= 2, 'INVERSE_PROBE_LABELS_MAX is not exported by server/src/spaces/schema-rdf-import-act.ts');
-    const file = (pairs) => PREFIXES + Array.from({ length: pairs }, (_, i) => pairText(`${EX}a${i}`, `a${i}`, `${EX}b${i}`, `b${i}`)).join('');
-    const atPairs = Math.floor(cap / 2);
-    const at = await build('rest', CAP.at, file(atPairs));
+    // A pair is two labels, so a file of whole pairs states exactly the cap in labels only when the cap is even; a pair past it is the least a file can add.
+    assert.equal(cap % 2, 0, `INVERSE_PROBE_LABELS_MAX (${cap}) is odd: no file of whole pairs states exactly the cap in labels`);
+    const file = (labels) => PREFIXES + Array.from({ length: labels / 2 }, (_, i) => pairText(`${EX}a${i}`, `a${i}`, `${EX}b${i}`, `b${i}`)).join('');
+    const at = await build('rest', CAP.at, file(cap));
     assert.ok(at.ok, fmt(at));
-    assert.deepEqual((at.body?.notTaken ?? []).filter(n => n.why === 'too-large').slice(0, 3), [], `${atPairs * 2} labels (at the cap of ${cap}) were named too-large`);
-    const past = await build('rest', CAP.past, file(atPairs + 1));
+    assert.deepEqual((at.body?.notTaken ?? []).filter(n => n.why === 'too-large').slice(0, 3), [], `${cap} labels (exactly the cap) were named too-large`);
+    const past = await build('rest', CAP.past, file(cap + 2));
     assert.ok(past.ok, fmt(past));
-    assert.ok((past.body?.notTaken ?? []).some(n => n.why === 'too-large'), `${(atPairs + 1) * 2} labels (past the cap of ${cap}) named nothing too-large`);
+    assert.ok((past.body?.notTaken ?? []).some(n => n.why === 'too-large'), `${cap + 2} labels (a pair past the cap of ${cap}) named nothing too-large`);
   });
 
   it('the dropped IRI is named with its text bounded, and no answer carries a raw control character', async () => {
     const long = `${EX}${'x'.repeat(5_000)}`;
     await d.col(d.spaceCollection(TEXT, 'edges')).insertOne(edgeDoc(TEXT, 'text-e1', 'short'));
-    // The long IRI is the dropped side (its partner has data); the control character sits in the object of a single triple, the dropped side
-    // by A6, in a file of its own, since a parser may refuse the IRI and that file then names nothing.
+    // The long IRI is the dropped side (its partner has data). A parser refuses a control character in an IRI and the whole file with it, so the
+    // control character (A26) sits in a literal the answer repeats: a comment with a language tag is named unreadable-value, its text the entry's object.
     const longFile = `${PREFIXES}${pairText(`${EX}short`, 'short', long, 'longone')}`;
-    const controlFile = `${PREFIXES}<${EX}ctlb> a owl:ObjectProperty ; rdfs:label "ctlb" ; owl:inverseOf <${EX}ctl\\u0007x> .\n<${EX}ctl\\u0007x> a owl:ObjectProperty ; rdfs:label "ctl" .\n`;
+    const controlFile = `${PREFIXES}<${EX}ctl> a owl:ObjectProperty ; rdfs:label "ctl" ; rdfs:comment "bell\\u0007here"@en .\n`;
     for (const door of ['rest', 'mcp']) {
       const c = await build(door, TEXT, controlFile, { dryRun: true });
-      assert.ok(!(c.text ?? '').includes('\u0007'), `${door}: the answer to an IRI with a control character carries the raw character`);
+      assert.ok(c.ok, `${door}: the file with a control character in a literal was not read, so the case asserts nothing: ${fmt(c)}`);
+      const named = (c.body?.notTaken ?? []).filter(n => n.constraint === 'rdfs:comment');
+      assert.equal(named.length, 1, `${door}: the language-tagged comment is not named: ${JSON.stringify(c.body?.notTaken ?? []).slice(0, 400)}`);
+      assert.ok(String(named[0].object).includes('bell'), `${door}: the entry lost the text it names: ${JSON.stringify(named[0])}`);
+      for (const e of c.body?.notTaken ?? []) {
+        assert.ok(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(`${e.subject}${e.message}${e.object ?? ''}`), `${door}: an entry carries a raw control character: ${JSON.stringify(e)}`);
+      }
+      assert.ok(!(c.text ?? '').includes('\u0007'), `${door}: the answer carries the raw character`);
       const a = await build(door, TEXT, longFile, { dryRun: true });
       assert.ok(a.ok, fmt(a));
       assert.ok(!(a.text ?? '').includes('x'.repeat(1_000)), `${door}: the answer carries the long IRI unbounded`);

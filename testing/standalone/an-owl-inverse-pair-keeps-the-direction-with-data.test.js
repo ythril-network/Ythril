@@ -96,7 +96,8 @@ describe('an owl:inverseOf pair keeps one direction', () => {
       const answer = read(pair({ both: true }), { from: ['declared'], mode, stored, labelsWithData: new Set(['wide']) });
       assert.deepEqual(answer.refusals, [], mode);
       assert.equal(answer.typeSchemas.edge?.smile?.inverseOf, 'wide', `${mode}: the stored declaration did not win: ${JSON.stringify(answer.typeSchemas.edge)}`);
-      assert.equal(answer.typeSchemas.edge?.wide?.inverseOf, undefined, `${mode}: the other direction was stored beside it`);
+      // The inverse name is no label of its own (as in the cases above): a read that adds `wide` beside the stored `smile` stores the pair twice.
+      assert.equal(answer.typeSchemas.edge?.wide, undefined, `${mode}: the inverse name was added as a label of its own: ${JSON.stringify(answer.typeSchemas.edge)}`);
     }
   });
 
