@@ -64,7 +64,7 @@ interface Step {
     /* The chain scrolls inside itself rather than widening the page — this has to survive an iframe. */
     .chain { display: flex; gap: 0; padding: 4px 18px 16px; overflow-x: auto; }
     .step { flex: 1 0 auto; min-width: 108px; max-width: 190px; position: relative; padding: 2px 5px; }
-    .step + .step::before { content: "→"; position: absolute; left: -6px; top: 26px;
+    .step + .step::before { content: "→"; content: "→" / ""; position: absolute; left: -6px; top: 26px;
       color: var(--text-muted); font-size: 12px; }
     .box { border: 1px solid var(--border); background: var(--bg-primary); border-radius: 9px;
       padding: 9px 10px; height: 100%; }
