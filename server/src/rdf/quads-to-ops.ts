@@ -436,9 +436,8 @@ export function classOfType(object: Term): ClassReading {
  */
 export function classTermOf(object: Term, names: AddressNames): { owners: readonly TermOwner[]; how: 'schema' | 'vocabulary' } | null {
   const read = classOfType(object);
-  if (read.as !== 'class') return null;
-  const t = termOfIri(read.iri, names);
-  return t.answer === 'term' ? { owners: t.owners, how: t.how } : null;
+  const t = read.as === 'class' ? termOfIri(read.iri, names) : null;
+  return t?.answer === 'term' ? { owners: t.owners, how: t.how } : null;
 }
 
 /** The candidate a type statement is for the record's type: the untyped entity's class, or a class term none of whose owners is a property; else `null`. */
@@ -456,16 +455,10 @@ export function typeCandidateOf(q: Quad, names: AddressNames): TypeCandidate | n
  * would give the record.
  */
 export function resolveTypes(candidates: readonly TypeCandidate[], kind: RecordKind): { resolved: Array<{ quad: Quad; type: string | null; how: 'schema' | 'vocabulary' }>; unsettled: Quad[] } {
-  const resolved: Array<{ quad: Quad; type: string | null; how: 'schema' | 'vocabulary' }> = [];
-  const unsettled: Quad[] = [];
-  for (const c of candidates) {
-    const mine = c.owners.filter(w => w.kind === kind);
-    if (mine.length === 1) resolved.push({ quad: c.quad, type: mine[0]!.type, how: c.how });
-    else unsettled.push(c.quad);
-  }
+  const owned = candidates.map(c => ({ c, mine: c.owners.filter(w => w.kind === kind) }));
   const order = (r: { quad: Quad; how: string }): string => `${r.how === 'schema' ? 0 : 1}${r.quad.object.kind === 'iri' ? r.quad.object.value : ''}`;
-  resolved.sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0));
-  return { resolved, unsettled };
+  const resolved = owned.filter(o => o.mine.length === 1).map(o => ({ quad: o.c.quad, type: o.mine[0]!.type, how: o.c.how }));
+  return { resolved: resolved.sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0)), unsettled: owned.filter(o => o.mine.length !== 1).map(o => o.c.quad) };
 }
 
 /** The type of a `kind` record that the type statements `types` give it, as {@link decideKind} decides it: `undefined` when none names a type of the kind. */
