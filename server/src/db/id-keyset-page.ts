@@ -50,8 +50,11 @@ export interface IdPageSpec {
   collection: string;
   /** The rows to page over; the cursor is ANDed to it. */
   filter: Readonly<Record<string, unknown>>;
-  /** The fields to read: always named, because a page that reads whole rows reads a vector per row. */
-  projection: Readonly<Record<string, 1>>;
+  /**
+   * The fields to read: always named, because a page that reads whole rows reads a vector per row. A field may be an expression the store
+   * computes (a `$substrCP` trim), so a long text is cut before it is sent.
+   */
+  projection: Readonly<Record<string, 1 | object>>;
   /** Rows per page: a positive integer. */
   size: number;
   /** Force the index the cursor walks, where the planner left to choose could read every row of the filter to sort one page. */

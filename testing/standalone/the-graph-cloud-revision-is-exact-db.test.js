@@ -533,7 +533,7 @@ describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
      * Holds the first read of `collectionName` by a cursor: its rows are not given until `release()`. The driver's own `find` and
      * `aggregate` still read the real collection; only the delivery waits, so a read can be in flight while a second is asked for.
      */
-    function holdFirstRead(collectionName, { every = false } = {}) {
+    function holdFirstRead(collectionName, { every = false, only = ['find', 'aggregate'] } = {}) {
       const proto = Object.getPrototypeOf(d.col(d.spaceCollection(CUT_C, 'entities')));
       const real = { find: proto.find, aggregate: proto.aggregate };
       const reads = [];
@@ -556,7 +556,7 @@ describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
         proto[name] = function observed(...args) {
           const cursor = real[name].apply(this, args);
           if (/^gcrev-cut-[cd]_/.test(this.collectionName)) reads.push(this.collectionName);
-          if ((every || !held) && this.collectionName === collectionName) { held = true; heldCount++; return waiting(cursor); }
+          if ((every || !held) && only.includes(name) && this.collectionName === collectionName) { held = true; heldCount++; return waiting(cursor); }
           return cursor;
         };
       }
@@ -613,7 +613,10 @@ describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
       const keys = [];
       for (const name of ['gcrev-cap-1', 'gcrev-cap-2', 'gcrev-cap-3']) keys.push((await d.mint(name, { [CUT_C]: d.row({ knowledge: 'read' }) })).key);
       const readAs = (key) => cloud(CUT_C, {}, 'kinds=all&all=1', key);
-      const hold = holdFirstRead(`${CUT_C}_entities`, { every: true });
+      // Every read of the entities is held, `find` alone: a read of this cloud takes one `find` there before its records (the revision's top),
+      // so the held count is the number of reads in flight. A count also goes through `aggregate`: holding it too counted the first read
+      // twice, and the third was sent before the second had taken its slot (seen once, the second answered 503 and the third waited).
+      const hold = holdFirstRead(`${CUT_C}_entities`, { every: true, only: ['find'] });
       // Settled, never rejected, so a failure below leaves no read of this case running unobserved past its end.
       let first = Promise.resolve(null), second = Promise.resolve(null), third = null;
       try {

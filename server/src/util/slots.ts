@@ -1,7 +1,7 @@
 /**
  * The slots the long reads of a space run in, per family: at most `instance` at once on the instance and `perCaller` per caller (bundle-271,
  * Q-756, r2 R4.6; extracted from the export's own slots, Q-750). The families are the export (`export_*`, every export format shares one
- * budget) and SPARQL (the query endpoint and the Linked Data reads, which run the same quad source).
+ * budget), SPARQL (the query endpoint and the Linked Data reads, which run the same quad source), and the graph cloud's forced read.
  *
  * ## What it prevents
  *
@@ -26,8 +26,13 @@ const SLOTS_PER_CALLER = 1;
 const RETRY_AFTER_SECONDS = 5;
 const BUDGET: SlotFamily = Object.freeze({ instance: SLOTS_PER_INSTANCE, perCaller: SLOTS_PER_CALLER, retryAfterSeconds: RETRY_AFTER_SECONDS });
 
-/** Every family and its budget: today both hold the same one. */
-export const SLOT_FAMILIES = Object.freeze({ export: BUDGET, sparql: BUDGET, sparql_update: BUDGET } satisfies Record<string, SlotFamily>);
+/**
+ * Every family and its budget: today all hold the same one. `graph_cloud_all` is the graph cloud's forced read (`all=1`, bundle-443): up
+ * to a million records under a minute's deadline, so two at once on the instance and one per caller.
+ */
+export const SLOT_FAMILIES = Object.freeze({
+  export: BUDGET, sparql: BUDGET, sparql_update: BUDGET, graph_cloud_all: BUDGET,
+} satisfies Record<string, SlotFamily>);
 
 export type SlotFamilyName = keyof typeof SLOT_FAMILIES;
 
