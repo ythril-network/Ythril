@@ -282,3 +282,49 @@ describe('what a foreign ontology states beyond the export', () => {
     assert.deepEqual(named(answer, 'rdfs:range').map(n => [n.subject, n.why]).sort(), [[ex('count'), 'looser-field'], [ex('mixed'), 'no-field']]);
   });
 });
+
+/*
+ * Q-776 (bundle-277): the D-75 terms a file states. The fixed labels sameAs and differentFrom are OWL's own owl:sameAs and owl:differentFrom
+ * (and the vocabulary's edge/sameAs, edge/differentFrom an older export wrote), never an own edge type a file builds; and an owl:inverseOf
+ * between two properties the file itself declares is read as one label and its inverse name (the ctx.drafts rule readRelation already keeps),
+ * never named no-field, and never both declarations dropped.
+ */
+describe('the D-75 terms a file states: the fixed labels, and an inverse pair the file declares (Q-776)', () => {
+  const OWL_NS = iriOf('owl:Class').replace('Class', '');
+  const base = [Q(ex('Person'), 'rdf:type', 'owl:Class')];
+  const named = (answer, constraint) => answer.notTaken.filter(n => n.constraint === constraint);
+
+  for (const [what, iri] of [
+    ['owl:sameAs', `${OWL_NS}sameAs`], ['owl:differentFrom', `${OWL_NS}differentFrom`],
+    ['the vocabulary\'s edge/sameAs', `${VOCAB}edge/sameAs`], ['the vocabulary\'s edge/differentFrom', `${VOCAB}edge/differentFrom`],
+  ]) {
+    it(`${what} declared as a property is the fixed label, never an own edge type, and no statement of it is left outside`, () => {
+      const answer = read([...base, Q(iri, 'rdf:type', 'owl:ObjectProperty'), Q(iri, 'rdf:type', 'owl:SymmetricProperty')], { from: ['declared'] });
+      assert.deepEqual(answer.refusals, [], what);
+      const own = Object.entries(answer.typeSchemas.edge ?? {}).filter(([name, def]) => name === 'sameAs' || name === 'differentFrom' || def?.iri === iri);
+      assert.deepEqual(own, [], `the fixed label ${what} was read as an own edge type: ${JSON.stringify(own)}`);
+      assert.equal(answer.counts.outside, 0, `${what}: a statement was left outside`);
+      assert.equal(answer.counts.statements, answer.counts.taken + answer.counts.notTaken);
+    });
+  }
+
+  it('owl:inverseOf between two properties the file declares gives one label and its inverse name, and drops neither', () => {
+    const answer = read([
+      ...base, Q(ex('owns'), 'rdf:type', 'owl:ObjectProperty'), Q(ex('hasOwner'), 'rdf:type', 'owl:ObjectProperty'), Q(ex('owns'), 'owl:inverseOf', ex('hasOwner')),
+    ], { from: ['declared'] });
+    assert.deepEqual(answer.refusals, []);
+    assert.deepEqual(named(answer, 'owl:inverseOf').filter(n => n.why === 'no-field'), [], 'owl:inverseOf between two properties the file declares is named no-field');
+    assert.deepEqual(Object.keys(answer.typeSchemas.edge ?? {}), ['owns'], `the stored label is the subject of the one triple (A6), its inverse name no label of its own: ${JSON.stringify(answer.typeSchemas.edge)}`);
+    assert.equal(answer.typeSchemas.edge.owns.inverseOf, 'hasOwner');
+    assert.equal(answer.typeSchemas.edge.owns.iri, ex('owns'));
+  });
+
+  it('an own pair with both labels declared keeps the subject as the stored label and the object as its inverse name, refusing nothing', () => {
+    const answer = read([
+      ...base, Q(`${VOCAB}edge/owns`, 'rdf:type', 'owl:ObjectProperty'), Q(`${VOCAB}edge/ownedBy`, 'rdf:type', 'owl:ObjectProperty'),
+      Q(`${VOCAB}edge/owns`, 'owl:inverseOf', `${VOCAB}edge/ownedBy`),
+    ], { from: ['declared'] });
+    assert.deepEqual(answer.refusals, [], 'an own pair whose two labels are both declared is refused');
+    assert.deepEqual(answer.typeSchemas.edge, { owns: { inverseOf: 'ownedBy' } });
+  });
+});
