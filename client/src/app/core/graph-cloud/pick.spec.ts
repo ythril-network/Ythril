@@ -11,6 +11,8 @@ import {
   HIT_SLOP_PX, LINE_HIT_PX, LINE_PICK_ALPHA_MIN, MIN_HIT_PX, PICK_ALPHA_MIN, PROJECTED, PROJECTED_RADIUS, PROJECTED_SX, PROJECTED_SY, pickAt, pickDot, pickLine, projectDots,
 } from './pick';
 import { MIN_POINT_PX, POINT_VERTEX_SHADER } from './shaders';
+import { DENSE_EDGES, baseEdgeAlpha } from './renderer';
+import { LIT_EDGE_ALPHA } from './neighbourhood';
 
 describe('the one point-size floor and the offsets of a projected dot', () => {
   it('the dot shader floors the point size at the floor pick draws with, in device pixels', () => {
@@ -152,6 +154,16 @@ describe('picking a line (bundle-443)', () => {
     expect(pickLine(p, SRC, DST, Float32Array.of(FADED, 0.9), 200, 100), 'the faded upper line is right under the pointer; the lower is 4 px off').toBe(1);
     expect(pickLine(p, SRC, DST, Float32Array.of(0, 0.9), 200, 100), 'a line drawn at no alpha is not there').toBe(1);
     expect(pickLine(p, SRC, DST, Float32Array.of(FADED, FADED), 200, 100), 'with both faded nothing is picked').toBe(-1);
+  });
+
+  // Bought by bundle-443 fix round 3: at 0.03 the floor sat under a dense cloud's base line (0.033), so a click on empty canvas tested two
+  // million barely visible lines and the miss path missed its budget; a faint haze line is no click target, a lit or sparse one is.
+  it('passes over a dense cloud\'s base line, and picks a sparse cloud\'s base line and a lit line', () => {
+    const p = screen();
+    const dense = Math.fround(baseEdgeAlpha(DENSE_EDGES + 1)), sparse = Math.fround(baseEdgeAlpha(DENSE_EDGES));
+    expect(pickLine(p, SRC, DST, Float32Array.of(dense, dense), 200, 100), 'a dense base line under the pointer').toBe(-1);
+    expect(pickLine(p, SRC, DST, Float32Array.of(sparse, sparse), 200, 100), 'a sparse base line under the pointer').toBe(0);
+    expect(pickLine(p, SRC, DST, Float32Array.of(Math.fround(LIT_EDGE_ALPHA), dense), 200, 100), 'a lit line under the pointer').toBe(0);
   });
 
   it('picks a line drawn just over the floor: only what is under it is passed over', () => {

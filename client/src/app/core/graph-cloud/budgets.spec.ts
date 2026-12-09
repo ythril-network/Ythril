@@ -18,7 +18,7 @@ import { threadCpuMs } from '../../testing/thread-cpu-time';
 import { DEFAULT_CAMERA, fitCamera } from './camera';
 import { parseGraphCloud, type GraphCloud } from './cloud';
 import { cloudVisibility, typeEntries, type CloudFilter } from './filters';
-import { neighbourhood } from './neighbourhood';
+import { LIT_EDGE_ALPHA, neighbourhood } from './neighbourhood';
 import { LINE_HIT_PX, pickAt, pickDot, pickLine, projectDots, PROJECTED } from './pick';
 import { BASE_DOT_ALPHA, baseEdgeAlpha, dotSize } from './renderer';
 import { searchMatches } from './search';
@@ -195,6 +195,9 @@ describe('budgets of the kinds, the line pick, the directed walk and the Labels 
     }
     expect(line, 'a line to put the pointer on').toBeGreaterThanOrEqual(0);
     const sa = kinds.src[line] * PROJECTED, sb = kinds.dst[line] * PROJECTED;
+    // a dense cloud's base haze is no click target (pick.ts LINE_PICK_ALPHA_MIN); the line under the pointer is lit, as a pick lights
+    // its neighbourhood, and the pick still scans every line's alpha
+    edgeAlpha[line] = LIT_EDGE_ALPHA;
     const x = (first[sa] + first[sb]) / 2, y = (first[sa + 1] + first[sb + 1]) / 2;
     let hitLine = -1, hitDot = -1;
     const ms = cpuPerRun(PICK_MS, 'miss path', () => new Float32Array(total * PROJECTED), (kept) => {
@@ -316,6 +319,9 @@ describe('budgets of the kinds, the line pick, the directed walk and the Labels 
     }
     expect(line, 'a line to put the pointer on').toBeGreaterThanOrEqual(0);
     const sa = src[line] * PROJECTED, sb = dst[line] * PROJECTED;
+    // a dense cloud's base haze is no click target (pick.ts LINE_PICK_ALPHA_MIN); the line under the pointer is lit, as a pick lights
+    // its neighbourhood, and the pick still scans every line's alpha
+    edgeAlpha[line] = LIT_EDGE_ALPHA;
     const x = (first[sa] + first[sb]) / 2, y = (first[sa + 1] + first[sb + 1]) / 2;
     let hitLine = -1, hitDot = -2;
     const ms = cpuPerRun(ALL_MISS_MS, 'miss path at the all=1 maxima', () => kept, (buffer) => {
