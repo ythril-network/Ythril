@@ -26,6 +26,7 @@ import { validate as isUuid } from 'uuid';
 import { getDataRoot } from '../config/loader.js';
 import { log, peerText } from '../util/log.js';
 import { isMissingPath } from '../util/path-present.js';
+import { startInBackground } from '../util/background-work.js';
 import type { RdfFormat } from '../rdf/serialize.js';
 import type { ImportMode } from '../rdf/import-reasons.js';
 import type { RdfImportReport, RdfImportSchemaReport } from '../rdf/import-report.js';
@@ -324,6 +325,18 @@ export async function sweepRdfImportOrphans(standing: (id: string) => boolean): 
     catch (err) { log.warn(`an RDF import folder no standing import names could not be removed (${peerText(name)}): ${peerText(err)}`); }
   }
   await sweepReports(Date.now());
+}
+
+/** {@link sweepReports} behind a door that does not wait for it: started now, background work of the instance; a failure is said once. */
+export function sweepReportsInBackground(now: number): void {
+  const sweep = sweepReports(now).catch(err => log.warn(`the RDF import report sweep failed: ${peerText(err)}`));
+  startInBackground('rdf-import-sweep', null, () => sweep);
+}
+
+/** {@link sweepRdfImportOrphans} behind the start's resume, which does not wait for it: started now, background work of the instance. */
+export function sweepRdfImportOrphansInBackground(standing: (id: string) => boolean): void {
+  const sweep = sweepRdfImportOrphans(standing).catch(err => log.warn(`the RDF import sweep failed: ${peerText(err)}`));
+  startInBackground('rdf-import-sweep', null, () => sweep);
 }
 
 /**

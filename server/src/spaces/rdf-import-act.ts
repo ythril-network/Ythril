@@ -57,7 +57,6 @@ import type { SpaceActEntry } from '../config/types.js';
 import { importBodyMaxBytes } from '../config/body-limits.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
 import { isMissingPath } from '../util/path-present.js';
-import { startInBackground } from '../util/background-work.js';
 import { checkQuota, QuotaError } from '../quota/quota.js';
 import { emitWebhookEvent } from '../webhooks/dispatcher.js';
 import { planMetaFor, schemaFingerprintOf } from './schema-stamp.js';
@@ -68,7 +67,7 @@ import {
 import { awaitDoorActs } from './door-acts.js';
 import {
   RDF_IMPORT_ADDRESS_MAX, RDF_IMPORT_DIR, RDF_IMPORT_REPORT_DIR, RDF_IMPORT_REPORT_KEEP_MS, folderPathOf, holdFolder, keepReport, readReport,
-  rdfImportSchemaStep, readState, sweepRdfImportOrphans, sweepReports, writeState, type ActState, type ImportOptions, type SchemaAsked,
+  rdfImportSchemaStep, readState, sweepRdfImportOrphansInBackground, sweepReportsInBackground, writeState, type ActState, type ImportOptions, type SchemaAsked,
 } from './rdf-import-files.js';
 import { rdfSpaceState, type RdfCaller } from '../rdf/rdf-space-state.js';
 import type { RdfFormat } from '../rdf/serialize.js';
@@ -657,10 +656,7 @@ function auditOf(r: RdfImportReport): { counts: Record<string, number>; auditFie
 const standingNames = (id: string): boolean => spaceActsOfKind(getConfig(), KIND).some(e => e.spoolId === id);
 
 defineSpaceActBody(KIND, rdfImportBody);
-defineSpaceActBootSweep(KIND, () => {
-  const sweep = sweepRdfImportOrphans(standingNames).catch(err => log.warn(`the RDF import sweep failed: ${peerText(err)}`));
-  startInBackground('rdf-import-sweep', null, () => sweep);
-});
+defineSpaceActBootSweep(KIND, () => sweepRdfImportOrphansInBackground(standingNames));
 
 /** Does an RDF import stand now, on any space. */
 export function rdfImportStanding(): boolean {
@@ -842,8 +838,7 @@ async function readAndRun(
     });
     await keepReport(report);
     kept = report;
-    const reportSweep = sweepReports(Date.now()).catch(err => log.warn(`the RDF import report sweep failed: ${peerText(err)}`));
-    startInBackground('rdf-import-sweep', null, () => reportSweep);
+    sweepReportsInBackground(Date.now());
     await knobs.hooks?.beforeRegister?.();
     // Asked in the step that registers the act, nothing awaited between: from the registration on a caller's schema write is refused (the gate), so the
     // addressing the act reads under its hold is the one asked here. A space the import can no longer be made in is the act's first answer, not this.
