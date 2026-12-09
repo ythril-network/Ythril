@@ -169,8 +169,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Graph:** "View in graph" from the Entities or Edges table opens the Graph tab with that record picked, its record panel open, at depth 2.
-- **Graph:** Escape, the record panel's close or Whole cloud clears a pick, as a click on empty space does. Below 700 px the record is a bottom sheet and the bar's controls fold behind View controls.
+- **Graph:** "View in graph" from a table opens that record picked at depth 2. Escape, the panel's close or Whole cloud clears a pick, as a click on empty space does; below 700 px the record is a bottom sheet and the controls fold behind View controls.
 - **Tokens:** in Settings → Tokens a click on a token's row, or Enter or Space on it, opens the token editor, where its label, rights, rate limit and second factor are edited; the row's rename and rights pencils are gone.
 - **Encryption at rest:** with `YTHRIL_MASTER_PASSPHRASE` set, saving the config and the other state files no longer stalls the server for a key derivation each time; the key is derived once per process, and files written this way open with every earlier release.
 - **Data quality:** the duplicate and contradiction lists answer `403` for a named `space` the token cannot read; their summaries, a contradiction's `fields` and a metadata conflict's `current` and `losing` show only with read on knowledge or files.
@@ -322,8 +321,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Schema:** a passed round keeps an edge-label declaration its proposer made after proposing it; a local RDF switch is no longer logged as the networks', and `rdf_switched_off` answers only when RDF stops running; a conversion write conflict is retried, not listed `functional_taken`.
 - **Install:** the stack starts on a 2-core host: `OLLAMA_CPUS`, `WHISPER_CPUS` and `UNSTRUCTURED_CPUS` default to 2.0, not 8.0 and 4.0, which Docker refused; raise one in `.env` to your core count at most.
 - **SPARQL:** a `sparql_update` (and `POST .../sparql/update`) that states a relation into a record that exists answered `500`. It is now planned and judged: one Update can swap `sameAs` and `differentFrom` between two records, and a contradiction is refused `identity_contradiction`.
-- **Testing:** a re-run of the failed jobs of CI downloads the test image that `prepare` built in the first attempt: a suite job that failed on a stalled download passes on that re-run, where it failed with `Artifact not found`.
-- **Testing:** a unit of standalone test files whose only failures are time-outs runs once more, alone, after the others and prints that it did; a second time-out, or any other failure, fails the stage. All the reruns of a stage together take at most 15 minutes.
+- **Testing:** a re-run of failed CI jobs downloads the test image `prepare` built first, not failing with `Artifact not found`; standalone test units whose only failures are time-outs run once more, alone, all such reruns of a stage within 15 minutes.
 
 ### Security
 
