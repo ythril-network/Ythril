@@ -246,7 +246,7 @@ import { PluralPipe } from '../../core/plural.pipe';
                    "shortened" on its own reads as "unreliable" — the records that came back are complete and
                    they are the top of the ranking, with nothing missing from the middle. -->
               @if (recallTruncated(); as t) {
-                <div class="alert alert-warning" style="margin-top:12px;">
+                <div class="alert alert-warning alert-stack" style="margin-top:12px;">
                   <div><strong>{{ truncatedTitleText(t.returned, t.count) }}</strong></div>
                   <div style="font-size:12px; margin-top:4px;">{{ 'brain.query.truncated.body' | transloco }}</div>
                   <!-- WHICH bound stopped it, when it was the graph walk rather than the byte budget: the remedy
@@ -271,7 +271,7 @@ import { PluralPipe } from '../../core/plural.pipe';
                    shown must be named, or a reader concludes it does not exist. Placed above the results for the
                    same reason as the truncation notice. -->
               @if (leftOut(); as lo) {
-                <div class="alert alert-warning" role="status" aria-live="polite" style="margin-top:12px;">
+                <div class="alert alert-warning alert-stack" role="status" aria-live="polite" style="margin-top:12px;">
                   <div><strong>{{ leftOutTitleText(lo.count) }}</strong></div>
                   <div style="font-size:12px; margin-top:4px;">{{ 'brain.query.leftOut.body' | transloco }}</div>
                   <ul class="left-out" style="font-size:12px; margin:6px 0 0 18px;">

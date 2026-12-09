@@ -460,10 +460,16 @@ describe('RDF names card, the switch-off warning as the mockup draws it (final d
     const warning = q('rdf-switch-warning')!;
     const flat = (e: Element) => (e.textContent ?? '').replace(/\s+/g, ' ').trim();
     // The order of the parts, not only that each is present: the declarations' list came before its heading, and the edges had no heading.
-    expect([...warning.children].map(c => c.tagName)).toEqual(['H4', 'P', 'SECTION', 'SECTION']);
-    expect(flat(warning.children[0]!)).toBe(en['rdf.switchWarning.off.headline']);
+    // The head row is the warning icon beside the headline over what saving keeps (final drive 3: the box stacks, `alert-stack`).
+    expect([...warning.children].map(c => c.tagName)).toEqual(['DIV', 'SECTION', 'SECTION']);
+    expect(warning.classList.contains('alert-stack'), 'an alert lays its children in one row unless it stacks').toBe(true);
+    const head = warning.children[0]!;
+    expect([...head.children].map(c => c.tagName)).toEqual(['svg', 'DIV']);
+    expect(head.children[0]!.getAttribute('aria-hidden')).toBe('true');
+    expect([...head.children[1]!.children].map(c => c.tagName)).toEqual(['H4', 'P']);
+    expect(flat(head.children[1]!.children[0]!)).toBe(en['rdf.switchWarning.off.headline']);
     const [decls, edges] = [q('rdf-switch-declarations')!, q('rdf-switch-edges')!];
-    expect([...warning.children].slice(2)).toEqual([decls, edges]);
+    expect([...warning.children].slice(1)).toEqual([decls, edges]);
     for (const section of [decls, edges]) expect([...section.children].map(c => c.tagName), section.getAttribute('data-testid')!).toEqual(['H5', 'P', 'UL', 'P']);
     expect(flat(decls.children[0]!)).toBe('1 type declaration');
     expect(flat(decls.children[1]!)).toBe('“Is a kind of”, “means the same as” and “can never also be”. While RDF is off, nothing is inherited from them and none is checked.');

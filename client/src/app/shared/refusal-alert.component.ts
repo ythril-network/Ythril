@@ -29,7 +29,7 @@ import type { RefusalView } from '../core/refusal-text';
   `],
   template: `
     @if (view(); as v) {
-      <div class="alert alert-error" role="alert">
+      <div class="alert alert-error alert-stack" role="alert">
         @if (v.rows.length) {
           <p class="refusal-head"> {{ v.headline }} </p>
           <ul class="refusal-rows">

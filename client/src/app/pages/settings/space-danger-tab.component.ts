@@ -204,7 +204,7 @@ type ActNotice =
 <div class="act-region" role="status" aria-live="polite">
   <span class="sr-only">{{ live.text() }}</span>
   @if (standing(); as s) {
-    <div class="alert alert-warning" style="margin-bottom:16px;font-size:13px;">
+    <div class="alert alert-warning alert-stack" style="margin-bottom:16px;font-size:13px;">
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
         @let row = rowView(s);
         <app-status-pill [variant]="row.variant" [dot]="true">{{ row.stateKey | transloco }}</app-status-pill>

@@ -32,7 +32,7 @@ import { PluralText } from '../../../core/plural-text.service';
   imports: [TranslocoPipe],
   template: `
     @if (paths().length) {
-      <div class="alert alert-warning">
+      <div class="alert alert-warning alert-stack">
         <div><strong>{{ titleText() }}</strong></div>
         <div data-mono style="font-size:12px; margin-top:4px;">{{ paths().join(', ') }}</div>
         <div style="font-size:12px; margin-top:4px;">{{ 'mediaProcessing.pinnedUnknown.body' | transloco }}</div>
