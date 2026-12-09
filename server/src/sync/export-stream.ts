@@ -296,7 +296,9 @@ async function plainFrom(file: string, start: number): Promise<Readable> {
   let size: number;
   try { ({ bytesRead: read } = await fd.read(head, 0, head.length, 0)); size = (await fd.stat()).size; } finally { await fd.close(); }
   if (!isChunkedEnvelope(head.subarray(0, read), size)) return fs.createReadStream(file, { start, highWaterMark: 256 * 1024 });
-  const plain = fs.createReadStream(file, { highWaterMark: 256 * 1024 }).pipe(createChunkedDecryptor(resolveMasterSecret()));
+  // The decryptor (the one step that throws, for no key) is made BEFORE the stream: a stream left behind by a throw still opens, and a failed open nobody listens to is uncaught.
+  const decryptor = createChunkedDecryptor(resolveMasterSecret());
+  const plain = fs.createReadStream(file, { highWaterMark: 256 * 1024 }).pipe(decryptor);
   if (start === 0) return plain;
   let skip = start;
   return Readable.from((async function* () {
