@@ -4,7 +4,7 @@
  *
  * ## What it prevents
  *
- * Three things a runner passes on by default and a test child must not have. The names are matched here and nowhere
+ * Four things a runner passes on by default and a test child must not have. The names are matched here and nowhere
  * else (`a-test-child-environment-is-one-module.test.js` refuses a file that names either outside this module).
  *
  * - **The recorder's credentials.** `YTHRIL_TEST_RUNS_URL` and `YTHRIL_TEST_RUNS_TOKEN` point the test-run RECORDER
@@ -17,13 +17,18 @@
  *   is exactly such a child.
  * - **The results folder (`YTHRIL_TEST_RESULTS_DIR`).** Where a run's results go is the RUNNER'S decision, made in the process that starts the children and handed to them as a destination. A child that inherited the variable would take the runner's folder for its own: a test that builds a scratch repository and runs the recorder in it would read the real results folder, and a test of the default folder would see a moved one. The name is `TEST_RESULTS_DIR_ENV`.
  *
+ * - **The parent's results file (`YTHRIL_TIMING_DESTINATION`, `TIMING_ENV.destination`).** The reporter of the test file that starts a
+ *   child writes there. A child that inherited it writes into the same file, so the event count in its closing line no longer matches and
+ *   the whole run reads as cut off (bundle-440's Full run 48222588617: a fake spawn appended 25 lines to standalone-pure-1of3-2.jsonl). A
+ *   runner hands each child its own file through `extra`.
+ *
  * Only the INHERITED environment is scrubbed. `extra` is what the caller deliberately adds and is merged over the
  * result untouched (a recorder test gives its child a recorder URL on purpose).
  *
  * Every runner and every test that starts a child builds its environment here; none keeps its own copy of the rule.
  */
 
-import { TEST_RESULTS_DIR_ENV } from './timing-reporter.mjs';
+import { TEST_RESULTS_DIR_ENV, TIMING_ENV } from './timing-reporter.mjs';
 
 /** The family of variables only the recorder may hold. */
 export const RECORDER_ENV_PREFIX = 'YTHRIL_TEST_RUNS_';
@@ -42,7 +47,7 @@ export function testChildEnv(extra = {}, base = process.env) {
   const env = {};
   for (const [k, v] of Object.entries(base)) {
     const name = k.toUpperCase();
-    if (name.startsWith(RECORDER_ENV_PREFIX) || name === RUNNER_CONTEXT_ENV || name === TEST_RESULTS_DIR_ENV) continue;
+    if (name.startsWith(RECORDER_ENV_PREFIX) || name === RUNNER_CONTEXT_ENV || name === TEST_RESULTS_DIR_ENV || name === TIMING_ENV.destination) continue;
     env[k] = v;
   }
   return { ...env, ...extra };
