@@ -167,6 +167,8 @@ export const MCP_TOOL_OPERATIONS: Record<string, string | string[] | null> = {
   recall: 'brain.recall',
   graph_traverse: 'brain.traverse',
   space_stats: 'brain.stats',
+  // Q-1051: under the operation its REST twin records.
+  entity_type_stats: 'brain.entity_type_stats',
   // F-46: the live check, under the operation its REST twin records — a stored-data check reads the space's records.
   schema_validate: 'space.schema.validate',
   ingest_status: 'brain.ingest.status',
