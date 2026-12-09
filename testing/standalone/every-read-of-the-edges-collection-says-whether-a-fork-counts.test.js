@@ -150,6 +150,10 @@ const EXEMPT = {
     'brain/links-conversion.ts:previewSpaceLinks', 'brain/links-conversion.ts:convertSpaceInWalk', 'auth/find-where-token-may.ts:findInSpaces',
     'brain/dupe-scanner.ts:recordMatchedText', 'brain/dupe-scanner.ts:owesItsJob', 'brain/dupe-scanner.ts:unchosenVersionsAmong',
   ]),
+  // ── the OWL import's probe (bundle-277, Q-776): which labels hold stored edges, from the label index keys alone
+  ...reasoned('it asks which labels hold at least one stored edge, answered from the (label, _id) index keys alone: a fork row has the label of the chosen row it is a version of, so a `forkOf` clause would change no answer and would make the plan fetch every row', [
+    'spaces/schema-rdf-import-act.ts:labelsWithDataOf',
+  ]),
   // ── the functional guard: a fork row is never stamped, so a marker read finds the subject's edge alone
   ...reasoned('it reads rows by the functional-guard marker, which a fork row is never stamped with (design section 6)', [
     'brain/write-plan/heal-stale-marker.ts:healStaleMarker', 'spaces/edge-guard-index.ts:thinGuards',

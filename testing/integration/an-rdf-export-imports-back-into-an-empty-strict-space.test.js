@@ -63,7 +63,6 @@ const DOCUMENTS = [
 /** What the fixture writes, as literal counts: the guard that makes an equality over two empty lists fail. */
 const EXPECTED = Object.freeze({ entity: 5, fact: 2, chrono: 2, edge: 6, link: 6 });
 
-
 /** A fact's text that needs escaping in Turtle and in JSON, plain and with no language: quotes, backslashes, line ends, tab, markup, syntax, non-ASCII. */
 const NASTY = 'He said "hello"\nsecond line \\ back\\slash <b>&amp;</b> tab\there crlf\r\nend üñï 日本語 \u{1F600} """triple""" \'single\' @en "x"^^<http://x/y> # not a comment { } ] [ \\u0041 not an A';
 
