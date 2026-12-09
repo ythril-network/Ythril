@@ -20,15 +20,38 @@
  * Pure.
  */
 import { MERGE_FNS, type KnowledgeType } from '@ythril-network/schema';
+import { byCodePoint, storedSideOfInversePair } from '@ythril-network/schema/internal';
 import type { Term } from './literals.js';
 import {
   OWL, RDF, RDFS, XSD, YTHRIL, isIntegerDatatype, keyOf, literalValue, numberValue, plainText, renamedFromOf, RENAMED_FROM_UNREADABLE,
-  type NotTakenWhy, type Stmt,
+  type Ledger, type NotTakenWhy, type Stmt,
 } from './schema-from-rdf-store.js';
 import {
-  draftOf, nameKey, readCarries, readTerm, refuseWith, type PropDraft, type ReadContext, type TypeDraft,
+  draftOf, nameKey, readCarries, readTerm, refuseWith, type PropDraft, type ReadContext, type TermReading, type TypeDraft,
 } from './schema-from-rdf-drafts.js';
 import { TYPE_RELATION_TERMS } from './schema-owl-shacl.js';
+import { FIXED_TERM_IRIS } from './term-iri.js';
+
+/** The most classes one `owl:AllDisjointClasses` node is read with: a node of more is named `too-large`, never read in part (Q-776, A8). */
+export const ALL_DISJOINT_MEMBERS_MAX = 100;
+/** The most pairwise claims the `owl:AllDisjointClasses` nodes of one file make together: a node past it is named `too-large` (Q-776, A8). */
+export const ALL_DISJOINT_PAIRS_MAX = 5_000;
+
+const FIXED_LABEL_IRIS: ReadonlySet<string> = new Set(Object.values(FIXED_TERM_IRIS));
+const isFixedLabel = (name: string): boolean => Object.hasOwn(FIXED_TERM_IRIS, name);
+
+/**
+ * Is the term at `iri` a fixed edge label (Q-769): OWL's own `owl:sameAs` or `owl:differentFrom`, or the vocabulary's `edge/sameAs` an older
+ * export wrote? A space with RDF on has them by construction, so a file's declaration of one is no own edge type (Q-776). An own term that
+ * holds one of the OWL addresses as its `iri` keeps it, and is read as that term.
+ */
+function isFixedLabelTerm(read: TermReading, iri: string): boolean {
+  if (read.how === 'derived') return read.kind === 'edge' && read.prop === undefined && read.type !== null && isFixedLabel(read.type);
+  if (read.how !== 'foreign') return false;
+  if (read.stored === undefined) return FIXED_LABEL_IRIS.has(iri);
+  return read.stored.kind === 'edge' && read.stored.prop === undefined && isFixedLabel(read.stored.type);
+}
+const FIXED_LABEL_TEXT = 'a fixed label of a space with RDF on (OWL\'s own owl:sameAs or owl:differentFrom): the space has it by construction, so it is no edge type of its own';
 
 const CLASS_TYPES: readonly string[] = [OWL('Class'), RDFS('Class')];
 const NUMBER_DATATYPES: readonly string[] = [XSD('decimal'), XSD('double'), XSD('float')];
@@ -96,6 +119,7 @@ export function discoverDeclared(ctx: ReadContext): void {
     const read = readTerm(ctx, iri);
     if (read.how === 'rejected') { rejectTerm(ctx, iri, read.why, read.message); continue; }
     if (read.how === 'derived' && read.prop !== undefined) { rejectTerm(ctx, iri, 'unreadable-value', 'it is the address of a property, and an edge label is declared here'); continue; }
+    if (isFixedLabelTerm(read, iri)) { rejectTerm(ctx, iri, 'no-field', FIXED_LABEL_TEXT); continue; }
     const draft = draftOf(ctx, iri);
     const typeStmt = store.ofIri(iri, RDF('type')).find(s => objectIri(s) === OWL('ObjectProperty'));
     if (typeStmt === undefined) continue;
@@ -197,6 +221,147 @@ function readInverse(ctx: ReadContext, draft: TypeDraft, stmt: Stmt): void {
   else ctx.ledger.name(stmt, 'no-field', 'the other end of an inverse is read only as an edge label under the space\'s own vocabulary: any other term names no inverse name a schema holds');
 }
 
+/** A live edge label the file declares at `iri`, named and kinded, or undefined. */
+function labelDraftAt(ctx: ReadContext, iri: string | null): TypeDraft | undefined {
+  const draft = iri === null ? undefined : ctx.drafts.get(iri);
+  return draft !== undefined && !draft.broken && draft.kind === 'edge' && draft.name !== undefined ? draft : undefined;
+}
+
+const INVERSE_NAME_TEXT = (stored: string): string =>
+  `the other property of an owl:inverseOf pair: it is kept as the inverse name of the label ${stored}, never as a label of its own`;
+const INVERSE_TOO_LARGE_TEXT = 'the file\'s inverse pairs name more labels than the import probes for stored edges: the pair is left undecided, each property a label of its own';
+
+/**
+ * The `owl:inverseOf` pairs between two edge labels the file itself declares (Q-776): one is kept as the stored label holding the other as its
+ * inverse name, the other is no label of its own and each of its statements is named `inverse-name`. The space's stored declaration wins (expand,
+ * update); else `storedSideOfInversePair` decides by the file's own statement and the labels with data. With no data probed (`too-large`) a pair
+ * whose direction the data decides is left undecided: its statements are named `too-large`. Runs after the types are named, before their axioms
+ * are read; the labels whose data is asked are collected in `probeLabels`.
+ */
+export function settleInversePairs(ctx: ReadContext): void {
+  const pairs = new Map<string, { a: TypeDraft; b: TypeDraft; stmts: Stmt[] }>();
+  for (const stmt of ctx.store.all) {
+    if (stmt.quad.predicate.value !== OWL('inverseOf') || stmt.quad.subject.kind !== 'iri') continue;
+    const s = labelDraftAt(ctx, stmt.quad.subject.value);
+    const o = labelDraftAt(ctx, objectIri(stmt));
+    if (s === undefined || o === undefined || s === o) continue;
+    const [a, b] = byCodePoint(s.termIri, o.termIri) <= 0 ? [s, o] : [o, s];
+    const key = JSON.stringify([a.termIri, b.termIri]);
+    const pair = pairs.get(key);
+    if (pair === undefined) pairs.set(key, { a, b, stmts: [stmt] }); else pair.stmts.push(stmt);
+  }
+  const decided = new Set<TypeDraft>();
+  for (const { a, b, stmts } of pairs.values()) {
+    if (decided.has(a) || decided.has(b)) continue;
+    const storedInverse = (x: TypeDraft, y: TypeDraft): boolean => {
+      const def = Object.hasOwn(ctx.storedEdges, x.name!) ? ctx.storedEdges[x.name!] : undefined;
+      return typeof def === 'object' && def !== null && (def as { inverseOf?: unknown }).inverseOf === y.name;
+    };
+    let stored: TypeDraft;
+    if (storedInverse(a, b)) stored = a;
+    else if (storedInverse(b, a)) stored = b;
+    else if (ctx.labelsWithData === 'too-large') {
+      for (const stmt of stmts) { ctx.handled.add(stmt.i); ctx.ledger.name(stmt, 'too-large', INVERSE_TOO_LARGE_TEXT); }
+      continue;
+    } else {
+      ctx.probeLabels.add(a.name!);
+      ctx.probeLabels.add(b.name!);
+      const first = stmts[0]!;
+      const subject = first.quad.subject.kind === 'iri' && first.quad.subject.value === a.termIri ? a : b;
+      const object = subject === a ? b : a;
+      const bothWays = stmts.some(s => s.quad.subject.kind === 'iri' && s.quad.subject.value === object.termIri);
+      const side = (d: TypeDraft) => ({ iri: d.termIri, label: d.name! });
+      stored = storedSideOfInversePair({ subject: side(subject), object: side(object), bothWays }, ctx.labelsWithData).iri === subject.termIri ? subject : object;
+    }
+    const dropped = stored === a ? b : a;
+    decided.add(a);
+    decided.add(b);
+    // The stored label's own statement of the pair, else the one triple the file states (its subject is the dropped side: A13).
+    const claimed = stmts.find(s => s.quad.subject.kind === 'iri' && s.quad.subject.value === stored.termIri) ?? stmts[0]!;
+    stored.claim('inverseOf', dropped.name!, claimed, 'declared');
+    for (const stmt of stmts) ctx.handled.add(stmt.i);
+    dropInverseSide(ctx.ledger, ctx, dropped, stored.name!, claimed);
+  }
+}
+
+/** The dropped side of a pair: no label of its own, its name and every other statement named `inverse-name`. */
+function dropInverseSide(ledger: Ledger, ctx: ReadContext, dropped: TypeDraft, stored: string, claimed: Stmt): void {
+  dropped.broken = true;
+  const message = INVERSE_NAME_TEXT(stored);
+  ledger.retire({ kind: 'edge', type: dropped.name! }, '(name)', 'inverse-name', message);
+  for (const stmt of ctx.store.ofIri(dropped.termIri)) {
+    if (stmt === claimed || ledger.isUsed(stmt)) continue;
+    ctx.handled.add(stmt.i);
+    ledger.name(stmt, 'inverse-name', message);
+  }
+}
+
+/** The class draft a member of an `owl:AllDisjointClasses` list names: a class the file declares, of a record kind, or undefined. */
+function classDraftAt(ctx: ReadContext, member: Term): TypeDraft | undefined {
+  if (member.kind !== 'iri' || !ctx.store.isA(member.value, CLASS_TYPES)) return undefined;
+  const draft = ctx.drafts.get(member.value);
+  return draft !== undefined && !draft.broken && draft.kind !== undefined && draft.kind !== 'edge' && draft.name !== undefined ? draft : undefined;
+}
+
+/**
+ * `owl:AllDisjointClasses` with `owl:members` (Q-776, F12, A8): the pairwise `owl:disjointWith` claims the axiom means (OWL 2 Mapping to RDF),
+ * each on the member first in code-point order of its address, as `disjointWith.<other>`. A member that is no class the file declares (a foreign
+ * class, a literal), a member listed twice and a list of fewer than two classes are named; a node of more than {@link ALL_DISJOINT_MEMBERS_MAX}
+ * members, or one whose pairs would pass {@link ALL_DISJOINT_PAIRS_MAX} for the file, is named `too-large` whole.
+ */
+function readAllDisjointClasses(ctx: ReadContext): void {
+  const { ledger } = ctx;
+  let pairsLeft = ALL_DISJOINT_PAIRS_MAX;
+  for (const node of ctx.store.withType([OWL('AllDisjointClasses')])) {
+    ctx.owned.add(keyOf(node));
+    const own = ctx.store.of(node).filter(s => !ledger.isUsed(s));
+    const typeStmts = own.filter(s => s.quad.predicate.value === RDF('type') && objectIri(s) === OWL('AllDisjointClasses'));
+    const memberStmts = own.filter(s => s.quad.predicate.value === OWL('members'));
+    const nameAll = (why: NotTakenWhy, message: string): void => {
+      for (const s of [...typeStmts, ...memberStmts]) if (!ledger.isUsed(s)) ledger.name(s, why, message);
+    };
+    const members = memberStmts.length === 1 ? ctx.store.list(memberStmts[0]!.quad.object) : null;
+    if (members === null) { nameAll('unreadable-value', 'an AllDisjointClasses node names its classes in one list of owl:members'); continue; }
+    if (members.length > ALL_DISJOINT_MEMBERS_MAX) { nameAll('too-large', `an AllDisjointClasses node is read with at most ${ALL_DISJOINT_MEMBERS_MAX} classes: this one is not read`); continue; }
+    const membersStmt = memberStmts[0]!;
+    const read: TypeDraft[] = [];
+    for (const member of members) {
+      const draft = classDraftAt(ctx, member);
+      if (draft === undefined) ledger.name(membersStmt, 'no-owner', 'a member that is no class the file declares (a foreign class, a literal) names no type: the other members are read');
+      else if (read.includes(draft)) ledger.name(membersStmt, 'second-value', 'a class listed twice: a type is never disjoint with itself');
+      else read.push(draft);
+    }
+    if (read.length < 2) { nameAll('no-field', 'an AllDisjointClasses node of fewer than two classes the file declares states no disjointness'); continue; }
+    const pairs = (read.length * (read.length - 1)) / 2;
+    if (pairs > pairsLeft) { nameAll('too-large', `the AllDisjointClasses nodes of one file make at most ${ALL_DISJOINT_PAIRS_MAX} pairs: this node is not read`); continue; }
+    pairsLeft -= pairs;
+    read.sort((x, y) => byCodePoint(x.termIri, y.termIri));
+    for (let i = 0; i < read.length; i++) {
+      for (let j = i + 1; j < read.length; j++) {
+        const [x, y] = [read[i]!, read[j]!];
+        if (x.kind === y.kind) x.claim(`disjointWith.${y.name!}`, y.name!, membersStmt, 'declared');
+        else ledger.name(membersStmt, 'no-field', `classes of two kinds (${x.kind} and ${y.kind}) are disjoint by their kinds: no field holds it`);
+      }
+    }
+    for (const s of typeStmts) read[0]!.structural('(all-disjoint-classes)', s, 'declared');
+  }
+}
+
+/**
+ * Name every OWL or RDFS statement of the file no reader answered for (Q-776: a term outside the D-75 term set is named not taken, never left
+ * outside): its predicate is an OWL or RDFS term, or it types its subject with one. Asked after the types are built, so a claim the build took
+ * is never named too.
+ */
+export function nameTermsOutsideTheMapping(ledger: Ledger): void {
+  const isTerm = (iri: string): boolean => iri.startsWith(OWL('')) || iri.startsWith(RDFS(''));
+  for (const stmt of ledger.store.all) {
+    if (ledger.isUsed(stmt)) continue;
+    const { predicate, object } = stmt.quad;
+    if (!isTerm(predicate.value) && !(predicate.value === RDF('type') && object.kind === 'iri' && isTerm(object.value))) continue;
+    ledger.name(stmt, 'no-field', 'an OWL or RDFS term outside the terms a schema holds: no field holds it');
+  }
+}
+
 /** Each type relation by the term the export writes it as (`TYPE_RELATION_TERMS`, Q-770). */
 const RELATION_BY_PREDICATE: ReadonlyMap<string, string> = new Map(Object.entries(TYPE_RELATION_TERMS).map(([field, term]) => [term.value, field]));
 
@@ -225,7 +390,7 @@ function readTypeAxioms(ctx: ReadContext, draft: TypeDraft): void {
   const { ledger } = ctx;
   const label = draft.kind === 'edge';
   for (const stmt of ctx.store.ofIri(draft.termIri)) {
-    if (ledger.isUsed(stmt)) continue;
+    if (ledger.isUsed(stmt) || ctx.handled.has(stmt.i)) continue;
     const predicate = stmt.quad.predicate.value;
     const object = objectIri(stmt);
     if (predicate === RDF('type')) {
@@ -372,6 +537,7 @@ export function readDeclared(ctx: ReadContext): void {
     if (!draft.broken && draft.kind !== undefined && draft.name !== undefined) readTypeAxioms(ctx, draft);
   }
   for (const iri of ctx.reifiers) readReifier(ctx, iri);
+  readAllDisjointClasses(ctx);
   const seen = new Set<string>();
   const declared = ctx.store.withType([OWL('DatatypeProperty')]);
   for (const subject of ctx.store.withType([RDF('Property')])) {

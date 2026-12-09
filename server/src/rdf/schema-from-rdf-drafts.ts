@@ -99,6 +99,17 @@ export interface ReadContext {
   readonly reifiers: string[];
   /** The addresses the declarations of which contradict each other: read no further. */
   readonly skip: Set<string>;
+  /**
+   * The labels of the space that hold stored edges, as the import probed them (Q-776), or `too-large` when the file's inverse pairs name more
+   * labels than the probe reads: an inverse pair's stored direction is decided by them (`settleInversePairs`).
+   */
+  readonly labelsWithData: ReadonlySet<string> | 'too-large';
+  /** The space's stored edge labels (`meta.typeSchemas.edge`): a stored inverse declaration wins on expand and update. */
+  readonly storedEdges: Readonly<Record<string, unknown>>;
+  /** Out: the labels of the inverse pairs whose direction the data decides, which the import probes before it reads the file again. */
+  readonly probeLabels: Set<string>;
+  /** The numbers of the statements a pair or a node reader already answered for, so a later reader of the same subject passes them over. */
+  readonly handled: Set<number>;
 }
 
 /** What a term's address says of itself under the space's names (and a source's). */

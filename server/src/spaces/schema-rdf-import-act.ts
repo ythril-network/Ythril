@@ -25,8 +25,11 @@
  *   `peerText`.
  */
 import { z } from 'zod';
-import type { SpaceMeta, KnowledgeType } from '@ythril-network/schema';
+import { isFixedDefinition, withRdfFixedDefinitions, type SpaceMeta, type KnowledgeType } from '@ythril-network/schema';
 import { getConfig } from '../config/loader.js';
+import { col } from '../db/mongo.js';
+import { spaceCollection } from '../db/space-collection.js';
+import { throwIfStoreSide } from '../brain/store-failure.js';
 import { peerText, refusalOfParse } from '../util/log.js';
 import { isInstanceAdmin } from '../auth/instance-admin.js';
 import { describeFieldRequirement } from '../auth/space-field-rights.js';
@@ -42,7 +45,7 @@ import { addressNames, type SourceNames } from '../rdf/term-reverse.js';
 import type { Quad } from '../rdf/literals.js';
 import { RDF_IMPORT_REASONS_NAMED_MAX } from '../rdf/import-report.js';
 import {
-  generateRefusal, schemaFromRdf, SCHEMA_RDF_MAX_QUADS, type SchemaChange, type SchemaFromRdfAnswer, type SchemaMode, type SchemaSource, type TakenEntry,
+  generateRefusal, schemaFromRdf, SCHEMA_RDF_MAX_QUADS, type NotTakenEntry, type SchemaChange, type SchemaFromRdfAnswer, type SchemaMode, type SchemaSource, type TakenEntry,
 } from '../rdf/schema-from-rdf.js';
 import { meetStored, normalizedStored } from '../rdf/schema-from-rdf-modes.js';
 import { Ledger, Store } from '../rdf/schema-from-rdf-store.js';
@@ -258,7 +261,8 @@ export async function proposeSchemaFromRdf(
     const lost = lostSpaceAnswer(null, spaceId);
     return refusal(lost.status, lost.body.code ?? SPACE_NOT_FOUND, lost.body.error);
   }
-  const meta = inlineResolvableRefs((space.meta ?? {}) as SpaceMeta);
+  // The resolution the fingerprint and the export read by (Q-1098): the fixed labels are terms of a space with RDF on.
+  const meta = withRdfFixedDefinitions(inlineResolvableRefs((space.meta ?? {}) as SpaceMeta));
   let names;
   try { names = addressNames(meta, options.source); } catch (err) {
     if (err instanceof TypeError) return refusal(HTTP.BAD_REQUEST, SCHEMA_RDF_BAD_PARAM, `sourceBase or sourceVocab: ${err.message}`);
@@ -270,9 +274,17 @@ export async function proposeSchemaFromRdf(
   const stored = space.meta?.typeSchemas ?? {};
   let answer: SchemaFromRdfAnswer;
   if (options.from.length > 0) {
-    const read = schemaFromRdf(quads, { from: options.from, mode: options.mode, names, stored });
+    const held = Array.isArray(quads) ? quads as readonly Quad[] : [...quads];
+    let read = schemaFromRdf(held, { from: options.from, mode: options.mode, names, stored });
+    // An inverse pair whose direction the data decides (Q-776, A24): its labels are probed, and the file is read again with what the probe found.
+    // A probe that fails throws (a store fault): it is never read as "no data", and nothing is proposed or written.
+    if (read.refusals.length === 0 && read.probeLabels !== undefined) {
+      const labelsWithData = await labelsWithDataOf(spaceId, read.probeLabels);
+      read = schemaFromRdf(held, { from: options.from, mode: options.mode, names, stored, labelsWithData });
+    }
     if (read.refusals.length > 0) return mappingRefusal(read);
-    answer = { ...read, changes: read.changes.map(c => ({ ...c, source: sourceOfChange(c, read.taken, options.from) })) };
+    const taken = read.taken;
+    answer = { ...read, notTaken: read.notTaken.map(boundedNotTaken), changes: read.changes.map(c => ({ ...c, source: sourceOfChange(c, taken, options.from) })) };
   } else {
     // A schema inferred from the data alone reads no declaration: the mapping's own "space has types" question is asked all the same.
     const notEmpty = generateRefusal(options.mode, stored);
@@ -298,6 +310,45 @@ export async function proposeSchemaFromRdf(
     kind: 'proposed', changed, answer, version: space.meta?.version ?? 0, typesAdded: added, typesChanged: changedCount,
     ...(inferred ? { inferred: inferred.inferred, leaveOut: inferred.leaveOut, labelKeys: inferred.labelKeys } : {}),
   };
+}
+
+/**
+ * The most labels the import probes for stored edges (Q-776, A7, A14): past it a file's inverse pairs are left undecided and named too-large,
+ * never decided by order alone. Even, because a pair is two labels.
+ */
+export const INVERSE_PROBE_LABELS_MAX = 1_000;
+/** The labels one probe read asks for (one `$in`). */
+const INVERSE_PROBE_CHUNK = 100;
+/** The longest one probe read may take: a read past it fails, and the import with it. */
+const INVERSE_PROBE_MAX_MS = 5_000;
+
+/**
+ * Which of `labels` hold stored edges in `spaceId`: one `distinct` of the label per chunk of {@link INVERSE_PROBE_CHUNK}, each bounded by
+ * {@link INVERSE_PROBE_MAX_MS}, stopping at the first that fails; `too-large` past {@link INVERSE_PROBE_LABELS_MAX} labels. A failed read is
+ * thrown, never answered as "no data" (A7): the door answers it as the store's fault, and nothing is written.
+ */
+async function labelsWithDataOf(spaceId: string, labels: readonly string[]): Promise<ReadonlySet<string> | 'too-large'> {
+  const asked = labels.filter((l): l is string => typeof l === 'string');
+  if (asked.length > INVERSE_PROBE_LABELS_MAX) return 'too-large';
+  const edges = col<{ _id: string; label: string }>(spaceCollection(spaceId, 'edges'));
+  const found = new Set<string>();
+  for (let i = 0; i < asked.length; i += INVERSE_PROBE_CHUNK) {
+    let rows: unknown[];
+    try {
+      rows = await edges.distinct('label', { label: { $in: asked.slice(i, i + INVERSE_PROBE_CHUNK) } }, { maxTimeMS: INVERSE_PROBE_MAX_MS });
+    } catch (err) {
+      throwIfStoreSide(err);
+      throw err;
+    }
+    for (const label of rows) if (typeof label === 'string') found.add(label);
+  }
+  return found;
+}
+
+/** A not-taken entry as an answer carries it: each text the file chose (an address, a literal, a name in a sentence) bounded and escaped (A26). */
+function boundedNotTaken(entry: NotTakenEntry): NotTakenEntry {
+  const bound = (text: string): string => peerText(text, { max: REASON_TEXT_MAX });
+  return { ...entry, subject: bound(entry.subject), constraint: bound(entry.constraint), object: bound(entry.object), message: bound(entry.message) };
 }
 
 /** The inference step a data import hands the proposal: run on the declared answer's types and names (`schema-from-data.ts`). */
@@ -462,7 +513,9 @@ export async function schemaRdfImportAct(input: SchemaRdfImportInput): Promise<S
     if (!closed) throw err;
     return refusal(closed.status, closed.body.code, closed.body.error);
   }
-  if (p.mode === 'generate' && Object.values(state.meta.typeSchemas ?? {}).some(m => m && Object.keys(m).length > 0)) {
+  // A fixed label (in the resolved meta while RDF is on) is no type of the space's own: a space holding only those is empty.
+  const ownTypes = Object.entries(state.meta.typeSchemas ?? {}).some(([kind, m]) => m && Object.entries(m).some(([type, def]) => !isFixedDefinition(kind, type, def)));
+  if (p.mode === 'generate' && ownTypes) {
     return refusal(HTTP.CONFLICT, SCHEMA_RDF_NOT_EMPTY, 'generate builds into a space with no type, and this one has types: use expand or update; nothing was written');
   }
   const read = rdfFormatOf(p.format, input.contentType, input.contentEncoding, 'the schema import');

@@ -23,8 +23,8 @@ export {
   rdfSwitchWarning, RDF_SWITCHED_OFF, RDF_SWITCHED_ON, type RdfSwitchUse, type RdfSwitchWarning, type RdfSwitchDryRun,
 } from './rdf-switch-warning.js';
 export {
-  labelReadings, typeDeclarationIssues, labelDeclarationIssues, declarationPlace,
-  type LabelReadings, type LabelReading, type LabelDeclarationIssue, type LabelDeclarationReason,
+  labelReadings, typeDeclarationIssues, labelDeclarationIssues, declarationPlace, storedSideOfInversePair, byCodePoint,
+  type LabelReadings, type LabelReading, type LabelDeclarationIssue, type LabelDeclarationReason, type InverseSide,
 } from './schema-closure.js';
 export {
   typeRelationIssues, typeClosure, relationPlace, withoutContradictoryRelations, RELATION_KINDS, effectiveTypeSchemas, inheritedFromOf, alsoPatternsOf,

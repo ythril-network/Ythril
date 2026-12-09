@@ -72,9 +72,14 @@ export interface Place { kind: KnowledgeType; type: string; prop?: string }
 /** Which declarations a statement was read from. */
 export type SchemaSource = 'declared' | 'shacl';
 
-/** Why a statement is not taken. */
+/**
+ * Why a statement is not taken. `inverse-name` (Q-776): a statement of the property of an `owl:inverseOf` pair that is kept as the other's
+ * inverse name, not as a label of its own. `too-large`: a statement past a bound of the reader (an `owl:AllDisjointClasses` node's members or the
+ * file's pairs, the inverse pairs the import probes for data), left unread rather than read in part.
+ */
 export type NotTakenWhy =
-  | 'no-field' | 'looser-field' | 'unreadable-value' | 'space-level' | 'export-description' | 'second-value' | 'kept-as-stored' | 'no-owner';
+  | 'no-field' | 'looser-field' | 'unreadable-value' | 'space-level' | 'export-description' | 'second-value' | 'kept-as-stored' | 'no-owner'
+  | 'inverse-name' | 'too-large';
 
 /** A statement taken: the field it set (a pseudo-field in parentheses when it names rather than sets), and the value. */
 export interface TakenEntry {
