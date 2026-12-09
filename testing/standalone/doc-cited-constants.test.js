@@ -156,6 +156,41 @@ const typeStatsRows = [
     (v) => new RegExp(`at most ${v}, fewer for a smaller type`)],
 ].map(([what, source, code, text]) => ({ what, source, code, doc: 'docs/integration-guide/04d-brain-ops-api.md', text }));
 
+/**
+ * A count as the guides write it: a space between the thousands (`1 000`), matched as a space, a no-break space or a narrow one.
+ * The value still comes from the source, so a moved constant stops matching.
+ */
+const grouped = (v) => String(v).replace(/\B(?=(\d{3})+(?!\d))/g, '[ \\u00a0\\u202f]');
+
+/**
+ * The bounds of the OWL import and of SPARQL's reading of a schema (Q-776, Q-1099, R9 of fix round 1): the SPARQL API guide states the
+ * most patterns one pattern is read into (`ENTAILED_PATTERNS_MAX`), and the Exports guide the most labels the import probes for stored
+ * edges and how (`INVERSE_PROBE_LABELS_MAX`, its chunk and its two bounds), the most classes of one `owl:AllDisjointClasses` node and the
+ * most pairs of one file. Each is read from the module that owns it, so a doc and its constant cannot drift.
+ */
+function owlRows() {
+  const SPARQL_DOC = 'docs/integration-guide/04j-sparql-api.md';
+  const EXPORTS_DOC = 'docs/integration-guide/06f-exports.md';
+  const PROBE = 'server/src/spaces/schema-rdf-import-act.ts';
+  const OWL_READER = 'server/src/rdf/schema-from-rdf-owl.ts';
+  return [
+    { what: 'the most types or spellings one SPARQL pattern is read into', source: 'server/src/rdf/entailing-quad-source.ts', code: /export const ENTAILED_PATTERNS_MAX = ([0-9_]+);/,
+      doc: SPARQL_DOC, text: (v) => new RegExp(`reads more than ${v} types or spellings once`) },
+    { what: 'the most labels the OWL import probes for stored edges', source: PROBE, code: /export const INVERSE_PROBE_LABELS_MAX = ([0-9_]+);/,
+      doc: EXPORTS_DOC, text: (v) => new RegExp(`at most ${grouped(v)} labels \\(\`INVERSE_PROBE_LABELS_MAX\``) },
+    { what: 'the labels one probe read of the OWL import asks for', source: PROBE, code: /export const INVERSE_PROBE_CHUNK = ([0-9_]+);/,
+      doc: EXPORTS_DOC, text: (v) => new RegExp(`in chunks of ${v} under`) },
+    { what: 'the longest one probe read of the OWL import may take', source: PROBE, code: /export const INVERSE_PROBE_MAX_MS = ([0-9_]+);/, scale: 1000,
+      doc: EXPORTS_DOC, text: (v) => new RegExp(`under ${v} seconds each`) },
+    { what: 'the longest the whole probe of the OWL import may take', source: PROBE, code: /export const INVERSE_PROBE_TOTAL_MS = ([0-9_]+);/, scale: 1000,
+      doc: EXPORTS_DOC, text: (v) => new RegExp(`${v} seconds in all`) },
+    { what: 'the most classes one owl:AllDisjointClasses node is read with', source: OWL_READER, code: /export const ALL_DISJOINT_MEMBERS_MAX = ([0-9_]+);/,
+      doc: EXPORTS_DOC, text: (v) => new RegExp(`more than ${v} classes \\(\`ALL_DISJOINT_MEMBERS_MAX\``) },
+    { what: 'the most pairs the owl:AllDisjointClasses nodes of one file make', source: OWL_READER, code: /export const ALL_DISJOINT_PAIRS_MAX = ([0-9_]+);/,
+      doc: EXPORTS_DOC, text: (v) => new RegExp(`past ${grouped(v)} pairs \\(\`ALL_DISJOINT_PAIRS_MAX\``) },
+  ];
+}
+
 const CITED = [
   ...absentBytesRows,
   ...typeStatsRows,
@@ -166,6 +201,7 @@ const CITED = [
     doc: 'docs/integration-guide.md',
     text: (v) => new RegExp(`at most ${v} \\(\`TYPE_RELATION_TARGETS_MAX\``),
   },
+  ...owlRows(),
   {
     what: 'sync peer request timeout',
     source: 'server/src/sync/peer-timeouts.ts',
