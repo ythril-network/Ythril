@@ -58,11 +58,13 @@ const ROWS = [
   { name: 'an inverse that is a label of the file', reasons: ['names-a-label'],
     statements: [...property('owns'), inverse('owns', 'ownedBy'), ...property('ownedBy')],
     raw: { owns: { inverseOf: 'ownedBy' }, ownedBy: {} },
-    edge: { owns: {}, ownedBy: {} }, named: [['owl:inverseOf', undefined]] },
+    // Q-776 (06f, OWL pairs): a pair of two labels the file declares is ONE label holding the other as its inverse name; the other is no label of its own.
+    edge: { owns: { inverseOf: 'ownedBy' } }, named: [] },
   { name: 'each of two labels the inverse of the other', reasons: ['names-a-label', 'names-a-label'],
     statements: [...property('owns'), inverse('owns', 'ownedBy'), ...property('ownedBy'), inverse('ownedBy', 'owns')],
     raw: { owns: { inverseOf: 'ownedBy' }, ownedBy: { inverseOf: 'owns' } },
-    edge: { owns: {}, ownedBy: {} }, named: [['owl:inverseOf', undefined], ['owl:inverseOf', undefined]] },
+    // Stated both ways with no stored edges: the property whose address comes first in code-point order is the label (06f).
+    edge: { ownedBy: { inverseOf: 'owns' } }, named: [] },
   { name: 'an inverse name two labels claim', reasons: ['claimed-twice', 'claimed-twice'],
     statements: [...property('owns'), inverse('owns', 'heldBy'), ...property('keeps'), inverse('keeps', 'heldBy')],
     raw: { owns: { inverseOf: 'heldBy' }, keeps: { inverseOf: 'heldBy' } },
@@ -86,11 +88,12 @@ const ROWS = [
   { name: 'a functional label that is the inverse name of another', reasons: ['functional-on-inverse-name'],
     statements: [...property('keeps'), inverse('keeps', 'keptBy'), ...property('keptBy', 'FunctionalProperty')],
     raw: { keeps: { inverseOf: 'keptBy' }, keptBy: { functional: true } },
-    edge: { keeps: {}, keptBy: { functional: true } }, named: [['owl:inverseOf', undefined]] },
+    // The other side of the pair is the inverse name, not a label: its own statements are named `inverse-name` (06f), the functional one among them.
+    edge: { keeps: { inverseOf: 'keptBy' } }, named: [['rdf:type', 'owl:FunctionalProperty', 'inverse-name']] },
   { name: 'an inverse-functional label that is the inverse name of another', reasons: ['functional-on-inverse-name'],
     statements: [...property('owns'), inverse('owns', 'ownedBy'), ...property('ownedBy', 'InverseFunctionalProperty')],
     raw: { owns: { inverseOf: 'ownedBy' }, ownedBy: { inverseFunctional: true } },
-    edge: { owns: {}, ownedBy: { inverseFunctional: true } }, named: [['owl:inverseOf', undefined]] },
+    edge: { owns: { inverseOf: 'ownedBy' } }, named: [['rdf:type', 'owl:InverseFunctionalProperty', 'inverse-name']] },
 ];
 
 const reasonsOf = (edge) => internal.labelDeclarationIssues(edge, RESERVED).map(i => i.reason).sort();
@@ -106,8 +109,8 @@ describe('every pairing the label table refuses that an OWL file can state is im
       assert.deepEqual(answer.refusals, [], `${row.name}: the import is refused`);
       assert.deepEqual(answer.typeSchemas.edge, row.edge);
       assert.deepEqual(reasonsOf(answer.typeSchemas.edge), [], `${row.name}: the import hands on a schema the save door refuses`);
-      for (const [constraint, object] of row.named) {
-        assert.ok(answer.notTaken.some(n => n.constraint === constraint && (object === undefined || n.object === object) && n.why === 'no-field'),
+      for (const [constraint, object, why = 'no-field'] of row.named) {
+        assert.ok(answer.notTaken.some(n => n.constraint === constraint && (object === undefined || n.object === object) && n.why === why),
           `${row.name}: no statement ${constraint}${object ? ` ${object}` : ''} is named not taken`);
       }
       assert.equal(answer.counts.statements, answer.counts.taken + answer.counts.notTaken + answer.counts.outside, `${row.name}: a statement is neither taken nor named`);
