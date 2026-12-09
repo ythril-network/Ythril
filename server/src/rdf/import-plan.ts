@@ -29,7 +29,8 @@ import { missingRefsRefusal } from '../brain/entity-refs.js';
 import { plannedMissingField } from '../brain/record-checks.js';
 import type { ChronoStatus, ChronoType } from '../config/types.js';
 import { ReadSet, mergeWants, type SeedKind } from '../brain/write-plan/read-set.js';
-import { changesNothing, foldRestatement, insertRestatedBy, type ConvergeBefore } from './import-unchanged.js';
+import type { ImportReasonCode } from './import-reasons.js';
+import { changesNothing, foldRestatement, insertRestatedBy, restatementOverBound, type ConvergeBefore } from './import-unchanged.js';
 import { STATED_FIELDS } from '../brain/write-plan/converge-changes.js';
 import { trustedPlan, type PlanTrust } from '../brain/write-plan/trust.js';
 import { planEntity, entityWant, type EntityInput } from '../brain/write-plan/plan-entity.js';
@@ -268,15 +269,26 @@ async function planWindow(spaceId: string, ops: readonly RecordOp[], view: ReadS
   // An edge stated twice in one window plans as an insert and a converge onto it (the order of the window's operations is the order of the plans: the
   // spooled arrival order of the window's kind, and a plan is made after the plans before it). The converge is no write, so what it states goes
   // into the insert (H1): the insert is written once, with what both statements say.
+  // The two statements' source addresses together may pass what one record keeps: the second statement is refused by name, and nothing is trimmed (L4-1).
+  const overBound: DryRefusal[] = [];
   plans.forEach((plan, i) => {
     if (plan === null || unchanged[i]) return;
     const at = insertRestatedBy(plan, plans);
     if (at < 0) return;
+    if (restatementOverBound(plans[at]!, plan)) {
+      overBound.push({ index: i, kind: 'edge', code: SOURCE_ADDRESSES_OVER_BOUND, reason: SOURCE_ADDRESSES_OVER_BOUND_TEXT });
+      plans[i] = null;
+      return;
+    }
     plans[at] = foldRestatement(plans[at]!, plan, statedEdgeFields(ops[i]!));
     unchanged[i] = true;
   });
-  return { ...planned, plans, items, unchanged };
+  return { ...planned, plans, items, unchanged, refusals: [...planned.refusals, ...overBound].sort((a, b) => a.index - b.index) };
 }
+
+/** The refusal of an edge stated twice whose source addresses, together, pass what one record keeps: the code of the reason the translator gives one statement's own. */
+const SOURCE_ADDRESSES_OVER_BOUND = 'source-addresses-over-bound' satisfies ImportReasonCode;
+const SOURCE_ADDRESSES_OVER_BOUND_TEXT = 'The edge is stated twice in this file and the two statements together name more source addresses (owl:sameAs and the reifiers\' own addresses) than one record keeps; nothing is trimmed: state fewer of them.';
 
 /** The edge fields an operation states, of the planner's own list (`STATED_FIELDS.edge`): a field when given, tags and properties when not empty. */
 function statedEdgeFields(op: RecordOp): string[] {
