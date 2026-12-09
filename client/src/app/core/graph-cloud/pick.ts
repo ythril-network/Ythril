@@ -28,8 +28,13 @@ export const HIT_SLOP_PX = 2;
 export const MIN_HIT_PX = 7;
 /** A line is picked within this many CSS pixels of its segment (bundle-443, slice 8). */
 export const LINE_HIT_PX = 5;
-/** A line drawn under this alpha is passed over by the line pick: the faded rest of the cloud behind a pick is not clicked by mistake. */
-export const LINE_PICK_ALPHA_MIN = 0.03;
+/**
+ * A line drawn under this alpha is passed over by the line pick: the faded rest of the cloud behind a pick is not clicked by mistake, and a
+ * dense cloud's base haze (renderer.ts `baseEdgeAlpha`, 0.033 past `DENSE_EDGES` lines) is no click target either, while a sparse cloud's
+ * base line (0.11) and a lit line (0.75) are. Under 0.033 a click on empty canvas tested every line of a dense cloud and missed its budget
+ * (bundle-443 fix round 3); pick.spec holds the floor between the two base alphas.
+ */
+export const LINE_PICK_ALPHA_MIN = 0.05;
 /** The numbers kept per dot: screen x, screen y, depth, drawn radius. */
 export const PROJECTED = 4;
 /** Where each of them sits in a dot's `PROJECTED` numbers, for every reader of `projectDots` (the labels read the screen position and the radius). */
