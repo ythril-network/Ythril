@@ -42,7 +42,7 @@ import type { SpaceMeta } from '@ythril-network/schema';
 import { RELATION_KINDS, type LabelReadings, type TypeClosure } from '@ythril-network/schema/internal';
 import { labelReadingsOfEdgeTypes } from '../spaces/schema-closure-memo.js';
 import { typeClosureOf } from '../spaces/schema-validation.js';
-import { spellingsOf } from '../brain/write-plan/edge-declared-form.js';
+import { spellingsOf, type Triplet } from '../brain/write-plan/edge-declared-form.js';
 import { resolveTermIri, graphIri, type TermKind } from './term-iri.js';
 import { addressNames, recordOfAddress, type AddressNames } from './term-reverse.js';
 import { STANDARD_PREFIXES } from './ythril-vocabulary.js';
@@ -73,6 +73,11 @@ interface MemberReading {
   readonly spelled: ReadonlyMap<string, string>;
   /** By address: the own types the closure relates to another (a type may share its address with another). */
   readonly classes: ReadonlyMap<string, ReadonlyArray<{ kind: string; type: string }>>;
+  /**
+   * The spellings of `label` with the two ends as the placeholders {@link SUBJECT_END} and {@link OBJECT_END}, made by `spellingsOf` once per
+   * label and member: a statement only puts its own ends in (amendment 5: the spellings once per member and predicate, never once per statement read).
+   */
+  spellingsOfLabel(label: string): Triplet[];
   labelIri(label: string): string;
   classIri(kind: string, type: string): string;
 }
@@ -89,10 +94,16 @@ function readingOf(meta: SpaceMeta): MemberReading {
     if (iri === undefined) { iri = resolveTermIri(meta, 'edge', label); labelIris.set(label, iri); }
     return iri;
   };
+  const spellingsByLabel = new Map<string, Triplet[]>();
+  const spellingsOfLabel = (label: string): Triplet[] => {
+    let held = spellingsByLabel.get(label);
+    if (held === undefined) { held = spellingsOf(readings, { from: SUBJECT_END, to: OBJECT_END, label }); spellingsByLabel.set(label, held); }
+    return held;
+  };
   const spelled = new Map<string, string>();
   // Each declared label with other spellings, and the labels those spellings are under (an inverse name is no key of the schema).
   for (const declared of Object.keys(meta.typeSchemas?.edge ?? {})) {
-    const spellings = spellingsOf(readings, { from: SUBJECT_END, to: OBJECT_END, label: declared });
+    const spellings = spellingsOfLabel(declared);
     if (spellings.length > 1) for (const sp of spellings) spelled.set(labelIri(sp.label), sp.label);
   }
   const classes = new Map<string, Array<{ kind: string; type: string }>>();
@@ -105,7 +116,7 @@ function readingOf(meta: SpaceMeta): MemberReading {
     }
   }
   const made: MemberReading = {
-    readings, closure, names: addressNames(meta), spelled, classes, labelIri,
+    readings, closure, names: addressNames(meta), spelled, classes, spellingsOfLabel, labelIri,
     classIri: (kind, type) => resolveTermIri(meta, kind as TermKind, type),
   };
   READINGS.set(meta, made);
@@ -160,7 +171,7 @@ function addTurnedEnds(reading: MemberReading, subs: SubPatterns, s: PatternSlot
 
 /** The patterns of `label`'s spellings, each read with its own label and from its own end. */
 function addSpellings(reading: MemberReading, subs: SubPatterns, label: string, s: PatternSlot, o: PatternSlot): void {
-  for (const sp of spellingsOf(reading.readings, { from: SUBJECT_END, to: OBJECT_END, label })) {
+  for (const sp of reading.spellingsOfLabel(label)) {
     const turned = sp.from === OBJECT_END;
     if (turned && isBound(o) && o.termType === 'Literal') continue;
     const pi = DataFactory.namedNode(reading.labelIri(sp.label));
@@ -234,8 +245,8 @@ function entailedBy(reading: MemberReading, quad: N3.Quad): N3.Quad[] | null {
   if (label !== undefined && subject.termType === 'NamedNode') {
     const end = recordOfAddress(object.value, reading.names);
     if (end.answer !== 'record' || end.kind === 'edge') return null;
-    return spellingsOf(reading.readings, { from: subject.value, to: object.value, label }).map((sp) => {
-      const fromSubject = sp.from === subject.value;
+    return reading.spellingsOfLabel(label).map((sp) => {
+      const fromSubject = sp.from === SUBJECT_END;
       return DataFactory.quad(fromSubject ? subject : object, DataFactory.namedNode(reading.labelIri(sp.label)), fromSubject ? object : subject, graph);
     });
   }
