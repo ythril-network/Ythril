@@ -90,6 +90,11 @@ const SUBJECT_EXEMPTIONS = [
       + 'throws), so a failing or hung space cannot end the loop; the loop stops only when a walk says the store is not answering. It exists as a loop because the spaces that owe are read from the counter documents, not from the config.',
   },
   {
+    key: 'server/src/brain/converted-sweep.ts:restampOwedInTurn', head: /spaceId of owing/,
+    why: 'The restamp turn of a restore and of the boot: it only chains the owing spaces one after another, and each is its own walk (`restampConvertedIfStale` runs `backfillSpaceOnce`, which is `eachSpace` over that one space: bounded, isolated, reported once per window, and it never '
+      + 'throws), so a failing or hung space cannot end the turn; each failed pass is retried on its own back-off. The loop only registers each space as background work before its pass starts (Q-1096 S3).',
+  },
+  {
     key: 'server/src/sync/positions-owed.ts:staleIndexesOfRepairedSpaces', head: /await owingSpaces\(\)/,
     why: 'The re-upgrade detector\'s mark of the triple indexes of the spaces that owe a repair (review finding G2): one bounded `updateOne` per owing space, read from the counter documents as the tick above reads them, '
       + 'not from the config. A failing store throws, which leaves the boot\'s hold armed (`detectReupgradeAtBoot`) and is retried by the job: it must not be isolated, or a space whose index was not marked would be served by the index.',
