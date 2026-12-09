@@ -13,7 +13,7 @@
  *
  * Expected before the fix: the holder is named by its 100000-character id, whole.
  *
- * Run: node --test testing/standalone/an-update-refusal-names-the-holder-of-a-source-address-bounded-and-on-one-line-db.test.js (server build and the
+ * Run: node --test testing/standalone/an-update-refusal-names-the-holder-of-a-source-address-bounded-on-one-line-db.test.js (server build and the
  * test MongoDB)
  */
 import { describe, it, before, after } from 'node:test';

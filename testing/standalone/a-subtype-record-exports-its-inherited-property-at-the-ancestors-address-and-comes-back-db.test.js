@@ -16,7 +16,7 @@
  * `Person#name2` for an Employee subject lands no property (reason `property-of-another-type`).
  *
  * Run: a Mongo the harness accepts, npm run build:server, then
- *      node --test testing/standalone/a-subtype-record-exports-its-inherited-property-at-the-ancestors-address-and-imports-back-db.test.js
+ *      node --test testing/standalone/a-subtype-record-exports-its-inherited-property-at-the-ancestors-address-and-comes-back-db.test.js
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
