@@ -26,7 +26,7 @@ export interface PickerOption { id: string; label: string }
     .mp-box { width:100%; background:var(--bg-surface); border:1px solid var(--border); border-radius:var(--radius-md); padding:5px 30px 5px 7px; display:flex; flex-wrap:wrap; gap:5px; align-items:center; min-height:38px; cursor:pointer; position:relative; }
     .mp-box:hover { border-color:var(--text-muted); }
     .mp-box[aria-expanded=true] { border-color:var(--accent); }
-    .mp-box::after { content:'▾'; position:absolute; right:10px; top:50%; transform:translateY(-50%); color:var(--text-muted); font-size:11px; }
+    .mp-box::after { content:'▾'; content:'▾' / ''; position:absolute; right:10px; top:50%; transform:translateY(-50%); color:var(--text-muted); font-size:11px; }
     .mp-box .chip-pill { font-size:12px; padding:1px 4px 1px 9px; }
     .mp-box .chip-pill.all { padding-right:9px; }
     .mp-pop { position:absolute; left:0; right:0; top:calc(100% + 4px); z-index:6; background:var(--bg-elevated); border:1px solid var(--border); border-radius:var(--radius-md); box-shadow:var(--shadow-lg); display:grid; }

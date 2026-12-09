@@ -126,11 +126,13 @@ export const SCHEMA_MD_STYLES = `
 .sch-msg.ok  { color:var(--success); }
 .sch-msg.info { color:var(--text-muted); }
 /* A message told apart from its neighbours by colour alone is lost to a reader who cannot see the colour (and to forced
-   colours, which replace it): each variant carries a mark of its own, and forced-colors draws a rule beside the text. */
-.sch-msg.err::before { content:"\\2715\\00a0"; }
-.sch-msg.warn::before { content:"\\26A0\\00a0"; }
-.sch-msg.ok::before { content:"\\2713\\00a0"; }
-.sch-msg.info::before { content:"\\2139\\00a0"; }
+   colours, which replace it): each variant carries a mark of its own, and forced-colors draws a rule beside the text. The empty alternative ( / "" ) keeps the mark out of the message's accessible
+   description, where a screen reader read it aloud ("✕ Person cannot be..."); the plain declaration comes first, for a browser that
+   does not know the alternative (testing/generated-glyphs-are-not-read.spec.ts). */
+.sch-msg.err::before { content:"\\2715\\00a0"; content:"\\2715\\00a0" / ""; }
+.sch-msg.warn::before { content:"\\26A0\\00a0"; content:"\\26A0\\00a0" / ""; }
+.sch-msg.ok::before { content:"\\2713\\00a0"; content:"\\2713\\00a0" / ""; }
+.sch-msg.info::before { content:"\\2139\\00a0"; content:"\\2139\\00a0" / ""; }
 @media (forced-colors: active) {
   .sch-msg { border-inline-start:3px solid CanvasText; padding-inline-start:6px; }
   .sch-msg.err { border-inline-start-style:double; }
