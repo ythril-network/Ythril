@@ -236,7 +236,7 @@ describe('the retries share one wall-clock budget (fix round 4, item 8)', () => 
     const { promise, fake, text } = clockedRun([['a.js']], { 'a.js': [slow(5000), { code: 0 }] }, { retryBudgetMs: 1000 });
     assert.deepEqual(await promise, { ran: 1, failed: 1 }, text());
     assert.equal(fake.calls.length, 1, 'a unit that took longer than the whole budget ran again');
-    assert.match(text(), /retry budget/);
+    assert.match(text(), /first run took 5000 ms and 1000 ms of the retry budget \(1000 ms for all retries together\) are left; not run again/);
   });
 
   it('the retries together take no more than the budget: the unit that no longer fits is failed with its first time-out', async () => {
@@ -246,7 +246,8 @@ describe('the retries share one wall-clock budget (fix round 4, item 8)', () => 
     const retried = fake.calls.filter((c) => c.run === 2).map((c) => c.file);
     assert.deepEqual(retried, ['a.js', 'b.js'], text());
     assert.deepEqual(result, { ran: 3, failed: 1 });
-    assert.equal(text().split('\n').filter((l) => /retry budget/.test(l)).length >= 1, true, text());
+    // the line a retry that no longer fits is given, not the line written for every retry that runs
+    assert.equal(text().split('\n').filter((l) => /not run again/.test(l)).length, 1, text());
   });
 
   it('a retry that does not end within what is left of the budget is ended there and fails the unit', async () => {
@@ -255,13 +256,11 @@ describe('the retries share one wall-clock budget (fix round 4, item 8)', () => 
       const { promise, fake, text } = clockedRun([['a.js']], { 'a.js': [slow(100), 'hang'] }, { retryBudgetMs: 1000, width: 1 });
       for (let k = 0; k < 50 && fake.calls.length < 2; k++) await new Promise((r) => setImmediate(r));
       assert.equal(fake.calls.length, 2, 'the retry did not start');
-      mock.timers.tick(900);
-      // a runner that bounds the retry by nothing but a file's own bound is ended there, so the unit is not left hanging
-      const { TEST_FILE_TIMEOUT_MS } = await import('../_shared/test-file-bound.mjs');
-      mock.timers.tick(TEST_FILE_TIMEOUT_MS);
+      // the budget is 1000 ms and the retry is bounded by it, never by a file's own bound (15 minutes): a tick of the budget alone must end it
+      mock.timers.tick(1000);
+      assert.ok(fake.calls[1].child.killed.includes('SIGKILL'), 'the retry was not ended where the retry budget ends');
       assert.deepEqual(await promise, { ran: 1, failed: 1 }, text());
-      assert.match(text(), /retry budget/);
-      assert.ok(fake.calls[1].child.killed.includes('SIGKILL'));
+      assert.match(text(), /ended at the retry budget \(1000 ms\)/);
     } finally {
       mock.timers.reset();
     }
