@@ -43,6 +43,20 @@ describe('a property a sub-type inherits is at the address of the nearest ancest
     assert.equal(resolveTermIri(derived, 'entity', 'Employee', 'name2'), at('Person', 'name2'));
   });
 
+  it('the nearest declarer is the one the fold takes, also where the way to it runs through an equivalent', () => {
+    // Employee's level 1 is B and its equivalent Staff; level 2 is A (Staff's parent) and Z (B's parent), in code-unit order: A is nearer than Z.
+    // A walk that cannot pass through an equivalent reaches Z first and puts A last, naming Z's address for a property the fold takes from A.
+    const m = meta({
+      Employee: { subTypeOf: ['B'], equivalentTo: ['Staff'] },
+      Staff: { subTypeOf: ['A'] },
+      B: { subTypeOf: ['Z'] },
+      A: { propertySchemas: { p: { type: 'string' } } },
+      Z: { propertySchemas: { p: { type: 'string' } } },
+    });
+    assert.equal(propertyHomeOf(m, 'entity', 'Employee', 'p'), 'A');
+    assert.equal(resolveTermIri(m, 'entity', 'Employee', 'p'), at('A', 'p'));
+  });
+
   it('a sub-type that sets its own iri uses its own', () => {
     const own = 'https://rdf.example.org/employee/name2';
     const m = meta({ Person: { propertySchemas: { name2: { type: 'string', iri: SHARED } } }, Employee: { subTypeOf: ['Person'], propertySchemas: { name2: { type: 'string', iri: own } } } });
