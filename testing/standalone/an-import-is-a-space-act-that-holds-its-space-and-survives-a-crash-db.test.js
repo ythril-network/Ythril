@@ -127,6 +127,21 @@ describe('an import is a space act: it holds its space, resumes from its spool a
     assert.equal(inserted?.to, IDS.length, `the resumed import's completion row does not say how many records it stored: ${JSON.stringify(own[0].changes)}`);
   });
 
+  it('a resume holds each due space as background work from its first turn, so a wait for the space right after boot does not answer early (Q-1096)', T, async () => {
+    await crashedImport();
+    await door.coll(SPACE, 'facts').deleteMany({});
+    await restart();
+    const later = Date.now() + DAY;
+    const { backgroundWorkInFlight, untilBackgroundSettled } = await import('../../server/dist/util/background-work.js');
+    const resumed = runner.resumeSpaceActs(later);
+    assert.deepEqual(backgroundWorkInFlight({ key: SPACE, kind: 'boot-resume' }).map(j => [j.kind, j.key]), [['boot-resume', SPACE]],
+      'the resume holds nothing under the space until its walk reaches it: a wait for the space made at once answers before its act exists');
+    await resumed;
+    await untilRunnerIdle(runner, door.loader, { now: later });
+    await untilBackgroundSettled({ key: SPACE }, 15_000);
+    assert.deepEqual(backgroundWorkInFlight({ key: SPACE, kind: 'boot-resume' }), []);
+  });
+
   it('a resumed act whose spool is missing completes as failed with its audit row, lands nothing and removes itself', T, async () => {
     await crashedImport();
     await door.coll(SPACE, 'facts').deleteMany({});

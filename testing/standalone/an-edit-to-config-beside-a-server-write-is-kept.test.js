@@ -185,6 +185,17 @@ describe('an edit to config.json beside a server write', () => {
     assert.equal(loader.getConfig().instanceLabel, 'in the gap');
   });
 
+  it('a background flush is held from the moment it is asked for: a wait made right away finds it, and the flush has landed once the wait ends', async () => {
+    const held = loader.getConfig();
+    held.instanceLabel = 'asked just now';
+    loader.saveConfigSoon(held);
+    const { backgroundWorkInFlight } = await import('../../server/dist/util/background-work.js');
+    assert.deepEqual(backgroundWorkInFlight({ kind: 'config-flush' }).map(j => j.key), [null],
+      'the flush registered only after its turn of the loop: a wait made right after the ask answered before the work existed');
+    await backgroundSettled({ kind: 'config-flush' }, { what: 'the config flush asked just now', timeout: 5000 });
+    assert.equal(readDisk().instanceLabel, 'asked just now', 'the wait ended before the flush landed');
+  });
+
   it('a foreign file that does not parse is kept aside and named in the log, and the server\'s copy is written', async () => {
     const half = '{\n  "instanceId": "test-instance",\n  "spaces": [\n';
     fs.writeFileSync(CONFIG_PATH, half, 'utf8');
