@@ -43,6 +43,10 @@ describe('a run cut in a page and resumed counts every record it converted (real
     await door.seed('cut', 'entities', ids.map(id => ({ _id: id, name: id, type: 'Product', properties: { weight: 300 }, schemaFingerprint: fpKg })));
     door.setMeta('cut', productIn('g'));
     const run = await door.runModule();
+    // F7: the metric of records converted counts them as they land too, so a page the stop cut still has them in it. Read as a difference: it is the process's.
+    const metric = await import('../../server/dist/metrics/schema-convert-metrics.js');
+    const rewrittenInMetric = async () => (await metric.schemaConvertRecordsTotal.get()).values.find(v => v.labels.outcome === 'rewritten')?.value ?? 0;
+    const metricBefore = await rewrittenInMetric();
     let calls = 0;
     const started = await run.startSchemaConvertRun({ spaceId: 'cut', types: TYPES, steps: [STAMP], source: { kind: 'write' } },
       { onRewrite: () => { calls += 1; if (calls === CUT_AT) throw new Error('the stop'); } });
@@ -62,5 +66,6 @@ describe('a run cut in a page and resumed counts every record it converted (real
     const rewritten = (await door.coll('cut', 'entities').find({ 'properties.weight@unit': 'kg' }).toArray()).length;
     assert.equal(rewritten, RECORDS, 'every record was rewritten once the run resumed');
     assert.equal(done.counts.rewritten, rewritten, `the tally says ${done.counts.rewritten} rewritten of the ${rewritten} records the run rewrote: ${JSON.stringify(done.counts)}`);
+    assert.equal(await rewrittenInMetric() - metricBefore, rewritten, 'the metric of records converted is short of the records the run rewrote: the cut page\'s landed records never reached it');
   });
 });
