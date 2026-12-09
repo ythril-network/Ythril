@@ -22,7 +22,6 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor, CONVERT_META } from './_schema-convert.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const RENAMED = structuredClone(CONVERT_META);
@@ -50,8 +49,8 @@ describe('a record that keeps failing becomes an item (real MongoDB)', { skip },
     // here with the hook, once the pass before it has let go of the lease.
     run.stopSchemaConvertWatcher();
     for (let pass = 0; pass < 10; pass++) {
-      const doc = await waitForValue(async () => { const d = await door.runDoc(space); return d && (d.state !== 'running' || d.sweepLeaseAt === 0) ? d : null; },
-        10_000, 50, async () => `the pass did not let go: ${JSON.stringify(await door.runDoc(space))}`, { what: `a pass of ${space} to end` });
+      const doc = await door.runSettled(space, `a pass of ${space} to end`);
+      assert.ok(doc && (doc.state !== 'running' || doc.sweepLeaseAt === 0), `the pass did not let go once its work settled: ${JSON.stringify(doc)}`);
       if (doc.state !== 'running') return doc;
       await run.driveSchemaConvertRun(space, { onRewrite });
     }

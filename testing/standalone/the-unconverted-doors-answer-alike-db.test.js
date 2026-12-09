@@ -38,7 +38,6 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor, CONVERT_META } from './_schema-convert.mjs';
 import { moduleOrNull } from './_b81c-door.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
 import { openMountedDoor } from './_mounted-door.mjs';
 import { openAndDismissed } from './_unconverted-fixture.mjs';
 
@@ -158,8 +157,8 @@ describe('the unconverted doors answer alike (real MongoDB)', { skip }, () => {
       spaceId: S, types: ['entity', 'fact', 'chrono'].map(kind => ({ kind, type: '*' })), steps: [], source: { kind: 'act' },
     });
     assert.equal(started.ok, true, JSON.stringify(started));
-    const ended = await waitForValue(async () => { const d = await door.runDoc(S); return d && d.state !== 'running' && d.startedAt !== before?.startedAt ? d : null; },
-      20_000, 100, undefined, { what: 'the second run to end' });
+    const ended = await door.runSettled(S, 'the second run to end');
+    assert.ok(ended && ended.state !== 'running' && ended.startedAt !== before?.startedAt, `the second run has not ended once its work settled: ${JSON.stringify(ended)}`);
     keepStill();
     return ended;
   }
@@ -192,8 +191,8 @@ describe('the unconverted doors answer alike (real MongoDB)', { skip }, () => {
       spaceId: S, types: ['entity', 'fact', 'chrono'].map(kind => ({ kind, type: '*' })), steps: [], source: { kind: 'act' },
     });
     assert.equal(started.ok, true, JSON.stringify(started));
-    const done = await waitForValue(async () => { const d = await door.runDoc(S); return d && d.state !== 'running' ? d : null; },
-      20_000, 100, undefined, { what: 'the run to end' });
+    const done = await door.runSettled(S, 'the run to end');
+    assert.ok(done && done.state !== 'running', `the fixture run has not ended once its work settled: ${JSON.stringify(done)}`);
     assert.equal(done.state, 'complete', `the fixture run did not complete: ${JSON.stringify(done)}`);
     keepStill();
 

@@ -29,11 +29,10 @@ import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness
 import { tempInstanceDir, callRoute } from './_vote-round-instance.mjs';
 import { bootSchemaInstance } from './_schema-doors.mjs';
 import { P1 } from './_vote-round-sites.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
-import { elapse } from '../_shared/sleep.mjs';
+import { conversionSettled } from './_conversion-settled.mjs';
 
-/** Long enough for a run started in the background by the save to have written its document. */
-const absence = () => elapse(300, 'absence window: a run the save started would have written its document by now');
+/** Every conversion the save started in the background has settled: a run it started would have written its document by then. */
+const absence = () => conversionSettled(SPACE, { what: 'absence: the conversion work the save started' });
 
 const dir = tempInstanceDir('ythril-save-starts-run-');
 const skip = await mongoSkipReason();
@@ -110,7 +109,9 @@ describe('a schema change with convertRecords starts a run', { skip }, () => {
       const fpAfter = fp();
       assert.notEqual(fpAfter, fpBefore, 'precondition: the save moved the fingerprint');
 
-      const doc = await waitForValue(runDoc, 5_000, 50, undefined, { what: 'the run document' });
+      await conversionSettled(SPACE, { what: 'the run document' });
+      const doc = await runDoc();
+      assert.ok(doc, 'no run document once the conversion work of the save settled');
       assert.deepEqual(doc.sources.map(s => ({ kind: s.kind, ...(s.roundId ? { roundId: s.roundId } : {}) })), [{ kind: 'write' }], JSON.stringify(doc.sources));
       assert.equal(doc.toFp, fpAfter, 'the run was started toward a schema other than the one the save stored');
       assert.deepEqual(doc.steps, STEPS.steps);

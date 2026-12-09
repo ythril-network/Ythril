@@ -41,7 +41,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openB81cDoor } from './_b81c-door.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
+import { conversionSettled } from './_conversion-settled.mjs';
 
 const skip = await mongoSkipReason();
 const SEEDED_AT = '2026-01-01T00:00:00.000Z';
@@ -109,10 +109,9 @@ describe('a split saved through a door converts each record by its condition (re
         ? await door.rest('PATCH', `/api/spaces/${f.space}`, { meta: EDIT, convertRecords: f.convertRecords })
         : await door.mcp('schema_update', { space: f.space, ...EDIT, convertRecords: f.convertRecords });
       const fp = stamp.readMetaForWrite(f.space).stamp.fp;
-      const runDoc = await waitForValue(async () => {
-        const d = await door.mongo.col(spaceCollection(f.space, 'schemaConvertRun')).findOne({ _id: 'run' });
-        return d && d.state !== 'running' ? d : null;
-      }, 30_000, 100, undefined, { what: `the conversion run of ${f.space} to end` });
+      await conversionSettled(f.space, { what: `the conversion run of ${f.space} to end` });
+      const runDoc = await door.mongo.col(spaceCollection(f.space, 'schemaConvertRun')).findOne({ _id: 'run' });
+      assert.ok(runDoc && runDoc.state !== 'running', `the conversion run of ${f.space} has not ended once its work settled: ${JSON.stringify(runDoc)}`);
       held[f.space] = { answer, seeded, fp, runDoc };
     }
   });

@@ -21,7 +21,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { removeInstanceDir, bootInstance, callRoute } from './_vote-round-instance.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
+import { conversionSettled } from './_conversion-settled.mjs';
 
 const RIGHTS = { instanceAdmin: true, perSpace: {} };
 const AUTH = { rights: RIGHTS };
@@ -115,18 +115,13 @@ export async function bootSchemaInstance(dir, { spaces, library = [], networks =
     heldEntry: (name) => structuredClone(loader.getSchemaLibrary().find(e => e.name === name)),
     runGeneration: async (spaceId) => (await runDocOf(spaceId))?.generation ?? 0,
     async runOfChangeEnded(spaceId, generationBefore) {
-      const { startSchemaConvertInTurn } = await import('../../server/dist/sync/governance.js');
-      const ended = async () => {
-        const run = await runDocOf(spaceId);
-        if (!run || run.generation <= generationBefore || run.state === 'running') return null;
-        return await col(spaceCollection(spaceId, 'schemaConvertRun')).findOne({ _id: OWED_STAMPS_ID }) ? null : run;
-      };
-      return waitForValue(async () => {
-        if (!await ended()) return null;
-        // A start the change queued takes its turn before this empty one (a turn per space, in the order asked), so none is still to write a run.
-        await startSchemaConvertInTurn({ spaceId, types: [], steps: [], source: { kind: 'write' } });
-        return ended();
-      }, 15_000, 50, undefined, { what: `the run of the change made in '${spaceId}' (a run above generation ${generationBefore}) to be written and to end` });
+      const what = `the run of the change made in '${spaceId}' (a run above generation ${generationBefore}) to be written and to end`;
+      // The change's unit-stamp start, the run it starts and a rerun queued behind a pass are each held as the space's background work.
+      await conversionSettled(spaceId, { what });
+      const run = await runDocOf(spaceId);
+      assert.ok(run && run.generation > generationBefore && run.state !== 'running', `${what}: not so once its work settled: ${JSON.stringify(run)}`);
+      assert.equal(await col(spaceCollection(spaceId, 'schemaConvertRun')).findOne({ _id: OWED_STAMPS_ID }), null, `${what}: the stamps are still owed once its work settled`);
+      return run;
     },
     reset() {
       for (const s of loader.getConfig().spaces) {

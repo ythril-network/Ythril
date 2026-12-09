@@ -26,7 +26,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor } from './_schema-convert.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
+import { conversionSettled } from './_conversion-settled.mjs';
 
 const skip = await mongoSkipReason();
 const { CONVERSION_STEPS_MAX } = await import('../../schema/dist/internal.js');
@@ -47,7 +47,9 @@ describe('a unit-stamp start that failed is owed until it runs (real MongoDB)', 
     const start = await import('../../server/dist/spaces/unit-stamp-start.js');
     // Nothing wired the run module into governance (api/spaces.js is not loaded): the start fails, as a store that is down does.
     assert.equal(start.startUnitStampsOfChange('owed', metaIn('kg'), metaIn('g')), 1);
-    const owed = await waitForValue(() => runs('owed').findOne({ _id: 'owedStamps' }), 10_000, 50, undefined, { what: 'the owed marker of the failed start' });
+    await conversionSettled('owed', { what: 'the owed marker of the failed start' });
+    const owed = await runs('owed').findOne({ _id: 'owedStamps' });
+    assert.ok(owed, 'no owed marker once the failed start settled');
     assert.deepEqual(owed.steps.filter(s => s.op === 'stampUnit'), [STAMP_KG]);
     assert.equal(await runs('owed').findOne({ _id: 'run' }), null, 'a run exists although the start failed: the premise (a failed start) is gone');
 
@@ -55,10 +57,11 @@ describe('a unit-stamp start that failed is owed until it runs (real MongoDB)', 
     door.setMeta('owed', metaIn('g'));
     const run = await door.runModule();
     await run.resumeSchemaConvertRuns();
-    const started = await waitForValue(async () => { const d = await runs('owed').findOne({ _id: 'run' }); return d?.steps?.some(s => s.op === 'stampUnit') ? d : undefined; },
-      10_000, 50, undefined, { what: 'the run the resume starts for the owed stamp' });
+    await conversionSettled('owed', { what: 'the run the resume starts for the owed stamp' });
+    const started = await runs('owed').findOne({ _id: 'run' });
+    assert.ok(started?.steps?.some(s => s.op === 'stampUnit'), `the resume started no run that stamps once its work settled: ${JSON.stringify(started)}`);
     assert.deepEqual(started.steps.filter(s => s.op === 'stampUnit'), [STAMP_KG]);
-    await waitForValue(async () => (await runs('owed').findOne({ _id: 'owedStamps' })) === null, 10_000, 50, undefined, { what: 'the owed marker cleared once the start was taken' });
+    assert.equal(await runs('owed').findOne({ _id: 'owedStamps' }), null, 'the owed marker is not cleared once the start was taken and its work settled');
   });
 
   it('S-B7: a new run holds at most the steps bound and refuses the excess as too_many_steps', async () => {

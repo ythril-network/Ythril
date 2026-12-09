@@ -43,7 +43,6 @@ import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor, CONVERT_META, SEEDED_AT } from './_schema-convert.mjs';
 import { moduleOrNull } from './_b81c-door.mjs';
 import { RECORD_PARTS } from './_space-snapshot.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
 import { openMountedDoor } from './_mounted-door.mjs';
 
 const skip = await mongoSkipReason();
@@ -194,8 +193,11 @@ describe('the Convert act and the status of a run answer alike on every door (re
     return structuredClone(out);
   }
   const noRun = async (space, what) => assert.equal(await door.runDoc(space), null, `${what}: a run was started`);
-  const completed = (space) => waitForValue(async () => { const d = await door.runDoc(space); return d?.state === 'complete' ? d : null; },
-    30_000, 100, undefined, { what: `the run of ${space} to complete` });
+  const completed = async (space) => {
+    const d = await door.runSettled(space, `the run of ${space} to complete`);
+    assert.equal(d?.state, 'complete', `the run of ${space} is not complete once its work settled: ${JSON.stringify(d)}`);
+    return d;
+  };
 
   const seedPeople = (space) => door.seed(space, 'entities', [
     { _id: 'here', name: 'Here', type: 'person', properties: { nick: 'h' } },

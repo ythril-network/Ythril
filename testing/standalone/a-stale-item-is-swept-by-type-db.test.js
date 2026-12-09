@@ -21,7 +21,6 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor, CONVERT_META } from './_schema-convert.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'stale-items';
@@ -43,7 +42,7 @@ describe('a stale item is swept by type (real MongoDB)', { skip }, () => {
     await door.seed(S, 'entities', [{ _id: 'bad', name: 'Bad', type: 'person', properties: { age: 'old' } }]);
     const started = await run.startSchemaConvertRun({ spaceId: S, types: [{ kind: 'entity', type: 'person' }], steps: [], source: { kind: 'act' } });
     assert.equal(started.ok, true, JSON.stringify(started));
-    await waitForValue(async () => (await door.runDoc(S))?.state === 'complete' || null, 20_000, 100, undefined, { what: 'the run to complete' });
+    assert.equal((await door.runSettled(S, 'the run to complete'))?.state, 'complete', 'the run is not complete once its work settled');
     const [item] = await door.itemRows(S);
     assert.equal(item?.recordId, 'bad', 'precondition: the run wrote an item for the record it could not convert');
 

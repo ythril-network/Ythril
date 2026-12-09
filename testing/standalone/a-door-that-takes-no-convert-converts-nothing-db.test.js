@@ -26,8 +26,7 @@ import assert from 'node:assert/strict';
 import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
 import { tempInstanceDir, callRoute } from './_vote-round-instance.mjs';
 import { bootSchemaInstance } from './_schema-doors.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
-import { elapse } from '../_shared/sleep.mjs';
+import { conversionSettled } from './_conversion-settled.mjs';
 
 const dir = tempInstanceDir('ythril-no-convert-doors-');
 const skip = await mongoSkipReason();
@@ -110,7 +109,7 @@ describe('a door that takes no convertRecords converts nothing, and restarts an 
       const a = await doors[name]();
       assert.ok(a.code < 300, `the door refused the edit: ${a.code} ${JSON.stringify(a.body)}`);
       assert.notEqual(fp(), before, 'precondition: the door moved the fingerprint');
-      await elapse(300, 'absence window: a run the door started in the background would have written its document by now');
+      await conversionSettled(SPACE, { what: 'absence: the conversion work the door started' });
       assert.equal(await runDoc(), null, `${name} started a conversion run`);
     });
 
@@ -120,8 +119,9 @@ describe('a door that takes no convertRecords converts nothing, and restarts an 
       assert.ok(a.code < 300, `the door refused the edit: ${a.code} ${JSON.stringify(a.body)}`);
       const after = fp();
       assert.notEqual(after, seeded.toFp, 'precondition: the door moved the fingerprint');
-      const doc = await waitForValue(async () => { const d = await runDoc(); return d && d.generation !== seeded.generation ? d : null; },
-        3_000, 50, async () => `the run was left as it was: ${JSON.stringify(await runDoc())}`, { what: 'the unfinished run to be restarted' });
+      await conversionSettled(SPACE, { what: 'the unfinished run to be restarted' });
+      const doc = await runDoc();
+      assert.ok(doc && doc.generation !== seeded.generation, `the run was left as it was once the door's conversion work settled: ${JSON.stringify(doc)}`);
       assert.equal(doc.toFp, after, 'the run was restarted toward a fingerprint other than the one the door left');
       assert.equal(doc.generation, seeded.generation + 1);
       // The restart releases the lease and wakes a pass (no records here), so the restarted run may already be complete when read.

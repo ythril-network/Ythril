@@ -29,7 +29,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor } from './_schema-convert.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
+import { conversionSettled } from './_conversion-settled.mjs';
 
 const skip = await mongoSkipReason();
 const SPACES = ['by-patch', 'by-mcp', 'by-put', 'by-rename', 'by-bounds'];
@@ -51,10 +51,10 @@ describe('a unit change keeps what every value says (real MongoDB, through the a
   const stampedRecord = async (space, key = 'weight') => {
     const id = `${space}-p`;
     try {
-      return await waitForValue(async () => {
-        const r = await door.coll(space, 'entities').findOne({ _id: id });
-        return r?.properties?.[`${key}@unit`] !== undefined ? r : null;
-      }, 20_000, 100, undefined, { what: `${id} to be stamped` });
+      await conversionSettled(space, { what: `${id} to be stamped` });
+      const r = await door.coll(space, 'entities').findOne({ _id: id });
+      assert.ok(r?.properties?.[`${key}@unit`] !== undefined, `${id} is not stamped once the conversion work of ${space} settled`);
+      return r;
     } catch (err) {
       // What the record and the run hold, so a miss says which half failed.
       const held = await door.coll(space, 'entities').findOne({ _id: id });

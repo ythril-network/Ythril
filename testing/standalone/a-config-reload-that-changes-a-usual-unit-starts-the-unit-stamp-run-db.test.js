@@ -23,7 +23,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openStalledWriteDoors } from './_stalled-write-doors.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
+import { conversionSettled } from './_conversion-settled.mjs';
 
 const skip = await mongoSkipReason();
 const SPACE = 'reloadunit';
@@ -69,10 +69,9 @@ describe('a config reload that changes a usual unit starts the unit-stamp run (r
   it('a reload of a file that changes weight from kg to g starts a run that keeps kg', async () => {
     editOnDisk(typesIn('g'));
     await reload();
-    const started = await waitForValue(async () => {
-      const doc = await run();
-      return doc && doc.steps.some(s => s.op === 'stampUnit') ? doc : undefined;
-    }, 10_000, 50, undefined, { what: 'the unit-stamp run the reload of the edited file starts' });
+    await conversionSettled(SPACE, { what: 'the unit-stamp run the reload of the edited file starts' });
+    const started = await run();
+    assert.ok(started?.steps.some(s => s.op === 'stampUnit'), `the reload started no unit-stamp run once its work settled: ${JSON.stringify(started)}`);
     assert.deepEqual(started.steps.filter(s => s.op === 'stampUnit'), [STAMP_KG]);
   });
 });

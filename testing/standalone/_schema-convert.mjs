@@ -21,6 +21,7 @@ import assert from 'node:assert/strict';
 import { openB81cDoor, moduleOrNull } from './_b81c-door.mjs';
 import { holdsWithin } from '../_shared/wait-for.mjs';
 import { backgroundSettled } from '../_shared/background-settled.mjs';
+import { conversionSettled } from './_conversion-settled.mjs';
 
 /** How long a drive waits for the sweeper that holds a run's lease, and how often it looks again. */
 const DRIVE_WAIT_MS = 30_000;
@@ -129,5 +130,14 @@ export async function openConvertDoor({ name, spaces, metaOf = () => CONVERT_MET
     return row;
   }
 
-  return { ...door, setMeta, fp, runModule, recordModule, itemsModule, seed, runDoc, itemRows, driveToEnd, spaceCollection, snapshotKept };
+  /**
+   * The run document of `space` once its conversion work settled ({@link conversionSettled}), read once: the caller asserts the state it
+   * expects, so a run that is still `running` then was started untracked.
+   */
+  async function runSettled(space, what = `the run of ${space} to settle`) {
+    await conversionSettled(space, { what });
+    return runDoc(space);
+  }
+
+  return { ...door, setMeta, fp, runModule, recordModule, itemsModule, seed, runDoc, itemRows, driveToEnd, spaceCollection, snapshotKept, runSettled };
 }
