@@ -21,6 +21,8 @@
  *    The command ends: `keeper`'s ledger holds nothing.
  *  - **(2)** A write of `victim` is released while a command of `barrier-space` is open. The space is deleted: its ledger holds nothing,
  *    the command still open.
+ *  - **(3)** (fourth review, finding 3) Two commands are open, a write is released, the older command ends: the write is kept for the one
+ *    still open (a query that started before the release may count it as unacknowledged), and gone once that one ends.
  *
  * Needs a MongoDB (`npm run test:up`).
  *
@@ -90,6 +92,20 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
     } finally { command.release(); }
     await command.ended;
     assert.equal(ledger.heldWrites('keeper'), 0, 'the command ended and no command started before the write is open, yet its ledger still holds the write: a quiet space keeps one id per row for the life of the process');
+  });
+
+  it('(3) a write released while two commands are open stays when the first ends, for the one still open, and goes when it ends', async () => {
+    const first = openCommand('barrier-space');
+    const second = openCommand('barrier-space');
+    try {
+      await writeOnce('keeper', 'leak-3');
+      assert.equal(ledger.heldWrites('keeper'), 1, 'a write released while two commands are open is kept');
+      first.release();
+      await first.ended;
+      assert.equal(ledger.heldWrites('keeper'), 1, 'the first command ended but the second started before the write was released: it may still count the write as unacknowledged, so the ledger keeps it');
+    } finally { second.release(); }
+    await second.ended;
+    assert.equal(ledger.heldWrites('keeper'), 0, 'both commands ended: the write is gone');
   });
 
   it('(2) a deleted space leaves no entry in the ledger, though a command of another space is still open', async () => {

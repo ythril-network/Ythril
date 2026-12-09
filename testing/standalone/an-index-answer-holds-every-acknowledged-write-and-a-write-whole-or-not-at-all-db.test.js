@@ -42,6 +42,15 @@
  *    asks for, between two finds. The answer is the index's, read again over the index; no space of the query is read from its records.
  * 11. **Two parts, one position** (S13h fix 3, suspicion 1). A held write's row in one part passes; a foreign acknowledged row of another
  *    part stands at the same position and moves before the rows are named. The answer holds it.
+ * 12. **A swap between the two stamp checks** (S13h fix 4, fourth review finding 1). A write is applied between two finds of a plain index
+ *    read (the write counter moves, the build stays); a rebuild's swap commits after the read's first look at the index state and before
+ *    its second. The answer is not the first run's, which holds one of the write's two statements.
+ * 13. **A foreign tombstone at a position this process applied the record at** (finding 2). X applied here at p; another process deletes
+ *    X and its tombstone takes p from its own clock. The tombstone's row, whose `_id` is X's, does not pass; X's own record row does.
+ * 14. **A rerun reads a verdict of its own** (finding 4). A star query falls back with a verdict handed to the engine, read at the counter
+ *    W1 (its barrier command is held); a write is applied before the command answers, so the first run pins W1 and the index is at W2: the
+ *    rerun reads the index at W2, so the query runs twice over the index, no third time (fails when the rerun is handed the first run's
+ *    verdict: its pin is stale, every rerun finds the counter moved, and the query ends in the records).
  * 7 also reads which predicate each of the first two finds of the quad rows serves (S13h fix 3, suspicion 2): the write lands before the
  * second find only tears the read when the second find is the label branch.
  *
@@ -326,14 +335,124 @@ describe('the index barrier holds every acknowledged write in its answer and see
     }
   });
 
+  it('(12) a write applied during a plain index read and a rebuild swap committing between the read\'s two stamp checks: the answer is not the first run\'s (fourth review, finding 1)', async () => {
+    const { Collection } = await import('mongodb');
+    const { rebuildTripleIndex } = await import('../../server/dist/rdf/triple-index/rebuild.js');
+    setStarPath(sp.d, 'off');
+    const [[, shown]] = tagged('twelve', 1);
+    await landHeld(sp.d, S, [['entities', { ...shown, _id: 's13hfix-twelve-shown' }]]);
+    await followUntilReady(sp.d, S);
+    const quads = `${S}_rdf_quads`;
+    const state = `${S}_rdf_state`;
+    const buildBefore = (await sp.d.col(state).findOne({ _id: 'state' })).buildId;
+    const find = Collection.prototype.find;
+    const findOne = Collection.prototype.findOne;
+    let quadFinds = 0;
+    let armed = false;
+    let swapped = false;
+    let write;
+    try {
+      // Before the second find of the index's quad rows a write lands and its follower applies it (the counter moves, the build stays): the
+      // first find read the index without the write, the second reads it with the write, so the first run's answer holds one of its two
+      // statements. Then the first look at the index state after the read (the swap check, in the old code) answers what it holds, and a
+      // rebuild swaps in a new build before the next look (the write check): no look can see both the moved counter and the new build.
+      Collection.prototype.find = function patchedFind(filter, ...rest) {
+        const cursor = find.call(this, filter, ...rest);
+        if (this.collectionName !== quads || ++quadFinds !== 2) return cursor;
+        const next = cursor.next.bind(cursor);
+        const toArray = cursor.toArray.bind(cursor);
+        const afterWrite = async () => { write ??= landHeld(sp.d, S, tagged('twelve', 1)).then(() => { armed = true; }); await write; };
+        cursor.next = async () => { await afterWrite(); return next(); };
+        cursor.toArray = async () => { await afterWrite(); return toArray(); };
+        return cursor;
+      };
+      Collection.prototype.findOne = async function patchedFindOne(filter, ...rest) {
+        const found = await findOne.call(this, filter, ...rest);
+        if (armed && this.collectionName === state && filter?._id === 'state') {
+          armed = false;
+          swapped = true;
+          await rebuildTripleIndex(S);
+        }
+        return found;
+      };
+      const text = `SELECT ?s ?b WHERE { { ?s <${sp.iri.textual1}> "twelve" BIND("textual" AS ?b) } UNION { ?s <${RDFS_LABEL}> "S13hfix twelve 0" BIND("label" AS ?b) } }`;
+      const r = await answered(sp.d, sp.readKey, S, text);
+      const mine = rowsOf(r).filter(([s]) => s.endsWith('/s13hfix-twelve-0'));
+      assert.ok(quadFinds >= 2 && swapped, `the write landed between two finds (${quadFinds}) and the swap committed after the first state look`);
+      assert.notEqual((await sp.d.col(state).findOne({ _id: 'state' })).buildId, buildBefore, 'a rebuild swapped in another build');
+      assert.equal(rowsOf(r).filter(([s]) => s.endsWith('/s13hfix-twelve-shown')).length, 2, 'the record that was there states both values');
+      assert.ok(mine.length === 0 || mine.length === 2, `the answer holds both statements of the write or neither, not ${mine.length}: the first run's answer was returned though a swap and a write moved the index under it (${r.headers['server-timing']})`);
+    } finally {
+      Collection.prototype.find = find;
+      Collection.prototype.findOne = findOne;
+      await write;
+      setStarPath(sp.d, 'on');
+    }
+  });
+
+  it('(13) a tombstone of another process at the position this process applied the same record at does not pass (fourth review, finding 2)', async () => {
+    const ledger = await import('../../server/dist/rdf/triple-index/in-flight.js');
+    ledger.followInFlightWrites();
+    const L = 'q961-s13h-fix-ledger-13';
+    const P = 1_000;
+    // X is applied here at P, counter 5. Another process then deletes X: its tombstone has X's _id and takes P from that process's own clock.
+    ledger.applyingPositions(L, [{ pos: P, id: 'X', part: 'entities' }]).ended({ counter: 5, buildId: 'b' }, 0);
+    const read = (part) => async () => ({ appliedPos: 0, writes: 6, buildId: 'b', positions: [{ part, pos: P }], rows: [{ part, pos: P, id: 'X', at: null }] });
+    const tomb = await ledger.judgedAbove(L, read('tombstones'), r => r);
+    assert.equal(tomb.passed, false, 'the tombstone of X is no record row of X: nothing applied it, so the index at 6 still holds X and the answer would hold a deleted record');
+    const own = await ledger.judgedAbove(L, read('entities'), r => r);
+    assert.equal(own.passed, true, 'the record row of X at P is the one this process applied at counter 5, at most W: it passes');
+  });
+
+  it('(14) a star query that falls back with a verdict handed to the engine reads the index again with a verdict of its own after a write moved it (fourth review, finding 4)', async () => {
+    const { tripleIndexReplaced } = await import('../../server/dist/rdf/triple-index/index-replaced.js');
+    const [[, shown]] = tagged('fourteen', 1);
+    await landHeld(sp.d, S, [['entities', { ...shown, _id: 's13hfix-fourteen-shown' }]]);
+    await followUntilReady(sp.d, S);
+    const readsFrom = async (source) => sampleOf(await metricsText(), 'ythril_rdf_index_reads_total', { source }) ?? 0;
+    /** The fallbacks the star door counted, by reason, now: every reason but `refused` (no verdict read) hands its verdict to the engine. */
+    const REASONS = ['none', 'behind', 'ahead', 'older', 'index:lagging', 'index:journal', 'index:catching-up', 'index:stale', 'index:other-form', 'index:absent', 'index:unbuilt'];
+    const fellBack = async () => {
+      const text = await metricsText();
+      return Object.fromEntries(REASONS.map(reason => [reason, sampleOf(text, 'ythril_sparql_star_fallbacks_total', { reason }) ?? 0]));
+    };
+    const barrier = await holdBarrier(S);
+    let query;
+    try {
+      // The snapshot is dropped, so the star door finds none: it falls back with the verdict it read (an index verdict at the counter W1).
+      tripleIndexReplaced(S);
+      const index = await readsFrom('index');
+      const records = await readsFrom('records');
+      const was = await fellBack();
+      // A star: one subject, two patterns (the star door plans it; a UNION is refused before any verdict is read).
+      const text = `SELECT ?s ?l WHERE { ?s <${sp.iri.textual1}> "fourteen" . ?s <${RDFS_LABEL}> ?l }`;
+      query = answered(sp.d, sp.readKey, S, text);
+      await raceDeadline(barrier.reached, 30_000, 'race timeout: the query starts a barrier command', () => assert.fail('no barrier command started'));
+      // The command has read W1. A write that states nothing the query asks for is applied now (the counter is W2) and the command answers:
+      // the verdict the star door hands the engine is the stale one, so the engine's first run pins W1 and its end check finds W2.
+      await landHeld(sp.d, S, [['entities', entityDoc(S, 's13hfix-fourteen-unrelated', 'S13hfix fourteen unrelated', 'product', { productPropertyTextual1: 'unrelated' })]]);
+      barrier.release();
+      const r = await query;
+      assert.equal(answeredByStar(r), false, 'the existing engine answers');
+      const now = await fellBack();
+      const counted = REASONS.filter(reason => now[reason] > was[reason]);
+      assert.equal(counted.length, 1, `the star door fell back once, with a verdict it read and handed to the engine: counted ${JSON.stringify(counted)} (${r.headers['server-timing']})`);
+      assert.equal(await readsFrom('records') - records, 0, 'no space was read from its records');
+      assert.equal(await readsFrom('index') - index, 2, `the query ran twice over the index: the first run with the handed verdict, the rerun with a verdict read after the write (a rerun handed the first verdict pins a stale counter and runs a third time): ${r.headers['server-timing']}`);
+    } finally {
+      barrier.stop();
+      await query?.catch(() => undefined);
+    }
+  });
+
   it('(8) a position another record took: the row of Y at the position X was applied at, applied at a later counter than W, does not pass', async () => {
     const ledger = await import('../../server/dist/rdf/triple-index/in-flight.js');
     ledger.followInFlightWrites();
     const L = 'q961-s13h-fix-ledger-8';
     const P = 1_000;
     // X is applied at position P at counter 5; Y (another process's row) is then applied at P at counter 9: the index holds Y from 9 on.
-    ledger.applyingPositions(L, [{ pos: P, id: 'X' }]).ended({ counter: 5, buildId: 'b' }, 0);
-    ledger.applyingPositions(L, [{ pos: P, id: 'Y' }]).ended({ counter: 9, buildId: 'b' }, 0);
+    ledger.applyingPositions(L, [{ pos: P, id: 'X', part: 'entities' }]).ended({ counter: 5, buildId: 'b' }, 0);
+    ledger.applyingPositions(L, [{ pos: P, id: 'Y', part: 'entities' }]).ended({ counter: 9, buildId: 'b' }, 0);
     // The barrier read W = 6 and the row of Y above appliedPos: the index at 6 does not hold Y.
     const { passed } = await ledger.judgedAbove(L, async () => ({ appliedPos: 0, writes: 6, buildId: 'b', positions: [{ part: 'entities', pos: P }], rows: [{ part: 'entities', pos: P, id: 'Y', at: null }] }), r => r);
     assert.equal(passed, false, 'the row of Y is not in the index at counter 6 (X was applied there at 5, Y at 9), so it does not pass');

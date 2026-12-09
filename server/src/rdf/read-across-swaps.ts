@@ -4,7 +4,7 @@
  * ## The question it answers
  *
  * "What does this read answer, given that a rebuild may swap a member's index in while it runs?" A quad source pins the build of every
- * member it decided to read from an index (`quad-source.ts` `indexesSwapped`). A member whose build changed before the read ended may
+ * member it decided to read from an index (`quad-source.ts` `indexesMoved`). A member whose build changed before the read ended may
  * have answered from two builds, whose term ids differ, so the read is run again over a source that reads every member the run read from
  * an index from its records (not only the swapped one: another member of the run could be swapped during the rerun, finding F4). A run
  * that reads a member from an index is asked again whether it was swapped, so the answer is always one no swap touched.
@@ -53,8 +53,10 @@ export async function readAcrossSwaps<T>(
       if (final(err)) throw err;
       failure = { err };
     }
-    const swapped = (await source.indexesSwapped()).length > 0;
-    const written = !swapped && (await source.indexesWritten()).length > 0;
+    // One reading per member, classified there: a swap and a write each seen from the same state (fourth review, finding 1).
+    const moved = await source.indexesMoved();
+    const swapped = moved.swapped.length > 0;
+    const written = !swapped && moved.written.length > 0;
     if (!swapped && !written) {
       if (failure) throw failure.err;
       return answered as T;

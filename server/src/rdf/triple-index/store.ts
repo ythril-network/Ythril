@@ -244,8 +244,12 @@ export const recordKeyOf = (kind: RdfRecordKind, id: string): string => `${kind}
 /** One statement as the three keys of its terms (`terms.ts` `termKey`). */
 export type StatementKeys = readonly [string, string, string];
 
-/** A record's statements now: none for a record that is gone or has no form. */
-export interface RecordChange { kind: RdfRecordKind; id: string; pos: number; statements: readonly StatementKeys[] }
+/**
+ * A record's statements now: none for a record that is gone or has no form. `part`: the positioned part its `pos` was read in (its record
+ * collection, or `tombstones`), which the in-flight ledger keys an applied position by (`in-flight.ts`); a change that says none is applied
+ * at no position the barrier could name.
+ */
+export interface RecordChange { kind: RdfRecordKind; id: string; pos: number; statements: readonly StatementKeys[]; part?: string }
 
 /** The state row of `spaceId`'s index, or `null` when it has none (not ready). */
 export async function readTripleIndexState(spaceId: string): Promise<TripleIndexState | null> {

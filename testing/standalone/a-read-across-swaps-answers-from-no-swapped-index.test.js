@@ -14,7 +14,7 @@
  * number of times, and then from the records (Q-961 S13h fix 3, third review finding 1): an apply of an unrelated record must not send a
  * query that the index answers to the records on every run.
  *
- * The sources here are stubs of the one surface the function reads (`readPaths`, `indexesSwapped`, `indexesWritten`): the swap and the
+ * The sources here are stubs of the one surface the function reads (`readPaths`, `indexesMoved`): the swap and the
  * write are scripted events, so no timing decides the case.
  *
  * ## Seen red
@@ -42,9 +42,13 @@ function world(pins, swaps, writes = {}) {
     return {
       n: run.n,
       readPaths: () => [...run.indexed.map(space => ({ space, path: 'index' })), ...run.recordsFor.map(space => ({ space, path: 'records' }))],
-      indexesSwapped: async () => run.indexed.filter(m => (swaps[run.n] ?? []).includes(m)),
-      // Q-961 S13h fix 3: a member whose build is the one pinned and whose write counter moved (an apply of the follower between two finds).
-      indexesWritten: async () => run.indexed.filter(m => (writes[run.n] ?? []).includes(m)),
+      // One reading of each member's state, classified there (fourth review, finding 1): a member whose build is no longer the pinned one is
+      // swapped (a swap wins over a write); a member whose build is the pinned one and whose write counter moved (an apply of the follower
+      // between two finds) is written.
+      indexesMoved: async () => {
+        const swapped = run.indexed.filter(m => (swaps[run.n] ?? []).includes(m));
+        return { swapped, written: run.indexed.filter(m => (writes[run.n] ?? []).includes(m) && !swapped.includes(m)) };
+      },
     };
   };
   return { open, runs };
@@ -93,7 +97,10 @@ describe('a read across swaps answers from no swapped index', () => {
     const answered = await readAcrossSwaps(open, async source => source.n);
     const last = runs[answered - 1];
     assert.deepEqual(last.recordsFor, ['A'], 'the answer is one from the records: a read that a write moves every time ends, it is not asked again for ever');
-    assert.ok(runs.length <= 10, `the reruns are bounded: ${runs.length} runs`);
+    // Fourth review, finding 4: the exact count, so a bound raised to 8 (or lowered to 0, which is the records at the first write) is seen. The first
+    // run and three reruns read the index (the write moved it each time), and the fifth reads the records: 3 + 2.
+    assert.deepEqual(runs.map(r => r.attempt), [0, 1, 2, 3, 4], `three reruns over the index, then the records: ${runs.length} runs`);
+    assert.deepEqual(runs.slice(0, 4).map(r => r.recordsFor), [[], [], [], []], 'the first four runs read the index');
   });
 
   it('a build swapped during a rerun over the index goes to the records, as a swap does in the first run', async () => {
