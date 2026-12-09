@@ -625,7 +625,7 @@ export function revokePeerCredentialsAfterTick(instanceId: string, role?: string
 
 /** The revocation as work that never rejects: a failure is logged once, naming the instance. */
 function revocationOf(instanceId: string, role?: string): Promise<void> {
-  return revokePeerCredentialsIfOrphaned(instanceId).then(() => undefined, err => { log.error(`peer credential revocation for ${role ? `${role} ` : ''}${peerText(instanceId)}: ${peerText(err)}`); });
+  return revokePeerCredentialsIfOrphaned(instanceId).then(() => undefined, err => { log.error(`peer credential revocation for ${role ? `${peerText(role)} ` : ''}${peerText(instanceId)}: ${peerText(err)}`); });
 }
 
 /** Rotate a token: generate a new plaintext/hash for an existing record.
