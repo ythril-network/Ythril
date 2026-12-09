@@ -260,7 +260,7 @@ describe('every background start is tracked', () => {
   it('rule 1: no `void` start outside the allow file, and every row is still needed and well formed', (t) => {
     const sites = sources().flatMap(({ file, text }) => voidStartsIn(file, text));
     const { hits, bad } = judge(sites, ALLOW.entries, { today: today() });
-    t.diagnostic(`void starts: ${sites.length}; rows: ${ALLOW.entries.length}, pending: ${ALLOW.entries.filter(r => r.class === 'pending').length}`);
+    t.diagnostic(`void starts: ${sites.length}; rows: ${ALLOW.entries.length}`);
     assert.deepEqual(hits, [], 'work started with a bare `void` that nothing tracks: start it with startInBackground (server/src/util/background-work.ts), '
       + `or allow it in ${ALLOW_FILE} with its class and reason:\n  ${hits.join('\n  ')}`);
     assert.deepEqual(bad, [], `${ALLOW_FILE}:\n  ${bad.join('\n  ')}`);
@@ -327,7 +327,7 @@ describe('every background start is tracked', () => {
       assert.deepEqual(bad, [`entries[0] ${file} f startSweep: its reason has 4 word(s), fewer than 6`]);
     });
 
-    it('6. a class that is not loop, timer or other is refused (no row waits for a later slice); so is a past date and an `other` that names no wait', () => {
+    it('6. a class that is not loop, timer or other is refused; so is a past date and an `other` that names no wait', () => {
       const sites = voidStartsIn(file, 'export function f() {\n  void startSweep();\n}\n');
       assert.match(judge(sites, [row({ class: 'pending' })], { today: day }).bad.join(), /class 'pending' is not one of loop, timer, other/);
       assert.match(judge(sites, [row()], { today: '2027-02-01' }).bad.join(), /past its review date 2027-01-01/);
