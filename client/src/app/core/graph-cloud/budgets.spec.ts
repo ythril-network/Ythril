@@ -19,7 +19,7 @@ import { DEFAULT_CAMERA, fitCamera } from './camera';
 import { parseGraphCloud, type GraphCloud } from './cloud';
 import { cloudVisibility, typeEntries, type CloudFilter } from './filters';
 import { neighbourhood } from './neighbourhood';
-import { pickDot, projectDots, PROJECTED } from './pick';
+import { pickAt, pickDot, projectDots, PROJECTED } from './pick';
 import { dotSize } from './renderer';
 import { searchMatches } from './search';
 import { applyView } from './apply-view';
@@ -134,8 +134,10 @@ describe('budgets at 100k records (DEC-F48-2)', () => {
     const target = busiest(cloud);
     const [x, y] = [aim[target * PROJECTED], aim[target * PROJECTED + 1]];
     let hit = -1;
-    const ms = cpuPerRun(PICK_MS, 'pick', () => positions, (p) => { hit = pickDot(projectDots(p, sizes, cam, W, H), alpha, x, y); });
+    // the pick the renderer runs (`pickAt`, one pass, no array made), answering the dot the two-pass form answers
+    const ms = cpuPerRun(PICK_MS, 'pick', () => positions, (p) => { hit = pickAt(p, sizes, alpha, cam, W, H, x, y); });
     expect(hit, 'a dot under the pointer was found').toBeGreaterThanOrEqual(0);
+    expect(hit, 'the same dot as pickDot over projectDots').toBe(pickDot(aim, alpha, x, y));
     expect(ms, `pick ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(PICK_MS);
   });
 });
