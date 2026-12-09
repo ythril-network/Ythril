@@ -32,6 +32,8 @@ const TYPE = `${RDF}type`;
 const LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
 const E = (id) => `${BASE}entity/${id}`;
 const X = 'http://ex.org/x';
+/** The base of another space on the same instance. */
+const OTHER_SPACE_BASE = 'https://ythril.example.org/ld/space-2/';
 const OWL_SAME_AS = 'http://www.w3.org/2002/07/owl#sameAs';
 
 const SHARED_META = {
@@ -56,6 +58,20 @@ const MARKED_META = {
   },
 };
 const CDT_UCUM = 'https://w3id.org/cdt/ucum';
+
+/** A sub-type whose two parents both name `name2` (bundle-277 H2): its record states the property at both addresses. */
+const INHERITED_META = {
+  ...META,
+  typeSchemas: {
+    ...META.typeSchemas,
+    entity: {
+      ...META.typeSchemas.entity,
+      Person: { propertySchemas: { name2: { type: 'string' } } },
+      Worker: { propertySchemas: { name2: { type: 'string' } } },
+      Employee: { subTypeOf: ['Person', 'Worker'] },
+    },
+  },
+};
 
 const mintX = () => new Map([[X, { kind: 'entity', id: 'm-x' }]]);
 const storedY = () => new Map([[fn('recordKey')('entity', 'y'), { doc: { _id: 'y', name: 'Y', type: 'person' }, links: {} }]]);
@@ -85,6 +101,11 @@ const CASES = {
   'no-kind': { quads: [q(X, LABEL, lit('a name'))], trigger: 0 },
   'field-not-of-this-kind': { quads: [q(X, TYPE, `${Y}Entity`), q(X, `${SCHEMA_ORG}text`, lit('a text'))], trigger: 1, minted: mintX },
   'property-of-another-type': { quads: [q(X, TYPE, `${V}entity/person`), q(X, `${V}entity/org#founded`, lit('1990'))], trigger: 1, minted: mintX },
+  // Bundle-277 H2: the two addresses of one inherited property state two values; neither is chosen.
+  'inherited-values-differ': {
+    quads: [q(X, TYPE, `${V}entity/Employee`), q(X, `${V}entity/Person#name2`, lit('a')), q(X, `${V}entity/Worker#name2`, lit('b'))],
+    trigger: 2, minted: mintX, meta: INHERITED_META,
+  },
   'link-has-no-class': { quads: [q(X, TYPE, `${Y}Entity`), q(X, 'http://purl.org/dc/terms/references', E('y'))], trigger: 1, minted: mintX, stored: storedY },
   'edge-without-statement': { quads: [q(`${BASE}edge/k9`, TYPE, `${V}edge/knows`), q(`${BASE}edge/k9`, `${Y}weight`, lit('1', `${XSD}decimal`))], trigger: 0 },
   // Q-967: a subject whose address two records hold as a source address; an owl:sameAs naming a record of a space here; a ninth address.
@@ -109,7 +130,8 @@ const CASES = {
     trigger: 2, minted: mintX, meta: MARKED_META,
   },
   'language-tag-invalid': { quads: [q(X, TYPE, `${V}entity/product`), q(X, `${V}entity/product#bio`, tagged('a text', 'e1'))], trigger: 1, minted: mintX, meta: MARKED_META },
-  'source-address-names-a-space-record': { quads: [q(X, TYPE, `${Y}Entity`), q(X, OWL_SAME_AS, E('e9'))], trigger: 1, minted: mintX, sources: true },
+  // The record of ANOTHER space here: an `owl:sameAs` to a record of this space's own base is a sameAs edge (Q-1098), no source address.
+  'source-address-names-a-space-record': { quads: [q(X, TYPE, `${Y}Entity`), q(X, OWL_SAME_AS, `${OTHER_SPACE_BASE}entity/e9`)], trigger: 1, minted: mintX, sources: true },
   'source-addresses-over-bound': {
     quads: [q(X, TYPE, `${Y}Entity`), ...Array.from({ length: 8 }, (_, i) => q(X, OWL_SAME_AS, `http://ex.org/same/${i}`))], trigger: 8, minted: mintX, sources: true,
   },
@@ -121,8 +143,8 @@ function run(code, mode) {
   const names = reverse.addressNames(meta);
   const ctx = contextFor({ meta, names, quads: c.quads, mode, minted: c.minted?.() ?? new Map(), stored: c.stored?.() ?? new Map() });
   if (c.noAsserted) ctx.asserted.clear();
-  // A case of the source addresses asks the translator for them, as the import does: an address under the space's base names a record here.
-  if (c.sources) ctx.sourceAddressRefusal = (a) => (a.startsWith(BASE) ? 'names-a-space-record' : null);
+  // A case of the source addresses asks the translator for them, as the import does: an address under the base of a space here names a record here.
+  if (c.sources) ctx.sourceAddressRefusal = (a) => ([BASE, OTHER_SPACE_BASE].some(b => a.startsWith(b)) ? 'names-a-space-record' : null);
   if (c.clashes) ctx.clashes = c.clashes();
   if (c.held) ctx.held = c.held();
   if (c.claims) ctx.claims = c.claims();

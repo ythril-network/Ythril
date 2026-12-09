@@ -47,8 +47,8 @@ longer `running`. The target needs `knowledge: write` and `schema: write` (`sche
 
 ## What comes back, and what does not
 
-- **The type schemas**: every declaration in the table above, and the properties the shapes carry. A label written under
-  its inverse name is stored turned round, as on every write, so the copy stores it as the source does.
+- **The type schemas**: every declaration in the table above, and the properties the shapes carry, a sub-type's narrowing included.
+  A label written under its inverse name is stored turned round, as on every write, so the copy stores it as the source does.
 - **The records**: every entity, fact, chrono entry, edge and link row, equal in what a round trip promises (names, texts, types,
   properties, tags, descriptions, chrono fields, an edge's details and its ends). Each has a new id, and its created and modified
   times, author and schema stamp are the target's own.

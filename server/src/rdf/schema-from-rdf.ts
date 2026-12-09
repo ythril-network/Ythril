@@ -36,7 +36,7 @@ import type { Quad } from './literals.js';
 import type { AddressNames } from './term-reverse.js';
 import { SHACL_CONSTRAINTS, leftoverWhy, type ConstraintRow } from './schema-from-rdf-constraints.js';
 import {
-  chooseName, localPart, mergeClaims, nameKey, refuseWith, validPropertyKey, validTypeName,
+  chooseName, classesInheritedFrom, localPart, mergeClaims, nameKey, refuseWith, validPropertyKey, validTypeName,
   type Draft, type Merged, type PropDraft, type ReadContext, type SchemaRefusal, type TypeDraft,
 } from './schema-from-rdf-drafts.js';
 import { buildWhole, firstStoredType, meetStored, normalizedStored, type BuiltType, type SchemaChange, type SchemaMode, type StoredTypeSchemas, type TypeSchemasByKind } from './schema-from-rdf-modes.js';
@@ -234,6 +234,20 @@ function typeDef(fields: Merged['fields'], props: Record<string, unknown>): Reco
   return def;
 }
 
+/**
+ * A sub-type's property at an address a class the file makes it inherit from holds a property at (its `iri`, `schema:name`) is the sub-type's
+ * redeclaration of that property (bundle-277 H2, design Q2): the address is the ancestor's, so it is no `iri` of the sub-type's own, and the
+ * statement that claimed it is read as the declaration.
+ */
+function dropInheritedIri(ctx: ReadContext, draft: TypeDraft, prop: PropDraft): void {
+  const iris = prop.claims.filter(c => c.field === 'iri');
+  if (iris.length === 0 || ![...classesInheritedFrom(ctx, draft.termIri)].some(c => ctx.drafts.get(c)?.props.has(prop.termIri) === true)) return;
+  for (const c of iris) {
+    prop.claims.splice(prop.claims.indexOf(c), 1);
+    prop.structural('(declaration)', c.stmt, c.source);
+  }
+}
+
 /** The properties of a type, named and settled: their names (refused when two addresses give one), their claims, their definitions. */
 function buildProperties(ctx: ReadContext, draft: TypeDraft, where: Place): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -241,6 +255,7 @@ function buildProperties(ctx: ReadContext, draft: TypeDraft, where: Place): Reco
   const refused = new Set<PropDraft>();
   for (const prop of draft.props.values()) {
     const at = anchorOf(prop);
+    dropInheritedIri(ctx, draft, prop);
     const local = localPart(prop.termIri);
     if (local !== '') prop.nameBy(local, 'local', 'declared');
     const choice = chooseName(prop.names, validPropertyKey);

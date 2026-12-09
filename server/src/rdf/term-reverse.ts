@@ -34,7 +34,7 @@
  */
 import { KNOWLEDGE_TYPES, withRdfFixedDefinitions, type KnowledgeType, type SpaceMeta } from '@ythril-network/schema';
 import {
-  agentIri, defaultVocabFor, namesOf, ontologyIri, recordAddressable, recordIri, resolveTermIri, shapeIri, versionIri,
+  agentIri, defaultVocabFor, namesOf, ontologyIri, propertyTermIris, recordAddressable, recordIri, resolveTermIri, shapeIri, versionIri,
   type RecordKind, type TermKind, type TermOwner,
 } from './term-iri.js';
 import { propertiesHeldBy } from './property-home.js';
@@ -138,10 +138,10 @@ function declaredTerms(meta: SpaceMeta): Map<string, TermOwner[]> {
     for (const [type, def] of Object.entries(types)) {
       if (type === '') continue;
       add(resolveTermIri(meta, kind, type), { kind, type });
-      // The properties the type holds, its own and the ancestors' it inherits: an inherited one is at the ancestor's address (`propertyHomeOf`), so
-      // that address answers the sub-type among its owners, and a record of the sub-type reads it as its own property.
+      // The properties the type holds, its own and those it inherits, at every address its record writes them at (each namer's, `property-home.ts`):
+      // each such address answers the type among its owners, so a record of the type reads it as its own property.
       for (const prop of propertiesHeldBy(meta, kind, type)) {
-        if (prop !== '') add(resolveTermIri(meta, kind, type, prop), { kind, type, prop });
+        if (prop !== '') for (const address of propertyTermIris(meta, kind, type, prop)) add(address, { kind, type, prop });
       }
       // A declared inverse name (`owns` read backwards is `ownedBy`) is an edge label a statement may use (pre-ship R5): a statement under it is the
       // declared edge turned round, and the write path stores it as that edge.

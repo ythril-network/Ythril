@@ -15,7 +15,9 @@ import assert from 'node:assert/strict';
 
 const { resolveTermIri } = await import('../../server/dist/rdf/term-iri.js');
 const { addressNames, termOfIri } = await import('../../server/dist/rdf/term-reverse.js');
-const { propertyHomeOf, propertiesHeldBy } = await import('../../server/dist/rdf/property-home.js');
+const { namersOfProperty, propertiesHeldBy } = await import('../../server/dist/rdf/property-home.js');
+/** The first namer of a property for a type: the type whose address is the primary one (the H2 design answer's rule). */
+const propertyHomeOf = (...args) => namersOfProperty(...args)[0];
 
 const BASE = 'https://ythril.example.org/ld/space-1/';
 const VOCAB = `${BASE}vocab/`;

@@ -71,6 +71,8 @@ export const IMPORT_REASONS = Object.freeze({
   'no-kind': row('no-kind', STRICT, 'The subject states values but no type that says what kind of record it is.'),
   'field-not-of-this-kind': row('field-not-of-this-kind', STRICT, 'The predicate is a field of another kind of record.'),
   'property-of-another-type': row('property-of-another-type', STRICT, 'The predicate is a property of another type than the subject\'s.'),
+  // Bundle-277 H2: an inherited property is written at the address of each type that names it; two of them stating two values say no one value.
+  'inherited-values-differ': row('inherited-values-differ', STRICT, 'The subject states one inherited property at the addresses of two of its types with different values; a property holds one value.'),
   'link-has-no-class': row('link-has-no-class', STRICT, 'A record of this kind cannot link to a record of that kind.'),
   'edge-without-statement': row('edge-without-statement', ALL, 'The edge details state no complete triple of the edge they belong to.'),
   // The three cases of a source address another record holds, each its own sentence, each refusing in strict only: in warn and off the subject is kept WITHOUT

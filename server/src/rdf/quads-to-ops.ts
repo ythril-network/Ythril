@@ -40,8 +40,8 @@ import { isRefKind, type RefKind } from '../config/types-knowledge.js';
 import { IMPORT_REASONS, NOT_TAKEN, reasonOutcome, type ImportMode, type ImportReasonCode, type NotTakenCode } from './import-reasons.js';
 import { CDT_UCUM, stdIri, temporalKind, type BlankTerm, type IriTerm, type LiteralTerm, type Quad, type Term } from './literals.js';
 import type { RecordKind, TermOwner } from './term-iri.js';
+import { namersOfProperty } from './property-home.js';
 import { recordOfAddress, termOfIri, type AddressNames } from './term-reverse.js';
-import { propertyHomeOf } from './property-home.js';
 import { edgeLabelOf, spokenOf } from './edge-label-of.js';
 import { ythrilIri } from './ythril-vocabulary.js';
 import { MAX_SOURCE_ADDRESSES, OWL_SAME_AS, storedSourceAddresses, unionOfAddresses } from './source-address-values.js';
@@ -516,6 +516,8 @@ function readFields(
   const marked = new Map<string, MarkedEntry[]>();
   /** The statements of each property with no mark that carry a tag or a unit (design Q2), by property. */
   const unmarked = new Map<string, Quad[]>();
+  /** The statements of each plain property, by the address they state it at. */
+  const plain = new Map<string, Quad[][]>();
   for (const [p, qs] of byPredicate) {
     if (p === OWL_SAME_AS) { sameAs.push(...readSourceAddresses(L, qs, ctx, sources)); continue; }
     const role = predicateRole(p, kind);
@@ -531,9 +533,12 @@ function readFields(
     if (typeof type === 'string' && ctx.leaveOut?.has(leaveOutKey(kind, type, p))) { qs.forEach(q => L.skip(q, 'not-inferred')); continue; }
     const t = termOfIri(p, ctx.names);
     if (t.answer === 'term' && t.owners.some(w => w.prop !== undefined)) {
-      // A property of this record's type: the type's own, or one it inherits, which is the ancestor's property at the ancestor's address (`propertyHomeOf`).
-      // The owners are read by name, so an owner and the type it is inherited by name one property: each name once.
-      const holds = (w: TermOwner): boolean => w.prop !== undefined && w.kind === kind && typeof type === 'string' && (w.type === type || propertyHomeOf(ctx.meta, kind, type, w.prop) === w.type);
+      // A property of this record's type: its own, or one it inherits, at any address its record writes it at (each namer's, `property-home.ts`).
+      // The space's own schema names the type among the owners of every such address; an address under a source's vocabulary is read by its
+      // spelling alone and names the namer, which the type holds the property from. An untyped record's type is null and owns its properties:
+      // only a type not yet read (undefined) owns nothing.
+      const holds = (w: TermOwner): boolean => w.prop !== undefined && w.kind === kind && type !== undefined
+        && (w.type === type || (type !== null && w.type !== null && namersOfProperty(ctx.meta, kind, type, w.prop).includes(w.type)));
       const mine = [...new Map(t.owners.filter(holds).map(w => [w.prop, w] as const)).values()];
       if (mine.length !== 1) { L.reason(t.owners.length > 1 ? 'shared-term-unsettled' : 'property-of-another-type', qs); continue; }
       const prop = mine[0]!.prop!;
@@ -543,12 +548,20 @@ function readFields(
         (marked.get(base) ?? marked.set(base, []).get(base)!).push({ key: prop, quads: qs, ...(companion?.kind === 'language' ? { tag: companion.tag } : {}) });
         continue;
       }
-      if (qs.some(q => ['tagged', 'ucum'].includes(shapeOfValue(q.object, readers)))) { unmarked.set(prop, qs); continue; }
-      const values = readValues(L, qs, declaredTarget(ctx.meta, kind, type ?? null, prop), false, true);
-      if (values[0] !== undefined) properties[prop] = values[0];
+      if (qs.some(q => ['tagged', 'ucum'].includes(shapeOfValue(q.object, readers)))) { unmarked.set(prop, [...(unmarked.get(prop) ?? []), ...qs]); continue; }
+      (plain.get(prop) ?? plain.set(prop, []).get(prop)!).push(qs);
       continue;
     }
     L.reason(t.answer === 'mapper-predicate' || t.answer === 'product' ? 'field-not-of-this-kind' : 'predicate-without-term', qs);
+  }
+  for (const [prop, byAddress] of plain) {
+    // One property at several addresses (an inherited one, written at each namer's): one value is the property, and one address alone is enough;
+    // two values at two addresses are no choice the import makes.
+    const all = byAddress.flat();
+    const distinct = (qs: readonly Quad[]): number => new Set(qs.map(q => JSON.stringify(q.object))).size;
+    if (byAddress.length > 1 && byAddress.every(qs => distinct(qs) === 1) && distinct(all) > 1) { L.reason('inherited-values-differ', all); continue; }
+    const values = readValues(L, all, declaredTarget(ctx.meta, kind, type ?? null, prop), false, true);
+    if (values[0] !== undefined) properties[prop] = values[0];
   }
   for (const [base, entries] of marked) readMarked(L, readers, base, markOf(typeSchema, base)!, entries, properties);
   for (const [prop, qs] of unmarked) readUnmarked(L, readers, prop, qs, properties);

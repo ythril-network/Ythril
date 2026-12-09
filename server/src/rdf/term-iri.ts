@@ -27,7 +27,7 @@ import { byCodePoint } from '@ythril-network/schema/internal';
 import { isDeepStrictEqual } from 'node:util';
 import { RDF_RESERVED_PREDICATES, STANDARD_PREFIXES, YTHRIL_NS } from './ythril-vocabulary.js';
 import { CDT_NS, typeSchemaOf, typeSchemasOf } from './literals.js';
-import { propertyHomeOf } from './property-home.js';
+import { addressesOfProperty, namesPropertyAddress, primaryAddressOfProperty } from './property-home.js';
 
 /** Thrown when a space has RDF off: nothing of it may be named. `code` is the refusal every RDF door answers with (409). */
 export class RdfNotEnabled extends Error {
@@ -80,12 +80,28 @@ export function resolveTermIri(meta: SpaceMeta, kind: TermKind, type: string | n
     if (type === null) return YTHRIL_NS.concat('Untyped');
     return fixedTermIri(meta, kind, type, def) ?? document;
   }
-  // A property a sub-type inherits has the address of the type that declares it (`propertyHomeOf`): one property, one address along a hierarchy.
-  const home = kind === 'file' || type === null ? type : propertyHomeOf(meta, kind, type, prop);
-  if (home !== type && home !== null) return resolveTermIri(meta, kind, home, prop);
-  const own = def?.propertySchemas && Object.hasOwn(def.propertySchemas, prop) ? def.propertySchemas[prop] : undefined;
-  if (typeof own?.iri === 'string') return own.iri;
-  return [document, iriFragment(prop)].join('#');
+  // A property's primary address: its first namer's along the hierarchy (`property-home.ts`), the path of the type's shape.
+  return primaryAddressOfProperty(meta, kind, type, prop, ownPropertyIriSpelling(meta, kind, prop));
+}
+
+/**
+ * Every address a record of `type` writes the property `prop` at, the primary first: one per type that names it along the hierarchy
+ * (`property-home.ts`), so the record meets the shape of each. One address for a property no ancestor shares, an edge, a file, an untyped record.
+ */
+export function propertyTermIris(meta: SpaceMeta, kind: TermKind, type: string | null, prop: string): string[] {
+  return addressesOfProperty(meta, kind, type, prop, ownPropertyIriSpelling(meta, kind, prop));
+}
+
+/** The address a type (`null`: an untyped record, a file) gives `prop` as its own: its `iri` on the property, else its derived fragment. */
+function ownPropertyIriSpelling(meta: SpaceMeta, kind: TermKind, prop: string): (owner: string | null) => string {
+  const { vocab } = namesOf(meta);
+  return (owner) => {
+    const def = kind !== 'file' && owner !== null ? typeDefOf(meta, kind, owner) : undefined;
+    const own = def?.propertySchemas && Object.hasOwn(def.propertySchemas, prop) ? def.propertySchemas[prop] : undefined;
+    if (typeof own?.iri === 'string') return own.iri;
+    const document = kind === 'file' || owner === null ? vocab.concat(kind) : [vocab.concat(kind), iriSegment(owner)].join('/');
+    return [document, iriFragment(prop)].join('#');
+  };
 }
 
 const OWL_NS = STANDARD_PREFIXES['owl']!;
@@ -253,8 +269,8 @@ export function prefixesFor(meta: SpaceMeta, namespaces: readonly { prefix: stri
         const propIri = resolveTermIri(meta, kind, type, prop);
         used.push(propIri);
         const hash = propIri.indexOf('#');
-        // The prefix is named for the type whose document it is: a property a sub-type redeclares is a fragment of its ancestor's document.
-        if (hash > 0) documents.push({ document: propIri.slice(0, hash + 1), kind, type: propertyHomeOf(meta, kind, type, prop) });
+        // The prefix is named for the type whose document it is, its namer: a redeclaration names no address, so it names no prefix either.
+        if (hash > 0 && namesPropertyAddress(meta, kind, type, prop)) documents.push({ document: propIri.slice(0, hash + 1), kind, type });
       }
     }
   }
@@ -318,7 +334,8 @@ const ownerText = (o: TermOwner): string => (o.prop === undefined ? `${o.kind} t
  * declared types; two properties of ONE type with one address (bundle-269 review, finding 6: a record holding both breaks its single-value
  * shape); an own property (under one of `namespaces`, the instance's library group namespaces) shared by types that define it differently
  * (types of agreeing definitions, and outside addresses with agreeing types, may share one); an explicit `iri` under the space's own vocab, where the derived names live, or under its
- * base, where its records' addresses live; an explicit `iri` equal to a predicate the mapper writes. Empty when there is none. Throws {@link RdfNotEnabled} for a space with RDF off.
+ * base, where its records' addresses live; an explicit `iri` equal to a predicate the mapper writes. Properties are compared by their namers only
+ * (`property-home.ts`): a sub-type's redeclaration names no address, so it clashes with nothing. Empty when there is none. Throws {@link RdfNotEnabled} for a space with RDF off.
  */
 export function termClashes(meta: SpaceMeta, namespaces: readonly { iri: string }[] = []): TermClash[] {
   const names = namesOf(meta);
@@ -333,6 +350,8 @@ export function termClashes(meta: SpaceMeta, namespaces: readonly { iri: string 
       types.push({ iri: resolveTermIri(meta, k, type), owner: { kind: k, type } });
       for (const [prop, p] of Object.entries(def.propertySchemas ?? {})) {
         if (typeof p?.iri === 'string') explicitChecks(out, p.iri, { kind: k, type, prop }, names);
+        // Only a namer gives its property an address: a redeclaration along one hierarchy narrows the ancestor's property and is never a clash (D1).
+        if (!namesPropertyAddress(meta, k, type, prop)) continue;
         props.push({ iri: resolveTermIri(meta, k, type, prop), owner: { kind: k, type, prop }, declared: p?.type, def: p });
       }
     }

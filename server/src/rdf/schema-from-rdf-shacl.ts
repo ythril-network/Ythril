@@ -30,7 +30,7 @@ import {
   OWL, RDF, RDFS, SH, XSD, YTHRIL, isIntegerDatatype, keyOf, literalValue, numberValue, plainText, renamedFromOf, RENAMED_FROM_UNREADABLE, wholeNumber, type Stmt,
 } from './schema-from-rdf-store.js';
 import {
-  draftOf, FIXED_LABEL_TEXT, isFixedLabelTerm, nameKey, readCarries, readTerm, refuseWith, type PropDraft, type ReadContext, type TypeDraft,
+  classesInheritedFrom, draftOf, FIXED_LABEL_TEXT, isFixedLabelTerm, nameKey, readCarries, readTerm, refuseWith, type PropDraft, type ReadContext, type TypeDraft,
 } from './schema-from-rdf-drafts.js';
 
 type Subject = IriTerm | BlankTerm;
@@ -448,6 +448,17 @@ function readLabelShape(ctx: ReadContext, shape: Subject, draft: TypeDraft, side
   }
 }
 
+/** Does the file make `draft` inherit from the type `name` of its own kind (`classesInheritedFrom`), by the type's derived address or the draft of its class? */
+function inheritsFrom(ctx: ReadContext, draft: TypeDraft, name: string): boolean {
+  for (const address of classesInheritedFrom(ctx, draft.termIri)) {
+    const read = readTerm(ctx, address);
+    if (read.how === 'derived' && read.kind === draft.kind && read.prop === undefined && read.type === name) return true;
+    const other = ctx.drafts.get(address);
+    if (other !== undefined && other.kind === draft.kind && other.name === name) return true;
+  }
+  return false;
+}
+
 /** Read one property shape of `draft`: the label's own shape of an edge, an entity's name shape, or a property. */
 function readPropertyShape(ctx: ReadContext, shape: Subject, draft: TypeDraft, sides: Sides, hung?: Stmt): void {
   const { ledger, store } = ctx;
@@ -472,7 +483,10 @@ function readPropertyShape(ctx: ReadContext, shape: Subject, draft: TypeDraft, s
   }
   const read = readTerm(ctx, pathIri);
   if (read.how === 'rejected') { ledger.name(path, read.why, read.message); return; }
-  if (read.how === 'derived' && (read.prop === undefined || read.kind === 'file' || read.kind !== draft.kind || read.type !== draft.name)) {
+  // A path at the derived address of a class the file makes this type inherit from is the type's redeclaration of that class's property: the
+  // address is the ancestor's, and the shape narrows it (bundle-277 H2, design Q2).
+  const inherited = read.how === 'derived' && read.type !== draft.name && read.type !== null && read.kind === draft.kind && inheritsFrom(ctx, draft, read.type);
+  if (read.how === 'derived' && (read.prop === undefined || read.kind === 'file' || read.kind !== draft.kind || (read.type !== draft.name && !inherited))) {
     ledger.name(path, 'no-field', read.prop === undefined ? 'it is the address of a type, and a property is stated here' : 'the property\'s own address belongs to another type, and an address under the space\'s vocabulary is its own: it cannot be this type\'s explicit address');
     return;
   }

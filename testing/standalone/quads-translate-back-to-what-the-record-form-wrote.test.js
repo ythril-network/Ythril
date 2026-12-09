@@ -300,6 +300,13 @@ describe('the translator holds no second address rule and reads no store', () =>
       // Q-1001: the reader of a marked property's statements (languages, quantities); pure, its imports are the schema package, `literals`
       // and the reason table's types.
       './marked-statements.js',
+      // Q-1098: the one routing predicate of an `owl:sameAs` statement (edge or source address); pure, its imports are `source-address-values`,
+      // `literals` and `term-reverse`.
+      './edge-label-of.js',
+      // Q-1099: the keys of a statement's triplet, moved out of the translator for the size ratchet; pure, its one import is `literals`.
+      './triplet-keys.js',
+      // Bundle-277 H2: the namers of an inherited property, which a source's address names; pure, its imports are the schema package and `literals`.
+      './property-home.js',
     ]);
     for (const s of specifiers) assert.ok(allowed.has(s), `quads-to-ops.ts imports ${s}: the translator is pure and asks nothing`);
   });

@@ -46,6 +46,7 @@ import {
   type BlankTerm, type DeclaredType, type IriTerm, type LeftOutReason, type LiteralTerm, type Quad, type Term,
 } from './literals.js';
 import { patternReadsAlike } from './portable-pattern.js';
+import { namesPropertyAddress } from './property-home.js';
 import { edgeClassIri, ontologyIri, prefixesFor, resolveTermIri, shapeIri, termOwnerName, versionIri, type TermKind } from './term-iri.js';
 import { ythrilIri } from './ythril-vocabulary.js';
 
@@ -252,18 +253,24 @@ class Out {
 /** Everything an export reads about the space: its names, its own terms, the shape addresses. */
 class Space {
   readonly vocab: string;
-  /** How many types name each property address. */
+  /** How many types name each property address: its namers only (`property-home.ts`), a redeclaration names none. */
   private readonly uses = new Map<string, number>();
   constructor(readonly meta: SpaceMeta, readonly ontology: string, private readonly namespaces: readonly SchemaNamespace[]) {
     this.vocab = prefixesFor(meta, namespaces)['vocab']!;
     for (const [kind, map] of Object.entries((meta.typeSchemas ?? {}) as Record<string, Record<string, { propertySchemas?: Record<string, unknown> }> | undefined>)) {
       for (const [type, def] of Object.entries(map ?? {})) {
         for (const prop of Object.keys(def?.propertySchemas ?? {})) {
+          if (!this.names(kind as KnowledgeType, type, prop)) continue;
           const address = resolveTermIri(meta, kind as KnowledgeType, type, prop);
           this.uses.set(address, (this.uses.get(address) ?? 0) + COUNT_ONE);
         }
       }
     }
+  }
+
+  /** Does `type` name the address of its property `prop` (a namer), so it states the property's OWL axioms? A redeclaration narrows by its shape only. */
+  names(kind: KnowledgeType, type: string, prop: string): boolean {
+    return namesPropertyAddress(this.meta, kind, type, prop);
   }
 
   /** Is the property `address` named by more than one type? */
@@ -671,7 +678,9 @@ function typeProperties(out: Out, space: Space, kind: KnowledgeType, type: strin
     const term = space.term(kind, type, key);
     // An own property two types share (the clash rule lets them only with one definition) is one property: no domain, which OWL would read
     // as both classes at once (bundle-269 review, finding 6).
-    if (space.isOwn(term.value)) propertyAxioms(out, term, space.ontology, key, pdef, f, edge || space.shared(term.value) ? undefined : facts.term);
+    // Only the type that names the address states what the term is: a sub-type's redeclaration narrows it on its own shape (the shape's path is
+    // the namer's address), and a second set of axioms would give the term two ranges and no domain.
+    if (space.isOwn(term.value) && space.names(kind, type, key)) propertyAxioms(out, term, space.ontology, key, pdef, f, edge || space.shared(term.value) ? undefined : facts.term);
     const shape = space.shape(kind, type, key);
     propertyShape(out, shape, term, key, pdef, f, facts.edgeClass);
     if (!edge) out.add(facts.node, SH('property'), shape);

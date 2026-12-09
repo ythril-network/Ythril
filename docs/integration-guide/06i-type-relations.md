@@ -85,7 +85,7 @@ A record is judged by its type's **effective** definition: its own, and every an
 
 | Field | In the effective definition |
 |---|---|
-| `propertySchemas` | every property of every one of them; `required` if any requires it, `enum` the values all allow, the tighter `minimum` and `maximum`, every `pattern` (a value must match each); `type`, `default`, `mergeFn`, `iri`, `carries` from the nearest that declares them; never a property's `description` or `renamedFrom` |
+| `propertySchemas` | every property of every one of them; `required` if any requires it, `enum` the values all allow, the tighter `minimum` and `maximum`, every `pattern` (a value must match each); `type`, `default`, `mergeFn`, `iri`, `carries` from the nearest that declares them; never a property's `description` or `renamedFrom`. Its RDF addresses: [every type that names it](06f-exports.md#rdf-names-metardf-and-iri) |
 | `rules` | its own, and each ancestor's or equivalent's under `<Type>.<rule>` (a row's `field` is `rules.Animal.has-legs`) |
 | `namingPattern` | its own, else the nearest ancestor's |
 | `retention`, `whenDuePasses`, `suppressEmbeddings`, `description`, `iri`, `renamedFrom` | its own only: how a type is kept and shown, not what its records must be |
