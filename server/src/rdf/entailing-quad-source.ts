@@ -1,0 +1,354 @@
+/**
+ * The quad source the SPARQL query door reads: the stored statements, and the statements the schema's declarations entail from them (bundle-277,
+ * Q-1099; design 1B, F5, F6; amendments A5, A17, A22, A23). It wraps `createQuadSource` and is made at the query door only, one per attempt
+ * (`sparql-answer.ts` `open`); the Linked Data pages, the export, a SPARQL view's CONSTRUCT and SPARQL Update read the stored form.
+ *
+ * ## What a pattern reads
+ *
+ * Followed from SPARQL 1.1 Entailment Regimes with the OWL 2 RL rules prp-inv1/2, prp-symp, cax-sco and cax-eqc, at the query door:
+ *
+ * - **An edge label** reads every spelling of its relationship: `?x ownedBy ?y` also matches `?y owns ?x` (an inverse name), a symmetric
+ *   `marriedTo` matches from both ends, and a row stored under the inverse name before the declaration answers under the declared label. The
+ *   spellings are `spellingsOf` (`edge-declared-form.ts`), the one rule the edge planner, the relabel and SPARQL Update ask, so no door reads a
+ *   relationship another way.
+ * - **A type** `?x a C` matches C, its equivalents and every sub-type of either (`TypeClosure.readingOf`, the reading `filter` asks); `<x> a ?c`
+ *   answers the record's type with its ancestors and equivalents.
+ * - **An unbound predicate** reads the same: `?s ?p ?o FILTER(?p = :x)` answers as `?s :x ?o` does.
+ *
+ * Departed, by the D-75 cost rule: no transitive closure of a label and no owl:sameAs substitution; no `sd:entailmentRegime` is advertised.
+ *
+ * ## What it prevents
+ *
+ * - **A read of a space the caller cannot read.** The wrapper reads exactly the members the inner source resolved (`QuadSource.members`), with
+ *   each member's own readings from its own meta, and each rewritten pattern is issued with its graph set to that member: a member the caller
+ *   cannot read was never resolved, so it is never touched; a member outside a bound `GRAPH` is skipped before anything is rewritten.
+ * - **A join that loses its batch.** The wrapper registers its own batch reader, which rewrites every pattern of the batch and makes one batch
+ *   call of the inner source, so a join keeps its hundred bindings per find. A pattern no member rewrites is handed on unchanged, with the same
+ *   finds as before (A23).
+ * - **A type pattern read once per type.** `?x a C`'s patterns, one per matching type, are read in one batch call: one `$in` find of the
+ *   records (`mergedFinds`), one find of an index.
+ * - **An unbounded rewrite.** A pattern rewritten into more than {@link ENTAILED_PATTERNS_MAX} patterns in one member is refused too-large (413),
+ *   recorded as the query's refusal as every read refusal is. An answer's ancestor and equivalent rows are bounded by the schema's closure.
+ * - **A statement twice.** An entailed statement (an edge label's, a type's) is answered once per member and match.
+ */
+import { Readable } from 'node:stream';
+import { DataFactory } from 'n3';
+import type * as N3 from 'n3';
+import type { SpaceMeta } from '@ythril-network/schema';
+import { RELATION_KINDS, type LabelReadings, type TypeClosure } from '@ythril-network/schema/internal';
+import { labelReadingsOfEdgeTypes } from '../spaces/schema-closure-memo.js';
+import { typeClosureOf } from '../spaces/schema-validation.js';
+import { spellingsOf } from '../brain/write-plan/edge-declared-form.js';
+import { resolveTermIri, graphIri, type TermKind } from './term-iri.js';
+import { addressNames, recordOfAddress, type AddressNames } from './term-reverse.js';
+import { STANDARD_PREFIXES } from './ythril-vocabulary.js';
+import { batchMatcherOf, fits, quadKeyOf, termKeyOf, withBatchMatcher, type BatchMatcher, type BoundPattern, type QuadSource } from './quad-source.js';
+import { isBound, type PatternSlot, type PatternTerm } from './quad-candidates.js';
+import { SparqlRefusal, SPARQL_TOO_LARGE, SPARQL_TOO_MUCH_READ, sparqlRefusalOf } from './sparql-refusal.js';
+import type { RdfMember } from './rdf-members.js';
+
+/**
+ * The most patterns one pattern is rewritten into in one member: for `?x a C` the types it matches (C, its sub-types and equivalents), for an
+ * edge label its spellings. Past it the query is refused too-large (A23): bind the pattern to a narrower type.
+ */
+export const ENTAILED_PATTERNS_MAX = 64;
+
+const RDF_TYPE = `${STANDARD_PREFIXES['rdf']!}type`;
+/** The two ends of a pattern as `spellingsOf` is handed them: no IRI can equal either, so a spelling says which end it starts from. */
+const SUBJECT_END = '\u0000subject';
+const OBJECT_END = '\u0000object';
+
+/** What one member's meta entails, made once per meta object (a meta lives for its schema version and is replaced, never edited). */
+interface MemberReading {
+  readonly readings: LabelReadings;
+  readonly closure: TypeClosure;
+  readonly names: AddressNames;
+  /** By address: the edge labels with more than one spelling (a symmetric label, a label with an inverse name, an inverse name). */
+  readonly spelled: ReadonlyMap<string, string>;
+  /** By address: the own types the closure relates to another (a type may share its address with another). */
+  readonly classes: ReadonlyMap<string, ReadonlyArray<{ kind: string; type: string }>>;
+  labelIri(label: string): string;
+  classIri(kind: string, type: string): string;
+}
+
+const READINGS = new WeakMap<SpaceMeta, MemberReading>();
+function readingOf(meta: SpaceMeta): MemberReading {
+  const held = READINGS.get(meta);
+  if (held) return held;
+  const readings = labelReadingsOfEdgeTypes(meta.typeSchemas?.edge);
+  const closure = typeClosureOf(meta);
+  const labelIris = new Map<string, string>();
+  const labelIri = (label: string): string => {
+    let iri = labelIris.get(label);
+    if (iri === undefined) { iri = resolveTermIri(meta, 'edge', label); labelIris.set(label, iri); }
+    return iri;
+  };
+  const spelled = new Map<string, string>();
+  // Each declared label with other spellings, and the labels those spellings are under (an inverse name is no key of the schema).
+  for (const declared of Object.keys(meta.typeSchemas?.edge ?? {})) {
+    const spellings = spellingsOf(readings, { from: SUBJECT_END, to: OBJECT_END, label: declared });
+    if (spellings.length > 1) for (const sp of spellings) spelled.set(labelIri(sp.label), sp.label);
+  }
+  const classes = new Map<string, Array<{ kind: string; type: string }>>();
+  for (const kind of RELATION_KINDS) {
+    const map = (meta.typeSchemas as unknown as Record<string, Record<string, unknown> | undefined> | undefined)?.[kind] ?? {};
+    for (const type of Object.keys(map)) {
+      if (closure.readingOf(kind, type).length <= 1 && closure.ancestorsOf(kind, type).length === 0) continue;
+      const iri = resolveTermIri(meta, kind as TermKind, type);
+      (classes.get(iri) ?? classes.set(iri, []).get(iri)!).push({ kind, type });
+    }
+  }
+  const made: MemberReading = {
+    readings, closure, names: addressNames(meta), spelled, classes, labelIri,
+    classIri: (kind, type) => resolveTermIri(meta, kind as TermKind, type),
+  };
+  READINGS.set(meta, made);
+  return made;
+}
+
+/** One pattern a pattern is rewritten into in one member; `raw`: a statement it reads that entails nothing is answered as it is (the asked pattern itself). */
+interface Sub { readonly pattern: BoundPattern; readonly raw: boolean }
+/** How one pattern is read in one member: its rewritten patterns, whether any answer is entailed, and whether they are read in one batch call. */
+interface Plan { readonly member: RdfMember; readonly reading: MemberReading; readonly graph: N3.NamedNode; readonly subs: Sub[]; readonly entails: boolean; readonly batched: boolean }
+
+const slotKey = (t: PatternSlot): string => (isBound(t) ? termKeyOf(t) : '?');
+const named = (t: PatternSlot): t is PatternTerm => isBound(t) && t.termType === 'NamedNode';
+
+function tooManyPatterns(): SparqlRefusal {
+  return new SparqlRefusal(SPARQL_TOO_LARGE, SPARQL_TOO_MUCH_READ,
+    `A pattern of the query reads more than ${ENTAILED_PATTERNS_MAX} types or spellings once the schema's sub-types, equivalents and inverse names are read, so nothing of it is answered: name a narrower type`);
+}
+
+/** The plan of `(s, p, o)` in `member`, its graph `graph`. Throws the too-large refusal past {@link ENTAILED_PATTERNS_MAX}. */
+function planOf(member: RdfMember, graph: N3.NamedNode, s: PatternSlot, p: PatternSlot, o: PatternSlot): Plan {
+  const reading = readingOf(member.meta);
+  const subs = new Map<string, Sub>();
+  const add = (ps: PatternSlot, pp: PatternSlot, po: PatternSlot, raw: boolean): void => {
+    const key = `${slotKey(ps)} ${slotKey(pp)} ${slotKey(po)}`;
+    if (!subs.has(key)) subs.set(key, { pattern: [ps, pp, po, graph], raw });
+  };
+  add(s, p, o, true);
+  let entails = false;
+  let batched = false;
+  /** The types `?x a o` matches besides o itself, each its own pattern. */
+  const typeSubs = (): void => {
+    if (!named(o)) return;
+    for (const { kind, type } of reading.classes.get(o.value) ?? []) {
+      const matched = reading.closure.readingOf(kind, type);
+      if (matched.length <= 1) continue;
+      // One batch call reads every matched type: one `$in` find of the records, one find of an index (A5). The object is bound, so every
+      // pattern of the plan is a narrowed read.
+      entails = true;
+      batched = true;
+      for (const t of matched) add(s, DataFactory.namedNode(RDF_TYPE), DataFactory.namedNode(reading.classIri(kind, t)), false);
+    }
+  };
+  /** The patterns of `label`'s spellings, each read with its own label and from its own end; `others`: all but the label as asked. */
+  const spellingSubs = (label: string, others: boolean): void => {
+    for (const sp of spellingsOf(reading.readings, { from: SUBJECT_END, to: OBJECT_END, label })) {
+      const turned = sp.from === OBJECT_END;
+      if (others && !turned && sp.label === label) continue;
+      if (turned && isBound(o) && o.termType === 'Literal') continue;
+      const pi = DataFactory.namedNode(reading.labelIri(sp.label));
+      if (turned) add(o, pi, s, false); else add(s, pi, o, false);
+    }
+  };
+  if (!isBound(p)) {
+    // An unbound predicate reads every label's other spellings as the bound label would (design: the labels with other spellings are read a
+    // second time, so the count of them is what the cap bounds).
+    if (reading.spelled.size > 0) {
+      entails = true;
+      for (const label of reading.spelled.values()) {
+        spellingSubs(label, true);
+        if (subs.size > ENTAILED_PATTERNS_MAX) throw tooManyPatterns();
+      }
+    }
+    if (reading.classes.size > 0) { if (isBound(o)) typeSubs(); else entails = true; }
+  } else if (named(p)) {
+    const label = reading.spelled.get(p.value);
+    if (label !== undefined) {
+      entails = true;
+      spellingSubs(label, false);
+    } else if (p.value === RDF_TYPE && reading.classes.size > 0) {
+      if (isBound(o)) typeSubs(); else entails = true;
+    }
+  }
+  if (subs.size > ENTAILED_PATTERNS_MAX) throw tooManyPatterns();
+  return { member, reading, graph, subs: [...subs.values()], entails, batched };
+}
+
+/**
+ * The statements `quad` (stored, read in a plan's member) entails, itself among them, or null when it entails nothing: an edge statement of a
+ * label with other spellings (between two records of the member), and a type statement of a related own type.
+ */
+function entailedBy(reading: MemberReading, quad: N3.Quad): N3.Quad[] | null {
+  const { subject, predicate, object, graph } = quad;
+  if (predicate.termType !== 'NamedNode' || object.termType !== 'NamedNode') return null;
+  const label = reading.spelled.get(predicate.value);
+  if (label !== undefined && subject.termType === 'NamedNode') {
+    const end = recordOfAddress(object.value, reading.names);
+    if (end.answer !== 'record' || end.kind === 'edge') return null;
+    return spellingsOf(reading.readings, { from: subject.value, to: object.value, label }).map((sp) => {
+      const fromSubject = sp.from === subject.value;
+      return DataFactory.quad(fromSubject ? subject : object, DataFactory.namedNode(reading.labelIri(sp.label)), fromSubject ? object : subject, graph);
+    });
+  }
+  if (predicate.value === RDF_TYPE) {
+    const owners = reading.classes.get(object.value);
+    if (owners === undefined) return null;
+    const out: N3.Quad[] = [];
+    for (const { kind, type } of owners) {
+      for (const t of [type, ...reading.closure.ancestorsOf(kind, type), ...reading.closure.equivalentsOf(kind, type)]) {
+        out.push(DataFactory.quad(subject, predicate, DataFactory.namedNode(reading.classIri(kind, t)), graph));
+      }
+    }
+    return out;
+  }
+  return null;
+}
+
+/** The statements of `quad`, read by `sub`, that the asked pattern answers; `seen` keeps each entailed one once per member and match. */
+function* answered(plan: Plan, sub: Sub, quad: N3.Quad, s: PatternSlot, p: PatternSlot, o: PatternSlot, seen: Set<string>): Generator<N3.Quad> {
+  const entailed = entailedBy(plan.reading, quad);
+  if (entailed === null) {
+    if (sub.raw && fits(s, quad.subject) && fits(p, quad.predicate) && fits(o, quad.object)) yield quad;
+    return;
+  }
+  for (const q of entailed) {
+    if (!(fits(s, q.subject) && fits(p, q.predicate) && fits(o, q.object))) continue;
+    const key = quadKeyOf(q);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    yield q;
+  }
+}
+
+/**
+ * `inner` read at the query door with the statements its members' schemas entail. Make one per attempt (`readAcrossSwaps`'s `open`): it holds
+ * the attempt's inner source, its batch reader and its refusal. Every other answer of the source (records read, paths, swaps) is the inner's.
+ */
+export function entailingQuadSource(inner: QuadSource): QuadSource {
+  const innerBatch: BatchMatcher | undefined = batchMatcherOf(inner);
+  let failed: SparqlRefusal | null = null;
+  let defect: { error: unknown } | null = null;
+  const record = (err: unknown): void => {
+    const refusal = sparqlRefusalOf(err);
+    if (refusal) failed ??= refusal; else defect ??= { error: err };
+  };
+
+  /** The plans of one pattern, one per member whose graph fits `g` (A22: skipped before anything is rewritten). */
+  const plansOf = (s: PatternSlot, p: PatternSlot, o: PatternSlot, g: PatternSlot): Plan[] =>
+    inner.members().flatMap((member) => {
+      const graph = DataFactory.namedNode(graphIri(member.meta));
+      return fits(g, graph) ? [planOf(member, graph, s, p, o)] : [];
+    });
+
+  /** Each sub's statements, read by one batch call of the inner source (or one match each, for a source with no batch reader). */
+  async function readAll(patterns: readonly BoundPattern[]): Promise<N3.Quad[][]> {
+    if (innerBatch) return innerBatch.matchBatch(patterns);
+    const out: N3.Quad[][] = [];
+    for (const pattern of patterns) {
+      const got: N3.Quad[] = [];
+      for await (const q of inner.match(...pattern)) got.push(q as N3.Quad);
+      out.push(got);
+    }
+    return out;
+  }
+
+  async function* entailedMatch(plans: Plan[], s: PatternSlot, p: PatternSlot, o: PatternSlot): AsyncGenerator<N3.Quad, void, undefined> {
+    try {
+      for (const plan of plans) {
+        const seen = new Set<string>();
+        if (plan.batched) {
+          const found = await readAll(plan.subs.map(sub => sub.pattern));
+          for (const [k, sub] of plan.subs.entries()) for (const quad of found[k] ?? []) yield* answered(plan, sub, quad, s, p, o, seen);
+          continue;
+        }
+        // A narrowing read streams: a query that stops early (LIMIT) reads no more of a sub than it takes.
+        for (const sub of plan.subs) {
+          for await (const quad of inner.match(...sub.pattern)) yield* answered(plan, sub, quad as N3.Quad, s, p, o, seen);
+        }
+      }
+    } catch (err) {
+      // No error enters the engine's iterators (as the inner source's streams): the query's refusal or defect is recorded and read when it ends.
+      record(err);
+    }
+  }
+
+  async function matchBatch(patterns: readonly BoundPattern[]): Promise<N3.Quad[][]> {
+    try {
+      if (failed) return patterns.map(() => []);
+      const planned = patterns.map(([s, p, o, g]) => plansOf(s, p, o, g));
+      if (innerBatch && planned.every(plans => plans.every(pl => !pl.entails))) return innerBatch.matchBatch(patterns);
+      // A pattern no member rewrites is asked as it came (`plan` null), and answered as the inner source answers it.
+      const asked: Array<{ at: number; plan: Plan | null; pattern: BoundPattern; sub?: Sub }> = [];
+      planned.forEach((plans, at) => {
+        if (plans.every(pl => !pl.entails)) { asked.push({ at, plan: null, pattern: patterns[at]! }); return; }
+        for (const plan of plans) for (const sub of plan.subs) asked.push({ at, plan, pattern: sub.pattern, sub });
+      });
+      const found = await readAll(asked.map(a => a.pattern));
+      const out = patterns.map((): N3.Quad[] => []);
+      const seen = patterns.map(() => new Map<string, Set<string>>());
+      asked.forEach(({ at, plan, sub }, k) => {
+        if (plan === null || sub === undefined) { out[at]!.push(...(found[k] ?? [])); return; }
+        const [s, p, o] = patterns[at]!;
+        const mine = seen[at]!.get(plan.member.space) ?? seen[at]!.set(plan.member.space, new Set()).get(plan.member.space)!;
+        for (const quad of found[k] ?? []) out[at]!.push(...answered(plan, sub, quad, s, p, o, mine));
+      });
+      return out;
+    } catch (err) {
+      record(err);
+      return patterns.map(() => []);
+    }
+  }
+
+  const source: QuadSource = {
+    match(s, p, o, g) {
+      let plans: Plan[];
+      try {
+        plans = plansOf(s, p, o, g);
+      } catch (err) {
+        record(err);
+        return emptyStream();
+      }
+      if (plans.every(pl => !pl.entails)) return inner.match(s, p, o, g);
+      const stream = Readable.from(entailedMatch(plans, s, p, o), { objectMode: true });
+      // An error event nobody listens for ends the process (`quad-source.ts` `MatchStream`): none is raised, and none may be unheard.
+      stream.on('error', () => undefined);
+      return stream;
+    },
+    async countQuads(s, p, o, g) {
+      try {
+        const plans = plansOf(s, p, o, g);
+        if (plans.every(pl => !pl.entails)) return await inner.countQuads(s, p, o, g);
+        // The inner counts summed over the rewrite (A23): 0 only when no rewritten pattern can answer at all.
+        let sum = 0;
+        for (const plan of plans) for (const sub of plan.subs) sum += await inner.countQuads(...sub.pattern);
+        return sum;
+      } catch (err) {
+        // A count never rejects (`quad-source.ts` says why): the refusal is recorded and the engine told 1, which skips no pattern.
+        record(err);
+        return 1;
+      }
+    },
+    leftOut: () => inner.leftOut(),
+    filesWithheld: () => inner.filesWithheld(),
+    recordsRead: () => inner.recordsRead(),
+    failure: () => failed ?? inner.failure(),
+    defect: () => inner.defect() ?? defect,
+    readRecords: () => inner.readRecords(),
+    lostRace: () => inner.lostRace(),
+    readPaths: () => inner.readPaths(),
+    indexRowsRead: () => inner.indexRowsRead(),
+    indexesSwapped: () => inner.indexesSwapped(),
+    members: () => inner.members(),
+  };
+  return withBatchMatcher(source, { matchBatch });
+}
+
+/** A match that answers nothing: a pattern whose refusal was recorded. */
+function emptyStream(): Readable {
+  const stream = Readable.from([], { objectMode: true });
+  stream.on('error', () => undefined);
+  return stream;
+}
