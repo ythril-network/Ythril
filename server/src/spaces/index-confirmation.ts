@@ -35,10 +35,14 @@ const INDEX_CONFIRMATION_STEP = declareStep('index confirmation');
 /** The key a space's deferred confirmation waits under (`afterSearchUp`): one per space, removed with the space. */
 export const confirmWaiterKey = (spaceId: string): string => `confirm-space:${spaceId}`;
 
-/** Start the confirmation of these spaces behind the caller, held as background work of each space: one walk, one entry per space. */
-export function confirmIndexesBehind(spaceIds: readonly string[]): void {
+/**
+ * Start the confirmation of these spaces behind the caller, held as background work of each space: one walk, one entry per space. Answers the walk,
+ * which never rejects: a caller that goes on without it says `void`, and the waiter of a deferred space awaits it, so that waiter ends with the walk (F1).
+ */
+export function confirmIndexesBehind(spaceIds: readonly string[]): Promise<void> {
   const confirmation = confirmSpaceIndexesInBackground(spaceIds);
   for (const spaceId of spaceIds) holdInBackground('index-confirm', spaceId, confirmation);
+  return confirmation;
 }
 
 /**
@@ -86,7 +90,7 @@ async function confirmSpaceIndexesInBackground(spaceIds: readonly string[]): Pro
     afterSearchUp(confirmWaiterKey(spaceId), async () => {
       if (!getConfig().spaces.some(s => s.id === spaceId)) return;
       await reconcileSpaceSearchIndexes(spaceId);
-      confirmIndexesBehind([spaceId]);   // held under the space, so a wait for its confirmation finds it
+      await confirmIndexesBehind([spaceId]);   // held under the space, so a wait for its confirmation finds it, and awaited, so this waiter ends with it
     });
   }
 

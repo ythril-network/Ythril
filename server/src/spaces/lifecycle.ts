@@ -292,7 +292,7 @@ async function initOwedSpaces(): Promise<OwedInitPass> {
       }
     });
     log.info(`Initialised ${ids.length} space(s); confirming vector index readiness in the background.`);
-    confirmIndexesBehind(ids);
+    void confirmIndexesBehind(ids);
   }
   return { toInit, landed, failures, walk };
 }
@@ -529,7 +529,7 @@ async function createClaimedSpace(opts: CreateSpaceOptions, creator: SpaceCreato
   }
   // The same confirmation boot runs: a space created while search is down is deferred, not failed, and is
   // confirmed when the service returns.
-  confirmIndexesBehind([opts.id]);
+  void confirmIndexesBehind([opts.id]);
   return space;
 }
 
