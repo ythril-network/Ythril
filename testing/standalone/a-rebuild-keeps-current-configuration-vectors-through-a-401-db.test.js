@@ -27,7 +27,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
 import { listenOnLoopback } from '../_shared/local-server.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
+import { backgroundSettled } from '../_shared/background-settled.mjs';
 
 const skip = await mongoSkipReason();
 const SPACE = 'general';
@@ -118,8 +118,8 @@ describe('a reindex under an embedder that answers 401 keeps the vectors of the 
     const run = await coll('reindexRun').findOne({ _id: 'run' });
     assert.deepEqual({ ...run.target, dimensions: Number(run.target.dimensions) }, inForceTarget,
       'fixture: the run is built for the configuration the marks name (model, width, effective prefix scheme)');
-    await waitForValue(async () => (await coll('reindexRun').findOne({ _id: 'run' }))?.sweepComplete === true, 20_000, 100, undefined,
-      { what: 'the sweep to complete' });
+    await backgroundSettled({ space: SPACE, kind: 'reindex-sweep' }, { what: 'the reindex sweep', timeout: 20_000 });
+    assert.equal((await coll('reindexRun').findOne({ _id: 'run' }))?.sweepComplete, true, 'the sweep is not complete once it settled: it ran untracked');
 
     for (const { type, id } of seeded) {
       assert.ok(await coll('embedJobs').findOne({ recordType: type, recordId: id, rebuild: true }), `the sweep queued no rebuild of ${type} ${id}`);

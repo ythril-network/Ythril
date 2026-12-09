@@ -36,6 +36,7 @@ import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness
 import { withCollectionAsView, withStalledReads, setWriteBoundForTest } from './_write-faults.mjs';
 import { MongoNetworkError } from 'mongodb';
 import { waitFor } from '../_shared/wait-for.mjs';
+import { backgroundSettled } from '../_shared/background-settled.mjs';
 import { elapse } from '../_shared/sleep.mjs';
 
 const skip = await mongoSkipReason();
@@ -71,6 +72,8 @@ const unhandled = [];
 const onUnhandled = (err) => { unhandled.push(err); };
 
 const warnsFor = (space) => lines.filter(l => l.includes('WARN') && l.includes(STEP) && l.includes(`'${space}'`));
+/** Wait for the meta-write sweeps of a space, a rerun queued behind one included: background work the server holds by the space. */
+const sweepSettled = (space) => backgroundSettled({ space, kind: 'suppression-sweep' }, { what: `the suppression sweeps of '${space}'`, timeout: 10_000 });
 /**
  * Reads of `collName` fail with `makeError()` once `gate` (a promise) opens: `find(...).toArray()` is what the sweep reads with.
  * Returns the restore. A failure made at the call, not by the store, so the CLASS of the error is the test's to choose.
@@ -201,9 +204,9 @@ describe('the suppression sweep isolates a failing space', { skip }, () => {
     const db = mongo.getDb();
     await withCollectionAsView(db, 'delta_facts', 'g18_src', async () => {
       assert.doesNotThrow(() => sweep.sweepAfterMetaWrite('delta', SUPPRESSING), 'asking for the sweep threw into the meta write');
-      assert.ok(await waitFor(() => warnsFor('delta').length > 0, 10_000, 50, undefined, { what: 'the failed meta-write sweep to be said' }));
-      // Room for an unhandled rejection or a second line to show itself.
-      await elapse(300, 'absence window: no unhandled rejection or second line after the first line was said');
+      // The sweep is background work of the space: once it settled, its line is said and a second line or a rejection would be in.
+      await sweepSettled('delta');
+      assert.ok(warnsFor('delta').length > 0, 'the failed meta-write sweep settled and said nothing: it ran untracked, or its failure was lost');
     }, { pipeline: [{ $addFields: { _x: { $toInt: '$a' } } }] });
 
     const said = warnsFor('delta');
@@ -240,8 +243,8 @@ describe('the suppression sweep isolates a failing space', { skip }, () => {
       await waitFor(() => reachedReads > readsBefore, 5_000, 50, undefined, { what: 'the first sweep to be held at its read' }); // the first sweep is now held at its read
       sweep.sweepAfterMetaWrite('foxtrot', SUPPRESSING); // joins it and queues one rerun, which nobody awaits
       open();
-      assert.ok(await waitFor(() => failures.length >= 2, 10_000, 50, undefined, { what: 'the sweep and its rerun to fail' }));
-      await elapse(300, 'absence window: no third failure or unhandled rejection after the sweep and its rerun failed');
+      // The rerun is queued before the first sweep settles, so one wait covers both: a third failure would be in once they settled.
+      await sweepSettled('foxtrot');
     } finally { restore(); }
 
     assert.equal(failures.length, 2, `${failures.length} failures counted for one sweep and one rerun: a failure was said twice or lost`);
@@ -266,9 +269,8 @@ describe('the suppression sweep isolates a failing space', { skip }, () => {
       await elapse(300, 'pacing: the boot walk reaches golf and joins the held sweep before the gate opens');
       open();
       await boot;
-      // The rerun the join queued fails after the walk returned: wait for its report, then give a third a window to show itself.
-      await waitFor(() => failures.length >= 2, 10_000, 50, undefined, { what: 'the held sweep and the rerun its join queued to fail' });
-      await elapse(300, 'absence window: no third failure or unhandled rejection after the sweep and its rerun failed');
+      // The rerun the join queued fails after the walk returned: it is background work of the space, so the wait ends when it has.
+      await sweepSettled('golf');
     } finally { restore(); }
 
     // The held sweep failed once (the walk, which awaited it, says it) and the rerun the join queued failed once (nobody

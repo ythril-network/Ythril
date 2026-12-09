@@ -21,7 +21,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor } from './_schema-convert.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
+import { conversionSettled } from './_conversion-settled.mjs';
 
 const skip = await mongoSkipReason();
 const DEAD = 'resume-dead';
@@ -49,10 +49,10 @@ describe('a conversion run resumes at boot (real MongoDB)', { skip }, () => {
     await door.mongo.col(door.spaceCollection(DEAD, 'schemaConvertRun')).insertOne(runLeftBy(toFp, Date.now() - 10 * 60_000));
 
     await run.resumeSchemaConvertRuns();
-    const done = await waitForValue(async () => {
-      const d = await door.runDoc(DEAD);
-      return d?.state === 'complete' ? d : null;
-    }, 20_000, 100, undefined, { what: 'the resumed run to read complete' });
+    // The resume hands the run to the conversion work of the space before it returns: once that has settled, the run has ended.
+    await conversionSettled(DEAD, { what: 'the resumed run', timeout: 20_000 });
+    const done = await door.runDoc(DEAD);
+    assert.equal(done?.state, 'complete', `the resumed run reads ${done?.state} once the conversion work of ${DEAD} settled: the resume left it untracked`);
 
     for (const p of people) {
       const row = await door.coll(DEAD, 'entities').findOne({ _id: p._id });

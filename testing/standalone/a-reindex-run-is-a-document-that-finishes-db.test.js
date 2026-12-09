@@ -46,7 +46,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
+import { backgroundSettled } from '../_shared/background-settled.mjs';
 import { listenOnLoopback } from '../_shared/local-server.mjs';
 
 const skip = await mongoSkipReason();
@@ -93,11 +93,15 @@ async function rebuildQueued(space) {
   return new Set(rows.map(r => r.recordId));
 }
 
-/** Poll until `cond()` holds; the failure message is the point, so a red run says which rule it broke. */
-const until = (cond, what, timeoutMs = 20_000) => waitForValue(cond, timeoutMs, 100, undefined, { what });
+/** Wait for the space's reindex sweep, the background work `startReindex` and the resume start, and answer its run document as it left it. */
+async function sweepSettled(space, timeout = 20_000) {
+  await backgroundSettled({ space, kind: 'reindex-sweep' }, { what: `the reindex sweep of '${space}'`, timeout });
+  return runCol(space).findOne({ _id: 'run' });
+}
 
-const sweepDone = (space) => until(async () => (await runCol(space).findOne({ _id: 'run' }))?.sweepComplete === true,
-  `the run document of '${space}' to report sweepComplete`);
+const sweepDone = async (space) => {
+  assert.equal((await sweepSettled(space))?.sweepComplete, true, `the run document of '${space}' does not report sweepComplete once its sweep settled: the sweep ran untracked`);
+};
 
 async function drainQueue() {
   for (let i = 0; i < 500 && await worker.runOneEmbedJob(); i++) { /* drain */ }
@@ -299,11 +303,9 @@ describe('a reindex run is a document the queue finishes (real MongoDB, stub emb
         const decision = await reindex.planReindex({ spaceId: 'broken', space: spaceConfig('broken'), memberIds: ['broken'] });
         await reindex.startReindex(decision.plan);
 
-        const doc = await until(async () => {
-          const d = await runCol('broken').findOne({ _id: 'run' });
-          return d?.error ? d : null;
-        }, 'the run document to record the sweep error after its retries', 90_000);
-        assert.equal(typeof doc.error, 'string');
+        // The sweep records its error after its retries, as its last step: once it settled, the error is on the document.
+        const doc = await sweepSettled('broken', 90_000);
+        assert.equal(typeof doc?.error, 'string', `the run document records no sweep error once the sweep settled: ${JSON.stringify(doc)}`);
         assert.notEqual(doc.sweepComplete, true, 'a failed sweep is not complete');
 
         await reindex.reindexRunTick();
