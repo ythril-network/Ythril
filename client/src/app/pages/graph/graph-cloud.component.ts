@@ -22,6 +22,12 @@
  * pick, a depth, Pull forward and a save run its tail `viewOf`, which never does. The counts at the stage's foot read shown of total; Reset
  * view shows everything again and frames the whole cloud; Zoom to fit, and the "0" key, frame the pick, the matches or the whole.
  *
+ * Keyboard and screen reader (bundle-441, Q-1085): "/" on the canvas goes to search. With nothing picked the whole-space panel takes the
+ * record panel's slot: the matches or the most connected records as buttons, and the types with Only. A visually hidden list names the records
+ * in view (`recordsInView`), the same array the record panel's Neighbourhood list shows, and a polite region says the counts, or the match
+ * count while a search is set, once the typing stops. All of it works from the cloud alone, so without WebGL2 the lists, search, the filters,
+ * a focus record and the record panel still work.
+ *
  * What it prevents:
  * - A blank canvas. A slow read says it is waiting and why (`GraphLoadWatch`), gives up after `WAIT_GIVE_UP_MS` with Retry, and the wait goes on
  *   until the first frame is drawn or an error shows, so a slow store or a slow first layout step is no blank stage; a refused or malformed
@@ -51,13 +57,16 @@ import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { DEFAULT_CAMERA, ease, fitCamera, flyTo, orbit, pan, zoom, type Flight, type OrbitCamera } from '../../core/graph-cloud/camera';
 import { editRecord, parseGraphCloud, type GraphCloud } from '../../core/graph-cloud/cloud';
 import { applyView, viewOf, type AppliedView } from '../../core/graph-cloud/apply-view';
-import { NO_FILTER, cloudVisibility, labelEntries, typeEntries, type CloudFilter } from '../../core/graph-cloud/filters';
+import { NO_FILTER, cloudVisibility, labelEntries, onlyType, typeEntries, type CloudFilter } from '../../core/graph-cloud/filters';
+import { mostConnected, recordsInView } from '../../core/graph-cloud/in-view';
 import { NO_LAYOUT_STORE, layoutCloud } from '../../core/graph-cloud/layout-cache';
 import {
   MAX_DEPTH, MIN_DEPTH, PULL_MEMBER_CAP, pullForwardLayout, pulledPositions, type CloudAlpha, type Neighbourhood, type PullForward,
 } from '../../core/graph-cloud/neighbourhood';
 import { CLICK_SLOP_PX, NO_PICK, NO_SELECTION, selectionStep, type Selection, type SelectionEvent } from '../../core/graph-cloud/selection';
 import { prefersReducedMotion } from '../../core/prefers-reduced-motion';
+import { isSearchKey } from '../../core/text-field';
+import { LiveAnnouncement } from '../../core/live-announcement';
 import { WebGl2UnavailableError, createCloudRenderer, type CloudRenderer } from '../../core/graph-cloud/renderer';
 import { GRAPH_CLOUD_LAYOUT_RUNNER, GraphCloudLayouts } from '../../core/graph-cloud-layouts.service';
 import { SpacesApi } from '../../core/spaces-api.service';
@@ -73,6 +82,8 @@ import { readinessText, type ReadinessReason } from './graph-readiness';
 import { chooseLabels } from './graph-labels';
 import { GraphRecordPanelComponent, panelRecordOf, type PanelRecord, type SavedRecord } from './graph-record-panel.component';
 import { CLOUD_SHOWN, type CloudShown } from './graph-record-relations.component';
+import { GraphWholePanelComponent } from './graph-whole-panel.component';
+import { GraphCloudSrListComponent } from './graph-cloud-sr-list.component';
 import { GRAPH_CLOUD_STYLES, GRAPH_PHONE_MAX_WIDTH } from './graph-cloud.styles';
 
 /** How long a pull forward, or back, takes, ms; reduced motion lands it at once. */
@@ -100,6 +111,8 @@ const FOCUS_DEPTH = 2;
 const SEARCH_WAIT_MS = 120;
 /** No match: the search is empty, or nothing shown holds its text. */
 const NO_MATCHES = new Int32Array(0);
+/** The live region says the counts this long after the last change, so a burst of keystrokes is heard once (design G6). */
+const COUNT_SETTLE_MS = 700;
 
 const cloudUrl = (space: string): string => `/api/brain/spaces/${encodeURIComponent(space)}/graph-cloud`;
 
@@ -120,7 +133,10 @@ function sameMembers(a: Int32Array, b: Int32Array): boolean {
   selector: 'app-graph-view',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TranslocoPipe, ErrorStateComponent, HelpToggleComponent, GraphRecordPanelComponent, FocusHandoffDirective, VIEW_BAR],
+  imports: [
+    TranslocoPipe, ErrorStateComponent, HelpToggleComponent, GraphRecordPanelComponent, GraphWholePanelComponent, GraphCloudSrListComponent, FocusHandoffDirective,
+    VIEW_BAR,
+  ],
   // the Relations tab marks a related record the filters hide; the record panel between them carries nothing of it
   providers: [{ provide: CLOUD_SHOWN, useExisting: forwardRef(() => GraphCloudComponent) }],
   styles: [GRAPH_CLOUD_STYLES],
@@ -162,6 +178,7 @@ function sameMembers(a: Int32Array, b: Int32Array): boolean {
         @if (pullCapped()) { <span class="cloud-note cloud-pull-capped" role="status">{{ 'graph.cloud.pullCapped' | transloco: { limit: pullLimit } }}</span> }
         <app-help-toggle label="graph.cloud.help.label">
           <p>{{ 'graph.cloud.help.whole' | transloco }}</p>
+          <p>{{ 'graph.cloud.help.search' | transloco }}</p>
           <p>{{ 'graph.cloud.help.orbit' | transloco }}</p>
           <p>{{ 'graph.cloud.pullHint' | transloco }}</p>
         </app-help-toggle>
@@ -209,10 +226,20 @@ function sameMembers(a: Int32Array, b: Int32Array): boolean {
     </div>
     @if (picked(); as p) {
       @if (cloud; as c) {
-        <app-graph-record-panel class="cloud-panel" [record]="p" [cloud]="c" [index]="selected()" (pick)="select($event)" (closed)="closePanel()" (saved)="onSaved($event)" />
+        <app-graph-record-panel class="cloud-panel" [record]="p" [cloud]="c" [index]="selected()" [members]="inView()" [takeFocus]="panelTakesFocus()"
+          (pick)="select($event)" (closed)="closePanel()" (saved)="onSaved($event)" />
+      }
+    } @else if (hasRecords()) {
+      @if (cloud; as c) {
+        <app-graph-whole-panel class="cloud-panel cloud-whole-panel" [cloud]="c" [matches]="matchesShown()" [mostConnected]="mostConnectedShown()"
+          [types]="typeMenu()" [hiddenTypes]="filter().hiddenTypes" [search]="selection().search" (pick)="pickFromList($event)" (onlyType)="showOnlyType($event)" />
       }
     }
     </div>
+    <!-- what the picture shows, for a screen reader: the same array as the record panel's Neighbourhood list (challenge F9) -->
+    @if (cloud; as c) { <app-graph-cloud-sr-list [names]="c.names" [records]="inView()" /> }
+    <!-- always in the DOM, so a change of its text is announced (G6) -->
+    <p class="sr-only" role="status" aria-live="polite">{{ live.text() }}</p>
   `,
 })
 export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown {
@@ -258,10 +285,28 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
   });
   /** The text in the search field, as typed; the selection's search follows it after the wait. */
   protected readonly searchText = signal('');
-  /** How many shown records the applied search matches. */
-  private readonly matchTotal = signal(0);
+  /** The shown records the applied search matches, most connected first: the whole-space panel's Matches list. */
+  protected readonly matchesShown = signal<Int32Array>(NO_MATCHES);
   protected readonly matchCountText = computed(() =>
-    this.selection().search.trim() === '' ? null : this.plural.text('graph.cloud.search.count', this.matchTotal()));
+    this.selection().search.trim() === '' ? null : this.plural.text('graph.cloud.search.count', this.matchesShown().length));
+  /** The shown records, most connected first, up to the lists' cap: the whole-space panel's list with no search. */
+  protected readonly mostConnectedShown = computed(() => {
+    const s = this.cloudState(), v = this.visibility();
+    return s && v ? mostConnected(s.cloud, v.dot) : NO_MATCHES;
+  });
+  /**
+   * The records in view (`recordsInView`): the screen-reader list and the record panel's Neighbourhood list read this one array, so every
+   * record named to a screen reader is a button in a side list (R28, R29, challenge F9).
+   */
+  protected readonly inView = signal<Int32Array>(NO_MATCHES);
+  /** The record panel is opened from a side list: its heading takes the focus (challenge F8). Set by the pick that opens it. */
+  protected readonly panelTakesFocus = signal(false);
+  /** The next pick comes from a side list. */
+  private listPick = false;
+  /** The polite region that says the counts, once the typing stops (G6); `announce` is its one caller. */
+  protected readonly live = new LiveAnnouncement(COUNT_SETTLE_MS);
+  /** The sentence the region was last asked to say: the same one again is not said twice in a row (challenge F10). */
+  private lastSaid = '';
   protected readonly loadError = signal<string | null>(null);
   protected readonly noWebGl = signal(false);
   /** The browser took the WebGL context away after it was drawing; the space holds no record at all. */
@@ -341,7 +386,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     if (!v) return;
     this.pendingFocus = v;
     this.focusNote.set(null);
-    if (this.renderer) this.applyFocus();
+    // with the cloud shown, drawn or not (no WebGL2: the record panel still opens, R32), the record is picked now; else when it is shown
+    if (this.renderer || this.noWebGl()) this.applyFocus();
   }
 
   ngAfterViewInit(): void {
@@ -379,7 +425,6 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     this.contextLost.set(false);
     this.emptyCloud.set(false);
     this.focusNote.set(null);
-    this.counts.set(null);
     this.loadWatch.begin(space);
     const run = this.layouts.begin(space);
     this.run = run;
@@ -444,13 +489,17 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     if (!cloud || this.destroyed) return;
     this.base = positions;
     if (!this.renderer) {
-      if (this.noWebGl() || this.contextLost()) return;
+      if (this.contextLost()) return;
+      // without WebGL2 nothing is drawn, but the lists, the counts, search, the filters and the record panel work from the cloud (R32)
+      if (this.noWebGl()) { if (final) this.applyFocus(); return; }
       try {
         this.renderer = createCloudRenderer(this.canvas().nativeElement, cloud, positions, () => this.lostContext());
       } catch (e) {
         if (!(e instanceof WebGl2UnavailableError)) throw e;
         this.noWebGl.set(true);
         this.loadWatch.end();
+        this.render(this.viewNow(), true);
+        if (final) this.applyFocus();
         return;
       }
       // the filter and the search a reload kept are drawn from the first picture on
@@ -466,9 +515,10 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     this.dirty = true;
   }
 
+  /** Pick the focus record a table sent; it needs the cloud only, not the renderer, so it opens without WebGL2 too (R32). */
   private applyFocus(): void {
     const id = this.pendingFocus, cloud = this.cloud;
-    if (!id || !cloud || !this.renderer) return;
+    if (!id || !cloud) return;
     this.pendingFocus = null;
     // an id held by two member spaces of a view cannot be told apart from the id alone: neither is picked, and the tab says so
     const held = cloud.ids.flatMap((recordId, k) => (recordId === id ? [k] : []));
@@ -498,11 +548,14 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
    */
   private dispatch(event: SelectionEvent, view: AppliedView | null = null): boolean {
     const before = this.selection(), next = selectionStep(before, event);
+    const fromList = this.listPick;
+    this.listPick = false;
     if (next === before) return false;
     this.selection.set(next);
     if (next.picked !== before.picked) {
       // a record picked answers the note that the focus record could not be
       if (next.picked !== NO_PICK) this.focusNote.set(null);
+      this.panelTakesFocus.set(fromList && next.picked !== NO_PICK);
       this.picked.set(this.cloud && next.picked !== NO_PICK ? panelRecordOf(this.cloud, next.picked) : null);
     }
     if (next.picked !== before.picked || next.search !== before.search) this.render(view && view.picked === next.picked ? view : this.viewNow());
@@ -606,9 +659,32 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     this.flyToFit(this.base, this.hood?.members ?? (this.matches.length > 0 ? this.matches : null));
   }
 
-  /** A record picked: a click or Enter on a dot, an entry of the record panel's Relations tab, the focus record a table sent. */
+  /** A record picked: a click or Enter on a dot, an entry of the record panel's Relations tab or Neighbourhood list, the focus record a table sent. */
   protected select(i: number): void {
     this.dispatch({ kind: 'pick', index: i });
+  }
+
+  /** A record picked from the whole-space panel: the row that held the focus goes with the panel, so the record panel's heading takes it (F8). */
+  protected pickFromList(i: number): void {
+    this.listPick = true;
+    this.select(i);
+  }
+
+  /** "Only" in the whole-space panel: that type alone shown, through the filter's pipeline like a menu choice. */
+  protected showOnlyType(type: string): void {
+    const cloud = this.cloud;
+    if (cloud) this.setFilter(onlyType(cloud, type, this.filter()));
+  }
+
+  /**
+   * Tell the polite region what is shown: the match count while a search is set, else the counts shown of total. A sentence the region was
+   * last asked to say is not said again (F10), so a keystroke that leaves the same count does not empty and refill it.
+   */
+  private announce(): void {
+    const sentence = (this.selection().search.trim() === '' ? this.shownText() : this.matchCountText()) ?? '';
+    if (sentence === '' || sentence === this.lastSaid) return;
+    this.lastSaid = sentence;
+    this.live.say(sentence);
   }
 
   /** The panel's close removes the button that holds the focus: the focus goes to the canvas, where Escape, the arrows and Enter work, not to the page. */
@@ -685,8 +761,10 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     this.alpha = view?.alpha ?? null;
     this.matches = view?.matches ?? NO_MATCHES;
     this.matchList = Array.from(this.matches);
-    this.matchTotal.set(this.matches.length);
+    this.matchesShown.set(this.matches);
     const cloud = this.cloud, base = this.base, r = this.renderer;
+    this.inView.set(view && cloud ? recordsInView(cloud, view) : NO_MATCHES);
+    this.announce();
     if (!view || !cloud || !base || !r) return;
     r.setAlpha(view.alpha.dots, view.alpha.edges);
     r.setEmphasis(view.picked, this.hover);
@@ -826,6 +904,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     this.cloudState.set(null);
     this.base = null; this.hood = null; this.alpha = null; this.pull = null; this.pullFor = null; this.pullT = 0;
     this.matches = NO_MATCHES; this.matchList = [];
+    this.matchesShown.set(NO_MATCHES);
+    this.inView.set(NO_MATCHES);
     this.pulling = null; this.flight = null; this.fitted = null; this.hover = -1; this.moved = false;
     this.presses.clear(); this.pinch = 0; this.pinched = false;
     this.drawn.set(false);
@@ -954,6 +1034,13 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
   }
 
   private onKey(e: KeyboardEvent): void {
+    // "/" goes to search, as on GitHub; isSearchKey leaves a "/" typed into a text field to the field (G5)
+    const target = e.target instanceof HTMLElement ? e.target : null;
+    if (isSearchKey({ key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, target })) {
+      e.preventDefault();
+      this.search()?.focus();
+      return;
+    }
     // a key that moves the camera marks it moved, so a streamed layout step does not fit it back (as a drag or the wheel do)
     const move = (to: (c: OrbitCamera) => OrbitCamera) => (): void => { this.byHand(); this.camera = to(this.camera); };
     const keys: Record<string, () => void> = {

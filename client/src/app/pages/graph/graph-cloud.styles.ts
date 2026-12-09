@@ -2,7 +2,7 @@
  * The Graph tab's cloud (Q-1075): the shared view bar (bundle-441: search, the filter menus and the controls) over a stage that holds the
  * canvas, the label layer, the state messages, Whole cloud in its top-left corner and the counts at its foot, in mockup C's look (F-48): the
  * cloud on its dark ground, labels as small pills beside their dots, the pick's label in the accent colour.
- * A pick's record panel (Q-1077) sits beside the stage; on a phone (`GRAPH_PHONE_MAX_WIDTH`) it is a bottom sheet over the stage's lower part and the bar's controls
+ * A pick's record panel (Q-1077), or with no pick the whole-space panel (bundle-441), sits beside the stage; on a phone (`GRAPH_PHONE_MAX_WIDTH`) it is a bottom sheet over the stage's lower part and the bar's controls
  * fold behind one button (Q-1080).
  */
 /**
@@ -104,6 +104,9 @@ export const GRAPH_CLOUD_STYLES = `
     .cloud-stage.record-open { flex: 0 0 42%; height: auto; }
     .cloud-panel { position: relative; flex: 1 1 0; max-width: none; margin-top: -10px; z-index: 6; border-radius: 14px 14px 0 0; box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.45); }
     .cloud-panel.sheet-full { position: absolute; left: 0; right: 0; bottom: 0; top: 6%; margin-top: 0; }
+    /* with nothing picked the whole-space panel stacks below the stage (vet g1), not as a sheet over it */
+    .cloud-main:not(.record-open) { flex-direction: column; }
+    .cloud-whole-panel { flex: none; margin-top: 0; z-index: auto; border-radius: 8px; box-shadow: none; max-height: 60vh; }
   }
 
   .cloud-stage {
