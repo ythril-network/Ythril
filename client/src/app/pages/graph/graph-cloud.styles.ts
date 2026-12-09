@@ -4,6 +4,12 @@
  * A pick's record panel (Q-1077) sits beside the stage; below 700 px it is a bottom sheet over the stage's lower part and the bar's controls
  * fold behind one button (Q-1080).
  */
+/**
+ * The width, in px, at or below which the Graph tab is a phone's: the record panel a sheet and the bar's controls folded. The one spelling of
+ * it: the tab's media query, this stylesheet and the record panel's styles all interpolate it, so none can be moved without the others.
+ */
+export const GRAPH_PHONE_MAX_WIDTH = 700;
+
 export const GRAPH_CLOUD_STYLES = `
   :host {
     display: flex;
@@ -43,7 +49,7 @@ export const GRAPH_CLOUD_STYLES = `
 
   .cloud-main { display: flex; flex: 1; min-height: 0; gap: 10px; }
   .cloud-panel { flex: 0 0 380px; max-width: 40%; }
-  @media (max-width: 700px) {
+  @media (max-width: ${GRAPH_PHONE_MAX_WIDTH}px) {
     :host { display: flex; height: auto; min-height: 0; }
     .cloud-tools-toggle { display: inline-flex; align-items: center; gap: 4px; }
     .cloud-tools { display: none; }

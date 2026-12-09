@@ -16,6 +16,7 @@ import { EntryPopupComponent } from '../../shared/entry-popup.component';
 import { ErrorStateComponent } from '../../shared/error-state.component';
 import { PhIconComponent } from '../../shared/ph-icon.component';
 import { rovingIndex } from '../../shared/roving-focus';
+import { GRAPH_PHONE_MAX_WIDTH } from './graph-cloud.styles';
 import { GraphRecordDataComponent } from './graph-record-data.component';
 import { GraphRecordRelationsComponent } from './graph-record-relations.component';
 import { gaveUpText } from './graph-load-watch';
@@ -114,7 +115,7 @@ const TABS: readonly Tab[] = ['data', 'relations'];
     .rec-tabs button[aria-selected='true'] { border-bottom-color: var(--accent); color: var(--text-primary); }
     .rec-state { margin: 0; padding: 16px 14px; color: var(--text-muted); font-size: 13px; }
     .rec-grip { display: none; }
-    @media (max-width: 700px) {
+    @media (max-width: ${GRAPH_PHONE_MAX_WIDTH}px) {
       .rec-grip { display: flex; justify-content: center; align-items: center; position: sticky; top: 0; z-index: 2; width: 100%; height: 20px; padding: 0;
         border: 0; border-radius: 14px 14px 0 0; background: var(--bg-surface); cursor: pointer; }
       .rec-grip-bar { display: block; width: 36px; height: 4px; border-radius: 2px; background: var(--text-muted); }

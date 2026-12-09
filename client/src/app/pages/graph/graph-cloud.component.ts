@@ -62,7 +62,7 @@ import { GraphLoadWatch } from './graph-load-watch';
 import { readinessText, type ReadinessReason } from './graph-readiness';
 import { chooseLabels } from './graph-labels';
 import { GraphRecordPanelComponent, panelRecordOf, type PanelRecord, type SavedRecord } from './graph-record-panel.component';
-import { GRAPH_CLOUD_STYLES } from './graph-cloud.styles';
+import { GRAPH_CLOUD_STYLES, GRAPH_PHONE_MAX_WIDTH } from './graph-cloud.styles';
 
 /** How long a pull forward, or back, takes, ms; reduced motion lands it at once. */
 export const PULL_MS = 650;
@@ -82,7 +82,7 @@ const NOT_FOUND = 404;
 /** The depths offered, as buttons. */
 const DEPTHS: readonly number[] = Array.from({ length: MAX_DEPTH - MIN_DEPTH + 1 }, (_, k) => MIN_DEPTH + k);
 /** The width at or below which the record panel is a sheet and the bar folds; the styles' media block is this query too. */
-const PHONE_QUERY = '(max-width: 700px)';
+const PHONE_QUERY = `(max-width: ${GRAPH_PHONE_MAX_WIDTH}px)`;
 /** The depth a table's "view in graph" link opens its record at (row C4): the record, its neighbours and theirs. */
 const FOCUS_DEPTH = 2;
 
