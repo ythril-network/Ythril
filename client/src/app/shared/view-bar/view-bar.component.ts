@@ -16,7 +16,8 @@ export const VIEW_BAR_MIN_HEIGHT = 44;
  * right, where the help "?" ends the row.
  *
  * - With its switches slot filled the grid is `1fr | search | 1fr`, so the search sits in the middle (vet g1, challenge F5); with it empty
- *   (the Graph tab) the search sits left and the tools keep the rest of the row.
+ *   (the Graph tab) the search sits left in a column of at most 240 px and the tools keep every other pixel of the row (`minmax(0, 1fr)`), wrapping
+ *   only when what they hold passes it: a 320 px search column left the tools 640 px of a 996 px bar and a record picked made the bar three rows.
  * - At 1099 px and below it is one column: the search first, centred, then the switches, then the tools, centred.
  * - It stacks above the stage's overlays (challenge F4), so an open menu is never drawn under a state message.
  *
@@ -32,7 +33,7 @@ export const VIEW_BAR_MIN_HEIGHT = 44;
       position: relative;
       z-index: 7;
       display: grid;
-      grid-template-columns: minmax(180px, 320px) minmax(0, 1fr);
+      grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
       align-items: center;
       gap: 6px 12px;
       min-height: ${VIEW_BAR_MIN_HEIGHT}px;
