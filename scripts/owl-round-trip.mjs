@@ -16,7 +16,8 @@
  *    (`GET /api/brain/spaces/:id/export/rdf?format=trig`, the whole export, checked to end with its closing `# ythril-export:` line);
  * 2. imports both, as one TriG document, into the target (`POST /api/brain/spaces/:id/import/rdf?format=trig&schema=generate&from=declared
  *    &from=shacl&sourceBase=<the source's base>`), so the schema is built from the declarations and the records land under it;
- * 3. waits for the import on its status door (`GET .../import/rdf/:importId`) under the bound `--timeout-ms`;
+ * 3. waits for the import on its status door (`GET .../import/rdf/:importId`) under the bound `--timeout-ms`, one deadline for the wait for
+ *    a busy door and the wait for the end together;
  * 4. compares the two spaces: the type schemas, every record in what a round trip promises (`testing/_shared/round-trip-records.mjs`:
  *    by name or text, an edge by the names of its ends, never by id), and the traversal answers (`graph_traverse` from every entity, both
  *    directions two hops, and one hop outbound under every label the source stores or declares, an inverse name included), so an edge
@@ -31,7 +32,9 @@
  *
  * - **Every request ends**: one fetch is abandoned after `FETCH_TIMEOUT_MS` (`fetchTimeoutMs` from code), body included.
  * - **The import poll is bounded**: by `--timeout-ms` (`timeoutMs`), through the suite's one wait (`testing/_shared/wait-for.mjs`); a
- *   busy import door (`409 rdf_import_busy`) is waited for under the same bound.
+ *   busy import door (`409 rdf_import_busy`) is waited for under the same bound, never one more. The traversal comparison has the same
+ *   bound once more, over at most `WALK_STARTS_MAX` entities and `WALK_LABELS_MAX` labels (a space past either is walked in part, with a
+ *   note), and a read of a collection that ends short of its total ends the run.
  * - **A space id is a path segment**: every id in a path goes through `encodeURIComponent`, so an id cannot walk to another route.
  * - **The token travels safely**: read from a file (a command line is shown to every user of the machine), sent only to an `https`
  *   or loopback URL (`assertBearerSafeUrl`), never after a redirect, and masked out of every line printed.
@@ -64,10 +67,14 @@ const MAX_ANSWER_BYTES = 64 * 1024 * 1024;
 const PAGE_LIMIT = 500;
 const MAX_PAGES = 200;
 
-/** The traversal from each entity: hops, the most nodes one walk visits, and the most entities walked from. */
+/**
+ * The traversal from each entity: hops, the most nodes one walk visits, the most entities walked from, and the most labels walked over from
+ * each (so the requests are at most `WALK_STARTS_MAX * (1 + WALK_LABELS_MAX) * 2`; a space past either is walked in part and says so).
+ */
 const WALK_DEPTH = 2;
 const WALK_LIMIT = 500;
-const WALK_STARTS_MAX = 200;
+export const WALK_STARTS_MAX = 200;
+export const WALK_LABELS_MAX = 50;
 
 /** Characters of a server's sentence or a value kept in a printed line. */
 const SHOWN_MAX = 300;
@@ -82,7 +89,7 @@ const USAGE = [
   '  --token-file  a file holding the bearer token (read on the source, knowledge and schema write on the target)',
   '  --source      the space to round-trip: RDF on, at least one record',
   '  --target      an empty space with RDF on, strict for the useful answer',
-  `  --timeout-ms  how long the import may take (default ${IMPORT_TIMEOUT_MS})`,
+  `  --timeout-ms  how long the import may take in all, and how long the traversal comparison may take (each once; default ${IMPORT_TIMEOUT_MS})`,
   'exit: 0 equal, 1 differs (each difference printed), 2 command line wrong, 3 the run could not finish',
 ].join('\n');
 
@@ -170,6 +177,8 @@ async function snapshot(routes, space) {
       const results = data?.results;
       if (!Array.isArray(results)) throw new RoundTripError(`${collection} of ${space}: the read answered no rows`);
       total = Number.isInteger(data.total) ? data.total : rows.length + results.length;
+      // A page with no row while the total says more is a space that changed under the read, or a read that is wrong: never compared as if whole.
+      if (results.length === 0 && rows.length < total) throw new RoundTripError(`${collection} of ${space}: the read ended at ${rows.length} of ${total} rows`);
       if (results.length === 0) break;
       rows.push(...results);
     }
@@ -227,9 +236,15 @@ function uniqueNames(snap) {
 }
 
 /** Every traversal answer the two spaces give differently, walked from the entities whose name names one entity on both sides. */
-async function walkDifferences(routes, { source, target, sourceSnap, targetSnap, sourceTypes, notes }) {
+async function walkDifferences(routes, { source, target, sourceSnap, targetSnap, sourceTypes, notes, timeoutMs }) {
   const declared = Object.entries(sourceTypes?.edge ?? {}).flatMap(([label, t]) => [label, ...(typeof t?.inverseOf === 'string' ? [t.inverseOf] : [])]);
-  const labels = [...new Set([...sourceSnap.edge.map(e => e.label), ...declared])].sort();
+  let labels = [...new Set([...sourceSnap.edge.map(e => e.label), ...declared])].sort();
+  if (labels.length > WALK_LABELS_MAX) {
+    notes.push(`walked over the first ${WALK_LABELS_MAX} of ${labels.length} edge labels`);
+    labels = labels.slice(0, WALK_LABELS_MAX);
+  }
+  // The whole walk is bounded, as the import is: one deadline, never one per request. A walk that ran out is a run that could not finish.
+  const deadline = Date.now() + timeoutMs;
   const [s, t] = [uniqueNames(sourceSnap), uniqueNames(targetSnap)];
   const ambiguous = sourceSnap.entity.length - s.size;
   if (ambiguous > 0) notes.push(`${ambiguous} entities share a name with another and are not walked from`);
@@ -243,6 +258,7 @@ async function walkDifferences(routes, { source, target, sourceSnap, targetSnap,
     ...labels.map(label => ({ what: `over ${label}`, args: { direction: 'outbound', maxDepth: 1, edgeLabels: [label] } }))];
   for (const name of starts) {
     for (const walk of walks) {
+      if (Date.now() > deadline) throw new RoundTripError(`the traversals of ${source} and ${target} were not all compared within ${timeoutMs} ms (--timeout-ms)`);
       const common = { limit: WALK_LIMIT, includeChrono: false, ...walk.args };
       const a = walkAnswer(await routes.tool('graph_traverse', { space: source, startId: s.get(name), ...common }));
       const b = walkAnswer(await routes.tool('graph_traverse', { space: target, startId: t.get(name), ...common }));
@@ -255,10 +271,13 @@ async function walkDifferences(routes, { source, target, sourceSnap, targetSnap,
 /** The import's answer once it ended: at once (200), or from its status door under the bound (202). A busy door is waited for. */
 async function importDocument(routes, { target, query, document, timeoutMs }) {
   const path = `/api/brain/spaces/${seg(target)}/import/rdf?${query}`;
+  // One deadline for the import, from its first attempt: the wait for the door and the wait for the end share it, so `--timeout-ms` is what it says.
+  const deadline = Date.now() + timeoutMs;
+  const left = () => Math.max(1, deadline - Date.now());
   const answer = await waitForValue(async () => {
     const r = await routes.request('POST', path, { body: document, contentType: 'application/trig' });
     return r.status === 409 && r.json?.code === 'rdf_import_busy' ? false : r;
-  }, timeoutMs, POLL_INTERVAL_MS, undefined, { what: `the import door of ${target} to be free` }).catch(rethrowTimeout);
+  }, left(), POLL_INTERVAL_MS, undefined, { what: `the import door of ${target} to be free` }).catch(rethrowTimeout);
   if (answer.status === 200 && answer.json) return answer.json;
   if (answer.status !== 202 || typeof answer.json?.importId !== 'string') throw answer.refused(`the import into ${target}`);
   const statusPath = `/api/brain/spaces/${seg(target)}/import/rdf/${encodeURIComponent(answer.json.importId)}`;
@@ -266,7 +285,7 @@ async function importDocument(routes, { target, query, document, timeoutMs }) {
     const s = await routes.request('GET', statusPath);
     if (s.status !== 200 || s.json === null) throw s.refused(`the status of the import into ${target}`);
     return s.json.status && s.json.status !== 'running' ? s.json : false;
-  }, timeoutMs, POLL_INTERVAL_MS, undefined, { what: `the import into ${target} to end` }).catch(rethrowTimeout);
+  }, left(), POLL_INTERVAL_MS, undefined, { what: `the import into ${target} to end` }).catch(rethrowTimeout);
 }
 
 /** A wait that ran out is a run that could not finish, said in the wait's own words. */
@@ -334,7 +353,7 @@ export async function owlRoundTrip({ instance, token, source, target, timeoutMs 
   differences.push(...schemaDifferences(sourceMeta.typeSchemas, targetAfter.typeSchemas));
   const targetSnap = await snapshot(routes, target);
   differences.push(...recordDifferences(sourceSnap, targetSnap));
-  differences.push(...await walkDifferences(routes, { source, target, sourceSnap, targetSnap, sourceTypes: sourceMeta.typeSchemas, notes }));
+  differences.push(...await walkDifferences(routes, { source, target, sourceSnap, targetSnap, sourceTypes: sourceMeta.typeSchemas, notes, timeoutMs }));
   return { equal: differences.length === 0, differences, notes };
 }
 
