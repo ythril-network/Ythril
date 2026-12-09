@@ -19,6 +19,8 @@
  * - Positions stored under a revision that does not name the cloud. An answer whose revision is empty (a write still landing below the top, so
  *   the server cannot name the state it answers) is laid out but never stored, and an empty stored revision is never a match.
  * - One space's layout drawn for another: the store's key is the cloud's `space`, the space or view the request named.
+ * - A cut answer (the server's first records of a space larger than its ceiling, bundle-443) throwing away the layout of a visit that held more of
+ *   the space: its own records are laid out from the stored layout, but it is written only where the store held no more records than it has.
  * - A browser that keeps what a person was once allowed to see. The store holds, per space or view, the revision, a salt, a digest of each record's
  *   member and id (never the id or the member name itself), and three coordinates per record: no name, no type, no edge. It keeps at most
  *   {@link MAX_STORED_SCOPES} scopes (the least recently used dropped) and has `delete(scope)` and `clear()`. Calling `clear()` on logout and
@@ -168,11 +170,13 @@ function newSalt(): string {
 }
 
 /**
- * A record's key across revisions is its member and its id (two members of a view may hold one id); what is stored is that key's digest under
- * `salt`, so the store holds no id and no member name.
+ * A record's key across revisions is its kind, its member and its id (two members of a view may hold one id, and a fact, a chrono entry or a
+ * file may hold the id of an entity; bundle-443, A-F5); what is stored is that key's digest under `salt`, so the store holds no id and no
+ * member name. An entity's key is spelled as it was before kinds, so a layout stored by an older client is still read.
  */
 function recordDigests(cloud: GraphCloud, salt: string): string[] {
-  return cloud.ids.map((id, i) => digestOf(`${salt}\n${cloud.members[cloud.member[i]]}\n${id}`));
+  const kind = cloud.kind;
+  return cloud.ids.map((id, i) => digestOf(kind[i] === 0 ? `${salt}\n${cloud.members[cloud.member[i]]}\n${id}` : `${salt}\n#${kind[i]}\n${cloud.members[cloud.member[i]]}\n${id}`));
 }
 
 function reason(e: unknown): string {
@@ -311,6 +315,9 @@ export async function layoutCloud(cloud: GraphCloud, options: LayoutCloudOptions
   let stored: Promise<StoreOutcome>;
   if (path === 'cached' || revision === '') {
     stored = Promise.resolve({ stored: path === 'cached', error: storeError });
+  } else if (cloud.cut && previous && previous.digests.length > n) {
+    // a cut answer is part of a larger space: it never overwrites the layout of a visit that held more of it (design B-F3)
+    stored = Promise.resolve({ stored: false, error: storeError });
   } else if (options.signal?.aborted || store.generation !== generation) {
     // the page left, or the cache was cleared or this scope deleted, while the layout ran: its digests are not written back
     stored = Promise.resolve({ stored: false, error: options.signal?.aborted ? 'the layout was aborted, so it is not stored' : 'the layout store was cleared while the layout ran, so it is not stored' });

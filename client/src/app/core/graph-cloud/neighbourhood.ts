@@ -64,13 +64,25 @@ export interface Neighbourhood {
   readonly hops: Int8Array;
 }
 
-/** The records within `depth` of `root` over the edges `edgeVisible` keeps (all when null); an `edgeVisible` not one per edge throws. */
-export function neighbourhood(cloud: GraphCloud, root: number, depth: number, edgeVisible: Uint8Array | null = null): Neighbourhood {
+/**
+ * Which way a walk crosses a line (bundle-443): `out` from its `src` to its `dst` only, `in` from its `dst` to its `src` only, `both` either way.
+ * The direction is kept at every depth, so an out-walk never turns back along an edge into a record.
+ */
+export type WalkDirection = 'both' | 'out' | 'in';
+
+/**
+ * The records within `depth` of `root` over the edges `edgeVisible` keeps (all when null), crossing each line the way `direction` says; an
+ * `edgeVisible` not one per edge throws.
+ */
+export function neighbourhood(cloud: GraphCloud, root: number, depth: number, edgeVisible: Uint8Array | null = null, direction: WalkDirection = 'both'): Neighbourhood {
   if (edgeVisible) assertPerEdge(cloud, edgeVisible, 'neighbourhood edgeVisible');
   const d = Math.min(MAX_DEPTH, Math.max(MIN_DEPTH, Math.round(depth) || MIN_DEPTH));
   const n = cloud.ids.length;
   const hops = new Int8Array(n).fill(NOT_REACHED);
   if (root < 0 || root >= n) return { root, depth: d, members: new Int32Array(0), hops };
+  // the cloud's arrays read once per walk, not once per neighbour; `side` is the end a crossed line must start at (src out, dst in), or null
+  const start = cloud.neighbourStart, near = cloud.neighbours, via = cloud.neighbourEdge, notReached = NOT_REACHED;
+  const side = direction === 'out' ? cloud.src : direction === 'in' ? cloud.dst : null;
   const order: number[] = [root];
   hops[root] = 0;
   let ringStart = 0;
@@ -78,10 +90,12 @@ export function neighbourhood(cloud: GraphCloud, root: number, depth: number, ed
     const ringEnd = order.length;
     for (let k = ringStart; k < ringEnd; k++) {
       const u = order[k];
-      for (let j = cloud.neighbourStart[u]; j < cloud.neighbourStart[u + 1]; j++) {
-        if (edgeVisible && !edgeVisible[cloud.neighbourEdge[j]]) continue;
-        const v = cloud.neighbours[j];
-        if (hops[v] !== NOT_REACHED) continue;
+      for (let j = start[u], end = start[u + 1]; j < end; j++) {
+        const e = via[j];
+        if (edgeVisible && !edgeVisible[e]) continue;
+        if (side && side[e] !== u) continue;
+        const v = near[j];
+        if (hops[v] !== notReached) continue;
         hops[v] = ring;
         order.push(v);
       }
@@ -98,11 +112,53 @@ export interface CloudAlpha {
   readonly edges: Float32Array;
 }
 
-/** What the cloud's picture is drawn from: what the filter shows, the picked neighbourhood (or null) and the search's matches (or null). */
+/**
+ * What the cloud's picture is drawn from: what the filter shows, the picked neighbourhood (or null), the search's matches (or null) and the
+ * picked line (its index, or -1; bundle-443).
+ */
 export interface CloudScene {
   readonly visibility: CloudVisibility;
   readonly hood: Neighbourhood | null;
   readonly matches: ArrayLike<number> | null;
+  readonly edge: number;
+}
+
+/** The most lines that get an arrowhead (design B-F10): a hub's neighbourhood can light thousands, and each head is an SVG element. */
+export const ARROW_CAP = 300;
+
+/**
+ * The lines in focus, those drawn lit (at {@link LIT_EDGE_ALPHA} or more: the lines of a picked neighbourhood, or the picked line), in edge
+ * order, at most `cap` of them: the arrowheads' list, built when the alphas change and capped while it is built, never per frame.
+ */
+export function focusedLines(cloud: GraphCloud, alpha: CloudAlpha, cap = ARROW_CAP): Int32Array {
+  const edges = alpha.edges, lit = LIT_EDGE_ALPHA;
+  const m = Math.min(cloud.src.length, edges.length);
+  let count = 0;
+  for (let e = 0; e < m && count < cap; e++) if (edges[e] >= lit) count++;
+  const out = new Int32Array(count);
+  for (let e = 0, k = 0; e < m && k < count; e++) if (edges[e] >= lit) out[k++] = e;
+  return out;
+}
+
+/** r2's direction cue: a line fades in from its start at this share of its alpha, and is brightest at its end, this share plus `CUE_TO_LIFT`. */
+export const CUE_FROM = 0.12, CUE_TO = 1.9, CUE_TO_LIFT = 0.04;
+
+/**
+ * Each line's alpha at its two ends when the direction is shown (r2): `from` at the start, `to` at the end, never above 1. A line at no alpha
+ * stays at no alpha at both ends, so a hidden line gets no cue. The alphas given are not changed.
+ */
+export function directedEdgeAlphas(edgeAlpha: Float32Array): { from: Float32Array; to: Float32Array } {
+  const fromShare = CUE_FROM, toShare = CUE_TO, lift = CUE_TO_LIFT;
+  const m = edgeAlpha.length;
+  const from = new Float32Array(m), to = new Float32Array(m);
+  for (let e = 0; e < m; e++) {
+    const a = edgeAlpha[e];
+    if (!(a > 0)) continue;
+    from[e] = a * fromShare;
+    const t = a * toShare + lift;
+    to[e] = t > 1 ? 1 : t;
+  }
+  return { from, to };
 }
 
 /**
@@ -112,7 +168,7 @@ export interface CloudScene {
  * always drawn. A visibility that is not one per record and one per edge throws.
  */
 export function cloudAlpha(cloud: GraphCloud, scene: CloudScene): CloudAlpha {
-  const { visibility, hood, matches } = scene;
+  const { visibility, hood, matches, edge } = scene;
   assertPerRecord(cloud, visibility.dot, 'cloudAlpha visibility.dot');
   assertPerEdge(cloud, visibility.edge, 'cloudAlpha visibility.edge');
   const n = cloud.ids.length, m = cloud.src.length;
@@ -122,6 +178,13 @@ export function cloudAlpha(cloud: GraphCloud, scene: CloudScene): CloudAlpha {
     for (let e = 0; e < m; e++) {
       edges[e] = hood.hops[cloud.src[e]] !== NOT_REACHED && hood.hops[cloud.dst[e]] !== NOT_REACHED ? LIT_EDGE_ALPHA : FADED_EDGE_ALPHA;
     }
+  } else if (edge >= 0 && edge < m) {
+    // a picked line: its two ends and the line lit, the rest faded
+    dots.fill(FADED_DOT_ALPHA);
+    edges.fill(FADED_EDGE_ALPHA);
+    dots[cloud.src[edge]] = 1;
+    dots[cloud.dst[edge]] = 1;
+    edges[edge] = LIT_EDGE_ALPHA;
   } else if (matches && matches.length > 0) {
     const matched = new Uint8Array(n);
     dots.fill(FADED_DOT_ALPHA);

@@ -29,21 +29,33 @@ export const CLICK_SLOP_PX = 4;
 /** The picked index when no record is picked. */
 export const NO_PICK = -1;
 
-/** The picked record (its index in the cloud, or {@link NO_PICK}) and the text of the search (row D1 fills it). */
+/** The picked edge index when no line is picked. */
+export const NO_EDGE = -1;
+
+/**
+ * The picked record (its index in the cloud, or {@link NO_PICK}), the picked line (its index in `src`, or {@link NO_EDGE}; bundle-443) and the
+ * text of the search (row D1 fills it). A record and a line are never picked together: picking one clears the other.
+ */
 export interface Selection {
   readonly picked: number;
+  readonly edge: number;
   readonly search: string;
 }
 
 /** No pick and no search. */
-export const NO_SELECTION: Selection = Object.freeze({ picked: NO_PICK, search: '' });
+export const NO_SELECTION: Selection = Object.freeze({ picked: NO_PICK, edge: NO_EDGE, search: '' });
 
 /** Every way the selection changes. */
 export type SelectionEvent =
   /** A record picked by index: a dot clicked or Entered, an entry of the Relations tab, the focus record a table sent. */
   | { readonly kind: 'pick'; readonly index: number }
-  /** A primary-button press lifted on the canvas: the dot under it (or {@link NO_PICK}) and how far the pointer travelled, CSS px. */
-  | { readonly kind: 'click'; readonly hit: number; readonly travel: number }
+  /** A line picked by index: a line clicked, or the open-edge button of a relation row (bundle-443). */
+  | { readonly kind: 'pickEdge'; readonly index: number }
+  /**
+   * A primary-button press lifted on the canvas: the dot under it (or {@link NO_PICK}), the line under it (or {@link NO_EDGE}), and how far
+   * the pointer travelled, CSS px. A dot wins over a line at the same point.
+   */
+  | { readonly kind: 'click'; readonly hit: number; readonly edgeHit: number; readonly travel: number }
   /** Escape, with the element that had the focus (null for none). */
   | { readonly kind: 'escape'; readonly target: KeyTarget | null }
   /** The record panel's close. */
@@ -54,30 +66,40 @@ export type SelectionEvent =
   | { readonly kind: 'reload' }
   /** The search text changed: text clears the pick, so the matches are what is lit; an empty text (the field's own Escape) keeps it. */
   | { readonly kind: 'search'; readonly text: string }
-  /** A filter changed: its visibility, one byte per record; the pick stays only where its byte is exactly 1. */
-  | { readonly kind: 'hide'; readonly dot: Uint8Array };
+  /**
+   * A filter changed: its visibility, one byte per record and one per line; the picked record stays only where its byte in `dot` is exactly 1,
+   * the picked line only where its byte in `edge` is.
+   */
+  | { readonly kind: 'hide'; readonly dot: Uint8Array; readonly edge: Uint8Array };
 
-const withPick = (state: Selection, picked: number): Selection =>
-  state.picked === picked ? state : Object.freeze({ ...state, picked });
+/** `state` with `picked` and `edge` as given; the same object when both are already so. */
+const withPicks = (state: Selection, picked: number, edge: number): Selection =>
+  state.picked === picked && state.edge === edge ? state : Object.freeze({ ...state, picked, edge });
 
 /** The selection after `event`; the same object when the event changes nothing. */
 export function selectionStep(state: Selection, event: SelectionEvent): Selection {
   switch (event.kind) {
-    case 'pick': return withPick(state, event.index);
+    case 'pick': return withPicks(state, event.index, NO_EDGE);
+    case 'pickEdge': return withPicks(state, NO_PICK, event.index);
     case 'click':
       if (event.travel >= CLICK_SLOP_PX) return state;
-      // a click on another dot picks it; on empty space, or on the picked dot again, it clears the pick (owner, 2026-12-04)
-      return withPick(state, event.hit >= 0 && event.hit !== state.picked ? event.hit : NO_PICK);
-    case 'escape': return isTextField(event.target) ? state : withPick(state, NO_PICK);
+      // a click on another dot picks it; on the picked dot again it clears the pick (owner, 2026-12-04); a dot wins over a line under it
+      if (event.hit >= 0) return withPicks(state, event.hit !== state.picked ? event.hit : NO_PICK, NO_EDGE);
+      // a click on another line picks it, on the picked line again clears it; on empty space it clears whatever is picked
+      return withPicks(state, NO_PICK, event.edgeHit >= 0 && event.edgeHit !== state.edge ? event.edgeHit : NO_EDGE);
+    case 'escape': return isTextField(event.target) ? state : withPicks(state, NO_PICK, NO_EDGE);
     case 'close':
-    case 'reload': return withPick(state, NO_PICK);
-    case 'whole': return state.picked === NO_PICK && state.search === '' ? state : NO_SELECTION;
-    case 'search':
+    case 'reload': return withPicks(state, NO_PICK, NO_EDGE);
+    case 'whole': return state.picked === NO_PICK && state.edge === NO_EDGE && state.search === '' ? state : NO_SELECTION;
+    case 'search': {
       if (event.text === state.search) return state;
       // a blank text matches nothing, so it lights nothing in place of the pick: only text that can match clears it (challenge F1)
-      return Object.freeze({ picked: isSearching(event.text) ? NO_PICK : state.picked, search: event.text });
+      const clears = isSearching(event.text);
+      return Object.freeze({ picked: clears ? NO_PICK : state.picked, edge: clears ? NO_EDGE : state.edge, search: event.text });
+    }
     case 'hide':
       // a short or stale bitset reads undefined, never 1, so it clears the pick instead of keeping it on a guess (vet g3 S2)
-      return state.picked === NO_PICK || event.dot[state.picked] === 1 ? state : withPick(state, NO_PICK);
+      return withPicks(state, state.picked === NO_PICK || event.dot[state.picked] === 1 ? state.picked : NO_PICK,
+        state.edge === NO_EDGE || event.edge[state.edge] === 1 ? state.edge : NO_EDGE);
   }
 }

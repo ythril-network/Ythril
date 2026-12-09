@@ -8,6 +8,7 @@
  */
 
 import LOOK_VALUES from './look-defaults.json';
+import { KIND_TOKEN } from '../../../core/kind-palette';
 
 /** The look settings, by the names the mockup's control panel gave them. */
 export interface Look {
@@ -67,8 +68,8 @@ export const KIND_MIN_OPACITY = 0.85;
 /** A line keeps at least this share of its opacity for its count label. */
 export const LABEL_MIN_SHARE = 0.3;
 
-/** The colour of each kind box (Memories, Chrono, Files): the app's success green, and the dark theme's cyan and pink, which the token set has no name for. */
-export const KIND_COLOUR = { facts: 'var(--success)', chrono: '#22b8cf', files: '#f778ba' } as const;
+/** The colour of each kind box (Memories, Chrono, Files): the kind tokens, the colours the Graph tab's cloud draws the same kinds in (kind-palette.ts). */
+export const KIND_COLOUR = { facts: KIND_TOKEN[1], chrono: KIND_TOKEN[2], files: KIND_TOKEN[3] } as const;
 
 /** The glass colour: saturation and lightness of the tint, and how much of the glass setting reaches a face's alpha. */
 export const TINT_SATURATION = 0.42, TINT_LIGHTNESS = 0.36, GLASS_TO_ALPHA = 0.93;

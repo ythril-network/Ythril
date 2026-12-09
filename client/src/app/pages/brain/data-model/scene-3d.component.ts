@@ -30,6 +30,7 @@ import {
 import { SCENE_3D_STYLES } from './scene-3d.styles';
 import { oncePerFrame } from './per-frame';
 import { isTextField } from '../../../core/text-field';
+import { kindWordKey } from '../../../core/record-kinds';
 
 /** The size the scene assumes while it has none of its own (not laid out yet, or a test without layout), px. */
 const UNMEASURED: Viewport = { width: 960, height: 600 };
@@ -575,8 +576,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   protected labelOf(id: string, kind?: string): string {
     if (!kind) return id;
     this.active.revision();
-    // Chrono and Files are named as their Brain tabs are; Memories has a word of its own (the tab says Facts).
-    const key = kind === 'facts' ? 'brain.dataModel.kind.facts' : kind === 'chrono' ? 'brain.tab.chrono' : 'brain.tab.files';
+    // the kind's word from the one kinds module (record-kinds.ts), which the Graph tab's cloud names the kinds by too
+    const key = kindWordKey(kind === 'facts' ? 'fact' : kind === 'chrono' ? 'chrono' : 'file');
     return this.transloco.translate(key, {}, this.active.language());
   }
   protected shelfLabel(id: string): string {

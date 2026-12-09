@@ -37,7 +37,7 @@ function grid(n: number, diameter: number): { projected: Float32Array; alpha: Fl
 }
 
 const scene = (g: ReturnType<typeof grid>, over: Partial<LabelScene> = {}): LabelScene => ({
-  ...g, width: WIDTH, height: HEIGHT, hover: -1, picked: -1, matches: [], members: null, ...over,
+  ...g, width: WIDTH, height: HEIGHT, hover: -1, picked: -1, matches: [], members: null, labelsAll: false, byDegree: new Int32Array(0), ...over,
 });
 const labelled = (s: LabelScene): number[] => chooseLabels(s).map((l) => l.index).sort((a, b) => a - b);
 
@@ -207,7 +207,7 @@ describe('the first picture of y-flows', () => {
     const projected = projectDots(positions, sizes, camera, WIDTH, HEIGHT);
     const s: LabelScene = {
       projected, alpha: new Float32Array(cloud.ids.length).fill(BASE_DOT_ALPHA), names: cloud.names, degree: cloud.degree,
-      width: WIDTH, height: HEIGHT, hover: -1, picked: -1, matches: [], members: null,
+      width: WIDTH, height: HEIGHT, hover: -1, picked: -1, matches: [], members: null, labelsAll: false, byDegree: cloud.byDegree,
     };
     // the fit frames the 97th percentile (Q-1075, mockup C), a little tighter than every point: the few biggest hubs reach the rule's 14 px, no other dot
     const first = labelled(s);
