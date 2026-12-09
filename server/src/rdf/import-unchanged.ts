@@ -44,6 +44,11 @@ export function insertRestatedBy(plan: PlanLike & { readonly id: string }, windo
 /** A plan with the document it stores, as an insert has it (`WritePlan.doc`). */
 export type InsertLike = PlanLike & { readonly doc?: Readonly<Record<string, unknown>>; readonly enqueue?: boolean };
 
+/** Do the source addresses of an insert and of a converge onto it together pass what one record keeps ({@link MAX_SOURCE_ADDRESSES})? */
+export function restatementOverBound(insert: InsertLike, converge: InsertLike): boolean {
+  return unionOfAddresses(storedSourceAddresses(insert.result), storedSourceAddresses(converge.result)).length > MAX_SOURCE_ADDRESSES;
+}
+
 /** The fields an insert is its own in, whatever a converge onto it says: its identity and the time it was made. */
 const INSERTS_OWN = ['createdAt', 'updatedAt'] as const;
 
@@ -61,17 +66,21 @@ const INSERTS_OWN = ['createdAt', 'updatedAt'] as const;
  * What of the converge's result is NOT taken: a content field the statement does not STATE (`stated`, the fields of `STATED_FIELDS.edge` it
  * names) keeps the insert's value, whatever the planner left in its result for a statement that says nothing of it; the insert's own time of
  * making stays; the source addresses are the union of the two statements' (a converge sets the list as the plan leaves it, and each statement
- * only knows its own subject), at most {@link MAX_SOURCE_ADDRESSES}, the insert's first. The insert itself when the converge changes nothing.
+ * only knows its own subject). The insert itself when the converge changes nothing.
+ *
+ * The union is never trimmed: one that passes {@link MAX_SOURCE_ADDRESSES} is {@link restatementOverBound}, which the caller answers by name before it
+ * folds, and a fold asked for such a union throws (L4-1: the surplus was cut off without a word).
+ *
+ * @throws RangeError when the union of the two statements' source addresses is over the bound.
  */
 export function foldRestatement<P extends InsertLike>(insert: P, converge: InsertLike, stated: readonly string[]): P {
+  if (restatementOverBound(insert, converge)) throw new RangeError('the source addresses of an edge stated twice are over the bound a record keeps');
   const { seq: _seq, ...left } = converge.result as Record<string, unknown>;
   const merged: Record<string, unknown> = { ...left };
   const keep = (field: string): void => { if (insert.result[field] === undefined) delete merged[field]; else merged[field] = insert.result[field]; };
   for (const field of STATED_FIELDS.edge) if (!stated.includes(field)) keep(field);
   for (const field of INSERTS_OWN) keep(field);
-  const own = storedSourceAddresses(insert.result);
-  const more = storedSourceAddresses(converge.result).filter(a => !own.includes(a)).slice(0, Math.max(0, MAX_SOURCE_ADDRESSES - own.length));
-  const addresses = unionOfAddresses(own, more);
+  const addresses = unionOfAddresses(storedSourceAddresses(insert.result), storedSourceAddresses(converge.result));
   if (addresses.length > 0) merged[SOURCE_ADDRESSES_FIELD] = addresses; else delete merged[SOURCE_ADDRESSES_FIELD];
   const enqueue = converge.enqueue ?? insert.enqueue;
   if (canonicalJson(merged) === canonicalJson(insert.result) && enqueue === insert.enqueue) return insert;
