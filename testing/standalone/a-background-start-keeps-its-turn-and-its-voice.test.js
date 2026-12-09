@@ -86,9 +86,12 @@ describe('a background start keeps its turn and its voice', () => {
   it('4. the acts of a settled round are held before their turn of the loop', () => {
     const file = 'spaces/apply-wipe-round.ts';
     const held = callsOf(file, 'holdInBackground').filter(({ n }) => n.arguments[0]?.getText().includes('space-act'));
-    assert.equal(held.length, 1, `${file} holds the acts of a settled round ${held.length} time(s) before their setImmediate`);
-    for (let p = held[0].n.parent; p; p = p.parent) {
-      assert.ok(!(ts.isCallExpression(p) && ts.isIdentifier(p.expression) && p.expression.text === 'setImmediate'), 'the acts are held only inside the turn they wait for');
+    // Two holds: the acts, and each space addition the round applies (F16), which runs in a `setImmediate` of its own.
+    assert.equal(held.length, 2, `${file} holds the acts and the additions of a settled round ${held.length} time(s) before their setImmediate`);
+    for (const { n } of held) {
+      for (let p = n.parent; p; p = p.parent) {
+        assert.ok(!(ts.isCallExpression(p) && ts.isIdentifier(p.expression) && p.expression.text === 'setImmediate'), 'the work is held only inside the turn it waits for');
+      }
     }
   });
 });

@@ -222,7 +222,11 @@ export function applyConcludedSpaceRounds(
     try {
       // `applySpaceAdditionRound` answers null for a round that is no addition or is not owed (`spaceAdditionOwed`).
       const applied = applySpaceAdditionRound(net, round, via);
-      if (applied) additions.push(applied);
+      if (applied) {
+        additions.push(applied);
+        // Held in this turn, as the acts below are: the addition runs in a `setImmediate` of its own and may create the space (F16). It never rejects.
+        holdInBackground('space-act', null, applied);
+      }
     } catch (cause) {
       failed.push({ round, cause });
     }
