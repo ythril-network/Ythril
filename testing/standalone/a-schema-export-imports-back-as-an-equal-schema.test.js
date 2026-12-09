@@ -305,3 +305,35 @@ describe('a type relation round trips: a target with its own address, and a list
     }
   });
 });
+
+/*
+ * Q-776 doneWhen 1 as amended (A28): with RDF on, the resolved meta holds the fixed labels sameAs and differentFrom (withRdfFixedDefinitions,
+ * the resolution the fingerprint and the export read by). They are OWL's built-in owl:sameAs and owl:differentFrom, so the export writes no own
+ * ObjectProperty or NodeShape for them (their edges export under Q-1098), and the export reads back as the space's own type schemas, no fixed
+ * label added.
+ */
+describe('the fixed labels are OWL\'s own properties, never own terms of the schema export (Q-776, A28)', () => {
+  const resolved = () => {
+    const meta = clone(FULL);
+    meta.rdf = { ...(meta.rdf ?? {}), enabled: true };
+    return schemaPackage.withRdfFixedDefinitions(meta);
+  };
+
+  it('the export writes no own ObjectProperty, no NodeShape and no statement about sameAs or differentFrom', () => {
+    const meta = resolved();
+    assert.ok(meta.typeSchemas.edge.sameAs && meta.typeSchemas.edge.differentFrom, 'the resolved meta holds the fixed labels (a floor: the case reads them)');
+    const own = exported(meta)
+      .filter(q => q.subject.kind === 'iri' && /\/edge\/(sameAs|differentFrom)(#|$)/.test(q.subject.value))
+      .map(q => `${q.subject.value} ${q.predicate.value} ${q.object.value ?? q.object.id ?? ''}`);
+    assert.deepEqual(own.slice(0, 8), [], `the export writes the fixed labels as own terms (${own.length} statements)`);
+  });
+
+  for (const format of [null, 'turtle', 'jsonld']) {
+    it(`the export reads back as the space's own type schemas, no fixed label added (${format ?? 'the quads'})`, async () => {
+      const quads = format === null ? exported(resolved()) : await throughText(resolved(), format);
+      const answer = read(quads, { from: ['declared', 'shacl'] });
+      assert.deepEqual(answer.refusals, []);
+      assert.deepEqual(answer.typeSchemas, FULL.typeSchemas);
+    });
+  }
+});
