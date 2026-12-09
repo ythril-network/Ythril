@@ -32,7 +32,7 @@ import type { ParsedSpaceMeta } from '../spaces/body-schemas.js';
 import type { RdfBaseConflict } from '@ythril-network/schema';
 import { recordRdfConflict } from '../spaces/rdf-settle.js';
 import { keyedLock } from '../util/keyed-lock.js';
-import { startInBackground } from '../util/background-work.js';
+import { startInBackground, trackInBackground } from '../util/background-work.js';
 import { settleSpaceAct } from '../spaces/apply-wipe-round.js';
 import { reportSpaceFailure } from '../util/space-failure.js';
 import { declareStep } from '../util/housekeeping-signals.js';
@@ -368,8 +368,8 @@ export const passedMetaChange = {
     // F-42 / Q-61: the proposer tells the members below what the network just changed — on every path a round
     // passes by, at once or later. A no-op on a network with nobody below this instance.
     if (round.proposedHere) {
-      void queueGeneratedNote(net.id, metaChangeNote(getConfig().instanceLabel, net.label, plan.localSpace,
-        { fields: round.metaChangedFields, changedTypes: round.changedTypes, keptTypes: round.keptTypes }), [plan.localSpace]);
+      startInBackground('network-note', plan.localSpace, () => queueGeneratedNote(net.id, metaChangeNote(getConfig().instanceLabel, net.label, plan.localSpace,
+        { fields: round.metaChangedFields, changedTypes: round.changedTypes, keptTypes: round.keptTypes }), [plan.localSpace]));
     }
     if (plan.unknownFields.length > 0) {
       log.warn(`meta_change round ${peerText(round.roundId)} named field(s) this release does not know, applied without them: ${peerList(plan.unknownFields, ', ')}`);
@@ -663,7 +663,8 @@ function startRoundConversion(net: NetworkConfig, round: VoteRound, plan: Extrac
   // This conclusion owes the run (saved with it): the mark the owed-round sweep and the prune read (`roundConversionOwed`).
   round.convertOwed = true;
   startingRounds.add(roundId);
-  const started = convertTurns.run(spaceId, async (): Promise<SchemaConvertStarted> => {
+  // Held as the space's background work until the run is started and the round marked, so a wait for the space covers the whole chain.
+  const started = trackInBackground('schema-convert', spaceId, convertTurns.run(spaceId, async (): Promise<SchemaConvertStarted> => {
     try {
       const runs = runsOrThrow();
       // Started already (a crash after the run document and before the round was marked): settle the round, start nothing more.
@@ -682,7 +683,7 @@ function startRoundConversion(net: NetworkConfig, round: VoteRound, plan: Extrac
     if (out.ok) markRoundConverted(net.id, roundId);
     else convertRuns?.wake();
     return out;
-  }).finally(() => { startingRounds.delete(roundId); roundConvertStarts.delete(roundId); });
+  }).finally(() => { startingRounds.delete(roundId); roundConvertStarts.delete(roundId); }));
   roundConvertStarts.set(roundId, started);
 }
 

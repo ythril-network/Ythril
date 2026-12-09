@@ -30,6 +30,7 @@ import { getConfig, saveConfig } from '../config/loader.js';
 import type { Config, NetworkConfig, SpaceMeta } from '../config/types.js';
 import { replicatedMetaOf } from '../sync/replicated-meta.js';
 import { queueGeneratedNote } from '../sync/change-notes.js';
+import { startInBackground } from '../util/background-work.js';
 import { syncScheduleRefusal } from '../sync/schedule.js';
 import { scheduleSyncForNetwork } from '../sync/scheduler.js';
 import { MIN_PEER_VERSION, peerFloorRefusal } from '../sync/peer-floor.js';
@@ -357,7 +358,7 @@ export async function addNetworkSpaceAct(caller: Caller, id: string, input: unkn
   saveConfig(after);
   log.info(`Network ${peerText(net.id)}: added space '${peerText(spaceId)}'`);
   // F-42: a structural change drafts its own note for the members below (a no-op where nobody is below).
-  void queueGeneratedNote(net.id, `${cfg.instanceLabel} added the space '${spaceId}' to '${net.label}'. It is adopted with its schema${layerOnAdd.validationMode ? ` and its ${layerOnAdd.validationMode} validation` : ''} where the token that joined the network may create spaces; otherwise it waits under "Announced, waiting for you".`, [spaceId]);
+  startInBackground('network-note', spaceId, () => queueGeneratedNote(net.id, `${cfg.instanceLabel} added the space '${spaceId}' to '${net.label}'. It is adopted with its schema${layerOnAdd.validationMode ? ` and its ${layerOnAdd.validationMode} validation` : ''} where the token that joined the network may create spaces; otherwise it waits under "Announced, waiting for you".`, [spaceId]));
   return { status: 200, body: networkView(netAfter), audit: { before, after: { spaces: [...netAfter.spaces] } } };
 }
 

@@ -69,6 +69,7 @@ import { sendCaughtFailure, sendStoreFailure } from '../api/send-failure.js';
 import { storeFailureAnswer, type StoreFailureAnswer } from '../brain/store-failure.js';
 import { withinTimeBound, isTimeBoundEnded } from '../util/time-bound.js';
 import { isShuttingDown } from '../lifecycle.js';
+import { startInBackground } from '../util/background-work.js';
 import { MEMBER_OUTCOMES, refusedMemberCount, syncVerdict, type MemberResult, type SyncVerdict } from './cycle-outcome.js';
 
 /** What a synchronous trigger says when its cycle failed for a reason that is not the store's: the reason is in the server log, never in the body. */
@@ -218,8 +219,8 @@ export async function networkSyncOutcome(
   if (closing) return closing;
 
   if (!opts.wait) {
-    void joinSyncForNetwork(networkId).promise
-      .catch(err => log.error(`Triggered sync for network ${peerText(networkId)} failed: ${peerText(err)}`));
+    startInBackground('sync-trigger', null, () => joinSyncForNetwork(networkId).promise
+      .catch(err => log.error(`Triggered sync for network ${peerText(networkId)} failed: ${peerText(err)}`)));
     return { status: 200, body: { ok: true, status: 'triggered', networkId, wait: false, ...note } };
   }
 
@@ -274,7 +275,7 @@ export async function peerSyncOutcome(peerId: string, opts: { wait: boolean }): 
   if (closing) return closing;
 
   if (!opts.wait) {
-    void runSyncForPeer(peerId).catch(err => log.error(`Triggered sync for peer ${peerText(peerId)} failed: ${peerText(err)}`));
+    startInBackground('sync-trigger', null, () => runSyncForPeer(peerId).catch(err => log.error(`Triggered sync for peer ${peerText(peerId)} failed: ${peerText(err)}`)));
     return { status: 200, body: { ok: true, status: 'triggered', peerId, wait: false } };
   }
   try {
