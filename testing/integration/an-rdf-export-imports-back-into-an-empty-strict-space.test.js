@@ -19,7 +19,8 @@
  *
  * ## The forgettable parts
  *
- * - The compared fields are the literal lists below (the plan's section 6 promises), never imported from the product.
+ * - The compared fields are literal lists (the plan's section 6 promises), never imported from the product: they and the id map by label
+ *   live in `testing/_shared/round-trip-records.mjs`, which `scripts/owl-round-trip.mjs` reads too.
  * - An equality over two empty lists passes: every comparison is guarded by the count the fixture wrote (a literal), and by the fixture's
  *   own read-back before any export.
  * - The import answers 202 with an `importId` for a long run: the test waits on the status door under a bound, never a fixed sleep.
@@ -41,6 +42,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { INSTANCES, post, put, patch, get, delWithBody, readCollection, waitFor } from '../sync/helpers.js';
 import { openMcpSession } from '../sync/mcp-session.js';
+import { RECORD_COLLECTIONS, labelOf, endKind, labelsOf, edgeKey, linkKey, promised } from '../_shared/round-trip-records.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CONFIGS = path.join(__dirname, '..', 'sync', 'configs');
@@ -61,17 +63,6 @@ const DOCUMENTS = [
 /** What the fixture writes, as literal counts: the guard that makes an equality over two empty lists fail. */
 const EXPECTED = Object.freeze({ entity: 5, fact: 2, chrono: 2, edge: 6, link: 6 });
 
-/**
- * The fields a round trip promises per kind (plan section 6, first bullet), written out here: kinds, types, names, texts, titles, properties,
- * tags, descriptions, chrono fields, edges with their details. The ends of an edge and the rows of a link are compared under the id map.
- */
-const PROMISED = Object.freeze({
-  entity: ['name', 'type', 'description', 'tags', 'properties'],
-  fact: ['fact', 'type', 'description', 'tags', 'properties'],
-  chrono: ['title', 'type', 'startsAt', 'endsAt', 'status', 'confidence', 'recurrence', 'description', 'tags', 'properties'],
-  edge: ['label', 'type', 'weight', 'description', 'tags', 'properties'],
-});
-const COLLECTION = { entity: 'entities', fact: 'facts', chrono: 'chrono', edge: 'edges', link: 'links' };
 
 /** A fact's text that needs escaping in Turtle and in JSON, plain and with no language: quotes, backslashes, line ends, tab, markup, syntax, non-ASCII. */
 const NASTY = 'He said "hello"\nsecond line \\ back\\slash <b>&amp;</b> tab\there crlf\r\nend üñï 日本語 \u{1F600} """triple""" \'single\' @en "x"^^<http://x/y> # not a comment { } ] [ \\u0041 not an A';
@@ -129,7 +120,7 @@ async function emptyTarget(label) {
 /** Every record of a space by kind, read through the ordinary read door. */
 async function snapshot(space) {
   const snap = {};
-  for (const [kind, collection] of Object.entries(COLLECTION)) {
+  for (const [kind, collection] of Object.entries(RECORD_COLLECTIONS)) {
     const r = await readCollection(INSTANCES.a, token, space, collection, { limit: 500 });
     assert.equal(r.status, 200, `read ${collection} of ${space}: ${JSON.stringify(r.body)}`);
     assert.ok(r.results.length < 500, `${collection} of ${space} fits one page`);
@@ -137,28 +128,6 @@ async function snapshot(space) {
   }
   return snap;
 }
-
-/** The text a record is known by, unique in the fixture. */
-const labelOf = (kind, d) => (kind === 'entity' ? d.name : kind === 'fact' ? d.fact : d.title);
-const endKind = (k) => k ?? 'entity';
-/** `kind:id` to `kind:label`. */
-function labels(snap) {
-  const m = new Map();
-  for (const kind of ['entity', 'fact', 'chrono']) for (const d of snap[kind]) m.set(`${kind}:${d._id}`, `${kind}:${labelOf(kind, d)}`);
-  return m;
-}
-/** The key of an edge or a link as the labels of its ends say it. */
-const edgeKey = (d, m) => `${m.get(`${endKind(d.fromKind)}:${d.from}`)} -${d.label}-> ${m.get(`${endKind(d.toKind)}:${d.to}`)}`;
-const linkKey = (d, m) => `${m.get(`${endKind(d.fromKind)}:${d.from}`)} => ${m.get(`${endKind(d.toKind)}:${d.to}`)}`;
-
-/** A value as the promised comparison reads it: an absent tag list, property bag or text is one thing. */
-function normal(field, value) {
-  if (field === 'tags') return [...new Set(value ?? [])].sort();
-  if (field === 'properties') return value ?? {};
-  if (field === 'description') return value ?? null;
-  return value ?? null;
-}
-const promised = (kind, d) => Object.fromEntries(PROMISED[kind].map(f => [f, normal(f, d[f])]));
 
 /**
  * `target` holds what `source` held, `times` times over: every record by its label equal in the promised fields, an edge by its ends, and
@@ -169,8 +138,8 @@ function assertHoldsWhatSourceHeld(source, target, times = 1) {
     assert.equal(source[kind].length, n, `the source holds ${n} ${kind} (the fixture's own count)`);
     if (kind !== 'link') assert.equal(target[kind].length, n * times, `the target holds ${n * times} ${kind}`);
   }
-  const sm = labels(source);
-  const tm = labels(target);
+  const sm = labelsOf(source);
+  const tm = labelsOf(target);
   const sourceIds = new Set(Object.values(source).flat().map(d => d._id));
   for (const kind of ['entity', 'fact', 'chrono']) {
     for (const s of source[kind]) {
@@ -199,8 +168,8 @@ function assertHoldsWhatSourceHeld(source, target, times = 1) {
 
 /** The link rows of `target` are those of `source`, `times` times over, by the labels of their ends. */
 function assertLinksComeBack(source, target, times = 1) {
-  const sm = labels(source);
-  const tm = labels(target);
+  const sm = labelsOf(source);
+  const tm = labelsOf(target);
   const tLinks = target.link.map(d => linkKey(d, tm));
   const sLinks = source.link.map(d => linkKey(d, sm));
   assert.deepEqual([...new Set(tLinks)].sort(), [...new Set(sLinks)].sort(), `the link rows of the target are the source's (each ${times} time(s))`);
