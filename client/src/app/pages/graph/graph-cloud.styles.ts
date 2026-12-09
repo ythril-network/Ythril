@@ -11,6 +11,16 @@
  */
 export const GRAPH_PHONE_MAX_WIDTH = 700;
 
+/**
+ * On a phone the counts box at the stage's foot, in px, and the keys line above it. The box's height is fixed (one line of `line`, `pad`
+ * above and below, a 1 px border), so the line's offset is derived from it: drive 3 of bundle-441 found a guessed offset left the keys line's
+ * text resting on the box at 390 px.
+ */
+const PHONE_COUNTS = { bottom: 6, line: 17, pad: 4, border: 1 };
+const PHONE_COUNTS_HEIGHT = PHONE_COUNTS.line + 2 * PHONE_COUNTS.pad + 2 * PHONE_COUNTS.border;
+/** The gap, in px, between the keys line and the counts box under it. */
+const PHONE_HINT_GAP = 6;
+
 export const GRAPH_CLOUD_STYLES = `
   :host {
     display: flex;
@@ -85,9 +95,9 @@ export const GRAPH_CLOUD_STYLES = `
     .cloud-tools-toggle { display: inline-flex; align-items: center; gap: 4px; }
     .cloud-tools { display: none; }
     .cloud-tools.open { display: flex; flex-basis: 100%; justify-content: center; }
-    .cloud-counts { font-size: 10.5px; bottom: 6px; right: 6px; }
+    .cloud-counts { font-size: 10.5px; line-height: ${PHONE_COUNTS.line}px; padding: ${PHONE_COUNTS.pad}px 8px; bottom: ${PHONE_COUNTS.bottom}px; right: 6px; }
     /* too narrow to sit beside the counts: the keys line spans the stage just above them */
-    .cloud-hint { left: 6px; right: 6px; bottom: 32px; max-width: none; font-size: 10.5px; }
+    .cloud-hint { left: 6px; right: 6px; bottom: ${PHONE_COUNTS.bottom + PHONE_COUNTS_HEIGHT + PHONE_HINT_GAP}px; max-width: none; font-size: 10.5px; }
     .cloud-stage.record-open .cloud-hint { bottom: 16px; }
     /* the sheet's top edge is laid over the stage's foot: the counts move to its top-right, where the sheet does not reach */
     .cloud-stage.record-open .cloud-counts { bottom: auto; top: 6px; }
