@@ -724,9 +724,22 @@ async function pass(spaceId: string, held: SchemaConvertRunDoc, deps: SchemaConv
       // D1: the records the store has are counted as they land (`onLanded`), not with the page's cursor, so a page a stop or a failure cut still
       // has them in the tally when the next read of it skips them as converted. The page's own write counts the rest.
       const countedAsLanded = new WeakSet<SchemaConvertOutcome>();
-      const onLanded = async (landed: readonly SchemaConvertOutcome[]): Promise<void> => {
-        for (const o of landed) countedAsLanded.add(o);
-        const landedInc = tallyOf(landed);
+      // An unconverted record that landed (its unit stamp written alone, F14) has its item listed as it lands too, for the same reason.
+      const meta = readMetaForWrite(spaceId).meta;
+      let listed = run.counts.unconverted;
+      const listItem = async (o: Extract<SchemaConvertOutcome, { outcome: 'unconverted' }>, record: ReadRecord): Promise<boolean> => {
+        if (listed >= UNCONVERTED_ITEMS_PER_RUN_MAX) return false;
+        listed++;
+        await recordUnconvertedItem(spaceId, { kind: target.kind, record, toFp: run.toFp, reason: o.reason, violations: o.violations, ...(o.proposed ? { proposed: o.proposed } : {}) }, meta);
+        return true;
+      };
+      const onLanded = async (landed: readonly SchemaConvertOutcome[], records: readonly ReadRecord[]): Promise<void> => {
+        let notListed = 0;
+        for (const [j, o] of landed.entries()) {
+          countedAsLanded.add(o);
+          if (o.outcome === 'unconverted' && !await listItem(o, records[j]!)) notListed++;
+        }
+        const landedInc = { ...tallyOf(landed), ...(notListed > 0 ? { unconvertedNotListed: notListed } : {}) };
         // `pageDone` is how many records of the page in flight the counts hold already: the status takes them off what lies after the cursor.
         if (!await updateRun(spaceId, run.generation, { $inc: { ...landedInc, pageDone: landed.length } })) await countMovedPage(spaceId, run.startedAt, landedInc);
       };
@@ -739,19 +752,11 @@ async function pass(spaceId: string, held: SchemaConvertRunDoc, deps: SchemaConv
       }
       const inc = tallyOf(outcomes.filter(o => !countedAsLanded.has(o)));
       let notListed = 0;
-      let listed = run.counts.unconverted;
-      const meta = readMetaForWrite(spaceId).meta;
       for (let i = 0; i < outcomes.length; i++) {
         const o = outcomes[i]!;
         schemaConvertRecordsTotal.labels({ outcome: o.outcome }).inc();
         if (o.outcome === 'rewritten' && o.edgesRestamped > 0) schemaConvertRecordsTotal.labels({ outcome: 'edge_restamped' }).inc(o.edgesRestamped);
-        if (o.outcome !== 'unconverted') continue;
-        if (listed >= UNCONVERTED_ITEMS_PER_RUN_MAX) { notListed++; continue; }
-        listed++;
-        await recordUnconvertedItem(spaceId, {
-          kind: target.kind, record: page.rows[i]!, toFp: run.toFp, reason: o.reason, violations: o.violations,
-          ...(o.proposed ? { proposed: { ...(o.proposed.type !== undefined ? { type: o.proposed.type } : {}), set: o.proposed.set, unset: o.proposed.unset } } : {}),
-        }, meta);
+        if (o.outcome === 'unconverted' && !countedAsLanded.has(o) && !await listItem(o, page.rows[i]!)) notListed++;
       }
       if (notListed > 0) inc['unconvertedNotListed'] = notListed;
       const types = page.end ? run.types.map(t => (t.kind === target.kind && t.type === target.type ? { ...t, done: true } : t)) : run.types;
