@@ -140,7 +140,10 @@ describe('one relationship a file states twice is finished from what both statem
     assert.equal(report.report?.kinds?.edge?.inserted ?? report.kinds?.edge?.inserted, PAIRS, `edges inserted: ${JSON.stringify(report.kinds ?? report.report?.kinds)}`);
     assert.equal(report.report?.kinds?.edge?.converged ?? report.kinds?.edge?.converged, PAIRS, `edges converged: ${JSON.stringify(report.kinds ?? report.report?.kinds)}`);
     assert.equal(report.report?.unchanged?.edge ?? report.unchanged?.edge, PAIRS, `edges unchanged: ${JSON.stringify(report.unchanged ?? report.report?.unchanged)}`);
-    assert.deepEqual((await d.records(T.both, 'edges')).map(e => e.weight), pairs.map(() => 0.9), 'the weight is not the second statement\'s');
+    const landed = await d.records(T.both, 'edges');
+    assert.deepEqual(landed.map(e => e.weight), pairs.map(() => 0.9), 'the weight is not the second statement\'s');
+    // The fold takes the converge's result, which holds no `seq`: the commit stamps the insert's landing (version, position) whatever its document says.
+    assert.deepEqual(landed.filter(e => !Number.isInteger(e.seq) || !Number.isInteger(e.pos)).map(e => e._id), [], 'edges stored without the version the landing stamps');
     await importDone(T.step, pairs.flatMap(i => [...people(i), ...plain(i, own), first(i, own)]));
     const ids = new Map((await d.records(T.step, 'entities')).map(e => [e.name, e._id]));
     const stored = (name) => recordAddress(T.step, 'entity', ids.get(name.replace(/^a/, 'Ada').replace(/^b/, 'Bea')));
