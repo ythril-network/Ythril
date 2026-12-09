@@ -13,7 +13,9 @@
  * - `?x a animal` is one find over the type and its sub-types (A5: one `$in`), so its read stays within the records it matches.
  *
  * - A type that matches ENTAILED_PATTERNS_MAX types (itself, its sub-types and equivalents) is answered; one that matches one more is refused
- *   too-large, 413 (A23).
+ *   too-large, 413 (A23), and the refusal names the type pattern that was too wide (Q6).
+ * - The answer streams (Q2): `SELECT ?x WHERE { ?x a <animal> } LIMIT 10` over a type with more records than the read cap answers its 10 rows
+ *   where the stored form streams and answers, on the records path and on the index path (which reads a first page, never every row).
  *
  * No transitive closure of an edge label and no owl:sameAs substitution (the D-75 cost rule): those stay out of scope here.
  *
@@ -57,6 +59,10 @@ const capModule = await import('../../server/dist/rdf/entailing-quad-source.js')
 const CAP = Number.isInteger(capModule.ENTAILED_PATTERNS_MAX) && capModule.ENTAILED_PATTERNS_MAX >= 2 && capModule.ENTAILED_PATTERNS_MAX <= 5_000 ? capModule.ENTAILED_PATTERNS_MAX : 2;
 const AT = 'q1099-types-at';
 const PAST = 'q1099-types-past';
+const BIG = 'q1099-types-big';
+/** The cats `BIG` holds, more than the records a query of the records path may read there, and more rows than the index's first page. */
+const BIG_CATS = 300;
+const BIG_CAP = 100;
 /** `animal` and `n - 1` sub-types of it: a pattern on `animal` matches `n` types. */
 const animalsOf = (n) => ({ entity: { animal: {}, ...Object.fromEntries(Array.from({ length: n - 1 }, (_, i) => [`sub${i}`, { subTypeOf: ['animal'] }])) } });
 
@@ -66,13 +72,14 @@ describe('a SPARQL type pattern matches its sub-types', { skip, timeout: 180_000
   before(async () => {
     d = await openSparqlDoors({
       suite: 'b277-q1099-types',
-      spaces: [{ id: S, meta: rdfMeta(S, { typeSchemas: SCHEMAS }) }, { id: AT, meta: rdfMeta(AT, { typeSchemas: animalsOf(CAP) }) }, { id: PAST, meta: rdfMeta(PAST, { typeSchemas: animalsOf(CAP + 1) }) }],
+      spaces: [{ id: S, meta: rdfMeta(S, { typeSchemas: SCHEMAS }) }, { id: AT, meta: rdfMeta(AT, { typeSchemas: animalsOf(CAP) }) }, { id: PAST, meta: rdfMeta(PAST, { typeSchemas: animalsOf(CAP + 1) }) }, { id: BIG, meta: rdfMeta(BIG, { typeSchemas: { entity: { animal: {}, cat: { subTypeOf: ['animal'] } } } }) }],
       monitorCommands: true,
     });
     admin = await d.mint('q1099-types-admin', {}, { admin: true });
     await d.seed(S, 'entity', [
       entity('tiny', 'Tiny', 'animal'), entity('fluffy', 'Fluffy', 'cat'), entity('rex', 'Rex', 'dog'), entity('felix', 'Felix', 'feline'), entity('oak', 'Oak', 'plant'),
     ]);
+    await d.seed(BIG, 'entity', Array.from({ length: BIG_CATS }, (_, i) => ({ ...entity(`cat${String(i).padStart(3, '0')}`, `Cat ${i}`, 'cat'), spaceId: BIG })));
     for (const space of [AT, PAST]) await d.seed(space, 'entity', [{ ...entity('lone', 'Lone', 'sub0'), spaceId: space }, { ...entity('top', 'Top', 'animal'), spaceId: space }]);
   });
   after(async () => { await d?.close(); });
@@ -106,6 +113,36 @@ describe('a SPARQL type pattern matches its sub-types', { skip, timeout: 180_000
     assert.ok(finds.length >= 1, `the records are read: ${commands.join('; ')}`);
     assert.ok(finds.length <= 2, `?x a animal read the records ${finds.length} times: one $in find, not one per matching type`);
   });
+
+  // Q2: the batched read of a type's patterns streams, so a query that stops early (LIMIT) reads no more than it takes. The records path reads its one
+  // merged find through the row generator; the index path reads its one find a page at a time, the first page small.
+  for (const path of ['records', 'index']) {
+    it(`${path} path: LIMIT 10 over a type with more records than the read cap answers 10 rows, and reads less than the whole type (Q2)`, async () => {
+      if (path === 'records') await holdToRecords(d, BIG); else await buildIndex(BIG);
+      const { createQuadSource } = await import('../../server/dist/rdf/quad-source.js');
+      const { entailingQuadSource } = await import('../../server/dist/rdf/entailing-quad-source.js');
+      const { checkSparqlAlgebra, runSparql } = await import('../../server/dist/rdf/sparql-engine.js');
+      const caller = { id: 'q1099-big', admin: true, rights: { instanceAdmin: true } };
+      const open = (maxRecordsRead) => entailingQuadSource(createQuadSource({ members: [BIG], caller }, { deadline: Date.now() + 60_000, maxRecordsRead }));
+      const asked = async (source, limit) => {
+        const checked = await checkSparqlAlgebra(`SELECT ?x WHERE { ?x a <${baseOf(BIG)}vocab/entity/animal> }${limit ? ` LIMIT ${limit}` : ''}`);
+        assert.ok('algebra' in checked, JSON.stringify(checked));
+        return (await runSparql(checked.algebra, source, { deadline: Date.now() + 60_000 })).rows();
+      };
+      const limited = open(BIG_CAP);
+      let rows;
+      try { rows = await asked(limited, 10); } catch (err) { assert.fail(`${path} path: LIMIT 10 over ${BIG_CATS} cats with a read cap of ${BIG_CAP} was refused: ${err.code ?? ''} ${err.message}`); }
+      assert.equal(rows.length, 10, `${path} path: LIMIT 10 answered ${rows.length} rows`);
+      assert.equal(new Set(rows.map(r => r.x.value)).size, 10, `${path} path: a row answered twice`);
+      if (path === 'index') {
+        const whole = open(BIG_CAP);
+        await asked(whole, 0);
+        assert.ok(limited.indexRowsRead() < whole.indexRowsRead(), `index path: LIMIT 10 read ${limited.indexRowsRead()} rows of the index, the whole type ${whole.indexRowsRead()}: the batched read does not stream`);
+      } else {
+        assert.ok(limited.recordsRead() <= 20, `records path: LIMIT 10 read ${limited.recordsRead()} records, not the ${BIG_CATS} of the type`);
+      }
+    });
+  }
 
   for (const path of ['records', 'index']) {
     it(`${path} path: a type that matches exactly ENTAILED_PATTERNS_MAX types is answered, one that matches one more is refused too-large (A23)`, async () => {

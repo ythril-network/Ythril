@@ -13,7 +13,9 @@
  *   relationship another way.
  * - **A type** `?x a C` matches C, its equivalents and every sub-type of either (`TypeClosure.readingOf`, the reading `filter` asks); `<x> a ?c`
  *   answers the record's type with its ancestors and equivalents.
- * - **An unbound predicate** reads the same: `?s ?p ?o FILTER(?p = :x)` answers as `?s :x ?o` does.
+ * - **An unbound predicate** reads the same: `?s ?p ?o FILTER(?p = :x)` answers as `?s :x ?o` does. It is read once, and each row it answers is
+ *   mapped to every spelling it entails; the one other read it needs is the pattern with its ends swapped (a bound subject's incoming edges, a
+ *   bound object's outgoing ones), so the number of labels with other spellings never multiplies it.
  *
  * Departed, by the D-75 cost rule: no transitive closure of a label and no owl:sameAs substitution; no `sd:entailmentRegime` is advertised.
  *
@@ -26,9 +28,11 @@
  *   call of the inner source, so a join keeps its hundred bindings per find. A pattern no member rewrites is handed on unchanged, with the same
  *   finds as before (A23).
  * - **A type pattern read once per type.** `?x a C`'s patterns, one per matching type, are read in one batch call: one `$in` find of the
- *   records (`mergedFinds`), one find of an index.
+ *   records (`mergedFinds`), one find of an index. The call streams (`BatchMatcher.streamBatch`), so a query that stops early (a LIMIT) reads no
+ *   more than it took, where the stored form streams and answers (Q2).
  * - **An unbounded rewrite.** A pattern rewritten into more than {@link ENTAILED_PATTERNS_MAX} patterns in one member is refused too-large (413),
- *   recorded as the query's refusal as every read refusal is. An answer's ancestor and equivalent rows are bounded by the schema's closure.
+ *   recorded as the query's refusal as every read refusal is, naming the type that matched too many. Only a type pattern multiplies: the types it
+ *   matches. An answer's ancestor and equivalent rows are bounded by the schema's closure.
  * - **A statement twice.** An entailed statement (an edge label's, a type's) is answered once per member and match.
  */
 import { Readable } from 'node:stream';
@@ -45,11 +49,13 @@ import { STANDARD_PREFIXES } from './ythril-vocabulary.js';
 import { batchMatcherOf, fits, quadKeyOf, termKeyOf, withBatchMatcher, type BatchMatcher, type BoundPattern, type QuadSource } from './quad-source.js';
 import { isBound, type PatternSlot, type PatternTerm } from './quad-candidates.js';
 import { SparqlRefusal, SPARQL_TOO_LARGE, SPARQL_TOO_MUCH_READ, sparqlRefusalOf } from './sparql-refusal.js';
+import { peerText } from '../util/log.js';
 import type { RdfMember } from './rdf-members.js';
 
 /**
  * The most patterns one pattern is rewritten into in one member: for `?x a C` the types it matches (C, its sub-types and equivalents), for an
- * edge label its spellings. Past it the query is refused too-large (A23): bind the pattern to a narrower type.
+ * edge label its spellings, for an unbound predicate the pattern itself and its ends swapped. Past it the query is refused too-large (A23): bind
+ * the pattern to a narrower type.
  */
 export const ENTAILED_PATTERNS_MAX = 64;
 
@@ -114,9 +120,10 @@ interface Plan { readonly member: RdfMember; readonly reading: MemberReading; re
 const slotKey = (t: PatternSlot): string => (isBound(t) ? termKeyOf(t) : '?');
 const named = (t: PatternSlot): t is PatternTerm => isBound(t) && t.termType === 'NamedNode';
 
-function tooManyPatterns(): SparqlRefusal {
+/** The too-large refusal for `what` (the pattern that matched too many, as the caller wrote it), past {@link ENTAILED_PATTERNS_MAX}. */
+function tooManyPatterns(what: string): SparqlRefusal {
   return new SparqlRefusal(SPARQL_TOO_LARGE, SPARQL_TOO_MUCH_READ,
-    `A pattern of the query reads more than ${ENTAILED_PATTERNS_MAX} types or spellings once the schema's sub-types, equivalents and inverse names are read, so nothing of it is answered: name a narrower type`);
+    `The pattern on ${what} reads more than ${ENTAILED_PATTERNS_MAX} types or spellings once the schema's sub-types, equivalents and inverse names are read, so nothing of it is answered: name a narrower type`);
 }
 
 /** The plan of `(s, p, o)` in `member`, its graph `graph`. Throws the too-large refusal past {@link ENTAILED_PATTERNS_MAX}. */
@@ -130,6 +137,13 @@ function planOf(member: RdfMember, graph: N3.NamedNode, s: PatternSlot, p: Patte
   add(s, p, o, true);
   let entails = false;
   let batched = false;
+  /** Can the slot be an end of an edge: unbound, or the address of a record that is no edge (an agent, a class or a literal never is)? */
+  const canBeEdgeEnd = (t: PatternSlot): boolean => {
+    if (!isBound(t)) return true;
+    if (!named(t)) return false;
+    const end = recordOfAddress(t.value, reading.names);
+    return end.answer === 'record' && end.kind !== 'edge';
+  };
   /** The types `?x a o` matches besides o itself, each its own pattern. */
   const typeSubs = (): void => {
     if (!named(o)) return;
@@ -143,37 +157,34 @@ function planOf(member: RdfMember, graph: N3.NamedNode, s: PatternSlot, p: Patte
       for (const t of matched) add(s, DataFactory.namedNode(RDF_TYPE), DataFactory.namedNode(reading.classIri(kind, t)), false);
     }
   };
-  /** The patterns of `label`'s spellings, each read with its own label and from its own end; `others`: all but the label as asked. */
-  const spellingSubs = (label: string, others: boolean): void => {
+  /** The patterns of `label`'s spellings, each read with its own label and from its own end. */
+  const spellingSubs = (label: string): void => {
     for (const sp of spellingsOf(reading.readings, { from: SUBJECT_END, to: OBJECT_END, label })) {
       const turned = sp.from === OBJECT_END;
-      if (others && !turned && sp.label === label) continue;
       if (turned && isBound(o) && o.termType === 'Literal') continue;
       const pi = DataFactory.namedNode(reading.labelIri(sp.label));
       if (turned) add(o, pi, s, false); else add(s, pi, o, false);
     }
   };
   if (!isBound(p)) {
-    // An unbound predicate reads every label's other spellings as the bound label would (design: the labels with other spellings are read a
-    // second time, so the count of them is what the cap bounds).
+    // An unbound predicate is read once, and each row is answered under every spelling it entails (`entailedBy`): a row stored under `owns`
+    // answers as `ownedBy` too, whatever the labels. The one other read is the pattern with its ends swapped, for the rows that state this
+    // pattern from the other end (an inverse name, a symmetric label's other direction), so the number of labels never multiplies it.
     if (reading.spelled.size > 0) {
       entails = true;
-      for (const label of reading.spelled.values()) {
-        spellingSubs(label, true);
-        if (subs.size > ENTAILED_PATTERNS_MAX) throw tooManyPatterns();
-      }
+      if (canBeEdgeEnd(s) && canBeEdgeEnd(o)) add(o, undefined, s, false);
     }
     if (reading.classes.size > 0) { if (isBound(o)) typeSubs(); else entails = true; }
   } else if (named(p)) {
     const label = reading.spelled.get(p.value);
     if (label !== undefined) {
       entails = true;
-      spellingSubs(label, false);
+      spellingSubs(label);
     } else if (p.value === RDF_TYPE && reading.classes.size > 0) {
       if (isBound(o)) typeSubs(); else entails = true;
     }
   }
-  if (subs.size > ENTAILED_PATTERNS_MAX) throw tooManyPatterns();
+  if (subs.size > ENTAILED_PATTERNS_MAX) throw tooManyPatterns(batched && named(o) ? `the type ${peerText(o.value)}` : 'its label');
   return { member, reading, graph, subs: [...subs.values()], entails, batched };
 }
 
@@ -243,6 +254,15 @@ export function entailingQuadSource(inner: QuadSource): QuadSource {
       return fits(g, graph) ? [planOf(member, graph, s, p, o)] : [];
     });
 
+  /**
+   * Each sub's statements as `[k, quad]`, streamed by one batch call of the inner source (one match each, for a source with no streamed batch
+   * reader), so a reader that stops early reads no more than it took.
+   */
+  async function* streamAll(patterns: readonly BoundPattern[]): AsyncGenerator<readonly [number, N3.Quad], void, undefined> {
+    if (innerBatch?.streamBatch) { yield* innerBatch.streamBatch(patterns); return; }
+    for (const [k, pattern] of patterns.entries()) for await (const q of inner.match(...pattern)) yield [k, q as N3.Quad];
+  }
+
   /** Each sub's statements, read by one batch call of the inner source (or one match each, for a source with no batch reader). */
   async function readAll(patterns: readonly BoundPattern[]): Promise<N3.Quad[][]> {
     if (innerBatch) return innerBatch.matchBatch(patterns);
@@ -260,8 +280,7 @@ export function entailingQuadSource(inner: QuadSource): QuadSource {
       for (const plan of plans) {
         const seen = new Set<string>();
         if (plan.batched) {
-          const found = await readAll(plan.subs.map(sub => sub.pattern));
-          for (const [k, sub] of plan.subs.entries()) for (const quad of found[k] ?? []) yield* answered(plan, sub, quad, s, p, o, seen);
+          for await (const [k, quad] of streamAll(plan.subs.map(sub => sub.pattern))) yield* answered(plan, plan.subs[k]!, quad, s, p, o, seen);
           continue;
         }
         // A narrowing read streams: a query that stops early (LIMIT) reads no more of a sub than it takes.

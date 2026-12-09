@@ -391,11 +391,12 @@ export class IndexRead {
   }
 
   /**
-   * The rows of `filters` (one find; an `$or` when several) in pages of at most `rowsPerCall` rows, each row counted against the cap as it is
-   * read. A page is handed to `onPage` and let go before the next one is read, so no more than a page is held (P1). The count is the whole
-   * call's: the cap ends a read whose pages add up past it.
+   * The rows of `filters` (one find; an `$or` when several) as pages of at most `rowsPerCall` rows, each row counted against the cap as it is
+   * read. A page is handed on and let go before the next one is read, so no more than a page is held (P1). The count is the whole call's: the cap
+   * ends a read whose pages add up past it. `firstPage` rows make the first page and each next one is {@link PAGE_GROWTH} times larger, up to
+   * `rowsPerCall` (a reader that may stop early starts small, as {@link IndexRead.match} does). The cursor is closed when the reader leaves.
    */
-  private async rowsInPages(space: string, files: boolean, filters: readonly Document[], onPage: (rows: QuadRow[]) => Promise<void>): Promise<void> {
+  private async *pagesOf(space: string, files: boolean, filters: readonly Document[], firstPage: number = this.rowsPerCall): AsyncGenerator<QuadRow[], void, undefined> {
     if (filters.length === 0) return;
     this.opts.check();
     const where: Document = filters.length === 1 ? { ...filters[0] } : { $or: filters };
@@ -403,24 +404,31 @@ export class IndexRead {
     const left = this.opts.cap - this.read + 1;
     const cursor = col<QuadRow & Document>(spaceCollection(space, 'rdfQuads')).find(asFilter(filter), { projection: { _id: 0, s: 1, p: 1, o: 1 }, limit: left, maxTimeMS: msLeft(this.opts.deadline), batchSize: ROWS_PER_PAGE });
     let page: QuadRow[] = [];
+    let pageRows = Math.min(firstPage, this.rowsPerCall);
     try {
       for await (const row of cursor) {
         this.read++;
         if (this.read > this.opts.cap) throw this.opts.tooMuch();
         page.push({ s: row.s, p: row.p, o: row.o });
         if (page.length % ROWS_PER_PAGE === 0) this.opts.check();
-        if (page.length < this.rowsPerCall) continue;
+        if (page.length < pageRows) continue;
         this.peak = Math.max(this.peak, page.length);
-        await onPage(page);
+        yield page;
         page = [];
+        pageRows = Math.min(pageRows * PAGE_GROWTH, this.rowsPerCall);
       }
       if (page.length > 0) {
         this.peak = Math.max(this.peak, page.length);
-        await onPage(page);
+        yield page;
       }
     } finally {
       await cursor.close().catch(() => undefined);
     }
+  }
+
+  /** The pages of {@link IndexRead.pagesOf}, each handed to `onPage` and let go before the next is read. */
+  private async rowsInPages(space: string, files: boolean, filters: readonly Document[], onPage: (rows: QuadRow[]) => Promise<void>): Promise<void> {
+    for await (const rows of this.pagesOf(space, files, filters)) await onPage(rows);
   }
 
   /** The quads of `rows` in `graph`, their ids turned into terms. */
@@ -492,9 +500,31 @@ export class IndexRead {
         }
       }
     };
-    // A free pattern reads every row: no other filter narrows it.
-    await this.rowsInPages(space, files, filters.some(f => Object.keys(f).length === 0) ? [{}] : dedupe(filters), fitPage);
+    await this.rowsInPages(space, files, filtersToRead(filters), fitPage);
     return answers;
+  }
+
+  /**
+   * {@link IndexRead.matchMany} streamed (Q-1099, Q2): the statements of each of `patterns` (at most {@link IndexRead.BATCH}) as `[k, quad]`, `k`
+   * the pattern's place, yielded as the pages of the one find are read, the first page small ({@link FIRST_PAGE_ROWS}). A reader that stops early
+   * (a LIMIT) leaves the find and reads no more rows than the pages it took; the cap counts every row read, as `matchMany` counts.
+   */
+  async *matchManyStream(space: string, files: boolean, graph: N3.NamedNode, patterns: ReadonlyArray<readonly [PatternSlot, PatternSlot, PatternSlot]>): AsyncGenerator<readonly [number, N3.Quad], void, undefined> {
+    if (patterns.length > IndexRead.BATCH) throw new Error(`one index read answers at most ${IndexRead.BATCH} patterns`);
+    const bound = patterns.flatMap(p => p.filter((t): t is PatternTerm => isBound(t) && isGround(t)).flatMap(keysOfTerm));
+    const found = await this.lookUpKeys(space, bound);
+    const slots = patterns.map(p => this.slotsOf(found, p));
+    const live = slots.filter(s => s.every(x => x === null || x.length > 0));
+    for await (const rows of this.pagesOf(space, files, filtersToRead(live.flatMap(filtersOf)), FIRST_PAGE_ROWS)) {
+      this.opts.check();
+      const quads = await this.quadsOf(space, graph, rows);
+      for (let i = 0; i < rows.length; i++) {
+        for (let k = 0; k < slots.length; k++) {
+          const s = slots[k]!;
+          if (s.every(x => x === null || x.length > 0) && rowFits(rows[i]!, s)) yield [k, quads[i]!];
+        }
+      }
+    }
   }
 
   /**
@@ -523,6 +553,11 @@ export class IndexRead {
     if (files && Object.keys(where).length === 0) return coll.estimatedDocumentCount({ maxTimeMS: msLeft(this.opts.deadline) });
     return coll.countDocuments(asFilter(files ? where : { $and: [where, { nK: { $gt: 0 } }] }), { limit: this.opts.cap, maxTimeMS: msLeft(this.opts.deadline) });
   }
+}
+
+/** The filters one batched find reads: a free pattern reads every row, so no other filter narrows it; else each filter once. */
+function filtersToRead(filters: readonly Document[]): Document[] {
+  return filters.some(f => Object.keys(f).length === 0) ? [{}] : dedupe(filters);
 }
 
 /** Filters once each (two bindings of one join may ask the same lookup). */
