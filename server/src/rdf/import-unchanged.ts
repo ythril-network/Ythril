@@ -44,9 +44,14 @@ export function insertRestatedBy(plan: PlanLike & { readonly id: string }, windo
 /** A plan with the document it stores, as an insert has it (`WritePlan.doc`). */
 export type InsertLike = PlanLike & { readonly doc?: Readonly<Record<string, unknown>>; readonly enqueue?: boolean };
 
+/** How many source addresses an insert and a converge onto it name together, each once. */
+export function restatedAddressCount(insert: InsertLike, converge: InsertLike): number {
+  return unionOfAddresses(storedSourceAddresses(insert.result), storedSourceAddresses(converge.result)).length;
+}
+
 /** Do the source addresses of an insert and of a converge onto it together pass what one record keeps ({@link MAX_SOURCE_ADDRESSES})? */
 export function restatementOverBound(insert: InsertLike, converge: InsertLike): boolean {
-  return unionOfAddresses(storedSourceAddresses(insert.result), storedSourceAddresses(converge.result)).length > MAX_SOURCE_ADDRESSES;
+  return restatedAddressCount(insert, converge) > MAX_SOURCE_ADDRESSES;
 }
 
 /** The fields an insert is its own in, whatever a converge onto it says: its identity and the time it was made. */
