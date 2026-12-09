@@ -47,7 +47,7 @@ const ALLOW_FILE = 'every-background-start-is-tracked.allow.json';
 const ALLOW = JSON.parse(readFileSync(new URL(`./${ALLOW_FILE}`, import.meta.url), 'utf8'));
 
 /** The slices of Q-1096 whose sites are converted: a `pending` row of one of them is refused. A slice adds its name when it ends. */
-const SLICES_DONE = Object.freeze(['S2']);
+const SLICES_DONE = Object.freeze(['S2', 'S3']);
 
 /** The classes a row may have, closed. */
 const CLASSES = Object.freeze(['loop', 'timer', 'other', 'pending']);

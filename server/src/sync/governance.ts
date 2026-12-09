@@ -32,6 +32,7 @@ import type { ParsedSpaceMeta } from '../spaces/body-schemas.js';
 import type { RdfBaseConflict } from '@ythril-network/schema';
 import { recordRdfConflict } from '../spaces/rdf-settle.js';
 import { keyedLock } from '../util/keyed-lock.js';
+import { startInBackground } from '../util/background-work.js';
 import { settleSpaceAct } from '../spaces/apply-wipe-round.js';
 import { reportSpaceFailure } from '../util/space-failure.js';
 import { declareStep } from '../util/housekeeping-signals.js';
@@ -613,6 +614,18 @@ export async function restartSchemaConvertInTurn(spaceIds: readonly string[]): P
   })));
 }
 
+/**
+ * {@link restartSchemaConvertInTurn} for a caller that does not wait for it (a library edit, a reorder of a space's layers, a passed round that
+ * takes no steps). Each space's restart takes its turn here, before the caller goes on, and is held as the space's background work of kind
+ * `schema-convert` (`util/background-work.ts`) until it ended, so a test and the shutdown wait for it; the run it restarts is held the same way.
+ */
+export function restartSchemaConvertBehind(spaceIds: readonly string[]): void {
+  for (const spaceId of new Set(spaceIds)) {
+    const restart = restartSchemaConvertInTurn([spaceId]);
+    startInBackground('schema-convert', spaceId, () => restart);
+  }
+}
+
 /** The start the passed round `roundId` is making here, while it is in flight; `undefined` when it made none or has finished. */
 export function roundConvertStartOf(roundId: string): Promise<SchemaConvertStarted> | undefined {
   return roundConvertStarts.get(roundId);
@@ -642,7 +655,7 @@ function startRoundConversion(net: NetworkConfig, round: VoteRound, plan: Extrac
   const held: HeldForConvert = { before: resolvedMeta(before), after: resolvedMeta(after) };
   const decision = decideRoundConvertRecords(net, round, plan, held);
   if (decision.schema !== 'apply') return;
-  if (decision.convert.state === 'none') { void restartSchemaConvertInTurn([plan.localSpace]); return; }
+  if (decision.convert.state === 'none') { restartSchemaConvertBehind([plan.localSpace]); return; }
   const steps = decision.convert.state === 'apply' ? [...(decision.convert.convertRecords.steps ?? [])] : [];
   const stepsRefused = decision.convert.state === 'refused' ? [{ step: null, reason: decision.convert.reason }] : [];
   const { roundId } = round;

@@ -33,6 +33,7 @@
  */
 import { loadedUcumTable } from '@ythril-network/schema';
 import { keyedLock } from '../util/keyed-lock.js';
+import { startInBackground, trackInBackground } from '../util/background-work.js';
 import { nextUnheldPosition } from '../util/position-clock.js';
 import { recordPositions } from '../sync/record-position-stream.js';
 import type { KnowledgeType, SpaceConfig, SpaceMeta } from '../config/types.js';
@@ -268,11 +269,13 @@ export function restampConvertedIfStale(spaceId: string): Promise<SpaceBackfillR
   if (!owed) { forgetRetry(spaceId); return Promise.resolve({ finished: true, changed: 0, stop: false }); }
   const running = inFlight.get(spaceId);
   if (running && running.key === owed.key) return running.pass;
-  const pass: Promise<SpaceBackfillResult> = backfillSpaceOnce({ step: STEP, spaceId, ...owed.plan })
+  // Held as the space's background work of kind `converted-restamp` (`util/background-work.ts`) whoever asked for it, so a test and the shutdown
+  // wait for the pass itself; its result stays the caller's.
+  const pass: Promise<SpaceBackfillResult> = trackInBackground('converted-restamp', spaceId, backfillSpaceOnce({ step: STEP, spaceId, ...owed.plan })
     .then((result) => {
       if (result.finished) forgetRetry(spaceId); else scheduleRetry(spaceId);
       return result;
-    })
+    }))
     .finally(() => {
       if (inFlight.get(spaceId)?.pass === pass) inFlight.delete(spaceId);
     });
@@ -300,18 +303,24 @@ export function convertedStateOf(spaceId: string): ConvertedState {
 
 /**
  * The passes of `spaceIds` that are owed, one space at a time, each through {@link restampConvertedIfStale} so each is registered while it runs.
- * Only the spaces that owe a pass are walked (decided before any await, so the first one is registered when this returns). Each is a walk of its
- * own (`backfillSpaceOnce`: bounded, one failure report per window), so one space's failure never stops the others; a store that is not answering
- * fails each pass at once and every failed pass is retried on its own back-off, so no space is left owed with nothing scheduled.
+ * Only the spaces that owe a pass are walked (decided before this returns). Each owing space is held as background work of kind
+ * `converted-restamp` from the moment this returns until its own pass ended, so a wait for a space later in the turn waits for the passes before
+ * it too, and never ends before its own began. Each is a walk of its own (`backfillSpaceOnce`: bounded, one failure report per window), so one
+ * space's failure never stops the others; a store that is not answering fails each pass at once and every failed pass is retried on its own
+ * back-off, so no space is left owed with nothing scheduled.
  */
-async function restampOwedInTurn(spaceIds: readonly string[]): Promise<void> {
+function restampOwedInTurn(spaceIds: readonly string[]): Promise<void> {
   const owing = spaceIds.filter((id) => {
     const entry = getConfig().spaces.find(s => s.id === id);
     return entry !== undefined && owedPass(entry) !== undefined;
   });
-  for (let i = 0; i < owing.length; i++) {
-    await restampConvertedIfStale(owing[i]!);
+  // The first pass is begun here, not a microtask later, so a reader asking right after this returns finds it running (`convertedStateOf`).
+  let turn: Promise<unknown> | undefined;
+  for (const spaceId of owing) {
+    const pass = turn === undefined ? restampConvertedIfStale(spaceId) : turn.then(() => restampConvertedIfStale(spaceId));
+    turn = trackInBackground('converted-restamp', spaceId, pass);
   }
+  return (turn ?? Promise.resolve()).then(() => undefined);
 }
 
 /**
@@ -324,7 +333,17 @@ export function forgetConvertedKeys(spaceIds: readonly string[]): void {
     delete entry.convertedKey;
     return true;
   });
-  void restampOwedInTurn(spaceIds);
+  const turn = restampOwedInTurn(spaceIds);
+  startInBackground('converted-restamp', null, () => turn);
+}
+
+/**
+ * The pass of `spaceId` for a caller that does not wait for it (a stored meta write's follower): begun in the caller's turn, so a reader that
+ * asks right after the write finds it running (`convertedStateOf`), and held as the space's background work until it ended. Never rejects.
+ */
+export function restampConvertedBehind(spaceId: string): void {
+  const pass = restampConvertedIfStale(spaceId);
+  startInBackground('converted-restamp', spaceId, () => pass);
 }
 
 /**
