@@ -67,12 +67,12 @@ export const SCENE_3D_STYLES = `
   .trace:not(.self), .trace .seg { position: absolute; top: calc(var(--lw, 1px) / -2 - 7px); height: var(--lw, 1px); box-sizing: content-box; padding: 7px 0;
     background: var(--lc, var(--text-secondary)); background-clip: content-box; border-radius: 1px; pointer-events: auto; cursor: pointer; }
   .trace.routed { width: 0; height: 0; padding: 0; top: 0; left: 0; background: none; transform-style: preserve-3d; }
-  .trace[data-link="facts"] { --lc: var(--success); } .trace[data-link="chrono"] { --lc: #22b8cf; } .trace[data-link="files"] { --lc: #f778ba; }
+  .trace[data-link="facts"] { --lc: var(--kind-facts); } .trace[data-link="chrono"] { --lc: var(--kind-chrono); } .trace[data-link="files"] { --lc: var(--kind-files); }
   .trace.focused { --lc: var(--accent); }
   .trace.hover { --lc: var(--graph-edge-hover); }
   .lbl { position: absolute; left: 0; top: 0; transform-origin: 0 0; font: 11px var(--font-mono); color: var(--text-secondary); white-space: nowrap;
     background: rgba(13, 17, 23, .8); padding: 0 3px; border-radius: 3px; pointer-events: none; }
-  .lbl[data-link="facts"] { color: var(--success); } .lbl[data-link="chrono"] { color: #22b8cf; } .lbl[data-link="files"] { color: #f778ba; }
+  .lbl[data-link="facts"] { color: var(--kind-facts); } .lbl[data-link="chrono"] { color: var(--kind-chrono); } .lbl[data-link="files"] { color: var(--kind-files); }
   .lbl.focused { color: var(--accent); }
   .lbl.hover { color: var(--graph-edge-hover); }
 

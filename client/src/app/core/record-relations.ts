@@ -4,6 +4,7 @@ import { map, type Observable } from 'rxjs';
 import type { Edge } from './api.types';
 import { filterCall } from './filter-call';
 import { LatestWins } from './latest-wins';
+import { isRecordKind, type RecordKind } from './record-kinds';
 
 /**
  * The relations of one record, one page at a time (Q-949): the edges that start at it and the edges that end at it.
@@ -33,10 +34,8 @@ export const RELATIONS_PAGE_SIZE = 10;
 /** `out`: the record is the edge's `from` (the relation starts here). `in`: the record is its `to` (it ends here). */
 export type RelationDirection = 'out' | 'in';
 
-/** The kinds of record an edge end can be (the server's `REF_KINDS`); an end that names none is an entity. */
-export type RelationEndKind = 'entity' | 'fact' | 'chrono' | 'file';
-
-const END_KINDS: readonly string[] = ['entity', 'fact', 'chrono', 'file'];
+/** The kinds of record an edge end can be (record-kinds.ts, the server's `REF_KINDS`); an end that names none is an entity. */
+export type RelationEndKind = RecordKind;
 
 /** One relation as seen from the record: the edge, and the record at its other end. */
 export interface Relation {
@@ -58,7 +57,7 @@ type EdgeRow = Edge & { fromKind?: string; toKind?: string };
 
 /** The kind of record an edge end names; an end that names none (or one no collection holds) is an entity. */
 export function relationEndKind(value: string | undefined): RelationEndKind {
-  return value && END_KINDS.includes(value) ? (value as RelationEndKind) : 'entity';
+  return isRecordKind(value) ? value : 'entity';
 }
 
 /**

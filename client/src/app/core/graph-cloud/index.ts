@@ -13,7 +13,8 @@
  * An answer of the wrong shape drawn as a smaller or an empty space. The shape is checked once, inside the parse, so no reader can skip it:
  * a missing table, a list of the wrong length, an index outside its table's range throws `GraphCloudShapeError` naming the field. A cloud
  * is never returned in place of that error, empty or not, because an empty cloud reads exactly like an empty space. The folder imports
- * nothing of Angular, rxjs or the app but the framework-free layout engine (`core/diagram-layout`) and the text-field test (`core/text-field`), so its results are asserted without a
+ * nothing of Angular, rxjs or the app but the framework-free layout engine (`core/diagram-layout`), the text-field test (`core/text-field`) and
+ * the record kinds and their colours (`core/record-kinds`, `core/kind-palette`), so its results are asserted without a
  * browser. Where each record stands is `layoutCloud`'s answer (a stored layout, new records placed, or a full run in a Web Worker).
  */
 export * from './cloud';

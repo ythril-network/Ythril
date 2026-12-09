@@ -7,7 +7,7 @@
  * `KIND_HEX` is indexed by the kind's index in `RECORD_KINDS`, as the r2 mockup holds it: the entity entry is null (an entity is coloured by its
  * type), the others are `#rrggbb`.
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { KIND_HEX } from './kind-palette';
 import { RECORD_KINDS } from './record-kinds';
@@ -32,6 +32,21 @@ describe('the kind palette repeats the CSS', () => {
       expect(wanted, `${TOKEN[k]} is a #rrggbb colour in styles.scss`).toBeDefined();
       expect(KIND_HEX[k]?.toLowerCase(), `${RECORD_KINDS[k]} is ${TOKEN[k]}`).toBe(wanted);
     }
+  });
+
+  it('is the only place outside the stylesheet that spells a kind colour: every other source reads the token or KIND_HEX', () => {
+    // a kind colour that is also a type colour (#3fb950 is --graph-type-3) is left out: the type palette spells it as a type's
+    const typeHexes = new Set((css.match(/--graph-type-\d+:\s*#[0-9a-f]{6}/gi) ?? []).map((t) => t.slice(-7).toLowerCase()));
+    const own = KIND_HEX.filter((h): h is string => h !== null).map((h) => h.toLowerCase()).filter((h) => !typeHexes.has(h));
+    expect(own.length, 'kind colours of their own to look for').toBeGreaterThan(0);
+    const spelled: string[] = [];
+    for (const entry of readdirSync('src/app', { recursive: true, encoding: 'utf8' })) {
+      const file = entry.replace(/\\/g, '/');
+      if (!/\.(ts|html|scss)$/.test(file) || /\.spec\.ts$/.test(file) || file === 'core/kind-palette.ts') continue;
+      const text = readFileSync(`src/app/${file}`, 'utf8').toLowerCase();
+      for (const hex of own) if (text.includes(hex)) spelled.push(`${file}: ${hex}`);
+    }
+    expect(spelled, 'use var(--kind-*) or KIND_HEX instead').toEqual([]);
   });
 
   it('gives the three kinds three different colours', () => {

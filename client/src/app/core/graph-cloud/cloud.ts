@@ -4,6 +4,7 @@
  * What search needs is built here too, at load: every name folded and the degree order, so no keystroke pays for them.
  */
 import { foldName } from './fold-name';
+import { RECORD_KINDS } from '../record-kinds';
 
 /** The wire answer, field by field. The server's own is `server/src/brain/graph-cloud.ts` (`GraphCloud`); the doc of each field is there. */
 export interface GraphCloudAnswer {
@@ -19,6 +20,21 @@ export interface GraphCloudAnswer {
   edges: number[];
   edgeLabel: number[];
   edgesLeftOut: number;
+  /** With `kinds=all` (bundle-443): the kinds table, in the server's `REF_KINDS` order. */
+  kinds?: string[];
+  /** One count per kind per member, member-major; member k's counts add up to `memberRecords[k]`. */
+  memberKindRecords?: number[];
+  /** Link records as lines: flat pairs of record indexes, and each link's index into `labels`. */
+  links?: number[];
+  linkLabel?: number[];
+  /** Present only when the read left records or lines out. */
+  cut?: CloudCut;
+}
+
+/** What a cut answer shows of the space: its records and its lines (edges and links), each `shown` of `total`. */
+export interface CloudCut {
+  readonly records: { readonly shown: number; readonly total: number; readonly byKind?: readonly { shown: number; total: number }[] };
+  readonly edges: { readonly shown: number; readonly total: number };
 }
 
 /**
@@ -43,6 +59,12 @@ export interface GraphCloud {
   readonly types: readonly string[];
   /** Record i's index into `types`. */
   readonly type: Int32Array;
+  /** Record i's kind, an index into `RECORD_KINDS` (record-kinds.ts); 0 (entity) for every record of an answer without kinds. */
+  readonly kind: Uint8Array;
+  /** Line e's kind: 0 an edge, 1 a link. The links follow the edges in `src`/`dst`/`label`. */
+  readonly edgeKind: Uint8Array;
+  /** What the read left out, or null when the answer is the whole space. */
+  readonly cut: CloudCut | null;
   readonly labels: readonly string[];
   readonly src: Int32Array;
   readonly dst: Int32Array;
@@ -176,16 +198,30 @@ export function parseGraphCloud(answer: unknown): GraphCloud {
   const edgeLabelRaw = list(a, 'edgeLabel');
   const flat = indexes(a, 'edges', n, edgeLabelRaw.length * ENDS);
   const edgeLabel = indexes(a, 'edgeLabel', labels.length);
+  const kind = recordKinds(a, members.length, memberRecords as number[], n);
+  const linkFlat = a['links'] === undefined ? EMPTY : indexes(a, 'links', n);
+  if (linkFlat.length % ENDS !== 0) throw new GraphCloudShapeError('links', `holds ${linkFlat.length} entries, not pairs`);
+  const linkLabel = a['links'] === undefined && a['linkLabel'] === undefined ? EMPTY : indexes(a, 'linkLabel', labels.length, linkFlat.length / ENDS);
 
   let selfLoops = 0;
   for (let e = 0; e < edgeLabel.length; e++) if (flat[e * ENDS] === flat[e * ENDS + 1]) selfLoops++;
-  const m = edgeLabel.length - selfLoops;
-  const src = new Int32Array(m), dst = new Int32Array(m), label = new Int32Array(m);
+  let linkLoops = 0;
+  for (let e = 0; e < linkLabel.length; e++) if (linkFlat[e * ENDS] === linkFlat[e * ENDS + 1]) linkLoops++;
+  const m = edgeLabel.length - selfLoops + linkLabel.length - linkLoops;
+  const src = new Int32Array(m), dst = new Int32Array(m), label = new Int32Array(m), edgeKind = new Uint8Array(m);
   const degree = new Int32Array(n);
-  for (let e = 0, k = 0; e < edgeLabel.length; e++) {
+  let k = 0;
+  for (let e = 0; e < edgeLabel.length; e++) {
     const from = flat[e * ENDS], to = flat[e * ENDS + 1];
     if (from === to) continue;
     src[k] = from; dst[k] = to; label[k] = edgeLabel[e];
+    degree[from]++; degree[to]++;
+    k++;
+  }
+  for (let e = 0; e < linkLabel.length; e++) {
+    const from = linkFlat[e * ENDS], to = linkFlat[e * ENDS + 1];
+    if (from === to) continue;
+    src[k] = from; dst[k] = to; label[k] = linkLabel[e]; edgeKind[k] = LINK;
     degree[from]++; degree[to]++;
     k++;
   }
@@ -199,8 +235,58 @@ export function parseGraphCloud(answer: unknown): GraphCloud {
     neighbours[fill[to]] = from; neighbourEdge[fill[to]++] = e;
   }
   return {
-    space: word(a, 'space'), revision: word(a, 'revision'), members, member, ids, names, folded: names.map(foldName), types, type, labels,
-    src, dst, label, selfLoops, edgesLeftOut: count(a, 'edgesLeftOut'), degree, byDegree: degreeOrder(degree), neighbourStart, neighbours,
-    neighbourEdge,
+    space: word(a, 'space'), revision: word(a, 'revision'), members, member, ids, names, folded: names.map(foldName), types, type, kind, edgeKind,
+    cut: cutOf(a), labels, src, dst, label, selfLoops: selfLoops + linkLoops, edgesLeftOut: count(a, 'edgesLeftOut'), degree,
+    byDegree: degreeOrder(degree), neighbourStart, neighbours, neighbourEdge,
   };
+}
+
+/** A line's `edgeKind` when it is a link record. */
+const LINK = 1;
+const EMPTY = new Int32Array(0);
+
+/**
+ * Each record's kind, from the answer's kinds table and its per-member kind counts: records come member by member and, inside a member, kind
+ * by kind in the table's order. Every record is an entity when the answer has no kinds. The counts are checked member by member, so counts that
+ * add up over the whole answer but put a record in the wrong member are refused, not read as a shifted kind.
+ */
+function recordKinds(a: Record<string, unknown>, memberCount: number, memberRecords: readonly number[], n: number): Uint8Array {
+  const kind = new Uint8Array(n);
+  if (a['kinds'] === undefined && a['memberKindRecords'] === undefined) return kind;
+  const table = strings(a, 'kinds');
+  const index = table.map((name, k) => {
+    const at = (RECORD_KINDS as readonly string[]).indexOf(name);
+    if (at < 0) throw new GraphCloudShapeError('kinds', `entry ${k} (${name}) is not a kind of record`);
+    return at;
+  });
+  const per = table.length;
+  const counts = list(a, 'memberKindRecords', memberCount * per);
+  let at = 0;
+  for (let m = 0; m < memberCount; m++) {
+    let sum = 0;
+    for (let k = 0; k < per; k++) {
+      const c = counts[m * per + k];
+      if (typeof c !== 'number' || !Number.isInteger(c) || c < 0) throw new GraphCloudShapeError('memberKindRecords', `entry ${m * per + k} is not a count`);
+      sum += c;
+    }
+    if (sum !== memberRecords[m]) throw new GraphCloudShapeError('memberKindRecords', `member ${m}'s counts add up to ${sum}, not its ${memberRecords[m]} records`);
+    for (let k = 0; k < per; k++) {
+      const c = counts[m * per + k] as number;
+      kind.fill(index[k], at, at + c);
+      at += c;
+    }
+  }
+  return kind;
+}
+
+function cutOf(a: Record<string, unknown>): CloudCut | null {
+  const v = a['cut'];
+  if (v === undefined || v === null) return null;
+  const part = (field: 'records' | 'edges'): { shown: number; total: number } => {
+    const p = typeof v === 'object' ? (v as Record<string, unknown>)[field] : undefined;
+    if (p === null || typeof p !== 'object') throw new GraphCloudShapeError('cut', `has no ${field}`);
+    const r = p as Record<string, unknown>;
+    return { ...r, shown: count(r, 'shown'), total: count(r, 'total') };
+  };
+  return { records: part('records'), edges: part('edges') };
 }

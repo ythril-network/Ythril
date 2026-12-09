@@ -22,6 +22,7 @@ import type { GraphCloud } from './cloud';
 import type { OrbitCamera } from './camera';
 import { viewProjection } from './camera';
 import { pickAt, projectDots } from './pick';
+import { KIND_HEX } from '../kind-palette';
 import {
   LINE_ATTRIBUTES, LINE_FRAGMENT_SHADER, LINE_VERTEX_SHADER, POINT_ATTRIBUTES, POINT_FRAGMENT_SHADER, POINT_VERTEX_SHADER, UNIFORMS,
 } from './shaders';
@@ -72,6 +73,8 @@ export const PICKED_SIZE_FACTOR = 1.5;
 export const HOVER_SIZE_FACTOR = 1.6;
 export const HOVER_MIN_ALPHA = 0.95;
 const PALETTE_RGB = TYPE_PALETTE.map(rgbOf);
+/** By kind index; undefined for an entity, which takes its type's colour. */
+const KIND_RGB: readonly ([number, number, number] | undefined)[] = KIND_HEX.map((hex) => (hex === null ? undefined : rgbOf(hex)));
 const ACCENT_RGB = rgbOf(ACCENT_COLOUR);
 const OTHER_RGB = rgbOf(OTHER_TYPE_COLOUR);
 
@@ -102,12 +105,15 @@ export interface CloudRenderer {
   draw(camera: OrbitCamera): void;
   /** The record whose dot is under `x`, `y` (CSS pixels from the view's top left) seen by `camera`, or -1. */
   pick(camera: OrbitCamera, x: number, y: number): number;
-  /** Draw each dot at `dots[i]` and each line at `edges[e]` (a pick fading the rest); a faded dot is picked after an opaque one (`pickAt`). */
-  setAlpha(dots: Float32Array, edges: Float32Array): void;
+  /**
+   * Draw each dot at `dots[i]` and each line at `edges[e]` (a pick fading the rest); a faded dot is picked after an opaque one (`pickAt`).
+   * With `directed` (`directedEdgeAlphas` of `edges`), each line is drawn from `from[e]` at its start to `to[e]` at its end.
+   */
+  setAlpha(dots: Float32Array, edges: Float32Array, directed?: { from: Float32Array; to: Float32Array }): void;
   /** The picked record and the hovered one (-1 for none) are drawn in the accent colour and larger (mockup C); the hovered one is lifted out of a fade. */
   setEmphasis(picked: number, hovered: number): void;
-  /** Every dot as it is drawn seen by `camera`: `PROJECTED` numbers per record (`projectDots`), for the labels. */
-  project(camera: OrbitCamera): Float32Array;
+  /** Every dot as it is drawn seen by `camera`: `PROJECTED` numbers per record (`projectDots`, into `out` when it fits), for the labels and the picks. */
+  project(camera: OrbitCamera, out?: Float32Array): Float32Array;
   /** Delete everything the renderer made on the GPU; it draws nothing after. */
   destroy(): void;
 }
@@ -177,7 +183,10 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
   // `alpha` and `size` are what a dot is drawn at; `baseAlpha` is what a pick set (what the pick rule reads), `baseSize` its size by degree
   const colour = new Float32Array(n * RGB), alpha = new Float32Array(n).fill(BASE_DOT_ALPHA), size = new Float32Array(n);
   const baseAlpha = new Float32Array(n).fill(BASE_DOT_ALPHA), baseSize = new Float32Array(n);
-  const typeColour = (i: number): readonly number[] => PALETTE_RGB[cloud.type[i]] ?? OTHER_RGB;
+  // a dot's shape is its record's kind (0 entity, 1 fact, 2 chrono, 3 file), as the dot shader draws it; it never changes
+  const shape = Float32Array.from(cloud.kind);
+  // a fact, a chrono entry or a file in its kind's colour (kind-palette.ts), an entity in its type's
+  const typeColour = (i: number): readonly number[] => KIND_RGB[cloud.kind[i]] ?? PALETTE_RGB[cloud.type[i]] ?? OTHER_RGB;
   for (let i = 0; i < n; i++) {
     colour.set(typeColour(i), i * RGB);
     baseSize[i] = dotSize(cloud.degree[i]);
@@ -212,6 +221,7 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
     const colourBuffer = buffer(POINT_ATTRIBUTES.colour, colour, RGB);
     const alphaBuffer = buffer(POINT_ATTRIBUTES.alpha, alpha, 1);
     const sizeBuffer = buffer(POINT_ATTRIBUTES.size, size, 1);
+    buffer(POINT_ATTRIBUTES.shape, shape, 1);
     const lineArray = vertexArray();
     const endBuffer = buffer(LINE_ATTRIBUTES.position, ends, DIM);
     const lineColourBuffer = buffer(LINE_ATTRIBUTES.colour, lineColour, RGBA);
@@ -286,10 +296,13 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
       upload(sizeBuffer, size);
       upload(alphaBuffer, alpha);
     },
-    setAlpha(dotAlpha: Float32Array, edgeAlpha: Float32Array): void {
+    setAlpha(dotAlpha: Float32Array, edgeAlpha: Float32Array, directed?: { from: Float32Array; to: Float32Array }): void {
       if (destroyed) return;
       if (dotAlpha.length !== n || edgeAlpha.length !== m) {
         throw new RangeError(`graph cloud: ${dotAlpha.length} dot and ${edgeAlpha.length} edge alphas for ${n} records and ${m} edges`);
+      }
+      if (directed && (directed.from.length !== m || directed.to.length !== m)) {
+        throw new RangeError(`graph cloud: ${directed.from.length} and ${directed.to.length} directed edge alphas for ${m} edges`);
       }
       baseAlpha.set(dotAlpha);
       alpha.set(baseAlpha);
@@ -297,18 +310,19 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
       for (let e = 0; e < m; e++) {
         const a = edgeAlpha[e];
         // a lit line takes the colour of the record it starts at, as mockup C draws a picked neighbourhood
-        const rgb = a >= HOT_EDGE_ALPHA ? (PALETTE_RGB[cloud.type[cloud.src[e]]] ?? OTHER_RGB) : EDGE_GREY;
+        const rgb = a >= HOT_EDGE_ALPHA ? typeColour(cloud.src[e]) : EDGE_GREY;
         for (let end = 0; end < ENDS; end++) {
           const v = (e * ENDS + end) * RGBA;
           lineColour.set(rgb, v);
-          lineColour[v + RGB] = a;
+          // with the direction shown (r2), the line fades in from its start and is brightest at its end
+          lineColour[v + RGB] = directed ? (end === 0 ? directed.from[e] : directed.to[e]) : a;
         }
       }
       upload(alphaBuffer, alpha);
       upload(lineColourBuffer, lineColour);
     },
-    project(camera: OrbitCamera): Float32Array {
-      return projectDots(dots, size, camera, cssWidth, cssHeight);
+    project(camera: OrbitCamera, out?: Float32Array): Float32Array {
+      return projectDots(dots, size, camera, cssWidth, cssHeight, out);
     },
     destroy(): void {
       if (destroyed) return;

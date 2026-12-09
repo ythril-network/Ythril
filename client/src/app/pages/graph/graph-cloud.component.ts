@@ -65,7 +65,7 @@ import { NO_LAYOUT_STORE, layoutCloud } from '../../core/graph-cloud/layout-cach
 import {
   MAX_DEPTH, MIN_DEPTH, PULL_MEMBER_CAP, pullForwardLayout, pulledPositions, sameEdgesAmong, type CloudAlpha, type Neighbourhood, type PullForward,
 } from '../../core/graph-cloud/neighbourhood';
-import { NO_PICK, NO_SELECTION, selectionStep, type Selection, type SelectionEvent } from '../../core/graph-cloud/selection';
+import { NO_EDGE, NO_PICK, NO_SELECTION, selectionStep, type Selection, type SelectionEvent } from '../../core/graph-cloud/selection';
 import { LiveAnnouncement } from '../../core/live-announcement';
 import { WebGl2UnavailableError, createCloudRenderer, type CloudRenderer } from '../../core/graph-cloud/renderer';
 import { GRAPH_CLOUD_LAYOUT_RUNNER, GraphCloudLayouts } from '../../core/graph-cloud-layouts.service';
@@ -570,16 +570,16 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     const view = applyView(cloud, next, s.search, s.picked, this.depth());
     const panel = this.host.nativeElement.querySelector('app-graph-record-panel');
     const inPanel = !!panel && panel.contains(document.activeElement);
-    if (!this.dispatch({ kind: 'hide', dot: view.visibility.dot }, view)) this.render(view);
+    if (!this.dispatch({ kind: 'hide', dot: view.visibility.dot, edge: view.visibility.edge }, view)) this.render(view);
     else if (inPanel) this.focusHome();
   }
 
   protected setHiddenTypes(hiddenTypes: ReadonlySet<string>): void {
-    this.setFilter({ hiddenTypes, hiddenLabels: this.filter().hiddenLabels });
+    this.setFilter({ hiddenTypes, hiddenLabels: this.filter().hiddenLabels, hiddenKinds: this.filter().hiddenKinds });
   }
 
   protected setHiddenLabels(hiddenLabels: ReadonlySet<string>): void {
-    this.setFilter({ hiddenTypes: this.filter().hiddenTypes, hiddenLabels });
+    this.setFilter({ hiddenTypes: this.filter().hiddenTypes, hiddenLabels, hiddenKinds: this.filter().hiddenKinds });
   }
 
   /** The search field's text: run after the wait (`SearchWait`), so a burst of typing runs one pass (vet g2 R1). */
@@ -781,7 +781,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     const [width, height] = this.size();
     const placed = chooseLabels({
       projected: r.project(this.camera), alpha: alpha.dots, names: cloud.names, degree: cloud.degree, width, height,
-      hover: this.hover, picked: this.selected(), matches: this.matchList, members: this.hood?.members ?? null,
+      hover: this.hover, picked: this.selected(), matches: this.matchList, members: this.hood?.members ?? null, labelsAll: false, byDegree: cloud.byDegree,
     });
     this.labels.show(placed);
   }
@@ -850,7 +850,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
       hover: (i) => this.setHover(i),
       // a camera moved by hand ends the flight under way, and a streamed layout step no longer fits it back
       moveByHand: (to) => { this.motion.moveByHand(to); this.dirty = true; },
-      click: (hit, travel) => { this.dispatch({ kind: 'click', hit, travel }); },
+      click: (hit, travel) => { this.dispatch({ kind: 'click', hit, edgeHit: NO_EDGE, travel }); },
       height: () => this.size()[1],
       // "0" flies to the fit and replaces the flight under way by its own
       fit: () => { this.zoomToFit(); this.dirty = true; },

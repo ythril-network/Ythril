@@ -143,6 +143,12 @@
   --graph-type-9:  #56d364;
   --graph-type-10: #ff6eb4;
 
+  /* ── Record kind colours (Memories, Chrono, Files): the Data model's kind boxes and the Graph tab's cloud;
+     kind-palette.ts repeats them for WebGL, and kind-palette.spec.ts holds the two equal ── */
+  --kind-facts:  #3fb950;
+  --kind-chrono: #22b8cf;
+  --kind-files:  #f778ba;
+
   /* ── Diagram edge colours (the data model's scene and panel) ── */
   --graph-edge:        #3d444d;
   --graph-edge-label:  #6e7681;

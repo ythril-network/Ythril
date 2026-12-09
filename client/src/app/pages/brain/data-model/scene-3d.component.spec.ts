@@ -110,8 +110,8 @@ describe('the 3D scene (C2)', () => {
   it('draws the Memories and Files boxes dashed in their colours, and puts the empty kind and the empty type with no join on the shelf', () => {
     const { fixture, el } = mount();
     const facts = el.querySelector<HTMLElement>('.card.kindbox[data-kind="facts"]'), files = el.querySelector<HTMLElement>('.card.kindbox[data-kind="files"]');
-    expect(facts?.style.getPropertyValue('--kc')).toBe('var(--success)');
-    expect(files?.style.getPropertyValue('--kc')).toBe('#f778ba');
+    expect(facts?.style.getPropertyValue('--kc')).toBe('var(--kind-facts)');
+    expect(files?.style.getPropertyValue('--kc')).toBe('var(--kind-files)');
     for (const box of [facts!, files!]) expect(getComputedStyle(box.querySelector('.fc[data-face="front"]')!).borderTopStyle).toBe('dashed');
     expect(el.querySelector('.card[data-kind="chrono"]'), 'the empty kind is drawn in the cloud').toBeNull();
     expect(cardOf(el, LONELY_TYPE), 'the empty type is drawn in the cloud').toBeUndefined();

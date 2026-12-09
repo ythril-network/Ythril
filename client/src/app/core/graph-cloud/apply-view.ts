@@ -16,9 +16,9 @@
  */
 import type { GraphCloud } from './cloud';
 import { cloudVisibility, type CloudFilter, type CloudVisibility } from './filters';
-import { cloudAlpha, neighbourhood, type CloudAlpha, type Neighbourhood } from './neighbourhood';
+import { cloudAlpha, neighbourhood, type CloudAlpha, type Neighbourhood, type WalkDirection } from './neighbourhood';
 import { isSearching, searchMatches } from './search';
-import { NO_PICK, selectionStep } from './selection';
+import { NO_EDGE, NO_PICK, selectionStep } from './selection';
 
 /** What the cloud shows for one filter, search text, pick and depth. */
 export interface AppliedView {
@@ -29,6 +29,8 @@ export interface AppliedView {
   readonly searching: boolean;
   /** The pick after the filter: {@link NO_PICK} when the filter hides it. */
   readonly picked: number;
+  /** The picked line after the filter: {@link NO_EDGE} when none is picked or the filter hides it (bundle-443). */
+  readonly edge: number;
   /** The pick's neighbourhood over the shown edges, or null with no pick. */
   readonly hood: Neighbourhood | null;
   readonly alpha: CloudAlpha;
@@ -38,19 +40,23 @@ export interface AppliedView {
  * The view of `cloud` after a FILTER change: `filter` applied, `search` typed, `picked` picked and the walk `depth` deep. Only a filter change
  * may close the open record (G1), so only this entry dispatches `hide`.
  */
-export function applyView(cloud: GraphCloud, filter: CloudFilter, search: string, picked: number, depth: number): AppliedView {
+export function applyView(
+  cloud: GraphCloud, filter: CloudFilter, search: string, picked: number, depth: number, edge = NO_EDGE, direction: WalkDirection = 'both',
+): AppliedView {
   const visibility = cloudVisibility(cloud, filter);
-  const kept = selectionStep({ picked, search }, { kind: 'hide', dot: visibility.dot }).picked;
-  return viewOf(cloud, visibility, search, kept, depth);
+  const kept = selectionStep({ picked, edge, search }, { kind: 'hide', dot: visibility.dot, edge: visibility.edge });
+  return viewOf(cloud, visibility, search, kept.picked, depth, kept.edge, direction);
 }
 
 /**
  * The view of `cloud` under a visibility already computed, with no `hide`: what a search keystroke, a pick (from Relations too) and a save
  * run. An open record a filter hides stays open and is drawn (challenge F3; vet g3 S1: a save never closes the panel).
  */
-export function viewOf(cloud: GraphCloud, visibility: CloudVisibility, search: string, picked: number, depth: number): AppliedView {
+export function viewOf(
+  cloud: GraphCloud, visibility: CloudVisibility, search: string, picked: number, depth: number, edge = NO_EDGE, direction: WalkDirection = 'both',
+): AppliedView {
   const matches = searchMatches(cloud, search, visibility.dot);
-  const hood = picked === NO_PICK ? null : neighbourhood(cloud, picked, depth, visibility.edge);
-  const alpha = cloudAlpha(cloud, { visibility, hood, matches });
-  return { visibility, matches, searching: isSearching(search), picked, hood, alpha };
+  const hood = picked === NO_PICK ? null : neighbourhood(cloud, picked, depth, visibility.edge, direction);
+  const alpha = cloudAlpha(cloud, { visibility, hood, matches, edge });
+  return { visibility, matches, searching: isSearching(search), picked, edge, hood, alpha };
 }

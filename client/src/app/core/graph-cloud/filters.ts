@@ -4,7 +4,7 @@
  * ## What it answers
  *
  * - `cloudVisibility(cloud, filter)`: one byte per record and one per edge, 1 shown and 0 hidden, with the shown and total counts. A record
- *   shows when its type is not hidden; an edge shows when its label is not hidden and both its ends show.
+ *   shows when its kind is not hidden and, for an entity, its type is not hidden; a line (an edge or a link) shows when its label is not hidden and both its ends show.
  * - `typeEntries` and `labelEntries`: the menus' entries, each type or label with how many records or edges carry it, most first, then by
  *   name; a name nothing carries any more is left out.
  * - `onlyType(cloud, type, filter)`: the filter with every other type hidden and the labels as they were.
@@ -18,15 +18,22 @@
  * - An empty "only this" menu entry: a type retyped away from by every record is not offered.
  */
 import type { GraphCloud } from './cloud';
+import { RECORD_KINDS, type RecordKind } from '../record-kinds';
 
 /** The names a filter hides. Keyed by name, so it holds across an edit or a reload. */
 export interface CloudFilter {
+  /** Entity types: a fact, a chrono entry or a file is never hidden by a type, whatever type name its answer carries. */
   readonly hiddenTypes: ReadonlySet<string>;
   readonly hiddenLabels: ReadonlySet<string>;
+  /** Kinds of record (bundle-443): a hidden kind hides its records and every line at them. */
+  readonly hiddenKinds: ReadonlySet<RecordKind>;
 }
 
 /** Nothing hidden. */
-export const NO_FILTER: CloudFilter = Object.freeze({ hiddenTypes: new Set<string>(), hiddenLabels: new Set<string>() });
+export const NO_FILTER: CloudFilter = Object.freeze({ hiddenTypes: new Set<string>(), hiddenLabels: new Set<string>(), hiddenKinds: new Set<RecordKind>() });
+
+/** The entity's index in `RECORD_KINDS`: the one kind a type filter applies to. */
+const ENTITY = 0;
 
 /** What a filter shows of one cloud. */
 export interface CloudVisibility {
@@ -60,10 +67,13 @@ export function cloudVisibility(cloud: GraphCloud, filter: CloudFilter): CloudVi
   const n = cloud.ids.length, m = cloud.src.length;
   const typeHidden = hiddenIndexes(cloud.types, filter.hiddenTypes);
   const labelHidden = hiddenIndexes(cloud.labels, filter.hiddenLabels);
+  const kindHidden = hiddenIndexes(RECORD_KINDS, filter.hiddenKinds as ReadonlySet<string>);
+  const kind = cloud.kind;
   const dot = new Uint8Array(n), edge = new Uint8Array(m);
   let shownRecords = 0, shownEdges = 0;
   for (let i = 0; i < n; i++) {
-    if (typeHidden[cloud.type[i]]) continue;
+    const k = kind[i];
+    if (kindHidden[k] || (k === ENTITY && typeHidden[cloud.type[i]])) continue;
     dot[i] = 1;
     shownRecords++;
   }
@@ -84,11 +94,22 @@ function entries(table: readonly string[], counts: Int32Array): MenuEntry[] {
   return out.sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
 
-/** Each type the records carry, with how many carry it. */
+/** Each type the entities carry, with how many carry it; the other kinds' records are not counted, so their empty type is not offered. */
 export function typeEntries(cloud: GraphCloud): MenuEntry[] {
   const counts = new Int32Array(cloud.types.length);
-  for (let i = 0; i < cloud.type.length; i++) counts[cloud.type[i]]++;
+  const kind = cloud.kind;
+  for (let i = 0; i < cloud.type.length; i++) if (kind[i] === ENTITY) counts[cloud.type[i]]++;
   return entries(cloud.types, counts);
+}
+
+/** Each kind of record the cloud holds, in `RECORD_KINDS` order, with how many records it has; a kind with none is left out. */
+export function kindEntries(cloud: GraphCloud): MenuEntry[] {
+  const counts = new Int32Array(RECORD_KINDS.length);
+  const kind = cloud.kind;
+  for (let i = 0; i < kind.length; i++) counts[kind[i]]++;
+  const out: MenuEntry[] = [];
+  for (let k = 0; k < RECORD_KINDS.length; k++) if (counts[k] > 0) out.push({ key: RECORD_KINDS[k], label: RECORD_KINDS[k], count: counts[k] });
+  return out;
 }
 
 /** Each label the edges carry, with how many carry it. */
@@ -98,9 +119,9 @@ export function labelEntries(cloud: GraphCloud): MenuEntry[] {
   return entries(cloud.labels, counts);
 }
 
-/** `filter` with every type of `cloud` but `type` hidden, and its labels as they were. The filter given is not changed. */
+/** `filter` with every type of `cloud` but `type` hidden, and its labels and kinds as they were. The filter given is not changed. */
 export function onlyType(cloud: GraphCloud, type: string, filter: CloudFilter): CloudFilter {
   const hiddenTypes = new Set<string>();
   for (const t of cloud.types) if (t !== type) hiddenTypes.add(t);
-  return { hiddenTypes, hiddenLabels: new Set(filter.hiddenLabels) };
+  return { hiddenTypes, hiddenLabels: new Set(filter.hiddenLabels), hiddenKinds: new Set(filter.hiddenKinds) };
 }

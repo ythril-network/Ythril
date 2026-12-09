@@ -26,6 +26,10 @@ export const OPAQUE_ALPHA = 0.5;
 /** The pick widens each disc by this, and never picks with a radius under the minimum: a small dot stays easy to hit. */
 export const HIT_SLOP_PX = 2;
 export const MIN_HIT_PX = 7;
+/** A line is picked within this many CSS pixels of its segment (bundle-443, slice 8). */
+export const LINE_HIT_PX = 5;
+/** A line drawn under this alpha is passed over by the line pick: the faded rest of the cloud behind a pick is not clicked by mistake. */
+export const LINE_PICK_ALPHA_MIN = 0.03;
 /** The numbers kept per dot: screen x, screen y, depth, drawn radius. */
 export const PROJECTED = 4;
 /** Where each of them sits in a dot's `PROJECTED` numbers, for every reader of `projectDots` (the labels read the screen position and the radius). */
@@ -35,13 +39,17 @@ const HALF = 0.5;
 
 /**
  * Every dot as the renderer draws it in a view `width` by `height` CSS pixels: `PROJECTED` numbers per record (screen x and y from the top left,
- * depth, drawn radius). A record behind the camera has NaN for its screen position.
+ * depth, drawn radius). A record behind the camera has NaN for its screen position and radius 0.
+ *
+ * `out` is the kept buffer (bundle-443, design B-F1): when it holds at least `PROJECTED` numbers per record it is written and answered, so the
+ * frame's projection, the dot pick and the line pick share one buffer and a pointer move allocates nothing; every number of every record is
+ * written, so nothing a previous camera left is read. A buffer too short is left alone and a new one answered.
  */
-export function projectDots(positions: Float32Array, sizes: Float32Array, cam: OrbitCamera, width: number, height: number): Float32Array {
+export function projectDots(positions: Float32Array, sizes: Float32Array, cam: OrbitCamera, width: number, height: number, out?: Float32Array): Float32Array {
   // imported bindings read once, as in `pickAt`: the labels run this over every dot each frame
-  const dim = DIM, ax = X, ay = Y, az = Z, minPoint = MIN_POINT_PX;
+  const dim = DIM, ax = X, ay = Y, az = Z, minPoint = MIN_POINT_PX, per = PROJECTED;
   const n = Math.floor(positions.length / dim);
-  const out = new Float32Array(n * PROJECTED);
+  if (!out || out.length < n * per) out = new Float32Array(n * per);
   const m = viewProjection(cam, width, height);
   const pixelsPerUnit = height / (2 * Math.tan(cam.fov * HALF));
   const near = nearPlane(cam);
@@ -49,9 +57,9 @@ export function projectDots(positions: Float32Array, sizes: Float32Array, cam: O
   for (let i = 0; i < n; i++) {
     const x = positions[i * dim + ax], y = positions[i * dim + ay], z = positions[i * dim + az];
     const w = m3 * x + m7 * y + m11 * z + m15;
-    const o = i * PROJECTED;
+    const o = i * per;
     out[o + DEPTH] = w;
-    if (!(w >= near)) { out[o + SX] = Number.NaN; out[o + SY] = Number.NaN; continue; }
+    if (!(w >= near)) { out[o + SX] = Number.NaN; out[o + SY] = Number.NaN; out[o + RADIUS] = 0; continue; }
     out[o + SX] = ((m0 * x + m4 * y + m8 * z + m12) / w * HALF + HALF) * width;
     out[o + SY] = (HALF - (m1 * x + m5 * y + m9 * z + m13) / w * HALF) * height;
     out[o + RADIUS] = Math.max(minPoint, (sizes[i] * pixelsPerUnit) / w) * HALF;
@@ -93,6 +101,37 @@ export function pickAt(positions: Float32Array, sizes: Float32Array, alpha: Floa
     if (!(distance <= reach * reach)) continue;
     const faded = alpha[i] < opaque;
     if (best < 0 || (bestFaded && !faded) || (faded === bestFaded && distance < bestDistance)) { best = i; bestFaded = faded; bestDistance = distance; }
+  }
+  return best;
+}
+
+/**
+ * The line under the pointer at `x`, `y` (CSS pixels from the top left), or -1: of the lines `src[e]`-`dst[e]` drawn at `edgeAlpha[e]` of at
+ * least {@link LINE_PICK_ALPHA_MIN}, the one whose segment between its two projected ends is nearest the pointer, within {@link LINE_HIT_PX}.
+ * It reads the kept projection (`projectDots`' buffer), never projects, and makes no array, so a hover that tests the lines once per frame costs
+ * one pass over them; a line is passed over before its segment is measured when the pointer is outside the box of its ends widened by the
+ * reach. A line with an end behind the camera (no screen position) is never picked. The caller lets a dot win over a line at the same point.
+ */
+export function pickLine(projected: Float32Array, src: Int32Array, dst: Int32Array, edgeAlpha: Float32Array, x: number, y: number): number {
+  // imported bindings read once per call, as in `pickAt`: this runs over every line, two million at the all=1 maxima
+  const per = PROJECTED, reach = LINE_HIT_PX, floor = LINE_PICK_ALPHA_MIN;
+  const reach2 = reach * reach;
+  const m = Math.min(src.length, dst.length, edgeAlpha.length);
+  let best = -1, bestDistance = Infinity;
+  for (let e = 0; e < m; e++) {
+    if (!(edgeAlpha[e] >= floor)) continue;
+    const a = src[e] * per, b = dst[e] * per;
+    const ax = projected[a], bx = projected[b];
+    // outside the widened box of the ends: not near the segment (a NaN end fails each comparison, so it is passed over too)
+    if (ax < bx ? !(x >= ax - reach && x <= bx + reach) : !(x >= bx - reach && x <= ax + reach)) continue;
+    const ay = projected[a + 1], by = projected[b + 1];
+    if (ay < by ? !(y >= ay - reach && y <= by + reach) : !(y >= by - reach && y <= ay + reach)) continue;
+    const dx = bx - ax, dy = by - ay, length2 = dx * dx + dy * dy;
+    let t = length2 > 0 ? ((x - ax) * dx + (y - ay) * dy) / length2 : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const qx = ax + t * dx - x, qy = ay + t * dy - y;
+    const distance = qx * qx + qy * qy;
+    if (distance <= reach2 && distance < bestDistance) { best = e; bestDistance = distance; }
   }
   return best;
 }
