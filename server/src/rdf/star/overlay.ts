@@ -38,7 +38,7 @@ import { inspect } from 'node:util';
 import { TERM_NONE } from './dictionary.js';
 import type { StarSnapshot, StarView } from './snapshot.js';
 import { OverlayView, type ChangedStatement } from './view.js';
-import { DictionaryTail, NewSubjects } from './view-dictionary.js';
+import { DictionaryTail, NewSubjects, ViewDictionary } from './view-dictionary.js';
 
 import { OVERLAY_MAX_STATEMENTS } from './load-window.js';
 
@@ -68,19 +68,27 @@ export class StarOverlay {
   private last: { writes: number; view: StarView } | null = null;
   private aheadSince: number | null = null;
   private tail: DictionaryTail;
+  /** S13h3: how many of the tail's terms the snapshot carries (a folded snapshot's tail goes on here); the overlay's own start past them. */
+  private readonly tailFrom: number;
   private subjects: NewSubjects;
 
   constructor(readonly base: StarSnapshot) {
     // S13c: a load the writes landed under starts at the counter it read first, and takes the applies it heard from there.
     this.headAt = base.from ?? base.seq ?? -1;
     if (base.seq === null) this.why = 'no-counter';
-    this.tail = new DictionaryTail(base.dictionary);
+    this.tailFrom = base.dictionary instanceof ViewDictionary ? base.dictionary.n : 0;
+    this.tail = this.firstTail();
     this.subjects = new NewSubjects(base.subjectCount);
     for (const event of base.window) this.ingest(event);
   }
 
+  /** S13h3: the tail the snapshot carries (a folded snapshot's), else a new one over its dictionary. */
+  private firstTail(): DictionaryTail {
+    return this.base.dictionary instanceof ViewDictionary ? this.base.dictionary.tail : new DictionaryTail(this.base.dictionary);
+  }
+
   [inspect.custom](): string {
-    return `StarOverlay(${this.base.spaceId} from ${String(this.base.seq)} to ${this.headAt}, ${this.changes.length} changes, ${this.tail.length} terms, `
+    return `StarOverlay(${this.base.spaceId} from ${String(this.base.seq)} to ${this.headAt}, ${this.changes.length} changes, ${this.tail.length - this.tailFrom} terms, `
       + `${this.subjects.length} subjects${this.why === null ? '' : `, closed: ${this.why}`})`;
   }
 
@@ -95,16 +103,20 @@ export class StarOverlay {
    * snapshot's (`limits.ts`), and a fold is admitted with them.
    */
   get bytes(): number {
-    return this.changes.length * OVERLAY_BYTES_PER_CHANGE + this.tail.bytes + this.subjects.length * OVERLAY_BYTES_PER_SUBJECT;
+    return this.changes.length * OVERLAY_BYTES_PER_CHANGE + this.tail.bytesBetween(this.tailFrom, this.tail.length) + this.subjects.length * OVERLAY_BYTES_PER_SUBJECT;
   }
 
   /**
    * S13d: what a fold of the overlay at its head takes (`fold.ts`): the head, the latest change of each statement whose layer it changed,
-   * the tail's terms and the new subjects' terms in number order. Copied now: the overlay goes on taking applies while the fold runs.
+   * the terms the overlay added past the snapshot's, the dictionary at the head (S13h3: the snapshot's base and the tail up to the head,
+   * which the fold carries) and the new subjects' terms in number order. Copied now: the overlay goes on taking applies while the fold runs.
    */
-  foldInput(): { writes: number; changes: ChangedStatement[]; terms: ReturnType<DictionaryTail['termsUpTo']>; subjects: number[] } {
+  foldInput(): { writes: number; changes: ChangedStatement[]; terms: ReturnType<DictionaryTail['termsBetween']>; dictionary: ViewDictionary;
+    subjects: number[]; } {
     const changes = [...latestOf(this.changes, this.changes.length)].filter(c => c.was !== c.now);
-    return { writes: this.headAt, changes, terms: this.tail.termsUpTo(this.tail.length), subjects: this.subjects.termsUpTo(this.subjects.length) };
+    const dictionary = this.tail.at(this.headAt);
+    return { writes: this.headAt, changes, terms: this.tail.termsBetween(this.tailFrom, dictionary.n), dictionary,
+      subjects: this.subjects.termsUpTo(this.subjects.length) };
   }
 
   /** Why the overlay serves nothing, or `null` while it serves. */
@@ -115,8 +127,8 @@ export class StarOverlay {
     this.why ??= why;
     this.changes.length = 0;
     this.last = null;
-    // Replaced, never truncated: a view taken before reads the old ones.
-    this.tail = new DictionaryTail(this.base.dictionary);
+    // Replaced, never truncated: a view taken before reads the old ones (a carried tail is the snapshot's own, kept as it is).
+    this.tail = this.firstTail();
     this.subjects = new NewSubjects(this.base.subjectCount);
   }
 
@@ -155,9 +167,10 @@ export class StarOverlay {
     let a = 0;
     let b = this.changes.length;
     while (a < b) { const m = (a + b) >>> 1; if (this.changes[m]!.writes <= writes) a = m + 1; else b = m; }
-    const terms = this.tail.cut(writes);
-    const view = a === 0 && terms === 0 ? this.base
-      : new OverlayView(this.base, writes, latestOf(this.changes, a), { dictionary: terms === 0 ? this.base.dictionary : this.tail.at(writes), subjects: this.subjects.at(writes) });
+    // S13h3: terms past the snapshot's carried ones are the overlay's own.
+    const own = this.tail.cut(writes) > this.tailFrom;
+    const view = a === 0 && !own ? this.base
+      : new OverlayView(this.base, writes, latestOf(this.changes, a), { dictionary: own ? this.tail.at(writes) : this.base.dictionary, subjects: this.subjects.at(writes) });
     this.last = { writes, view };
     return view;
   }

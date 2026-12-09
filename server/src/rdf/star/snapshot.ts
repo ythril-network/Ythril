@@ -23,7 +23,8 @@
  * - **The literal table** (S4): every numeric and temporal literal of the dictionary by term id, its sort value and datatype, so the evaluator
  *   tests a numeric filter without decoding a term.
  * - **The dictionary** (S4b, `dictionary.ts`): every term of `<space>_rdf_terms` in flat arrays, with each literal's language and datatype,
- *   so a warm query reads nothing from the database. Its bytes are part of the snapshot's.
+ *   so a warm query reads nothing from the database. Its bytes are part of the snapshot's. A folded snapshot (S13h3, `fold.ts`) holds a
+ *   base dictionary and the tail of terms the writes since that base inserted (`view-dictionary.ts`), until a fold compacts the tail.
  * - **Built on first use** (S4): per reader and predicate, the subjects that have it and the single-valued column a leaf hop reads (a
  *   predicate with two objects for some subject has none, and the hop reads the forward list).
  *
@@ -61,7 +62,7 @@ import { readTripleIndexState } from '../triple-index/store.js';
 import type { TermRow } from '../triple-index/terms.js';
 import { Bitmap } from './bitmap.js';
 import { statementLayer, LAYER, type StatementLayer } from './layer.js';
-import { COLUMN_DATATYPES, literalValueOf, type LiteralValue } from './literal-values.js';
+import { COLUMN_DATATYPES, literalValueOf, type LiteralValue, type ColumnLiteral } from './literal-values.js';
 import { DictionaryBuilder, DICTIONARY_BYTES_PER_TERM, type TermDictionary, type TermNames } from './dictionary.js';
 import type { TripleIndexApplied } from '../triple-index/applied.js';
 import { LoadWindow } from './load-window.js';
@@ -259,8 +260,8 @@ export interface StarView {
   rankable(p: number): boolean;
 }
 
-/** A numeric or temporal literal of the dictionary, with its datatype: what a filter over it reads without the dictionary. */
-export type ColumnLiteral = LiteralValue & { datatype: string };
+/** A numeric or temporal literal of the dictionary, with its datatype (spelled in `literal-values.ts`). */
+export type { ColumnLiteral };
 
 /**
  * The numeric and temporal literals of the dictionary by term id, as parallel arrays, with each term id's place in them (S4b: a filter
@@ -372,8 +373,11 @@ export class StarSnapshot implements StarView {
     private readonly f: Layer,
     private readonly counts: { k: number; f: number },
     private readonly literals: LiteralTable,
-    /** The space's term dictionary, in memory: constants, filter terms and names are read from it. */
-    readonly dictionary: TermDictionary,
+    /**
+     * The space's term dictionary, in memory: constants, filter terms and names are read from it. A load's is whole; a fold's (S13h3) may
+     * be a base with the tail it carries.
+     */
+    readonly dictionary: TermDictionary | import('./view-dictionary.js').ViewDictionary,
     /**
      * S13c: the counter the load read before its first page; below {@link StarSnapshot.seq} when writes landed under it, so its rows hold
      * no one state until the overlay laid {@link StarSnapshot.window} over them (no view below `seq` is offered).
@@ -391,6 +395,9 @@ export class StarSnapshot implements StarView {
 
   /** The bytes the snapshot holds, measured over its structures after the load. */
   readonly bytes: number;
+
+  /** S13h3: how many tail terms its dictionary carries past its base (0 for a load and after a compaction). */
+  get tailTerms(): number { return 'tail' in this.dictionary ? this.dictionary.n : 0; }
 
   /** How many subjects have a dense number. */
   get subjectCount(): number { return this.termOfSid.length; }

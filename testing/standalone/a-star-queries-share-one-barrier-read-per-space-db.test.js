@@ -29,6 +29,7 @@
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
+import { elapse, raceDeadline } from '../_shared/sleep.mjs';
 import { openStarSpace, RDFS_LABEL } from './_star-evaluator.mjs';
 import { rdfMeta } from './_sparql-doors.mjs';
 import { followUntilReady, entityDoc } from './_triple-index-read.mjs';
@@ -52,7 +53,8 @@ const tagged = (tag) => [['entities', entityDoc(S, `s13h2-${tag}`, `S13h2 ${tag}
 const byTag = (tag) => `SELECT ?s WHERE { ?s <${sp.iri.textual1}> "${tag}" }`;
 /** The record ids an answer names, sorted. */
 const idsOf = (r) => rowsOf(r).map(([s]) => s.slice(s.lastIndexOf('/') + 1)).sort();
-const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+/** The window a held command stays held while the other queries reach the door: the held command simulates a store that took long. */
+const arrive = () => elapse(ARRIVES_MS, 'simulated latency: a barrier command is held while the other queries reach the door');
 
 describe('queries of one space share their barrier reads', { skip }, () => {
   before(async () => {
@@ -72,7 +74,7 @@ describe('queries of one space share their barrier reads', { skip }, () => {
     const barrier = await holdBarrier(S);
     try {
       const verdicts = Array.from({ length: READERS }, () => indexVerdict(S, rdfMeta(S), Date.now() + 60_000));
-      await pause(ARRIVES_MS);
+      await arrive();
       barrier.release();
       for (const v of await Promise.all(verdicts)) {
         assert.equal(v.read, 'index', `the verdict reads the index: ${JSON.stringify(v)}`);
@@ -88,11 +90,11 @@ describe('queries of one space share their barrier reads', { skip }, () => {
     try {
       // Q1 starts command A, which reads the store and is held: its answer is the store before the next write.
       const first = answered(sp.d, sp.readKey, S, byTag('join-before'));
-      await Promise.race([barrier.reached, pause(30_000).then(() => assert.fail('no barrier command started'))]);
+      await raceDeadline(barrier.reached, 30_000, 'race timeout: the first query starts a barrier command', () => assert.fail('no barrier command started'));
       await landHeld(sp.d, S, tagged('join-after'));
       // Q2 (another caller: the door runs one query per caller) starts after the write answered, while A is still held.
       const second = answered(sp.d, sp.otherKey, S, byTag('join-after'));
-      await pause(ARRIVES_MS);
+      await arrive();
       barrier.release();
       const r = await second;
       assert.ok(answeredByStar(r), `the star path answers the second query at the counter of a command that started after the write: ${r.headers['server-timing']}`);

@@ -35,6 +35,7 @@
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
+import { elapse } from '../_shared/sleep.mjs';
 import { openStarSpace, RDFS_LABEL, bsbmTemplates, bsbmFacts, bsbmDraw, seeded, sameAnswer, unsliced } from './_star-evaluator.mjs';
 import { bendState, holdLease, restore, entityDoc, followUntilReady } from './_triple-index-read.mjs';
 import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, rowsOf, metricsText, sampleOf, pauseFollower, landHeld,
@@ -236,9 +237,9 @@ describe('a star query under steady writes passes the index barrier, and a write
       while (!stop) {
         const started = Date.now();
         try {
-          await landHeld(sp.d, S, tagged(`w${n++}`, 1), async (step) => { if (step === 'after') await new Promise(r => setTimeout(r, PERIOD_MS)); });
+          await landHeld(sp.d, S, tagged(`w${n++}`, 1), async (step) => { if (step === 'after') await elapse(PERIOD_MS, 'simulated latency: the write stays in flight for one period before it is acknowledged'); });
         } catch (e) { failed = e; return; }
-        await new Promise(r => setTimeout(r, Math.max(0, PERIOD_MS - (Date.now() - started))));
+        await elapse(Math.max(0, PERIOD_MS - (Date.now() - started)), 'pacing: the writer keeps to 5 writes a second');
       }
     })();
     let star = 0;
