@@ -31,8 +31,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { balancedFrom } from './_structural-window.mjs';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { scratchRoot } from '../../scripts/_shared/scratch-root.mjs';
 
 import { delegatesCleanly, delegationOf } from './_delegating-routes.mjs';
 
@@ -268,6 +270,37 @@ describe('recall parameters reach the UI', () => {
         `nothing is two-way bound to \`${field}\`, so \`${param}\` is reachable only by hand-writing a request`);
       assert.match(panel, new RegExp(`name="recall${param[0].toUpperCase()}${param.slice(1)}"`),
         `no input is bound for \`${param}\` — the form field exists with nothing to set it`);
+    }
+  });
+});
+
+describe('the pattern that finds a client call of the traverse route', () => {
+  /**
+   * `TRAVERSE_URL_END` is what the case above hands to `git grep -E` over the client's sources, so it is run here by the same engine over
+   * the forms a call spells the route in. A class that misses the backtick passes the deleted call's own URL (a template literal) as if no
+   * client called the route; one that drops the end bound flags `/traversed`.
+   */
+  const SPELLINGS = {
+    'double-quoted.ts': 'const u = "/api/brain/spaces/x/traverse";\n',
+    'single-quoted.ts': "const u = '/api/brain/spaces/x/traverse';\n",
+    'template-literal.ts': 'const u = `/api/brain/spaces/${space}/traverse`;\n',
+    'longer-name.ts': "const u = '/api/brain/spaces/x/traversed';\n",
+  };
+
+  it('matches "/traverse", \'/traverse\' and a template literal ending in /traverse, and rejects /traversed', () => {
+    mkdirSync(scratchRoot(), { recursive: true });
+    const dir = mkdtempSync(join(scratchRoot(), 'traverse-url-'));
+    try {
+      for (const [name, text] of Object.entries(SPELLINGS)) writeFileSync(join(dir, name), text);
+      let found = '';
+      try {
+        found = execFileSync('git', ['grep', '--no-index', '-l', '-E', TRAVERSE_URL_END, '--', '.'], { cwd: dir, encoding: 'utf8' });
+      } catch (e) {
+        if (e.status !== 1) throw e;
+      }
+      assert.deepEqual(found.split('\n').filter(Boolean).sort(), ['double-quoted.ts', 'single-quoted.ts', 'template-literal.ts']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
