@@ -26,6 +26,7 @@ import { KNOWLEDGE_TYPES, RDF_FIXED_LABELS, RESERVED_PREFIXES, iriFragment, iriS
 import { isDeepStrictEqual } from 'node:util';
 import { RDF_RESERVED_PREDICATES, STANDARD_PREFIXES, YTHRIL_NS } from './ythril-vocabulary.js';
 import { CDT_NS, typeSchemaOf, typeSchemasOf } from './literals.js';
+import { propertyHomeOf } from './property-home.js';
 
 /** Thrown when a space has RDF off: nothing of it may be named. `code` is the refusal every RDF door answers with (409). */
 export class RdfNotEnabled extends Error {
@@ -78,6 +79,9 @@ export function resolveTermIri(meta: SpaceMeta, kind: TermKind, type: string | n
     if (type === null) return YTHRIL_NS.concat('Untyped');
     return fixedTermIri(meta, kind, type, def) ?? document;
   }
+  // A property a sub-type inherits has the address of the type that declares it (`propertyHomeOf`): one property, one address along a hierarchy.
+  const home = kind === 'file' || type === null ? type : propertyHomeOf(meta, kind, type, prop);
+  if (home !== type && home !== null) return resolveTermIri(meta, kind, home, prop);
   const own = def?.propertySchemas && Object.hasOwn(def.propertySchemas, prop) ? def.propertySchemas[prop] : undefined;
   if (typeof own?.iri === 'string') return own.iri;
   return [document, iriFragment(prop)].join('#');
@@ -249,7 +253,8 @@ export function prefixesFor(meta: SpaceMeta, namespaces: readonly { prefix: stri
         const propIri = resolveTermIri(meta, kind, type, prop);
         used.push(propIri);
         const hash = propIri.indexOf('#');
-        if (hash > 0) documents.push({ document: propIri.slice(0, hash + 1), kind, type });
+        // The prefix is named for the type whose document it is: a property a sub-type redeclares is a fragment of its ancestor's document.
+        if (hash > 0) documents.push({ document: propIri.slice(0, hash + 1), kind, type: propertyHomeOf(meta, kind, type, prop) });
       }
     }
   }

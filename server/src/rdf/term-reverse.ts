@@ -37,6 +37,7 @@ import {
   agentIri, defaultVocabFor, namesOf, ontologyIri, recordAddressable, recordIri, resolveTermIri, shapeIri, versionIri,
   type RecordKind, type TermKind, type TermOwner,
 } from './term-iri.js';
+import { propertiesHeldBy } from './property-home.js';
 import { RDF_RESERVED_PREDICATES, YTHRIL_NS, YTHRIL_TERMS } from './ythril-vocabulary.js';
 
 /** The base and vocab a side's addresses are written under. */
@@ -137,7 +138,9 @@ function declaredTerms(meta: SpaceMeta): Map<string, TermOwner[]> {
     for (const [type, def] of Object.entries(types)) {
       if (type === '') continue;
       add(resolveTermIri(meta, kind, type), { kind, type });
-      for (const prop of Object.keys(def?.propertySchemas ?? {})) {
+      // The properties the type holds, its own and the ancestors' it inherits: an inherited one is at the ancestor's address (`propertyHomeOf`), so
+      // that address answers the sub-type among its owners, and a record of the sub-type reads it as its own property.
+      for (const prop of propertiesHeldBy(meta, kind, type)) {
         if (prop !== '') add(resolveTermIri(meta, kind, type, prop), { kind, type, prop });
       }
       // A declared inverse name (`owns` read backwards is `ownedBy`) is an edge label a statement may use (pre-ship R5): a statement under it is the
