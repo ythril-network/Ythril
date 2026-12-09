@@ -103,6 +103,17 @@ describe('a SPARQL Update meets a stored edge under every spelling of its relati
     assert.equal(after_?.seq, before_?.seq, 'a no-op wrote the record');
   });
 
+  // L12b: the retyped branch of the entailed-type rule (subject-changes.ts entailedTypeOf). An INSERT of a super-type is a no-op only while the change
+  // set removes no type statement of the record: removing the stored type and stating its super-type in one Update is a retype, which lands.
+  it('L12b: a DELETE of the stored type with an INSERT of its super-type in one Update retypes the record', async () => {
+    await seed();
+    await d.seed(SP, 'entity', [entity('kit', 'Kit', 'cat')]);
+    const kit = `<${at('entity', 'kit')}>`;
+    const retype = await d.sparqlUpdate('rest', key, SP, `DELETE { ${kit} a <${vocab('entity/cat')}> } INSERT { ${kit} a <${vocab('entity/pet')}> } WHERE { ${kit} a <${vocab('entity/cat')}> }`);
+    assert.equal(retype.status, 200, `${retype.status} ${retype.code} ${(retype.text ?? '').slice(0, 300)}`);
+    assert.equal(await typeOf('kit'), 'pet', 'a DELETE of the stored type with an INSERT of its super-type was taken as the no-op of an entailed type: the record is still its old type');
+  });
+
   it('F8: a DELETE of the inverse-name statement, with the relationship stored under both spellings, reaches both stored rows', async () => {
     await seed();
     await d.seed(SP, 'edge', [edgeDoc('k-legacy', 'fluffy', 'mia', 'ownedBy')]);
