@@ -60,6 +60,8 @@ const isLoadAll = (space: string) => (r: HttpRequest<unknown>): boolean => r.url
 const WORDS = {
   'graph.cloud.cut.notice.one': 'Loaded {{shown}} of {{count}} record',
   'graph.cloud.cut.notice.other': 'Loaded {{shown}} of {{count}} records',
+  'graph.edge.link.chrono.entityIds': 'Chrono entry names an entity',
+  'graph.edge.link.file.entityIds': 'File names an entity',
 };
 
 /** The tab mounted, its words set, the cloud read answered with `body`, laid out and drawn once. */
@@ -199,6 +201,26 @@ describe('the kind pills (C-F1, C-F2, C-F8)', () => {
     p.fixture.detectChanges();
     const rows = Array.from(menu.querySelectorAll('label')).map((l) => l.textContent?.replace(/\s+/g, ' ').trim() ?? '');
     expect(rows.slice().sort()).toEqual(['person 1', 'thing 1']);
+  });
+
+  it('the Edge labels menu names a link line by its class word, never by the frozen token, and still hides and shows those lines by the label', async () => {
+    const p = await kindsPage();
+    const menu = Array.from(el(p).querySelectorAll<HTMLElement>('app-view-bar-menu'))
+      .find((m) => m.querySelector('summary')?.textContent?.trim().startsWith('graph.cloud.filter.labels')) as HTMLElement;
+    const details = menu.querySelector('details') as HTMLDetailsElement;
+    details.open = true;
+    details.dispatchEvent(new Event('toggle'));
+    p.fixture.detectChanges();
+    const names = (): string[] => Array.from(menu.querySelectorAll('label')).map((l) => l.querySelector('.vb-name')?.textContent?.trim() ?? '').sort();
+    expect(names()).toEqual(['Chrono entry names an entity', 'File names an entity', 'cites', 'knows']);
+    const tick = (name: string): void => {
+      (Array.from(menu.querySelectorAll('label')).find((l) => l.querySelector('.vb-name')?.textContent?.trim() === name)?.querySelector('input') as HTMLInputElement).click();
+      frame(p);
+    };
+    tick('Chrono entry names an entity');
+    expect(lineAlpha(p).map((a) => a > 0), 'hub-alpha, hub-fact, chrono-hub, file-hub: only the chrono link goes').toEqual([true, true, false, true]);
+    tick('Chrono entry names an entity');
+    expect(lineAlpha(p).every((a) => a > 0), 'ticked again, every line is back').toBe(true);
   });
 });
 
