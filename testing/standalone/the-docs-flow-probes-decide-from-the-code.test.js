@@ -12,7 +12,7 @@
  * - parameters: every key a REST route accepts (the route reader the parity gates use) and every property of an MCP tool's input schema is a word
  *   on a page that names the route or the tool.
  * - response fields: every top-level key of a route's literal success answer is on a page that names the route.
- * - user guide: every parameter both doors take and the client sends is named, as a word or in words, on the user-guide page of its surface.
+ * - user guide: every parameter both doors take and the client sends is named, as a word or in words, in the user-guide section that documents its capability.
  * - pages and nav: every docs page is linked from its guide's index (or from the README or another page), every index link has a file, and every
  *   route and tool the changelog adds is documented.
  *
