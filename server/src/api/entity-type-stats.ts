@@ -4,20 +4,20 @@
  *
  * Its own file, mounted from `api/spaces.ts` by one line, for the reason `spaces-reembed.ts` is: that file is held at its size.
  *
- * A knowledge read (its `ROUTE_RIGHTS` row): the body names records by id and name. A personal view is answered per member. A HEAD is
- * answered after the guard and the checks that decide its status, and builds no answer it would never send.
+ * A knowledge read (its `ROUTE_RIGHTS` row): the body names records by id and name. The caller's rights go to the answer, which decides per
+ * member whether the schema may be told (a door cannot forget that guard). A personal view is answered per member. A HEAD is answered after
+ * the guard and the checks that decide its status, and builds no answer it would never send.
  */
 import type { Router } from 'express';
 import { z } from 'zod';
 import { globalRateLimit } from '../rate-limit/middleware.js';
 import { requireSpaceAuthScoped } from '../auth/middleware.js';
-import { mayReadArea } from '../auth/reachable-spaces.js';
 import type { TokenRights } from '../config/rights-shape.js';
 import { readSpacesOfRequest } from '../spaces/read-scope.js';
 import { entityTypeStatsAnswer, typeStatsRefusal, TYPE_NAME_MAX } from '../spaces/entity-type-stats.js';
 import { refusalOfParse } from '../util/log.js';
 import { answeredUnknownSpace } from './write-target-answer.js';
-import { sendCaughtFailure } from './send-failure.js';
+import { sendCaughtFailure, sendRetryAfter } from './send-failure.js';
 
 /** The path's type: the stored type name, exactly; as long as the tool's `type` may be. Exported so the door-bounds gate reads it. */
 export const TypeStatsParams = z.object({ type: z.string().min(1).max(TYPE_NAME_MAX) });
@@ -33,12 +33,10 @@ export function registerEntityTypeStatsRoute(spacesRouter: Router): void {
     if (req.method === 'HEAD') { res.type('json').end(); return; }
     const rights = (req.authToken as { rights?: TokenRights } | undefined)?.rights;
     try {
-      res.json(await entityTypeStatsAnswer(spaceId, readSpacesOfRequest(req, spaceId), parsed.data.type, {
-        schemaReadable: mid => mayReadArea(rights, mid, 'schema'),
-      }));
+      res.json(await entityTypeStatsAnswer(spaceId, readSpacesOfRequest(req, spaceId), parsed.data.type, rights));
     } catch (err) {
       const busy = typeStatsRefusal(err);
-      if (busy) { res.status(busy.status).json(busy.body); return; }
+      if (busy) { sendRetryAfter(res, busy.retryAfterSeconds); res.status(busy.status).json(busy.body); return; }
       sendCaughtFailure(res, `GET /api/spaces/${spaceId}/entity-types/:type/stats`, err);
     }
   });

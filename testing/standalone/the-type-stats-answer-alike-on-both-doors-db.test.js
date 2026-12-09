@@ -14,6 +14,13 @@
  *  6. **`type` is bounded:** 200 characters are answered, 201 are refused on both doors.
  *  7. **A peer-bound token** is refused on both doors (`403 peer_door`), whatever its matrix reads: it is a sync credential.
  *  8. **One audit operation:** the route and the tool both log `brain.entity_type_stats`, a read.
+ *  9. **The schema is read only by a caller who may read it.** A token holding knowledge read and no schema read is told no declared key
+ *     nobody fills and no `declared` flag, on both doors; a token that reads the schema, and an administrator, are.
+ * 10. **A held answer is not a stale one.** After an entity write the next read counts it; after a schema edit (which writes no entity)
+ *     the next read lists the new declared keys.
+ * 11. **A busy answer is the same on both doors:** the route answers `503 type_stats_busy` with `Retry-After`, the tool the same body.
+ * 12. **The description states the bounds the code holds:** the tool's text names the scan cap and the field cap by their values and
+ *     says no end is partial.
  *
  * ## How it is driven
  *
@@ -67,6 +74,10 @@ describe('the type statistics answer alike on both doors (Q-1050, Q-1051)', { sk
     ids[A].push(await seed(A, 'gizmo-a3', TYPE, { size: 'L' }));
     ids[B].push(await seed(B, 'gizmo-b1', TYPE, { colour: 'green' }));
     await seed(A, 'head-gizmo', HEAD_TYPE, { colour: 'grey' });
+    // The schema after the records, so no seed is refused by it: `serial` is declared and nobody fills it.
+    const declared = await d.rest(admin.key, 'PUT', `/api/spaces/${A}/meta/typeSchemas/entity/${TYPE}`,
+      { propertySchemas: { colour: { type: 'string' }, size: { type: 'string' }, serial: { type: 'string' } } });
+    assert.equal(declared.status, 200, `declaring ${TYPE}'s schema: ${fmt(declared)}`);
     // Saves a millisecond apart can share a timestamp, and a tie goes to the lower id: the dates are set a day apart, before any read.
     for (const space of [A, B]) {
       for (const [i, id] of ids[space].entries()) {
@@ -89,7 +100,7 @@ describe('the type statistics answer alike on both doors (Q-1050, Q-1051)', { sk
     assert.equal(m?.spaceId, A, `members: ${JSON.stringify(first.body.members)}`);
     assert.equal(m.count, 3, `three ${TYPE} records were saved in ${A}: ${JSON.stringify(m)}`);
     assert.equal(m.lastChanged?.id, ids[A][2], 'the last saved record is the last changed');
-    assert.deepEqual(Object.fromEntries(m.fields.map(f => [f.name, f.filled])), { colour: 2, size: 1 }, `fields: ${JSON.stringify(m.fields)}`);
+    assert.deepEqual(Object.fromEntries(m.fields.map(f => [f.name, f.filled])), { colour: 2, size: 1, serial: 0 }, `fields: ${JSON.stringify(m.fields)}`);
     assert.deepEqual(tool.structured, first.body, 'MCP entity_type_stats answers another body than the REST route');
     assert.deepEqual(mcpJson(tool), tool.structured, 'the text half of the MCP answer differs from its structured half');
   });
@@ -192,5 +203,91 @@ describe('the type statistics answer alike on both doors (Q-1050, Q-1051)', { sk
     assert.equal(mcpLong.isError, true, `MCP, 201 characters: ${fmt(mcpLong)}`);
     assert.match(mcpLong.text, /type/, `the MCP refusal does not name the type argument: ${fmt(mcpLong)}`);
     assert.doesNotMatch(mcpLong.text, /Unknown tool/, `the tool does not exist: ${fmt(mcpLong)}`);
+  });
+
+  it('a caller without schema read is told no declared key nobody fills and no declared flag, on both doors; one who reads the schema is', async () => {
+    const schemaReader = await d.mint('tsd-schema-reader', { [A]: d.row({ knowledge: 'read', schema: 'read' }) });
+    const fieldsOf = (a) => (a.body?.members ?? a.structured?.members)?.[0]?.fields ?? [];
+    // The administrator first, so a held answer exists when the others ask.
+    const adminFields = fieldsOf(await rest(admin.key, A));
+    assert.deepEqual(adminFields.map(f => [f.name, f.declared, f.filled]), [['colour', true, 2], ['size', true, 1], ['serial', true, 0]],
+      `an administrator reads the schema: ${JSON.stringify(adminFields)}`);
+    for (const [door, ask] of [['REST', (k) => rest(k, A)], ['MCP', (k) => mcp(k, A)]]) {
+      const blind = fieldsOf(await ask(reader.key));
+      assert.deepEqual(blind.map(f => f.name), ['colour', 'size'], `${door}: a declared key nobody fills reached a caller without schema read: ${JSON.stringify(blind)}`);
+      assert.ok(blind.every(f => !('declared' in f)), `${door}: the declared flag reached a caller without schema read: ${JSON.stringify(blind)}`);
+      const seen = fieldsOf(await ask(schemaReader.key));
+      assert.deepEqual(seen.map(f => [f.name, f.declared]), [['colour', true], ['size', true], ['serial', true]], `${door}: a caller with schema read: ${JSON.stringify(seen)}`);
+    }
+  });
+
+  it('a held answer is not a stale one: an entity write is counted by the next read, and a schema edit lists the new declared key', async () => {
+    const type = 'CacheGizmo';
+    const members = (a) => (a.body ?? a.structured)?.members?.[0];
+    await seed(A, 'cache-1', type, { colour: 'red' });
+    const first = members(await rest(admin.key, A, type));
+    assert.equal(first?.count, 1, `first read: ${JSON.stringify(first)}`);
+    assert.equal((await rest(admin.key, A, type)).body.members[0].count, 1, 'the control: a read with nothing written is the same answer');
+
+    await seed(A, 'cache-2', type, { colour: 'blue', size: 'L' });
+    for (const [door, ask] of [['REST', (k) => rest(k, A, type)], ['MCP', (k) => mcp(k, A, type)]]) {
+      const after = members(await ask(admin.key));
+      assert.equal(after?.count, 2, `${door}: a read after a write answered the held count: ${JSON.stringify(after)}`);
+      assert.deepEqual(Object.fromEntries(after.fields.map(f => [f.name, f.filled])), { colour: 2, size: 1 }, `${door}: fields after the write: ${JSON.stringify(after.fields)}`);
+    }
+
+    const edit = await d.rest(admin.key, 'PUT', `/api/spaces/${A}/meta/typeSchemas/entity/${type}`, { propertySchemas: { fresh: { type: 'string' }, colour: { type: 'string' } } });
+    assert.equal(edit.status, 200, `the schema edit: ${fmt(edit)}`);
+    for (const [door, ask] of [['REST', (k) => rest(k, A, type)], ['MCP', (k) => mcp(k, A, type)]]) {
+      const edited = members(await ask(admin.key));
+      assert.deepEqual(edited.fields.map(f => [f.name, f.declared, f.filled]), [['fresh', true, 0], ['colour', true, 2], ['size', false, 1]],
+        `${door}: a schema edit wrote no entity, and the held answer lacks its new declared key: ${JSON.stringify(edited.fields)}`);
+    }
+    const blind = members(await rest(reader.key, A, type));
+    assert.deepEqual(blind.fields.map(f => f.name), ['colour', 'size'], `a caller without schema read got the declared key the edit added: ${JSON.stringify(blind.fields)}`);
+  });
+
+  it('a count the store stops is the same 503 type_stats_busy on both doors, the route with Retry-After', async () => {
+    const req = createRequire(new URL('../../server/dist/app.js', import.meta.url));
+    const { Collection } = req('mongodb');
+    const { typeStatsRefusal, TypeStatsBusy } = await import('../../server/dist/spaces/entity-type-stats.js');
+    const type = 'BusyGizmo';
+    const original = Collection.prototype.countDocuments;
+    Collection.prototype.countDocuments = function stopped(filter, ...rest_) {
+      if (this.collectionName === `${A}_entities` && filter?.type === type) {
+        return Promise.reject(Object.assign(new Error('operation exceeded time limit'), { code: 50 }));
+      }
+      return original.call(this, filter, ...rest_);
+    };
+    let viaRest, viaMcp;
+    try {
+      viaRest = await rest(admin.key, A, type);
+      viaMcp = await mcp(admin.key, A, type);
+    } finally {
+      Collection.prototype.countDocuments = original;
+    }
+    const wait = typeStatsRefusal(new TypeStatsBusy()).retryAfterSeconds;
+    assert.equal(viaRest.status, 503, `REST: ${fmt(viaRest)}`);
+    assert.deepEqual(viaRest.body?.code, 'type_stats_busy');
+    assert.equal(viaRest.body?.retryable, true);
+    assert.equal(viaRest.retryAfter, String(wait), `REST sent no Retry-After for a retryable 503: ${viaRest.retryAfter}`);
+    assert.equal(viaMcp.isError, true, `MCP: ${fmt(viaMcp)}`);
+    assert.match(viaMcp.text, /type_stats_busy/, `MCP text: ${fmt(viaMcp)}`);
+    assert.deepEqual(viaMcp.structured, viaRest.body, 'the two doors refuse a stopped count in two bodies');
+    assert.doesNotMatch(`${viaRest.text} ${viaMcp.text}`, /exceeded time limit/i, 'the store\'s text reached a caller');
+    // Nothing is held of a failure: the next read is the answer.
+    assert.equal((await rest(admin.key, A, type)).status, 200, 'the busy answer was held');
+  });
+
+  it('the tool text states the bounds by the values the code holds, and names no partial end', async () => {
+    const { FIELD_CAP } = await import('../../server/dist/spaces/entity-type-stats.js');
+    const { ER_ENTITY_SCAN_LIMIT } = await import('../../server/dist/brain/er-model.js');
+    const listed = await d.rpc(admin.key, 'tools/list');
+    const tool = listed.result?.result?.tools?.find(t => t.name === 'entity_type_stats');
+    assert.ok(tool, `tools/list does not carry entity_type_stats: ${listed.status}`);
+    const spaced = String(ER_ENTITY_SCAN_LIMIT).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+    assert.ok(tool.description.includes(`up to ${spaced} entities`), `the description does not state the scan cap ${spaced}: ${tool.description}`);
+    assert.ok(tool.description.includes(`at most ${FIELD_CAP}`), `the description does not state the field cap ${FIELD_CAP}`);
+    assert.doesNotMatch(tool.description, /partial/, 'the description names a partial end, which no end can be');
   });
 });
