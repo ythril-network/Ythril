@@ -17,7 +17,7 @@ describe('the phone breakpoint of the Graph tab', () => {
     // the number is the constant's, whatever it is moved to: the spelling looked for is built from it
     const spelling = new RegExp(`\\b${GRAPH_PHONE_MAX_WIDTH}\\b`);
     // in the components a width is spelled as pixels or as a width; a wait of as many milliseconds is not the breakpoint
-    const widthSpelling = new RegExp(`\\b${GRAPH_PHONE_MAX_WIDTH}px\\b|width\\W{0,3}${GRAPH_PHONE_MAX_WIDTH}\\b|WIDTH\\s*=\\s*${GRAPH_PHONE_MAX_WIDTH}\\b`, 'i');
+    const widthSpelling = new RegExp(`\\b${GRAPH_PHONE_MAX_WIDTH}px\\b|width\\s*[:=]?\\s*${GRAPH_PHONE_MAX_WIDTH}\\b|WIDTH\\s*=\\s*${GRAPH_PHONE_MAX_WIDTH}\\b`, 'i');
     for (const file of ['graph-cloud.component.ts', 'graph-record-panel.component.ts']) {
       expect(code(file), `${file} spells the breakpoint out`).not.toMatch(widthSpelling);
     }

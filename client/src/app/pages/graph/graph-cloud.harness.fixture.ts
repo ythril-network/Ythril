@@ -22,7 +22,6 @@ import { RecordingLayoutStore } from '../../core/graph-cloud/recording-layout-st
 import { GRAPH_CLOUD_LAYOUT_RUNNER, GRAPH_CLOUD_LAYOUT_STORE, GraphCloudLayouts } from '../../core/graph-cloud-layouts.service';
 import { GraphCloudComponent } from './graph-cloud.component';
 
-
 /** The refusals and faults the cloud read can answer with, and the keys pressed to move the camera away from its first fit. */
 export const NOT_FOUND = 404, SERVER_FAULT = 500, KEY_TURNS = 5;
 export const HOSTILE = '<img src=x onerror=window.__hostile=1>';
