@@ -104,6 +104,26 @@ describe('readStored and openStoredRead beside the bytes', () => {
     });
   }
 
+  for (const [label, arrange] of [
+    ['an instance with no secret', () => withSecret({})],
+    ['a different key', () => withSecret(keyEnv())],
+  ]) {
+    it(`a file refused for ${label} and removed at once raises nothing later: no read stream exists until the key check has passed`, async () => {
+      const { abs } = await encryptedFile(`late-${label.replace(/\W+/g, '-')}.bin`, 100);
+      arrange();
+      const late = [];
+      const onUncaught = (e) => late.push(e);
+      process.on('uncaughtException', onUncaught);
+      try {
+        await assert.rejects(stored.openStoredRead(abs), (e) => e instanceof stored.StoredFileUnreadable);
+        fs.rmSync(abs, { force: true });
+        // A stream made before the refusal opens its descriptor on a later tick; the open of a removed file then fails with nobody listening.
+        for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 20));
+      } finally { process.off('uncaughtException', onUncaught); }
+      assert.deepEqual(late.map((e) => e?.message), [], 'a refused open left a read stream behind: its late open error reached the process');
+    });
+  }
+
   it('the two refusals carry the same code for the same cause, so a caller may branch on it from either', async () => {
     const { abs } = await encryptedFile('code.bin', 100);
     withSecret({});

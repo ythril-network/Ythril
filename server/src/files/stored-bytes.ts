@@ -787,11 +787,13 @@ export async function readStored(abs: string): Promise<Buffer<ArrayBuffer>> {
 /** A plaintext stream of a stored file, whatever its size. Errors with {@link StoredFileUnreadable}. */
 export async function openStoredRead(abs: string): Promise<Readable> {
   const { head, size } = await peek(abs);
-  const raw = fs.createReadStream(abs);
-  if (!isChunkedEnvelope(head, size)) return raw;
+  if (!isChunkedEnvelope(head, size)) return fs.createReadStream(abs);
   // A missing or foreign key refuses HERE, before the caller commits to a response; see `checkChunkedKey`.
-  try { checkChunkedKey(head, activeSecret()); } catch (err) { raw.destroy(); throw unreadable(abs, err); }
+  // No stream exists yet: one destroyed before its open still opens, and an open that fails (the file removed since) with no
+  // error listener is an uncaught exception.
+  try { checkChunkedKey(head, activeSecret()); } catch (err) { throw unreadable(abs, err); }
   const dec = createChunkedDecryptor(activeSecret());
+  const raw = fs.createReadStream(abs);
   const out = new Transform({ transform(c, _e, done) { done(null, c); } });
   raw.on('error', err => out.destroy(err));
   dec.on('error', err => out.destroy(unreadable(abs, err) as Error));
