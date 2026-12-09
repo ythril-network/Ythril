@@ -54,7 +54,8 @@ const REBUILD_WAIT_MS = 5_000;
 /**
  * The most a shutdown waits for the background work still running (`util/background-work.ts`): an audit row, a snapshot, a sweep is a write
  * or a few, far under it. Cut down to what the drain's budget has left, never added to it. A job cut by the close is resumed from disk or redone
- * after the next start, except the kinds of `NOT_RESUMED_KINDS` (an ingest run lives in memory only), which the warning names.
+ * after the next start, except the kinds of `NOT_RESUMED_KINDS` (their work lives in memory only: an ingest run, an audit row, a webhook event, a
+ * member notice, a network note), which the warning names.
  */
 const BACKGROUND_WAIT_MS = 3_000;
 
@@ -224,12 +225,16 @@ export async function runShutdown(opts: ShutdownOptions): Promise<void> {
   // The work the server started and did not wait for (an audit row, a snapshot, a sweep), bounded: none of it writes into a closed store
   // unless it outlived the bound, and that one is named. What a request started while the HTTP drain ran is in it too.
   // Bounded by what is left of the drain's budget (ready grace + drain is sized to the orchestrator's stop grace), never more than BACKGROUND_WAIT_MS:
-  // after a slow HTTP drain there is little or nothing left, and `flushConfig` and `closeMongo` below must still run before the kill.
+  // after a slow HTTP drain there is little or nothing left. That keeps THIS wait inside the budget and no more: the waits around it are not cut to
+  // it (the triple index rebuild wait above, up to REBUILD_WAIT_MS, whose time this wait only finds spent; the final flush of the webhook queue, up to
+  // DRAIN_MS; the stop of the inference process, up to 2 s), so `flushConfig` and `closeMongo` below are inside the orchestrator's stop grace only
+  // when those ended early.
   const backgroundMs = Math.min(BACKGROUND_WAIT_MS, Math.max(0, DRAIN_MS - (Date.now() - settleStarted)));
   const background = await backgroundSettledWithin({}, backgroundMs);
   if (!background.finished) {
-    const lost = [...new Set(background.pending.filter(j => NOT_RESUMED_KINDS.includes(j.kind)).map(j => j.kind))];
-    const rest = background.pending.length > background.pending.filter(j => NOT_RESUMED_KINDS.includes(j.kind)).length;
+    const notResumed = background.pending.filter(j => NOT_RESUMED_KINDS.includes(j.kind));
+    const lost = [...new Set(notResumed.map(j => j.kind))];
+    const rest = background.pending.length > notResumed.length;
     log.warn(`Shutdown: ${background.pending.length} background job(s) still running after ${backgroundMs}ms: ${describeBackgroundJobs(background.pending)}`
       + ' — ended by the database closing; '
       + (lost.length === 0 ? 'each is resumed or redone after the next start'
