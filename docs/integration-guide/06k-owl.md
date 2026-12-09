@@ -69,6 +69,6 @@ id), and the traversal answers from every entity: both ways two hops, and one ho
 its inverse names included. Its exit code says the outcome: `0` equal; `1` the round trip differs, each difference printed; `2` the
 command line is wrong, its usage printed; `3` the run could not finish (a refusal, a timeout, a source with no record, a target
 that is not empty), why printed. It reads the token from a file, sends it only to an `https` or loopback address, follows no
-redirect, bounds every request, the wait for the import and the traversal comparison (`--timeout-ms`, default two minutes, each once),
+redirect, bounds every request, the wait for the import and the traversal comparison (`--timeout-ms`, default two minutes, for each of the two, so a run can take up to twice that, plus the request still in flight when the second bound ends),
 and prints no token. A traversal walk covers at most the first 200 entities by name and 50 labels, and a space with more says so in a note;
 a read of a collection that ends short of its total ends the run with `3`.

@@ -20,6 +20,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { read, Q, N, I, LIT, LIST, ex } from './_schema-from-rdf-doors.mjs';
 
 const owlModule = await import('../../server/dist/rdf/schema-from-rdf-owl.js').catch(() => ({}));
@@ -74,6 +75,16 @@ describe('owl:AllDisjointClasses reads as pairwise disjointWith', () => {
       assert.equal(answer.counts.outside, 0, 'a statement of the node was left outside');
     });
   }
+
+  // V8: the class first in code-point order holds one claim per other member, and a type relation lists at most TYPE_RELATION_TARGETS_MAX types, so
+  // a node's cap is one more than that limit: a larger cap reads a node whose claims the schema then refuses; a smaller one names a node it could hold.
+  it('the members cap is one more than the targets a type relation lists', async () => {
+    const { members } = caps();
+    const text = await readFile(new URL('../../schema/src/space-meta.ts', import.meta.url), 'utf8');
+    const limit = Number(/export const TYPE_RELATION_TARGETS_MAX = (\d+);/.exec(text)?.[1]);
+    assert.ok(Number.isInteger(limit), 'TYPE_RELATION_TARGETS_MAX is not a literal in schema/src/space-meta.ts');
+    assert.equal(members, limit + 1);
+  });
 
   it('members per node: a node at the cap is read (when its pairs fit), one past it is named too-large', () => {
     const { members, pairs } = caps();

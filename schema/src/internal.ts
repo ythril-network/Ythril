@@ -24,7 +24,7 @@ export {
 } from './rdf-switch-warning.js';
 export {
   labelReadings, typeDeclarationIssues, labelDeclarationIssues, declarationPlace, storedSideOfInversePair, byCodePoint, endTypesAsDeclared, declaredLabelOf,
-  type LabelReadings, type LabelReading, type LabelDeclarationIssue, type LabelDeclarationReason, type InverseSide, type EdgeEndTypes,
+  type LabelReadings, type LabelReading, type LabelDeclarationIssue, type LabelDeclarationReason, type InverseSide,
 } from './schema-closure.js';
 export {
   typeRelationIssues, typeClosure, relationPlace, withoutContradictoryRelations, RELATION_KINDS, effectiveTypeSchemas, inheritedFromOf, alsoPatternsOf,

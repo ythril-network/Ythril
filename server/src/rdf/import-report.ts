@@ -17,6 +17,7 @@
  *   {@link STATEMENTS_PER_REASON_MAX} statements; every reason is counted (`reasonCount`, `reasonsByCode`), and a refusing reason past the cap
  *   still refuses.
  */
+import { peerText } from '../util/log.js';
 import type { RdfFormat } from './serialize.js';
 import type { ImportMode } from './import-reasons.js';
 import type { Quad, Term } from './literals.js';
@@ -209,7 +210,7 @@ export class ReportBuilder {
     this.add({
       code: r.code, outcome: r.outcome, message: r.message, statementCount: r.quads.length,
       statements: r.quads.slice(0, STATEMENTS_PER_REASON_MAX).map(statementOf),
-      ...(r.records ? { records: r.records.slice(0, STATEMENTS_PER_REASON_MAX) } : {}),
+      ...(r.records ? { records: r.records.slice(0, STATEMENTS_PER_REASON_MAX).map(id => peerText(id)) } : {}),
     });
   }
   /**

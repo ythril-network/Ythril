@@ -55,8 +55,8 @@ import type { RdfMember } from './rdf-members.js';
 
 /**
  * The most patterns one pattern is rewritten into in one member: for `?x a C` the types it matches (C, its sub-types and equivalents), for an
- * edge label its spellings, for an unbound predicate the pattern itself and its ends swapped. Past it the query is refused too-large (A23): bind
- * the pattern to a narrower type.
+ * edge label its spellings, for an unbound predicate the pattern itself and the turned read of its spelled labels. Past it the query is refused
+ * too-large (A23): bind the pattern to a narrower type.
  */
 export const ENTAILED_PATTERNS_MAX = 64;
 
@@ -129,7 +129,7 @@ function readingOf(meta: SpaceMeta): MemberReading {
 /** One pattern a pattern is rewritten into in one member; `raw`: a statement it reads that entails nothing is answered as it is (the asked pattern itself). */
 interface Sub { readonly pattern: BoundPattern; readonly raw: boolean }
 /** How one pattern is read in one member: its rewritten patterns, whether any answer is entailed, and whether they are read in one batch call. */
-interface Plan { readonly member: RdfMember; readonly reading: MemberReading; readonly graph: N3.NamedNode; readonly subs: Sub[]; readonly entails: boolean; readonly batched: boolean }
+interface Plan { readonly member: RdfMember; readonly reading: MemberReading; readonly subs: Sub[]; readonly entails: boolean; readonly batched: boolean }
 
 const slotKey = (t: PatternSlot): string => (!isBound(t) ? '?' : t.termType === ANY_LABEL ? JSON.stringify([ANY_LABEL, (t.of ?? []).map(a => a.value)]) : termKeyOf(t));
 const named = (t: PatternSlot): t is PatternTerm => isBound(t) && t.termType === 'NamedNode';
@@ -235,8 +235,8 @@ function planOf(member: RdfMember, graph: N3.NamedNode, s: PatternSlot, p: Patte
   const subs = new SubPatterns(graph);
   subs.add(s, p, o, true);
   const { entails, batched } = !isBound(p) ? unboundPredicate(reading, subs, s, o) : named(p) ? boundPredicate(reading, subs, p, s, o) : NOTHING;
-  if (subs.size > ENTAILED_PATTERNS_MAX) throw tooManyPatterns(batched && named(o) ? `the type ${peerText(o.value)}` : 'its label');
-  return { member, reading, graph, subs: subs.all(), entails, batched };
+  if (subs.size > ENTAILED_PATTERNS_MAX) throw tooManyPatterns(batched && named(o) ? `the type ${peerText(o.value)}` : named(p) ? `the predicate ${peerText(p.value)}` : 'the pattern');
+  return { member, reading, subs: subs.all(), entails, batched };
 }
 
 /**

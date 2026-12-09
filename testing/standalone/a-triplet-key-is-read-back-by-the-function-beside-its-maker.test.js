@@ -11,7 +11,7 @@
  *
  * ## Seen red
  *
- * Expected before the fix: `server/dist/rdf/quads-to-ops.js does not export statementOfTripletKey`.
+ * Expected before the fix: `server/dist/rdf/triplet-keys.js does not export statementOfTripletKey`.
  *
  * Run: npm run build:server, then
  *      node --test testing/standalone/a-triplet-key-is-read-back-by-the-function-beside-its-maker.test.js

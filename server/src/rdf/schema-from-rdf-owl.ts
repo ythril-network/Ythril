@@ -31,8 +31,12 @@ import {
 } from './schema-from-rdf-drafts.js';
 import { TYPE_RELATION_TERMS } from './schema-owl-shacl.js';
 
-/** The most classes one `owl:AllDisjointClasses` node is read with: a node of more is named `too-large`, never read in part (Q-776, A8). */
-export const ALL_DISJOINT_MEMBERS_MAX = 100;
+/**
+ * The most classes one `owl:AllDisjointClasses` node is read with: a node of more is named `too-large`, never read in part (Q-776, A8). It is one
+ * more than the targets a type relation lists (`TYPE_RELATION_TARGETS_MAX`, 32: a pin holds the two together), since the class first in code-point
+ * order holds every other member as a `disjointWith` target, and a node past that would build a type the schema refuses.
+ */
+export const ALL_DISJOINT_MEMBERS_MAX = 33;
 /** The most pairwise claims the `owl:AllDisjointClasses` nodes of one file make together: a node past it is named `too-large` (Q-776, A8). */
 export const ALL_DISJOINT_PAIRS_MAX = 5_000;
 
@@ -225,7 +229,7 @@ export function settleInversePairs(ctx: ReadContext): void {
   const decided = new Set<TypeDraft>();
   for (const pair of inversePairsOf(ctx)) {
     if (decided.has(pair.a) || decided.has(pair.b)) continue;
-    const stored = storedSideOf(ctx, pair);
+    const stored = settleStoredSide(ctx, pair);
     if (stored === undefined) continue;
     decided.add(pair.a);
     decided.add(pair.b);
@@ -255,9 +259,10 @@ function inversePairsOf(ctx: ReadContext): InversePair[] {
 /**
  * Which of the pair is the stored label: the space's stored declaration, else a name already stored as a label (it cannot become an inverse
  * name, Q-765), else the file's statement and the labels with data. `undefined` when the data would decide and none was probed (`too-large`):
- * the pair's statements are then named and each property stays a label of its own.
+ * the pair's statements are then named and each property stays a label of its own. It settles, so it has two effects beside its answer: it names
+ * the pair's statements `too-large` in that case, and it adds both labels to `probeLabels` when the data decides.
  */
-function storedSideOf(ctx: ReadContext, { a, b, stmts }: InversePair): TypeDraft | undefined {
+function settleStoredSide(ctx: ReadContext, { a, b, stmts }: InversePair): TypeDraft | undefined {
   const storedInverse = (x: TypeDraft, y: TypeDraft): boolean => {
     const def = Object.hasOwn(ctx.storedEdges, x.name!) ? ctx.storedEdges[x.name!] : undefined;
     return typeof def === 'object' && def !== null && (def as { inverseOf?: unknown }).inverseOf === y.name;
