@@ -27,7 +27,7 @@ import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness
 import { tempInstanceDir } from './_vote-round-instance.mjs';
 import { bootSchemaInstance } from './_schema-doors.mjs';
 import { P1 } from './_vote-round-sites.mjs';
-import { waitFor, waitForValue } from '../_shared/wait-for.mjs';
+import { backgroundSettled } from '../_shared/background-settled.mjs';
 
 const dir = tempInstanceDir('ythril-owed-round-run-');
 const skip = await mongoSkipReason();
@@ -108,22 +108,34 @@ describe('a passed round\'s run is owed until it is started', { skip }, () => {
     assert.equal(governance.concludeRoundIfReady(net(), stored), true, 'precondition: the round passes');
     return stored;
   }
-  /** Wait until the wrapped start has been called `n` times and the start it made has settled. */
-  async function attempts(n, roundId) {
-    await waitFor(() => calls >= n, 5_000, 20, () => `the start was called ${calls} times, not ${n}`);
-    await waitFor(() => governance.roundConvertStartOf(roundId) === undefined, 5_000, 20, () => `the start of ${roundId} has not settled`);
+  /** Until the work started in `space` (a round's run start, the run, a restart) has ended: what it left is read after, once. */
+  const settledIn = (space, what) => backgroundSettled({ space }, { what });
+  /** The start the round made in `space` has ended, and the wrapped start was called `n` times by then. */
+  async function attempts(n, space, roundId) {
+    await settledIn(space, `the start of ${roundId}`);
+    assert.ok(calls >= n, `the start was called ${calls} times, not ${n}, once the round's work settled`);
+    assert.equal(governance.roundConvertStartOf(roundId), undefined, `the start of ${roundId} is still in flight once the round's work settled`);
   }
-  /** Until the round is marked done here or `what` times out. */
-  const settled = (roundId, what) => waitFor(() => heldRound(roundId)?.appliedHere === true, 5_000, 20, () => `${what}: the round is not marked done`);
+  /** The work started in `space` has ended and the round is marked done here. */
+  async function settled(space, roundId, what) {
+    await settledIn(space, what);
+    assert.equal(heldRound(roundId)?.appliedHere, true, `${what}: the round is not marked done once its work settled`);
+  }
+  /** The run document of `space`, which the settled work must have written. */
+  async function runOf(space, what) {
+    const doc = await runDoc(space);
+    assert.ok(doc, `${what}: no run document once the work settled`);
+    return doc;
+  }
 
   it('a crash before the run document: the next boot resume starts the run, once', async () => {
     script = ['throw-before'];
     const round = passRound('crash-before');
-    await attempts(1, round.roundId);
+    await attempts(1, 'crash-before', round.roundId);
     assert.equal(await runDoc('crash-before'), null, 'precondition: the injected crash left no run document');
     await run.resumeSchemaConvertRuns();
-    const doc = await waitForValue(() => runDoc('crash-before'), 5_000, 20, undefined, { what: 'the run the boot resume owes' });
-    await settled(round.roundId, 'after the boot resume');
+    await settled('crash-before', round.roundId, 'after the boot resume');
+    const doc = await runOf('crash-before', 'the run the boot resume owes');
     assert.deepEqual(doc.sources.map(s => s.roundId), [round.roundId]);
     assert.equal(doc.generation, 1);
     assert.equal(realStarts, 1, 'the run was started more than once');
@@ -132,14 +144,15 @@ describe('a passed round\'s run is owed until it is started', { skip }, () => {
   it('a start that fails twice and then succeeds, retried by the tick: one run', async () => {
     script = ['throw-before', 'throw-before'];
     const round = passRound('fails-twice');
-    await attempts(1, round.roundId);
+    await attempts(1, 'fails-twice', round.roundId);
     await run.schemaConvertRunTick();
-    await attempts(2, round.roundId);
+    await attempts(2, 'fails-twice', round.roundId);
     assert.equal(await runDoc('fails-twice'), null);
     await run.schemaConvertRunTick();
-    const doc = await waitForValue(() => runDoc('fails-twice'), 5_000, 20, undefined, { what: 'the run the third try starts' });
-    await settled(round.roundId, 'after the third try');
+    await settled('fails-twice', round.roundId, 'after the third try');
+    const doc = await runOf('fails-twice', 'the run the third try starts');
     await run.schemaConvertRunTick();
+    await settledIn('fails-twice', 'a tick after the success');
     assert.equal((await runDoc('fails-twice')).generation, doc.generation, 'a tick after the success started the run again');
     assert.equal(realStarts, 1);
     assert.deepEqual(doc.sources.map(s => s.roundId), [round.roundId]);
@@ -148,23 +161,24 @@ describe('a passed round\'s run is owed until it is started', { skip }, () => {
   it('a crash after the run document, before the round is marked: the boot resume marks it and starts nothing more', async () => {
     script = ['throw-after'];
     const round = passRound('crash-after');
-    await attempts(1, round.roundId);
-    const first = await waitForValue(() => runDoc('crash-after'), 5_000, 20, undefined, { what: 'the run document written before the crash' });
+    await attempts(1, 'crash-after', round.roundId);
+    const first = await runOf('crash-after', 'the run document written before the crash');
     // The crash: the round's mark is lost with the process (whatever this process had marked in memory).
     delete heldRound(round.roundId).appliedHere;
     await run.resumeSchemaConvertRuns();
-    await settled(round.roundId, 'after the boot resume');
+    await settled('crash-after', round.roundId, 'after the boot resume');
     assert.equal(realStarts, 1, 'the boot resume started a second run for a round whose run already existed');
     assert.equal((await runDoc('crash-after')).generation, first.generation);
   });
 
   it('a round already started is not started again by a boot or a tick', async () => {
     const round = passRound('already');
-    await attempts(1, round.roundId);
-    await settled(round.roundId, 'after the start');
-    const first = await waitForValue(() => runDoc('already'), 5_000, 20, undefined, { what: 'the run' });
+    await attempts(1, 'already', round.roundId);
+    await settled('already', round.roundId, 'after the start');
+    const first = await runOf('already', 'the run');
     await run.resumeSchemaConvertRuns();
     await run.schemaConvertRunTick();
+    await settledIn('already', 'a boot resume and a tick after the start');
     assert.equal(calls, 1, 'a boot or a tick asked for a second start');
     assert.equal((await runDoc('already')).generation, first.generation);
   });

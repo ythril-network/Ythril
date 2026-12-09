@@ -27,8 +27,7 @@ import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness
 import { tempInstanceDir } from './_vote-round-instance.mjs';
 import { bootSchemaInstance } from './_schema-doors.mjs';
 import { P1 } from './_vote-round-sites.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
-import { elapse } from '../_shared/sleep.mjs';
+import { backgroundSettled } from '../_shared/background-settled.mjs';
 
 const dir = tempInstanceDir('ythril-round-starts-run-');
 const skip = await mongoSkipReason();
@@ -80,7 +79,8 @@ describe('a passed round starts each member\'s run', { skip }, () => {
 
   const net = () => inst.loader.getConfig().networks.find(n => n.id === NET);
   const runDoc = (space) => mongo.getDb().collection(spaceCollection(space, 'schemaConvertRun')).findOne({ _id: 'run' });
-  const settled = () => elapse(500, 'absence window: a run the conclusion started in the background would have written its document by now');
+  /** Until the work the conclusion started in `space` (its run start, the run, a restart) has ended: what it wrote is read after, once. */
+  const settled = (space, what) => backgroundSettled({ space }, { what });
 
   /** The proposer's signed yes on `round`: `sig`, `bsig`, and `csig` over the steps unless `withCsig` is false. */
   function proposerCast(round, withCsig) {
@@ -115,7 +115,9 @@ describe('a passed round starts each member\'s run', { skip }, () => {
     const round = adoptRound('apply');
     assert.equal(governance.concludeRoundIfReady(net(), round), true, 'precondition: the proposer\'s yes passes the round');
     assert.ok(inst.heldTypes('apply').entity?.Person?.propertySchemas?.name, 'precondition: the schema half landed');
-    const doc = await waitForValue(() => runDoc('apply'), 5_000, 50, undefined, { what: 'the run the passed round starts' });
+    await settled('apply', 'the run the passed round starts');
+    const doc = await runDoc('apply');
+    assert.ok(doc, 'no run once the work of the conclusion settled: the start was not tracked');
     assert.deepEqual(doc.steps, STEPS.steps);
     assert.deepEqual(doc.stepsRefused, []);
     assert.deepEqual(doc.sources.map(s => ({ kind: s.kind, roundId: s.roundId })), [{ kind: 'round', roundId: round.roundId }]);
@@ -127,7 +129,9 @@ describe('a passed round starts each member\'s run', { skip }, () => {
     const round = adoptRound('refused', { withCsig: false });
     assert.equal(governance.concludeRoundIfReady(net(), round), true);
     assert.ok(inst.heldTypes('refused').entity?.Person?.propertySchemas?.name, 'a refused step refused the schema');
-    const doc = await waitForValue(() => runDoc('refused'), 5_000, 50, undefined, { what: 'the run of the refused steps' });
+    await settled('refused', 'the run of the refused steps');
+    const doc = await runDoc('refused');
+    assert.ok(doc, 'no run once the work of the conclusion settled: the start was not tracked');
     assert.deepEqual(doc.steps, [], 'a member that refused the steps applies them anyway');
     assert.ok(doc.stepsRefused.length >= 1, `the run does not say the steps were refused: ${JSON.stringify(doc)}`);
     assert.ok(doc.stepsRefused.some(r => r.reason === 'steps_not_signed'), JSON.stringify(doc.stepsRefused));
@@ -141,16 +145,18 @@ describe('a passed round starts each member\'s run', { skip }, () => {
     assert.equal('convertRecords' in round, false, 'precondition: the round carries no steps');
     assert.equal(governance.concludeRoundIfReady(net(), round), true);
     assert.ok(inst.heldTypes('none').entity?.Person, 'precondition: the schema half landed');
-    await settled();
+    await settled('none', 'the work of a round with no steps');
     assert.equal(await runDoc('none'), null, 'a round with no convertRecords started a run');
   });
 
   it('a round concluded twice starts one run', async () => {
     const round = adoptRound('twice');
     assert.equal(governance.concludeRoundIfReady(net(), round), true);
-    const first = await waitForValue(() => runDoc('twice'), 5_000, 50, undefined, { what: 'the first run' });
+    await settled('twice', 'the first run');
+    const first = await runDoc('twice');
+    assert.ok(first, 'no run once the work of the first conclusion settled: the start was not tracked');
     governance.concludeRoundIfReady(net(), round);
-    await settled();
+    await settled('twice', 'the second conclusion');
     const doc = await runDoc('twice');
     assert.equal(doc.generation, first.generation, `the second conclusion started or restarted the run: ${JSON.stringify(doc.sources)}`);
     assert.deepEqual(doc.sources.map(s => s.roundId), [round.roundId]);
