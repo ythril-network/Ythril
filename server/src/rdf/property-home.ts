@@ -26,7 +26,7 @@
  *
  * Pure: it reads only the meta it is handed, and keeps its closure per meta object.
  */
-import { declaredRelationFields, inheritanceOrder, typeClosure, type TypeClosure } from '@ythril-network/schema/internal';
+import { byCodePoint, declaredRelationFields, inheritanceOrder, typeClosure, type TypeClosure } from '@ythril-network/schema/internal';
 import { typeSchemasOf } from './literals.js';
 
 type Meta = { typeSchemas?: unknown };
@@ -43,8 +43,6 @@ function closureOf(meta: Meta): TypeClosure | null {
   CLOSURES.set(meta, made);
   return made;
 }
-
-const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** The chains already walked, by closure then kind and type: bounded by the schema, never by what a record holds. */
 const CHAINS = new WeakMap<TypeClosure, Map<string, readonly string[]>>();
@@ -92,5 +90,5 @@ export function propertiesHeldBy(meta: Meta, kind: string, type: string): string
   const closure = closureOf(meta);
   const names = new Set(Object.keys(declaredBy(meta, kind, type)));
   if (closure !== null) for (const ancestor of chainOf(meta, closure, kind, type)) for (const name of Object.keys(declaredBy(meta, kind, ancestor))) names.add(name);
-  return [...names].sort(byCode);
+  return [...names].sort(byCodePoint);
 }
