@@ -48,7 +48,7 @@ import type { WritePlan } from './types.js';
 import { trustFor, sourceAddressesOnInsert, sourceAddressesOnConverge, type PlanTrust } from './trust.js';
 import { convergeResult, finishInsert, foldRemovals, vectorBeforeWrite, type FoldedRemovals } from './plan-steps.js';
 import { labelReadingsFor } from '../../spaces/schema-closure-memo.js';
-import type { LabelReadings } from '@ythril-network/schema/internal';
+import { endTypesAsDeclared, type LabelReadings } from '@ythril-network/schema/internal';
 import { declaredEdge, convergedEdge, convergedInBody, tripletOf, tripletsToRead, type NormalisedFrom } from './edge-declared-form.js';
 
 export interface EdgeInput {
@@ -330,7 +330,7 @@ export async function resolveEdgeEndsOfPage(spaceId: string, edges: readonly Edg
     /*
      * Q-767: a row stored under an inverse name is judged as the declared edge: the stored label's rules, its ends AND end kinds swapped
      * (a fact at the declared `from` is never looked for among entities), its functional subject the declared one. The ends answered are
-     * the row's own (`storedOrientation`), which `validateEdge` reads from the other side for such a row.
+     * the row's own (`endTypesAsDeclared` turns them back), which `validateEdge` reads from the other side for such a row.
      */
     const declared = declaredEdge(readings, { from, to, label, opts: { ...(fromKind ? { fromKind } : {}), ...(toKind ? { toKind } : {}) } });
     if (!governed(declared.input.label)) return;
@@ -369,7 +369,7 @@ export async function resolveEdgeEndsOfPage(spaceId: string, edges: readonly Edg
     // A fork row is judged with no meta for identity (it is no class member); every other identity edge beside the page's earlier ones.
     const ends = resolvedEnds(view, input, rules, fork ? undefined : meta, { sameBody: before, forkEnds, identityBody: earlierIdentity });
     if (!fork && identityLabelIn(meta, input.label)) earlierIdentity.push({ from: input.from, to: input.to, label: input.label });
-    out[at] = flipped ? storedOrientation(ends) : ends;
+    out[at] = endTypesAsDeclared(ends, flipped);
     if (rules.functional || rules.inverseFunctional) {
       const triplet: Triplet = { from: input.from, to: input.to, label: input.label, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind };
       for (const key of [S, O]) { const list = earlier.get(key); if (list) list.push(triplet); else earlier.set(key, [triplet]); }
@@ -377,12 +377,6 @@ export async function resolveEdgeEndsOfPage(spaceId: string, edges: readonly Edg
     if (++n % ENDS_YIELD_EVERY === 0) await yieldToEventLoop();
   }
   return out;
-}
-
-/** The ends of a declared edge answered for the row stored under its inverse name: the end types swapped back to the row's `from` and `to`. */
-function storedOrientation(ends: ResolvedEdgeEnds): ResolvedEdgeEnds {
-  const { fromType, toType, ...rest } = ends;
-  return { ...rest, ...(toType !== undefined ? { fromType: toType } : {}), ...(fromType !== undefined ? { toType: fromType } : {}) };
 }
 
 /**
