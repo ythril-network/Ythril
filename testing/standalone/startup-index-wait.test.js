@@ -128,6 +128,15 @@ describe('startup does not block on index readiness', () => {
 describe('a search service that is down defers the confirmation instead of failing it (Q-113)', () => {
   const fn = bodyOf(CONFIRMATION, 'confirmSpaceIndexesInBackground', 'the background pass');
 
+  it('the waiter ends only when the late confirmation has (F1): it awaits the walk it holds, so the work the waiter is held as covers the walk', () => {
+    // A call-shape pin, said as one: the walk is a background job that ends on a store's own time, and a behaviour spec would need a search service
+    // that is down at the boot pass and back after it. The shape that matters is the pair: held under the space AND awaited by the waiter.
+    const registered = balancedFrom(fn, fn.indexOf('afterSearchUp(') + 'afterSearchUp'.length - 1, 'the afterSearchUp call');
+    assert.match(registered, /await\s+holdConfirmation\(\[spaceId\]\)/, 'the waiter returns before the late confirmation ends: the walk runs outside the waiter\'s own hold');
+    assert.match(CONFIRMATION, /function holdConfirmation[\s\S]*?holdInBackground\('index-confirm', spaceId, confirmation\)[\s\S]*?return confirmation/,
+      'the late confirmation is not held under its space, or not handed back to be awaited');
+  });
+
   it('the boot pass registers for the service\'s return and re-runs the SAME confirmation, bounded the same way', () => {
     // "The same confirm" is the point: building and then polling is ONE function, so a space confirmed late
     // goes through the same `mapLimit(…, FINALIZE_CONCURRENCY, …)` as one confirmed at boot. A second copy that
