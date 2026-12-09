@@ -175,6 +175,23 @@ describe('shutdown drains the background work', { skip }, () => {
     assert.match(more.find(l => /background job\(s\) still running/.test(l)), /resumed or redone after the next start/);
   });
 
+  it('5b. every kind whose work lives in memory only is named as not resumed (F2): an audit row, a webhook event and its delivery record, a test delivery, a member notice, a network note', async () => {
+    need();
+    const IN_MEMORY = ['audit-row', 'webhook-emit', 'webhook-delivery-record', 'webhook-test-delivery', 'member-notice', 'network-note'];
+    const jobs = IN_MEMORY.map(kind => ({ kind, job: held() }));
+    for (const { kind, job } of jobs) bg.startInBackground(kind, null, () => job.promise);
+    const { lines } = await logLinesDuring(async () => {
+      const { down } = beginTheShutdown();
+      await settleWithin(down, BACKGROUND_WAIT_MS + 15_000);
+    });
+    for (const { job } of jobs) job.release();
+    const warning = lines.find(l => /background job\(s\) still running/.test(l));
+    assert.ok(warning, 'the shutdown named no background job');
+    const tail = warning.slice(warning.indexOf('ended by the database closing'));
+    for (const kind of IN_MEMORY) assert.match(tail, new RegExp(`\\b${kind}\\b`), `the warning says ${kind} is resumed or redone after the next start; its work lives in memory only: ${tail}`);
+    assert.doesNotMatch(tail, /each is resumed or redone/);
+  });
+
   it('6. the wait sits after the HTTP drain and the triple index wait, before the final webhook flush; sync cycles are read by their kind', () => {
     const { src, body } = readShutdownSequence('.');
     const at = (text, from = 0) => { const i = body.indexOf(text, from); assert.ok(i > -1, `the shutdown sequence has no \`${text}\``); return i; };
