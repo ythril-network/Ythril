@@ -27,7 +27,12 @@ import { rebuildModule } from './_triple-index-rebuild.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'tixj-join';
-const SCHEMA = { entity: { probe: { propertySchemas: {} }, filler: { propertySchemas: {} } } };
+// Q-1099 (A23): the schema declares readings the entailing source rewrites (an inverse name, a symmetric label, a sub-type), none on the joined
+// patterns, so the source is wrapped and the join's batch must be what it was: the same single pattern and the same finds.
+const SCHEMA = {
+  entity: { probe: { propertySchemas: {} }, filler: { propertySchemas: {} }, unrelated: {}, unrelatedSub: { subTypeOf: ['unrelated'] } },
+  edge: { owns: { inverseOf: 'ownedBy' }, marriedTo: { symmetric: true } },
+};
 
 let d, admin, names;
 
@@ -74,5 +79,25 @@ describe('a SPARQL join looks up a hundred bindings in one find', { skip }, () =
     const bound = await (await engine.runSparql(checked.algebra, source, { deadline })).rows(1_000);
     assert.equal(bound.length, 100);
     assert.ok(source.indexRowsRead() >= 200 && source.indexRowsRead() < 1_000, `the label side was read for the hundred bindings only: ${source.indexRowsRead()} index rows read`);
+  });
+
+  // Q-1099 (A5, A30): on the records path the entailing source keeps the join's batch too: its own batcher hands the inner source the bindings
+  // at once, so the hundred bindings take a handful of finds of the entity collection, never one each.
+  it('records path: 100 bindings of one join take a handful of finds, not one each', async () => {
+    const q = `SELECT ?e ?n WHERE { ?e a <${baseOf(S)}vocab/entity/probe> . ?e <http://www.w3.org/2000/01/rdf-schema#label> ?n }`;
+    await d.col(d.spaceCollection(S, 'rdfState')).updateOne({ _id: 'state' }, { $set: { status: 'stale' } });
+    try {
+      let r;
+      const commands = await d.door.commandsDuring(async () => { r = await d.sparqlPost(admin.key, S, q); });
+      assert.equal(r.status, 200, r.text.slice(0, 300));
+      assert.equal(rowTexts(r.body).length, 100, 'every probe is answered with its label');
+      assert.deepEqual(findsOn(commands, names.quads), [], 'the index was read though it is stale');
+      const recordFinds = names.records.flatMap(c => findsOn(commands, c));
+      assert.ok(recordFinds.length >= 1, `the join reads the records: ${commands.join('; ')}`);
+      assert.ok(recordFinds.length <= 10, `records path: the hundred bindings take ${recordFinds.length} finds, not a batch`);
+    } finally {
+      assert.equal((await (await rebuildModule()).rebuildTripleIndex(S)).outcome, 'built');
+      await followUntilReady(d, S);
+    }
   });
 });

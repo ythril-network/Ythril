@@ -17,7 +17,7 @@ const skip = await mongoSkipReason();
 const SPACE = 'rdfconform';
 const BIG = 5_000_000;
 const META = rdfMeta(SPACE, { typeSchemas: {
-  entity: { Person: { propertySchemas: { name2: { type: 'string', required: true }, age: { type: 'number', minimum: 0, maximum: 150 } } } },
+  entity: { Person: { propertySchemas: { name2: { type: 'string', required: true }, age: { type: 'number', minimum: 0, maximum: 150 } } }, Employee: { subTypeOf: ['Person'] } },
   edge: { knows: {} },
 } });
 
@@ -75,6 +75,37 @@ describe('a conforming space conforms to its own shapes', { skip }, () => {
       assert.ok(report.results.some(x => x.focusNode?.value === `${baseOf(SPACE)}entity/p3`));
     } finally {
       await d.col(d.spaceCollection(SPACE, 'entities')).deleteOne({ _id: 'p3' });
+    }
+  });
+
+  /*
+   * Q-751 with D-75 (bundle-277, Q-1099): a sub-type's record is held to its super-type's shape. The shapes target the super-type's class,
+   * and a SHACL validator reaches a record of a sub-type through rdfs:subClassOf in the data graph (SHACL 1.0 §2.1.3.2), so the test's data
+   * graph includes the schema export's rdfs:subClassOf triples, as a consumer validating the two exports together reads them.
+   */
+  it('with the schema\'s rdfs:subClassOf triples, a sub-type\'s record conforms to its super-type\'s shape, and one that breaks it does not', async () => {
+    const SUB_CLASS_OF = 'http://www.w3.org/2000/01/rdf-schema#subClassOf';
+    const s = await d.schemaRest(admin.key, SPACE, { format: 'turtle' });
+    const subClassOf = (await parseRdf('turtle', s.text)).filter(q => q.predicate.value === SUB_CLASS_OF);
+    assert.ok(subClassOf.some(q => q.subject.value.endsWith('/Employee') && q.object.value.endsWith('/Person')), 'the schema export states no rdfs:subClassOf from Employee to Person');
+    const validateWithHierarchy = async () => {
+      const r = await d.exportRest(admin.key, SPACE, { format: 'nquads', edgeDetails: 'reification', maxChars: BIG });
+      assert.equal(r.status, 200, r.text.slice(0, 300));
+      const quads = await parseRdf('nquads', r.text);
+      const reports = reportGraphs(quads, vocab.YTHRIL_NS);
+      const data = datasetFactory.dataset([...quads.filter(q => !reports.has(q.graph.value)), ...subClassOf].map(q => DataFactory.quad(q.subject, q.predicate, q.object)));
+      return new SHACLValidator(await shapes()).validate(data);
+    };
+    await d.seed(SPACE, 'entity', [{ _id: 'e1', name: 'Eve', type: 'Employee', properties: { name2: 'Eve', age: 41 } }]);
+    try {
+      const good = await validateWithHierarchy();
+      assert.equal(good.conforms, true, JSON.stringify(good.results.map(x => [x.focusNode?.value, x.path?.value])));
+      await d.seed(SPACE, 'entity', [{ _id: 'e2', name: 'Old employee', type: 'Employee', properties: { age: 151 } }]);
+      const bad = await validateWithHierarchy();
+      assert.equal(bad.conforms, false, 'a sub-type\'s record that breaks its super-type\'s shape conforms');
+      assert.ok(bad.results.some(x => x.focusNode?.value === `${baseOf(SPACE)}entity/e2`), 'the breaking record is not the one named');
+    } finally {
+      await d.col(d.spaceCollection(SPACE, 'entities')).deleteMany({ _id: { $in: ['e1', 'e2'] } });
     }
   });
 });
