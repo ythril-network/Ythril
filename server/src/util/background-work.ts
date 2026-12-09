@@ -31,7 +31,8 @@
  * on the bound; {@link untilBackgroundSettled}, the test's shape of the same wait, throws {@link BackgroundStillRunning} naming each job.
  *
  * It grew from the tracker of the push door's linkage check and the dropped file tombstones (bundle-30 I13 to I15), which every kind now shares.
- * In memory only: what it tracks dies with the process. Every kind but {@link NOT_RESUMED_KINDS} is resumed from disk or redone after the next start.
+ * In memory only: what it tracks dies with the process. A job the close cuts is lost if its kind is one of {@link NOT_RESUMED_KINDS} (its work lives in
+ * memory only); the work of every other kind is resumed from disk or started again by its next start, tick, write or sync.
  */
 import { log, peerText } from './log.js';
 import { settledWithin } from './time-bound.js';
@@ -47,8 +48,23 @@ export const BACKGROUND_KINDS = Object.freeze([
 ] as const);
 export type BackgroundKind = typeof BACKGROUND_KINDS[number];
 
-/** The kinds a restart does NOT pick up again: an ingest run lives in memory only (`extractor/ingest-runs.ts`), so one cut by the close is lost. */
-export const NOT_RESUMED_KINDS: readonly BackgroundKind[] = Object.freeze(['ingest'] as const);
+/**
+ * The kinds a restart does NOT pick up again: their work lives in memory only, so one cut by the close is lost.
+ *
+ * - `ingest`: a run lives in memory (`extractor/ingest-runs.ts`).
+ * - `audit-row`: the row is inserted by this job and nothing re-inserts it.
+ * - `webhook-emit`: an event waits in the emit queue (`webhooks/dispatcher.ts`) until it is resolved; the first deliveries already queued per sink are
+ *   persisted for retry by the shutdown's own drain, the events still in the emit queue are not.
+ * - `webhook-delivery-record`: the row of a delivery's outcome.
+ * - `webhook-test-delivery`: the ping an admin asked for; they ask again.
+ * - `member-notice`: the notice sent to members (a pull request, a removal); a member pulls at its next sync, and the notice is not sent again.
+ * - `network-note`: a generated note queued for a network's note space.
+ *
+ * Every other kind is resumed from disk or started again by its own next start, tick, write or sync.
+ */
+export const NOT_RESUMED_KINDS: readonly BackgroundKind[] = Object.freeze([
+  'ingest', 'audit-row', 'webhook-emit', 'webhook-delivery-record', 'webhook-test-delivery', 'member-notice', 'network-note',
+] as const);
 
 /** Who the work is about: the LOCAL space id, or null for work that belongs to the instance. */
 export type BackgroundKey = string | null;
@@ -94,9 +110,19 @@ function assertBound(withinMs: unknown): void {
 /** `audit-row of 'space'`, or the kind alone for instance work. */
 const nameOf = (kind: BackgroundKind, key: BackgroundKey): string => (key === null ? kind : `${kind} of '${peerText(key)}'`);
 
-/** The jobs as one line names them: `audit-row of 'a' (12ms), sync-cycle (40ms)`. For the shutdown's warning and the test wait's error. */
+/** How many jobs the line of {@link describeBackgroundJobs} names: an audit row is a job per write, so the list grows with the load. */
+const JOBS_NAMED_MAX = 20;
+
+/**
+ * The jobs as one line names them: `audit-row of 'a' (12ms), sync-cycle (40ms)`. For the shutdown's warning and the test wait's error. The first
+ * {@link JOBS_NAMED_MAX} are named; the rest are counted by kind (`and 80 more (audit-row x60, kg-snapshot x20)`), so the line is bounded.
+ */
 export function describeBackgroundJobs(jobs: readonly BackgroundJob[]): string {
-  return jobs.map(j => `${nameOf(j.kind, j.key)} (${j.ageMs}ms)`).join(', ');
+  const named = jobs.slice(0, JOBS_NAMED_MAX).map(j => `${nameOf(j.kind, j.key)} (${j.ageMs}ms)`).join(', ');
+  if (jobs.length <= JOBS_NAMED_MAX) return named;
+  const more = new Map<BackgroundKind, number>();
+  for (const j of jobs.slice(JOBS_NAMED_MAX)) more.set(j.kind, (more.get(j.kind) ?? 0) + 1);
+  return `${named}, and ${jobs.length - JOBS_NAMED_MAX} more (${[...more].map(([kind, n]) => `${kind} x${n}`).join(', ')})`;
 }
 
 /**
