@@ -106,6 +106,8 @@ export const CAPABILITIES = [
   ['Spaces', 'update_space', 'PATCH /api/spaces/:id'],
   ['Spaces', 'space_rename', 'PATCH /api/spaces/:id/rename'],
   ['Spaces', 'space_meta', 'GET /api/spaces/:id/meta'],
+  // Q-1050/Q-1051: per-type field fill, newest and last changed; the route and the tool share spaces/entity-type-stats.ts.
+  ['Spaces', 'entity_type_stats', 'GET /api/spaces/:id/entity-types/:type/stats'],
   ['Spaces', 'schema_update', 'PUT /api/spaces/:id/schema'],
   ['Spaces', 'space_schema_layers', 'GET /api/spaces/:id/schema-layers'],
   // Q-742: one route with the tool's parameters - no `fp` the list, `fp` the version, `fp` and `against` the comparison.
