@@ -22,7 +22,7 @@
  *
  * Pure: it reads only what it is handed.
  */
-import { KNOWLEDGE_TYPES, RESERVED_PREFIXES, iriFragment, iriSegment, type KnowledgeType, type SpaceMeta } from '@ythril-network/schema';
+import { KNOWLEDGE_TYPES, RESERVED_PREFIXES, iriFragment, iriSegment, isFixedDefinition, type KnowledgeType, type SpaceMeta } from '@ythril-network/schema';
 import { isDeepStrictEqual } from 'node:util';
 import { RDF_RESERVED_PREDICATES, STANDARD_PREFIXES, YTHRIL_NS } from './ythril-vocabulary.js';
 import { CDT_NS, typeSchemaOf, typeSchemasOf } from './literals.js';
@@ -76,11 +76,51 @@ export function resolveTermIri(meta: SpaceMeta, kind: TermKind, type: string | n
   if (prop === undefined) {
     if (typeof def?.iri === 'string') return def.iri;
     if (type === null) return YTHRIL_NS.concat('Untyped');
-    return document;
+    return fixedTermIri(meta, kind, type, def) ?? document;
   }
   const own = def?.propertySchemas && Object.hasOwn(def.propertySchemas, prop) ? def.propertySchemas[prop] : undefined;
   if (typeof own?.iri === 'string') return own.iri;
   return [document, iriFragment(prop)].join('#');
+}
+
+const OWL_NS = STANDARD_PREFIXES['owl']!;
+/**
+ * The fixed-term row (Q-1098): the OWL property each fixed edge label (`RDF_FIXED_DEFINITIONS`) is, by label. The fixed definitions carry no
+ * `iri` (an `iri` on them would change what `isFixedDefinition` knows them by, and with it every stored version text's reading), so the address
+ * is answered here instead.
+ */
+export const FIXED_TERM_IRIS: Readonly<Record<string, string>> = Object.freeze({
+  sameAs: OWL_NS.concat('sameAs'),
+  differentFrom: OWL_NS.concat('differentFrom'),
+});
+
+/** The explicit addresses a resolved meta's own terms claim, types and properties alike; read once per meta object (A4), never per triple. */
+const claimedByMeta = new WeakMap<object, ReadonlySet<string>>();
+/** The explicit `iri` values of every type and property in `meta`, cached on the meta object: the meta handed in is the resolved one and is not mutated. */
+export function claimedTermIris(meta: SpaceMeta): ReadonlySet<string> {
+  const cached = claimedByMeta.get(meta);
+  if (cached) return cached;
+  const out = new Set<string>();
+  for (const map of Object.values((meta.typeSchemas ?? {}) as Record<string, Record<string, unknown> | undefined>)) {
+    for (const raw of Object.values(map ?? {})) {
+      const def = raw && typeof raw === 'object' ? raw as TypeDef : {};
+      if (typeof def.iri === 'string') out.add(def.iri);
+      for (const p of Object.values(def.propertySchemas ?? {})) if (typeof p?.iri === 'string') out.add(p.iri);
+    }
+  }
+  claimedByMeta.set(meta, out);
+  return out;
+}
+
+/**
+ * The OWL property a fixed edge label is named by, or undefined: only for the fixed definition itself (an own definition of the label keeps its
+ * vocab name), and only while no own term of the space claims that address (F4: the own term keeps it and the fixed label falls back to its
+ * vocab name, so no two terms share one address).
+ */
+function fixedTermIri(meta: SpaceMeta, kind: TermKind, type: string, def: TypeDef | undefined): string | undefined {
+  if (kind !== 'edge' || !Object.hasOwn(FIXED_TERM_IRIS, type) || !isFixedDefinition(kind, type, def)) return undefined;
+  const iri = FIXED_TERM_IRIS[type]!;
+  return claimedTermIris(meta).has(iri) ? undefined : iri;
 }
 
 /** A record's address: `<base><kind>/<seg(id)>`; a file's path is encoded segment by segment and joined by `/`. Throws for an id {@link recordAddressable} refuses. */

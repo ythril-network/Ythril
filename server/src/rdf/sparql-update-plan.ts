@@ -47,7 +47,7 @@ import { RecordVersionAtCeiling } from '../brain/write-precondition.js';
 import { loadStoredRecords, seedImported, type MintedEnd } from './import-plan.js';
 import { subjectChanges, type ChangedOp, type RecordDelete } from './subject-changes.js';
 import { rdfEraReader, type RecordEra } from './record-era.js';
-import { edgeLabelOf, groupSubjectOf, recordKey, tripletKey, type MintedRecord, type NotTakenEntry, type ReasonEntry, type StoredRecord } from './quads-to-ops.js';
+import { edgeLabelOf, groupSubjectOf, recordKey, spokenOf, tripletKey, type MintedRecord, type NotTakenEntry, type ReasonEntry, type StoredRecord } from './quads-to-ops.js';
 import { addressNames, recordOfAddress, type AddressNames } from './term-reverse.js';
 import { recordIri, resolveTermIri, type RecordKind } from './term-iri.js';
 import { iri, type Quad, type Term } from './literals.js';
@@ -256,7 +256,7 @@ async function storedNamed(spaceId: string, meta: SpaceMeta, names: AddressNames
   // The stored edge each relation statement asserts, read by its triplet (an edge has no address in that statement).
   const triplets: Array<{ from: string; to: string; label: string; fromKind: RefKind; toKind: RefKind }> = [];
   for (const q of quads) {
-    const label = edgeLabelOf(q.predicate.value, names);
+    const label = edgeLabelOf(spokenOf(q), names);
     if (label === null || label === 'shared') continue;
     const from = spaceRecordOf(q.subject, names);
     const to = spaceRecordOf(q.object, names);

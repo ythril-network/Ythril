@@ -65,7 +65,10 @@ export class TripletSets {
   }
 
   #take(set: DigestSet, key: string, names: AddressNames): void {
-    const label = edgeLabelOf((JSON.parse(key) as string[])[1] ?? '', names);
+    // A triplet key holds the subject's and the object's key (`_:<id>` for a blank node, else the address) beside the predicate.
+    const [s, p, o] = JSON.parse(key) as string[];
+    const address = (k: string | undefined): string | null => (k === undefined || k.startsWith('_:') ? null : k);
+    const label = edgeLabelOf({ subject: address(s), predicate: p ?? '', object: address(o) }, names);
     if (label === null || label === 'shared') return;
     set.addCharged(key, this.meter);
   }

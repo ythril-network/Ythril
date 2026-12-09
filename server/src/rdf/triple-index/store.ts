@@ -96,8 +96,9 @@ const ROWS_PER_COMMAND = 1_000;
  * index built before reads as another form (`stale`) and is rebuilt.
  */
 // 2: a record's source addresses as `owl:sameAs` (Q-967). 3: languages as tagged literals, a quantity as its decimal in the usual unit and a
-// `cdt:ucum` literal, and a language keyed by `languageKeyOf` (Q-1000).
-export const RDF_FORM_VERSION = 3;
+// `cdt:ucum` literal, and a language keyed by `languageKeyOf` (Q-1000). 4: a sameAs or differentFrom edge as `owl:sameAs` or `owl:differentFrom`
+// (the fixed-term row of `term-iri.ts`, Q-1098): the stored predicate of those edges moves while the meta does not, so the form says it.
+export const RDF_FORM_VERSION = 4;
 
 /**
  * The key of the form `meta` gives: equal metas, equal keys. It lives here, beside the state that stores it, so the follower that writes

@@ -51,7 +51,7 @@ import { iri, languageKeyOf, stdIri, type IriTerm, type Quad, type Term } from '
 // A record's source address (Q-967): writable by a change set, `INSERT DATA { <R> owl:sameAs <X> }` adds one and `DELETE DATA` removes it.
 import { OWL_SAME_AS } from './source-address-values.js';
 import {
-  classOfType, edgeLabelOf, groupSubjectOf, LINKS_HELD, predicateRole, quadsToOps, recordKey, tripletsOfGroup, WRITABLE,
+  classOfType, edgeLabelOf, groupSubjectOf, LINKS_HELD, predicateRole, quadsToOps, recordKey, spokenOf, tripletsOfGroup, WRITABLE,
   type EntityFields, type FactFields, type ChronoFields, type EdgeFields, type Links, type MintedRecord, type NotTakenEntry, type OpKind, type QuadsToOpsContext,
   type QuadsToOpsResult, type ReasonEntry, type RecordOp, type StoredRecord,
 } from './quads-to-ops.js';
@@ -248,14 +248,14 @@ class Run {
 
   /** The stored edge a relation statement (`<from> <label> <to>`) is the asserted triple of, by its statement. */
   private edgeOfRelation(q: Quad): string | null {
-    if (edgeLabelOf(q.predicate.value, this.ctx.names) === null || !isNode(q.object)) return null;
+    if (edgeLabelOf(spokenOf(q), this.ctx.names) === null || !isNode(q.object)) return null;
     if (this.edgeByRelation === null) {
       this.edgeByRelation = new Map();
       for (const key of this.ctx.stored.keys()) {
         const [kind, id] = JSON.parse(key) as [string, string];
         if (kind !== 'edge') continue;
         const form = this.formOf('edge', id);
-        const relation = form?.quads.find(x => x.subject.kind === 'iri' && x.subject.value !== form.own.value && edgeLabelOf(x.predicate.value, this.ctx.names) !== null);
+        const relation = form?.quads.find(x => x.subject.kind === 'iri' && x.subject.value !== form.own.value && edgeLabelOf(spokenOf(x), this.ctx.names) !== null);
         if (relation !== undefined) { this.edgeByRelation.set(quadSig(relation), id); this.relationOfEdge.set(id, relation); }
       }
     }
@@ -269,7 +269,7 @@ class Run {
    * (`spellingsOf` at the triplet level); the stored edge is found by its relation statement as for the statement's own spelling.
    */
   private edgeOfOtherSpelling(q: Quad): string | null {
-    const label = edgeLabelOf(q.predicate.value, this.ctx.names);
+    const label = edgeLabelOf(spokenOf(q), this.ctx.names);
     if (label === null || !isNode(q.object) || this.edgeByRelation === null) return null;
     const readings = labelReadingsOfEdgeTypes(this.ctx.meta.typeSchemas?.edge);
     const reading = readings.of(label);
@@ -455,7 +455,7 @@ class Run {
     const ofOwn = (q: Quad): boolean => q.subject.kind === 'iri' && q.subject.value === own;
     const isType = (q: Quad): boolean => ofOwn(q) && q.predicate.value === RDF_TYPE;
     const settles = (q: Quad): boolean => { const c = classOfType(q.object); return c.as === 'marker' || c.as === 'untyped' || c.as === 'class'; };
-    const relation = (q: Quad): boolean => edgeLabelOf(q.predicate.value, this.ctx.names) !== null && isNode(q.object);
+    const relation = (q: Quad): boolean => edgeLabelOf(spokenOf(q), this.ctx.names) !== null && isNode(q.object);
     const serverOwned: Quad[] = [];
     const typeRemoved: Quad[] = [];
     const statements: Quad[] = [];
@@ -568,7 +568,8 @@ class Run {
     this.take(sameAsRemoved);
     // The source addresses are the target's (the stored ones less the removed plus the stated, read by the translator); an empty list when
     // every one goes, so the removal replicates. Named only when the change touches them.
-    const changesSources = sameAsRemoved.length > 0 || added.some(q => q.predicate.value === OWL_SAME_AS);
+    // An inserted `owl:sameAs` that names an edge (Q-1098: its object a record address) is a relation, not an address.
+    const changesSources = sameAsRemoved.length > 0 || added.some(q => q.predicate.value === OWL_SAME_AS && !relation(q));
     const sources = changesSources ? { sourceAddresses: record.sourceAddresses ?? [] } : {};
 
     // Whether the record itself is written: something removed, or something inserted that is no relation another record carries.
