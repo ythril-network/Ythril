@@ -42,6 +42,8 @@ export class CloudLines {
   private pendingY = NONE;
   /** The line under the pointer as of the last frame that tested it, or `NO_EDGE`. */
   private hovered = NO_EDGE;
+  /** The canvas whose cursor is a pointer for `hovered`, so every way off the line can put it back. */
+  private marked: HTMLCanvasElement | null = null;
 
   /** The dots as drawn seen by `camera`, into the kept buffer; the frame's labels and every line test read it. */
   project(r: CloudRenderer, camera: OrbitCamera): Float32Array {
@@ -65,8 +67,15 @@ export class CloudLines {
 
   /** The pointer moved to `x`, `y` over the dot `dot` (or none): its line test waits for the next frame, and none is due over a dot. */
   hoverAt(dot: number, x: number, y: number): void {
-    if (dot >= 0) { this.pendingX = NONE; this.hovered = NO_EDGE; return; }
+    if (dot >= 0) { this.pendingX = NONE; this.unhover(); return; }
     this.pendingX = x; this.pendingY = y;
+  }
+
+  /** No line is hovered any more: the canvas goes back to its own cursor, wherever the pointer went (onto a dot, off the canvas, a reset). */
+  private unhover(): void {
+    this.hovered = NO_EDGE;
+    if (this.marked) this.marked.style.cursor = '';
+    this.marked = null;
   }
 
   /** Once per animation frame: the waiting line test, if any; the canvas shows a pointer over a line. */
@@ -76,8 +85,10 @@ export class CloudLines {
     this.pendingX = NONE;
     const e = cloud ? this.lineAt(cloud, edgeAlpha, x, y) : NO_EDGE;
     if (e === this.hovered) return;
+    if (e < 0) { this.unhover(); return; }
     this.hovered = e;
-    canvas.style.cursor = e >= 0 ? 'pointer' : '';
+    this.marked = canvas;
+    canvas.style.cursor = 'pointer';
   }
 
   /**
@@ -95,6 +106,6 @@ export class CloudLines {
   reset(): void {
     this.projected = new Float32Array(0);
     this.pendingX = NONE;
-    this.hovered = NO_EDGE;
+    this.unhover();
   }
 }

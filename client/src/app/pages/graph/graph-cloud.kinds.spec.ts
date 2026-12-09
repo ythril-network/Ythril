@@ -27,7 +27,7 @@ import { WAIT_GIVE_UP_MS } from '../../core/wait-give-up';
 import type { GraphCloudAnswer } from '../../core/graph-cloud/cloud';
 import { LINE_ATTRIBUTES } from '../../core/graph-cloud/shaders';
 import {
-  FADED, IDS, NAMES, SERVER_FAULT, answer, button, dotAlpha, el, labels, mount, pickDotOf, reducedMotion, settle, urlOf, type Page, type Runner,
+  FADED, IDS, NAMES, SERVER_FAULT, answer, button, dotAlpha, el, labels, mount, pickDotOf, priv, reducedMotion, settle, urlOf, type Page, type Runner,
 } from './graph-cloud.harness.fixture';
 
 import { KINDS, kindsAnswer, type Kind, type KindRow, type KindsAnswer, type KindsBuilt } from './graph-cloud-kinds.fixture';
@@ -60,6 +60,8 @@ const isLoadAll = (space: string) => (r: HttpRequest<unknown>): boolean => r.url
 const WORDS = {
   'graph.cloud.cut.notice.one': 'Loaded {{shown}} of {{count}} record',
   'graph.cloud.cut.notice.other': 'Loaded {{shown}} of {{count}} records',
+  'graph.cloud.cut.kind.one': '{{kind}}: {{shown}} of {{count}}',
+  'graph.cloud.cut.kind.other': '{{kind}}: {{shown}} of {{count}}',
   'graph.edge.link.chrono.entityIds': 'Chrono entry names an entity',
   'graph.edge.link.file.entityIds': 'File names an entity',
 };
@@ -356,6 +358,18 @@ describe('a cut cloud and Load all (C-F6, A-F2)', () => {
     expect(loadAllButton(whole), 'no Load all without a cut').toBeUndefined();
   });
 
+  // Review of 2026-12-09, M5 (Q-1101 doneWhen): where a kind was cut, the notice says that kind's shown and total, in the counts' wording.
+  it('names each kind that was cut with how many of it were loaded, and leaves out a kind nothing of which was cut', async () => {
+    const byKind = [{ shown: 2, total: 3 }, { shown: 1, total: 5 }, { shown: 1, total: 1 }, { shown: 1, total: 3 }];
+    const p = await cutPage({ records: { shown: 5, total: 12, byKind }, edges: { shown: 4, total: 9 } });
+    const text = noticeOf(p)?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+    expect(text).toContain('Loaded 5 of 12 records');
+    expect(text, 'entities: 2 of 3').toContain('brain.tab.entities: 2 of 3');
+    expect(text, 'facts: 1 of 5').toContain('brain.dataModel.kind.facts: 1 of 5');
+    expect(text, 'files: 1 of 3').toContain('brain.tab.files: 1 of 3');
+    expect(text, 'the chrono entries were all loaded: nothing to say of them').not.toContain('brain.tab.chrono');
+  });
+
   it('writes the numbers for the language: 50,000 of 1,200,345', async () => {
     const p = await cutPage({ records: { shown: 50_000, total: 1_200_345 }, edges: { shown: 1, total: 2 } });
     expect(noticeOf(p), 'a notice').toBeDefined();
@@ -423,6 +437,55 @@ describe('a cut cloud and Load all (C-F6, A-F2)', () => {
     expect(loadAllButton(p).disabled).toBe(false);
     expect(el(p).querySelector('.cloud-state app-error-state'), 'the cloud on the stage is not replaced by an error').toBeNull();
     expect(noticeOf(p), 'the cut is still said').toBeDefined();
+  });
+
+  // Review of 2026-12-09, M1: an answer of the wrong shape is a failed Load all like a refused one: the drawn cloud stays.
+  it('a Load all answer of the wrong shape says so in the notice and keeps the cloud that is drawn', async () => {
+    const p = await cutPage();
+    loadAllButton(p).click();
+    p.fixture.detectChanges();
+    p.http.expectOne(isLoadAll('work')).flush({ space: 'work', ids: 'not a list' });
+    await settle();
+    p.fixture.detectChanges();
+    expect(el(p).textContent, 'the failure in the notice\'s words').toContain('graph.cloud.cut.failed');
+    expect(el(p).querySelector('.cloud-state app-error-state'), 'the drawn cloud is not replaced by an error').toBeNull();
+    expect(noticeOf(p), 'the cut is still said').toBeDefined();
+    expect(loadAllButton(p).disabled, 'Load all can be pressed again').toBe(false);
+    expect(el(p).querySelector<HTMLElement>('.cloud-canvas')?.style.visibility, 'the cloud is still drawn').toBe('visible');
+  });
+});
+
+// Review of 2026-12-09, M4: a table's "view in graph" names an entity; a fact or chrono entry that has the same id is not it.
+describe('a focus record from a table is an entity (M4)', () => {
+  const TWIN: KindRow[] = [
+    { id: 'twin', name: 'The entity', kind: 'entity', at: [0, 0, 0] },
+    { id: 'e2', name: 'Other entity', kind: 'entity', at: [300, 0, 0] },
+    { id: 'twin', name: 'The fact', kind: 'fact', type: '', at: [0, 300, 0] },
+    { id: 'only-fact', name: 'Only a fact', kind: 'fact', type: '', at: [0, -300, 0] },
+  ];
+  const picked = (p: Page): number => priv<() => { picked: number }>(p, 'selection')().picked;
+  const focusNote = (p: Page): string | null => priv<() => string | null>(p, 'focusNote')();
+  async function focused(id: string): Promise<Page> {
+    reducedMotion();
+    const b = kindsAnswer({ space: 'work', rows: TWIN, edges: [], links: [] });
+    const page = mount('work', id, undefined, b.runner);
+    page.http.expectOne(isRead('work')).flush(b.body);
+    await settle();
+    page.frames.run(0);
+    page.fixture.detectChanges();
+    return page;
+  }
+
+  it('picks the entity when a fact has the same id, and says nothing of ambiguity', async () => {
+    const p = await focused('twin');
+    expect(picked(p), 'the entity, record 0').toBe(0);
+    expect(focusNote(p)).toBeNull();
+  });
+
+  it('picks nothing and says the record is missing when only a fact has the id', async () => {
+    const p = await focused('only-fact');
+    expect(picked(p)).toBe(-1);
+    expect(focusNote(p)).toBe('graph.cloud.focusMissing');
   });
 });
 

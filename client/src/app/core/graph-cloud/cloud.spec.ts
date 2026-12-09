@@ -216,6 +216,33 @@ describe('parseGraphCloud on a kinds answer (bundle-443)', () => {
     expect(whole.cut).toBeNull();
   });
 
+  // Review of 2026-12-09, M5: `byKind` is one share per kind of the kinds table, in its order, none shown above its total.
+  describe('the cut\'s byKind', () => {
+    const BY_KIND = [{ shown: 2, total: 2 }, { shown: 0, total: 1 }, { shown: 1, total: 3 }, { shown: 1, total: 1 }];
+    const withCut = (byKind: unknown): KindsAnswer => {
+      const answer = copy(kindsAnswerOf(TWO_MEMBERS)) as KindsAnswer;
+      (answer as { cut?: unknown }).cut = { records: { shown: 4, total: 7, byKind }, edges: { shown: 6, total: 9 } };
+      return answer;
+    };
+    it('names each share\'s kind from the answer\'s kinds table, in its order', () => {
+      const cut = parseGraphCloud(withCut(BY_KIND)).cut;
+      expect(cut?.records.byKind).toEqual(BY_KIND.map((s, k) => ({ ...s, kind: ['entity', 'fact', 'chrono', 'file'][k] })));
+    });
+    it('refuses a byKind that is not one share per kind, by name', () => {
+      expect(refusal(withCut(BY_KIND.slice(1))).field, 'three shares for four kinds').toBe('cut');
+      expect(refusal(withCut('many')).field, 'not a list').toBe('cut');
+    });
+    it('refuses a share that shows more than it holds, and one that is not a count', () => {
+      expect(refusal(withCut(BY_KIND.map((s, k) => (k === 2 ? { shown: 4, total: 3 } : s)))).field, 'shown above total').toBe('cut');
+      expect(refusal(withCut(BY_KIND.map((s, k) => (k === 1 ? { shown: 'none', total: 1 } : s)))).field, 'not a count').toBe('cut');
+    });
+    it('refuses a byKind in an answer that has no kinds table to say what the shares are of', () => {
+      const old = copy(YFLOWS);
+      (old as { cut?: unknown }).cut = { records: { shown: 1, total: 2, byKind: [{ shown: 1, total: 2 }] }, edges: { shown: 0, total: 0 } };
+      expect(refusal(old).field).toBe('cut');
+    });
+  });
+
   it('reads an answer of the old shape, with no kinds, as entities only: kind 0 for every record, edgeKind 0 for every line, no cut', () => {
     const cloud = parseGraphCloud(YFLOWS);
     expect(cloud.kind, 'a kind per record even where the answer names none').toBeInstanceOf(Uint8Array);

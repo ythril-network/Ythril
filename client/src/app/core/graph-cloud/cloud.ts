@@ -4,7 +4,7 @@
  * What search needs is built here too, at load: every name folded and the degree order, so no keystroke pays for them.
  */
 import { foldName } from './fold-name';
-import { RECORD_KINDS } from '../record-kinds';
+import { RECORD_KINDS, type RecordKind } from '../record-kinds';
 
 /** The wire answer, field by field. The server's own is `server/src/brain/graph-cloud.ts` (`GraphCloud`); the doc of each field is there. */
 export interface GraphCloudAnswer {
@@ -33,9 +33,12 @@ export interface GraphCloudAnswer {
 
 /** What a cut answer shows of the space: its records and its lines (edges and links), each `shown` of `total`. */
 export interface CloudCut {
-  readonly records: { readonly shown: number; readonly total: number; readonly byKind?: readonly { shown: number; total: number }[] };
+  readonly records: { readonly shown: number; readonly total: number; readonly byKind?: readonly KindShare[] };
   readonly edges: { readonly shown: number; readonly total: number };
 }
+
+/** What a cut shows of one kind: `kind` is set by the parse from the answer's kinds table, so a wire answer's shares carry none. */
+export interface KindShare { readonly kind?: RecordKind; readonly shown: number; readonly total: number }
 
 /**
  * The cloud a reader holds: records by index, edges by index, and every record's neighbours.
@@ -288,5 +291,26 @@ function cutOf(a: Record<string, unknown>): CloudCut | null {
     const r = p as Record<string, unknown>;
     return { ...r, shown: count(r, 'shown'), total: count(r, 'total') };
   };
-  return { records: part('records'), edges: part('edges') };
+  const records = part('records') as { shown: number; total: number; byKind?: unknown };
+  const edges = part('edges');
+  return { records: records.byKind === undefined ? { shown: records.shown, total: records.total } : { shown: records.shown, total: records.total, byKind: shares(a, records.byKind) }, edges };
+}
+
+/**
+ * The cut's `byKind`: one share per kind of the answer's kinds table, in its order, each a count shown of a count total, none shown above its total.
+ * Each carries its kind's name, so a reader says "Facts: 3 of 5" without the table.
+ */
+function shares(a: Record<string, unknown>, byKind: unknown): KindShare[] {
+  const table = a['kinds'] === undefined ? undefined : strings(a, 'kinds');
+  if (!table) throw new GraphCloudShapeError('cut', 'has a share per kind but the answer names no kinds');
+  if (!Array.isArray(byKind) || byKind.length !== table.length) throw new GraphCloudShapeError('cut', `has ${Array.isArray(byKind) ? byKind.length : 'no list of'} shares where ${table.length} kinds are due`);
+  return byKind.map((s: unknown, k) => {
+    const row = (s !== null && typeof s === 'object' ? s : {}) as Record<string, unknown>;
+    const shown = row['shown'], total = row['total'];
+    const whole = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0;
+    if (!whole(shown) || !whole(total)) throw new GraphCloudShapeError('cut', `share ${k} is not a count shown of a count total`);
+    if (shown > total) throw new GraphCloudShapeError('cut', `share ${k} shows ${shown} of ${total}`);
+    const kind = RECORD_KINDS.find((name) => name === table[k]);
+    return kind ? { kind, shown, total } : { shown, total };
+  });
 }
