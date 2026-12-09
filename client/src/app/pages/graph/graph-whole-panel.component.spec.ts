@@ -33,7 +33,7 @@ function cloud(): GraphCloud {
 const TYPES = [{ key: 'person', label: 'person', count: 130 }, { key: 'thing', label: 'thing', count: 130 }];
 
 interface Mounted { fixture: ComponentFixture<GraphWholePanelComponent>; host: HTMLElement; picks: number[]; onlies: string[] }
-function mount(inputs: { matches?: Int32Array | null; mostConnected?: Int32Array; search?: string }): Mounted {
+function mount(inputs: { matches?: Int32Array | null; mostConnected?: Int32Array; search?: string; shownCount?: number }): Mounted {
   TestBed.configureTestingModule({ imports: [GraphWholePanelComponent, getTranslocoModule({ translation: { en: EN } })] });
   const fixture = TestBed.createComponent(GraphWholePanelComponent);
   const ref = fixture.componentRef;
@@ -43,6 +43,7 @@ function mount(inputs: { matches?: Int32Array | null; mostConnected?: Int32Array
   ref.setInput('types', TYPES);
   ref.setInput('hiddenTypes', new Set<string>());
   ref.setInput('search', inputs.search ?? '');
+  ref.setInput('shownCount', inputs.shownCount ?? (inputs.mostConnected ?? Int32Array.from([0, 1, 2])).length);
   const picks: number[] = [], onlies: string[] = [];
   fixture.componentInstance.pick.subscribe((i: number) => picks.push(i));
   fixture.componentInstance.onlyType.subscribe((t: string) => onlies.push(t));
@@ -88,6 +89,18 @@ describe('the whole-space panel', () => {
   it('holds the most connected list to 200 buttons too', () => {
     const m = mount({ mostConnected: Int32Array.from({ length: RECORDS }, (_, i) => i) });
     expect(recordButtons(m)).toHaveLength(LIST_CAP);
+  });
+
+  it('says how many shown records the capped most connected list leaves out (review-c 4)', () => {
+    const shown = LIST_CAP + 37;
+    const m = mount({ mostConnected: Int32Array.from({ length: LIST_CAP }, (_, i) => i % RECORDS), shownCount: shown });
+    expect(m.host.textContent).toContain('37 more not listed');
+  });
+
+  it('the no-match line is no live region of its own: the tab\'s region says the count (review-c 6)', () => {
+    const none = mount({ matches: new Int32Array(0), search: 'zzz' });
+    expect(none.host.querySelector('.whole-none')?.getAttribute('role') ?? null).toBeNull();
+    expect(none.host.querySelector('[role="status"], [aria-live]')).toBeNull();
   });
 
   it('a row picks its record, and shows its degree', () => {

@@ -3,8 +3,9 @@
  *
  * ## What it answers
  *
- * - `recordsInView(cloud, scene, cap)`: with a pick, its neighbourhood, the open record first; else the search's matches, in their order;
- *   else the most connected records. The record panel's Neighbourhood list and the screen-reader list read this one array.
+ * - `recordsInView(cloud, scene, cap)`: with a pick, its neighbourhood, the open record first; else, while a search is set, its matches in
+ *   their order, none when none match; else the most connected records. The record panel's Neighbourhood list and the screen-reader list read this one array.
+ * - `recordsInViewCount(cloud, scene)`: how many records that answer stands for before the cap, for a heading and its "more" line.
  * - `mostConnected(cloud, dot, cap)`: the shown records, most connected first, ties by index, read off the cloud's degree order.
  *
  * ## What it prevents
@@ -27,6 +28,8 @@ export const IN_VIEW_CAP = 200;
 export interface InViewScene {
   readonly hood: Neighbourhood | null;
   readonly matches: ArrayLike<number>;
+  /** A search is set: its matches are the answer even when there are none, never the most connected in their place. */
+  readonly searching: boolean;
   readonly visibility: CloudVisibility;
 }
 
@@ -42,22 +45,39 @@ export function mostConnected(cloud: GraphCloud, dot: Uint8Array, cap = IN_VIEW_
   return out.slice(0, k);
 }
 
+/** Whether record `i` of the scene may be named: shown by the filter, or the open record, which is named whatever the filter. */
+function nameable(scene: InViewScene, i: number): boolean {
+  return scene.visibility.dot[i] === 1 || (scene.hood !== null && i === scene.hood.root);
+}
+
+/**
+ * How many records `recordsInView` stands for before its cap: what a list's heading counts and its "N more not listed" line is worked from
+ * (review-c 3). Counted, not listed, so it costs no array the size of the cloud.
+ */
+export function recordsInViewCount(cloud: GraphCloud, scene: InViewScene): number {
+  assertPerRecord(cloud, scene.visibility.dot, 'recordsInViewCount visibility.dot');
+  const { hood, matches, searching } = scene;
+  if (!hood && !searching) return scene.visibility.shownRecords;
+  const from: ArrayLike<number> = hood ? hood.members : matches;
+  let n = 0;
+  for (let k = 0; k < from.length; k++) if (nameable(scene, from[k])) n++;
+  return n;
+}
+
 /** The records in view: the pick's neighbourhood (open record first), else the matches, else the most connected; never a hidden one but the open record; at most `cap`. */
 export function recordsInView(cloud: GraphCloud, scene: InViewScene, cap = IN_VIEW_CAP): Int32Array {
   const dot = scene.visibility.dot;
   assertPerRecord(cloud, dot, 'recordsInView visibility.dot');
-  const { hood, matches } = scene;
-  if (!hood && matches.length === 0) return mostConnected(cloud, dot, cap);
+  const { hood, matches, searching } = scene;
+  // a search that matches nothing names nothing: the most connected would be names no button of the side lists reaches (review-c 1)
+  if (!hood && !searching) return mostConnected(cloud, dot, cap);
   const limit = Math.max(0, cap);
   const out: number[] = [];
   if (hood) {
     // the members come root first, so the open record leads the list
-    for (let k = 0; k < hood.members.length && out.length < limit; k++) {
-      const i = hood.members[k];
-      if (i === hood.root || dot[i] === 1) out.push(i);
-    }
+    for (let k = 0; k < hood.members.length && out.length < limit; k++) if (nameable(scene, hood.members[k])) out.push(hood.members[k]);
   } else {
-    for (let k = 0; k < matches.length && out.length < limit; k++) if (dot[matches[k]] === 1) out.push(matches[k]);
+    for (let k = 0; k < matches.length && out.length < limit; k++) if (nameable(scene, matches[k])) out.push(matches[k]);
   }
   return Int32Array.from(out);
 }

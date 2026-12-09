@@ -61,6 +61,8 @@ export class ViewBarSearchComponent {
   /** A short note beside the field (431: an invalid pattern); null shows none. */
   readonly note = input<string | null>(null);
   readonly maxLength = input<number>(SEARCH_MAX_CHARS);
+  /** The up and down arrows step through the host's matches (`step`); off, they keep their own meaning in the field (review-b 9). */
+  readonly stepping = input<boolean>(false);
   readonly valueChange = output<string>();
   readonly enter = output<void>();
   readonly step = output<1 | -1>();
@@ -88,7 +90,7 @@ export class ViewBarSearchComponent {
       this.valueChange.emit('');
     } else if (e.key === 'Enter') {
       this.enter.emit();
-    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    } else if (this.stepping() && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault();
       this.step.emit(e.key === 'ArrowDown' ? 1 : -1);
     }

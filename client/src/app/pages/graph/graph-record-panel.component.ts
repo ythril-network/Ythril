@@ -119,6 +119,7 @@ const TABS: readonly Tab[] = ['data', 'relations'];
     .rec-hood summary { min-height: 24px; cursor: pointer; font-size: 12.5px; color: var(--text-secondary); }
     .rec-hood summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .rec-hood-list { list-style: none; margin: 6px 0 0; padding: 0; }
+    .rec-hood-more { margin: 6px 0 0; font-size: 12px; color: var(--text-muted); }
     .rec-grip { display: none; }
     @media (max-width: ${GRAPH_PHONE_MAX_WIDTH}px) {
       .rec-grip { display: flex; justify-content: center; align-items: center; position: sticky; top: 0; z-index: 2; width: 100%; height: 20px; padding: 0;
@@ -167,12 +168,13 @@ const TABS: readonly Tab[] = ['data', 'relations'];
       @if (members(); as hood) {
         @if (hood.length > 0) {
           <details class="rec-hood">
-            <summary>{{ 'graph.record.neighbourhood' | transloco: { count: hood.length } }}</summary>
+            <summary>{{ 'graph.record.neighbourhood' | transloco: { count: hoodCount() } }}</summary>
             <ul class="rec-hood-list">
               @for (i of hood; track i) {
                 <li><app-graph-record-row [cloud]="cloud()" [index]="i" [current]="i === index()" (press)="onRelationPick($event)" /></li>
               }
             </ul>
+            @if (hoodNotListed() > 0) { <p class="rec-hood-more">{{ hoodMoreText() }}</p> }
           </details>
         }
       }
@@ -204,6 +206,11 @@ export class GraphRecordPanelComponent implements AfterViewInit {
    * list names, so every record named there is a button here (R28, challenge F9). Null or empty: no Neighbourhood section.
    */
   readonly members = input<Int32Array | null>(null);
+  /** How many records the neighbourhood shows before the list's cap; the heading counts these, not the listed ones (review-c 3). Null: the list's length. */
+  readonly memberCount = input<number | null>(null);
+  protected readonly hoodCount = computed(() => Math.max(this.memberCount() ?? 0, this.members()?.length ?? 0));
+  protected readonly hoodNotListed = computed(() => this.hoodCount() - (this.members()?.length ?? 0));
+  protected readonly hoodMoreText = computed(() => this.plural.text('graph.cloud.panel.more', this.hoodNotListed()));
   /** The panel opened from a side list: its heading takes the focus when it is made, so the focus is not lost with the row that held it (challenge F8). */
   readonly takeFocus = input(false);
   /** A record the Relations tab asks to pick, by its index in the cloud. */
@@ -303,6 +310,8 @@ export class GraphRecordPanelComponent implements AfterViewInit {
    * is announced.
    */
   protected onRelationPick(v: number): void {
+    // the open record's own row: it is shown already, so nothing is announced, moved or picked again (review-c 8)
+    if (v === this.index()) return;
     this.pickedAnnouncement.set(this.transloco.translate('graph.record.rel.picked', { name: this.cloud().names[v] ?? '' }));
     this.host.nativeElement.querySelector<HTMLElement>('.rec-name')?.focus();
     this.pick.emit(v);

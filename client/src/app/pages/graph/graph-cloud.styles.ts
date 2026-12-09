@@ -61,27 +61,9 @@ export const GRAPH_CLOUD_STYLES = `
     border-radius: 6px;
     pointer-events: none;
   }
-  /* Whole cloud in the stage's top-left corner, in the pills' look */
-  .vb-corner {
-    position: absolute;
-    top: 10px;
-    left: 10px;
-    z-index: 2;
-    min-height: 24px;
-    padding: 0 9px;
-    font: inherit;
-    font-size: 11.5px;
-    color: var(--text-primary);
-    background: var(--bg-elevated);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    cursor: pointer;
-    transition: border-color var(--transition);
-  }
-  .vb-corner:hover { border-color: var(--text-muted); }
-  .vb-corner:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  @media (prefers-reduced-motion: reduce) { .vb-corner { transition: none; } }
-  @media (forced-colors: active) { .vb-corner, .cloud-counts { border-color: CanvasText; } }
+  /* Whole cloud in the stage's top-left corner; its look is the shared pill's (vb-pill, VIEW_BAR_TOKENS), only its place is here */
+  .vb-corner { position: absolute; top: 10px; left: 10px; z-index: 2; }
+  @media (forced-colors: active) { .cloud-counts { border-color: CanvasText; } }
 
   .cloud-main { display: flex; flex: 1; min-height: 0; gap: 10px; }
   .cloud-panel { flex: 0 0 380px; max-width: 40%; }

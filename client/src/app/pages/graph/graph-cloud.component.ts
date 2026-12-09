@@ -49,7 +49,8 @@
  *   layout and then deletes its stored one; sign-out clears them all (`AuthService.logout`).
  */
 import {
-  AfterViewInit, ChangeDetectionStrategy, Component, ElementRef, Input, NgZone, OnDestroy, Renderer2, computed, forwardRef, inject, signal, viewChild,
+  AfterViewInit, ChangeDetectionStrategy, Component, ElementRef, Injector, Input, NgZone, OnDestroy, Renderer2, afterNextRender, computed, forwardRef, inject,
+  signal, viewChild,
 } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Subscription, TimeoutError, timeout } from 'rxjs';
@@ -58,7 +59,7 @@ import { DEFAULT_CAMERA, ease, fitCamera, flyTo, orbit, pan, zoom, type Flight, 
 import { editRecord, parseGraphCloud, type GraphCloud } from '../../core/graph-cloud/cloud';
 import { applyView, viewOf, type AppliedView } from '../../core/graph-cloud/apply-view';
 import { NO_FILTER, cloudVisibility, labelEntries, onlyType, typeEntries, type CloudFilter } from '../../core/graph-cloud/filters';
-import { mostConnected, recordsInView } from '../../core/graph-cloud/in-view';
+import { mostConnected, recordsInView, recordsInViewCount } from '../../core/graph-cloud/in-view';
 import { NO_LAYOUT_STORE, layoutCloud } from '../../core/graph-cloud/layout-cache';
 import {
   MAX_DEPTH, MIN_DEPTH, PULL_MEMBER_CAP, pullForwardLayout, pulledPositions, type CloudAlpha, type Neighbourhood, type PullForward,
@@ -76,7 +77,7 @@ import { loadFailureText } from '../../core/load-failure-text';
 import { ErrorStateComponent } from '../../shared/error-state.component';
 import { HelpToggleComponent } from '../../shared/help-toggle.component';
 import { FocusHandoffDirective } from '../../shared/focus-handoff.directive';
-import { VIEW_BAR, ViewBarSearchComponent } from '../../shared/view-bar';
+import { VIEW_BAR, VIEW_BAR_TOKENS, ViewBarSearchComponent } from '../../shared/view-bar';
 import { GraphLoadWatch } from './graph-load-watch';
 import { readinessText, type ReadinessReason } from './graph-readiness';
 import { chooseLabels } from './graph-labels';
@@ -121,8 +122,11 @@ interface Press { x: number; y: number; lastX: number; lastY: number; pans: bool
 let clouds = 0;
 interface Pulling { from: number; to: number; start: number; }
 
-/** Whether two member lists hold the same records in the same order. */
-function sameMembers(a: Int32Array, b: Int32Array): boolean {
+/**
+ * Whether two arrays hold the same values in the same order: two member lists, or two visible-edge masks. A filter change computes a fresh
+ * mask, so comparing identity would lay a pull out again on every toggle that hides none of its edges (review-b 3).
+ */
+function sameValues(a: Int32Array | Uint8Array, b: Int32Array | Uint8Array): boolean {
   if (a === b) return true;
   if (a.length !== b.length) return false;
   for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) return false;
@@ -139,7 +143,7 @@ function sameMembers(a: Int32Array, b: Int32Array): boolean {
   ],
   // the Relations tab marks a related record the filters hide; the record panel between them carries nothing of it
   providers: [{ provide: CLOUD_SHOWN, useExisting: forwardRef(() => GraphCloudComponent) }],
-  styles: [GRAPH_CLOUD_STYLES],
+  styles: [VIEW_BAR_TOKENS, GRAPH_CLOUD_STYLES],
   template: `
     <app-view-bar class="cloud-bar">
       <!-- search stays mounted while a space is set, so a reload keeps its text and its focus (vet g2 R3); it is never folded -->
@@ -220,19 +224,19 @@ function sameMembers(a: Int32Array, b: Int32Array): boolean {
       <div #labels class="cloud-labels" aria-hidden="true"></div>
       <!-- after the canvas in the document, so Tab reaches the cloud first (vet g1) -->
       @if (drawn()) {
-        <button type="button" class="cloud-whole vb-corner" [attr.title]="'graph.cloud.wholeHint' | transloco" (click)="onWholeClick()">{{ 'graph.cloud.whole' | transloco }}</button>
+        <button type="button" class="cloud-whole vb-pill vb-corner" [attr.title]="'graph.cloud.wholeHint' | transloco" (click)="onWholeClick()">{{ 'graph.cloud.whole' | transloco }}</button>
       }
       @if (shownText(); as shown) { <p class="cloud-counts">{{ shown }}</p> }
     </div>
     @if (picked(); as p) {
       @if (cloud; as c) {
-        <app-graph-record-panel class="cloud-panel" [record]="p" [cloud]="c" [index]="selected()" [members]="inView()" [takeFocus]="panelTakesFocus()"
+        <app-graph-record-panel class="cloud-panel" [record]="p" [cloud]="c" [index]="selected()" [members]="inView()" [memberCount]="inViewCount()" [takeFocus]="panelTakesFocus()"
           (pick)="select($event)" (closed)="closePanel()" (saved)="onSaved($event)" />
       }
     } @else if (hasRecords()) {
       @if (cloud; as c) {
         <app-graph-whole-panel class="cloud-panel cloud-whole-panel" [cloud]="c" [matches]="matchesShown()" [mostConnected]="mostConnectedShown()"
-          [types]="typeMenu()" [hiddenTypes]="filter().hiddenTypes" [search]="selection().search" (pick)="pickFromList($event)" (onlyType)="showOnlyType($event)" />
+          [types]="typeMenu()" [hiddenTypes]="filter().hiddenTypes" [search]="selection().search" [shownCount]="visibility()?.shownRecords ?? 0" (pick)="pickFromList($event)" (onlyType)="showOnlyType($event)" />
       }
     }
     </div>
@@ -247,6 +251,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
   private readonly zone = inject(NgZone);
   private readonly dom = inject(Renderer2);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
   private readonly transloco = inject(TranslocoService);
   private readonly plural = inject(PluralText);
   private readonly layouts = inject(GraphCloudLayouts);
@@ -299,6 +304,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
    * record named to a screen reader is a button in a side list (R28, R29, challenge F9).
    */
   protected readonly inView = signal<Int32Array>(NO_MATCHES);
+  /** How many records `inView` stands for before its cap: the Neighbourhood heading's count (review-c 3). */
+  protected readonly inViewCount = signal(0);
   /** The record panel is opened from a side list: its heading takes the focus (challenge F8). Set by the pick that opens it. */
   protected readonly panelTakesFocus = signal(false);
   /** The next pick comes from a side list. */
@@ -464,6 +471,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     }
     // a filter whose names this cloud lacks is kept, and marks no menu (design 4.4)
     this.cloudState.set({ cloud, rev: 0 });
+    // the search a reload kept counts its matches, and the lists name records, while the layout runs and with no WebGL2 (review-b 2)
+    this.render(this.viewNow(), true);
     if (cloud.ids.length === 0) {
       this.layouts.end(run);
       this.loadWatch.end();
@@ -586,7 +595,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     const panel = this.host.nativeElement.querySelector('app-graph-record-panel');
     const inPanel = !!panel && panel.contains(document.activeElement);
     if (!this.dispatch({ kind: 'hide', dot: view.visibility.dot }, view)) this.render(view);
-    else if (inPanel) this.canvas().nativeElement.focus();
+    else if (inPanel) this.focusHome();
   }
 
   protected setHiddenTypes(hiddenTypes: ReadonlySet<string>): void {
@@ -626,7 +635,17 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
   protected onSearchKey(e: KeyboardEvent): void {
     if (e.key !== 'Escape' || e.defaultPrevented) return;
     this.cancelSearch();
-    this.canvas().nativeElement.focus();
+    this.focusHome();
+  }
+
+  /**
+   * Where the focus goes when what held it is gone or left (the panel's close, Escape, a filter closing the panel): the canvas, where the keys
+   * work, while it is drawn; without a picture (no WebGL2, R32) the canvas is hidden and takes no focus, so the whole-space panel's title takes
+   * it once that panel is rendered (review-c 2).
+   */
+  private focusHome(): void {
+    if (this.drawn()) { this.canvas().nativeElement.focus(); return; }
+    afterNextRender(() => this.host.nativeElement.querySelector<HTMLElement>('.whole-title')?.focus(), { injector: this.injector });
   }
 
   /** Back to the whole cloud: the pick and the search cleared (and Pull forward undone with them), the camera flown to frame everything. */
@@ -690,7 +709,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
   /** The panel's close removes the button that holds the focus: the focus goes to the canvas, where Escape, the arrows and Enter work, not to the page. */
   protected closePanel(): void {
     this.dispatch({ kind: 'close' });
-    this.canvas().nativeElement.focus();
+    this.focusHome();
   }
 
   /**
@@ -730,7 +749,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     if (host.querySelector('app-entry-popup') || document.querySelector('[aria-modal="true"]')) return;
     if (!this.dispatch({ kind: 'escape', target })) return;
     e.preventDefault();
-    this.canvas().nativeElement.focus();
+    this.focusHome();
   }
 
   /**
@@ -764,6 +783,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     this.matchesShown.set(this.matches);
     const cloud = this.cloud, base = this.base, r = this.renderer;
     this.inView.set(view && cloud ? recordsInView(cloud, view) : NO_MATCHES);
+    this.inViewCount.set(view && cloud ? recordsInViewCount(cloud, view) : 0);
     this.announce();
     if (!view || !cloud || !base || !r) return;
     r.setAlpha(view.alpha.dots, view.alpha.edges);
@@ -777,7 +797,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     if (hood && this.pulled() && !tooMany) {
       // the same members over the same visible edges, pulled or being pulled: the layout and the camera stay (vet g2 P2)
       const pulling = this.pulling ? this.pulling.to === 1 : this.pullT === 1;
-      const same = !!this.pull && pulling && this.pullFor?.edge === view.visibility.edge && sameMembers(this.pullFor.members, hood.members);
+      const same = !!this.pull && pulling && !!this.pullFor && sameValues(this.pullFor.edge, view.visibility.edge) && sameValues(this.pullFor.members, hood.members);
       if (same) return;
       this.pull = pullForwardLayout(cloud, base, hood, view.visibility.edge);
       this.pullFor = { members: hood.members, edge: view.visibility.edge };
@@ -906,6 +926,9 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     this.matches = NO_MATCHES; this.matchList = [];
     this.matchesShown.set(NO_MATCHES);
     this.inView.set(NO_MATCHES);
+    this.inViewCount.set(0);
+    // the next cloud's counts are said even when they read as the last ones did (review-c 7); teardown comes through here too
+    this.lastSaid = '';
     this.pulling = null; this.flight = null; this.fitted = null; this.hover = -1; this.moved = false;
     this.presses.clear(); this.pinch = 0; this.pinched = false;
     this.drawn.set(false);

@@ -189,6 +189,17 @@ describe('search and the pick (challenge F1), a reload and Whole cloud', () => {
     el(page).remove();
   });
 
+  it('a reload counts the kept search\'s matches as soon as the cloud is read, before any layout step (review-b 2)', async () => {
+    const page = await loaded();
+    await typeSearch(page, 'ta');
+    page.c.load();
+    page.http.expectOne(urlOf('work')).flush(answer('work'));
+    page.fixture.detectChanges();
+    expect(el(page).querySelector('app-view-bar-search')?.textContent, 'not "0 matches" while the layout runs').toContain('2 matches');
+    await settle();
+    el(page).remove();
+  });
+
   it('Whole cloud clears the search with the pick', async () => {
     const page = await loaded();
     await typeSearch(page, 'ta');

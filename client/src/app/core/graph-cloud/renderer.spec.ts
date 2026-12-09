@@ -188,7 +188,7 @@ describe('the cloud renderer', () => {
     r.setEmphasis(-1, HIDDEN);
     expect(alphaOf(HIDDEN), 'a hidden dot under the pointer stays hidden').toBe(0);
     r.setEmphasis(-1, FADED_DOT);
-    expect(alphaOf(FADED_DOT), 'a faded dot under the pointer is lifted').toBeGreaterThanOrEqual(HOVER_MIN_ALPHA);
+    expect(alphaOf(FADED_DOT), 'a faded dot under the pointer is lifted').toBeGreaterThanOrEqual(Math.fround(HOVER_MIN_ALPHA));
     expect(alphaOf(HIDDEN)).toBe(0);
   });
 

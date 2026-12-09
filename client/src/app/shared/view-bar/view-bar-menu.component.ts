@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, inject, input, output, viewChild } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import type { MenuEntry } from '../../core/graph-cloud/filters';
+import { PluralPipe } from '../../core/plural.pipe';
 import { VIEW_BAR_TOKENS } from './view-bar.styles';
 
 export type { MenuEntry } from '../../core/graph-cloud/filters';
@@ -29,12 +30,13 @@ export const MENU_LISTED_CAP = 500;
   selector: 'app-view-bar-menu',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TranslocoPipe],
+  imports: [TranslocoPipe, PluralPipe],
   styles: [VIEW_BAR_TOKENS, `
     :host { display: inline-block; position: relative; }
     .vb-menu > summary { list-style: none; }
     .vb-menu > summary::-webkit-details-marker { display: none; }
-    .vb-menu[open] > summary { border-color: var(--text-muted); }
+    .vb-menu[open] > summary:not(.vb-on) { border-color: var(--text-muted); }
+    @media (forced-colors: active) { .vb-menu[open] > summary:not(.vb-on) { border-color: ButtonText; } }
     .vb-pop {
       position: absolute;
       top: calc(100% + 4px);
@@ -87,10 +89,10 @@ export const MENU_LISTED_CAP = 500;
         <fieldset>
           <legend class="sr-only">{{ label() }}</legend>
           @for (e of listed(); track e.key) {
-            <label class="vb-row"><input type="checkbox" [checked]="!hidden().has(e.key)" (change)="onCheck(e.key, $event)" /> <span class="vb-name">{{ e.label }}</span> <span class="vb-count">{{ e.count }}</span></label>
+            <label class="vb-row"><input type="checkbox" [checked]="!hidden().has(e.key)" (change)="onCheck(e.key, $event)" /> <span class="vb-name">{{ e.label }}</span>&ngsp;<span class="vb-count">{{ e.count }}</span></label>
           }
         </fieldset>
-        @if (unlisted() > 0) { <p class="vb-more">{{ 'viewBar.menu.notListed' | transloco }}: {{ unlisted() }}</p> }
+        @if (unlisted() > 0) { <p class="vb-more">{{ unlisted() | plural:'viewBar.menu.notListed' }}</p> }
       </div>
     </details>
   `,
@@ -124,8 +126,11 @@ export class ViewBarMenuComponent {
   }
 
   protected onToggle(): void {
-    if (this.details().nativeElement.open) this.startListening();
-    else this.stopListening();
+    const details = this.details().nativeElement;
+    if (!details.open) { this.stopListening(); return; }
+    this.startListening();
+    // the reader lands in the list, so a checkbox's change keeps the focus inside the menu (R20)
+    details.querySelector<HTMLInputElement>('.vb-row input')?.focus();
   }
 
   protected onKey(e: KeyboardEvent): void {

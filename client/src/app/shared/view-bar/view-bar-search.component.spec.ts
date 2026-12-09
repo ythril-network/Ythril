@@ -92,14 +92,24 @@ describe('the shared search field', () => {
     expect(m.values).toEqual([]);
   });
 
-  it('Enter emits enter, and the down and up arrows step forward and back', () => {
-    const m = mount();
+  it('Enter emits enter, and with stepping on the down and up arrows step forward and back', () => {
+    const m = mount({ stepping: true });
     type(m, 'a');
     press(m, 'Enter');
-    press(m, 'ArrowDown');
+    const down = press(m, 'ArrowDown');
     press(m, 'ArrowUp');
     expect(m.enters).toHaveLength(1);
     expect(m.steps).toEqual([1, -1]);
+    expect(down.defaultPrevented, 'the arrow is the step\'s').toBe(true);
+  });
+
+  it('with stepping off the arrows keep their meaning in the field: nothing steps and nothing is prevented (review-b 9)', () => {
+    const m = mount();
+    type(m, 'a');
+    const down = press(m, 'ArrowDown');
+    const up = press(m, 'ArrowUp');
+    expect(m.steps).toEqual([]);
+    expect(down.defaultPrevented || up.defaultPrevented).toBe(false);
   });
 
   it('focus() puts the focus in the field', () => {
