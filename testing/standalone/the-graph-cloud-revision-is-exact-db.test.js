@@ -252,6 +252,34 @@ describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
       assert.equal(after.status, 200, `a delete from facts left the revision where it was (${after.status})`);
       assert.notEqual(after.etag, before);
     });
+
+    describe('the files part of the revision is the caller\'s to read (review of 2026-12-09, S2)', () => {
+      let narrowKey, wideKey;
+      before(async () => {
+        narrowKey = (await d.mint('gcrev-rev-no-files', { [REV]: d.row({ knowledge: 'read' }) })).key;
+        wideKey = (await d.mint('gcrev-rev-files', { [REV]: d.row({ knowledge: 'read', files: 'read' }) })).key;
+      });
+      const tagOf = async (key, query = 'kinds=all') => {
+        const r = await cloud(REV, {}, query, key);
+        assert.equal(r.status, 200, r.text.slice(0, 300));
+        assert.ok(r.etag?.startsWith(`"${REV}:`), `no hold is open: the answer has its revision as its ETag (${r.etag})`);
+        return r.etag;
+      };
+
+      it('a caller who may not read files gets a revision that no file write moves, and one who may gets another', async () => {
+        const narrowBefore = await tagOf(narrowKey), wideBefore = await tagOf(wideKey);
+        assert.notEqual(narrowBefore, wideBefore, 'two callers who get different answers share one revision: a cache keyed on it serves one the other\'s');
+        await land(REV, 'files', { _id: 'rev/s2-file.md', path: 'rev/s2-file.md' });
+        assert.equal(await tagOf(narrowKey), narrowBefore, 'a file write moved the revision of a caller who reads no file: its top and count reach him');
+        assert.notEqual(await tagOf(wideKey), wideBefore, 'a file write left the revision of a caller who reads files where it was');
+      });
+
+      it('the plain cloud\'s revision is the same for both callers, and is the one it always was', async () => {
+        const narrow = await tagOf(narrowKey, ''), wide = await tagOf(wideKey, '');
+        assert.equal(narrow, wide);
+        assert.match(narrow, new RegExp(`^"${REV}:\\d+\\.\\d+\\.\\d+\\.\\d+"$`), 'today\'s text: <member>:<entityTop>.<entityCount>.<edgeTop>.<edgeCount>');
+      });
+    });
   });
 
   describe('the rows that are records, and the ones that are not (bundle-443)', () => {
@@ -468,6 +496,20 @@ describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
     } finally { mods.cloud.setGraphCloudCeilingsForTest(undefined); }
   });
 
+  // Review of 2026-12-09, M3: the lines the read did not reach are counted, and only the ones whose two ends are of a kind this caller reads.
+  it('the lines a stopped read did not reach are counted without the ones whose end is a kind the caller may not read', async () => {
+    mods.cloud.setGraphCloudCeilingsForTest({ edges: 2 });
+    try {
+      const narrow = (await d.mint('gcrev-m3-no-files', { [CUT_C]: d.row({ knowledge: 'read' }) })).key;
+      const wide = await cloud(CUT_C, {}, 'kinds=all');
+      assert.equal(wide.status, 200, wide.text.slice(0, 300));
+      assert.deepEqual(wide.body.cut.edges, { shown: 2, total: 5 }, 'three edges and two links of the member, two of them shown');
+      const r = await cloud(CUT_C, {}, 'kinds=all', narrow);
+      assert.equal(r.status, 200, r.text.slice(0, 300));
+      assert.deepEqual(r.body.cut.edges, { shown: 2, total: 4 }, 'the link from a file the caller may not read is no line of this cloud: it is not counted as one the cut left out');
+    } finally { mods.cloud.setGraphCloudCeilingsForTest(undefined); }
+  });
+
   // GUARD: passes on the base by design. A request that did not opt in is answered as it always was, so an open tab never reads a cut as whole.
   it('GUARD: without kinds=all a read over the record or the edge ceiling is refused, as it was', async () => {
     for (const lowered of [{ records: 4 }, { edges: 2 }]) {
@@ -526,6 +568,49 @@ describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
       });
       assert.ok(r.body.names.reduce((n, s) => n + [...s].length, 0) <= 106, 'the names together stay within the bound');
     } finally { mods.cloud.setGraphCloudCeilingsForTest(undefined); }
+  });
+
+  describe('a read whose client has gone counts nothing more (review of 2026-12-09, guard)', () => {
+    /** Every `countDocuments` the driver is asked for a collection of the cut view, with `onCount` told of each; `restore()` puts the driver back. */
+    function watchCounts({ onFind } = {}) {
+      const proto = Object.getPrototypeOf(d.col(d.spaceCollection(CUT_C, 'entities')));
+      const real = { find: proto.find, countDocuments: proto.countDocuments };
+      const counted = [];
+      proto.countDocuments = function observed(...args) {
+        if (/^gcrev-cut-[cd]_/.test(this.collectionName)) counted.push(this.collectionName);
+        return real.countDocuments.apply(this, args);
+      };
+      proto.find = function observed(...args) {
+        if (/^gcrev-cut-[cd]_/.test(this.collectionName)) onFind?.(this.collectionName);
+        return real.find.apply(this, args);
+      };
+      return { counted, restore() { proto.find = real.find; proto.countDocuments = real.countDocuments; } };
+    }
+
+    it('the revision\'s counts are not asked once the signal has aborted', async () => {
+      const gone = new AbortController();
+      gone.abort();
+      const watch = watchCounts();
+      try {
+        await assert.rejects(mods.cloud.graphCloudRevision([CUT_C, CUT_D], Date.now(), { kinds: true, signal: gone.signal }), { name: 'AbortError' });
+      } finally { watch.restore(); }
+      assert.deepEqual(watch.counted, [], 'a revision of a client that has gone counted every collection of every member');
+    });
+
+    it('the final count of a read that stopped early is not asked once the signal has aborted', async () => {
+      mods.cloud.setGraphCloudCeilingsForTest({ edges: 2 });
+      const gone = new AbortController();
+      let abortedAt = -1;
+      const watch = watchCounts({ onFind: (name) => { if (name.endsWith('_edges') && abortedAt < 0) { abortedAt = watch.counted.length; gone.abort(); } } });
+      try {
+        await assert.rejects(
+          mods.cloud.readGraphCloudKinds(VIEW, [CUT_C, CUT_D], '', { caller: { instanceAdmin: true }, all: false, startedAt: Date.now(), signal: gone.signal }),
+          { name: 'AbortError' },
+        );
+      } finally { watch.restore(); mods.cloud.setGraphCloudCeilingsForTest(undefined); }
+      assert.ok(abortedAt >= 0, 'the edges were read: the case is the stop after the lines');
+      assert.deepEqual(watch.counted.slice(abortedAt), [], 'a read whose client had gone counted the lines it did not reach');
+    });
   });
 
   describe('one all=1 read at a time', () => {

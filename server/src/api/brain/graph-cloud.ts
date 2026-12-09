@@ -58,7 +58,7 @@ const SERVICE_UNAVAILABLE = 503;
  * What the request asks for: `kinds=all` opts into every record kind (the answer an old tab cannot read, so only on request), and `all=1`
  * only with it raises the ceilings. Any other value of either is today's request, answered as it always was.
  */
-const CloudQuery = z.object({ kinds: z.unknown().optional(), all: z.unknown().optional() }).passthrough();
+export const CloudQuery = z.object({ kinds: z.unknown().optional(), all: z.unknown().optional() }).passthrough();
 
 // GET /api/brain/spaces/:spaceId/graph-cloud — every entity, every edge between two of them, the edges left out, and the revision; with
 // `kinds=all`, every record kind, the links, and what a cut left out.
@@ -90,7 +90,8 @@ graphCloudRouter.get('/spaces/:spaceId/graph-cloud', globalRateLimit, requireSpa
     const read = (revision: string): Promise<GraphCloud> => (kinds
       ? readGraphCloudKinds(spaceId, members, revision, { caller, all, startedAt, signal })
       : readGraphCloud(spaceId, members, revision, startedAt));
-    const revision = await graphCloudRevision(members, startedAt, { kinds, ...(all ? { budgetMs: GRAPH_CLOUD_ALL_READ_MS } : {}) });
+    // the files collection is in a kinds revision only for a caller who reads the member's files (one revision, one answer); a client that has gone is not counted for
+    const revision = await graphCloudRevision(members, startedAt, { kinds, caller, signal, ...(all ? { budgetMs: GRAPH_CLOUD_ALL_READ_MS } : {}) });
     signal?.throwIfAborted();
     if (revision === null) {
       // A write is landing that no revision could tell from this answer: read, and let nothing cache it.

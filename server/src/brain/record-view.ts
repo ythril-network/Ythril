@@ -58,6 +58,15 @@ export function endpointNameField(kind: Exclude<RefKind, 'file'>): string {
 }
 
 /**
+ * The field a record of ANY kind is named by: a file's `path` (what `recordDisplayName` answers for one), else {@link endpointNameField}.
+ * For a reader that must name the field before it has the record: the graph cloud trims it in the store's projection (bundle-443), so
+ * the map stays here and is not written out a second time there.
+ */
+export function displayNameField(kind: RefKind): string {
+  return kind === 'file' ? 'path' : endpointNameField(kind);
+}
+
+/**
  * What a record of `kind` is called, as a string, or `undefined` when its title field holds none — the one reading of the name field.
  *
  * The view's `title` is this, and so is the display name a graph walk gives a fact or a chrono entry that is reached through a link
