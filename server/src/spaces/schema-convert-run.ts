@@ -30,6 +30,7 @@ import {
   type ConversionStep, type RenameMeta, type ConversionMeta, type ConversionIssueCode,
 } from '@ythril-network/schema/internal';
 import { isDeepStrictEqual } from 'node:util';
+import type { Document } from 'mongodb';
 import { col, asFilter, asUpdate } from '../db/mongo.js';
 import { idKeysetPage, type IdPageSpec } from '../db/id-keyset-page.js';
 import { spaceCollection } from '../db/space-collection.js';
@@ -523,7 +524,18 @@ async function writeOverRead(spaceId: string, read: SchemaConvertRunDoc | null, 
       throw err;
     }
   }
-  const done = await runs(spaceId).replaceOne(asFilter<SchemaConvertRunDoc>({ _id: RUN_ID, generation: read.generation }), doc);
+  return await replaceKeepingCounts(spaceId, read.generation, doc);
+}
+
+/**
+ * Replace the run of generation `generation` with `doc`, KEEPING the counts the store holds now: a pass counts each record as it lands (`onLanded`,
+ * an `$inc` of the counts on that generation), so one that landed between the read `doc` was built from and this write is in the stored counts and
+ * not in `doc`'s, and a plain replace wrote it away (F13). The merge is one atomic step on the stored document. Answers whether it matched.
+ */
+async function replaceKeepingCounts(spaceId: string, generation: number, doc: SchemaConvertRunDoc): Promise<boolean> {
+  // `$literal`: nothing in the document (a step's value, a type's name) is read as an expression.
+  const keep = [{ $replaceWith: { $mergeObjects: [{ $literal: doc }, { counts: '$counts' }] } }];
+  const done = await runs(spaceId).updateOne(asFilter<SchemaConvertRunDoc>({ _id: RUN_ID, generation }), keep as unknown as Document[]);
   return done.matchedCount === 1;
 }
 
@@ -549,8 +561,7 @@ async function restartOnce(spaceId: string): Promise<boolean> {
   const next = restartedSchemaConvertRun(run, { toFp: now.stamp.fp, after: now.meta as ConversionMeta | undefined, at: new Date().toISOString() });
   next.sweepLeaseAt = 0;
   delete next.retryAt;
-  const done = await runs(spaceId).replaceOne(asFilter<SchemaConvertRunDoc>({ _id: RUN_ID, generation: run.generation }), next);
-  if (done.matchedCount === 1) {
+  if (await replaceKeepingCounts(spaceId, run.generation, next)) {
     runInBackground(spaceId);
     watcher.start();
   }
@@ -561,8 +572,7 @@ async function restartOnce(spaceId: string): Promise<boolean> {
 async function restartInPlace(spaceId: string, run: SchemaConvertRunDoc): Promise<SchemaConvertRunDoc | null> {
   const now = readMetaForWrite(spaceId);
   const next = restartedSchemaConvertRun(run, { toFp: now.stamp.fp, after: now.meta as ConversionMeta | undefined, at: new Date().toISOString() });
-  const done = await runs(spaceId).replaceOne(asFilter<SchemaConvertRunDoc>({ _id: RUN_ID, generation: run.generation }), next);
-  return done.matchedCount === 1 ? next : null;
+  return await replaceKeepingCounts(spaceId, run.generation, next) ? next : null;
 }
 
 // ── One pass ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
