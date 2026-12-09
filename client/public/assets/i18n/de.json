@@ -2409,6 +2409,8 @@
   "graph.cloud.pullCapped": "Diese Nachbarschaft hat mehr als {{limit}} Datensätze, zu viele, um sie vor der Wolke auszulegen: sie wird abgeblendet gezeigt, wie ohne Vorziehen.",
   "graph.cloud.help.whole": "Jeder Datensatz des Space ist ein Punkt, gefärbt nach seinem Typ und so groß, wie er Kanten hat. Namen erscheinen, wenn Sie hineinzoomen, darüberfahren oder einen Punkt wählen.",
   "graph.cloud.help.orbit": "Ziehen dreht, Scrollen zoomt, mit rechter Maustaste oder Umschalt ziehen verschiebt. Ein Klick auf einen Punkt wählt ihn und blendet den Rest aus; ein Klick ins Leere oder auf den gewählten Punkt hebt die Auswahl auf. Auch Escape, das Schließen der Datensatz-Ansicht und „Ganze Wolke“ heben sie auf, ebenso Tippen in der Suche und ein Filter, der den geöffneten Datensatz ausblendet. „Ansicht zurücksetzen“ zeigt außerdem wieder jeden Typ und jedes Label, leert die Suche und passt die ganze Wolke ein. Auf einem Touchscreen dreht ein Finger, zwei Finger zoomen.",
+
+  "graph.cloud.help.keys": "Ziehen dreht · Scrollen zoomt · Rechts- oder Umschalt-Ziehen verschiebt · Klick auf einen Punkt wählt ihn",
   "graph.cloud.search.label": "Datensätze nach Namen suchen",
   "graph.cloud.search.count.one": "{{count}} Treffer",
   "graph.cloud.search.count.few": "{{count}} Treffer",

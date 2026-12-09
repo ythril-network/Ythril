@@ -8,8 +8,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { el, loaded, type Page } from './graph-cloud.harness.fixture';
 
-const PANEL_LINES = ['graph.cloud.help.whole', 'graph.cloud.help.search', 'graph.cloud.pullHint'];
-const STAGE_LINE = 'graph.cloud.help.orbit';
+const PANEL_LINES = ['graph.cloud.help.whole', 'graph.cloud.help.orbit', 'graph.cloud.help.search', 'graph.cloud.pullHint'];
+/** One short line: the drive found the whole orbit paragraph squeezed into a 56 px column over the stage at 390 px. */
+const STAGE_LINE = 'graph.cloud.help.keys';
 /** Where the reader's help choice is kept (core/help-mode.service.ts). */
 const HELP_PREFERENCE = 'ythril.help';
 

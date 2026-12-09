@@ -105,3 +105,20 @@ describe('the words of the Graph tab and the view bar (R26)', () => {
     }
   });
 });
+
+/**
+ * The keys line sits over the stage's foot beside the counts, so it stays a short line in every language. The drive of 62317062d found the
+ * 448-character orbit paragraph there squeezed into a 56 px column at 390 px, running over the stage's top edge; that paragraph lives in the
+ * whole-space panel now.
+ */
+const KEYS_LINE_MAX_CHARS = 140;
+
+describe('the stage\'s keys line', () => {
+  it(`is at most ${KEYS_LINE_MAX_CHARS} characters in en, de and pl`, () => {
+    for (const lang of LANGS) {
+      const line = words[lang]['graph.cloud.help.keys'] ?? '';
+      expect(line.length, lang).toBeGreaterThan(0);
+      expect(line.length, `${lang}: ${line}`).toBeLessThanOrEqual(KEYS_LINE_MAX_CHARS);
+    }
+  });
+});
