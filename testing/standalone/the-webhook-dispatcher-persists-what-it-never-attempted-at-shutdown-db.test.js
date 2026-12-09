@@ -153,6 +153,6 @@ describe('the dispatcher persists what it never attempted at shutdown (Q-469)', 
 
   it('startup calls it: bootstrap awaits initRetryQueueIndexes', () => {
     const bootstrap = stripComments(readFileSync('server/src/bootstrap.ts', 'utf8'));
-    assert.match(bootstrap, /await\s+initRetryQueueIndexes\(\)/, 'bootstrap.ts never ensures the retry queue\'s index: the function exists and nothing runs it');
+    assert.match(bootstrap, /(?:await\s+|=>\s*)initRetryQueueIndexes\(\)/, 'bootstrap.ts never ensures the retry queue\'s index: the function exists and nothing runs it');
   });
 });

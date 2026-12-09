@@ -168,7 +168,8 @@ describe('search-index listing is never name-filtered', () => {
     // does not merely fail to inform; it teaches the operator that this log is not worth reading.
     // Comments stripped first: the prose ABOVE the fix quotes the old wording, so a naive search
     // finds the explanation rather than the code and reports the fix as missing.
-    const src = readFileSync(`${ROOT}/spaces/lifecycle.ts`, 'utf8')
+    // The confirmation and its summary live in their own module since Q-1096 S5 (bundle-446), out of lifecycle.ts.
+    const src = readFileSync(`${ROOT}/spaces/index-confirmation.ts`, 'utf8')
       .replace(/^\s*\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
     const at = src.indexOf('readiness confirmed for all');
     assert.ok(at > 0, 'the summary line should still exist for the all-good case');

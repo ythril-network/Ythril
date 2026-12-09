@@ -122,7 +122,8 @@ describe('every deletion, wipe and rename of a space goes through the one runner
     const reconcile = bodyOf(LIFECYCLE, 'reconcilePendingSpaceOp');
     assert.doesNotMatch(reconcile, /pendingSpaceActs|runSpaceAct|resumeSpaceActs/, 'the phase-1 resume reads or runs act entries');
     const phase1 = requireSource(BOOTSTRAP);
-    assert.match(phase1, /afterListening\(\s*\(\)\s*=>\s*(?:void\s+)?[\w.]*resumeSpaceActs\s*\(/, 'bootstrap.ts does not hand resumeSpaceActs to afterListening');
+    // Started as tracked background work inside the callback (Q-1096 S5): `afterListening(() => { startInBackground(kind, key, () => resumeSpaceActs()…`.
+    assert.match(phase1, /afterListening\(\s*\(\)\s*=>\s*(?:\{\s*startInBackground\(\s*'[a-z-]+'\s*,\s*null\s*,\s*\(\)\s*=>\s*|void\s+)?[\w.]*resumeSpaceActs\s*\(/, 'bootstrap.ts does not hand resumeSpaceActs to afterListening');
     const definers = filesMatching(/function\s+resumeSpaceActs\b/).map(([f]) => f);
     assert.equal(definers.length, 1, `resumeSpaceActs is defined in ${definers.length} places: ${definers.join(', ')}`);
     const def = bodyOf(definers[0], 'resumeSpaceActs');
