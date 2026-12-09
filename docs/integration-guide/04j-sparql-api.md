@@ -81,10 +81,10 @@ A query reads the records as the space's schema reads them, as [graph traversal 
 - **Every pattern.** An unbound predicate too: `?s ?p ?o FILTER(?p = :ownedBy)` answers as `?s :ownedBy ?o` does, and `<x> ?p ?o` also
   answers the edges that end at `x` under their inverse names (one more read of the edges that end at it), however many labels have one.
   A statement found through two spellings is answered once. Every record the readings read counts toward `sparql.maxRecordsRead`, as any
-  record a query reads, and a query that stops early (`LIMIT`) reads no more than it takes. A type pattern that reads more than 64 types or
-  spellings once the sub-types, equivalents and inverse names are read (`ENTAILED_PATTERNS_MAX`) is refused `413 sparql_too_much_read`,
-  naming the type, and nothing is answered: name a narrower type. The ancestors and equivalents a `<x> a ?c` answer adds are the type's own
-  closure, so their number is bounded by the schema.
+  record a query reads, and a query that stops early (`LIMIT`) reads no more than it takes.
+  A type pattern that reads more than 64 types or spellings once the sub-types, equivalents and inverse names are read
+  (`ENTAILED_PATTERNS_MAX`) is refused `413 sparql_too_much_read`, naming the type, and nothing is answered: name a narrower type.
+  The ancestors and equivalents a `<x> a ?c` answer adds are the type's own closure, so their number is bounded by the schema.
 - **A query, not a store.** CONSTRUCT and DESCRIBE over a plain query return the statements the readings add, so their answer is no export.
   The [RDF export](06f-exports.md), the `/ld/` pages, a [SPARQL view](#a-sparql-view) (its query and its export) and an Update's `WHERE`
   read the stored form: an edge as it is stored, a record of its own type only.
