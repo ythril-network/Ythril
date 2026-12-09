@@ -483,9 +483,22 @@ class Run {
         const addresses = propertyTermIris(this.ctx.meta, g.kind, type, w.prop);
         if (addresses.includes(q.predicate.value)) owned.set(w.prop, addresses);
       }
-      const [addresses] = owned.size === 1 ? [...owned.values()] : [[]];
-      return (addresses ?? []).filter(a => a !== q.predicate.value).map(a => ({ ...q, predicate: iri(a) }));
+      // A predicate that names more than one property of the type, or none, names no one property: no sibling.
+      const addresses = owned.size === 1 ? [...owned.values()][0] ?? [] : [];
+      return addresses.filter(a => a !== q.predicate.value).map(a => ({ ...q, predicate: iri(a) }));
     };
+  }
+
+  /** The type an Update gives the record by the type statements it inserts (the first that names a type of the kind), `null` when none does. */
+  private typeStatedBy(types: readonly Quad[], kind: Group['kind']): string | null {
+    for (const q of types) {
+      const c = classOfType(q.object);
+      if (c.as !== 'class') continue;
+      const term = termOfIri(c.iri, this.ctx.names);
+      const owner = term.answer === 'term' ? term.owners.find(w => w.kind === kind && w.prop === undefined && w.type !== null) : undefined;
+      if (owner?.type !== undefined && owner.type !== null) return owner.type;
+    }
+    return null;
   }
 
   private stored(g: Group, form: Form): Array<ChangedOp | RecordDelete> {
@@ -562,15 +575,17 @@ class Run {
     this.refuse('server-owned-removed', serverOwned);
 
     // The target, read by the translator with nothing taken from the stored record. A property the record states at several addresses is one value
-    // (R4-1, R4-2): a removed or inserted statement of it counts at every address of it, so the target never holds two values of one field. A retype
-    // changes what the addresses are, and states each statement in full.
-    const sameAddresses = typeRemoved.length === 0 && typesAdded.length === 0 ? this.siblingsAt(g, doc['type'], form.own) : () => [];
+    // (R4-1, R4-2): a removed or inserted statement of it counts at every address of it, so the target never holds two values of one field. An Update
+    // that retypes the record states the old type's addresses in what it removes and the new type's in what it inserts (R5-1).
+    const retyped = typeRemoved.length > 0 || typesAdded.length > 0;
+    const sameAddressesRemoved = this.siblingsAt(g, doc['type'], form.own);
+    const sameAddressesInserted = retyped ? this.siblingsAt(g, this.typeStatedBy(typesAdded, g.kind), form.own) : sameAddressesRemoved;
     // What the Update states after its removals, at any address (an insert the record already holds included): a value it removes at one address and
     // states at another stays.
-    const statedAfter = new Set(g.inserted.flatMap(a => [a, ...sameAddresses(a)]).map(quadSig));
-    const alsoGone = new Set(removedHeld.flatMap(sameAddresses).map(quadSig).filter(s => !statedAfter.has(s)));
+    const statedAfter = new Set(g.inserted.flatMap(a => [a, ...sameAddressesInserted(a)]).map(quadSig));
+    const alsoGone = new Set(removedHeld.flatMap(sameAddressesRemoved).map(quadSig).filter(s => !statedAfter.has(s)));
     const addedSigs = new Set(added.map(quadSig));
-    const alsoAdded = [...new Map(added.flatMap(sameAddresses).filter(s => !form.sigs.has(quadSig(s)) && !addedSigs.has(quadSig(s))).map(s => [quadSig(s), s] as const)).values()];
+    const alsoAdded = [...new Map(added.flatMap(sameAddressesInserted).filter(s => !form.sigs.has(quadSig(s)) && !addedSigs.has(quadSig(s))).map(s => [quadSig(s), s] as const)).values()];
     const target = [...form.quads.filter(q => !removedSigs.has(quadSig(q)) && !alsoGone.has(quadSig(q)) && groupSubjectOf(q.subject, this.ctx.names) === g.addressKey), ...added, ...alsoAdded];
     const result = this.translate(target, g, true);
     this.absorb(result, new Set(added));

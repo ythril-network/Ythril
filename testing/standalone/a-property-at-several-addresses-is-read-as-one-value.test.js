@@ -159,3 +159,18 @@ describe('R4-4 a unit-carrying value of a property with no mark, at two addresse
     assert.ok(reasons.some(r => r.code === 'several-values'), JSON.stringify(reasons.map(r => r.code)));
   });
 });
+
+describe('R5-2 a unit-carrying value at one address and a plain value at another, of a property with no mark', () => {
+  const plain = { w: { type: 'number' } };
+  const kg = lit('5 kg', CDT_UCUM);
+  const seven = lit('7', XSD_DECIMAL);
+  const words = (reasons) => JSON.stringify(reasons.map(r => `${r.code}:${r.outcome}:${r.quads.map(x => x.object.value).join('|')}`));
+
+  for (const [where, a, b] of [['first', [kg], [seven]], ['second', [seven], [kg]]]) {
+    it(`the unit at the ${where} address: the plain value is answered by a reason, never taken and lost; the unit value is kept in warn`, () => {
+      const { ops, reasons } = translate(diamond(plain, 'warn'), file('w', a, b));
+      assert.equal(ops[0]?.fields?.properties?.w, 5, `the value kept is not the unit-carrying one: ${words(reasons)}`);
+      assert.ok(reasons.some(r => r.quads.some(x => x.object.value === '7')), `the plain value is taken with no reason: ${words(reasons)}`);
+    });
+  }
+});
