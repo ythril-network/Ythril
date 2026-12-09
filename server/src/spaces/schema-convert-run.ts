@@ -661,7 +661,6 @@ export function schemaConvertLeftSpec(spaceId: string, kind: KnowledgeType, type
   };
 }
 
-
 /** Write the audit entry of a finished run: no token, its counts and types as its changes. */
 function auditFinished(spaceId: string, run: SchemaConvertRunDoc): void {
   logInternalAudit({
