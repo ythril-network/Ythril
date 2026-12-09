@@ -27,31 +27,14 @@ import {
   type Ledger, type NotTakenWhy, type Stmt,
 } from './schema-from-rdf-store.js';
 import {
-  draftOf, nameKey, readCarries, readTerm, refuseWith, type PropDraft, type ReadContext, type TermReading, type TypeDraft,
+  draftOf, FIXED_LABEL_TEXT, isFixedLabelTerm, nameKey, readCarries, readTerm, refuseWith, type PropDraft, type ReadContext, type TypeDraft,
 } from './schema-from-rdf-drafts.js';
 import { TYPE_RELATION_TERMS } from './schema-owl-shacl.js';
-import { FIXED_TERM_IRIS } from './term-iri.js';
 
 /** The most classes one `owl:AllDisjointClasses` node is read with: a node of more is named `too-large`, never read in part (Q-776, A8). */
 export const ALL_DISJOINT_MEMBERS_MAX = 100;
 /** The most pairwise claims the `owl:AllDisjointClasses` nodes of one file make together: a node past it is named `too-large` (Q-776, A8). */
 export const ALL_DISJOINT_PAIRS_MAX = 5_000;
-
-const FIXED_LABEL_IRIS: ReadonlySet<string> = new Set(Object.values(FIXED_TERM_IRIS));
-const isFixedLabel = (name: string): boolean => Object.hasOwn(FIXED_TERM_IRIS, name);
-
-/**
- * Is the term at `iri` a fixed edge label (Q-769): OWL's own `owl:sameAs` or `owl:differentFrom`, or the vocabulary's `edge/sameAs` an older
- * export wrote? A space with RDF on has them by construction, so a file's declaration of one is no own edge type (Q-776). An own term that
- * holds one of the OWL addresses as its `iri` keeps it, and is read as that term.
- */
-function isFixedLabelTerm(read: TermReading, iri: string): boolean {
-  if (read.how === 'derived') return read.kind === 'edge' && read.prop === undefined && read.type !== null && isFixedLabel(read.type);
-  if (read.how !== 'foreign') return false;
-  if (read.stored === undefined) return FIXED_LABEL_IRIS.has(iri);
-  return read.stored.kind === 'edge' && read.stored.prop === undefined && isFixedLabel(read.stored.type);
-}
-const FIXED_LABEL_TEXT = 'a fixed label of a space with RDF on (OWL\'s own owl:sameAs or owl:differentFrom): the space has it by construction, so it is no edge type of its own';
 
 const CLASS_TYPES: readonly string[] = [OWL('Class'), RDFS('Class')];
 const NUMBER_DATATYPES: readonly string[] = [XSD('decimal'), XSD('double'), XSD('float')];
@@ -239,7 +222,23 @@ const INVERSE_TOO_LARGE_TEXT = 'the file\'s inverse pairs name more labels than 
  * are read; the labels whose data is asked are collected in `probeLabels`.
  */
 export function settleInversePairs(ctx: ReadContext): void {
-  const pairs = new Map<string, { a: TypeDraft; b: TypeDraft; stmts: Stmt[] }>();
+  const decided = new Set<TypeDraft>();
+  for (const pair of inversePairsOf(ctx)) {
+    if (decided.has(pair.a) || decided.has(pair.b)) continue;
+    const stored = storedSideOf(ctx, pair);
+    if (stored === undefined) continue;
+    decided.add(pair.a);
+    decided.add(pair.b);
+    recordInversePair(ctx, pair, stored);
+  }
+}
+
+/** One pair of edge labels the file states an `owl:inverseOf` between: `a` is the code-point-earlier address, `stmts` its statements. */
+interface InversePair { a: TypeDraft; b: TypeDraft; stmts: Stmt[] }
+
+/** The file's `owl:inverseOf` statements between two labels it declares, grouped by the pair (either direction is one pair). */
+function inversePairsOf(ctx: ReadContext): InversePair[] {
+  const pairs = new Map<string, InversePair>();
   for (const stmt of ctx.store.all) {
     if (stmt.quad.predicate.value !== OWL('inverseOf') || stmt.quad.subject.kind !== 'iri') continue;
     const s = labelDraftAt(ctx, stmt.quad.subject.value);
@@ -250,42 +249,50 @@ export function settleInversePairs(ctx: ReadContext): void {
     const pair = pairs.get(key);
     if (pair === undefined) pairs.set(key, { a, b, stmts: [stmt] }); else pair.stmts.push(stmt);
   }
-  const decided = new Set<TypeDraft>();
-  for (const { a, b, stmts } of pairs.values()) {
-    if (decided.has(a) || decided.has(b)) continue;
-    const storedInverse = (x: TypeDraft, y: TypeDraft): boolean => {
-      const def = Object.hasOwn(ctx.storedEdges, x.name!) ? ctx.storedEdges[x.name!] : undefined;
-      return typeof def === 'object' && def !== null && (def as { inverseOf?: unknown }).inverseOf === y.name;
-    };
-    let stored: TypeDraft;
-    if (storedInverse(a, b)) stored = a;
-    else if (storedInverse(b, a)) stored = b;
-    else if (ctx.labelsWithData === 'too-large') {
-      for (const stmt of stmts) { ctx.handled.add(stmt.i); ctx.ledger.name(stmt, 'too-large', INVERSE_TOO_LARGE_TEXT); }
-      continue;
-    } else {
-      ctx.probeLabels.add(a.name!);
-      ctx.probeLabels.add(b.name!);
-      const first = stmts[0]!;
-      const subject = first.quad.subject.kind === 'iri' && first.quad.subject.value === a.termIri ? a : b;
-      const object = subject === a ? b : a;
-      const bothWays = stmts.some(s => s.quad.subject.kind === 'iri' && s.quad.subject.value === object.termIri);
-      const side = (d: TypeDraft) => ({ iri: d.termIri, label: d.name! });
-      stored = storedSideOfInversePair({ subject: side(subject), object: side(object), bothWays }, ctx.labelsWithData).iri === subject.termIri ? subject : object;
-    }
-    const dropped = stored === a ? b : a;
-    decided.add(a);
-    decided.add(b);
-    // The stored label's own statement of the pair, else the one triple the file states (its subject is the dropped side: A13).
-    const claimed = stmts.find(s => s.quad.subject.kind === 'iri' && s.quad.subject.value === stored.termIri) ?? stmts[0]!;
-    stored.claim('inverseOf', dropped.name!, claimed, 'declared');
-    for (const stmt of stmts) ctx.handled.add(stmt.i);
-    dropInverseSide(ctx.ledger, ctx, dropped, stored.name!, claimed);
+  return [...pairs.values()];
+}
+
+/**
+ * Which of the pair is the stored label: the space's stored declaration, else a name already stored as a label (it cannot become an inverse
+ * name, Q-765), else the file's statement and the labels with data. `undefined` when the data would decide and none was probed (`too-large`):
+ * the pair's statements are then named and each property stays a label of its own.
+ */
+function storedSideOf(ctx: ReadContext, { a, b, stmts }: InversePair): TypeDraft | undefined {
+  const storedInverse = (x: TypeDraft, y: TypeDraft): boolean => {
+    const def = Object.hasOwn(ctx.storedEdges, x.name!) ? ctx.storedEdges[x.name!] : undefined;
+    return typeof def === 'object' && def !== null && (def as { inverseOf?: unknown }).inverseOf === y.name;
+  };
+  const storedLabel = (x: TypeDraft): boolean => Object.hasOwn(ctx.storedEdges, x.name!);
+  if (storedInverse(a, b)) return a;
+  if (storedInverse(b, a)) return b;
+  if (storedLabel(a) !== storedLabel(b)) return storedLabel(a) ? a : b;
+  if (ctx.labelsWithData === 'too-large') {
+    for (const stmt of stmts) { ctx.handled.add(stmt.i); ctx.ledger.name(stmt, 'too-large', INVERSE_TOO_LARGE_TEXT); }
+    return undefined;
   }
+  ctx.probeLabels.add(a.name!);
+  ctx.probeLabels.add(b.name!);
+  const first = stmts[0]!;
+  const subject = first.quad.subject.kind === 'iri' && first.quad.subject.value === a.termIri ? a : b;
+  const object = subject === a ? b : a;
+  const bothWays = stmts.some(s => s.quad.subject.kind === 'iri' && s.quad.subject.value === object.termIri);
+  const side = (d: TypeDraft) => ({ iri: d.termIri, label: d.name! });
+  return storedSideOfInversePair({ subject: side(subject), object: side(object), bothWays }, ctx.labelsWithData).iri === subject.termIri ? subject : object;
+}
+
+/** Record the decision: the stored label holds the other as its inverse name, and the other is dropped, each of its statements named. */
+function recordInversePair(ctx: ReadContext, { a, b, stmts }: InversePair, stored: TypeDraft): void {
+  const dropped = stored === a ? b : a;
+  // The stored label's own statement of the pair, else the one triple the file states (its subject is the dropped side: A13).
+  const claimed = stmts.find(s => s.quad.subject.kind === 'iri' && s.quad.subject.value === stored.termIri) ?? stmts[0]!;
+  stored.claim('inverseOf', dropped.name!, claimed, 'declared');
+  for (const stmt of stmts) ctx.handled.add(stmt.i);
+  dropInverseSide(ctx, dropped, stored.name!, claimed);
 }
 
 /** The dropped side of a pair: no label of its own, its name and every other statement named `inverse-name`. */
-function dropInverseSide(ledger: Ledger, ctx: ReadContext, dropped: TypeDraft, stored: string, claimed: Stmt): void {
+function dropInverseSide(ctx: ReadContext, dropped: TypeDraft, stored: string, claimed: Stmt): void {
+  const { ledger } = ctx;
   dropped.broken = true;
   const message = INVERSE_NAME_TEXT(stored);
   ledger.retire({ kind: 'edge', type: dropped.name! }, '(name)', 'inverse-name', message);
@@ -347,6 +354,11 @@ function readAllDisjointClasses(ctx: ReadContext): void {
   }
 }
 
+/** The predicates the D-75 term set maps (b1), and the name and description a term holds: a statement of one is never "a term outside the set". */
+const B1_PREDICATES: ReadonlySet<string> = new Set([
+  RDFS('label'), RDFS('comment'), RDFS('subClassOf'), OWL('equivalentClass'), OWL('disjointWith'), OWL('inverseOf'), OWL('sameAs'), OWL('differentFrom'),
+]);
+
 /**
  * Name every OWL or RDFS statement of the file no reader answered for (Q-776: a term outside the D-75 term set is named not taken, never left
  * outside): its predicate is an OWL or RDFS term, or it types its subject with one. Asked after the types are built, so a claim the build took
@@ -357,6 +369,9 @@ export function nameTermsOutsideTheMapping(ledger: Ledger): void {
   for (const stmt of ledger.store.all) {
     if (ledger.isUsed(stmt)) continue;
     const { predicate, object } = stmt.quad;
+    // A predicate of b1 (or a name or a description) about no term the reader takes is a statement about something else, an individual's:
+    // it is no term outside the set, so it is not named with that text.
+    if (B1_PREDICATES.has(predicate.value)) continue;
     if (!isTerm(predicate.value) && !(predicate.value === RDF('type') && object.kind === 'iri' && isTerm(object.value))) continue;
     ledger.name(stmt, 'no-field', 'an OWL or RDFS term outside the terms a schema holds: no field holds it');
   }

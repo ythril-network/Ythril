@@ -30,7 +30,7 @@ import {
   OWL, RDF, RDFS, SH, XSD, YTHRIL, isIntegerDatatype, keyOf, literalValue, numberValue, plainText, renamedFromOf, RENAMED_FROM_UNREADABLE, wholeNumber, type Stmt,
 } from './schema-from-rdf-store.js';
 import {
-  draftOf, nameKey, readCarries, readTerm, refuseWith, type PropDraft, type ReadContext, type TypeDraft,
+  draftOf, FIXED_LABEL_TEXT, isFixedLabelTerm, nameKey, readCarries, readTerm, refuseWith, type PropDraft, type ReadContext, type TypeDraft,
 } from './schema-from-rdf-drafts.js';
 
 type Subject = IriTerm | BlankTerm;
@@ -105,6 +105,8 @@ export function discoverShapes(ctx: ReadContext): void {
       ledger.name(target, 'no-field', read.kind === 'file' ? 'a file has no type schema' : read.kind === 'edge' ? 'the class of an edge label\'s reifiers: the label is the type, not this class' : 'it is the address of a property, and a type is targeted here');
       continue;
     }
+    // A shape aimed at a fixed label (what a pre-bundle export wrote for sameAs) is no own edge type: the OWL reader's question, asked here too.
+    if (classes[0] === undefined && isFixedLabelTerm(read, termIri)) { ledger.name(target, 'no-field', FIXED_LABEL_TEXT); continue; }
     const draft = draftOf(ctx, termIri);
     draft.shapes.push(shape);
     if (classes[0] !== undefined) draft.classStmts.push(target); else draft.labelStmts.push(target);
