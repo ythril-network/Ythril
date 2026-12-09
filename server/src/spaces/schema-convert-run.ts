@@ -30,7 +30,6 @@ import {
   type ConversionStep, type RenameMeta, type ConversionMeta, type ConversionIssueCode,
 } from '@ythril-network/schema/internal';
 import { isDeepStrictEqual } from 'node:util';
-import type { Document } from 'mongodb';
 import { col, asFilter, asUpdate } from '../db/mongo.js';
 import { idKeysetPage, type IdPageSpec } from '../db/id-keyset-page.js';
 import { spaceCollection } from '../db/space-collection.js';
@@ -67,7 +66,7 @@ import { startOwedRoundConversions, startSchemaConvertInTurn } from '../sync/gov
 import { startOwedUnitStamps } from './owed-unit-stamps.js';
 import { quantityMarks } from './quantities-in-usual-unit.js';
 import { keyedLock } from '../util/keyed-lock.js';
-import { isDuplicateKeyOnly } from '../db/write-errors.js';
+import { writeRunOver, unfinished } from './schema-convert-run-write.js';
 
 /** The operation of the one internal audit entry a finished run writes: declared in the audit middleware beside the other operations no route produces, re-exported here for the run's own readers. */
 export { SCHEMA_CONVERT_RUN_OPERATION, SCHEMA_CONVERT_RECORD_FAILED_PASSES };
@@ -421,8 +420,6 @@ export function restartedSchemaConvertRun(run: SchemaConvertRunDoc, opts: {
 
 // ── Start ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** A run that still has work: `running` (an owed run is never set `failed`, so it stays running; a failed one is a status a new start replaces). */
-const unfinished = (run: SchemaConvertRunDoc | null): run is SchemaConvertRunDoc => run !== null && run.state === 'running';
 
 /**
  * Start a run on `start.spaceId`: a new run document, or the unfinished run restarted in place with this start joined to it. Resolves once
@@ -503,39 +500,10 @@ async function startOnce(start: SchemaConvertStart, deps: SchemaConvertDeps): Pr
   doc.sweepLeaseAt = 0;
   delete doc.retryAt;
   delete doc.error;
-  if (!await writeOverRead(spaceId, existing, doc)) return RUN_MOVED;
+  if (!await writeRunOver(runs(spaceId), existing, doc)) return RUN_MOVED;
   runInBackground(spaceId, deps);
   watcher.start();
   return { ok: true, state: unfinished(existing) ? 'restarted' : 'started', run: doc };
-}
-
-/**
- * Write `doc` as the run of `spaceId` over exactly the document `read` was: inserted where none existed (a duplicate key means another start
- * wrote first), or replaced where the stored one is still the generation read. Answers whether it was written.
- */
-async function writeOverRead(spaceId: string, read: SchemaConvertRunDoc | null, doc: SchemaConvertRunDoc): Promise<boolean> {
-  if (read === null) {
-    try {
-      await runs(spaceId).insertOne(doc);
-      return true;
-    } catch (err) {
-      if (isDuplicateKeyOnly(err)) return false;
-      throw err;
-    }
-  }
-  return await replaceKeepingCounts(spaceId, read.generation, doc);
-}
-
-/**
- * Replace the run of generation `generation` with `doc`, KEEPING the counts the store holds now: a pass counts each record as it lands (`onLanded`,
- * an `$inc` of the counts on that generation), so one that landed between the read `doc` was built from and this write is in the stored counts and
- * not in `doc`'s, and a plain replace wrote it away (F13). The merge is one atomic step on the stored document. Answers whether it matched.
- */
-async function replaceKeepingCounts(spaceId: string, generation: number, doc: SchemaConvertRunDoc): Promise<boolean> {
-  // `$literal`: nothing in the document (a step's value, a type's name) is read as an expression.
-  const keep = [{ $replaceWith: { $mergeObjects: [{ $literal: doc }, { counts: '$counts' }] } }];
-  const done = await runs(spaceId).updateOne(asFilter<SchemaConvertRunDoc>({ _id: RUN_ID, generation }), keep as unknown as Document[]);
-  return done.matchedCount === 1;
 }
 
 /**
@@ -560,7 +528,7 @@ async function restartOnce(spaceId: string): Promise<boolean> {
   const next = restartedSchemaConvertRun(run, { toFp: now.stamp.fp, after: now.meta as ConversionMeta | undefined, at: new Date().toISOString() });
   next.sweepLeaseAt = 0;
   delete next.retryAt;
-  if (await replaceKeepingCounts(spaceId, run.generation, next)) {
+  if (await writeRunOver(runs(spaceId), run, next)) {
     runInBackground(spaceId);
     watcher.start();
   }
@@ -571,7 +539,7 @@ async function restartOnce(spaceId: string): Promise<boolean> {
 async function restartInPlace(spaceId: string, run: SchemaConvertRunDoc): Promise<SchemaConvertRunDoc | null> {
   const now = readMetaForWrite(spaceId);
   const next = restartedSchemaConvertRun(run, { toFp: now.stamp.fp, after: now.meta as ConversionMeta | undefined, at: new Date().toISOString() });
-  return await replaceKeepingCounts(spaceId, run.generation, next) ? next : null;
+  return await writeRunOver(runs(spaceId), run, next) ? next : null;
 }
 
 // ── One pass ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
