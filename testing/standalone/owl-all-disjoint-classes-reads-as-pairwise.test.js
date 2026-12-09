@@ -101,6 +101,31 @@ describe('owl:AllDisjointClasses reads as pairwise disjointWith', () => {
     assert.equal(pastAnswer.counts.outside, 0);
   });
 
+  // R2-2 (final review): the cap counts the classes the node is READ with, not the entries of its list. A foreign member and a repeat build no target, so
+  // a node of the cap in classes plus one of each is as large as one of the cap, and is read.
+  it('members per node: the cap counts classes read, so a foreign member and a repeat beside a node at the cap do not make it too large', () => {
+    const { members } = caps();
+    const at = Array.from({ length: members }, (_, i) => `M${String(i).padStart(6, '0')}`);
+    const list = [...at.map(n => I(ex(n))), I(ex('Elsewhere')), I(ex(at[1])), LIT('text')];
+    const answer = read([...classes(...at), ...allDisjoint('wide', list)], { from: ['declared'] });
+    assert.deepEqual(tooLarge(answer), [], `a node of ${members} classes and three entries that are no further class was named too-large`);
+    assert.equal(disjointOf(answer, at[0]).length, members - 1, 'the node was not read whole');
+    assert.ok(namedAbout(answer, 'wide').some(n => n.why === 'no-owner'), 'the foreign member is not named');
+    assert.ok(namedAbout(answer, 'wide').some(n => n.why === 'second-value'), 'the repeated member is not named');
+  });
+
+  // V8 (final review, checked): the class first in code-point order of one node may be first in another too. Their targets add up on that class, so
+  // the cap per node does not bound them; the type the file builds then holds more targets than a type relation lists, and the read refuses it, by
+  // name, as it refuses a type stated with that many owl:disjointWith statements. It is a refusal that names the type, never a write the schema refuses.
+  it('two nodes that give one class more targets together than a type relation lists are refused by the type\'s name', () => {
+    const { members } = caps();
+    const at = Array.from({ length: members }, (_, i) => `M${String(i).padStart(6, '0')}`);
+    const extra = 'Zextra';
+    const answer = read([...classes(...at, extra), ...allDisjoint('one', at.map(n => I(ex(n)))), ...allDisjoint('two', [I(ex(at[0])), I(ex(extra))])], { from: ['declared'] });
+    assert.ok(answer.refusals.length >= 1, `${members} targets on one class were not refused: ${JSON.stringify(disjointOf(answer, at[0]).length)}`);
+    assert.ok(JSON.stringify(answer.refusals).includes(at[0]), `the refusal does not name the type: ${JSON.stringify(answer.refusals).slice(0, 400)}`);
+  });
+
   it('pairs per file: nodes of two members up to the cap are read, one pair past it is named too-large', () => {
     const { pairs } = caps();
     const file = (n) => {
