@@ -204,7 +204,9 @@ Clicking a file opens a **docked detail pane** to the right of the list (the lis
   inside a file still finds it — even when the description is a generated summary that does not contain
   that phrase.
 
-- **File meta** *(in the Brain)* — the editable metadata record: **description**, **tags**, and links to **entities**, **facts** and **chrono** entries, plus a **Retry** action to re-queue embedding for a failed or partial file. This is where the former *File Meta* tab's editing now lives. (On the standalone Files page, outside the Brain, the pane shows preview + description only.)
+- **File meta** *(in the Brain)* — the editable metadata record: **description**, **tags**, and links to **entities**, **facts** and **chrono** entries, plus a **Retry** action to re-queue embedding for a failed or partial file. This is where the former *File Meta* tab's editing now lives. (On the standalone Files page, outside the Brain, the pane shows preview + description only.) The chrono search box under the links picks the chrono entries the file is linked to, and **Save** sends the chips left in the box as the file's `linkChronos`, so a chip you remove is unlinked.
+
+  The Files page has no change feed. A tool that mirrors a space's files reads one through the API and sends back the `cursor` its last answer gave, to be told only what changed since; with no `cursor` it receives the whole listing to start from.
 
 - **Extract** *(in the Brain, and only for files that have been processed)* — **what retrieval actually
   sees.** This is the tab to open when a document is in the system and still answers questions badly:
@@ -250,7 +252,7 @@ Open **Conflicts** from the sidebar to see them. For each conflict choose what t
 |--------|--------|
 | **Keep local** | Your version wins, the incoming version is discarded |
 | **Keep incoming** | The incoming version replaces yours. This is the only option that replaces a file, and the file it replaces is the one in the conflict |
-| **Keep both** | Both versions are kept (you can rename the incoming copy) |
+| **Keep both** | Both versions are kept; the page leaves the incoming copy under its conflict-copy name, and only the API can place it under another (`rename`) |
 | **Move to space** | The incoming version is moved to a different space (it leaves this one), then the conflict is removed |
 
 **A conflict about a file's description, tags or properties.** When two connected brains hold the same file with different descriptions, tags or properties at the same version, they settle it by one rule that both apply (the lower hash of the metadata becomes the file's metadata on both), so they agree without anyone choosing. The metadata that **your** brain had and gave up is not thrown away: it appears in Conflicts as a **Metadata differs** row, where a table shows each field that differs, yours and the one now on the file. There are only two options, because there is no second copy of the file to keep or move:
@@ -579,5 +581,8 @@ refused, because there a schema change is the network's vote: the refusal hands 
 - **Export RDF** sits beside **Export JSON** on the **Schema** tab, with its format (Turtle or JSON-LD): it saves the stored schema as an OWL ontology with SHACL shapes. With RDF names off it is disabled and links to the card.
 - **RDF export** is a panel on a space's **Overview**, beside Indexing and Networks, and on a personal view's Overview under its card. Choose the format and how edge details are written, then **Export RDF**. In Chrome and Edge you choose where the file goes and it is written as the export runs; other browsers keep the whole export in memory (the panel says so) and save it to your downloads at the end, so a very large export may not fit there. While it runs the panel shows the size so far and **Stop export**, and the Overview tab shows it while you use another tab; closing the browser tab stops it. When it ends the panel names the file, the records, and every value it left out with why. A view whose spaces have no RDF names lists each with **Open RDF names**.
 - When a network offers another base, the Overview's **Networks** panel says so in one line, with **Open RDF names**.
+- The RDF export panel always writes the whole space into one file. Reading it a page at a time, with a `limit` for the most records in a page, is an option of the API only, which the panel never sends.
+- **SPARQL Update** has no screen: the app has no box to type an Update in. A script or an assistant sends the Update text as `update`, with write access to the space's knowledge.
+- **RDF import** has no screen either. When an API import also builds the space's schema from the file, `from` says what that schema is read from: the file's own declarations (`declared`), its SHACL shapes (`shacl`), or the records themselves (`data`); without it the declarations and the shapes are read.
 
 ---
