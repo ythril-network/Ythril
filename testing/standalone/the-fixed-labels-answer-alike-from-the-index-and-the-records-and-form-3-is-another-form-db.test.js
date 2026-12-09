@@ -30,9 +30,10 @@ const skip = await mongoSkipReason();
 const S = 'tix-fixed-form3';
 const OWL = 'http://www.w3.org/2002/07/owl#';
 const at = (id) => `uri:${baseOf(S)}entity/${id}`;
+// Both fixed labels are symmetric, and the query door reads a symmetric label from both ends (Q-1099, A20): one stored edge, two rows.
 const ASKS = [
-  [`SELECT ?a ?b WHERE { ?a <${OWL}sameAs> ?b }`, [`a=${at('ada')} b=${at('bea')}`]],
-  [`SELECT ?a ?b WHERE { ?a <${OWL}differentFrom> ?b }`, [`a=${at('ada')} b=${at('cy')}`]],
+  [`SELECT ?a ?b WHERE { ?a <${OWL}sameAs> ?b }`, [`a=${at('ada')} b=${at('bea')}`, `a=${at('bea')} b=${at('ada')}`]],
+  [`SELECT ?a ?b WHERE { ?a <${OWL}differentFrom> ?b }`, [`a=${at('ada')} b=${at('cy')}`, `a=${at('cy')} b=${at('ada')}`]],
 ];
 
 describe('the fixed labels from the index and from the records, and an index of form 3', { skip }, () => {
