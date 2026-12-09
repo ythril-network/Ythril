@@ -116,7 +116,7 @@ const another = (over) => ({ ...clone(RUNS.workflow_runs[0]), ...over });
 
 describe('the recorded real responses (Full run 41895080392) are what the decision is shown', () => {
   // The artifact list is the recorded one with the Integration, Sync and standalone pure results under the names their shard jobs upload
-  // (bundle-356, Q-947: `test-results-<suite>-<shard>-<attempt>`), with the shards bundle-373 (Q-977) added (pure 3, database 4 and 5); the rest is as GitHub answered.
+  // (bundle-356, Q-947: `test-results-<suite>-<shard>-<attempt>`), with the shards bundle-373 (Q-977) added (pure 3, database 4 and 5) and bundle-277 added (database 6); the rest is as GitHub answered.
   it('the fixtures are the real run: one run of full-run.yml for the head, its jobs and artifacts, every list whole', () => {
     assert.equal(RUNS.total_count, RUNS.workflow_runs.length);
     assert.equal(JOBS.total_count, JOBS.jobs.length);
@@ -260,7 +260,7 @@ describe('the results the decision expects are derived from ci.yml, never listed
     const renamed = ciText().replace('name: test-results-sync-${{ matrix.shard }}-${{ github.run_attempt }}', 'name: test-results-sync-two-${{ matrix.shard }}-${{ github.run_attempt }}');
     assert.notEqual(renamed, ciText(), 'the mutation found nothing to rename: re-anchor this row');
     assert.ok(expectedResultsStems(renamed).includes('sync-two-1') && !expectedResultsStems(renamed).includes('sync-1'));
-    const shorter = ciText().replace('shard: [0, 1, 2, 3, 4, 5]', 'shard: [0, 1]');
+    const shorter = ciText().replace('shard: [0, 1, 2, 3, 4, 5, 6]', 'shard: [0, 1]');
     assert.notEqual(shorter, ciText(), 'the mutation found nothing to shorten: re-anchor this row');
     assert.deepEqual(expectedResultsStems(shorter).filter((s) => s.startsWith('standalone-db-')).sort(), ['standalone-db-0', 'standalone-db-1']);
   });

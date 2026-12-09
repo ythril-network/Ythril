@@ -317,7 +317,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard: [0, 1, 2, 3, 4, 5, 6]
     # Each job carries one shard, so the old bound for the whole third is far more than a shard needs; 30 minutes is what
     # bounds a wedged Mongo.
     timeout-minutes: 30
@@ -370,7 +370,7 @@ jobs:
         # refuses (non-zero) an index outside 0 to the count minus one rather than running everything or nothing.
         run: npm run test:standalone:db
         env:
-          YTHRIL_TEST_DB_SHARDS: 6
+          YTHRIL_TEST_DB_SHARDS: 7
           YTHRIL_TEST_DB_SHARD_INDEX: ${{ matrix.shard }}
 
       - name: Report the database's peak memory
