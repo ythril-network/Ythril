@@ -16,8 +16,9 @@
  *   export, the /ld/ pages and SPARQL Update read) state the stored spelling and nothing else.
  * - A SPARQL view's statements are the stored form (A17): its CONSTRUCT and the query asked of the view are not entailed, on the query door and
  *   on the view's export alike. This case is a pin on 05fb57eb7 (nothing entails yet): it fails the build that wraps a view's CONSTRUCT.
- * - Past ENTAILED_PATTERNS_MAX sub-patterns for one pattern (an unbound predicate over a schema of that many labels with other spellings)
- *   the query is refused with the existing too-large refusal (A23).
+ * - An unbound predicate is read once and each row answered under every spelling it entails, so a space with any number of labels that have
+ *   an inverse name answers `?s ?p ?o`, `<x> ?p ?o`, `?s ?p <x>`, `<x> ?p <y>` and DESCRIBE, the incoming edges of a bound subject included,
+ *   and never refuses them for the number of labels (Q1; ENTAILED_PATTERNS_MAX bounds only the types a type pattern matches, test 12).
  *
  * ## Seen red
  *
@@ -67,6 +68,8 @@ describe('a SPARQL edge pattern reads every spelling of its label', { skip, time
       edgeDoc('k-owns', 'mia', 'fluffy', 'owns'), edgeDoc('k-owns-2', 'tom', 'rex', 'owns'),
       edgeDoc('k-legacy', 'fluffy', 'mia', 'ownedBy'), edgeDoc('k-wed', 'mia', 'bob', 'marriedTo'),
     ]);
+    await d.seed(WIDE, 'entity', [{ ...entity('ann', 'Ann', 'person'), spaceId: WIDE }, { ...entity('bo', 'Bo', 'person'), spaceId: WIDE }]);
+    await d.seed(WIDE, 'edge', [{ ...edgeDoc('w-1', 'ann', 'bo', 'l0'), spaceId: WIDE }]);
   });
   after(async () => { await d?.close(); });
 
@@ -131,15 +134,35 @@ describe('a SPARQL edge pattern reads every spelling of its label', { skip, time
     });
   }
 
-  it('past ENTAILED_PATTERNS_MAX sub-patterns for one pattern the query is refused too-large, and at the cap it is answered', async () => {
-    const mod = await import('../../server/dist/rdf/entailing-quad-source.js').catch(() => ({}));
-    const cap = mod.ENTAILED_PATTERNS_MAX;
-    assert.ok(Number.isInteger(cap) && cap >= 2, 'ENTAILED_PATTERNS_MAX is not exported by server/src/rdf/entailing-quad-source.ts');
-    assert.ok(cap < 300, `the fixture's 300 labels with an inverse name do not pass the cap of ${cap}`);
-    await holdToRecords(d, WIDE);
-    const r = await d.sparqlPost(admin.key, WIDE, 'SELECT ?s ?p ?o WHERE { ?s ?p ?o }');
-    assert.equal(r.status, 413, `an unbound predicate over 300 labels with other spellings: ${r.status} ${r.text.slice(0, 300)}`);
-    const bound = await d.sparqlPost(admin.key, WIDE, `SELECT ?s ?o WHERE { ?s <${baseOf(WIDE)}vocab/edge/l0inv> ?o }`);
-    assert.equal(bound.status, 200, `a bound label's spellings are within the cap: ${bound.text.slice(0, 300)}`);
-  });
+  // Q1 (R6): an unbound predicate is read once and each row answered under every spelling it entails, whatever the number of labels with an
+  // inverse name. 300 such labels is far past what one pattern per label could be (ENTAILED_PATTERNS_MAX), and every RDF-on space carries the
+  // symmetric sameAs and differentFrom, so these shapes go through the entailing source in every space.
+  for (const path of ['records', 'index']) {
+    it(`${path} path: a space with 300 labels that have an inverse name answers every unbound-predicate pattern, the incoming edges of a bound subject included`, async () => {
+      if (path === 'records') await holdToRecords(d, WIDE); else await buildIndex(WIDE);
+      const at = (id) => `${baseOf(WIDE)}entity/${id}`;
+      const wide = (name) => `${baseOf(WIDE)}vocab/edge/${name}`;
+      const triple = (s, p, o) => `o=uri:${at(o)} p=uri:${wide(p)} s=uri:${at(s)}`;
+      const wrong = [];
+      for (const [name, query, expected] of [
+        ['?s ?p ?o', 'SELECT ?s ?p ?o WHERE { ?s ?p ?o }', [triple('ann', 'l0', 'bo'), triple('bo', 'l0inv', 'ann')]],
+        ['<ann> ?p ?o', `SELECT ?s ?p ?o WHERE { BIND(<${at('ann')}> AS ?s) ?s ?p ?o }`, [triple('ann', 'l0', 'bo')]],
+        ['<bo> ?p ?o: the inverse name of an edge that ends at bo', `SELECT ?s ?p ?o WHERE { BIND(<${at('bo')}> AS ?s) ?s ?p ?o }`, [triple('bo', 'l0inv', 'ann')]],
+        ['?s ?p <ann>: the inverse name of an edge that starts at ann', `SELECT ?s ?p ?o WHERE { BIND(<${at('ann')}> AS ?o) ?s ?p ?o }`, [triple('bo', 'l0inv', 'ann')]],
+        ['<ann> ?p <bo>', `SELECT ?s ?p ?o WHERE { BIND(<${at('ann')}> AS ?s) BIND(<${at('bo')}> AS ?o) ?s ?p ?o }`, [triple('ann', 'l0', 'bo')]],
+        ['<bo> ?p <ann>: the inverse name', `SELECT ?s ?p ?o WHERE { BIND(<${at('bo')}> AS ?s) BIND(<${at('ann')}> AS ?o) ?s ?p ?o }`, [triple('bo', 'l0inv', 'ann')]],
+      ]) {
+        const r = await d.sparqlPost(admin.key, WIDE, query);
+        if (r.status !== 200) { wrong.push(`${path} path: ${name} over 300 labels with an inverse name: ${r.status} ${r.text.slice(0, 200)}`); continue; }
+        const got = rowTexts(r.body);
+        for (const e of expected) if (!got.includes(e)) wrong.push(`${path} path: ${name}: ${e} is not among ${JSON.stringify(got)}`);
+      }
+      const described = await d.sparqlPost(admin.key, WIDE, `DESCRIBE <${at('bo')}>`, { headers: { Accept: 'application/n-triples' } });
+      if (described.status !== 200) wrong.push(`${path} path: DESCRIBE over 300 labels with an inverse name: ${described.status} ${described.text.slice(0, 200)}`);
+      else if (!described.text.includes(`<${at('bo')}> <${wide('l0inv')}> <${at('ann')}>`)) wrong.push(`${path} path: DESCRIBE <bo> does not state the inverse name of the edge that ends at bo: ${described.text.slice(0, 300)}`);
+      assert.deepEqual(wrong, [], wrong.join('\n'));
+      const bound = await d.sparqlPost(admin.key, WIDE, `SELECT ?s ?o WHERE { ?s <${wide('l0inv')}> ?o }`);
+      assert.equal(bound.status, 200, `a bound label's spellings are within the cap: ${bound.text.slice(0, 300)}`);
+    });
+  }
 });

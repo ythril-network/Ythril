@@ -158,7 +158,15 @@ export type BoundPattern = readonly [PatternSlot, PatternSlot, PatternSlot, Patt
  * per pattern in order. A failed read answers no statement and is recorded as the query's ({@link QuadSource.failure},
  * {@link QuadSource.defect}), as a match stream's is: no error reaches the engine's iterators.
  */
-export interface BatchMatcher { matchBatch(patterns: readonly BoundPattern[]): Promise<N3.Quad[][]> }
+export interface BatchMatcher {
+  matchBatch(patterns: readonly BoundPattern[]): Promise<N3.Quad[][]>;
+  /**
+   * The same statements as `matchBatch`, streamed as `[k, quad]` (`k`: the pattern's place) while the finds are read, so a reader that stops
+   * early reads no more than it took (Q-1099, Q2: a LIMIT over a type's patterns). A failed read ends the stream and is recorded as the query's.
+   * Absent on a batch reader that only answers whole batches (the entailing wrapper's own).
+   */
+  streamBatch?(patterns: readonly BoundPattern[]): AsyncGenerator<readonly [number, N3.Quad], void, undefined>;
+}
 /** The most patterns one batch holds: one find of an index answers them. */
 export const BATCH_PATTERNS = IndexRead.BATCH;
 
@@ -565,10 +573,11 @@ export function createQuadSource(scope: QuadScope, opts: QuadSourceOptions): Qua
 
   /**
    * The records path of one batch (Q-1099, amendments A5, A22): the finds of every pattern merged into one find per kind (`mergedFinds`), each
-   * row mapped once and its statements handed to every pattern they fit. A hundred bindings of a join, or the types `?x a C` matches, are a
+   * row mapped once and its statements handed to every pattern they fit, as `[k, quad]` while the rows are read (`k`: the pattern's place in
+   * `patterns`, whose second element is the place the caller keeps). A hundred bindings of a join, or the types `?x a C` matches, are a
    * handful of finds, never one per pattern. Each pattern's statements are kept once (as the index holds each statement once).
    */
-  async function recordsBatch(member: RdfMember, patterns: ReadonlyArray<readonly [BoundPattern, number]>, graph: N3.NamedNode, out: N3.Quad[][]): Promise<void> {
+  async function* recordsBatchOf(member: RdfMember, patterns: ReadonlyArray<readonly [BoundPattern, number]>, graph: N3.NamedNode): AsyncGenerator<readonly [number, N3.Quad], void, undefined> {
     const plans = patterns.map(([[s, p, o], i]) => {
       const finds = findsOf([s, p, o, graph], member);
       return { s, p, o, i, finds, kinds: new Set(finds.map(f => f.kind)), seen: new Set<string>() };
@@ -589,11 +598,16 @@ export function createQuadSource(scope: QuadScope, opts: QuadSourceOptions): Qua
             const key = quadKeyOf(quad);
             if (pl.seen.has(key)) continue;
             pl.seen.add(key);
-            out[pl.i]!.push(quad);
+            yield [pl.i, quad];
           }
         }
       }
     }
+  }
+
+  /** {@link recordsBatchOf} collected: each pattern's statements, per place. */
+  async function recordsBatch(member: RdfMember, patterns: ReadonlyArray<readonly [BoundPattern, number]>, graph: N3.NamedNode, out: N3.Quad[][]): Promise<void> {
+    for await (const [i, quad] of recordsBatchOf(member, patterns, graph)) out[i]!.push(quad);
   }
 
   /** The statements of each pattern of a join's batch, per pattern ({@link BatchMatcher}): a member read from its index answers them with one find. */
@@ -620,6 +634,32 @@ export function createQuadSource(scope: QuadScope, opts: QuadSourceOptions): Qua
       // ended is no failure of the query.
       if (!(err instanceof ReadAborted)) { try { fail(err); } catch { /* recorded by `fail` */ } }
       return patterns.map(() => []);
+    }
+  }
+
+  /**
+   * {@link matchBatch} streamed ({@link BatchMatcher.streamBatch}): a member read from its records yields as its merged find's rows are read, one
+   * read from its index as the pages of its one find are. A failure is recorded as `matchBatch` records it and ends the stream with no error.
+   */
+  async function* streamBatch(patterns: readonly BoundPattern[]): AsyncGenerator<readonly [number, N3.Quad], void, undefined> {
+    try {
+      throwWhenFailed();
+      for (const member of members) {
+        const graph = graphs.get(member.space)!;
+        const here = patterns.map((p, i) => [p, i] as const).filter(([p]) => fits(p[3], graph));
+        if (here.length === 0) continue;
+        if (await pathOf(member) !== 'index') { yield* recordsBatchOf(member, here, graph); continue; }
+        for (let at = 0; at < here.length; at += BATCH_PATTERNS) {
+          const part = here.slice(at, at + BATCH_PATTERNS);
+          for await (const [k, quad] of indexRead.matchManyStream(member.space, member.files, graph, part.map(([p]) => triple(p)))) {
+            const [[s, p, o], i] = part[k]!;
+            if (fits(s, quad.subject) && fits(p, quad.predicate) && fits(o, quad.object)) yield [i, quad];
+          }
+        }
+      }
+    } catch (err) {
+      // As `matchBatch`: the query's refusal or defect is recorded, and a read the caller ended is no failure of the query.
+      if (!(err instanceof ReadAborted)) { try { fail(err); } catch { /* recorded by `fail` */ } }
     }
   }
 
@@ -672,7 +712,7 @@ export function createQuadSource(scope: QuadScope, opts: QuadSourceOptions): Qua
     },
     members: () => members,
   };
-  return withBatchMatcher(source, { matchBatch });
+  return withBatchMatcher(source, { matchBatch, streamBatch });
 }
 
 export type { PatternTerm };
