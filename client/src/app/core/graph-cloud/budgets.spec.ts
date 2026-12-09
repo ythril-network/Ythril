@@ -285,4 +285,54 @@ describe('budgets of the kinds, the line pick, the directed walk and the Labels 
     expect(ranks[ranks.length - 1], 'from the head of it').toBeLessThan(PLACED_RANK_CEILING);
     expect(ms, `labelsAll ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(LABELS_ALL_MS);
   });
+
+  /**
+   * The same miss path at the maxima of Load all (`all=1`: GRAPH_CLOUD_ALL_MAX_RECORDS records, GRAPH_CLOUD_ALL_MAX_EDGES lines), within a bound
+   * stated for that forced load: ten times the cloud, so not the 20 ms of a cloud at 100k, but a click that answers within a few frames. A
+   * screen-grid index for the lines is built only if this fails (contract, budgets). Lines join records drawn at random, the worst case for an
+   * x-range reject; the floor is the line pick's answer being the nearest line within reach.
+   */
+  it('the miss path at the all=1 maxima, 1M records and 2M lines, stays within 150 ms', () => {
+    const ALL_RECORDS = 1_000_000, ALL_LINES = 2_000_000, ALL_MISS_MS = 150, ALL_RUNS = 5;
+    const next = rand(23);
+    const positions = Float32Array.from({ length: ALL_RECORDS * 3 }, () => next() * 40_000);
+    const sizes = new Float32Array(ALL_RECORDS).fill(dotSize(1));
+    const cam = fitCamera(DEFAULT_CAMERA, positions, null, W, H);
+    const src = new Int32Array(ALL_LINES), dst = new Int32Array(ALL_LINES);
+    for (let e = 0; e < ALL_LINES; e++) {
+      src[e] = Math.floor((next() + 0.5) * ALL_RECORDS) % ALL_RECORDS;
+      dst[e] = (src[e] + 1 + Math.floor((next() + 0.5) * (ALL_RECORDS - 1))) % ALL_RECORDS;
+    }
+    const alpha = new Float32Array(ALL_RECORDS).fill(1);
+    const edgeAlpha = new Float32Array(ALL_LINES).fill(baseEdgeAlpha(ALL_LINES));
+    const kept = new Float32Array(ALL_RECORDS * PROJECTED);
+    const first = projectDots(positions, sizes, cam, W, H);
+    // the pointer on the middle of a short line with both ends on screen, where few other lines pass
+    let line = -1;
+    for (let e = 0; e < ALL_LINES && line < 0; e++) {
+      const a = src[e] * PROJECTED, b = dst[e] * PROJECTED;
+      if (Number.isFinite(first[a]) && Number.isFinite(first[b]) && Math.hypot(first[a] - first[b], first[a + 1] - first[b + 1]) > 20) line = e;
+    }
+    expect(line, 'a line to put the pointer on').toBeGreaterThanOrEqual(0);
+    const sa = src[line] * PROJECTED, sb = dst[line] * PROJECTED;
+    const x = (first[sa] + first[sb]) / 2, y = (first[sa + 1] + first[sb + 1]) / 2;
+    let hitLine = -1, hitDot = -2;
+    const ms = cpuPerRun(ALL_MISS_MS, 'miss path at the all=1 maxima', () => kept, (buffer) => {
+      const projected = projectDots(positions, sizes, cam, W, H, buffer);
+      hitDot = pickAt(positions, sizes, alpha, cam, W, H, x, y);
+      hitLine = pickLine(projected, src, dst, edgeAlpha, x, y);
+    }, ALL_RUNS);
+    expect(hitLine, 'the line pick found a line at the pointer').toBeGreaterThanOrEqual(0);
+    let nearest = Infinity;
+    for (let e = 0; e < ALL_LINES; e++) {
+      const a = src[e] * PROJECTED, b = dst[e] * PROJECTED;
+      if (!Number.isFinite(first[a]) || !Number.isFinite(first[b])) continue;
+      const d = toSegment(x, y, first[a], first[a + 1], first[b], first[b + 1]);
+      if (d < nearest) nearest = d;
+    }
+    const ha = src[hitLine] * PROJECTED, hb = dst[hitLine] * PROJECTED;
+    expect(toSegment(x, y, first[ha], first[ha + 1], first[hb], first[hb + 1]), 'the line it answered is the nearest').toBeLessThanOrEqual(nearest + 1e-3);
+    expect(hitDot, 'the dot pick answered a record or none').toBeGreaterThanOrEqual(-1);
+    expect(ms, `miss path at the all=1 maxima ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(ALL_MISS_MS);
+  });
 });
