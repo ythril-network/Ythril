@@ -313,11 +313,19 @@ function classDraftAt(ctx: ReadContext, member: Term): TypeDraft | undefined {
   return draft !== undefined && !draft.broken && draft.kind !== undefined && draft.kind !== 'edge' && draft.name !== undefined ? draft : undefined;
 }
 
+/** How many `disjointWith` targets `draft` would hold when it also took each of `later` (of its kind) as one: the targets it holds already, each once. */
+function targetsAfter(draft: TypeDraft, later: readonly TypeDraft[]): number {
+  const targets = new Set(draft.claims.filter(c => c.field.startsWith('disjointWith.')).map(c => c.field));
+  for (const y of later) if (y.kind === draft.kind) targets.add(`disjointWith.${y.name!}`);
+  return targets.size;
+}
+
 /**
  * `owl:AllDisjointClasses` with `owl:members` (Q-776, F12, A8): the pairwise `owl:disjointWith` claims the axiom means (OWL 2 Mapping to RDF),
  * each on the member first in code-point order of its address, as `disjointWith.<other>`. A member that is no class the file declares (a foreign
  * class, a literal), a member listed twice and a list of fewer than two classes are named; a node of more than {@link ALL_DISJOINT_MEMBERS_MAX}
- * classes read (a foreign member or a repeat is not one), or one whose pairs would pass {@link ALL_DISJOINT_PAIRS_MAX} for the file, is named `too-large` whole.
+ * classes read (a foreign member or a repeat is not one), one whose pairs would pass {@link ALL_DISJOINT_PAIRS_MAX} for the file, or one that would give
+ * a class more targets than a type relation lists together with the file's other `disjointWith` claims, is named `too-large` whole.
  */
 function readAllDisjointClasses(ctx: ReadContext): void {
   const { ledger } = ctx;
@@ -349,8 +357,14 @@ function readAllDisjointClasses(ctx: ReadContext): void {
     if (read.length < 2) { nameAll('no-field', 'an AllDisjointClasses node of fewer than two classes the file declares states no disjointness'); continue; }
     const pairs = (read.length * (read.length - 1)) / 2;
     if (pairs > pairsLeft) { nameAll('too-large', `the AllDisjointClasses nodes of one file make at most ${ALL_DISJOINT_PAIRS_MAX} pairs: this node is not read`); continue; }
-    pairsLeft -= pairs;
     read.sort((x, y) => byCodePoint(x.termIri, y.termIri));
+    // The targets a class holds are counted over every node and every owl:disjointWith statement of the file together (V8): a node at the member
+    // cap beside one statement on its first class would build a type the schema refuses, and the whole write would be refused by the type's name.
+    if (read.some((x, i) => targetsAfter(x, read.slice(i + 1)) > ALL_DISJOINT_MEMBERS_MAX - 1)) {
+      nameAll('too-large', `an AllDisjointClasses node is not read when it gives a class more than ${ALL_DISJOINT_MEMBERS_MAX - 1} disjointWith targets together with the file's other statements: this one is not read`);
+      continue;
+    }
+    pairsLeft -= pairs;
     for (let i = 0; i < read.length; i++) {
       for (let j = i + 1; j < read.length; j++) {
         const [x, y] = [read[i]!, read[j]!];
