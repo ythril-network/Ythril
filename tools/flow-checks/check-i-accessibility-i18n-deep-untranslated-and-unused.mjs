@@ -98,7 +98,7 @@ export function unusedKeys(sourceDict, texts, refusalFamilies = [], answered = u
  * The client files only tests read: specs, the testing folder and fixtures. A key quoted by a test's fixture alone is unused all the same
  * (bundle-441: the Graph tab's harness fixture kept two retired plural bases reached after the tab stopped reading them).
  */
-export const TEST_ONLY_SOURCE = /\.spec\.ts$|\.fixture\.ts$|\/testing\//;
+export const TEST_ONLY_SOURCE = /\.spec\.ts$|\.fixture\.ts$|-test-harness\.ts$|\/testing\//;
 
 /** The forms a plural base is stored under. */
 const PLURAL_FORM = /\.(?:zero|one|two|few|many|other)$/;
@@ -147,7 +147,7 @@ export function realInput() {
   const server = trackedSources(SERVER_CODE_ROOTS, { ext: ['.ts'], floor: 100, specs: false });
   const refusalCodes = serverRefusalCodes(server.map((f) => readFileSync(join(REPO_ROOT, f), 'utf8')));
   return {
-    source: sourceLocale(config), dicts, texts: sources.map((f) => readFileSync(join(REPO_ROOT, f), 'utf8')),
+    source: sourceLocale(config), dicts, sourceFiles: sources, texts: sources.map((f) => readFileSync(join(REPO_ROOT, f), 'utf8')),
     refusalPrefixes: read.prefixes, refusalSpelled: read.spelled, refusalCodes,
   };
 }

@@ -9,8 +9,9 @@ import { Directive, ElementRef, OnDestroy, OnInit, inject, input } from '@angula
  *
  *  - when the box appears while the element that had the focus is being removed by that same change, the box takes the focus (it is
  *    `tabindex="-1"`, so it can hold it without joining the tab order);
- *  - when the box goes and the focus is on <body> (nobody moved it meanwhile), the focus goes to the first element the selector finds in
- *    the box's parent: the error's Retry again, or the canvas on success.
+ *  - when the box goes and the focus is on <body> (nobody moved it meanwhile), the focus goes to the first shown element the selector finds
+ *    in the zone (the box's parent, or a wider ancestor the host names): the error's Retry again, the canvas on success, or past a canvas
+ *    with no picture to the next target (bundle-441 review-d 1).
  *
  * It never takes the focus from an element that stays on the page (the depth slider that started a load keeps it), and never overrides a
  * choice the user made while the box showed.
@@ -19,8 +20,10 @@ import { Directive, ElementRef, OnDestroy, OnInit, inject, input } from '@angula
  */
 @Directive({ selector: '[appFocusHandoff]', standalone: true })
 export class FocusHandoffDirective implements OnInit, OnDestroy {
-  /** Where the focus goes when the box is gone: the first match inside the box's parent. */
+  /** Where the focus goes when the box is gone: the first match that is shown, inside the zone. */
   readonly appFocusHandoff = input<string>('');
+  /** The zone: the closest ancestor this selector matches; none, or none found, is the box's parent. */
+  readonly appFocusHandoffZone = input<string>('');
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private zone: HTMLElement | null = null;
@@ -36,7 +39,8 @@ export class FocusHandoffDirective implements OnInit, OnDestroy {
     const before = this.before;
     this.replaced = !!before && before !== this.host.ownerDocument.body && !before.isConnected;
     setTimeout(() => {
-      this.zone = this.host.parentElement;
+      const wide = this.appFocusHandoffZone();
+      this.zone = (wide ? this.host.closest<HTMLElement>(wide) : null) ?? this.host.parentElement;
       if (this.replaced && this.host.isConnected) this.host.focus();
     });
   }
@@ -48,7 +52,12 @@ export class FocusHandoffDirective implements OnInit, OnDestroy {
     const selector = this.appFocusHandoff();
     setTimeout(() => {
       if (doc.activeElement && doc.activeElement !== doc.body) return;
-      zone.querySelector<HTMLElement>(selector)?.focus();
+      Array.from(zone.querySelectorAll<HTMLElement>(selector)).find(shown)?.focus();
     });
   }
+}
+
+/** Whether `el` can take the focus as drawn: a target hidden by `visibility` or `[hidden]` (a canvas with no picture) is passed over. */
+function shown(el: HTMLElement): boolean {
+  return !el.closest('[hidden]') && el.ownerDocument.defaultView?.getComputedStyle(el).visibility !== 'hidden';
 }

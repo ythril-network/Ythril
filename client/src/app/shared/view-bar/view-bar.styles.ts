@@ -34,7 +34,9 @@ export const VIEW_BAR_TOKENS = `
   }
   @media (prefers-reduced-motion: reduce) { .vb-pill { transition: none; } }
   @media (forced-colors: active) {
-    .vb-pill, .vb-pill:not(.vb-on):not([aria-pressed='true']):hover { border-color: ButtonText; forced-color-adjust: none; color: ButtonText; background: ButtonFace; }
+    .vb-pill { border-color: ButtonText; forced-color-adjust: none; color: ButtonText; background: ButtonFace; }
+    /* a hovered plain pill takes the system's highlight for its border only; pressed or marked ones keep their double border (review-d 4) */
+    .vb-pill:not(.vb-on):not([aria-pressed='true']):hover { border-color: Highlight; }
     .vb-pill.vb-pill[aria-pressed='true'], .vb-pill.vb-on { border-color: Highlight; color: Highlight; box-shadow: inset 0 0 0 1px Highlight; }
     .vb-pill:focus-visible { outline-color: Highlight; }
   }

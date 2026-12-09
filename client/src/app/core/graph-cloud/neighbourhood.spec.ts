@@ -10,7 +10,7 @@ import { cloudOf } from './synthetic-cloud.fixture';
 import { BASE_DOT_ALPHA, baseEdgeAlpha } from './renderer';
 import {
   FADED_DOT_ALPHA, FADED_EDGE_ALPHA, LIT_EDGE_ALPHA, MAX_DEPTH, MIN_DEPTH, cloudAlpha, neighbourhood, pullForwardLayout, pulledPositions,
-  type Neighbourhood,
+  sameEdgesAmong, type Neighbourhood,
 } from './neighbourhood';
 import { NO_FILTER, cloudVisibility, type CloudVisibility } from './filters';
 
@@ -64,6 +64,19 @@ function hiding(...hidden: string[]): CloudVisibility {
   return { dot, edge, shownRecords: sum(dot), shownEdges: sum(edge), totalRecords: dot.length, totalEdges: edge.length };
 }
 const narrowed = (hood: Neighbourhood | null) => cloudAlpha(CHAIN, { visibility: ALL, hood, matches: null });
+
+describe('sameEdgesAmong (bundle-441 review-d 2)', () => {
+  it('reads only the edges between members: a change outside them is the same pull, one inside is not', () => {
+    const hood = neighbourhood(CHAIN, at('a'), 1);
+    expect(sameEdgesAmong(CHAIN, hood.members, ALL.edge, hiding('z').edge), 'y-z lies outside a-b').toBe(true);
+    expect(sameEdgesAmong(CHAIN, hood.members, ALL.edge, Uint8Array.from(ALL.edge)), 'equal masks, two arrays').toBe(true);
+    expect(sameEdgesAmong(CHAIN, hood.members, ALL.edge, hiding('b').edge), 'a-b is inside').toBe(false);
+  });
+
+  it('refuses a mask that is not one per edge', () => {
+    expect(() => sameEdgesAmong(CHAIN, [at('a')], ALL.edge, new Uint8Array(1))).toThrow(RangeError);
+  });
+});
 const edgeName = (e: number): string => `${CHAIN.ids[CHAIN.src[e]]}-${CHAIN.ids[CHAIN.dst[e]]}`;
 
 describe('the alpha of a narrowed cloud', () => {

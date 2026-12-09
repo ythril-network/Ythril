@@ -730,17 +730,15 @@ describe('the states the tab says in words (Q-1075)', () => {
   });
 });
 
-describe('help sits behind its toggle (Q-1075)', () => {
-  // bundle-441 (challenge F11, R26): Pull forward now names its purpose in a title; its long sentence stays in the closed help box only.
-  it('Pull forward names its purpose in its title, and its long sentence is in the closed help box only', async () => {
+describe('help follows the app\'s Help switch (Q-1075, Q-1084)', () => {
+  // bundle-441 (challenge F11, R26): Pull forward names its purpose in a title; its long sentence is help, shown only with the Help switch on.
+  it('Pull forward names its purpose in its title, and its long sentence is not on the page while help is off', async () => {
     const page = await loaded();
     const title = button(page, '.cloud-pull button').getAttribute('title') ?? '';
     expect(title, 'Pull forward says what it does').not.toBe('');
-    expect(title, 'the title is not the help box\'s sentence').not.toContain('graph.cloud.pullHint');
+    expect(title, 'the title is not the help\'s sentence').not.toContain('graph.cloud.pullHint');
     const sentences = Array.from(el(page).querySelectorAll('p')).filter((p) => p.textContent?.includes('graph.cloud.pullHint'));
-    expect(sentences).toHaveLength(1);
-    expect(sentences[0].closest('app-help-toggle')).not.toBeNull();
-    expect(sentences[0].closest('[hidden]'), 'closed help shows no explanation').not.toBeNull();
+    expect(sentences, 'help off shows no explanation').toHaveLength(0);
   });
 });
 
@@ -813,7 +811,7 @@ describe('Pull forward on a hub (review of Q-1076)', () => {
     expect(priv<unknown>(page, 'pull')).toBeNull();
     expect(el(page).querySelector('.cloud-pull-capped')?.textContent).toContain('graph.cloud.pullCapped');
     expect(dotAlpha(page).every((a) => a >= FADED - 1e-6), 'the pick is still drawn').toBe(true);
-    expect(priv<unknown>(page, 'flight')).not.toBeNull();
+    expect(priv<{ flying: boolean }>(page, 'motion').flying, 'a flight is under way').toBe(true);
   });
 
   it('says the cap in en, de and pl', () => {

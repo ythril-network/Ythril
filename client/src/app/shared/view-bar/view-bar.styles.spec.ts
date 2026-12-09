@@ -27,10 +27,15 @@ describe('the view bar\'s pill look', () => {
     expect(hover?.[1].trim()).toBe(".vb-pill:not(.vb-on):not([aria-pressed='true'])");
   });
 
-  it('forced colours draw a hovered plain pill in the system colours and a pressed or marked one in Highlight (review-b 4)', () => {
+  it('forced colours draw a hovered plain pill\'s border, and a pressed or marked pill, in Highlight (review-b 4, review-d 4)', () => {
     const forced = forcedBlock(VIEW_BAR_TOKENS);
-    expect(forced).toContain(".vb-pill:not(.vb-on):not([aria-pressed='true']):hover");
+    expect(forced).toMatch(/\.vb-pill:not\(\.vb-on\):not\(\[aria-pressed='true'\]\):hover\s*\{[^}]*Highlight/);
     expect(forced).toMatch(/\.vb-pill\.vb-on\s*\{[^}]*Highlight/);
+  });
+
+  it('forced colours mark an open menu by a dashed border, so it differs from a resting pill (review-d 4)', () => {
+    const src = readFileSync('src/app/shared/view-bar/view-bar-menu.component.ts', 'utf8');
+    expect(forcedBlock(src)).toMatch(/\.vb-menu\[open\] > summary:not\(\.vb-on\)\s*\{[^}]*border-style:\s*dashed/);
   });
 });
 

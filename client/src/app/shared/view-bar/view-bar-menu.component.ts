@@ -36,7 +36,8 @@ export const MENU_LISTED_CAP = 500;
     .vb-menu > summary { list-style: none; }
     .vb-menu > summary::-webkit-details-marker { display: none; }
     .vb-menu[open] > summary:not(.vb-on) { border-color: var(--text-muted); }
-    @media (forced-colors: active) { .vb-menu[open] > summary:not(.vb-on) { border-color: ButtonText; } }
+    /* forced colours keep one border colour for every resting pill: an open menu says so by its dashed border (review-d 4) */
+    @media (forced-colors: active) { .vb-menu[open] > summary:not(.vb-on) { border-color: ButtonText; border-style: dashed; } }
     .vb-pop {
       position: absolute;
       top: calc(100% + 4px);
