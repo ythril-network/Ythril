@@ -23,7 +23,6 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor, SEEDED_AT } from './_schema-convert.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'quiet';
@@ -53,8 +52,8 @@ describe('a conforming record is stamped quietly on every copy (real MongoDB)', 
 
     const started = await run.startSchemaConvertRun({ spaceId: S, types: [{ kind: 'entity', type: 'person' }], steps: [], source: { kind: 'write' } });
     assert.equal(started.ok, true, JSON.stringify(started));
-    const done = await waitForValue(async () => { const d = await door.runDoc(S); return d?.state === 'complete' ? d : null; },
-      20_000, 100, undefined, { what: 'the run to complete' });
+    const done = await door.runSettled(S, 'the run to complete');
+    assert.equal(done?.state, 'complete', `the run is not complete once its work settled: ${JSON.stringify(done)}`);
 
     for (const want of seeded.filter(r => r._id !== 'bad')) {
       const row = await door.coll(S, 'entities').findOne({ _id: want._id });

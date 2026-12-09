@@ -118,7 +118,8 @@ describe('a running conversion reports one total at every read (real MongoDB)', 
       assertOneTotal(status, 'at the last record of the type, the second page written and not tallied');
     });
 
-    const finished = await waitForValue(async () => { const d = await door.runDoc(S); return d?.state === 'complete' ? d : null; }, 30_000, 50, undefined, { what: 'the run to complete' });
+    const finished = await door.runSettled(S, 'the run to complete');
+    assert.equal(finished?.state, 'complete', `the run is not complete once its work settled: ${JSON.stringify(finished)}`);
     assert.equal(doneOf(finished.counts), RECORDS);
     const status = await readEveryDoor('the finished run');
     assert.equal(status.state, 'complete');

@@ -21,7 +21,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor, CONVERT_META } from './_schema-convert.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
+import { conversionSettled } from './_conversion-settled.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'restarted';
@@ -67,8 +67,10 @@ describe('a restarted run is swept again at once (real MongoDB)', { skip }, () =
     const generation = restarted.generation;
     release();
 
-    const done = await waitForValue(async () => { const d = await door.runDoc(S); return d?.state === 'complete' ? d : null; },
-      WITHIN_MS, 100, async () => `the restarted run was not taken up: ${JSON.stringify(await door.runDoc(S))}`, { what: 'the restarted run to complete' });
+    // The restart joined the parked pass and queued one rerun behind it: the wait ends only once that rerun ended too.
+    await conversionSettled(S, { what: 'the restarted run to complete', timeout: WITHIN_MS });
+    const done = await door.runDoc(S);
+    assert.equal(done?.state, 'complete', `the restarted run was not taken up: ${JSON.stringify(done)}`);
     assert.equal(done.generation, generation, 'the run was rewritten again after the restart');
     assert.equal(done.toFp, newFp);
     assert.equal(done.counts.stamped, PAGE + RECORDS, `the old pass converted more after the restart replaced it: ${JSON.stringify(done.counts)}`);

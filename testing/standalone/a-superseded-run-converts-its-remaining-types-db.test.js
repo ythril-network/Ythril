@@ -23,7 +23,6 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor, CONVERT_META } from './_schema-convert.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'superseded';
@@ -53,8 +52,8 @@ describe('a superseded run converts its remaining types (real MongoDB)', { skip 
     const started = await run.startSchemaConvertRun({ spaceId: S, types: [{ kind: 'entity', type: 'person' }], steps: [], source: { kind: 'act' } },
       { afterPage });
     assert.equal(started.ok, true, JSON.stringify(started));
-    const done = await waitForValue(async () => { const d = await door.runDoc(S); return d?.state === 'complete' ? d : null; },
-      30_000, 100, undefined, { what: 'the run to complete' });
+    const done = await door.runSettled(S, 'the run to complete');
+    assert.equal(done?.state, 'complete', `the run is not complete once its work settled: ${JSON.stringify(done)}`);
 
     const newFp = door.fp(S);
     assert.notEqual(newFp, firstFp, 'precondition: the schema write moved the fingerprint');

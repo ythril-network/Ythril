@@ -21,7 +21,6 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor, CONVERT_META } from './_schema-convert.mjs';
 import { STORE_WRITE_METHODS } from './_write-faults.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'rename';
@@ -60,7 +59,7 @@ describe('a property rename rewrites and stamps in one write (real MongoDB)', { 
     try {
       const started = await run.startSchemaConvertRun({ spaceId: S, types: [{ kind: 'entity', type: 'person' }], steps: [RENAME], source: { kind: 'act' } });
       assert.equal(started.ok, true, JSON.stringify(started));
-      await waitForValue(async () => (await door.runDoc(S))?.state === 'complete' || null, 20_000, 100, undefined, { what: 'the run to complete' });
+      assert.equal((await door.runSettled(S, 'the run to complete'))?.state, 'complete', 'the run is not complete once its work settled');
     } finally {
       Object.assign(proto, originals);
     }

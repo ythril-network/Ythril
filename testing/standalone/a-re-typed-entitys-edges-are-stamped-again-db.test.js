@@ -21,7 +21,6 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor, CONVERT_META, SEEDED_AT } from './_schema-convert.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'retyped';
@@ -55,8 +54,8 @@ describe('a re-typed entity\'s edges are stamped again (real MongoDB)', { skip }
 
     const started = await run.startSchemaConvertRun({ spaceId: S, types: [{ kind: 'entity', type: 'person' }], steps: [RETYPE], source: { kind: 'act' } });
     assert.equal(started.ok, true, JSON.stringify(started));
-    const done = await waitForValue(async () => { const d = await door.runDoc(S); return d?.state === 'complete' ? d : null; },
-      20_000, 100, undefined, { what: 'the run to complete' });
+    const done = await door.runSettled(S, 'the run to complete');
+    assert.equal(done?.state, 'complete', `the run is not complete once its work settled: ${JSON.stringify(done)}`);
 
     assert.equal((await door.coll(S, 'entities').findOne({ _id: 'a' })).type, 'human', 'precondition: the entity was re-typed');
     const g = await door.coll(S, 'edges').findOne({ _id: good._id });

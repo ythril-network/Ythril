@@ -20,7 +20,6 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor } from './_schema-convert.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'refused';
@@ -43,8 +42,8 @@ describe('a refused record is an item and the run goes on (real MongoDB)', { ski
 
     const started = await run.startSchemaConvertRun({ spaceId: S, types: [{ kind: 'edge', type: 'knows' }], steps: [RELABEL], source: { kind: 'act' } });
     assert.equal(started.ok, true, JSON.stringify(started));
-    const done = await waitForValue(async () => { const d = await door.runDoc(S); return d && d.state !== 'running' ? d : null; },
-      20_000, 100, undefined, { what: 'the run to end' });
+    const done = await door.runSettled(S, 'the run to end');
+    assert.ok(done && done.state !== 'running', `the run has not ended once its work settled: ${JSON.stringify(done)}`);
 
     assert.equal(done.state, 'complete', `one refused edge ended the run: ${JSON.stringify(done)}`);
     const items = await door.itemRows(S);
