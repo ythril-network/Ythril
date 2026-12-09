@@ -143,8 +143,22 @@ const absentBytesRows = [
   })),
 ];
 
+/**
+ * The bounds of the type statistics (Q-1050) the guide states by value, each read from the module that owns it. The tool's own text builds
+ * the first two from the same constants (`mcp/tools/entity-type-stats.ts`), so the guide is the only copy that can drift.
+ */
+const typeStatsRows = [
+  ['the entities a type statistics count is exact to', 'server/src/brain/er-model.ts', /export const ER_ENTITY_SCAN_LIMIT = ([0-9_]+);/,
+    (v) => new RegExp(`exact up to ${String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} entities`)],
+  ['the most fields a type statistics answer counts', 'server/src/spaces/entity-type-stats.ts', /export const FIELD_CAP = ([0-9_]+);/,
+    (v) => new RegExp(`at most ${v}\\s+\\(\`truncated\\.fields\``)],
+  ['the entities whose keys a type statistics answer reads', 'server/src/spaces/entity-type-stats.ts', /export const KEY_SAMPLE = ([0-9_]+);/,
+    (v) => new RegExp(`at most ${v}, fewer for a smaller type`)],
+].map(([what, source, code, text]) => ({ what, source, code, doc: 'docs/integration-guide/04d-brain-ops-api.md', text }));
+
 const CITED = [
   ...absentBytesRows,
+  ...typeStatsRows,
   {
     what: 'the most types one type relation list names',
     source: 'schema/src/space-meta.ts',
