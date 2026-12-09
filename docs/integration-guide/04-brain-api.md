@@ -708,6 +708,35 @@ Both the `200` and the `304` carry `Cache-Control: private, no-cache`: a cache m
 entity's id, and an edge's ends are looked up in the space the edge was written in. A space of more than 250 000 entities or 1 000 000 edges is refused
 (`400`, never with a revision), never cut.
 
+#### Every record kind: `kinds=all`
+
+```http
+GET /api/brain/spaces/:spaceId/graph-cloud?kinds=all
+GET /api/brain/spaces/:spaceId/graph-cloud?kinds=all&all=1
+```
+
+Opt in with `kinds=all` and the answer holds the facts, chrono entries and files beside the entities, and the links as lines of their own. Without it
+the answer and its refusals are exactly the ones above, so a client written for them keeps working. The fields it adds:
+
+| Field | |
+|---|---|
+| `kinds` | `["entity", "fact", "chrono", "file"]`, the order the counts below use |
+| `memberKindRecords` | four counts per member, member after member: the records of a member come kind by kind in `kinds` order, and `memberRecords` is still the sum of its four |
+| `names` | an entity's name, a fact's text, a chrono entry's title, a file's path, cut to its first 160 characters (code points); the record itself holds the whole text. A record that is not an entity has the empty type |
+| `links`, `linkLabel` | the links whose two ends are records of the answer, as flat pairs of record indexes like `edges`, each with its class label (`fact.entityIds`, `chrono.memoryIds`, ...) as an index into `labels` |
+| `cut` | absent when nothing was cut; otherwise `{ records: { shown, total, byKind }, edges: { shown, total } }`, `byKind` one `{ shown, total }` per kind in `kinds` order |
+
+Files are the space's live files, as the file listing shows them, and only for a token that may read the space's files (`files: read`); for any other
+token the file count is 0 and no path is sent. An end of an edge or a link is a record of the kind it names, so an edge to a fact is drawn to the fact
+even when an entity has the same id, and `edgesLeftOut` counts only the lines whose end is no record of the answer (missing, or a kind you may not read).
+The revision moves on a write to any of the space's records (entities, edges, facts, chrono entries, files, links), a delete included.
+
+Over 250 000 records or 1 000 000 lines the answer is **cut**, never refused, and `cut` says how much: entities are kept first, then facts, chrono
+entries and files, each kind spread over the view's members in order; edges and links are kept only between records that are shown, edges first, and
+the rest are counted in `cut.edges`. Ask again with `all=1` (only with `kinds=all`) to raise the ceilings to 1 000 000 records and 2 000 000 lines,
+with a deadline of 60 seconds and at most 48 000 000 characters of names together; past them the answer is cut again. A token runs one `all=1` read
+at a time and the instance two: another is answered `503` with `Retry-After` (seconds). A read whose client disconnects stops.
+
 ---
 
 ### Import RDF

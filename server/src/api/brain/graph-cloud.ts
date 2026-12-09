@@ -11,6 +11,10 @@
  *   below the newest position the revision could not tell the answer from a later one, so there is none: no revision `ETag`, `no-store`, never a 304 on a revision. (The application tags every JSON answer with a hash of its own bytes, which cannot go
  *   stale; that tag is not the revision and a refusal carries only that one.)
  *   Caching headers go on a success only; a refusal carries none.
+ * - **What it asks for** (bundle-443): `kinds=all` is answered by `readGraphCloudKinds` (every record kind, links, a cut over the ceilings,
+ *   its revision over every record collection), any other request by `readGraphCloud`, unchanged. `all=1` with it takes a slot of the
+ *   `graph_cloud_all` family first (one per caller, two on the instance; otherwise `503` with `Retry-After`), held until the answer ends,
+ *   the client goes or the read fails; a client that goes stops the read.
  *
  * REST only for now: a row in `REST_ONLY_CAPABILITIES` (`mcp/parity.ts`) says why.
  */
@@ -19,8 +23,12 @@ import { requireSpaceAuth } from '../../auth/middleware.js';
 import { globalRateLimit } from '../../rate-limit/middleware.js';
 import { answeredUnknownSpace } from '../write-target-answer.js';
 import { readSpacesOfRequest } from '../../spaces/read-scope.js';
-import { graphCloudRevision, readGraphCloud } from '../../brain/graph-cloud.js';
+import { z } from 'zod';
+import { graphCloudRevision, readGraphCloud, readGraphCloudKinds, GRAPH_CLOUD_ALL_READ_MS, type GraphCloud } from '../../brain/graph-cloud.js';
 import { sendReadFailure } from './_read-failure.js';
+import { takeSlot, SLOT_FAMILIES } from '../../util/slots.js';
+import { abortWhenClientGoes, slotCallerKey } from '../../http/read-caller.js';
+import type { TokenRights } from '../../config/rights-shape.js';
 
 export const graphCloudRouter = Router();
 
@@ -43,18 +51,50 @@ function holdsCurrentTag(req: Request, tag: string): boolean {
   return header.split(',').map(t => t.trim().replace(/^W\//, '')).some(t => t === '*' || t === tag);
 }
 
-// GET /api/brain/spaces/:spaceId/graph-cloud — every entity, every edge between two of them, the edges left out, and the revision.
+/** RFC 9110 §15.6.4: the forced read's slots are taken; `Retry-After` says when to ask again. */
+const SERVICE_UNAVAILABLE = 503;
+
+/**
+ * What the request asks for: `kinds=all` opts into every record kind (the answer an old tab cannot read, so only on request), and `all=1`
+ * only with it raises the ceilings. Any other value of either is today's request, answered as it always was.
+ */
+const CloudQuery = z.object({ kinds: z.unknown().optional(), all: z.unknown().optional() }).passthrough();
+
+// GET /api/brain/spaces/:spaceId/graph-cloud — every entity, every edge between two of them, the edges left out, and the revision; with
+// `kinds=all`, every record kind, the links, and what a cut left out.
 graphCloudRouter.get('/spaces/:spaceId/graph-cloud', globalRateLimit, requireSpaceAuth, async (req, res) => {
   const spaceId = req.params['spaceId'] as string;
+  const query = CloudQuery.parse(req.query);
+  const kinds = query.kinds === 'all';
+  const all = kinds && query.all === '1';
   if (answeredUnknownSpace(req, res, spaceId)) return;
   const members = readSpacesOfRequest(req, spaceId);
-  // One clock for the whole request: the revision's counts and every read of the cloud take what is left of it.
-  const startedAt = Date.now();
+  // A read whose client has gone stops at its next page and answers nothing.
+  const signal = kinds ? abortWhenClientGoes(res) : undefined;
+  // The forced read runs in a slot: one per caller, two on the instance. Released on every ending (answered, closed, failed, past its deadline).
+  const slot = all ? takeSlot('graph_cloud_all', slotCallerKey(req)) : null;
+  if (all && !slot) {
+    const { retryAfterSeconds, instance, perCaller } = SLOT_FAMILIES.graph_cloud_all;
+    res.setHeader('Retry-After', String(retryAfterSeconds));
+    res.status(SERVICE_UNAVAILABLE).json({
+      error: `A full graph cloud read is already running for this caller, or as many as the instance runs at once (${instance}, ${perCaller} per caller): try again when it ends`,
+      retryable: true,
+    });
+    return;
+  }
   try {
-    const revision = await graphCloudRevision(members, startedAt);
+    if (slot) res.once('close', () => slot.release());
+    // One clock for the whole request: the revision's counts and every read of the cloud take what is left of it.
+    const startedAt = Date.now();
+    const caller = (req.authToken as { rights?: TokenRights | null } | undefined)?.rights;
+    const read = (revision: string): Promise<GraphCloud> => (kinds
+      ? readGraphCloudKinds(spaceId, members, revision, { caller, all, startedAt, signal })
+      : readGraphCloud(spaceId, members, revision, startedAt));
+    const revision = await graphCloudRevision(members, startedAt, { kinds, ...(all ? { budgetMs: GRAPH_CLOUD_ALL_READ_MS } : {}) });
+    signal?.throwIfAborted();
     if (revision === null) {
       // A write is landing that no revision could tell from this answer: read, and let nothing cache it.
-      const cloud = await readGraphCloud(spaceId, members, '', startedAt);
+      const cloud = await read('');
       res.set('Cache-Control', 'no-store');
       res.json(cloud);
       return;
@@ -62,10 +102,14 @@ graphCloudRouter.get('/spaces/:spaceId/graph-cloud', globalRateLimit, requireSpa
     const tag = entityTag(revision);
     if (holdsCurrentTag(req, tag)) { sendCachingHeaders(res, tag); res.status(NOT_MODIFIED).end(); return; }
     // The headers go on only once the read has answered: a refusal (over a ceiling) says nothing a client may keep.
-    const cloud = await readGraphCloud(spaceId, members, revision, startedAt);
+    const cloud = await read(revision);
     sendCachingHeaders(res, tag);
     res.json(cloud);
   } catch (err) {
+    // The client has gone: there is no one to answer.
+    if (signal?.aborted || res.writableEnded) return;
     sendReadFailure(res, 'graph cloud', err);
+  } finally {
+    slot?.release();
   }
 });

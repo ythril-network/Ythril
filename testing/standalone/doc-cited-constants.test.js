@@ -761,6 +761,30 @@ const CITED = [
     doc: 'docs/userguide/02b-graph.md',
     text: (v) => new RegExp(`${v} characters`),
   },
+  // bundle-443: the graph cloud's kinds=all section of the integration guide states its trim, its ceilings and the forced read's bounds.
+  ...[
+    ['the code points a kinds=all record name is cut to', 'GRAPH_CLOUD_NAME_CHARS', (v) => `cut to its first ${v} characters`],
+    ['the records a kinds=all cloud shows before it cuts', 'GRAPH_CLOUD_MAX_RECORDS', (v) => `Over ${v} records or`],
+    ['the lines a kinds=all cloud shows before it cuts', 'GRAPH_CLOUD_MAX_EDGES', (v) => `records or ${v} lines the answer is`],
+    ['the records an all=1 cloud shows', 'GRAPH_CLOUD_ALL_MAX_RECORDS', (v) => `raise the ceilings to ${v} records`],
+    ['the lines an all=1 cloud shows', 'GRAPH_CLOUD_ALL_MAX_EDGES', (v) => `records and ${v} lines`],
+    ['the code points of names an all=1 cloud holds together', 'GRAPH_CLOUD_ALL_MAX_NAME_CHARS', (v) => `at most ${v} characters of names`],
+  ].map(([what, name, words]) => ({
+    what,
+    source: 'server/src/brain/graph-cloud.ts',
+    code: new RegExp(`export const ${name} = ([0-9_]+);`),
+    doc: 'docs/integration-guide/04-brain-api.md',
+    // The guide groups thousands with a space, as the section above it does.
+    text: (v) => new RegExp(words(String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ' '))),
+  })),
+  {
+    what: 'the deadline of an all=1 cloud read',
+    source: 'server/src/brain/graph-cloud.ts',
+    code: /export const GRAPH_CLOUD_ALL_READ_MS = ([0-9_]+);/,
+    scale: 1000,
+    doc: 'docs/integration-guide/04-brain-api.md',
+    text: (v) => new RegExp(`a deadline of ${v} seconds`),
+  },
 ];
 
 /**

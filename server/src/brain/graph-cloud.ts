@@ -34,6 +34,28 @@
  * - **An edge drawn between records it does not join.** An edge is kept only when both its ends are entities (`fromKind`/`toKind` absent
  *   or `entity`: a fact whose id equals an entity id is not that entity) and each end is looked up in the edge's own member, as the id of
  *   an end means a record of the space the edge was written in; any other edge is counted in `edgesLeftOut`.
+ *
+ * ## Every kind, on request (`kinds=all`, bundle-443, Q-1090, Q-1101)
+ *
+ * {@link readGraphCloudKinds} answers the facts, chrono entries and files beside the entities, and every link as a line of its own. It is a
+ * separate read because an open tab of the old client reads every record as an entity and a cut cloud as whole: a request that did not opt
+ * in is answered by {@link readGraphCloud}, exactly as before. What it adds prevents:
+ *
+ * - **A record shown as another kind.** Records travel member by member and, inside a member, kind by kind in `REF_KINDS` order, with four
+ *   counts per member (`memberKindRecords`): no byte per record, and the member ranges of `memberRecords` stay what they were. Every end of
+ *   an edge and of a link is looked up in the index of its OWN kind (`edgeEndpointKind`), so a fact whose id is an entity's is not drawn as it.
+ * - **A file path reaching a caller who may not read files.** The files kind is read for a member only when the caller holds read on that
+ *   member's files area (`mayReadArea`), decided here, inside the read, so no door can ask for the cloud without saying who reads it. Only
+ *   live file rows (`LIVE_FILE_ROW`, as the file listing reads them) are files: a chunk or a deleted file's audit row is not.
+ * - **A read held up by long texts.** A name is `recordDisplayName`'s, trimmed to {@link GRAPH_CLOUD_NAME_CHARS} code points in the
+ *   store's projection, so a 50k-character fact costs the answer 160 code points and the read no more.
+ * - **A cloud refused, or a cut that says nothing.** Over the ceilings the read cuts instead of refusing and says what it cut (`cut`): the
+ *   record quota is decided before a row is read, from a count per kind per member, entities first, then facts, chrono, files, each kind's
+ *   quota spread over the members in order. Edges and links are kept only between shown records, edges before links, up to the line ceiling;
+ *   the rest are counted in `cut.edges`. `edgesLeftOut` keeps its meaning: an end the cloud never draws (no such record, or a kind not read).
+ * - **A forced read that takes the instance down.** `all=1` raises the ceilings to {@link GRAPH_CLOUD_ALL_MAX_RECORDS} and
+ *   {@link GRAPH_CLOUD_ALL_MAX_EDGES} under a longer deadline, bounds the names together ({@link GRAPH_CLOUD_ALL_MAX_NAME_CHARS}), and runs
+ *   in the `graph_cloud_all` slot family (`util/slots.ts`), which the route takes; a read stops at its next page once its client has gone.
  */
 import { col } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
@@ -43,15 +65,47 @@ import { lowestOpenPosition } from '../util/position-clock.js';
 import { recordPositions } from '../sync/record-position-stream.js';
 import { remainingMs } from './query.js';
 import { idKeysetPage } from '../db/id-keyset-page.js';
-import { edgeEndpointKind, type RefKind } from './entity-refs.js';
+import { edgeEndpointKind, collectionForRefKind, collectionForStoredKind, type RefKind } from './entity-refs.js';
 import { resolvePredicate } from './list-decorations.js';
+import { asFilter } from '../db/mongo.js';
+import { andPredicates } from '../db/and-predicates.js';
+import type { SpacePart } from '../db/space-collection.js';
+import { SEQ_CARRYING } from '../util/seq.js';
+import { REF_KINDS } from '../config/types-knowledge.js';
+import { LIVE_FILE_ROW } from '../files/live-file-row.js';
+import { recordDisplayName } from './link-frontier.js';
+import { endpointNameField } from './record-view.js';
+import { LINK_TARGETS, linkLabelOf, type LinkFromKind } from './link-labels.js';
+import { mayReadArea } from '../auth/reachable-spaces.js';
+import type { TokenRights } from '../config/rights-shape.js';
+import { SLOT_FAMILIES } from '../util/slots.js';
+import { log } from '../util/log.js';
+import { storedStringOrder } from './walk-reads.js';
 
-/** The most entities one cloud holds, over all members of a view. */
+/** The most entities one cloud holds, over all members of a view; under `kinds=all`, the most records of every kind. */
 export const GRAPH_CLOUD_MAX_RECORDS = 250_000;
-/** The most edges one cloud reads, over all members of a view, the ones it leaves out included. */
+/** The most edges one cloud reads, over all members of a view, the ones it leaves out included; under `kinds=all`, the most lines it shows. */
 export const GRAPH_CLOUD_MAX_EDGES = 1_000_000;
 /** The deadline of one request's reads together, the most `queryBrain` grants a call. */
 const READ_MS = 10_000;
+/** The code points a `kinds=all` record's name is trimmed to, in the store's projection: search sees these, the panel reads the record. */
+export const GRAPH_CLOUD_NAME_CHARS = 160;
+/** `all=1`: the most records, the most lines (edges and links), the deadline, and the names' code points together. */
+export const GRAPH_CLOUD_ALL_MAX_RECORDS = 1_000_000;
+export const GRAPH_CLOUD_ALL_MAX_EDGES = 2_000_000;
+export const GRAPH_CLOUD_ALL_READ_MS = 60_000;
+export const GRAPH_CLOUD_ALL_MAX_NAME_CHARS = 48_000_000;
+/** `all=1` reads at once on the instance: the slot family's budget, one per caller (`util/slots.ts`). */
+export const GRAPH_CLOUD_ALL_CONCURRENT = SLOT_FAMILIES.graph_cloud_all.instance;
+/**
+ * The line rows a `kinds=all` read reads, at most, per line it may show: a line between cut records is read and counted, never kept, so
+ * a cut that drops most lines still ends; the rows it does not reach are counted into `cut.edges.total` by a count, not read.
+ */
+const LINE_READS_PER_SHOWN = 2;
+/** The collections whose writes move a `kinds=all` revision: every record collection (`SEQ_CARRYING` without the tombstones). */
+const KINDS_REVISION_PARTS: readonly SpacePart[] = SEQ_CARRYING.filter((p) => p !== 'tombstones');
+/** Today's revision: the entities and the edges, the parts the plain cloud draws. */
+const PLAIN_REVISION_PARTS: readonly SpacePart[] = ['entities', 'edges'];
 /** The order the rows are read in: by id, the one index every collection has, so the order is total and costs no sort. */
 const BY_ID: Record<string, 1> = { _id: 1 };
 
@@ -59,9 +113,31 @@ const BY_ID: Record<string, 1> = { _id: 1 };
 const PAGE_ROWS = 5_000;
 
 /** The ceilings a read holds; a test lowers them (`setGraphCloudCeilingsForTest`) so a refusal needs no quarter of a million records. */
-let ceilings = { records: GRAPH_CLOUD_MAX_RECORDS, edges: GRAPH_CLOUD_MAX_EDGES };
-export function setGraphCloudCeilingsForTest(lowered: { records?: number; edges?: number } | undefined): void {
-  ceilings = { records: lowered?.records ?? GRAPH_CLOUD_MAX_RECORDS, edges: lowered?.edges ?? GRAPH_CLOUD_MAX_EDGES };
+let ceilings = {
+  records: GRAPH_CLOUD_MAX_RECORDS, edges: GRAPH_CLOUD_MAX_EDGES,
+  allRecords: GRAPH_CLOUD_ALL_MAX_RECORDS, allEdges: GRAPH_CLOUD_ALL_MAX_EDGES, allNameChars: GRAPH_CLOUD_ALL_MAX_NAME_CHARS,
+};
+export function setGraphCloudCeilingsForTest(
+  lowered: { records?: number; edges?: number; allRecords?: number; allEdges?: number; allNameChars?: number } | undefined,
+): void {
+  ceilings = {
+    records: lowered?.records ?? GRAPH_CLOUD_MAX_RECORDS,
+    edges: lowered?.edges ?? GRAPH_CLOUD_MAX_EDGES,
+    allRecords: lowered?.allRecords ?? GRAPH_CLOUD_ALL_MAX_RECORDS,
+    allEdges: lowered?.allEdges ?? GRAPH_CLOUD_ALL_MAX_EDGES,
+    allNameChars: lowered?.allNameChars ?? GRAPH_CLOUD_ALL_MAX_NAME_CHARS,
+  };
+}
+
+/** What a cut shows of a total. */
+export interface CloudShare { shown: number; total: number }
+
+/** What a `kinds=all` read cut: absent from the answer when it cut nothing. */
+export interface GraphCloudCut {
+  /** The records shown of every record the caller reads, and the same per kind, in `kinds` order. */
+  records: CloudShare & { byKind: CloudShare[] };
+  /** The lines (edges, then links) shown of every line whose ends are records of a kind read. */
+  edges: CloudShare;
 }
 
 /** The answer, field by field. The client's mirror is `client/src/app/core/graph-cloud/cloud.ts` (`GraphCloudAnswer`). */
@@ -89,6 +165,15 @@ export interface GraphCloud {
   edgeLabel: number[];
   /** The edges read whose end is not a record of this cloud (a fact, a chrono entry, a file, an entity outside the read). */
   edgesLeftOut: number;
+  /** `kinds=all` only: the kinds, in the order `memberKindRecords` counts them (`REF_KINDS`). */
+  kinds?: string[];
+  /** `kinds=all` only: four counts per member, member-major; member k's records are its entities, facts, chrono entries, files. */
+  memberKindRecords?: number[];
+  /** `kinds=all` only: flat record pairs, link l from `links[2l]` to `links[2l + 1]`, its class label `labels[linkLabel[l]]`. */
+  links?: number[];
+  linkLabel?: number[];
+  /** `kinds=all` only, and only when something was cut. */
+  cut?: GraphCloudCut;
 }
 
 /** The highest landing position held by one collection of a space, `0` when none holds one. */
@@ -97,23 +182,30 @@ async function topPosition(collection: string): Promise<number> {
 }
 
 /** How many records one collection holds, counted over its `_id` index: no document is fetched, every key is walked. */
-async function recordCount(collection: string, startedAt: number): Promise<number> {
-  return await col(collection).countDocuments({}, { hint: BY_ID, maxTimeMS: remainingMs(startedAt, READ_MS) });
+async function recordCount(collection: string, startedAt: number, budgetMs: number): Promise<number> {
+  return await col(collection).countDocuments({}, { hint: BY_ID, maxTimeMS: remainingMs(startedAt, budgetMs) });
 }
 
+/** How a revision is taken: over every record collection (`kinds`) or today's two, and under which deadline. */
+export interface RevisionOptions { kinds?: boolean; budgetMs?: number }
+
 /**
- * The revision of the cloud of `members`: per member, the top landing position and the count of its entities and its edges, or `null` when
- * a position is held at or below the top of a member and the revision could stay equal while a record changes (see the header). The counts
- * take what is left of one deadline from `startedAt`, the call's start, which the read that follows shares.
+ * The revision of the cloud of `members`: per member, the top landing position and the count of each collection the cloud draws (its
+ * entities and its edges; with `kinds`, every record collection: entities, edges, facts, chrono, files, links), or `null` when a position is
+ * held at or below the top of a member and the revision could stay equal while a record changes (see the header). The counts take what is
+ * left of one deadline from `startedAt`, the call's start, which the read that follows shares.
  */
-export async function graphCloudRevision(members: readonly string[], startedAt: number = Date.now()): Promise<string | null> {
+export async function graphCloudRevision(members: readonly string[], startedAt: number = Date.now(), options: RevisionOptions = {}): Promise<string | null> {
+  const partsRead = options.kinds ? KINDS_REVISION_PARTS : PLAIN_REVISION_PARTS;
+  const budgetMs = options.budgetMs ?? READ_MS;
   const parts = await Promise.all(members.map(async (member) => {
-    const entities = spaceCollection(member, 'entities');
-    const edges = spaceCollection(member, 'edges');
-    const [entityTop, entityCount, edgeTop, edgeCount] = await Promise.all([
-      topPosition(entities), recordCount(entities, startedAt), topPosition(edges), recordCount(edges, startedAt),
-    ]);
-    return { member, top: Math.max(entityTop, edgeTop), text: `${member}:${entityTop}.${entityCount}.${edgeTop}.${edgeCount}` };
+    const each = await Promise.all(partsRead.map(async (part) => {
+      const stored = spaceCollection(member, part);
+      const [top, count] = await Promise.all([topPosition(stored), recordCount(stored, startedAt, budgetMs)]);
+      return { top, count };
+    }));
+    // Without `kinds` the text is today's to the byte (`<member>:<entityTop>.<entityCount>.<edgeTop>.<edgeCount>`).
+    return { member, top: Math.max(...each.map((e) => e.top)), text: `${member}:${each.map((e) => `${e.top}.${e.count}`).join('.')}` };
   }));
   // After the tops are read, in one tick with the hold registry: a hold opened since takes a position above every top read.
   for (const { member, top } of parts) {
@@ -127,18 +219,32 @@ export async function graphCloudRevision(members: readonly string[], startedAt: 
 type PagedRow = { _id: string } & Record<string, unknown>;
 
 /**
+ * The rows of `part` of `member` that are records, as the filter door reads `part` for an empty filter; for files, live rows only, as the
+ * file listing reads them (`LIVE_FILE_ROW`: a chunk row and a deleted file's audit row are not files, a live row under a legacy key is).
+ */
+function rowPredicate(part: SpacePart, member: string): Record<string, unknown> {
+  const base = resolvePredicate(part, {}, {}, member);
+  if ('error' in base) throw new Error(base.error);
+  return andPredicates(base.predicate, part === 'files' ? LIVE_FILE_ROW : undefined) ?? {};
+}
+
+/**
  * The rows of the stored collection `stored` (`kind` of `member`), a page of {@link PAGE_ROWS} at a time through the one `_id` pager
  * (`idKeysetPage`: the sort, the cursor and the end on a short page), over the predicate the filter door reads `kind` with for an empty
  * filter, at most `limit` of them, every page under what is left of one deadline from `startedAt`. The caller takes a row at a time, so
  * no more than a page of documents is held beside the tables it builds.
  */
-async function* readRows(stored: string, kind: 'entities' | 'edges', member: string, projection: Record<string, 1>, limit: number, startedAt: number): AsyncGenerator<PagedRow> {
-  const base = resolvePredicate(kind, {}, {}, member);
-  if ('error' in base) throw new Error(base.error);
+async function* readRows(
+  stored: string, kind: SpacePart, member: string, projection: Readonly<Record<string, 1 | object>>, limit: number, startedAt: number,
+  how: { budgetMs?: number; signal?: AbortSignal | undefined } = {},
+): AsyncGenerator<PagedRow> {
+  const filter = rowPredicate(kind, member);
   let after: string | undefined;
   for (let left = limit; left > 0;) {
+    // A read whose client has gone asks the store nothing more.
+    how.signal?.throwIfAborted();
     const size = Math.min(PAGE_ROWS, left);
-    const page = await idKeysetPage<PagedRow>({ collection: stored, filter: base.predicate, projection, size, maxTimeMS: remainingMs(startedAt, READ_MS) }, after);
+    const page = await idKeysetPage<PagedRow>({ collection: stored, filter, projection, size, maxTimeMS: remainingMs(startedAt, how.budgetMs ?? READ_MS) }, after);
     for (const row of page.rows) yield row;
     if (page.end) return;
     left -= page.rows.length;
@@ -219,4 +325,202 @@ export async function readGraphCloud(space: string, members: readonly string[], 
     space, revision, members: [...members], memberRecords,
     ids, names, types: types.values, type, labels: labels.values, edges, edgeLabel, edgesLeftOut,
   };
+}
+
+/** Who reads a `kinds=all` cloud and how: the caller's rights decide the files kind per member; `all` raises the ceilings. */
+export interface KindsReadOptions {
+  /** The caller's rights matrix (`req.authToken.rights`); none reads no files. Required: a read that does not say who reads it reads no files. */
+  caller: TokenRights | null | undefined;
+  /** `all=1`: the raised ceilings, the longer deadline and the name budget. */
+  all: boolean;
+  /** The call's start, the one clock every read of it takes its deadline from. */
+  startedAt: number;
+  /** Aborts when the client has gone: the read stops at its next page. */
+  signal?: AbortSignal | undefined;
+}
+
+/** The field a record's name is read from, by kind: a file's path (`recordDisplayName`), else the view's title field. */
+const nameFieldOf = (kind: RefKind): string => (kind === 'file' ? 'path' : endpointNameField(kind));
+
+/** The projection of one kind's rows: the id, the name trimmed to {@link GRAPH_CLOUD_NAME_CHARS} code points by the store, an entity's type. */
+function kindProjection(kind: RefKind): Record<string, 1 | object> {
+  const field = nameFieldOf(kind);
+  const trimmed = { $cond: [{ $eq: [{ $type: `$${field}` }, 'string'] }, { $substrCP: [`$${field}`, 0, GRAPH_CLOUD_NAME_CHARS] }, ''] };
+  return { _id: 1, [field]: trimmed, ...(kind === 'entity' ? { type: 1 } : {}) };
+}
+
+/** A record's name from its projected row: an entity's `name`, any other kind's `recordDisplayName`. */
+function nameOfRow(kind: RefKind, row: PagedRow): string {
+  if (kind === 'entity') return text(row['name']);
+  return text(recordDisplayName(kind, row as unknown as Parameters<typeof recordDisplayName>[1]));
+}
+
+/** The code points of `s`, without building an array: a surrogate pair is one. */
+function codePoints(s: string): number {
+  let n = s.length;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+      const next = s.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) { n--; i++; }
+    }
+  }
+  return n;
+}
+
+/** How many rows of `part` of `member` are records, by the read's own predicate, under what is left of the deadline. */
+async function countRows(part: SpacePart, member: string, startedAt: number, budgetMs: number): Promise<number> {
+  return await col(spaceCollection(member, part)).countDocuments(asFilter(rowPredicate(part, member)), { maxTimeMS: remainingMs(startedAt, budgetMs) });
+}
+
+/** One kind of one member as read: its ids, names, types, the last id read, and how many records of it there are. */
+interface Bucket { ids: string[]; names: string[]; types: string[]; total: number; last: string | undefined }
+
+/** Where an end of a line lands: a shown record's index, a record the cut left out, or no record the cloud reads. */
+type EndAt = number | 'cut' | 'out';
+
+/**
+ * The cloud of `members` with every record kind (`kinds=all`), under the name `space`, with the `revision` taken before the read
+ * (`graphCloudRevision` with `kinds`). See the header's "Every kind" for what it prevents. Never refuses over a ceiling: it cuts, and says so.
+ */
+export async function readGraphCloudKinds(space: string, members: readonly string[], revision: string, options: KindsReadOptions): Promise<GraphCloud> {
+  const { caller, all, startedAt, signal } = options;
+  const budgetMs = all ? GRAPH_CLOUD_ALL_READ_MS : READ_MS;
+  const maxRecords = all ? ceilings.allRecords : ceilings.records;
+  const maxLines = all ? ceilings.allEdges : ceilings.edges;
+  const maxNameChars = all ? ceilings.allNameChars : Number.POSITIVE_INFINITY;
+  const K = REF_KINDS.length;
+  // The files kind is read for a member only where the caller may read its files: the guard is here, so no door can drop it.
+  const reads = (member: string, kind: RefKind): boolean => kind !== 'file' || mayReadArea(caller, member, 'files');
+
+  // The totals, before a row is read: the quota of each kind and member is decided from them, entities first. A member at a time, the
+  // kinds of one together, so a client that has gone costs the counts of one member more and not every member's.
+  const totals: number[][] = REF_KINDS.map(() => []);
+  for (const member of members) {
+    signal?.throwIfAborted();
+    const counts = await Promise.all(REF_KINDS.map(async (kind) => (
+      reads(member, kind) ? await countRows(collectionForRefKind(kind), member, startedAt, budgetMs) : 0)));
+    counts.forEach((n, k) => totals[k]!.push(n));
+  }
+  const buckets: Bucket[][] = REF_KINDS.map((_, k) => members.map((_m, m) => ({ ids: [], names: [], types: [], total: totals[k]![m]!, last: undefined })));
+  let left = maxRecords, nameChars = 0, namesFull = false;
+  for (const [k, kind] of REF_KINDS.entries()) {
+    for (const [m, member] of members.entries()) {
+      const bucket = buckets[k]![m]!;
+      const quota = Math.min(bucket.total, left);
+      left -= quota;
+      if (quota === 0 || namesFull) continue;
+      const rows = readRows(spaceCollection(member, collectionForRefKind(kind)), collectionForRefKind(kind), member, kindProjection(kind), quota, startedAt, { budgetMs, signal });
+      for await (const row of rows) {
+        const name = nameOfRow(kind, row);
+        const size = codePoints(name);
+        // Past the names' bound the records are cut as past the record ceiling: in the cut's own order, and none after.
+        if (nameChars + size > maxNameChars) { namesFull = true; break; }
+        nameChars += size;
+        const id = String(row['_id']);
+        bucket.ids.push(id);
+        bucket.names.push(name);
+        bucket.types.push(kind === 'entity' ? text(row['type']) : '');
+        bucket.last = id;
+      }
+    }
+  }
+
+  // Member by member, kind by kind: the wire's order. One index per kind per member, so an end is looked up in its own kind.
+  const ids: string[] = [], names: string[] = [], type: number[] = [], memberRecords: number[] = [], memberKindRecords: number[] = [];
+  const types = table(), labels = table();
+  const indexOf: Map<string, number>[][] = members.map(() => REF_KINDS.map(() => new Map<string, number>()));
+  for (let m = 0; m < members.length; m++) {
+    let given = 0;
+    for (let k = 0; k < K; k++) {
+      const bucket = buckets[k]![m]!;
+      const own = indexOf[m]![k]!;
+      for (let i = 0; i < bucket.ids.length; i++) {
+        own.set(bucket.ids[i]!, ids.length);
+        ids.push(bucket.ids[i]!);
+        names.push(bucket.names[i]!);
+        type.push(types.indexOf(bucket.types[i]!));
+      }
+      memberKindRecords.push(bucket.ids.length);
+      given += bucket.ids.length;
+    }
+    memberRecords.push(given);
+  }
+
+  /*
+   * An end of member `m` of the stored `kind` at `id`: the index of a shown record; 'cut' when the cut may have left that record out (its
+   * kind and member hold more records than were read, and the id lies past the last one read, which is in id order); 'out' when the cloud
+   * never draws it (a kind not read, or no record of that id: every id up to the last one read was read).
+   */
+  const endAt = (m: number, kind: unknown, id: unknown): EndAt => {
+    const stored = typeof kind === 'string' ? kind : undefined;
+    const refKind = edgeEndpointKind(stored as RefKind | undefined);
+    if (stored !== undefined && collectionForStoredKind(stored) === null) return 'out';
+    const k = REF_KINDS.indexOf(refKind);
+    if (k < 0 || !reads(members[m]!, refKind)) return 'out';
+    const key = String(id);
+    const shown = indexOf[m]![k]!.get(key);
+    if (shown !== undefined) return shown;
+    const bucket = buckets[k]![m]!;
+    // The store's order, not UTF-16's: the rows were read in it (`storedStringOrder`).
+    if (bucket.ids.length < bucket.total && (bucket.last === undefined || storedStringOrder(key, bucket.last) > 0)) return 'cut';
+    return 'out';
+  };
+
+  const edges: number[] = [], edgeLabel: number[] = [], links: number[] = [], linkLabel: number[] = [];
+  let edgesLeftOut = 0, linesCut = 0, linesRead = 0, stoppedEarly = false;
+  const readCap = maxLines * LINE_READS_PER_SHOWN;
+  const shownLines = (): number => edgeLabel.length + linkLabel.length;
+  for (const [part, out, outLabel] of [['edges', edges, edgeLabel], ['links', links, linkLabel]] as const) {
+    for (const [m, member] of members.entries()) {
+      if (stoppedEarly) break;
+      const projection: Record<string, 1> = part === 'edges'
+        ? { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 }
+        : { _id: 1, from: 1, to: 1, fromKind: 1, toKind: 1 };
+      const rows = readRows(spaceCollection(member, part), part, member, projection, readCap - linesRead, startedAt, { budgetMs, signal });
+      for await (const row of rows) {
+        linesRead++;
+        let label: string;
+        if (part === 'edges') label = text(row['label']);
+        else {
+          // A link's class label is derived from its two kinds; a pair no class holds is no line the cloud can draw.
+          const fromKind = row['fromKind'], toKind = row['toKind'];
+          const targets = typeof fromKind === 'string' && Object.hasOwn(LINK_TARGETS, fromKind) ? LINK_TARGETS[fromKind as LinkFromKind] : undefined;
+          if (!targets || typeof toKind !== 'string' || !(targets as readonly string[]).includes(toKind)) { edgesLeftOut++; continue; }
+          label = linkLabelOf(fromKind as LinkFromKind, toKind as RefKind);
+        }
+        const from = endAt(m, row['fromKind'], row['from']);
+        const to = endAt(m, row['toKind'], row['to']);
+        if (from === 'out' || to === 'out') edgesLeftOut++;
+        else if (from === 'cut' || to === 'cut' || shownLines() >= maxLines) linesCut++;
+        else { out.push(from, to); outLabel.push(labels.indexOf(label)); }
+        if (shownLines() >= maxLines || linesRead >= readCap) { stoppedEarly = true; break; }
+      }
+    }
+  }
+  // Lines the read did not reach are counted, never read: each is in the total, as a line the ceiling cut.
+  let linesUnread = 0;
+  if (stoppedEarly) {
+    const held = await Promise.all(members.flatMap((member) => (['edges', 'links'] as const).map((part) => countRows(part, member, startedAt, budgetMs))));
+    linesUnread = Math.max(0, held.reduce((a, b) => a + b, 0) - linesRead);
+  }
+
+  const answer: GraphCloud = {
+    space, revision, members: [...members], memberRecords,
+    ids, names, types: types.values, type, labels: labels.values, edges, edgeLabel, edgesLeftOut,
+    kinds: [...REF_KINDS], memberKindRecords, links, linkLabel,
+  };
+  const byKind = REF_KINDS.map((_, k) => ({
+    shown: buckets[k]!.reduce((n, b) => n + b.ids.length, 0),
+    total: buckets[k]!.reduce((n, b) => n + b.total, 0),
+  }));
+  const records = { shown: ids.length, total: byKind.reduce((n, b) => n + b.total, 0), byKind };
+  const lines = { shown: shownLines(), total: shownLines() + linesCut + linesUnread };
+  const cutSomething = records.shown < records.total || lines.shown < lines.total;
+  if (cutSomething) answer.cut = { records, edges: lines };
+  if (cutSomething || all) {
+    // One line per cut or forced read, for the operator: counts and time, never a name.
+    log.info(`graph cloud: ${space} ${all ? 'all=1 ' : ''}records ${records.shown} of ${records.total}, lines ${lines.shown} of ${lines.total}, ${Date.now() - startedAt} ms`);
+  }
+  return answer;
 }
