@@ -115,6 +115,40 @@ function normalised(finds: CandidateFind[]): CandidateFind[] {
   return out;
 }
 
+/**
+ * The finds of several patterns read as one find per kind (Q-1099, amendment A5): a join's hundred bindings and the types `?x a C` matches are
+ * one read of each kind, never one read per pattern. A kind any find walks is walked; otherwise the distinct filters become one `$in` when
+ * they differ in one field only, and one `$or` when they differ in more. Each pattern's statements are then filtered from the rows of all of
+ * them, so a row read for another pattern answers only what fits: the planner's completeness rule holds for each pattern, so every statement
+ * of it is among the rows. Pure; in walk order.
+ */
+export function mergedFinds(finds: readonly CandidateFind[]): CandidateFind[] {
+  const out: CandidateFind[] = [];
+  for (const kind of QUAD_KINDS) {
+    const mine = normalised(finds.filter(f => f.kind === kind));
+    if (mine.length === 0) continue;
+    if (mine.some(f => f.walk) || mine.length === 1) { out.push(mine[0]!); continue; }
+    out.push(find(kind, oneFilter(mine.map(f => f.filter))));
+  }
+  return out;
+}
+
+/** Distinct filters (at least two) as one: an `$in` on the one field they differ in when they share their keys and every other value, else an `$or`. */
+function oneFilter(filters: ReadonlyArray<Readonly<Record<string, unknown>>>): Record<string, unknown> {
+  const keys = Object.keys(filters[0]!).sort();
+  const sameKeys = filters.every(f => { const k = Object.keys(f).sort(); return k.length === keys.length && k.every((x, i) => x === keys[i]); });
+  const scalar = (v: unknown): boolean => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
+  if (sameKeys && filters.every(f => keys.every(k => scalar(f[k])))) {
+    const differing = keys.filter(k => new Set(filters.map(f => f[k])).size > 1);
+    if (differing.length === 1) {
+      const field = differing[0]!;
+      const values = [...new Set(filters.map(f => f[field]))];
+      return { ...filters[0], [field]: { $in: values } };
+    }
+  }
+  return { $or: filters.map(f => ({ ...f })) };
+}
+
 /** The record a bound term addresses in this member, or the other thing it names. */
 function recordOf(t: PatternTerm, n: Names): ReturnType<typeof recordOfAddress> | null {
   return t.termType === 'NamedNode' ? recordOfAddress(t.value, n.names) : null;
