@@ -19,8 +19,8 @@ import { refusalOfParse } from '../util/log.js';
 import { answeredUnknownSpace } from './write-target-answer.js';
 import { sendCaughtFailure } from './send-failure.js';
 
-/** The path's type: the stored type name, exactly; as long as the tool's `type` may be. */
-const TypeStatsParams = z.object({ type: z.string().min(1).max(TYPE_NAME_MAX) });
+/** The path's type: the stored type name, exactly; as long as the tool's `type` may be. Exported so the door-bounds gate reads it. */
+export const TypeStatsParams = z.object({ type: z.string().min(1).max(TYPE_NAME_MAX) });
 
 /** Attach `GET /:id/entity-types/:type/stats` to the spaces router. */
 export function registerEntityTypeStatsRoute(spacesRouter: Router): void {
