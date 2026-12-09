@@ -144,9 +144,8 @@ export interface QuadSource {
   /** Statement rows read from the triple indexes so far, every match together (bounded by `sparql.maxIndexRowsRead`). */
   indexRowsRead(): number;
   /**
-   * The members read from an index whose build or write counter is no longer the one the query pinned when it decided to read it (a rebuild
-   * swapped it in meanwhile, design-r2 R5; or a write was applied between two finds, Q-961 S13h): what such a member answered may mix two
-   * builds, or hold a part of a write, so the query is asked again with them in `recordsFor`.
+   * The members read from an index whose build is no longer the one the query pinned when it decided to read it (a rebuild swapped it in
+   * meanwhile, design-r2 R5): what such a member answered may mix two builds, so the query is asked again with them in `recordsFor`.
    */
   indexesSwapped(): Promise<string[]>;
   /**
@@ -154,6 +153,12 @@ export interface QuadSource {
    * the scope again, so a space the caller cannot read, which resolution left out, is never touched.
    */
   members(): readonly RdfMember[];
+  /**
+   * The members read from an index whose build is the pinned one and whose write counter is not (a write was applied between two finds,
+   * Q-961 S13h): what such a member answered may hold a part of that write, so the query is asked again, over the index first
+   * (`read-across-swaps.ts`).
+   */
+  indexesWritten(): Promise<string[]>;
 }
 
 /** A pattern of a join's right side with one binding of its left side put in: subject, predicate, object, graph. */
@@ -457,7 +462,7 @@ export function createQuadSource(scope: QuadScope, opts: QuadSourceOptions): Qua
   /** Where each member is read from, decided once per query (`triple-index/read.ts` gives the rule). */
   const verdicts = new Map<string, Promise<'index' | 'records'>>();
   const paths = new Map<string, 'index' | 'records'>();
-  /** The build and write counter each member read from its index was pinned at (R5): both are checked again by `indexesSwapped` (a build swap or an apply between two finds), the pair keys its planning counts. */
+  /** The build and write counter each member read from its index was pinned at (R5): both are checked again, the build by `indexesSwapped` and the counter by `indexesWritten` (a build swap, an apply between two finds), the pair keys its planning counts. */
   const pinned = new Map<string, IndexStamp>();
   const toRecords = new Set(opts.recordsFor ?? []);
   const pathOf = (member: RdfMember): Promise<'index' | 'records'> => {
@@ -717,15 +722,23 @@ export function createQuadSource(scope: QuadScope, opts: QuadSourceOptions): Qua
     indexRowsRead: () => indexRead.rowsRead(),
     async indexesSwapped() {
       const swapped: string[] = [];
-      // Another build is a swap; another write counter is a write the follower applied between two finds, and a query that read the index
-      // find by find may hold a part of it (the records see a write whole or not at all). Either way the read is asked again from the records.
       for (const [space, stamp] of pinned) {
         const now = await indexStampOf(space);
-        if (now === null || now.buildId !== stamp.buildId || now.writes !== stamp.writes) swapped.push(space);
+        if (now === null || now.buildId !== stamp.buildId) swapped.push(space);
       }
       return swapped;
     },
     members: () => members,
+    async indexesWritten() {
+      const written: string[] = [];
+      // The build is the pinned one and the write counter is another: a write the follower applied between two finds, and a query that read
+      // the index find by find may hold a part of it (the records see a write whole or not at all).
+      for (const [space, stamp] of pinned) {
+        const now = await indexStampOf(space);
+        if (now !== null && now.buildId === stamp.buildId && now.writes !== stamp.writes) written.push(space);
+      }
+      return written;
+    },
   };
   return withBatchMatcher(source, { matchBatch, streamBatch });
 }

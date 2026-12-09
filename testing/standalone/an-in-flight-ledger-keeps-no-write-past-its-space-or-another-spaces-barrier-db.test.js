@@ -1,0 +1,105 @@
+/**
+ * The in-flight ledger of this process's record writes keeps no entry past its use (Q-961, S13h fix 3; third review, finding 2;
+ * `server/src/rdf/triple-index/in-flight.ts`, `server/src/spaces/lifecycle.ts`).
+ *
+ * ## The defect
+ *
+ * A write is kept in its space's ledger after it was released while a barrier command of ANY space is open, because a query that started
+ * before the release may still count it as unacknowledged. The record of the open commands is global, but the cleaning at the end of a
+ * command touched only its own space's ledger. A write of space A released while a command of space B was open stayed until A had another
+ * release or barrier, which a quiet or deleted A never has: an id string per row for the life of the process. A deleted space's ledger was
+ * never forgotten at all (`lifecycle.ts` forgets the other per-space state of a deleted space).
+ *
+ * ## The rule
+ *
+ *  1. When a barrier command ends, no ledger of any space keeps a write that was released before the oldest command still open.
+ *  2. Deleting a space drops its ledger, whatever commands are open.
+ *
+ * ## The cases
+ *
+ *  - **(1)** A write of `keeper` is released while a command of `barrier-space` is open (kept: a query that started before may count it).
+ *    The command ends: `keeper`'s ledger holds nothing.
+ *  - **(2)** A write of `victim` is released while a command of `barrier-space` is open. The space is deleted: its ledger holds nothing,
+ *    the command still open.
+ *
+ * Needs a MongoDB (`npm run test:up`).
+ *
+ * Run: node --test testing/standalone/an-in-flight-ledger-keeps-no-write-past-its-space-or-another-spaces-barrier-db.test.js
+ * (requires a prior `npm run build:server`)
+ */
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
+
+const skip = await mongoSkipReason();
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ythril-ledger-leak-'));
+process.env['CONFIG_PATH'] = path.join(tmpDir, 'config.json');
+process.env['DATA_ROOT'] = path.join(tmpDir, 'data');
+
+const SPACES = ['victim', 'keeper', 'barrier-space'];
+const space = id => ({ id, label: id, folders: [], completeLinkage: true });
+
+/** A promise and its resolver: the gate a barrier command waits at. */
+function gate() {
+  let open;
+  const shut = new Promise((resolve) => { open = resolve; });
+  return { shut, open };
+}
+
+describe('the in-flight ledger keeps no write past its space or another space\'s barrier', { skip }, () => {
+  let ledger, stream, lifecycle;
+
+  before(async () => {
+    fs.writeFileSync(process.env['CONFIG_PATH'], JSON.stringify({
+      instanceId: 'ledger-leak', instanceLabel: 'test', tokens: [], networks: [], spaces: SPACES.map(space),
+    }, null, 2), { mode: 0o600 });
+    (await import('../../server/dist/config/loader.js')).loadConfig();
+    await openTestMongo('ledgerleak');
+    ledger = await import('../../server/dist/rdf/triple-index/in-flight.js');
+    stream = await import('../../server/dist/sync/record-position-stream.js');
+    lifecycle = await import('../../server/dist/spaces/lifecycle.js');
+    ledger.followInFlightWrites();
+  });
+  after(async () => {
+    await closeTestMongo();
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* best effort */ }
+  });
+  beforeEach(async () => {
+    for (const id of SPACES) await fsp.mkdir(path.join(process.env['DATA_ROOT'], 'files', id), { recursive: true });
+  });
+
+  /** A barrier command of `spaceId` that stays open until `open()`: the command of a query that started before the writes below were released. */
+  function openCommand(spaceId) {
+    const held = gate();
+    const ended = ledger.judgedAbove(spaceId, async () => { await held.shut; return null; }, () => null);
+    return { release: () => held.open(), ended };
+  }
+
+  /** One write of `spaceId`, released when this answers: positions stamped and held, no row written. */
+  const writeOnce = (spaceId, id) => stream.withLandingStamp(spaceId, [stream.localRow(1, id)], async () => undefined, 'q961.s13h.fix3');
+
+  it('(1) a write of one space released while a command of another space is open is gone from its ledger once that command ends', async () => {
+    const command = openCommand('barrier-space');
+    try {
+      await writeOnce('keeper', 'leak-1');
+      assert.equal(ledger.heldWrites('keeper'), 1, 'a write released while a command is open is kept: a query that started before it may count it as unacknowledged');
+    } finally { command.release(); }
+    await command.ended;
+    assert.equal(ledger.heldWrites('keeper'), 0, 'the command ended and no command started before the write is open, yet its ledger still holds the write: a quiet space keeps one id per row for the life of the process');
+  });
+
+  it('(2) a deleted space leaves no entry in the ledger, though a command of another space is still open', async () => {
+    const command = openCommand('barrier-space');
+    try {
+      await writeOnce('victim', 'leak-2');
+      assert.equal(ledger.heldWrites('victim'), 1, 'the write released while the command is open is kept');
+      assert.equal(await lifecycle.removeSpace('victim'), true, 'the delete did not complete');
+      assert.equal(ledger.heldWrites('victim'), 0, 'the deleted space\'s ledger still holds its write: a space deleted never has another release to clean it');
+    } finally { command.release(); }
+    await command.ended;
+  });
+});
