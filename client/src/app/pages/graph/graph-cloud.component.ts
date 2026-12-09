@@ -10,7 +10,7 @@
  * frame or a pointer move writes Angular state but a pick, which writes signals.
  *
  * A pick fades every record outside its neighbourhood (depth 1 to 3 over the edges) and flies the camera to fit it, or under Pull forward lays
- * the neighbourhood out in front of the rest; reduced motion lands both at once. A pick also opens the record panel (Q-1077) beside the stage (below 700 px a bottom sheet over it, Q-1080),
+ * the neighbourhood out in front of the rest; reduced motion lands both at once. A pick also opens the record panel (Q-1077) beside the stage (on a phone a bottom sheet over it, Q-1080),
  * its header from the cloud. The pick is the state of one pure reducer (`selectionStep`, Q-1079): a click or Enter on a dot, an entry of the
  * panel's Relations tab (Q-1078) and the focus record are its pick events, and its five clears are a click on empty space, a click on the picked
  * dot, Escape from anywhere in the tab or on the page body but a text field, the panel's close and Whole cloud. `dispatch` is the one place its state is written.

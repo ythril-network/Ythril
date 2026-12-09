@@ -83,7 +83,7 @@ const TABS: readonly Tab[] = ['data', 'relations'];
  * - An editor that opens read-only for a moment: the permission to edit is read once when the panel is made, not when the editor opens.
  * - A pick from the Relations tab that drops the focus to the page, or leaves it on an entry that now names another record: the focus moves to
  *   the record's heading and a polite live region says which record is shown.
- * - A record that opens out of sight: the panel scrolls itself into view when it opens (`block: 'nearest'`). Below 700 px it is a bottom
+ * - A record that opens out of sight: the panel scrolls itself into view when it opens (`block: 'nearest'`). On a phone it is a bottom
  *   sheet over the lower part of the stage (Q-1080), so the scroll moves the page only by the part of the sheet under the fold and the
  *   cloud's upper part stays in view; the sheet's grip, a button with aria-expanded, raises it to full height and back.
  */
