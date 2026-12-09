@@ -420,7 +420,6 @@ export function restartedSchemaConvertRun(run: SchemaConvertRunDoc, opts: {
 
 // ── Start ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-
 /**
  * Start a run on `start.spaceId`: a new run document, or the unfinished run restarted in place with this start joined to it. Resolves once
  * the document is written (a restart from then on resumes it) and never awaits the conversion, which runs in the background. An act refuses
@@ -500,7 +499,7 @@ async function startOnce(start: SchemaConvertStart, deps: SchemaConvertDeps): Pr
   doc.sweepLeaseAt = 0;
   delete doc.retryAt;
   delete doc.error;
-  if (!await writeRunOver(runs(spaceId), existing, doc)) return RUN_MOVED;
+  if (!await writeRunOver(spaceId, existing, doc)) return RUN_MOVED;
   runInBackground(spaceId, deps);
   watcher.start();
   return { ok: true, state: unfinished(existing) ? 'restarted' : 'started', run: doc };
@@ -528,7 +527,7 @@ async function restartOnce(spaceId: string): Promise<boolean> {
   const next = restartedSchemaConvertRun(run, { toFp: now.stamp.fp, after: now.meta as ConversionMeta | undefined, at: new Date().toISOString() });
   next.sweepLeaseAt = 0;
   delete next.retryAt;
-  if (await writeRunOver(runs(spaceId), run, next)) {
+  if (await writeRunOver(spaceId, run, next)) {
     runInBackground(spaceId);
     watcher.start();
   }
@@ -539,7 +538,7 @@ async function restartOnce(spaceId: string): Promise<boolean> {
 async function restartInPlace(spaceId: string, run: SchemaConvertRunDoc): Promise<SchemaConvertRunDoc | null> {
   const now = readMetaForWrite(spaceId);
   const next = restartedSchemaConvertRun(run, { toFp: now.stamp.fp, after: now.meta as ConversionMeta | undefined, at: new Date().toISOString() });
-  return await writeRunOver(runs(spaceId), run, next) ? next : null;
+  return await writeRunOver(spaceId, run, next) ? next : null;
 }
 
 // ── One pass ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
