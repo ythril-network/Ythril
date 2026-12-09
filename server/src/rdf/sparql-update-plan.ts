@@ -271,12 +271,13 @@ async function storedNamed(spaceId: string, meta: SpaceMeta, names: AddressNames
     const readings = labelReadingsOfEdgeTypes(meta.typeSchemas?.edge);
     const spelled = triplets.map(t => spellingsOf(readings, t) as Array<typeof t>);
     await view.load({ triplets: spelled.flat() });
+    // Every stored row of the relationship is loaded, not the first found: a relationship stored under both spellings (a legacy row under the inverse
+    // name beside its declared twin) is two stored edges, and the change set reaches and names both (Q-1099, F8).
     for (const spellings of spelled) {
       for (const t of spellings) {
         const doc = view.triplet(t);
         if (doc === null) continue;
         stored.set(recordKey('edge', String(doc._id)), { doc: doc as unknown as StoredRecord['doc'] });
-        break;
       }
     }
   }
