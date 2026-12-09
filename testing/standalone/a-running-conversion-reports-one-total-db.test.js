@@ -12,8 +12,8 @@
  * ## What holds (150 records of one type, two pages of 100; the run is held inside a page by the test's `onRewrite`, so each read is of a state
  * that does not move)
  *
- * - at the 60th rewrite (59 written, no tally), at the 100th (the last of the page), at the 150th (the last of the type, the first page tallied)
- *   and just after the first page's tally, done plus left is 150;
+ * - at the 60th rewrite (59 written and, since D1, tallied as they landed), at the 100th (the last of the page), at the 150th (the last of the
+ *   type, the first page's cursor saved) and just after the first page's tally, done plus left is 150;
  * - the act, `GET /api/spaces/:id/schema-convert` and MCP `space_schema_conversion` answer the same body, read as act, route, tool, act again so
  *   the comparison is made against a state that did not move;
  * - the finished run says 150 done and nothing left.
@@ -103,8 +103,9 @@ describe('a running conversion reports one total at every read (real MongoDB)', 
 
     await readAt(mid, async () => {
       const status = await readEveryDoor(`inside the first page, ${mid - 1} written`);
-      assert.deepEqual(status.counts, { stamped: 0, rewritten: 0, unconverted: 0, moved: 0, edgesRestamped: 0 }, 'a page is tallied after its last record');
-      assertOneTotal(status, `inside the first page, ${mid - 1} written and none tallied`);
+      // D1: a record that landed is in the tally as it landed, so a page a stop cuts is never short in it.
+      assert.deepEqual(status.counts, { stamped: 0, rewritten: mid - 1, unconverted: 0, moved: 0, edgesRestamped: 0 }, 'a record is tallied as it lands');
+      assertOneTotal(status, `inside the first page, ${mid - 1} written and tallied as they landed`);
     });
     await readAt(last, async () => assertOneTotal(await readEveryDoor('at the last record of the first page'), 'at the last record of the first page'));
     await readAt('page1', async () => {
@@ -114,8 +115,8 @@ describe('a running conversion reports one total at every read (real MongoDB)', 
     });
     await readAt(RECORDS, async () => {
       const status = await readEveryDoor('at the last record of the type');
-      assert.equal(doneOf(status.counts), last, 'the second page is not tallied yet');
-      assertOneTotal(status, 'at the last record of the type, the second page written and not tallied');
+      assert.equal(doneOf(status.counts), RECORDS - 1, 'the second page is tallied as its records landed');
+      assertOneTotal(status, 'at the last record of the type, the second page written and tallied as it landed');
     });
 
     const finished = await door.runSettled(S, 'the run to complete');

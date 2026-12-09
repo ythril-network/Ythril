@@ -96,9 +96,15 @@ export interface SchemaConvertRecordRun {
   readonly recordFailure?: { readonly kind: KnowledgeType; readonly id: string; readonly passes: number };
 }
 
-/** What a page can be handed besides the run: a hook called before each rewrite (a test makes a record's rewrite fail through it). */
+/** What a page can be handed besides the run: a hook called before each rewrite (a test makes a record's rewrite fail through it), and the run's tally. */
 export interface ConvertPageOptions {
   onRewrite?: (kind: KnowledgeType, record: ReadRecord) => void | Promise<void>;
+  /**
+   * Called with the outcomes of records the store HAS (`rewritten`: each as its write lands; `stamped`: the quiet stamps of the page, after their one
+   * command), so the run counts them before the page ends. A page a stop cut or a failure ended leaves its landed records at the target fingerprint,
+   * where the next read of the page skips them: only a count made as they landed ever counts them (D1). A throw here fails the page, as the store's does.
+   */
+  onLanded?: (outcomes: readonly SchemaConvertOutcome[]) => Promise<void>;
 }
 
 /** How many passes in a row one record's rewrite may fail for a reason no class names before it is an item `conversion_failed`. */
@@ -397,12 +403,14 @@ export async function convertRecordsPage(
     const stampOnly = eraStamp !== null || isStampOnly(run.steps, kind, record, judge, change, era);
     const guarded = stampOnly ? precheck.introduced : precheck.all;
     if (guarded.length > 0) { out[i] = stampOnly ? unconverted('not_conforming', guarded, change) : await listedAfterStamp(unconverted('not_conforming', guarded, change)); continue; }
+    let landed = false;
     try {
       await opts.onRewrite?.(kind, record);
       const { written } = await rewrite(spaceId, kind, record, change, stampOnly);
       if (!written) { out[i] = { outcome: 'moved' }; continue; }
       const retyped = kind === 'entity' && change.type !== undefined;
       out[i] = { outcome: 'rewritten', edgesRestamped: retyped ? await restampEdgesAt(spaceId, record._id, pair) : 0 };
+      landed = true;
     } catch (err) {
       // A record with no numeric `seq` has no version to name, so its rewrite retries and, on its last miss, throws the lost race instead of answering
       // null: nothing was written, which is what `moved` says, and a later run passes the record again (bundle-378, Q-976 review R6).
@@ -418,10 +426,14 @@ export async function convertRecordsPage(
       if (passes < SCHEMA_CONVERT_RECORD_FAILED_PASSES) throw new RecordConversionFailed(kind, record._id, passes, err);
       out[i] = unconverted('conversion_failed', [schemaViolation('conversion_error', { errorKind: errorKindOf(err) }, { field: '', value: undefined })], change);
     }
+    // Outside the try: a failure to count a record that is written is the page's, never that record's own refusal.
+    if (landed) await opts.onLanded?.([out[i]!]);
   }
 
-  const landed = await stampQuietly(spaceId, kind, pair, toStamp.map(s => s.record), toStamp.map(s => s.check));
-  toStamp.forEach((s, j) => { out[s.at] = landed[j] ? { outcome: 'stamped' } : { outcome: 'moved' }; });
+  const stamped = await stampQuietly(spaceId, kind, pair, toStamp.map(s => s.record), toStamp.map(s => s.check));
+  toStamp.forEach((s, j) => { out[s.at] = stamped[j] ? { outcome: 'stamped' } : { outcome: 'moved' }; });
+  const stampedOutcomes = toStamp.map(s => out[s.at]!).filter(o => o.outcome === 'stamped');
+  if (stampedOutcomes.length > 0) await opts.onLanded?.(stampedOutcomes);
   return out;
 }
 

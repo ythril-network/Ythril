@@ -129,6 +129,8 @@ export interface SchemaConvertRunDoc {
   finishedAt?: string;
   cursor: { kind: KnowledgeType; type: string; afterId: string } | null;
   counts: SchemaConvertCounts;
+  /** How many records of the page in flight the counts already hold (counted as they landed, `onLanded`); the page's write clears it. */
+  pageDone?: number;
   /** Items the run did not write because it had written {@link UNCONVERTED_ITEMS_PER_RUN_MAX}. */
   unconvertedNotListed?: number;
   /** The record whose rewrite failed the last failed pass for a reason no class names, and on how many passes in a row (`RecordConversionFailed`). */
@@ -411,6 +413,7 @@ export function restartedSchemaConvertRun(run: SchemaConvertRunDoc, opts: {
     generation: (run.generation ?? 0) + 1,
   };
   delete next.finishedAt;
+  delete next.pageDone;
   if (rederived.length === 0) delete next.stepsFromVersion;
   return next;
 }
@@ -646,7 +649,8 @@ export function schemaConvertPageSpec(spaceId: string, kind: KnowledgeType, type
  * It is the page's own selection WITHOUT the condition on the fingerprint, and that is the point (Q-945). A page writes its records one at a
  * time and stores its tally (the counts) with its cursor only after the last, so a count of "not at the fingerprint yet" falls with every record
  * written while the stored tally does not rise until the page ends: done plus left read short between the two. The cursor and the counts are one
- * write, so what lies after the cursor is exactly what the counts do not cover yet, and no write of the page in flight moves it.
+ * write, so what lies after the cursor is exactly what the counts do not cover yet, and no write of the page in flight moves it. The records of
+ * the page in flight that were counted as they landed (D1, `pageDone`) are taken off by the status.
  */
 export function schemaConvertLeftSpec(spaceId: string, kind: KnowledgeType, type: string, cursor: SchemaConvertRunDoc['cursor']): { collection: string; filter: Record<string, unknown> } {
   const after = cursor && cursor.kind === kind && cursor.type === type ? { _id: { $gt: cursor.afterId } } : {};
@@ -659,6 +663,17 @@ export function schemaConvertLeftSpec(spaceId: string, kind: KnowledgeType, type
 const COUNT_OF: Record<SchemaConvertOutcome['outcome'], keyof SchemaConvertCounts> = {
   stamped: 'stamped', rewritten: 'rewritten', unconverted: 'unconverted', moved: 'moved',
 };
+
+/** The `$inc` of the run's counts for `outcomes`: one per outcome in its class, and the edges a rewrite restamped. */
+function tallyOf(outcomes: readonly SchemaConvertOutcome[]): Record<string, number> {
+  const inc: Record<string, number> = {};
+  for (const o of outcomes) {
+    const key = `counts.${COUNT_OF[o.outcome]}`;
+    inc[key] = (inc[key] ?? 0) + 1;
+    if (o.outcome === 'rewritten' && o.edgesRestamped > 0) inc['counts.edgesRestamped'] = (inc['counts.edgesRestamped'] ?? 0) + o.edgesRestamped;
+  }
+  return inc;
+}
 
 /** Write the audit entry of a finished run: no token, its counts and types as its changes. */
 function auditFinished(spaceId: string, run: SchemaConvertRunDoc): void {
@@ -710,26 +725,30 @@ async function pass(spaceId: string, held: SchemaConvertRunDoc, deps: SchemaConv
       }
       const after = run.cursor && run.cursor.kind === target.kind && run.cursor.type === target.type ? run.cursor.afterId : undefined;
       const page = await idKeysetPage<ReadRecord & { _id: string }>(schemaConvertPageSpec(spaceId, target.kind, target.type, run.toFp), after);
+      // D1: the records the store has are counted as they land (`onLanded`), not with the page's cursor, so a page a stop or a failure cut still
+      // has them in the tally when the next read of it skips them as converted. The page's own write counts the rest.
+      const countedAsLanded = new WeakSet<SchemaConvertOutcome>();
+      const onLanded = async (landed: readonly SchemaConvertOutcome[]): Promise<void> => {
+        for (const o of landed) countedAsLanded.add(o);
+        const landedInc = tallyOf(landed);
+        // `pageDone` is how many records of the page in flight the counts hold already: the status takes them off what lies after the cursor.
+        if (!await updateRun(spaceId, run.generation, { $inc: { ...landedInc, pageDone: landed.length } })) await countMovedPage(spaceId, run.startedAt, landedInc);
+      };
       let outcomes: SchemaConvertOutcome[];
       try {
-        outcomes = page.rows.length > 0 ? await convertRecordsPage(spaceId, run, target.kind, page.rows, { ...(deps.onRewrite ? { onRewrite: deps.onRewrite } : {}) }) : [];
+        outcomes = page.rows.length > 0 ? await convertRecordsPage(spaceId, run, target.kind, page.rows, { ...(deps.onRewrite ? { onRewrite: deps.onRewrite } : {}), onLanded }) : [];
       } catch (err) {
         if (!(err instanceof SchemaConvertTargetMoved)) throw err;
         continue;   // the next turn sees the moved fingerprint and restarts the run
       }
-      const inc: Record<string, number> = {};
+      const inc = tallyOf(outcomes.filter(o => !countedAsLanded.has(o)));
       let notListed = 0;
       let listed = run.counts.unconverted;
       const meta = readMetaForWrite(spaceId).meta;
       for (let i = 0; i < outcomes.length; i++) {
         const o = outcomes[i]!;
-        const key = `counts.${COUNT_OF[o.outcome]}`;
-        inc[key] = (inc[key] ?? 0) + 1;
         schemaConvertRecordsTotal.labels({ outcome: o.outcome }).inc();
-        if (o.outcome === 'rewritten' && o.edgesRestamped > 0) {
-          inc['counts.edgesRestamped'] = (inc['counts.edgesRestamped'] ?? 0) + o.edgesRestamped;
-          schemaConvertRecordsTotal.labels({ outcome: 'edge_restamped' }).inc(o.edgesRestamped);
-        }
+        if (o.outcome === 'rewritten' && o.edgesRestamped > 0) schemaConvertRecordsTotal.labels({ outcome: 'edge_restamped' }).inc(o.edgesRestamped);
         if (o.outcome !== 'unconverted') continue;
         if (listed >= UNCONVERTED_ITEMS_PER_RUN_MAX) { notListed++; continue; }
         listed++;
@@ -742,7 +761,7 @@ async function pass(spaceId: string, held: SchemaConvertRunDoc, deps: SchemaConv
       const types = page.end ? run.types.map(t => (t.kind === target.kind && t.type === target.type ? { ...t, done: true } : t)) : run.types;
       const cursor = page.end || page.last === undefined ? null : { kind: target.kind, type: target.type, afterId: page.last };
       // The cursor, the counts and the lease in one write: a sweep that is making progress is never one a tick may take.
-      if (!await updateRun(spaceId, run.generation, { $set: { cursor, types, sweepLeaseAt: Date.now() }, $unset: { retryAt: '' }, ...(Object.keys(inc).length > 0 ? { $inc: inc } : {}) })) {
+      if (!await updateRun(spaceId, run.generation, { $set: { cursor, types, sweepLeaseAt: Date.now() }, $unset: { retryAt: '', pageDone: '' }, ...(Object.keys(inc).length > 0 ? { $inc: inc } : {}) })) {
         await countMovedPage(spaceId, run.startedAt, inc);
         return await readRun(spaceId);
       }
@@ -844,6 +863,8 @@ export async function schemaConvertStatus(spaceId: string, opts: SchemaConvertSt
       if ((err as { code?: unknown } | null)?.code !== MAX_TIME_EXPIRED) throw err;   // MaxTimeMSExpired: the count did not finish in its bound
       left = null;
     }
+    // The records of the page in flight that the counts hold already still lie after the cursor: they are done, not left.
+    if (left !== null) left = Math.max(0, left - (run.pageDone ?? 0));
   }
   return {
     state: run.state, toFp: run.toFp, types: run.types, steps: run.steps,
