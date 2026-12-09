@@ -463,7 +463,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     this.toolsToggle().nativeElement.focus();
   }
 
-  /** Escape anywhere in the tab but a text field clears the pick; the panel it may have come from is gone, so the focus goes to the canvas. */
+  /** Escape anywhere in the tab but a text field or an open editor or dialog clears the pick; the panel it may have come from is gone, so the focus goes to the canvas. */
   private onEscape(e: KeyboardEvent): void {
     // a control inside the tab that took Escape for itself (a dialog's close) has said so; its Escape is not the pick's
     if (e.key !== 'Escape' || e.defaultPrevented) return;
@@ -471,6 +471,9 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy {
     const target = e.target instanceof Element ? e.target : null, host = this.host.nativeElement;
     const shown = host.isConnected && !host.closest('[hidden]');
     if (!shown || !(target === document.body || (target && host.contains(target)))) return;
+    // an open editor (the entity popup) or any modal dialog owns Escape, whichever element holds the focus: with the focus fallen to the body
+    // (a click on plain text in the popup) the key reaches this listener, and clearing the pick would destroy the panel and the popup's unsaved edit
+    if (host.querySelector('app-entry-popup') || document.querySelector('[aria-modal="true"]')) return;
     if (!this.dispatch({ kind: 'escape', target })) return;
     e.preventDefault();
     this.canvas().nativeElement.focus();
