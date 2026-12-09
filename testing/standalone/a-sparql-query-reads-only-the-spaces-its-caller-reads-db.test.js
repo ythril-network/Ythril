@@ -23,6 +23,7 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openSparqlDoors, baseOf, rdfMeta, rowTexts } from './_sparql-doors.mjs';
 import { holdToRecords, buildIndex } from './_source-address-fixture.mjs';
+import { collectionsOf } from './_triple-index-read.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'spq-door-own';
@@ -56,7 +57,7 @@ const labelsOf = (body) => (body?.results?.bindings ?? []).map(b => b.n?.value);
 
 describe('a SPARQL query reads only the spaces its caller reads', { skip }, () => {
   before(async () => {
-    d = await openSparqlDoors({ suite: 'q757-door-rights', spaces: [{ id: S }, { id: OUTSIDE }, ...FED_SPACES] });
+    d = await openSparqlDoors({ suite: 'q757-door-rights', spaces: [{ id: S }, { id: OUTSIDE }, ...FED_SPACES], monitorCommands: true });
     await d.seed(S, 'entity', [{ _id: 'own-1', name: 'OwnName', type: 'Person', createdAt: STAMP, updatedAt: STAMP }]);
     await d.seed(OUTSIDE, 'entity', [{ _id: 'out-1', name: SECRET, type: 'Person', createdAt: STAMP, updatedAt: STAMP }]);
     tok = await d.mint('spq-door-own', { [S]: d.row({ knowledge: 'read' }) });
@@ -136,7 +137,14 @@ describe('a SPARQL query reads only the spaces its caller reads', { skip }, () =
         for (const space of [FED_A, FED_B, FED_HIDDEN]) {
           if (path === 'records') await holdToRecords(d, space); else await buildIndex(space);
         }
-        const all = await d.sparqlPost(fed.key, `@${FED_VIEW}`, `SELECT ?x ?y WHERE { ${OWNED_BY} }`);
+        // A5 (amendment 22): a member the caller cannot read is never touched: no command of the query reads its records, its index or its terms,
+        // whatever the answer says (an answer free of its secret says nothing of a find that was made and its rows dropped).
+        const hiddenNames = await collectionsOf(d, FED_HIDDEN);
+        const hiddenCollections = new Set([...hiddenNames.records, hiddenNames.quads, hiddenNames.terms]);
+        const touchedHidden = (commands) => commands.filter(c => hiddenCollections.has(c.split(' ')[1]));
+        let all;
+        const allCommands = await d.door.commandsDuring(async () => { all = await d.sparqlPost(fed.key, `@${FED_VIEW}`, `SELECT ?x ?y WHERE { ${OWNED_BY} }`); });
+        assert.deepEqual(touchedHidden(allCommands), [], `${path} path: the query read the unreadable member`);
         assert.equal(all.status, 200, fmt(all));
         assert.deepEqual(rowTexts(all.body), [`x=${at(FED_A, 'fluffy')} y=${at(FED_A, 'mia')}`, `x=${at(FED_B, 'rex')} y=${at(FED_B, 'tom')}`].sort(),
           'the view\'s inverse-name read misses FED_A\'s stored edge or reads FED_B\'s plain label turned round');
@@ -144,9 +152,12 @@ describe('a SPARQL query reads only the spaces its caller reads', { skip }, () =
         const one = await d.sparqlPost(fed.key, `@${FED_VIEW}`, `SELECT ?x ?y WHERE { GRAPH <${baseOf(FED_B)}> { ${OWNED_BY} } }`);
         assert.equal(one.status, 200, fmt(one));
         assert.deepEqual(rowTexts(one.body), [`x=${at(FED_B, 'rex')} y=${at(FED_B, 'tom')}`], 'a bound GRAPH answered another member');
-        const hidden = await d.sparqlPost(fed.key, `@${FED_VIEW}`, `SELECT ?x ?y WHERE { GRAPH <${baseOf(FED_HIDDEN)}> { ${OWNED_BY} } }`);
+        let hidden;
+        const hiddenCommands = await d.door.commandsDuring(async () => { hidden = await d.sparqlPost(fed.key, `@${FED_VIEW}`, `SELECT ?x ?y WHERE { GRAPH <${baseOf(FED_HIDDEN)}> { ${OWNED_BY} } }`); });
+        assert.equal(hidden.status, 200, `a GRAPH naming the unreadable member is an empty answer, as one naming a space outside the view: ${fmt(hidden)}`);
         assert.deepEqual(rowTexts(hidden.body), [], 'a GRAPH naming the unreadable member answered its rows');
         assert.ok(!hidden.text.includes(FED_SECRET));
+        assert.deepEqual(touchedHidden(hiddenCommands), [], `${path} path: a GRAPH naming the unreadable member read it`);
       });
     }
   });

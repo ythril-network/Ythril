@@ -100,4 +100,52 @@ describe('a SPARQL join looks up a hundred bindings in one find', { skip }, () =
       await followUntilReady(d, S);
     }
   });
+
+  // A22: the entailing wrapper is made inside `open`, one per attempt, so the retry after a swap is a wrapped source with its own batcher. A wrapper
+  // made once, outside, would leave the retry's source unwrapped or batching nothing: the hundred bindings would be a hundred finds of the records.
+  it('records path after a swap retry: the hundred bindings still take a batch of finds, not one each (A22)', async () => {
+    await followUntilReady(d, S);
+    const q = `SELECT ?e ?n WHERE { ?e a <${baseOf(S)}vocab/entity/probe> . ?e <http://www.w3.org/2000/01/rdf-schema#label> ?n }`;
+    const { rebuildTripleIndex } = await rebuildModule();
+    const { getDb } = await import('../../server/dist/db/mongo.js');
+    const proto = Object.getPrototypeOf(getDb().collection('probe'));
+    const original = proto.find;
+    let reached; const held = new Promise(r => { reached = r; });
+    let open; const gate = new Promise(r => { open = r; });
+    let armed = true;
+    // The first read of the index's statements stops before its first row, as the F8 case of the swap spec does: the query has begun on the index.
+    proto.find = function holding(...args) {
+      const cursor = original.apply(this, args);
+      if (!armed || this.collectionName !== names.quads) return cursor;
+      armed = false;
+      const iterate = cursor[Symbol.asyncIterator].bind(cursor);
+      cursor[Symbol.asyncIterator] = () => {
+        reached();
+        const inner = iterate();
+        return { next: async () => { await gate; return inner.next(); }, return: (v) => inner.return?.(v) ?? Promise.resolve({ done: true, value: v }), [Symbol.asyncIterator]() { return this; } };
+      };
+      return cursor;
+    };
+    let r;
+    let commands;
+    try {
+      commands = await d.door.commandsDuring(async () => {
+        try {
+          const answered = d.sparqlPost(admin.key, S, q);
+          await held;
+          // A build with another record is swapped in while the query holds its read: the query is read again from the records.
+          await landAll(d, S, [['entities', entityDoc(S, 'fill-swap', 'Filler swap', 'filler')]]);
+          assert.equal((await rebuildTripleIndex(S)).outcome, 'built');
+          open();
+          r = await answered;
+        } finally { open(); proto.find = original; }
+      });
+    } finally { await followUntilReady(d, S); }
+    assert.equal(r.status, 200, r.text.slice(0, 300));
+    assert.equal(rowTexts(r.body).length, 100, 'the retried query answers every probe with its label');
+    const recordFinds = names.records.flatMap(c => findsOn(commands, c));
+    assert.ok(recordFinds.length >= 1, `the retry reads the records: ${commands.join('; ')}`);
+    // The rebuild between the attempts reads the records too (a few finds); one find per binding would be a hundred more.
+    assert.ok(recordFinds.length <= 30, `the retry's hundred bindings took ${recordFinds.length} finds of the records, not a batch`);
+  });
 });
