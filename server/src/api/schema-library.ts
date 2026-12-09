@@ -60,7 +60,7 @@ import { applyDeleteFields, validateDeleteFields } from '../brain/delete-fields.
 import { log, peerText, peerList, refusalOfParse, NAME_QUOTED } from '../util/log.js';
 import { notFoundSentence } from '../util/errors.js';
 import { sendLostSpace } from './write-target-answer.js';
-import { restartSchemaConvertInTurn } from '../sync/governance.js';
+import { restartSchemaConvertBehind, restartSchemaConvertInTurn } from '../sync/governance.js';
 import { schemaRoomRefusal } from '../spaces/schema-room.js';
 import { namespaceOfGroup, spaceEditRdfGuard } from '../spaces/library-terms.js';
 import { deleteNamespace, forgetNamespacesOfEmptyGroups, putNamespace } from './schema-library-namespaces.js';
@@ -82,7 +82,7 @@ function afterLibraryEdit(names: readonly string[]): void {
   keepSnapshotsOfSpacesLinking(names);
   const usages = libraryUsages(getConfig().spaces);
   const linking = [...new Set(names.flatMap(n => (usages.get(n) ?? []).map(u => u.spaceId)))];
-  void restartSchemaConvertInTurn(linking);
+  restartSchemaConvertBehind(linking);
   // The entry is the type of each space that links it, so the marks they run on changed with it: their followers (the restamp of converted values)
   // are told as for a stored meta write, which this edit is not (`updateSpace` announces only its own).
   for (const spaceId of linking) announceSpaceMetaStored(spaceId);

@@ -11,6 +11,7 @@ import { resolveMasterSecret, isEnvelope, encryptForWriting, decryptEnvelope } f
 import { envIntOpt } from './env-num.js';
 import { migrateTokenRightsOnBoot } from '../auth/backfill-token-rights.js';
 import { keyedLock } from '../util/keyed-lock.js';
+import { startInBackground } from '../util/background-work.js';
 import { renameOverSync } from '../util/rename-over.js';
 import { pathPresentSync } from '../util/path-present.js';
 import { settledWithin } from '../util/time-bound.js';
@@ -878,13 +879,15 @@ export function saveConfigSoon(config: Config): void {
   _flushScheduled = true;
   setImmediate(() => {
     _flushScheduled = false;
-    // Serialize writes so two flushes never race on the temp file.
-    void _flushLock.run(FLUSH_KEY, async () => {
+    // Serialize writes so two flushes never race on the temp file. Held as the instance's background work (`util/background-work.ts`), so the
+    // shutdown's drain and a test wait for the flush itself.
+    const flush = _flushLock.run(FLUSH_KEY, async () => {
       try { await writeConfigAsync(); } catch (err) {
         countConfigFlushFailure();
         log.error(`Async config flush failed: config.json was not saved, so the sync bookkeeping and the version marks since the last save are not on disk yet (the next save writes them): ${peerText(err)}`);
       }
     });
+    startInBackground('config-flush', null, () => flush);
   });
 }
 

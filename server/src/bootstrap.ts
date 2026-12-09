@@ -238,10 +238,10 @@ export async function startConfiguredInstanceServices(): Promise<void> {
 
   // The converted quantities (Q-992) of every space whose marks or UCUM table changed while it was down: local state only, once the server listens,
   // one space at a time; the sync cycle and the meta-update door run the same pass for a change that lands while it runs.
-  const { restampConvertedAtBoot, restampConvertedIfStale } = await import('./brain/converted-sweep.js');
+  const { restampConvertedAtBoot, restampConvertedBehind } = await import('./brain/converted-sweep.js');
   // A meta write that lands while the server runs restamps its space (the writer announces, `spaces/meta-stored-listeners.ts`); the pass never throws.
   const { onSpaceMetaStored } = await import('./spaces/meta-stored-listeners.js');
-  onSpaceMetaStored((spaceId) => { void restampConvertedIfStale(spaceId); });
+  onSpaceMetaStored((spaceId) => { restampConvertedBehind(spaceId); });
   afterListening(() => { void restampConvertedAtBoot().catch(err => log.warn('Boot converted-value sweep stopped:', err)); });
 
   // Reindex runs this instance had when it stopped: here, beside the worker that rebuilds their records, because

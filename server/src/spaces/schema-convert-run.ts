@@ -52,6 +52,7 @@ import {
 } from '../brain/schema-convert-items.js';
 import { schemaConvertRecordsTotal, schemaConvertRunsInProgress } from '../metrics/schema-convert-metrics.js';
 import { createCoalescingRunner } from '../sync/coalescing-runner.js';
+import { startInBackground } from '../util/background-work.js';
 import { outsideWriteBound, withinHousekeepingBound } from '../db/write-bound.js';
 import { eachSpace, type WalkResult } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
@@ -780,15 +781,20 @@ export async function driveSchemaConvertRun(spaceId: string, deps: SchemaConvert
   return await pass(spaceId, held, deps);
 }
 
-/** One background job per space at a time: a trigger while one runs joins it and asks one more pass after it. */
-const background = createCoalescingRunner<void>();
+/**
+ * One background job per space at a time: a trigger while one runs joins it and asks one more pass after it. Each job, the queued one included,
+ * is held as background work of kind `schema-convert` under the space (`util/background-work.ts`), so a wait for the space's run ends only once
+ * the rerun a restart queued behind a pass has ended too.
+ */
+const background = createCoalescingRunner<void>({ kind: 'schema-convert' });
 
 /** Run the run of `spaceId` in the background, pass after pass while a pass leaves it running and not waiting for a retry. Never rejects. */
 function runInBackground(spaceId: string, deps: SchemaConvertDeps = {}): void {
   // Out of the caller's scope (a request's hold, or the watcher's walk unit, which only kicks the run): the passes are the run's own work, each
   // database operation of them ended at the housekeeping figure, and no deadline across a pass that converts as many records as it holds.
   outsideWriteBound(() => {
-    void background.run(spaceId, () => withinHousekeepingBound(async () => {
+    // Taken (or joined) here, in the caller's turn, so the key is held before the caller goes on; a join is held as the space's work too.
+    const run = background.run(spaceId, () => withinHousekeepingBound(async () => {
       try {
         for (;;) {
           const after = await driveSchemaConvertRun(spaceId, deps);
@@ -798,6 +804,7 @@ function runInBackground(spaceId: string, deps: SchemaConvertDeps = {}): void {
         reportSpaceFailure(PASS_STEP, spaceId, err, { when: WHEN });
       }
     }));
+    startInBackground('schema-convert', spaceId, () => run);
   });
 }
 

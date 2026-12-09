@@ -17,7 +17,7 @@ import { carriedLocalId } from '../sync/space-map.js';
 import { layersFor, recomputeEffectiveMeta } from './effective-meta.js';
 import { lostSpaceAnswer } from './unknown-space.js';
 import { assertSchemaWritable } from './schema-write-gate.js';
-import { restartSchemaConvertInTurn } from '../sync/governance.js';
+import { restartSchemaConvertBehind } from '../sync/governance.js';
 
 /** An act's answer: the HTTP status is the contract, so both doors carry it. */
 export type SchemaLayersActResult =
@@ -92,7 +92,7 @@ export function setNetworkPrecedenceAct(spaceId: string, input: unknown): Schema
   space.networkPrecedence = order.length ? order : undefined;
   saveConfig(cfg);
   // `Q-746`: a reorder converts nothing; when it moved the schema, an unfinished conversion run is restarted toward it (design 2.1, 5.2). Not
-  // awaited: the act answers both doors synchronously, and the restart never rejects.
-  if (recomputeEffectiveMeta(spaceId)) void restartSchemaConvertInTurn([spaceId]);
+  // awaited: the act answers both doors synchronously; the restart is held as the space's background work and never rejects.
+  if (recomputeEffectiveMeta(spaceId)) restartSchemaConvertBehind([spaceId]);
   return schemaLayersAct(spaceId);
 }
