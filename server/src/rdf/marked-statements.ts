@@ -88,8 +88,46 @@ export function echoAgrees(value: number, code: string, n: number, usual: string
   return Math.abs(n - c) <= ECHO_TOLERANCE * Math.max(Math.abs(n), Math.abs(c));
 }
 
+/** What a statement's object says, whole: the key values are compared by, here and in {@link readUnmarked} (one spelling, so the two never disagree). */
+const objectKey = (q: Quad): string => JSON.stringify(q.object);
+
 /** How many different values `quads` state: a property is one value however many addresses state it, so the statements are counted by what they say. */
-export const distinctObjects = (quads: readonly Quad[]): number => new Set(quads.map(q => JSON.stringify(q.object))).size;
+export const distinctObjects = (quads: readonly Quad[]): number => new Set(quads.map(q => objectKey(q))).size;
+
+/**
+ * The slot of an unmarked property a statement's value is compared in, and the key it is compared by there. A tagged value is of its language's slot (the
+ * language as `readLanguageTag` spells it, so `en` and `EN` are one slot) and is compared by its text; every other value (plain, unit or number) is of one slot
+ * and compared whole.
+ */
+function slotOf(q: Quad, readers: Pick<MarkReaders, 'isPlain' | 'numberOf'>): { slot: string; key: string } {
+  if (shapeOfValue(q.object, readers) !== 'tagged') return { slot: 'untagged', key: objectKey(q) };
+  const { language, value } = q.object as LiteralTerm;
+  const tag = readLanguageTag(language!);
+  return { slot: `lang:${'refused' in tag ? language!.toLowerCase() : tag.language}`, key: value };
+}
+
+/**
+ * Whether the addresses of a property state different values (06f: "one value at both, or at one alone, is its value; two values are refused"). Each address
+ * states its values by slot (a language, or the untagged and unit values together). The addresses agree when one of them, the widest, holds every other's
+ * slots with the same values: a language only that address states is its value, and the others say nothing of it. A tagged value at one address and a
+ * plain one at another, or two languages one at each, are two values.
+ */
+function valuesDiffer(byAddress: ReadonlyArray<readonly Quad[]>, readers: Pick<MarkReaders, 'isPlain' | 'numberOf'>): boolean {
+  const slots = byAddress.map(quads => {
+    const here = new Map<string, Set<string>>();
+    for (const q of quads) {
+      const { slot, key } = slotOf(q, readers);
+      if (!here.has(slot)) here.set(slot, new Set());
+      here.get(slot)!.add(key);
+    }
+    return here;
+  });
+  const widest = slots.reduce((a, b) => (b.size > a.size ? b : a));
+  return slots.some(here => [...here].some(([slot, keys]) => {
+    const held = widest.get(slot);
+    return held === undefined || held.size !== keys.size || [...keys].some(k => !held.has(k));
+  }));
+}
 
 /** The literal value the statements of one slot agree on, or a `several-values` reason over the slot. */
 function oneValue(L: MarkLedger, quads: readonly Quad[]): string | null {
@@ -172,12 +210,12 @@ function readQuantity(
  *
  * `byAddress`: the statements by the address of the property they are at (an inherited property is written at each namer's, `property-home.ts`). One
  * property at several addresses is one value, so addresses that state different values say no one value: `inherited-values-differ`, and the property
- * is left out whole (its tagged and unit keys too), whatever the values look like (R6-3).
+ * is left out whole (its tagged and unit keys too), whatever the values look like (R6-3). Values are compared per language (a tag spelled in two cases is one)
+ * and the untagged and unit values apart ({@link valuesDiffer}): a language only the widest address states is its value, as a property one address states is.
  */
 export function readUnmarked(L: MarkLedger, readers: MarkReaders, prop: string, byAddress: ReadonlyArray<readonly Quad[]>, properties: Record<string, PropertyValue>): void {
   const quads = byAddress.flat();
-  const valuesAt = byAddress.map(qs => new Set(qs.map(q => JSON.stringify(q.object))));
-  if (valuesAt.some(values => values.size !== valuesAt[0]!.size || [...values].some(v => !valuesAt[0]!.has(v)))) {
+  if (valuesDiffer(byAddress, readers)) {
     L.reason('inherited-values-differ', quads);
     return;
   }
