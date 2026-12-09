@@ -44,7 +44,7 @@ import { peerSyncOutcome } from '../sync/trigger.js';
 import { exchangeDirections } from '../sync/space-exchange.js';
 import { TYPE_FIELD } from '../brain/ttl.js';
 import { CHOSEN_VERSION_ROWS } from '../brain/chosen-versions.js';
-import { tallyOf } from './schema-convert-tally.js';
+import { tallyOf, noteOutcomes } from './schema-convert-tally.js';
 import {
   convertRecordsPage, convertProjectionOf, splitDeclaredKey, SchemaConvertTargetMoved, RecordConversionFailed, SCHEMA_CONVERT_RECORD_FAILED_PASSES,
   type ReadRecord, type SchemaConvertOutcome, type ConvertPageOptions, type QuantityMark,
@@ -52,7 +52,7 @@ import {
 import {
   recordUnconvertedItem, sweepStaleUnconvertedItems, hasUnconvertedItems, UNCONVERTED_ITEMS_PER_RUN_MAX,
 } from '../brain/schema-convert-items.js';
-import { schemaConvertRecordsTotal, schemaConvertRunsInProgress } from '../metrics/schema-convert-metrics.js';
+import { schemaConvertRunsInProgress } from '../metrics/schema-convert-metrics.js';
 import { createCoalescingRunner } from '../sync/coalescing-runner.js';
 import { holdInBackground } from '../util/background-work.js';
 import { outsideWriteBound, withinHousekeepingBound } from '../db/write-bound.js';
@@ -739,6 +739,7 @@ async function pass(spaceId: string, held: SchemaConvertRunDoc, deps: SchemaConv
           countedAsLanded.add(o);
           if (o.outcome === 'unconverted' && !await listItem(o, records[j]!)) notListed++;
         }
+        noteOutcomes(landed);
         const landedInc = { ...tallyOf(landed), ...(notListed > 0 ? { unconvertedNotListed: notListed } : {}) };
         // `pageDone` is how many records of the page in flight the counts hold already: the status takes them off what lies after the cursor.
         if (!await updateRun(spaceId, run.generation, { $inc: { ...landedInc, pageDone: landed.length } })) await countMovedPage(spaceId, run.startedAt, landedInc);
@@ -750,12 +751,12 @@ async function pass(spaceId: string, held: SchemaConvertRunDoc, deps: SchemaConv
         if (!(err instanceof SchemaConvertTargetMoved)) throw err;
         continue;   // the next turn sees the moved fingerprint and restarts the run
       }
-      const inc = tallyOf(outcomes.filter(o => !countedAsLanded.has(o)));
+      const rest = outcomes.filter(o => !countedAsLanded.has(o));
+      const inc = tallyOf(rest);
+      noteOutcomes(rest);
       let notListed = 0;
       for (let i = 0; i < outcomes.length; i++) {
         const o = outcomes[i]!;
-        schemaConvertRecordsTotal.labels({ outcome: o.outcome }).inc();
-        if (o.outcome === 'rewritten' && o.edgesRestamped > 0) schemaConvertRecordsTotal.labels({ outcome: 'edge_restamped' }).inc(o.edgesRestamped);
         if (o.outcome === 'unconverted' && !countedAsLanded.has(o) && !await listItem(o, page.rows[i]!)) notListed++;
       }
       if (notListed > 0) inc['unconvertedNotListed'] = notListed;
