@@ -163,6 +163,16 @@ export function tripletKey(subject: IriTerm | BlankTerm, predicate: IriTerm, obj
   return JSON.stringify([termKey(subject), predicate.value, termKey(object)]);
 }
 
+/**
+ * The statement a {@link tripletKey} was made from, as `edgeLabelOf` reads one: the ends as addresses, a blank node's end as null. The one reader
+ * of a key's text (`_:<id>` for a blank end), so no caller parses the key or tests its `_:` form itself.
+ */
+export function statementOfTripletKey(key: string): { subject: string | null; predicate: string; object: string | null } {
+  const [s, p, o] = JSON.parse(key) as string[];
+  const address = (k: string | undefined): string | null => (k === undefined || k.startsWith('_:') ? null : k);
+  return { subject: address(s), predicate: p ?? '', object: address(o) };
+}
+
 /** The key of the group a quad of `subject` belongs to: a chrono's time node belongs to its record, anything else to itself. */
 export function groupSubjectOf(subject: IriTerm | BlankTerm, names: AddressNames): string {
   if (subject.kind === 'blank') return termKey(subject);
