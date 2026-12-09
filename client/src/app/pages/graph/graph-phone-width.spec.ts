@@ -14,11 +14,14 @@ const code = (file: string): string => readFileSync(`src/app/pages/graph/${file}
 describe('the phone breakpoint of the Graph tab', () => {
   it('is one exported width, interpolated into the tab\'s stylesheet, the panel\'s styles and the tab\'s media query', () => {
     expect(GRAPH_CLOUD_STYLES).toContain(`@media (max-width: ${GRAPH_PHONE_MAX_WIDTH}px)`);
+    // the number is the constant's, whatever it is moved to: the spelling looked for is built from it
+    const spelling = new RegExp(`\\b${GRAPH_PHONE_MAX_WIDTH}\\b`);
     for (const file of ['graph-cloud.component.ts', 'graph-record-panel.component.ts']) {
-      expect(code(file), `${file} spells the breakpoint out`).not.toMatch(/\b700\b/);
+      expect(code(file), `${file} spells the breakpoint out`).not.toMatch(spelling);
     }
     // the stylesheet's own file holds the number once: the exported constant's declaration
-    expect(code('graph-cloud.styles.ts').match(/\b700\b/g), 'the width is spelled once').toHaveLength(1);    expect(code('graph-cloud.component.ts')).toContain('GRAPH_PHONE_MAX_WIDTH');
+    expect(code('graph-cloud.styles.ts').match(new RegExp(spelling, 'g')), 'the width is spelled once').toHaveLength(1);
+    expect(code('graph-cloud.component.ts')).toContain('GRAPH_PHONE_MAX_WIDTH');
     expect(code('graph-record-panel.component.ts')).toContain('GRAPH_PHONE_MAX_WIDTH');
   });
 });
