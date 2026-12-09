@@ -575,6 +575,15 @@ validation mode, rules) are never taken from the file. Run it with a dry run fir
 statement of the file it could not read, and why. RDF must be switched on for the space, and a space shared in a network is
 refused, because there a schema change is the network's vote: the refusal hands back the types to propose instead.
 
+Two OWL statements are read with care. An `owl:inverseOf` pair of two properties becomes one edge label with the other as its
+inverse name: a label the space already declares keeps its direction; otherwise the side whose label already has edges stored
+keeps it, and in a space with none the subject of the file's one statement is the stored side (as the export writes it). The other
+side is no label of its own, and its statements are listed as not read (`inverse-name`). An `owl:AllDisjointClasses` list makes
+every pair of its classes disjoint with each other. A list too long, or a file whose inverse pairs name too many labels to look up,
+is not read and is listed as `too-large`; nothing is guessed. An OWL or RDFS term no type schema holds is listed as not read too.
+A whole space's schema and records round-trip through OWL with `scripts/owl-round-trip.mjs`
+([OWL Round Trip](../integration-guide/06k-owl.md)).
+
 ## Where RDF lives in the screens
 
 - **RDF names** is a card on the space's **Settings** tab, after Limits. Its switch gives the space RDF names; on first use you choose the base address every record address starts with (a w3id.org or purl.org address, or a domain you own, outlives the instance; left empty, the instance's public address is used, and an instance with none set refuses an empty base) and, optionally, the vocabulary address. Once given out, the base is shown as an address, not a field: switching off keeps it. On a space in no network, **Change base…** moves it at once; on a shared space, **Propose base change…** opens a vote, one at a time. The card lists every base in one list: the one in use, any base a network offers in its place (with the network and member that hold it, and **Accept this base…**, which takes it here at once with no vote), and any base a vote proposes (with each network's tally and a link to the Networks page). Accepting and changing need the schema administrator right on the space.

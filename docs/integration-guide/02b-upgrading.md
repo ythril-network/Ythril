@@ -53,6 +53,12 @@ with RDF on ([Type Relations](06i-type-relations.md), [RDF names](06f-exports.md
 - A schema of its own that declares the edge label `sameAs` is refused at save (`422`): the space already has it.
 - `filter`'s `type` (MCP and `POST /api/filter`) answers the type, its equivalents and every subtype, in a space that
   declares a relation: send `exactType: true` where a script needs the type alone. A raw `filter: { "type": … }` and `recall` stay exact.
+- SPARQL answers widen: a query reads an edge label under its inverse name and a symmetric label from both ends, and `?x a :C` matches
+  the sub-types and equivalents of `C` ([what the schema adds](04j-sparql-api.md#what-the-schema-adds-to-a-query)). The RDF export
+  writes a `sameAs` or `differentFrom` edge as `owl:sameAs` or `owl:differentFrom` between the two records. Each space's triple index is
+  rebuilt once, because those edges are written at those addresses now: until a space's index is rebuilt, its SPARQL queries read the
+  records, so a query that the index answered and that reads more than `sparql.maxRecordsRead` records is refused
+  `413 sparql_too_much_read` meanwhile. The spaces are rebuilt one after another in the background; a rollback rebuilds them again.
   `GET /api/spaces/:id/meta` and `space_meta` answer `typeHierarchy` (each type's direct parents, direct children, equivalents and
   `disjointWith`), `schemaSummary` and, where a network's offer was not applied, `rdfBaseConflict`; a client that rejects unknown keys of
   the meta answer must accept them.
