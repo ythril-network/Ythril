@@ -32,7 +32,7 @@
  * None. `addressNames` builds an immutable value from a meta (the space's RESOLVED one, library `$ref`s inlined, so an entry's `iri` is
  * seen) and an optional source; the caller keeps it and passes it to every read. Nothing here reads a store, a file or the network.
  */
-import { KNOWLEDGE_TYPES, type KnowledgeType, type SpaceMeta } from '@ythril-network/schema';
+import { KNOWLEDGE_TYPES, withRdfFixedDefinitions, type KnowledgeType, type SpaceMeta } from '@ythril-network/schema';
 import {
   agentIri, defaultVocabFor, namesOf, ontologyIri, recordAddressable, recordIri, resolveTermIri, shapeIri, versionIri,
   type RecordKind, type TermKind, type TermOwner,
@@ -165,7 +165,9 @@ export function addressNames(meta: SpaceMeta, source?: SourceNames): AddressName
     }
     sides.push(sideOf('source', { base: source.base, vocab: source.vocab ?? defaultVocabFor(source.base) }));
   }
-  return Object.freeze({ sides: Object.freeze(sides), declared: declaredTerms(meta) });
+  // The fixed labels are terms of every space with RDF on (Q-769), however the caller resolved its meta: `owl:sameAs` and `owl:differentFrom`
+  // read back to them by the fixed-term row of the forward rule (Q-1098).
+  return Object.freeze({ sides: Object.freeze(sides), declared: declaredTerms(withRdfFixedDefinitions(meta)) });
 }
 
 /** The side whose `key` the address starts with: the longest, the space's on a tie; null when none. */

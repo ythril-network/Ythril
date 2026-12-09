@@ -19,7 +19,7 @@
  * - **A second spelling of the space's names.** The meta handed back is the resolved one (`inlineResolvableRefs`), which the record form and
  *   the schema graph need, and the fingerprint is the one every record names in `dcterms:conformsTo` (the door's `schemaFingerprintOf`).
  */
-import type { SpaceMeta } from '@ythril-network/schema';
+import { withRdfFixedDefinitions, type SpaceMeta } from '@ythril-network/schema';
 import type { Config, SpaceConfig } from '../config/types.js';
 import type { TokenRights } from '../config/rights-shape.js';
 import { rdfBaseConflictOf, otherHoldersOfRdfBase, nestedHoldersOfRdfBase, RDF_BASE_SHARED, RDF_BASE_NESTED } from '../spaces/rdf-settle.js';
@@ -185,7 +185,9 @@ export function rdfSpaceState(cfg: Config, spaceId: string, caller: RdfCaller | 
         + `that neither starts nor is started by another space's (PATCH /api/spaces/:id with rdf.rebase).${nesting.named.length > 0 ? ` Nested with: ${nesting.named.map(id => `'${peerText(id, { max: NAME_QUOTED })}'`).join(', ')}.` : ''}`,
     };
   }
-  const meta = inlineResolvableRefs(space.meta as SpaceMeta);
+  // The resolution the fingerprint reads (`schema-stamp.ts`): library references inlined, and the fixed labels in while RDF is on, so every RDF
+  // door (the exports, the query, the index, the imports, the Update) names a sameAs or differentFrom edge by OWL's own property (Q-1098).
+  const meta = withRdfFixedDefinitions(inlineResolvableRefs(space.meta as SpaceMeta));
   const namespaces = Object.values(cfg.schemaLibraryNamespaces ?? {});
   // What the schema alone decides is computed once per schema version and read from the cache after (`rdf-schema-verdict.ts`, Q-976);
   // everything above, which the caller's rights decide, is asked on every call.

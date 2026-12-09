@@ -39,7 +39,7 @@
  * Pure: it reads only what it is handed (the RESOLVED meta, `inlineResolvableRefs`, and the fingerprint of that schema). It sets no graph;
  * the stream names it. Quads are written by `serialize.ts`.
  */
-import { KNOWLEDGE_TYPES, type KnowledgeType, type SpaceMeta } from '@ythril-network/schema';
+import { KNOWLEDGE_TYPES, isFixedDefinition, type KnowledgeType, type SpaceMeta } from '@ythril-network/schema';
 import { isSchemaFingerprint } from '@ythril-network/schema/internal';
 import {
   blank, CDT_UCUM, iri, list, literalForBoolean, literalForInteger, literalForValue, plain, QUANTITY_VALUES, quad, RDF_DIR_LANG_STRING, RDF_LANG_STRING, stdIri, xsd,
@@ -766,7 +766,9 @@ export function schemaGraph(meta: SpaceMeta, fingerprint: string, options: Schem
   const kinds = bagAt(bagOf(meta), 'typeSchemas');
   for (const kind of KNOWLEDGE_TYPES) {
     const types = bagAt(kinds, kind);
-    for (const type of namesOf(types)) exportType(out, space, kind, type, own(types, type));
+    // A fixed label (Q-769) is OWL's own owl:sameAs or owl:differentFrom (Q-776, A28): no own term and no shape is written for it; its edges
+    // are statements of that property (Q-1098, the fixed-term row of `term-iri.ts`).
+    for (const type of namesOf(types)) if (!isFixedDefinition(kind, type, own(types, type))) exportType(out, space, kind, type, own(types, type));
   }
   return { quads: out.quads, prefixes: prefixesFor(meta, namespaces), ontology, version: versionIri(meta, fingerprint), leftOut: out.leftOut };
 }

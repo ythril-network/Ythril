@@ -731,7 +731,8 @@ function inferPredicates(st: InferState): void {
     const t = termOfIri(p, ctx.names);
     const holders = t.answer === 'term' && t.how === 'schema' ? t.owners : [];
     const knownProp = holders.filter(w => w.prop !== undefined);
-    if (holders.length > 0 && edgeLabelOf(p, ctx.names) !== null) continue;
+    // A predicate asked alone, no statement: `owl:sameAs` never reaches here (its role is a field), so no end decides its meaning.
+    if (holders.length > 0 && edgeLabelOf({ subject: null, predicate: p, object: null }, ctx.names) !== null) continue;
     for (const [typeKey, s] of perType) if (knownProp.some(w => w.kind === s.kind && w.type === s.type)) perType.delete(typeKey);
     if (perType.size === 0) continue;
     const support = [...perType.values()].reduce((n, s) => n + s.subjects, 0);
