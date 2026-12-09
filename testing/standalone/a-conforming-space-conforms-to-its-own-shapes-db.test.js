@@ -16,8 +16,22 @@ import { openRdfExportDoors, rdfMeta, baseOf, parseRdf, reportGraphs } from './_
 const skip = await mongoSkipReason();
 const SPACE = 'rdfconform';
 const BIG = 5_000_000;
+/*
+ * The properties Person and its sub-type Employee share, each at one address outside the space's vocab. A property's address is scoped to the type
+ * that states it (`Person#name2`, `Employee#name2`), so a sub-type's record satisfies its super-type's property shapes only where the two types
+ * declare the property at one address: the subClassOf case below reads a record of Employee through the shape of Person. Employee states the two
+ * properties with their type and address only, so the rules are Person's alone and the control without the hierarchy holds.
+ */
+const EMPLOYEE_PROPERTIES = {
+  name2: { type: 'string', iri: 'https://rdf.example.org/shared/name2' },
+  age: { type: 'number', iri: 'https://rdf.example.org/shared/age' },
+};
+const PERSON_PROPERTIES = {
+  name2: { type: 'string', required: true, iri: 'https://rdf.example.org/shared/name2' },
+  age: { type: 'number', minimum: 0, maximum: 150, iri: 'https://rdf.example.org/shared/age' },
+};
 const META = rdfMeta(SPACE, { typeSchemas: {
-  entity: { Person: { propertySchemas: { name2: { type: 'string', required: true }, age: { type: 'number', minimum: 0, maximum: 150 } } }, Employee: { subTypeOf: ['Person'] } },
+  entity: { Person: { propertySchemas: PERSON_PROPERTIES }, Employee: { subTypeOf: ['Person'], propertySchemas: EMPLOYEE_PROPERTIES } },
   edge: { knows: {} },
 } });
 

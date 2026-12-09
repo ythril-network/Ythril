@@ -29,7 +29,7 @@ export function spokenOf(q: { subject: Term; predicate: { value: string }; objec
  * `onItself` is asked only for a statement that passed the address test, and answers whether the two ends resolve to one record (a held
  * address of the subject's own record, A1): such a statement stays a source address.
  */
-export function sameAsNamesAnEdge(s: Spoken, names: AddressNames, onItself?: () => boolean): boolean {
+function sameAsNamesAnEdge(s: Spoken, names: AddressNames, onItself?: () => boolean): boolean {
   if (s.object === null || s.object === s.subject) return false;
   if (recordOfAddress(s.object, names).answer !== 'record') return false;
   return onItself === undefined || !onItself();

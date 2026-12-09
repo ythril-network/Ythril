@@ -396,9 +396,10 @@ export class IndexRead {
    * The rows of `filters` (one find; an `$or` when several) as pages of at most `rowsPerCall` rows, each row counted against the cap as it is
    * read. A page is handed on and let go before the next one is read, so no more than a page is held (P1). The count is the whole call's: the cap
    * ends a read whose pages add up past it. `firstPage` rows make the first page and each next one is {@link PAGE_GROWTH} times larger, up to
-   * `rowsPerCall` (a reader that may stop early starts small, as {@link IndexRead.match} does). The cursor is closed when the reader leaves.
+   * `maxPage` (default `rowsPerCall`; a reader that may stop early starts small and keeps its pages small, as {@link IndexRead.match} does). The
+   * cursor is closed when the reader leaves.
    */
-  private async *pagesOf(space: string, files: boolean, filters: readonly Document[], firstPage: number = this.rowsPerCall): AsyncGenerator<QuadRow[], void, undefined> {
+  private async *pagesOf(space: string, files: boolean, filters: readonly Document[], firstPage: number = this.rowsPerCall, maxPage: number = this.rowsPerCall): AsyncGenerator<QuadRow[], void, undefined> {
     if (filters.length === 0) return;
     this.opts.check();
     const where: Document = filters.length === 1 ? { ...filters[0] } : { $or: filters };
@@ -406,7 +407,7 @@ export class IndexRead {
     const left = this.opts.cap - this.read + 1;
     const cursor = col<QuadRow & Document>(spaceCollection(space, 'rdfQuads')).find(asFilter(filter), { projection: { _id: 0, s: 1, p: 1, o: 1 }, limit: left, maxTimeMS: msLeft(this.opts.deadline), batchSize: ROWS_PER_PAGE });
     let page: QuadRow[] = [];
-    let pageRows = Math.min(firstPage, this.rowsPerCall);
+    let pageRows = Math.min(firstPage, maxPage);
     try {
       for await (const row of cursor) {
         this.read++;
@@ -417,7 +418,7 @@ export class IndexRead {
         this.peak = Math.max(this.peak, page.length);
         yield page;
         page = [];
-        pageRows = Math.min(pageRows * PAGE_GROWTH, this.rowsPerCall);
+        pageRows = Math.min(pageRows * PAGE_GROWTH, maxPage);
       }
       if (page.length > 0) {
         this.peak = Math.max(this.peak, page.length);
@@ -453,27 +454,9 @@ export class IndexRead {
     const slots = this.slotsOf(found, terms);
     if (!slots.every(x => x === null || x.length > 0)) return;
     const filters = filtersOf(slots);
-    const where: Document = filters.length === 1 ? filters[0]! : { $or: filters };
-    this.opts.check();
-    const cursor = col<QuadRow & Document>(spaceCollection(space, 'rdfQuads')).find(asFilter(files ? where : { $and: [where, { nK: { $gt: 0 } }] }), {
-      projection: { _id: 0, s: 1, p: 1, o: 1 }, limit: this.opts.cap - this.read + 1, maxTimeMS: msLeft(this.opts.deadline), batchSize: ROWS_PER_PAGE,
-    });
-    try {
-      let page: QuadRow[] = [];
-      let pageRows = FIRST_PAGE_ROWS;
-      for await (const row of cursor) {
-        this.read++;
-        if (this.read > this.opts.cap) throw this.opts.tooMuch();
-        page.push({ s: row.s, p: row.p, o: row.o });
-        if (page.length < pageRows) continue;
-        this.opts.check();
-        yield* await this.quadsOf(space, graph, page);
-        page = [];
-        pageRows = Math.min(pageRows * PAGE_GROWTH, ROWS_PER_PAGE);
-      }
-      if (page.length > 0) yield* await this.quadsOf(space, graph, page);
-    } finally {
-      await cursor.close().catch(() => undefined);
+    for await (const rows of this.pagesOf(space, files, filters, FIRST_PAGE_ROWS, Math.min(ROWS_PER_PAGE, this.rowsPerCall))) {
+      this.opts.check();
+      yield* await this.quadsOf(space, graph, rows);
     }
   }
 

@@ -50,7 +50,7 @@ import { localPart } from './schema-from-rdf-drafts.js';
 import { RDF_TYPE, RDF_REIFIES, RDF_SUBJECT, RDF_PREDICATE, RDF_OBJECT, isEdgeObject, termKey, tripletKey } from './triplet-keys.js';
 
 // The triplet keys moved to `triplet-keys.ts` (this file is frozen by the size ratchet); the names the translator's callers know stay here.
-export { tripletKey, tripletsOfGroup, statementOfTripletKey } from './triplet-keys.js';
+export { tripletKey, tripletsOfGroup } from './triplet-keys.js';
 
 /** The record kinds an import writes. A file is never imported (its bytes are not in RDF). */
 export type OpKind = 'entity' | 'fact' | 'chrono' | 'edge';

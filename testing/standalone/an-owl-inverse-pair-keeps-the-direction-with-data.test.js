@@ -109,7 +109,12 @@ describe('an owl:inverseOf pair keeps one direction', () => {
       for (const data of [[], ['wide'], ['wide', 'smile']]) {
         const answer = read(pair({ both: true }), { from: ['declared'], mode, stored, labelsWithData: new Set(data) });
         assert.deepEqual(answer.refusals, [], mode);
-        assert.equal(answer.typeSchemas.edge?.smile?.inverseOf, 'wide', `${mode}, data ${JSON.stringify(data)}: the stored label smile did not become the stored side: ${JSON.stringify(answer.typeSchemas.edge)}`);
+        // `update` changes the stored label to carry the claim; `expand` adds no field to a stored type (06f): it keeps `smile` as it is and names the claim.
+        if (mode === 'update') assert.equal(answer.typeSchemas.edge?.smile?.inverseOf, 'wide', `${mode}, data ${JSON.stringify(data)}: the stored label smile did not become the stored side: ${JSON.stringify(answer.typeSchemas.edge)}`);
+        else {
+          assert.equal(answer.typeSchemas.edge?.smile?.inverseOf, undefined, `${mode}, data ${JSON.stringify(data)}: expand added a field to the stored type: ${JSON.stringify(answer.typeSchemas.edge)}`);
+          assert.ok(answer.notTaken.some(n => n.why === 'kept-as-stored'), `${mode}, data ${JSON.stringify(data)}: the kept claim is not named: ${JSON.stringify(answer.notTaken)}`);
+        }
         assert.equal(answer.typeSchemas.edge?.wide, undefined, `${mode}: the inverse name was added as a label of its own: ${JSON.stringify(answer.typeSchemas.edge)}`);
       }
     }

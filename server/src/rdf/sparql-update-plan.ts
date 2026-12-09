@@ -29,6 +29,7 @@
  *   and converges of the same Update are judged.
  */
 import { v4 as uuidv4 } from 'uuid';
+import { peerText } from '../util/log.js';
 import type * as N3 from 'n3';
 import type { SpaceMeta } from '@ythril-network/schema';
 import { ReadSet, ReadSetMiss, tripletKey as edgeIdOfTriplet } from '../brain/write-plan/read-set.js';
@@ -157,7 +158,7 @@ async function secondHoldersOf(
     const quads = inserted.filter(q => q.predicate.value === OWL_SAME_AS && q.object.kind === 'iri' && q.object.value === address);
     out.push({
       code, message: IMPORT_REASONS[code].message, outcome: 'refused', kept: false, quads,
-      records: [...(adders.length > 1 ? adders : []), ...others].map(h => h.id),
+      records: [...(adders.length > 1 ? adders : []), ...others].map(h => peerText(h.id)),
     });
   }
   return out;

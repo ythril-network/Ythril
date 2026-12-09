@@ -42,15 +42,15 @@ const src = (id) => recordAddress(SRC, 'entity', id);
 const person = (id, name) => `<${src(id)}> a <${baseOf(SRC)}vocab/entity/Person> ; <${RDFS_LABEL}> "${name}" .`;
 
 let d, writer;
-const fmt = (r) => `${r.status} ${r.body?.code ?? ''} ${(r.text ?? '').slice(0, 500)}`;
+const fmt = (r) => `${r.status} ${r.body?.code ?? ''} reasons ${JSON.stringify(r.body?.report?.reasons ?? r.body?.reasons ?? []).slice(0, 1500)} ${(r.text ?? '').slice(0, 300)}`;
 /** The edges of `space` with `label`, as `fromName -> toName`. */
 async function edgesOf(space, label) {
   const names = new Map((await d.records(space, 'entities')).map(e => [e._id, e.name]));
   return (await d.records(space, 'edges')).filter(e => e.label === label).map(e => `${names.get(e.from)} -> ${names.get(e.to)}`).sort();
 }
 /** One import with the source's base as `sourceBase`, asserted completed. */
-async function importDone(space, text, format = 'turtle') {
-  const r = await d.importRest(writer.key, space, text, { format, params: { sourceBase: baseOf(SRC) } });
+async function importDone(space, text, format = 'turtle', sourceBase = baseOf(SRC)) {
+  const r = await d.importRest(writer.key, space, text, { format, params: { sourceBase } });
   assert.equal(r.status, 200, fmt(r));
   assert.equal(r.body?.status, 'completed', fmt(r));
   return r.body;
@@ -89,16 +89,21 @@ describe('a sameAs edge exports as owl:sameAs and imports back as the edge (real
   });
 
   it('into an empty strict space, imported twice: one edge each, kept beside the source address', async () => {
-    const text = await exportText(d, writer.key, SRC, 'turtle');
-    await importDone(T.twice, text);
+    // A re-import finds each record by the address the first import kept for it (Q-967), and an address under a base of this instance is never kept
+    // (source-address-names-a-space-record): the export of the instance's own space SRC would be minted afresh each time and refused as a second holder of
+    // P1. So the file is read as another instance's export: the same text under a base that is no space's here.
+    const FB = 'https://elsewhere.example.org/ld/sameas-src/';
+    const text = (await exportText(d, writer.key, SRC, 'turtle')).replaceAll(baseOf(SRC), FB);
+    const fsrc = (id) => `${FB}entity/${id}`;
+    await importDone(T.twice, text, 'turtle', FB);
     assert.deepEqual(await edgesOf(T.twice, 'sameAs'), ['Ada -> Bea'], 'the owl:sameAs between two records did not land as the edge');
     assert.deepEqual(await edgesOf(T.twice, 'differentFrom'), ['Ada -> Cy']);
     assert.ok(((await entityNamed(d, T.twice, 'Ada'))?.sourceAddresses ?? []).includes(P1), 'the foreign owl:sameAs is no longer a source address');
-    await importDone(T.twice, text);
+    await importDone(T.twice, text, 'turtle', FB);
     assert.deepEqual(await edgesOf(T.twice, 'sameAs'), ['Ada -> Bea'], 'a re-import lost or doubled the edge');
     assert.deepEqual(await edgesOf(T.twice, 'differentFrom'), ['Ada -> Cy']);
     // A10: the symmetric edge stated the other way round is the same relationship.
-    await importDone(T.twice, `<${src('b')}> <${OWL_SAME_AS}> <${src('a')}> .\n<${src('c')}> <${OWL_DIFFERENT_FROM}> <${src('a')}> .\n`);
+    await importDone(T.twice, `<${fsrc('b')}> <${OWL_SAME_AS}> <${fsrc('a')}> .\n<${fsrc('c')}> <${OWL_DIFFERENT_FROM}> <${fsrc('a')}> .\n`, 'turtle', FB);
     assert.equal((await edgesOf(T.twice, 'sameAs')).length, 1, `a reversed re-import made a second sameAs edge: ${JSON.stringify(await edgesOf(T.twice, 'sameAs'))}`);
     assert.equal((await edgesOf(T.twice, 'differentFrom')).length, 1, 'a reversed re-import made a second differentFrom edge');
   });

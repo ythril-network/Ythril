@@ -29,7 +29,7 @@ import { missingRefsRefusal } from '../brain/entity-refs.js';
 import { plannedMissingField } from '../brain/record-checks.js';
 import type { ChronoStatus, ChronoType } from '../config/types.js';
 import { ReadSet, mergeWants, type SeedKind } from '../brain/write-plan/read-set.js';
-import { changesNothing, type ConvergeBefore } from './import-unchanged.js';
+import { changesNothing, restatesInsertedEdge, type ConvergeBefore } from './import-unchanged.js';
 import { trustedPlan, type PlanTrust } from '../brain/write-plan/trust.js';
 import { planEntity, entityWant, type EntityInput } from '../brain/write-plan/plan-entity.js';
 import { planFact, factWant, type FactInput } from '../brain/write-plan/plan-fact.js';
@@ -261,7 +261,7 @@ async function planWindow(spaceId: string, ops: readonly RecordOp[], view: ReadS
   const items = ops.map(op => opItem(spaceId, op, planMeta));
   const before = await convergesBefore(view, ops, items, planMeta);
   const planned = await dryPlan(items, view);
-  return { ...planned, items, unchanged: planned.plans.map((plan, i) => plan !== null && changesNothing(before[i] ?? null, plan)) };
+  return { ...planned, items, unchanged: planned.plans.map((plan, i) => plan !== null && (changesNothing(before[i] ?? null, plan) || restatesInsertedEdge(plan, planned.plans))) };
 }
 
 /**

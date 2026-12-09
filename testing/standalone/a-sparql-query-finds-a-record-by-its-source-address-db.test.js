@@ -73,12 +73,23 @@ describe('a SPARQL query finds a record by its source address (real routes, real
    */
   const OWL = 'http://www.w3.org/2002/07/owl#';
   const idOf = async (name) => (await entityNamed(d, S, name))._id;
+  /**
+   * The ids of the two edges: an edge's identity is its triplet (`edgeIdFor`), which is how an Update finds the stored edge a statement asserts, so a
+   * fixture that stores an edge under an id of its own making is an edge no Update can reach (the DELETE case answered a no-op for it); and the read
+   * of that edge filters on `spaceId`, which a stored edge carries, so a seeded one carries it too.
+   */
+  const edgeIds = async () => {
+    const { edgeIdFor } = await import('../../server/dist/brain/edge-id.js');
+    const alpha = await idOf('Alpha');
+    return { same: edgeIdFor(alpha, await idOf('Beta'), 'sameAs'), diff: edgeIdFor(alpha, await idOf('Offer one'), 'differentFrom') };
+  };
   /** The sameAs and differentFrom edges, put back as they were before each case. */
   async function seedEdges() {
-    await d.col(d.spaceCollection(S, 'edges')).deleteMany({ _id: { $in: ['q1098-same', 'q1098-diff'] } });
+    const ids = await edgeIds();
+    await d.col(d.spaceCollection(S, 'edges')).deleteMany({ _id: { $in: [ids.same, ids.diff] } });
     await d.seed(S, 'edge', [
-      { _id: 'q1098-same', from: await idOf('Alpha'), to: await idOf('Beta'), label: 'sameAs' },
-      { _id: 'q1098-diff', from: await idOf('Alpha'), to: await idOf('Offer one'), label: 'differentFrom' },
+      { _id: ids.same, spaceId: S, from: await idOf('Alpha'), to: await idOf('Beta'), label: 'sameAs' },
+      { _id: ids.diff, spaceId: S, from: await idOf('Alpha'), to: await idOf('Offer one'), label: 'differentFrom' },
     ]);
   }
 
@@ -103,18 +114,19 @@ describe('a SPARQL query finds a record by its source address (real routes, real
   }
 
   it('an Update DELETE reaches each meaning for what it is: the edge as an edge, the address as an address', async () => {
-    const edges = () => d.col(d.spaceCollection(S, 'edges')).find({ _id: { $in: ['q1098-same', 'q1098-diff'] } }).map(e => e._id).toArray();
+    const ids = await edgeIds();
+    const edges = () => d.col(d.spaceCollection(S, 'edges')).find({ _id: { $in: [ids.same, ids.diff] } }).map(e => e._id).toArray();
     await seedEdges();
     await holdToRecords(d, S);
     // The control: the same removal for an edge of an own label (Alpha hasFeature Shiny), answered as an edge's asserted triple is.
     const features = await d.col(d.spaceCollection(S, 'edges')).countDocuments({ label: 'hasFeature' });
     const control = await update(d, writer.key, S, `DELETE DATA { <${at.p1}> <${v}edge/hasFeature> <${at.f1}> }`);
     const featuresLeft = await d.col(d.spaceCollection(S, 'edges')).countDocuments({ label: 'hasFeature' });
-    for (const [what, statement, id] of [['owl:sameAs', `${OWL}sameAs`, 'q1098-same'], ['owl:differentFrom', `${OWL}differentFrom`, 'q1098-diff']]) {
+    for (const [what, statement, id] of [['owl:sameAs', `${OWL}sameAs`, ids.same], ['owl:differentFrom', `${OWL}differentFrom`, ids.diff]]) {
       await seedEdges();
-      const object = id === 'q1098-same' ? at.p2 : at.o1;
+      const object = id === ids.same ? at.p2 : at.o1;
       const a = await update(d, writer.key, S, `DELETE DATA { <${at.p1}> <${statement}> <${object}> }`);
-      assert.equal(a.status, control.status, `${what} between two records is answered ${a.status} ${a.text.slice(0, 300)}, an edge of an own label ${control.status}`);
+      assert.equal(a.status, control.status, `${what} between two records is answered ${a.status} ${a.text.slice(0, 1200)}, an edge of an own label ${control.status} ${control.text.slice(0, 1200)}`);
       assert.equal(a.body?.code, control.body?.code, `${what}: ${a.text.slice(0, 300)}`);
       assert.equal((await edges()).includes(id), featuresLeft === features, `${what}: the edge was ${featuresLeft === features ? 'removed' : 'kept'}, where an own label's edge was not`);
     }
@@ -122,7 +134,7 @@ describe('a SPARQL query finds a record by its source address (real routes, real
     assert.ok(((await entityNamed(d, S, 'Alpha')).sourceAddresses ?? []).includes(P1), 'the fixture: Alpha holds the source address before the removal');
     const removed = await update(d, writer.key, S, `DELETE DATA { <${at.p1}> <${OWL}sameAs> <${P1}> }`);
     assert.equal(removed.status, 200, `removing the source address: ${removed.status} ${removed.text.slice(0, 300)}`);
-    assert.deepEqual((await edges()).sort(), ['q1098-diff', 'q1098-same'], 'removing the source address removed an edge');
+    assert.deepEqual((await edges()).sort(), [ids.same, ids.diff].sort(), 'removing the source address removed an edge');
     // A2: the address is reached as an address, so it leaves the record that held it (an Update that only skipped the statement leaves it).
     assert.ok(!((await entityNamed(d, S, 'Alpha')).sourceAddresses ?? []).includes(P1), 'the DELETE of the address did not remove it from Alpha\'s sourceAddresses');
   });

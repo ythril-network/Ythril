@@ -28,6 +28,7 @@
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openSparqlDoors, rdfMeta, baseOf } from './_sparql-doors.mjs';
 import { holdToRecords, buildIndex, valuesOf } from './_source-address-fixture.mjs';
@@ -53,10 +54,11 @@ const CASES = [
  * A23: the sub-patterns one pattern is rewritten into are capped (ENTAILED_PATTERNS_MAX, server/src/rdf/entailing-quad-source.ts). For `?x a C` the
  * sub-patterns are the types it matches, C itself and every sub-type and equivalent of it. Two spaces: one whose `animal` matches exactly the cap in
  * types (answered), one whose `animal` matches one more (refused too-large, 413 as an edge pattern's is). The constant is read before the doors open,
- * since the fixture is built from it; the case asserts it is exported.
+ * since the fixture is built from it, and read as text of the built file: importing the module there would load the server's config loader before the
+ * door sets its CONFIG_PATH, and the door's setup would read /config/config.json. The case asserts it is exported.
  */
-const capModule = await import('../../server/dist/rdf/entailing-quad-source.js').catch(() => ({}));
-const CAP = Number.isInteger(capModule.ENTAILED_PATTERNS_MAX) && capModule.ENTAILED_PATTERNS_MAX >= 2 && capModule.ENTAILED_PATTERNS_MAX <= 5_000 ? capModule.ENTAILED_PATTERNS_MAX : 2;
+const EXPORTED_CAP = Number(/export const ENTAILED_PATTERNS_MAX = (\d+);/.exec(await readFile(new URL('../../server/dist/rdf/entailing-quad-source.js', import.meta.url), 'utf8').catch(() => ''))?.[1]);
+const CAP = Number.isInteger(EXPORTED_CAP) && EXPORTED_CAP >= 2 && EXPORTED_CAP <= 5_000 ? EXPORTED_CAP : 2;
 const AT = 'q1099-types-at';
 const PAST = 'q1099-types-past';
 const BIG = 'q1099-types-big';
@@ -146,7 +148,7 @@ describe('a SPARQL type pattern matches its sub-types', { skip, timeout: 180_000
 
   for (const path of ['records', 'index']) {
     it(`${path} path: a type that matches exactly ENTAILED_PATTERNS_MAX types is answered, one that matches one more is refused too-large (A23)`, async () => {
-      assert.ok(Number.isInteger(capModule.ENTAILED_PATTERNS_MAX) && capModule.ENTAILED_PATTERNS_MAX >= 2, 'ENTAILED_PATTERNS_MAX is not exported by server/src/rdf/entailing-quad-source.ts');
+      assert.ok(Number.isInteger(EXPORTED_CAP) && EXPORTED_CAP >= 2, 'ENTAILED_PATTERNS_MAX is not exported by server/src/rdf/entailing-quad-source.ts');
       for (const space of [AT, PAST]) { if (path === 'records') await holdToRecords(d, space); else await buildIndex(space); }
       const query = (space) => `SELECT ?x WHERE { ?x a <${baseOf(space)}vocab/entity/animal> }`;
       const at = await d.sparqlPost(admin.key, AT, query(AT));
@@ -154,6 +156,8 @@ describe('a SPARQL type pattern matches its sub-types', { skip, timeout: 180_000
       assert.deepEqual(valuesOf(at, 'x'), [`${baseOf(AT)}entity/lone`, `${baseOf(AT)}entity/top`].sort(), `${path} path: the answer at the cap`);
       const past = await d.sparqlPost(admin.key, PAST, query(PAST));
       assert.equal(past.status, 413, `${path} path: a type matching ${CAP + 1} types, one past the cap: ${past.status} ${past.text.slice(0, 300)}`);
+      // Q6: the refusal names the type that matched too many, so a caller knows which pattern to narrow.
+      assert.match(past.text, /the type .*animal/, `${path} path: the refusal names no type: ${past.text.slice(0, 300)}`);
     });
   }
 });

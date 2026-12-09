@@ -19,6 +19,15 @@
  */
 import { convergeChanges, type DesiredLinks, type PlanLike } from '../brain/write-plan/converge-changes.js';
 
+/**
+ * Whether `plan` is the converge of an edge onto an edge another plan of the same window inserts: one relationship a file states twice (a symmetric
+ * label from both of its ends, amendment A21). The edge is not stored yet, so the converge could not land and the whole import would owe a retry;
+ * the insert already says the relationship, so the converge is no write.
+ */
+export function restatesInsertedEdge(plan: PlanLike & { readonly id: string }, window: ReadonlyArray<(PlanLike & { readonly id: string }) | null>): boolean {
+  return plan.kind === 'edge' && plan.op === 'converge' && window.some(other => other !== null && other.kind === 'edge' && other.op === 'insert' && other.id === plan.id);
+}
+
 /** A stored record a converge addresses, read BEFORE its plan was made (the read set holds the record as planned afterwards): its document and, for a kind that holds links, its link rows. */
 export interface ConvergeBefore {
   doc: Readonly<Record<string, unknown>>;
