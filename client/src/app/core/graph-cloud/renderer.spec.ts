@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_CAMERA, type OrbitCamera } from './camera';
 import { parseGraphCloud, type GraphCloud } from './cloud';
 import {
-  BASE_EDGE_ALPHA, MAX_PIXEL_RATIO, OTHER_TYPE_COLOUR, TYPE_PALETTE, WebGl2UnavailableError, baseEdgeAlpha, createCloudRenderer, dotSize,
+  BASE_EDGE_ALPHA, HOVER_MIN_ALPHA, MAX_PIXEL_RATIO, OTHER_TYPE_COLOUR, TYPE_PALETTE, WebGl2UnavailableError, baseEdgeAlpha, createCloudRenderer, dotSize,
   type CloudCanvas,
 } from './renderer';
 import { LINE_ATTRIBUTES, POINT_ATTRIBUTES } from './shaders';
@@ -171,6 +171,25 @@ describe('the cloud renderer', () => {
     r.setEmphasis(-1, -1);
     expect(colours()).toEqual(base);
     expect(sizes()).toEqual(baseSizes);
+  });
+
+  // bundle-441 (R15, guard G3): a dot a filter hides is drawn at no alpha; hovering where it stands must not lift it into view
+  it('a hovered dot drawn at no alpha is not lifted out of it, where a faded one is', () => {
+    const { rec, gl, c, pos } = made();
+    const r = createCloudRenderer(canvasWith(gl), c, pos);
+    r.resize(800, 600, 1);
+    const HIDDEN = 5, FADED_DOT = 6, FADED = 0.05;
+    const dots = new Float32Array(RECORDS).fill(1);
+    dots[HIDDEN] = 0;
+    dots[FADED_DOT] = FADED;
+    r.setAlpha(dots, new Float32Array(c.src.length).fill(FADED));
+    r.draw(DEFAULT_CAMERA);
+    const alphaOf = (i: number): number => rec.attribute(gl.POINTS, POINT_ATTRIBUTES.alpha)[i];
+    r.setEmphasis(-1, HIDDEN);
+    expect(alphaOf(HIDDEN), 'a hidden dot under the pointer stays hidden').toBe(0);
+    r.setEmphasis(-1, FADED_DOT);
+    expect(alphaOf(FADED_DOT), 'a faded dot under the pointer is lifted').toBeGreaterThanOrEqual(HOVER_MIN_ALPHA);
+    expect(alphaOf(HIDDEN)).toBe(0);
   });
 
   it('projects every dot as it draws it, for the labels', () => {

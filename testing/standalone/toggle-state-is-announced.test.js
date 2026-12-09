@@ -141,11 +141,16 @@ describe('the groups fixed here stay fixed', () => {
     const page = readFileSync(join('client', 'src', 'app', 'pages', 'graph', 'graph-cloud.component.ts'), 'utf8');
     const buttons = [...page.matchAll(/<button\b[^>]*>/g)].map(m => m[0]);
     const depth = buttons.filter(t => /setDepth\(/.test(t));
-    const pull = buttons.filter(t => /cloud-pull/.test(t));
     assert.equal(depth.length, 1, 'the depth buttons are rendered by one @for — re-anchor this gate');
     assert.match(depth[0], /\[attr\.aria-pressed\]="depth\(\) === d"/, 'a depth button must report whether it is the depth shown');
-    assert.equal(pull.length, 1, 'Pull forward is one button — re-anchor this gate');
-    assert.match(pull[0], /\[attr\.aria-pressed\]="pulled\(\)"/, 'Pull forward must report whether it is on');
+    // bundle-441 (vet g3 S7): Pull forward is the shared pill, which renders aria-pressed from its `pressed` input (view-bar-pill spec);
+    // the page must bind that input to the state the pill shows
+    const pills = [...page.matchAll(/<app-view-bar-pill\b[^>]*>/g)].map(m => m[0]);
+    const pull = pills.filter(t => /cloud-pull/.test(t));
+    assert.equal(pull.length, 1, 'Pull forward is one pill — re-anchor this gate');
+    assert.match(pull[0], /\[pressed\]="pulled\(\)"/, 'Pull forward must report whether it is on');
+    const pill = readFileSync(join('client', 'src', 'app', 'shared', 'view-bar', 'view-bar-pill.component.ts'), 'utf8');
+    assert.match(pill, /\[attr\.aria-pressed\]="pressed\(\)"/, 'the pill must render aria-pressed from its pressed input');
   });
 
   it('the pattern this copied is still there to copy', () => {

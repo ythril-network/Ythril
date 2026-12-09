@@ -112,6 +112,49 @@ describe('Escape from an input that takes no text is the pick\'s', () => {
   });
 });
 
+/**
+ * bundle-441: the search and the filters reach the selection as two more events (design 5.1). `search` with text clears the pick, so the lit
+ * matches show (challenge F1); `search ''` (the field's own Escape) keeps it (R8). `hide` carries the filter's visibility and clears a pick it
+ * hides (R20, G1); a bitset that does not say "shown" for the pick, a short or stale one included, clears it (vet g3 S2).
+ */
+describe('the search event (R8, challenge F1)', () => {
+  it('a search with text sets it and clears the pick, so the matches are what is lit', () => {
+    expect(selectionStep(picked(), { kind: 'search', text: TYPED })).toEqual({ picked: NO_PICK, search: TYPED });
+    expect(selectionStep(NO_SELECTION, { kind: 'search', text: TYPED })).toEqual({ picked: NO_PICK, search: TYPED });
+  });
+
+  it('an empty search clears the text and keeps the pick', () => {
+    expect(selectionStep(picked(TYPED), { kind: 'search', text: '' })).toEqual({ picked: PICKED, search: '' });
+  });
+
+  it('the same text answers the same state, so nothing redraws', () => {
+    const before = picked(TYPED);
+    expect(selectionStep(before, { kind: 'search', text: TYPED })).toBe(before);
+    const none = { picked: NO_PICK, search: '' };
+    expect(selectionStep(none, { kind: 'search', text: '' })).toBe(none);
+  });
+});
+
+describe('the hide event (R20, G1)', () => {
+  const RECORDS = 5;
+  const shownBut = (...hidden: number[]): Uint8Array => { const d = new Uint8Array(RECORDS).fill(1); for (const i of hidden) d[i] = 0; return d; };
+
+  it('hide clears a pick whose record it hides and keeps one it shows', () => {
+    expect(selectionStep(picked(TYPED), { kind: 'hide', dot: shownBut(PICKED) })).toEqual({ picked: NO_PICK, search: TYPED });
+    const before = picked(TYPED);
+    expect(selectionStep(before, { kind: 'hide', dot: shownBut(OTHER) }), 'the same state: nothing changed').toBe(before);
+  });
+
+  it('with no pick it changes nothing', () => {
+    const none = { picked: NO_PICK, search: TYPED };
+    expect(selectionStep(none, { kind: 'hide', dot: shownBut(0, 1, 2, 3, 4) })).toBe(none);
+  });
+
+  it('a bitset too short to hold the pick clears it, never keeps it on a guess (S2)', () => {
+    expect(selectionStep(picked(), { kind: 'hide', dot: new Uint8Array(PICKED).fill(1) }).picked).toBe(NO_PICK);
+  });
+});
+
 describe('a new load forgets the pick of the old cloud', () => {
   it('clears the pick, whose index read the old cloud, and keeps the search text', () => {
     expect(selectionStep(picked(TYPED), { kind: 'reload' })).toEqual({ picked: NO_PICK, search: TYPED });

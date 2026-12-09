@@ -9,8 +9,10 @@ import { boundingSphere } from './camera';
 import { cloudOf } from './synthetic-cloud.fixture';
 import { BASE_DOT_ALPHA, baseEdgeAlpha } from './renderer';
 import {
-  FADED_DOT_ALPHA, FADED_EDGE_ALPHA, LIT_EDGE_ALPHA, MAX_DEPTH, MIN_DEPTH, narrowedAlpha, neighbourhood, pullForwardLayout, pulledPositions,
+  FADED_DOT_ALPHA, FADED_EDGE_ALPHA, LIT_EDGE_ALPHA, MAX_DEPTH, MIN_DEPTH, cloudAlpha, neighbourhood, pullForwardLayout, pulledPositions,
+  type Neighbourhood,
 } from './neighbourhood';
+import { NO_FILTER, cloudVisibility, type CloudVisibility } from './filters';
 
 /** A chain a-b-c-d-e with a side branch b-x, and an island y-z joined to nothing else. */
 const CHAIN = cloudOf({
@@ -52,10 +54,22 @@ describe('the depth walk', () => {
   });
 });
 
+/** Everything shown, and the visibility with the named records hidden (an edge shows when both its ends do), built by hand. */
+const ALL: CloudVisibility = cloudVisibility(CHAIN, NO_FILTER);
+function hiding(...hidden: string[]): CloudVisibility {
+  const dot = new Uint8Array(CHAIN.ids.length).fill(1);
+  for (const id of hidden) dot[at(id)] = 0;
+  const edge = Uint8Array.from(CHAIN.src, (s, e) => (dot[s] && dot[CHAIN.dst[e]] ? 1 : 0));
+  const sum = (a: Uint8Array): number => a.reduce((n, v) => n + v, 0);
+  return { dot, edge, shownRecords: sum(dot), shownEdges: sum(edge), totalRecords: dot.length, totalEdges: edge.length };
+}
+const narrowed = (hood: Neighbourhood | null) => cloudAlpha(CHAIN, { visibility: ALL, hood, matches: null });
+const edgeName = (e: number): string => `${CHAIN.ids[CHAIN.src[e]]}-${CHAIN.ids[CHAIN.dst[e]]}`;
+
 describe('the alpha of a narrowed cloud', () => {
   it('fades every non-member to 0.05 and keeps the members at full alpha', () => {
     const hood = neighbourhood(CHAIN, at('a'), 1);
-    const { dots } = narrowedAlpha(CHAIN, hood);
+    const { dots } = narrowed(hood);
     expect(dots[at('a')]).toBe(1);
     expect(dots[at('b')]).toBe(1);
     for (const id of ['c', 'd', 'e', 'x', 'y', 'z']) expect(dots[at(id)]).toBeCloseTo(FADED_PER_ROW_B3, 6);
@@ -64,7 +78,7 @@ describe('the alpha of a narrowed cloud', () => {
 
   it('lights the edges with both ends inside and fades the rest', () => {
     const hood = neighbourhood(CHAIN, at('a'), 2);
-    const { edges } = narrowedAlpha(CHAIN, hood);
+    const { edges } = narrowed(hood);
     let lit = 0;
     for (let e = 0; e < CHAIN.src.length; e++) {
       const inside = hood.hops[CHAIN.src[e]] >= 0 && hood.hops[CHAIN.dst[e]] >= 0;
@@ -75,10 +89,73 @@ describe('the alpha of a narrowed cloud', () => {
   });
 
   it('with no pick, answers the renderer base alphas', () => {
-    const { dots, edges } = narrowedAlpha(CHAIN, null);
-    expect(dots.length).toBe(CHAIN.ids.length);
-    expect(Array.from(dots).every((a) => Math.abs(a - BASE_DOT_ALPHA) < 1e-6)).toBe(true);
-    expect(Array.from(edges).every((a) => Math.abs(a - baseEdgeAlpha(CHAIN.src.length)) < 1e-6)).toBe(true);
+    for (const matches of [null, new Int32Array(0)]) {
+      const { dots, edges } = cloudAlpha(CHAIN, { visibility: ALL, hood: null, matches });
+      expect(dots.length).toBe(CHAIN.ids.length);
+      expect(Array.from(dots).every((a) => Math.abs(a - BASE_DOT_ALPHA) < 1e-6)).toBe(true);
+      expect(Array.from(edges).every((a) => Math.abs(a - baseEdgeAlpha(CHAIN.src.length)) < 1e-6)).toBe(true);
+    }
+  });
+});
+
+/** bundle-441: the search's picture (R2), hidden records at no alpha (R15, G3), the open record always drawn (challenge F3), lengths checked (S2). */
+describe('cloudAlpha with a search and a filter', () => {
+  it('cloudAlpha with matches and no pick lights the matches and dims the rest; with no match it is the base picture', () => {
+    const matches = Int32Array.from([at('b'), at('c'), at('y')]);
+    const { dots, edges } = cloudAlpha(CHAIN, { visibility: ALL, hood: null, matches });
+    for (const id of ['b', 'c', 'y']) expect(dots[at(id)], id).toBe(1);
+    for (const id of ['a', 'd', 'e', 'x', 'z']) expect(dots[at(id)], id).toBeCloseTo(FADED_DOT_ALPHA, 6);
+    for (let e = 0; e < CHAIN.src.length; e++) {
+      const both = edgeName(e) === 'b-c';
+      expect(edges[e], edgeName(e)).toBeCloseTo(both ? baseEdgeAlpha(CHAIN.src.length) : FADED_EDGE_ALPHA, 6);
+    }
+  });
+
+  it('draws a hidden record and every edge at it at no alpha, in the base picture, a pick\'s and a search\'s', () => {
+    const v = hiding('c', 'y');
+    const pictures = {
+      base: cloudAlpha(CHAIN, { visibility: v, hood: null, matches: null }),
+      pick: cloudAlpha(CHAIN, { visibility: v, hood: neighbourhood(CHAIN, at('b'), 2, v.edge), matches: null }),
+      search: cloudAlpha(CHAIN, { visibility: v, hood: null, matches: Int32Array.from([at('a'), at('d')]) }),
+    };
+    for (const [name, { dots, edges }] of Object.entries(pictures)) {
+      expect(dots[at('c')], `${name}: c`).toBe(0);
+      expect(dots[at('y')], `${name}: y`).toBe(0);
+      expect(dots[at('a')], `${name}: a is shown`).toBeGreaterThan(0);
+      for (let e = 0; e < CHAIN.src.length; e++) {
+        const touchesHidden = ['b-c', 'c-d', 'y-z'].includes(edgeName(e));
+        if (touchesHidden) expect(edges[e], `${name}: ${edgeName(e)}`).toBe(0);
+        else expect(edges[e], `${name}: ${edgeName(e)}`).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('draws the open record even when a filter hides its type, and keeps its hidden neighbours at no alpha', () => {
+    const v = hiding('b', 'x');
+    const hood = neighbourhood(CHAIN, at('b'), 1, null);
+    const { dots } = cloudAlpha(CHAIN, { visibility: v, hood, matches: null });
+    expect(dots[at('b')], 'the open record is drawn').toBe(1);
+    expect(dots[at('x')], 'a hidden member that is not the open record').toBe(0);
+    expect(dots[at('a')]).toBe(1);
+  });
+
+  it('refuses a visibility of the wrong length, never reading it as "everything shown"', () => {
+    const short: CloudVisibility = { ...ALL, dot: new Uint8Array(CHAIN.ids.length - 1).fill(1) };
+    expect(() => cloudAlpha(CHAIN, { visibility: short, hood: null, matches: null })).toThrow(RangeError);
+    const shortEdges: CloudVisibility = { ...ALL, edge: new Uint8Array(1).fill(1) };
+    expect(() => cloudAlpha(CHAIN, { visibility: shortEdges, hood: null, matches: null })).toThrow(RangeError);
+  });
+});
+
+describe('the walk over a filter\'s edges (R17)', () => {
+  it('the walk over a visibility\'s edges skips an edge at a hidden record', () => {
+    const v = hiding('c');
+    expect(names(neighbourhood(CHAIN, at('a'), 3, v.edge).members), 'c is hidden, so d and e beyond it are not reached').toEqual(['a', 'b', 'x']);
+    expect(names(neighbourhood(CHAIN, at('a'), 3, ALL.edge).members)).toEqual(['a', 'b', 'c', 'd', 'x']);
+  });
+
+  it('refuses an edge bitset of the wrong length (S2)', () => {
+    expect(() => neighbourhood(CHAIN, at('a'), 2, new Uint8Array(CHAIN.src.length + 1).fill(1))).toThrow(RangeError);
   });
 });
 

@@ -254,7 +254,8 @@ describe('the Data model tab\'s camera buttons (C3)', () => {
     for (let i = 0; i < TURNS; i++) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ']', bubbles: true }));
     for (let i = 0; i < NOTCHES; i++) el.querySelector('.scene')!.dispatchEvent(new WheelEvent('wheel', { deltaY: NOTCH, bubbles: true, cancelable: true }));
   }
-  const button = (el: HTMLElement, cls: string): HTMLButtonElement => el.querySelector<HTMLButtonElement>(`.dm-bar button.${cls}`)!;
+  // bundle-441 (design 4.7): Reset view and Zoom to fit are the shared pill, whose host carries the class and renders the button
+  const button = (el: HTMLElement, cls: string): HTMLButtonElement => el.querySelector<HTMLButtonElement>(`.dm-bar .${cls} button`)!;
 
   it('Reset view brings back the opening view', () => {
     windowOf(...WIDE);
@@ -400,7 +401,7 @@ describe('the Data model tab reads its space (the D-96 review)', () => {
     fixture.detectChanges();
     fixture.detectChanges();
     const turn = (): number => Number(el.querySelector<HTMLElement>('.world')!.dataset['turn']);
-    const reset = el.querySelector<HTMLButtonElement>('.dm-reset')!;
+    const reset = el.querySelector<HTMLButtonElement>('.dm-reset button')!;
     reset.focus();
     expect(document.activeElement).toBe(reset);
     const before = turn();

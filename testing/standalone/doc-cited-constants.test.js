@@ -689,6 +689,21 @@ const CITED = [
     doc: 'docs/integration-guide/04i-ingest-api.md',
     text: (v) => new RegExp(`${v} turns between them`),
   },
+  // bundle-441 (vet g2 D3): the Graph tab's side lists and its search field state their caps in the guide
+  {
+    what: 'the most records a Graph side list and the screen-reader list name',
+    source: 'client/src/app/core/graph-cloud/in-view.ts',
+    code: /export const IN_VIEW_CAP = ([0-9_]+);/,
+    doc: 'docs/userguide/02b-graph.md',
+    text: (v) => new RegExp(`${v} most connected`),
+  },
+  {
+    what: 'the most characters the Graph search field takes',
+    source: 'client/src/app/shared/view-bar/view-bar-search.component.ts',
+    code: /export const SEARCH_MAX_CHARS = ([0-9_]+);/,
+    doc: 'docs/userguide/02b-graph.md',
+    text: (v) => new RegExp(`${v} characters`),
+  },
 ];
 
 /**

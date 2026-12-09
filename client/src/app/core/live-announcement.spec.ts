@@ -43,3 +43,46 @@ describe('LiveAnnouncement', () => {
     expect(a.text()).toBe('');
   });
 });
+
+/**
+ * A settle time (bundle-441, R30 and guard G6): the Graph tab's counts region is a `LiveAnnouncement(700)`, so a burst of keystrokes in search
+ * is announced once, the last count, 700 ms after the last keystroke, never once per keystroke.
+ */
+describe('LiveAnnouncement with a settle time', () => {
+  /** The Graph tab's counts settle (design 5.3); the gaps between keystrokes are shorter than it. */
+  const SETTLE = 700, KEYSTROKE_GAP = 150;
+  const settled = (): LiveAnnouncement => TestBed.runInInjectionContext(() => new LiveAnnouncement(SETTLE));
+
+  it('with a settle time, a burst of calls announces once, the last, after the burst', () => {
+    const a = settled();
+    const heard: string[] = [];
+    const listen = (): void => { if (a.text() !== '' && heard[heard.length - 1] !== a.text()) heard.push(a.text()); };
+    for (const sentence of ['12 matches', '5 matches', '2 matches']) {
+      a.say(sentence);
+      for (let t = 0; t < KEYSTROKE_GAP; t += 10) { vi.advanceTimersByTime(10); listen(); }
+    }
+    for (let t = KEYSTROKE_GAP; t < SETTLE - 10; t += 10) { vi.advanceTimersByTime(10); listen(); }
+    expect(a.text(), 'still silent just before the settle time ends').toBe('');
+    vi.advanceTimersByTime(10 + EMPTY_FOR_MS);
+    listen();
+    expect(heard).toEqual(['2 matches']);
+  });
+
+  it('waits the settle time, not the empty gap, before it speaks', () => {
+    const a = settled();
+    a.say('6 of 6 records');
+    vi.advanceTimersByTime(EMPTY_FOR_MS);
+    expect(a.text(), 'the default gap has passed, the settle time has not').toBe('');
+    vi.advanceTimersByTime(SETTLE - EMPTY_FOR_MS);
+    expect(a.text()).toBe('6 of 6 records');
+  });
+
+  it('a settle time shorter than the empty gap still leaves the region empty for the gap', () => {
+    const a = TestBed.runInInjectionContext(() => new LiveAnnouncement(1));
+    a.say('again');
+    vi.advanceTimersByTime(EMPTY_FOR_MS - 1);
+    expect(a.text()).toBe('');
+    vi.advanceTimersByTime(1);
+    expect(a.text()).toBe('again');
+  });
+});

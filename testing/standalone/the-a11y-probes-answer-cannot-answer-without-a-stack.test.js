@@ -271,3 +271,39 @@ describe('no module the unit tests import loads playwright up front', () => {
     }
   });
 });
+
+/**
+ * bundle-441 (Q-1085 R33; design 7, vet g3 S8, vet g2 T4): the deep scan also scans the Graph tab with a record open, as a scene after the
+ * routes. A scene that was not scanned is a scan missing, so the verdict counts routes plus scenes; only the deep scan asks for scenes, so the
+ * contrast and label probes are unchanged. The modules are loaded in the cases, so a missing one fails these cases, not the whole file.
+ */
+describe('the deep scan scans the Graph tab with a record open (R33)', () => {
+  const scenesModule = () => import('../../tools/flow-checks/_axe-scenes.mjs');
+  const SCENE_ROUTE = 'brain#graph, record open';
+  const clean = { violations: [], incomplete: 0, passes: 1, extraViolations: [] };
+  const ctxWith = (scenes) => ({ routes: ['brain'], scenes, schemes: ['light'], themes: { schemed: false }, token: 'probe-token' });
+
+  it('the scan lists a scene for the Graph tab with a record open', async () => {
+    const { SCENES } = await scenesModule();
+    const graph = SCENES.find((s) => s.route === 'brain' && s.name === 'graph, record open');
+    assert.ok(graph, `scenes: ${SCENES.map((s) => `${s.route}#${s.name}`).join(', ')}`);
+    assert.equal(typeof graph.prepare, 'function');
+  });
+
+  it('the verdict counts the scenes: a scene not scanned is a scan missing, never a pass', async () => {
+    const { SCENES } = await scenesModule();
+    const { judgeScan, CannotAnswer } = await import('../../tools/flow-checks/_axe.mjs');
+    const routeOnly = { scans: [{ route: 'brain', scheme: 'light', result: clean }], unreached: [], colours: { light: 'a on b' } };
+    assert.throws(() => judgeScan(ctxWith(SCENES), routeOnly, { what: 'axe' }), CannotAnswer);
+    const both = { ...routeOnly, scans: [...routeOnly.scans, ...SCENES.map((s) => ({ route: `${s.route}#${s.name}`, scheme: 'light', result: clean }))] };
+    assert.equal(judgeScan(ctxWith(SCENES), both, { what: 'axe' }).verdict, 'holds');
+    assert.ok(both.scans.some((s) => s.route === SCENE_ROUTE));
+  });
+
+  it('only the deep scan asks for the scenes; the contrast and label probes scan the routes alone', () => {
+    const read = (name) => stripSourceComments(readFileSync(probePath(name), 'utf8'));
+    assert.match(read('check-i-accessibility-i18n-deep-automated-scan'), /scanPages\([^)]*\bscenes\b/s);
+    assert.doesNotMatch(read('check-i-a11y-contrast-both-themes'), /\bscenes\b/);
+    assert.doesNotMatch(read('check-i-a11y-form-label-association'), /\bscenes\b/);
+  });
+});
