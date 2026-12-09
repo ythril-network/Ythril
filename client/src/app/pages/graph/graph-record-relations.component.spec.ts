@@ -545,3 +545,74 @@ describe('the pre-ship fix round 4 (items 1, 2, 6, 7)', () => {
     expect(rows(p, 'facts')[10]).toBe('Fact f-11');
   });
 });
+
+describe('the focus of a paged group when its Show more goes or fails, and when a Retry empties it (fix round 5, items 1 and 2)', () => {
+  const alone = (): GraphCloud => cloudOf('y-flows', [[PHASE, 'Phase'], ['x', 'Phase'], ['y', 'Phase']], [['x', 'knows', 'y']]);
+  const manyFacts = (n: number): { factLinks: string[]; facts: object[] } => {
+    const ids = Array.from({ length: n }, (_, k) => `f-${k + 1}`);
+    return { factLinks: ids, facts: ids.map((id) => ({ _id: id, fact: `Fact ${id}` })) };
+  };
+  const showMore = (p: Page, part: string): HTMLButtonElement | null => paged(p, part)?.querySelector<HTMLButtonElement>('button.rel-more') ?? null;
+  const factRows = (p: Page): HTMLElement[] => Array.from(paged(p, 'facts')!.querySelectorAll<HTMLElement>('.rel-row'));
+  const heading = (p: Page, part: string): HTMLElement => paged(p, part)!.querySelector<HTMLElement>('h3')!;
+
+  it('item 1: Show more that reads the last page moves the focus to the first row it read, not to the page body', () => {
+    const p = mount(alone());
+    const held = manyFacts(15);
+    serve(p, held);
+    const button = showMore(p, 'facts')!;
+    button.focus();
+    button.click();
+    p.f.detectChanges();
+    serve(p, held);
+    expect(showMore(p, 'facts'), 'the last page is read, so Show more is gone').toBeNull();
+    expect(factRows(p)).toHaveLength(15);
+    expect(document.activeElement, 'the first row of the page just read holds the focus').toBe(factRows(p)[10]);
+  });
+
+  it('item 1: Show more whose read fails moves the focus to the group\'s heading, which is a focus target', () => {
+    const p = mount(alone());
+    const held = manyFacts(120);
+    serve(p, held);
+    const button = showMore(p, 'facts')!;
+    button.focus();
+    button.click();
+    p.f.detectChanges();
+    serve(p, held, ['facts']);
+    expect(paged(p, 'facts')!.querySelector('app-error-state'), 'the failure is shown with Retry').not.toBeNull();
+    expect(heading(p, 'facts').getAttribute('tabindex')).toBe('-1');
+    expect(document.activeElement).toBe(heading(p, 'facts'));
+  });
+
+  it('item 1: a Show more that failed keeps the rows already read, and its Retry reads on from where it stopped', () => {
+    const p = mount(alone());
+    const held = manyFacts(120);
+    serve(p, held);
+    showMore(p, 'facts')!.click();
+    p.f.detectChanges();
+    serve(p, held, ['facts']);
+    expect(factRows(p), 'the ten rows read before the failure stay').toHaveLength(10);
+    expect(paged(p, 'facts')!.querySelector('app-error-state')).not.toBeNull();
+    (paged(p, 'facts')!.querySelector('app-error-state button') as HTMLButtonElement).click();
+    p.f.detectChanges();
+    expect(factRows(p), 'the rows stay while Retry reads').toHaveLength(10);
+    expect(serve(p, held), 'Retry reads the next page of records only').toEqual(['facts']);
+    expect(factRows(p)).toHaveLength(20);
+    expect(factRows(p)[10]!.textContent).toContain('Fact f-11');
+    expect(paged(p, 'facts')!.querySelector('app-error-state')).toBeNull();
+  });
+
+  it('item 2: a Retry that answers a group with no row left puts the focus on the next section\'s heading, not on the page body', () => {
+    const p = mount();
+    // every edge the server holds outwards is one the cloud already lists, so the group has nothing to add once it is read
+    const held: Held = { ...HELD, out: storedEdges(CLOUD, AT, 'out', [], []) };
+    serve(p, held, ['out']);
+    const retry = paged(p, 'out')!.querySelector<HTMLButtonElement>('app-error-state button')!;
+    retry.focus();
+    retry.click();
+    p.f.detectChanges();
+    serve(p, held);
+    expect(paged(p, 'out'), 'a group of none is not drawn').toBeNull();
+    expect(document.activeElement).toBe(heading(p, 'in'));
+  });
+});
