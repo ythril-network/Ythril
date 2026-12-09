@@ -216,3 +216,36 @@ export function labelReadings(
     ignored,
   };
 }
+
+/** One property of an `owl:inverseOf` pair, as the direction rule reads it: its address and the label it is read to. */
+export interface InverseSide { readonly iri: string; readonly label: string }
+
+/** Order two texts by their code points (never UTF-16 units, where an astral character sorts before U+FF5E). */
+export function byCodePoint(a: string, b: string): number {
+  const x = Array.from(a);
+  const y = Array.from(b);
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const d = x[i]!.codePointAt(0)! - y[i]!.codePointAt(0)!;
+    if (d !== 0) return d;
+  }
+  return x.length - y.length;
+}
+
+/**
+ * Which property of an `owl:inverseOf` pair is the stored label, the other being its inverse name (Q-776, design 3B, F9, amendments A6, A13).
+ * `owl:inverseOf` is symmetric, so this is a storage choice, and it keeps the edges a space already stores readable as they are:
+ *
+ * - one triple (`bothWays` false): its subject, as the schema export writes a pair, unless only the object's label holds data;
+ * - the pair stated both ways: the side whose label holds data; with data on both or on neither, the address first in code-point order.
+ *
+ * `labelsWithData` is what the caller probed (the labels with stored edges); a stored declaration of the space wins before this is asked. Pure.
+ */
+export function storedSideOfInversePair(
+  pair: { readonly subject: InverseSide; readonly object: InverseSide; readonly bothWays: boolean }, labelsWithData: ReadonlySet<string>,
+): InverseSide {
+  const { subject, object } = pair;
+  const data = (side: InverseSide): boolean => labelsWithData.has(side.label);
+  if (!pair.bothWays) return data(object) && !data(subject) ? object : subject;
+  if (data(subject) !== data(object)) return data(subject) ? subject : object;
+  return byCodePoint(subject.iri, object.iri) <= 0 ? subject : object;
+}

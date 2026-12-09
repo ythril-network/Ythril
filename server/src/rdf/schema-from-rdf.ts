@@ -42,7 +42,7 @@ import {
 import { buildWhole, firstStoredType, meetStored, normalizedStored, type BuiltType, type SchemaChange, type SchemaMode, type StoredTypeSchemas, type TypeSchemasByKind } from './schema-from-rdf-modes.js';
 import { settleLabelPairings } from './schema-from-rdf-pairings.js';
 import { reservedEdgeNames } from '../spaces/reserved-edge-names.js';
-import { discoverDeclared, readDeclared } from './schema-from-rdf-owl.js';
+import { discoverDeclared, nameTermsOutsideTheMapping, readDeclared, settleInversePairs } from './schema-from-rdf-owl.js';
 import { discoverShapes, readShapes } from './schema-from-rdf-shacl.js';
 import {
   Ledger, OWL, RDF, RDFS, SCHEMA_RDF_MAX_QUADS, SH, Store, type NotTakenEntry, type Place, type SchemaSource, type Stmt, type TakenEntry,
@@ -59,6 +59,11 @@ export interface SchemaFromRdfOptions {
   names: AddressNames;
   /** The type schemas the space has (`meta.typeSchemas`), for `expand` and `update`, and to refuse `generate` into a space with a type. */
   stored?: StoredTypeSchemas;
+  /**
+   * The labels of the space that hold stored edges, as the import probed them (Q-776): the direction of an `owl:inverseOf` pair the file declares
+   * is decided by them. `too-large`: the file named more labels than the probe reads, and such a pair is left undecided. Absent: no label has data.
+   */
+  labelsWithData?: ReadonlySet<string> | 'too-large';
 }
 
 export interface SchemaFromRdfAnswer {
@@ -68,6 +73,8 @@ export interface SchemaFromRdfAnswer {
   changes: SchemaChange[];
   refusals: SchemaRefusal[];
   counts: { statements: number; taken: number; notTaken: number; outside: number };
+  /** The labels of the file's inverse pairs whose direction the data decides: the import probes them and reads the file again (Q-776). */
+  probeLabels?: string[];
 }
 
 const SOURCES: readonly string[] = Object.freeze(['declared', 'shacl']);
@@ -306,6 +313,7 @@ function buildTypes(ctx: ReadContext): BuiltType[] {
 export const SCHEMA_DECLARING_CLASSES: Readonly<Record<SchemaSource, readonly string[]>> = Object.freeze({
   declared: Object.freeze([
     OWL('Ontology'), OWL('Class'), OWL('ObjectProperty'), OWL('DatatypeProperty'), OWL('AnnotationProperty'), OWL('FunctionalProperty'), OWL('Restriction'),
+    OWL('AllDisjointClasses'),
     RDFS('Class'), RDFS('Datatype'), RDF('Property'),
   ]),
   shacl: Object.freeze([SH('NodeShape'), SH('PropertyShape')]),
@@ -438,17 +446,20 @@ export function schemaFromRdf(quads: Iterable<Quad>, options: SchemaFromRdfOptio
   const ledger = new Ledger(store);
   const ctx: ReadContext = {
     store, ledger, names: options.names, drafts: new Map(), byName: new Map(), owned: new Set(), refusals: [], reifiers: [], skip: new Set(),
+    labelsWithData: options.labelsWithData ?? new Set(), storedEdges: options.stored?.edge ?? {}, probeLabels: new Set(), handled: new Set(),
   };
   const sources = new Set<string>(options.from);
   if (sources.has('declared')) discoverDeclared(ctx);
   if (sources.has('shacl')) discoverShapes(ctx);
   finalizeTypes(ctx);
+  if (sources.has('declared')) settleInversePairs(ctx);
   if (sources.has('declared')) readDeclared(ctx);
   if (sources.has('shacl')) readShapes(ctx);
   const built = buildTypes(ctx);
   // The edge labels the file built, settled against the table of contradicting declarations: mapped or named, never handed on to be refused whole.
   settleLabelPairings(built, ledger, reservedEdgeNames());
   ledger.sweep(ctx.owned, leftoverWhy);
+  if (sources.has('declared')) nameTermsOutsideTheMapping(ledger);
 
   const stored = normalizedStored(options.stored);
   const notEmpty = generateRefusal(options.mode, options.stored);
@@ -458,5 +469,8 @@ export function schemaFromRdf(quads: Iterable<Quad>, options: SchemaFromRdfOptio
   else if (options.mode === 'generate') result = buildWhole(built);
   else result = meetStored(options.mode, built, options.stored, ledger);
   const entries = ledger.entries();
-  return { typeSchemas: result.typeSchemas, taken: entries.taken, notTaken: entries.notTaken, changes: result.changes, refusals: ctx.refusals, counts: entries.counts };
+  return {
+    typeSchemas: result.typeSchemas, taken: entries.taken, notTaken: entries.notTaken, changes: result.changes, refusals: ctx.refusals, counts: entries.counts,
+    ...(ctx.probeLabels.size > 0 ? { probeLabels: [...ctx.probeLabels].sort(byName) } : {}),
+  };
 }
