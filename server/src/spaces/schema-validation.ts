@@ -25,7 +25,7 @@ import { ownValue } from '../util/plain-object.js';
 import { libraryEntryNameOf } from './library-ref-name.js';
 import { schemaViolation, refusedInEveryMode, neverRefuses, type SchemaViolation } from './schema-violation-codes.js';
 import { companionOf, companionsOf, companionViolations, withRdfFixedDefinitions, isFixedDefinition, rdfIsOn, type CompanionViolation } from '@ythril-network/schema';
-import { effectiveTypeSchemas, inheritedFromOf, alsoPatternsOf, typeClosure, declaredRelationFields, relationDeclarationsOf, type TypeClosure } from '@ythril-network/schema/internal';
+import { effectiveTypeSchemas, inheritedFromOf, alsoPatternsOf, typeClosure, declaredRelationFields, relationDeclarationsOf, endTypesAsDeclared, declaredLabelOf, type TypeClosure } from '@ythril-network/schema/internal';
 import { quantitiesInUsualUnit } from './quantities-in-usual-unit.js';
 import { judgesKeys, validationRefuses } from './validation-mode.js';
 import { SERVER_WRITTEN_EDGE_LABELS } from './reserved-edge-names.js';
@@ -469,9 +469,8 @@ export function validateEdge(
    * them (its `from`, its `to`), so the types swap here, once, for every caller; the functional count is the declared subject's
    * (`resolveEdgeEndsOfPage` and the dry run count it there). A write never reaches here under an inverse name: it is normalised first.
    */
-  const flipped = reading?.flipped === true;
-  const declaredLabel = flipped ? reading.stored : edge.label;
-  const declaredEnds: ResolvedEdgeEnds = flipped ? { ...resolved, fromType: resolved.toType, toType: resolved.fromType } : resolved;
+  const declaredLabel = declaredLabelOf(reading, edge.label);
+  const declaredEnds: ResolvedEdgeEnds = endTypesAsDeclared(resolved, reading?.flipped === true);
 
   /*
    * The endpoint types and the cardinality, both of which need what the CALLER resolved.

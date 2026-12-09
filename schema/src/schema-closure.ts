@@ -217,6 +217,28 @@ export function labelReadings(
   };
 }
 
+/** The end types of an edge as a caller resolved them: `null` is resolved and untyped, absent is not looked at. */
+export interface EdgeEndTypes { readonly fromType?: string | null; readonly toType?: string | null }
+
+/**
+ * `ends` as the edge's DECLARED form reads them. A row stored under an inverse name states its ends the other way round (its `from` is the
+ * declared edge's `to`), so for a `flipped` reading the two types are exchanged and for any other reading they stay; an end the caller did not
+ * look at stays not looked at. Exchanging twice gives the row's own ends back (a plan answers a row's ends in the row's own orientation).
+ * The one place the end types are turned: a writer that judges or plans a row stored under an inverse name asks here and never swaps them by hand.
+ */
+export function endTypesAsDeclared<E extends EdgeEndTypes>(ends: E, flipped: boolean): E {
+  if (!flipped) return ends;
+  const { fromType, toType, ...rest } = ends;
+  const turned: EdgeEndTypes = { ...(toType !== undefined ? { fromType: toType } : {}), ...(fromType !== undefined ? { toType: fromType } : {}) };
+  // The rest of the caller's shape (counts, flags) is kept as it is: only the two types are this module's to turn.
+  return { ...rest, ...turned } as unknown as E;
+}
+
+/** The label a row read under `reading` is stored under: the declared label of an inverse name, `label` itself for any other reading. */
+export function declaredLabelOf(reading: Pick<LabelReading, 'stored' | 'flipped'> | undefined, label: string | undefined): string | undefined {
+  return reading?.flipped ? reading.stored : label;
+}
+
 /** One property of an `owl:inverseOf` pair, as the direction rule reads it: its address and the label it is read to. */
 export interface InverseSide { readonly iri: string; readonly label: string }
 
