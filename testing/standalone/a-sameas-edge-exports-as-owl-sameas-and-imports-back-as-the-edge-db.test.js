@@ -10,7 +10,8 @@
  * - **Import.** An owl:sameAs whose object is a record address (recordOfAddress: this space's base, or `<sourceBase>entity/<id>`) is the edge;
  *   any other object stays a source address, with today's reasons (A12: a foreign subject of the same file too). The file imported twice
  *   converges (one edge each), a re-import stating the symmetric edge reversed keeps one edge (A10), and one file stating both orientations
- *   lands one edge (A21). An owl:sameAs to the subject's own address is no edge.
+ *   lands one edge (A21). An owl:sameAs to the subject's own address is no edge: it stays a source address with today's reason, which a
+ *   strict space refuses (A1; its own case, since the refusal takes the whole file).
  * - **Strict.** The target is a strict space: the fixed labels are part of its resolved schema while RDF is on, so every edge lands.
  *
  * ## Seen red
@@ -35,7 +36,7 @@ const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
 const RDFS_LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
 const FOREIGN = 'http://foreign.example.org/people/F';
 const SRC = 'sameas-src';
-const T = { twice: 'sameas-twice', both: 'sameas-both', ends: 'sameas-ends' };
+const T = { twice: 'sameas-twice', both: 'sameas-both', ends: 'sameas-ends', own: 'sameas-own' };
 const strictMeta = (id) => rdfMeta(id, { validationMode: 'strict', typeSchemas: { entity: { Person: {} } } });
 const src = (id) => recordAddress(SRC, 'entity', id);
 const person = (id, name) => `<${src(id)}> a <${baseOf(SRC)}vocab/entity/Person> ; <${RDFS_LABEL}> "${name}" .`;
@@ -102,13 +103,22 @@ describe('a sameAs edge exports as owl:sameAs and imports back as the edge (real
     assert.equal((await edgesOf(T.twice, 'differentFrom')).length, 1, 'a reversed re-import made a second differentFrom edge');
   });
 
-  it('one file stating both orientations of one symmetric edge lands one edge (A21), and an owl:sameAs to the subject itself is none', async () => {
+  it('one file stating both orientations of one symmetric edge lands one edge (A21)', async () => {
     await importDone(T.both, [
       person('a', 'Ada'), person('b', 'Bea'),
-      `<${src('a')}> <${OWL_SAME_AS}> <${src('b')}> .`, `<${src('b')}> <${OWL_SAME_AS}> <${src('a')}> .`, `<${src('a')}> <${OWL_SAME_AS}> <${src('a')}> .`,
+      `<${src('a')}> <${OWL_SAME_AS}> <${src('b')}> .`, `<${src('b')}> <${OWL_SAME_AS}> <${src('a')}> .`,
     ].join('\n'));
     assert.deepEqual(await edgesOf(T.both, 'sameAs'), ['Ada -> Bea'], 'both orientations did not land as one edge');
-    assert.equal((await d.records(T.both, 'edges')).filter(e => e.from === e.to).length, 0, 'an owl:sameAs to the subject itself became an edge');
+  });
+
+  // Amendment 1: an object that resolves to the subject's own record stays a source address, with today's reason (the address lies under a base of
+  // this instance), which refuses in a strict space. The file is its own case: it must not share an import with a file that has to complete.
+  it('an owl:sameAs to the subject\'s own address is no edge: it keeps today\'s reason, source-address-names-a-space-record, and a strict import refuses it (A1)', async () => {
+    const r = await d.importRest(writer.key, T.own, [person('a', 'Ada'), `<${src('a')}> <${OWL_SAME_AS}> <${src('a')}> .`].join('\n'), { params: { sourceBase: baseOf(SRC) } });
+    assert.equal(r.status, 409, `a self owl:sameAs is a source address naming a space record, refused in strict: ${fmt(r)}`);
+    assert.ok((r.body?.report?.reasons ?? r.body?.reasons ?? []).some(x => x.code === 'source-address-names-a-space-record'), `the reason is today's, not a new one: ${fmt(r)}`);
+    assert.equal((await d.records(T.own, 'edges')).length, 0, 'the refused file wrote an edge');
+    assert.equal((await d.records(T.own, 'entities')).length, 0, 'the refused file wrote a record');
   });
 
   it('an object that is a record address is the edge; a foreign subject of the same file stays a source address (A12), refused as held', async () => {

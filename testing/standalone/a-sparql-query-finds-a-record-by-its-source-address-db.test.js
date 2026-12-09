@@ -119,7 +119,11 @@ describe('a SPARQL query finds a record by its source address (real routes, real
       assert.equal((await edges()).includes(id), featuresLeft === features, `${what}: the edge was ${featuresLeft === features ? 'removed' : 'kept'}, where an own label's edge was not`);
     }
     await seedEdges();
-    await update(d, writer.key, S, `DELETE DATA { <${at.p1}> <${OWL}sameAs> <${P1}> }`);
+    assert.ok(((await entityNamed(d, S, 'Alpha')).sourceAddresses ?? []).includes(P1), 'the fixture: Alpha holds the source address before the removal');
+    const removed = await update(d, writer.key, S, `DELETE DATA { <${at.p1}> <${OWL}sameAs> <${P1}> }`);
+    assert.equal(removed.status, 200, `removing the source address: ${removed.status} ${removed.text.slice(0, 300)}`);
     assert.deepEqual((await edges()).sort(), ['q1098-diff', 'q1098-same'], 'removing the source address removed an edge');
+    // A2: the address is reached as an address, so it leaves the record that held it (an Update that only skipped the statement leaves it).
+    assert.ok(!((await entityNamed(d, S, 'Alpha')).sourceAddresses ?? []).includes(P1), 'the DELETE of the address did not remove it from Alpha\'s sourceAddresses');
   });
 });
