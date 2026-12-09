@@ -71,7 +71,7 @@ export const sparql_updateTool: ToolHandler = {
       spaceId: ctx.callSpace, update: a['update'], usingGraphUri: a['using-graph-uri'], usingNamedGraphUri: a['using-named-graph-uri'],
       caller: ctx.callerRecord ?? { rights: ctx.rights ?? null }, callerKey: ctx.rateKey, ...(ctx.actor ? { actor: ctx.actor } : {}),
       fingerprintOf: schemaFingerprintOf,
-      // An Update that throws still leaves its row of counts (outcome `failed`). ToolContext carries no abort signal, so no `signal` is passed on this door.
+      // An Update that throws still leaves its row of counts (outcome `failed`). ToolContext carries the caller's signal (`ctx.signal`), and this door does not pass it on purpose: aborting a write part way would change what is written.
       recordAudit: (audit) => ctx.recordAuditChanges?.(auditChangesOf(audit)),
     });
     ctx.recordAuditChanges?.(auditChangesOf(answer.audit));
