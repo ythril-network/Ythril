@@ -230,11 +230,18 @@ export function allowProblem(allow, today) {
   return null;
 }
 
-/** The allow list beside a probe, read: `import.meta.url` of the probe, its check name. */
-export function readAllowFile(metaUrl, check) {
-  const file = join(dirname(fileURLToPath(metaUrl)), `${check}.allow.json`);
+/**
+ * A JSON file beside a probe (`<check><suffix>`, e.g. `.allow.json`), read: `import.meta.url` of the probe, its check name, the suffix.
+ * One reader for every data file a probe keeps beside itself, so a file that is gone or is not JSON is "cannot answer" (`CannotAnswer`)
+ * wherever it is read, never a raw ENOENT or SyntaxError that the verdict runner would report as a crash.
+ */
+export function readJsonBesideProbe(metaUrl, check, suffix) {
+  const file = join(dirname(fileURLToPath(metaUrl)), `${check}${suffix}`);
   try { return JSON.parse(readFileSync(file, 'utf8')); } catch (e) { throw new CannotAnswer(`${file} unreadable: ${e.message}`); }
 }
+
+/** The allow list beside a probe, read: `import.meta.url` of the probe, its check name. */
+export const readAllowFile = (metaUrl, check) => readJsonBesideProbe(metaUrl, check, '.allow.json');
 
 /** One line a verdict ends with, saying how many exceptions the run used. */
 export const exceptionTail = (used, total) => `${used} of ${total} exception(s) used`;

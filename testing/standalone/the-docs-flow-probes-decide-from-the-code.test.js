@@ -285,7 +285,7 @@ describe('check-i-docs-userguide-half-present', () => {
     assert.ok(first.reason.includes(`${allow[0].key} (`), first.reason);
     // Every capability section of the capability map, whether or not its route can be read, is held to its row.
     for (const dropped of new Set(CAPABILITIES.map(([s]) => s))) {
-      const { [dropped]: _gone, ...fewer } = sections;
+      const fewer = Object.fromEntries(Object.entries(sections).filter(([name]) => name !== dropped));
       const v = decideUserguide({ ...input, sections: fewer });
       assert.equal(v.holds, false, dropped);
       assert.ok(v.reason.includes(`the section map has no row for ${dropped}`), v.reason);
