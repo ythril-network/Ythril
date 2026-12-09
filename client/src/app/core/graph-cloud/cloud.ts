@@ -1,7 +1,9 @@
 /**
  * The whole-space cloud as typed arrays: the compact answer of `GET /api/brain/spaces/:spaceId/graph-cloud` parsed once, its shape guarded
  * here, so every reader (search, filters, picking, depth walks, the layout and the renderer) reads the same arrays and none re-checks them.
+ * What search needs is built here too, at load: every name folded and the degree order, so no keystroke pays for them.
  */
+import { foldName } from './fold-name';
 
 /** The wire answer, field by field. The server's own is `server/src/brain/graph-cloud.ts` (`GraphCloud`); the doc of each field is there. */
 export interface GraphCloudAnswer {
@@ -33,6 +35,11 @@ export interface GraphCloud {
   readonly member: Int32Array;
   readonly ids: readonly string[];
   readonly names: readonly string[];
+  /**
+   * Record i's name as search compares it (`foldName`): folded once in the parse, so the first keystroke after a load folds nothing, and
+   * refolded by `editRecord` for the one record it renames.
+   */
+  readonly folded: readonly string[];
   readonly types: readonly string[];
   /** Record i's index into `types`. */
   readonly type: Int32Array;
@@ -70,13 +77,15 @@ export class GraphCloudShapeError extends Error {
 /**
  * The one change a parsed cloud takes after it is parsed: record `i` was renamed and retyped by an edit saved elsewhere (the record panel's
  * editor), so every reader of the cloud (labels, the panel's header, the dot's colour) reads the saved name and type, not the loaded ones. A type
- * the cloud has not seen is added at the end of its table, which keeps every other record's index.
+ * the cloud has not seen is added at the end of its table, which keeps every other record's index. The record's folded name is refolded with
+ * it, so the next search finds the new name and not the old one.
  */
 export function editRecord(cloud: GraphCloud, i: number, name: string, type: string): void {
   const types = cloud.types as string[];
   let t = types.indexOf(type);
   if (t < 0) { types.push(type); t = types.length - 1; }
   (cloud.names as string[])[i] = name;
+  (cloud.folded as string[])[i] = foldName(name);
   cloud.type[i] = t;
 }
 
@@ -87,8 +96,9 @@ const ENDS = 2;
 function degreeOrder(degree: Int32Array): Int32Array {
   let top = 0;
   for (let i = 0; i < degree.length; i++) if (degree[i] > top) top = degree[i];
-  // start[k]: where the records of degree top - k begin in the order
-  const start = new Int32Array(top + 2);
+  // one bucket per degree 0..top, highest first; start[k] ends up where the records of degree top - k begin in the order
+  const buckets = top + 1;
+  const start = new Int32Array(buckets + 1);
   for (let i = 0; i < degree.length; i++) start[top - degree[i] + 1]++;
   for (let k = 1; k < start.length; k++) start[k] += start[k - 1];
   const order = new Int32Array(degree.length);
@@ -189,7 +199,7 @@ export function parseGraphCloud(answer: unknown): GraphCloud {
     neighbours[fill[to]] = from; neighbourEdge[fill[to]++] = e;
   }
   return {
-    space: word(a, 'space'), revision: word(a, 'revision'), members, member, ids, names, types, type, labels,
+    space: word(a, 'space'), revision: word(a, 'revision'), members, member, ids, names, folded: names.map(foldName), types, type, labels,
     src, dst, label, selfLoops, edgesLeftOut: count(a, 'edgesLeftOut'), degree, byDegree: degreeOrder(degree), neighbourStart, neighbours,
     neighbourEdge,
   };
