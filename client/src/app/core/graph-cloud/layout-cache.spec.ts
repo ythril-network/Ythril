@@ -13,7 +13,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseGraphCloud, type GraphCloud, type GraphCloudAnswer } from './cloud';
 import { FakeIndexedDb } from './fake-indexeddb.fixture';
-import { cloudOf, SYNTHETIC_SPACE, type Graph } from './synthetic-cloud.fixture';
+import { cloudOf, kindsCloudOf, SYNTHETIC_SPACE, type Graph, type KindsGraph } from './synthetic-cloud.fixture';
 import { FULL_LAYOUT_TICKS, indexedDbLayoutStore, layoutCloud, layoutWithFallback, MAIN_THREAD_LAYOUT_LIMIT, MAX_STORED_SCOPES, STREAM_EVERY, WORKER_MS_PER_TICK, type CloudLayout, type LayoutCloudOptions, type LayoutRunner, type LayoutStore, type StoredLayout } from './layout-cache';
 import { runLayoutRequest, type LayoutRequest } from './layout.worker';
 
@@ -677,5 +677,78 @@ describe('the IndexedDB store across versions, connections and tabs', () => {
     expect(await store.get('space-z')).toBeUndefined();
     const used = fake.valuesOf(name, 'used').get('scopes') as { at: Array<[string, number]> } | undefined;
     expect(used?.at.map(([scope]) => scope) ?? []).not.toContain('space-z');
+  });
+});
+
+/**
+ * bundle-443 (design A-F5 and B-F3): a record's key across revisions is its kind, its member and its id, since a fact, a chrono entry and a file
+ * may carry the id of an entity; and a cut answer (the server's records of a larger space, as many as its ceiling allows) never overwrites a stored
+ * layout of the same space that holds more records, so a visit that was cut does not throw away the layout of a visit that was not.
+ */
+describe('the layout cache over records of every kind (bundle-443)', () => {
+  /** One id in all four kinds, beside nine other entities and a fact; the entities are in a ring, each non-entity linked to one. */
+  const CLASH: KindsGraph = {
+    records: [
+      ...Array.from({ length: 9 }, (_, i) => ({ id: `e${i}`, kind: 'entity' as const })), { id: 'x', kind: 'entity' },
+      { id: 'x', kind: 'fact' }, { id: 'f1', kind: 'fact' },
+      { id: 'x', kind: 'chrono' },
+      { id: 'x', kind: 'file' },
+    ],
+    edges: Array.from({ length: 10 }, (_, i) => [i, (i + 1) % 10] as [number, number]),
+    links: [[10, 0], [11, 3], [12, 5], [13, 7]],
+  };
+  const RING = 60, CUT_TO = 40;
+  /** `n` entities in a chain, closed into a ring when `n` is the whole space's {@link RING}. */
+  const ring = (n: number, cut?: KindsGraph['cut']): KindsGraph => {
+    const edges = Array.from({ length: n - 1 }, (_, i): [number, number] => [i, i + 1]);
+    if (n === RING) edges.push([n - 1, 0]);
+    return { records: Array.from({ length: n }, (_, i) => ({ id: `r${i}`, kind: 'entity' as const })), edges, cut, revision: 'rev-1' };
+  };
+
+  it('keys a fact, a chrono entry and a file of the id of an entity apart from it: four digests, four positions', async () => {
+    const cloud = kindsCloudOf(CLASH);
+    const n = cloud.ids.length;
+    const store = new MemoryStore();
+    const laid = await layoutKept(cloud, { store, run: counted().run });
+    const stored = [...store.entries.values()];
+    expect(stored, 'one layout stored').toHaveLength(1);
+    expect(stored[0].digests).toHaveLength(n);
+    expect(new Set(stored[0].digests).size, 'one digest per record, the four of `x` among them').toBe(n);
+    const again = counted();
+    const cached = await layoutCloud(kindsCloudOf(CLASH), { store, run: again.run });
+    expect(cached.path).toBe('cached');
+    expect(again.requests).toHaveLength(0);
+    const xs = cloud.ids.map((id, i) => (id === 'x' ? i : -1)).filter((i) => i >= 0);
+    expect(xs, 'the id clash is there').toHaveLength(4);
+    for (const i of xs) {
+      expect(Array.from(cached.positions.subarray(i * DIM, i * DIM + DIM)), `${cloud.kind[i]} \`x\` keeps its own position`)
+        .toEqual(Array.from(laid.positions.subarray(i * DIM, i * DIM + DIM)));
+    }
+  });
+
+  it('a cut answer lays out and answers its own records, and does not overwrite the stored layout of the same space that holds more', async () => {
+    const store = new MemoryStore();
+    const whole = kindsCloudOf(ring(RING));
+    await layoutKept(whole, { store, run: counted().run });
+    const before = new Map(store.entries);
+    expect(before.size).toBeGreaterThan(0);
+    const cutAnswer = kindsCloudOf(ring(CUT_TO, { records: { shown: CUT_TO, total: RING }, edges: { shown: CUT_TO - 1, total: RING } }));
+    expect(cutAnswer.cut, 'the cloud is a cut one').not.toBeNull();
+    const cutLaid = await layoutKept(cutAnswer, { store, run: counted().run });
+    expect(cutLaid.positions, 'its own records are laid out').toHaveLength(CUT_TO * DIM);
+    for (const [scope, entry] of before) expect(store.entries.get(scope), `the layout stored for ${scope} is as it was`).toBe(entry);
+    const next = counted();
+    const reopened = await layoutCloud(kindsCloudOf(ring(RING)), { store, run: next.run });
+    expect(reopened.path, 'the whole space opens from the store again').toBe('cached');
+    expect(next.requests).toHaveLength(0);
+  });
+
+  it('keeps a cut answer\'s layout when the store holds none, so the same cut opens from the store', async () => {
+    const store = new MemoryStore();
+    const cutOf = (): GraphCloud => kindsCloudOf(ring(CUT_TO, { records: { shown: CUT_TO, total: RING }, edges: { shown: CUT_TO - 1, total: RING } }));
+    await layoutKept(cutOf(), { store, run: counted().run });
+    const again = counted();
+    expect((await layoutCloud(cutOf(), { store, run: again.run })).path).toBe('cached');
+    expect(again.requests).toHaveLength(0);
   });
 });

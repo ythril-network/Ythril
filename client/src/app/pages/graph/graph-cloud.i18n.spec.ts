@@ -6,7 +6,7 @@
  * key is in all three files with real text, and the de and pl texts are translations, not the English copied. All and None name their purpose
  * starting with their visible word (WCAG 2.5.3); the canvas names "/" and the orbit help names Reset view; the moved Data model keys are gone.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const LANGS = ['en', 'de', 'pl'] as const;
@@ -120,5 +120,70 @@ describe('the stage\'s keys line', () => {
       expect(line.length, lang).toBeGreaterThan(0);
       expect(line.length, `${lang}: ${line}`).toBeLessThanOrEqual(KEYS_LINE_MAX_CHARS);
     }
+  });
+});
+
+/**
+ * bundle-443 (Q-1090 to Q-1092): the words of the kind pills' neighbours, the walk pills, the cut notice, the edge panel and the help behind the
+ * Help setting, in en, de and pl. Read two ways, as above: the sources of the whole Graph folder, listed from the folder and not from a hand list
+ * (so the edge panel's file is read without being named), and the keys the contract names by hand. A sentence key's de and pl texts are
+ * translations, not the English copied; the cut notice is "Loaded N of M records" with plural forms and the two numbers as parameters.
+ */
+const GRAPH_DIR = 'src/app/pages/graph';
+const BUNDLE_443_WORDS = [
+  'graph.cloud.direction', 'graph.cloud.labelsToggle', 'graph.cloud.walk', 'graph.record.rel.openEdge',
+];
+const BUNDLE_443_SENTENCES = [
+  'graph.cloud.directionHint', 'graph.cloud.labelsToggleHint', 'graph.cloud.walkLast',
+  'graph.cloud.cut.loadAll', 'graph.cloud.cut.failed', 'graph.cloud.cut.max',
+  'graph.cloud.help.kinds', 'graph.cloud.help.walk', 'graph.cloud.help.edge', 'graph.cloud.help.cut',
+  // a link line's class, as a word: the six frozen labels (server/src/brain/link-labels.ts), `<from kind>.<legacy field of the far kind>`
+  'graph.edge.link.fact.entityIds', 'graph.edge.link.chrono.entityIds', 'graph.edge.link.chrono.memoryIds',
+  'graph.edge.link.file.entityIds', 'graph.edge.link.file.memoryIds', 'graph.edge.link.file.chronoIds',
+];
+
+/** Every `.ts` source of the Graph folder that is not a spec or a fixture, listed from the folder. */
+const graphSources = (): string[] => readdirSync(GRAPH_DIR).filter((f) => f.endsWith('.ts') && !/\.(spec|fixture)\.ts$/.test(f)).map((f) => `${GRAPH_DIR}/${f}`);
+
+describe('the words bundle-443 adds (en, de, pl)', () => {
+  it('every key the contract names, and every key the Graph folder\'s sources use, is in en, de and pl with real text', () => {
+    const used = new Set<string>();
+    for (const path of graphSources()) for (const m of code(path).matchAll(/'([a-zA-Z][\w]*(?:\.[\w]+)+)'\s*\|\s*transloco/g)) used.add(m[1]);
+    const missing: string[] = [];
+    for (const lang of LANGS) for (const k of new Set([...used, ...BUNDLE_443_WORDS, ...BUNDLE_443_SENTENCES])) {
+      if (!/\p{L}/u.test(words[lang][k] ?? '')) missing.push(`${lang}: ${k}`);
+    }
+    expect(missing).toEqual([]);
+  });
+
+  it('a sentence of the bundle is a translation in de and pl, not the English copied', () => {
+    const copied: string[] = [];
+    for (const lang of ['de', 'pl'] as const) for (const k of BUNDLE_443_SENTENCES) if (words[lang][k] !== undefined && words[lang][k] === words.en[k]) copied.push(`${lang}: ${k}`);
+    // a key that is missing is the case above; here a missing key must not pass as "different"
+    for (const k of BUNDLE_443_SENTENCES) expect(words.en[k], `en: ${k}`).toBeDefined();
+    expect(copied).toEqual([]);
+  });
+
+  it('the cut notice is "Loaded N of M records" in en, and has the plural forms each language needs', () => {
+    expect(words.en['graph.cloud.cut.notice.other'], 'en, other').toBe('Loaded {{shown}} of {{count}} records');
+    expect(words.en['graph.cloud.cut.notice.one'], 'en, one').toBe('Loaded {{shown}} of {{count}} record');
+    for (const lang of LANGS) {
+      for (const k of pluralKeys(lang, 'graph.cloud.cut.notice')) {
+        const text = words[lang][k] ?? '';
+        expect(/\p{L}/u.test(text), `${lang}: ${k}`).toBe(true);
+        expect(text, `${lang}: ${k} names both numbers`).toContain('{{shown}}');
+        expect(text, `${lang}: ${k} names the total`).toContain('{{count}}');
+      }
+    }
+    for (const lang of ['de', 'pl'] as const) expect(words[lang]['graph.cloud.cut.notice.other'], `${lang} is translated`).not.toBe(words.en['graph.cloud.cut.notice.other']);
+  });
+
+  it('the Outbound and Inbound pills use the words the recall form already has, in all three languages', () => {
+    for (const lang of LANGS) for (const k of ['brain.query.direction.outbound', 'brain.query.direction.inbound']) {
+      expect(/\p{L}/u.test(words[lang][k] ?? ''), `${lang}: ${k}`).toBe(true);
+    }
+    const sources = graphSources().map(code).join('\n');
+    expect(sources, 'the Graph tab says Outbound with the recall form\'s key').toContain('brain.query.direction.outbound');
+    expect(sources, 'and Inbound').toContain('brain.query.direction.inbound');
   });
 });

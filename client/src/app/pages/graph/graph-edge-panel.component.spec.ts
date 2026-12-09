@@ -1,0 +1,264 @@
+/**
+ * The edge panel of the Graph tab (bundle-443; Q-1091; design revision 2: D-F1, C-F5): a click on a line opens it in the record panel's slot.
+ *
+ * Mounted with the Graph specs' harness on a `kinds=all` cloud (hub, alpha, a fact and a chrono entry joined by two edges and one link line),
+ * laid out on a cross so each line has a clear midpoint to click. Each case is a clause:
+ * - a click on a line opens `app-graph-edge-panel` and no record panel; the click is the line's, since the dots sit at the cross's arms' ends;
+ * - the edge is read through its own member (the member of its start record) with the pair, the label, `fromKind`/`toKind` for an end that is
+ *   not an entity, and its ordinal among the edges of that (member, from, to, label);
+ * - the panel shows the label, both ends as buttons that pick their record, the properties and the dates, and Open in Brain opens the edge
+ *   in the record editor (`recordType="edge"`);
+ * - a link line shows its class as a translated word, not the frozen label (`chrono.entityIds`);
+ * - a relation row of the record panel's Relations tab has a button that opens that edge (WCAG 2.1.1: no pointer needed);
+ * - the panel's help sits behind the Help setting.
+ *
+ * Contract additions these cases rely on (named in the test writer's return): the component `app-graph-edge-panel`
+ * (`graph-edge-panel.component.ts`); the i18n keys `graph.record.rel.openEdge` (the open-edge button's name), `graph.edge.link.<frozen label>`
+ * (a link class's word) and `graph.cloud.help.edge`.
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import { By } from '@angular/platform-browser';
+import type { HttpRequest } from '@angular/common/http';
+import type { TestRequest } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+import { TranslocoService } from '@jsverse/transloco';
+import type { GraphCloudAnswer } from '../../core/graph-cloud/cloud';
+import { PROJECTED, projectDots } from '../../core/graph-cloud/pick';
+import { EntryPopupComponent } from '../../shared/entry-popup.component';
+import { H, W, camera, click, el, mount, openRelations, panelOf, reducedMotion, settle, urlOf, type Page, type Runner } from './graph-cloud.harness.fixture';
+
+type Kind = 'entity' | 'fact' | 'chrono' | 'file';
+type KindsAnswer = GraphCloudAnswer & { kinds?: string[]; memberKindRecords?: number[]; links?: number[]; linkLabel?: number[] };
+interface Row { member: string; id: string; name: string; kind: Kind; at: [number, number, number] }
+
+const KINDS: readonly Kind[] = ['entity', 'fact', 'chrono', 'file'];
+const HELP_PREFERENCE = 'ythril.help';
+const LINK_LABEL = 'chrono.entityIds';
+const WORDS = { [`graph.edge.link.${LINK_LABEL}`]: 'Chrono entry names an entity' };
+
+const WORK: Row[] = [
+  { member: 'work', id: 'hub', name: 'Hub', kind: 'entity', at: [0, 0, 0] },
+  { member: 'work', id: 'a', name: 'Alpha', kind: 'entity', at: [300, 0, 0] },
+  { member: 'work', id: 'f1', name: 'Fact one', kind: 'fact', at: [0, 300, 0] },
+  { member: 'work', id: 'c1', name: 'Chrono one', kind: 'chrono', at: [-300, 0, 0] },
+];
+/** hub knows alpha, hub cites the fact; the chrono entry names hub by a link. */
+const EDGES: ReadonlyArray<[string, string, string]> = [['hub', 'a', 'knows'], ['hub', 'f1', 'cites']];
+const LINKS: ReadonlyArray<[string, string, string]> = [['c1', 'hub', LINK_LABEL]];
+
+interface Built { body: KindsAnswer; runner: Runner; positions: Float32Array; ids: string[] }
+
+/** The kinds answer of `rows` (given member by member, kind by kind), its lines by id, and the layout that puts each record at its row's place. */
+function build(space: string, members: string[], rows: Row[]): Built {
+  const ids = rows.map((r) => r.id);
+  const at = (id: string, member?: string): number => rows.findIndex((r) => r.id === id && (member === undefined || r.member === member));
+  const labelNames = [...new Set([...EDGES, ...LINKS].map(([, , l]) => l))];
+  const lines = (list: ReadonlyArray<[string, string, string]>): Array<[string, string, string]> => list.filter(([f, t]) => at(f) >= 0 && at(t) >= 0);
+  const edges = lines(EDGES), links = lines(LINKS);
+  const positions = Float32Array.from(rows.flatMap((r) => r.at));
+  const body: KindsAnswer = {
+    space, revision: 'rev-e', members, memberRecords: members.map((m) => rows.filter((r) => r.member === m).length), ids, names: rows.map((r) => r.name),
+    types: ['person', ''], type: rows.map((r) => (r.kind === 'entity' ? 0 : 1)), labels: labelNames,
+    edges: edges.flatMap(([f, t]) => [at(f), at(t)]), edgeLabel: edges.map(([, , l]) => labelNames.indexOf(l)), edgesLeftOut: 0,
+    kinds: [...KINDS], memberKindRecords: members.flatMap((m) => KINDS.map((k) => rows.filter((r) => r.member === m && r.kind === k).length)),
+    links: links.flatMap(([f, t]) => [at(f), at(t)]), linkLabel: links.map(([, , l]) => labelNames.indexOf(l)),
+  };
+  return { body, runner: async () => positions.slice(), positions, ids };
+}
+
+const isRead = (space: string) => (r: HttpRequest<unknown>): boolean => r.url === urlOf(space);
+
+async function loadedEdges(space = 'work', members = ['work'], rows: Row[] = WORK): Promise<{ p: Page; built: Built }> {
+  reducedMotion();
+  const built = build(space, members, rows);
+  const p = mount(space, undefined, undefined, built.runner);
+  TestBed.inject(TranslocoService).setTranslation(WORDS, 'en');
+  p.http.expectOne(isRead(space)).flush(built.body);
+  await settle();
+  p.frames.run(0);
+  p.fixture.detectChanges();
+  return { p, built };
+}
+
+let frameAt = 1;
+const SIZES_OF = (n: number): Float32Array => new Float32Array(n).fill(2);
+/** Where the middle of the line between records `from` and `to` is on the canvas, in the camera the tab is in now. */
+function midOf(p: Page, built: Built, from: string, to: string): [number, number] {
+  const projected = projectDots(built.positions, SIZES_OF(built.ids.length), camera(p), W, H);
+  const a = built.ids.indexOf(from) * PROJECTED, b = built.ids.indexOf(to) * PROJECTED;
+  return [(projected[a] + projected[b]) / 2, (projected[a + 1] + projected[b + 1]) / 2];
+}
+/** Click the middle of a line and draw the next frame. */
+function clickLine(p: Page, built: Built, from: string, to: string): void {
+  const [x, y] = midOf(p, built, from, to);
+  click(p, x, y);
+  p.frames.run(frameAt++);
+  p.fixture.detectChanges();
+}
+
+type Body = { space: string; collection: string; filter: Record<string, unknown>; skip?: number };
+const edgeReads = (p: Page): TestRequest[] => p.http.match((r) => r.url === '/api/filter' && (r.body as Body).collection === 'edges');
+const bodyOf = (r: TestRequest): Body => r.request.body as Body;
+const EDGE_DOC = {
+  _id: 'e-1', from: 'hub', fromName: 'Hub', to: 'a', toName: 'Alpha', label: 'knows', properties: { since: '2019', strength: 3 },
+  createdAt: '2026-01-02T03:04:05.000Z', updatedAt: '2026-02-03T04:05:06.000Z',
+};
+/** The one read of the picked edge, asserted before a case answers it. */
+function theRead(p: Page): TestRequest {
+  const reads = edgeReads(p);
+  expect(reads, 'the picked edge is read').toHaveLength(1);
+  return reads[0];
+}
+const answerEdge = (r: TestRequest, doc: object = EDGE_DOC): void => r.flush({ ok: true, data: { results: [doc], total: 1, limit: 1, skip: 0, truncated: false } });
+const edgePanel = (p: Page): HTMLElement | null => el(p).querySelector('app-graph-edge-panel');
+const norm = (n: Element | null): string => n?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+const inPanel = (p: Page, text: string): HTMLButtonElement | undefined =>
+  Array.from(edgePanel(p)?.querySelectorAll<HTMLButtonElement>('button') ?? []).find((b) => (b.textContent ?? '').includes(text));
+
+afterEach(() => {
+  localStorage.removeItem(HELP_PREFERENCE);
+  frameAt = 1;
+});
+
+describe('a click on a line opens the edge panel (Q-1091)', () => {
+  it('opens the edge panel in the record panel\'s slot, and no record panel', async () => {
+    const { p, built } = await loadedEdges();
+    clickLine(p, built, 'hub', 'a');
+    expect(edgePanel(p), 'an edge panel').not.toBeNull();
+    expect(panelOf(p), 'no record panel beside it').toBeNull();
+  });
+
+  it('reads the edge by its pair and label and its ordinal, from the space that holds it', async () => {
+    const { p, built } = await loadedEdges();
+    clickLine(p, built, 'hub', 'a');
+    const reads = edgeReads(p);
+    expect(reads, 'one read of the edge').toHaveLength(1);
+    expect(bodyOf(reads[0])).toMatchObject({ space: 'work', collection: 'edges', filter: { from: 'hub', to: 'a', label: 'knows' }, skip: 0 });
+    expect(bodyOf(reads[0]).filter['fromKind'] ?? 'entity', 'an entity end names no other kind').toBe('entity');
+    expect(bodyOf(reads[0]).filter['toKind'] ?? 'entity').toBe('entity');
+  });
+
+  it('names the kind of an end that is not an entity in the read, so a fact with an entity\'s id is not that entity (D-F1)', async () => {
+    const { p, built } = await loadedEdges();
+    clickLine(p, built, 'hub', 'f1');
+    const reads = edgeReads(p);
+    expect(reads).toHaveLength(1);
+    expect(bodyOf(reads[0])).toMatchObject({ collection: 'edges', filter: { from: 'hub', to: 'f1', label: 'cites', toKind: 'fact' } });
+    expect(bodyOf(reads[0]).filter['fromKind'] ?? 'entity').toBe('entity');
+  });
+
+  it('on a personal view reads the edge from the member that holds its start record, not from the view', async () => {
+    const rows: Row[] = [{ member: 'home', id: 'x', name: 'Xavier', kind: 'entity', at: [0, -300, 0] }, ...WORK];
+    const { p, built } = await loadedEdges('view1', ['home', 'work'], rows);
+    clickLine(p, built, 'hub', 'a');
+    const reads = edgeReads(p);
+    expect(reads).toHaveLength(1);
+    expect(bodyOf(reads[0]).space, 'the member of the edge\'s start record').toBe('work');
+    expect(bodyOf(reads[0]).filter).toMatchObject({ from: 'hub', to: 'a', label: 'knows' });
+  });
+});
+
+describe('what the edge panel shows (Q-1091)', () => {
+  it('shows the label, both ends as buttons that pick their record, the properties and the dates', async () => {
+    const { p, built } = await loadedEdges();
+    clickLine(p, built, 'hub', 'a');
+    answerEdge(theRead(p));
+    p.fixture.detectChanges();
+    const text = norm(edgePanel(p));
+    expect(text, 'the label').toContain('knows');
+    expect(text, 'a property\'s name and value').toContain('since');
+    expect(text).toContain('2019');
+    expect(edgePanel(p)?.querySelectorAll('app-instant').length, 'created and updated').toBeGreaterThanOrEqual(2);
+    expect(inPanel(p, 'Hub'), 'the start end is a button').toBeDefined();
+    expect(inPanel(p, 'Alpha'), 'the far end is a button').toBeDefined();
+  });
+
+  it('a button for an end picks that record: its record panel opens and the edge panel goes', async () => {
+    const { p, built } = await loadedEdges();
+    clickLine(p, built, 'hub', 'a');
+    answerEdge(theRead(p));
+    p.fixture.detectChanges();
+    expect(inPanel(p, 'Alpha'), 'an end button').toBeDefined();
+    inPanel(p, 'Alpha')?.click();
+    p.fixture.detectChanges();
+    p.frames.run(frameAt++);
+    expect(panelOf(p)?.querySelector('.rec-name')?.textContent?.trim()).toBe('Alpha');
+    expect(edgePanel(p), 'picking a record clears the edge').toBeNull();
+  });
+
+  it('an end that is a fact picks the fact: its panel opens with the fact\'s name', async () => {
+    const { p, built } = await loadedEdges();
+    clickLine(p, built, 'hub', 'f1');
+    answerEdge(theRead(p), { ...EDGE_DOC, _id: 'e-2', to: 'f1', toName: 'Fact one', toKind: 'fact', label: 'cites' });
+    p.fixture.detectChanges();
+    expect(inPanel(p, 'Fact one'), 'the fact end is a button').toBeDefined();
+    inPanel(p, 'Fact one')?.click();
+    p.fixture.detectChanges();
+    expect(panelOf(p)?.querySelector('.rec-name')?.textContent?.trim()).toBe('Fact one');
+  });
+
+  it('Open in Brain is off until the edge is read, then opens the edge in the record editor as an edge', async () => {
+    const { p, built } = await loadedEdges();
+    clickLine(p, built, 'hub', 'a');
+    expect(edgePanel(p), 'an edge panel').not.toBeNull();
+    expect(inPanel(p, 'graph.record.openInBrain'), 'Open in Brain').toBeDefined();
+    expect(inPanel(p, 'graph.record.openInBrain')?.disabled, 'nothing to open before the read').toBe(true);
+    answerEdge(theRead(p));
+    p.fixture.detectChanges();
+    expect(inPanel(p, 'graph.record.openInBrain')?.disabled).toBe(false);
+    inPanel(p, 'graph.record.openInBrain')?.click();
+    p.fixture.detectChanges();
+    const popup = p.fixture.debugElement.query(By.directive(EntryPopupComponent));
+    expect(popup, 'the record editor').not.toBeNull();
+    expect((popup.componentInstance as EntryPopupComponent).recordType).toBe('edge');
+  });
+
+  it('a link line shows its class as a translated word and never the frozen label', async () => {
+    const { p, built } = await loadedEdges();
+    clickLine(p, built, 'c1', 'hub');
+    expect(edgePanel(p), 'a link line opens the edge panel too').not.toBeNull();
+    const text = norm(edgePanel(p));
+    expect(text).toContain('Chrono entry names an entity');
+    expect(text, 'the frozen token is an identity, not a word for the reader').not.toContain(LINK_LABEL);
+    expect(inPanel(p, 'Chrono one'), 'the link\'s start end').toBeDefined();
+    expect(inPanel(p, 'Hub'), 'the link\'s far end').toBeDefined();
+  });
+});
+
+describe('the edge panel from the Relations tab (C-F5)', () => {
+  it('every relation row of a record has a button that opens that edge, and pressing it opens the edge panel for that row', async () => {
+    const { p, built } = await loadedEdges();
+    const projected = projectDots(built.positions, SIZES_OF(built.ids.length), camera(p), W, H);
+    click(p, projected[0], projected[1]);
+    p.frames.run(frameAt++);
+    p.fixture.detectChanges();
+    expect(panelOf(p)?.querySelector('.rec-name')?.textContent?.trim(), 'hub picked by its dot').toBe('Hub');
+    const panel = openRelations(p) as HTMLElement;
+    const rows = Array.from(panel.querySelectorAll<HTMLElement>('.rel-group li'));
+    expect(rows.map((r) => norm(r.querySelector('.rel-name'))), 'hub is related to alpha and the fact by edges, to the chrono entry by a link').toEqual(expect.arrayContaining(['Alpha', 'Fact one']));
+    const open = (row: HTMLElement): HTMLButtonElement | undefined =>
+      Array.from(row.querySelectorAll<HTMLButtonElement>('button')).find((b) => (b.getAttribute('aria-label') ?? '').includes('graph.record.rel.openEdge'));
+    for (const row of rows) expect(open(row), `an open-edge button on ${norm(row.querySelector('.rel-name'))}`).toBeDefined();
+    const alpha = rows.find((r) => norm(r.querySelector('.rel-name')) === 'Alpha') as HTMLElement;
+    open(alpha)?.click();
+    p.fixture.detectChanges();
+    expect(edgePanel(p), 'the edge panel').not.toBeNull();
+    const read = edgeReads(p).find((r) => bodyOf(r).filter['label'] === 'knows');
+    expect(read, 'the edge of that row is read').toBeDefined();
+    expect(bodyOf(read as TestRequest).filter).toMatchObject({ from: 'hub', to: 'a' });
+  });
+});
+
+describe('the edge panel\'s help sits behind the Help setting', () => {
+  it('is not on the page with Help off, and is there once with Help on', async () => {
+    const off = await loadedEdges();
+    clickLine(off.p, off.built, 'hub', 'a');
+    expect(edgePanel(off.p)).not.toBeNull();
+    expect(norm(el(off.p)).match(/graph\.[\w.]*\.help\.[\w.]+/g) ?? [], 'a help line of the tab').toEqual([]);
+    localStorage.setItem(HELP_PREFERENCE, 'shown');
+    const on = await loadedEdges();
+    clickLine(on.p, on.built, 'hub', 'a');
+    const found = Array.from(edgePanel(on.p)?.querySelectorAll<HTMLElement>('*') ?? []).filter((n) => Array.from(n.childNodes).some((c) => c.nodeType === Node.TEXT_NODE && c.textContent?.includes('graph.cloud.help.edge')));
+    expect(found, 'the edge help').toHaveLength(1);
+  });
+});

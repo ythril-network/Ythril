@@ -51,3 +51,27 @@ describe('the shared pill', () => {
     expect(bare.button.hasAttribute('title')).toBe(false);
   });
 });
+
+/**
+ * bundle-443 (C-F8): the kind filters are this pill with a colour swatch, the bar's one on/off control, so a kind is told by its colour and its
+ * word. Contract addition: the input `swatch` (a CSS colour; '' for none) draws a `.vb-swatch` mark inside the button, hidden from a screen reader
+ * (the word is the name), and leaves the button's name, its `aria-pressed` and its click as they are.
+ */
+describe('the pill with a colour swatch (C-F8)', () => {
+  it('draws the swatch in the colour given, hidden from assistive technology, and the name stays the label alone', () => {
+    const m = mount({ label: 'Facts', pressed: true, swatch: '#12ab34' });
+    const mark = m.button.querySelector<HTMLElement>('.vb-swatch');
+    expect(mark, 'a swatch inside the button').not.toBeNull();
+    expect(mark?.getAttribute('aria-hidden'), 'the colour is not read out').toBe('true');
+    const probe = document.createElement('span');
+    probe.style.backgroundColor = '#12ab34';
+    expect(mark?.style.backgroundColor, 'in the colour it was given').toBe(probe.style.backgroundColor);
+    expect(m.button.textContent?.trim(), 'the button\'s text is the label').toBe('Facts');
+    expect(m.button.getAttribute('aria-pressed')).toBe('true');
+    m.button.click();
+    expect(m.presses, 'a click on the swatch pill presses it').toHaveLength(1);
+    TestBed.resetTestingModule();
+    const plain = mount({ label: 'Pull forward', pressed: false });
+    expect(plain.button.querySelector('.vb-swatch'), 'no swatch when none is given').toBeNull();
+  });
+});

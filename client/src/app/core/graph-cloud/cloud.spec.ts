@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { parseGraphCloud, GraphCloudShapeError, type GraphCloudAnswer } from './cloud';
+import { kindsAnswerOf, syntheticAnswer100k, type KindsAnswer, type KindsGraph } from './synthetic-cloud.fixture';
 import yflows from './yflows-cloud.fixture.json';
 import { threadCpuMs } from '../../testing/thread-cpu-time';
 
@@ -162,6 +163,107 @@ describe('parseGraphCloud refuses an answer of the wrong shape, by name', () => 
   it('an empty or absent answer, which is never read as an empty cloud', () => {
     expect(refusal({}).field).toBe('ids');
     expect(refusal(null).field).toBe('answer');
+  });
+});
+
+/**
+ * bundle-443, the kinds answer (`kinds=all`): each record's kind from `memberKindRecords`, links as lines after the edges, the cut carried, and an
+ * answer of the old shape read as entities only. The kinds list is the wire's own: `kinds[k]` names the kind of index k.
+ */
+describe('parseGraphCloud on a kinds answer (bundle-443)', () => {
+  /** Member `a`: two entities, a fact, a file. Member `b`: an entity, two chrono entries. Edges join entities; links join a non-entity to an entity. */
+  const TWO_MEMBERS: KindsGraph = {
+    records: [
+      { id: 'e0', kind: 'entity', member: 'a' }, { id: 'e1', kind: 'entity', member: 'a' }, { id: 'f0', kind: 'fact', member: 'a' }, { id: 'x0', kind: 'file', member: 'a' },
+      { id: 'e2', kind: 'entity', member: 'b' }, { id: 'c0', kind: 'chrono', member: 'b' }, { id: 'c1', kind: 'chrono', member: 'b' },
+    ],
+    edges: [[0, 1], [1, 4]],
+    links: [[2, 0], [3, 1], [5, 4], [6, 2]],
+  };
+  it('gives every record the kind its member\'s counts put it in, member by member, kind by kind', () => {
+    const cloud = parseGraphCloud(kindsAnswerOf(TWO_MEMBERS));
+    expect(cloud.kind, 'a kind per record').toBeInstanceOf(Uint8Array);
+    expect(Array.from(cloud.kind)).toEqual([0, 0, 1, 3, 0, 2, 2]);
+    expect(Array.from(cloud.member), 'the member ranges stay as the member counts give them').toEqual([0, 0, 0, 0, 1, 1, 1]);
+  });
+
+  it('appends the links after the edges, each with edgeKind 1, its two ends in the order sent and its class label', () => {
+    const answer = kindsAnswerOf(TWO_MEMBERS);
+    const cloud = parseGraphCloud(answer);
+    expect(cloud.edgeKind, 'a kind per line').toBeInstanceOf(Uint8Array);
+    expect(Array.from(cloud.edgeKind)).toEqual([0, 0, 1, 1, 1, 1]);
+    const ends = Array.from(cloud.src, (s, e) => `${cloud.ids[s]}>${cloud.ids[cloud.dst[e]]}`);
+    expect(ends).toEqual(['e0>e1', 'e1>e2', 'f0>e0', 'x0>e1', 'c0>e2', 'c1>f0']);
+    expect(Array.from(cloud.label.subarray(2)).map((l) => cloud.labels[l]), 'a link carries its class label').toEqual(['about', 'about', 'about', 'about']);
+    expect(Array.from(cloud.label.subarray(0, 2)).map((l) => cloud.labels[l])).toEqual(['joins', 'joins']);
+  });
+
+  it('counts a link in the degrees and the neighbours of both its ends', () => {
+    const cloud = parseGraphCloud(kindsAnswerOf(TWO_MEMBERS));
+    const at = (id: string): number => cloud.ids.indexOf(id);
+    // e0: the edge e0>e1 and the link f0>e0; f0: the links f0>e0 and c1>f0
+    expect(cloud.degree[at('e0')]).toBe(2);
+    expect(cloud.degree[at('f0')]).toBe(2);
+    const near = (id: string): string[] => Array.from(cloud.neighbours.subarray(cloud.neighbourStart[at(id)], cloud.neighbourStart[at(id) + 1]), (j) => cloud.ids[j]).sort();
+    expect(near('e2')).toEqual(['c0', 'e1']);
+    expect(near('f0')).toEqual(['c1', 'e0']);
+  });
+
+  it('carries the cut, and answers null for an answer that was not cut', () => {
+    const cut = { records: { shown: 7, total: 40 }, edges: { shown: 6, total: 9 } };
+    expect(parseGraphCloud(kindsAnswerOf({ ...TWO_MEMBERS, cut })).cut).toEqual(cut);
+    const whole = parseGraphCloud(kindsAnswerOf(TWO_MEMBERS));
+    expect(whole.cut).toBeNull();
+  });
+
+  it('reads an answer of the old shape, with no kinds, as entities only: kind 0 for every record, edgeKind 0 for every line, no cut', () => {
+    const cloud = parseGraphCloud(YFLOWS);
+    expect(cloud.kind, 'a kind per record even where the answer names none').toBeInstanceOf(Uint8Array);
+    expect(cloud.kind).toHaveLength(YFLOWS_RECORDS);
+    expect(cloud.kind.every((k) => k === 0)).toBe(true);
+    expect(cloud.edgeKind).toHaveLength(YFLOWS_EDGES);
+    expect(cloud.edgeKind.every((k) => k === 0)).toBe(true);
+    expect(cloud.cut).toBeNull();
+  });
+
+  it('refuses member kind counts that do not add up to the member\'s records, by name', () => {
+    const bad = copy(kindsAnswerOf(TWO_MEMBERS)) as KindsAnswer;
+    bad.memberKindRecords = [2, 1, 0, 0, 1, 0, 2, 0];
+    expect(refusal(bad).field).toBe('memberKindRecords');
+  });
+
+  it('refuses counts that add up over all members but not member by member', () => {
+    const bad = copy(kindsAnswerOf(TWO_MEMBERS)) as KindsAnswer;
+    // member a holds 4 records and b 3, the counts below hold 3 and 4: 7 in all
+    bad.memberKindRecords = [2, 1, 0, 0, 1, 0, 2, 1];
+    expect(refusal(bad).field).toBe('memberKindRecords');
+  });
+
+  it('refuses counts that are not four per member', () => {
+    const bad = copy(kindsAnswerOf(TWO_MEMBERS)) as KindsAnswer;
+    bad.memberKindRecords = [2, 1, 1, 3];
+    expect(refusal(bad).field).toBe('memberKindRecords');
+  });
+
+  it('refuses a link end that is not a record, and link labels that are not one per link, by name', () => {
+    const outOfRange = copy(kindsAnswerOf(TWO_MEMBERS)) as KindsAnswer;
+    (outOfRange.links as number[])[1] = outOfRange.ids.length;
+    expect(refusal(outOfRange).field).toBe('links');
+    const short = copy(kindsAnswerOf(TWO_MEMBERS)) as KindsAnswer;
+    (short.linkLabel as number[]).pop();
+    expect(refusal(short).field).toBe('linkLabel');
+  });
+
+  it('parses a kinds answer of 100k records and its links within the parse budget, every record with its kind', () => {
+    const answer = syntheticAnswer100k({ kinds: true });
+    const started = threadCpuMs();
+    const cloud = parseGraphCloud(answer);
+    const took = threadCpuMs() - started;
+    const counts = [0, 0, 0, 0];
+    for (const k of cloud.kind) counts[k]++;
+    expect(counts, 'the kinds the answer\'s counts name').toEqual(answer.memberKindRecords);
+    expect(cloud.edgeKind.reduce((n, k) => n + k, 0), 'every link is a line').toBe((answer.links ?? []).length / 2);
+    expect(took).toBeLessThanOrEqual(PARSE_BUDGET_MS);
   });
 });
 

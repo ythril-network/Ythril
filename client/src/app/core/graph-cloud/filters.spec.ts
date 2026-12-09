@@ -11,7 +11,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import { editRecord, parseGraphCloud, type GraphCloud } from './cloud';
-import { NO_FILTER, cloudVisibility, labelEntries, onlyType, typeEntries, type CloudFilter } from './filters';
+import { NO_FILTER, cloudVisibility, kindEntries, labelEntries, onlyType, typeEntries, type CloudFilter, type MenuEntry } from './filters';
+import type { RecordKind } from '../record-kinds';
+import { kindsCloudOf, type KindsGraph } from './synthetic-cloud.fixture';
 
 /**
  * Six records: p0 and p1 are people, t2, t3 and t4 things, o5 an org. Edges: p0-t2 knows, p0-p1 knows, t2-t3 cites, t3-t4 cites, p1-o5 works.
@@ -28,7 +30,7 @@ function sample(): GraphCloud {
     labels: LABELS, edges: PAIRS.flatMap(([a, b]) => [a, b]), edgeLabel: PAIRS.map(([, , l]) => l), edgesLeftOut: 0,
   });
 }
-const filter = (hiddenTypes: string[] = [], hiddenLabels: string[] = []): CloudFilter => ({ hiddenTypes: new Set(hiddenTypes), hiddenLabels: new Set(hiddenLabels) });
+const filter = (hiddenTypes: string[] = [], hiddenLabels: string[] = []): CloudFilter => ({ hiddenTypes: new Set(hiddenTypes), hiddenLabels: new Set(hiddenLabels), hiddenKinds: new Set() });
 const shownIds = (c: GraphCloud, dot: Uint8Array): string[] => c.ids.filter((_, i) => dot[i] === 1);
 const shownEdges = (c: GraphCloud, edge: Uint8Array): string[] =>
   Array.from(c.src, (s, e) => `${c.ids[s]}-${c.ids[c.dst[e]]}`).filter((_, e) => edge[e] === 1);
@@ -110,6 +112,98 @@ describe('only this type (R14)', () => {
     expect([...after.hiddenLabels]).toEqual(['cites']);
     expect([...before.hiddenTypes], 'the filter it was given is not changed').toEqual(['person']);
     expect(shownIds(c, cloudVisibility(c, after).dot)).toEqual(['p0', 'p1']);
+  });
+});
+
+/**
+ * bundle-443: kinds. A dot is shown when its kind is not hidden and, for an entity only, its type is not hidden; a fact, a chrono entry or a file
+ * carries the empty type and is never hidden or counted by an entity type. Lines to a hidden kind go with it, links included.
+ */
+describe('the kinds in a filter (bundle-443)', () => {
+  /** Entities p0 and p1 (person), t2 (thing); a fact f3 and a file x4 (type ''); a fact f5 that carries the entity type `person` by mistake of its answer. */
+  const GRAPH: KindsGraph = {
+    records: [
+      { id: 'p0', kind: 'entity', type: 'person' }, { id: 'p1', kind: 'entity', type: 'person' }, { id: 't2', kind: 'entity', type: 'thing' },
+      { id: 'f3', kind: 'fact' }, { id: 'f5', kind: 'fact', type: 'person' }, { id: 'x4', kind: 'file' },
+    ],
+    edges: [[0, 1], [1, 2]],
+    links: [[3, 0], [4, 2], [5, 1]],
+  };
+  const kindsFilter = (hiddenKinds: RecordKind[], hiddenTypes: string[] = [], hiddenLabels: string[] = []): CloudFilter =>
+    ({ hiddenTypes: new Set(hiddenTypes), hiddenLabels: new Set(hiddenLabels), hiddenKinds: new Set(hiddenKinds) });
+
+  it('NO_FILTER hides no kind', () => {
+    expect(NO_FILTER.hiddenKinds).toBeInstanceOf(Set);
+    expect(NO_FILTER.hiddenKinds.size).toBe(0);
+  });
+
+  it('a hidden kind hides its records while their empty type is not hidden, and leaves the entities', () => {
+    const c = kindsCloudOf(GRAPH);
+    const v = cloudVisibility(c, kindsFilter(['fact']));
+    expect(shownIds(c, v.dot)).toEqual(['p0', 'p1', 't2', 'x4']);
+    expect(c.types, 'the empty type is a type of the cloud, and not a hidden one').toContain('');
+  });
+
+  it('a hidden entity type does not hide a fact, a chrono entry or a file, not even one that carries that type name', () => {
+    const c = kindsCloudOf(GRAPH);
+    const v = cloudVisibility(c, kindsFilter([], ['person']));
+    expect(shownIds(c, v.dot)).toEqual(['t2', 'f3', 'f5', 'x4']);
+  });
+
+  it('hiding the empty type hides no record of any kind: it is no entity type', () => {
+    const c = kindsCloudOf(GRAPH);
+    expect(shownIds(c, cloudVisibility(c, kindsFilter([], [''])).dot)).toEqual(c.ids);
+  });
+
+  it('a line to a hidden kind is hidden with it, a link as an edge; the lines between shown records stay', () => {
+    const c = kindsCloudOf(GRAPH);
+    const lines = (v: Uint8Array): string[] => Array.from(c.src, (s, e) => `${c.ids[s]}>${c.ids[c.dst[e]]}`).filter((_, e) => v[e] === 1);
+    expect(lines(cloudVisibility(c, kindsFilter([])).edge)).toEqual(['p0>p1', 'p1>t2', 'f3>p0', 'f5>t2', 'x4>p1']);
+    expect(lines(cloudVisibility(c, kindsFilter(['fact'])).edge)).toEqual(['p0>p1', 'p1>t2', 'x4>p1']);
+    expect(lines(cloudVisibility(c, kindsFilter(['file', 'fact'])).edge)).toEqual(['p0>p1', 'p1>t2']);
+  });
+
+  it('a hidden label hides the links that carry it, as it hides edges', () => {
+    const c = kindsCloudOf(GRAPH);
+    const v = cloudVisibility(c, kindsFilter([], [], ['about']));
+    expect(Array.from(v.edge)).toEqual([1, 1, 0, 0, 0]);
+  });
+
+  it('counts the records and lines shown with a kind hidden', () => {
+    const c = kindsCloudOf(GRAPH);
+    const v = cloudVisibility(c, kindsFilter(['file']));
+    expect({ shownRecords: v.shownRecords, totalRecords: v.totalRecords, shownEdges: v.shownEdges, totalEdges: v.totalEdges })
+      .toEqual({ shownRecords: 5, totalRecords: 6, shownEdges: 4, totalEdges: 5 });
+  });
+
+  it('the type menu counts entities only: the empty type of the other kinds, and an entity type a fact carries, are not counted', () => {
+    const c = kindsCloudOf(GRAPH);
+    expect(typeEntries(c).map((e) => [e.key, e.count])).toEqual([['person', 2], ['thing', 1]]);
+  });
+
+  it('the kind menu lists each kind present with its count, and none that is absent', () => {
+    const c = kindsCloudOf(GRAPH);
+    const asCounts = (entries: MenuEntry[]): Record<string, number> => Object.fromEntries(entries.map((e) => [e.key, e.count]));
+    expect(asCounts(kindEntries(c))).toEqual({ entity: 3, fact: 2, file: 1 });
+    const none = kindsCloudOf({ records: [{ id: 'a', kind: 'entity' }, { id: 'c', kind: 'chrono' }] });
+    expect(asCounts(kindEntries(none))).toEqual({ entity: 1, chrono: 1 });
+    expect(kindEntries(none).every((e) => e.count > 0)).toBe(true);
+  });
+
+  it('a cloud of the old shape is all entities: one kind entry, every type counted', () => {
+    const c = sample();
+    expect(kindEntries(c).map((e) => [e.key, e.count])).toEqual([['entity', IDS.length]]);
+    expect(typeEntries(c).map((e) => e.count).reduce((a, b) => a + b, 0)).toBe(IDS.length);
+  });
+
+  it('only this type keeps the kinds and labels as they were', () => {
+    const c = kindsCloudOf(GRAPH);
+    const after = onlyType(c, 'person', kindsFilter(['file'], [], ['about']));
+    expect([...after.hiddenKinds]).toEqual(['file']);
+    expect([...after.hiddenLabels]).toEqual(['about']);
+    expect([...after.hiddenTypes]).toContain('thing');
+    expect([...after.hiddenTypes]).not.toContain('person');
+    expect(shownIds(c, cloudVisibility(c, after).dot), 'the entities of the other type go, the facts stay').toEqual(['p0', 'p1', 'f3', 'f5']);
   });
 });
 

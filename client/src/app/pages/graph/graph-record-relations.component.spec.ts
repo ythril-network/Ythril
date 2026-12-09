@@ -15,7 +15,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, type TestRequest } from '@angular/common/http/testing';
 import { readFileSync } from 'node:fs';
 import { getTranslocoModule } from '../../testing/transloco-testing';
-import type { GraphCloud } from '../../core/graph-cloud/cloud';
+import { parseGraphCloud, type GraphCloud, type GraphCloudAnswer } from '../../core/graph-cloud/cloud';
 import { WAIT_GIVE_UP_MS } from '../../core/wait-give-up';
 import { GraphRecordRelationsComponent } from './graph-record-relations.component';
 import { PHASE, cloudOf, yFlowsCloud } from './graph-record-panel.fixture';
@@ -614,5 +614,67 @@ describe('the focus of a paged group when its Show more goes or fails, and when 
     serve(p, held);
     expect(paged(p, 'out'), 'a group of none is not drawn').toBeNull();
     expect(document.activeElement).toBe(heading(p, 'in'));
+  });
+});
+
+/**
+ * bundle-443 (Q-1090, Q-1091; design revision 2: D-F2, C-F5). The cloud now holds facts, chrono entries and files as records, so a relation to one
+ * the cloud draws is listed once, among the cloud's relations, and never again among the edges outside it; every cloud-membership test keys by
+ * kind and id, so a fact with an entity's id is not that entity. Each relation row of an edge has a button that opens that edge.
+ *
+ * Contract addition these cases rely on: the output `pickEdge` of the Relations component, the cloud's line index of the row's edge; the button's
+ * accessible name holds the key `graph.record.rel.openEdge`.
+ */
+describe('relations to records of other kinds the cloud holds (bundle-443)', () => {
+  /** A single member's kinds answer: `rows` as [id, name, kind] in kind order, `edges` as [from, label, to] by id. */
+  function kindsCloud(rows: ReadonlyArray<readonly [string, string, 'entity' | 'fact' | 'chrono' | 'file']>, edges: ReadonlyArray<readonly [string, string, string]>): GraphCloud {
+    const kinds = ['entity', 'fact', 'chrono', 'file'];
+    const ids = rows.map(([id]) => id), labels = [...new Set(edges.map(([, l]) => l))];
+    const body: GraphCloudAnswer & { kinds: string[]; memberKindRecords: number[] } = {
+      space: 'work', revision: 'r1', members: ['work'], memberRecords: [rows.length], ids, names: rows.map(([, n]) => n), types: ['thing', ''],
+      type: rows.map(([, , k]) => (k === 'entity' ? 0 : 1)), labels, edges: edges.flatMap(([f, , t]) => [ids.indexOf(f), ids.indexOf(t)]),
+      edgeLabel: edges.map(([, l]) => labels.indexOf(l)), edgesLeftOut: 0, kinds, memberKindRecords: kinds.map((k) => rows.filter(([, , rk]) => rk === k).length),
+    };
+    return parseGraphCloud(body);
+  }
+  const outsideNames = (p: Page): string[] => Array.from(paged(p, 'out')?.querySelectorAll<HTMLElement>('.rel-name') ?? []).map((n) => n.textContent?.trim() ?? '');
+  const cloudNames = (p: Page): string[] => groups(p).flatMap((g) => g.names);
+
+  it('an entity-to-fact edge the cloud draws is listed once, among the cloud\'s relations, and not again outside them', () => {
+    const cloud = kindsCloud([['x', 'Xavier', 'entity'], ['f-1', 'Tests come first', 'fact']], [['x', 'cites', 'f-1']]);
+    const p = mount(cloud, 'x');
+    serve(p, { out: [{ _id: 'e1', from: 'x', fromName: 'Xavier', to: 'f-1', toKind: 'fact', toName: 'Tests come first', label: 'cites' }] });
+    expect(cloudNames(p), 'the cloud lists the fact it draws').toEqual(['Tests come first']);
+    expect(outsideNames(p), 'and the edges outside the cloud do not list it a second time').toEqual([]);
+    expect(paged(p, 'out'), 'a group of none is not drawn').toBeNull();
+  });
+
+  it('a fact with an entity\'s id is not that entity: an edge to the entity the cloud does not draw is still listed outside', () => {
+    // the cloud draws x -> fact "same"; the server also holds x -> the ENTITY "same", which the cloud's ceiling cut away
+    const cloud = kindsCloud([['x', 'Xavier', 'entity'], ['same', 'A fact with the id same', 'fact']], [['x', 'cites', 'same']]);
+    const p = mount(cloud, 'x');
+    serve(p, {
+      out: [
+        { _id: 'e1', from: 'x', fromName: 'Xavier', to: 'same', toKind: 'fact', toName: 'A fact with the id same', label: 'cites' },
+        { _id: 'e2', from: 'x', fromName: 'Xavier', to: 'same', toName: 'The entity same', label: 'knows' },
+      ],
+    });
+    expect(cloudNames(p)).toEqual(['A fact with the id same']);
+    expect(outsideNames(p), 'only the entity edge is outside the cloud').toEqual(['The entity same']);
+  });
+
+  it('every relation row of an edge has a button that opens that edge, and it hands the cloud\'s line index of that row', () => {
+    const cloud = kindsCloud([['x', 'Xavier', 'entity'], ['y', 'Yara', 'entity'], ['f-1', 'Tests come first', 'fact']], [['x', 'knows', 'y'], ['x', 'cites', 'f-1']]);
+    const p = mount(cloud, 'x');
+    const opened: number[] = [];
+    (p.c as unknown as { pickEdge: { subscribe: (f: (e: number) => void) => void } }).pickEdge?.subscribe((e) => opened.push(e));
+    const open = (row: HTMLElement): HTMLButtonElement | undefined =>
+      Array.from(row.querySelectorAll<HTMLButtonElement>('button')).find((b) => (b.getAttribute('aria-label') ?? '').includes('graph.record.rel.openEdge'));
+    const rowsOf = Array.from(el(p).querySelectorAll<HTMLElement>('.rel-group li'));
+    expect(rowsOf.map((r) => r.querySelector('.rel-name')?.textContent?.trim()).sort(), 'two relations of the cloud').toEqual(['Tests come first', 'Yara']);
+    for (const row of rowsOf) expect(open(row), `an open-edge button on ${row.querySelector('.rel-name')?.textContent?.trim()}`).toBeDefined();
+    open(rowsOf.find((r) => r.textContent?.includes('Tests come first')) as HTMLElement)?.click();
+    open(rowsOf.find((r) => r.textContent?.includes('Yara')) as HTMLElement)?.click();
+    expect(opened, 'the fact\'s edge is line 1, Yara\'s line 0').toEqual([1, 0]);
   });
 });

@@ -14,6 +14,13 @@
  * 3. **A refusal carries no revision.** A read over a ceiling is a 400; its answer does not carry the `ETag` of the cloud it did not send.
  * 4. **An edge is between entities of its own member.** An edge whose end is of another kind (`fromKind`/`toKind`) is left out and counted,
  *    though a fact of that id is also an entity id; an edge of one member whose end is an entity of another member only is left out too.
+ * 5. **The revision moves on a write to any record collection** of a member: facts, chrono, files and links as well as entities and edges, a
+ *    delete included (bundle-443). A client holding a cloud that draws those records is never answered 304 over a change to one.
+ * 6. **`kinds=all` holds the rows that are records, and only those**: a file chunk row and a deleted file are not files, a live row under a
+ *    legacy key is, a fact with an entity's id is a record of its own and an edge ends at the kind it names, a link is a line.
+ * 7. **Over a ceiling `kinds=all` cuts, and says what it cut**; without it the read is refused as it was. `all=1` raises the ceilings to
+ *    `allRecords` and `allEdges`, one such read runs at a time (a second is 503 with `Retry-After`), and a read whose client left stops.
+ *    These need the ceilings lowered, which only a server in this process allows: the stack's server (`graph-cloud-kinds.test.js`) cannot.
  *
  * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), npm run build:server, then
  *      node --test testing/standalone/the-graph-cloud-revision-is-exact-db.test.js
@@ -23,10 +30,16 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openViewDoors } from './_view-doors.mjs';
 import { waitFor } from '../_shared/wait-for.mjs';
+import { elapse } from '../_shared/sleep.mjs';
 
 const skip = await mongoSkipReason();
 const A = 'gcrev-a';
 const B = 'gcrev-b';
+/** Bundle-443: the space whose collections are written one by one, the one rows are written into by hand, and the two members of the cut. */
+const REV = 'gcrev-rev';
+const KINDS = 'gcrev-kinds';
+const CUT_C = 'gcrev-cut-c';
+const CUT_D = 'gcrev-cut-d';
 const HOLDER = 'graphcloudtest';
 /** How much of the read deadline the deadline case says is already spent, and so the most any read may then be given. */
 const SPENT_MS = 6000;
@@ -36,18 +49,20 @@ const DEADLINED_READS = 8;
 /** How long a stamp may take to be held, and how often that is looked at. */
 const HOLD_OPENS_MS = 10_000;
 const HOLD_POLL_MS = 5;
+/** How long a read whose client left is given to show it goes on (bundle-443): its next reads follow its first page within milliseconds. */
+const GONE_WINDOW_MS = 1500;
 /** More rows of one member than one page of the read holds (`PAGE_ROWS`), so the read must take a second and a third page. */
 const PAST_TWO_PAGES = 10_003;
 
 let d, admin, mods;
 
-const cloudUrl = (space) => `${d.server.url}/api/brain/spaces/${encodeURIComponent(space)}/graph-cloud`;
-/** The cloud as the route answers it, with the headers `d.rest` does not return. */
-async function cloud(space, headers = {}) {
-  const r = await fetch(cloudUrl(space), { headers: { Authorization: `Bearer ${admin.key}`, ...headers }, signal: AbortSignal.timeout(60_000) });
+const cloudUrl = (space, query = '') => `${d.server.url}/api/brain/spaces/${encodeURIComponent(space)}/graph-cloud${query ? `?${query}` : ''}`;
+/** The cloud as the route answers it, with the headers `d.rest` does not return. `query` is the query string after the `?` (`kinds=all`, `kinds=all&all=1`); `key` another caller's token. */
+async function cloud(space, headers = {}, query = '', key = admin.key) {
+  const r = await fetch(cloudUrl(space, query), { headers: { Authorization: `Bearer ${key}`, ...headers }, signal: AbortSignal.timeout(60_000) });
   const text = await r.text();
   let body = null; try { body = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
-  return { status: r.status, body, text, etag: r.headers.get('etag'), cacheControl: r.headers.get('cache-control') };
+  return { status: r.status, body, text, etag: r.headers.get('etag'), cacheControl: r.headers.get('cache-control'), retryAfter: r.headers.get('retry-after') };
 }
 async function createEntity(space, name) {
   const a = await d.rest(admin.key, 'POST', `/api/brain/spaces/${space}/entities`, { name, type: 'Thing' });
@@ -76,7 +91,7 @@ async function holdThenRename(space, id, name) {
 
 describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
   before(async () => {
-    d = await openViewDoors({ suite: 'q1070-graph-cloud-revision', spaces: [A, B] });
+    d = await openViewDoors({ suite: 'q1070-graph-cloud-revision', spaces: [A, B, REV, KINDS, CUT_C, CUT_D] });
     admin = await d.mint('gcrev-admin', {}, { admin: true });
     mods = {
       col: d.col,
@@ -198,5 +213,369 @@ describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
     assert.equal(new Set(read.ids).size, held, 'no record is read twice');
     assert.deepEqual(read.ids, [...read.ids].sort(), 'the records are in id order');
     assert.equal(read.ids.filter((id) => id.startsWith('gcrev-page-')).length, PAST_TWO_PAGES);
+  });
+
+  describe('the revision moves on a write to any record collection (bundle-443)', () => {
+    /** One row landing the way a write lands: it takes a position of the space under the hold, and carries it. */
+    const land = (space, part, doc) => mods.stream.withLandingStamp(space, [mods.stream.localRow(1)], async ([patch]) => {
+      await d.col(d.spaceCollection(space, part)).insertOne({ ...doc, seq: patch.seq, pos: patch.pos });
+    }, HOLDER);
+    const settledTag = async (query) => {
+      const r = await cloud(REV, {}, query);
+      assert.equal(r.status, 200, r.text.slice(0, 300));
+      assert.ok(r.etag?.startsWith(`"${REV}:`), `no hold is open: the answer has its revision as its ETag (${r.etag})`);
+      return r.etag;
+    };
+
+    for (const [part, doc] of [
+      ['facts', { _id: 'rev-fact', fact: 'a fact of the revision case' }],
+      ['chrono', { _id: 'rev-chrono', title: 'a chrono entry of the revision case', type: 'event', startsAt: new Date().toISOString() }],
+      ['files', { _id: 'rev/file.md', path: 'rev/file.md' }],
+      ['links', { _id: 'rev-link', spaceId: REV, from: 'rev-fact', fromKind: 'fact', to: 'rev-entity', toKind: 'entity', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }],
+    ]) {
+      it(`a row landing in ${part} changes the revision, so a client holding the cloud is not answered 304 over it`, async () => {
+        const before = await settledTag('kinds=all');
+        await land(REV, part, doc);
+        const after = await cloud(REV, { 'If-None-Match': before }, 'kinds=all');
+        assert.notEqual(after.status, 304, `a write to ${part} left the revision where it was: the client keeps a cloud that lacks it`);
+        assert.equal(after.status, 200, after.text.slice(0, 300));
+        assert.notEqual(after.etag, before, `the revision after a write to ${part}`);
+      });
+    }
+
+    it('a delete in facts, which raises no position, changes the revision through the count', async () => {
+      await land(REV, 'facts', { _id: 'rev-fact-gone', fact: 'a fact that goes' });
+      const before = await settledTag('kinds=all');
+      await d.col(d.spaceCollection(REV, 'facts')).deleteOne({ _id: 'rev-fact-gone' });
+      const after = await cloud(REV, { 'If-None-Match': before }, 'kinds=all');
+      assert.equal(after.status, 200, `a delete from facts left the revision where it was (${after.status})`);
+      assert.notEqual(after.etag, before);
+    });
+  });
+
+  describe('the rows that are records, and the ones that are not (bundle-443)', () => {
+    const NOW = new Date().toISOString();
+    const link = (_id, from, fromKind, to, toKind) => ({ _id, spaceId: KINDS, from, fromKind, to, toKind, createdAt: NOW, updatedAt: NOW });
+    const kindsOf = (body) => {
+      assert.deepEqual(body.kinds, ['entity', 'fact', 'chrono', 'file'], 'the kinds table');
+      const out = [];
+      for (let m = 0; m < body.members.length; m++) for (let k = 0; k < 4; k++) for (let i = 0; i < body.memberKindRecords[m * 4 + k]; i++) out.push(body.kinds[k]);
+      return out;
+    };
+    /** The index of the record of `kind` with `id`: an id alone can name two records, one of each kind. */
+    const indexOf = (body, kind, id) => { const k = kindsOf(body); return body.ids.findIndex((x, i) => x === id && k[i] === kind); };
+    const linesOf = (body, pairs, labels) => Array.from({ length: (pairs ?? []).length / 2 }, (_, e) => `${pairs[2 * e]}>${pairs[2 * e + 1]}:${body.labels[labels[e]]}`);
+    let tokenNoFiles, tokenFiles;
+
+    before(async () => {
+      const edge = (_id, from, to, label, extra = {}) => ({ _id, from, to, label, ...extra });
+      await d.col(d.spaceCollection(KINDS, 'entities')).insertMany([
+        { _id: 'k-ent', name: 'an entity', type: 'Thing' },
+        { _id: 'k-twin', name: 'the entity of the shared id', type: 'Thing' },
+      ]);
+      await d.col(d.spaceCollection(KINDS, 'facts')).insertMany([
+        { _id: 'k-fact', fact: 'a fact' },
+        { _id: 'k-twin', fact: 'the fact of the shared id' },
+      ]);
+      await d.col(d.spaceCollection(KINDS, 'chrono')).insertOne({ _id: 'k-chrono', title: 'a chrono entry', type: 'event', startsAt: NOW });
+      await d.col(d.spaceCollection(KINDS, 'files')).insertMany([
+        { _id: 'docs/live.md', path: 'docs/live.md' },
+        { _id: 'docs/live.md#chunk-0', path: 'docs/live.md', parentFileId: 'docs/live.md' },
+        { _id: 'docs/gone.md', path: 'docs/gone.md', deletedAt: NOW },
+        // Stored under a spelling bundle-71 no longer writes: still a live row, and the listing door reads it where it is.
+        { _id: 'docs//legacy.md', path: 'docs//legacy.md' },
+      ]);
+      await d.col(d.spaceCollection(KINDS, 'edges')).insertMany([
+        edge('k-e-fact', 'k-ent', 'k-fact', 'about', { toKind: 'fact' }),
+        edge('k-e-twin-fact', 'k-twin', 'k-twin', 'twinned', { toKind: 'fact' }),
+        edge('k-e-twin-entity', 'k-ent', 'k-twin', 'to-entity'),
+        edge('k-e-nowhere', 'k-ent', 'k-nowhere', 'dangling'),
+      ]);
+      await d.col(d.spaceCollection(KINDS, 'links')).insertMany([
+        link('k-l-fact-entity', 'k-fact', 'fact', 'k-ent', 'entity'),
+        link('k-l-chrono-fact', 'k-chrono', 'chrono', 'k-fact', 'fact'),
+        link('k-l-file-chrono', 'docs/live.md', 'file', 'k-chrono', 'chrono'),
+      ]);
+      tokenNoFiles = (await d.mint('gcrev-no-files', { [KINDS]: d.row({ knowledge: 'read' }) })).key;
+      tokenFiles = (await d.mint('gcrev-files', { [KINDS]: d.row({ knowledge: 'read', files: 'read' }) })).key;
+    });
+
+    it('a file chunk row and a deleted file are not records; a live row under a legacy key is', async () => {
+      const r = await cloud(KINDS, {}, 'kinds=all');
+      assert.equal(r.status, 200, r.text.slice(0, 500));
+      const kindOf = kindsOf(r.body);
+      const files = r.body.ids.filter((_, i) => kindOf[i] === 'file').sort();
+      assert.deepEqual(files, ['docs//legacy.md', 'docs/live.md'], 'the live files, the chunk row and the flagged file left out');
+      assert.ok(!r.text.includes('docs/gone.md') && !r.text.includes('#chunk-0'), 'neither the deleted file nor the chunk reached the answer');
+      assert.deepEqual(r.body.memberKindRecords.slice(0, 4), [2, 2, 1, 2]);
+      assert.equal(r.body.names[indexOf(r.body, 'file', 'docs/live.md')], 'docs/live.md', 'a file is named by its path');
+    });
+
+    it('a token with knowledge read and no files read gets no file rows; one with files read gets them', async () => {
+      const narrow = await cloud(KINDS, {}, 'kinds=all', tokenNoFiles);
+      assert.equal(narrow.status, 200, narrow.text.slice(0, 500));
+      assert.deepEqual(narrow.body.memberKindRecords, [2, 2, 1, 0]);
+      assert.ok(!narrow.text.includes('docs/live.md'), 'a path reached a caller that may not read files');
+      const wide = await cloud(KINDS, {}, 'kinds=all', tokenFiles);
+      assert.equal(wide.status, 200, wide.text.slice(0, 500));
+      assert.deepEqual(wide.body.memberKindRecords, [2, 2, 1, 2]);
+    });
+
+    it('a fact with the id of an entity stays a record of its own, and an edge ends at the record of the kind it names', async () => {
+      const r = await cloud(KINDS, {}, 'kinds=all');
+      assert.equal(r.status, 200, r.text.slice(0, 500));
+      const entityTwin = indexOf(r.body, 'entity', 'k-twin'), factTwin = indexOf(r.body, 'fact', 'k-twin');
+      const entity = indexOf(r.body, 'entity', 'k-ent'), fact = indexOf(r.body, 'fact', 'k-fact');
+      assert.ok(entityTwin >= 0 && factTwin >= 0 && entityTwin !== factTwin, 'two records, one id');
+      assert.equal(r.body.names[entityTwin], 'the entity of the shared id');
+      assert.equal(r.body.names[factTwin], 'the fact of the shared id');
+      assert.deepEqual(linesOf(r.body, r.body.edges, r.body.edgeLabel).sort(), [
+        `${entity}>${fact}:about`, `${entity}>${entityTwin}:to-entity`, `${entityTwin}>${factTwin}:twinned`,
+      ].sort(), 'an end with no kind is the entity, and toKind fact is the fact, though one id names both');
+      assert.equal(r.body.edgesLeftOut, 1, 'only the edge to a record that is nowhere is left out: an edge to a fact is drawn now');
+    });
+
+    it('a link between a fact and an entity is a line with its class label, from the fact to the entity, for every class whose two ends are in the cloud', async () => {
+      const r = await cloud(KINDS, {}, 'kinds=all');
+      assert.equal(r.status, 200, r.text.slice(0, 500));
+      const at = (kind, id) => indexOf(r.body, kind, id);
+      assert.deepEqual(linesOf(r.body, r.body.links, r.body.linkLabel).sort(), [
+        `${at('fact', 'k-fact')}>${at('entity', 'k-ent')}:fact.entityIds`,
+        `${at('chrono', 'k-chrono')}>${at('fact', 'k-fact')}:chrono.memoryIds`,
+        `${at('file', 'docs/live.md')}>${at('chrono', 'k-chrono')}:file.chronoIds`,
+      ].sort());
+    });
+  });
+
+  describe('the cut and all=1, with the ceilings lowered (bundle-443)', () => {
+  const NOW = new Date().toISOString();
+  const VIEW_NAME = 'gcrev-cut-view';
+  const VIEW = `@${VIEW_NAME}`;
+  /**
+   * Two members, entities first in each. Entities C 3 + D 2, facts C 2 + D 3, chrono C 2 + D 1, files C 1: 14 records.
+   * The edges and links of the lines: five edges, three links, eight lines, every end a record that exists.
+   */
+  const pick = (body, kind, id) => {
+    const k = [];
+    for (let m = 0; m < body.members.length; m++) for (let kk = 0; kk < 4; kk++) for (let i = 0; i < body.memberKindRecords[m * 4 + kk]; i++) k.push(body.kinds[kk]);
+    return body.ids.findIndex((x, i) => x === id && k[i] === kind);
+  };
+  const idsOf = (body) => body.ids;
+  const readView = async (query) => {
+    const r = await fetch(cloudUrl(VIEW, query), { headers: { Authorization: `Bearer ${admin.key}` }, signal: AbortSignal.timeout(60_000) });
+    const text = await r.text();
+    let body = null; try { body = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
+    return { status: r.status, body, text, retryAfter: r.headers.get('retry-after') };
+  };
+  const lines = (body, pairs, labels) => Array.from({ length: (pairs ?? []).length / 2 }, (_, e) => `${body.ids[pairs[2 * e]]}>${body.ids[pairs[2 * e + 1]]}:${body.labels[labels[e]]}`);
+
+  before(async () => {
+    const cols = (member, part) => d.col(d.spaceCollection(member, part));
+    const link = (member, _id, from, fromKind, to, toKind) => ({ _id, spaceId: member, from, fromKind, to, toKind, createdAt: NOW, updatedAt: NOW });
+    const edge = (_id, from, to, label, extra = {}) => ({ _id, from, to, label, ...extra });
+    await cols(CUT_C, 'entities').insertMany([1, 2, 3].map((n) => ({ _id: `c-e${n}`, name: `cut c entity ${n}`, type: 'Thing' })));
+    await cols(CUT_C, 'facts').insertMany([1, 2].map((n) => ({ _id: `c-f${n}`, fact: `cut c fact ${n}` })));
+    await cols(CUT_C, 'chrono').insertMany([1, 2].map((n) => ({ _id: `c-c${n}`, title: `cut c chrono ${n}`, type: 'event', startsAt: NOW })));
+    await cols(CUT_C, 'files').insertOne({ _id: 'cut/c-file.md', path: 'cut/c-file.md' });
+    await cols(CUT_D, 'entities').insertMany([1, 2].map((n) => ({ _id: `d-e${n}`, name: `cut d entity ${n}`, type: 'Thing' })));
+    await cols(CUT_D, 'facts').insertMany([1, 2, 3].map((n) => ({ _id: `d-f${n}`, fact: `cut d fact ${n}` })));
+    await cols(CUT_D, 'chrono').insertOne({ _id: 'd-c1', title: 'cut d chrono 1', type: 'event', startsAt: NOW });
+    await cols(CUT_C, 'edges').insertMany([
+      edge('ce-1', 'c-e1', 'c-e2', 'contains'),
+      edge('ce-2', 'c-e1', 'c-f1', 'about', { toKind: 'fact' }),
+      edge('ce-3', 'c-e1', 'c-c1', 'about', { toKind: 'chrono' }),
+    ]);
+    await cols(CUT_D, 'edges').insertMany([
+      edge('de-1', 'd-e1', 'd-e2', 'contains'),
+      edge('de-2', 'd-e1', 'd-f2', 'about', { toKind: 'fact' }),
+    ]);
+    await cols(CUT_C, 'links').insertMany([
+      link(CUT_C, 'cl-1', 'c-f1', 'fact', 'c-e3', 'entity'),
+      link(CUT_C, 'cl-2', 'cut/c-file.md', 'file', 'c-e1', 'entity'),
+    ]);
+    await cols(CUT_D, 'links').insertOne(link(CUT_D, 'dl-1', 'd-f3', 'fact', 'd-e1', 'entity'));
+    const view = await d.rest(admin.key, 'POST', '/api/views', { name: VIEW_NAME, members: [CUT_C, CUT_D] });
+    assert.equal(view.status, 201, view.text.slice(0, 300));
+  });
+  after(async () => {
+    mods?.cloud.setGraphCloudCeilingsForTest?.(undefined);
+    await d?.rest(admin.key, 'DELETE', `/api/views/${encodeURIComponent(VIEW)}`).catch(() => {});
+  });
+
+  it('the view holds 14 records and 8 lines before any ceiling is lowered, and nothing is cut', async () => {
+    const r = await readView('kinds=all');
+    assert.equal(r.status, 200, r.text.slice(0, 500));
+    assert.deepEqual(r.body.memberKindRecords, [3, 2, 2, 1, 2, 3, 1, 0]);
+    assert.equal(r.body.ids.length, 14);
+    assert.equal(r.body.edgeLabel.length + r.body.linkLabel.length, 8);
+    assert.ok(!('cut' in r.body), 'nothing was cut');
+  });
+
+  it('over the record ceiling the answer is cut and not refused: entities before facts, each kind\'s quota over the members in order, cut.records exact', async () => {
+    mods.cloud.setGraphCloudCeilingsForTest({ records: 8 });
+    try {
+      const r = await readView('kinds=all');
+      assert.equal(r.status, 200, `a cut answer, not a refusal: ${r.status} ${r.text.slice(0, 300)}`);
+      // 5 entities, then 3 of the 5 facts: the quota of 3 goes to the first member for its 2 and to the second for 1. Each member keeps its block.
+      assert.deepEqual(r.body.memberKindRecords, [3, 2, 0, 0, 2, 1, 0, 0]);
+      assert.deepEqual(r.body.memberRecords, [5, 3]);
+      assert.deepEqual(idsOf(r.body), ['c-e1', 'c-e2', 'c-e3', 'c-f1', 'c-f2', 'd-e1', 'd-e2', 'd-f1']);
+      assert.equal(r.body.cut.records.shown, 8);
+      assert.equal(r.body.cut.records.total, 14, 'the total is every record of every kind and member the caller reads');
+    } finally { mods.cloud.setGraphCloudCeilingsForTest(undefined); }
+  });
+
+  it('a ceiling under the entities keeps entities alone, the first member\'s before the second\'s, and cuts the facts altogether', async () => {
+    mods.cloud.setGraphCloudCeilingsForTest({ records: 4 });
+    try {
+      const r = await readView('kinds=all');
+      assert.equal(r.status, 200, r.text.slice(0, 300));
+      assert.deepEqual(r.body.memberKindRecords, [3, 0, 0, 0, 1, 0, 0, 0]);
+      assert.deepEqual(idsOf(r.body), ['c-e1', 'c-e2', 'c-e3', 'd-e1']);
+      assert.deepEqual(r.body.cut.records, { shown: 4, total: 14 });
+    } finally { mods.cloud.setGraphCloudCeilingsForTest(undefined); }
+  });
+
+  it('a cut keeps the edges and links between shown records only and counts the rest in cut.edges', async () => {
+    mods.cloud.setGraphCloudCeilingsForTest({ records: 8 });
+    try {
+      const r = await readView('kinds=all');
+      assert.equal(r.status, 200, r.text.slice(0, 300));
+      assert.deepEqual(lines(r.body, r.body.edges, r.body.edgeLabel).sort(), ['c-e1>c-e2:contains', 'c-e1>c-f1:about', 'd-e1>d-e2:contains']);
+      assert.deepEqual(lines(r.body, r.body.links, r.body.linkLabel), ['c-f1>c-e3:fact.entityIds']);
+      assert.deepEqual(r.body.cut.edges, { shown: 4, total: 8 }, 'eight lines, four between shown records: the other four are the cut\'s, not "left out"');
+      assert.equal(r.body.edgesLeftOut, 0, 'edgesLeftOut is for an end the cloud never draws, and every end here is a record of a kind it reads');
+    } finally { mods.cloud.setGraphCloudCeilingsForTest(undefined); }
+  });
+
+  it('over the edge ceiling the lines are cut, edges before links, and the answer is not refused; a plain read still is', async () => {
+    mods.cloud.setGraphCloudCeilingsForTest({ edges: 2 });
+    try {
+      const r = await readView('kinds=all');
+      assert.equal(r.status, 200, `edges are cut under kinds=all, never refused: ${r.status} ${r.text.slice(0, 300)}`);
+      assert.deepEqual(lines(r.body, r.body.edges, r.body.edgeLabel), ['c-e1>c-e2:contains', 'c-e1>c-f1:about'], 'the first two edges of the first member, in id order');
+      assert.deepEqual(r.body.links ?? [], []);
+      assert.deepEqual(r.body.cut, { records: { shown: 14, total: 14 }, edges: { shown: 2, total: 8 } });
+    } finally { mods.cloud.setGraphCloudCeilingsForTest(undefined); }
+  });
+
+  // GUARD: passes on the base by design. A request that did not opt in is answered as it always was, so an open tab never reads a cut as whole.
+  it('GUARD: without kinds=all a read over the record or the edge ceiling is refused, as it was', async () => {
+    for (const lowered of [{ records: 4 }, { edges: 2 }]) {
+      mods.cloud.setGraphCloudCeilingsForTest(lowered);
+      try {
+        const plain = await readView('');
+        assert.equal(plain.status, 400, `${JSON.stringify(lowered)}: ${plain.text.slice(0, 200)}`);
+        assert.ok(!plain.body?.ids, 'a refusal carries no records');
+      } finally { mods.cloud.setGraphCloudCeilingsForTest(undefined); }
+    }
+  });
+
+  it('all=1 raises the record and edge ceilings to allRecords and allEdges: with room for all of it nothing is cut', async () => {
+    mods.cloud.setGraphCloudCeilingsForTest({ records: 4, edges: 2, allRecords: 20, allEdges: 20 });
+    try {
+      const cutRead = await readView('kinds=all');
+      assert.ok(cutRead.body?.cut, 'the lowered ceilings cut the read without all=1');
+      const r = await readView('kinds=all&all=1');
+      assert.equal(r.status, 200, r.text.slice(0, 300));
+      assert.equal(r.body.ids.length, 14);
+      assert.equal(r.body.edgeLabel.length + r.body.linkLabel.length, 8);
+      assert.ok(!('cut' in r.body), 'all=1 held every record and line');
+    } finally { mods.cloud.setGraphCloudCeilingsForTest(undefined); }
+  });
+
+  it('all=1 is held to allRecords and allEdges: over them the answer is cut again, with their figures', async () => {
+    mods.cloud.setGraphCloudCeilingsForTest({ records: 4, edges: 2, allRecords: 10, allEdges: 5 });
+    try {
+      const r = await readView('kinds=all&all=1');
+      assert.equal(r.status, 200, r.text.slice(0, 300));
+      assert.equal(r.body.ids.length, 10, 'the five entities and the five facts');
+      assert.equal(pick(r.body, 'chrono', 'c-c1'), -1);
+      assert.deepEqual(r.body.cut.records, { shown: 10, total: 14 });
+      // Six of the eight lines lie between shown records; five are kept, the four edges first and then the first link.
+      assert.deepEqual(r.body.cut.edges, { shown: 5, total: 8 });
+      assert.equal(r.body.edgeLabel.length, 4);
+      assert.deepEqual(lines(r.body, r.body.links, r.body.linkLabel), ['c-f1>c-e3:fact.entityIds']);
+    } finally { mods.cloud.setGraphCloudCeilingsForTest(undefined); }
+  });
+
+  describe('one all=1 read at a time', () => {
+    /**
+     * Holds the first read of `collectionName` by a cursor: its rows are not given until `release()`. The driver's own `find` and
+     * `aggregate` still read the real collection; only the delivery waits, so a read can be in flight while a second is asked for.
+     */
+    function holdFirstRead(collectionName) {
+      const proto = Object.getPrototypeOf(d.col(d.spaceCollection(CUT_C, 'entities')));
+      const real = { find: proto.find, aggregate: proto.aggregate };
+      const reads = [];
+      let release; const gate = new Promise((resolve) => { release = resolve; });
+      let held = false;
+      const waiting = (cursor) => {
+        for (const method of ['toArray', 'next', 'hasNext', 'forEach']) {
+          const original = cursor[method];
+          cursor[method] = async function delayed(...args) { await gate; return original.apply(this, args); };
+        }
+        const iterate = cursor[Symbol.asyncIterator];
+        cursor[Symbol.asyncIterator] = function delayedIteration() {
+          const inner = iterate.call(this);
+          return { next: async () => { await gate; return inner.next(); }, return: (v) => inner.return?.(v), [Symbol.asyncIterator]() { return this; } };
+        };
+        return cursor;
+      };
+      for (const name of ['find', 'aggregate']) {
+        proto[name] = function observed(...args) {
+          const cursor = real[name].apply(this, args);
+          if (/^gcrev-cut-[cd]_/.test(this.collectionName)) reads.push(this.collectionName);
+          if (!held && this.collectionName === collectionName) { held = true; return waiting(cursor); }
+          return cursor;
+        };
+      }
+      return {
+        release, reads, isHeld: () => held,
+        restore() { proto.find = real.find; proto.aggregate = real.aggregate; },
+      };
+    }
+
+    it('a second all=1 while the first reads answers 503 with Retry-After, a plain read goes on, and the next all=1 after the first is answered', async () => {
+      mods.cloud.setGraphCloudCeilingsForTest({ allRecords: 20, allEdges: 20 });
+      const hold = holdFirstRead(`${CUT_C}_entities`);
+      let first;
+      try {
+        first = readView('kinds=all&all=1');
+        await waitFor(() => hold.isHeld(), HOLD_OPENS_MS, HOLD_POLL_MS, undefined, { what: 'the first all=1 read to reach its entities' });
+        const second = await readView('kinds=all&all=1');
+        assert.equal(second.status, 503, `a second all=1 read while one is running: ${second.status} ${second.text.slice(0, 200)}`);
+        assert.match(second.retryAfter ?? '', /^\d+$/, 'Retry-After says when to ask again, in seconds');
+        const plain = await readView('kinds=all');
+        assert.equal(plain.status, 200, 'a read that did not ask for all=1 is not held up by the one that did');
+      } finally { hold.release(); hold.restore(); }
+      const done = await first;
+      assert.equal(done.status, 200, done.text.slice(0, 300));
+      assert.equal(done.body.ids.length, 14, 'the held read finished whole');
+      const after = await readView('kinds=all&all=1');
+      assert.equal(after.status, 200, 'the read in flight has ended: the next all=1 is answered');
+    });
+
+    it('a read whose client has gone stops reading, and frees the place for the next all=1', async () => {
+      mods.cloud.setGraphCloudCeilingsForTest({ allRecords: 20, allEdges: 20 });
+      const hold = holdFirstRead(`${CUT_C}_entities`);
+      const gone = new AbortController();
+      try {
+        const first = fetch(cloudUrl(VIEW, 'kinds=all&all=1'), { headers: { Authorization: `Bearer ${admin.key}` }, signal: gone.signal }).catch(() => null);
+        await waitFor(() => hold.isHeld(), HOLD_OPENS_MS, HOLD_POLL_MS, undefined, { what: 'the first all=1 read to reach its entities' });
+        gone.abort();
+        await first;
+        // Whatever the read did before the client left is behind this line (its counts, its first page asked for); what follows is the read going on.
+        const readsBefore = hold.reads.length;
+        hold.release();
+        // The read is over once it stops: nothing of the second member and no edge is read after the client left.
+        await elapse(GONE_WINDOW_MS, 'absence window: a read that goes on after its client left would read the second member and the edges by now');
+        const after = hold.reads.slice(readsBefore).filter((c) => /_edges$|^gcrev-cut-d_/.test(c));
+        assert.deepEqual(after, [], 'reads after the client disconnected');
+        const next = await readView('kinds=all&all=1');
+        assert.equal(next.status, 200, 'the place the gone client held is free');
+      } finally { hold.release(); hold.restore(); }
+    });
+  });
   });
 });

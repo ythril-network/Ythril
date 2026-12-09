@@ -180,6 +180,67 @@ describe('the edges left out', () => {
   });
 });
 
+describe('without kinds=all the answer is today\'s (bundle-443)', () => {
+  // GUARD: passes on the base by design. It pins the old shape an open tab reads, so the opt-in cannot widen it for a request that did not ask.
+  it('GUARD: no kinds, memberKindRecords, links or cut, entities alone, and a request for all=1 alone changes nothing', async () => {
+    const plain = await cloud(SPACE);
+    const allOnly = await cloud(SPACE, { query: 'all=1' });
+    for (const r of [plain, allOnly]) {
+      assert.equal(r.status, 200, r.text.slice(0, 500));
+      for (const field of ['kinds', 'memberKindRecords', 'links', 'linkLabel', 'cut']) assert.ok(!(field in r.body), `${field} is in an answer that did not ask for kinds=all`);
+      assert.ok(r.body.ids.includes(ids.e1) && !r.body.ids.includes(ids.f1) && !r.body.ids.includes(ids.c1), 'the records are entities alone');
+      assert.ok(r.body.edgesLeftOut >= 2, 'the edges to a fact and from a chrono entry are still counted, not drawn');
+    }
+    assert.deepEqual(allOnly.body.ids, plain.body.ids);
+  });
+});
+
+describe('kinds=all answers every kind (bundle-443)', () => {
+  it('a fact and a chrono entry are records of their kind, named by their text and title, after the entities of their member', async () => {
+    const r = await cloud(SPACE, { query: 'kinds=all' });
+    assert.equal(r.status, 200, r.text.slice(0, 500));
+    assert.deepEqual(r.body.kinds, probe.CLOUD_KINDS, 'the kinds table, in REF_KINDS order');
+    const kindOf = probe.recordKinds(r.body);
+    assert.equal(kindOf.length, r.body.ids.length, 'every record has a kind');
+    assert.equal(r.body.memberRecords[0], r.body.ids.length, 'memberRecords is the sum of the member\'s four counts');
+    const at = (id) => r.body.ids.indexOf(id);
+    assert.equal(kindOf[at(ids.e1)], 'entity');
+    assert.equal(kindOf[at(ids.f1)], 'fact', 'the fact is a fact record, not an entity');
+    assert.equal(kindOf[at(ids.c1)], 'chrono', 'the chrono entry is a chrono record');
+    assert.equal(r.body.names[at(ids.f1)], `cloud fact ${RUN}`, 'a fact is named by its text');
+    assert.equal(r.body.names[at(ids.c1)], `cloud chrono ${RUN}`, 'a chrono entry is named by its title');
+    assert.equal(r.body.types[r.body.type[at(ids.f1)]], '', 'a non-entity record carries the empty type');
+    assert.ok(at(ids.e5) < at(ids.f1) && at(ids.f1) < at(ids.c1), 'inside a member: entities, then facts, then chrono');
+    assert.equal(r.body.edgesLeftOut, 0, 'every end of the seeded edges is now a record the cloud draws');
+    assert.ok(!('cut' in r.body), 'nothing was cut');
+  });
+
+  it('an edge from an entity to a fact, and one from a chrono entry to an entity, are drawn with their label and not counted as left out', async () => {
+    const r = await cloud(SPACE, { query: 'kinds=all' });
+    assert.equal(r.status, 200, r.text.slice(0, 500));
+    const drawn = probe.linesOf(r.body, r.body.edges, r.body.edgeLabel).map((l) => `${l.from}>${l.to}:${l.label}`);
+    assert.ok(drawn.includes(`${ids.e1}>${ids.f1}:about`), `entity to fact not drawn: ${drawn.join(' ')}`);
+    assert.ok(drawn.includes(`${ids.c1}>${ids.e2}:about`), `chrono to entity not drawn: ${drawn.join(' ')}`);
+    assert.ok(drawn.includes(`${ids.e1}>${ids.e2}:contains`), 'an entity-to-entity edge is still drawn');
+  });
+
+  it('a view answers member by member with each member\'s four counts, and the second member\'s records follow every record of the first', async () => {
+    const r = await cloud(VIEW, { query: 'kinds=all' });
+    assert.equal(r.status, 200, r.text.slice(0, 500));
+    const kindOf = probe.recordKinds(r.body);
+    const members = r.body.members, perMember = r.body.memberKindRecords;
+    assert.equal(perMember.length, members.length * 4);
+    for (let m = 0; m < members.length; m++) {
+      assert.equal(perMember.slice(m * 4, m * 4 + 4).reduce((a, b) => a + b, 0), r.body.memberRecords[m], `memberRecords[${m}] is the sum of its four`);
+    }
+    const first = members.indexOf(SPACE), second = members.indexOf(OTHER);
+    const fact = r.body.ids.indexOf(ids.f1), otherEntity = r.body.ids.indexOf(ids.o1);
+    assert.ok(fact >= 0 && kindOf[fact] === 'fact', 'the fact of the first member is in the view cloud as a fact');
+    assert.equal(kindOf[otherEntity], 'entity');
+    assert.ok(first < second ? fact < otherEntity : fact > otherEntity, 'a member\'s records are one block: the fact does not come after the other member\'s entities');
+  });
+});
+
 describe('the revision', () => {
   it('is the ETag, and changes on a write and on a delete that raises no seq', async () => {
     const before = await cloud(SPACE);

@@ -11,13 +11,44 @@ import { INSTANCES, post, req } from '../sync/helpers.js';
 
 export const cloudPath = (space) => `/api/brain/spaces/${encodeURIComponent(space)}/graph-cloud`;
 
-/** The cloud as the route answers it: status, body, the raw text and its `ETag`. */
-export async function cloud(token, space, { as = token, headers = {} } = {}) {
-  const r = await req(INSTANCES.a, as, cloudPath(space), { method: 'GET', headers });
+/** The kinds a `kinds=all` answer holds, in the order its `memberKindRecords` counts them (`REF_KINDS`). */
+export const CLOUD_KINDS = ['entity', 'fact', 'chrono', 'file'];
+
+/**
+ * The cloud as the route answers it: status, body, the raw text and its `ETag`. `query` is the query string after the `?` (`kinds=all`,
+ * `kinds=all&all=1`), so a case names the request it makes in one place.
+ */
+export async function cloud(token, space, { as = token, headers = {}, query = '' } = {}) {
+  const r = await req(INSTANCES.a, as, cloudPath(space) + (query ? `?${query}` : ''), { method: 'GET', headers });
   const text = await r.text();
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }
   return { status: r.status, body, text, etag: r.headers.get('etag') };
+}
+
+/**
+ * The kind of every record of a `kinds=all` answer, read the way the wire spells it: member by member, and inside a member kind by kind in
+ * `kinds` order, `memberKindRecords` holding four counts per member. Throws when the answer does not carry them, so a case that reads kinds
+ * from an answer without them fails at this line and not on an undefined further on.
+ */
+export function recordKinds(body) {
+  assert.ok(Array.isArray(body?.kinds), 'the answer carries no kinds table (kinds=all was not answered)');
+  assert.ok(Array.isArray(body.memberKindRecords), 'the answer carries no memberKindRecords');
+  const out = [];
+  for (let m = 0; m < body.members.length; m++) {
+    for (let k = 0; k < body.kinds.length; k++) {
+      const n = body.memberKindRecords[m * body.kinds.length + k];
+      for (let i = 0; i < n; i++) out.push(body.kinds[k]);
+    }
+  }
+  return out;
+}
+
+/** The lines `pairs` draws (flat record indexes) with their labels, as `{ from, to, label }` over record ids. */
+export function linesOf(body, pairs, labelIndexes) {
+  const lines = [];
+  for (let e = 0; e < (pairs ?? []).length / 2; e++) lines.push({ from: body.ids[pairs[2 * e]], to: body.ids[pairs[2 * e + 1]], label: body.labels[labelIndexes[e]] });
+  return lines;
 }
 
 /** Makes the space with the admin `token`, and records it in `created` for the file's cleanup. */

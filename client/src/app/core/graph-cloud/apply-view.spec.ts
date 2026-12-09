@@ -19,7 +19,7 @@ function sample(): GraphCloud {
     types: ['person', 'thing'], type: [0, 1, 1, 1, 0], labels: ['knows', 'cites'], edges: [0, 1, 0, 2, 1, 3], edgeLabel: [0, 1, 0], edgesLeftOut: 0,
   });
 }
-const f = (types: string[] = [], labels: string[] = []): CloudFilter => ({ hiddenTypes: new Set(types), hiddenLabels: new Set(labels) });
+const f = (types: string[] = [], labels: string[] = []): CloudFilter => ({ hiddenTypes: new Set(types), hiddenLabels: new Set(labels), hiddenKinds: new Set() });
 const at = (id: string): number => IDS.indexOf(id);
 const ids = (records: ArrayLike<number>): string[] => Array.from(records, (i) => IDS[i]).sort();
 

@@ -29,7 +29,7 @@ function star(leaves: number, loose = 0): GraphCloud {
     labels: ['joins'], edges: pairs, edgeLabel: pairs.filter((_, k) => k % 2 === 0).map(() => 0), edgesLeftOut: 0,
   });
 }
-const visible = (c: GraphCloud, hiddenTypes: string[] = []): CloudVisibility => cloudVisibility(c, { hiddenTypes: new Set(hiddenTypes), hiddenLabels: new Set() });
+const visible = (c: GraphCloud, hiddenTypes: string[] = []): CloudVisibility => cloudVisibility(c, { hiddenTypes: new Set(hiddenTypes), hiddenLabels: new Set(), hiddenKinds: new Set() });
 const ids = (c: GraphCloud, records: Int32Array): string[] => Array.from(records, (i) => c.ids[i]);
 
 describe('recordsInView (R29)', () => {

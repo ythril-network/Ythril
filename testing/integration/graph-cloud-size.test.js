@@ -5,6 +5,9 @@
  * It is its own file because the 20k records and 32k edges are written through the bulk door, 500 to a call, and that is nearly all the time of
  * the cloud's route cases: together they ran past the per-file budget. The route's other cases are `graph-cloud.test.js`.
  *
+ * Bundle-443 adds the kinds to the same space: `kinds=all` costs the answer four counts per member and no byte per record (the second case, which
+ * reads the space the first one seeded).
+ *
  * ## Its time alone
  *
  * Alone it takes 35 s (measured 2026-12-04). That was at 2 CPUs with the stack up and the host shared with other runs, where the file took 55 s to
@@ -39,7 +42,11 @@ const BULK_BATCH = 500;
 /** Bulk calls in flight at once: the writes are independent, and one after another they were most of the file's time. */
 const IN_FLIGHT = 8;
 
+/** What the names of the fields `kinds=all` adds (`kinds`, `memberKindRecords`, `links`, `linkLabel`) and their values may take: bytes, not a byte per record. */
+const KINDS_OVERHEAD_BYTES = 512;
+
 let token;
+let plainBytes = 0;
 const created = [];
 
 before(() => {
@@ -95,6 +102,22 @@ describe('the size budget', () => {
     assert.ok(meanName >= YFLOWS_MEAN_NAME, `the names are as long as y-flows' on average: ${meanName}`);
     const bytes = Buffer.byteLength(r.text, 'utf8');
     console.log(`graph-cloud: ${BIG_RECORDS} records, ${edgeCount} edges answer ${bytes} bytes raw`);
+    assert.ok(bytes <= SIZE_BUDGET_BYTES, `${bytes} bytes is over the ${SIZE_BUDGET_BYTES}-byte budget`);
+    plainBytes = bytes;
+  });
+
+  // Bundle-443: the kinds are counts per member (4 numbers), never a number per record, so asking for them costs the answer no per-record byte.
+  it('kinds=all adds no per-record bytes to the same space: four counts per member, and the 2 MB budget still holds', async () => {
+    assert.ok(plainBytes > 0, 'the case above seeded the space and read it plain');
+    const r = await probe.cloud(token, BIG, { query: 'kinds=all' });
+    assert.equal(r.status, 200, r.text.slice(0, 500));
+    assert.deepEqual(r.body.memberKindRecords, [BIG_RECORDS, 0, 0, 0], 'every record is an entity, counted once for the member');
+    assert.equal(r.body.ids.length, BIG_RECORDS);
+    assert.ok(!('cut' in r.body), 'the space is under every ceiling: nothing is cut');
+    assert.equal(r.body.edgeLabel.length, Math.round(BIG_RECORDS * BIG_EDGES_PER_RECORD));
+    const bytes = Buffer.byteLength(r.text, 'utf8');
+    console.log(`graph-cloud kinds=all: ${bytes} bytes raw against ${plainBytes} plain`);
+    assert.ok(bytes <= plainBytes + KINDS_OVERHEAD_BYTES, `kinds=all costs ${bytes - plainBytes} bytes more than the plain answer; a per-record kind would cost ${BIG_RECORDS} or more`);
     assert.ok(bytes <= SIZE_BUDGET_BYTES, `${bytes} bytes is over the ${SIZE_BUDGET_BYTES}-byte budget`);
   });
 });

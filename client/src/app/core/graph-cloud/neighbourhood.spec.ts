@@ -9,8 +9,8 @@ import { boundingSphere } from './camera';
 import { cloudOf } from './synthetic-cloud.fixture';
 import { BASE_DOT_ALPHA, baseEdgeAlpha } from './renderer';
 import {
-  FADED_DOT_ALPHA, FADED_EDGE_ALPHA, LIT_EDGE_ALPHA, MAX_DEPTH, MIN_DEPTH, cloudAlpha, neighbourhood, pullForwardLayout, pulledPositions,
-  sameEdgesAmong, type Neighbourhood,
+  FADED_DOT_ALPHA, FADED_EDGE_ALPHA, LIT_EDGE_ALPHA, MAX_DEPTH, MIN_DEPTH, cloudAlpha, directedEdgeAlphas, focusedLines, neighbourhood, pullForwardLayout,
+  pulledPositions, sameEdgesAmong, type Neighbourhood,
 } from './neighbourhood';
 import { NO_FILTER, cloudVisibility, type CloudVisibility } from './filters';
 
@@ -169,6 +169,160 @@ describe('the walk over a filter\'s edges (R17)', () => {
 
   it('refuses an edge bitset of the wrong length (S2)', () => {
     expect(() => neighbourhood(CHAIN, at('a'), 2, new Uint8Array(CHAIN.src.length + 1).fill(1))).toThrow(RangeError);
+  });
+});
+
+/**
+ * bundle-443: a directed walk. An edge runs from its `src` to its `dst`; `out` follows each edge from its src to its dst, `in` from its dst to its
+ * src, `both` (the default, today's walk) either way. Everything else the walk keeps: each record once, the depth held within its bounds, a hidden
+ * edge crossed by none.
+ */
+describe('the directed walk (bundle-443)', () => {
+  /** a>b, b>c, c>d, x>b, b>y: b has two edges in (from a and x) and two out (to c and y); d is a sink and a a source; z is alone. */
+  const DIRECTED = cloudOf({
+    ids: ['a', 'b', 'c', 'd', 'x', 'y', 'z'],
+    edges: [['a', 'b'], ['b', 'c'], ['c', 'd'], ['x', 'b'], ['b', 'y']],
+  }, 'r1');
+  const dAt = (id: string): number => DIRECTED.ids.indexOf(id);
+  const reach = (root: string, depth: number, direction?: 'out' | 'in' | 'both', visible: Uint8Array | null = null): string[] =>
+    Array.from(neighbourhood(DIRECTED, dAt(root), depth, visible, direction).members, (i) => DIRECTED.ids[i]).sort();
+
+  it('out follows each edge from its start to its end: from b, depth 1, the records b points to', () => {
+    expect(reach('b', 1, 'out')).toEqual(['b', 'c', 'y']);
+  });
+
+  it('in follows each edge from its end to its start: from b, depth 1, the records that point at b', () => {
+    expect(reach('b', 1, 'in')).toEqual(['a', 'b', 'x']);
+  });
+
+  it('both follows either way, and is the walk when no direction is given', () => {
+    expect(reach('b', 1, 'both')).toEqual(['a', 'b', 'c', 'x', 'y']);
+    expect(reach('b', 1)).toEqual(['a', 'b', 'c', 'x', 'y']);
+    expect(reach('b', 1, undefined)).toEqual(['a', 'b', 'c', 'x', 'y']);
+  });
+
+  it('out and in go on along the same direction at each depth, and never turn back', () => {
+    expect(reach('a', 2, 'out')).toEqual(['a', 'b', 'c', 'y']);
+    expect(reach('a', 3, 'out')).toEqual(['a', 'b', 'c', 'd', 'y']);
+    expect(reach('d', 2, 'in')).toEqual(['b', 'c', 'd']);
+    expect(reach('d', 3, 'in')).toEqual(['a', 'b', 'c', 'd', 'x']);
+    expect(reach('a', 3, 'in'), 'a is a source: nothing points at it').toEqual(['a']);
+    expect(reach('d', 3, 'out'), 'd is a sink: it points at nothing').toEqual(['d']);
+  });
+
+  it('records the hops along the direction walked, and -1 for the rest', () => {
+    const hood = neighbourhood(DIRECTED, dAt('a'), 3, null, 'out');
+    const hops = Object.fromEntries(DIRECTED.ids.map((id, i) => [id, hood.hops[i]]));
+    expect(hops).toEqual({ a: 0, b: 1, c: 2, y: 2, d: 3, x: -1, z: -1 });
+    expect(hood.members[0], 'the root first').toBe(dAt('a'));
+  });
+
+  it('crosses no hidden edge, in either direction', () => {
+    const visible = new Uint8Array(DIRECTED.src.length).fill(1);
+    visible[1] = 0; // b>c
+    expect(reach('a', 3, 'out', visible)).toEqual(['a', 'b', 'y']);
+    expect(reach('d', 3, 'in', visible)).toEqual(['c', 'd']);
+  });
+
+  it('keeps the depth within its bounds and a pair joined both ways once, as the undirected walk does', () => {
+    const loop = cloudOf({ ids: ['p', 'q', 'r'], edges: [['p', 'q'], ['q', 'p'], ['q', 'r']] }, 'r1');
+    const from = (direction: 'out' | 'in'): string[] => Array.from(neighbourhood(loop, 0, 9, null, direction).members, (i) => loop.ids[i]);
+    expect(from('out')).toEqual(['p', 'q', 'r']);
+    expect(from('in')).toEqual(['p', 'q']);
+    expect(neighbourhood(DIRECTED, dAt('a'), 0, null, 'out').depth).toBe(MIN_DEPTH);
+  });
+});
+
+describe('the picture of a picked edge (bundle-443)', () => {
+  const edgeAt = (name: string): number => Array.from(CHAIN.src).findIndex((_, e) => edgeName(e) === name);
+  const pickedEdge = (name: string, visibility: CloudVisibility = ALL) => cloudAlpha(CHAIN, { visibility, hood: null, matches: null, edge: edgeAt(name) });
+
+  it('lights the picked line and its two ends, and fades every other dot and line', () => {
+    const { dots, edges } = pickedEdge('b-c');
+    for (const id of ['b', 'c']) expect(dots[at(id)], `end ${id}`).toBe(1);
+    for (const id of ['a', 'd', 'e', 'x', 'y', 'z']) expect(dots[at(id)], id).toBeCloseTo(FADED_DOT_ALPHA, 6);
+    for (let e = 0; e < CHAIN.src.length; e++) expect(edges[e], edgeName(e)).toBeCloseTo(edgeName(e) === 'b-c' ? LIT_EDGE_ALPHA : FADED_EDGE_ALPHA, 6);
+  });
+
+  it('draws a record or line the filter hides at no alpha, as in every picture, and keeps the picked line lit', () => {
+    const { dots, edges } = pickedEdge('a-b', hiding('x'));
+    expect(dots[at('x')]).toBe(0);
+    expect(edges[edgeAt('b-x')]).toBe(0);
+    expect(dots[at('a')]).toBe(1);
+    expect(dots[at('b')]).toBe(1);
+    expect(edges[edgeAt('a-b')]).toBeCloseTo(LIT_EDGE_ALPHA, 6);
+    expect(dots[at('c')]).toBeCloseTo(FADED_DOT_ALPHA, 6);
+  });
+
+  it('with no edge picked (-1) is the picture it was: the base alphas', () => {
+    const { dots, edges } = cloudAlpha(CHAIN, { visibility: ALL, hood: null, matches: null, edge: -1 });
+    expect(Array.from(dots).every((a) => Math.abs(a - BASE_DOT_ALPHA) < 1e-6)).toBe(true);
+    expect(Array.from(edges).every((a) => Math.abs(a - baseEdgeAlpha(CHAIN.src.length)) < 1e-6)).toBe(true);
+  });
+});
+
+describe('the lines in focus, for the arrowheads (bundle-443)', () => {
+  const lit = (hood: Neighbourhood | null, edge = -1) => cloudAlpha(CHAIN, { visibility: ALL, hood, matches: null, edge });
+
+  it('are the lit lines of a picked neighbourhood, in edge order', () => {
+    const picture = lit(neighbourhood(CHAIN, at('a'), 2));
+    expect(Array.from(focusedLines(CHAIN, picture))).toEqual([0, 1, 4]);
+  });
+
+  it('are the one picked line when an edge is picked', () => {
+    const e = Array.from(CHAIN.src).findIndex((_, k) => edgeName(k) === 'c-d');
+    expect(Array.from(focusedLines(CHAIN, lit(null, e)))).toEqual([e]);
+  });
+
+  it('are none in the base picture, and none among the lines a filter hides', () => {
+    expect(focusedLines(CHAIN, lit(null)), 'nothing picked').toHaveLength(0);
+    const v = hiding('c');
+    const picture = cloudAlpha(CHAIN, { visibility: v, hood: neighbourhood(CHAIN, at('b'), 1, v.edge), matches: null, edge: -1 });
+    expect(Array.from(focusedLines(CHAIN, picture)), 'b-c is hidden with c').toEqual([0, 4]);
+  });
+
+  describe('of a hub', () => {
+    const LEAVES = 500;
+    const STAR = cloudOf({ ids: ['hub', ...Array.from({ length: LEAVES }, (_, i) => `leaf-${i}`)], edges: Array.from({ length: LEAVES }, (_, i) => ['hub', `leaf-${i}`] as [string, string]) }, 'r1');
+    const hubPicture = cloudAlpha(STAR, { visibility: cloudVisibility(STAR, NO_FILTER), hood: neighbourhood(STAR, 0, 1), matches: null, edge: -1 });
+
+    it('stop at the arrowhead cap, 300, the first lit lines in edge order', () => {
+      const list = focusedLines(STAR, hubPicture);
+      expect(list).toHaveLength(300);
+      expect(Array.from(list)).toEqual(Array.from({ length: 300 }, (_, i) => i));
+    });
+
+    it('stop at the cap the caller gives, and hold every line when it is larger than the lit ones', () => {
+      expect(Array.from(focusedLines(STAR, hubPicture, 7))).toEqual([0, 1, 2, 3, 4, 5, 6]);
+      expect(focusedLines(STAR, hubPicture, LEAVES + 100)).toHaveLength(LEAVES);
+    });
+  });
+});
+
+describe('the direction cue of a line (bundle-443, r2\'s factors)', () => {
+  const ALPHAS = Float32Array.of(0, 0.012, 0.11, 0.3, 0.75, 1);
+
+  it('fades a line in from its start at 0.12 of its alpha, and brightens it at its end to 1.9 of its alpha plus 0.04, never above 1', () => {
+    const { from, to } = directedEdgeAlphas(ALPHAS);
+    expect(from).toHaveLength(ALPHAS.length);
+    expect(to).toHaveLength(ALPHAS.length);
+    for (let i = 1; i < ALPHAS.length; i++) {
+      expect(from[i], `from ${ALPHAS[i]}`).toBeCloseTo(ALPHAS[i] * 0.12, 6);
+      expect(to[i], `to ${ALPHAS[i]}`).toBeCloseTo(Math.min(1, ALPHAS[i] * 1.9 + 0.04), 6);
+    }
+    expect(to[5], 'a lit line is capped at 1').toBe(1);
+  });
+
+  it('keeps a line drawn at no alpha at no alpha at both ends: a hidden line gets no cue', () => {
+    const { from, to } = directedEdgeAlphas(ALPHAS);
+    expect(from[0]).toBe(0);
+    expect(to[0]).toBe(0);
+  });
+
+  it('does not change the alphas it is given', () => {
+    const given = Float32Array.from(ALPHAS);
+    directedEdgeAlphas(given);
+    expect(Array.from(given)).toEqual(Array.from(ALPHAS));
   });
 });
 
