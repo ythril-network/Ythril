@@ -89,7 +89,11 @@ const NOT_A_SETTING = new Map([
   ['FETCH_TIMEOUT_MS', 'a sync-engine constant, not settable'],
   ['BATCH_FETCH_TIMEOUT_MS', 'a sync-engine constant, not settable'],
   ['TYPE_RELATION_TARGETS_MAX', 'a TypeScript constant of schema/src/space-meta.ts: the most types one type relation list names, named in 06i and 06a as the source of the limit, and held by doc-cited-constants'],
-  ['REPLICATED_FAMILIES', 'a TypeScript constant: the order a sender pushes record families, named in sync-protocol.md as its source'],
+  ['ENTAILED_PATTERNS_MAX', 'a TypeScript constant of server/src/rdf/entailing-quad-source.ts: the most patterns one SPARQL pattern is read into, named in 04j as the source of the limit, and held by doc-cited-constants'],
+  ['INVERSE_PROBE_LABELS_MAX', 'a TypeScript constant of server/src/spaces/schema-rdf-import-act.ts: the most labels the OWL import probes for stored edges, named in 06f as the source of the limit, and held by doc-cited-constants'],
+  ['ALL_DISJOINT_MEMBERS_MAX', 'a TypeScript constant of server/src/rdf/schema-from-rdf-owl.ts: the most classes one owl:AllDisjointClasses node is read with, named in 06f as the source of the limit, and held by doc-cited-constants'],
+  ['ALL_DISJOINT_PAIRS_MAX', 'a TypeScript constant of server/src/rdf/schema-from-rdf-owl.ts: the most pairs the owl:AllDisjointClasses nodes of one file make, named in 06f as the source of the limit, and held by doc-cited-constants'],
+  ['REPLICATED_FAMILIES','a TypeScript constant: the order a sender pushes record families, named in sync-protocol.md as its source'],
   ['SCHEMA_VIOLATION_CODES', 'a TypeScript constant of spaces/schema-violation-codes.ts: the list of schema violation codes, named in 04f-write-semantics.md as the source of its table'],
   // The local-only field classes, each named in sync-protocol.md by the constant of sync/local-only-fields.ts (or brain/recall-shape.ts) that lists it.
   ...['LOCAL_ONLY_FIELDS', 'RESTORED_LOCAL_FIELDS', 'WRITE_GUARD_FIELDS', 'POSITION_FIELDS', 'TOMBSTONE_LOCAL_FIELDS', 'DECISION_OWED_FIELDS', 'ORDER_ONLY_FIELDS']

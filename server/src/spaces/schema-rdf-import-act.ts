@@ -29,6 +29,7 @@ import { isFixedDefinition, withRdfFixedDefinitions, type SpaceMeta, type Knowle
 import { getConfig } from '../config/loader.js';
 import { col } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
+import { distinctStringsOf } from '../db/distinct-strings.js';
 import { throwIfStoreSide } from '../brain/store-failure.js';
 import { StoreTimeout } from '../db/write-timeout.js';
 import { peerText, refusalOfParse } from '../util/log.js';
@@ -328,7 +329,7 @@ export const INVERSE_PROBE_MAX_MS = 5_000;
 export const INVERSE_PROBE_TOTAL_MS = 8_000;
 
 /**
- * Which of `labels` hold stored edges in `spaceId`: one `distinct` of the label per chunk of {@link INVERSE_PROBE_CHUNK}, each bounded by
+ * Which of `labels` hold stored edges in `spaceId`: one distinct read of the label (`distinctStringsOf`, a cursor) per chunk of {@link INVERSE_PROBE_CHUNK}, each bounded by
  * {@link INVERSE_PROBE_MAX_MS} and the whole by {@link INVERSE_PROBE_TOTAL_MS} (a read takes what is left of it), stopping at the first that
  * fails; `too-large` past {@link INVERSE_PROBE_LABELS_MAX} labels. A failed or late read is thrown, never answered as "no data" (A7): the
  * door answers it as the store's fault, and nothing is written. The `(label, _id)` index of the edges (the schema conversion run's page) serves
@@ -344,7 +345,7 @@ async function labelsWithDataOf(spaceId: string, asked: readonly string[]): Prom
     if (left <= 0) throw new StoreTimeout('the probe for the stored edges of the file\'s inverse pairs');
     let rows: unknown[];
     try {
-      rows = await edges.distinct('label', { label: { $in: asked.slice(i, i + INVERSE_PROBE_CHUNK) } }, { maxTimeMS: Math.min(INVERSE_PROBE_MAX_MS, left) });
+      rows = await distinctStringsOf(edges, 'label', { label: { $in: asked.slice(i, i + INVERSE_PROBE_CHUNK) } }, { maxTimeMS: Math.min(INVERSE_PROBE_MAX_MS, left) });
     } catch (err) {
       throwIfStoreSide(err);
       throw err;
