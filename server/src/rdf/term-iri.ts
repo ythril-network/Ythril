@@ -23,6 +23,7 @@
  * Pure: it reads only what it is handed.
  */
 import { KNOWLEDGE_TYPES, RDF_FIXED_LABELS, RESERVED_PREFIXES, iriFragment, iriSegment, isFixedDefinition, type KnowledgeType, type SpaceMeta } from '@ythril-network/schema';
+import { byCodePoint } from '@ythril-network/schema/internal';
 import { isDeepStrictEqual } from 'node:util';
 import { RDF_RESERVED_PREDICATES, STANDARD_PREFIXES, YTHRIL_NS } from './ythril-vocabulary.js';
 import { CDT_NS, typeSchemaOf, typeSchemasOf } from './literals.js';
@@ -186,11 +187,10 @@ export function libraryTermIri(namespace: string, type: string, prop?: string): 
   return prop === undefined ? typeIri : [typeIri, iriFragment(prop)].join('#');
 }
 
-const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-/** The names of a map in code-unit order: the order every member visits a schema's types in (a visiting order, no canonical text). */
+/** The names of a map in code-point order: the order every member visits a schema's types in (a visiting order, no canonical text). */
 function namesInOrder(map: object): string[] {
   const names = Object.keys(map);
-  return names.sort(byCode);
+  return names.sort(byCodePoint);
 }
 /** The longest start of a type-named prefix: room for `-<kind>-<n>` within the 50 characters a prefix may have (`PrefixZ`). */
 const PREFIX_STEM_MAX = 36;

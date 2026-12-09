@@ -40,7 +40,7 @@
  * the stream names it. Quads are written by `serialize.ts`.
  */
 import { KNOWLEDGE_TYPES, isFixedDefinition, type KnowledgeType, type SpaceMeta } from '@ythril-network/schema';
-import { isSchemaFingerprint } from '@ythril-network/schema/internal';
+import { byCodePoint, isSchemaFingerprint } from '@ythril-network/schema/internal';
 import {
   blank, CDT_UCUM, iri, list, literalForBoolean, literalForInteger, literalForValue, plain, QUANTITY_VALUES, quad, RDF_DIR_LANG_STRING, RDF_LANG_STRING, stdIri, xsd,
   type BlankTerm, type DeclaredType, type IriTerm, type LeftOutReason, type LiteralTerm, type Quad, type Term,
@@ -165,12 +165,11 @@ const isBag = (v: unknown): v is Bag => v !== null && typeof v === 'object' && !
 const bagOf = (v: unknown): Bag => (isBag(v) ? v : {});
 /** A non-empty string, or undefined: an empty text states nothing, as the record form's text. */
 const textOf = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
-const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-/** The names of a map in code-unit order (the order every export visits them in), `[]` for what is no map. */
+/** The names of a map in code-point order (the order every export visits them in), `[]` for what is no map. */
 function namesOf(map: unknown): string[] {
   if (!isBag(map)) return [];
   const names = Object.keys(map);
-  return names.sort(byCode);
+  return names.sort(byCodePoint);
 }
 const own = (bag: Bag, key: string): unknown => (Object.hasOwn(bag, key) ? bag[key] : undefined);
 const bagAt = (bag: Bag, key: string): Bag => {
@@ -594,7 +593,7 @@ function classRelations(out: Out, space: Space, kind: KnowledgeType, def: Bag, t
   for (const [field, predicate] of Object.entries(TYPE_RELATION_TERMS)) {
     const targets = own(def, field);
     if (!Array.isArray(targets)) continue;
-    for (const target of [...new Set(targets.filter((t): t is string => typeof t === 'string'))].sort(byCode)) {
+    for (const target of [...new Set(targets.filter((t): t is string => typeof t === 'string'))].sort(byCodePoint)) {
       out.add(term, predicate, space.term(kind, target));
     }
   }
