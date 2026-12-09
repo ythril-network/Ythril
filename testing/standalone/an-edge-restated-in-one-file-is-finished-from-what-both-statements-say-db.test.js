@@ -17,7 +17,17 @@
  * the test chooses: the reifiers of the even pairs sort before the entities (under the base's `edge/`), those of the odd pairs after (a foreign
  * address). Every pair must hold either way.
  *
+ * ## The source addresses of an edge past what a record keeps
+ *
+ * - an edge the file states twice (one window or two) whose addresses together pass the bound is refused in every mode, naming the count (L4-1, G6-4);
+ * - an edge the STORE already holds with as many as a record keeps, stated once more under a reifier of its own, keeps the stored addresses: the further
+ *   one is not kept and the reason is recorded in warn, refused in strict, and the message names how many the edge already keeps (R6-1, G6-1);
+ * - one edge stated in two windows is a converge onto the edge the first window wrote: a write, counted converged and not unchanged (R6-U1).
+ *
  * ## Seen red
+ *
+ * Expected on a645c4f97: a stored edge with 8 addresses stated once more was refused in every mode as "stated twice in this file" (R6-1); the two
+ * windows' G6-4 and R6-U1 specs were green (missing tests).
  *
  * Expected on 93a6aafec: each odd pair is stored stamped (`schemaFingerprint` present) with `since` 2030 over the maximum, a quantity stated by
  * the reifier alone has no `_converted`, and the reifier's address is not among the edge's `sourceAddresses`.
@@ -34,7 +44,10 @@ import { recordAddress } from './_source-address-fixture.mjs';
 const skip = await mongoSkipReason();
 const { MAX_SOURCE_ADDRESSES } = await import('../../server/dist/util/request-bounds.js');
 const SRC = 'restate-src';
-const T = { win: 'restate-win', bound:'restate-bound', unit: 'restate-unit', addr: 'restate-addr', both: 'restate-both', step: 'restate-step', over: 'restate-over' };
+const T = {
+  win: 'restate-win', bound: 'restate-bound', unit: 'restate-unit', addr: 'restate-addr', both: 'restate-both', step: 'restate-step', over: 'restate-over',
+  heldWarn: 'restate-held-warn', heldStrict: 'restate-held-strict', winOver: 'restate-win-over',
+};
 const YTHRIL = 'https://w3id.org/ythril/ns#';
 const OWL_SAME_AS = 'http://www.w3.org/2002/07/owl#sameAs';
 const SCHEMA = 'http://schema.org/';
@@ -44,7 +57,7 @@ const RDFS_LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
 const DECIMAL = 'http://www.w3.org/2001/XMLSchema#decimal';
 const UCUM = 'https://w3id.org/cdt/ucum';
 const meta = (id) => rdfMeta(id, {
-  validationMode: 'warn',
+  validationMode: id === T.heldStrict ? 'strict' : 'warn',
   typeSchemas: {
     entity: { Person: {} },
     edge: { knows: { symmetric: true, propertySchemas: { since: { type: 'number', maximum: 2020 }, dist: { type: 'number', carries: { kind: 'quantity', unit: 'm' } } } } },
@@ -197,9 +210,76 @@ describe('one relationship a file states twice is finished from what both statem
       `<https://zz.example.org/reifiers/v1> a <${vocab('edge/knows')}> ; <${RDF}reifies> <<( <${src('b1')}> <${vocab('edge/knows')}> <${src('a1')}> )>> ; <${vocab('edge/knows#since')}> "1998"^^<${DECIMAL}> .`,
     ];
     act.setRdfImportKnobsForTest({ window: 1 });
-    try { await importDone(T.win, lines); } finally { act.setRdfImportKnobsForTest(null); }
+    let report;
+    try { report = await importDone(T.win, lines); } finally { act.setRdfImportKnobsForTest(null); }
     const edges = await d.records(T.win, 'edges');
     assert.equal(edges.length, 1, `one relationship, ${edges.length} edges`);
     assert.deepEqual([...(edges[0].sourceAddresses ?? [])].sort(), ['https://zz.example.org/reifiers/v1', 'https://zz.example.org/reifiers/w1'], 'the source addresses of one statement were replaced by the other\'s');
+    // R6-U1: one statement to a window. Both plain statements are carried by the two reifiers (an asserted triple a reifier names is its edge's), so the
+    // edge is inserted by the first reifier's window and the second converges onto it with its own address and detail: a write of its own, which one window
+    // would have folded into the insert (the G3-2 test above counts it unchanged). The report counts what was written: converged, not unchanged.
+    const body = report.report ?? report;
+    assert.deepEqual({ ...body.kinds?.edge, unchanged: body.unchanged?.edge }, { inserted: 1, converged: 1, unchanged: 0 }, `the counts of one edge stated twice in two windows: ${JSON.stringify(body.kinds)} ${JSON.stringify(body.unchanged)}`);
+  });
+
+  // R6-1 (G6-1): the edge is STORED with as many source addresses as a record keeps, and a later file states it once under a reifier of its own. The file cannot
+  // fix what the store holds: in warn and off the further address is not kept and the reason is recorded, in strict the import is refused, and what else the
+  // statement says (its detail) converges either way. The refusal "stated twice in this file" is for an edge the file states twice and for no other.
+  const heldLines = (space, at, reifier, addresses, detail) => {
+    const plain = [`<${at('a1')}> <${vocab('edge/knows')}> <${at('b1')}> .`, `<${at('b1')}> <${vocab('edge/knows')}> <${at('a1')}> .`];
+    const reified = `<${reifier}> a <${vocab('edge/knows')}> ; <${RDF}reifies> <<( <${at('a1')}> <${vocab('edge/knows')}> <${at('b1')}> )>> ; ${[
+      ...(addresses.length > 0 ? [`<${OWL_SAME_AS}> ${addresses.map(a => `<${a}>`).join(', ')}`] : []), ...(detail ? [`<${vocab('edge/knows#since')}> "1999"^^<${DECIMAL}>`] : []),
+    ].join(' ; ')} .`;
+    return [...plain, reified];
+  };
+  const seven = Array.from({ length: MAX_SOURCE_ADDRESSES - 1 }, (_, k) => `https://zz.example.org/held/${k}`);
+  for (const [mode, space] of [['warn', T.heldWarn], ['strict', T.heldStrict]]) {
+    it(`a stored edge that keeps ${MAX_SOURCE_ADDRESSES} source addresses, stated once more under a new reifier (${mode}): the further address is not kept, never "stated twice in this file"`, async () => {
+      await importDone(space, [person('a1', 'Ada1'), person('b1', 'Bea1'), ...heldLines(space, src, 'https://zz.example.org/reifiers/h1', seven, false)]);
+      const [before] = await d.records(space, 'edges');
+      assert.equal((before.sourceAddresses ?? []).length, MAX_SOURCE_ADDRESSES, `the first import did not store ${MAX_SOURCE_ADDRESSES} addresses: ${JSON.stringify(before.sourceAddresses)}`);
+      const ids = new Map((await d.records(space, 'entities')).map(e => [e.name, e._id]));
+      const stored = (name) => recordAddress(space, 'entity', ids.get(name.replace(/^a/, 'Ada').replace(/^b/, 'Bea')));
+      const r = await d.importRest(writer.key, space, heldLines(space, stored, 'https://zz.example.org/reifiers/h2', [], true).join('\n'), { format: 'turtle', params: { sourceBase: baseOf(SRC) } });
+      const reasons = r.body?.report?.reasons ?? r.body?.reasons ?? [];
+      const over = reasons.find(x => x.code === 'source-addresses-over-bound');
+      assert.ok(over !== undefined, `no source-addresses-over-bound: ${fmt(r)}`);
+      assert.doesNotMatch(over.message, /stated twice/, `an edge stated once is said to be stated twice: ${over.message}`);
+      assert.match(over.message, new RegExp(`already keeps ${MAX_SOURCE_ADDRESSES}\\b`), `the stored count is not named: ${over.message}`);
+      const [after] = await d.records(space, 'edges');
+      assert.deepEqual([...(after.sourceAddresses ?? [])].sort(), [...before.sourceAddresses].sort(), 'the stored addresses were changed');
+      if (mode === 'strict') {
+        assert.equal(r.status, 409, fmt(r));
+        assert.equal(over.outcome, 'refused', fmt(r));
+        assert.equal(after.properties?.since, undefined, 'a refused import converged the edge');
+      } else {
+        assert.equal(r.status, 200, fmt(r));
+        assert.equal(r.body?.status, 'completed', fmt(r));
+        assert.equal(over.outcome, 'recorded', fmt(r));
+        assert.equal(after.properties?.since, 1999, 'the rest of the statement did not converge onto the edge');
+      }
+    });
+  }
+
+  // G6-4: the two statements fall in two windows, and what the first window stored with the second statement's addresses passes the bound: the edge is
+  // this file's own, so the import is refused in every mode, naming the count, with nothing written.
+  it('two statements of one edge in two windows whose addresses together pass the bound are refused in every mode', async () => {
+    const act = await import('../../server/dist/spaces/rdf-import-act.js');
+    const five = (tag) => Array.from({ length: 5 }, (_, k) => `https://zz.example.org/win/${tag}${k}`);
+    const lines = [
+      person('a1', 'Ada1'), person('b1', 'Bea1'),
+      `<${src('a1')}> <${vocab('edge/knows')}> <${src('b1')}> .`, `<${src('b1')}> <${vocab('edge/knows')}> <${src('a1')}> .`,
+      `<https://zz.example.org/reifiers/g1> a <${vocab('edge/knows')}> ; <${RDF}reifies> <<( <${src('a1')}> <${vocab('edge/knows')}> <${src('b1')}> )>> ; <${OWL_SAME_AS}> ${five('one').map(a => `<${a}>`).join(', ')} .`,
+      `<https://zz.example.org/reifiers/g2> a <${vocab('edge/knows')}> ; <${RDF}reifies> <<( <${src('b1')}> <${vocab('edge/knows')}> <${src('a1')}> )>> ; <${OWL_SAME_AS}> ${five('two').map(a => `<${a}>`).join(', ')} .`,
+    ];
+    act.setRdfImportKnobsForTest({ window: 1 });
+    let r;
+    try { r = await d.importRest(writer.key, T.winOver, lines.join('\n'), { format: 'turtle', params: { sourceBase: baseOf(SRC) } }); } finally { act.setRdfImportKnobsForTest(null); }
+    const over = (r.body?.report?.reasons ?? r.body?.reasons ?? []).find(x => x.code === 'source-addresses-over-bound');
+    assert.ok(over !== undefined, `no source-addresses-over-bound: ${fmt(r)}`);
+    assert.equal(r.status, 409, fmt(r));
+    assert.equal(over.outcome, 'refused', fmt(r));
+    assert.match(over.message, /stated twice/, `the case is not named: ${over.message}`);
+    assert.equal((await d.records(T.winOver, 'edges')).length, 0, 'an edge of a refused import was written');
   });
 });

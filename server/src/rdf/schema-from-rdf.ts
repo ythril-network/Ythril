@@ -248,7 +248,7 @@ function nameOfPropDraft(prop: PropDraft): string {
  * sub-type's redeclaration of that property (bundle-277 H2, design Q2): the address is the ancestor's, so it is no `iri` of the sub-type's own, and
  * the statement that claimed it is read as the declaration. An equivalent of the type is no ancestor (two equivalent types that share an `iri` both
  * keep it), and a property of another name at the address is the sub-type's own (R4-3). The walk of the inherited classes is bounded
- * ({@link INHERITED_FROM_MAX}): where it stopped before it could place an `iri`, the `iri` is kept and its statement is named `too-large`, so the
+ * ({@link INHERITED_FROM_MAX}): where it stopped before it could place an `iri`, the `iri` is left out and its statement is named `too-large` (and not taken), so the
  * import never keeps an address as the type's own in silence.
  */
 function dropInheritedIri(ctx: ReadContext, draft: TypeDraft, prop: PropDraft, name: string, placed: Place): void {
@@ -262,7 +262,9 @@ function dropInheritedIri(ctx: ReadContext, draft: TypeDraft, prop: PropDraft, n
   if (![...inherited].some(holdsIt)) {
     if (inheritedFromWasCut(inherited)) {
       for (const c of iris) {
-        if (c.stmt !== undefined) ctx.ledger.name(c.stmt, 'too-large', `the type inherits from more than ${INHERITED_FROM_MAX} classes, the most the reader walks: whether this address is an ancestor's is not read, and the iri is kept as the type's own`, placed);
+        if (c.stmt !== undefined) ctx.ledger.name(c.stmt, 'too-large', `the type inherits from more than ${INHERITED_FROM_MAX} classes, the most the reader walks: whether this address is an ancestor's is not read, so the iri is left out`, placed);
+        // A statement named is not also taken (R6-4): taken wins in the ledger's counts, and the report would count it taken.
+        prop.claims.splice(prop.claims.indexOf(c), 1);
       }
     }
     return;

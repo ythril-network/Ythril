@@ -19,7 +19,7 @@
  */
 import { peerText } from '../util/log.js';
 import type { RdfFormat } from './serialize.js';
-import type { ImportMode } from './import-reasons.js';
+import { reasonOutcome, type ImportMode, type ImportReasonCode } from './import-reasons.js';
 import type { Quad, Term } from './literals.js';
 import type { OpKind, ReasonEntry } from './quads-to-ops.js';
 import type { SchemaChange } from './schema-from-rdf-modes.js';
@@ -258,6 +258,13 @@ export class ReportBuilder {
     }
     const code = refusal.code ?? PLAN_REFUSED;
     this.add({ ...base, code, message: sentence(code) });
+  }
+  /**
+   * A reason the dry plan answers for a record it still plans (a stored edge's further source address, which is not kept): its outcome is the mode's,
+   * as the table of reasons says (`reasonOutcome`), so a strict space refuses the import and a warn or off space records it.
+   */
+  plannedReason(code: ImportReasonCode, kind: string, subject: string, message: string): void {
+    this.add({ code, outcome: reasonOutcome(code, this.report.mode), kind, subject, statements: [], statementCount: 0, message });
   }
   /**
    * A record of a commit window the store no longer let be written, though the dry plan passed it (a stored record it converges onto, links to

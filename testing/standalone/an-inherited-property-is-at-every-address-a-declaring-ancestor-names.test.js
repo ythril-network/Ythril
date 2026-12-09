@@ -25,6 +25,8 @@
  * - S9 (G3-1) a redeclaration named a prefix after the sub-type.
  * - S10 any small hierarchy: every exported record conforms to the exported shapes (seeded and bounded; a failure names its seed).
  * - D3 a file that states a property at the sub-type's own address (`Employee#name2`, Employee no namer) is still read.
+ * - R6-3 a unit or a tag at one address and another value at the other, on a property with no mark: the reader kept the unit's value (a number beside it was
+ *   named `property-not-marked-as-quantity`) or the plain text and the tagged companion; it names `inherited-values-differ` and leaves the property out.
  *
  * The SHACL checks read the data graph with the ontology's `rdfs:subClassOf` statements, and an `owl:equivalentClass` read as `rdfs:subClassOf`
  * both ways: what an OWL reader entails, so a shape reaches every record its class reaches.
@@ -181,6 +183,50 @@ describe('S2 two addresses of one property with two values', () => {
       assert.deepEqual(reasons.map(r => r.code), [], `${a}/${b}`);
       assert.deepEqual(ops[0]?.fields?.properties, { name2: a ?? b }, `${a}/${b}`);
     }
+  });
+});
+
+// R6-3: a tag or a unit on a property the record states at two addresses. Values that differ between the addresses are no one value: the reader names
+// `inherited-values-differ` and leaves the property out (warn and off), whatever the other address's value looks like (a number beside a unit, a plain
+// text beside a tagged one), as it does for two plain values.
+describe('R6-3 an unmarked property with a unit or a tag at one address and another value at the other', () => {
+  const UCUM = 'https://w3id.org/cdt/ucum';
+  const DECIMAL = 'http://www.w3.org/2001/XMLSchema#decimal';
+  const X = 'http://ex.org/x6';
+  const WARNED = meta({
+    Person: { propertySchemas: { w: { type: 'number' }, name2: { type: 'string' } } },
+    Worker: { propertySchemas: { w: { type: 'number' }, name2: { type: 'string' } } },
+    Employee: { subTypeOf: ['Person', 'Worker'] },
+  }, 'warn');
+  const file = (...statements) => [q(X, RDF_TYPE, classOf('Employee')), q(X, LABEL, lit('Xan')), ...statements];
+  const run = (statements) => translate(WARNED, file(...statements), { minted: [[X, 'm-x']] });
+  const tagged = (value, language) => ({ kind: 'literal', value, language });
+  const typed = (value, datatype) => ({ kind: 'literal', value, datatype });
+
+  const cases = [
+    ['a unit at one address and a number at the other', [q(X, at('Person', 'w'), typed('5 kg', UCUM)), q(X, at('Worker', 'w'), typed('7', DECIMAL))], ['w', 'w@unit']],
+    ['a tagged text at one address and a plain one at the other', [q(X, at('Person', 'name2'), tagged('a', 'en')), q(X, at('Worker', 'name2'), lit('b'))], ['name2', 'name2@en']],
+    ['two units at the two addresses', [q(X, at('Person', 'w'), typed('5 kg', UCUM)), q(X, at('Worker', 'w'), typed('6 kg', UCUM))], ['w', 'w@unit']],
+    ['two tagged texts of one language at the two addresses', [q(X, at('Person', 'name2'), tagged('a', 'en')), q(X, at('Worker', 'name2'), tagged('b', 'en'))], ['name2', 'name2@en']],
+  ];
+  for (const [what, statements, keys] of cases) {
+    it(`${what}: inherited-values-differ, recorded, and the property is left out`, () => {
+      const { ops, reasons } = run(statements);
+      const hit = reasons.find(r => r.code === 'inherited-values-differ');
+      assert.ok(hit, `no inherited-values-differ: ${JSON.stringify(reasons.map(r => `${r.code}:${r.outcome}`))}`);
+      assert.equal(hit.outcome, 'recorded');
+      const properties = ops[0]?.fields?.properties ?? {};
+      assert.deepEqual(keys.filter(k => k in properties), [], `the property is not left out: ${JSON.stringify(properties)}`);
+    });
+  }
+
+  it('the same unit, or the same tagged text, at both addresses is one value: no reason of difference, kept under the naming rule', () => {
+    const unit = run([q(X, at('Person', 'w'), typed('5 kg', UCUM)), q(X, at('Worker', 'w'), typed('5 kg', UCUM))]);
+    assert.equal(unit.reasons.find(r => r.code === 'inherited-values-differ'), undefined);
+    assert.deepEqual(unit.ops[0]?.fields?.properties, { w: 5, 'w@unit': 'kg' });
+    const tag = run([q(X, at('Person', 'name2'), tagged('a', 'en')), q(X, at('Worker', 'name2'), tagged('a', 'en'))]);
+    assert.equal(tag.reasons.find(r => r.code === 'inherited-values-differ'), undefined);
+    assert.deepEqual(tag.ops[0]?.fields?.properties, { 'name2@en': 'a' });
   });
 });
 

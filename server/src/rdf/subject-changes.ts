@@ -51,7 +51,7 @@ import { iri, languageKeyOf, stdIri, type IriTerm, type Quad, type Term } from '
 // A record's source address (Q-967): writable by a change set, `INSERT DATA { <R> owl:sameAs <X> }` adds one and `DELETE DATA` removes it.
 import { OWL_SAME_AS } from './source-address-values.js';
 import {
-  classOfType, groupSubjectOf, LINKS_HELD, predicateRole, quadsToOps, recordKey, tripletsOfGroup, WRITABLE,
+  classOfType, classTermOf, groupSubjectOf, LINKS_HELD, predicateRole, quadsToOps, recordKey, tripletsOfGroup, typeDecidedBy, WRITABLE,
   type EntityFields, type FactFields, type ChronoFields, type EdgeFields, type Links, type MintedRecord, type NotTakenEntry, type OpKind, type QuadsToOpsContext,
   type QuadsToOpsResult, type ReasonEntry, type RecordOp, type StoredRecord,
 } from './quads-to-ops.js';
@@ -460,10 +460,8 @@ class Run {
     if (wider.size === 0) return () => false;
     return (q) => {
       if (q.subject.kind !== 'iri' || q.subject.value !== own || q.predicate.value !== RDF_TYPE) return false;
-      const c = classOfType(q.object);
-      if (c.as !== 'class') return false;
-      const term = termOfIri(c.iri, this.ctx.names);
-      return term.answer === 'term' && term.owners.some(w => w.kind === g.kind && w.prop === undefined && w.type !== null && wider.has(w.type));
+      const term = classTermOf(q.object, this.ctx.names);
+      return term !== null && term.owners.some(w => w.kind === g.kind && w.prop === undefined && w.type !== null && wider.has(w.type));
     };
   }
 
@@ -487,18 +485,6 @@ class Run {
       const addresses = owned.size === 1 ? [...owned.values()][0] ?? [] : [];
       return addresses.filter(a => a !== q.predicate.value).map(a => ({ ...q, predicate: iri(a) }));
     };
-  }
-
-  /** The type an Update gives the record by the type statements it inserts (the first that names a type of the kind), `null` when none does. */
-  private typeStatedBy(types: readonly Quad[], kind: Group['kind']): string | null {
-    for (const q of types) {
-      const c = classOfType(q.object);
-      if (c.as !== 'class') continue;
-      const term = termOfIri(c.iri, this.ctx.names);
-      const owner = term.answer === 'term' ? term.owners.find(w => w.kind === kind && w.prop === undefined && w.type !== null) : undefined;
-      if (owner?.type !== undefined && owner.type !== null) return owner.type;
-    }
-    return null;
   }
 
   private stored(g: Group, form: Form): Array<ChangedOp | RecordDelete> {
@@ -579,7 +565,12 @@ class Run {
     // that retypes the record states the old type's addresses in what it removes and the new type's in what it inserts (R5-1).
     const retyped = typeRemoved.length > 0 || typesAdded.length > 0;
     const sameAddressesRemoved = this.siblingsAt(g, doc['type'], form.own);
-    const sameAddressesInserted = retyped ? this.siblingsAt(g, this.typeStatedBy(typesAdded, g.kind), form.own) : sameAddressesRemoved;
+    // The type the record ends with is the one the translator decides among the type statements the target holds (the stored ones the Update leaves and
+    // the ones it inserts: `typeDecidedBy`), so an inserted type that does not win (several types of one kind) is not read at its addresses (R6-2); a
+    // retype that leaves no type statement that names one keeps the stored type (G6-2).
+    const typeDecided = typeDecidedBy([...typesStored.filter(q => !removedSigs.has(quadSig(q))), ...typesAdded], g.kind, this.ctx.names);
+    const typeAfter = typeDecided === undefined ? doc['type'] : typeDecided;
+    const sameAddressesInserted = retyped ? this.siblingsAt(g, typeAfter, form.own) : sameAddressesRemoved;
     // What the Update states after its removals, at any address (an insert the record already holds included): a value it removes at one address and
     // states at another stays.
     const statedAfter = new Set(g.inserted.flatMap(a => [a, ...sameAddressesInserted(a)]).map(quadSig));

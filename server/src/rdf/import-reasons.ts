@@ -81,7 +81,7 @@ export const IMPORT_REASONS = Object.freeze({
   'source-address-held-twice': row('source-address-held-twice', STRICT, 'Two records of this space already hold the address as a source address, so it cannot say which one it names; the records are named.'),
   'source-address-claimed-twice': row('source-address-claimed-twice', STRICT, 'More than one subject of the file or Update states the address as a source address, and a record keeps it once: the first keeps it; the records are named.'),
   'source-address-names-a-space-record': row('source-address-names-a-space-record', STRICT, 'The address lies under the base of a space on this instance, so it names a record here and is not kept as a source address.'),
-  'source-addresses-over-bound': row('source-addresses-over-bound', STRICT, 'The record already keeps as many source addresses as it may; the further address is not kept. An edge the file states twice whose two statements together name more than a record keeps is refused in every mode, and nothing is trimmed.'),
+  'source-addresses-over-bound': row('source-addresses-over-bound', STRICT, 'The record already keeps as many source addresses as it may; the further address is not kept: refused in strict, recorded in warn and off (a stored record, or an edge the store already held, keeps the addresses it has). Only an edge the file itself states twice, whose statements together name more than a record keeps, is refused in every mode, and nothing is trimmed.'),
   ...UPDATE_REASONS,
 } satisfies Record<string, ImportReasonRow>);
 

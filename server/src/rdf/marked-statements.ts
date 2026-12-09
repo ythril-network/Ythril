@@ -169,8 +169,18 @@ function readQuantity(
  * A property with no mark whose statements carry a tag or a unit (design Q2): each tagged value and the UCUM value are answered by the reason
  * that names the mark, and kept, where the mode records it, under the key the naming rule would give (`label@de`; `weight` and `weight@unit`).
  * A number beside a UCUM value is answered and not kept: no usual unit exists to check it against. The rest is read as any property is.
+ *
+ * `byAddress`: the statements by the address of the property they are at (an inherited property is written at each namer's, `property-home.ts`). One
+ * property at several addresses is one value, so addresses that state different values say no one value: `inherited-values-differ`, and the property
+ * is left out whole (its tagged and unit keys too), whatever the values look like (R6-3).
  */
-export function readUnmarked(L: MarkLedger, readers: MarkReaders, prop: string, quads: readonly Quad[], properties: Record<string, PropertyValue>): void {
+export function readUnmarked(L: MarkLedger, readers: MarkReaders, prop: string, byAddress: ReadonlyArray<readonly Quad[]>, properties: Record<string, PropertyValue>): void {
+  const quads = byAddress.flat();
+  const valuesAt = byAddress.map(qs => new Set(qs.map(q => JSON.stringify(q.object))));
+  if (valuesAt.some(values => values.size !== valuesAt[0]!.size || [...values].some(v => !valuesAt[0]!.has(v)))) {
+    L.reason('inherited-values-differ', quads);
+    return;
+  }
   const tagged = new Map<string, { key: string; quads: Quad[] }>();
   const ucums: Quad[] = [];
   const numbers: Quad[] = [];

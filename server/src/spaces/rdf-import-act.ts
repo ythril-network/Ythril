@@ -428,6 +428,7 @@ async function dryPlanOnce(run: Run, builder: ReportBuilder, seeds: ReadonlyMap<
       const id = seededIdOf(op);
       if (id !== undefined) refused.add(id);
     }
+    for (const { index, message } of result.addressesNotKept) builder.plannedReason('source-addresses-over-bound', kind, w[index]!.correlation, message);
     for (const taken of result.unseeded) refused.add(taken.id);
     for (const plan of result.plans) if (plan) kinds[kind][plan.op === 'insert' ? 'inserted' : 'converged'] += 1;
   }

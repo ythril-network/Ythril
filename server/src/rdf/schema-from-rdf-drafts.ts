@@ -185,7 +185,7 @@ function equivalentsBack(store: Store): ReadonlyMap<string, readonly string[]> {
  * classes in one chain would otherwise hold the whole chain per class (N squared entries, a container's memory at a few ten thousands); a class past
  * the bound is read by the ancestors within it. The bound is exact: no walk, nor the equivalents of one class, adds a class past it. A walk that left
  * a class out says so ({@link inheritedFromWasCut}), and the reader names every `iri` it could not place by the ancestors it read as `too-large`
- * (`dropInheritedIri`): the `iri` is kept, as the type's own, and the statement is named.
+ * (`dropInheritedIri`): the `iri` is left out, and the statement is named and not taken.
  */
 export const INHERITED_FROM_MAX = 256;
 /** A walk's answer is kept for the next ask only when it is this small: the answers of a long chain are made again, never held per class. */
@@ -196,9 +196,9 @@ interface Cut { cut: boolean }
 
 /**
  * The class at `address` and every class the file makes it equivalent to, either way, transitively; at most {@link INHERITED_FROM_MAX}, and a class
- * left out for that is said in `walk`.
+ * left out for that is said in `cut`.
  */
-function equivalenceClassOf(ctx: Pick<ReadContext, 'store'>, back: ReadonlyMap<string, readonly string[]>, address: string, walk: Cut): Set<string> {
+function equivalenceClassOf(ctx: Pick<ReadContext, 'store'>, back: ReadonlyMap<string, readonly string[]>, address: string, cut: Cut): Set<string> {
   const out = new Set([address]);
   const stack = [address];
   while (stack.length > 0) {
@@ -206,7 +206,7 @@ function equivalenceClassOf(ctx: Pick<ReadContext, 'store'>, back: ReadonlyMap<s
     const next = [...ctx.store.ofIri(at, OWL('equivalentClass')).flatMap(s => (s.quad.object.kind === 'iri' ? [s.quad.object.value] : [])), ...(back.get(at) ?? [])];
     for (const c of next) {
       if (out.has(c)) continue;
-      if (out.size >= INHERITED_FROM_MAX) { walk.cut = true; return out; }
+      if (out.size >= INHERITED_FROM_MAX) { cut.cut = true; return out; }
       out.add(c);
       stack.push(c);
     }

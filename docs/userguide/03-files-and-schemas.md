@@ -579,7 +579,9 @@ Two OWL statements are read with care. An `owl:inverseOf` pair of two properties
 inverse name: a label the space already declares keeps its direction; otherwise the side whose label already has edges stored
 keeps it, and in a space with none the subject of the file's one statement is the stored side (as the export writes it). The other
 side is no label of its own, and its statements are listed as not read (`inverse-name`, or `kept-as-stored` when `expand` keeps a stored label as it is). An `owl:AllDisjointClasses` list makes
-every pair of its classes disjoint with each other. A list too long, or a file whose inverse pairs name too many labels to look up,
+every pair of its classes disjoint with each other. A list too long, a list that would give one class more disjoint types than a type
+lists (32), a file whose inverse pairs name too many labels to look up, or an address a property of a sub-type states that lies past the
+256 classes the reader walks up the hierarchy (it cannot tell whether the address is an ancestor's, so the `iri` is left out),
 is not read and is listed as `too-large`; nothing is guessed. An OWL or RDFS term no type schema holds is listed as not read too.
 A whole space's schema and records round-trip through OWL with `scripts/owl-round-trip.mjs`
 ([OWL Round Trip](../integration-guide/06k-owl.md)).

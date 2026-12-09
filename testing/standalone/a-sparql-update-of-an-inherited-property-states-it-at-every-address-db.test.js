@@ -17,6 +17,9 @@
  * - R5-1 an Update that also retypes the record (`DELETE { <e> a Employee . <e> Person#name2 "a" } INSERT { <e> a Contractor . <e> Person#name2 "b" }`)
  *   turned the rule off: the old Worker#name2 stayed beside the new Person#name2, the reader named `inherited-values-differ` and the record lost
  *   name2 (strict: refused). A removed statement applies at every address of the OLD type, an inserted one at every address of the NEW type.
+ * - R6-2 the NEW type was the first type the Update inserts, where the import gives the record the type it decides among every type statement the record
+ *   keeps and inserts (schema types first, then the first address in code-unit order): an Update that inserted `Zed` beside a kept `Employee` read its
+ *   statement at Zed's addresses, and stored a value from a statement its own answer does not take. The type is now decided by the translator's one rule.
  * - G1-3 the counts of the answer are of the statements the Update states, not of what it implies at the other addresses.
  *
  * Both spaces run in one harness (two harnesses cannot share a process).
@@ -38,6 +41,8 @@ const SCHEMAS = {
     Employee: { subTypeOf: ['Person', 'Worker'] },
     Contractor: { subTypeOf: ['Person', 'Worker'] },
     Clerk: { subTypeOf: ['Person'] },
+    Third: { propertySchemas: { name2: { type: 'string' } } },
+    Zed: { subTypeOf: ['Person', 'Worker', 'Third'] },
   },
 };
 const MODES = ['warn', 'strict'];
@@ -116,6 +121,19 @@ describe('a SPARQL Update of an inherited property, in a warn and in a strict sp
       assert.equal(a.status, 200, said(a));
       assert.equal(await typeOf(), 'Clerk');
       assert.equal(await nameOf(), 'b', 'the record does not hold the inserted value of name2');
+    });
+
+    // R6-2: the type the record ends with is the one the translator decides (the schema's types first, then the address in code-unit order, the stored type
+    // statements counted): an inserted type that does not win is not the record's, so what the Update inserts is not read at ITS addresses.
+    it(`R6-2 (${mode}): a retype that does not take (Employee is kept, Zed is several types of one kind) states its value at no address of Zed`, async () => {
+      await seed();
+      const a = await update(`DELETE { ${e} ${addr(space, 'Person')} "a" } INSERT { ${e} a ${typeIri('Zed')} . ${e} ${addr(space, 'Third')} "b" } WHERE {}`);
+      assert.equal(await typeOf(), 'Employee', `the record was retyped: ${said(a)}`);
+      assert.notEqual(await nameOf(), 'b', `name2 was stored from a statement the Update's own report does not take: ${said(a)}`);
+      if (mode === 'strict') {
+        assert.notEqual(a.status, 200, `a strict space took an Update that names several types of one kind: ${said(a)}`);
+        assert.equal(await nameOf(), 'a', 'a refused Update changed the record');
+      } else assert.equal(a.status, 200, said(a));
     });
 
     // G1-3: the counts are of the statements the Update states; what it implies at the other addresses is not counted as a statement of its own.
