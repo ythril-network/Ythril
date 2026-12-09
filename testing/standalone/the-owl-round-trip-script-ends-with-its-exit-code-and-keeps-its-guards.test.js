@@ -18,7 +18,13 @@
  * - **A walk with a bound** (L11): a space with more edge labels than `WALK_LABELS_MAX` is walked over the first of them and says so in a
  *   note; the traversal requests stay within the product the constants state.
  *
+ * - **The walk's own bounds** (L1, L11): a space with more entities by name than `WALK_STARTS_MAX` is walked from the first of them and says so;
+ *   a traversal comparison that outlasts `--timeout-ms` ends the run with 3 and the walk-deadline line, before the walks that are left.
+ *
  * ## Seen red
+ *
+ * With the walk's cap on starts removed the script sent one request pair for every entity (410 requests where 400 are allowed), and with the walk's
+ * deadline check removed a comparison far past `--timeout-ms` ended 0.
  *
  * Expected on the script before fix round 1: the import takes the bound twice (the busy case ends at about 1.8 times `--timeout-ms`), a read
  * that ends short of its total is compared as whole (exit 0 over fewer rows), and no label is capped (the note is missing and the requests
@@ -79,7 +85,10 @@ function stub(scenario) {
       }
       if (req.method === 'POST' && url.pathname === '/api/graph_traverse') {
         seen.traversals++;
-        return json(200, { ok: true, data: { nodes: [{ id: body.startId, name: 'start', depth: 0 }], edges: [], limitReached: false } });
+        // A slow traversal (`traverseDelayMs`) answers late, as a store that is slow to walk does.
+        const answer = () => json(200, { ok: true, data: { nodes: [{ id: body.startId, name: 'start', depth: 0 }], edges: [], limitReached: false } });
+        if (scenario.traverseDelayMs) { setTimeout(answer, scenario.traverseDelayMs); return; }
+        return answer();
       }
       if (req.method === 'GET' && url.pathname === '/api/spaces/src/schema-rdf') return text('# the declarations\n');
       if (req.method === 'GET' && url.pathname === '/api/brain/spaces/src/export/rdf') return text('# the records\n# ythril-export: end\n');
@@ -193,5 +202,30 @@ describe('scripts/owl-round-trip.mjs: its exit codes and its guards', () => {
     assert.match(r.out, new RegExp(`note: walked over the first ${script.WALK_LABELS_MAX} of ${labels.length} edge labels`));
     const most = PEOPLE.length * (1 + script.WALK_LABELS_MAX) * 2;
     assert.ok(r.seen.traversals <= most, `${r.seen.traversals} traversal requests over two entities, more than the ${most} the label cap allows`);
+  });
+
+  it('a walk over more entities than WALK_STARTS_MAX starts from the first of them only, with a note (L11)', async () => {
+    const count = script.WALK_STARTS_MAX + 5;
+    const many = (prefix) => Array.from({ length: count }, (_, i) => entity(`${prefix}${i}`, `n${String(i).padStart(4, '0')}`));
+    const r = await runAgainst({ source: { entities: many('s') }, target: { entities: many('t') } }, ['--timeout-ms', '120000']);
+    assert.equal(r.code, 0, `exit ${r.code}\n${r.out}\n${r.err}`);
+    assert.match(r.out, new RegExp(`note: walked from the first ${script.WALK_STARTS_MAX} of ${count} entities by name`));
+    // No edge label, so one walk (both ways) per start, one request to each space.
+    assert.equal(r.seen.traversals, script.WALK_STARTS_MAX * 2, `${r.seen.traversals} traversal requests over ${count} entities, where ${script.WALK_STARTS_MAX} starts allow ${script.WALK_STARTS_MAX * 2}`);
+  });
+
+  it('a traversal comparison that outlasts --timeout-ms ends the run with 3 and the walk-deadline line (L1)', async () => {
+    const labels = ['la', 'lb', 'lc'];
+    const edges = (a, b) => labels.map((label, i) => ({ _id: `e${i}`, from: a, to: b, label }));
+    const bound = 1_500;
+    // Four walks per entity at 400 ms a request, two requests a walk: far past the bound, so the check before a walk must end the run.
+    const r = await runAgainst({
+      traverseDelayMs: 400,
+      source: { entities: people(), edges: edges('s1', 's2') }, target: { entities: peopleTarget(), edges: edges('t1', 't2') },
+    }, ['--timeout-ms', String(bound)], 60_000);
+    assert.equal(r.code, 3, `exit ${r.code}\n${r.out}\n${r.err}`);
+    assert.match(r.err, new RegExp(`the traversals of src and dst were not all compared within ${bound} ms \\(--timeout-ms\\)`));
+    const all = PEOPLE.length * (1 + labels.length) * 2;
+    assert.ok(r.seen.traversals < all, `the walk went on past its deadline: ${r.seen.traversals} of ${all} traversal requests`);
   });
 });
