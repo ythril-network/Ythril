@@ -1,7 +1,7 @@
 /**
- * The Brain's Data model tab (D-96, rows C1 to C3): the space's data model in a tab of its own, out of the Overview. No title line: a bar with
- * the "?" that shows what the view is and how to move in it, Reset view and Zoom to fit at its right, and under it the 3D scene, which fills the
- * window down to its bottom edge.
+ * The Brain's Data model tab (D-96, rows C1 to C3): the space's data model in a tab of its own, out of the Overview. No title line: the shared
+ * view bar (bundle-441, `app-view-bar`, the Graph tab's too) with Reset view and Zoom to fit as its pills, then the "?" that shows what the
+ * view is and how to move in it, at its right in that order; under it the 3D scene, which fills the window down to its bottom edge.
  *
  * It reads the model itself (`BrainApi.getErModel`), as the Overview's panel did, so the shell preloads nothing for a tab nobody opened. While the
  * read is pending the area says so; a failed read shows the reason under its text and a Retry.
@@ -21,6 +21,7 @@ import { httpErrorReason } from '../../core/http-error';
 import type { ErModel } from '../../core/er-model.types';
 import { ErrorStateComponent } from '../../shared/error-state.component';
 import { HelpToggleComponent } from '../../shared/help-toggle.component';
+import { VIEW_BAR } from '../../shared/view-bar';
 import { sceneModelOf } from './data-model/er-scene-model';
 import { Scene3dComponent } from './data-model/scene-3d.component';
 import { watchPlace } from './data-model/layout-watch';
@@ -33,35 +34,34 @@ const MIN_TAB_HEIGHT = 320;
 @Component({
   selector: 'app-data-model-tab',
   standalone: true,
-  imports: [TranslocoPipe, Scene3dComponent, HelpToggleComponent, ErrorStateComponent],
+  imports: [TranslocoPipe, Scene3dComponent, HelpToggleComponent, ErrorStateComponent, VIEW_BAR],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [`
     :host { display: flex; flex-direction: column; min-height: 0; }
-    .dm-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; flex: none; padding: 6px 2px 8px; }
+    .dm-bar { flex: none; }
+    .dm-tools-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
+    .dm-tools { display: flex; gap: 6px; flex: none; }
     .dm-help { font-size: 12.5px; color: var(--text-secondary); }
     .dm-help p { margin: 0 0 4px; }
-    .dm-tools { display: flex; gap: 6px; margin-left: auto; flex: none; }
-    .dm-tools button { font: inherit; font-size: 12.5px; color: var(--text-primary); background: var(--bg-surface); border: 1px solid var(--border);
-      border-radius: var(--radius-md); padding: 3px 10px; cursor: pointer; }
-    .dm-tools button:hover { border-color: var(--text-muted); }
-    .dm-tools button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .dm-state { padding: 24px 4px; color: var(--text-secondary); font-size: 13px; }
   `],
   template: `
-    <div class="dm-bar">
-      <app-help-toggle label="brain.dataModel.helpToggle">
-        <div class="dm-help">
-          <p>{{ 'brain.dataModel.help' | transloco }}</p>
-          <p>{{ 'brain.dataModel.cameraHelp' | transloco }}</p>
-        </div>
-      </app-help-toggle>
-      @if (hasBoxes()) {
-        <span class="dm-tools">
-          <button type="button" class="dm-reset" (click)="scene()?.resetView()">{{ 'brain.dataModel.resetView' | transloco }}</button>
-          <button type="button" class="dm-fit" (click)="scene()?.zoomToFit()">{{ 'brain.dataModel.zoomToFit' | transloco }}</button>
-        </span>
-      }
-    </div>
+    <app-view-bar class="dm-bar">
+      <span vbTools class="dm-tools-row">
+        @if (hasBoxes()) {
+          <span class="dm-tools">
+            <app-view-bar-pill class="dm-reset" [label]="'viewBar.resetView' | transloco" [hint]="'brain.dataModel.resetViewHint' | transloco" (press)="scene()?.resetView()" />
+            <app-view-bar-pill class="dm-fit" [label]="'viewBar.zoomToFit' | transloco" [hint]="'brain.dataModel.zoomToFitHint' | transloco" (press)="scene()?.zoomToFit()" />
+          </span>
+        }
+        <app-help-toggle label="brain.dataModel.helpToggle">
+          <div class="dm-help">
+            <p>{{ 'brain.dataModel.help' | transloco }}</p>
+            <p>{{ 'brain.dataModel.cameraHelp' | transloco }}</p>
+          </div>
+        </app-help-toggle>
+      </span>
+    </app-view-bar>
     @if (failed(); as f) {
       <app-error-state [message]="'brain.dataModel.loadFailed' | transloco" [reason]="f.reason" (retry)="retry()" />
     } @else if (model(); as m) {
