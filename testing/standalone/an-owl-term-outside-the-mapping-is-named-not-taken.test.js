@@ -77,4 +77,18 @@ describe('an OWL or RDFS term outside the D-75 term set', () => {
       assert.ok(answer.typeSchemas.edge?.knows, `${term}: knows was not taken`);
     }
   });
+
+  // R3 (fix round 1): the sweep names a term OUTSIDE b1. A statement of a b1 predicate (rdfs:label, rdfs:comment, owl:sameAs, ...) about no
+  // class or property the reader takes (an individual's, as a data file carries them) is no term outside b1: it is not named with that text.
+  it('an individual\'s rdfs:label, rdfs:comment, owl:sameAs and owl:differentFrom are not named as terms outside the set', () => {
+    const individual = [
+      Q(ex('ada'), 'rdfs:label', { kind: 'literal', value: 'Ada' }), Q(ex('ada'), 'rdfs:comment', { kind: 'literal', value: 'a person' }),
+      Q(ex('ada'), 'owl:sameAs', ex('ada2')), Q(ex('ada'), 'owl:differentFrom', ex('bob')),
+    ];
+    const answer = read([...base, ...individual], { from: ['declared'] });
+    assert.deepEqual(answer.refusals, []);
+    const wrongly = answer.notTaken.filter(n => n.subject === ex('ada'));
+    assert.deepEqual(wrongly, [], `a statement of a b1 predicate about an individual was named as a term outside the D-75 set: ${JSON.stringify(wrongly)}`);
+    assert.equal(answer.counts.statements, answer.counts.taken + answer.counts.notTaken + answer.counts.outside);
+  });
 });

@@ -36,19 +36,32 @@ export type TypeRelationField = typeof RDF_TYPE_RELATION_FIELDS[number];
 /** Whether a meta has RDF switched on: the one reading of the switch, `rdf.enabled === true` (absent is off). */
 export const rdfIsOn = (meta: { readonly rdf?: SpaceMeta['rdf'] } | undefined | null): boolean => meta?.rdf?.enabled === true;
 
+/** What a merge answered for one input meta: the parts it read, so a changed meta is merged afresh, and the merged meta handed back. */
+interface Merged { readonly rdf: unknown; readonly typeSchemas: unknown; readonly edges: unknown; readonly missing: string; readonly out: object }
+const mergedByMeta = new WeakMap<object, Merged>();
+
 /**
  * `meta` with each fixed definition its edge map does not hold, while RDF is on; any other meta is returned as itself (the same object), so
  * a space that is not switched on reads byte for byte what it read before. An own definition of a fixed label is never overwritten (the
  * save doors refuse one while RDF is on; a peer's layer may still bring one, and it is the space's to keep).
+ *
+ * The same input meta gives the same merged object (a WeakMap on the input), so the caches keyed on the meta object (the type closure, the
+ * label readings, the claimed term addresses) are hit by every request after the first, never rebuilt per request. The answer is made afresh
+ * when the input's rdf, type schemas or edge map is another object, or a fixed label's presence has changed.
  */
 export function withRdfFixedDefinitions<M extends { readonly rdf?: SpaceMeta['rdf']; readonly typeSchemas?: SpaceMeta['typeSchemas'] }>(meta: M): M {
   if (!rdfIsOn(meta)) return meta;
   const edges = meta.typeSchemas?.edge;
   const missing = RDF_FIXED_LABELS.filter(label => !(edges && Object.hasOwn(edges, label)));
   if (missing.length === 0) return meta;
+  const held = mergedByMeta.get(meta);
+  const key = missing.join(',');
+  if (held && held.rdf === meta.rdf && held.typeSchemas === meta.typeSchemas && held.edges === edges && held.missing === key) return held.out as M;
   const edge: Record<string, TypeSchema> = { ...(edges ?? {}) };
   for (const label of missing) edge[label] = RDF_FIXED_DEFINITIONS[label as keyof typeof RDF_FIXED_DEFINITIONS] as TypeSchema;
-  return { ...meta, typeSchemas: { ...(meta.typeSchemas ?? {}), edge } };
+  const out = { ...meta, typeSchemas: { ...(meta.typeSchemas ?? {}), edge } };
+  mergedByMeta.set(meta, { rdf: meta.rdf, typeSchemas: meta.typeSchemas, edges, missing: key, out });
+  return out;
 }
 
 /**

@@ -327,4 +327,19 @@ describe('the D-75 terms a file states: the fixed labels, and an inverse pair th
     assert.deepEqual(answer.refusals, [], 'an own pair whose two labels are both declared is refused');
     assert.deepEqual(answer.typeSchemas.edge, { owns: { inverseOf: 'ownedBy' } });
   });
+  // R1 (fix round 1): a pre-bundle export wrote the fixed labels as NodeShapes aimed at the vocabulary's edge/sameAs; the SHACL reader asks the
+  // same fixed-label question the OWL reader does, so the import of an old export builds no own sameAs type (an RDF-on space refuses one).
+  for (const [what, iri] of [
+    ["the vocabulary's edge/sameAs", `${VOCAB}edge/sameAs`], ['owl:sameAs', `${OWL_NS}sameAs`],
+    ["the vocabulary's edge/differentFrom", `${VOCAB}edge/differentFrom`], ['owl:differentFrom', `${OWL_NS}differentFrom`],
+  ]) {
+    it(`a NodeShape aimed at the subjects of ${what} is no own edge type, from declared and shacl together`, () => {
+      const answer = read([...base, Q(ex('S'), 'rdf:type', 'sh:NodeShape'), Q(ex('S'), 'sh:targetSubjectsOf', iri)], { from: ['declared', 'shacl'] });
+      assert.deepEqual(answer.refusals, [], what);
+      const own = Object.entries(answer.typeSchemas.edge ?? {}).filter(([name, def]) => name === 'sameAs' || name === 'differentFrom' || def?.iri === iri);
+      assert.deepEqual(own, [], `the SHACL reader built the fixed label ${what} as an own edge type: ${JSON.stringify(own)}`);
+      assert.equal(named(answer, 'sh:targetSubjectsOf').filter(n => n.why === 'no-field').length, 1, `${what}: the target is named no-field once`);
+      assert.equal(answer.counts.outside, 0, `${what}: a statement was left outside`);
+    });
+  }
 });

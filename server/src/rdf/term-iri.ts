@@ -22,7 +22,7 @@
  *
  * Pure: it reads only what it is handed.
  */
-import { KNOWLEDGE_TYPES, RESERVED_PREFIXES, iriFragment, iriSegment, isFixedDefinition, type KnowledgeType, type SpaceMeta } from '@ythril-network/schema';
+import { KNOWLEDGE_TYPES, RDF_FIXED_LABELS, RESERVED_PREFIXES, iriFragment, iriSegment, isFixedDefinition, type KnowledgeType, type SpaceMeta } from '@ythril-network/schema';
 import { isDeepStrictEqual } from 'node:util';
 import { RDF_RESERVED_PREDICATES, STANDARD_PREFIXES, YTHRIL_NS } from './ythril-vocabulary.js';
 import { CDT_NS, typeSchemaOf, typeSchemasOf } from './literals.js';
@@ -85,19 +85,16 @@ export function resolveTermIri(meta: SpaceMeta, kind: TermKind, type: string | n
 
 const OWL_NS = STANDARD_PREFIXES['owl']!;
 /**
- * The fixed-term row (Q-1098): the OWL property each fixed edge label (`RDF_FIXED_DEFINITIONS`) is, by label. The fixed definitions carry no
- * `iri` (an `iri` on them would change what `isFixedDefinition` knows them by, and with it every stored version text's reading), so the address
- * is answered here instead.
+ * The fixed-term row (Q-1098): the OWL property each fixed edge label (`RDF_FIXED_LABELS`) is, by label: derived from that list, so a label
+ * added there has its row here and the two cannot name different labels. The fixed definitions carry no `iri` (an `iri` on them would change
+ * what `isFixedDefinition` knows them by, and with it every stored version text's reading), so the address is answered here instead.
  */
-export const FIXED_TERM_IRIS: Readonly<Record<string, string>> = Object.freeze({
-  sameAs: OWL_NS.concat('sameAs'),
-  differentFrom: OWL_NS.concat('differentFrom'),
-});
+export const FIXED_TERM_IRIS: Readonly<Record<string, string>> = Object.freeze(Object.fromEntries(RDF_FIXED_LABELS.map(label => [label, OWL_NS.concat(label)])));
 
 /** The explicit addresses a resolved meta's own terms claim, types and properties alike; read once per meta object (A4), never per triple. */
 const claimedByMeta = new WeakMap<object, ReadonlySet<string>>();
 /** The explicit `iri` values of every type and property in `meta`, cached on the meta object: the meta handed in is the resolved one and is not mutated. */
-export function claimedTermIris(meta: SpaceMeta): ReadonlySet<string> {
+function claimedTermIris(meta: SpaceMeta): ReadonlySet<string> {
   const cached = claimedByMeta.get(meta);
   if (cached) return cached;
   const out = new Set<string>();
