@@ -58,8 +58,9 @@ import {
 import { recordTriples } from './record-triples.js';
 import { recordAddressable, recordIri, resolveTermIri } from './term-iri.js';
 import { labelReadingsOfEdgeTypes } from '../spaces/schema-closure-memo.js';
-import { resolveMetaRefs } from '../spaces/schema-validation.js';
-import { recordOfAddress, type AddressNames } from './term-reverse.js';
+import { resolveMetaRefs, typeClosureOf } from '../spaces/schema-validation.js';
+import { spellingsOf } from '../brain/write-plan/edge-declared-form.js';
+import { recordOfAddress, termOfIri, type AddressNames } from './term-reverse.js';
 
 export interface SubjectChangesContext {
   /** Why a source address is not kept (Q-967, `QuadsToOpsContext.sourceAddressRefusal`); absent, `owl:sameAs` is not writable. */
@@ -120,6 +121,8 @@ function sig(t: Term): string {
 /** A statement without its graph: the change set holds one graph, the form none. */
 const quadSig = (q: Quad): string => `${sig(q.subject)}${sig(q.predicate)}${sig(q.object)}`;
 const isNode = (t: Term): boolean => t.kind === 'iri' || t.kind === 'blank';
+/** A node's key, as a spelling's end is compared with it (an IRI and a blank node never share one). */
+const nodeKey = (t: Quad['subject']): string => (t.kind === 'iri' ? t.value : `_:${t.id}`);
 
 /**
  * `base` with one more entry, every other key asked of `base` itself. The context's `minted` may mint on ask (the Update planner's `MintedOnAsk`
@@ -154,6 +157,8 @@ class Run {
   private edgeByRelation: Map<string, string> | null = null;
   /** The relation statement each stored edge states, by edge id: what a statement in another spelling of its relationship is read as. */
   private readonly relationOfEdge = new Map<string, Quad>();
+  /** By edge id: every stored edge of the relationship a change-set statement reached it by, when it is stored more than once (Q-1099, F8). */
+  private readonly sameRelation = new Map<string, string[]>();
   /** By {@link recordKey}: the stored edges whose relation statement the change set inserts, that is states again (it is in the target, whatever else is removed). */
   private readonly reasserted = new Set<string>();
   /** The context the translator is handed: the stored records, and the triplets the whole change asserts and reifies (see {@link Run.translate}). */
@@ -175,13 +180,13 @@ class Run {
     this.placed.add(q);
   }
   private unplaced(quads: readonly Quad[]): Quad[] { return quads.filter(q => !this.placed.has(q)); }
-  private refuse(code: ImportReasonCode, quads: readonly Quad[]): void {
+  private refuse(code: ImportReasonCode, quads: readonly Quad[], records?: readonly string[]): void {
     const open = this.unplaced(quads);
     if (open.length === 0) return;
     open.forEach(q => this.place(q));
     const outcome = reasonOutcome(code, this.ctx.mode);
     if (outcome === 'refused') this.refusedHere = true;
-    this.out.reasons.push({ code, message: IMPORT_REASONS[code].message, outcome, kept: false, quads: open });
+    this.out.reasons.push({ code, message: IMPORT_REASONS[code].message, outcome, kept: false, quads: open, ...(records ? { records: [...records] } : {}) });
   }
   private noop(q: Quad): void { this.place(q); this.out.noops.push(q); }
   private notStored(q: Quad): void {
@@ -246,6 +251,17 @@ class Run {
     return form;
   }
 
+  /**
+   * Every stored edge a relation statement (`<from> <label> <to>`) is the asserted triple of, in any spelling of its relationship: the edge stating
+   * it as it is spelled first, then each stored under another spelling (Q-1099, F8: a relationship stored twice, a legacy row under the inverse
+   * name beside its declared twin, is reached in both rows). Empty for a statement no stored edge asserts.
+   */
+  private edgesOfRelation(q: Quad): string[] {
+    const own = this.edgeOfRelation(q);
+    if (own === null) return [];
+    return [own, ...this.edgesOfOtherSpellings(q).filter(id => id !== own)];
+  }
+
   /** The stored edge a relation statement (`<from> <label> <to>`) is the asserted triple of, by its statement. */
   private edgeOfRelation(q: Quad): string | null {
     if (edgeLabelOf(spokenOf(q), this.ctx.names) === null || !isNode(q.object)) return null;
@@ -259,24 +275,32 @@ class Run {
         if (relation !== undefined) { this.edgeByRelation.set(quadSig(relation), id); this.relationOfEdge.set(id, relation); }
       }
     }
-    return this.edgeByRelation.get(quadSig(q)) ?? this.edgeOfOtherSpelling(q);
+    return this.edgeByRelation.get(quadSig(q)) ?? this.edgesOfOtherSpellings(q)[0] ?? null;
   }
 
   /**
-   * The stored edge a relation statement is the asserted triple of under ANOTHER spelling of its relationship (pre-ship R5): `<Fluffy> ownedBy <Mia>`
+   * The stored edges a relation statement is the asserted triple of under ANOTHER spelling of its relationship (pre-ship R5): `<Fluffy> ownedBy <Mia>`
    * is `<Mia> owns <Fluffy>`, `<Bob> marriedTo <Mia>` is `<Mia> marriedTo <Bob>`, and either may be the stored one (a row stored under the inverse
-   * name before the declaration). The other spelling is the statement turned round under the other label, which the label readings give
-   * (`spellingsOf` at the triplet level); the stored edge is found by its relation statement as for the statement's own spelling.
+   * name before the declaration). The spellings are `spellingsOf`'s (Q-1099: the one rule, never a second turning here); each stored edge is found
+   * by its relation statement as for the statement's own spelling.
    */
-  private edgeOfOtherSpelling(q: Quad): string | null {
+  private edgesOfOtherSpellings(q: Quad): string[] {
     const label = edgeLabelOf(spokenOf(q), this.ctx.names);
-    if (label === null || !isNode(q.object) || this.edgeByRelation === null) return null;
+    if (label === null || !isNode(q.object) || this.edgeByRelation === null) return [];
     const readings = labelReadingsOfEdgeTypes(this.ctx.meta.typeSchemas?.edge);
-    const reading = readings.of(label);
-    const other = reading?.flipped ? reading.stored : reading?.symmetric ? label : readings.inverseNameOf(label);
-    if (other === undefined) return null;
-    const turned: Quad = { ...q, subject: q.object as Quad['subject'], predicate: iri(resolveTermIri(this.ctx.meta, 'edge', other)), object: q.subject };
-    return this.edgeByRelation.get(quadSig(turned)) ?? null;
+    const subject = nodeKey(q.subject);
+    const object = nodeKey(q.object as Quad['subject']);
+    const out: string[] = [];
+    for (const sp of spellingsOf(readings, { from: subject, to: object, label }).slice(1)) {
+      const fromSubject = sp.from === subject;
+      const spelled: Quad = {
+        ...q, subject: fromSubject ? q.subject : q.object as Quad['subject'], predicate: iri(resolveTermIri(this.ctx.meta, 'edge', sp.label)),
+        object: fromSubject ? q.object : q.subject,
+      };
+      const id = this.edgeByRelation.get(quadSig(spelled));
+      if (id !== undefined && !out.includes(id)) out.push(id);
+    }
+    return out;
   }
 
   // ------------------------------------------------------------------------------------------------------------------------------------
@@ -350,7 +374,10 @@ class Run {
     const pending = new Map<ImportReasonCode, Quad[]>();
     const refuseLater = (code: ImportReasonCode, q: Quad): void => { (pending.get(code) ?? pending.set(code, []).get(code)!).push(q); };
     const add = (sent: Quad, side: 'removed' | 'inserted'): void => {
-      const edge = this.edgeOfRelation(sent);
+      const edges = this.edgesOfRelation(sent);
+      const edge = edges[0] ?? null;
+      // F8: the other stored rows of the relationship are named beside it in what the statement's group answers.
+      if (edge !== null && edges.length > 1) this.sameRelation.set(edge, edges);
       // A statement in another spelling of a stored edge's relationship is that edge's own statement (pre-ship R5): everything below, the held-statement
       // check included, reads the statement the edge states.
       const held = edge === null ? undefined : this.relationOfEdge.get(edge);
@@ -418,6 +445,27 @@ class Run {
     return result.ops;
   }
 
+  /**
+   * Whether an inserted statement is a type the record already holds by entailment (Q-1099, F7): `<cat> a pet` where the record's stored type is
+   * a sub-type or an equivalent of it, as the query door reads the record. Such an INSERT is a no-op, never a retype, as an INSERT of a statement
+   * the graph holds is. Only while the change set removes no type statement of the record: a retype states the new type in full.
+   */
+  private entailedTypeOf(g: Group, doc: Record<string, unknown>, own: string): (q: Quad) => boolean {
+    const stored = doc['type'];
+    const retyped = g.removed.some(r => r.subject.kind === 'iri' && r.subject.value === own && r.predicate.value === RDF_TYPE);
+    if (typeof stored !== 'string' || retyped || g.kind === 'edge') return () => false;
+    const closure = typeClosureOf(this.ctx.meta);
+    const wider = new Set([...closure.ancestorsOf(g.kind, stored), ...closure.equivalentsOf(g.kind, stored)]);
+    if (wider.size === 0) return () => false;
+    return (q) => {
+      if (q.subject.kind !== 'iri' || q.subject.value !== own || q.predicate.value !== RDF_TYPE) return false;
+      const c = classOfType(q.object);
+      if (c.as !== 'class') return false;
+      const term = termOfIri(c.iri, this.ctx.names);
+      return term.answer === 'term' && term.owners.some(w => w.kind === g.kind && w.prop === undefined && w.type !== null && wider.has(w.type));
+    };
+  }
+
   private stored(g: Group, form: Form): Array<ChangedOp | RecordDelete> {
     const rec = this.ctx.stored.get(g.key)!;
     const doc = rec.doc as Record<string, unknown>;
@@ -445,10 +493,11 @@ class Run {
       else removedHeld.push(r);
     }
     const added: Quad[] = [];
+    const entailedType = this.entailedTypeOf(g, doc, own);
     for (const a of g.inserted) {
       if (this.placed.has(a)) continue;
       const s = quadSig(a);
-      if (form.sigs.has(s)) this.noop(a); else added.push(a);
+      if (form.sigs.has(s) || entailedType(a)) this.noop(a); else added.push(a);
     }
 
     // The kind of each removed statement.
@@ -505,7 +554,7 @@ class Run {
     if (g.kind === 'edge' && (statements.length > 0 || edgeAdds.length > 0)) {
       const f = record?.kind === 'edge' ? record.fields : undefined;
       const same = f !== undefined && f.from === doc['from'] && f.to === doc['to'] && f.label === doc['label'] && f.toKind === (doc['toKind'] ?? 'entity') && f.fromKind === (doc['fromKind'] ?? 'entity');
-      if (!same) this.refuse('edge-ends-change', [...statements, ...edgeAdds]);
+      if (!same) this.refuse('edge-ends-change', [...statements, ...edgeAdds], this.sameRelation.get(g.id));
     }
     if (record === undefined) { this.take(removedHeld); return [...extra]; }
 
