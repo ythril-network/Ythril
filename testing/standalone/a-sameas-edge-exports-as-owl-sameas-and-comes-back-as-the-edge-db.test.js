@@ -20,7 +20,7 @@
  * edge lands (probe p2: the foreign object is lost as edge-end-unknown).
  *
  * Run: a Mongo the harness accepts, npm run build:server, then
- *      node --test testing/standalone/a-sameas-edge-exports-as-owl-sameas-and-imports-back-as-the-edge-db.test.js
+ *      node --test testing/standalone/a-sameas-edge-exports-as-owl-sameas-and-comes-back-as-the-edge-db.test.js
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
