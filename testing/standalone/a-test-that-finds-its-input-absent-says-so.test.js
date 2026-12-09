@@ -414,7 +414,10 @@ describe('no test in the repository ends itself quietly on an absent input', () 
     }
     assert.deepEqual(found, [],
       'these end a test green having asserted nothing because something they needed was absent. A log line does not '
-      + 'change that. Skip for real (t.skip(reason)), or — where the input must exist in CI — throw:\n  '
+      + 'change that. A branch on what the code under test answered is an outcome, not an absent input: assert it (a table '
+      + 'of the expected outcome per case), never skip it, because CI fails on every skip it does not expect '
+      + '(scripts/unexpected-skips.mjs). Only for an input that is truly absent: skip for real (t.skip(reason)), or, where '
+      + 'the input must exist in CI, throw:\n  '
       + found.join('\n  '));
   });
 });
