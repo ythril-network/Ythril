@@ -57,7 +57,7 @@ import {
 } from './quads-to-ops.js';
 import { edgeLabelOf, spokenOf } from './edge-label-of.js';
 import { recordTriples } from './record-triples.js';
-import { recordAddressable, recordIri, resolveTermIri } from './term-iri.js';
+import { propertyTermIris, recordAddressable, recordIri, resolveTermIri } from './term-iri.js';
 import { labelReadingsOfEdgeTypes } from '../spaces/schema-closure-memo.js';
 import { resolveMetaRefs, typeClosureOf } from '../spaces/schema-validation.js';
 import { spellingsOf } from '../brain/write-plan/edge-declared-form.js';
@@ -467,6 +467,27 @@ class Run {
     };
   }
 
+  /**
+   * The statement of a property at the OTHER addresses a record of `type` writes it at (`property-home.ts`): one field shown at several addresses is one
+   * value, so a statement of it at any of them is a statement at every one (R4-1, R4-2). Empty for a statement that is no property of the record's own
+   * subject, an edge, a record with no type, and a predicate that names no one property of the type.
+   */
+  private siblingsAt(g: Group, type: unknown, own: IriTerm): (q: Quad) => Quad[] {
+    return (q) => {
+      if (g.kind === 'edge' || typeof type !== 'string' || q.subject.kind !== 'iri' || q.subject.value !== own.value) return [];
+      const read = termOfIri(q.predicate.value, this.ctx.names);
+      if (read.answer !== 'term') return [];
+      const owned = new Map<string, string[]>();
+      for (const w of read.owners) {
+        if (w.prop === undefined || w.kind !== g.kind || owned.has(w.prop)) continue;
+        const addresses = propertyTermIris(this.ctx.meta, g.kind, type, w.prop);
+        if (addresses.includes(q.predicate.value)) owned.set(w.prop, addresses);
+      }
+      const [addresses] = owned.size === 1 ? [...owned.values()] : [[]];
+      return (addresses ?? []).filter(a => a !== q.predicate.value).map(a => ({ ...q, predicate: iri(a) }));
+    };
+  }
+
   private stored(g: Group, form: Form): Array<ChangedOp | RecordDelete> {
     const rec = this.ctx.stored.get(g.key)!;
     const doc = rec.doc as Record<string, unknown>;
@@ -540,8 +561,17 @@ class Run {
     }
     this.refuse('server-owned-removed', serverOwned);
 
-    // The target, read by the translator with nothing taken from the stored record.
-    const target = [...form.quads.filter(q => !removedSigs.has(quadSig(q)) && groupSubjectOf(q.subject, this.ctx.names) === g.addressKey), ...added];
+    // The target, read by the translator with nothing taken from the stored record. A property the record states at several addresses is one value
+    // (R4-1, R4-2): a removed or inserted statement of it counts at every address of it, so the target never holds two values of one field. A retype
+    // changes what the addresses are, and states each statement in full.
+    const sameAddresses = typeRemoved.length === 0 && typesAdded.length === 0 ? this.siblingsAt(g, doc['type'], form.own) : () => [];
+    // What the Update states after its removals, at any address (an insert the record already holds included): a value it removes at one address and
+    // states at another stays.
+    const statedAfter = new Set(g.inserted.flatMap(a => [a, ...sameAddresses(a)]).map(quadSig));
+    const alsoGone = new Set(removedHeld.flatMap(sameAddresses).map(quadSig).filter(s => !statedAfter.has(s)));
+    const addedSigs = new Set(added.map(quadSig));
+    const alsoAdded = [...new Map(added.flatMap(sameAddresses).filter(s => !form.sigs.has(quadSig(s)) && !addedSigs.has(quadSig(s))).map(s => [quadSig(s), s] as const)).values()];
+    const target = [...form.quads.filter(q => !removedSigs.has(quadSig(q)) && !alsoGone.has(quadSig(q)) && groupSubjectOf(q.subject, this.ctx.names) === g.addressKey), ...added, ...alsoAdded];
     const result = this.translate(target, g, true);
     this.absorb(result, new Set(added));
     // What the translator did not answer for is taken; a relation it carried with a reifier is taken too.
