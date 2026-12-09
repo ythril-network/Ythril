@@ -59,7 +59,7 @@ Facts are the core knowledge unit — plain-language statements you want to reme
 | Field | Notes |
 |-------|-------|
 | **Fact** | The statement to store. Required. |
-| **Description** | Optional context or rationale. Same size as Fact. |
+| **Description** | Optional context or rationale, stored as the fact's `description`; the list shows it in its own column. Same size as Fact. |
 | **Tags** | Comma-separated keywords for filtering. At most 100 per record — the same on every door, and what a peer accepts when the space syncs. |
 | **Entities** | Type in the inline entity search to find one (name or semantic) and click a result to link it — add several in a row. Linked items appear as chips above the search; click a chip's × to unlink. |
 | **Properties** | Click to open the JSON editor. Enter any key-value pairs you want to attach. |
@@ -68,6 +68,8 @@ Click **Save**. The fact is indexed immediately and available for search.
 
 The dialog has no expiry field. A fact's own expiry is set through the API on the write (`ttlDays`); without one,
 the type's and the space's retention windows apply (see [Space settings](04-settings.md#space-settings)).
+
+Three more options of the write have no field in the dialog and only the API takes them. `edges` draws labelled connections from the new fact to records that already exist, in the same call, where the **Edges** tab draws them one at a time afterwards. `suppressEmbeddings` keeps this one fact out of meaning-based search, as described under **Query** below. `superseded` marks the fact as no longer true, which leaves it in search but labelled, and **Review → Contradictions → Resolve** sets it for you when you pick a winner.
 
 **Searching:** The top search bar is **Semantic** (meaning-based) — type and it returns a ranked, non-paginated set. Plain-text (substring) search is in the column headers: use the **freetext box under the Fact column** (see Filtering). Clearing the top bar restores the normal paginated list.
 
@@ -115,6 +117,8 @@ rewritten whole to change one phase, and nothing on the Graph tab can see the ph
 with an edge each can be edited one at a time, and they show up.
 
 **Creating an entity:** Click **+ Add entity**, fill in the fields, and click **Save**.
+
+The dialog has no expiry field: an entity's own expiry is set through the API on the write (`ttlDays`, a number of days, where `0` means never expire), and it wins over the type's and the space's retention windows. The dialog has no field either for `suppressEmbeddings`, which keeps this one entity out of meaning-based search, or for `superseded`, which marks it as no longer true and leaves it in search but labelled (both are described under **Query** below, and **Review → Contradictions → Resolve** sets `superseded` for you).
 
 When a **type** is selected and the space has a schema defined for that type, the properties section is automatically pre-populated with all property fields from that type's schema:
 
@@ -207,6 +211,8 @@ Edges connect two records and describe the relationship between them (e.g. *serv
 
 Each edge has a **from** record, a **to** record, a **label** (the relationship name), and optional **type**, **weight**, **tags**, **description**, and **properties**.
 
+The edge dialog has no expiry field: an edge's own expiry is set through the API on the write (`ttlDays`, a number of days, where `0` means never expire), and it wins over the type's and the space's retention windows. An edge is a record that search can rank like any other, so the API also takes `suppressEmbeddings` to keep this one edge out of meaning-based search and `superseded` to mark it as no longer true; neither has a field in the dialog (both are described under **Query** below).
+
 **An endpoint does not have to be an entity.** Either end can be an entity, a fact, a chrono entry
 or a file, and the edge records which kind it is. Think of a photo taken at a party: the photo can point at
 the people in it (entities), at the party itself (a chrono event), and at what happened there (a fact) —
@@ -298,6 +304,8 @@ convert, and the connections it shows are those of the spaces it reads.
 Chrono stores time-anchored entries: events, deadlines, plans, predictions, and milestones.
 
 **Creating an entry:** Click **+ Add entry**. Required fields are **title**, **type**, and **starts at** (date and time). You can also add a description, tags, status, linked **entities**, linked **facts**, and **properties** — the fact field is a searchable picker (type to find a fact by its fact and click to link it; linked facts show as chips), and the properties editor lets you fill in any fields the chrono type's schema defines (switching the type reseeds its property fields). The same pickers and properties editor are available when editing an entry in its detail drawer.
+
+The create dialog has no **confidence** field: the number from 0 to 1 that says how sure you are of an entry is entered in the entry's detail drawer (**⊙ view-details**) and saved with it as `confidence`. A write through the API that carries the `id` of an entry that already exists updates that entry instead of adding a second one, so a repeated call is safe; the app never sends an `id`, it creates a new entry or saves an edit to the one you opened. Four more options of the write have no field in the dialog and only the API takes them: `edges` draws labelled connections from the new entry to records that already exist in the same call, `ttlDays` sets the entry's own expiry in days (`0` means never expire, and it wins over the type's and the space's retention windows), `suppressEmbeddings` keeps the entry out of meaning-based search, and `superseded` marks it as no longer true and leaves it in search but labelled (the last two are described under **Query** below).
 
 > **Clearing a property on a chrono entry removes it.** Properties are *merged* when you save — the ones
 > you do not touch are kept — and removing a property in the editor removes it from the entry. The entry's **title**, **type** and
