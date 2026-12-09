@@ -30,6 +30,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { untilAuditWritesLanded } from './_audit-rows.mjs';
+import { backgroundSettled } from '../_shared/background-settled.mjs';
 import { openRdfImportSchemaDoors, spaceWith, baseOf } from './_rdf-import-schema-doors.mjs';
 import { ttl, people, TICKET_FILE, TICKET_TYPES, stepOf } from './_rdf-import-infer.mjs';
 
@@ -152,19 +153,27 @@ describe('an RDF import inferring a schema is bounded and judged on both doors (
     assert.ok(!/Person|knows|data\.example|people\.example/.test(JSON.stringify(changes)), `a name the file chose: ${JSON.stringify(changes)}`);
   });
 
-  const folders = () => { const dir = path.join(d.loader.getDataRoot(), 'rdf-import'); return fs.existsSync(dir) ? fs.readdirSync(dir).sort() : []; };
+  /**
+   * The import folders once every act's follow-up has run: a completed import removes its folder after its completion write, as background work of
+   * kind `space-act`, so a list read before it settles holds an earlier test's folder that is gone a moment later (Full run 48307289374).
+   */
+  const folders = async () => {
+    await backgroundSettled({ kind: 'space-act' }, { what: 'the follow-up steps of the imports that ended' });
+    const dir = path.join(d.loader.getDataRoot(), 'rdf-import');
+    return fs.existsSync(dir) ? fs.readdirSync(dir).sort() : [];
+  };
   /** A refused import wrote no schema, no record and no file: `spaces` hold nothing and the import folders are as they were. */
   async function assertNothingKept(spaces, before) {
     for (const space of spaces) {
       assert.deepEqual(d.heldTypes(space), {}, space);
       assert.deepEqual(await d.records(space, 'entities'), [], space);
     }
-    assert.deepEqual(folders(), before, 'the refused import left its spool and step file behind');
+    assert.deepEqual(await folders(), before,'the refused import left its spool and step file behind');
   }
 
   it('I1: one class more than the bound answers 413 on both doors, writes nothing and removes the import\'s files; a file at the bound is let through', async () => {
     const classes = (n) => ttl(...Array.from({ length: n }, (_, c) => people(2, { cls: `ex:Kind${c}`, prefix: `k${c}x` })));
-    const before = folders();
+    const before = await folders();
     const { rest, mcp } = await withKnobs({ schemaInferMaxClasses: 3 }, () => d.importBoth(writer.key, [id('i1r'), id('i1m')], classes(4), DATA));
     assert.equal(rest.status, 413, rest.text.slice(0, 400));
     assert.equal(rest.code, 'rdf_bound_exceeded');
@@ -180,7 +189,7 @@ describe('an RDF import inferring a schema is bounded and judged on both doors (
     // Three subjects stated in the default graph and in a named graph, two predicates each: six pairs, each counted once.
     const lines = (n) => Array.from({ length: n }, (_, i) => `p:s${i} a ex:Person ; ex:a "1" ; ex:b "2" .`);
     const file = ttl(lines(3), '<http://g.example/one> {', lines(3), '}');
-    const before = folders();
+    const before = await folders();
     const opts = { format: 'trig' };
     const { rest, mcp } = await withKnobs({ schemaInferMaxPairs: 5 }, () => d.importBoth(writer.key, [id('i2r'), id('i2m')], file, DATA, opts));
     assert.equal(rest.status, 413, rest.text.slice(0, 400));
