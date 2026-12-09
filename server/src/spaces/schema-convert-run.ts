@@ -43,6 +43,7 @@ import { peerSyncOutcome } from '../sync/trigger.js';
 import { exchangeDirections } from '../sync/space-exchange.js';
 import { TYPE_FIELD } from '../brain/ttl.js';
 import { CHOSEN_VERSION_ROWS } from '../brain/chosen-versions.js';
+import { tallyOf } from './schema-convert-tally.js';
 import {
   convertRecordsPage, convertProjectionOf, splitDeclaredKey, SchemaConvertTargetMoved, RecordConversionFailed, SCHEMA_CONVERT_RECORD_FAILED_PASSES,
   type ReadRecord, type SchemaConvertOutcome, type ConvertPageOptions, type QuantityMark,
@@ -660,20 +661,6 @@ export function schemaConvertLeftSpec(spaceId: string, kind: KnowledgeType, type
   };
 }
 
-const COUNT_OF: Record<SchemaConvertOutcome['outcome'], keyof SchemaConvertCounts> = {
-  stamped: 'stamped', rewritten: 'rewritten', unconverted: 'unconverted', moved: 'moved',
-};
-
-/** The `$inc` of the run's counts for `outcomes`: one per outcome in its class, and the edges a rewrite restamped. */
-function tallyOf(outcomes: readonly SchemaConvertOutcome[]): Record<string, number> {
-  const inc: Record<string, number> = {};
-  for (const o of outcomes) {
-    const key = `counts.${COUNT_OF[o.outcome]}`;
-    inc[key] = (inc[key] ?? 0) + 1;
-    if (o.outcome === 'rewritten' && o.edgesRestamped > 0) inc['counts.edgesRestamped'] = (inc['counts.edgesRestamped'] ?? 0) + o.edgesRestamped;
-  }
-  return inc;
-}
 
 /** Write the audit entry of a finished run: no token, its counts and types as its changes. */
 function auditFinished(spaceId: string, run: SchemaConvertRunDoc): void {
