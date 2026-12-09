@@ -1,4 +1,7 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+import {
+  ChangeDetectionStrategy, Component, DestroyRef, ElementRef, InjectionToken, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked,
+  type Signal,
+} from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { TimeoutError, catchError, map, of, switchMap, timeout, type Observable } from 'rxjs';
@@ -17,6 +20,16 @@ export interface LabelGroup {
   readonly label: string;
   readonly records: readonly number[];
 }
+
+/**
+ * What the cloud shows under its filters, for the Relations tab's mark (bundle-441, the owner's Relations decision of 2026-12-09): the Graph
+ * tab provides it, so the record panel between them carries nothing it does not use.
+ */
+export interface CloudShown {
+  /** One byte per record of the cloud, 1 where the filters show it; null while there is no cloud. */
+  readonly shownDots: Signal<Uint8Array | null>;
+}
+export const CLOUD_SHOWN = new InjectionToken<CloudShown>('the records of the Graph tab\'s cloud its filters show');
 
 /** How many records of one label the tab lists before Show all (mockup C). */
 export const RELATIONS_SHOWN = 6;
@@ -78,6 +91,8 @@ const LOADING: PartState = { kind: 'loading' };
  * edges in both directions.
  *
  * What it prevents:
+ * - A relation dropped because the Graph tab's filters hide its far record: every relation is listed whatever the filters hide (the owner,
+ *   2026-12-09), and one whose record they hide is marked "hidden by a filter" (`CLOUD_SHOWN`), in its text and its accessible name.
  * - A blank first section: a record with no relation in the cloud says so. That sentence cannot stand for a failed read, since the groups come
  *   from the cloud in memory, which is loaded before any record can be picked.
  * - A late answer filling the next record's tab: each group reads through its own `LatestWins` slot, so a new pick cancels the reads in flight.
@@ -120,6 +135,7 @@ const LOADING: PartState = { kind: 'loading' };
     .rel-btn:hover, .rel-btn:focus-visible { background: var(--bg-elevated, var(--bg-surface)); }
     .rel-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .rel-type { margin-left: auto; flex: none; color: var(--text-muted); font-size: 11px; }
+    .rel-hidden { flex: none; color: var(--text-muted); font-size: 11px; font-style: italic; }
     .rel-row { display: flex; gap: 7px; align-items: baseline; padding: 4px 6px; font-size: 12px; color: var(--text-primary); }
     .rel-row .rel-label { flex: none; color: var(--text-secondary); }
     .rel-row .rel-name { white-space: normal; overflow-wrap: anywhere; }
@@ -144,8 +160,13 @@ const LOADING: PartState = { kind: 'loading' };
           <ul class="rel-list">
             @for (v of listed(g); track $index) {
               <li>
-                <button type="button" class="rel-btn" [attr.aria-label]="'graph.record.rel.open' | transloco: { name: nameOf(v), type: typeOf(v) }" (click)="pick.emit(v)">
-                  <span class="rel-name">{{ nameOf(v) }}</span><span class="rel-type">{{ typeOf(v) }}</span>
+                @let hidden = hiddenByFilter(v);
+                <button type="button" class="rel-btn"
+                  [attr.aria-label]="('graph.record.rel.open' | transloco: { name: nameOf(v), type: typeOf(v) }) + (hidden ? ', ' + ('graph.record.rel.hiddenByFilter' | transloco) : '')"
+                  (click)="pick.emit(v)">
+                  <span class="rel-name">{{ nameOf(v) }}</span>
+                  @if (hidden) { <span class="rel-hidden">{{ 'graph.record.rel.hiddenByFilter' | transloco }}</span> }
+                  <span class="rel-type">{{ typeOf(v) }}</span>
                 </button>
               </li>
             }
@@ -234,6 +255,7 @@ export class GraphRecordRelationsComponent {
   protected readonly state = signal<Readonly<Record<Part, PartState>>>({ out: LOADING, in: LOADING, facts: LOADING, chrono: LOADING });
   /** How many records the reader has had listed of the groups opened past the first six, by direction and label; a new pick closes them all. */
   private readonly revealed = signal<ReadonlyMap<string, number>>(new Map());
+  private readonly shown = inject(CLOUD_SHOWN, { optional: true });
 
   constructor() {
     effect(() => {
@@ -250,6 +272,14 @@ export class GraphRecordRelationsComponent {
 
   protected nameOf(v: number): string { return this.cloud().names[v] ?? ''; }
   protected typeOf(v: number): string { const c = this.cloud(); return c.types[c.type[v] ?? -1] ?? ''; }
+  /**
+   * Whether the cloud's filters hide record `v`: it is still listed and opens on a click (the owner: "if i search for a node i still want to see
+   * relations from that node"), marked so the reader knows why it is not in the picture. Without the Graph tab around it nothing is marked.
+   */
+  protected hiddenByFilter(v: number): boolean {
+    const dots = this.shown?.shownDots();
+    return !!dots && dots[v] !== 1;
+  }
   private keyOf(g: LabelGroup): string { return `${g.out ? 'o' : 'i'}\u0000${g.label}`; }
   /** How many of the group's records are listed: the first six, then a step of `RELATIONS_STEP` for each press, never more than the group holds. */
   protected shownOf(g: LabelGroup): number { return Math.min(g.records.length, this.revealed().get(this.keyOf(g)) ?? RELATIONS_SHOWN); }

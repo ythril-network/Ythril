@@ -1,6 +1,7 @@
 /**
- * The Graph tab's cloud (Q-1075): a bar of counts and controls over a stage that holds the canvas, the label layer and the state messages,
- * in mockup C's look (F-48): the cloud on its dark ground, labels as small pills beside their dots, the pick's label in the accent colour.
+ * The Graph tab's cloud (Q-1075): the shared view bar (bundle-441: search, the filter menus and the controls) over a stage that holds the
+ * canvas, the label layer, the state messages, Whole cloud in its top-left corner and the counts at its foot, in mockup C's look (F-48): the
+ * cloud on its dark ground, labels as small pills beside their dots, the pick's label in the accent colour.
  * A pick's record panel (Q-1077) sits beside the stage; on a phone (`GRAPH_PHONE_MAX_WIDTH`) it is a bottom sheet over the stage's lower part and the bar's controls
  * fold behind one button (Q-1080).
  */
@@ -18,34 +19,69 @@ export const GRAPH_CLOUD_STYLES = `
     min-height: 400px;
   }
 
-  .cloud-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 12px;
-    padding: 8px 0;
-  }
-  .cloud-counts { color: var(--text-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  /* the shared view bar lays the bar out (app-view-bar); its tools slot is this row, wrapping, the help "?" at its end */
+  .cloud-bar { flex: none; }
+  .cloud-tools-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 8px; min-width: 0; }
   .cloud-note { color: var(--text-muted); font-size: 12px; }
-  .cloud-depth-label { color: var(--text-muted); font-size: 12px; }
-  .cloud-depth { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .cloud-depth-label { color: var(--text-muted); font-size: 11.5px; }
+  /* the depth group in the pills' look (r2's .ctl in tokens): one pill, its buttons the segments */
+  .cloud-depth { display: inline-flex; height: 24px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--bg-elevated); }
   .cloud-depth button {
-    min-width: 30px;
-    padding: 3px 8px;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0 8px;
     border: 0;
     background: transparent;
     color: var(--text-secondary);
     font: inherit;
-    font-size: 12px;
+    font-size: 11.5px;
     cursor: pointer;
   }
   .cloud-depth button + button { border-left: 1px solid var(--border); }
-  .cloud-depth button[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text-primary); }
-  .cloud-pull[aria-pressed='true'] { border-color: var(--accent); color: var(--text-primary); }
+  .cloud-depth button[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text-primary); font-weight: 600; }
+  .cloud-depth button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
-  /* the controls the bar folds behind one button on a phone; beside the counts elsewhere, where the button is not drawn */
-  .cloud-tools { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  /* the controls the bar folds behind one button on a phone; in the tools row elsewhere, where the button is not drawn */
+  .cloud-tools { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
   .cloud-tools-toggle { display: none; }
+
+  /* the counts at the stage's foot (r2 .stats-ov), shown of total */
+  .cloud-counts {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    z-index: 2;
+    margin: 0;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted);
+    background: color-mix(in srgb, var(--bg-primary) 85%, transparent);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    pointer-events: none;
+  }
+  /* Whole cloud in the stage's top-left corner, in the pills' look */
+  .vb-corner {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    z-index: 2;
+    min-height: 24px;
+    padding: 0 9px;
+    font: inherit;
+    font-size: 11.5px;
+    color: var(--text-primary);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    cursor: pointer;
+    transition: border-color var(--transition);
+  }
+  .vb-corner:hover { border-color: var(--text-muted); }
+  .vb-corner:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { .vb-corner { transition: none; } }
+  @media (forced-colors: active) { .vb-corner, .cloud-counts { border-color: CanvasText; } }
 
   .cloud-main { display: flex; flex: 1; min-height: 0; gap: 10px; }
   .cloud-panel { flex: 0 0 380px; max-width: 40%; }
@@ -53,7 +89,10 @@ export const GRAPH_CLOUD_STYLES = `
     :host { display: flex; height: auto; min-height: 0; }
     .cloud-tools-toggle { display: inline-flex; align-items: center; gap: 4px; }
     .cloud-tools { display: none; }
-    .cloud-tools.open { display: flex; flex-basis: 100%; }
+    .cloud-tools.open { display: flex; flex-basis: 100%; justify-content: center; }
+    .cloud-counts { font-size: 10.5px; bottom: 6px; right: 6px; }
+    /* the sheet's top edge is laid over the stage's foot: the counts move to its top-right, where the sheet does not reach */
+    .cloud-stage.record-open .cloud-counts { bottom: auto; top: 6px; }
     .cloud-main { flex: none; position: relative; }
     /* the stage is the screen's height under the bar, so the cloud is usable at once */
     .cloud-stage { flex: none; width: 100%; height: max(320px, calc(100dvh - 8rem)); }
