@@ -36,7 +36,8 @@ import { recordOfAddress, termOfIri, type AddressNames } from './term-reverse.js
 import { digestOfKey } from './import-count.js';
 import { textBytes, type ImportMemoryMeter } from './import-memory.js';
 import type { QuadGroup } from './import-spool.js';
-import { classOfType, edgeLabelOf, groupSubjectOf, leaveOutClassKey, leaveOutKey, literalCategory, predicateRole, readSubject, type OpKind } from './quads-to-ops.js';
+import { edgeLabelOf } from './edge-label-of.js';
+import { classOfType, groupSubjectOf, leaveOutClassKey, leaveOutKey, literalCategory, predicateRole, readSubject, type OpKind } from './quads-to-ops.js';
 import { localPart, nameKey, readTerm, validPropertyKey, validTypeName, type TermReading } from './schema-from-rdf-drafts.js';
 import type { BuiltType, TypeSchemasByKind } from './schema-from-rdf-modes.js';
 

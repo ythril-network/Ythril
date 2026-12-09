@@ -51,10 +51,11 @@ import { iri, languageKeyOf, stdIri, type IriTerm, type Quad, type Term } from '
 // A record's source address (Q-967): writable by a change set, `INSERT DATA { <R> owl:sameAs <X> }` adds one and `DELETE DATA` removes it.
 import { OWL_SAME_AS } from './source-address-values.js';
 import {
-  classOfType, edgeLabelOf, groupSubjectOf, LINKS_HELD, predicateRole, quadsToOps, recordKey, spokenOf, tripletsOfGroup, WRITABLE,
+  classOfType, groupSubjectOf, LINKS_HELD, predicateRole, quadsToOps, recordKey, tripletsOfGroup, WRITABLE,
   type EntityFields, type FactFields, type ChronoFields, type EdgeFields, type Links, type MintedRecord, type NotTakenEntry, type OpKind, type QuadsToOpsContext,
   type QuadsToOpsResult, type ReasonEntry, type RecordOp, type StoredRecord,
 } from './quads-to-ops.js';
+import { edgeLabelOf, spokenOf } from './edge-label-of.js';
 import { recordTriples } from './record-triples.js';
 import { recordAddressable, recordIri, resolveTermIri } from './term-iri.js';
 import { labelReadingsOfEdgeTypes } from '../spaces/schema-closure-memo.js';

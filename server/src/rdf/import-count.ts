@@ -23,7 +23,8 @@ import type { SpaceMeta } from '@ythril-network/schema';
 import { recordOfAddress, type AddressNames } from './term-reverse.js';
 import type { QuadGroup } from './import-spool.js';
 import type { Quad } from './literals.js';
-import { edgeLabelOf, tripletsOfGroup } from './quads-to-ops.js';
+import { tripletsOfGroup } from './quads-to-ops.js';
+import { edgeLabelOf } from './edge-label-of.js';
 
 /** The bytes of a record key's digest in the passes' sets: 128 bits, so a collision is not a thing a file can plan. */
 const KEY_DIGEST_BYTES = 16;
