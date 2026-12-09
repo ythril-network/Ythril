@@ -201,7 +201,6 @@ export const labels = (p: Page): string[] => Array.from(el(p).querySelectorAll<H
 export const button = (p: Page, sel: string, text?: string): HTMLButtonElement =>
   Array.from(el(p).querySelectorAll<HTMLButtonElement>(sel)).find((b) => text === undefined || b.textContent?.trim() === text) as HTMLButtonElement;
 
-
 /** A gate a case opens when it wants a slow part to go on. */
 export function gate(): { open: () => void; opened: Promise<void> } {
   let open: () => void = () => undefined;
