@@ -1,7 +1,7 @@
 /**
  * The Graph tab's cloud (Q-1075): a bar of counts and controls over a stage that holds the canvas, the label layer and the state messages,
  * in mockup C's look (F-48): the cloud on its dark ground, labels as small pills beside their dots, the pick's label in the accent colour.
- * A pick's record panel (Q-1077) sits beside the stage; below 700 px it is a bottom sheet over the stage's lower part and the bar's controls
+ * A pick's record panel (Q-1077) sits beside the stage; on a phone (`GRAPH_PHONE_MAX_WIDTH`) it is a bottom sheet over the stage's lower part and the bar's controls
  * fold behind one button (Q-1080).
  */
 /**
