@@ -22,7 +22,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
-import { waitFor } from '../_shared/wait-for.mjs';
+import { importWorkSettled } from './_rdf-import-settled.mjs';
 import { openRdfImportDoors, personMeta, baseOf } from './_rdf-import-doors.mjs';
 
 const skip = await mongoSkipReason();
@@ -72,7 +72,10 @@ describe('an import stopped between a window\'s commit and its state write count
       const settled = await runner.runSpaceAct(entry.id);
       assert.equal(settled.ok, true, settled.error);
       let status;
-      await waitFor(async () => { status = await d.statusRest(writer.key, space, r.body.importId); return status.body?.status === 'completed'; }, 30_000, 50, undefined, { what: 'the resumed import to complete' });
+      await importWorkSettled('the resumed import to complete', async () => {
+        status = await d.statusRest(writer.key, space, r.body.importId);
+        return status.body?.status === 'completed';
+      });
       return { r: status, stops };
     } finally { act.setRdfImportKnobsForTest(null); }
   }

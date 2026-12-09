@@ -44,8 +44,6 @@ import { mongoSkipReason } from './_mongo-harness.mjs';
 import { auditRowsOf, untilAuditWritesLanded } from './_audit-rows.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { openFileActDoors } from './_file-act-doors.mjs';
-import { waitFor } from '../_shared/wait-for.mjs';
-import { elapse } from '../_shared/sleep.mjs';
 import { NOW, DAY, WAIT_DAYS, after as at, SHA_ORPHAN, SHA_PRESENT, THE_TWO_PASSES, runPass, passesAt, sweepSteps, resetSweepSteps, sweepOperation, orphan, retired } from './_absent-bytes-sweep.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
@@ -184,13 +182,12 @@ describe('the absent-bytes sweep removes only real orphans (real MongoDB)', { sk
     it('the audit entry of a batch lists the paths it retired, and a pass that retired nothing writes none', async () => {
       await healthy(3);
       await runPass(NOW);                                   // nothing is absent
-      await elapse(300, 'absence window: no audit entry for a pass that removed nothing (the positive control follows in this case)');
+      // auditRows reads once the audit inserts the pass started have settled; the positive control follows in this case.
       assert.deepEqual(await auditRows(), [], 'a pass that removed nothing was audited');
       await lose('one.txt', 'two.txt');
       // A day apart: a pass that completed (the one at NOW above) is not started again within a day (fix round: the daily cadence).
       await passesAt(at(DAY + 3_600_000), at(2 * DAY + 7_200_000));
 
-      await waitFor(async () => (await auditRows()).length >= 1, 5000, 50, 'no audit entry', { what: 'the sweep\'s audit entry' }).catch(() => {});
       const audit = await auditRows();
       assert.equal(audit.length, 1, `a batch that retired rows wrote ${audit.length} audit entries: ${JSON.stringify(audit)}`);
       const said = JSON.stringify(audit[0]);
@@ -318,7 +315,6 @@ describe('the absent-bytes sweep removes only real orphans (real MongoDB)', { sk
       assert.ok(!retired(raced), `a file uploaded between the check and the retire was removed with the orphan: ${JSON.stringify(raced)}`);
       assert.ok(acts.onDisk('raced.txt'), 'the re-uploaded bytes are gone');
       assert.ok(retired(await rowOf('plain.txt')), 'fixture: the row nobody touched was not removed');
-      await waitFor(async () => (await auditRows()).length >= 1, 5000, 50, 'no audit entry', { what: 'the sweep\'s audit entry' }).catch(() => {});
       const said = JSON.stringify(await auditRows());
       assert.ok(said.includes('plain.txt'), `the audit entry misses the row that was retired: ${said}`);
       assert.ok(!said.includes('raced.txt'), `the audit entry lists a row that survived: ${said}`);
@@ -361,7 +357,6 @@ describe('the absent-bytes sweep removes only real orphans (real MongoDB)', { sk
 
       assert.ok(broken, 'fixture: the sweep never reached the retire, so no write was broken');
       assert.ok(!retired(await rowOf('stuck.txt')), 'fixture: the row went though every write to the collection was broken');
-      await elapse(300, 'absence window: the audit write is not awaited by the pass');
       assert.ok(!JSON.stringify(await auditRows()).includes('stuck.txt'), 'the audit entry counts a row the retire never took');
     });
   });

@@ -16,10 +16,10 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
-import { waitFor } from '../_shared/wait-for.mjs';
+import { importWorkSettled } from './_rdf-import-settled.mjs';
 import { openRdfImportDoors, personMeta, baseOf } from './_rdf-import-doors.mjs';
 
-const until = (what, fn, ms = 30_000) => waitFor(fn, ms, 50, undefined, { what });
+const until = importWorkSettled;
 
 const skip = await mongoSkipReason();
 const MID = 'rdfimpf1mid';

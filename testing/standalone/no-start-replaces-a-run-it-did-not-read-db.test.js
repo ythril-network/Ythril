@@ -27,7 +27,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor } from './_schema-convert.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
+import { conversionSettled } from './_conversion-settled.mjs';
 import { auditRowsOf } from './_audit-rows.mjs';
 
 const skip = await mongoSkipReason();
@@ -96,7 +96,8 @@ describe('no start replaces a run it did not read (real MongoDB)', { skip }, () 
   it('an act whose run finished before a round start read it: judged as the case above judges it', async () => {
     const act = await actStart(AFTER, 'race-after-act');
     assert.equal(act.status, 202, JSON.stringify(act.body ?? act));
-    await waitForValue(async () => ((await door.runDoc(AFTER))?.state === 'complete' ? true : null), 20_000, 50, undefined, { what: 'the act\'s run to finish' });
+    await conversionSettled(AFTER, { what: 'the act\'s run to finish', timeout: 20_000 });
+    assert.equal((await door.runDoc(AFTER))?.state, 'complete', 'the act\'s run was not complete once its conversion work settled');
     const round = await roundStart(AFTER, 'round-after');
     const doc = await door.runDoc(AFTER);
     assert.deepEqual(await wrongWith({ space: AFTER, act, round, doc }), []);

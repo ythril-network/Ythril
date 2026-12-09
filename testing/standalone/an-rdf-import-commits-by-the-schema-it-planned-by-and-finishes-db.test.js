@@ -20,11 +20,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mongoSkipReason } from './_mongo-harness.mjs';
-import { waitFor } from '../_shared/wait-for.mjs';
+import { importWorkSettled } from './_rdf-import-settled.mjs';
 import { openRdfImportDoors, personMeta, goodTurtle, badTurtle, baseOf } from './_rdf-import-doors.mjs';
 
 const skip = await mongoSkipReason();
-const until = (what, fn, ms = 30_000) => waitFor(fn, ms, 50, undefined, { what });
+const until = importWorkSettled;
 const SCHEMA = 'rdfimpf2';
 const OFF = 'rdfimpf4';
 const MIDDLE = 'rdfimpmid';
