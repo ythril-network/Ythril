@@ -37,8 +37,10 @@
  * ## What it does NOT conclude, stated so the title does not claim more than the body
  *
  * - It reads loops it can name: a `for` / `while`, `.map` / `.forEach` / `.flatMap` and `mapLimit`. A recursion, a `reduce`, an event handler
- *   that walks the spaces on each event, or a space list iterated by an index (`for (let i …)`) with no `space…` parameter in the header or
- *   the call, is not read. The fixture cases pin what is.
+ *   that walks the spaces on each event, or a space list iterated by an index whose element never reaches a `space…` parameter by `list[i]`,
+ *   `list.at(i)` or a name it was taken into, is not read. The fixture cases pin what is.
+ *   A list read by index (`for (let i = 0; i < owing.length; i++)`, a `while` over a counter) is read when its element is handed on as `owing[i]`
+ *   (Q-1096 S3 F2: `restampOwedInTurn` was such a loop and the header named no space, so the gate never saw it).
  * - It does not bound a wait that is not a database operation (a directory walk, a DNS lookup): item 7 asks for a signal on a network call
  *   and no more.
  * - A per-space loop in a REQUEST is not a subject: no root reaches it.
@@ -46,7 +48,9 @@
  * ## Seen red
  *
  * By hand, put back by hand: a moved site unwrapped to a bare loop; a `return` in a catch of a subject loop; the scope removed from
- * `eachSpace`; removed from `claimAcross`; `listCollections` dropped from the Db table; a run passed by a member expression.
+ * `eachSpace`; removed from `claimAcross`; `listCollections` dropped from the Db table; a run passed by a member expression; `restampOwedInTurn`
+ * put back to its index loop (`for (let i = 0; i < owing.length; i++)`): the walk test names it, and the fixture of that shape finds none without
+ * the by-index reading (Q-1096 S3 F2).
  *
  * Run: node --test testing/standalone/every-housekeeping-space-walk-is-isolated.test.js   (after `npm run build:server`)
  */
@@ -454,6 +458,35 @@ describe('the detector sees what it claims to', () => {
     const ok = bad.replace('return;', 'report(err);');
     assert.equal(subjects(fixture({ 'server/src/a.ts': bad }), ['server/src/a.ts:tick']).filter(s => catchEndsTheLoop(s.loop)).length, 1);
     assert.equal(subjects(fixture({ 'server/src/a.ts': ok }), ['server/src/a.ts:tick']).filter(s => catchEndsTheLoop(s.loop)).length, 0);
+  });
+
+  // The list is read by index and its header names no space (`owing.length`): the element reaches a `space…` parameter as `owing[i]`, as in
+  // `restampOwedInTurn` before Q-1096 S3 (`restampConvertedIfStale(owing[i]!)`), which no header test could see.
+  const BY_INDEX = (loop, call) => `import { spaceCollection } from './x.js';
+    async function sweepSpace(spaceId) { return spaceCollection(spaceId, 'facts').deleteMany({}); }
+    export async function tick(owing) {
+    ${loop.replace('CALL', call)}
+    }`;
+
+  it('a loop that walks a list by index and hands `list[i]` to a space parameter is a subject, though its header names no space', () => {
+    for (const [what, loop, call] of [
+      ['a counted for', 'for (let i = 0; i < owing.length; i++) { await CALL; }', 'sweepSpace(owing[i]!)'],
+      ['a for that counts down', 'for (let n = owing.length - 1; n >= 0; n--) { await CALL; }', 'sweepSpace(owing[n])'],
+      ['a while over a counter', 'let k = 0;\n while (k < owing.length) { await CALL; k++; }', 'sweepSpace(owing[k])'],
+      ['the element taken by `.at`', 'for (let i = 0; i < owing.length; i++) { await CALL; }', 'sweepSpace(owing.at(i))'],
+      ['the element taken into a name first', 'for (let i = 0; i < owing.length; i++) { const id = owing[i]!;\n await sweepSpace(id); }', ''],
+    ]) {
+      const found = subjects(fixture({ 'server/src/a.ts': BY_INDEX(loop, call) }), ['server/src/a.ts:tick']);
+      assert.equal(found.length, 1, `${what}: ${JSON.stringify(found.map(s => s.loop.head))}`);
+      assert.equal(found[0].hands && !found[0].header, true, `${what}: found by handing its element to a \`space…\` parameter`);
+    }
+  });
+
+  it('a loop by index that hands a space parameter the index itself or a length, not a list\'s element, is not a subject', () => {
+    for (const call of ['sweepSpace(i)', 'sweepSpace(owing.length)']) {
+      const found = subjects(fixture({ 'server/src/a.ts': BY_INDEX('for (let i = 0; i < owing.length; i++) { await CALL; }', call) }), ['server/src/a.ts:tick']);
+      assert.equal(found.length, 0, `${call}: ${JSON.stringify(found.map(s => s.loop.head))}`);
+    }
   });
 
   it('a loop over records inside one space, handing a record to a non-space parameter, is not a subject', () => {
