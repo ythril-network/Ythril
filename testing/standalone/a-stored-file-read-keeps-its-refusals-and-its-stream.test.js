@@ -27,6 +27,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { elapse } from '../_shared/sleep.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ythril-b89c-read-'));
 process.env['DATA_ROOT'] = root;
@@ -118,7 +119,7 @@ describe('readStored and openStoredRead beside the bytes', () => {
         await assert.rejects(stored.openStoredRead(abs), (e) => e instanceof stored.StoredFileUnreadable);
         fs.rmSync(abs, { force: true });
         // A stream made before the refusal opens its descriptor on a later tick; the open of a removed file then fails with nobody listening.
-        for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 20));
+        await elapse(100, 'absence window: the open of the removed file would fail on a tick after the refusal, and its error would reach the process by then');
       } finally { process.off('uncaughtException', onUncaught); }
       assert.deepEqual(late.map((e) => e?.message), [], 'a refused open left a read stream behind: its late open error reached the process');
     });
