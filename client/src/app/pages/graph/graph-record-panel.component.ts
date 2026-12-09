@@ -15,6 +15,7 @@ import type { GraphCloud } from '../../core/graph-cloud/cloud';
 import { EntryPopupComponent } from '../../shared/entry-popup.component';
 import { ErrorStateComponent } from '../../shared/error-state.component';
 import { PhIconComponent } from '../../shared/ph-icon.component';
+import { rovingIndex } from '../../shared/roving-focus';
 import { GraphRecordDataComponent } from './graph-record-data.component';
 import { GraphRecordRelationsComponent } from './graph-record-relations.component';
 import { gaveUpText } from './graph-load-watch';
@@ -131,7 +132,7 @@ const TABS: readonly Tab[] = ['data', 'relations'];
           <button type="button" class="rec-close" [attr.aria-label]="'graph.record.close' | transloco" (click)="closed.emit()"><ph-icon name="x" [size]="16" /></button>
         </div>
         <h2 class="rec-name" tabindex="-1">{{ head().name }}</h2>
-        <span class="sr-only rec-picked" aria-live="polite">{{ picked() }}</span>
+        <span class="sr-only rec-picked" aria-live="polite">{{ pickedAnnouncement() }}</span>
         <div class="rec-acts">
           <button type="button" class="rec-open" [disabled]="read().kind !== 'shown'" (click)="open()">{{ 'graph.record.openInBrain' | transloco }}</button>
           <button type="button" class="rec-copy" (click)="copyName()">{{ copyLabel() | transloco }}</button>
@@ -207,7 +208,7 @@ export class GraphRecordPanelComponent implements AfterViewInit {
   protected readonly shown = computed(() => { const r = this.read(); return r.kind === 'shown' ? r.entity : null; });
   protected readonly failedReason = computed(() => { const r = this.read(); return r.kind === 'failed' ? r.reason : ''; });
   /** What a screen reader is told after a pick from the Relations tab: which record the panel shows now. */
-  protected readonly picked = signal('');
+  protected readonly pickedAnnouncement = signal('');
   protected readonly copyLabel = computed(() => ({ idle: 'graph.record.copyName', copied: 'graph.record.copied', failed: 'graph.record.copyFailed' })[this.copied()]);
 
   constructor() {
@@ -275,18 +276,17 @@ export class GraphRecordPanelComponent implements AfterViewInit {
    * group, which drops the focus to the page. So the focus moves to the record's heading, and the record now shown is announced.
    */
   protected onRelationPick(v: number): void {
-    this.picked.set(this.transloco.translate('graph.record.rel.picked', { name: this.cloud().names[v] ?? '' }));
+    this.pickedAnnouncement.set(this.transloco.translate('graph.record.rel.picked', { name: this.cloud().names[v] ?? '' }));
     this.host.nativeElement.querySelector<HTMLElement>('.rec-name')?.focus();
     this.pick.emit(v);
   }
 
   /** The tablist's keys: Left and Right move to the tab before and after (round), Home and End to the first and last; the focus follows. */
   protected onTabKey(ev: KeyboardEvent): void {
-    const at = TABS.indexOf(this.tab());
-    const to = ({ ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: TABS.length - 1 } as Record<string, number>)[ev.key];
-    if (to === undefined) return;
+    const to = rovingIndex(ev.key, TABS.indexOf(this.tab()), TABS.length, { axis: 'horizontal', wrap: true });
+    if (to < 0) return;
     ev.preventDefault();
-    const next = TABS[(to + TABS.length) % TABS.length] ?? 'data';
+    const next = TABS[to] ?? 'data';
     this.tab.set(next);
     this.host.nativeElement.querySelector<HTMLElement>(`#${this.tabIds[next]}`)?.focus();
   }

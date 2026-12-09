@@ -284,3 +284,24 @@ describe('the bottom sheet on a phone (C3, Q-1080)', () => {
     expect(declaredText('.rec-head', PHONE)).toMatch(/top:\s*20px/);
   });
 });
+
+describe('one rule each, named once (pre-ship fix round 4, items 9 and 11)', () => {
+  const code = (file: string): string => readFileSync(`src/app/pages/graph/${file}`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+
+  it('item 9: the tablist\'s keys are the shared roving rule, not a second hand-written one', () => {
+    const src = code('graph-record-panel.component.ts');
+    expect(src).toMatch(/\brovingIndex\(/);
+    expect(src, 'no hand-written arrow rule').not.toMatch(/ArrowRight|ArrowLeft|'Home'|'End'/);
+  });
+
+  it('item 11: what a screen reader is told after a pick is the panel\'s pickedAnnouncement, and `picked` is the cloud\'s record alone', () => {
+    const p = mount(HUB, { ...EN, 'graph.record.rel.picked': 'Showing {{name}}' });
+    const panel = p.c as unknown as { pickedAnnouncement?: () => string; picked?: unknown };
+    expect(typeof panel.pickedAnnouncement, 'the announcement signal is named for what it holds').toBe('function');
+    expect(panel.picked, 'the panel holds no `picked`').toBeUndefined();
+    (p.c as unknown as { onRelationPick: (v: number) => void }).onRelationPick(1);
+    p.f.detectChanges();
+    expect(panel.pickedAnnouncement?.()).toBe('Showing Alpha');
+    expect(text(p, '.rec-picked')).toBe('Showing Alpha');
+  });
+});

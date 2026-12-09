@@ -467,3 +467,81 @@ describe('the paged groups after the review of C1 (Q-1078)', () => {
     expect(showMore(p, 'out')).toBeNull();
   });
 });
+
+describe('the pre-ship fix round 4 (items 1, 2, 6, 7)', () => {
+  const alone = (): GraphCloud => cloudOf('y-flows', [[PHASE, 'Phase'], ['x', 'Phase'], ['y', 'Phase']], [['x', 'knows', 'y']]);
+  const manyFacts = (n: number): { factLinks: string[]; facts: object[] } => {
+    const ids = Array.from({ length: n }, (_, k) => `f-${k + 1}`);
+    return { factLinks: ids, facts: ids.map((id) => ({ _id: id, fact: `Fact ${id}` })) };
+  };
+  const showMore = (p: Page, part: string): HTMLButtonElement | null => paged(p, part)?.querySelector<HTMLButtonElement>('button.rel-more') ?? null;
+
+  it('item 1: Show more keeps the focus and says Reading while its read is in flight, and the read lands in the same button', () => {
+    const p = mount(alone());
+    const held = manyFacts(120);
+    serve(p, held);
+    const button = showMore(p, 'facts')!;
+    const start = vi.spyOn(p.c as unknown as { start: (part: string, from: unknown) => void }, 'start');
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    button.click();
+    p.f.detectChanges();
+    expect(showMore(p, 'facts'), 'the button stays while the read is in flight').toBe(button);
+    expect(document.activeElement, 'the focus stays on the button during the read').toBe(button);
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(button.textContent?.trim()).toBe('graph.record.rel.reading');
+    expect(start).toHaveBeenCalledTimes(1);
+    button.click();
+    p.f.detectChanges();
+    expect(start, 'a press while reading starts no second read').toHaveBeenCalledTimes(1);
+    serve(p, held);
+    expect(rows(p, 'facts')).toHaveLength(20);
+    expect(showMore(p, 'facts')?.getAttribute('aria-disabled') ?? null).toBeNull();
+    expect(showMore(p, 'facts')?.textContent?.trim()).toBe('graph.record.rel.showMore');
+  });
+
+  it('item 2: Retry of a failed group puts the focus on the group\'s heading, not on the page body', () => {
+    const p = mount(alone());
+    serve(p, HELD, ['in']);
+    const retry = paged(p, 'in')!.querySelector<HTMLButtonElement>('app-error-state button')!;
+    retry.focus();
+    expect(document.activeElement).toBe(retry);
+    retry.click();
+    p.f.detectChanges();
+    expect(paged(p, 'in')!.querySelector('app-error-state'), 'the error state is gone while the group reads again').toBeNull();
+    expect(document.activeElement).toBe(paged(p, 'in')!.querySelector('h3'));
+  });
+
+  describe('item 6: a hub\'s relations under one label are shown in steps of 100, never all at once', () => {
+    const HUB_SIZE = 1000;
+    const hub = (): GraphCloud => cloudOf('y-flows', [[PHASE, 'Phase'], ...Array.from({ length: HUB_SIZE }, (_, k) => [`n${k}`, 'Phase'] as const)],
+      Array.from({ length: HUB_SIZE }, (_, k) => [PHASE, 'contains', `n${k}`] as const));
+    const listed = (p: Page): number => el(p).querySelectorAll('.rel-group button.rel-btn').length;
+    const more = (p: Page): HTMLButtonElement => el(p).querySelector('.rel-group button.rel-more') as HTMLButtonElement;
+
+    it('the first press lists 100 more, the button names the step, and the last press says Show fewer', () => {
+      const p = mount(hub());
+      expect(listed(p)).toBe(6);
+      more(p).click();
+      p.f.detectChanges();
+      expect(listed(p), 'one step of 100 past the six').toBe(106);
+      expect(more(p).textContent).toContain('graph.record.rel.showNext');
+      for (let step = 0; step < 20 && more(p).getAttribute('aria-expanded') !== 'true'; step++) { more(p).click(); p.f.detectChanges(); }
+      expect(listed(p)).toBe(HUB_SIZE);
+      expect(more(p).textContent?.trim()).toBe('graph.record.rel.showFewer');
+      more(p).click();
+      p.f.detectChanges();
+      expect(listed(p)).toBe(6);
+    });
+  });
+
+  it('item 7: Show more of the facts reads the next page of records and not the link list again', () => {
+    const p = mount(alone());
+    const held = manyFacts(120);
+    expect(serve(p, held).filter((r) => r === 'factLinks')).toHaveLength(1);
+    showMore(p, 'facts')!.click();
+    p.f.detectChanges();
+    expect(serve(p, held)).toEqual(['facts']);
+    expect(rows(p, 'facts')[10]).toBe('Fact f-11');
+  });
+});

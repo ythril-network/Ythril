@@ -2446,6 +2446,7 @@
   "graph.record.rel.reading": "Reading…",
   "graph.record.rel.readFailed": "These relations could not be read.",
   "graph.record.rel.showMore": "Show more",
+  "graph.record.rel.showNext": "{{count}} more",
   "graph.record.rel.picked": "Showing {{name}}",
   "graph.record.rel.kind.entity": "record",
   "graph.record.rel.kind.fact": "fact",
