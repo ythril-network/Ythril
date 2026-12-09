@@ -41,6 +41,7 @@ import { IMPORT_REASONS, NOT_TAKEN, reasonOutcome, type ImportMode, type ImportR
 import { CDT_UCUM, stdIri, temporalKind, type BlankTerm, type IriTerm, type LiteralTerm, type Quad, type Term } from './literals.js';
 import type { RecordKind, TermOwner } from './term-iri.js';
 import { recordOfAddress, termOfIri, type AddressNames } from './term-reverse.js';
+import { edgeLabelOf, spokenOf } from './edge-label-of.js';
 import { ythrilIri } from './ythril-vocabulary.js';
 import { MAX_SOURCE_ADDRESSES, OWL_SAME_AS, storedSourceAddresses, unionOfAddresses } from './source-address-values.js';
 import { readSourceAddresses } from './source-address-statements.js';
@@ -429,38 +430,6 @@ function endOf(term: Term, ctx: QuadsToOpsContext): End {
   // A record an earlier file brought, by the source address it keeps (Q-967), before an id minted for a subject of this file.
   const m = ctx.held?.get(term.value) ?? ctx.minted.get(term.value);
   return m && isRefKind(m.kind) ? { ref: { kind: m.kind, id: m.id } } : { code: 'edge-end-unknown' };
-}
-
-/** A statement as the routing reads it: its predicate, and its subject's and object's address (`null` for a blank node or a literal). */
-export interface Spoken { subject: string | null; predicate: string; object: string | null }
-
-/** The statement `q` as {@link edgeLabelOf} reads it. */
-export function spokenOf(q: { subject: Term; predicate: { value: string }; object: Term }): Spoken {
-  return { subject: q.subject.kind === 'iri' ? q.subject.value : null, predicate: q.predicate.value, object: q.object.kind === 'iri' ? q.object.value : null };
-}
-
-/**
- * Which of its two meanings an `owl:sameAs` statement has (Q-1098, amendments A1, A12): an edge of the fixed label `sameAs` when its object is a
- * record address (`recordOfAddress` reads it as a record: this space's base, or a source base's `<sourceBase>entity/<id>`) other than the
- * subject's own; anything else is a source address of the subject (Q-967), with that reading's own answers (held by another, held twice,
- * naming a space record). THE one routing predicate: every reader of an edge label from a statement asks it through {@link edgeLabelOf}.
- */
-export function sameAsNamesAnEdge(s: Spoken, names: AddressNames): boolean {
-  if (s.object === null || s.object === s.subject) return false;
-  return recordOfAddress(s.object, names).answer === 'record';
-}
-
-/**
- * The edge label a statement's predicate names, `shared` when several labels share its address, or `null` when it is no edge label, or when
- * the predicate is `owl:sameAs` and the statement is a source address ({@link sameAsNamesAnEdge}). A caller that asks of a predicate alone (no
- * statement) passes `null` ends, and `owl:sameAs` is then no edge label.
- */
-export function edgeLabelOf(statement: Spoken, names: AddressNames): string | 'shared' | null {
-  const predicate = statement.predicate;
-  if (predicate === OWL_SAME_AS && !sameAsNamesAnEdge(statement, names)) return null;
-  const t = termOfIri(predicate, names);
-  if (t.answer !== 'term' || t.owners.length === 0 || !t.owners.every(o => o.kind === 'edge' && o.prop === undefined && o.type !== null)) return null;
-  return t.owners.length > 1 ? 'shared' : t.owners[0]!.type;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------
@@ -875,7 +844,7 @@ function translate(L: Ledger, group: readonly Quad[], key: string, graph: string
   settling.forEach(q => L.take(q));
   const rest = L.open(own);
   // An `owl:sameAs` whose object lands on the subject's own record (a held address of it, A1) stays a source address, with that reading's answer.
-  const edgeQuads = rest.filter(q => edgeLabelOf(spokenOf(q), ctx.names) !== null && !(q.predicate.value === OWL_SAME_AS && endsOnItself(first.subject, q.object, ctx)));
+  const edgeQuads = rest.filter(q => edgeLabelOf(spokenOf(q), ctx.names, () => endsOnItself(first.subject, q.object, ctx)) !== null);
   const linkQuads = rest.filter(q => q.predicate.value === REFERENCES);
   const data = rest.filter(q => !edgeQuads.includes(q) && !linkQuads.includes(q));
   if (kind === null) {
