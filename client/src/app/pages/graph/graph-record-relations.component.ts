@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { TimeoutError, catchError, map, of, switchMap, timeout, type Observable } from 'rxjs';
@@ -53,7 +53,8 @@ interface Row { readonly id: string; readonly label: string; readonly name: stri
 
 type PartState =
   | { readonly kind: 'loading' }
-  | { readonly kind: 'failed'; readonly reason: string }
+  /** `kept`: the group as shown when a Show more failed, so its rows stay and Retry reads on from where that read stopped. */
+  | { readonly kind: 'failed'; readonly reason: string; readonly kept?: Shown }
   /**
    * `sent`: rows the server has sent so far (where the next page starts); `total`: the record's edges or mentions in this group's read;
    * `reading`: a Show more read is in flight, so its button stays (disabled, saying so) and keeps the focus; `ids`: a mentions group's linked
@@ -90,7 +91,9 @@ const LOADING: PartState = { kind: 'loading' };
  *   until it has a page of rows the cloud does not hold, or the record's edges are all read, at most `MAX_PAGES_PER_READ` pages at a time;
  *   Show more reads on from there.
  * - A focus lost to the page: Show more stays, disabled and reading, while its read is in flight, and a group's Retry hands the focus to the
- *   group's heading before its error state goes.
+ *   group's heading before its error state goes. A focus that sat in a group when its read answers does not fall to the body: the last page
+ *   moves it to the first row just read, a failed read to the group's heading (the rows read stay, and Retry reads on from them), and a Retry
+ *   that leaves no row to draw to the next section's heading.
  * - A hub drawn whole: a label's records are listed `RELATIONS_SHOWN`, then `RELATIONS_STEP` more for each press of its button, so a record with
  *   thousands of neighbours under one label adds no thousands of buttons at once.
  * - The link list read again for every page: a mentions group reads it for its first page and Show more reads only the next page of records.
@@ -122,14 +125,14 @@ const LOADING: PartState = { kind: 'loading' };
     .rel-row .rel-name { white-space: normal; overflow-wrap: anywhere; }
     .rel-more { margin-top: 4px; padding: 2px 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }
     .rel-more:hover { text-decoration: underline; }
-    button:focus-visible, .rel-sec h3:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    button:focus-visible, .rel-sec h3:focus-visible, .rel-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .rel-more[aria-disabled='true'] { color: var(--text-muted); cursor: default; }
     .rel-more[aria-disabled='true']:hover { text-decoration: none; }
     .rel-state, .rel-none { margin: 0; color: var(--text-muted); font-size: 12.5px; }
   `],
   template: `
     <section class="rel-sec">
-      <h3>{{ 'graph.record.rel.inGraph' | transloco }} <span class="rel-n">{{ inGraph() }}</span></h3>
+      <h3 tabindex="-1">{{ 'graph.record.rel.inGraph' | transloco }} <span class="rel-n">{{ inGraph() }}</span></h3>
       @for (g of groups(); track g.out + g.label) {
         <div class="rel-group">
           <h4>
@@ -162,15 +165,26 @@ const LOADING: PartState = { kind: 'loading' };
       @let s = state()[part];
       @if (s.kind !== 'shown' || s.count > 0) {
         <section class="rel-sec rel-paged" [attr.data-part]="part">
-          <h3 tabindex="-1">{{ titleKey[part] | transloco }} @if (s.kind === 'shown') { <span class="rel-n">{{ s.count }}</span> }</h3>
+          <h3 tabindex="-1">{{ titleKey[part] | transloco }} @if (s.kind === 'shown') { <span class="rel-n">{{ s.count }}</span> } @else if (s.kind === 'failed' && s.kept) { <span class="rel-n">{{ s.kept.count }}</span> }</h3>
           @if (s.kind === 'loading') {
             <p class="rel-state" role="status">{{ 'graph.record.rel.reading' | transloco }}</p>
           } @else if (s.kind === 'failed') {
+            @if (s.kept) {
+              <ul class="rel-list">
+                @for (r of s.kept.rows; track r.id) {
+                  <li class="rel-row" tabindex="-1">
+                    @if (r.label) { <span class="rel-label">{{ r.label }}</span> }
+                    <span class="rel-name">{{ r.name }}</span>
+                    @if (r.kind) { <span class="rel-type">{{ kindKey[r.kind] | transloco }}</span> }
+                  </li>
+                }
+              </ul>
+            }
             <app-error-state [message]="'graph.record.rel.readFailed' | transloco" [reason]="s.reason" (retry)="retry(part)" />
           } @else {
               <ul class="rel-list">
                 @for (r of s.rows; track r.id) {
-                  <li class="rel-row">
+                  <li class="rel-row" tabindex="-1">
                     @if (r.label) { <span class="rel-label">{{ r.label }}</span> }
                     <span class="rel-name">{{ r.name }}</span>
                     @if (r.kind) { <span class="rel-type">{{ kindKey[r.kind] | transloco }}</span> }
@@ -192,6 +206,7 @@ export class GraphRecordRelationsComponent {
   private readonly http = inject(HttpClient);
   private readonly transloco = inject(TranslocoService);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
   /** One slot per group: a read of one group never cancels the read of another, only a newer read of the same group or a new pick does. */
   private readonly slots: Readonly<Record<Part, LatestWins>> = ((destroyRef) => ({
     out: new LatestWins(destroyRef), in: new LatestWins(destroyRef), facts: new LatestWins(destroyRef), chrono: new LatestWins(destroyRef),
@@ -256,9 +271,10 @@ export class GraphRecordRelationsComponent {
    * while the group reads again, so the focus moves to the group's heading first and does not fall to the page.
    */
   protected retry(part: Part): void {
-    if (this.state()[part].kind !== 'failed') return;
+    const was = this.state()[part];
+    if (was.kind !== 'failed') return;
     this.host.nativeElement.querySelector<HTMLElement>(`.rel-paged[data-part="${part}"] h3`)?.focus();
-    this.start(part, null);
+    this.start(part, was.kept ?? null);
   }
 
   /** Read on in one group from where its last read stopped: its rows stay, and no other group's read is touched. */
@@ -276,14 +292,47 @@ export class GraphRecordRelationsComponent {
     const cloud = this.cloud(), i = this.index(), space = this.space(), id = cloud.ids[i] ?? '';
     const answer = part === 'out' || part === 'in' ? this.edges(cloud, i, space, id, part, from) : this.linked(space, id, part, from);
     this.state.update((s) => ({ ...s, [part]: from ? { ...from, more: false, reading: true } : LOADING }));
-    this.slots[part].run(answer.pipe(this.giveUp()), (v) => this.state.update((s) => ({ ...s, [part]: v })));
+    this.slots[part].run(answer.pipe(this.giveUp(from)), (v) => this.land(part, v, from));
+  }
+
+  /**
+   * A group's read answered. A focus that sits in the group goes with what the answer takes away, so it is handed on once the answer is drawn:
+   * the Show more that read the last page, to the first row it read (else the last row); a failed read, to the group's heading; a Retry that
+   * leaves no row to draw (the group goes with its heading), to the next section's heading.
+   */
+  private land(part: Part, v: PartState, from: Shown | null): void {
+    const section = this.host.nativeElement.querySelector<HTMLElement>(`.rel-paged[data-part="${part}"]`), active = document.activeElement;
+    const inGroup = !!section && !!active && section.contains(active), onMore = inGroup && active.classList.contains('rel-more');
+    this.state.update((s) => ({ ...s, [part]: v }));
+    if (!inGroup) return;
+    afterNextRender(() => {
+      const mine = this.host.nativeElement.querySelector<HTMLElement>(`.rel-paged[data-part="${part}"]`);
+      if (!mine) { this.heading(part)?.focus(); return; }
+      if (v.kind === 'failed') mine.querySelector<HTMLElement>('h3')?.focus();
+      else if (v.kind === 'shown' && onMore && !v.more) {
+        const listed = mine.querySelectorAll<HTMLElement>('.rel-row');
+        (listed[from?.rows.length ?? 0] ?? listed[listed.length - 1] ?? mine.querySelector<HTMLElement>('h3'))?.focus();
+      }
+    }, { injector: this.injector });
+  }
+
+  /** The heading of the section that follows a group which is not drawn, else the one before it, else the heading of the groups in the graph. */
+  private heading(part: Part): HTMLElement | null {
+    const host = this.host.nativeElement, at = PARTS.indexOf(part);
+    for (const p of [...PARTS.slice(at + 1), ...PARTS.slice(0, at).reverse()]) {
+      const h = host.querySelector<HTMLElement>(`.rel-paged[data-part="${p}"] h3`);
+      if (h) return h;
+    }
+    return host.querySelector<HTMLElement>('.rel-sec h3');
   }
 
   /** A read that fails or does not answer in time is its group's error state, never an error of the whole tab. */
-  private giveUp(): (o: Observable<PartState>) => Observable<PartState> {
+  private giveUp(from: Shown | null): (o: Observable<PartState>) => Observable<PartState> {
     return (o) => o.pipe(
       timeout(WAIT_GIVE_UP_MS),
-      catchError((err: unknown) => of<PartState>({ kind: 'failed', reason: err instanceof TimeoutError ? gaveUpText(this.transloco) : loadFailureText(this.transloco, err) })),
+      catchError((err: unknown) => of<PartState>({
+        kind: 'failed', reason: err instanceof TimeoutError ? gaveUpText(this.transloco) : loadFailureText(this.transloco, err), ...(from ? { kept: from } : {}),
+      })),
     );
   }
 
