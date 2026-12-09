@@ -13,15 +13,25 @@
  *   the rest as left to the Full run; the near files are kept nearest first and only while their recorded seconds fit the same budget, so no
  *   path runs past it.
  *
- * The planted trees are in memory (`selectReached` takes the sources); one case reads the real checkout, so the dist mapping is held against
- * the imports the repository really writes.
+ * - every pure file that reads the tracked tree runs beside what a change reaches (Q-1100): a test lists the tree when it, or a module it
+ *   reaches by import in any directory, calls trackedSources, readTrackedSources, testFiles or testBodies, runs `git ls-files`, or walks a
+ *   directory. Such a gate reads files no import names, so the import walk alone never selects it; bundle-429's preflight passed while its
+ *   first Full run failed four of them. The preflight's pure stage runs `pureSelection(reach)` and says how many readers it added; the database
+ *   stage keeps the reached files alone (Q-1094's owner answer "Run reached ones").
+ *
+ * The planted trees are in memory (`selectReached` takes the sources); two cases read the real checkout, so the dist mapping and the tree
+ * readers are held against the imports the repository really writes.
  *
  * Run: node --test testing/standalone/a-preflight-selects-the-test-files-a-branch-reaches.test.js
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import * as selector from '../_shared/reached-test-files.mjs';
 import { selectReached, boundDatabaseFiles, graphSources } from '../_shared/reached-test-files.mjs';
 import { escapeRegExp } from '../../scripts/_shared/escape-regexp.mjs';
+import { REPO_ROOT } from './_sources.mjs';
 
 const S = (file, code = '') => ({ file, code });
 
@@ -110,6 +120,69 @@ describe('reached-test-files: which standalone files a change reaches', () => {
     assert.equal(r.everything, false, r.why);
     assert.ok(r.files.includes(db.file), `${target} did not select ${db.file}`);
     assert.ok(r.files.length < sources.filter(s => s.file.endsWith('.test.js')).length, 'a leaf change selected every file');
+  });
+});
+
+/** A tree where three gates read the tracked tree by three routes and none imports the changed server file. */
+const READERS_TREE = [
+  ...TREE,
+  S('testing/standalone/_sources.mjs', 'export function trackedSources(dirs) { return []; }\nexport const REPO_ROOT = ".";'),
+  S('testing/standalone/lists-sources.test.js', "import { trackedSources } from './_sources.mjs';\nconst files = trackedSources(['server/src']);"),
+  S('tools/flow-checks/a-probe.mjs', "import { execFileSync } from 'node:child_process';\nexport const files = () => execFileSync('git', ['ls-files']);"),
+  S('testing/standalone/runs-a-probe.test.js', "import { files } from '../../tools/flow-checks/a-probe.mjs';"),
+  S('testing/standalone/walks-a-folder.test.js', "import { readdirSync } from 'node:fs';\nfor (const f of readdirSync('docs/decisions')) {}"),
+  S('testing/standalone/only-the-root.test.js', "import { REPO_ROOT } from './_sources.mjs';"),
+  S('testing/standalone/_cycle-a.mjs', "import './_cycle-b.mjs';"),
+  S('testing/standalone/_cycle-b.mjs', "import './_cycle-a.mjs';"),
+  S('testing/standalone/in-a-cycle.test.js', "import './_cycle-a.mjs';"),
+];
+const READERS = ['testing/standalone/lists-sources.test.js', 'testing/standalone/runs-a-probe.test.js', 'testing/standalone/walks-a-folder.test.js'];
+
+describe('reached-test-files: the gates that read the tracked tree run in every pure selection (Q-1100)', () => {
+  it('the selector exports pureSelection and treeReaders', () => {
+    assert.equal(typeof selector.pureSelection, 'function', 'reached-test-files.mjs exports no pureSelection');
+    assert.equal(typeof selector.treeReaders, 'function', 'reached-test-files.mjs exports no treeReaders');
+  });
+
+  it('a change to one server source selects, for the pure stage, every gate that lists the tree, though none imports the change', () => {
+    const r = selectReached({ changed: ['server/src/api/other.ts'], sources: READERS_TREE });
+    assert.equal(r.everything, false, r.why);
+    for (const f of READERS) assert.ok(!r.files.includes(f), `${f} is reached by import, so the plant tests nothing`);
+    const pure = selector.pureSelection?.(r) ?? r;
+    for (const f of READERS) assert.ok(pure.files.includes(f), `${f} lists the tree and was not selected`);
+    assert.ok(pure.files.includes('testing/standalone/an-unrelated.test.js'), 'the file the change reaches by import was dropped');
+  });
+
+  it('a test that only takes REPO_ROOT, or sits in an import cycle that lists nothing, is no reader', () => {
+    const readers = selector.treeReaders?.(READERS_TREE) ?? [];
+    assert.deepEqual([...readers].sort(), READERS);
+  });
+
+  it('no changed file still selects nothing, and an everything answer stays everything', () => {
+    const none = selector.pureSelection?.(selectReached({ changed: [], sources: READERS_TREE }));
+    assert.deepEqual(none?.files, []);
+    const all = selector.pureSelection?.(selectReached({ changed: ['package.json'], sources: READERS_TREE }));
+    assert.equal(all?.everything, true);
+  });
+
+  it('the real checkout: the four gates bundle-429\'s first Full run failed are selected for a change to one server source', () => {
+    const sources = graphSources();
+    const r = selectReached({ changed: ['server/src/index.ts'], sources });
+    assert.equal(r.everything, false, r.why);
+    const pure = selector.pureSelection?.(r) ?? r;
+    for (const g of ['column-filters', 'a-steerable-value-reaches-a-log-line-only-bounded', 'a-count-or-listing-is-read-on-a-space-of-its-own',
+      'the-source-flow-probes-decide-from-the-code']) {
+      const f = `testing/standalone/${g}.test.js`;
+      assert.ok(sources.some(s => s.file === f), `${f} is not in this checkout`);
+      assert.ok(pure.files.includes(f), `${f} reads the tree and is not selected for a server/src change`);
+    }
+  });
+
+  it('the preflight\'s pure stage runs the pure selection and names how many tree readers it added; the database stage keeps the reached files', () => {
+    const src = readFileSync(join(REPO_ROOT, 'scripts/preflight.mjs'), 'utf8');
+    assert.match(src, /onlyReached\(runs, pureSelection\(reach\)\)/, 'the pure stage does not run pureSelection(reach)');
+    assert.match(src, /tree reader/, 'the preflight log names no tree readers');
+    assert.match(src, /boundDatabaseFiles\(onlyReached\(runs, reach\)/, 'the database stage no longer keeps the reached files alone');
   });
 });
 
