@@ -607,11 +607,25 @@ export async function revokePeerCredentialsIfOrphaned(instanceId: string): Promi
 /**
  * {@link revokePeerCredentialsIfOrphaned} behind a caller that does not wait for it (a removal, an ejection, a rejected joiner): begun now, held as
  * background work of the instance so the shutdown waits for it before the store closes, and a failure is logged once, naming the instance.
- * Never rejects. `rejectedJoiner` says so in the line (`for rejected joiner <id>`).
+ * Never rejects. `role` is the word the failure line gives the instance (`for rejected joiner <id>`).
  */
-export function revokePeerCredentialsBehind(instanceId: string, rejectedJoiner = false): void {
-  holdInBackground('peer-credential-revoke', null,
-    revokePeerCredentialsIfOrphaned(instanceId).then(() => undefined, err => { log.error(`peer credential revocation for ${rejectedJoiner ? 'rejected joiner ' : ''}${peerText(instanceId)}: ${peerText(err)}`); }));
+export function revokePeerCredentialsBehind(instanceId: string, role?: string): void {
+  holdInBackground('peer-credential-revoke', null, revocationOf(instanceId, role));
+}
+
+/**
+ * {@link revokePeerCredentialsBehind} a tick later, for a caller whose own save and notice must run first (a concluded round): held NOW, in the
+ * caller's turn, by a promise that ends with the revocation, so a wait or the shutdown's drain made right after the call finds it (F17).
+ */
+export function revokePeerCredentialsAfterTick(instanceId: string, role?: string): void {
+  holdInBackground('peer-credential-revoke', null, new Promise<void>((resolve) => {
+    setImmediate(() => { resolve(revocationOf(instanceId, role)); });
+  }));
+}
+
+/** The revocation as work that never rejects: a failure is logged once, naming the instance. */
+function revocationOf(instanceId: string, role?: string): Promise<void> {
+  return revokePeerCredentialsIfOrphaned(instanceId).then(() => undefined, err => { log.error(`peer credential revocation for ${role ? `${role} ` : ''}${peerText(instanceId)}: ${peerText(err)}`); });
 }
 
 /** Rotate a token: generate a new plaintext/hash for an existing record.
