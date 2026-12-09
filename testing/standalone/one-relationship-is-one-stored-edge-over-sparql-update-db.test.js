@@ -110,6 +110,9 @@ describe('a SPARQL Update meets a stored edge under every spelling of its relati
     assert.equal(a.status, 422, `${a.door} ${a.status} ${a.code} ${(a.text ?? '').slice(0, 300)}`);
     assert.ok((a.body?.reasons ?? []).some(r => r.code === 'edge-ends-change'), `no reason names the edge: ${(a.text ?? '').slice(0, 300)}`);
     for (const id of ['k-owns', 'k-legacy']) assert.ok((a.text ?? '').includes(id), `the answer does not name the stored row ${id}: ${(a.text ?? '').slice(0, 400)}`);
+    // Q3 (the planner loads every stored spelling of the relationship, so the run finds both rows) and Q4 (the answer's reason renders them as `records`).
+    const reason = (a.body?.reasons ?? []).find(r => r.code === 'edge-ends-change');
+    assert.deepEqual([...(reason?.records ?? [])].sort(), ['k-legacy', 'k-owns'], `the reason does not list both stored rows of the relationship in \`records\`: ${JSON.stringify(reason)}`);
     assert.equal(await d.col(d.spaceCollection(SP, 'edges')).countDocuments({}), 3, 'an edge was removed');
   });
 });
