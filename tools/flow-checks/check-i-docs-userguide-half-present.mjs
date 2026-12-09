@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * check-i-docs-userguide-half-present: a parameter both APIs take is also on the operator page for its surface.
+ * check-i-docs-userguide-half-present: a parameter both APIs take is also named in the user-guide section of its capability.
  *
- * Rule (the flow node's stated assertion): derive the parameters from both API schemas; grep the user-guide page.
+ * Rule (the flow node's stated assertion): derive the parameters from both API schemas; grep the user-guide section that documents the capability.
  *
  *   - "Both APIs": a capability the capability map (`testing/standalone/_capability-map.mjs`, the pairing the parity gates use) gives to an MCP tool
  *     AND a REST route. Its parameters are the keys the tool's input schema declares that the route's reader also names (`space`, the transport key,
