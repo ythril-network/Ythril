@@ -171,17 +171,21 @@ describe('a row with an era is stamped with the unit it was stored in (real Mong
       await set('above', typesOf(qty('kg')));
       const fpKg = door.fp('above');
       await entities.upsertEntity('above', 'Early', 'Product', [], { weight: 1 });
+      // A member behind wrote the kg stamp above the floor the run will read: positions are the space's clock (microseconds, seeded by the write above),
+      // and this row sits an hour ahead of it, so it is above the floor the run reads and its snapshot says kg. It is stored BEFORE the run starts:
+      // the start wakes the run's background pass at once, and a row seeded after it races that pass (a run that ended first never renames the row,
+      // 'Product' !== 'Item'), where a row stored before the start is in the page of every pass.
+      const LANDED_ABOVE = Date.now() * 1000 + 3_600_000_000;
+      await door.seed('above', 'entities', [{ _id: 'late', name: 'Late', type: 'Product', properties: { weight: 2 }, schemaFingerprint: fpKg, pos: LANDED_ABOVE, posAtSeq: LANDED_ABOVE }]);
       await set('above', itemOf('g'));
       const run = await door.runModule();
       const started = await run.startSchemaConvertRun({
         spaceId: 'above', types: [PRODUCT], source: { kind: 'write' }, steps: [{ op: 'renameType', kind: 'entity', from: 'Product', to: 'Item' }, STAMP_KG],
       });
       assert.equal(started.ok, true, JSON.stringify(started));
-      // A member behind writes the kg stamp after the run started: the row is above the floor and its snapshot says kg.
-      // Positions are the space's settled counter (a time): the row lands a little above the floor the run read at its start.
-      const floor = (await door.runDoc('above')).stampFloors.entity;
+      const floor = started.run.stampFloors?.entity;
       assert.equal(typeof floor, 'number', 'the run read no floor: the premise (a stamp run with a floor) is gone');
-      await door.seed('above', 'entities', [{ _id: 'late', name: 'Late', type: 'Product', properties: { weight: 2 }, schemaFingerprint: fpKg, pos: floor + 1000, posAtSeq: floor + 1000 }]);
+      assert.ok(LANDED_ABOVE > floor, `the row is not above the floor (${LANDED_ABOVE} vs ${floor}): the premise of the case is gone`);
       const doc = await door.driveToEnd('above');
       assert.equal(doc?.state, 'complete', JSON.stringify(doc));
       const held = await row('above', 'late');
