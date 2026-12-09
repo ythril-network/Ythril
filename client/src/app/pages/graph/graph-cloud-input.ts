@@ -39,10 +39,12 @@ export interface CloudInputHost {
   pickAt(x: number, y: number): number;
   /** Whether a picture is drawn: a press released without one is no click. */
   hasPicture(): boolean;
-  hover(index: number): void;
+  /** The pointer is over dot `index` (or `NO_PICK`) at `x`, `y`; NaN for both when it left the canvas. */
+  hover(index: number, x: number, y: number): void;
   /** The reader moved the camera by hand: a flight under way ends, and a streamed layout step no longer fits it back. */
   moveByHand(to: (camera: OrbitCamera) => OrbitCamera): void;
-  click(hit: number, travel: number): void;
+  /** A press lifted: the dot under it (or `NO_PICK`), how far it travelled, and where it was lifted (for the line under it). */
+  click(hit: number, travel: number, x: number, y: number): void;
   /** The stage's height in CSS pixels, which a pan is scaled by. */
   height(): number;
   /** "0": frame the pick, the matches or the whole. */
@@ -82,7 +84,7 @@ export class CloudInput {
     on('pointerup', (e) => this.onUp(e));
     on('pointercancel', (e) => this.lift(e));
     on('lostpointercapture', (e) => this.lift(e));
-    on('pointerleave', () => this.host.hover(NO_PICK));
+    on('pointerleave', () => this.host.hover(NO_PICK, Number.NaN, Number.NaN));
     on('wheel', (e) => { e.preventDefault(); this.host.moveByHand((c) => zoom(c, Math.exp(e.deltaY * ZOOM_PER_WHEEL))); }, { passive: false });
     on('keydown', (e) => this.onKey(e));
     // Escape is heard on the document, so it clears the pick with the focus in the record panel, on the canvas, or fallen to the page body
@@ -147,7 +149,7 @@ export class CloudInput {
   private onMove(e: PointerEvent): void {
     const [x, y] = this.local(e);
     const p = this.presses.get(this.pointerOf(e));
-    if (!p) { this.host.hover(this.host.pickAt(x, y)); return; }
+    if (!p) { this.host.hover(this.host.pickAt(x, y), x, y); return; }
     const dx = x - p.lastX, dy = y - p.lastY;
     p.lastX = x; p.lastY = y;
     if (this.presses.size === PINCH_POINTERS) {
@@ -172,7 +174,7 @@ export class CloudInput {
     const [x, y] = this.local(e);
     const travel = Math.max(p.far, Math.hypot(x - p.x, y - p.y));
     // the reducer tells a click from a drag and a pick from a clear; a drag does not ask which dot it ended on
-    this.host.click(travel < CLICK_SLOP_PX ? this.host.pickAt(x, y) : NO_PICK, travel);
+    this.host.click(travel < CLICK_SLOP_PX ? this.host.pickAt(x, y) : NO_PICK, travel, x, y);
   }
 
   private onKey(e: KeyboardEvent): void {

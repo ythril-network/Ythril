@@ -22,16 +22,13 @@ import type { HttpRequest } from '@angular/common/http';
 import type { TestRequest } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { TranslocoService } from '@jsverse/transloco';
-import type { GraphCloudAnswer } from '../../core/graph-cloud/cloud';
 import { PROJECTED, projectDots } from '../../core/graph-cloud/pick';
 import { EntryPopupComponent } from '../../shared/entry-popup.component';
-import { H, W, camera, click, el, mount, openRelations, panelOf, reducedMotion, settle, urlOf, type Page, type Runner } from './graph-cloud.harness.fixture';
+import { H, W, camera, click, el, mount, openRelations, panelOf, reducedMotion, settle, urlOf, type Page } from './graph-cloud.harness.fixture';
+import { kindsAnswer, type KindRow, type KindsBuilt } from './graph-cloud-kinds.fixture';
 
-type Kind = 'entity' | 'fact' | 'chrono' | 'file';
-type KindsAnswer = GraphCloudAnswer & { kinds?: string[]; memberKindRecords?: number[]; links?: number[]; linkLabel?: number[] };
-interface Row { member: string; id: string; name: string; kind: Kind; at: [number, number, number] }
+type Row = KindRow & { member: string };
 
-const KINDS: readonly Kind[] = ['entity', 'fact', 'chrono', 'file'];
 const HELP_PREFERENCE = 'ythril.help';
 const LINK_LABEL = 'chrono.entityIds';
 const WORDS = { [`graph.edge.link.${LINK_LABEL}`]: 'Chrono entry names an entity' };
@@ -46,24 +43,11 @@ const WORK: Row[] = [
 const EDGES: ReadonlyArray<[string, string, string]> = [['hub', 'a', 'knows'], ['hub', 'f1', 'cites']];
 const LINKS: ReadonlyArray<[string, string, string]> = [['c1', 'hub', LINK_LABEL]];
 
-interface Built { body: KindsAnswer; runner: Runner; positions: Float32Array; ids: string[] }
+type Built = KindsBuilt;
 
 /** The kinds answer of `rows` (given member by member, kind by kind), its lines by id, and the layout that puts each record at its row's place. */
 function build(space: string, members: string[], rows: Row[]): Built {
-  const ids = rows.map((r) => r.id);
-  const at = (id: string, member?: string): number => rows.findIndex((r) => r.id === id && (member === undefined || r.member === member));
-  const labelNames = [...new Set([...EDGES, ...LINKS].map(([, , l]) => l))];
-  const lines = (list: ReadonlyArray<[string, string, string]>): Array<[string, string, string]> => list.filter(([f, t]) => at(f) >= 0 && at(t) >= 0);
-  const edges = lines(EDGES), links = lines(LINKS);
-  const positions = Float32Array.from(rows.flatMap((r) => r.at));
-  const body: KindsAnswer = {
-    space, revision: 'rev-e', members, memberRecords: members.map((m) => rows.filter((r) => r.member === m).length), ids, names: rows.map((r) => r.name),
-    types: ['person', ''], type: rows.map((r) => (r.kind === 'entity' ? 0 : 1)), labels: labelNames,
-    edges: edges.flatMap(([f, t]) => [at(f), at(t)]), edgeLabel: edges.map(([, , l]) => labelNames.indexOf(l)), edgesLeftOut: 0,
-    kinds: [...KINDS], memberKindRecords: members.flatMap((m) => KINDS.map((k) => rows.filter((r) => r.member === m && r.kind === k).length)),
-    links: links.flatMap(([f, t]) => [at(f), at(t)]), linkLabel: links.map(([, , l]) => labelNames.indexOf(l)),
-  };
-  return { body, runner: async () => positions.slice(), positions, ids };
+  return kindsAnswer({ space, members, rows, edges: EDGES, links: LINKS });
 }
 
 const isRead = (space: string) => (r: HttpRequest<unknown>): boolean => r.url === urlOf(space);

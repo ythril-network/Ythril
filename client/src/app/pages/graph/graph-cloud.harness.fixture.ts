@@ -6,8 +6,8 @@
 import { afterEach, beforeEach, vi } from 'vitest';
 import { NgZone } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideHttpClient, type HttpRequest } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting, type RequestMatch, type TestRequest } from '@angular/common/http/testing';
 import { of } from 'rxjs';
 import { getTranslocoModule } from '../../testing/transloco-testing';
 import { SpacesApi } from '../../core/spaces-api.service';
@@ -79,6 +79,24 @@ export class Frames {
   cancel = (id: number): void => { this.cancelled.push(id); this.queue = this.queue.filter((f) => f.id !== id); };
   pending(): Array<{ id: number; cb: FrameRequestCallback }> { return [...this.queue]; }
   run(at: number): void { const due = this.queue; this.queue = []; for (const f of due) f.cb(at); }
+}
+
+type Matcher = string | RequestMatch | ((req: HttpRequest<unknown>) => boolean);
+
+/**
+ * The testing controller a page's specs read the tab's requests through. The cloud is read with query parameters (`kinds=all`, bundle-443), and
+ * a URL given as a string would match only a request without any (`urlWithParams`): here a string matches a request by its path (`r.url`), so
+ * every spec that names the cloud's URL reads the tab's request whatever parameters it carries.
+ */
+class PathMatchingController extends HttpTestingController {
+  constructor(private readonly inner: HttpTestingController) { super(); }
+  private static byPath(m: Matcher): RequestMatch | ((req: HttpRequest<unknown>) => boolean) {
+    return typeof m === 'string' ? (r: HttpRequest<unknown>) => r.url === m : m;
+  }
+  override match(m: Matcher): TestRequest[] { return this.inner.match(PathMatchingController.byPath(m)); }
+  override expectOne(m: Matcher, description?: string): TestRequest { return this.inner.expectOne(PathMatchingController.byPath(m), description); }
+  override expectNone(m: Matcher, description?: string): void { this.inner.expectNone(PathMatchingController.byPath(m), description); }
+  override verify(opts?: { ignoreCancelled?: boolean }): void { this.inner.verify(opts); }
 }
 
 export interface Page {
@@ -166,7 +184,7 @@ export function mount(space = 'work', focus?: string, store = new RecordingLayou
   fixture.componentRef.setInput('embeddedSpaceId', space);
   if (focus) fixture.componentRef.setInput('focusEntityId', focus);
   fixture.detectChanges();
-  return { fixture, c: fixture.componentInstance, http: TestBed.inject(HttpTestingController), rec, gl, store, runs, frames, controllers };
+  return { fixture, c: fixture.componentInstance, http: new PathMatchingController(TestBed.inject(HttpTestingController)), rec, gl, store, runs, frames, controllers };
 }
 
 export const settle = async (): Promise<void> => { for (let k = 0; k < SETTLE_TURNS; k++) await new Promise((r) => setTimeout(r)); };
@@ -174,7 +192,7 @@ export const settle = async (): Promise<void> => { for (let k = 0; k < SETTLE_TU
 /** A mounted tab whose cloud has loaded and been laid out, one frame drawn. */
 export async function loaded(space = 'work', focus?: string, store?: RecordingLayoutStore, runner?: Runner, body?: GraphCloudAnswer): Promise<Page> {
   const page = mount(space, focus, store, runner);
-  page.http.expectOne(urlOf(space)).flush(body ?? answer(space));
+  page.http.expectOne((r) => r.url === urlOf(space)).flush(body ?? answer(space));
   await settle();
   page.frames.run(0);
   page.fixture.detectChanges();

@@ -28,6 +28,11 @@
  * count while a search is set, once the typing stops. All of it works from the cloud alone, so without WebGL2 the lists, search, the filters,
  * a focus record and the record panel still work.
  *
+ * Kinds, lines and walks (bundle-443): the read asks for every kind (`kinds=all`, `cloudRead`); a kind pill per kind present hides a kind with
+ * its lines; a click on a line where no dot is picks the line (`CloudLines`, over the projection the last frame kept) and opens the edge panel
+ * in the record panel's slot; Direction draws each line from start to end and lets Outbound and Inbound walk a pick one way (`CloudWalk`); Labels
+ * names every drawn dot and the lines in focus; a cut answer says so under the counts with Load all (`LoadAll`, its own wait).
+ *
  * What it prevents:
  * - A blank canvas. A slow read says it is waiting and why (`GraphLoadWatch`), gives up after `WAIT_GIVE_UP_MS` with Retry, and the wait goes on
  *   until the first frame is drawn or an error shows, so a slow store or a slow first layout step is no blank stage; a refused or malformed
@@ -53,19 +58,19 @@ import {
   signal, viewChild,
 } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Subscription, TimeoutError, timeout } from 'rxjs';
+import { Subscription, TimeoutError, of, timeout } from 'rxjs';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { DEFAULT_CAMERA, type OrbitCamera } from '../../core/graph-cloud/camera';
 import { editRecord, parseGraphCloud, type GraphCloud } from '../../core/graph-cloud/cloud';
 import { applyView, viewOf, type AppliedView } from '../../core/graph-cloud/apply-view';
-import { NO_FILTER, cloudVisibility, labelEntries, onlyType, typeEntries, type CloudFilter } from '../../core/graph-cloud/filters';
+import { NO_FILTER, cloudVisibility, kindEntries, labelEntries, onlyType, typeEntries, type CloudFilter } from '../../core/graph-cloud/filters';
 import { mostConnected, recordsInView, recordsInViewCount } from '../../core/graph-cloud/in-view';
 import { isSearching } from '../../core/graph-cloud/search';
 import { NO_LAYOUT_STORE, layoutCloud } from '../../core/graph-cloud/layout-cache';
 import {
-  MAX_DEPTH, MIN_DEPTH, PULL_MEMBER_CAP, pullForwardLayout, pulledPositions, sameEdgesAmong, type CloudAlpha, type Neighbourhood, type PullForward,
+  MAX_DEPTH, MIN_DEPTH, PULL_MEMBER_CAP, directedEdgeAlphas, focusedLines, pullForwardLayout, pulledPositions, sameEdgesAmong, type CloudAlpha, type Neighbourhood, type PullForward,
 } from '../../core/graph-cloud/neighbourhood';
-import { NO_EDGE, NO_PICK, NO_SELECTION, selectionStep, type Selection, type SelectionEvent } from '../../core/graph-cloud/selection';
+import { NO_PICK, NO_SELECTION, selectionStep, type Selection, type SelectionEvent } from '../../core/graph-cloud/selection';
 import { LiveAnnouncement } from '../../core/live-announcement';
 import { WebGl2UnavailableError, createCloudRenderer, type CloudRenderer } from '../../core/graph-cloud/renderer';
 import { GRAPH_CLOUD_LAYOUT_RUNNER, GraphCloudLayouts } from '../../core/graph-cloud-layouts.service';
@@ -78,7 +83,14 @@ import { HelpModeService } from '../../core/help-mode.service';
 import { FocusHandoffDirective } from '../../shared/focus-handoff.directive';
 import { VIEW_BAR, VIEW_BAR_TOKENS, ViewBarSearchComponent } from '../../shared/view-bar';
 import { CloudInput, type CloudInputHost } from './graph-cloud-input';
-import { CloudMotion } from './graph-cloud-motion';
+import { CloudLines } from './graph-cloud-lines';
+import { LoadAll, cloudRead } from './graph-cloud-read';
+import { CloudWalk } from './graph-cloud-walk';
+import { GraphCutNoticeComponent } from './graph-cut-notice.component';
+import { GraphEdgePanelComponent } from './graph-edge-panel.component';
+import { GraphKindPillsComponent } from './graph-kind-pills.component';
+import { GraphWalkGroupComponent } from './graph-walk-group.component';
+import { CloudMotion, sameMembers } from './graph-cloud-motion';
 import { LabelLayer } from './graph-label-layer';
 import { ToolsFold } from './graph-tools-fold';
 import { SearchWait } from './graph-search-wait';
@@ -106,18 +118,8 @@ const NO_MATCHES = new Int32Array(0);
 /** The live region says the counts this long after the last change, so a burst of keystrokes is heard once (design G6). */
 const COUNT_SETTLE_MS = 700;
 
-const cloudUrl = (space: string): string => `/api/brain/spaces/${encodeURIComponent(space)}/graph-cloud`;
-
 /** Tabs made so far, so each tab's folded controls have their own id. */
 let clouds = 0;
-
-/** Whether two member lists hold the same records in the same order; a walk answers a fresh list, so identity says nothing. */
-function sameValues(a: Int32Array, b: Int32Array): boolean {
-  if (a === b) return true;
-  if (a.length !== b.length) return false;
-  for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) return false;
-  return true;
-}
 
 @Component({
   selector: 'app-graph-view',
@@ -125,7 +127,7 @@ function sameValues(a: Int32Array, b: Int32Array): boolean {
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     TranslocoPipe, ErrorStateComponent, GraphRecordPanelComponent, GraphWholePanelComponent, GraphCloudSrListComponent, FocusHandoffDirective,
-    VIEW_BAR,
+    VIEW_BAR, GraphKindPillsComponent, GraphWalkGroupComponent, GraphCutNoticeComponent, GraphEdgePanelComponent,
   ],
   // the Relations tab marks a related record the filters hide; the record panel between them carries nothing of it
   providers: [{ provide: CLOUD_SHOWN, useExisting: forwardRef(() => GraphCloudComponent) }],
@@ -143,10 +145,11 @@ function sameValues(a: Int32Array, b: Int32Array): boolean {
           <button #toolsToggle type="button" class="btn btn-secondary btn-sm cloud-tools-toggle" [attr.title]="'graph.cloud.toolsHint' | transloco"
             [attr.aria-expanded]="fold.open()" [attr.aria-controls]="toolsId" (click)="fold.toggle()" (keydown)="fold.onKey($event)">{{ 'graph.cloud.tools' | transloco }}</button>
           <div class="cloud-tools" [id]="toolsId" [class.open]="fold.open()" (click)="fold.onClick($event)" (keydown)="fold.onKey($event)">
+            <app-graph-kind-pills [entries]="kindMenu()" [hidden]="filter().hiddenKinds" (hiddenChange)="setFilter({ ...filter(), hiddenKinds: $event })" />
             <app-view-bar-menu [label]="'graph.cloud.filter.types' | transloco" [hint]="'graph.cloud.filter.typesHint' | transloco" [entries]="typeMenu()"
               [hidden]="filter().hiddenTypes" (hiddenChange)="setHiddenTypes($event)" />
             <app-view-bar-menu [label]="'graph.cloud.filter.labels' | transloco" [hint]="'graph.cloud.filter.labelsHint' | transloco" [entries]="labelMenu()"
-              [hidden]="filter().hiddenLabels" (hiddenChange)="setHiddenLabels($event)" />
+              [hidden]="filter().hiddenLabels" (hiddenChange)="setFilter({ ...filter(), hiddenLabels: $event })" />
             @if (selected() >= 0) {
               <span class="cloud-depth-label">{{ 'graph.cloud.depthLabel' | transloco }}</span>
               <div class="cloud-depth" role="group" [attr.aria-label]="'graph.cloud.depth' | transloco">
@@ -154,8 +157,11 @@ function sameValues(a: Int32Array, b: Int32Array): boolean {
                   <button type="button" [attr.aria-pressed]="depth() === d" [attr.aria-label]="'graph.cloud.depthButton' | transloco: { depth: d }" (click)="setDepth(d)">{{ d }}</button>
                 }
               </div>
+              @if (walk.on()) { <app-graph-walk-group [walk]="walk" /> }
             }
             <app-view-bar-pill class="cloud-pull" [pressed]="pulled()" [label]="'graph.cloud.pull' | transloco" [hint]="'graph.cloud.pullTitle' | transloco" (press)="togglePull()" />
+            <app-view-bar-pill class="cloud-direction" [pressed]="walk.on()" [label]="'graph.cloud.direction' | transloco" [hint]="'graph.cloud.directionHint' | transloco" (press)="walk.toggleOn()" />
+            <app-view-bar-pill class="cloud-labels-all" [pressed]="walk.labelsAll()" [label]="'graph.cloud.labelsToggle' | transloco" [hint]="'graph.cloud.labelsToggleHint' | transloco" (press)="walk.toggleLabels()" />
             @if (drawn() || filterSet()) {
               <app-view-bar-pill class="cloud-reset" [label]="'viewBar.resetView' | transloco" [hint]="'graph.cloud.resetViewHint' | transloco" (press)="resetView()" />
             }
@@ -168,8 +174,8 @@ function sameValues(a: Int32Array, b: Int32Array): boolean {
         @if (pullCapped()) { <span class="cloud-note cloud-pull-capped" role="status">{{ 'graph.cloud.pullCapped' | transloco: { limit: pullLimit } }}</span> }
       </span>
     </app-view-bar>
-    <div class="cloud-main" [class.record-open]="picked() !== null">
-    <div class="cloud-stage" #stage [class.record-open]="picked() !== null">
+    <div class="cloud-main" [class.record-open]="picked() !== null || selection().edge >= 0">
+    <div class="cloud-stage" #stage [class.record-open]="picked() !== null || selection().edge >= 0" [class.cut]="!!cloud?.cut">
       <!--
         The loading box, then the states, then the canvas, in this order (their z-index keeps the box and the states over the canvas): the box is made
         while Retry, which the same change removes, is still on the page, so it takes the focus Retry had; and when it goes, an error's Retry comes
@@ -202,6 +208,7 @@ function sameValues(a: Int32Array, b: Int32Array): boolean {
         [attr.aria-label]="'graph.cloud.canvasLabel' | transloco: { counts: shownText() ?? '' }"
         [style.visibility]="drawn() ? 'visible' : 'hidden'"></canvas>
       <div #labels class="cloud-labels" aria-hidden="true"></div>
+      <div #lineLabels class="cloud-line-labels" aria-hidden="true"></div>
       <!-- after the canvas in the document, so Tab reaches the cloud first (vet g1) -->
       @if (drawn()) {
         <button type="button" class="cloud-whole vb-pill vb-corner" [attr.title]="'graph.cloud.wholeHint' | transloco" (click)="onWholeClick()">{{ 'graph.cloud.whole' | transloco }}</button>
@@ -209,12 +216,15 @@ function sameValues(a: Int32Array, b: Int32Array): boolean {
       <!-- help follows the app's Help switch, as mockup C r2 places it: one short keys line at the stage's foot, the rest in the whole-space panel -->
       @if (helpShown() && drawn()) { <p class="cloud-hint">{{ 'graph.cloud.help.keys' | transloco }}</p> }
       @if (shownText(); as shown) { <p class="cloud-counts">{{ shown }}</p> }
+      @if (cloud?.cut; as cut) { <app-graph-cut-notice [cut]="cut" [busy]="loadAll.busy()" [failed]="loadAll.failed()" [help]="helpShown()" (loadAll)="loadAllRecords()" /> }
     </div>
     @if (picked(); as p) {
       @if (cloud; as c) {
         <app-graph-record-panel class="cloud-panel" [record]="p" [cloud]="c" [index]="selected()" [members]="inView()" [memberCount]="inViewCount()" [takeFocus]="panelTakesFocus()"
-          (pick)="select($event)" (closed)="closePanel()" (saved)="onSaved($event)" />
+          (pick)="select($event)" (pickEdge)="dispatch({ kind: 'pickEdge', index: $event })" (closed)="closePanel()" (saved)="onSaved($event)" />
       }
+    } @else if (cloud && selection().edge >= 0) {
+      <app-graph-edge-panel class="cloud-panel" [cloud]="cloud!" [edge]="selection().edge" [help]="helpShown()" (pick)="select($event)" (closed)="closePanel()" />
     } @else if (hasRecords()) {
       @if (cloud; as c) {
         <app-graph-whole-panel class="cloud-panel cloud-whole-panel" [cloud]="c" [matches]="matchesShown()" [mostConnected]="mostConnectedShown()"
@@ -242,6 +252,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
   private readonly stage = viewChild.required<ElementRef<HTMLDivElement>>('stage');
   private readonly canvas = viewChild.required<ElementRef<HTMLCanvasElement>>('canvas');
   private readonly labelLayer = viewChild.required<ElementRef<HTMLDivElement>>('labels');
+  private readonly lineLabelLayer = viewChild.required<ElementRef<HTMLDivElement>>('lineLabels');
 
   protected readonly depths = DEPTHS;
   protected readonly loading = this.loadWatch.loading;
@@ -255,7 +266,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
   private readonly cloudState = signal<{ cloud: GraphCloud; rev: number } | null>(null);
   /** The names the Entity types and Edge labels menus hide; kept across a reload, cleared for another space (vet g2 R4). */
   protected readonly filter = signal<CloudFilter>(NO_FILTER);
-  protected readonly filterSet = computed(() => this.filter().hiddenTypes.size > 0 || this.filter().hiddenLabels.size > 0);
+  protected readonly filterSet = computed(() => this.filter().hiddenTypes.size > 0 || this.filter().hiddenLabels.size > 0 || this.filter().hiddenKinds.size > 0);
   /** What the filter shows of the cloud, with the counts; null with no cloud. */
   protected readonly visibility = computed(() => { const s = this.cloudState(); return s ? cloudVisibility(s.cloud, this.filter()) : null; });
   /** The Relations tab's mark reads this (CLOUD_SHOWN). */
@@ -263,6 +274,15 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
   protected readonly hasRecords = computed(() => (this.cloudState()?.cloud.ids.length ?? 0) > 0);
   protected readonly typeMenu = computed(() => { const s = this.cloudState(); return s ? typeEntries(s.cloud) : []; });
   protected readonly labelMenu = computed(() => { const s = this.cloudState(); return s ? labelEntries(s.cloud) : []; });
+  protected readonly kindMenu = computed(() => { const s = this.cloudState(); return s ? kindEntries(s.cloud) : []; });
+  /** Direction, Outbound and Inbound, and Labels (bundle-443): a walk change draws the picture again, flying only with a pick; Labels only names. */
+  protected readonly walk = new CloudWalk((what) => { if (what === 'labels') this.dirty = true; else this.render(this.viewNow(), this.selected() < 0); });
+  /** Load all of a cut cloud: its own read and wait; its answer is laid out as a reload's. */
+  protected readonly loadAll = new LoadAll();
+  /** The kept projection, the line under a click or the pointer, and the lines' labels (bundle-443). */
+  private readonly lines = new CloudLines();
+  /** The lines drawn lit, built when the alphas change (`focusedLines`): the lines Labels names. */
+  private focused: Int32Array = NO_MATCHES;
   /** The counts as shown of total ("4 of 6 records · 1 of 4 edges"), under the stage, with no WebGL too. */
   protected readonly shownText = computed(() => {
     const v = this.visibility();
@@ -350,6 +370,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
   private run: AbortController | null = null;
   private resizeWatch: ResizeObserver | null = null;
   private readonly labels = new LabelLayer(inject(Renderer2), () => this.labelLayer().nativeElement);
+  private readonly lineLabels = new LabelLayer(inject(Renderer2), () => this.lineLabelLayer().nativeElement);
   private readonly unlisten: Array<() => void> = [];
 
   /** The parsed cloud; the record panel's Relations tab reads a picked record's relations from it. */
@@ -397,8 +418,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     return readinessText(this.transloco, this.plural, reason);
   }
 
-  /** Read the cloud of the space or view and lay it out; Retry calls it again. */
-  load(): void {
+  /** Read the cloud of the space or view and lay it out; Retry calls it again. `body`: Load all's answer, laid out in place of a read. */
+  load(body?: unknown): void {
     const space = this.space();
     if (!space || !this.viewReady) return;
     this.stopLoad();
@@ -411,11 +432,14 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     const run = this.layouts.begin(space);
     this.run = run;
     // the wait goes on past the read: it ends at the first frame drawn, or at whatever ends the load without one (`layOut`, `show`)
-    this.read = this.http.get<unknown>(cloudUrl(space)).pipe(timeout(WAIT_GIVE_UP_MS)).subscribe({
-      next: (body) => { void this.layOut(body, run); },
+    this.read = (body === undefined ? cloudRead(this.http, space).pipe(timeout(WAIT_GIVE_UP_MS)) : of(body)).subscribe({
+      next: (answer) => { void this.layOut(answer, run); },
       error: (e: unknown) => { this.loadWatch.end(); this.readFailed(space, run, e); },
     });
   }
+
+  /** Load all: the space read again with the raised ceilings; a failure is said in the notice and the cloud drawn stays. */
+  protected loadAllRecords(): void { this.loadAll.start(cloudRead(this.http, this.space(), true), (body) => this.load(body)); }
 
   protected setDepth(d: number): void {
     this.depth.set(d);
@@ -531,7 +555,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
    * panel's record and the picture for it. `view` is the picture a filter change already computed (`applyView`), used when its pick is the
    * reducer's. Answers whether anything changed.
    */
-  private dispatch(event: SelectionEvent, view: AppliedView | null = null): boolean {
+  protected dispatch(event: SelectionEvent, view: AppliedView | null = null): boolean {
     const before = this.selection(), next = selectionStep(before, event);
     const fromList = this.listPick;
     this.listPick = false;
@@ -543,7 +567,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
       this.panelTakesFocus.set(fromList && next.picked !== NO_PICK);
       this.picked.set(this.cloud && next.picked !== NO_PICK ? panelRecordOf(this.cloud, next.picked) : null);
     }
-    if (next.picked !== before.picked || next.search !== before.search) this.render(view && view.picked === next.picked ? view : this.viewNow());
+    const moved = next.picked !== before.picked || next.edge !== before.edge || next.search !== before.search;
+    if (moved) this.render(view && view.picked === next.picked && view.edge === next.edge ? view : this.viewNow());
     return true;
   }
 
@@ -555,32 +580,26 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     const cloud = this.cloud, visibility = this.visibility();
     if (!cloud || !visibility) return null;
     const s = this.selection();
-    return viewOf(cloud, visibility, s.search, s.picked, this.depth());
+    return viewOf(cloud, visibility, s.search, s.picked, this.depth(), s.edge, this.walk.direction());
   }
 
   /**
    * A filter changed: `applyView` is the one pipeline for it (G1), and its pick is cleared through the reducer's `hide` when the filter hides
    * it. The focus goes to the canvas only when it was in the record panel the hide closed, never out of the menu the change came from (vet g1).
    */
-  private setFilter(next: CloudFilter): void {
+  protected setFilter(next: CloudFilter): void {
     this.filter.set(next);
     const cloud = this.cloud;
     if (!cloud) return;
     const s = this.selection();
-    const view = applyView(cloud, next, s.search, s.picked, this.depth());
+    const view = applyView(cloud, next, s.search, s.picked, this.depth(), s.edge, this.walk.direction());
     const panel = this.host.nativeElement.querySelector('app-graph-record-panel');
     const inPanel = !!panel && panel.contains(document.activeElement);
     if (!this.dispatch({ kind: 'hide', dot: view.visibility.dot, edge: view.visibility.edge }, view)) this.render(view);
     else if (inPanel) this.focusHome();
   }
 
-  protected setHiddenTypes(hiddenTypes: ReadonlySet<string>): void {
-    this.setFilter({ hiddenTypes, hiddenLabels: this.filter().hiddenLabels, hiddenKinds: this.filter().hiddenKinds });
-  }
-
-  protected setHiddenLabels(hiddenLabels: ReadonlySet<string>): void {
-    this.setFilter({ hiddenTypes: this.filter().hiddenTypes, hiddenLabels, hiddenKinds: this.filter().hiddenKinds });
-  }
+  protected setHiddenTypes(hiddenTypes: ReadonlySet<string>): void { this.setFilter({ ...this.filter(), hiddenTypes }); }
 
   /** The search field's text: run after the wait (`SearchWait`), so a burst of typing runs one pass (vet g2 R1). */
   protected setSearch(text: string): void { this.searchWait.type(text); }
@@ -709,8 +728,10 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     this.inView.set(view && cloud ? recordsInView(cloud, view) : NO_MATCHES);
     this.inViewCount.set(view && cloud ? recordsInViewCount(cloud, view) : 0);
     this.announce();
+    this.focused = view && cloud ? focusedLines(cloud, view.alpha) : NO_MATCHES;
     if (!view || !cloud || !base || !r) return;
-    r.setAlpha(view.alpha.dots, view.alpha.edges);
+    // with Direction on, each line fades in from its start and is brightest at its end (r2)
+    r.setAlpha(view.alpha.dots, view.alpha.edges, this.walk.on() ? directedEdgeAlphas(view.alpha.edges) : undefined);
     r.setEmphasis(view.picked, this.hover);
     this.dirty = true;
     if (restyleOnly) return;
@@ -720,7 +741,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     this.pullCapped.set(tooMany);
     if (hood && this.pulled() && !tooMany) {
       // the same members over the same visible edges, pulled or being pulled: the layout and the camera stay (vet g2 P2)
-      const same = !!this.pull && this.motion.pulledOrPulling && !!this.pullFor && sameValues(this.pullFor.members, hood.members)
+      const same = !!this.pull && this.motion.pulledOrPulling && !!this.pullFor && sameMembers(this.pullFor.members, hood.members)
         && sameEdgesAmong(cloud, hood.members, this.pullFor.edge, view.visibility.edge);
       if (same) return;
       this.pull = pullForwardLayout(cloud, base, hood, view.visibility.edge);
@@ -769,6 +790,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
       if (this.pull && t > 0) r.setPositions(pulledPositions(base, this.pull, t));
       else { r.setPositions(base); if (!this.motion.pullMoving) this.pull = null; }
     }
+    // the line under the pointer is tested here, at most once a frame, from the projection the last frame kept (B-F2)
+    this.lines.frame(this.canvas().nativeElement, this.cloud, this.alpha?.edges ?? null);
     if (!this.dirty && !moved.camera && !moved.pull) return;
     this.dirty = false;
     r.draw(this.camera);
@@ -778,12 +801,13 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
   private drawLabels(r: CloudRenderer): void {
     const cloud = this.cloud, alpha = this.alpha;
     if (!cloud || !alpha) return;
-    const [width, height] = this.size();
+    const [width, height] = this.size(), all = this.walk.labelsAll();
     const placed = chooseLabels({
-      projected: r.project(this.camera), alpha: alpha.dots, names: cloud.names, degree: cloud.degree, width, height,
-      hover: this.hover, picked: this.selected(), matches: this.matchList, members: this.hood?.members ?? null, labelsAll: false, byDegree: cloud.byDegree,
+      projected: this.lines.project(r, this.camera), alpha: alpha.dots, names: cloud.names, degree: cloud.degree, width, height,
+      hover: this.hover, picked: this.selected(), matches: this.matchList, members: this.hood?.members ?? null, labelsAll: all, byDegree: cloud.byDegree,
     });
     this.labels.show(placed);
+    this.lineLabels.show(this.lines.labels(cloud, all ? this.focused : NO_MATCHES, this.selection().edge, width, height, (k) => this.transloco.translate(k)));
   }
 
   private size(): [number, number] {
@@ -820,7 +844,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     // a search still waiting is not run on the cloud going away: its text is the selection's at once, and the next cloud is drawn with it
     this.searchWait.flush();
     this.pullCapped.set(false);
-    this.labels.hide();
+    this.labels.hide(); this.lineLabels.hide(); this.lines.reset(); this.loadAll.cancel();
   }
 
   /** The pointer, wheel and keyboard on the canvas, Escape on the document, and the stage's size; added outside NgZone. */
@@ -847,10 +871,11 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
       canvas: () => this.canvas().nativeElement,
       pickAt: (x, y) => (this.renderer ? this.renderer.pick(this.camera, x, y) : NO_PICK),
       hasPicture: () => this.renderer !== null,
-      hover: (i) => this.setHover(i),
+      hover: (i, x, y) => { this.setHover(i); this.lines.hoverAt(i, x, y); },
       // a camera moved by hand ends the flight under way, and a streamed layout step no longer fits it back
       moveByHand: (to) => { this.motion.moveByHand(to); this.dirty = true; },
-      click: (hit, travel) => { this.dispatch({ kind: 'click', hit, edgeHit: NO_EDGE, travel }); },
+      // a dot wins over a line under it: the line is asked for only where no dot is (pickLine over the kept projection)
+      click: (hit, travel, x, y) => { this.dispatch({ kind: 'click', hit, edgeHit: this.lines.clickLine(this.cloud, this.alpha?.edges ?? null, hit, travel, x, y), travel }); },
       height: () => this.size()[1],
       // "0" flies to the fit and replaces the flight under way by its own
       fit: () => { this.zoomToFit(); this.dirty = true; },

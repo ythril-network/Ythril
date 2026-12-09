@@ -30,20 +30,14 @@ import {
   FADED, IDS, NAMES, SERVER_FAULT, answer, button, dotAlpha, el, labels, mount, pickDotOf, reducedMotion, settle, urlOf, type Page, type Runner,
 } from './graph-cloud.harness.fixture';
 
-type Kind = 'entity' | 'fact' | 'chrono' | 'file';
-const KINDS: readonly Kind[] = ['entity', 'fact', 'chrono', 'file'];
-/** The `kinds=all` answer's additive fields (contract, "Server"). */
-type KindsAnswer = GraphCloudAnswer & {
-  kinds?: string[]; memberKindRecords?: number[]; links?: number[]; linkLabel?: number[];
-  cut?: { records: { shown: number; total: number }; edges: { shown: number; total: number } };
-};
+import { KINDS, kindsAnswer, type Kind, type KindRow, type KindsAnswer, type KindsBuilt } from './graph-cloud-kinds.fixture';
 
 /** Where `ALL_WAIT_MS` ends (contract: 90 s, above the server's 60 s deadline). */
 const ALL_WAIT = 90_000;
 const HELP_PREFERENCE = 'ythril.help';
 
 /** The records, in member order, kind by kind, and where each sits in the layout. */
-const ROWS: ReadonlyArray<{ id: string; name: string; kind: Kind; type: string; at: [number, number, number] }> = [
+const ROWS: readonly KindRow[] = [
   { id: 'hub', name: 'Hub', kind: 'entity', type: 'person', at: [0, 0, 0] },
   { id: 'a', name: 'Alpha', kind: 'entity', type: 'thing', at: [300, 0, 0] },
   { id: 'f1', name: 'Fact one', kind: 'fact', type: '', at: [0, 300, 0] },
@@ -53,27 +47,10 @@ const ROWS: ReadonlyArray<{ id: string; name: string; kind: Kind; type: string; 
 const EDGE_ROWS: ReadonlyArray<[string, string, string]> = [['hub', 'a', 'knows'], ['hub', 'f1', 'cites']];
 const LINK_ROWS: ReadonlyArray<[string, string, string]> = [['c1', 'hub', 'chrono.entityIds'], ['docs/a.md', 'hub', 'file.entityIds']];
 
-interface Built { body: KindsAnswer; runner: Runner; ids: string[] }
-
 /** The kinds answer of the rows whose kind is not in `without`; lines with an end gone go with it. */
-function build(options: { space?: string; without?: Kind[]; cut?: KindsAnswer['cut'] } = {}): Built {
-  const space = options.space ?? 'work';
+function build(options: { space?: string; without?: Kind[]; cut?: KindsAnswer['cut'] } = {}): KindsBuilt {
   const rows = ROWS.filter((r) => !(options.without ?? []).includes(r.kind));
-  const ids = rows.map((r) => r.id);
-  const types = [...new Set(rows.map((r) => r.type))];
-  const labelNames = [...new Set([...EDGE_ROWS, ...LINK_ROWS].map(([, , l]) => l))];
-  const at = (id: string): number => ids.indexOf(id);
-  const kept = (list: ReadonlyArray<[string, string, string]>): Array<[string, string, string]> => list.filter(([f, t]) => at(f) >= 0 && at(t) >= 0);
-  const edges = kept(EDGE_ROWS), links = kept(LINK_ROWS);
-  const positions = Float32Array.from(rows.flatMap((r) => r.at));
-  const body: KindsAnswer = {
-    space, revision: 'rev-k', members: [space], memberRecords: [rows.length], ids, names: rows.map((r) => r.name), types, type: rows.map((r) => types.indexOf(r.type)),
-    labels: labelNames, edges: edges.flatMap(([f, t]) => [at(f), at(t)]), edgeLabel: edges.map(([, , l]) => labelNames.indexOf(l)), edgesLeftOut: 0,
-    kinds: [...KINDS], memberKindRecords: KINDS.map((k) => rows.filter((r) => r.kind === k).length),
-    links: links.flatMap(([f, t]) => [at(f), at(t)]), linkLabel: links.map(([, , l]) => labelNames.indexOf(l)),
-    ...(options.cut ? { cut: options.cut } : {}),
-  };
-  return { body, runner: async () => positions.slice(), ids };
+  return kindsAnswer({ space: options.space ?? 'work', rows, edges: EDGE_ROWS, links: LINK_ROWS, cut: options.cut });
 }
 
 const isRead = (space: string) => (r: HttpRequest<unknown>): boolean => r.url === urlOf(space);

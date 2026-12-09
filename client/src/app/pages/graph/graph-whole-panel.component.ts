@@ -61,6 +61,8 @@ let wholePanels = 0;
         <p class="whole-help">{{ 'graph.cloud.help.orbit' | transloco }}</p>
         <p class="whole-help">{{ 'graph.cloud.help.search' | transloco }}</p>
         <p class="whole-help">{{ 'graph.cloud.pullHint' | transloco }}</p>
+        <p class="whole-help">{{ 'graph.cloud.help.kinds' | transloco }}</p>
+        <p class="whole-help">{{ 'graph.cloud.help.walk' | transloco }}</p>
       }
       @if (searching()) {
         <h3 class="whole-head">{{ 'graph.cloud.panel.matches' | transloco }} <span class="whole-count">{{ all().length }}</span></h3>
