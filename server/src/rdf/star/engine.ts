@@ -39,6 +39,8 @@
  * {@link STAR_RECENT_APPLIES}), and both are taken when it is made. With no view at W the existing
  * engine answers: the overlay closed (a gap in the counters, a term neither the snapshot nor the overlay's tail holds, its bound; since S13b2 new subjects and terms are served), which starts a load as
  * above; or W past its head (the commit landed and its event has not), which starts nothing until it lasts {@link STAR_OVERLAY_AHEAD_MS}.
+ * Since S13i a read with `starPath` `on` first waits for that event, at most {@link STAR_AHEAD_WAIT_MS} and never past its deadline
+ * (`StarOverlay.reached`), and answers from the view at W when it comes.
  *
  * ## Folding the writes in (S13d)
  *
@@ -81,7 +83,8 @@ import { onTripleIndexApplied, type TripleIndexApplied } from '../triple-index/a
 import { StarOverlay } from './overlay.js';
 import type { StarSnapshot, StarView } from './snapshot.js';
 import { foldDue, FoldAbandoned, FOLD_MIN_STATEMENTS } from './fold.js';
-import { measureStarOverlays, starFallbacksTotal, starFoldsTotal, starLoadsTotal, type OverlaySize } from '../../metrics/star-metrics.js';
+import { countAheadWait, measureStarOverlays, starFallbacksTotal, starFoldsTotal, starLoadsTotal, type OverlaySize } from '../../metrics/star-metrics.js';
+import { performance } from 'node:perf_hooks';
 
 /**
  * The snapshots this process holds, under the configured memory limits, each with its write overlay (S13b1; held beside it since S13d),
@@ -276,11 +279,37 @@ async function starReadiness(q: StarQuery, timedAs: boolean): Promise<StarReady 
   // S13d: a snapshot newer than the verdict (a fold swapped in between the verdict and here, or a load the writes landed under): this read
   // falls back, and nothing is started: the snapshot is current.
   if (view === 'older') return { fallback: 'behind', reason: 'older', ...handed };
-  // The commit landed and its event has not: this read falls back and starts nothing, unless the event is overdue (a write no event names).
-  if (view === 'ahead' && overlay.aheadFor(now) <= STAR_OVERLAY_AHEAD_MS) return { fallback: 'behind', reason: 'ahead', ...handed };
+  // The commit landed and its event has not: unless the event is overdue (a write no event names), this read waits a bounded time for it
+  // (S13i) and answers at the verdict's counter, the barrier's, so it holds every write acknowledged before it; past the wait it falls
+  // back and starts nothing. A fold during the wait is harmless: the view at the counter is built from this overlay and is immutable.
+  if (view === 'ahead' && overlay.aheadFor(now) <= STAR_OVERLAY_AHEAD_MS) {
+    if (timedAs && await timed(timedAs, 'verdict', () => aheadWaited(overlay, verdict.writes, q.deadline))) {
+      const reached = overlay.viewAt(verdict.writes);
+      if (typeof reached === 'object') return { plan: decided.plan, snapshot: reached, member, stamp, overlay: true };
+    }
+    return { fallback: 'behind', reason: 'ahead', ...handed };
+  }
   if (view === 'ahead') overlay.close('silent');
   bringCurrent(member.space, verdict);
   return { fallback: 'behind', reason: 'behind', ...handed };
+}
+
+/**
+ * The longest a star read waits for its overlay to reach the verdict's counter when the commit landed and its event has not (S13i). The
+ * S13h6 profile at 4/5 had a fallback running for 49.4 s of 60.7 s, nearly all `ahead`; the write rate put the event's lag at about 2.7 ms
+ * per write, so a quarter second covers it with room, and a read that waits longer would be slower than the fallback it replaces.
+ */
+export const STAR_AHEAD_WAIT_MS = 250;
+
+/**
+ * Wait for `overlay` to reach `writes`, at most {@link STAR_AHEAD_WAIT_MS} or until `deadline` (epoch ms) if that comes first; the wait is
+ * counted once by how it ended and its time observed (`ythril_sparql_star_ahead_waits_total`, `..._ahead_wait_seconds`).
+ */
+async function aheadWaited(overlay: StarOverlay, writes: number, deadline: number): Promise<boolean> {
+  const started = performance.now();
+  const reached = await overlay.reached(writes, Math.min(STAR_AHEAD_WAIT_MS, deadline - Date.now()));
+  countAheadWait(reached ? 'served' : overlay.closed !== null ? 'closed' : 'timeout', performance.now() - started);
+  return reached;
 }
 
 /** The first wait before a load that failed at one index state and limits is started again; it doubles per failure. */

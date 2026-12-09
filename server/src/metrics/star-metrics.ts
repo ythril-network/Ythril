@@ -14,6 +14,9 @@
  *   `none` (no snapshot), `behind` (another build, or the overlay closed), `ahead` (the counter past the overlay's head, its event not yet
  *   heard), `older` (the snapshot newer than the verdict), `index:<why>` (the index verdict's reason), `error` (the path failed).
  * - `ythril_rdf_index_catch_up_waits_total{outcome}`: one per catch-up wait in the index verdict, by what it led to: `index` or `records`.
+ * - `ythril_sparql_star_ahead_waits_total{outcome}`, `ythril_sparql_star_ahead_wait_seconds` (S13i): one per wait of a star read for its
+ *   overlay to reach the verdict's counter (`ahead`), by how it ended: `served` (the event came), `closed` (a gap, the bound) or `timeout`
+ *   (`STAR_AHEAD_WAIT_MS` or the query's deadline passed, or too many reads waited), and its time.
  *
  * No series carries a space: up to 10 000 spaces would make them unbounded. What it prevents: the S13g sampler reading overlay sizes and
  * folds through the Node inspector, and a fallback's reason inferred from phase timings.
@@ -93,6 +96,32 @@ export const starFallbacksTotal = new Counter({
   labelNames: ['reason'] as const,
   registers: [register],
 });
+
+/** How a star read's wait for an ahead overlay ended: the event came, the overlay closed (a gap, its bound), or the wait passed. */
+export type StarAheadWaitOutcome = 'served' | 'closed' | 'timeout';
+
+/** The ahead wait buckets, in seconds: the wait is at most `STAR_AHEAD_WAIT_MS` (250 ms, `rdf/star/engine.ts`). */
+const AHEAD_WAIT_SECONDS_BUCKETS = [0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3];
+
+export const starAheadWaitsTotal = new Counter({
+  name: 'ythril_sparql_star_ahead_waits_total',
+  help: 'Waits of a star read for its write overlay to reach its counter, by how they ended: served, closed, timeout',
+  labelNames: ['outcome'] as const,
+  registers: [register],
+});
+
+export const starAheadWaitSeconds = new Histogram({
+  name: 'ythril_sparql_star_ahead_wait_seconds',
+  help: 'Time a star read waited for its write overlay to reach its counter',
+  buckets: AHEAD_WAIT_SECONDS_BUCKETS,
+  registers: [register],
+});
+
+/** One ahead wait: counted by its outcome and its time observed, always together (S13i). */
+export function countAheadWait(outcome: StarAheadWaitOutcome, waitedMs: number): void {
+  starAheadWaitsTotal.inc({ outcome });
+  starAheadWaitSeconds.observe(waitedMs / MS_PER_SECOND);
+}
 
 export const rdfIndexCatchUpWaitsTotal = new Counter({
   name: 'ythril_rdf_index_catch_up_waits_total',

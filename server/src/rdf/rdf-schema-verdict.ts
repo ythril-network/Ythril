@@ -45,17 +45,40 @@ const held = new LruMap<string, Held>(RDF_SCHEMA_VERDICT_CAP);
 reportCacheSize('schema_verdict', () => held.size);
 let hits = 0;
 let misses = 0;
+let keysMade = 0;
+
+/**
+ * Each verdict key hashed, by the resolved meta object it was hashed from, with the namespaces list it was hashed with (Q-961 S13i). The
+ * key was hashed on every call, hit or miss (0.4 ms on a BSBM-shaped meta; 5 to 18 % of the loop in the S13h6 profiles).
+ *
+ * What it prevents: a key of an older schema handed back. A stored meta is never edited in place (every write stores a new object, the
+ * invariant `resolveMetaRefs` and the schema stamp are memoised on too), the resolved meta is made again when a library `$ref` resolves to
+ * another definition (`rdf-space-state.ts`, `refsUnchanged`), and the namespaces list is compared by identity: a write of the namespaces
+ * assigns a new object, so a new list is hashed again whatever it holds.
+ */
+const KEYS = new WeakMap<object, { readonly namespaces: readonly VerdictNamespace[]; readonly key: string }>();
+
+/** The verdict key of `resolved` under `namespaces`: the memoised one when both are the objects it was hashed from, else hashed now. */
+function verdictKeyOf(resolved: SpaceMeta, namespaces: readonly VerdictNamespace[]): string {
+  const memo = KEYS.get(resolved);
+  if (memo !== undefined && memo.namespaces === namespaces) return memo.key;
+  keysMade++;
+  const key = sha256Hex(JSON.stringify([resolved.typeSchemas ?? null, resolved.rdf ?? null, namespaces.map(n => [n.prefix, n.iri])]));
+  KEYS.set(resolved, { namespaces, key });
+  return key;
+}
 
 /**
  * The verdict of `spaceId`'s schema: the held one when it was computed for the same resolved type schemas, RDF names and namespaces, else
  * `compute(resolved, namespaces)`, held in place of the space's old entry. `resolved` is the space's meta with its library `$ref`s inlined
- * (what `compute` reads). A computation is timed as the request's `schema` phase.
+ * (what `compute` reads). A computation is timed as the request's `schema` phase. The key is memoised on the `resolved` and `namespaces`
+ * objects ({@link verdictKeyOf}): a caller that hands in the same objects for an unchanged schema hashes it once.
  */
 export function cachedSchemaVerdict<V>(
   spaceId: string, resolved: SpaceMeta, namespaces: readonly VerdictNamespace[],
   compute: (resolved: SpaceMeta, namespaces: readonly VerdictNamespace[]) => V,
 ): V {
-  const key = sha256Hex(JSON.stringify([resolved.typeSchemas ?? null, resolved.rdf ?? null, namespaces.map(n => [n.prefix, n.iri])]));
+  const key = verdictKeyOf(resolved, namespaces);
   const entry = held.get(spaceId);
   if (entry?.key === key) {
     hits++;
@@ -74,7 +97,10 @@ export function forgetSchemaVerdict(spaceId: string): void {
   held.delete(spaceId);
 }
 
-/** How the cache has answered since the process started, and how many spaces it holds: a spec's. The same counts are the metrics `ythril_cache_lookups_total` and `ythril_cache_entries` (`cache="schema_verdict"`). */
-export function rdfSchemaVerdictStats(): { hits: number; misses: number; size: number; cap: number } {
-  return { hits, misses, size: held.size, cap: RDF_SCHEMA_VERDICT_CAP };
+/**
+ * How the cache has answered since the process started, how many spaces it holds and how many keys it hashed (`keys`, S13i): a spec's. The
+ * lookups and the size are the metrics `ythril_cache_lookups_total` and `ythril_cache_entries` (`cache="schema_verdict"`).
+ */
+export function rdfSchemaVerdictStats(): { hits: number; misses: number; size: number; cap: number; keys: number } {
+  return { hits, misses, size: held.size, cap: RDF_SCHEMA_VERDICT_CAP, keys: keysMade };
 }

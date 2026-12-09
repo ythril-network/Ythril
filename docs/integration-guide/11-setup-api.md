@@ -153,6 +153,8 @@ a dashboard that wants "everything that did not reach a handler" reads `unmatche
 | `ythril_sparql_star_fold_seconds` | histogram | Reserved; stays empty while the config key `sparql.starPath` is `off`, its default. |
 | `ythril_sparql_star_loads_total` | counter | Reserved; stays at 0 while the config key `sparql.starPath` is `off`, its default. |
 | `ythril_sparql_star_fallbacks_total` | counter | Reserved; stays at 0 while the config key `sparql.starPath` is `off`, its default. |
+| `ythril_sparql_star_ahead_waits_total` | counter | Reserved; stays at 0 while `sparql.starPath` is `off`. |
+| `ythril_sparql_star_ahead_wait_seconds` | histogram | Reserved; stays at 0 while `sparql.starPath` is `off`. |
 | `ythril_rdf_index_catch_up_waits_total` | counter | Times a SPARQL or Linked Data query waited for a space's [triple index](04j-sparql-api.md#the-triple-index-and-when-a-query-reads-the-records) to take in recent writes, by `outcome`: `index` when the index then served the query, `records` when the query read the records instead. A rising `records` share is a space whose writes the index does not keep up with. |
 | `ythril_space_held_refusals_total` | counter | Peer requests refused with `423 space_held`, by `door`: the sync door that refused (such as `push` or `write`), `rights` for a space route, `tool` for a peer's tool call. |
 | `ythril_space_transfers_running` | gauge | Transfers of a space's data running now. |

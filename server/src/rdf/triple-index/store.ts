@@ -105,6 +105,10 @@ const ROWS_PER_COMMAND = 1_000;
 // (the fixed-term row of `term-iri.ts`, Q-1098): the stored predicate of those edges moves while the meta does not, so the form says it.
 export const RDF_FORM_VERSION = 4;
 
+/** Each form key {@link formKeyOf} made, by the meta object it was made from, with the table it was made under (Q-961 S13i). */
+const FORM_KEYS = new WeakMap<object, { readonly ucumTable: string; readonly key: string }>();
+let formKeysMade = 0;
+
 /**
  * The key of the form `meta` gives: equal metas, equal keys. It lives here, beside the state that stores it, so the follower that writes
  * it and the reader that compares it both import it from the store and never from each other. The UCUM table is part of it (Q-1000): a
@@ -112,8 +116,19 @@ export const RDF_FORM_VERSION = 4;
  * version, is a parameter only so a test can move it).
  */
 export function formKeyOf(meta: SpaceMeta, ucumTable: string = UCUM_TABLE_VERSION): string {
-  return canonicalJsonHash({ formVersion: RDF_FORM_VERSION, ucumTable, meta });
+  // Q-961 S13i: memoised on the meta object and the table, as the stamp is on the stored meta (`schema-stamp.ts` `stampOf`): the hash was
+  // made on every index verdict and star query (0.7 ms on a BSBM-shaped meta). A meta is never edited in place (a write stores a new
+  // object; the resolved meta of `rdf-space-state.ts` is made again when a library `$ref` moves), so an object's key never changes.
+  const memo = FORM_KEYS.get(meta);
+  if (memo !== undefined && memo.ucumTable === ucumTable) return memo.key;
+  formKeysMade++;
+  const key = canonicalJsonHash({ formVersion: RDF_FORM_VERSION, ucumTable, meta });
+  FORM_KEYS.set(meta, { ucumTable, key });
+  return key;
 }
+
+/** How many form keys {@link formKeyOf} has hashed since the process started (for the specs). */
+export const formKeyStats = (): { made: number } => ({ made: formKeysMade });
 
 /** How far the index is: being filled (`catching-up`), caught up (`ready`), or built for a form the space no longer has (`stale`). */
 export type TripleIndexStatus = 'catching-up' | 'ready' | 'stale';

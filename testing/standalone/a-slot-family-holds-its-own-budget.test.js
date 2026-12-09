@@ -13,18 +13,52 @@
  *
  * On 2bfffd806: `server/src/util/slots.ts` does not exist. Mutation (seen red once it does): one counter shared by every family.
  *
+ * Q-961 S13i (change 2, slot before judge): a SPARQL query takes its slot in `prepareSparql`, before its parameters and text are judged,
+ * and the slot is released on every way the preparation ends. A busy caller is refused before anything of the query is read: on 7007b6bb2
+ * the busy case fails at `Config not loaded` (the query was judged first). The release when the judging throws holds on 7007b6bb2 (no
+ * slot was taken there); it fails on the mutation that drops the release from the preparation's throw path.
+ *
  * Run: node --test testing/standalone/a-slot-family-holds-its-own-budget.test.js (a prior `npm run build:server`).
  */
 import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadDistModule, needModule } from './_load-dist-module.mjs';
 
-let slots, exportSlots;
+let slots, exportSlots, answer;
+
+/** A query input as a door hands it in; nothing of it is valid past the slot (no config is loaded in this process, so judging throws). */
+const queryInput = (callerKey) => ({
+  spaceId: 's', spaces: ['s'], view: false, query: 'SELECT ?s WHERE {', limit: undefined, defaultGraphUri: undefined, namedGraphUri: undefined,
+  accept: undefined, caller: undefined, callerKey, fingerprintOf: () => '',
+});
 
 describe('each slot family holds its own budget', () => {
   before(async () => {
     slots = await loadDistModule('../../server/dist/util/slots.js', import.meta.url);
     exportSlots = await loadDistModule('../../server/dist/export/export-slots.js', import.meta.url);
+    answer = await loadDistModule('../../server/dist/rdf/sparql-answer.js', import.meta.url);
+  });
+
+  it('S13i: a SPARQL caller whose slot is held is refused busy before its query is judged', async () => {
+    const { takeSlot } = needModule(slots, ['takeSlot'], 'the slot families');
+    const { prepareSparql } = needModule(answer, ['prepareSparql'], 'the SPARQL act');
+    const held = takeSlot('sparql', 's13i-busy');
+    try {
+      const r = await prepareSparql(queryInput('s13i-busy'));
+      assert.equal(r.status, 503, `a busy caller was answered ${JSON.stringify(r).slice(0, 200)}`);
+      assert.equal(r.code, 'sparql_busy');
+      assert.equal(r.retryAfterSeconds, 5, 'the refusal tells the wait');
+    } finally { held.release(); }
+  });
+
+  it('S13i: the slot a preparation took is released when judging the query throws', async () => {
+    const { takeSlot } = needModule(slots, ['takeSlot'], 'the slot families');
+    const { prepareSparql } = needModule(answer, ['prepareSparql'], 'the SPARQL act');
+    await assert.rejects(() => prepareSparql(queryInput('s13i-throws')), /Config not loaded/);
+    const both = [takeSlot('sparql', 's13i-throws'), takeSlot('sparql', 's13i-other')];
+    try {
+      assert.ok(both.every(Boolean), 'a slot of the preparation that threw is still held');
+    } finally { for (const s of both) s?.release(); }
   });
 
   it('sparql: two at once on the instance and one per caller; a freed slot is taken again', () => {

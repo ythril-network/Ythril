@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { performance, PerformanceObserver } from 'node:perf_hooks';
 import { serverTimingOf } from './_server-timing.mjs';
 import { waitForValue } from '../_shared/wait-for.mjs';
+import { elapse } from '../_shared/sleep.mjs';
 import { RDFS_LABEL, RDF_TYPE } from './_star-evaluator.mjs';
 
 /** The star path's module. */
@@ -378,4 +379,43 @@ export async function holdBarrier(space, { failAt = [] } = {}) {
   };
   const stop = () => { Collection.prototype.aggregate = original; holding = false; release(); };
   return { reached, commands: () => commands, release: () => { holding = false; release(); }, stop };
+}
+
+/** How many statements {@link commitWithLateEvent} has added: each call states a label of the next product's on the next subject. */
+let lateCommits = 0;
+
+/**
+ * Commit one statement to `space`'s index as the follower's apply does, and announce it `delayMs` later (S13i): the commit is in the store
+ * at once (the counter raised, the quad row in, so the barrier and the index read it), its event (`triple-index/applied.ts`) is late, as
+ * one whose apply's transaction committed and whose process has not yet run the announcement. With `gap`, the counter is raised by two and
+ * the event names the second: a counter no event named, which closes the overlay. The statement gives product `prod-(10+n)` the label of
+ * product `prod-(50+n)`. Answers the counter the commit wrote, the label (`text`), every subject address it names after the commit, sorted
+ * (`subjects`), and `announced`,
+ * which resolves once the event was sent. What it prevents: a "late event" made by holding the whole apply, which holds its commit too, so
+ * the read never meets a counter past the overlay's head.
+ */
+export async function commitWithLateEvent(sp, space, delayMs, { gap = false } = {}) {
+  const { Binary } = await import('mongodb');
+  const store = await import('../../server/dist/rdf/triple-index/store.js');
+  const { tripleIndexApplied } = await import('../../server/dist/rdf/triple-index/applied.js');
+  const n = lateCommits++;
+  const { idOf, keyOf } = await termKeys(sp.d, space);
+  const label = idOf.get(`I${RDFS_LABEL}`);
+  const from = sp.at(`prod-${50 + n}`);
+  const to = sp.at(`prod-${10 + n}`);
+  const s = idOf.get(`I${to}`);
+  const named = await sp.d.col(`${space}_rdf_quads`).findOne({ s: idOf.get(`I${from}`), p: label });
+  assert.ok(named, `product prod-${50 + n} has a label`);
+  const o = named.o;
+  const text = JSON.parse(keyOf.get(o).slice(1))[0];
+  const quads = sp.d.col(`${space}_rdf_quads`);
+  assert.equal(await quads.findOne({ s, p: label, o }), null, `prod-${10 + n} does not yet state the label ${text}`);
+  // Every subject the label names after the commit: the ones that stated it before (several products may share a name) and the new one.
+  const subjects = [...(await quads.find({ p: label, o }).toArray()).map(r => keyOf.get(r.s).slice(1)), to].sort();
+  await quads.insertOne({ _id: new Binary(store.packStatement(s, label, o)), s, p: label, o, nK: 1, nF: 0 });
+  const row = await sp.d.col(`${space}_rdf_state`).findOneAndUpdate({ _id: 'state' }, { $inc: { writes: gap ? 2 : 1 } }, { returnDocument: 'after' });
+  const writes = row.writes;
+  const announced = elapse(delayMs, 'simulated latency: the commit\'s event is announced this long after the commit')
+    .then(() => tripleIndexApplied({ spaceId: space, writes, quads: [{ s, p: label, o, nK: 1, nF: 0, deleted: false }], terms: [] }));
+  return { writes, text, subjects, announced };
 }
