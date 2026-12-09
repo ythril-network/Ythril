@@ -34,3 +34,32 @@ export function threadCpuMs(): number {
   if (!Number.isFinite(ticks)) throw new Error(`threadCpuMs: no CPU times in /proc/thread-self/stat: ${line.slice(0, 120)}`);
   return (ticks * MS_PER_SECOND) / TICKS_PER_SECOND;
 }
+
+/** How many times {@link leastThreadCpuMs} runs a pass when the caller names no number. */
+const LEAST_OF_RUNS = 5;
+
+/**
+ * The least thread CPU time of `runs` passes of `pass`, with the result of the last one.
+ *
+ * ## What it prevents
+ *
+ * A time bound that fails on a loaded host though the work is as cheap as ever. Thread CPU time ({@link threadCpuMs}) leaves out the time a thread
+ * waits for a CPU, but it still grows under contention: the threads of the client suite share cores and caches, so one pass can cost twice what it costs
+ * alone (placement-3d's 1 s bound measured 1370 ms and missed again on its one retry, in a preflight with the whole suite running in parallel). What
+ * the work costs is the least any pass of it took: contention only ever adds time, so the minimum of several passes is the work's own cost, and a bound
+ * on it fails only when the work is slower. A bound is never raised for a busy host, and one retry is never the whole defence.
+ *
+ * @param pass the work to time; it runs `runs` times, so it must give the same answer each time and change nothing it reads.
+ * @param runs how many passes to time, at least one.
+ */
+export function leastThreadCpuMs<T>(pass: () => T, runs: number = LEAST_OF_RUNS): { result: T; ms: number } {
+  if (!Number.isInteger(runs) || runs < 1) throw new RangeError(`leastThreadCpuMs: runs must be a whole number of at least 1, got ${runs}`);
+  let least = Infinity;
+  let result!: T;
+  for (let n = 0; n < runs; n++) {
+    const t0 = threadCpuMs();
+    result = pass();
+    least = Math.min(least, threadCpuMs() - t0);
+  }
+  return { result, ms: least };
+}
