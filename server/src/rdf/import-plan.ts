@@ -29,7 +29,7 @@ import { missingRefsRefusal } from '../brain/entity-refs.js';
 import { plannedMissingField } from '../brain/record-checks.js';
 import type { ChronoStatus, ChronoType } from '../config/types.js';
 import { ReadSet, mergeWants, type SeedKind } from '../brain/write-plan/read-set.js';
-import { changesNothing, restatesInsertedEdge, type ConvergeBefore } from './import-unchanged.js';
+import { changesNothing, foldRestatement, insertRestatedBy, type ConvergeBefore } from './import-unchanged.js';
 import { trustedPlan, type PlanTrust } from '../brain/write-plan/trust.js';
 import { planEntity, entityWant, type EntityInput } from '../brain/write-plan/plan-entity.js';
 import { planFact, factWant, type FactInput } from '../brain/write-plan/plan-fact.js';
@@ -255,13 +255,36 @@ async function convergesBefore(view: ReadSet, ops: readonly RecordOp[], items: r
 
 /**
  * Plan a window's operations against `view` as the dry plan and the commit both do (the planners' own `dryPlan`, one item per operation), and judge
- * each converge by what the stored record was before: the plans, the refusals, and which plans change nothing ({@link changesNothing}).
+ * each converge by what the stored record was before: the plans, the refusals, and which plans change nothing ({@link changesNothing}, or an edge
+ * the window already inserts, whose statement is folded into that insert: {@link insertRestatedBy}, {@link foldRestatement}).
  */
 async function planWindow(spaceId: string, ops: readonly RecordOp[], view: ReadSet, planMeta: object): Promise<DryPlanResult & { unchanged: boolean[]; items: DryItem[] }> {
   const items = ops.map(op => opItem(spaceId, op, planMeta));
   const before = await convergesBefore(view, ops, items, planMeta);
   const planned = await dryPlan(items, view);
-  return { ...planned, items, unchanged: planned.plans.map((plan, i) => plan !== null && (changesNothing(before[i] ?? null, plan) || restatesInsertedEdge(plan, planned.plans))) };
+  const plans = [...planned.plans];
+  const unchanged = plans.map((plan, i) => plan !== null && changesNothing(before[i] ?? null, plan));
+  // An edge stated twice in one window plans as an insert and a converge onto it (the order of the window's operations is the order of the plans: the
+  // spooled arrival order of the window's kind, and a plan is made after the plans before it). The converge is no write, so what it states goes
+  // into the insert (H1): the insert is written once, with what both statements say.
+  plans.forEach((plan, i) => {
+    if (plan === null || unchanged[i]) return;
+    const at = insertRestatedBy(plan, plans);
+    if (at < 0) return;
+    plans[at] = foldRestatement(plans[at]!, plan, statedEdgeFields(ops[i]!));
+    unchanged[i] = true;
+  });
+  return { ...planned, plans, items, unchanged };
+}
+
+/** The edge fields an operation states, as the planner's stated fields name them (`STATED_FIELDS`): a weight, a type, a description when given, tags and properties when not empty. */
+function statedEdgeFields(op: RecordOp): string[] {
+  if (op.kind !== 'edge') return [];
+  const f = op.fields;
+  return [
+    ...(['weight', 'type', 'description'] as const).filter(field => f[field] !== undefined),
+    ...(f.tags.length > 0 ? ['tags'] : []), ...(Object.keys(f.properties).length > 0 ? ['properties'] : []),
+  ];
 }
 
 /**

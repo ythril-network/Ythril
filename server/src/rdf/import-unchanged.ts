@@ -1,5 +1,8 @@
 /**
- * Does a converge of the RDF import leave the stored record as it is: then nothing is written for it (bundle-270, fix round 4, finding R3).
+ * Two questions about a converge of the RDF import, each answering "nothing is written for it":
+ * - does it leave the stored record as it is ({@link changesNothing}, bundle-270, fix round 4, finding R3);
+ * - is it the second statement of an edge the same window inserts ({@link insertRestatedBy}, {@link foldRestatement}, bundle-277: A21, and H1 of its
+ *   final review), so its stated fields are laid over the insert and it is no write of its own.
  *
  * ## What it prevents
  *
@@ -15,17 +18,47 @@
  *   row the set leaves out is taken away and a row it adds is made, and both are a change. A record whose stored links could not be read whole
  *   is never called unchanged.
  *
- * Pure: it reads the plan and the stored record the caller handed it, and writes nothing.
+ * ## What the second prevents
+ *
+ * - **A detail of a second statement dropped.** A plain `<a> <sym> <b>` and the reverse `<b> <sym> <a>` stated through a reifier that carries a weight,
+ *   a description, tags or properties are one edge (its id is its triplet). Counting the second as unchanged for its id alone wrote the first
+ *   statement's insert and dropped the reifier's details without a word: the details are taken into the insert, only the fields a statement states.
+ *
+ * Pure: it reads the plans and the stored record the caller handed it, and writes nothing.
  */
 import { convergeChanges, type DesiredLinks, type PlanLike } from '../brain/write-plan/converge-changes.js';
+import { canonicalJson } from '../util/canonical-json.js';
 
 /**
- * Whether `plan` is the converge of an edge onto an edge another plan of the same window inserts: one relationship a file states twice (a symmetric
- * label from both of its ends, amendment A21). The edge is not stored yet, so the converge could not land and the whole import would owe a retry;
- * the insert already says the relationship, so the converge is no write.
+ * The index in `window` of the edge insert `plan` is the converge of (the same edge id), or -1: `plan` is no converge of an edge, or no plan of the
+ * window inserts it. Such a converge is one relationship a file states twice (a symmetric label from both of its ends, amendment A21): the edge is
+ * not stored yet, so the converge could not land and the whole import would owe a retry; the insert says the relationship, so the converge is no
+ * write ({@link foldRestatement} keeps what it states).
  */
-export function restatesInsertedEdge(plan: PlanLike & { readonly id: string }, window: ReadonlyArray<(PlanLike & { readonly id: string }) | null>): boolean {
-  return plan.kind === 'edge' && plan.op === 'converge' && window.some(other => other !== null && other.kind === 'edge' && other.op === 'insert' && other.id === plan.id);
+export function insertRestatedBy(plan: PlanLike & { readonly id: string }, window: ReadonlyArray<(PlanLike & { readonly id: string }) | null>): number {
+  if (plan.kind !== 'edge' || plan.op !== 'converge') return -1;
+  return window.findIndex(other => other !== null && other.kind === 'edge' && other.op === 'insert' && other.id === plan.id);
+}
+
+/** A plan with the document it stores, as an insert has it (`WritePlan.doc`). */
+export type InsertLike = PlanLike & { readonly doc?: Readonly<Record<string, unknown>> };
+
+/**
+ * The insert of an edge with the fields a second statement of the same edge states, laid over it (H1, bundle-277 final review). One relationship
+ * stated twice in one window is one edge written once, and what each statement says must stay: the converge of the second statement is no
+ * write, so what it states and the insert does not say goes into the insert, or the second statement's details (a weight, a description, tags,
+ * properties) would be dropped without a word. Only the fields the statement STATES (`stated`) are taken from the converge's result: the others
+ * are what the planner left for a statement that says nothing of them, and never replace what the insert says. The insert itself when the
+ * converge changes nothing it states.
+ */
+export function foldRestatement<P extends InsertLike>(insert: P, converge: PlanLike, stated: readonly string[]): P {
+  const taken: Record<string, unknown> = {};
+  for (const field of stated) {
+    const value = converge.result[field];
+    if (value !== undefined && canonicalJson(value) !== canonicalJson(insert.result[field])) taken[field] = value;
+  }
+  if (Object.keys(taken).length === 0) return insert;
+  return { ...insert, ...(insert.doc !== undefined ? { doc: { ...insert.doc, ...taken } } : {}), result: { ...insert.result, ...taken } };
 }
 
 /** A stored record a converge addresses, read BEFORE its plan was made (the read set holds the record as planned afterwards): its document and, for a kind that holds links, its link rows. */
