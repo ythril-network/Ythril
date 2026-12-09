@@ -183,22 +183,43 @@ function equivalentsBack(store: Store): ReadonlyMap<string, readonly string[]> {
 /**
  * How many classes one walk of {@link classesInheritedFrom} takes in: the nearest ones, a chain read as far as this and no further. A file of N
  * classes in one chain would otherwise hold the whole chain per class (N squared entries, a container's memory at a few ten thousands); a class past
- * the bound is read by the ancestors within it, and what it names beyond is named by the reader as a statement it does not take.
+ * the bound is read by the ancestors within it. The bound is exact: no walk, nor the equivalents of one class, adds a class past it. A walk that left
+ * a class out says so ({@link inheritedFromWasCut}), and the reader names every `iri` it could not place by the ancestors it read as `too-large`
+ * (`dropInheritedIri`): the `iri` is kept, as the type's own, and the statement is named.
  */
 export const INHERITED_FROM_MAX = 256;
 /** A walk's answer is kept for the next ask only when it is this small: the answers of a long chain are made again, never held per class. */
 const INHERITED_FROM_KEPT_MAX = 32;
 
-/** The class at `address` and every class the file makes it equivalent to, either way, transitively. */
-function equivalenceClassOf(ctx: Pick<ReadContext, 'store'>, back: ReadonlyMap<string, readonly string[]>, address: string): Set<string> {
+/** Whether a walk left a class out because of the bound, set by the first function to do so. */
+interface Cut { cut: boolean }
+
+/**
+ * The class at `address` and every class the file makes it equivalent to, either way, transitively; at most {@link INHERITED_FROM_MAX}, and a class
+ * left out for that is said in `walk`.
+ */
+function equivalenceClassOf(ctx: Pick<ReadContext, 'store'>, back: ReadonlyMap<string, readonly string[]>, address: string, walk: Cut): Set<string> {
   const out = new Set([address]);
   const stack = [address];
-  while (stack.length > 0 && out.size < INHERITED_FROM_MAX) {
+  while (stack.length > 0) {
     const at = stack.pop()!;
     const next = [...ctx.store.ofIri(at, OWL('equivalentClass')).flatMap(s => (s.quad.object.kind === 'iri' ? [s.quad.object.value] : [])), ...(back.get(at) ?? [])];
-    for (const c of next) if (!out.has(c)) { out.add(c); stack.push(c); }
+    for (const c of next) {
+      if (out.has(c)) continue;
+      if (out.size >= INHERITED_FROM_MAX) { walk.cut = true; return out; }
+      out.add(c);
+      stack.push(c);
+    }
   }
   return out;
+}
+
+/** The answers of {@link classesInheritedFrom} that stopped at the bound: a class was left out of them. */
+const CUT_AT_BOUND = new WeakSet<ReadonlySet<string>>();
+
+/** Did the walk that gave `inherited` ({@link classesInheritedFrom}) leave a class out because of {@link INHERITED_FROM_MAX}? */
+export function inheritedFromWasCut(inherited: ReadonlySet<string>): boolean {
+  return CUT_AT_BOUND.has(inherited);
 }
 
 /**
@@ -213,15 +234,22 @@ export function classesInheritedFrom(ctx: Pick<ReadContext, 'store'>, termIri: s
   const held = memo.get(termIri);
   if (held !== undefined) return held;
   const back = equivalentsBack(ctx.store);
-  const own = equivalenceClassOf(ctx, back, termIri);
+  const walk: Cut = { cut: false };
+  const own = equivalenceClassOf(ctx, back, termIri, walk);
   const out = new Set<string>();
   const queue = [...own];
-  for (let i = 0; i < queue.length && out.size < INHERITED_FROM_MAX; i++) {
-    for (const s of ctx.store.ofIri(queue[i]!, RDFS('subClassOf'))) {
+  walking: for (const at of queue) {
+    for (const s of ctx.store.ofIri(at, RDFS('subClassOf'))) {
       if (s.quad.object.kind !== 'iri') continue;
-      for (const c of equivalenceClassOf(ctx, back, s.quad.object.value)) if (!own.has(c) && !out.has(c)) { out.add(c); queue.push(c); }
+      for (const c of equivalenceClassOf(ctx, back, s.quad.object.value, walk)) {
+        if (own.has(c) || out.has(c)) continue;
+        if (out.size >= INHERITED_FROM_MAX) { walk.cut = true; break walking; }
+        out.add(c);
+        queue.push(c);
+      }
     }
   }
+  if (walk.cut) CUT_AT_BOUND.add(out);
   if (out.size <= INHERITED_FROM_KEPT_MAX) memo.set(termIri, out);
   return out;
 }

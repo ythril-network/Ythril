@@ -189,6 +189,8 @@ function owlRows() {
       doc: EXPORTS_DOC, text: (v) => new RegExp(`more than ${v} classes \\(\`ALL_DISJOINT_MEMBERS_MAX\``) },
     { what: 'the most pairs the owl:AllDisjointClasses nodes of one file make', source: OWL_READER, code: /export const ALL_DISJOINT_PAIRS_MAX = ([0-9_]+);/,
       doc: EXPORTS_DOC, text: (v) => new RegExp(`past ${grouped(v)} pairs \\(\`ALL_DISJOINT_PAIRS_MAX\``) },
+    { what: 'the most classes the OWL schema import reads a type as inheriting from', source: 'server/src/rdf/schema-from-rdf-drafts.ts', code: /export const INHERITED_FROM_MAX = ([0-9_]+);/,
+      doc: EXPORTS_DOC, text: (v) => new RegExp(`at most ${v} of them \\(\`INHERITED_FROM_MAX\``) },
     { what: 'the most entities the round-trip script walks from', source: 'scripts/owl-round-trip.mjs', code: /export const WALK_STARTS_MAX = ([0-9_]+);/,
       doc: 'docs/integration-guide/06k-owl.md', text: (v) => new RegExp(`at most the first ${v} entities by name`) },
     { what: 'the most labels the round-trip script walks over from each entity', source: 'scripts/owl-round-trip.mjs', code: /export const WALK_LABELS_MAX = ([0-9_]+);/,

@@ -36,7 +36,7 @@ import type { Quad } from './literals.js';
 import type { AddressNames } from './term-reverse.js';
 import { SHACL_CONSTRAINTS, leftoverWhy, type ConstraintRow } from './schema-from-rdf-constraints.js';
 import {
-  chooseName, classesInheritedFrom, localPart, mergeClaims, nameKey, refuseWith, validPropertyKey, validTypeName,
+  chooseName, classesInheritedFrom, inheritedFromWasCut, INHERITED_FROM_MAX, localPart, mergeClaims, nameKey, refuseWith, validPropertyKey, validTypeName,
   type Draft, type Merged, type PropDraft, type ReadContext, type SchemaRefusal, type TypeDraft,
 } from './schema-from-rdf-drafts.js';
 import { buildWhole, firstStoredType, meetStored, normalizedStored, type BuiltType, type SchemaChange, type SchemaMode, type StoredTypeSchemas, type TypeSchemasByKind } from './schema-from-rdf-modes.js';
@@ -234,7 +234,10 @@ function typeDef(fields: Merged['fields'], props: Record<string, unknown>): Reco
   return def;
 }
 
-/** The name a property draft is given before its local part is asked: the strongest name it states, else the local part of its address. */
+/**
+ * The name of the property draft of ANOTHER type, read before that type's properties are built: the strongest name it states, else the local part of
+ * its address (which `buildProperties` gives every draft as its weakest name). The property being built asks its own chosen name.
+ */
 function nameOfPropDraft(prop: PropDraft): string {
   const choice = chooseName(prop.names, validPropertyKey);
   return choice.ok ? choice.name : localPart(prop.termIri);
@@ -244,17 +247,26 @@ function nameOfPropDraft(prop: PropDraft): string {
  * A sub-type's property at an address a class the file makes it inherit from holds a property of the SAME NAME at (its `iri`, `schema:name`) is the
  * sub-type's redeclaration of that property (bundle-277 H2, design Q2): the address is the ancestor's, so it is no `iri` of the sub-type's own, and
  * the statement that claimed it is read as the declaration. An equivalent of the type is no ancestor (two equivalent types that share an `iri` both
- * keep it), and a property of another name at the address is the sub-type's own (R4-3).
+ * keep it), and a property of another name at the address is the sub-type's own (R4-3). The walk of the inherited classes is bounded
+ * ({@link INHERITED_FROM_MAX}): where it stopped before it could place an `iri`, the `iri` is kept and its statement is named `too-large`, so the
+ * import never keeps an address as the type's own in silence.
  */
-function dropInheritedIri(ctx: ReadContext, draft: TypeDraft, prop: PropDraft): void {
+function dropInheritedIri(ctx: ReadContext, draft: TypeDraft, prop: PropDraft, name: string, placed: Place): void {
   const iris = prop.claims.filter(c => c.field === 'iri');
   if (iris.length === 0) return;
-  const name = nameOfPropDraft(prop);
   const holdsIt = (address: string): boolean => {
     const held = ctx.drafts.get(address)?.props.get(prop.termIri);
     return held !== undefined && nameOfPropDraft(held) === name;
   };
-  if (![...classesInheritedFrom(ctx, draft.termIri)].some(holdsIt)) return;
+  const inherited = classesInheritedFrom(ctx, draft.termIri);
+  if (![...inherited].some(holdsIt)) {
+    if (inheritedFromWasCut(inherited)) {
+      for (const c of iris) {
+        if (c.stmt !== undefined) ctx.ledger.name(c.stmt, 'too-large', `the type inherits from more than ${INHERITED_FROM_MAX} classes, the most the reader walks: whether this address is an ancestor's is not read, and the iri is kept as the type's own`, placed);
+      }
+    }
+    return;
+  }
   for (const c of iris) {
     prop.claims.splice(prop.claims.indexOf(c), 1);
     prop.structural('(declaration)', c.stmt, c.source);
@@ -268,7 +280,6 @@ function buildProperties(ctx: ReadContext, draft: TypeDraft, where: Place): Reco
   const refused = new Set<PropDraft>();
   for (const prop of draft.props.values()) {
     const at = anchorOf(prop);
-    dropInheritedIri(ctx, draft, prop);
     const local = localPart(prop.termIri);
     if (local !== '') prop.nameBy(local, 'local', 'declared');
     const choice = chooseName(prop.names, validPropertyKey);
@@ -281,6 +292,7 @@ function buildProperties(ctx: ReadContext, draft: TypeDraft, where: Place): Reco
     }
     prop.name = choice.name;
     const placed: Place = { ...where, prop: choice.name };
+    dropInheritedIri(ctx, draft, prop, choice.name, placed);
     for (const c of choice.agreeing) if (c.stmt !== undefined) ctx.ledger.take(c.source, c.stmt, '(key)', placed);
     for (const c of choice.demoted) if (c.stmt !== undefined) ctx.ledger.name(c.stmt, 'second-value', `the property is named ${choice.name}, by its address or its other names: this ${c.level} says another`, placed);
     const other = held.get(choice.name);
