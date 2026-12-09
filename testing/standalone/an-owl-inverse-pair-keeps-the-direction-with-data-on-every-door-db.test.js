@@ -17,7 +17,12 @@
  * - The dropped IRI is named in the answer's notTaken list, its text bounded (peerText, REASON_TEXT_MAX), and no answer carries a raw
  *   control character (A26).
  *
+ * - The probe has one deadline over all its reads: reads that each end within the per-read bound but together outlast the probe's deadline
+ *   (`probeTotalMs`, a test knob) fail the import as a store fault and write nothing.
+ *
  * ## Seen red
+ *
+ * With the probe's overall deadline removed (each read bounded by its own cap only), the slow reads all ended and the import answered 200 and wrote.
  *
  * Expected on 05fb57eb7: no probe exists and readInverse names a foreign pair no-field, so `wide` holds no inverse name (the first case), and
  * an import beside a failing edges collection succeeds.
@@ -28,8 +33,8 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
-import { openSchemaRdfImportDoors, spaceWith, actModule } from './_schema-rdf-import-doors.mjs';
-import { withCollectionAsView } from './_write-faults.mjs';
+import { openSchemaRdfImportDoors, spaceWith, actModule, knobs } from './_schema-rdf-import-doors.mjs';
+import { withCollectionAsView, withStalledReads } from './_write-faults.mjs';
 
 const skip = await mongoSkipReason();
 const EX = 'http://example.org/onto#';
@@ -38,6 +43,7 @@ const SPACE = Object.fromEntries(DOORS.map(door => [door, `invdir-${door}`]));
 const FAULT = Object.fromEntries([...DOORS, 'dry'].map(door => [door, `invfault-${door}`]));
 const CAP = { at: 'invcap-at', past: 'invcap-past' };
 const TEXT = 'invtext';
+const SLOW = 'invslow';
 const STAMP = '2026-03-04T05:06:07.000Z';
 const PREFIXES = '@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n';
 /** The reason codes a statement is named by before this bundle: the dropped side's code is none of them. */
@@ -67,7 +73,7 @@ async function build(door, space, text, params = {}) {
 
 describe('an inverse pair keeps the direction with data on every door', { skip, timeout: 300_000 }, () => {
   before(async () => {
-    const ids = [...Object.values(SPACE), ...Object.values(FAULT), ...Object.values(CAP), TEXT];
+    const ids = [...Object.values(SPACE), ...Object.values(FAULT), ...Object.values(CAP), TEXT, SLOW];
     d = await openSchemaRdfImportDoors({ suite: 'b277_invdir', spaces: ids.map(id => spaceWith(id)) });
     admin = await d.mint('invdir-admin', {}, { admin: true });
     for (const space of Object.values(SPACE)) await d.col(d.spaceCollection(space, 'edges')).insertOne(edgeDoc(space, `${space}-e1`, 'wide'));
@@ -123,6 +129,33 @@ describe('an inverse pair keeps the direction with data on every door', { skip, 
     assert.ok(Number.isInteger(total) && total > 0, 'INVERSE_PROBE_TOTAL_MS is not exported by server/src/spaces/schema-rdf-import-act.ts');
     const chunks = Math.ceil(cap / chunk);
     assert.ok(chunks > 1 && total >= each && total < each * chunks, `the probe may take ${total} ms in all, and ${each} ms a read over ${chunks} reads: the overall deadline bounds nothing`);
+  });
+
+  // The same L2, driven: three reads that each end well within the per-read bound but together outlast the probe's deadline.
+  it('a probe whose reads together outlast its deadline fails the import as a store fault and writes no schema (L2)', async () => {
+    const chunk = actModule.INVERSE_PROBE_CHUNK;
+    assert.ok(Number.isInteger(chunk) && chunk >= 2, 'INVERSE_PROBE_CHUNK is not exported by server/src/spaces/schema-rdf-import-act.ts');
+    const chunks = 3;
+    const pairs = (chunks * chunk) / 2;
+    const names = Array.from({ length: pairs }, (_, i) => [`a${i}`, `b${i}`]);
+    const labels = names.flat();
+    const file = PREFIXES + names.map(([a, b]) => pairText(`${EX}${a}`, a, `${EX}${b}`, b)).join('');
+    const edges = d.spaceCollection(SLOW, 'edges');
+    const db = d.door.mongo.getDb();
+    const held = JSON.stringify(d.heldTypes(SLOW));
+    // One stored row per label, each read (a chunk of the labels) sleeping a share of the stall: a read takes about a third of it, and no read nears the per-read bound.
+    const seed = labels.map((label, i) => ({ _id: `slow-${i}`, label, from: 'x', to: 'y' }));
+    const stallMs = 3_000;
+    knobs({ probeTotalMs: 1_500 });
+    let a;
+    try {
+      await withStalledReads(db, edges, `${edges}_src`, { ms: stallMs, readerFilter: { label: { $in: labels } }, seed }, async () => {
+        a = await build('rest', SLOW, file);
+      });
+    } finally { knobs(null); }
+    assert.equal(a.ok, false, `the import went on past a probe whose reads together outlasted its deadline: ${fmt(a)}`);
+    assert.ok(a.status >= 500, `a store fault is answered as one: ${fmt(a)}`);
+    assert.equal(JSON.stringify(d.heldTypes(SLOW)), held, 'a schema was written though the probe ran out of time');
   });
 
   it('the dropped IRI is named with its text bounded, and no answer carries a raw control character', async () => {
