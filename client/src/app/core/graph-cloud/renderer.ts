@@ -21,7 +21,7 @@ import { DIM } from '../diagram-layout/placement-3d';
 import type { GraphCloud } from './cloud';
 import type { OrbitCamera } from './camera';
 import { viewProjection } from './camera';
-import { pickAt, projectDots } from './pick';
+import { PROJECTED, pickDot, projectDots } from './pick';
 import { KIND_HEX } from '../kind-palette';
 import {
   LINE_ATTRIBUTES, LINE_FRAGMENT_SHADER, LINE_VERTEX_SHADER, POINT_ATTRIBUTES, POINT_FRAGMENT_SHADER, POINT_VERTEX_SHADER, UNIFORMS,
@@ -106,7 +106,7 @@ export interface CloudRenderer {
   /** The record whose dot is under `x`, `y` (CSS pixels from the view's top left) seen by `camera`, or -1. */
   pick(camera: OrbitCamera, x: number, y: number): number;
   /**
-   * Draw each dot at `dots[i]` and each line at `edges[e]` (a pick fading the rest); a faded dot is picked after an opaque one (`pickAt`).
+   * Draw each dot at `dots[i]` and each line at `edges[e]` (a pick fading the rest); a faded dot is picked after an opaque one (`pickDot`).
    * With `directed` (`directedEdgeAlphas` of `edges`), each line is drawn from `from[e]` at its start to `to[e]` at its end.
    */
   setAlpha(dots: Float32Array, edges: Float32Array, directed?: { from: Float32Array; to: Float32Array }): void;
@@ -117,6 +117,9 @@ export interface CloudRenderer {
   /** Delete everything the renderer made on the GPU; it draws nothing after. */
   destroy(): void;
 }
+
+/** The numbers a kept projection is stamped with: the camera's seven (target, distance, turn, angle, field of view) and the renderer's count of what moved. */
+const KEPT_STAMP = 8;
 
 const CONTEXT_OPTIONS: WebGLContextAttributes = Object.freeze({ antialias: true, premultipliedAlpha: false, powerPreference: 'high-performance' });
 
@@ -247,6 +250,22 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
 
   let cssWidth = Math.max(1, canvas.width), cssHeight = Math.max(1, canvas.height), ratio = 1;
   let destroyed = false;
+  /*
+   * The projection the dot pick reads (design B-F1): the last one `project` made for the frame, or the one `pick` made for itself, and the
+   * numbers it is a projection of (the camera, and `moved`, which counts what else it reads: positions, dot sizes and the view's size). A pick
+   * at the same camera and the same state projects nothing, so a run of pointer moves costs one projection and a click after a frame none.
+   */
+  let kept: Float32Array = new Float32Array(0);
+  const keptOf = new Float64Array(KEPT_STAMP);
+  let hasKept = false, moved = 0;
+  const isKept = (c: OrbitCamera): boolean => hasKept && keptOf[0] === c.target[0] && keptOf[1] === c.target[1] && keptOf[2] === c.target[2]
+    && keptOf[3] === c.distance && keptOf[4] === c.theta && keptOf[5] === c.phi && keptOf[6] === c.fov && keptOf[7] === moved;
+  const keep = (projected: Float32Array, c: OrbitCamera): Float32Array => {
+    kept = projected.length === n * PROJECTED ? projected : projected.subarray(0, n * PROJECTED);
+    keptOf.set([c.target[0], c.target[1], c.target[2], c.distance, c.theta, c.phi, c.fov, moved]);
+    hasKept = true;
+    return projected;
+  };
   const upload = (b: WebGLBuffer, data: Float32Array): void => { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data); };
   // a context the browser took away (a GPU reset, too many contexts) draws nothing from here on: the tab is told, and says so
   const contextLost = (e: Event): void => { e.preventDefault(); onContextLost?.(); };
@@ -256,6 +275,7 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
     resize(width: number, height: number, pixelRatio: number): void {
       if (destroyed) return;
       cssWidth = Math.max(1, width); cssHeight = Math.max(1, height);
+      moved++;
       ratio = pixelRatio > 0 ? Math.min(pixelRatio, MAX_PIXEL_RATIO) : 1;
       canvas.width = Math.round(cssWidth * ratio);
       canvas.height = Math.round(cssHeight * ratio);
@@ -265,6 +285,7 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
       if (destroyed) return;
       checkPositions(next, n);
       dots.set(next);
+      moved++;
       placeEnds();
       upload(dotBuffer, dots);
       upload(endBuffer, ends);
@@ -285,10 +306,12 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
       gl.bindVertexArray(null);
     },
     pick(camera: OrbitCamera, x: number, y: number): number {
-      return pickAt(dots, size, baseAlpha, camera, cssWidth, cssHeight, x, y);
+      if (!isKept(camera)) keep(projectDots(dots, size, camera, cssWidth, cssHeight, kept), camera);
+      return pickDot(kept, baseAlpha, x, y);
     },
     setEmphasis(nextPicked: number, nextHovered: number): void {
       if (destroyed) return;
+      moved++;
       const touched = [picked, hovered, nextPicked, nextHovered];
       picked = nextPicked; hovered = nextHovered;
       for (const i of touched) paint(i);
@@ -306,6 +329,7 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
       }
       baseAlpha.set(dotAlpha);
       alpha.set(baseAlpha);
+      moved++;
       paint(picked); paint(hovered);
       for (let e = 0; e < m; e++) {
         const a = edgeAlpha[e];
@@ -322,7 +346,7 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
       upload(lineColourBuffer, lineColour);
     },
     project(camera: OrbitCamera, out?: Float32Array): Float32Array {
-      return projectDots(dots, size, camera, cssWidth, cssHeight, out);
+      return keep(projectDots(dots, size, camera, cssWidth, cssHeight, out), camera);
     },
     destroy(): void {
       if (destroyed) return;

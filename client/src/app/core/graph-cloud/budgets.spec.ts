@@ -147,8 +147,8 @@ describe('budgets at 100k records (DEC-F48-2)', () => {
  * bundle-443 (B-F1, B-F10, B-F11): what the kinds, the line pick, the directed walk and the Labels toggle add must stay inside the budgets of the
  * tab at 100k records, on a cloud with the kinds mix (about 6 % facts, 3 % chrono, 2 % files, each with links: 112,324 records, 178,885 lines).
  * Each pass is timed as above and each case asserts a floor, so a pass made cheap by doing less cannot pass:
- * - the miss path of a click, the worst case of the pointer: a cold projection into the kept buffer, the dot pick over every dot, and the line pick
- *   over every line, together within the pick's own 20 ms (design B-F1: one projection per camera, read by both picks);
+ * - the miss path of a click, the worst case of the pointer: a cold projection into the kept buffer, the dot pick over it (`pickDot`) and the line
+ *   pick over it, together within the pick's own 20 ms (design B-F1: one projection per camera and size, read by both picks, never a second one);
  * - a depth-3 walk *out* from the record with the most lines starting at it, within the walk's 50 ms, over a directed fan-out cloud where it
  *   reaches most of the cloud (the y-flows tiles point mostly at a few hubs: out from their busiest source the walk reaches 74 of 112,324 records,
  *   so it carries its own, small floor);
@@ -198,8 +198,9 @@ describe('budgets of the kinds, the line pick, the directed walk and the Labels 
     const x = (first[sa] + first[sb]) / 2, y = (first[sa + 1] + first[sb + 1]) / 2;
     let hitLine = -1, hitDot = -1;
     const ms = cpuPerRun(PICK_MS, 'miss path', () => new Float32Array(total * PROJECTED), (kept) => {
+      // one projection into the kept buffer, read by both picks (design B-F1; the renderer's `pick` and the tab's line test do the same)
       const projected = projectDots(positions, sizes, cam, W, H, kept);
-      hitDot = pickAt(positions, sizes, alpha, cam, W, H, x, y);
+      hitDot = pickDot(projected, alpha, x, y);
       hitLine = pickLine(projected, kinds.src, kinds.dst, edgeAlpha, x, y);
     });
     // the floor: the line pick answered the line nearest the pointer (the one it was put on, or one as near), within its reach
@@ -319,7 +320,7 @@ describe('budgets of the kinds, the line pick, the directed walk and the Labels 
     let hitLine = -1, hitDot = -2;
     const ms = cpuPerRun(ALL_MISS_MS, 'miss path at the all=1 maxima', () => kept, (buffer) => {
       const projected = projectDots(positions, sizes, cam, W, H, buffer);
-      hitDot = pickAt(positions, sizes, alpha, cam, W, H, x, y);
+      hitDot = pickDot(projected, alpha, x, y);
       hitLine = pickLine(projected, src, dst, edgeAlpha, x, y);
     }, ALL_RUNS);
     expect(hitLine, 'the line pick found a line at the pointer').toBeGreaterThanOrEqual(0);
