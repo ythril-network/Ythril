@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { focusPlane, type FocusPlan, type FocusSelection } from './focus-plane';
-import { MAX_ROUTED_EDGES, routeFocusPlane, routeOrthogonal, type RoutedPlane, type RouteBox, type RoutePoint } from './orthogonal-router';
+import { MAX_ROUTED_EDGES, routeFocusPlane, routeOrthogonal, type RoutedPlane, type RouteBox, type RouteEdge, type RoutePoint } from './orthogonal-router';
 import { placeTypes3d } from './placement-3d';
 import { ROUTER_JS_PHASE_PLANE } from './router-js-phase-plane.fixture';
 import { syntheticModel } from './synthetic-model.fixture';
@@ -277,7 +277,7 @@ describe('routeFocusPlane', () => {
       const COLUMN = 25, BOX = { w: 200, h: 48 }, COLUMN_X = [16, 416];
       const boxes = new Map<string, RouteBox>();
       for (let i = 0; i < COLUMN; i++) COLUMN_X.forEach((x, c) => boxes.set(`${c}-${i}`, { x, y: 24 + i * 64, ...BOX }));
-      const edges = [];
+      const edges: RouteEdge[] = [];
       for (let i = 0; i < COLUMN; i++) for (let k = 0; k < COLUMN; k++) edges.push({ key: `a${i}|b${k}`, src: `0-${i}`, tgt: `1-${k}` });
       const { result: r, ms } = leastThreadCpuMs(() => routeOrthogonal(boxes, edges, (n, other) => (n < other ? 'R' : 'L'), 616, 24 + COLUMN * 64 + 24, 8));
       console.log(`routeOrthogonal: ${edges.length} joins, ${r.paths.size} routed, ${r.skipped.length} left out, ${ms.toFixed(0)} ms`);
