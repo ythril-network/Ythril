@@ -149,8 +149,8 @@ export function mergedFinds(finds: readonly CandidateFind[]): CandidateFind[] {
 
 /** Distinct filters (at least two) as one: an `$in` on the one field they differ in when they share their keys and every other value, else an `$or`. */
 function oneFilter(filters: ReadonlyArray<Readonly<Record<string, unknown>>>): Record<string, unknown> {
-  const keys = Object.keys(filters[0]!).sort();
-  const sameKeys = filters.every(f => { const k = Object.keys(f).sort(); return k.length === keys.length && k.every((x, i) => x === keys[i]); });
+  const keys = Object.keys(filters[0]!);
+  const sameKeys = filters.every(f => Object.keys(f).length === keys.length && keys.every(k => Object.hasOwn(f, k)));
   const scalar = (v: unknown): boolean => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
   if (sameKeys && filters.every(f => keys.every(k => scalar(f[k])))) {
     const differing = keys.filter(k => new Set(filters.map(f => f[k])).size > 1);
