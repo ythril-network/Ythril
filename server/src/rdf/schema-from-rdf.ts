@@ -234,14 +234,27 @@ function typeDef(fields: Merged['fields'], props: Record<string, unknown>): Reco
   return def;
 }
 
+/** The name a property draft is given before its local part is asked: the strongest name it states, else the local part of its address. */
+function nameOfPropDraft(prop: PropDraft): string {
+  const choice = chooseName(prop.names, validPropertyKey);
+  return choice.ok ? choice.name : localPart(prop.termIri);
+}
+
 /**
- * A sub-type's property at an address a class the file makes it inherit from holds a property at (its `iri`, `schema:name`) is the sub-type's
- * redeclaration of that property (bundle-277 H2, design Q2): the address is the ancestor's, so it is no `iri` of the sub-type's own, and the
- * statement that claimed it is read as the declaration.
+ * A sub-type's property at an address a class the file makes it inherit from holds a property of the SAME NAME at (its `iri`, `schema:name`) is the
+ * sub-type's redeclaration of that property (bundle-277 H2, design Q2): the address is the ancestor's, so it is no `iri` of the sub-type's own, and
+ * the statement that claimed it is read as the declaration. An equivalent of the type is no ancestor (two equivalent types that share an `iri` both
+ * keep it), and a property of another name at the address is the sub-type's own (R4-3).
  */
 function dropInheritedIri(ctx: ReadContext, draft: TypeDraft, prop: PropDraft): void {
   const iris = prop.claims.filter(c => c.field === 'iri');
-  if (iris.length === 0 || ![...classesInheritedFrom(ctx, draft.termIri)].some(c => ctx.drafts.get(c)?.props.has(prop.termIri) === true)) return;
+  if (iris.length === 0) return;
+  const name = nameOfPropDraft(prop);
+  const holdsIt = (address: string): boolean => {
+    const held = ctx.drafts.get(address)?.props.get(prop.termIri);
+    return held !== undefined && nameOfPropDraft(held) === name;
+  };
+  if (![...classesInheritedFrom(ctx, draft.termIri)].some(holdsIt)) return;
   for (const c of iris) {
     prop.claims.splice(prop.claims.indexOf(c), 1);
     prop.structural('(declaration)', c.stmt, c.source);

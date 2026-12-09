@@ -181,23 +181,48 @@ function equivalentsBack(store: Store): ReadonlyMap<string, readonly string[]> {
 }
 
 /**
- * The classes the file makes the class at `termIri` inherit from: up its `rdfs:subClassOf` statements and across its `owl:equivalentClass`
- * statements either way, transitively, never the class itself. Read from the statements, so it answers before any type is built. A shape of a
- * sub-type whose path is the address such a class holds a property at is the sub-type's redeclaration of it (bundle-277 H2, design Q2).
+ * How many classes one walk of {@link classesInheritedFrom} takes in: the nearest ones, a chain read as far as this and no further. A file of N
+ * classes in one chain would otherwise hold the whole chain per class (N squared entries, a container's memory at a few ten thousands); a class past
+ * the bound is read by the ancestors within it, and what it names beyond is named by the reader as a statement it does not take.
+ */
+export const INHERITED_FROM_MAX = 256;
+/** A walk's answer is kept for the next ask only when it is this small: the answers of a long chain are made again, never held per class. */
+const INHERITED_FROM_KEPT_MAX = 32;
+
+/** The class at `address` and every class the file makes it equivalent to, either way, transitively. */
+function equivalenceClassOf(ctx: Pick<ReadContext, 'store'>, back: ReadonlyMap<string, readonly string[]>, address: string): Set<string> {
+  const out = new Set([address]);
+  const stack = [address];
+  while (stack.length > 0 && out.size < INHERITED_FROM_MAX) {
+    const at = stack.pop()!;
+    const next = [...ctx.store.ofIri(at, OWL('equivalentClass')).flatMap(s => (s.quad.object.kind === 'iri' ? [s.quad.object.value] : [])), ...(back.get(at) ?? [])];
+    for (const c of next) if (!out.has(c)) { out.add(c); stack.push(c); }
+  }
+  return out;
+}
+
+/**
+ * The classes the file makes the class at `termIri` inherit from: the classes its `rdfs:subClassOf` statements reach, and those of the classes it
+ * is equivalent to, with every class they are equivalent to, transitively; never the class itself or its own equivalents (two equivalent types are
+ * no ancestors of one another: both name a property both declare). Read from the statements, so it answers before any type is built, nearest first
+ * and at most {@link INHERITED_FROM_MAX} classes. A shape of a sub-type whose path is the address such a class holds a property at is the
+ * sub-type's redeclaration of it, and so is an `iri` of the sub-type's own at such an address (bundle-277 H2, design Q2).
  */
 export function classesInheritedFrom(ctx: Pick<ReadContext, 'store'>, termIri: string): ReadonlySet<string> {
   const memo = INHERITED_FROM.get(ctx.store) ?? INHERITED_FROM.set(ctx.store, new Map()).get(ctx.store)!;
   const held = memo.get(termIri);
   if (held !== undefined) return held;
   const back = equivalentsBack(ctx.store);
+  const own = equivalenceClassOf(ctx, back, termIri);
   const out = new Set<string>();
-  const stack = [termIri];
-  while (stack.length > 0) {
-    const at = stack.pop()!;
-    const up = [...ctx.store.ofIri(at, RDFS('subClassOf')), ...ctx.store.ofIri(at, OWL('equivalentClass'))].flatMap(s => (s.quad.object.kind === 'iri' ? [s.quad.object.value] : []));
-    for (const next of [...up, ...(back.get(at) ?? [])]) if (next !== termIri && !out.has(next)) { out.add(next); stack.push(next); }
+  const queue = [...own];
+  for (let i = 0; i < queue.length && out.size < INHERITED_FROM_MAX; i++) {
+    for (const s of ctx.store.ofIri(queue[i]!, RDFS('subClassOf'))) {
+      if (s.quad.object.kind !== 'iri') continue;
+      for (const c of equivalenceClassOf(ctx, back, s.quad.object.value)) if (!own.has(c) && !out.has(c)) { out.add(c); queue.push(c); }
+    }
   }
-  memo.set(termIri, out);
+  if (out.size <= INHERITED_FROM_KEPT_MAX) memo.set(termIri, out);
   return out;
 }
 
