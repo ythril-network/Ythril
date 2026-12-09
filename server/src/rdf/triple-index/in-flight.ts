@@ -142,6 +142,17 @@ onTripleIndexReplaced((spaceId) => {
 });
 
 /**
+ * Mark every position stamped so far, and every one up to `upTo`, unknown for `spaceId`: the follower applied (or is about to apply) a change
+ * the barrier cannot name by a position and a part (a change that names no part, a removal with no tombstone standing), so no write stamped so
+ * far may pass as "none of it in the index" or "all of it". The one place that does it.
+ */
+export function stampedSoFarIsUnknown(spaceId: string, upTo = 0): void {
+  const l = ledgerOf(spaceId);
+  l.forgotten = Math.max(l.forgotten, l.highest, upTo);
+  for (const [key, a] of l.applied) if (a.pos <= l.forgotten) l.applied.delete(key);
+}
+
+/**
  * One apply of the follower, marked before its transaction: {@link ApplyMark.ended} with the counter it committed at and the build that
  * counter belongs to, or `null` when it wrote nothing.
  */
@@ -160,10 +171,7 @@ export function applyingPositions(spaceId: string, changes: ReadonlyArray<{ pos:
   // the write it belongs to read as "none of it in the index" (fifth review, finding 2), so everything stamped so far, and its position, is unknown.
   let partless = -1;
   for (const c of changes) if (typeof c.part !== 'string') partless = Math.max(partless, c.pos);
-  if (partless >= 0) {
-    l.forgotten = Math.max(l.forgotten, l.highest, partless);
-    for (const [key, a] of l.applied) if (a.pos <= l.forgotten) l.applied.delete(key);
-  }
+  if (partless >= 0) stampedSoFarIsUnknown(spaceId, partless);
   const mine = changes.filter(c => typeof c.part === 'string' && c.pos > l.forgotten);
   for (const { pos, part, id: record } of mine) {
     const a = l.applied.get(appliedKey(part, pos));
@@ -275,28 +283,63 @@ function passes(spaceId: string, since: number, rows: RowsAbove): boolean {
     if (w !== undefined) { const rs = seen.get(w); if (rs) rs.push(r); else seen.set(w, [r]); continue; }
     if (!inIndexAtW(r)) return false;
   }
-  for (const [w, rs] of seen) if (!wholeOrNone(l, w, rs, since, rows, inIndexAtW)) return false;
+  // A write is judged when the command read a row of it, and ALSO when the follower put a row of it into the index (an entry of this ledger
+  // in its blocks) though the command read none: the row the follower applied may have moved (a later write updated the record) or be
+  // the only one standing, and the write is then in the index in part with no row of it above `appliedPos` to say so (seventh review, finding 3).
+  const entries = new Map<Write, Applied[]>();
+  for (const a of l.applied.values()) {
+    for (const w of unacknowledged) {
+      if (!inBlocks(w, a.pos)) continue;
+      const es = entries.get(w);
+      if (es) es.push(a); else entries.set(w, [a]);
+    }
+  }
+  for (const w of new Set([...seen.keys(), ...entries.keys()])) if (!wholeOrNone(l, w, seen.get(w) ?? [], entries.get(w) ?? [], since, rows, inIndexAtW)) return false;
   return true;
 }
 
-/** Whether the index at W holds all of write `w` or none of it, given the rows of it the command read (`seen`). */
-function wholeOrNone(l: SpaceLedger, w: Write, seen: readonly RowAbove[], since: number, rows: RowsAbove, inIndexAtW: (r: RowAbove) => boolean): boolean {
+/**
+ * Whether the index at W holds all of write `w` or none of it, given the rows of it the command read (`seen`, possibly none) and the
+ * entries of this ledger that stand in its blocks (`entries`).
+ */
+function wholeOrNone(l: SpaceLedger, w: Write, seen: readonly RowAbove[], entries: readonly Applied[], since: number, rows: RowsAbove, inIndexAtW: (r: RowAbove) => boolean): boolean {
   const W = rows.writes;
   const landed = w.landed !== null && w.landed <= since;
   const first = Math.min(...w.ranges.map(([f]) => f));
-  // Part of it may be at or below `appliedPos`, or forgotten: only all of it, each row read applied at W, is known whole.
-  if (first <= rows.appliedPos || first <= l.forgotten) return landed && seen.every(inIndexAtW);
+  // Part of it may be at or below `appliedPos`, or forgotten: only all of it, each row read applied at W, is known whole. A write none of whose
+  // rows was read has nothing here to judge.
+  if (first <= rows.appliedPos || first <= l.forgotten) return seen.length === 0 || (landed && seen.every(inIndexAtW));
   // The applies that may have put a row of it into the index at W: committed at most W (of the build the state names), or running. An
   // apply of one of its positions that never ended (`lost`) may hold a part of it that nothing here can count: never passed.
   const touching: Array<{ part: string; p: number; by: number; known: boolean }> = [];
-  for (const a of l.applied.values()) {
-    if (!inBlocks(w, a.pos)) continue;
+  for (const a of entries) {
     if (a.lost) return false;
     if (a.counter !== null && (a.buildId !== rows.buildId || a.counter <= W)) touching.push({ part: a.part, p: a.pos, by: a.by!, known: true });
     if (a.running !== null) touching.push({ part: a.part, p: a.pos, by: a.running, known: false });
   }
   if (touching.length === 0) return true;
   if (!landed || !seen.every(r => touching.some(t => t.part === r.part && t.p === r.pos))) return false;
+  // Some of it is in the index: all of it must be, or the answer holds a part. Every position of its blocks needs an entry of its record that
+  // is in the index at W (committed at most W, of this build) or running. A position no apply named (its row was taken away by a later write,
+  // or a retry burnt it) has none: the write takes the strict path, which is slower and never wrong.
+  if (!everyPositionIsHeld(w, entries, W, rows.buildId)) return false;
   if (touching.every(t => t.known)) return seen.every(inIndexAtW);
   return new Set(touching.map(t => t.by)).size === 1;
+}
+
+/**
+ * Whether every position of `w`'s blocks has an entry in `entries` (the entries standing in its blocks) that holds the record the write
+ * stamped there, committed at a counter at most `W` of build `buildId`, or running. The record is compared only where the writer said it.
+ */
+function everyPositionIsHeld(w: Write, entries: readonly Applied[], W: number, buildId: string): boolean {
+  const at = new Map<number, Applied[]>();
+  for (const a of entries) { const es = at.get(a.pos); if (es) es.push(a); else at.set(a.pos, [a]); }
+  const held = (a: Applied): boolean => a.running !== null || (a.counter !== null && a.buildId === buildId && a.counter <= W);
+  for (const [first, count, , ids] of w.ranges) {
+    for (let i = 0; i < count; i++) {
+      const id = ids?.[i];
+      if (!(at.get(first + i) ?? []).some(a => (id === undefined || a.id === id) && held(a))) return false;
+    }
+  }
+  return true;
 }

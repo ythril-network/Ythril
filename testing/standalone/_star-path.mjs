@@ -444,3 +444,74 @@ export async function applyFoldingBatch(sp, space) {
       ...[0, 1, 2, 3].map(j => [s, label, literal(`q961 fold ${batch} product ${n} ${j}`)])] };
   }));
 }
+
+/**
+ * The collection `name` over the server's own client but not its observed database (S13h fix 6): a write through it is not journaled
+ * (`rdf/triple-index/journal.ts` writes a row for every delete without a tombstone), so a spec that deletes a record by hand states the one
+ * thing it tests, and no journal row sends the verdict to the records and the follower's journal pass to the record. What it prevents: a
+ * case about the follower's positioned read that its own journal row answers (a delete through `d.col` journals), so the case could never fail.
+ */
+export function rawCollection(d, name) {
+  const { getMongo, getDb } = d.door.mongo;
+  const dbName = getDb().databaseName;
+  assert.equal(typeof dbName, 'string', 'the observed database names its database');
+  return getMongo().db(dbName).collection(name);
+}
+
+/**
+ * Land one positioned write of this process of several rows of several collections (`landHeld` lands one collection), as a door's write
+ * does (`withLandingStamp`): `rows` is `[{ collection, id, doc }]` (an insert of `doc`) or `[{ collection, id, set }]` (an update of the
+ * row `id` that sets `set`), each stamped with the next position of the block in this order; `deletes` is `[[collection, id]]`, records
+ * removed in the write without a stamp. Every statement goes through {@link rawCollection}. `during(step)` as in `landHeld`.
+ */
+export async function landHeldRows(d, space, rows, during = async () => undefined, { deletes = [] } = {}) {
+  const stream = await import('../../server/dist/sync/record-position-stream.js');
+  return stream.withLandingStamp(space, rows.map(r => stream.localRow(1, r.id)), async (patches) => {
+    await during('before');
+    for (const [collection, id] of deletes) await rawCollection(d, d.spaceCollection(space, collection)).deleteOne({ _id: id });
+    for (const [i, r] of rows.entries()) {
+      const target = rawCollection(d, d.spaceCollection(space, r.collection));
+      if (r.doc !== undefined) await target.insertOne({ ...r.doc, ...patches[i] });
+      else assert.equal((await target.updateOne({ _id: r.id }, { $set: { ...r.set, ...patches[i] } })).matchedCount, 1, `the row ${r.id} of ${r.collection} to update stands`);
+    }
+    await during('after');
+  }, 'q961.s13h6');
+}
+
+/**
+ * Start {@link landHeldRows} and hold the write after its rows are committed: `rowsIn` resolves once they are (and rejects if the write
+ * fails first), `open()` lets the write return, `write` is its promise (it resolves when the write answers, after its follower ran).
+ */
+export function startHeldRows(d, space, rows, opts = {}) {
+  let open;
+  const shut = new Promise((resolve) => { open = resolve; });
+  let committed;
+  const inRows = new Promise((resolve) => { committed = resolve; });
+  const write = landHeldRows(d, space, rows, async (step) => { if (step === 'after') { committed(); await shut; } }, opts);
+  const rowsIn = Promise.race([inRows, write.then(() => undefined)]);
+  return { rowsIn, write, open };
+}
+
+/**
+ * Run `run()` (a follower run) with `during()` awaited between the follower's read of the rows above `appliedPos` and its re-read of the
+ * record `id` of `collection`: the first find by `_id` that names `id` (the tombstone path of `follow.ts` `currentForms`, and the journal
+ * path's re-read of the records its rows name). The patch is process-wide (the doors run in this process) and restored whatever happens;
+ * answers whether the re-read was met. What it prevents: a spec that writes between the follower's two reads by timing, which a fast
+ * host never meets.
+ */
+export async function duringReread(d, space, collection, id, during, run) {
+  const { Collection } = await import('mongodb');
+  const original = Collection.prototype.find;
+  const name = d.spaceCollection(space, collection);
+  let met = false;
+  Collection.prototype.find = function find(filter, options, ...rest) {
+    const cursor = original.call(this, filter, options, ...rest);
+    if (met || this.collectionName !== name || options?.sort !== undefined || !(filter?._id?.$in ?? []).includes(id)) return cursor;
+    met = true;
+    const toArray = cursor.toArray.bind(cursor);
+    cursor.toArray = async () => { await during(); return toArray(); };
+    return cursor;
+  };
+  try { await run(); } finally { Collection.prototype.find = original; }
+  return met;
+}
