@@ -28,6 +28,7 @@
  */
 import { convergeChanges, STATED_FIELDS, type DesiredLinks, type PlanLike } from '../brain/write-plan/converge-changes.js';
 import { canonicalJson } from '../util/canonical-json.js';
+import type { WritePlan } from '../brain/write-plan/types.js';
 import { MAX_SOURCE_ADDRESSES, SOURCE_ADDRESSES_FIELD, storedSourceAddresses, unionOfAddresses } from './source-address-values.js';
 
 /**
@@ -90,6 +91,23 @@ export function foldRestatement<P extends InsertLike>(insert: P, converge: Inser
   const enqueue = converge.enqueue ?? insert.enqueue;
   if (canonicalJson(merged) === canonicalJson(insert.result) && enqueue === insert.enqueue) return insert;
   return { ...insert, ...(insert.doc !== undefined ? { doc: merged } : {}), result: merged, ...(enqueue !== undefined ? { enqueue } : {}) };
+}
+
+/**
+ * One write of a stored edge from the two plans a window made of it: `first`, and `later`, planned onto the edge as `first` left it (the read set holds
+ * each plan as written). The write is `first`'s, with what `later` sets and unsets laid over it, and the edge as `later` leaves it, which is the edge
+ * both statements leave. A field `later` unsets that `first` set is not set; one `later` sets that `first` unset is not unset.
+ *
+ * Why not two writes: each converge is planned against the version the store held, so two of one record in one commit are each a statement of the stored
+ * edge and not of the edge both leave; one write of the whole is what an edge stated twice is everywhere else (F2, round 8: the first statement's source
+ * addresses were lost without a word).
+ */
+export function foldConverge(first: WritePlan, later: WritePlan): WritePlan {
+  const set: Record<string, unknown> = { ...first.set, ...later.set };
+  const unset: Record<string, unknown> = { ...first.unset, ...later.unset };
+  for (const field of Object.keys(later.unset ?? {})) delete set[field];
+  for (const field of Object.keys(later.set ?? {})) delete unset[field];
+  return { ...first, set, unset, result: later.result, enqueue: first.enqueue || later.enqueue, ...(later.convertedFrom !== undefined ? { convertedFrom: later.convertedFrom } : {}) };
 }
 
 /** A stored record a converge addresses, read BEFORE its plan was made (the read set holds the record as planned afterwards): its document and, for a kind that holds links, its link rows. */
