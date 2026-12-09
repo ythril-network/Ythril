@@ -20,7 +20,7 @@ import type { GraphCloud } from './cloud';
 import type { CloudVisibility } from './filters';
 import type { Neighbourhood } from './neighbourhood';
 
-/** The most records a list of what is in view names: "the 200 most connected" of the ticket. */
+/** The most records a list of what is in view names: the ticket's "most connected" cap, which the user guide states. */
 export const IN_VIEW_CAP = 200;
 
 /** What decides the records in view: the picked neighbourhood (or null), the search's matches and the filter's visibility. */

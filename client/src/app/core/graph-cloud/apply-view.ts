@@ -1,5 +1,5 @@
 /**
- * The one pipeline a filter, a search or a pick change runs (bundle-441, vet g2 T2; guards G1, G2, G3 and G-walk).
+ * The one pipeline a filter change runs (`applyView`), and its tail that a search, a pick or a save runs without closing the open record (`viewOf`) (bundle-441, vet g2 T2; guards G1, G2, G3 and G-walk).
  *
  * ## What it answers
  *
@@ -32,12 +32,23 @@ export interface AppliedView {
   readonly alpha: CloudAlpha;
 }
 
-/** The view of `cloud` with `filter` applied, `search` typed, `picked` picked and the walk `depth` deep. */
+/**
+ * The view of `cloud` after a FILTER change: `filter` applied, `search` typed, `picked` picked and the walk `depth` deep. Only a filter change
+ * may close the open record (G1), so only this entry dispatches `hide`.
+ */
 export function applyView(cloud: GraphCloud, filter: CloudFilter, search: string, picked: number, depth: number): AppliedView {
   const visibility = cloudVisibility(cloud, filter);
   const kept = selectionStep({ picked, search }, { kind: 'hide', dot: visibility.dot }).picked;
+  return viewOf(cloud, visibility, search, kept, depth);
+}
+
+/**
+ * The view of `cloud` under a visibility already computed, with no `hide`: what a search keystroke, a pick (from Relations too) and a save
+ * run. An open record a filter hides stays open and is drawn (challenge F3; vet g3 S1: a save never closes the panel).
+ */
+export function viewOf(cloud: GraphCloud, visibility: CloudVisibility, search: string, picked: number, depth: number): AppliedView {
   const matches = searchMatches(cloud, search, visibility.dot);
-  const hood = kept === NO_PICK ? null : neighbourhood(cloud, kept, depth, visibility.edge);
+  const hood = picked === NO_PICK ? null : neighbourhood(cloud, picked, depth, visibility.edge);
   const alpha = cloudAlpha(cloud, { visibility, hood, matches });
-  return { visibility, matches, picked: kept, hood, alpha };
+  return { visibility, matches, picked, hood, alpha };
 }
