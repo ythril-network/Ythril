@@ -22,13 +22,16 @@ import { sendCaughtFailure, sendRetryAfter } from './send-failure.js';
 /** The path's type: the stored type name, exactly; as long as the tool's `type` may be. Exported so the door-bounds gate reads it. */
 export const TypeStatsParams = z.object({ type: z.string().min(1).max(TYPE_NAME_MAX) });
 
+/** The status of a path whose type is empty or too long. */
+const BAD_TYPE_STATUS = 400;
+
 /** Attach `GET /:id/entity-types/:type/stats` to the spaces router. */
 export function registerEntityTypeStatsRoute(spacesRouter: Router): void {
   spacesRouter.get('/:id/entity-types/:type/stats', globalRateLimit, requireSpaceAuthScoped('id'), async (req, res) => {
     const spaceId = req.params['id'] as string;
     if (answeredUnknownSpace(req, res, spaceId)) return;
     const parsed = TypeStatsParams.safeParse({ type: req.params['type'] });
-    if (!parsed.success) { res.status(400).json(refusalOfParse(parsed.error)); return; }
+    if (!parsed.success) { res.status(BAD_TYPE_STATUS).json(refusalOfParse(parsed.error)); return; }
     // The status is decided above; what follows only builds the body a HEAD never sends (RFC 9110 §9.3.2).
     if (req.method === 'HEAD') { res.type('json').end(); return; }
     const rights = (req.authToken as { rights?: TokenRights } | undefined)?.rights;

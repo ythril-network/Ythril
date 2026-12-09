@@ -28,7 +28,7 @@
  *
  *  1. The whole type: the count, to at most one past `scanCap` (past the cap it sets `truncated.scan`), and the newest and last changed
  *     record, each one sorted read of an index ({@link typeEndQuery}; ties to the lower `_id`), so both ends are exact whatever the cap. Grouping
- *     the type to find its ends took 0.9 to 2.3 s on 200 000 entities (bundle-429 measurement); the indexed read takes one key.
+ *     the type to find its ends took 0.9 to 2.3 s on 200k entities (bundle-429 measurement); the indexed read takes one key.
  *  2. The keys and the fill ({@link keysAndFill}): the declared keys of the type (where the caller reads the schema), then the keys the first
  *     `keySample` records use, by name; at most `fieldCap` in all; then one `$group` over the first `floor(fillWork / keys)` records.
  */
@@ -42,12 +42,12 @@ import { log, peerText } from '../util/log.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../util/warn-once.js';
 import { CHOSEN_VERSION_ROWS } from '../brain/chosen-versions.js';
 import { declaredEntityTypes, ER_ENTITY_SCAN_LIMIT } from '../brain/er-model.js';
-import { PROPERTIES_SCAN_MAX_MS } from '../brain/tag-filter.js';
+import { listReadMaxMs } from '../brain/tag-filter.js';
 import { mayReadArea } from '../auth/reachable-spaces.js';
 import type { TokenRights } from '../config/rights-shape.js';
 
 /**
- * The record-field reads the fill pass may make per member (records times keys). Set from bundle-429's measured runs on 200 000 entities: the
+ * The record-field reads the fill pass may make per member (records times keys). Set from bundle-429's measured runs on 200k entities: the
  * planned 1 500 000 ran past the 3 s `maxTimeMS` at 50 keys; with the ends and the count on indexes the fill pass is most of the answer, and
  * 750 000 still passed 1 s at 10 keys (75 000 records read) on a shared 4-CPU host, so the cap is two thirds of that.
  */
@@ -100,12 +100,14 @@ interface Limits { fillWork: number; scanCap: number; maxTimeMS: number; keySamp
 
 /** Seconds a caller waits before asking again: the busy answer's `Retry-After`, a little over the `maxTimeMS` the pass was stopped at. */
 const TYPE_STATS_RETRY_AFTER_SECONDS = 3;
+/** The status of the busy answer: the store is up but could not finish in time, so the caller asks again. */
+const TYPE_STATS_BUSY_STATUS = 503;
 
 /** A pass the store stopped at its `maxTimeMS`. The sentence is ours: the store's text never reaches a caller. */
 export class TypeStatsBusy extends Error {
   override readonly name = 'TypeStatsBusy';
   readonly code = TYPE_STATS_BUSY;
-  readonly status = 503;
+  readonly status = TYPE_STATS_BUSY_STATUS;
   readonly retryAfterSeconds = TYPE_STATS_RETRY_AFTER_SECONDS;
   constructor() {
     super('Counting this type took longer than a request may; try again in a moment.');
@@ -116,7 +118,7 @@ export class TypeStatsBusy extends Error {
  * The answer both doors give {@link TypeStatsBusy}: its status and body, and the wait for the door's `Retry-After` (`sendRetryAfter`), or
  * `undefined` for any other error.
  */
-export function typeStatsRefusal(err: unknown): { status: 503; body: { error: string; code: typeof TYPE_STATS_BUSY; retryable: true }; retryAfterSeconds: number } | undefined {
+export function typeStatsRefusal(err: unknown): { status: typeof TYPE_STATS_BUSY_STATUS; body: { error: string; code: typeof TYPE_STATS_BUSY; retryable: true }; retryAfterSeconds: number } | undefined {
   if (!(err instanceof TypeStatsBusy)) return undefined;
   return { status: err.status, body: { error: err.message, code: err.code, retryable: true }, retryAfterSeconds: err.retryAfterSeconds };
 }
@@ -147,7 +149,7 @@ async function bounded<T>(pass: Pass, read: () => Promise<T>): Promise<T> {
   } catch (err) {
     if (!isMaxTimeExpired(err)) throw err;
     stoppedSaid(JSON.stringify([pass.memberId, pass.typeName, pass.name]), () => log.warn(
-      `Type statistics of ${peerText(pass.typeName)} in space ${pass.memberId}: the ${pass.name} pass was stopped at its maxTimeMS of ${pass.maxTimeMS} ms; answered 503 ${TYPE_STATS_BUSY}`));
+      `Type statistics of ${peerText(pass.typeName)} in space ${peerText(pass.memberId)}: the ${peerText(pass.name)} pass was stopped at its maxTimeMS of ${pass.maxTimeMS} ms; answered 503 ${TYPE_STATS_BUSY}`));
     throw new TypeStatsBusy();
   }
 }
@@ -171,7 +173,7 @@ export function typeEndQuery(typeName: string, field: TypeEndField): { filter: D
 
 /**
  * The two counts the chosen rows of `typeName` are counted from: every row of the type, and its fork rows. `forkOf` is in no type index, so
- * counting `{ type, forkOf: null }` read every record of the type (410-669 ms of the 1 s budget at 200 000, bundle-429's measure); `all` is
+ * counting `{ type, forkOf: null }` read every record of the type (410-669 ms of the 1 s budget at 200k records, bundle-429's measure); `all` is
  * answered from the `{ type, pos, _id }` index alone and `forks` from `forkOf_1`, which holds only the few rows that name another.
  * `a-type-stats-ends-ride-an-index-db` holds the plan.
  */
@@ -284,10 +286,13 @@ export async function entityTypeStatsAnswer(
   const limits: Limits = {
     fillWork: opts.fillWork ?? FILL_WORK,
     scanCap: opts.scanCap ?? ER_ENTITY_SCAN_LIMIT,
-    maxTimeMS: opts.maxTimeMS ?? PROPERTIES_SCAN_MAX_MS,
+    // The key and fill passes read every record of the type, so the answer takes the deadline of a read that scans every record.
+    maxTimeMS: listReadMaxMs(true),
     keySample: opts.keySample ?? KEY_SAMPLE,
     fieldCap: opts.fieldCap ?? FIELD_CAP,
   };
+  // A test shortens the deadline to see the busy answer; nothing else passes one.
+  if (opts.maxTimeMS !== undefined) limits.maxTimeMS = opts.maxTimeMS;
   const members = await Promise.all(memberIds.map(async mid => {
     const schemaReadable = mayReadArea(rights, mid, 'schema');
     const declaredKeys = schemaReadable ? declaredKeysOf(mid, typeName) : [];

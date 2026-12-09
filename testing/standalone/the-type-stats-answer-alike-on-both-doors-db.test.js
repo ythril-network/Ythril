@@ -37,6 +37,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { randomUUID } from 'node:crypto';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openViewDoors } from './_view-doors.mjs';
 import { isPeerDoorRefusal } from './_peer-door.mjs';
@@ -121,7 +122,8 @@ describe('the type statistics answer alike on both doors (Q-1050, Q-1051)', { sk
   });
 
   it('an unknown space is refused as GET /api/brain/spaces/:id/stats refuses it, and the tool as space_stats', async () => {
-    const lost = 'tsd-no-such-space';
+    // A name of this run's own, so no other file's space can ever answer to it between the reads.
+    const lost = `tsd-no-such-space-${randomUUID().slice(0, 8)}`;
     const ours = await rest(admin.key, lost);
     const theirs = await d.rest(admin.key, 'GET', `/api/brain/spaces/${lost}/stats`);
     assert.notEqual(theirs.status, 200, `the reference door answered an unknown space: ${fmt(theirs)}`);

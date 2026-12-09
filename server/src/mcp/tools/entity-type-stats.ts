@@ -10,7 +10,7 @@ import { entityTypeStatsAnswer, typeStatsRefusal, TYPE_NAME_MAX, FIELD_CAP } fro
 import { ER_ENTITY_SCAN_LIMIT } from '../../brain/er-model.js';
 import { toolRefusalOfAct } from '../../util/errors.js';
 
-/** A count as the guide spells it, `200 000`: the one spelling the tool text and 04d share, pinned to the constants by `doc-cited-constants`. */
+/** A count as the guide spells it, thousands set apart by a space: the one spelling the tool text and 04d share, pinned to the constants by `doc-cited-constants`. */
 const spaced = (n: number): string => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 
 export const entity_type_statsTool: ToolHandler = {
