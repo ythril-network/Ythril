@@ -52,13 +52,16 @@ const DOCS = {
     createdAt: COMMON.createdAt, updatedAt: COMMON.updatedAt }],
 };
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+const OWL_SAME_AS = 'http://www.w3.org/2002/07/owl#sameAs';
 
 let triples, reverse;
 
 /** Every (term, kind) pair the mapper writes on its own account over DOCS: predicates, and the classes of `rdf:type`. */
 function writtenPairs() {
   const names = reverse.mod.addressNames(meta);
-  const ownTerm = (address) => reverse.mod.termOfIri(address, names).answer === 'term';
+  // `owl:sameAs` is a term of every space since Q-1098 (the fixed label `sameAs`, read from the edges), and it is also what the mapper writes on every authored
+  // record for its source addresses (Q-967, `recordTriples`): the mapper's account of it is the table's row, so it is counted as written here, never as a term of the space.
+  const ownTerm = (address) => address !== OWL_SAME_AS && reverse.mod.termOfIri(address, names).answer === 'term';
   const predicates = new Set();
   const classes = new Set();
   for (const edgeDetails of ['rdf12', 'reification']) {

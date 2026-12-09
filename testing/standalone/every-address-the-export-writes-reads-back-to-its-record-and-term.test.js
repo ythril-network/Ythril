@@ -426,7 +426,9 @@ describe('the reverse holds no state, reads no store, and builds no address of i
     const source = blankComments(readFileSync(file, 'utf8'));
     const imports = [...source.matchAll(/^\s*import\s[^;]*?from\s+'([^']+)'/gm)].map((m) => m[1]);
     assert.ok(imports.length >= 2, 'the scan found the module\'s imports');
-    for (const from of imports) assert.ok(from === SCHEMA_PACKAGE_NAME || /^\.\/(term-iri|ythril-vocabulary)\.js$/.test(from), `imports ${from}`);
+    // `./property-home.js` (bundle-277, the H2 design: every reader of an address asks it, so none keeps a second rule for which addresses a property has): pure, it reads
+    // only the meta it is handed and keeps its answers in WeakMaps keyed by that object, so an answer never depends on what was asked before (the test above holds it).
+    for (const from of imports) assert.ok(from === SCHEMA_PACKAGE_NAME || /^\.\/(term-iri|ythril-vocabulary|property-home)\.js$/.test(from), `imports ${from}`);
     assert.doesNotMatch(source, /^(?:let|var)\s/m, 'a module-level let or var');
     assert.doesNotMatch(source, /^(?:const\s+\w+\s*=\s*new\s+(?:Map|Set|WeakMap)\b)/m, 'a module-level cache');
   });
