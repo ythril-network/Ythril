@@ -100,15 +100,20 @@ describe('a body both malformed and contradictory is answered by its parse', { s
   const rulesOf = (prefix, extra = {}) => Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`${prefix}${i}`, { rule: 'true', message: 'm', ...extra }]));
   const LATE_MALFORMED = { rules: rulesOf('s', { kinds: ['entity'] }), typeSchemas: { entity: { Many: { rules: rulesOf('t') } } } };
   const LATE_AND_CONTRADICTORY = { rules: LATE_MALFORMED.rules, typeSchemas: { ...LATE_MALFORMED.typeSchemas, edge: TWO_TYPES.typeSchemas.edge } };
+  // The doors whose body cannot carry this malformation, each with what drops it. Asserted, never skipped: the CI gate refuses a skip, and a
+  // door that starts refusing the body alone must leave this table, so its row is held to the parse-first answer.
+  const LATE_NOT_MALFORMED = { 'put-schema': 'the whole-map PUT sends typeSchemas alone, so the body\'s 40 space rules never reach it' };
   const lateRefused = [];
   for (const door of MAP_DOORS) {
-    it(`${door} answers a body malformed past the body's parse and contradictory as it answers the malformation alone`, async (t) => {
+    it(`${door} answers a body malformed past the body's parse and contradictory as it answers the malformation alone`, async () => {
       inst.reset();
       const alone = await inst.doors[door](SPACE, LATE_MALFORMED);
       inst.reset();
       const both = await inst.doors[door](SPACE, LATE_AND_CONTRADICTORY);
-      // A door that does not judge the rule count has nothing to answer first.
-      if (!alone.refused) { t.skip(`${door} does not refuse the rule count alone`); return; }
+      if (LATE_NOT_MALFORMED[door]) {
+        assert.equal(alone.refused, false, `${door} refuses the rules alone, so it leaves LATE_NOT_MALFORMED (${LATE_NOT_MALFORMED[door]}): ${alone.text.slice(0, 200)}`);
+        return;
+      }
       lateRefused.push(door);
       assert.equal(alone.status, 400, `${door} answers ${alone.status} for the rules alone: ${alone.text.slice(0, 200)}`);
       parseRefusal(door, 'a body malformed past the body parse beside a contradiction', both);
@@ -124,15 +129,19 @@ describe('a body both malformed and contradictory is answered by its parse', { s
   // The single-type door takes one type: an edge label that carries the 40 rules, alone and beside its own contradiction.
   const STORED_ONE_TYPE = { typeSchemas: { edge: { knows: { rules: rulesOf('t') } } } };
   const STORED_ONE_TYPE_AND_CONTRADICTORY = { typeSchemas: { edge: { knows: { rules: rulesOf('t'), inverseOf: 'known', symmetric: true } } } };
+  const STORED_NOT_MALFORMED = { 'mcp-save-space': 'save_space writes a new space, which holds none of the seeded space\'s rules' };
   const storedRefused = [];
   for (const door of [...MAP_DOORS.filter(d => d !== 'space-create'), 'put-single-type']) {
-    it(`${door} answers a body malformed only beside the rules the space holds and contradictory as it answers the malformation alone`, async (t) => {
+    it(`${door} answers a body malformed only beside the rules the space holds and contradictory as it answers the malformation alone`, async () => {
       const single = door === 'put-single-type';
       inst.reset();
       const alone = await inst.doors[door](SEEDED, single ? STORED_ONE_TYPE : STORED_MALFORMED);
       inst.reset();
       const both = await inst.doors[door](SEEDED, single ? STORED_ONE_TYPE_AND_CONTRADICTORY : STORED_AND_CONTRADICTORY);
-      if (!alone.refused) { t.skip(`${door} does not refuse the rule count alone`); return; }
+      if (STORED_NOT_MALFORMED[door]) {
+        assert.equal(alone.refused, false, `${door} refuses the rules alone, so it leaves STORED_NOT_MALFORMED (${STORED_NOT_MALFORMED[door]}): ${alone.text.slice(0, 200)}`);
+        return;
+      }
       storedRefused.push(door);
       assert.equal(alone.status, 400, `${door} answers ${alone.status} for the rules alone: ${alone.text.slice(0, 200)}`);
       parseRefusal(door, 'a body malformed only beside the stored rules, beside a contradiction', both);
