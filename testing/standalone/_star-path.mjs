@@ -347,10 +347,11 @@ export const verdictsRead = (r) => phasesOf(r).get('verdict')?.count ?? 0;
  * `triple-index/read.ts` reads the index verdict with (the one with a `$lookup` into the journal). A held command has read its answer and
  * returns it only at `release()`, as a command that took long on a busy store does: the answer it hands over is the store as it stood when
  * the command started. Commands that start after `release()` are counted and not held. `stop()` restores the driver (always call it in a
- * `finally`; the patch is process-wide, the doors run in this process). What it prevents: a spec that "slows" the barrier by holding a
+ * `finally`; the patch is process-wide, the doors run in this process). `failAt`: the numbers (from 1) of the commands that fail with a store
+ * error after they read, as a store that dropped its connection does. What it prevents: a spec that "slows" the barrier by holding a
  * lease or a write, which changes what the barrier reads, so the case under test never stands.
  */
-export async function holdBarrier(space) {
+export async function holdBarrier(space, { failAt = [] } = {}) {
   const { Collection } = await import('mongodb');
   const original = Collection.prototype.aggregate;
   let release;
@@ -366,9 +367,11 @@ export async function holdBarrier(space) {
     const toArray = cursor.toArray.bind(cursor);
     cursor.toArray = async () => {
       commands++;
+      const number = commands;
       const held = holding;
       const rows = await toArray();
       if (held) { reach(); await gate; }
+      if (failAt.includes(number)) throw new Error(`the store failed barrier command ${number} (spec)`);
       return rows;
     };
     return cursor;

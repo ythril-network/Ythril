@@ -70,7 +70,7 @@ import { ANY_LABEL, isBound, type PatternSlot, type PatternTerm } from '../quad-
 import { IDS_PER_FIND, MAX_TERM_ID, idsOfStoredKeys, storedKeyOf, type TermRow } from './terms.js';
 import { formKeyOf, packStatement, readTripleIndexState, type TripleIndexState } from './store.js';
 import { rdfIndexCatchUpWaitsTotal } from '../../metrics/star-metrics.js';
-import { judgedAbove, type RowsAbove } from './in-flight.js';
+import { judgedAbove, type RowsAbove, type RowAbove } from './in-flight.js';
 
 /** The most records a member may lag behind for a query to wait for its follower. */
 export const CATCH_UP_MAX_LAG = 2_000;
@@ -184,9 +184,11 @@ async function barrierRead(spaceId: string, deadline: number): Promise<BarrierRe
   const state = row as unknown as TripleIndexState;
   let above = false;
   let trusted = true;
-  const positions: number[] = [];
+  const positionsOf: number[][] = [];
   POSITIONED_PARTS.forEach((_part, i) => {
     let inPart = 0;
+    const positions: number[] = [];
+    positionsOf.push(positions);
     for (const top of (row[`top${i}`] as Array<{ pos?: unknown }> | undefined) ?? []) {
       if (top.pos === undefined || top.pos === null) continue;
       if (typeof top.pos !== 'number') { above = true; trusted = false; continue; }
@@ -196,8 +198,29 @@ async function barrierRead(spaceId: string, deadline: number): Promise<BarrierRe
       if (++inPart > ROWS_ABOVE_READ) trusted = false;
     }
   });
-  const judged = trusted ? { appliedPos: state.appliedPos, writes: state.writes ?? 0, positions } : null;
+  // The rows are named (their `_id` and stated version) only when something stands above: the covered read above stays what a quiet space pays.
+  const named = trusted && above && typeof state.buildId === 'string' ? await rowsAt(spaceId, positionsOf, deadline) : null;
+  const judged = trusted && typeof state.buildId === 'string' && (!above || named !== null)
+    ? { appliedPos: state.appliedPos, writes: state.writes ?? 0, buildId: state.buildId, rows: named ?? [] } : null;
   return { state, above, rows: judged, journal: (row['journal'] as unknown[] | undefined ?? []).length > 0 };
+}
+
+/**
+ * The rows that stand at `positionsOf[i]` in part `i`, as the in-flight ledger ties them to a write: position, `_id` and the version the row
+ * states beside its position. Read right after the barrier command, with the ledger read after that. `null` when a position holds more than
+ * twice the rows it was seen with (a flood of rows on one position is no write of this process: the strict path decides).
+ */
+const ROWS_PER_POSITION_MAX = 2;
+async function rowsAt(spaceId: string, positionsOf: readonly (readonly number[])[], deadline: number): Promise<RowAbove[] | null> {
+  const rows: RowAbove[] = [];
+  for (const [i, positions] of positionsOf.entries()) {
+    if (positions.length === 0) continue;
+    const found = await col<Document>(spaceCollection(spaceId, POSITIONED_PARTS[i]!)).find(asFilter({ pos: { $in: positions } }),
+      { projection: { _id: 1, pos: 1, posAtSeq: 1 }, limit: positions.length * ROWS_PER_POSITION_MAX + 1, maxTimeMS: msLeft(deadline) }).toArray();
+    if (found.length > positions.length * ROWS_PER_POSITION_MAX) return null;
+    for (const d of found) rows.push({ pos: d['pos'] as number, id: String(d._id), at: typeof d['posAtSeq'] === 'number' ? d['posAtSeq'] : null });
+  }
+  return rows;
 }
 
 /**
@@ -260,17 +283,17 @@ async function sharedBarrier(spaceId: string, deadline: number): Promise<Barrier
       const there = space;
       const candidate = [there.next, there.running].find((c): c is BarrierCommand => c !== null && mayJoin(c, arrived));
       if (candidate !== undefined) {
-        try { return await candidate.answer; } catch { continue; }
+        try { return await withinDeadline(candidate.answer, deadline); } catch (err) { if (err instanceof OwnDeadline) throw err; continue; }
       }
       const command: BarrierCommand = { startedAt: null, answer: Promise.resolve({ read: null, passed: false }) };
       if (there.running === null) {
         command.answer = startBarrier(spaceId, there, command, deadline);
-        return await command.answer;
+        return await withinDeadline(command.answer, deadline);
       }
       // The next command starts when the running one has ended, whether it answered or failed.
       command.answer = there.running.answer.then(() => undefined, () => undefined).then(() => startBarrier(spaceId, there, command, deadline));
       there.next = command;
-      return await command.answer;
+      return await withinDeadline(command.answer, deadline);
     }
   } finally {
     space.waiting--;
@@ -278,14 +301,43 @@ async function sharedBarrier(spaceId: string, deadline: number): Promise<Barrier
   }
 }
 
+/** A query's own time ran out while it waited for a barrier command: what the store says when a statement's time limit ends it (`isMaxTimeExpired`). */
+const MAX_TIME_MS_EXPIRED = 50;
+class OwnDeadline extends Error {
+  readonly code = MAX_TIME_MS_EXPIRED;
+  constructor() { super('operation exceeded time limit: the query waited for the barrier past its deadline'); }
+}
+
+/**
+ * `answer`, or {@link OwnDeadline} when `deadline` passes first. A command carries its starter's deadline, so a query that waits for one
+ * with a later deadline than its own is not held past its own (S13h2 finding 6: it waited up to `FIND_MAX_MS` more); the command goes on for
+ * the queries whose time is not spent.
+ */
+function withinDeadline<T>(answer: Promise<T>, deadline: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new OwnDeadline()), Math.max(0, deadline - Date.now()));
+    timer.unref();
+    answer.then((v) => { clearTimeout(timer); resolve(v); }, (err: unknown) => { clearTimeout(timer); reject(err); });
+  });
+}
+
 /** The lag behind `answer`'s state, counted once for every query that shares the command; counted again by the next query when it failed. */
-function lagBehind(answer: BarrierAnswer, spaceId: string, appliedPos: number, deadline: number): Promise<number> {
-  if (answer.lag === undefined) {
-    const counted = lagOf(spaceId, appliedPos, deadline);
-    answer.lag = counted;
-    counted.catch(() => { if (answer.lag === counted) answer.lag = undefined; });
+async function lagBehind(answer: BarrierAnswer, spaceId: string, appliedPos: number, deadline: number): Promise<number> {
+  let counted = answer.lag;
+  const mine = counted === undefined;
+  if (counted === undefined) {
+    const own = lagOf(spaceId, appliedPos, deadline);
+    answer.lag = own;
+    own.catch(() => { if (answer.lag === own) answer.lag = undefined; });
+    counted = own;
   }
-  return answer.lag;
+  try {
+    return await counted;
+  } catch (err) {
+    // A count another query started failed on ITS deadline or store error: this query counts it again with its own, and fails only on its own.
+    if (mine) throw err;
+    return await lagOf(spaceId, appliedPos, deadline);
+  }
 }
 
 /** The verdict without catching up: index, or the reason not, with the lag when only the barrier failed. */

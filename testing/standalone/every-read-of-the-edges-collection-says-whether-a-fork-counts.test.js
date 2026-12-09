@@ -168,6 +168,8 @@ const EXEMPT = {
   ]),
   ...reasoned('the query barrier counts every edge row above the index\'s appliedPos, fork rows included: the follower applies those rows too (R7), so a fork row not yet applied is a lag like any other', [
     'rdf/triple-index/read.ts:lagOf',
+    // S13h fix: the barrier names the rows it saw above appliedPos (rowsAt), fork rows included, by the positions barrierRead found.
+    'rdf/triple-index/read.ts:rowsAt',
     // Bundle-378 (Q-976 S2): the verdict's one command reads the highest position of the edges, fork rows included, for the same reason.
     'rdf/triple-index/read.ts:barrierRead',
   ]),
