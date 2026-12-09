@@ -45,6 +45,7 @@ export { forgetPendingOffer, takeSpaceOutOfNetwork } from './take-space-out-of-n
 import { logInternalAudit } from '../audit/audit.js';
 import { SPACE_ALIAS_HEAL_OPERATION } from '../audit/middleware.js';
 import { log, peerList, peerText } from '../util/log.js';
+import { startInBackground } from '../util/background-work.js';
 import { networkRole } from './network-role.js';
 import { spaceAdditionOwed } from './round-state.js';
 import { retiredSpaceIdRefusal } from '../spaces/unknown-space.js';
@@ -242,26 +243,14 @@ export function removeSpaceFromNetwork(networkId: string, localId: string, why: 
   if (!carried) return false;
   saveConfig(cfg);
   log.info(`Network ${networkId}: space '${localId}' left the network (${why}); this instance keeps it as a local space`);
+  // The effective schema is rebuilt without the layer behind the leave, held as the space's background work (`util/background-work.ts`): a
+  // caller or a test that needs the schema without the layer waits for the space's work, which covers a run the rebuild starts in turn.
   if (hadLayer) {
-    const rebuild: Promise<void> = import('../spaces/effective-meta.js')
+    startInBackground('schema-recompute', localId, () => import('../spaces/effective-meta.js')
       .then(async ({ recomputeAfterMembershipChange }) => { await recomputeAfterMembershipChange(localId); })
-      .catch((err: unknown) => log.warn(`Network ${networkId}: schema of '${localId}' not rebuilt after it left: ${err}`))
-      .finally(() => { if (rebuildsAfterLeaving.get(localId) === rebuild) rebuildsAfterLeaving.delete(localId); });
-    rebuildsAfterLeaving.set(localId, rebuild);
+      .catch((err: unknown) => log.warn(`Network ${networkId}: schema of '${localId}' not rebuilt after it left: ${err}`)));
   }
   return true;
-}
-
-/** The schema rebuild each space's leaving started and that has not ended; the last one started stands. */
-const rebuildsAfterLeaving = new Map<string, Promise<void>>();
-
-/**
- * Resolves once the schema rebuild a space's leaving started has ended (at once when none runs), whether it rebuilt or failed: it never
- * rejects, since the failure is warned where it happens. The leave itself does not wait for it; a caller or a spec that needs the effective
- * schema without the layer waits here, never on a poll.
- */
-export function rebuiltAfterLeaving(localId: string): Promise<void> {
-  return rebuildsAfterLeaving.get(localId) ?? Promise.resolve();
 }
 
 /**

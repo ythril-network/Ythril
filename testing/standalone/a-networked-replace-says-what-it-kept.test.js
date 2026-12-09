@@ -128,7 +128,7 @@ describe('every door reports it', () => {
   });
   it('the note is queued where a round PASSES on the proposer, so a round that passes later sends one too', () => {
     const gov = read('server/src/sync/governance.ts');
-    assert.match(gov, /if \(round\.proposedHere\) \{\s*void queueGeneratedNote\(net\.id, metaChangeNote\(/);
+    assert.match(gov, /if \(round\.proposedHere\) \{\s*startInBackground\('network-note', plan\.localSpace, \(\) => queueGeneratedNote\(net\.id, metaChangeNote\(/);
     assert.doesNotMatch(read('server/src/spaces/meta-update.ts'), /queueGeneratedNote\(/, 'a second queueing site would send the note twice');
   });
   it('the Verify marker the ticket names is present', () => {

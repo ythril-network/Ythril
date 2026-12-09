@@ -24,6 +24,7 @@ import { getConfig } from '../config/loader.js';
 import { makeSignedOwnCast } from '../util/signing.js';
 import { localToRemote, networkSpaceKey, remoteToLocal } from '../sync/space-map.js';
 import { queueGeneratedNote } from '../sync/change-notes.js';
+import { startInBackground } from '../util/background-work.js';
 import { canonicalWipeTypes, spaceActDueAt, spaceActOfRound, type SpaceRoundSettled } from '../spaces/space-act-runner.js';
 import type { SpaceActEntry } from '../config/types.js';
 import { openRoundHere } from './round-local-state.js';
@@ -84,7 +85,8 @@ export function proposeRound(net: NetworkConfig, cfg: Config, proposal: RoundPro
   // 0b. The publisher's notice of a deletion or wipe, queued while the network still carries the space (X10, INT S4): its delivery
   // reads no carried list, so it still reaches the members after the space left.
   if (isSpaceActRound(round.type) && localSpace !== undefined && publishesOn(net)) {
-    void queueGeneratedNote(net.id, publisherNotice(cfg, net, round.type, snapshot.spaceLabel ?? localSpace), [localSpace]);
+    const notice = publisherNotice(cfg, net, round.type, snapshot.spaceLabel ?? localSpace);
+    startInBackground('network-note', localSpace, () => queueGeneratedNote(net.id, notice, [localSpace]));
   }
   // 1-3. Store it, then sign this instance's yes over the round as stored.
   openRoundHere(net, round);
@@ -92,8 +94,8 @@ export function proposeRound(net: NetworkConfig, cfg: Config, proposal: RoundPro
   // 4. Settle it: the proposer's yes may already decide it.
   const out = settleRounds(net, cfg, [round], 'proposer', now);
   const decided = roundDecided(round);
-  // 5. Tell the members, past the caller's save.
-  void notifyMembersToPull(snapshot);
+  // 5. Tell the members, past the caller's save: held as the space's background work (the network's when the round names no space).
+  startInBackground('member-notice', localSpace ?? null, () => notifyMembersToPull(snapshot));
   return { round, decided, answer: roundAnswer(net, round, decided), settled: out.settled, acts: out.acts, failed: out.failed };
 }
 
