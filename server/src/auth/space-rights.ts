@@ -140,6 +140,8 @@ export const ROUTE_RIGHTS: readonly RouteRight[] = [
   { route: '/api/brain/spaces/:spaceId/traverse', method: 'POST', area: 'knowledge', needs: 'read', scope: 'path' },
   { route: '/api/brain/similar', method: 'POST', area: 'knowledge', needs: 'read', scope: 'body' },
   { route: '/api/brain/spaces/:spaceId/stats', method: 'GET', area: 'knowledge', needs: 'read', scope: 'path' },
+  // Q-1050: a type's fill, newest and last changed. A knowledge read, as stats is: the body names records by id and name.
+  { route: '/api/spaces/:id/entity-types/:type/stats', method: 'GET', area: 'knowledge', needs: 'read', scope: 'path' },
   // Q-750: the records as RDF, a data read that takes a view; file statements ask `files: read` per space inside the act.
   { route: '/api/brain/spaces/:spaceId/export/rdf', method: 'GET', area: 'knowledge', needs: 'read', scope: 'path' },
   // Q-757: a SPARQL query over a space or a view, by the protocol's GET and POST (a read: the POST only carries the text); file statements
@@ -418,6 +420,8 @@ export const TOOL_RIGHTS: readonly ToolRight[] = [
   { tool: 'ingest', area: 'knowledge', needs: 'write' },
   { tool: 'ingest_status', area: 'knowledge', needs: 'read' },
   { tool: 'space_stats', area: 'knowledge', needs: 'read' },
+  // Q-1051: the twin of `GET /api/spaces/:id/entity-types/:type/stats`, the same rung.
+  { tool: 'entity_type_stats', area: 'knowledge', needs: 'read' },
   { tool: 'space_reindex', area: 'knowledge', needs: 'admin' },
   // The SPARQL triple index's rebuild rewrites what every query of the space reads (Q-764), so the rung of the other rebuilds; its status
   // says only how a query is answered.

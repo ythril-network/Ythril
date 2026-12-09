@@ -1,0 +1,45 @@
+/**
+ * `GET /api/spaces/:id/entity-types/:type/stats`: how many entities a type holds, how many fill each field, and the newest and last changed
+ * record (Q-1050). Only the HTTP shape lives here; the answer is `spaces/entity-type-stats.ts`, which MCP `entity_type_stats` sends too.
+ *
+ * Its own file, mounted from `api/spaces.ts` by one line, for the reason `spaces-reembed.ts` is: that file is held at its size.
+ *
+ * A knowledge read (its `ROUTE_RIGHTS` row): the body names records by id and name. A personal view is answered per member. A HEAD is
+ * answered after the guard and the checks that decide its status, and builds no answer it would never send.
+ */
+import type { Router } from 'express';
+import { z } from 'zod';
+import { globalRateLimit } from '../rate-limit/middleware.js';
+import { requireSpaceAuthScoped } from '../auth/middleware.js';
+import { mayReadArea } from '../auth/reachable-spaces.js';
+import type { TokenRights } from '../config/rights-shape.js';
+import { readSpacesOfRequest } from '../spaces/read-scope.js';
+import { entityTypeStatsAnswer, typeStatsRefusal, TYPE_NAME_MAX } from '../spaces/entity-type-stats.js';
+import { refusalOfParse } from '../util/log.js';
+import { answeredUnknownSpace } from './write-target-answer.js';
+import { sendCaughtFailure } from './send-failure.js';
+
+/** The path's type: the stored type name, exactly; as long as the tool's `type` may be. */
+const TypeStatsParams = z.object({ type: z.string().min(1).max(TYPE_NAME_MAX) });
+
+/** Attach `GET /:id/entity-types/:type/stats` to the spaces router. */
+export function registerEntityTypeStatsRoute(spacesRouter: Router): void {
+  spacesRouter.get('/:id/entity-types/:type/stats', globalRateLimit, requireSpaceAuthScoped('id'), async (req, res) => {
+    const spaceId = req.params['id'] as string;
+    if (answeredUnknownSpace(req, res, spaceId)) return;
+    const parsed = TypeStatsParams.safeParse({ type: req.params['type'] });
+    if (!parsed.success) { res.status(400).json(refusalOfParse(parsed.error)); return; }
+    // The status is decided above; what follows only builds the body a HEAD never sends (RFC 9110 §9.3.2).
+    if (req.method === 'HEAD') { res.type('json').end(); return; }
+    const rights = (req.authToken as { rights?: TokenRights } | undefined)?.rights;
+    try {
+      res.json(await entityTypeStatsAnswer(spaceId, readSpacesOfRequest(req, spaceId), parsed.data.type, {
+        schemaReadable: mid => mayReadArea(rights, mid, 'schema'),
+      }));
+    } catch (err) {
+      const busy = typeStatsRefusal(err);
+      if (busy) { res.status(busy.status).json(busy.body); return; }
+      sendCaughtFailure(res, `GET /api/spaces/${spaceId}/entity-types/:type/stats`, err);
+    }
+  });
+}

@@ -12,6 +12,8 @@
  *  4. **A personal view** is answered per member on both doors, never summed.
  *  5. **HEAD** answers the GET's status with no body, and runs no aggregation over the space (a HEAD builds no answer it never sends).
  *  6. **`type` is bounded:** 200 characters are answered, 201 are refused on both doors.
+ *  7. **A peer-bound token** is refused on both doors (`403 peer_door`), whatever its matrix reads: it is a sync credential.
+ *  8. **One audit operation:** the route and the tool both log `brain.entity_type_stats`, a read.
  *
  * ## How it is driven
  *
@@ -30,6 +32,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openViewDoors } from './_view-doors.mjs';
+import { isPeerDoorRefusal } from './_peer-door.mjs';
 
 const skip = await mongoSkipReason();
 const A = 'tsd-alpha';
@@ -153,6 +156,26 @@ describe('the type statistics answer alike on both doors (Q-1050, Q-1051)', { sk
     } finally {
       Collection.prototype.aggregate = original;
     }
+  });
+
+  it('a peer-bound token is refused on both doors, though its matrix reads knowledge there', async () => {
+    const peer = await d.mint('tsd-peer', { [A]: d.row({ knowledge: 'read' }) }, { peerInstanceId: 'tsd-peer-instance' });
+    const viaRest = await rest(peer.key, A);
+    assert.ok(isPeerDoorRefusal(viaRest), `REST answered a peer-bound token: ${fmt(viaRest)}`);
+    const viaMcp = await mcp(peer.key, A);
+    assert.equal(viaMcp.status, 403, `MCP answered a peer-bound token: ${fmt(viaMcp)}`);
+    assert.ok(!viaRest.text.includes(ids[A][0]) && !viaMcp.text.includes(ids[A][0]), 'a peer refusal named a record');
+  });
+
+  it('the REST route and the tool log the one operation brain.entity_type_stats', async () => {
+    const { ROUTE_RULES } = await import('../../server/dist/audit/middleware.js');
+    const { MCP_TOOL_OPERATIONS } = await import('../../server/dist/mcp/audit-map.js');
+    const url = statsPath(A, TYPE);
+    // The first rule that matches is the one the audit middleware applies (the `GET /api/spaces` prefix rule sits below it).
+    const rule = ROUTE_RULES.find(r => r.method === 'GET' && r.pattern.test(url));
+    assert.deepEqual([rule?.operation, rule?.read, url.match(rule?.pattern)?.[rule?.spaceGroup]], ['brain.entity_type_stats', true, A],
+      `the audit rule applied to GET ${url}: ${rule?.operation}`);
+    assert.equal(MCP_TOOL_OPERATIONS.entity_type_stats, 'brain.entity_type_stats', 'the tool logs another operation than its route');
   });
 
   it('a type of 200 characters is answered; 201 are refused on both doors', async () => {

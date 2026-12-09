@@ -9,7 +9,7 @@ import { sparql_updateTool } from './sparql-update.js';
 import { import_rdfTool, import_rdf_statusTool } from './rdf-import.js';
 import { space_schema_convertTool, space_schema_conversionTool } from './schema-convert.js';
 import { list_unconvertedTool, dismiss_unconvertedTool, dismiss_unconverted_shownTool } from './unconverted.js';
-import { list_spacesTool, space_statsTool, space_metaTool, update_spaceTool, space_renameTool, schema_updateTool, save_spaceTool, delete_space_dataTool , list_tokensTool } from './spaces.js';
+import { list_spacesTool, space_statsTool, entity_type_statsTool, space_metaTool, update_spaceTool, space_renameTool, schema_updateTool, save_spaceTool, delete_space_dataTool , list_tokensTool } from './spaces.js';
 import { save_factTool, update_factTool, delete_factTool } from './fact.js';
 import { recallTool, find_similarTool } from './search.js';
 import { read_spillTool } from './read-spill.js';
@@ -58,6 +58,7 @@ export const ALL_TOOLS: ToolHandler[] = [
   update_factTool,
   delete_factTool,
   space_statsTool,
+  entity_type_statsTool,
   space_metaTool,
   space_schema_layersTool,
   space_set_network_precedenceTool,

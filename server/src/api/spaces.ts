@@ -22,6 +22,7 @@ followMetaChangesWithUnitStamps();
 import { registerReembedRoute } from './spaces-reembed.js';
 import { registerActivityResetRoute } from './spaces-activity.js';
 import { registerFileStampReportRoute } from './spaces-file-stamp-report.js';
+import { registerEntityTypeStatsRoute } from './entity-type-stats.js';
 import {
   requireAuth, requireSpaceAuthScoped, requireSpaceAuthMfaScoped, requireAdminMfa, requireAdminMfaScoped,
   requireAdminOrSpaceAdminMfaScoped, denyReadOnly, requireCreateSpacesMfa, isInstanceAdmin,
@@ -111,6 +112,7 @@ spacesRouter.post('/:id/rebuild-indexes', globalRateLimit, requireSpaceAuthMfaSc
 registerReembedRoute(spacesRouter);
 registerActivityResetRoute(spacesRouter);
 registerFileStampReportRoute(spacesRouter);
+registerEntityTypeStatsRoute(spacesRouter);
 
 // PATCH /api/spaces/:id/rename
 spacesRouter.patch('/:id/rename', globalRateLimit, requireAdminOrSpaceAdminMfaScoped('id'), async (req, res) => {
