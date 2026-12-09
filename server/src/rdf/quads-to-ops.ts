@@ -43,6 +43,7 @@ import type { RecordKind, TermOwner } from './term-iri.js';
 import { namersOfProperty } from './property-home.js';
 import { recordOfAddress, termOfIri, type AddressNames } from './term-reverse.js';
 import { edgeLabelOf, spokenOf } from './edge-label-of.js';
+import { statesStoredEdge } from './edge-statement-agrees.js';
 import { ythrilIri } from './ythril-vocabulary.js';
 import { MAX_SOURCE_ADDRESSES, OWL_SAME_AS, storedSourceAddresses, unionOfAddresses } from './source-address-values.js';
 import { readSourceAddresses } from './source-address-statements.js';
@@ -742,7 +743,8 @@ function edgeOp(L: Ledger, subject: Subject, graph: string | null, classLabel: s
   const addressed = (subject.address?.of === 'space' ? ctx.stored.get(recordKey('edge', subject.address.id))?.doc : undefined) as
     { from?: unknown; to?: unknown; label?: unknown; fromKind?: unknown; toKind?: unknown } | undefined;
   // (A stored edge always states its ends; a context row that does not is a partial one and there is nothing to compare it with.)
-  if (addressed?.from !== undefined && !(addressed.from === from.ref.id && addressed.to === to.ref.id && addressed.label === label)) {
+  // The statement may spell the stored edge from the other end (a symmetric label) or under its inverse name: that is the edge, not another one.
+  if (addressed?.from !== undefined && !statesStoredEdge(ctx.meta, addressed, { from: from.ref.id, to: to.ref.id, label })) {
     L.rest('contradicting-kind');
     return null;
   }
