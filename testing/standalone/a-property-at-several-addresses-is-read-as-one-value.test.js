@@ -11,6 +11,11 @@
  *   every mode (L4-4), and the same value at both reads as one (L4-7: the round trip of the record form).
  * - A property with no mark whose value carries a unit is answered by the reason that names the mark, whether it is stated at one address or at two
  *   (R4-4: two quads of one value gave `several-values`, and the value was lost).
+ * - A property with no mark whose values differ across two addresses (a unit value and a plain one, two texts, two tags) is `inherited-values-differ`, and in
+ *   warn the property is left out whole, its tagged and unit keys too (R6-3: it was `several-values`, or the unit value was kept).
+ * - Such values are compared per language (a tag spelled `en` and `EN` is one) and the untagged and unit values apart: when one address holds every other's
+ *   values, a language only that address states is its value, as a value one address alone states is; a language at each address, or a tagged value at one
+ *   and a plain one at the other, is two values (F3, U1 of round 8).
  *
  * The translation reads the effective meta (the hierarchy folded in), as the import does: `resolveMetaRefs`.
  *
@@ -159,6 +164,40 @@ describe('R4-4 a unit-carrying value of a property with no mark, at two addresse
     const { ops, reasons } = translate(diamond(plain, 'warn'), file('weight', [kg], [lit('3 kg', CDT_UCUM)]));
     assert.ok(reasons.some(r => r.code === 'inherited-values-differ'), JSON.stringify(reasons.map(r => r.code)));
     assert.deepEqual(['weight', 'weight@unit'].filter(k => k in (ops[0]?.fields?.properties ?? {})), [], 'the property is not left out');
+  });
+});
+
+// F3, U1 (round 8; 06f: "one value at both, or at one alone, is its value; two values are refused"): the values of an unmarked property are compared per
+// language and the plain or unit value apart; where one address holds every other's values, a language only it states is its value, and a tag spelled in two
+// cases is one language.
+describe('F3 an unmarked property tagged in two languages, at two addresses', () => {
+  const plain = { name2: { type: 'string' } };
+  const tagged = (v, lang) => ({ kind: 'literal', value: v, language: lang });
+  const keys = (ops) => Object.keys(ops[0]?.fields?.properties ?? {}).sort();
+
+  it('a language only one address states is kept, beside the one both state', () => {
+    const { ops, reasons } = translate(diamond(plain, 'warn'), file('name2', [tagged('a', 'en'), tagged('b', 'de')], [tagged('a', 'en')]));
+    assert.ok(!reasons.some(r => r.code === 'inherited-values-differ'), `inherited-values-differ: ${JSON.stringify(reasons.map(r => r.code))}`);
+    assert.deepEqual(keys(ops), ['name2@de', 'name2@en'], 'a language was left out');
+    assert.deepEqual([ops[0].fields.properties['name2@en'], ops[0].fields.properties['name2@de']], ['a', 'b']);
+  });
+
+  it('two values of one language at two addresses still differ, and the property is left out', () => {
+    const { ops, reasons } = translate(diamond(plain, 'warn'), file('name2', [tagged('a', 'en')], [tagged('b', 'en')]));
+    assert.ok(reasons.some(r => r.code === 'inherited-values-differ'), JSON.stringify(reasons.map(r => r.code)));
+    assert.deepEqual(keys(ops), [], 'the property is not left out');
+  });
+
+  it('a language at each address, neither holding the other\'s, is two values: they differ (06f: two values)', () => {
+    const { ops, reasons } = translate(diamond(plain, 'warn'), file('name2', [tagged('a', 'en')], [tagged('b', 'de')]));
+    assert.ok(reasons.some(r => r.code === 'inherited-values-differ'), JSON.stringify(reasons.map(r => r.code)));
+    assert.deepEqual(keys(ops), [], 'the property is not left out');
+  });
+
+  it('a tag spelled in two cases is one language: the same value is one value', () => {
+    const { ops, reasons } = translate(diamond(plain, 'warn'), file('name2', [tagged('a', 'en')], [tagged('a', 'EN')]));
+    assert.ok(!reasons.some(r => r.code === 'inherited-values-differ'), `inherited-values-differ: ${JSON.stringify(reasons.map(r => r.code))}`);
+    assert.deepEqual(keys(ops), ['name2@en']);
   });
 });
 
