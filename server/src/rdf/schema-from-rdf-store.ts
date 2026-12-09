@@ -74,8 +74,9 @@ export type SchemaSource = 'declared' | 'shacl';
 
 /**
  * Why a statement is not taken. `inverse-name` (Q-776): a statement of the property of an `owl:inverseOf` pair that is kept as the other's
- * inverse name, not as a label of its own. `too-large`: a statement past a bound of the reader (an `owl:AllDisjointClasses` node's members or the
- * file's pairs, the inverse pairs the import probes for data), left unread rather than read in part.
+ * inverse name, not as a label of its own. `too-large`: a statement past a bound of the reader (an `owl:AllDisjointClasses` node's members, the file's
+ * pairs, or a node whose pairs would give a class more disjoint targets than a type relation lists; the inverse pairs the import probes for data; an
+ * `iri` of a property whose address the walk of the inherited classes could not place, `INHERITED_FROM_MAX`), left unread rather than read in part.
  */
 export type NotTakenWhy =
   | 'no-field' | 'looser-field' | 'unreadable-value' | 'space-level' | 'export-description' | 'second-value' | 'kept-as-stored' | 'no-owner'

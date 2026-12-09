@@ -154,9 +154,11 @@ describe('R4-4 a unit-carrying value of a property with no mark, at two addresse
     assert.equal(ops[0]?.fields?.properties?.weight, 2, 'the value is lost');
   });
 
-  it('two addresses with two different values are several-values', () => {
-    const { reasons } = translate(diamond(plain, 'warn'), file('weight', [kg], [lit('3 kg', CDT_UCUM)]));
-    assert.ok(reasons.some(r => r.code === 'several-values'), JSON.stringify(reasons.map(r => r.code)));
+  // R6-3 (06f: two values of one property at two addresses are `inherited-values-differ`, the property left out in warn): was `several-values`.
+  it('two addresses with two different values are inherited-values-differ, and the property is left out in warn', () => {
+    const { ops, reasons } = translate(diamond(plain, 'warn'), file('weight', [kg], [lit('3 kg', CDT_UCUM)]));
+    assert.ok(reasons.some(r => r.code === 'inherited-values-differ'), JSON.stringify(reasons.map(r => r.code)));
+    assert.deepEqual(['weight', 'weight@unit'].filter(k => k in (ops[0]?.fields?.properties ?? {})), [], 'the property is not left out');
   });
 });
 
@@ -167,10 +169,14 @@ describe('R5-2 a unit-carrying value at one address and a plain value at another
   const words = (reasons) => JSON.stringify(reasons.map(r => `${r.code}:${r.outcome}:${r.quads.map(x => x.object.value).join('|')}`));
 
   for (const [where, a, b] of [['first', [kg], [seven]], ['second', [seven], [kg]]]) {
-    it(`the unit at the ${where} address: the plain value is answered by a reason, never taken and lost; the unit value is kept in warn`, () => {
+    // R6-3 (06f: differing values at two addresses are `inherited-values-differ` and the property is left out in warn): the unit value was kept and the
+    // plain one answered `property-not-marked-as-quantity`.
+    it(`the unit at the ${where} address: the two values differ, so the reason says so over both and the property is left out in warn`, () => {
       const { ops, reasons } = translate(diamond(plain, 'warn'), file('w', a, b));
-      assert.equal(ops[0]?.fields?.properties?.w, 5, `the value kept is not the unit-carrying one: ${words(reasons)}`);
-      assert.ok(reasons.some(r => r.quads.some(x => x.object.value === '7')), `the plain value is taken with no reason: ${words(reasons)}`);
+      const differ = reasons.filter(r => r.code === 'inherited-values-differ');
+      assert.equal(differ.length, 1, `no single inherited-values-differ: ${words(reasons)}`);
+      assert.ok(['5 kg', '7'].every(v => differ[0].quads.some(x => x.object.value === v)), `the reason does not cover both values: ${words(reasons)}`);
+      assert.deepEqual(['w', 'w@unit'].filter(k => k in (ops[0]?.fields?.properties ?? {})), [], 'the property is not left out');
     });
   }
 });

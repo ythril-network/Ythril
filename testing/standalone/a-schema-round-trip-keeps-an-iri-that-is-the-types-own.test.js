@@ -19,6 +19,8 @@
  *   {required}`) had no test: the walk was exercised through `rdfs:subClassOf` only.
  * - L4-2 the set of classes a class inherits from was the whole closure per class: a chain of N classes held N squared entries (a chain of 20000
  *   ran a container out of memory). A walk is bounded, so a deeper chain costs the bound per class, and a class past it is read by what is within it.
+ * - R6-4 an `iri` the walk could not place was named `too-large` and also taken: the ledger counts a statement both taken and named as taken, so the
+ *   data import's report (counts only) did not count it among the statements not taken. A statement named too-large is not taken.
  *
  * Run: node --test testing/standalone/a-schema-round-trip-keeps-an-iri-that-is-the-types-own.test.js (after both builds)
  */
@@ -116,7 +118,7 @@ describe('L4-2 the classes a class inherits from are a bounded walk', () => {
   const cls = (i) => `https://ext.example.org/c/C${i}`;
   const chain = Array.from({ length: DEPTH }, (_, i) => ({ subject: iri(cls(i)), predicate: iri(`${RDFS}subClassOf`), object: iri(cls(i + 1)) }));
 
-  // L5-5: a time bound on the walk, and the whole chain read class by class (the second `it` of this block only repeated the first and could not fail alone).
+  // L5-5: a time bound on the walk, and the whole chain read class by class: one `it`, since a second over the same chain would fail with the first or not at all.
   it('a chain of classes gives each class at most the bound, and its nearest ancestors; a walk that stopped at the bound says so', { timeout: 30_000 }, () => {
     const { classesInheritedFrom, inheritedFromWasCut, INHERITED_FROM_MAX } = drafts;
     assert.equal(typeof INHERITED_FROM_MAX, 'number', 'INHERITED_FROM_MAX is not exported by schema-from-rdf-drafts: the walk has no bound');
@@ -170,5 +172,16 @@ describe('R5-3 an inherited iri whose holder lies past the bound of the walk is 
     const named = back.notTaken.filter(n => n.why === 'too-large' && n.where?.type === 'Employee' && n.where?.prop === 'x');
     assert.equal(named.length, 1, `the iri is kept with no reason: ${JSON.stringify(back.notTaken.map(n => `${n.why}:${n.where?.type}.${n.where?.prop}`).slice(0, 12))}`);
     assert.match(named[0].message, /256/, 'the bound is not named');
+  });
+
+  // R6-4: a statement named too-large is not also taken. Taken wins in the ledger's counts, so a statement both taken and named dropped out of the counts of
+  // the statements not taken, which are all the data import's report carries of its schema step.
+  it('the iri named too-large is not taken: it is not in the schema, and the counts say it was not taken', { timeout: 60_000 }, () => {
+    const back = schemaBack(m);
+    const takenIri = back.taken.filter(t => t.field === 'iri' && t.where?.type === 'Employee' && t.where?.prop === 'x');
+    assert.deepEqual(takenIri, [], 'the iri named too-large was taken as well');
+    assert.equal(back.typeSchemas.entity.Employee.propertySchemas.x.iri, undefined, 'the iri named too-large is in the schema');
+    const named = back.notTaken.filter(n => n.why === 'too-large' && n.where?.type === 'Employee' && n.where?.prop === 'x');
+    assert.ok(back.counts.notTaken >= named.length, `the counts say ${back.counts.notTaken} statements were not taken, ${named.length} are named too-large`);
   });
 });

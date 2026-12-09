@@ -402,7 +402,8 @@ function endOf(term: Term, ctx: QuadsToOpsContext): End {
 // The translation of one group
 
 export interface Subject { term: IriTerm | BlankTerm; key: string; address: { of: 'space' | 'source'; kind: RecordKind; id: string } | null }
-interface TypeCandidate { quad: Quad; owners: TermOwner[]; how: 'schema' | 'vocabulary' }
+/** A type statement read as a candidate for the record's type: the quad, the types that own its class, and whether the schema or only the vocabulary names it. */
+export interface TypeCandidate { quad: Quad; owners: TermOwner[]; how: 'schema' | 'vocabulary' }
 /** The kind and type a subject's types settle, and the type quads that settle them: taken by the caller only once the record is read. */
 interface Decided { kind: RecordKind | null; type: string | null | undefined; settling: Quad[]; leftOut: number }
 
@@ -428,6 +429,50 @@ export function classOfType(object: Term): ClassReading {
   return { as: 'class', iri: object.value };
 }
 
+/**
+ * The class a type statement names, as the term of the space (or of a source) it reads as: its owners and how it was read. `null` for an object that
+ * is no class address of a term. The one resolution of a class statement to the types that own it, for the translation ({@link typeCandidateOf}) and
+ * for the Update's reading of what it states (`subject-changes.ts`).
+ */
+export function classTermOf(object: Term, names: AddressNames): { owners: readonly TermOwner[]; how: 'schema' | 'vocabulary' } | null {
+  const read = classOfType(object);
+  if (read.as !== 'class') return null;
+  const t = termOfIri(read.iri, names);
+  return t.answer === 'term' ? { owners: t.owners, how: t.how } : null;
+}
+
+/** The candidate a type statement is for the record's type: the untyped entity's class, or a class term none of whose owners is a property; else `null`. */
+export function typeCandidateOf(q: Quad, names: AddressNames): TypeCandidate | null {
+  if (classOfType(q.object).as === 'untyped') return { quad: q, owners: [{ kind: 'entity', type: null }], how: 'schema' };
+  const term = classTermOf(q.object, names);
+  return term !== null && term.owners.every(w => w.prop === undefined) ? { quad: q, owners: [...term.owners], how: term.how } : null;
+}
+
+/**
+ * The types of `kind` that `candidates` name, in the order the translator takes them (the type the schema declares wins over one only the vocabulary
+ * reads; among equals, the first address in code-unit order): the first is the record's type. The quads of a candidate that names no one type of the
+ * kind (a term shared by several) are `unsettled`. The ONE rule of which type a record has among the types stated for it: the translation decides by
+ * it ({@link decideKind}) and so does an Update (`typeDecidedBy`), so what an Update reads at the new type's addresses is read at the type the import
+ * would give the record.
+ */
+export function resolveTypes(candidates: readonly TypeCandidate[], kind: RecordKind): { resolved: Array<{ quad: Quad; type: string | null; how: 'schema' | 'vocabulary' }>; unsettled: Quad[] } {
+  const resolved: Array<{ quad: Quad; type: string | null; how: 'schema' | 'vocabulary' }> = [];
+  const unsettled: Quad[] = [];
+  for (const c of candidates) {
+    const mine = c.owners.filter(w => w.kind === kind);
+    if (mine.length === 1) resolved.push({ quad: c.quad, type: mine[0]!.type, how: c.how });
+    else unsettled.push(c.quad);
+  }
+  const order = (r: { quad: Quad; how: string }): string => `${r.how === 'schema' ? 0 : 1}${r.quad.object.kind === 'iri' ? r.quad.object.value : ''}`;
+  resolved.sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0));
+  return { resolved, unsettled };
+}
+
+/** The type of a `kind` record that the type statements `types` give it, as {@link decideKind} decides it: `undefined` when none names a type of the kind. */
+export function typeDecidedBy(types: readonly Quad[], kind: RecordKind, names: AddressNames): string | null | undefined {
+  return resolveTypes(types.flatMap(q => typeCandidateOf(q, names) ?? []), kind).resolved[0]?.type;
+}
+
 /** Reads the subject's types: its kind and type, or answers the group (two kinds, a contradiction) and says so with `null`. */
 function decideKind(L: Ledger, subject: Subject, types: readonly Quad[], statesStatement: boolean, ctx: QuadsToOpsContext): Decided | null {
   const markers = new Set<RecordKind>();
@@ -438,12 +483,11 @@ function decideKind(L: Ledger, subject: Subject, types: readonly Quad[], statesS
     const read = classOfType(q.object);
     if (read.as === 'not-an-address') { L.reason('class-without-term', [q]); continue; }
     if (read.as === 'marker') { markers.add(read.kind); markerQuads.push(q); continue; }
-    if (read.as === 'untyped') { candidates.push({ quad: q, owners: [{ kind: 'entity', type: null }], how: 'schema' }); continue; }
     if (read.as === 'derived') { L.skip(q, 'derived'); continue; }
     if (read.as === 'server-owned') { L.skip(q, 'server-owned'); continue; }
-    const t = termOfIri(read.iri, ctx.names);
-    if (t.answer === 'term' && t.owners.every(w => w.prop === undefined)) candidates.push({ quad: q, owners: t.owners, how: t.how });
-    else if (ctx.leaveOut?.has(leaveOutClassKey(read.iri))) { L.skip(q, 'not-inferred'); leftOut += 1; }
+    const candidate = typeCandidateOf(q, ctx.names);
+    if (candidate !== null) candidates.push(candidate);
+    else if (read.as === 'class' && ctx.leaveOut?.has(leaveOutClassKey(read.iri))) { L.skip(q, 'not-inferred'); leftOut += 1; }
     else L.reason('class-without-term', [q]);
   }
   if (statesStatement) markers.add('edge');
@@ -464,15 +508,8 @@ function decideKind(L: Ledger, subject: Subject, types: readonly Quad[], statesS
     candidates.forEach(c => L.reason('shared-term-unsettled', [c.quad]));
     return { kind, type: undefined, settling, leftOut };
   }
-  const resolved: { quad: Quad; type: string | null; how: 'schema' | 'vocabulary' }[] = [];
-  for (const c of candidates) {
-    const mine = c.owners.filter(w => w.kind === kind);
-    if (mine.length === 1) resolved.push({ quad: c.quad, type: mine[0]!.type, how: c.how });
-    else L.reason('shared-term-unsettled', [c.quad]);
-  }
-  // The type the schema declares wins over one only the vocabulary reads; among equals, the first address in code-unit order.
-  const order = (r: { quad: Quad; how: string }): string => `${r.how === 'schema' ? 0 : 1}${r.quad.object.kind === 'iri' ? r.quad.object.value : ''}`;
-  resolved.sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0));
+  const { resolved, unsettled } = resolveTypes(candidates, kind);
+  unsettled.forEach(q => L.reason('shared-term-unsettled', [q]));
   const first = resolved[0];
   for (const r of resolved) {
     if (r.type === first!.type) settling.push(r.quad);
@@ -530,7 +567,7 @@ function readFields(
   /** The statements of each marked property (by its name), its own predicate's and its old-form companions' (Q-1001, design Q8). */
   const marked = new Map<string, MarkedEntry[]>();
   /** The statements of each property with no mark that carry a tag or a unit (design Q2), by property. */
-  const unmarked = new Map<string, Quad[]>();
+  const unmarked = new Map<string, Quad[][]>();
   /** The statements of each plain property, by the address they state it at. */
   const plain = new Map<string, Quad[][]>();
   for (const [p, qs] of byPredicate) {
@@ -564,8 +601,7 @@ function readFields(
         continue;
       }
       if (qs.some(q => ['tagged', 'ucum'].includes(shapeOfValue(q.object, readers)))) {
-        const held = unmarked.get(prop);
-        if (held === undefined) unmarked.set(prop, [...qs]); else held.push(...qs);
+        (unmarked.get(prop) ?? unmarked.set(prop, []).get(prop)!).push(qs);
         continue;
       }
       (plain.get(prop) ?? plain.set(prop, []).get(prop)!).push(qs);
@@ -573,12 +609,12 @@ function readFields(
     }
     L.reason(t.answer === 'mapper-predicate' || t.answer === 'product' ? 'field-not-of-this-kind' : 'predicate-without-term', qs);
   }
-  // A property one address of which carries a tag or a unit is read as such at every address (R5-2): a plain value at its other address is answered
-  // beside the unit one, never read apart from it and then replaced by it with no word.
-  for (const [prop, byAddress] of plain) if (unmarked.has(prop)) { unmarked.get(prop)!.push(...byAddress.flat()); plain.delete(prop); }
+  // A property one address of which carries a tag or a unit is read as such at every address (R5-2): its statements at the other addresses go with it,
+  // so values that differ between the addresses are told apart there (R6-3), and never read apart and then replaced with no word.
+  for (const [prop, byAddress] of plain) if (unmarked.has(prop)) { unmarked.get(prop)!.push(...byAddress); plain.delete(prop); }
   readPlainProperties(L, kind, type, plain, ctx, properties);
   for (const [base, entries] of marked) readMarked(L, readers, base, markOf(typeSchema, base)!, entries, properties);
-  for (const [prop, qs] of unmarked) readUnmarked(L, readers, prop, qs, properties);
+  for (const [prop, byAddress] of unmarked) readUnmarked(L, readers, prop, byAddress, properties);
   if (Object.keys(recurrence).length > 0) fields['recurrence'] = recurrence;
   return { fields, properties, tags, sameAs };
 }
