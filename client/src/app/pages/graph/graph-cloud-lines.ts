@@ -20,7 +20,7 @@ import type { CloudRenderer } from '../../core/graph-cloud/renderer';
 import { edgeLabelsAt } from './graph-labels';
 
 /** A line's kind in `GraphCloud.edgeKind`: a link record, not an edge. */
-const LINK = 1;
+export const LINK = 1;
 /** No pointer position waiting for its line test. */
 const NONE = Number.NaN;
 
