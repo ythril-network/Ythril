@@ -36,6 +36,7 @@ import {
   enclosingBlocksMatching,
   enclosingMarkupBlocksMatching,
   lineBefore,
+  markdownHeadings,
   markdownSectionAround,
   markdownSectionFrom,
   markdownSectionWithSubsections,
@@ -701,5 +702,33 @@ describe('enclosingMarkupBlocksMatching — prose in a comment is not a string',
       '}',
     ].join('\n');
     assert.equal(guardsAt(tpl).length, 1, 'a brace in an attribute value must not push a level');
+  });
+});
+
+describe('markdownHeadings — the heading lines of a page, by depth', () => {
+  it('lists each ATX heading with its depth and where its line starts', () => {
+    const src = '# One\ntext\n## Two\n###### Six\n####### seven hashes\n#nospace\n';
+    const heads = markdownHeadings(src);
+    assert.deepEqual(heads.map(h => [h.line, h.depth]), [['# One', 1], ['## Two', 2], ['###### Six', 6]]);
+    assert.deepEqual(heads.map(h => src.slice(h.offset, h.offset + h.line.length)), ['# One', '## Two', '###### Six']);
+  });
+
+  it('skips a # line inside a fenced block, and takes the heading after the fence', () => {
+    const heads = markdownHeadings('## A\n```sh\n# not a heading\n```\n~~~\n## nor this\n~~~\n## B\n');
+    assert.deepEqual(heads.map(h => h.line), ['## A', '## B']);
+  });
+
+  it('closes a fence only on a bare fence line: "```sh" inside an open fence leaves it open', () => {
+    const heads = markdownHeadings('```\n```sh\n# still inside\n```\n## After\n');
+    assert.deepEqual(heads.map(h => h.line), ['## After']);
+    const longer = markdownHeadings('````\n```\n# inside\n````\n## Out\n');
+    assert.deepEqual(longer.map(h => h.line), ['## Out']);
+  });
+
+  it('reads a CRLF page: the line has no CR and the offset counts it', () => {
+    const src = '# A\r\ntext\r\n```\r\n# in\r\n```\r\n## B\r\n';
+    const heads = markdownHeadings(src);
+    assert.deepEqual(heads.map(h => h.line), ['# A', '## B']);
+    assert.equal(src.slice(heads[1].offset, heads[1].offset + 4), '## B');
   });
 });
