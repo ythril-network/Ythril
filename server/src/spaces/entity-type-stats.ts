@@ -47,10 +47,11 @@ import { mayReadArea } from '../auth/reachable-spaces.js';
 import type { TokenRights } from '../config/rights-shape.js';
 
 /**
- * The record-field reads the fill pass may make per member (records times keys). Set from the measured run of bundle-429 (200 000 entities, 2
- * CPUs): the planned 1 500 000 ran past the 3 s `maxTimeMS` at 50 keys and 1 000 000 once at 10 keys; this answered in 0.8 to 1.8 s at both.
+ * The record-field reads the fill pass may make per member (records times keys). Set from bundle-429's measured runs on 200 000 entities: the
+ * planned 1 500 000 ran past the 3 s `maxTimeMS` at 50 keys; with the ends and the count on indexes the fill pass is most of the answer, and
+ * 750 000 still passed 1 s at 10 keys (75 000 records read) on a shared 4-CPU host, so the cap is two thirds of that.
  */
-export const FILL_WORK = 750_000;
+export const FILL_WORK = 500_000;
 /** At most this many fields are counted, declared keys first. */
 export const FIELD_CAP = 50;
 /** The records whose keys are read to find the keys no schema declares. */
@@ -168,6 +169,16 @@ export function typeEndQuery(typeName: string, field: TypeEndField): { filter: D
   return { filter: { type: typeName, ...CHOSEN_VERSION_ROWS }, sort };
 }
 
+/**
+ * The two counts the chosen rows of `typeName` are counted from: every row of the type, and its fork rows. `forkOf` is in no type index, so
+ * counting `{ type, forkOf: null }` read every record of the type (410-669 ms of the 1 s budget at 200 000, bundle-429's measure); `all` is
+ * answered from the `{ type, pos, _id }` index alone and `forks` from `forkOf_1`, which holds only the few rows that name another.
+ * `a-type-stats-ends-ride-an-index-db` holds the plan.
+ */
+export function typeCountQueries(typeName: string): { all: Document; forks: Document } {
+  return { all: { type: typeName }, forks: { type: typeName, forkOf: { $ne: null } } };
+}
+
 /** The declared keys of `typeName` in `memberId`, in the schema's order. */
 function declaredKeysOf(memberId: string, typeName: string): string[] {
   const declared = declaredEntityTypes(memberId);
@@ -226,10 +237,16 @@ async function readMember(memberId: string, typeName: string, declaredKeys: read
     const [row] = await bounded({ ...pass, name, maxTimeMS }, () => rows.find(filter, { projection: { _id: 1, name: 1, [field]: 1 }, sort, limit: 1, maxTimeMS }).toArray());
     return row ? { id: String(row._id), name: row['name'], at: row[field] } : undefined;
   };
-  // One past the cap: a type larger than `scanCap` is counted to the cap and said (`truncated.scan`), never counted to its end.
+  // One past the cap: a type larger than `scanCap` is counted to the cap and said (`truncated.scan`), never counted to its end. The forks are
+  // counted first, so the index count can reach one past the cap of chosen rows (`typeCountQueries`).
+  const countChosen = async (): Promise<number> => {
+    const { all, forks } = typeCountQueries(typeName);
+    const forked = await rows.countDocuments(forks, { maxTimeMS });
+    return (await rows.countDocuments(all, { limit: scanCap + 1 + forked, maxTimeMS })) - forked;
+  };
   const [[counted, newest, lastChanged], fill] = await Promise.all([
     Promise.all([
-      bounded({ ...pass, name: 'count', maxTimeMS }, () => rows.countDocuments({ type: typeName, ...CHOSEN_VERSION_ROWS }, { limit: scanCap + 1, maxTimeMS })),
+      bounded({ ...pass, name: 'count', maxTimeMS }, countChosen),
       end('createdAt', 'newest'), end('updatedAt', 'last changed'),
     ]),
     keysAndFill(pass, declaredKeys, limits, deadline),

@@ -36,7 +36,7 @@ const ROWS = [
   build.entity(SPACE, `${SPACE}-paper`, 0, { type: 'Paper', createdAt: '2026-03-01T00:00:00.000Z', updatedAt: '2026-03-01T00:00:00.000Z' }),
 ];
 
-let door, CHOSEN_VERSION_ROWS, entityTypeStatsAnswer, typeEndQuery;
+let door, CHOSEN_VERSION_ROWS, entityTypeStatsAnswer, typeEndQuery, typeCountQueries;
 
 /** Every stage name of a plan, outermost first. */
 function stagesOf(plan) {
@@ -50,7 +50,7 @@ describe('the type statistics read their ends from an index', { skip }, () => {
   before(async () => {
     door = await openPushDoor({ suite: 'type_stats_index', spaces: [{ id: SPACE, label: SPACE, folders: [], meta: { suppressEmbeddings: true } }] });
     ({ CHOSEN_VERSION_ROWS } = await import('../../server/dist/brain/chosen-versions.js'));
-    ({ entityTypeStatsAnswer, typeEndQuery } = await import('../../server/dist/spaces/entity-type-stats.js'));
+    ({ entityTypeStatsAnswer, typeEndQuery, typeCountQueries } = await import('../../server/dist/spaces/entity-type-stats.js'));
     await door.coll(SPACE, 'entities').insertMany(ROWS);
   });
   after(async () => { await door?.close(); });
@@ -71,4 +71,17 @@ describe('the type statistics read their ends from an index', { skip }, () => {
       assert.equal(answer.members[0][end]?.id, row._id, `the answer's ${end} is not the row the indexed query reads`);
     });
   }
+
+  // The count read every record of the type, since `forkOf` is in no type index: 410-669 ms of the answer's budget on 200 000 (bundle-429,
+  // measure after fix round 1). Counting the type on its index and taking off its fork rows (few, on `forkOf_1`) reads no record.
+  it('count: the type is counted on its index with no record fetched, and its fork rows are taken off', async () => {
+    const { all, forks } = typeCountQueries(TYPE);
+    assert.deepEqual(forks, { type: TYPE, forkOf: { $ne: null } }, 'the fork count asks another filter');
+    const ex = await door.coll(SPACE, 'entities').aggregate([{ $match: all }, { $limit: 1_001 }, { $count: 'n' }]).explain('executionStats');
+    const plan = JSON.stringify(ex);
+    assert.ok(/"stage":"(?:COUNT_SCAN|IXSCAN)"/.test(plan), `the count does not ride an index: ${plan.slice(0, 400)}`);
+    assert.ok(!/"stage":"FETCH"/.test(plan), `the count fetches records: ${plan.slice(0, 400)}`);
+    const answer = await entityTypeStatsAnswer(SPACE, [SPACE], TYPE);
+    assert.equal(answer.members[0].count, 40, 'the fork row is counted, or a record of the type is missed');
+  });
 });
