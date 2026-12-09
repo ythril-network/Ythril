@@ -24,7 +24,7 @@ import assert from 'node:assert/strict';
 import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
 import { tempInstanceDir } from './_vote-round-instance.mjs';
 import { bootSchemaInstance } from './_schema-doors.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
+import { backgroundSettled } from '../_shared/background-settled.mjs';
 
 const dir = tempInstanceDir('ythril-funnel-layers-');
 const skip = await mongoSkipReason();
@@ -66,15 +66,18 @@ describe('a layer pull and leaving a network start the unit-stamp run (real Mong
     space.ownMeta = structuredClone(own);
     space.meta = replicated.effectiveMeta(structuredClone(own), [{ networkId: NET, meta: layer }]);
   }
-  const runOf = (spaceId) => waitForValue(async () => {
+  /** The unit-stamp run of `spaceId`, read once its background work settled: a run not there yet was started untracked. */
+  const runOf = async (spaceId) => {
     const run = await col(spaceCollection(spaceId, 'schemaConvertRun')).findOne({ _id: 'run' });
-    return run && run.steps.some(s => s.op === 'stampUnit') ? run : undefined;
-  }, 10_000, 50, undefined, { what: `the unit-stamp run of ${spaceId}` });
+    assert.ok(run && run.steps.some(s => s.op === 'stampUnit'), `no unit-stamp run of ${spaceId} once its background work settled: ${JSON.stringify(run)}`);
+    return run;
+  };
 
   it('a layer taken from a peer that changes the effective unit from kg to g starts a run that keeps kg', async () => {
     networked('pulled', {}, product(KG));
     const taken = pull.takeNetworkLayer(NET, 'pulled', product(G), 'a peer');
     assert.equal(taken.refused, false, JSON.stringify(taken));
+    await backgroundSettled({ space: 'pulled' }, { what: 'the unit-stamp run of pulled', timeout: 10_000 });
     const run = await runOf('pulled');
     assert.deepEqual(run.steps.filter(s => s.op === 'stampUnit'), [STAMP_KG]);
   });
@@ -84,6 +87,7 @@ describe('a layer pull and leaving a network start the unit-stamp run (real Mong
     assert.equal(await col(spaceCollection('left', 'schemaConvertRun')).countDocuments({}), 0, 'a run exists before the space left');
     inst.loader.getConfig().networks.splice(0);
     assert.equal(effective.recomputeEffectiveMeta('left', true), true, 'leaving changed no effective meta: the premise (own g under layer kg) is gone');
+    await backgroundSettled({ space: 'left' }, { what: 'the unit-stamp run of left', timeout: 10_000 });
     const run = await runOf('left');
     assert.deepEqual(run.steps.filter(s => s.op === 'stampUnit'), [STAMP_KG]);
   });

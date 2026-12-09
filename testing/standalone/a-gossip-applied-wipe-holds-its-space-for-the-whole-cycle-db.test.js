@@ -41,7 +41,7 @@ import { holdDocumentLock } from './_write-faults.mjs';
 import { startStallingPeerProxy } from './_stalling-peer-proxy.mjs';
 import { resetRunnerForTest } from './_space-act-harness.mjs';
 import { loadRunnerIfBuilt, settleActs } from './_space-act-modules.mjs';
-import { waitFor } from '../_shared/wait-for.mjs';
+import { backgroundSettled } from '../_shared/background-settled.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
@@ -122,7 +122,8 @@ describe('a wipe the gossip pass applies holds its space for the rest of the cyc
       assert.deepEqual(touched, [], 'the data loop exchanged the space whose wipe the gossip pass had just started: the peer\'s pre-wipe records and files come back, and this instance\'s own are pushed out');
 
       await lock.release(); released = true;
-      assert.ok(await waitFor(async () => ourRound()?.appliedHere === true, BOUND, 20, undefined, { what: 'the round applied once the act finished' }), 'the act never finished after the lock was released');
+      await backgroundSettled({ space: HELD }, { what: 'the wipe act once the lock was released', timeout: BOUND });
+      assert.equal(ourRound()?.appliedHere, true, 'the round is not applied once the wipe act\'s background work settled');
     } finally {
       if (!released) await lock.release();
       await settleActs(door, loader);

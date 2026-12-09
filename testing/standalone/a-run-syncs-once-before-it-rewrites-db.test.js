@@ -24,7 +24,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor, CONVERT_META } from './_schema-convert.mjs';
 import { stripComments } from './_strip-comments.mjs';
-import { waitForValue } from '../_shared/wait-for.mjs';
+import { backgroundSettled } from '../_shared/background-settled.mjs';
 
 const skip = await mongoSkipReason();
 const NET_SPACE = 'synced';
@@ -56,8 +56,13 @@ describe('a run syncs once before it rewrites (real MongoDB, injected trigger)',
   });
   after(async () => { run?.stopSchemaConvertWatcher(); await door?.close(); });
 
-  const settle = (space) => waitForValue(async () => { const d = await door.runDoc(space); return d?.state === 'complete' ? d : null; },
-    20_000, 100, undefined, { what: `the run of ${space} to complete` });
+  /** The run of `space`, read once the space's background work (the run and its first sync) ended: it must be complete by then. */
+  const settle = async (space) => {
+    await backgroundSettled({ space }, { what: `the run of ${space} to complete`, timeout: 20_000 });
+    const d = await door.runDoc(space);
+    assert.equal(d?.state, 'complete', `the run of ${space} is not complete once its background work settled: ${JSON.stringify(d)}`);
+    return d;
+  };
 
   it('a save-started run on a networked space asks each distinct peer it pulls from once, before its first rewrite, and goes on past failures', async () => {
     await door.seed(NET_SPACE, 'entities', [{ _id: 'p-1', name: 'P', type: 'person', properties: { nick: 'n' } }]);
