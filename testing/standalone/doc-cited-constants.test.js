@@ -166,7 +166,8 @@ const grouped = (v) => String(v).replace(/\B(?=(\d{3})+(?!\d))/g, '[ \\u00a0\\u2
  * The bounds of the OWL import and of SPARQL's reading of a schema (Q-776, Q-1099, R9 of fix round 1): the SPARQL API guide states the
  * most patterns one pattern is read into (`ENTAILED_PATTERNS_MAX`), and the Exports guide the most labels the import probes for stored
  * edges and how (`INVERSE_PROBE_LABELS_MAX`, its chunk and its two bounds), the most classes of one `owl:AllDisjointClasses` node and the
- * most pairs of one file. Each is read from the module that owns it, so a doc and its constant cannot drift.
+ * most pairs of one file; the OWL Round Trip page states the script's walk bounds. Each is read from the module that owns it, so a doc and
+ * its constant cannot drift.
  */
 function owlRows() {
   const SPARQL_DOC = 'docs/integration-guide/04j-sparql-api.md';
@@ -188,6 +189,10 @@ function owlRows() {
       doc: EXPORTS_DOC, text: (v) => new RegExp(`more than ${v} classes \\(\`ALL_DISJOINT_MEMBERS_MAX\``) },
     { what: 'the most pairs the owl:AllDisjointClasses nodes of one file make', source: OWL_READER, code: /export const ALL_DISJOINT_PAIRS_MAX = ([0-9_]+);/,
       doc: EXPORTS_DOC, text: (v) => new RegExp(`past ${grouped(v)} pairs \\(\`ALL_DISJOINT_PAIRS_MAX\``) },
+    { what: 'the most entities the round-trip script walks from', source: 'scripts/owl-round-trip.mjs', code: /export const WALK_STARTS_MAX = ([0-9_]+);/,
+      doc: 'docs/integration-guide/06k-owl.md', text: (v) => new RegExp(`at most the first ${v} entities by name`) },
+    { what: 'the most labels the round-trip script walks over from each entity', source: 'scripts/owl-round-trip.mjs', code: /export const WALK_LABELS_MAX = ([0-9_]+);/,
+      doc: 'docs/integration-guide/06k-owl.md', text: (v) => new RegExp(`entities by name and ${v} labels`) },
   ];
 }
 
