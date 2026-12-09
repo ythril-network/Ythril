@@ -22,7 +22,10 @@
  * - an edge the file states twice (one window or two) whose addresses together pass the bound is refused in every mode, naming the count (L4-1, G6-4);
  * - an edge the STORE already holds with as many as a record keeps, stated once more under a reifier of its own, keeps the stored addresses: the further
  *   one is not kept and the reason is recorded in warn, refused in strict, and the message names how many the edge already keeps (R6-1, G6-1);
- * - one edge stated in two windows is a converge onto the edge the first window wrote: a write, counted converged and not unchanged (R6-U1).
+ * - one edge stated in two windows is a converge onto the edge the first window wrote: a write, counted converged and not unchanged (R6-U1);
+ * - a stored edge the file states twice in ONE window is written once with the addresses of the store and of both statements (the later converge is
+ *   folded into the first write, counted converged and unchanged), and the bound is judged on that running union: past it the stored-edge reason is
+ *   recorded in warn and refused in strict (F2, round 8: the first statement's addresses were replaced by the second's without a word).
  *
  * ## Seen red
  *
@@ -47,6 +50,7 @@ const SRC = 'restate-src';
 const T = {
   win: 'restate-win', bound: 'restate-bound', unit: 'restate-unit', addr: 'restate-addr', both: 'restate-both', step: 'restate-step', over: 'restate-over',
   heldWarn: 'restate-held-warn', heldStrict: 'restate-held-strict', winOver: 'restate-win-over',
+  twoKeep: 'restate-two-keep', twoOverWarn: 'restate-two-over-warn', twoOverStrict: 'restate-two-over-strict',
 };
 const YTHRIL = 'https://w3id.org/ythril/ns#';
 const OWL_SAME_AS = 'http://www.w3.org/2002/07/owl#sameAs';
@@ -57,7 +61,7 @@ const RDFS_LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
 const DECIMAL = 'http://www.w3.org/2001/XMLSchema#decimal';
 const UCUM = 'https://w3id.org/cdt/ucum';
 const meta = (id) => rdfMeta(id, {
-  validationMode: id === T.heldStrict ? 'strict' : 'warn',
+  validationMode: id === T.heldStrict || id === T.twoOverStrict ? 'strict' : 'warn',
   typeSchemas: {
     entity: { Person: {} },
     edge: { knows: { symmetric: true, propertySchemas: { since: { type: 'number', maximum: 2020 }, dist: { type: 'number', carries: { kind: 'quantity', unit: 'm' } } } } },
@@ -257,6 +261,60 @@ describe('one relationship a file states twice is finished from what both statem
         assert.equal(r.body?.status, 'completed', fmt(r));
         assert.equal(over.outcome, 'recorded', fmt(r));
         assert.equal(after.properties?.since, 1999, 'the rest of the statement did not converge onto the edge');
+      }
+    });
+  }
+
+  // F2 (round 8): a STORED edge the file states twice in one window, under two reifiers. Each statement was planned against the edge as the store held it, so
+  // the second statement's list replaced the first's without a word and the bound was judged on each statement alone. The window keeps the running union of
+  // the addresses the edge is planned with: all of them are kept while they fit, and past what one record keeps the stored-edge reason is recorded (strict refuses).
+  // Each reifier states a detail of its own (a record whose only change is an address is no write, as for any converge: the details make both statements writes).
+  const twice = (at) => {
+    const reified = (reifier, s, o, detail) => `<${reifier}> a <${vocab('edge/knows')}> ; <${RDF}reifies> <<( <${at(s)}> <${vocab('edge/knows')}> <${at(o)}> )>> ; <${OWL_SAME_AS}> <https://zz.example.org/same/${reifier.split('/').pop()}> ; ${detail} .`;
+    return [
+      `<${at('a1')}> <${vocab('edge/knows')}> <${at('b1')}> .`, `<${at('b1')}> <${vocab('edge/knows')}> <${at('a1')}> .`,
+      reified('https://zz.example.org/reifiers/t1', 'a1', 'b1', `<${vocab('edge/knows#since')}> "1999"^^<${DECIMAL}>`),
+      reified('https://zz.example.org/reifiers/t2', 'b1', 'a1', `<${SCHEMA}keywords> "second"`),
+    ];
+  };
+  const storedOf = async (space) => {
+    const ids = new Map((await d.records(space, 'entities')).map(e => [e.name, e._id]));
+    return (name) => recordAddress(space, 'entity', ids.get(name.replace(/^a/, 'Ada').replace(/^b/, 'Bea')));
+  };
+  it('a stored edge with 3 addresses stated twice in one window under two reifiers keeps all 7 and counts them right', async () => {
+    await importDone(T.twoKeep, [person('a1', 'Ada1'), person('b1', 'Bea1'), ...heldLines(T.twoKeep, src, 'https://zz.example.org/reifiers/h1', seven.slice(0, 2), false)]);
+    const [before] = await d.records(T.twoKeep, 'edges');
+    assert.equal((before.sourceAddresses ?? []).length, 3, JSON.stringify(before.sourceAddresses));
+    const lines = twice(await storedOf(T.twoKeep));
+    const report = await importDone(T.twoKeep, lines);
+    const [after] = await d.records(T.twoKeep, 'edges');
+    const expected = [...before.sourceAddresses, 'https://zz.example.org/reifiers/t1', 'https://zz.example.org/reifiers/t2', 'https://zz.example.org/same/t1', 'https://zz.example.org/same/t2'].sort();
+    assert.deepEqual([...(after.sourceAddresses ?? [])].sort(), expected, 'the addresses of one statement were replaced by the other\'s');
+    const body = report.report ?? report;
+    assert.deepEqual({ ...body.kinds?.edge, unchanged: body.unchanged?.edge }, { inserted: 0, converged: 2, unchanged: 1 }, `the counts of a stored edge stated twice: ${JSON.stringify(body.kinds)} ${JSON.stringify(body.unchanged)}`);
+    // The dry plan and the commit plan alike: the counts above are the dry plan's, the stored edge is the commit's, and each holds what both statements state.
+    assert.equal(after.properties?.since, 1999, 'the first statement\'s detail is not kept');
+    assert.deepEqual(after.tags, ['second'], 'the second statement\'s detail is not kept');
+  });
+  for (const [mode, space] of [['warn', T.twoOverWarn], ['strict', T.twoOverStrict]]) {
+    it(`a stored edge with 7 addresses stated twice in one window under two reifiers passes the bound by their running union (${mode})`, async () => {
+      await importDone(space, [person('a1', 'Ada1'), person('b1', 'Bea1'), ...heldLines(space, src, 'https://zz.example.org/reifiers/h1', seven.slice(0, 6), false)]);
+      const [before] = await d.records(space, 'edges');
+      assert.equal((before.sourceAddresses ?? []).length, MAX_SOURCE_ADDRESSES - 1, JSON.stringify(before.sourceAddresses));
+      const r = await d.importRest(writer.key, space, twice(await storedOf(space)).join('\n'), { format: 'turtle', params: { sourceBase: baseOf(SRC) } });
+      const over = (r.body?.report?.reasons ?? r.body?.reasons ?? []).find(x => x.code === 'source-addresses-over-bound');
+      assert.ok(over !== undefined, `no source-addresses-over-bound: ${fmt(r)}`);
+      assert.match(over.message, /already keeps \d+ source addresses/, `the stored-edge reason is not given: ${over.message}`);
+      const [after] = await d.records(space, 'edges');
+      if (mode === 'strict') {
+        assert.equal(r.status, 409, fmt(r));
+        assert.equal(over.outcome, 'refused', fmt(r));
+        assert.deepEqual([...(after.sourceAddresses ?? [])].sort(), [...before.sourceAddresses].sort(), 'a refused import changed the edge');
+      } else {
+        assert.equal(r.status, 200, fmt(r));
+        assert.equal(over.outcome, 'recorded', fmt(r));
+        assert.equal((after.sourceAddresses ?? []).length, MAX_SOURCE_ADDRESSES, `the edge keeps ${MAX_SOURCE_ADDRESSES}: ${JSON.stringify(after.sourceAddresses)}`);
+        assert.ok(before.sourceAddresses.every(a => after.sourceAddresses.includes(a)), 'a stored address was dropped');
       }
     });
   }

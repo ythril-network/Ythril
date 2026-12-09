@@ -30,7 +30,7 @@ import { plannedMissingField } from '../brain/record-checks.js';
 import type { ChronoStatus, ChronoType } from '../config/types.js';
 import { ReadSet, mergeWants, type SeedKind } from '../brain/write-plan/read-set.js';
 import type { ImportReasonCode } from './import-reasons.js';
-import { changesNothing, foldRestatement, insertRestatedBy, restatedAddressCount, restatementOverBound, type ConvergeBefore } from './import-unchanged.js';
+import { changesNothing, foldConverge, foldRestatement, insertRestatedBy, restatedAddressCount, restatementOverBound, type ConvergeBefore } from './import-unchanged.js';
 import { MAX_SOURCE_ADDRESSES, storedSourceAddresses, unionOfAddresses } from './source-address-values.js';
 import { STATED_FIELDS } from '../brain/write-plan/converge-changes.js';
 import { trustedPlan, type PlanTrust } from '../brain/write-plan/trust.js';
@@ -262,11 +262,11 @@ async function convergesBefore(view: ReadSet, ops: readonly RecordOp[], items: r
 export interface AddressesNotKept { readonly index: number; readonly message: string }
 
 /**
- * The edges this import has inserted with a statement that names source addresses, by read set (the dry plan's shared one holds them across its edge
- * windows): what tells an edge the file itself stated before from one the store already held. A commit window reads the store afresh and holds none;
+ * The ids of the edges this import has inserted with a statement that names source addresses, by read set (the dry plan's shared one holds them across its
+ * edge windows): what tells an edge the file itself inserted from one the store already held. A commit window reads the store afresh and holds none;
  * the dry plan has judged what the commit would meet, so a commit window that reads the addresses of an edge as the store's reads them as the dry plan did.
  */
-const statedEdges = new WeakMap<ReadSet, Set<string>>();
+const insertedEdgeIds = new WeakMap<ReadSet, Set<string>>();
 
 /**
  * The source addresses a statement of an edge leaves it with when the edge holds `held` already and the two together pass what one record keeps: the
@@ -283,8 +283,9 @@ function addressesKept(held: readonly string[], op: RecordOp): { kept: string[];
  * Plan a window's operations against `view` as the dry plan and the commit both do (the planners' own `dryPlan`, one item per operation), and judge
  * each converge by what the stored record was before: the plans, the refusals, which plans change nothing ({@link changesNothing}, or an edge the
  * window already inserts, whose statement is folded into that insert: {@link insertRestatedBy}, {@link foldRestatement}), and the further source
- * addresses of a stored edge that are not kept. An edge's statements, in this window or an earlier one, are planned with the union of the addresses
- * the edge holds and its statement names (the edge keeps both); the union of an edge THIS IMPORT states past what one record keeps is refused in
+ * addresses of a stored edge that are not kept. A stored edge stated twice in this window is written once, with what both statements state
+ * ({@link foldConverge}). An edge's statements, in this window or an earlier one, are planned with the union of the addresses the edge holds, its
+ * earlier statements of this window name and its statement names (the edge keeps all of them); the union of an edge THIS IMPORT states past what one record keeps is refused in
  * every mode (the file's statements say too many, and it can say fewer), and one of an edge the store held is kept as it is, the statement's further
  * address not kept and the reason recorded (the file cannot change what the store holds).
  */
@@ -293,19 +294,26 @@ async function planWindow(
 ): Promise<DryPlanResult & { unchanged: boolean[]; items: DryItem[]; addressesNotKept: AddressesNotKept[] }> {
   const first = ops.map(op => opItem(spaceId, op, planMeta));
   const before = await convergesBefore(view, ops, first, planMeta);
-  const statedBefore = statedEdges.get(view) ?? statedEdges.set(view, new Set()).get(view)!;
+  const insertedBefore = insertedEdgeIds.get(view) ?? insertedEdgeIds.set(view, new Set()).get(view)!;
   const overBoundAt = new Map<number, number>();
   const addressesNotKept: AddressesNotKept[] = [];
+  // The addresses each stored edge is planned with so far in this window, by id: the stored ones, and every earlier statement's of the window. A later
+  // statement of the same edge is planned against this running union, not against the stored record, which says nothing of the earlier statements (F2).
+  const plannedWith = new Map<string, string[]>();
   const items = first.map((item, i) => {
     const op = ops[i]!;
     const held = before[i];
     if (op.kind !== 'edge' || op.sourceAddresses === undefined || held === null || held === undefined) return item;
-    const heldAddresses = storedSourceAddresses(held.doc);
+    const id = String(held.doc['_id']);
+    const heldAddresses = plannedWith.get(id) ?? storedSourceAddresses(held.doc);
     const union = unionOfAddresses(heldAddresses, op.sourceAddresses);
-    if (union.length === op.sourceAddresses.length) return item;
-    if (union.length <= MAX_SOURCE_ADDRESSES) return opItem(spaceId, { ...op, sourceAddresses: union }, planMeta);
-    if (statedBefore.has(String(held.doc['_id']))) { overBoundAt.set(i, union.length); return item; }
+    if (union.length <= MAX_SOURCE_ADDRESSES) {
+      plannedWith.set(id, union);
+      return union.length === op.sourceAddresses.length ? item : opItem(spaceId, { ...op, sourceAddresses: union }, planMeta);
+    }
+    if (insertedBefore.has(id)) { overBoundAt.set(i, union.length); return item; }
     const { kept, further } = addressesKept(heldAddresses, op);
+    plannedWith.set(id, kept);
     addressesNotKept.push({ index: i, message: addressesNotKeptText(heldAddresses.length, further) });
     return opItem(spaceId, { ...op, sourceAddresses: kept }, planMeta);
   });
@@ -316,8 +324,18 @@ async function planWindow(
     plans[index] = null;
     overBound.push(overBoundRefusal(index, count));
   }
-  plans.forEach((plan, i) => { if (plan !== null && plan.op === 'insert' && ops[i]!.kind === 'edge' && ops[i]!.sourceAddresses !== undefined) statedBefore.add(plan.id); });
+  plans.forEach((plan, i) => { if (plan !== null && plan.op === 'insert' && ops[i]!.kind === 'edge' && ops[i]!.sourceAddresses !== undefined) insertedBefore.add(plan.id); });
   const unchanged = plans.map((plan, i) => plan !== null && changesNothing(before[i] ?? null, plan));
+  // A stored edge stated twice in one window plans as two converges, the later onto what the earlier planned. The later is no write of its own, as the
+  // second statement of an inserted edge is none: its changes go into the first plan that writes, and the edge is written once, with what both state.
+  const writes = new Map<string, number>();
+  plans.forEach((plan, i) => {
+    if (plan === null || unchanged[i] || plan.kind !== 'edge' || plan.op !== 'converge') return;
+    const at = writes.get(plan.id);
+    if (at === undefined) { writes.set(plan.id, i); return; }
+    plans[at] = foldConverge(plans[at]!, plan);
+    unchanged[i] = true;
+  });
   // An edge stated twice in one window plans as an insert and a converge onto it (the order of the window's operations is the order of the plans: the
   // spooled arrival order of the window's kind, and a plan is made after the plans before it). The converge is no write, so what it states goes
   // into the insert (H1): the insert is written once, with what both statements say.
@@ -337,7 +355,7 @@ async function planWindow(
   return { ...planned, plans, items, unchanged, addressesNotKept, refusals: [...planned.refusals, ...overBound].sort((a, b) => a.index - b.index) };
 }
 
-/** The code of the reason the translator gives a statement's own source addresses past the bound: the planner's two answers about an edge's are this one's. */
+/** The code of every answer about source addresses past the bound: the translator's (one statement names too many), and this module's two (an edge this import states twice, a stored edge's further address). */
 const SOURCE_ADDRESSES_OVER_BOUND = 'source-addresses-over-bound' satisfies ImportReasonCode;
 
 /** The refusal of operation `index`, an edge whose statements in this import together name `count` source addresses, more than one record keeps: every mode, nothing trimmed. */
