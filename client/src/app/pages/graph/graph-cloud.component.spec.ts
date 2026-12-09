@@ -515,6 +515,22 @@ describe('the five deselect ways go through one selection reducer (C2, Q-1079)',
     expect(document.activeElement, 'the focus goes to the canvas').toBe(canvas(page));
   });
 
+  it('Escape with the focus on the page body while the entity editor is open keeps the pick and the editor, so an unsaved edit is not dropped (fix round 4, item 5)', async () => {
+    const page = await pickedPage();
+    const read = page.http.match((r) => r.url === '/api/filter')[0]!;
+    read.flush({ ok: true, data: { results: [{ _id: 'hub', name: 'Hub', type: 'person', description: 'Leads.', tags: [] }] } });
+    page.fixture.detectChanges();
+    (panelOf(page)?.querySelector('button.rec-open') as HTMLButtonElement).click();
+    page.fixture.detectChanges();
+    expect(panelOf(page)?.querySelector('app-entry-popup'), 'the editor is open').not.toBeNull();
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement, 'the focus is on the body').toBe(document.body);
+    escapeFrom(page, document.body);
+    expect(panelOf(page), 'the pick stays').not.toBeNull();
+    expect(panelOf(page)?.querySelector('app-entry-popup'), 'the editor stays').not.toBeNull();
+    expect(selection(page).picked).toBe(0);
+  });
+
   it('an Escape another control handled (default prevented), or one aimed at an element outside the tab, leaves the pick', async () => {
     const page = await pickedPage();
     const outside = document.createElement('button');
