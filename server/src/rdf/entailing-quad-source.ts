@@ -235,6 +235,8 @@ function planOf(member: RdfMember, graph: N3.NamedNode, s: PatternSlot, p: Patte
   const subs = new SubPatterns(graph);
   subs.add(s, p, o, true);
   const { entails, batched } = !isBound(p) ? unboundPredicate(reading, subs, s, o) : named(p) ? boundPredicate(reading, subs, p, s, o) : NOTHING;
+  // Only a type's batch can be this large today (a label has at most four spellings, `spellingsOf`, and an unbound predicate adds one turned read), so the
+  // text is `the type ...`; the other two name what a plan that grows another way would be, and no case can reach them.
   if (subs.size > ENTAILED_PATTERNS_MAX) throw tooManyPatterns(batched && named(o) ? `the type ${peerText(o.value)}` : named(p) ? `the predicate ${peerText(p.value)}` : 'the pattern');
   return { member, reading, subs: subs.all(), entails, batched };
 }

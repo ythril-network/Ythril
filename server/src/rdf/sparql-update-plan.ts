@@ -221,7 +221,7 @@ export interface PlanRefusal { kind: PlanKind; id: string; subject: string; reas
 
 /**
  * What became of the change set's statements. `taken`: part of a write (`removed` and `inserted` count only these); `noops`: a removal no
- * record holds, an insert a record already holds; `notTaken`: left out, a reason the space's mode recorded and dropped, or a statement the
+ * record holds, an insert a record already holds (an insert of a type statement the record's type entails, `<cat> a Animal` for a Cat, is one); `notTaken`: left out, a reason the space's mode recorded and dropped, or a statement the
  * server owns. They add up to the change set's size.
  */
 export interface PlannedStatements { removed: number; inserted: number; taken: number; noops: number; notTaken: number }
