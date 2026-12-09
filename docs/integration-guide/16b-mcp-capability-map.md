@@ -90,6 +90,7 @@ and the two are identical by construction. The REST routes with no tool are in
 | | `update_space` | `POST /api/update_space` · legacy: `PATCH /api/spaces/:id` | write (MCP) · REST exempt — space-admin of the named space, and write `schema` |
 | | `space_rename` | `POST /api/space_rename` · legacy: `PATCH /api/spaces/:id/rename` | space-admin (MCP) · REST exempt — space-admin of the named space |
 | | `space_meta` | `POST /api/space_meta` · legacy: `GET /api/spaces/:id/meta` | read `schema` |
+| | `entity_type_stats` | `POST /api/entity_type_stats` · legacy: `GET /api/spaces/:id/entity-types/:type/stats` | read `knowledge` |
 | | `schema_update` | `POST /api/schema_update` · legacy: `PUT /api/spaces/:id/schema` | admin `schema` |
 | | `space_schema_layers` | `POST /api/space_schema_layers` · legacy: `GET /api/spaces/:id/schema-layers` | read `schema` |
 | | `space_schema_versions` | `POST /api/space_schema_versions` · legacy: `GET /api/spaces/:id/schema-versions` | read `schema` |
