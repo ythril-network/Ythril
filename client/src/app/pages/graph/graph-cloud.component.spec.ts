@@ -531,6 +531,37 @@ describe('the five deselect ways go through one selection reducer (C2, Q-1079)',
     expect(selection(page).picked).toBe(0);
   });
 
+  it('Escape with an open editor that carries no aria-modal keeps the pick and the editor: the editor clause of the guard holds alone (fix round 5, item 5)', async () => {
+    const page = await pickedPage();
+    page.http.match((r) => r.url === '/api/filter')[0]!.flush({ ok: true, data: { results: [{ _id: 'hub', name: 'Hub', type: 'person', description: 'Leads.', tags: [] }] } });
+    page.fixture.detectChanges();
+    (panelOf(page)?.querySelector('button.rec-open') as HTMLButtonElement).click();
+    page.fixture.detectChanges();
+    expect(panelOf(page)?.querySelector('app-entry-popup'), 'the editor is open').not.toBeNull();
+    // the popup carries appModal, which the guard's other clause would also see: take every aria-modal away so only the editor itself is left to hold the key
+    document.querySelectorAll('[aria-modal]').forEach((m) => m.removeAttribute('aria-modal'));
+    expect(document.querySelector('[aria-modal="true"]'), 'no modal marker is left in the page').toBeNull();
+    (document.activeElement as HTMLElement | null)?.blur();
+    escapeFrom(page, document.body);
+    expect(panelOf(page), 'the pick stays').not.toBeNull();
+    expect(panelOf(page)?.querySelector('app-entry-popup'), 'the editor stays').not.toBeNull();
+    expect(selection(page).picked).toBe(0);
+  });
+
+  it('Escape with a modal dialog outside the tab open and no editor keeps the pick: the modal clause of the guard holds alone (fix round 5, item 5)', async () => {
+    const page = await pickedPage();
+    expect(panelOf(page)?.querySelector('app-entry-popup'), 'no editor is open').toBeNull();
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    document.body.appendChild(dialog);
+    (document.activeElement as HTMLElement | null)?.blur();
+    escapeFrom(page, document.body);
+    dialog.remove();
+    expect(panelOf(page), 'the pick stays').not.toBeNull();
+    expect(selection(page).picked).toBe(0);
+  });
+
   it('an Escape another control handled (default prevented), or one aimed at an element outside the tab, leaves the pick', async () => {
     const page = await pickedPage();
     const outside = document.createElement('button');
