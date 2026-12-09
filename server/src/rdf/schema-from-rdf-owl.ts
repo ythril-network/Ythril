@@ -39,6 +39,8 @@ import { TYPE_RELATION_TERMS } from './schema-owl-shacl.js';
 export const ALL_DISJOINT_MEMBERS_MAX = 33;
 /** The most pairwise claims the `owl:AllDisjointClasses` nodes of one file make together: a node past it is named `too-large` (Q-776, A8). */
 export const ALL_DISJOINT_PAIRS_MAX = 5_000;
+/** The fewest classes a disjointness is between, and the size of a pair: one class alone is disjoint with nothing. */
+const DISJOINT_PAIR_SIZE = 2;
 
 const CLASS_TYPES: readonly string[] = [OWL('Class'), RDFS('Class')];
 const NUMBER_DATATYPES: readonly string[] = [XSD('decimal'), XSD('double'), XSD('float')];
@@ -357,8 +359,8 @@ function readAllDisjointClasses(ctx: ReadContext): void {
     }
     if (read.length > ALL_DISJOINT_MEMBERS_MAX) { nameAll('too-large', `an AllDisjointClasses node is read with at most ${ALL_DISJOINT_MEMBERS_MAX} classes: this one is not read`); continue; }
     for (const [why, message] of problems) ledger.name(membersStmt, why, message);
-    if (read.length < 2) { nameAll('no-field', 'an AllDisjointClasses node of fewer than two classes the file declares states no disjointness'); continue; }
-    const pairs = (read.length * (read.length - 1)) / 2;
+    if (read.length < DISJOINT_PAIR_SIZE) { nameAll('no-field', 'an AllDisjointClasses node of fewer than two classes the file declares states no disjointness'); continue; }
+    const pairs = (read.length * (read.length - 1)) / DISJOINT_PAIR_SIZE;
     if (pairs > pairsLeft) { nameAll('too-large', `the AllDisjointClasses nodes of one file make at most ${ALL_DISJOINT_PAIRS_MAX} pairs: this node is not read`); continue; }
     read.sort((x, y) => byCodePoint(x.termIri, y.termIri));
     // The targets a class holds are counted over every node and every owl:disjointWith statement of the file together (V8): a node at the member
