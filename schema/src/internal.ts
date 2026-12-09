@@ -28,7 +28,7 @@ export {
 } from './schema-closure.js';
 export {
   typeRelationIssues, typeClosure, relationPlace, withoutContradictoryRelations, RELATION_KINDS, effectiveTypeSchemas, inheritedFromOf, alsoPatternsOf,
-  declaredRelationFields, type TypeRelationIssue, type TypeRelationReason, type TypeClosure,
+  declaredRelationFields, inheritanceOrder, type TypeRelationIssue, type TypeRelationReason, type TypeClosure,
 } from './type-closure.js';
 export { mergeMetaFields, mergeTypeDefinition, eachTypeDefinition, boundedNames } from './meta-fields.js';
 export { recordRenames, recordedRenameSteps, sameStepSource, RENAMED_FROM_MAX, type RecordedRename, type RenameMeta } from './renamed-from.js';

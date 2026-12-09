@@ -593,6 +593,17 @@ function nearestFirst(map: Defs, t: string, others: ReadonlySet<string>): string
   return [...out, ...sorted([...others].filter(o => !seen.has(o)))];
 }
 
+/**
+ * The types `type` of `kind` inherits from (its ancestors and equivalents in `closure`), nearest first, in the order the fold of
+ * {@link effectiveTypeSchemas} reads them. Every reader that asks "the nearest that declares it" (a property's address, bundle-277 H2) takes this
+ * order, so no reader keeps a second walk that could name another declarer than the fold.
+ */
+export function inheritanceOrder(typeSchemas: Readonly<Record<string, unknown>> | undefined, closure: TypeClosure, kind: string, type: string): string[] {
+  const others = new Set([...closure.ancestorsOf(kind, type), ...closure.equivalentsOf(kind, type)]);
+  others.delete(type);
+  return others.size === 0 ? [] : nearestFirst(objectOf(typeSchemas?.[kind]), type, others);
+}
+
 /** The properties of a folded type, where each constraint came from, and every declarer's pattern per property (the type's own first). */
 interface FoldedProperties {
   readonly props: Map<string, Record<string, unknown>>;

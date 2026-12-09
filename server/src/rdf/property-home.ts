@@ -19,14 +19,14 @@
  *    keeps the ancestor's address, and a property only an ancestor declares has the ancestor's;
  * 3. the type itself (a property no ancestor declares: a dynamic key of a record, or the type's own).
  *
- * The ancestors are walked nearest first (`subTypeOf` and `equivalentTo` links, one level at a time, each level in code-unit order, as the fold
- * of the effective schema does), and never an equivalent of the type: two equivalent types are one class and each names its own properties, so
+ * The ancestors are read nearest first, in the fold's own order (`inheritanceOrder` of the schema package, so the walk is kept once), and
+ * never an equivalent of the type: two equivalent types are one class and each names its own properties, so
  * the walk cannot go in a circle. An edge type, a file and an untyped entity have no ancestors, so their home is themselves: the rule before this
  * module.
  *
  * Pure: it reads only the meta it is handed, and keeps its closure per meta object.
  */
-import { declaredRelationFields, typeClosure, type TypeClosure } from '@ythril-network/schema/internal';
+import { declaredRelationFields, inheritanceOrder, typeClosure, type TypeClosure } from '@ythril-network/schema/internal';
 import { typeSchemasOf } from './literals.js';
 
 type Meta = { typeSchemas?: unknown };
@@ -49,25 +49,17 @@ const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 /** The chains already walked, by closure then kind and type: bounded by the schema, never by what a record holds. */
 const CHAINS = new WeakMap<TypeClosure, Map<string, readonly string[]>>();
 
-/** The ancestors of `type` that are no equivalent of it, nearest first, each level in code-unit order. */
-function chainOf(closure: TypeClosure, kind: string, type: string): readonly string[] {
+/**
+ * The ancestors of `type` that are no equivalent of it, nearest first: the fold's own order (`inheritanceOrder`), so the declarer this module
+ * names is the one the effective schema takes the property's fields from, also where the way to an ancestor runs through an equivalent.
+ */
+function chainOf(meta: Meta, closure: TypeClosure, kind: string, type: string): readonly string[] {
   const memo = CHAINS.get(closure) ?? CHAINS.set(closure, new Map()).get(closure)!;
   const key = `${kind}\u0000${type}`;
   const held = memo.get(key);
   if (held !== undefined) return held;
   const equivalents = new Set(closure.equivalentsOf(kind, type));
-  const wanted = new Set(closure.ancestorsOf(kind, type).filter(a => !equivalents.has(a) && a !== type));
-  const out: string[] = [];
-  const seen = new Set<string>([type]);
-  let level = [type];
-  while (level.length > 0) {
-    const next = new Set<string>();
-    for (const x of level) for (const y of [...closure.parentsOf(kind, x), ...closure.equivalentsOf(kind, x)]) if (wanted.has(y) && !seen.has(y)) next.add(y);
-    level = [...next].sort(byCode);
-    for (const y of level) { seen.add(y); out.push(y); }
-  }
-  // A member the links do not reach folds last, in order (the closure is made of them, so none does).
-  for (const a of [...wanted].sort(byCode)) if (!seen.has(a)) out.push(a);
+  const out = inheritanceOrder(meta.typeSchemas as Record<string, unknown> | undefined, closure, kind, type).filter(a => !equivalents.has(a));
   memo.set(key, out);
   return out;
 }
@@ -89,7 +81,7 @@ export function propertyHomeOf(meta: Meta, kind: string, type: string, prop: str
   if (closure === null) return type;
   const own = declaredBy(meta, kind, type);
   if (Object.hasOwn(own, prop) && typeof own[prop]?.iri === 'string') return type;
-  for (const ancestor of chainOf(closure, kind, type)) {
+  for (const ancestor of chainOf(meta, closure, kind, type)) {
     if (Object.hasOwn(declaredBy(meta, kind, ancestor), prop)) return propertyHomeOf(meta, kind, ancestor, prop);
   }
   return type;
@@ -99,6 +91,6 @@ export function propertyHomeOf(meta: Meta, kind: string, type: string, prop: str
 export function propertiesHeldBy(meta: Meta, kind: string, type: string): string[] {
   const closure = closureOf(meta);
   const names = new Set(Object.keys(declaredBy(meta, kind, type)));
-  if (closure !== null) for (const ancestor of chainOf(closure, kind, type)) for (const name of Object.keys(declaredBy(meta, kind, ancestor))) names.add(name);
+  if (closure !== null) for (const ancestor of chainOf(meta, closure, kind, type)) for (const name of Object.keys(declaredBy(meta, kind, ancestor))) names.add(name);
   return [...names].sort(byCode);
 }
