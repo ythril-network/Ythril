@@ -36,6 +36,8 @@ permissions:
 jobs:
   check:
     name: Verify pinned images are pullable
+    # A pull that hangs holds the runner for the platform's six hours: every job of every workflow bounds itself (every-workflow-job-has-a-literal-timeout).
+    timeout-minutes: 20
     runs-on: ubuntu-latest
 
     steps:
