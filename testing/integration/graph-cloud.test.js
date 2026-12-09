@@ -231,7 +231,7 @@ describe('kinds=all answers every kind (bundle-443)', () => {
     const members = r.body.members, perMember = r.body.memberKindRecords;
     assert.equal(perMember.length, members.length * 4);
     for (let m = 0; m < members.length; m++) {
-      assert.equal(perMember.slice(m * 4, m * 4 + 4).reduce((a, b) => a + b, 0), r.body.memberRecords[m], `memberRecords[${m}] is the sum of its four`);
+      assert.equal(perMember.slice(m * 4, (m + 1) * 4).reduce((a, b) => a + b, 0), r.body.memberRecords[m], `memberRecords[${m}] is the sum of its four`);
     }
     const first = members.indexOf(SPACE), second = members.indexOf(OTHER);
     const fact = r.body.ids.indexOf(ids.f1), otherEntity = r.body.ids.indexOf(ids.o1);
