@@ -260,11 +260,16 @@ export const recordKeyOf = (kind: RdfRecordKind, id: string): string => `${kind}
 export type StatementKeys = readonly [string, string, string];
 
 /**
- * A record's statements now: none for a record that is gone or has no form. `part`: the positioned part its `pos` was read in (its record
- * collection, or `tombstones`), which the in-flight ledger keys an applied position by (`in-flight.ts`); a change that says none is applied
- * at no position the barrier could name.
+ * A record's statements now: none for a record that is gone or has no form.
  */
-export interface RecordChange { kind: RdfRecordKind; id: string; pos: number; statements: readonly StatementKeys[]; part?: string }
+export interface RecordChange { kind: RdfRecordKind; id: string; pos: number; statements: readonly StatementKeys[] }
+
+/**
+ * A change the follower applies: a {@link RecordChange} that says the positioned part its `pos` belongs to (its record collection, or
+ * `tombstones`), which the in-flight ledger keys an applied position by (`in-flight.ts`). Required: a change with no part is applied at a
+ * position the barrier cannot name, and a caller that omits it does not compile (fifth review, finding 2).
+ */
+export interface PositionedChange extends RecordChange { part: string }
 
 /** The state row of `spaceId`'s index, or `null` when it has none (not ready). */
 export async function readTripleIndexState(spaceId: string): Promise<TripleIndexState | null> {
@@ -317,7 +322,7 @@ export interface TripleIndexBatch {
   formKey: string;
   /** The follower's lease owner. */
   owner: string;
-  changes: readonly RecordChange[];
+  changes: readonly PositionedChange[];
   /** Where `appliedPos` moves to (never backwards), and the status after the batch (left as it is when omitted: a journal batch). */
   appliedPos: number;
   status?: Exclude<TripleIndexStatus, 'stale'>;

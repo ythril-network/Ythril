@@ -51,6 +51,9 @@
  *    W1 (its barrier command is held); a write is applied before the command answers, so the first run pins W1 and the index is at W2: the
  *    rerun reads the index at W2, so the query runs twice over the index, no third time (fails when the rerun is handed the first run's
  *    verdict: its pin is stale, every rerun finds the counter moved, and the query ends in the records).
+ * 15. **A change with no part** (S13h fix 5, fifth review finding 2). An apply is handed a change that names no part (a caller the types
+ *    refuse, from JavaScript): it is applied at a position the barrier cannot name, so it was dropped from the ledger and the write it
+ *    belonged to passed as "none of it in the index". The ledger marks everything stamped so far unknown instead, and the row does not pass.
  * 7 also reads which predicate each of the first two finds of the quad rows serves (S13h fix 3, suspicion 2): the write lands before the
  * second find only tears the read when the second find is the label branch.
  *
@@ -470,6 +473,20 @@ describe('the index barrier holds every acknowledged write in its answer and see
       const foreign = await ledger.judgedAbove(S, async () => read('theirs'), r => r);
       assert.equal(foreign.passed, false, 'a row of another record at the same position and version is no part of the held write: nothing applied it, so it does not pass');
     }, 'q961.s13h.fix');
+  });
+
+  it('(15) an apply of a record at a position, with a change that names no part, is no apply the ledger can tie: the write\'s row does not pass (fifth review, finding 2)', async () => {
+    const stream = await import('../../server/dist/sync/record-position-stream.js');
+    const ledger = await import('../../server/dist/rdf/triple-index/in-flight.js');
+    ledger.followInFlightWrites();
+    const VERSION = 5_151;
+    await stream.withLandingStamp(S, [stream.localRow(VERSION, 'ours-15')], async ([patch]) => {
+      // The write's record is applied at its position at counter 5, by a caller that says no part (a caller the types refuse, from JavaScript).
+      ledger.applyingPositions(S, [{ pos: patch.pos, id: 'ours-15' }]).ended({ counter: 5, buildId: 'b' }, 0);
+      const read = async () => ({ appliedPos: 0, writes: 6, buildId: 'b', positions: [{ part: 'entities', pos: patch.pos }], rows: [{ part: 'entities', pos: patch.pos, id: 'ours-15', at: VERSION }] });
+      const { passed } = await ledger.judgedAbove(S, read, r => r);
+      assert.equal(passed, false, 'an apply that names no part is applied at a position nobody can name: the held write may be in the index in part, so its row must not pass as "none of it"');
+    }, 'q961.s13h.fix5');
   });
 
   it('(2) a row of another process whose position falls in a block this process holds is not taken for that write: the answer holds it', async () => {

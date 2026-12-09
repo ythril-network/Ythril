@@ -153,11 +153,18 @@ export interface ApplyMark { ended(committed: { counter: number; buildId: string
  * to mark the same position finds that and keeps it unknown for good (`lost`), until `appliedPos` passes it: an apply that never ended may
  * hold a part of a write that the next one does not make whole, so no later apply may take its place.
  */
-export function applyingPositions(spaceId: string, changes: ReadonlyArray<{ pos: number; id: string; part?: string }>): ApplyMark {
+export function applyingPositions(spaceId: string, changes: ReadonlyArray<{ pos: number; id: string; part: string }>): ApplyMark {
   const l = ledgerOf(spaceId);
   const id = ++applies;
-  // A change that names no part is no row the barrier can name at a position: nothing is entered for it, so no row passes by it.
-  const mine = changes.filter((c): c is { pos: number; id: string; part: string } => c.part !== undefined && c.pos > l.forgotten);
+  // The types require a part. A change from JavaScript that names none is applied at a position the barrier cannot name: dropping it would let
+  // the write it belongs to read as "none of it in the index" (fifth review, finding 2), so everything stamped so far, and its position, is unknown.
+  let partless = -1;
+  for (const c of changes) if (typeof c.part !== 'string') partless = Math.max(partless, c.pos);
+  if (partless >= 0) {
+    l.forgotten = Math.max(l.forgotten, l.highest, partless);
+    for (const [key, a] of l.applied) if (a.pos <= l.forgotten) l.applied.delete(key);
+  }
+  const mine = changes.filter(c => typeof c.part === 'string' && c.pos > l.forgotten);
   for (const { pos, part, id: record } of mine) {
     const a = l.applied.get(appliedKey(part, pos));
     if (a === undefined) l.applied.set(appliedKey(part, pos), { part, pos, counter: null, buildId: null, id: record, by: null, running: id, lost: false });

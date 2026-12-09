@@ -49,7 +49,7 @@ import { recordPositions } from '../../sync/record-position-stream.js';
 import { termKey } from './terms.js';
 import {
   applyTripleIndexBatch, formKeyOf, markTripleIndexStale, readTripleIndexState, releaseTripleIndexLease, takeTripleIndexLease,
-  type RecordChange, type StatementKeys,
+  type PositionedChange, type StatementKeys,
 } from './store.js';
 import { clearableJournalRows, journalAsksForRebuild, journalRecordWrites } from './journal.js';
 import { catchUpTripleIndexWith } from './read.js';
@@ -249,7 +249,7 @@ async function changesAfter(spaceId: string, after: number): Promise<PositionedR
  * Each record of `rows` once, with its statements now: a record a tombstone of the batch names is read again (after the tombstones were
  * read, so a removal the row read missed is seen), a row the form leaves out states nothing.
  */
-async function currentForms(spaceId: string, meta: SpaceMeta, rows: readonly PositionedRow[]): Promise<RecordChange[]> {
+async function currentForms(spaceId: string, meta: SpaceMeta, rows: readonly PositionedRow[]): Promise<PositionedChange[]> {
   const latest = new Map<string, PositionedRow>();
   for (const row of rows) latest.set(`${row.kind}:${row.id}`, row);
   const buried = new Map<RdfRecordKind, string[]>();
@@ -270,10 +270,16 @@ async function currentForms(spaceId: string, meta: SpaceMeta, rows: readonly Pos
   for (const kind of new Set(docs.map(d => d.row.kind))) {
     eraOf.set(kind, await eras.eraOf(kind, docs.filter(d => d.row.kind === kind && d.doc !== null).map(d => d.doc!)));
   }
-  return docs.map(({ row, doc }) => ({
-    kind: row.kind, id: row.id, pos: row.pos, part: row.tombstone ? 'tombstones' : rdfKindCollection(row.kind),
-    statements: doc === null ? [] : statementsOf(meta, row.kind, doc, eraOf.get(row.kind)!(doc)),
-  }));
+  return docs.map(({ row, doc }) => {
+    // A record a tombstone names that stands again (a write re-created it after the tombstone): its statements are applied at its OWN position,
+    // in its own part, never at the tombstone's. Entered at the tombstone's, below what the batch applied, the ledger forgot it, and a held write
+    // that re-created the record read as "none of it in the index" while the index held part of it (fifth review, suspicion 3).
+    const own = row.tombstone && doc !== null && typeof doc['pos'] === 'number' ? doc['pos'] : null;
+    return {
+      kind: row.kind, id: row.id, pos: own ?? row.pos, part: row.tombstone && own === null ? 'tombstones' : rdfKindCollection(row.kind),
+      statements: doc === null ? [] : statementsOf(meta, row.kind, doc, eraOf.get(row.kind)!(doc)),
+    };
+  });
 }
 
 /**
