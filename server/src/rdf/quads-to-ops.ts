@@ -41,6 +41,7 @@ import { IMPORT_REASONS, NOT_TAKEN, reasonOutcome, type ImportMode, type ImportR
 import { CDT_UCUM, stdIri, temporalKind, type BlankTerm, type IriTerm, type LiteralTerm, type Quad, type Term } from './literals.js';
 import type { RecordKind, TermOwner } from './term-iri.js';
 import { recordOfAddress, termOfIri, type AddressNames } from './term-reverse.js';
+import { propertyHomeOf } from './property-home.js';
 import { edgeLabelOf, spokenOf } from './edge-label-of.js';
 import { ythrilIri } from './ythril-vocabulary.js';
 import { MAX_SOURCE_ADDRESSES, OWL_SAME_AS, storedSourceAddresses, unionOfAddresses } from './source-address-values.js';
@@ -530,7 +531,10 @@ function readFields(
     if (typeof type === 'string' && ctx.leaveOut?.has(leaveOutKey(kind, type, p))) { qs.forEach(q => L.skip(q, 'not-inferred')); continue; }
     const t = termOfIri(p, ctx.names);
     if (t.answer === 'term' && t.owners.some(w => w.prop !== undefined)) {
-      const mine = t.owners.filter(w => w.prop !== undefined && w.kind === kind && type !== undefined && w.type === type);
+      // A property of this record's type: the type's own, or one it inherits, which is the ancestor's property at the ancestor's address (`propertyHomeOf`).
+      // The owners are read by name, so an owner and the type it is inherited by name one property: each name once.
+      const holds = (w: TermOwner): boolean => w.prop !== undefined && w.kind === kind && typeof type === 'string' && (w.type === type || propertyHomeOf(ctx.meta, kind, type, w.prop) === w.type);
+      const mine = [...new Map(t.owners.filter(holds).map(w => [w.prop, w] as const)).values()];
       if (mine.length !== 1) { L.reason(t.owners.length > 1 ? 'shared-term-unsettled' : 'property-of-another-type', qs); continue; }
       const prop = mine[0]!.prop!;
       const companion = typeSchema === undefined ? undefined : companionOf(prop, typeSchema);
