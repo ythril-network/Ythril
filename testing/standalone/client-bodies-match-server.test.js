@@ -177,12 +177,15 @@ describe('the sweep itself found the call sites', () => {
   // Every extraction happens INSIDE an `it`. Called at collection time, a body this gate cannot read throws
   // before any test is registered, and `node --test` then reports zero tests — which reads like nothing was
   // wrong rather than like a failure.
-  it('finds the three strict read routes the client actually calls', () => {
+  it('finds the strict read routes the client actually calls', () => {
     const posts = clientPosts();
     // Asserted by IDENTITY, not by count: a regex that silently stops matching would otherwise report
     // "no client key is wrong" while having looked at nothing.
     const routes = new Set(posts.map(p => p.route));
-    for (const route of ['filter', 'recall', 'traverse']) {
+    // `traverse` is not here since F-48 bundle-440 (Q-1081): the Graph tab reads the space's cloud and the view that walked from a record
+    // left with its call. A client that calls the route again is compared below, and recall-params-reach-the-ui.test.js refuses a call
+    // that does not come through `traverseGraph` in the API service.
+    for (const route of ['filter', 'recall']) {
       assert.ok(routes.has(route), `no client POST to /${route} was found — the extractor is broken, or the
         call moved. This gate is worthless until it can see them.`);
     }
