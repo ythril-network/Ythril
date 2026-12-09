@@ -103,7 +103,7 @@ describe('an owl:inverseOf pair keeps one direction', () => {
 
   // R2 (fix round 1): a side whose name is already a stored label (no inverseOf, no edges) cannot become an inverse name (Q-765 refuses it), so
   // it is the stored side before the data and the code-point rule; the other is its inverse name.
-  it('on expand a side already stored as a plain label is the stored side, whatever the order and the data', () => {
+  it('a side already stored as a plain label is the stored side, whatever the order and the data: update gives it the inverse name, expand keeps it as it is and names the claim', () => {
     const stored = { entity: {}, fact: {}, chrono: {}, edge: { smile: { iri: SMILE } } };
     for (const mode of ['expand', 'update']) {
       for (const data of [[], ['wide'], ['wide', 'smile']]) {
@@ -113,8 +113,13 @@ describe('an owl:inverseOf pair keeps one direction', () => {
         if (mode === 'update') assert.equal(answer.typeSchemas.edge?.smile?.inverseOf, 'wide', `${mode}, data ${JSON.stringify(data)}: the stored label smile did not become the stored side: ${JSON.stringify(answer.typeSchemas.edge)}`);
         else {
           assert.equal(answer.typeSchemas.edge?.smile?.inverseOf, undefined, `${mode}, data ${JSON.stringify(data)}: expand added a field to the stored type: ${JSON.stringify(answer.typeSchemas.edge)}`);
-          assert.ok(answer.notTaken.some(n => n.why === 'kept-as-stored'), `${mode}, data ${JSON.stringify(data)}: the kept claim is not named: ${JSON.stringify(answer.notTaken)}`);
+          // K5: the claim kept is the pair's owl:inverseOf (not any kept field), and R2-1: the other side's statements follow it. The stored label keeps no
+          // inverse name, so the other side is held as none: its statements are named kept-as-stored, never `inverse-name` ("inverse name of smile").
+          assert.ok(answer.notTaken.some(n => n.why === 'kept-as-stored' && n.constraint.endsWith('inverseOf')), `${mode}, data ${JSON.stringify(data)}: the kept inverseOf claim is not named: ${JSON.stringify(answer.notTaken)}`);
+          assert.deepEqual(answer.notTaken.filter(n => n.why === 'inverse-name'), [], `${mode}, data ${JSON.stringify(data)}: a statement is named an inverse name of a label that holds none: ${JSON.stringify(answer.notTaken)}`);
+          assert.ok(answer.notTaken.some(n => n.why === 'kept-as-stored' && n.subject === WIDE), `${mode}, data ${JSON.stringify(data)}: the other side's statements are not named kept-as-stored: ${JSON.stringify(answer.notTaken)}`);
         }
+        if (mode === 'update') assert.ok(answer.notTaken.some(n => n.why === 'inverse-name'), `${mode}, data ${JSON.stringify(data)}: the dropped side is not named an inverse name: ${JSON.stringify(answer.notTaken)}`);
         assert.equal(answer.typeSchemas.edge?.wide, undefined, `${mode}: the inverse name was added as a label of its own: ${JSON.stringify(answer.typeSchemas.edge)}`);
       }
     }
