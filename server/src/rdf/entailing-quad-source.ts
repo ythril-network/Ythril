@@ -152,10 +152,6 @@ class SubPatterns {
   all(): Sub[] { return [...this.subs.values()]; }
 }
 
-/** What a pattern's rewrite makes of the answer: whether any statement is entailed, and whether the patterns are read in one batch call (a type's). */
-interface Entailing { readonly entails: boolean; readonly batched: boolean }
-const NOTHING: Entailing = { entails: false, batched: false };
-
 /** Can the slot be an end of an edge: unbound, or the address of a record that is no edge (an agent, a class or a literal never is)? */
 function canBeEdgeEnd(reading: MemberReading, t: PatternSlot): boolean {
   if (!isBound(t)) return true;
@@ -200,33 +196,48 @@ function addMatchedTypes(reading: MemberReading, subs: SubPatterns, s: PatternSl
   return related;
 }
 
-/** A read of `rdf:type` statements: the matched types of a bound object, or the ancestors of each type statement read for an unbound one. */
-function typeRead(reading: MemberReading, subs: SubPatterns, s: PatternSlot, o: PatternSlot): Entailing {
-  if (reading.classes.size === 0) return NOTHING;
-  if (!isBound(o)) return { entails: true, batched: false };
-  const related = addMatchedTypes(reading, subs, s, o);
-  return { entails: related, batched: related };
+/** Does a read of `rdf:type` statements entail anything: the matched types of a bound object (one the closure relates to another), or the ancestors of each type statement read for an unbound one. */
+function typeEntails(reading: MemberReading, o: PatternSlot): boolean {
+  if (reading.classes.size === 0) return false;
+  if (!isBound(o)) return true;
+  return named(o) && (reading.classes.get(o.value) ?? []).some(({ kind, type }) => reading.closure.readingOf(kind, type).length > 1);
+}
+
+/**
+ * Whether the pattern `(s, p, o)` entails anything in `member`'s schema: an edge label with other spellings (a symmetric label, an inverse name) read by
+ * its label or by an unbound predicate, or a type read (`rdf:type`, bound or unbound) in a schema where a type is related to another. THE one decision:
+ * the plan of a pattern asks it, and so does any other door that reads a member's statements and must not answer a pattern that entails nothing differently
+ * (the engine's path), so the two cannot drift. It builds no sub-pattern and refuses nothing (the too-large refusal is the plan's).
+ */
+export function patternEntails(member: RdfMember, _s: PatternSlot, p: PatternSlot, o: PatternSlot): boolean {
+  const reading = readingOf(member.meta);
+  if (!isBound(p)) return reading.spelled.size > 0 || typeEntails(reading, o);
+  if (!named(p)) return false;
+  return reading.spelled.has(p.value) || (p.value === RDF_TYPE && typeEntails(reading, o));
+}
+
+/** The matched types of a read of `rdf:type` statements, as sub-patterns: true when they are read in one batch call (a bound object the closure relates). */
+function typeRead(reading: MemberReading, subs: SubPatterns, s: PatternSlot, o: PatternSlot): boolean {
+  return reading.classes.size > 0 && isBound(o) && addMatchedTypes(reading, subs, s, o);
 }
 
 /**
  * An unbound predicate is read once, and each row is answered under every spelling it entails (`entailedBy`): a row stored under `owns` answers as
  * `ownedBy` too, whatever the labels. The one other read is the pattern with its ends swapped, so the number of labels never multiplies it.
  */
-function unboundPredicate(reading: MemberReading, subs: SubPatterns, s: PatternSlot, o: PatternSlot): Entailing {
-  const spelled = reading.spelled.size > 0;
-  if (spelled) addTurnedEnds(reading, subs, s, o);
-  const types = typeRead(reading, subs, s, o);
-  return { entails: spelled || types.entails, batched: types.batched };
+function unboundPredicate(reading: MemberReading, subs: SubPatterns, s: PatternSlot, o: PatternSlot): boolean {
+  if (reading.spelled.size > 0) addTurnedEnds(reading, subs, s, o);
+  return typeRead(reading, subs, s, o);
 }
 
 /** A predicate that names a label with other spellings reads each of them; `rdf:type` reads the type rule; any other predicate reads as it is. */
-function boundPredicate(reading: MemberReading, subs: SubPatterns, p: PatternTerm, s: PatternSlot, o: PatternSlot): Entailing {
+function boundPredicate(reading: MemberReading, subs: SubPatterns, p: PatternTerm, s: PatternSlot, o: PatternSlot): boolean {
   const label = reading.spelled.get(p.value);
   if (label !== undefined) {
     addSpellings(reading, subs, label, s, o);
-    return { entails: true, batched: false };
+    return false;
   }
-  return p.value === RDF_TYPE ? typeRead(reading, subs, s, o) : NOTHING;
+  return p.value === RDF_TYPE && typeRead(reading, subs, s, o);
 }
 
 /** The plan of `(s, p, o)` in `member`, its graph `graph`. Throws the too-large refusal past {@link ENTAILED_PATTERNS_MAX}. */
@@ -234,11 +245,11 @@ function planOf(member: RdfMember, graph: N3.NamedNode, s: PatternSlot, p: Patte
   const reading = readingOf(member.meta);
   const subs = new SubPatterns(graph);
   subs.add(s, p, o, true);
-  const { entails, batched } = !isBound(p) ? unboundPredicate(reading, subs, s, o) : named(p) ? boundPredicate(reading, subs, p, s, o) : NOTHING;
+  const batched = !isBound(p) ? unboundPredicate(reading, subs, s, o) : named(p) && boundPredicate(reading, subs, p, s, o);
   // Only a type's batch can be this large today (a label has at most four spellings, `spellingsOf`, and an unbound predicate adds one turned read), so the
   // text is `the type ...`; the other two name what a plan that grows another way would be, and no case can reach them.
   if (subs.size > ENTAILED_PATTERNS_MAX) throw tooManyPatterns(batched && named(o) ? `the type ${peerText(o.value)}` : named(p) ? `the predicate ${peerText(p.value)}` : 'the pattern');
-  return { member, reading, subs: subs.all(), entails, batched };
+  return { member, reading, subs: subs.all(), entails: patternEntails(member, s, p, o), batched };
 }
 
 /**
