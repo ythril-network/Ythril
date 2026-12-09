@@ -36,7 +36,7 @@ const DEPTH = 3;
 const W = 1280, H = 800;
 
 /** The mean thread-CPU ms of `pass` over `runs` runs; `prepare` runs before each, untimed, and hands the pass its input. */
-function cpuPerRun<T>(prepare: () => T, pass: (input: T) => void, runs = RUNS): number {
+function meanCpu<T>(prepare: () => T, pass: (input: T) => void, runs: number): number {
   let spent = 0;
   for (let k = 0; k < runs; k++) {
     const input = prepare();
@@ -45,6 +45,20 @@ function cpuPerRun<T>(prepare: () => T, pass: (input: T) => void, runs = RUNS): 
     spent += threadCpuMs() - t0;
   }
   return spent / runs;
+}
+
+/**
+ * The mean thread-CPU ms of `pass` (see `meanCpu`), measured once more when the first measure is over `budget`, and printed when it is: a
+ * loaded machine raises even thread CPU time (cache and frequency), and bundle-441's preflight 5 saw the pick at 24.5 ms against 20 while
+ * other runs shared the host. A bound missed twice is the finding (pitfall-slow-load-reported-as-failure); the retry is always printed, so a
+ * case that keeps needing one is seen.
+ */
+function cpuPerRun<T>(budget: number, label: string, prepare: () => T, pass: (input: T) => void, runs = RUNS): number {
+  const first = meanCpu(prepare, pass, runs);
+  if (first <= budget) return first;
+  const second = meanCpu(prepare, pass, runs);
+  console.warn(`budgets: ${label} took ${first.toFixed(1)} ms against ${budget} ms; measured again: ${second.toFixed(1)} ms`);
+  return second;
 }
 const busiest = (c: GraphCloud): number => c.degree.reduce((best, d, i, all) => (d > all[best] ? i : best), 0);
 /** Five types and five labels hidden, never the busiest record's type, so the walk still starts. */
@@ -67,7 +81,7 @@ describe('budgets at 100k records (DEC-F48-2)', () => {
   it('the first search on a freshly loaded cloud stays within 30 ms, with nearly every name matching', () => {
     let hits = 0;
     const answer = syntheticAnswer100k();
-    const ms = cpuPerRun(() => {
+    const ms = cpuPerRun(SEARCH_MS, 'first search', () => {
       const fresh = parseGraphCloud(answer);
       return { fresh, dot: cloudVisibility(fresh, NONE).dot };
     }, ({ fresh, dot }) => { hits = searchMatches(fresh, EVERY_NAME, dot).length; });
@@ -78,7 +92,7 @@ describe('budgets at 100k records (DEC-F48-2)', () => {
   it('a search pass over 100k names stays within 30 ms, with nearly every name matching', () => {
     const dot = cloudVisibility(cloud, NONE).dot;
     let hits = searchMatches(cloud, EVERY_NAME, dot).length;
-    const ms = cpuPerRun(() => dot, (d) => { hits = searchMatches(cloud, EVERY_NAME, d).length; });
+    const ms = cpuPerRun(SEARCH_MS, 'warm search', () => dot, (d) => { hits = searchMatches(cloud, EVERY_NAME, d).length; });
     expect(hits).toBeGreaterThan(n * HITS_FLOOR);
     expect(ms, `warm search ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(SEARCH_MS);
   });
@@ -87,7 +101,7 @@ describe('budgets at 100k records (DEC-F48-2)', () => {
     const filter = someHidden(cloud);
     const root = busiest(cloud);
     let shown = 0, picked = -1;
-    const ms = cpuPerRun(() => filter, (f) => {
+    const ms = cpuPerRun(FILTER_MS, 'filter apply', () => filter, (f) => {
       const view = applyView(cloud, f, '', root, DEPTH);
       shown = view.visibility.shownRecords;
       picked = view.picked;
@@ -103,7 +117,7 @@ describe('budgets at 100k records (DEC-F48-2)', () => {
     const edge = cloudVisibility(cloud, { hiddenTypes: new Set(), hiddenLabels: new Set(resolves) }).edge;
     const root = busiest(cloud);
     let reached = 0;
-    const ms = cpuPerRun(() => edge, (e) => { reached = neighbourhood(cloud, root, DEPTH, e).members.length; });
+    const ms = cpuPerRun(WALK_MS, 'depth-3 walk', () => edge, (e) => { reached = neighbourhood(cloud, root, DEPTH, e).members.length; });
     expect(reached, 'the walk crossed tiles').toBeGreaterThan(n * WALK_FLOOR);
     expect(ms, `depth-3 walk ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(WALK_MS);
   });
@@ -120,7 +134,7 @@ describe('budgets at 100k records (DEC-F48-2)', () => {
     const target = busiest(cloud);
     const [x, y] = [aim[target * PROJECTED], aim[target * PROJECTED + 1]];
     let hit = -1;
-    const ms = cpuPerRun(() => positions, (p) => { hit = pickDot(projectDots(p, sizes, cam, W, H), alpha, x, y); });
+    const ms = cpuPerRun(PICK_MS, 'pick', () => positions, (p) => { hit = pickDot(projectDots(p, sizes, cam, W, H), alpha, x, y); });
     expect(hit, 'a dot under the pointer was found').toBeGreaterThanOrEqual(0);
     expect(ms, `pick ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(PICK_MS);
   });
