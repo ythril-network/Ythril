@@ -573,6 +573,9 @@ function readFields(
     }
     L.reason(t.answer === 'mapper-predicate' || t.answer === 'product' ? 'field-not-of-this-kind' : 'predicate-without-term', qs);
   }
+  // A property one address of which carries a tag or a unit is read as such at every address (R5-2): a plain value at its other address is answered
+  // beside the unit one, never read apart from it and then replaced by it with no word.
+  for (const [prop, byAddress] of plain) if (unmarked.has(prop)) { unmarked.get(prop)!.push(...byAddress.flat()); plain.delete(prop); }
   readPlainProperties(L, kind, type, plain, ctx, properties);
   for (const [base, entries] of marked) readMarked(L, readers, base, markOf(typeSchema, base)!, entries, properties);
   for (const [prop, qs] of unmarked) readUnmarked(L, readers, prop, qs, properties);
