@@ -49,7 +49,7 @@ import { trustFor, sourceAddressesOnInsert, sourceAddressesOnConverge, type Plan
 import { convergeResult, finishInsert, foldRemovals, vectorBeforeWrite, type FoldedRemovals } from './plan-steps.js';
 import { labelReadingsFor } from '../../spaces/schema-closure-memo.js';
 import { endTypesAsDeclared, type LabelReadings } from '@ythril-network/schema/internal';
-import { declaredEdge, convergedEdge, convergedInBody, tripletOf, tripletsToRead, type NormalisedFrom } from './edge-declared-form.js';
+import { declaredEdge, convergedEdge, convergedInBody, tripletOf, tripletsToRead, type Declared, type NormalisedFrom } from './edge-declared-form.js';
 
 export interface EdgeInput {
   from: string;
@@ -76,6 +76,12 @@ export interface EdgeInput {
   instanceWrittenKeys?: readonly string[];
   /** Dot paths removed from the stored edge after the merge (`foldRemovals`); refused on an insert, and a system field or a malformed path is refused by name. */
   deleteFields?: readonly string[];
+  /**
+   * The id of the stored edge this write is a statement of (an RDF import's statement at an edge's own address). It only addresses, never makes an
+   * identity (an insert takes its id from its triplet), and it is read only when the write's own triplet is that edge's: then the write is that row
+   * ({@link edgeNamedBy}). A write that names no id finds its edge by its triplet and its spellings, as every write does.
+   */
+  edgeId?: string;
   /** The target tag array, written as it is in place of the union (`foldRemovals`): how a caller takes one tag away. */
   replaceTags?: readonly string[];
 }
@@ -83,6 +89,23 @@ export interface EdgeInput {
 // Declared in `write-validation.ts`, beside the `SchemaViolationError` it extends; re-exported because this is where the
 // refusal is raised and `edges.ts` and `bulk.ts` already import it from here.
 export { EdgeSchemaViolation };
+
+/**
+ * The stored edge a write names by its id (`EdgeInput.edgeId`) AND by its own triplet, as the read set holds it, or `null`: the write names no id, or its own
+ * triplet (as sent, not turned to its declared form) is not that edge's. One relationship can be stored as two rows (06h: `Mia owns Fluffy` and, from before
+ * the declaration, `Fluffy ownedBy Mia`); a statement at the second row's address says that row, and the declared form of its triplet is the other row's.
+ * The read set must hold the triplet ({@link edgeWant} reads every spelling of the relationship), and is asked nothing for a write that names no id.
+ */
+export function edgeNamedBy(view: Pick<ReadSet, 'triplet'>, sent: Pick<EdgeInput, 'from' | 'to' | 'label' | 'opts' | 'edgeId'>): EdgeDoc | null {
+  if (sent.edgeId === undefined) return null;
+  const row = view.triplet(tripletOf(sent));
+  return row !== null && row._id === sent.edgeId ? row : null;
+}
+
+/** `declared`, the declared form of `sent` (a planner entry's own `declaredEdge` call), unless `sent` is a statement of the stored row it names ({@link edgeNamedBy}): that row is judged as it is stored. */
+function unlessNamed(view: Pick<ReadSet, 'triplet'>, sent: EdgeInput, declared: Declared<EdgeInput>): Declared<EdgeInput> {
+  return edgeNamedBy(view, sent) !== null ? { input: sent } : declared;
+}
 
 export interface EdgePlanned {
   plan: WritePlan;
@@ -477,7 +500,7 @@ export function edgeRefusal(
   // Q-767: the DECLARED edge is judged and stored (an inverse name swapped), converged onto a stored symmetric reverse (`storedEdgeOf`) or
   // onto one that passed earlier in this body (U9); the body's earlier edges are counted in their declared form too.
   const readings = labelReadingsFor(write);
-  const declared = declaredEdge(readings, sent);
+  const declared = unlessNamed(view, sent, declaredEdge(readings, sent));
   const passed = sameBody.map(e => tripletOf(declaredEdge(readings, e).input));
   if (subject?.minted) view.mint(subject.id);
   const found = storedEdgeOf(view, declared.input, readings);
@@ -557,7 +580,7 @@ export async function meantEdgesFor(
   if (subject?.minted) view.mint(subject.id);
   // Q-767: each input in its declared form, converged as the refusal will converge it, so the row read here is the row it judges.
   const readings = labelReadingsFor(write);
-  const stored = inputs.map(i => storedEdgeOf(view, declaredEdge(readings, i).input, readings).existing).filter((e): e is EdgeDoc => e !== null);
+  const stored = inputs.map(i => storedEdgeOf(view, unlessNamed(view, i, declaredEdge(readings, i)).input, readings).existing).filter((e): e is EdgeDoc => e !== null);
   const eraOf = stored.length === 0 ? undefined : await eraResolverFor(spaceId, write, 'edge', stored, UNFINISHED_RUN);
   const read = new Set(stored);
   return (existing) => {
@@ -600,7 +623,7 @@ export async function planEdge(spaceId: string, sent: EdgeInput, view: ReadSet, 
   const trusted = edgeTrust(spaceId, trust);
   const write = readMetaForWrite(spaceId, trusted?.planMeta);
   // Q-767: the DECLARED edge is what is planned, its id the declared write's (ends and end kinds swapped for an inverse name).
-  const declared = declaredEdge(labelReadingsFor(write), sent);
+  const declared = unlessNamed(view, sent, declaredEdge(labelReadingsFor(write), sent));
   // The refusal first: nothing below is decided, noted or embedded for an edge the space does not allow. It hands back the input as judged
   // (converged onto a stored symmetric reverse), which is the edge planned below.
   const allowed = edgeRefusal(spaceId, declared.input, view, undefined, [], write, await meantEdgesFor(spaceId, write, view, [declared.input]));

@@ -86,7 +86,7 @@ const INSERTS_OWN = ['createdAt', 'updatedAt'] as const;
  * @throws RangeError when the union of the two statements' source addresses is over the bound.
  */
 export function foldRestatement<P extends InsertLike>(insert: P, converge: InsertLike, stated: readonly string[]): P {
-  if (restatementOverBound(insert, converge)) throw new RangeError('the source addresses of an edge stated twice are over the bound a record keeps');
+  if (restatementOverBound(insert, converge)) throw new RangeError('the source addresses of an edge\'s statements are over the bound a record keeps');
   const { seq: _seq, ...left } = converge.result as Record<string, unknown>;
   const merged: Record<string, unknown> = { ...left };
   const keep = (field: string): void => { if (insert.result[field] === undefined) delete merged[field]; else merged[field] = insert.result[field]; };
@@ -133,13 +133,20 @@ export interface RestatedOverBound { readonly index: number; readonly count: num
  *   says something other than the plan before it leaves although it changes nothing against the stored record: a statement that restates the stored
  *   value after one that changed it wins over it, as a later statement of an inserted edge does.
  *
- * A folded statement is no write of its own: its `unchanged` entry is set. `plans` and `unchanged` are edited in place; nothing else is.
+ * A folded statement is no write of its own: its `unchanged` entry is set. A stored edge's plan something was folded into is judged again once all the
+ * statements are in ({@link changesNothing}, against the stored record): statements that together leave what the store holds (2001, then 1999 where 1999 is
+ * stored) are no write, at every import of the file (R12-1; 06f: a record that already says everything the file states is not written at all).
+ * `plans` and `unchanged` are edited in place; nothing else is.
  *
  * @param statedOf the edge fields the statement at an index states (`STATED_FIELDS.edge` names), which a fold onto an insert lays over it.
+ * @param before the stored record each plan converges onto, read before any was planned (`null` for an insert), by the plan's index.
  */
-export function foldRestatedEdges(plans: Array<WritePlan | null>, unchanged: boolean[], statedOf: (index: number) => readonly string[]): RestatedOverBound[] {
+export function foldRestatedEdges(
+  plans: Array<WritePlan | null>, unchanged: boolean[], statedOf: (index: number) => readonly string[], before: ReadonlyArray<ConvergeBefore | null>,
+): RestatedOverBound[] {
   const refused: RestatedOverBound[] = [];
   const writes = new Map<string, number>();
+  const foldedInto = new Set<number>();
   plans.forEach((plan, i) => {
     if (plan === null || plan.kind !== 'edge' || plan.op === 'delete') return;
     const held = writes.get(plan.id);
@@ -153,9 +160,11 @@ export function foldRestatedEdges(plans: Array<WritePlan | null>, unchanged: boo
     } else {
       if (unchanged[i] && changesNothing({ doc: first.result }, plan)) return;
       plans[at] = foldConverge(first, plan);
+      foldedInto.add(at);
     }
     unchanged[i] = true;
   });
+  for (const at of foldedInto) unchanged[at] = changesNothing(before[at] ?? null, plans[at]!);
   return refused;
 }
 

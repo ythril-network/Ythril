@@ -43,7 +43,7 @@ import type { RecordKind, TermOwner } from './term-iri.js';
 import { namersOfProperty } from './property-home.js';
 import { recordOfAddress, termOfIri, type AddressNames } from './term-reverse.js';
 import { edgeLabelOf, spokenOf } from './edge-label-of.js';
-import { endsOfStoredEdge, statesStoredEdge } from './edge-statement-agrees.js';
+import { endsOfStoredEdge, statesStoredEdge, type EdgeEndsAndLabel } from './edge-statement-agrees.js';
 import { ythrilIri } from './ythril-vocabulary.js';
 import { MAX_SOURCE_ADDRESSES, OWL_SAME_AS, storedSourceAddresses, unionOfAddresses } from './source-address-values.js';
 import { readSourceAddresses } from './source-address-statements.js';
@@ -740,8 +740,7 @@ function edgeOp(L: Ledger, subject: Subject, graph: string | null, classLabel: s
   if ('code' in to) { L.rest(to.code); return null; }
   // An edge's address names ONE stored edge, and the planner keys an edge by its triplet: a statement of other ends or another label would
   // converge onto the address and write a NEW edge carrying the stored one's values (review F3). The address and the statement must agree.
-  const addressed = (subject.address?.of === 'space' ? ctx.stored.get(recordKey('edge', subject.address.id))?.doc : undefined) as
-    { from?: unknown; to?: unknown; label?: unknown; fromKind?: unknown; toKind?: unknown } | undefined;
+  const addressed = (subject.address?.of === 'space' ? ctx.stored.get(recordKey('edge', subject.address.id))?.doc : undefined) as EdgeEndsAndLabel | undefined;
   // (A stored edge always states its ends; a context row that does not is a partial one and there is nothing to compare it with.)
   // The statement may spell the stored edge from the other end (a symmetric label) or under its inverse name: that is the edge, not another one.
   if (addressed?.from !== undefined && !statesStoredEdge(ctx.meta, addressed, { from: from.ref.id, to: to.ref.id, label })) {
