@@ -473,7 +473,7 @@ export class RecordDrawerComponent {
         this.opening.cancel();
         this.notes.set(new Map());
         for (const g of this.groups) {
-          if (dr && dr.kind !== 'edge') g.load(spaceId, dr.record._id); else g.clear();
+          if (dr && dr.kind !== 'edge') g.load(spaceId, dr.record._id, dr.kind); else g.clear();
         }
       });
     });
