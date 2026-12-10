@@ -39,6 +39,20 @@ describe('leastThreadCpuMs, the least CPU time of several passes', () => {
     expect(ms).toBeLessThan(120);
   });
 
+  it('runs the untimed setup before each pass, hands its value to the pass, and leaves its cost out of the time', () => {
+    // The setup spins 100 ms before every pass; the pass spins 60 ms. A time that counted the setup would read 160 ms or more.
+    let setups = 0;
+    const { result, ms } = leastThreadCpuMs(
+      (input: number) => { spin(60); return input; },
+      3,
+      () => { spin(100); return ++setups; },
+    );
+    expect(setups).toBe(3);
+    expect(result, 'the pass got the last setup\'s value').toBe(3);
+    expect(ms).toBeGreaterThan(40);
+    expect(ms).toBeLessThan(120);
+  });
+
   it('refuses a count that is not a whole number of passes', () => {
     for (const runs of [0, -1, 1.5, NaN]) expect(() => leastThreadCpuMs(() => 0, runs)).toThrow(RangeError);
   });
