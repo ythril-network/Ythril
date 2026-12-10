@@ -223,8 +223,10 @@ let clouds = 0;
       }
       <!-- help follows the app's Help switch, as mockup C r2 places it: one short keys line at the stage's foot, the rest in the whole-space panel -->
       @if (helpShown() && drawn()) { <p class="cloud-hint">{{ 'graph.cloud.help.keys' | transloco }}</p> }
-      @if (shownText(); as shown) { <p class="cloud-counts">{{ shown }}</p> }
-      @if (cloud?.cut; as cut) { <app-graph-cut-notice [cut]="cut" [busy]="loadAll.busy()" [failed]="loadAll.failed()" [allLoaded]="loadAll.done()" [help]="helpShown()" (loadAll)="loadAllRecords()" /> }
+      <div class="cloud-readout">
+        @if (shownText(); as shown) { <p class="cloud-counts">{{ shown }}</p> }
+        @if (cloud?.cut; as cut) { <app-graph-cut-notice [cut]="cut" [busy]="loadAll.busy()" [failed]="loadAll.failed()" [allLoaded]="loadAll.done()" [help]="helpShown()" (loadAll)="loadAllRecords()" /> }
+      </div>
     </div>
     @if (picked(); as p) {
       @if (cloud; as c) {
@@ -291,11 +293,16 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
   private readonly lines = new CloudLines();
   /** The lines drawn lit, built when the alphas change (`focusedLines`): the lines Labels names. */
   private focused: Int32Array = NO_MATCHES;
-  /** The counts as shown of total ("4 of 6 records · 1 of 4 edges"), under the stage, with no WebGL too. */
+  /**
+   * The counts as shown of total ("4 of 6 records · 1 of 4 edges"), in the stage's readout, with no WebGL too. A cut answer counts against the
+   * totals it names, not against the records it carries, so a cut cloud never reads "250,000 of 250,000" (drive 3, V1).
+   */
   protected readonly shownText = computed(() => {
     const v = this.visibility();
     if (!v) return null;
-    return `${this.plural.text('graph.cloud.shownRecords', v.totalRecords, { shown: v.shownRecords })} · ${this.plural.text('graph.cloud.shownEdges', v.totalEdges, { shown: v.shownEdges })}`;
+    const cut = this.cloudState()?.cloud.cut;
+    const records = cut?.records.total ?? v.totalRecords, edges = cut?.edges.total ?? v.totalEdges;
+    return `${this.plural.text('graph.cloud.shownRecords', records, { shown: v.shownRecords })} · ${this.plural.text('graph.cloud.shownEdges', edges, { shown: v.shownEdges })}`;
   });
   /** The text in the search field, as typed (`text`); the selection's search follows it after the wait. */
   protected readonly searchWait = new SearchWait((text) => { this.dispatch({ kind: 'search', text }); });

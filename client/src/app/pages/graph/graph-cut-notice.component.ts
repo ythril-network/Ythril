@@ -10,11 +10,12 @@ import { GRAPH_PHONE_MAX_WIDTH } from './graph-cloud.styles';
 import { ALL_MAX_RECORDS } from './graph-cloud-read';
 
 /**
- * The cut notice under the Graph tab's counts (bundle-443, Q-1101; design revision 2: C-F6, A-F2): a cloud the server cut to its ceiling says
+ * The cut notice under the Graph tab's counts, in the stage's readout (bundle-443, Q-1101; design revision 2: C-F6, A-F2): a cloud the server cut to its ceiling says
  * "Loaded N of M records", in the counts' one wording with the language's plural forms and number format, in a status region, with Load all.
  *
  * What it prevents:
- * - A cut cloud read as the whole space: the notice is drawn whenever the answer carries a cut, and only then.
+ * - A cut cloud read as the whole space: the notice is drawn whenever the answer carries a cut, and only then, in the readout at the stage's top
+ *   (a laptop's stage foot is under the page's fold, so a notice drawn there was not seen: drive 3, V1).
  * - A press that asks twice, or a wait that says nothing: Load all is disabled and aria-busy while its read is in flight, and a refusal or a
  *   give-up is said in words beside it.
  * - A cut that hides which kind it cut: where the answer's `byKind` shows a kind with fewer loaded than it holds, the notice says that kind's
@@ -30,8 +31,8 @@ import { ALL_MAX_RECORDS } from './graph-cloud-read';
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [TranslocoPipe],
   styles: [`
-    :host { position: absolute; right: 10px; bottom: 10px; z-index: 2; display: flex; flex-direction: column; align-items: flex-end; gap: 4px;
-      max-width: calc(100% - 20px); font-size: 11.5px; color: var(--text-muted); }
+    :host { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; max-width: 100%; pointer-events: auto;
+      font-size: 11.5px; color: var(--text-muted); }
     .cut-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; padding: 4px 8px;
       background: color-mix(in srgb, var(--bg-primary) 85%, transparent); border: 1px solid var(--border); border-radius: 6px; }
     .cut-text { margin: 0; font-variant-numeric: tabular-nums; color: var(--text-primary); }
@@ -42,7 +43,7 @@ import { ALL_MAX_RECORDS } from './graph-cloud-read';
     .cut-load:disabled { cursor: default; opacity: 0.6; }
     .cut-load:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     @media (forced-colors: active) { .cut-row { border-color: CanvasText; } }
-    @media (max-width: ${GRAPH_PHONE_MAX_WIDTH}px) { :host { right: 6px; bottom: 6px; font-size: 10.5px; } }
+    @media (max-width: ${GRAPH_PHONE_MAX_WIDTH}px) { :host { font-size: 10.5px; } }
   `],
   template: `
     @if (help()) { <p class="cut-help">{{ 'graph.cloud.help.cut' | transloco }}</p> }

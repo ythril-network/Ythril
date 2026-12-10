@@ -1,6 +1,6 @@
 /**
  * The Graph tab's cloud (Q-1075): the shared view bar (bundle-441: search, the filter menus and the controls) over a stage that holds the
- * canvas, the label layer, the state messages, Whole cloud in its top-left corner and the counts at its foot, in mockup C's look (F-48): the
+ * canvas, the label layer, the state messages, Whole cloud in its top-left corner and the readout (the counts, and a cut cloud's notice) at its foot, or at its top when cut, in mockup C's look (F-48): the
  * cloud on its dark ground, labels as small pills beside their dots, the pick's label in the accent colour.
  * A pick's record panel (Q-1077), or with no pick the whole-space panel (bundle-441), sits beside the stage; on a phone (`GRAPH_PHONE_MAX_WIDTH`) it is a bottom sheet over the stage's lower part and the bar's controls
  * fold behind one button (Q-1080).
@@ -20,6 +20,13 @@ const PHONE_COUNTS = { bottom: 6, line: 17, pad: 4, border: 1 };
 const PHONE_COUNTS_HEIGHT = PHONE_COUNTS.line + 2 * PHONE_COUNTS.pad + 2 * PHONE_COUNTS.border;
 /** The gap, in px, between the keys line and the counts box under it. */
 const PHONE_HINT_GAP = 6;
+
+/**
+ * Whole cloud's pill in the stage's top-left corner: its offset and its height (the shared pill's, `VIEW_BAR_TOKENS`), and the gap below it. The
+ * readout drawn at the stage's top starts under that row, so no width puts the counts chip over the pill (drive 3, V3).
+ */
+const CORNER = { top: 10, pill: 24, gap: 6 };
+const READOUT_TOP = CORNER.top + CORNER.pill + CORNER.gap;
 
 export const GRAPH_CLOUD_STYLES = `
   :host {
@@ -62,11 +69,19 @@ export const GRAPH_CLOUD_STYLES = `
   @media (min-width: 1100px) { .cloud-kinds { order: -1; } }
 
   /* the counts at the stage's foot (r2 .stats-ov), shown of total */
-  .cloud-counts {
+  .cloud-readout {
     position: absolute;
     right: 10px;
     bottom: 10px;
     z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+    max-width: calc(100% - 20px);
+    pointer-events: none;
+  }
+  .cloud-counts {
     margin: 0;
     padding: 4px 8px;
     font-size: 11.5px;
@@ -91,11 +106,13 @@ export const GRAPH_CLOUD_STYLES = `
     pointer-events: none;
   }
   /* Whole cloud in the stage's top-left corner; its look is the shared pill's (vb-pill, VIEW_BAR_TOKENS), only its place is here */
-  .vb-corner { position: absolute; top: 10px; left: 10px; z-index: 2; }
-  /* a cut cloud's notice (app-graph-cut-notice) takes the foot's right corner: the counts move to the top-right corner above it */
-  .cloud-stage.cut .cloud-counts { bottom: auto; top: 10px; }
+  .vb-corner { position: absolute; top: ${CORNER.top}px; left: 10px; z-index: 2; }
+  /*
+   * a cut cloud's readout (the counts and the cut notice, drive 3 V1) is drawn at the stage's top, under the Whole cloud pill's row: on a laptop the
+   * stage's foot is under the page's fold, and the pill's row keeps the chip from meeting the pill at any width (V3)
+   */
+  .cloud-stage.cut .cloud-readout { bottom: auto; top: ${READOUT_TOP}px; }
   @media (forced-colors: active) { .cloud-counts { border-color: CanvasText; } }
-
   .cloud-main { display: flex; flex: 1; min-height: 0; gap: 10px; }
   .cloud-panel { flex: 0 0 380px; max-width: 40%; }
   @media (max-width: ${GRAPH_PHONE_MAX_WIDTH}px) {
@@ -105,14 +122,13 @@ export const GRAPH_CLOUD_STYLES = `
     .cloud-tools.open { display: flex; flex-basis: 100%; justify-content: center; }
     .cloud-kinds { display: none; }
     .cloud-kinds.open { display: flex; }
-    .cloud-counts { font-size: 10.5px; line-height: ${PHONE_COUNTS.line}px; padding: ${PHONE_COUNTS.pad}px 8px; bottom: ${PHONE_COUNTS.bottom}px; right: 6px; }
+    .cloud-readout { bottom: ${PHONE_COUNTS.bottom}px; right: 6px; max-width: calc(100% - 12px); }
+    .cloud-counts { font-size: 10.5px; line-height: ${PHONE_COUNTS.line}px; padding: ${PHONE_COUNTS.pad}px 8px; }
     /* too narrow to sit beside the counts: the keys line spans the stage just above them */
     .cloud-hint { left: 6px; right: 6px; bottom: ${PHONE_COUNTS.bottom + PHONE_COUNTS_HEIGHT + PHONE_HINT_GAP}px; max-width: none; font-size: 10.5px; }
     .cloud-stage.record-open .cloud-hint { bottom: 16px; }
-    /* a cut answer's notice sits at the stage's foot, where the keys line spans the stage: the notice's own words win the place */
-    .cloud-stage.cut .cloud-hint { display: none; }
-    /* the sheet's top edge is laid over the stage's foot: the counts move to its top-right, where the sheet does not reach */
-    .cloud-stage.record-open .cloud-counts { bottom: auto; top: 6px; }
+    /* the sheet's top edge is laid over the stage's foot: the readout moves to the stage's top-right, under the Whole cloud pill's row, where the sheet does not reach */
+    .cloud-stage.record-open .cloud-readout { bottom: auto; top: ${READOUT_TOP}px; }
     .cloud-main { flex: none; position: relative; }
     /* the stage is the screen's height under the bar, so the cloud is usable at once */
     .cloud-stage { flex: none; width: 100%; height: max(320px, calc(100dvh - 8rem)); }
