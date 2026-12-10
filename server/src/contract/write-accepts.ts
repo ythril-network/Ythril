@@ -26,9 +26,11 @@
  *
  * ## What it is not
  *
- * It does not decorate an answer (`api/decorate-json-answer.ts` on REST, `mcp/schema-warnings.ts` on MCP), does not validate a value, and
- * does not judge a nested key (each door's body shape refuses those). It judges the TOP level of a single record body — a bulk item is
- * judged against `acceptedWriteKeys('bulk.write', collection)` by `brain/bulk.ts`, with the same membership and wording helpers.
+ * It does not decorate an answer (`api/decorate-json-answer.ts` on REST, `mcp/schema-warnings.ts` on MCP) and does not validate a value. It
+ * judges the TOP level of a single record body, and the keys of the edges written inline in its `edges[]` (`unknownNestedEdgeKeys`, which a bulk
+ * item's nested edges are judged by too, against the keys `edges.items` of the item schema publishes); any other nested object is held to
+ * its schema by the door. A bulk item is judged against `acceptedWriteKeys('bulk.write', collection)` by `brain/bulk-unknown-fields.ts`, with
+ * the same membership and wording helpers.
  */
 import * as entityTools from '../mcp/tools/entity.js';
 import * as factTools from '../mcp/tools/fact.js';
@@ -38,7 +40,7 @@ import * as linkTools from '../mcp/tools/link.js';
 import * as fileTools from '../mcp/tools/file.js';
 import * as bulkTools from '../mcp/tools/bulk.js';
 import type { ToolHandler, ToolSchemas } from '../mcp/tools/types.js';
-import { retiredWriteField, retiredWriteFieldHint } from '../brain/retired-write-fields.js';
+import { retiredInlineEdgeField, retiredWriteField, retiredWriteFieldHint } from '../brain/retired-write-fields.js';
 import { unknownWriteFieldsMode } from '../spaces/spaces.js';
 import { findSpace } from '../spaces/space-lookup.js';
 import { NAME_QUOTED, REFUSAL_NAMES_MAX, peerText, unrecognizedKeysIssue, type ParseRefusalIssue } from '../util/log.js';
@@ -355,29 +357,97 @@ export function answerUnknownWriteFields(body: unknown, operation: string, targe
   const accepted = acceptedOf(operation);
   if (!isPlainObject(body)) return { unknown: [], unknownTotal: 0, rows: [], refused: false };
 
-  const retiredField = retiredWriteField(body);
+  // An edge written inline with the record is part of the body: its keys are judged here, by the judge a bulk item's nested edges are judged by.
+  const inlineEdges = inlineEdgeKeysOf(operation);
+  const retiredField = retiredWriteField(body) ?? (inlineEdges === null ? null : retiredInlineEdgeField(body)?.field ?? null);
   const retired = retiredField?.message ?? null;
   const names = unknownKeysOf(body, accepted.keys);
+  const nested = inlineEdges === null ? [] : unknownNestedEdgeKeys(body, inlineEdges);
+  const total = names.length + nested.length;
   const mode: UnknownWriteFieldAnswer = unknownWriteFieldsMode(targetSpaceId === undefined ? undefined : findSpace(targetSpaceId));
-  const unknownRefused = names.length > 0 && mode === 'refuse';
+  const unknownRefused = total > 0 && mode === 'refuse';
   const refused = retired !== null || unknownRefused;
   const outcome: UnknownFieldOutcome = refused ? 'refused' : 'stored';
 
-  const { cut, rows } = unknownFieldRowsOf(names, outcome, accepted.sorted, {
+  const { cut, rows: topRows } = unknownFieldRowsOf(names, outcome, accepted.sorted, {
     sentence: accepted.sentence,
     echo: name => receivedValueSummary(Object.getOwnPropertyDescriptor(body, name)?.value),
   });
+  const nestedRows = inlineEdges === null ? [] : nestedEdgeUnknownRows(nested, outcome, inlineEdges, {
+    withSentence: true,
+    echo: ({ edge, key }) => receivedValueSummary(Object.getOwnPropertyDescriptor((body['edges'] as Record<string, unknown>[])[edge]!, key)?.value),
+  });
+  const rows = [...topRows, ...nestedRows];
 
-  if (names.length > 0) countJudgedCall(door, operation, mode, outcome);
+  if (total > 0) countJudgedCall(door, operation, mode, outcome);
 
-  const answer: UnknownFieldAnswer = { unknown: cut, unknownTotal: names.length, rows, refused };
+  const labelled = [...cut, ...nested.map(({ edge, key }) => nestedEdgeKeyLabel(edge, key))];
+  const answer: UnknownFieldAnswer = { unknown: labelled.slice(0, REFUSAL_NAMES_MAX), unknownTotal: total, rows, refused };
   if (retired !== null) {
     answer.refusal = { error: retired, ...(retiredField?.code ? { code: retiredField.code } : {}), ...(rows.length > 0 ? { warnings: rows } : {}) };
   } else if (unknownRefused) {
-    const built = unrecognizedKeysIssue(names);
+    const built = unrecognizedKeysIssue([...names, ...nested.map(({ edge, key }) => nestedEdgeKeyLabel(edge, key))]);
     answer.refusal = { error: built.reason, issues: [built.issue], warnings: rows };
   }
   return answer;
+}
+
+// ── The edges nested in a record ─────────────────────────────────────────────────────────────────
+
+/** An edge written inline with a single record is judged by the keys of the edge nested in the `save_bulk` item of the same kind of record. */
+const INLINE_EDGE_COLLECTION: Readonly<Record<string, string>> = Object.freeze({
+  'entity.create': 'entities', 'entity.update': 'entities',
+  'fact.create': 'facts', 'fact.update': 'facts',
+  'chrono.create': 'chrono', 'chrono.update': 'chrono',
+});
+
+/** What an edge written inline with `operation`'s record takes, or `null` when that operation's record takes no inline edges. */
+function inlineEdgeKeysOf(operation: string): Accepted | null {
+  const collection = INLINE_EDGE_COLLECTION[operation];
+  return collection === undefined ? null : acceptedNestedEdgeKeys(collection);
+}
+
+/** One key an edge nested in a record carries and the edge does not take, with the index of that edge in the record's `edges`. */
+export interface NestedEdgeKey { edge: number; key: string }
+
+/** How a nested key is named in an answer: `edges[<i>].<key>`, the key cut as every name is. */
+function nestedEdgeKeyLabel(edge: number, key: string): string {
+  return `edges[${edge}].${peerText(key, { max: NAME_QUOTED })}`;
+}
+
+/**
+ * The keys the edges nested in a record's (or a bulk item's) `edges[]` carry that an edge does not take, each with the index of its edge, in the
+ * order the record carries them. The one test every door and every bulk item uses (the same membership as {@link unknownKeysOf}, so a retired name
+ * and the schema stamp are not unknown here either). An entry that is not an object is skipped: the shape check of the connections refuses it.
+ */
+export function unknownNestedEdgeKeys(record: Record<string, unknown>, accepted: Accepted): NestedEdgeKey[] {
+  const edges = record['edges'];
+  if (!Array.isArray(edges)) return [];
+  const out: NestedEdgeKey[] = [];
+  for (const [edge, e] of edges.entries()) {
+    if (e === null || typeof e !== 'object' || Array.isArray(e)) continue;
+    for (const key of unknownKeysOf(e as Record<string, unknown>, accepted.keys)) out.push({ edge, key });
+  }
+  return out;
+}
+
+/**
+ * The rows that name the keys of nested edges: the ONE place a nested key is turned into a row, for a single record and for a bulk item. Each is
+ * worded and bounded as any other unknown name is (`unknownFieldRowsOf`, asked of the bare keys against the keys an edge takes) and then renamed
+ * `edges[<i>].<key>` by its position; the first row carries what an edge accepts when `withSentence` says this answer has not said it yet.
+ */
+export function nestedEdgeUnknownRows(
+  nested: readonly NestedEdgeKey[],
+  outcome: UnknownFieldOutcome,
+  accepted: Accepted,
+  { withSentence, echo }: { withSentence: boolean; echo?: (key: NestedEdgeKey) => unknown },
+): UnknownFieldRow[] {
+  if (nested.length === 0) return [];
+  const { cut, rows } = unknownFieldRowsOf(nested.map(n => n.key), outcome, accepted.sorted, {
+    ...(withSentence ? { sentence: `An edge written inline accepts: ${accepted.sorted.join(', ')}` } : {}),
+    ...(echo ? { echo: (_name: string, i: number) => echo(nested[i]!) } : {}),
+  });
+  return rows.map((row, i) => (i < cut.length ? { ...row, field: nestedEdgeKeyLabel(nested[i]!.edge, nested[i]!.key) } : row));
 }
 
 /** `{ nearMiss }` when the (cut) name is a near miss of an accepted key, else nothing, so an absent hint is an absent key. */
@@ -404,7 +474,7 @@ export function unknownFieldRowsOf(
   names: readonly string[],
   outcome: UnknownFieldOutcome,
   sorted: readonly string[],
-  { sentence, echo = () => undefined }: { sentence?: string | undefined; echo?: (name: string) => unknown } = {},
+  { sentence, echo = () => undefined }: { sentence?: string | undefined; echo?: (name: string, index: number) => unknown } = {},
 ): { cut: string[]; rows: UnknownFieldRow[] } {
   const rowed = names.slice(0, REFUSAL_NAMES_MAX);
   const cut = rowed.map(n => peerText(n, { max: NAME_QUOTED }));
@@ -413,7 +483,7 @@ export function unknownFieldRowsOf(
     ...rowed.map((name, i): UnknownFieldRow => ({
       field: name,
       code: UNKNOWN_FIELD_CODE,
-      value: echo(name),
+      value: echo(name, i),
       reason: unknownFieldReason(outcome, {
         ...(i === 0 && sentence !== undefined ? { accepted: sentence } : {}),
         ...nearMissOption(cut[i]!, sorted),

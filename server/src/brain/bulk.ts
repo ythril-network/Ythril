@@ -51,7 +51,7 @@ export const BULK_MAX_PER_TYPE = 500;
 import { UUID_V4_RE, edgeEndpointKind, isWellFormedRef } from './entity-refs.js';
 import { REF_KINDS, isRefKind } from '../config/types-knowledge.js';
 import type { RefKind } from '../config/types-knowledge.js';
-import { retiredWriteFieldError } from './retired-write-fields.js';
+import { retiredInlineEdgeField, retiredWriteFieldError } from './retired-write-fields.js';
 import { RequestRefusal } from '../util/errors.js';
 import { refuseForkRowsNamed } from './forks.js';
 import { unknownBodyFields } from './query.js';
@@ -189,6 +189,9 @@ export function bulkBodyRefusal(
     for (const item of items) {
       const itemRetired = retiredWriteFieldError(item);
       if (itemRetired) return { error: itemRetired };
+      // An edge nested in an item's `edges[]` is refused for a retired name as the item is. A top-level edge is an item of its own, with no nested edges.
+      const nestedRetired = key === 'edges' ? null : retiredInlineEdgeField(item);
+      if (nestedRetired) return { error: nestedRetired.field.message };
     }
   }
   return null;

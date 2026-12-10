@@ -157,6 +157,24 @@ export function retiredWriteFieldError(body: unknown): string | null {
 }
 
 /**
+ * The first retired (or reply-only) name an edge written INLINE carries, in the `edges[]` of a record body or of a bulk item, with the index
+ * of that edge, or `null`. An entry that is not a plain object is skipped: the shape check of the connections refuses it by its own words.
+ * The names are the ones a top-level body is refused for, read through the same table, so an inline edge is told what to send instead in the
+ * same sentence (Q-1104).
+ */
+export function retiredInlineEdgeField(body: unknown): { edge: number; field: RetiredWriteField } | null {
+  if (!body || typeof body !== 'object') return null;
+  const edges = (body as Record<string, unknown>)['edges'];
+  if (!Array.isArray(edges)) return null;
+  for (const [edge, e] of edges.entries()) {
+    if (e === null || typeof e !== 'object' || Array.isArray(e)) continue;
+    const field = retiredWriteField(e);
+    if (field !== null) return { edge, field };
+  }
+  return null;
+}
+
+/**
  * The sentence for ONE rejected property name, or `null` when it is simply unknown.
  *
  * For a door that has already decided to refuse and only needs to say why usefully — the MCP dispatcher,

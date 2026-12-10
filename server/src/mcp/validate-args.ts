@@ -27,7 +27,8 @@ import { invalidArgumentsSentence, missingArgumentDetail } from './argument-sent
 /** How a call is validated beyond the advertised schema. */
 export interface ValidateOptions {
   /**
-   * Let an argument the tool does not declare through at the TOP level (nested objects stay closed). It is for the tools whose unknown
+   * Let an argument the tool does not declare through at the TOP level and in the objects of its `edges` array (every other nested object
+   * stays closed; see `tolerantOf`). It is for the tools whose unknown
    * arguments the unknown-write-field judge answers (`judgedOperationOfTool`), and it is honoured for those alone: asked of any other
    * tool it is ignored, so a caller cannot open another tool's schema by passing it.
    */
@@ -39,6 +40,23 @@ export interface ArgsValidator {
   readonly schemas: ToolSchemas;
   /** Returns a human-readable error message if `args` violate the tool's schema, else `null`. */
   validate(tool: ToolHandler, args: Record<string, unknown>, options?: ValidateOptions): string | null;
+}
+
+/**
+ * The tolerant variant of a judged tool's schema: a SHALLOW COPY with the top level opened, and the objects of its `edges` array opened with it,
+ * because the judge answers the keys of an edge written inline as it answers the record's own (`unknownNestedEdgeKeys`). The keys an edge takes
+ * stay type-checked; only the ones it does not take pass through, to be warned about or refused by the judge. Never a change to what
+ * `materialisedSchema` returned, which `tools/list` shares.
+ */
+function tolerantOf(schema: Record<string, unknown>): Record<string, unknown> {
+  const open: Record<string, unknown> = { ...schema, additionalProperties: true };
+  const props = schema['properties'] as Record<string, Record<string, unknown> | undefined> | undefined;
+  const edges = props?.['edges'];
+  const items = edges?.['items'];
+  if (props !== undefined && edges !== undefined && items !== null && typeof items === 'object') {
+    open['properties'] = { ...props, edges: { ...edges, items: { ...(items as Record<string, unknown>), additionalProperties: true } } };
+  }
+  return open;
 }
 
 /** The cache key of the tolerant variant of a tool's validator: its own entry, beside (never inside) the strict one. */
@@ -77,7 +95,7 @@ export function makeArgsValidator(schemas: ToolSchemas, accessibleSpaceIds: read
         // The same materialisation `tools/list` advertises, not a second call to `inputSchema` — see B-6. The tolerant variant is a
         // SHALLOW COPY with the top level opened: never a change to what `materialisedSchema` returned, which `tools/list` shares.
         const schema = materialisedSchema(tool, schemas, accessibleSpaceIds, viewIds, constructViewIds) as Record<string, unknown>;
-        validate = ajv.compile((tolerant ? { ...schema, additionalProperties: true } : schema) as object);
+        validate = ajv.compile((tolerant ? tolerantOf(schema) : schema) as object);
         cache.set(key, validate);
         compiles++;
       }

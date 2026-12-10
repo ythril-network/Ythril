@@ -143,6 +143,13 @@ derivable, and optionally `weight`, `type`, `description`, `tags` and `propertie
 `addressed_to` from the same record to two parties are two different facts, and no array of bare ids can say
 which is which.
 
+An edge written inline takes `to`, `label`, `toKind`, `weight`, `type`, `description`, `tags`, `properties` and
+`suppressEmbeddings`. `suppressEmbeddings: true` stores the edge without a vector, as on `POST …/edges`; a value that
+is not a boolean is a `400`. This is the one list of an inline edge's keys, for a single record and for an item of a
+bulk write alike. Any other key on it is judged as an unknown field of the record: named `edges[0].<key>`, warned
+about in a `warn` space and refused in a `refuse` one. A retired name on it (`entityIds`, `memoryIds`, `chronoIds`,
+`languages`, `targetSpace`) is refused by name in either mode.
+
 ```json
 {
   "name": "Incident 2026-09-04",
@@ -345,7 +352,8 @@ record, and it is named **once per answer**, in the first unknown row, never in 
 **The space's setting decides the answer.** Set the space to `refuse` (`PATCH /api/spaces/:id` with
 `"unknownWriteFields": "refuse"`, see [Spaces API](06-spaces-api.md)) and the same write is refused before anything
 is stored: a `400` whose body carries the unknown fields in `issues` (`code: "unrecognized_keys"`) and as `warnings`
-rows, with the reason `unknown field — not accepted`. A retired name is refused by name in either mode.
+rows, with the reason `unknown field — not accepted`. A retired name is refused by name in either mode. The keys of an
+edge written inline in `edges` are judged the same way, named `edges[0].<key>`, on REST and on MCP.
 
 **The setting itself** is set at the top level of the space `PATCH` body (or with `update_space`): `"refuse"`, or
 `"warn"`, `""` or `null`, which clear it to the default; any other value is a `400` on every door. It is **this

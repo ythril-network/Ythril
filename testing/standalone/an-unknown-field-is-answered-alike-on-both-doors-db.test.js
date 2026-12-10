@@ -203,22 +203,21 @@ describe('an unknown field on a brain write is answered alike on both doors (b12
     });
   }
 
-  it('(c) a nested unknown key inside an inline edge stays refused by the MCP dispatcher, in warn, and the answer still names the top-level unknown key', async () => {
+  it('(c) a nested unknown key inside an inline edge is judged with the top-level one, in warn: written, and both named, the same on every door', async () => {
     setMode(S, 'absent');
     const failures = [];
     for (const s of judged().filter(x => acceptedOf({ tool: x.tool, addr: {} }).includes('edges'))) {
-      const target = await seed('entity');
-      const fx = await FIXTURES[s.op]();
-      const req = requestOf(fx, { extra: withKey(['edges', [{ to: target, label: 'rel', nestedUnknown: 1 }]], [UNKNOWN, UNKNOWN_VALUE]) });
-      for (const which of ['mcp', 'tool']) {
-        const a = await ask(which, req);
-        if (a.status !== 400 || !a.error.includes('nestedUnknown')) failures.push(`${s.op} ${which}: the nested unknown key was not refused by name (${a.status}): ${a.error.slice(0, 200)}`);
-        const bad = rowProblems(unknownRows(a.data), { outcome: 'refused', names: [UNKNOWN] });
+      for (const which of DOORS) {
+        const target = await seed('entity');
+        const fx = await FIXTURES[s.op]();
+        const a = await ask(which, requestOf(fx, { extra: withKey(['edges', [{ to: target, label: 'rel', nestedUnknown: 1 }]], [UNKNOWN, UNKNOWN_VALUE]) }));
+        if (a.refused) { failures.push(`${s.op} ${which}: refused (${a.status}): ${a.error.slice(0, 200)}`); continue; }
+        const bad = rowProblems(unknownRows(a.data), { outcome: 'stored', names: [UNKNOWN, 'edges[0].nestedUnknown'] });
         if (bad.length) failures.push(`${s.op} ${which}: ${bad.join('; ')}`);
       }
     }
     assert.ok(judged().some(x => acceptedOf({ tool: x.tool, addr: {} }).includes('edges')), 'no subject takes inline edges — the case ran over nothing');
-    assert.deepEqual(failures, [], 'tolerance is for the top level only: a nested unknown key is still the dispatcher\'s refusal, and it is one more reason to name the top-level key');
+    assert.deepEqual(failures, [], 'a key on an edge nested in the record is judged by the one judge, on the top level\'s terms, on every door (b451)');
   });
 
   // ── (d) names the accepted set must not contain through the prototype ────────────────────────────────────────────
