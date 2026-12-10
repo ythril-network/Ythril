@@ -90,6 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Graph:** the tab is a 3D cloud of a space or view (`GET /api/brain/spaces/:spaceId/graph-cloud`); a pick opens its record panel, whose Relations tab lists its relations by label, each opening its record, and its relations to facts, chrono, files and records outside the graph.
 - **Graph:** search by name lights and lists the matching records, most connected first, and Enter opens the first; the Entity types and Edge labels menus hide records and relations, the counts read shown of total, and Reset view and Zoom to fit join the bar.
 - **Graph:** with nothing picked, a side panel lists the most connected records and the types, each with Only; "/" goes to search, up to 200 listed records are reachable by Tab, a screen reader hears what is in view, and search, filters, lists and the record panel work without WebGL2.
+- **Graph:** the cloud can show facts, chrono, files and memories beside records, each kind a pill with its colour; Direction (Outbound, Inbound) and Labels walk a pick's relations, a click on a line opens that relation, and a cloud cut to fit says how much it shows, with Load all to fetch the rest (`kinds=all`, `all=1`). Reset view and Zoom to fit are icons on the Graph and Data model tabs.
 - **Edges:** an edge written under an inverse name, or a symmetric one written backwards, is stored as the one declared edge on every door, and the answer's `normalisedFrom` (`normalised` for inline edges) says what was sent; rows stored earlier are judged as the declared edge.
 - **Brain:** a **Data model** tab of its own draws the space's types in 3D: glass boxes that face you, placed near the types they join, one line per pair of types with its count, and Memories, Chrono and Files as dashed boxes; the Overview no longer holds the data model.
 - **Brain:** on the Data model tab, drag turns the view without limit, right-drag or Shift-drag pans, the wheel flies and Ctrl with it zooms, keys turn and tilt, Home goes back; Reset view and Zoom to fit sit at the right of the bar, the same controls as the Graph tab's.
@@ -255,10 +256,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Repository:** the contributor licence agreement, its signing workflow and the pull-request template are removed, and a standalone test fails if a guide, agreement or template for outside code returns.
 - **Media:** `ffmpeg` uses at most the container's CPUs (16 threads) and decodes audio once; a file it cannot decode fails its attempt instead of completing as one guessed segment.
 - **Image:** the image no longer carries `onnxruntime-web`, the browser build of the ONNX runtime the server never loaded: `docker image inspect` reports 959.6 MB before and 939.1 MB after, and `/app/node_modules` falls from 658 MiB to 567 MiB. Embedding and media are unchanged.
-
-### Removed
-
-- **Graph:** the previous view's direction and labels controls are gone.
 
 ### Fixed
 
