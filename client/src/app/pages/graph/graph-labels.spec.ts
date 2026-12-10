@@ -12,7 +12,7 @@ import { PICK_ALPHA_MIN, PROJECTED, projectDots } from '../../core/graph-cloud/p
 import { BASE_DOT_ALPHA, dotSize } from '../../core/graph-cloud/renderer';
 import yflows from '../../core/graph-cloud/yflows-cloud.fixture.json';
 import { cloudOf, kindsCloudOf, syntheticCloud100k } from '../../core/graph-cloud/synthetic-cloud.fixture';
-import { cpuPerRun } from '../../testing/cpu-per-run';
+import { leastThreadCpuMs } from '../../testing/thread-cpu-time';
 import { chooseLabels, edgeLabelsAt, LABEL_CAP, type LabelScene, type PlacedLabel } from './graph-labels';
 
 const WIDTH = 1400, HEIGHT = 1000;
@@ -170,7 +170,7 @@ describe('the Labels toggle: every dot, most connected first (bundle-443)', () =
       width: W, height: H, hover: -1, picked: -1, matches: [], members: null, labelsAll: true,
     };
     let placed: PlacedLabel[] = [];
-    const ms = cpuPerRun(LABELS_ALL_MS, 'labelsAll', () => big, (s) => { placed = chooseLabels(s); });
+    const { ms } = leastThreadCpuMs(() => { placed = chooseLabels(big); });
     expect(placed, 'the cap, with no dot big enough for the 14 px rule').toHaveLength(45);
     const rank = new Int32Array(total);
     kinds.byDegree.forEach((record, k) => { rank[record] = k; });

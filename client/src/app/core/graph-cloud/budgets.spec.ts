@@ -2,8 +2,8 @@
  * The Graph tab's per-interaction budgets at 100k records (DEC-F48-2; bundle-441 R10 and R23, guard G8, challenge F7, vet g2 T1 and T2).
  *
  * The cloud is the y-flows fixture tiled 52 times (101,192 records, the real type and label mix), cross-linked so a walk leaves its tile
- * (synthetic-cloud.fixture.ts). Each pass is timed in the thread's own CPU time (`threadCpuMs`), not the wall clock, and run `RUNS` times with
- * the total divided, so a loaded runner's wait is not counted and a 10 ms tick is not the whole measurement. Each case also asserts a floor,
+ * (synthetic-cloud.fixture.ts). Each pass is timed in the thread's own CPU time (`leastThreadCpuMs`), not the wall clock, and the least of
+ * several passes is the cost, so a loaded runner's wait is not counted and contention, which only adds time, does not fail a bound. Each case also asserts a floor,
  * so a pass made cheap by doing less (a search that matches nothing, a walk that stays home) cannot pass:
  * - the first search on a freshly parsed cloud, with no warm-up: the fold cache is filled at load, never on the first keystroke (the premise
  *   probe measured 45-86 ms for a lazily filled one);
@@ -14,7 +14,7 @@
  * E1 adds parse and layout to this file.
  */
 import { describe, expect, it } from 'vitest';
-import { cpuPerRun } from '../../testing/cpu-per-run';
+import { leastThreadCpuMs } from '../../testing/thread-cpu-time';
 import { DEFAULT_CAMERA, fitCamera } from './camera';
 import { parseGraphCloud, type GraphCloud } from './cloud';
 import { cloudVisibility, typeEntries, type CloudFilter } from './filters';
@@ -54,10 +54,10 @@ describe('budgets at 100k records (DEC-F48-2)', () => {
   it('the first search on a freshly loaded cloud stays within 30 ms, with nearly every name matching', () => {
     let hits = 0;
     const answer = syntheticAnswer100k();
-    const ms = cpuPerRun(SEARCH_MS, 'first search', () => {
+    const { ms } = leastThreadCpuMs(({ fresh, dot }) => { hits = searchMatches(fresh, EVERY_NAME, dot).length; }, undefined, () => {
       const fresh = parseGraphCloud(answer);
       return { fresh, dot: cloudVisibility(fresh, NONE).dot };
-    }, ({ fresh, dot }) => { hits = searchMatches(fresh, EVERY_NAME, dot).length; });
+    });
     expect(hits, 'the search matched what it should').toBeGreaterThan(n * HITS_FLOOR);
     expect(ms, `first search ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(SEARCH_MS);
   });
@@ -65,7 +65,7 @@ describe('budgets at 100k records (DEC-F48-2)', () => {
   it('a search pass over 100k names stays within 30 ms, with nearly every name matching', () => {
     const dot = cloudVisibility(cloud, NONE).dot;
     let hits = searchMatches(cloud, EVERY_NAME, dot).length;
-    const ms = cpuPerRun(SEARCH_MS, 'warm search', () => dot, (d) => { hits = searchMatches(cloud, EVERY_NAME, d).length; });
+    const { ms } = leastThreadCpuMs(() => { hits = searchMatches(cloud, EVERY_NAME, dot).length; });
     expect(hits).toBeGreaterThan(n * HITS_FLOOR);
     expect(ms, `warm search ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(SEARCH_MS);
   });
@@ -74,8 +74,8 @@ describe('budgets at 100k records (DEC-F48-2)', () => {
     const filter = someHidden(cloud);
     const root = busiest(cloud);
     let shown = 0, picked = -1;
-    const ms = cpuPerRun(FILTER_MS, 'filter apply', () => filter, (f) => {
-      const view = applyView(cloud, f, '', root, DEPTH);
+    const { ms } = leastThreadCpuMs(() => {
+      const view = applyView(cloud, filter, '', root, DEPTH);
       shown = view.visibility.shownRecords;
       picked = view.picked;
     });
@@ -90,7 +90,7 @@ describe('budgets at 100k records (DEC-F48-2)', () => {
     const edge = cloudVisibility(cloud, { hiddenTypes: new Set(), hiddenLabels: new Set(resolves), hiddenKinds: new Set() }).edge;
     const root = busiest(cloud);
     let reached = 0;
-    const ms = cpuPerRun(WALK_MS, 'depth-3 walk', () => edge, (e) => { reached = neighbourhood(cloud, root, DEPTH, e).members.length; });
+    const { ms } = leastThreadCpuMs(() => { reached = neighbourhood(cloud, root, DEPTH, edge).members.length; });
     expect(reached, 'the walk crossed tiles').toBeGreaterThan(n * WALK_FLOOR);
     expect(ms, `depth-3 walk ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(WALK_MS);
   });
@@ -108,7 +108,7 @@ describe('budgets at 100k records (DEC-F48-2)', () => {
     const [x, y] = [aim[target * PROJECTED], aim[target * PROJECTED + 1]];
     let hit = -1;
     // the pick the renderer runs (`pickAt`, one pass, no array made), answering the dot the two-pass form answers
-    const ms = cpuPerRun(PICK_MS, 'pick', () => positions, (p) => { hit = pickAt(p, sizes, alpha, cam, W, H, x, y); });
+    const { ms } = leastThreadCpuMs(() => { hit = pickAt(positions, sizes, alpha, cam, W, H, x, y); });
     expect(hit, 'a dot under the pointer was found').toBeGreaterThanOrEqual(0);
     expect(hit, 'the same dot as pickDot over projectDots').toBe(pickDot(aim, alpha, x, y));
     expect(ms, `pick ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(PICK_MS);
@@ -172,12 +172,12 @@ describe('budgets of the kinds, the line pick and the directed walk at 100k (bun
     edgeAlpha[line] = LIT_EDGE_ALPHA;
     const x = (first[sa] + first[sb]) / 2, y = (first[sa + 1] + first[sb + 1]) / 2;
     let hitLine = -1, hitDot = -1;
-    const ms = cpuPerRun(PICK_MS, 'miss path', () => new Float32Array(total * PROJECTED), (kept) => {
+    const { ms } = leastThreadCpuMs((kept: Float32Array) => {
       // one projection into the kept buffer, read by both picks (design B-F1; the renderer's `pick` and the tab's line test do the same)
       const projected = projectDots(positions, sizes, cam, W, H, kept);
       hitDot = pickDot(projected, alpha, x, y);
       hitLine = pickLine(projected, kinds.src, kinds.dst, edgeAlpha, x, y);
-    });
+    }, undefined, () => new Float32Array(total * PROJECTED));
     // the floor: the line pick answered the line nearest the pointer (the one it was put on, or one as near), within its reach
     expect(hitLine, 'the line pick found a line at the pointer').toBeGreaterThanOrEqual(0);
     let nearest = Infinity;
@@ -222,7 +222,7 @@ describe('budgets of the kinds, the line pick and the directed walk at 100k (bun
     const expected = outReach(fan, root);
     expect(expected, 'the fan-out reaches most of the cloud, so the walk has work to do').toBeGreaterThan(FAN_RECORDS * FAN_FLOOR);
     let reached = 0;
-    const ms = cpuPerRun(WALK_MS, 'directed depth-3 walk', () => edge, (e) => { reached = neighbourhood(fan, root, DEPTH, e, 'out').members.length; });
+    const { ms } = leastThreadCpuMs(() => { reached = neighbourhood(fan, root, DEPTH, edge, 'out').members.length; });
     expect(reached, 'the records the plain out-walk reaches, no more').toBe(expected);
     expect(ms, `directed depth-3 walk ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(WALK_MS);
   });
@@ -235,7 +235,7 @@ describe('budgets of the kinds, the line pick and the directed walk at 100k (bun
     const expected = outReach(kinds, root);
     expect(expected).toBeGreaterThan(KINDS_OUT_FLOOR);
     let reached = 0;
-    const ms = cpuPerRun(WALK_MS, 'directed depth-3 walk (kinds)', () => edge, (e) => { reached = neighbourhood(kinds, root, DEPTH, e, 'out').members.length; });
+    const { ms } = leastThreadCpuMs(() => { reached = neighbourhood(kinds, root, DEPTH, edge, 'out').members.length; });
     expect(reached).toBe(expected);
     expect(ms, `directed depth-3 walk over the kinds cloud ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(WALK_MS);
   });
@@ -274,8 +274,8 @@ describe('budgets of the kinds, the line pick and the directed walk at 100k (bun
     edgeAlpha[line] = LIT_EDGE_ALPHA;
     const x = (first[sa] + first[sb]) / 2, y = (first[sa + 1] + first[sb + 1]) / 2;
     let hitLine = -1, hitDot = -2;
-    const ms = cpuPerRun(ALL_MISS_MS, 'miss path at the all=1 maxima', () => kept, (buffer) => {
-      const projected = projectDots(positions, sizes, cam, W, H, buffer);
+    const { ms } = leastThreadCpuMs(() => {
+      const projected = projectDots(positions, sizes, cam, W, H, kept);
       hitDot = pickDot(projected, alpha, x, y);
       hitLine = pickLine(projected, src, dst, edgeAlpha, x, y);
     }, ALL_RUNS);

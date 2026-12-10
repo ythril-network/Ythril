@@ -51,14 +51,17 @@ const LEAST_OF_RUNS = 5;
  *
  * @param pass the work to time; it runs `runs` times, so it must give the same answer each time and change nothing it reads.
  * @param runs how many passes to time, at least one.
+ * @param prepare work done before each pass and left out of its time, whose value is the pass's input: a fresh parse, a buffer to fill, an
+ * input a pass would otherwise spoil. Absent, the pass gets `undefined`.
  */
-export function leastThreadCpuMs<T>(pass: () => T, runs: number = LEAST_OF_RUNS): { result: T; ms: number } {
+export function leastThreadCpuMs<T, I = undefined>(pass: (input: I) => T, runs: number = LEAST_OF_RUNS, prepare?: () => I): { result: T; ms: number } {
   if (!Number.isInteger(runs) || runs < 1) throw new RangeError(`leastThreadCpuMs: runs must be a whole number of at least 1, got ${runs}`);
   let least = Infinity;
   let result!: T;
   for (let n = 0; n < runs; n++) {
+    const input = prepare ? prepare() : (undefined as I);
     const t0 = threadCpuMs();
-    result = pass();
+    result = pass(input);
     least = Math.min(least, threadCpuMs() - t0);
   }
   return { result, ms: least };
