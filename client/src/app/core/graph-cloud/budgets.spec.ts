@@ -21,13 +21,16 @@ import { parseGraphCloud, type GraphCloud } from './cloud';
 import { cloudVisibility, typeEntries, type CloudFilter } from './filters';
 import { LIT_EDGE_ALPHA, neighbourhood } from './neighbourhood';
 import { LINE_HIT_PX, pickAt, pickDot, pickLine, projectDots, PROJECTED } from './pick';
-import { baseEdgeAlpha, dotSize } from './renderer';
+import { baseEdgeAlpha, createCloudRenderer, dotSize } from './renderer';
+import { GlRecord, fakeGl } from './fake-webgl2.fixture';
 import { searchMatches } from './search';
 import { applyView } from './apply-view';
 import { directedFanAnswer, syntheticAnswer100k, syntheticCloud100k } from './synthetic-cloud.fixture';
 
 /** DEC-F48-2's CI ceilings at 100k records, ms. */
 const SEARCH_MS = 30, FILTER_MS = 50, WALK_MS = 50, PICK_MS = 20;
+/** The renderer's restyle on a pick: this bundle's share of the click's 50 ms (bundle-442), not a DEC-F48-2 ceiling. */
+const RESTYLE_MS = 15;
 /** The text every tiled name holds ("-t<k>"): nearly every name matches, the costliest search. */
 const EVERY_NAME = '-t';
 const HITS_FLOOR = 0.9, WALK_FLOOR = 0.2;
@@ -100,6 +103,18 @@ describe('budgets at 100k records (DEC-F48-2)', () => {
     const { ms } = leastThreadCpuMs(() => { reached = neighbourhood(cloud, root, DEPTH, edge).members.length; }, undefined, undefined, PASSES);
     expect(reached, 'the walk crossed tiles').toBeGreaterThan(n * WALK_FLOOR);
     expect(ms, `depth-3 walk ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(WALK_MS);
+  });
+
+  // bundle-442 bench: click to panel took 95-119 ms against 50 ms at 100k, and the renderer's restyle was 38 ms of it, two small
+  // array copies per edge; this ceiling is that step's share of the click
+  it('a pick\'s restyle of 100k dots and their lines stays within 15 ms', () => {
+    const view = applyView(cloud, NONE, '', busiest(cloud), DEPTH);
+    const lit = view.alpha.edges.reduce((k, a) => (a >= LIT_EDGE_ALPHA ? k + 1 : k), 0);
+    expect(lit, 'the pick lights a neighbourhood of lines, so the lit colour path is timed').toBeGreaterThan(1000);
+    const positions = Float32Array.from({ length: n * 3 }, (_, i) => (i % 97) - 48);
+    const r = createCloudRenderer({ width: 0, height: 0, getContext: () => fakeGl(new GlRecord()) }, cloud, positions);
+    const { ms } = leastThreadCpuMs(() => { r.setAlpha(view.alpha.dots, view.alpha.edges); }, undefined, undefined, PASSES);
+    expect(ms, `restyle ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(RESTYLE_MS);
   });
 
   it('a pick among 100k dots stays within 20 ms', () => {

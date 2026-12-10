@@ -331,16 +331,19 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
       alpha.set(baseAlpha);
       moved++;
       paint(picked); paint(hovered);
+      // each number written in place: two `set` calls of three per edge cost 38 ms of a 100k click (bundle-442 bench)
+      const lc = lineColour, src = cloud.src, hot = HOT_EDGE_ALPHA, grey = EDGE_GREY, end1 = RGBA;
       for (let e = 0; e < m; e++) {
         const a = edgeAlpha[e];
         // a lit line takes the colour of the record it starts at, as mockup C draws a picked neighbourhood
-        const rgb = a >= HOT_EDGE_ALPHA ? typeColour(cloud.src[e]) : EDGE_GREY;
-        for (let end = 0; end < ENDS; end++) {
-          const v = (e * ENDS + end) * RGBA;
-          lineColour.set(rgb, v);
-          // with the direction shown (r2), the line fades in from its start and is brightest at its end
-          lineColour[v + RGB] = directed ? (end === 0 ? directed.from[e] : directed.to[e]) : a;
-        }
+        const rgb = a >= hot ? typeColour(src[e]) : grey;
+        const r = rgb[0], g = rgb[1], b = rgb[2];
+        const v = e * ENDS * RGBA;
+        lc[v] = r; lc[v + 1] = g; lc[v + 2] = b;
+        lc[v + end1] = r; lc[v + end1 + 1] = g; lc[v + end1 + 2] = b;
+        // with the direction shown (r2), the line fades in from its start and is brightest at its end
+        lc[v + RGB] = directed ? directed.from[e] : a;
+        lc[v + end1 + RGB] = directed ? directed.to[e] : a;
       }
       upload(alphaBuffer, alpha);
       upload(lineColourBuffer, lineColour);
