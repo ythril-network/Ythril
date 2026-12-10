@@ -118,22 +118,29 @@ describe('the inference\'s subject maps are charged what they cost on the heap',
       const names = addressNames(meta);
       const iris = Array.from({ length: count }, (_, i) => flat(`http://www4.wiwiss.fu-berlin.de/bizer/bsbm/v01/instances/dataFromProducer${i % 997}/Product${i}`));
       const klass = iri('http://example.org/vocab/Product');
-      let during = 0;
-      async function* groups() {
-        for (let i = 0; i < count; i += 1) {
-          // At the last group the first pass holds every earlier subject in both structures: its peak.
-          if (i === count - 1) during = liveHeap();
-          const subject = iri(iris[i]);
-          yield { key: subject.value, subject, quads: [{ subject, predicate: iri('http://www.w3.org/1999/02/22-rdf-syntax-ns#type'), object: klass }] };
+      /** One first pass, its heap per subject at the peak. */
+      async function measure() {
+        let during = 0;
+        async function* groups() {
+          for (let i = 0; i < count; i += 1) {
+            // At the last group the first pass holds every earlier subject in both structures: its peak.
+            if (i === count - 1) during = liveHeap();
+            const subject = iri(iris[i]);
+            yield { key: subject.value, subject, quads: [{ subject, predicate: iri('http://www.w3.org/1999/02/22-rdf-syntax-ns#type'), object: klass }] };
+          }
         }
+        const source = { groups, skip: new Set(), namesOf: () => names, blankNodes: 'refuse' };
+        const before = liveHeap();
+        const first = await gatherClasses(source, { predicates: 1000, classes: 1000 });
+        assert.equal(first.kind, 'classes');
+        assert.equal(first.subjects.size, count, 'the first pass did not type every subject (a probe that holds nothing proves nothing)');
+        return (during - before) / (count - 1);
       }
-      const source = { groups, skip: new Set(), namesOf: () => names, blankNodes: 'refuse' };
-      const before = liveHeap();
-      const first = await gatherClasses(source, { predicates: 1000, classes: 1000 });
-      assert.equal(first.kind, 'classes');
-      assert.equal(first.subjects.size, count, 'the first pass did not type every subject (a probe that holds nothing proves nothing)');
-      const perSubject = (during - before) / (count - 1);
-      console.log(`inference, ${count} typed subjects: ${perSubject.toFixed(1)} B a subject at the first pass's peak (charged ${INFER_SUBJECT_BYTES}); ${iris.length} addresses`);
+      // The median of three passes: one pass's figure moves by about a tenth between runs (254.7, then 279.5 bytes near full; bundle-277 preflight-11,
+      // 2026-12-10), which put a single pass on the floor although the charge had not changed.
+      const runs = [await measure(), await measure(), await measure()].sort((a, b) => a - b);
+      const perSubject = runs[1];
+      console.log(`inference, ${count} typed subjects: ${perSubject.toFixed(1)} B a subject at the first pass's peak, the median of ${runs.map(r => r.toFixed(1)).join(', ')} (charged ${INFER_SUBJECT_BYTES}); ${iris.length} addresses`);
       assert.ok(perSubject <= INFER_SUBJECT_BYTES, `a subject takes ${perSubject.toFixed(1)} bytes in the first pass and is charged ${INFER_SUBJECT_BYTES}`);
       assert.ok(perSubject >= AT_LEAST * INFER_SUBJECT_BYTES, `a subject takes ${perSubject.toFixed(1)} bytes and is charged ${INFER_SUBJECT_BYTES}: too dear`);
     });
