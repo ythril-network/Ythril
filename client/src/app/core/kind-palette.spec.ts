@@ -9,8 +9,8 @@
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { KIND_HEX } from './kind-palette';
-import { RECORD_KINDS } from './record-kinds';
+import { KIND_HEX } from './graph-cloud/kind-palette';
+import { RECORD_KINDS } from './graph-cloud/record-kinds';
 
 /** The token of each non-entity kind, by the kind's index in `RECORD_KINDS`: `--kind-facts`, `--kind-chrono`, `--kind-files`. */
 const TOKEN = ['', '--kind-facts', '--kind-chrono', '--kind-files'];
