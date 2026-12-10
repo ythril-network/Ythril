@@ -43,7 +43,7 @@ import type { RecordKind, TermOwner } from './term-iri.js';
 import { namersOfProperty } from './property-home.js';
 import { recordOfAddress, termOfIri, type AddressNames } from './term-reverse.js';
 import { edgeLabelOf, spokenOf } from './edge-label-of.js';
-import { statesStoredEdge } from './edge-statement-agrees.js';
+import { endsOfStoredEdge, statesStoredEdge } from './edge-statement-agrees.js';
 import { ythrilIri } from './ythril-vocabulary.js';
 import { MAX_SOURCE_ADDRESSES, OWL_SAME_AS, storedSourceAddresses, unionOfAddresses } from './source-address-values.js';
 import { readSourceAddresses } from './source-address-statements.js';
@@ -751,7 +751,10 @@ function edgeOp(L: Ledger, subject: Subject, graph: string | null, classLabel: s
   [...settling, ...quads.filter(q => STATEMENT_PARTS.has(q.predicate.value))].forEach(q => L.take(q));
   const foreign = subject.term.kind === 'iri' && (subject.address === null || subject.address.of === 'source');
   const read = readFields(L, 'edge', label, L.open(quads), ctx, standingOfSources('edge', subject, foreign, ctx));
-  read.fields = { ...read.fields, from: from.ref.id, fromKind: from.ref.kind, to: to.ref.id, toKind: to.ref.kind, label };
+  // The planner finds an edge by the triplet of the operation, and one relationship can be stored as two rows (06h, "Rows stored before the declaration"): a
+  // statement at a row's address in another spelling would be found at the OTHER row. The operation of an addressed statement that agrees with the stored
+  // edge (`statesStoredEdge`) is that edge's own ends and label, so its triplet finds the addressed row (M11-1). The statement's label read its details above.
+  read.fields = { ...read.fields, ...(addressed?.from !== undefined ? endsOfStoredEdge(addressed) : { from: from.ref.id, fromKind: from.ref.kind, to: to.ref.id, toKind: to.ref.kind, label }) };
   const finished = finishRecordOp('edge', subject, graph, read, {}, ctx);
   const sources = sourceAddressesOf(finished, subject, foreign, read.sameAs, ctx);
   return sources === undefined ? finished : { ...finished, sourceAddresses: sources };

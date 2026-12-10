@@ -1,8 +1,11 @@
 /**
- * Two questions about a converge of the RDF import, each answering "nothing is written for it":
- * - does it leave the stored record as it is ({@link changesNothing}, bundle-270, fix round 4, finding R3);
+ * Three questions about a converge of the RDF import, each answering "nothing is written for it":
+ * - does it leave the stored record as it is, its stated fields, its link rows and its source addresses ({@link changesNothing}, bundle-270, fix round 4,
+ *   finding R3; the source-address change is D4 of the final review);
  * - is it the second statement of an edge the same window inserts ({@link insertRestatedBy}, {@link foldRestatement}, bundle-277: A21, and H1 of its
- *   final review), so its stated fields are laid over the insert and it is no write of its own.
+ *   final review), so its stated fields are laid over the insert and it is no write of its own;
+ * - is it a later statement of an edge the window already writes, a stored one too ({@link foldConverge}, F2 of round 8), so it is folded into the first
+ *   plan that writes the edge, whatever the number of statements ({@link foldRestatedEdges}, H11-1, M11-2).
  *
  * ## What it prevents
  *
@@ -27,7 +30,7 @@
  *   a description, tags or properties are one edge (its id is its triplet). Counting the second as unchanged for its id alone wrote the first
  *   statement's insert and dropped the reifier's details without a word: the details are taken into the insert, only the fields a statement states.
  *
- * Pure: it reads the plans and the stored record the caller handed it, and writes nothing.
+ * Pure: it reads the plans and the stored record the caller handed it and writes nothing; only {@link foldRestatedEdges} edits, and only the two arrays it is handed.
  */
 import { convergeChanges, STATED_FIELDS, type DesiredLinks, type PlanLike } from '../brain/write-plan/converge-changes.js';
 import { canonicalJson } from '../util/canonical-json.js';
@@ -113,13 +116,56 @@ export function foldConverge(first: WritePlan, later: WritePlan): WritePlan {
   return { ...first, set, unset, result: later.result, enqueue: first.enqueue || later.enqueue, ...(later.convertedFrom !== undefined ? { convertedFrom: later.convertedFrom } : {}) };
 }
 
+/** An edge's statement of a window the fold refused: it names, with the edge's earlier statements, `count` source addresses, more than one record keeps. */
+export interface RestatedOverBound { readonly index: number; readonly count: number }
+
+/**
+ * Fold every later statement of one edge in a window into the first plan that writes it, one statement after another in the order of the plans (H11-1,
+ * M11-2; 06f: an edge stated more than once is written once, and the later statement's value is the one the import reads). The first plan is an insert
+ * (a new edge) or the first converge that changes something (a stored one); a later statement is a converge planned onto what the plans before it left, so
+ * folding them in turn gives the edge all of them leave, whether they are two or more.
+ *
+ * - **Onto an insert** ({@link foldRestatement}): each statement lays what it states over the insert, and its source addresses join the running union of
+ *   the insert's and the earlier statements'. A statement whose addresses take that union past what one record keeps ({@link restatementOverBound}) is
+ *   refused by name and its plan is left out (`plans[i]` is `null`; it is answered in every mode, nothing is trimmed): the bound is judged on the running
+ *   union, so a third statement is counted with the two before it.
+ * - **Onto a converge** ({@link foldConverge}): a later statement is folded when it is a write of its own against the stored record, and also when it
+ *   says something other than the plan before it leaves although it changes nothing against the stored record: a statement that restates the stored
+ *   value after one that changed it wins over it, as a later statement of an inserted edge does.
+ *
+ * A folded statement is no write of its own: its `unchanged` entry is set. `plans` and `unchanged` are edited in place; nothing else is.
+ *
+ * @param statedOf the edge fields the statement at an index states (`STATED_FIELDS.edge` names), which a fold onto an insert lays over it.
+ */
+export function foldRestatedEdges(plans: Array<WritePlan | null>, unchanged: boolean[], statedOf: (index: number) => readonly string[]): RestatedOverBound[] {
+  const refused: RestatedOverBound[] = [];
+  const writes = new Map<string, number>();
+  plans.forEach((plan, i) => {
+    if (plan === null || plan.kind !== 'edge' || plan.op === 'delete') return;
+    const held = writes.get(plan.id);
+    const at = held ?? (plan.op === 'converge' ? insertRestatedBy(plan, plans) : -1);
+    if (plan.op === 'insert') { if (held === undefined) writes.set(plan.id, i); return; }
+    if (at < 0) { if (!unchanged[i]) writes.set(plan.id, i); return; }
+    const first = plans[at]!;
+    if (first.op === 'insert') {
+      if (restatementOverBound(first, plan)) { refused.push({ index: i, count: restatedAddressCount(first, plan) }); plans[i] = null; return; }
+      plans[at] = foldRestatement(first, plan, statedOf(i));
+    } else {
+      if (unchanged[i] && changesNothing({ doc: first.result }, plan)) return;
+      plans[at] = foldConverge(first, plan);
+    }
+    unchanged[i] = true;
+  });
+  return refused;
+}
+
 /** A stored record a converge addresses, read BEFORE its plan was made (the read set holds the record as planned afterwards): its document and, for a kind that holds links, its link rows. */
 export interface ConvergeBefore {
   doc: Readonly<Record<string, unknown>>;
   links?: DesiredLinks;
 }
 
-/** Whether `plan` is a converge that changes nothing `before` does not already say: no stated field, no link row. */
+/** Whether `plan` is a converge that changes nothing `before` does not already say: no stated field, no link row, and no source address the record lacks (D4: an address is no stated field, but one the record does not keep is a change). */
 export function changesNothing(before: ConvergeBefore | null, plan: PlanLike): boolean {
   if (plan.op !== 'converge' || before === null) return false;
   // A record stored without tags or properties (a chrono entry, a fact, an edge written with neither) and a plan that leaves an empty list and an empty

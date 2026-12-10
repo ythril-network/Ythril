@@ -308,7 +308,7 @@ describe('the translator holds no second address rule and reads no store', () =>
       // Bundle-277 H2: the namers of an inherited property, which a source's address names; pure, its imports are the schema package and `literals`.
       './property-home.js',
       // Bundle-277 D3: whether a statement of an edge is a spelling of one stored edge (a symmetric label from its other end, an inverse name); pure, its
-      // imports are the planners' spelling rule (`edge-declared-form.ts`, a leaf) and the in-memory memo of a schema's label readings.
+      // imports are the planners' spelling rule (`edge-declared-form.ts`, pure), the in-memory memo of a schema's label readings and the record-reference kinds (`types-knowledge.ts`).
       './edge-statement-agrees.js',
     ]);
     for (const s of specifiers) assert.ok(allowed.has(s), `quads-to-ops.ts imports ${s}: the translator is pure and asks nothing`);
