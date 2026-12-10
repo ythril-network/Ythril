@@ -26,8 +26,10 @@ import { takeBackLibraryDefinition, currentSchemaLibrary, type SchemaLibraryEntr
 import { SPACE_PURPOSE_MAX, SCHEMA_DESCRIPTION_MAX, PROPERTY_DESCRIPTION_MAX } from './limits.js';
 import { hasReDoSRisk, REDOS_REFUSAL } from './redos.js';
 import { isObjectInternalKey } from './object-internal-keys.js';
-import { labelDeclarationIssues, declarationPlace, type LabelDeclarationIssue } from './schema-closure.js';
-import { typeRelationIssues, withoutContradictoryRelations, RELATION_KINDS } from './type-closure.js';
+import {
+  labelDeclarationIssues, declarationPlace, placesToDrop, introducedHierarchyFields, HIERARCHY_SETTLED_REASONS, NOT_A_LAYERS_LABEL_REASONS, type LabelDeclarationIssue,
+} from './schema-closure.js';
+import { typeRelationIssues, withoutContradictoryRelations, typeClosure, RELATION_KINDS } from './type-closure.js';
 import { RDF_TYPE_RELATION_FIELDS } from './rdf-fixed-definitions.js';
 import { NAME_QUOTED, peerText, refusalOfParse, type ParseIssueLike, type ParseRefusal } from './text.js';
 import { META_FIELD_KINDS, MAX_UNKNOWN_NAMES, PER_TYPE_META_FIELD, boundedNames } from './meta-fields.js';
@@ -299,6 +301,12 @@ export const TypeSchemaZ = z.preprocess(takeBackLibraryDefinition, z.union([
     symmetric: z.boolean().optional(),
     transitive: z.boolean().optional(),
     /*
+     * Q-778: an edge label's hierarchy (`rdfs:subPropertyOf`, `owl:equivalentProperty`), a label key each, as bounded as a type relation.
+     * Edge-only (COLLECTION_SCOPED_FIELDS); a label naming itself is refused at the save doors with the rest (`labelDeclarationIssues`), never here.
+     */
+    subLabelOf: TypeRelationListZ.optional(),
+    equivalentLabel: TypeRelationListZ.optional(),
+    /*
      * Q-770: the type hierarchy, a type key each. Entity, fact and chrono only (COLLECTION_SCOPED_FIELDS); a type naming itself is refused in
      * TypeSchemasZ, everything across types at the save doors (`typeSchemasRefusal`), never here: a stored meta is parsed by this body.
      */
@@ -388,6 +396,10 @@ const COLLECTION_SCOPED_FIELDS: ReadonlyArray<{
     only: 'edge',
     why: 'it says a chain of one relationship implies it end to end, and only an edge links one record to another',
   },
+  // Q-778: an edge label's hierarchy; a record type's is subTypeOf and equivalentTo.
+  ...['subLabelOf', 'equivalentLabel'].map(path => ({
+    path, only: 'edge' as const, why: 'it places an edge label in the label hierarchy, and only an edge has a label',
+  })),
   // Q-770: the type hierarchy is a record type's; an edge label's hierarchy is not declared by these fields.
   ...RDF_TYPE_RELATION_FIELDS.map(path => ({
     path,
@@ -969,27 +981,42 @@ function withoutContradictoryLabelDeclarations(incoming: unknown, reserved: Read
   const types = incoming[PER_TYPE_META_FIELD];
   const edges = isPlainObject(types) ? types['edge'] : undefined;
   if (!isPlainObject(edges)) return { meta: incoming, dropped: [] };
-  const first = labelDeclarationIssues(edges, reserved);
+  // Q-778 (A7): a sub-label's endpoints are judged against the layer's own entity closure, read with RDF on as the relations are.
+  const closure = typeClosure(types as Obj, true);
+  const judged = (map: Obj): LabelDeclarationIssue[] => labelDeclarationIssues(map, reserved, t => closure.ancestorsOf('entity', t))
+    .filter(i => !NOT_A_LAYERS_LABEL_REASONS.has(i.reason));
+  const first = judged(edges);
   if (first.length === 0) return { meta: incoming, dropped: [] };
   // Q-775 (fix round 3, Ha): across labels the held side stays, and what the incoming map introduced is what goes.
   const settled = settledAgainstHeld(edges, first, held);
-  const issues = settled.edges === edges ? first : labelDeclarationIssues(settled.edges, reserved);
-  const out: Obj = { ...settled.edges };
-  for (const issue of issues) {
-    const def = out[issue.label];
-    if (!isPlainObject(def)) continue;
+  const issues = settled.edges === edges ? first : judged(settled.edges);
+  // `placesToDrop`: a functional label keeps its cardinality, its partner's hierarchy field goes.
+  const out = withoutLabelFields(settled.edges, new Set(placesToDrop(issues)), new Set());
+  return { meta: { ...incoming, [PER_TYPE_META_FIELD]: { ...(types as Obj), edge: out.edges } }, dropped: [...new Set([...settled.dropped, ...out.dropped])] };
+}
+
+/**
+ * `edges` without the labels `labelsOut` and each field `places` names (`edge:<label>.<field>`), and what went: a place is named only when its
+ * field was there. The one rebuild of an arriving label map, so a drop and a settlement cannot name a place differently. A label untouched keeps its object.
+ */
+function withoutLabelFields(edges: Obj, places: ReadonlySet<string>, labelsOut: ReadonlySet<string>): { edges: Obj; dropped: string[] } {
+  const out: Obj = {};
+  const dropped = [...labelsOut].map(l => `edge:${l}`);
+  for (const [label, def] of Object.entries(edges)) {
+    if (labelsOut.has(label)) continue;
+    if (!isPlainObject(def) || !Object.keys(def).some(k => places.has(`edge:${label}.${k}`))) { setOwn(out, label, def); continue; }
     const next: Obj = {};
-    for (const [k, v] of Object.entries(def)) if (k !== issue.field) setOwn(next, k, v);
-    setOwn(out, issue.label, next);
+    for (const [k, v] of Object.entries(def)) if (places.has(`edge:${label}.${k}`)) dropped.push(`edge:${label}.${k}`); else setOwn(next, k, v);
+    setOwn(out, label, next);
   }
-  const dropped = [...new Set([...settled.dropped, ...issues.map(declarationPlace)])];
-  return { meta: { ...incoming, [PER_TYPE_META_FIELD]: { ...(types as Obj), edge: out } }, dropped };
+  return { edges: out, dropped };
 }
 
 /**
  * `edges` with the part a contradiction ACROSS labels owes to what `held` already holds taken out, and the places taken out. A label that `held`
  * holds unchanged and that `issues` flag is the receiver's own: when the label it names, or the claimant of its inverse name, is not held, THAT is
- * what the incoming map introduced, and it goes (the label for a name that is already a label, the claimant's `inverseOf` for a claimed name). With
+ * what the incoming map introduced, and it goes (the label for a name that is already a label, the claimant's `inverseOf` for a claimed name, and
+ * for a label hierarchy's contradiction the introduced label's field, `introducedHierarchyFields`, Q-778 A7). With
  * both sides held, or nothing held, nothing is taken out here and the caller drops the flagged fields as it always did. `edges` itself when untouched.
  */
 function settledAgainstHeld(edges: Obj, issues: readonly LabelDeclarationIssue[], held: unknown): { edges: Obj; dropped: string[] } {
@@ -999,9 +1026,12 @@ function settledAgainstHeld(edges: Obj, issues: readonly LabelDeclarationIssue[]
   const stays = (label: string): boolean => Object.hasOwn(heldEdges, label) && Object.hasOwn(edges, label) && isDeepStrictEqual(heldEdges[label], edges[label]);
   const leftOutLabels = new Set<string>();
   const leftOutClaims = new Set<string>();
+  const leftOutFields = new Set<string>();
   for (const issue of issues) {
     if (issue.name === undefined || !stays(issue.label)) continue;
-    if (issue.reason === 'names-a-label' || issue.reason === 'functional-on-inverse-name') {
+    if (HIERARCHY_SETTLED_REASONS.has(issue.reason)) {
+      if (!stays(issue.name) && Object.hasOwn(edges, issue.name)) for (const place of introducedHierarchyFields(issue, issues, edges, stays)) leftOutFields.add(place);
+    } else if (issue.reason === 'names-a-label' || issue.reason === 'functional-on-inverse-name') {
       if (!stays(issue.name) && Object.hasOwn(edges, issue.name)) leftOutLabels.add(issue.name);
     } else if (issue.reason === 'claimed-twice') {
       for (const other of issues) {
@@ -1009,16 +1039,8 @@ function settledAgainstHeld(edges: Obj, issues: readonly LabelDeclarationIssue[]
       }
     }
   }
-  if (leftOutLabels.size === 0 && leftOutClaims.size === 0) return { edges, dropped: [] };
-  const out: Obj = {};
-  for (const [label, def] of Object.entries(edges)) {
-    if (leftOutLabels.has(label)) continue;
-    if (!leftOutClaims.has(label) || !isPlainObject(def)) { setOwn(out, label, def); continue; }
-    const next: Obj = {};
-    for (const [k, v] of Object.entries(def)) if (k !== 'inverseOf') setOwn(next, k, v);
-    setOwn(out, label, next);
-  }
-  return { edges: out, dropped: [...[...leftOutLabels].map(l => `edge:${l}`), ...[...leftOutClaims].map(l => declarationPlace({ label: l, field: 'inverseOf' }))] };
+  for (const label of leftOutClaims) leftOutFields.add(declarationPlace({ label, field: 'inverseOf' }));
+  return leftOutLabels.size === 0 && leftOutFields.size === 0 ? { edges, dropped: [] } : withoutLabelFields(edges, leftOutFields, leftOutLabels);
 }
 
 /**

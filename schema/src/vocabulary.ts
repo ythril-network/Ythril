@@ -202,6 +202,14 @@ export interface TypeSchema {
   /** Q-765: a chain of this label implies the label end to end (`partOf`). Not with `functional`. Edge-only. */
   transitive?: boolean;
   /**
+   * Q-778: the edge labels this one is a sub-label of (`rdfs:subPropertyOf`): an edge under it is also an edge under each, so a walk or a
+   * pattern of the parent reads it too. Label keys of the schema; not a fixed or server-written label, not under a functional label, and its
+   * endpoints within the parent's (`schema-closure.ts` decides these). At most 32. Edge-only.
+   */
+  subLabelOf?: string[];
+  /** Q-778: the edge labels this one reads as one with (`owl:equivalentProperty`), read both ways; alike in symmetric and transitive. Edge-only. */
+  equivalentLabel?: string[];
+  /**
    * Q-770: the types of the same kind this one is a subtype of (`rdfs:subClassOf`), named as the space names them (its `typeSchemas` keys).
    * Entity, fact and chrono types only, and only while the space has RDF on. A cycle, the type itself, a missing or other-kind target and a
    * child property redefined with another `type` are refused at schema save (`typeRelationIssues`, `schema-closure.ts`).

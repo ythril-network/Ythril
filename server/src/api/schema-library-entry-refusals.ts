@@ -4,7 +4,8 @@
  *
  * ## What it prevents
  *
- * - **A library save that answers in its own words.** An entry's own contradiction (an inverse name beside `symmetric`) was answered as a bare
+ * - **A library save that answers in its own words.** An entry's own contradiction (an inverse name beside `symmetric`; a sub-label or an
+ *   equivalent of itself, Q-778, judged where the entry is referenced under its key) was answered as a bare
  *   `{ error }` on `POST`, `PUT` and `PATCH`, so a client could not word it in the reader's language as it words the same refusal on every other
  *   save door. {@link answeredIfEntryContradicts} answers it as `label_declaration_refused` with each cause by id (Q-775 review F1), and is the one
  *   asker of the entry saves, so a fourth cannot leave it out.
@@ -23,7 +24,8 @@ import { peerList, peerText } from '../util/log.js';
 export const SCHEMA_REFUSED_STATUS = 422;
 
 /**
- * Answers a library save whose entry contradicts itself (an inverse name beside `symmetric`, and the rest of what one label decides alone) as every
+ * Answers a library save whose entry contradicts itself (an inverse name beside `symmetric`, and the rest of what one label decides alone; the
+ * label hierarchy's reasons need the labels around it, so a group apply judges those) as every
  * save door answers a label declaration: `label_declaration_refused` and each cause by id, and says it did. `typeName` is the label the causes name.
  */
 export function answeredIfEntryContradicts(res: Response, kind: KnowledgeType, typeName: string, schema: unknown): boolean {
