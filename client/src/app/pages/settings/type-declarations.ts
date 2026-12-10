@@ -15,7 +15,7 @@ import { typeSchemaFromState, type TypeSchemaState } from './space-settings-stat
 
 /** The tables the editor judges a draft by: the lazy module's declaration half. */
 export type DeclarationTables = Pick<CompanionRules,
-  'labelDeclarationIssues' | 'typeRelationIssues' | 'typeClosure' | 'effectiveTypeSchemas' | 'inheritedFromOf' | 'withRdfFixedDefinitions'>;
+  'labelDeclarationIssues' | 'labelReadings' | 'typeRelationIssues' | 'typeClosure' | 'effectiveTypeSchemas' | 'inheritedFromOf' | 'withRdfFixedDefinitions'>;
 
 /** The staged type definitions of every kind, as the settings state holds them. */
 export type DraftMap = Partial<Record<KnowledgeType, Record<string, TypeSchemaState>>>;
@@ -43,8 +43,8 @@ function wireOf(map: DraftMap): WireMap {
 export function draftMarks(t: DeclarationTables, map: DraftMap, rdfOn: boolean, kt: KnowledgeType, name: string): DeclarationMark[] {
   const wire = wireOf(map);
   if (kt === 'edge') {
-    const meta = t.withRdfFixedDefinitions({ rdf: { enabled: rdfOn }, typeSchemas: wire as FixedDefinitionsIn['typeSchemas'] });
-    return t.labelDeclarationIssues(meta.typeSchemas?.edge)
+    const { edges, entityAncestorsOf } = labelsAsSaved(t, wire, rdfOn);
+    return t.labelDeclarationIssues(edges, new Set(), entityAncestorsOf)
       .filter(i => i.label === name)
       .map(i => ({ kind: 'edge', type: i.label, field: i.field, reason: i.reason, ...(i.name ? { other: i.name } : {}) }));
   }
@@ -52,6 +52,26 @@ export function draftMarks(t: DeclarationTables, map: DraftMap, rdfOn: boolean, 
   return t.typeRelationIssues(wire, true)
     .filter(i => i.kind === kt && i.type === name)
     .map(i => ({ kind: i.kind, type: i.type, field: i.field, reason: i.reason, ...(i.name ? { other: i.name } : {}) }));
+}
+
+/**
+ * The other edge labels asking for `label` also reads in the draft (Q-778): the package's own `readingOf` over the draft's edge labels, folded
+ * as the save folds them, without `label` itself, in its order. Empty for a label that reads only itself; a contradicting declaration (a ring)
+ * is ignored there, as at every read, so the line never names what the server would not read.
+ */
+export function labelAlsoReadAs(t: DeclarationTables, map: DraftMap, rdfOn: boolean, label: string): readonly string[] {
+  const { edges, entityAncestorsOf } = labelsAsSaved(t, wireOf(map), rdfOn);
+  return t.labelReadings(edges, new Set(), entityAncestorsOf).readingOf(label).filter(n => n !== label);
+}
+
+/**
+ * The draft's edge labels as a save judges them: RDF on adds the fixed labels, and a sub-label's end types are judged with the entity
+ * types' own hierarchy (`endpoints-outside-parent` accepts a subtype of a parent's end type), so the editor marks no end the save keeps.
+ */
+function labelsAsSaved(t: DeclarationTables, wire: WireMap, rdfOn: boolean) {
+  const meta = t.withRdfFixedDefinitions({ rdf: { enabled: rdfOn }, typeSchemas: wire as FixedDefinitionsIn['typeSchemas'] });
+  const closure = t.typeClosure(meta.typeSchemas as Readonly<Record<string, unknown>> | undefined, rdfOn);
+  return { edges: meta.typeSchemas?.edge, entityAncestorsOf: (type: string) => closure.ancestorsOf('entity', type) };
 }
 
 /**

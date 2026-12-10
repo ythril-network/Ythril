@@ -99,6 +99,9 @@ export interface TypeSchemaState {
   subTypeOf?: string[];
   equivalentTo?: string[];
   disjointWith?: string[];
+  /** Q-778: an edge label's place in the label hierarchy, set by the "Label hierarchy" pickers with RDF on or off, and carried for the same reason. */
+  subLabelOf?: string[];
+  equivalentLabel?: string[];
   /**
    * How long records of this type are kept — the SCHEMA tier of record > schema > space.
    *
@@ -227,6 +230,8 @@ export function typeStateFromSchema(raw: unknown): TypeSchemaState {
     subTypeOf: listOf('subTypeOf'),
     equivalentTo: listOf('equivalentTo'),
     disjointWith: listOf('disjointWith'),
+    subLabelOf: listOf('subLabelOf'),
+    equivalentLabel: listOf('equivalentLabel'),
     // Spread preserves every field of a property, including `$ref`.
     propertySchemas: Object.entries(props).map(([key, ps]) => ({ key, s: { ...(ps as PropertySchema) }, _enumInput: '' })),
     rules: ruleRowsFromWire(raw['rules']),
@@ -277,6 +282,7 @@ export function typeSchemaFromState(
   // `iri` (Q-748) is typed here and not in `api.types.ts`, whose size is frozen; the wire carries it like every other field.
   const ts: TypeSchema & {
     iri?: string; inverseOf?: string; symmetric?: boolean; transitive?: boolean; inverseFunctional?: boolean; subTypeOf?: string[]; equivalentTo?: string[]; disjointWith?: string[];
+    subLabelOf?: string[]; equivalentLabel?: string[];
   } = {};
   // Trimmed and omitted when empty, like every other optional here: an empty string would store a
   // description that says nothing and read as one somebody wrote.
@@ -331,6 +337,9 @@ export function typeSchemaFromState(
     if (state.inverseOf) ts.inverseOf = state.inverseOf;
     if (state.symmetric !== undefined) ts.symmetric = state.symmetric;
     if (state.transitive !== undefined) ts.transitive = state.transitive;
+    // Q-778: the label hierarchy, edge-only, an emptied list not sent.
+    if (state.subLabelOf?.length) ts.subLabelOf = [...state.subLabelOf];
+    if (state.equivalentLabel?.length) ts.equivalentLabel = [...state.equivalentLabel];
   }
   // Q-770: the type hierarchy, carried as stated on the kinds that hold it (the API refuses it on an edge type).
   if (kt !== 'edge') {
@@ -1090,8 +1099,9 @@ export class SpaceSettingsState {
     }
     all['edge'] = renamedEdges;
 
-    // And into the three relation lists of every type of its kind: the editor has no control to clear a dangling target (Q-770).
-    followRelations(next, from, trimmed);
+    // And into the relation lists of every type of its kind: the editor has no control to clear a dangling target (Q-770), and an edge
+    // label's sub-labels and equivalents name it too (Q-778). Over the map as rebuilt above, whose edge states may be fresh copies.
+    followRelations(kt, all[kt]!, from, trimmed);
     this.relationsDropped.set(null);
 
     this.schTypeSchemas = all;
@@ -1131,12 +1141,13 @@ export class SpaceSettingsState {
   }
 
   /**
-   * Remove a type. A relation of another type that named it (`subTypeOf`, `equivalentTo`, `disjointWith`) is dropped with it, so the next
-   * Save does not send a target the space no longer has, and the draft says so (`relationsDropped`) rather than doing it silently.
+   * Remove a type. A relation of another type that named it (`subTypeOf`, `equivalentTo`, `disjointWith`; for an edge label `subLabelOf`
+   * and `equivalentLabel`, Q-778) is dropped with it, so the next Save does not send a target the space no longer has, and the draft says so
+   * (`relationsDropped`) rather than doing it silently.
    */
   removeType(kt: KnowledgeType, name: string): void {
     const { [name]: _dropped, ...rest } = this.schTypeSchemas[kt] ?? {};
-    const from = followRelations(rest, name, null);
+    const from = followRelations(kt, rest, name, null);
     this.relationsDropped.set(from.length > 0 ? { kind: kt, type: name, from } : null);
     this.schTypeSchemas = { ...this.schTypeSchemas, [kt]: rest };
     if (this.schSelectedType?.kt === kt && this.schSelectedType.name === name) this.schSelectedType = null;

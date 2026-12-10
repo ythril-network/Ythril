@@ -47,6 +47,14 @@ export const LABEL_REASON_KEYS: Readonly<Record<LabelDeclarationReason, string>>
   'transitive-and-inverse-functional': 'spaces.schema.refusal.label.transitive-and-inverse-functional',
   'inverse-functional-and-symmetric': 'spaces.schema.refusal.label.inverse-functional-and-symmetric',
   'functional-on-inverse-name': 'spaces.schema.refusal.label.functional-on-inverse-name',
+  // Q-778: the label hierarchy's own reasons, at `subLabelOf` or `equivalentLabel`.
+  'sub-label-self': 'spaces.schema.refusal.label.sub-label-self',
+  'sub-label-missing': 'spaces.schema.refusal.label.sub-label-missing',
+  'sub-label-cycle': 'spaces.schema.refusal.label.sub-label-cycle',
+  'functional-hierarchy': 'spaces.schema.refusal.label.functional-hierarchy',
+  'fixed-in-hierarchy': 'spaces.schema.refusal.label.fixed-in-hierarchy',
+  'equivalent-reads-differently': 'spaces.schema.refusal.label.equivalent-reads-differently',
+  'endpoints-outside-parent': 'spaces.schema.refusal.label.endpoints-outside-parent',
 };
 
 /**
@@ -62,7 +70,7 @@ export interface DeclarationMark {
 }
 
 /** The fields an edge-label declaration is made in (`LabelDeclarationIssue['field']`); a relation on an edge type (`edge-scoped`) is none. */
-const LABEL_FIELDS: ReadonlySet<string> = new Set(['inverseOf', 'symmetric', 'transitive', 'inverseFunctional', 'functional']);
+const LABEL_FIELDS: ReadonlySet<string> = new Set(['inverseOf', 'symmetric', 'transitive', 'inverseFunctional', 'functional', 'subLabelOf', 'equivalentLabel']);
 /** Whether a mark is an edge label's declaration (worded by its label reason), not a type relation (an edge type's included). */
 const isLabelMark = (m: DeclarationMark): boolean => m.kind === 'edge' && LABEL_FIELDS.has(m.field);
 

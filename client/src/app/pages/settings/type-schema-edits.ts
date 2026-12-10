@@ -28,6 +28,7 @@
  */
 import { KNOWLEDGE_TYPES, type KnowledgeType, type PropertySchema } from '../../core/api.types';
 import type { TypeSchemaState } from './space-settings-state.service';
+import type { LabelHierarchyField } from '../../core/type-relations';
 
 /** A property key that is blank, or already taken, is not an edit — it is a typo. */
 export function canAddProp(state: TypeSchemaState): string | null {
@@ -431,15 +432,15 @@ export function isStaleRelationTarget(sameKind: readonly string[], name: string)
   return !sameKind.includes(name);
 }
 
-/** Add a target to a relation list, once. */
-export function addRelation(state: TypeSchemaState, field: RelationField, name: string): void {
+/** Add a target to a relation list (a type's, or an edge label's hierarchy list, Q-778), once. */
+export function addRelation(state: TypeSchemaState, field: RelationField | LabelHierarchyField, name: string): void {
   if (!name) return;
   const list = state[field] ?? [];
   if (!list.includes(name)) state[field] = [...list, name];
 }
 
 /** Remove a target; an emptied list is dropped, so the save sends no empty list. */
-export function removeRelation(state: TypeSchemaState, field: RelationField, name: string): void {
+export function removeRelation(state: TypeSchemaState, field: RelationField | LabelHierarchyField, name: string): void {
   const rest = (state[field] ?? []).filter(n => n !== name);
   state[field] = rest.length ? rest : undefined;
 }
