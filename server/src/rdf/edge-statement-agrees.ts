@@ -8,16 +8,30 @@
  *   symmetric label or under the inverse name (`spellingsOf`, `edge-declared-form.ts`). Comparing the ends and the label as spelled refused the second
  *   import of a file whose reifier states `b knows a` of the edge stored as `a knows b` (`contradicting-kind`, D3 of the final review).
  * - **A guess between two edges.** Only the stored edge's own spellings agree: an address held by an edge of other ends or another label still contradicts.
+ * - **The other row of one relationship written.** A relationship can be stored as two rows (06h); a statement at one row's address in the other spelling is
+ *   turned into that row's own ends and label ({@link endsOfStoredEdge}), so the planner, which finds an edge by its triplet, does not find the other row.
  */
 import type { SpaceMeta } from '@ythril-network/schema';
 import { tripletsToRead } from '../brain/write-plan/edge-declared-form.js';
 import { labelReadingsOfEdgeTypes } from '../spaces/schema-closure-memo.js';
+import { isRefKind, type RefKind } from '../config/types-knowledge.js';
 
-/** The ends and label of an edge: as stored, or as a statement names them. */
-export interface EdgeEndsAndLabel { from?: unknown; to?: unknown; label?: unknown }
+/** The ends and label of an edge: as stored, or as a statement names them (a stored edge also holds the kinds of its ends, none for an entity). */
+export interface EdgeEndsAndLabel { from?: unknown; to?: unknown; label?: unknown; fromKind?: unknown; toKind?: unknown }
 
 /** Whether `stated` is `stored` under one of its spellings: its own, the reverse of a symmetric label, the inverse name. */
 export function statesStoredEdge(meta: SpaceMeta, stored: EdgeEndsAndLabel, stated: { from: string; to: string; label: string }): boolean {
   return tripletsToRead(labelReadingsOfEdgeTypes(meta.typeSchemas?.edge), stated)
     .some(t => t.from === stored.from && t.to === stored.to && t.label === stored.label);
+}
+
+/**
+ * The ends, the kinds of the ends and the label of the stored edge `stored`, as an operation states them: what a statement of that edge (in whatever
+ * spelling) is turned into once it agrees with it ({@link statesStoredEdge}), so the planner's lookup by triplet finds THAT row and no other row of the
+ * same relationship (M11-1: one relationship stored as two rows, `a knows b` and `b knows a`, 06h "Rows stored before the declaration"). A stored edge holds
+ * no kind for an entity end.
+ */
+export function endsOfStoredEdge(stored: EdgeEndsAndLabel): { from: string; fromKind: RefKind; to: string; toKind: RefKind; label: string } {
+  const kind = (k: unknown): RefKind => (isRefKind(k) ? k : 'entity');
+  return { from: String(stored.from), fromKind: kind(stored.fromKind), to: String(stored.to), toKind: kind(stored.toKind), label: String(stored.label) };
 }

@@ -30,7 +30,7 @@ import { plannedMissingField } from '../brain/record-checks.js';
 import type { ChronoStatus, ChronoType } from '../config/types.js';
 import { ReadSet, mergeWants, type SeedKind } from '../brain/write-plan/read-set.js';
 import type { ImportReasonCode } from './import-reasons.js';
-import { changesNothing, foldConverge, foldRestatement, insertRestatedBy, restatedAddressCount, restatementOverBound, type ConvergeBefore } from './import-unchanged.js';
+import { changesNothing, foldRestatedEdges, type ConvergeBefore } from './import-unchanged.js';
 import { MAX_SOURCE_ADDRESSES, storedSourceAddresses, unionOfAddresses } from './source-address-values.js';
 import { STATED_FIELDS } from '../brain/write-plan/converge-changes.js';
 import { trustedPlan, type PlanTrust } from '../brain/write-plan/trust.js';
@@ -282,9 +282,9 @@ function addressesKept(held: readonly string[], op: RecordOp): { kept: string[];
 /**
  * Plan a window's operations against `view` as the dry plan and the commit both do (the planners' own `dryPlan`, one item per operation), and judge
  * each converge by what the stored record was before: the plans, the refusals, which plans change nothing ({@link changesNothing}, or an edge the
- * window already inserts, whose statement is folded into that insert: {@link insertRestatedBy}, {@link foldRestatement}), and the further source
- * addresses of a stored edge that are not kept. A stored edge stated twice in this window is written once, with what both statements state
- * ({@link foldConverge}). An edge's statements, in this window or an earlier one, are planned with the union of the addresses the edge holds, its
+ * window already inserts, whose statement is folded into that insert, {@link foldRestatedEdges}), and the further source
+ * addresses of a stored edge that are not kept. A stored edge stated more than once in this window is written once, with what all its statements state
+ * ({@link foldRestatedEdges}). An edge's statements, in this window or an earlier one, are planned with the union of the addresses the edge holds, its
  * earlier statements of this window name and its statement names (the edge keeps all of them); the union of an edge THIS IMPORT states past what one record keeps is refused in
  * every mode (the file's statements say too many, and it can say fewer), and one of an edge the store held is kept as it is, the statement's further
  * address not kept and the reason recorded (the file cannot change what the store holds).
@@ -314,7 +314,7 @@ async function planWindow(
     if (insertedBefore.has(id)) { overBoundAt.set(i, union.length); return item; }
     const { kept, further } = addressesKept(heldAddresses, op);
     plannedWith.set(id, kept);
-    addressesNotKept.push({ index: i, message: addressesNotKeptText(heldAddresses.length, further) });
+    addressesNotKept.push({ index: i, message: addressesNotKeptText(storedSourceAddresses(held.doc).length, further) });
     return opItem(spaceId, { ...op, sourceAddresses: kept }, planMeta);
   });
   const planned = await dryPlan(items, view);
@@ -326,32 +326,11 @@ async function planWindow(
   }
   plans.forEach((plan, i) => { if (plan !== null && plan.op === 'insert' && ops[i]!.kind === 'edge' && ops[i]!.sourceAddresses !== undefined) insertedBefore.add(plan.id); });
   const unchanged = plans.map((plan, i) => plan !== null && changesNothing(before[i] ?? null, plan));
-  // A stored edge stated twice in one window plans as two converges, the later onto what the earlier planned. The later is no write of its own, as the
-  // second statement of an inserted edge is none: its changes go into the first plan that writes, and the edge is written once, with what both state.
-  const writes = new Map<string, number>();
-  plans.forEach((plan, i) => {
-    if (plan === null || unchanged[i] || plan.kind !== 'edge' || plan.op !== 'converge') return;
-    const at = writes.get(plan.id);
-    if (at === undefined) { writes.set(plan.id, i); return; }
-    plans[at] = foldConverge(plans[at]!, plan);
-    unchanged[i] = true;
-  });
-  // An edge stated twice in one window plans as an insert and a converge onto it (the order of the window's operations is the order of the plans: the
-  // spooled arrival order of the window's kind, and a plan is made after the plans before it). The converge is no write, so what it states goes
-  // into the insert (H1): the insert is written once, with what both statements say.
-  // The two statements' source addresses together may pass what one record keeps: the second statement is refused by name, and nothing is trimmed (L4-1).
-  plans.forEach((plan, i) => {
-    if (plan === null || unchanged[i]) return;
-    const at = insertRestatedBy(plan, plans);
-    if (at < 0) return;
-    if (restatementOverBound(plans[at]!, plan)) {
-      overBound.push(overBoundRefusal(i, restatedAddressCount(plans[at]!, plan)));
-      plans[i] = null;
-      return;
-    }
-    plans[at] = foldRestatement(plans[at]!, plan, statedEdgeFields(ops[i]!));
-    unchanged[i] = true;
-  });
+  // An edge stated more than once in one window plans as an insert (a new edge) or a converge (a stored one) and then a converge onto what the plan before
+  // it left (the order of the window's operations is the order of the plans: a plan is made after the plans before it). A later statement is no write of
+  // its own: each goes, in turn, into the first plan that writes the edge, and the edge is written once with what all the statements say (H1, F2, H11-1, M11-2).
+  // The statements' source addresses together may pass what one record keeps: the statement that passes it is refused by name, nothing is trimmed (L4-1).
+  for (const { index, count } of foldRestatedEdges(plans, unchanged, i => statedEdgeFields(ops[i]!))) overBound.push(overBoundRefusal(index, count));
   return { ...planned, plans, items, unchanged, addressesNotKept, refusals: [...planned.refusals, ...overBound].sort((a, b) => a.index - b.index) };
 }
 
@@ -364,7 +343,7 @@ const overBoundRefusal = (index: number, count: number): DryRefusal => ({
   reason: `The edge is stated twice in this file and the two statements together name ${count} source addresses (owl:sameAs and the reifiers' own addresses), more than the ${MAX_SOURCE_ADDRESSES} one record keeps; the import is refused in every mode and nothing is trimmed: state fewer of them.`,
 });
 
-/** What the report records of a stored edge that keeps `held` source addresses when the file's statement of it names `further` more than there is room for. */
+/** What the report records of a stored edge, which the store keeps with `held` source addresses (the stored count, not the running union of the window's statements), when the file's statement of it names `further` more than there is room for. */
 const addressesNotKeptText = (held: number, further: number): string =>
   `The edge already keeps ${held} source addresses and the file's statement of it names ${further} more than one record keeps (at most ${MAX_SOURCE_ADDRESSES}): they are not kept, and the stored ones stay as they are. A strict space refuses the import for it; a warn or off space records it and goes on.`;
 

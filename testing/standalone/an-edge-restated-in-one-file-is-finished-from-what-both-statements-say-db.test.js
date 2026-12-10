@@ -25,9 +25,29 @@
  * - one edge stated in two windows is a converge onto the edge the first window wrote: a write, counted converged and not unchanged (R6-U1);
  * - a stored edge the file states twice in ONE window is written once with the addresses of the store and of both statements (the later converge is
  *   folded into the first write, counted converged and unchanged), and the bound is judged on that running union: past it the stored-edge reason is
- *   recorded in warn and refused in strict (F2, round 8: the first statement's addresses were replaced by the second's without a word).
+ *   recorded in warn and refused in strict (F2, round 8: the first statement's addresses were replaced by the second's without a word), the message naming
+ *   the count the STORE keeps (L11-1);
+ * - a stored edge the file's statements restate under the addresses the edge already keeps (a file of such statements imported a second time) answers
+ *   unchanged and writes nothing, never "contradicting-kind" (D3, round 10); a stored edge restated under a reifier of an address it lacks, with no other
+ *   detail, keeps the address and is counted converged, for an entity too (D4, round 10);
+ * - an edge stated THREE times in one window is folded statement by statement, in file order: a new one keeps the addresses of all three and the field
+ *   only the third states, and the bound is judged on the running union (9 addresses are refused in every mode, naming 9); a stored one is written once
+ *   with the union (H11-1);
+ * - a later statement that restates the stored value overrides an earlier one that changed it, as 06f says the second statement's value wins (M11-2);
+ * - a statement at a row's address in the reverse spelling, where one relationship is stored as two rows, converges onto the addressed row and leaves the
+ *   other row as it is (M11-1).
  *
  * ## Seen red
+ *
+ * Expected on 5f81a80a5 (the H11-1, M11-1, M11-2 and L11-1 specs): the second statement's address of a new edge stated three times is lost and the 9
+ * addresses are not refused; the first statement's value stays over the second's; the reverse-spelled statement at one row's address converges onto the
+ * other row of the relationship (the addressed row takes nothing); the stored-edge message names the running union (8), not the 6 the store keeps.
+ *
+ * Expected on b1f6458df (F2, the stored edge stated twice in one window): the edge keeps the second statement's addresses only, the first statement's
+ * were replaced without a word.
+ *
+ * Expected on 72eba4bc0 (D3 and D4): the second import of the file of a stored edge stated twice is refused 409 `contradicting-kind`, and an edge restated
+ * under a new reifier address with no other detail is counted unchanged and the address is lost (so is an `owl:sameAs` an entity lacks).
  *
  * Expected on a645c4f97: a stored edge with 8 addresses stated once more was refused in every mode as "stated twice in this file" (R6-1); the two
  * windows' G6-4 and R6-U1 specs were green (missing tests).
@@ -52,6 +72,8 @@ const T = {
   heldWarn: 'restate-held-warn', heldStrict: 'restate-held-strict', winOver: 'restate-win-over',
   twoKeep: 'restate-two-keep', twoOverWarn: 'restate-two-over-warn', twoOverStrict: 'restate-two-over-strict',
   againWarn: 'restate-again-warn', againStrict: 'restate-again-strict', newAddrWarn: 'restate-newaddr-warn', newAddrStrict: 'restate-newaddr-strict',
+  threeNew: 'restate-three-new', threeOverWarn: 'restate-three-over-warn', threeOverStrict: 'restate-three-over-strict', threeHeld: 'restate-three-held',
+  lastWins: 'restate-last-wins', rows: 'restate-rows', countWarn: 'restate-count-warn',
 };
 const YTHRIL = 'https://w3id.org/ythril/ns#';
 const OWL_SAME_AS = 'http://www.w3.org/2002/07/owl#sameAs';
@@ -62,7 +84,7 @@ const RDFS_LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
 const DECIMAL = 'http://www.w3.org/2001/XMLSchema#decimal';
 const UCUM = 'https://w3id.org/cdt/ucum';
 const meta = (id) => rdfMeta(id, {
-  validationMode: id === T.heldStrict || id === T.twoOverStrict || id === T.againStrict || id === T.newAddrStrict ? 'strict' : 'warn',
+  validationMode: id === T.heldStrict || id === T.twoOverStrict || id === T.againStrict || id === T.newAddrStrict || id === T.threeOverStrict ? 'strict' : 'warn',
   typeSchemas: {
     entity: { Person: {} },
     edge: { knows: { symmetric: true, propertySchemas: { since: { type: 'number', maximum: 2020 }, dist: { type: 'number', carries: { kind: 'quantity', unit: 'm' } } } } },
@@ -269,7 +291,8 @@ describe('one relationship a file states twice is finished from what both statem
   // F2 (round 8): a STORED edge the file states twice in one window, under two reifiers. Each statement was planned against the edge as the store held it, so
   // the second statement's list replaced the first's without a word and the bound was judged on each statement alone. The window keeps the running union of
   // the addresses the edge is planned with: all of them are kept while they fit, and past what one record keeps the stored-edge reason is recorded (strict refuses).
-  // Each reifier states a detail of its own (a record whose only change is an address is no write, as for any converge: the details make both statements writes).
+  // Each reifier states a detail of its own as well as an address, so each statement is a change against the stored edge on two counts (an address the edge lacks
+  // is a change by itself, D4); the case is about what the two writes fold into.
   const twice = (at) => {
     const reified = (reifier, s, o, detail) => `<${reifier}> a <${vocab('edge/knows')}> ; <${RDF}reifies> <<( <${at(s)}> <${vocab('edge/knows')}> <${at(o)}> )>> ; <${OWL_SAME_AS}> <https://zz.example.org/same/${reifier.split('/').pop()}> ; ${detail} .`;
     return [
@@ -319,6 +342,21 @@ describe('one relationship a file states twice is finished from what both statem
       }
     });
   }
+
+  // L11-1: the message names how many addresses the STORE keeps, not the running union of the window's statements: the stored edge keeps 6, the first statement
+  // adds 2 (8 in all, which fit), and the second statement has no room: the edge already kept 6 when the file came.
+  it('the stored-edge reason names the count the store keeps, exactly, when earlier statements of the window have added to it', async () => {
+    const space = T.countWarn;
+    await importDone(space, [person('a1', 'Ada1'), person('b1', 'Bea1'), ...heldLines(space, src, 'https://zz.example.org/reifiers/h1', seven.slice(0, 5), false)]);
+    const [before] = await d.records(space, 'edges');
+    assert.equal((before.sourceAddresses ?? []).length, 6, JSON.stringify(before.sourceAddresses));
+    const r = await d.importRest(writer.key, space, twice(await storedOf(space)).join('\n'), { format: 'turtle', params: { sourceBase: baseOf(SRC) } });
+    const over = (r.body?.report?.reasons ?? r.body?.reasons ?? []).find(x => x.code === 'source-addresses-over-bound');
+    assert.ok(over !== undefined, `no source-addresses-over-bound: ${fmt(r)}`);
+    assert.match(over.message, /already keeps 6 source addresses/, `the stored count is not named: ${over.message}`);
+    const [after] = await d.records(space, 'edges');
+    assert.equal((after.sourceAddresses ?? []).length, MAX_SOURCE_ADDRESSES, `the edge keeps ${MAX_SOURCE_ADDRESSES}: ${JSON.stringify(after.sourceAddresses)}`);
+  });
 
   // D3 (round 10): the file of the F2 case (a stored edge stated twice under two reifiers) imported a second time states the same edges under the same foreign
   // reifier addresses, which the edge now keeps as its source addresses. An address an edge keeps reads as that edge's own: the second import is unchanged,
@@ -394,5 +432,99 @@ describe('one relationship a file states twice is finished from what both statem
     assert.equal(over.outcome, 'refused', fmt(r));
     assert.match(over.message, /stated twice/, `the case is not named: ${over.message}`);
     assert.equal((await d.records(T.winOver, 'edges')).length, 0, 'an edge of a refused import was written');
+  });
+
+  // H11-1 (round 11): an edge the file states THREE times in one window. The later statements plan as converges onto the insert (and onto one another), each
+  // with the list of its own addresses and the fields it states: every one of them folds, in file order, into the one insert. The first fold used to take the
+  // third statement's result whole, so the second statement's address was lost and the bound counted fewer than the file names.
+  /** `reifier` states `a knows b` (`from` `to` of the pair 1) with `parts`; `own` addresses are its sameAs (the reifier's own address is one more). */
+  const statement = (reifier, from, to, parts, at = src) =>
+    `<${reifier}> a <${vocab('edge/knows')}> ; <${RDF}reifies> <<( <${at(from)}> <${vocab('edge/knows')}> <${at(to)}> )>> ; ${parts.join(' ; ')} .`;
+  const sameAs = (...addresses) => `<${OWL_SAME_AS}> ${addresses.map(a => `<${a}>`).join(', ')}`;
+  const plainBoth = (at = src) => [`<${at('a1')}> <${vocab('edge/knows')}> <${at('b1')}> .`, `<${at('b1')}> <${vocab('edge/knows')}> <${at('a1')}> .`];
+  const plainOne = (at = src) => [`<${at('a1')}> <${vocab('edge/knows')}> <${at('b1')}> .`];
+  const R = (n) => `https://zz.example.org/reifiers/r${n}`;
+  const SAME = (n, k = 0) => `https://zz.example.org/same/r${n}-${k}`;
+  /** Three statements of the pair, each with its own reifier and sameAs addresses, and the detail only it states. */
+  const three = (at = src, per = 1) => [
+    ...plainBoth(at),
+    statement(R(1), 'a1', 'b1', [sameAs(...Array.from({ length: per }, (_, k) => SAME(1, k))), `<${vocab('edge/knows#since')}> "1999"^^<${DECIMAL}>`], at),
+    statement(R(2), 'b1', 'a1', [sameAs(...Array.from({ length: per }, (_, k) => SAME(2, k))), `<${SCHEMA}keywords> "second"`], at),
+    statement(R(3), 'a1', 'b1', [sameAs(...Array.from({ length: per }, (_, k) => SAME(3, k))), `<${YTHRIL}weight> "0.7"^^<${DECIMAL}>`], at),
+  ];
+  it('a new edge stated three times in one window keeps the addresses of all three statements and the field only the third states', async () => {
+    const report = await importDone(T.threeNew, [person('a1', 'Ada1'), person('b1', 'Bea1'), ...three()]);
+    const edges = await d.records(T.threeNew, 'edges');
+    assert.equal(edges.length, 1, `one relationship, ${edges.length} edges`);
+    assert.deepEqual([...(edges[0].sourceAddresses ?? [])].sort(), [R(1), R(2), R(3), SAME(1), SAME(2), SAME(3)].sort(), 'an address of one of the three statements was lost');
+    assert.equal(edges[0].weight, 0.7, 'the field only the third statement states is not kept');
+    assert.equal(edges[0].properties?.since, 1999, 'the first statement\'s detail is not kept');
+    assert.deepEqual(edges[0].tags, ['second'], 'the second statement\'s detail is not kept');
+    const body = report.report ?? report;
+    assert.deepEqual({ ...body.kinds?.edge, unchanged: body.unchanged?.edge }, { inserted: 1, converged: 2, unchanged: 2 }, `counts: ${JSON.stringify(body.kinds)} ${JSON.stringify(body.unchanged)}`);
+  });
+  // The bound is judged on the running union: the three statements name 9 addresses (a reifier's and two sameAs each), more than one record keeps, and the
+  // edge is this file's own: refused in every mode, naming 9 (the count of the two folded statements was 6), nothing written.
+  for (const [mode, space] of [['warn', T.threeOverWarn], ['strict', T.threeOverStrict]]) {
+    it(`a new edge stated three times in one window whose statements together name 9 source addresses is refused naming 9 (${mode})`, async () => {
+      const r = await d.importRest(writer.key, space, [person('a1', 'Ada1'), person('b1', 'Bea1'), ...three(src, 2)].join('\n'), { format: 'turtle', params: { sourceBase: baseOf(SRC) } });
+      const over = (r.body?.report?.reasons ?? r.body?.reasons ?? []).find(x => x.code === 'source-addresses-over-bound');
+      assert.ok(over !== undefined, `no source-addresses-over-bound: ${fmt(r)}`);
+      assert.equal(r.status, 409, fmt(r));
+      assert.equal(over.outcome, 'refused', fmt(r));
+      assert.match(over.message, /name 9 source addresses/, `the running union is not counted: ${over.message}`);
+      assert.equal((await d.records(space, 'edges')).length, 0, 'an edge of a refused import was written');
+    });
+  }
+  // The second door: a STORED edge stated three times in one window is still written once, with the union of the store's addresses and all three statements'.
+  it('a stored edge stated three times in one window is written once with the union of all the addresses and the details', async () => {
+    await importDone(T.threeHeld, [person('a1', 'Ada1'), person('b1', 'Bea1'), ...heldLines(T.threeHeld, src, 'https://zz.example.org/reifiers/h1', [], false)]);
+    const report = await importDone(T.threeHeld, [...three(await storedOf(T.threeHeld))]);
+    const edges = await d.records(T.threeHeld, 'edges');
+    assert.equal(edges.length, 1);
+    assert.deepEqual([...(edges[0].sourceAddresses ?? [])].sort(), ['https://zz.example.org/reifiers/h1', R(1), R(2), R(3), SAME(1), SAME(2), SAME(3)].sort());
+    assert.deepEqual([edges[0].weight, edges[0].properties?.since, edges[0].tags], [0.7, 1999, ['second']]);
+    const body = report.report ?? report;
+    assert.deepEqual({ ...body.kinds?.edge, unchanged: body.unchanged?.edge }, { inserted: 0, converged: 3, unchanged: 2 }, `counts: ${JSON.stringify(body.kinds)} ${JSON.stringify(body.unchanged)}`);
+  });
+
+  // M11-2 (round 11): 06f says the second statement's value is the one the import reads. A stored edge whose file's first statement CHANGES a field and whose
+  // second restates the stored value (no new address: both reifiers are addresses the edge keeps) answered the second unchanged against the stored record
+  // and never folded it, so the first statement's value stayed.
+  it('a later statement that restates the stored value overrides an earlier statement that changed it', async () => {
+    const space = T.lastWins;
+    await importDone(space, [person('a1', 'Ada1'), person('b1', 'Bea1'), ...plainOne(),
+      statement(R(1), 'a1', 'b1', [`<${vocab('edge/knows#since')}> "1999"^^<${DECIMAL}>`]), statement(R(2), 'a1', 'b1', [`<${vocab('edge/knows#since')}> "1999"^^<${DECIMAL}>`])]);
+    const [before] = await d.records(space, 'edges');
+    assert.deepEqual([...(before.sourceAddresses ?? [])].sort(), [R(1), R(2)], 'the first import did not keep the two reifier addresses');
+    assert.equal(before.properties?.since, 1999);
+    const at = await storedOf(space);
+    const report = await importDone(space, [...plainOne(at),
+      statement(R(1), 'a1', 'b1', [`<${vocab('edge/knows#since')}> "2001"^^<${DECIMAL}>`], at), statement(R(2), 'a1', 'b1', [`<${vocab('edge/knows#since')}> "1999"^^<${DECIMAL}>`], at)]);
+    const [after] = await d.records(space, 'edges');
+    assert.equal(after.properties?.since, 1999, 'the first statement\'s value stayed over the second\'s');
+    assert.deepEqual([...(after.sourceAddresses ?? [])].sort(), [R(1), R(2)]);
+    const body = report.report ?? report;
+    assert.deepEqual({ ...body.kinds?.edge, unchanged: body.unchanged?.edge }, { inserted: 0, converged: 2, unchanged: 1 }, `counts: ${JSON.stringify(body.kinds)} ${JSON.stringify(body.unchanged)}`);
+  });
+
+  // M11-1 (round 11): one relationship stored as TWO rows (06h, "Rows stored before the declaration": `a knows b` and `b knows a` after the label was made
+  // symmetric). A statement at the first row's address that spells the relationship the other way round states THAT row: it converges onto it, and the other
+  // row, which the planner would find by the statement's own triplet, is left as it is.
+  it('a statement at a row\'s address in the reverse spelling converges onto that row and leaves the relationship\'s other row unchanged', async () => {
+    const space = T.rows;
+    await importDone(space, [person('a1', 'Ada1'), person('b1', 'Bea1')]);
+    const ids = new Map((await d.records(space, 'entities')).map(e => [e.name, e._id]));
+    const STAMP = '2026-03-04T05:06:07.000Z';
+    const row = (id, from, to) => ({ _id: id, spaceId: space, from: ids.get(from), to: ids.get(to), label: 'knows', tags: [], properties: {}, seq: 1, createdAt: STAMP, updatedAt: STAMP });
+    await d.seed(space, 'edge', [row('row-e', 'Ada1', 'Bea1'), row('row-e2', 'Bea1', 'Ada1')]);
+    const at = await storedOf(space);
+    const reifier = recordAddress(space, 'edge', 'row-e');
+    const r = await importDone(space, [`<${at('b1')}> <${vocab('edge/knows')}> <${at('a1')}> .`, statement(reifier, 'b1', 'a1', [`<${vocab('edge/knows#since')}> "1999"^^<${DECIMAL}>`], at)]);
+    const stored = new Map((await d.records(space, 'edges')).map(e => [e._id, e]));
+    assert.equal(stored.size, 2, `edges: ${[...stored.keys()]}`);
+    assert.equal(stored.get('row-e').properties?.since, 1999, 'the addressed row did not take the statement');
+    assert.deepEqual([stored.get('row-e2').properties, stored.get('row-e2').seq], [{}, 1], 'the other row of the relationship was converged');
+    assert.deepEqual((r.report ?? r).reasons?.map(x => x.code) ?? [], [], 'the statement was answered with a reason');
   });
 });
