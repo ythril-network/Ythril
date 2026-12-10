@@ -78,7 +78,8 @@ describe('both surfaces name both traversals', () => {
   // "traverse" alone is the ambiguity that produced the question. Each surface has to distinguish the tool
   // from recall's expansion, in whatever words it uses.
   it('the MCP schema description does', () => {
-    const d = read('server/src/mcp/tools/shared.ts');
+    // The fragment moved to `brain/suppress-embeddings.ts` (b451: `brain/` may not import the MCP transport); `mcp/tools/shared.ts` re-exports it.
+    const d = read('server/src/brain/suppress-embeddings.ts');
     assert.match(d, /traverse` tool/, 'name the traverse TOOL');
     assert.match(d, /traverse` expansion/, "name recall's own expansion");
     assert.match(d, /walks\s*'?\s*\+?\s*'?edges|walks edges/,
