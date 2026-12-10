@@ -407,8 +407,9 @@ A label can say it is a case of a broader one, or that it means the same as anot
 
 A sub-label is still a link of its own: saving *Mia relatedTo Fluffy* beside *Mia owns Fluffy* stores a second link,
 and a one-per-subject label counts only its own links. On the Schema tab, under **Label hierarchy**, **Is a sub-label of**
-and **Is equivalent to** each pick from the other edge labels of the space (**Add a label**), and **Also read as** shows
-every label a walk asking this one also follows. A label you remove in the editor is taken out of every list that names it,
+and **Is equivalent to** each pick from the other edge labels of the space, and from the labels a network's shared
+schema gives it (**Add a label**), and **Also read as** shows every label a walk asking this one also follows. The
+**?** beside the heading explains the two lists in a sentence each. A label you remove in the editor is taken out of every list that names it,
 and the Schema tab says so; a label removed from the space elsewhere (by someone else, or from a peer) stays in the list,
 marked, until you remove it there. The save refuses a hierarchy that contradicts itself — a label under itself, a ring of sub-labels (make
 them equivalent instead), a name that is no label of the space, a one-per-subject or one-per-object label with a sub-label
