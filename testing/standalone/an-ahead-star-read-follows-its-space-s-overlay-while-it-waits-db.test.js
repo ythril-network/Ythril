@@ -44,7 +44,6 @@ import { performance } from 'node:perf_hooks';
 import { getEventListeners } from 'node:events';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openStarSpace, RDFS_LABEL } from './_star-evaluator.mjs';
-import { rdfMeta } from './_sparql-doors.mjs';
 import { waitForValue } from '../_shared/wait-for.mjs';
 import { setStarPath, answeredByStar, untilSnapshotCurrent, answered, rowsOf, metricsText, sampleOf, commitWithLateEvent, applyFoldingBatch,
   phasesOf, verdictsRead, starEngine, holdBarrier } from './_star-path.mjs';
@@ -52,6 +51,13 @@ import { setStarPath, answeredByStar, untilSnapshotCurrent, answered, rowsOf, me
 const skip = await mongoSkipReason();
 const S = 'q961-ahead-follow';
 let sp, tok, slots;
+/**
+ * The meta the server forms the index under: the door (`rdf-members.ts`) and the follower (`follow.ts` `formMetaOf`) both ask
+ * `rdfSpaceState`, which since bundle-277 adds the RDF fixed definitions to the space's settings. The plain fixture meta forms another key,
+ * so a read asked with it reads `other-form`.
+ */
+let formMetaOf;
+const serverMeta = () => formMetaOf(S);
 
 const ask = () => sp.d.sparqlPost(sp.readKey, S, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> "nobody at all" }`);
 const labelled = (text) => `SELECT ?s WHERE { ?s <${RDFS_LABEL}> ${JSON.stringify(text)} }`;
@@ -74,7 +80,7 @@ const untilWaitingOn = (overlayOf) => waitForValue(() => (overlayOf()?.aheadFor(
 async function readiness(text, signal) {
   const { readyStar } = await starEngine();
   const { algebraOf } = await import('./_star-router.mjs');
-  const member = { space: S, meta: rdfMeta(S), fingerprint: '', files: false };
+  const member = { space: S, meta: serverMeta(), fingerprint: '', files: false };
   return readyStar({ algebra: await algebraOf(text), members: [member], constructView: false, deadline: Date.now() + 60_000, signal }, true);
 }
 /** `sparql_query` over the MCP door as `key`; its connection ends with `signal`. */
@@ -92,6 +98,7 @@ describe('an ahead star read follows its space\'s overlay while it waits', { ski
     setStarPath(sp.d, 'on');
     tok = await sp.d.mint('q961-ahead-follow-slot', { [S]: sp.d.row({ knowledge: 'read' }) });
     slots = await import('../../server/dist/util/slots.js');
+    ({ formMetaOf } = await import('../../server/dist/rdf/triple-index/follow.js'));
   });
   after(async () => { await sp?.d.close(); });
 
