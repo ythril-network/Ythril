@@ -88,8 +88,9 @@ A query reads the records as the space's schema reads them, as [graph traversal 
   A statement found through two spellings is answered once. Every record the readings read counts toward `sparql.maxRecordsRead`, as any
   record a query reads, and a query that stops early (`LIMIT`) reads no more than it takes.
   A pattern that reads more than 64 types or spellings once the sub-types, sub-labels, equivalents and inverse names are read
-  (`ENTAILED_PATTERNS_MAX`; a label's sub-labels and equivalents read from one end count once) is refused `413 sparql_too_much_read`,
-  naming the type or the predicate, and nothing is answered: name a narrower type or label.
+  (`ENTAILED_PATTERNS_MAX`) is refused `413 sparql_too_much_read` and nothing is answered. Only a type can reach it: a label's
+  rows are read in one pattern per end however large its hierarchy, so the message names the type ("The pattern on the type
+  `<x>` reads more than 64 types once the schema's sub-types and equivalents are read"): name a narrower type.
   The ancestors and equivalents a `<x> a ?c` answer adds are the type's own closure, so their number is bounded by the schema.
 - **A query, not a store.** CONSTRUCT and DESCRIBE over a plain query return the statements the readings add, so their answer is no export.
   The [RDF export](06f-exports.md), the `/ld/` pages, a [SPARQL view](#a-sparql-view) (its query and its export) and an Update's `WHERE`
