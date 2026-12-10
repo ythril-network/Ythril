@@ -56,7 +56,7 @@ const META = {
     edge: { reviewer: { inverseOf: 'reviewedBy' } },
   },
 };
-const SAME = [edgeDoc(S, 'same-0', 'person-0', 'person-1', 'sameAs'), edgeDoc(S, 'same-1', 'person-3', 'person-2', 'sameAs'), edgeDoc(S, 'diff-0', 'person-4', 'person-5', 'differentFrom')];
+const SAME = [['edges', edgeDoc(S, 'same-0', 'person-0', 'person-1', 'sameAs')], ['edges', edgeDoc(S, 'same-1', 'person-3', 'person-2', 'sameAs')], ['edges', edgeDoc(S, 'diff-0', 'person-4', 'person-5', 'differentFrom')]];
 
 let sp, facts;
 const ask = () => sp.d.sparqlPost(sp.readKey, S, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> "nobody at all" }`);
