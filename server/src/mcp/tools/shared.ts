@@ -98,24 +98,7 @@ export const FORK_ROWS_IN_READS =
   'Rows carrying `forkOf` are unresolved versions of the record `forkOf` names (every kind but links and files can fork); '
   + 'they are returned like any record, and `{ "forkOf": null }` in a filter leaves them out. ';
 
-export const SUPPRESS_EMBEDDINGS_SCHEMA = {
-  type: 'boolean',
-  description:
-    'Retire this record from semantic RANKING. Implemented as the ABSENCE of a vector, NOT a query-time '
-    + 'filter: a suppressed record cannot be RANKED by recall even deliberately, because there is no vector '
-    + 'to rank. Everything that does not rank still reaches it in full — filter, list, get, the `graph_traverse` '
-    + 'tool, AND recall\'s own `traverse` expansion, which walks edges out of a match and never consults a '
-    + 'vector. So a record suppressed here is still findable through its relationships; it just stops '
-    + 'competing on meaning. May be the only field you send — retiring a record is a complete edit.\n\n'
-    + 'THIS IS THE TOP OF THREE TIERS OF ONE SWITCH, ALL THREE SPELLED THE SAME. A type schema carries '
-    + '`suppressEmbeddings`, and so does the space; they resolve `record > schema > space`, the same order '
-    + '`ttlDays` uses. So when a record is unembedded and this field is not why, check `space_meta` — '
-    + 'the tier below is answering.\n\n'
-    + '`false` MEANS "NOT STATED", NOT "DO EMBED". It falls through to the tiers below rather than '
-    + 'overriding them, so setting it false CANNOT re-embed a record whose type or space suppresses '
-    + 'embedding — the suppression there still wins, and the write succeeds while nothing changes. On a '
-    + 'record that no other tier suppresses, false does restore the vector.',
-} as const;
+export { SUPPRESS_EMBEDDINGS_SCHEMA } from '../../brain/suppress-embeddings.js';
 
 /**
  * JSON-schema fragment for `waitForEmbedding` on a CREATE tool, written once because four tools declare it and REST takes it on the same

@@ -65,7 +65,7 @@ import { linkTargetRemovedWarnings } from './gone-entity-references.js';
 import { ConnectionsNotWritten, writtenRecord } from './connections-not-written.js';
 import { retiredWriteFieldError } from './retired-write-fields.js';
 import { parseRecordFlag, RECORD_SUPPRESS_FIELD } from './record-flag.js';
-import { SUPPRESS_EMBEDDINGS_SCHEMA } from '../mcp/tools/shared.js';
+import { SUPPRESS_EMBEDDINGS_SCHEMA } from './suppress-embeddings.js';
 import type { AuthorRef } from '../config/types.js';
 import type { WebhookActor } from '../webhooks/webhook-actor.js';
 import type { EdgeInput as EdgeWriteInput } from './write-plan/plan-edge.js';

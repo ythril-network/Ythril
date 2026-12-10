@@ -82,6 +82,30 @@ export function embeddingSuppressed(i: SuppressInputs): boolean {
 export { RECORD_SUPPRESS_FIELD } from './record-flag.js';
 
 /**
+ * The JSON-schema fragment for `suppressEmbeddings`, published by every tool that takes it: the four update tools and `save_edge`, and the edge
+ * nested in a record write (`edgeInputSchema`, the one list `save_bulk` judges a nested edge's keys against). It lives here, beside the behaviour
+ * it describes, and not in `mcp/tools/shared.ts` (which re-exports it), because `brain/` may not import the MCP transport.
+ */
+export const SUPPRESS_EMBEDDINGS_SCHEMA = {
+  type: 'boolean',
+  description:
+    'Retire this record from semantic RANKING. Implemented as the ABSENCE of a vector, NOT a query-time '
+    + 'filter: a suppressed record cannot be RANKED by recall even deliberately, because there is no vector '
+    + 'to rank. Everything that does not rank still reaches it in full — filter, list, get, the `graph_traverse` '
+    + 'tool, AND recall\'s own `traverse` expansion, which walks edges out of a match and never consults a '
+    + 'vector. So a record suppressed here is still findable through its relationships; it just stops '
+    + 'competing on meaning. May be the only field you send — retiring a record is a complete edit.\n\n'
+    + 'THIS IS THE TOP OF THREE TIERS OF ONE SWITCH, ALL THREE SPELLED THE SAME. A type schema carries '
+    + '`suppressEmbeddings`, and so does the space; they resolve `record > schema > space`, the same order '
+    + '`ttlDays` uses. So when a record is unembedded and this field is not why, check `space_meta` — '
+    + 'the tier below is answering.\n\n'
+    + '`false` MEANS "NOT STATED", NOT "DO EMBED". It falls through to the tiers below rather than '
+    + 'overriding them, so setting it false CANNOT re-embed a record whose type or space suppresses '
+    + 'embedding — the suppression there still wins, and the write succeeds while nothing changes. On a '
+    + 'record that no other tier suppresses, false does restore the vector.',
+} as const;
+
+/**
  * The record tier's value for a stored document.
  *
  * Returns `true` or `undefined` and never `false`, which is not a rounding of the stored value but the tier
