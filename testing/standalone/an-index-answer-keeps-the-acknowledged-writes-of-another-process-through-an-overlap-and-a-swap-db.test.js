@@ -20,6 +20,14 @@
  *     (`appliedPos` is below Wa's position, the build lacks Wa) and says nothing to this process. This process's next write Wb takes Wa's record before the
  *     follower applies Wa again. `onTripleIndexReplaced` runs only in the swapping process, so the ledger kept the old index's `top` and read Wa as settled.
  *
+ *  3. **F1 of review 13, a stale `previous`.** This process reads the versions of a delete (`stampTombstones`: where the record's row stands), the other process then deletes
+ *     the record and acknowledges it (its tombstone stands above `appliedPos`, no follower applied it), and this process's session-less `removeWithTombstones` removes
+ *     nothing and writes its tombstone over the other's, in flight. The position it read is below everything applied; the row it replaced is the other's. The answer must lack
+ *     the record.
+ *  4. **F2 of review 13, a position of two clocks.** This process keeps a write Wx whose block holds two positions and has written no row; the other process, whose clock
+ *     stamped a position inside that block, writes R there and acknowledges it; this process's next write takes R. A position a kept write stamped for another record is no
+ *     position of R's row the ledger knows.
+ *
  * Each case drives the trigger of the review on this process's ledger over one database whose other process is played by the case (its rows and its
  * state are written straight to the database, as case (2) and (3) of `an-index-answer-holds-every-acknowledged-write-and-a-write-whole-or-not-at-all-db`
  * do) and asserts that the answer holds the acknowledged write.
@@ -167,5 +175,110 @@ describe('an index answer keeps the writes another process acknowledged, through
       const held = await sp.d.col(`${S}_rdf_records`).findOne({ _id: 'entity:f2-r' });
       assert.ok(verdict.read === 'records' || held !== null, `an index answer at W lacks R, which Wa wrote and acknowledged: the verdict is ${JSON.stringify(verdict)}`);
     } finally { wb.open(); await wb.write; }
+  });
+
+  // Seen green at a33a30cce (unchecked why: a session-less removal runs in a held transaction, which may journal as the floor of case (5) of the steady-writes spec does, and
+  // a journalled write sends the query to the records whatever the ledger says, `index:journal`). What is red there is what the removal SAYS
+  // (`a-write-says-where-the-row-it-replaced-stood...`, case 5). The case stays as the answer-level control of the path the fix changes.
+  it('(3) F1 (review 13): a delete of this process whose versions were read before the other process deleted the record and acknowledged it: the answer lacks the record (control)', async () => {
+    const ledger = await import('../../server/dist/rdf/triple-index/in-flight.js');
+    const clock = await import('../../server/dist/util/position-clock.js');
+    const stream = await import('../../server/dist/sync/record-position-stream.js');
+    const { stampTombstones, removeWithTombstones } = await import('../../server/dist/brain/tombstones.js');
+    const entities = rawCollection(sp.d, sp.d.spaceCollection(S, 'entities'));
+    await landHeld(sp.d, S, [entity('f1d-r', 'f1d-old')]);
+    await current();
+    await followUntilReady(sp.d, S);
+    // A restart of this process, whose first write is applied: a read finds the follower above everything the clock handed out.
+    ledger.forgetInFlightLedger(S);
+    await landHeld(sp.d, S, [entity('f1d-first', 'f1d-first')]);
+    await followUntilReady(sp.d, S);
+    await ask();
+    const row = await entities.findOne({ _id: 'f1d-r' });
+    const tomb = { _id: 'f1d-r', type: 'entity', originalSeq: row.seq };
+    // This process reads the record's version and where its row stands (the delete of a session-less chunk reads them before its transaction) ...
+    const versions = await stampTombstones(S, [tomb]);
+    // ... the other process deletes the record and writes its tombstone at a position of its own; it acknowledges the delete and no follower applies it ...
+    const p0 = await clock.nextUnheldPosition(stream.recordPositions, S);
+    await entities.deleteOne({ _id: 'f1d-r' });
+    await sp.d.col(sp.d.spaceCollection(S, 'tombstones')).replaceOne({ _id: 'f1d-r' }, {
+      _id: 'f1d-r', type: 'entity', spaceId: S, deletedAt: new Date().toISOString(), instanceId: 'another-process', issuedHere: false,
+      seq: row.seq + 1, pos: p0, posAtSeq: row.seq + 1, originalSeq: row.seq,
+    }, { upsert: true });
+    // ... and this process's removal then removes nothing (the row is gone) and writes its tombstone over the other's, stays in flight after its commit.
+    const { ClientSession } = await import('mongodb');
+    const commit = ClientSession.prototype.commitTransaction;
+    const held = gate();
+    let committed;
+    const inRows = new Promise((resolve) => { committed = resolve; });
+    let armed = true;
+    ClientSession.prototype.commitTransaction = async function commitTransaction(...args) {
+      const done = await commit.apply(this, args);
+      if (armed) { armed = false; committed(); await held.shut; }
+      return done;
+    };
+    let write;
+    try {
+      let finished = false;
+      write = removeWithTombstones(S, 'entities', [tomb], { versions }).then((v) => { finished = true; return v; });
+      await Promise.race([inRows, write]);
+      assert.equal(finished, false, 'the removal is held after its commit: its tombstone stands above appliedPos and its write is in flight');
+      const state = await sp.d.col(`${S}_rdf_state`).findOne({ _id: 'state' });
+      const standing = await sp.d.col(sp.d.spaceCollection(S, 'tombstones')).findOne({ _id: 'f1d-r' });
+      assert.ok(standing.pos > p0 && standing.pos > state.appliedPos, `the removal's tombstone (${standing.pos}) replaced the other process's (${p0}) above appliedPos (${state.appliedPos})`);
+      const r = await answered(sp.d, sp.readKey, S, byValue('f1d-old'));
+      assert.deepEqual(idsOf(r), [], `R was deleted, and the other process acknowledged it: the answer must lack it (${r.headers['server-timing']})`);
+      // The verdict both doors ask: the index still holds R (the delete of the other process is in no index), so it may be given only when the index lacks R.
+      const { indexVerdict } = await import('../../server/dist/rdf/triple-index/read.js');
+      const { rdfMeta } = await import('./_sparql-doors.mjs');
+      const verdict = await indexVerdict(S, rdfMeta(S), Date.now() + 30_000);
+      const indexed = await sp.d.col(`${S}_rdf_records`).findOne({ _id: 'entity:f1d-r' });
+      assert.ok(verdict.read === 'records' || indexed === null, `an index answer at W holds R, which the other process deleted and acknowledged: the verdict is ${JSON.stringify(verdict)}`);
+    } finally {
+      ClientSession.prototype.commitTransaction = commit;
+      held.open();
+      await write;
+    }
+  });
+
+  it('(4) F2 (review 13): a write of the other process stamped inside a block this process keeps, then a write of this process taking its record: the answer holds the other process\'s write', async () => {
+    const ledger = await import('../../server/dist/rdf/triple-index/in-flight.js');
+    const stream = await import('../../server/dist/sync/record-position-stream.js');
+    const entities = rawCollection(sp.d, sp.d.spaceCollection(S, 'entities'));
+    await landHeld(sp.d, S, [entity('f2c-r', 'f2c-old')]);
+    await current();
+    await followUntilReady(sp.d, S);
+    ledger.forgetInFlightLedger(S);
+    await landHeld(sp.d, S, [entity('f2c-first', 'f2c-first')]);
+    await followUntilReady(sp.d, S);
+    await ask();
+    // Wx of this process keeps two positions and has written no row: it holds the cap below them.
+    const held = gate();
+    let stamped;
+    const stampedHeld = new Promise((resolve) => { stamped = resolve; });
+    let first = 0;
+    const wx = stream.withLandingStamp(S, [stream.localRow(1, 'f2c-x0', null), stream.localRow(1, 'f2c-x1', null)], async (patches) => {
+      first = patches[0].pos;
+      stamped();
+      await held.shut;
+    }, 'q961.s13h14');
+    let w1;
+    try {
+      await stampedHeld;
+      // The other process, whose clock stamped a position inside Wx's block (a block is `count` consecutive microseconds), writes R there and acknowledges it. No follower applies it.
+      const before = await entities.findOne({ _id: 'f2c-r' });
+      await entities.updateOne({ _id: 'f2c-r' }, { $set: { 'properties.productPropertyTextual1': 'f2c-zero', seq: before.seq + 1, pos: first + 1, posAtSeq: before.seq + 1 } });
+      // W1 of this process takes R (it changes the name and keeps what the other process wrote): previous is that position.
+      w1 = await holdWriteTaking('f2c-r', first + 1, { name: 'S13hfix14 f2c-r by W1' });
+      const state = await sp.d.col(`${S}_rdf_state`).findOne({ _id: 'state' });
+      const row = await entities.findOne({ _id: 'f2c-r' });
+      assert.ok(row.pos > state.appliedPos && state.appliedPos < first, `W1's row (${row.pos}) stands above appliedPos (${state.appliedPos}), which stands below Wx (${first})`);
+      const r = await answered(sp.d, sp.readKey, S, byValue('f2c-zero'));
+      assert.deepEqual(idsOf(r), ['f2c-r'], `the answer holds R as the other process left it: it acknowledged that write (${r.headers['server-timing']})`);
+    } finally {
+      held.open();
+      await wx;
+      if (w1 !== undefined) { w1.open(); await w1.write; }
+    }
   });
 });

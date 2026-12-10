@@ -227,6 +227,16 @@ async function allocateBounded(
 }
 
 /**
+ * Where each id's latest row or tombstone stands NOW (S13h fix 14, review 13 F1): its position, or `null` when none stands. The read a writer makes INSIDE the transaction
+ * that replaces the row (`session`), so what it says to the in-flight ledger (`VersionAllocation.previous`) is the row it replaced and not the row it read before another
+ * process replaced it. A `previous` taken by {@link versionsFor} outside the write is only as good as a compare-and-swap between the two.
+ */
+export async function previousPositions(spaceId: string, ids: readonly string[], opts: Pick<VersionReadOptions, 'parts' | 'session'> = {}): Promise<Map<string, number | null>> {
+  const held = await heldTermsOf(spaceId, ids, opts);
+  return new Map(held.map(h => [h.id, h.previous ?? null] as const));
+}
+
+/**
  * The versions a local write of `ids` takes, in order. Throws `RecordVersionAtCeiling` for the first id whose version would be above
  * `MAX_INGEST_SEQ`, with nothing written for any of them. `opts.parts` narrows where the held version is read (a fact write reads
  * `facts`); the held brain tombstone is always read, and the held file tombstone when `parts` names `files`.

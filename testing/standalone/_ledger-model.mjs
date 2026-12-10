@@ -35,6 +35,14 @@
  *    counter, so they may fall below or above those of this process, and the position this process's clock handed out last (`own.last`, what the hook's
  *    `clockBefore` is) knows none of them. A record this process writes takes the row of the other's write, and the writer says which position it took
  *    it from (`previous`: the row or tombstone that stood at the record, `null` when none stood, as `version-stamp.ts` reads it with the version);
+ *  - a write that read `previous` earlier than it lands (S13h fix 14, review 13 F1 and F5; the `readPrev` and `late` steps of a `twoProc` sequence): the writers that read
+ *    where a record's row stood and write it later with no compare-and-swap in between (the delete of a session-less `removeWithTombstones` chunk, the link additions of a
+ *    session-less reconcile) can say a position the other process has replaced meanwhile. `readPrev` reads it, `stamp` with `late: true` lands the write after the steps between.
+ *    What such a writer says is {@link LATE_WRITER_SAYS}; `play`'s `lateSays` overrides it;
+ *  - a clock of the other process (S13h fix 14, review 13 F2 and F5): a write of process 2 takes its first position up to `back` below this process's next (a block is
+ *    `count` consecutive microseconds, so a write stamped a few microseconds later falls inside it), above `appliedPos`: its position may coincide with a position of a
+ *    write this process keeps, though the other's row is of another record. Rows of one part may then stand at one position; a follower batch takes them all (it pages
+ *    by position and record);
  *  - a swap by another process (S13h fix 13, review 12 F2; the `swap` sequences, one seed in four of the plain ones): `snap` (a rebuild of another
  *    process reads every record: the versions the records hold now, and the cap it starts from) and `swap` (it installs that build: the index holds the
  *    snapshot's versions, `appliedPos` is the cap it started from, the counter rises, the build and the writer are another's) without a word to this
@@ -103,6 +111,11 @@ const BATCHES_PER_RUN = 3;
  */
 const STEADY_BATCH = 64;
 const BUILD = 'build-a';
+/**
+ * What a writer that read `previous` earlier than it lands (a `late` stamp) says to the ledger: `'previous-as-read'` (round 13: the position it read, which the other
+ * process may have replaced since; review 13 F1, wrong answers) or `'nothing'` (S13h fix 14: it cannot know, so it says no `previous` and the ledger blocks).
+ */
+export const LATE_WRITER_SAYS = 'nothing';
 /** The write number of the tail's probe: above every number a sequence names. */
 const PROBE_WRITE = 9_000;
 /** The write number a `standing` step takes, plus its index in the sequence: above every number a sequence names, below the probe's. */
@@ -210,7 +223,31 @@ export function generate(seed) {
       delsOf.set(w, new Set(dels.dels ?? []));
       const who = twoProc && rng() < 0.3 ? 2 : 1;
       procOf.set(w, who);
-      return { k: 'stamp', w, recs, ...dels, gap: int(0, 2), ...idMode(), ...(who === 2 ? { p: 2 } : {}) };
+      return { k: 'stamp', w, recs, ...dels, gap: int(0, 2), ...idMode(), ...(who === 2 ? { p: 2, back: int(0, 3) } : {}) };
+    }]);
+    // A write whose writer reads where its records stand first and lands later (fix 14): its records are not held between, so the other process may write them.
+    if (twoProc && free.length > 0) options.push([4, () => {
+      const w = nextWrite++;
+      const recs = sample(free, int(1, Math.min(2, free.length)));
+      stage.set(w, 'prevRead'); recordsOf.set(w, recs); procOf.set(w, 1);
+      const dels = deletes(recs);
+      delsOf.set(w, new Set(dels.dels ?? []));
+      return { k: 'readPrev', w, recs, ...dels };
+    }]);
+    // A write of this process that takes a record the other process wrote and acknowledged (review 12 F1, review 13 F1 and F2): drawn on its own, since the records the other
+    // process touched are few and a uniform pick of three of five records meets them rarely.
+    const foreignTouched = [...new Set([...stage].filter(([w, st]) => procOf.get(w) === 2 && st === 'released').flatMap(([w]) => recordsOf.get(w)))].filter(r => !heldRecords.has(r));
+    if (twoProc && foreignTouched.length > 0) options.push([6, () => {
+      const w = nextWrite++;
+      const recs = [pick(foreignTouched)];
+      stage.set(w, 'stamped'); recordsOf.set(w, recs); heldRecords.add(recs[0]); delsOf.set(w, new Set()); procOf.set(w, 1);
+      return { k: 'stamp', w, recs, gap: int(0, 2), ...idMode() };
+    }]);
+    const readReady =[...stage].filter(([w, st]) => st === 'prevRead' && recordsOf.get(w).every(r => !heldRecords.has(r))).map(([w]) => w);
+    if (readReady.length > 0) options.push([7, () => {
+      const w = pick(readReady);
+      stage.set(w, 'stamped'); for (const r of recordsOf.get(w)) heldRecords.add(r);
+      return { k: 'stamp', w, recs: recordsOf.get(w), ...(delsOf.get(w).size > 0 ? { dels: [...delsOf.get(w)] } : {}), gap: int(0, 2), late: true, ...idMode() };
     }]);
     if (free.length > 0 && writesAt('stamped').length > 0) options.push([3, () => {
       const w = pick(writesAt('stamped'));
@@ -270,7 +307,8 @@ export function describeStep(s) {
   const ids = s.noIds === true ? ', gives no versions or ids' : s.noIds === 'idless' ? ', gives versions and no ids' : '';
   const when = s.pre === true ? ' BEFORE the ledger followed' : '';
   switch (s.k) {
-    case 'stamp': return `stamp W${s.w}${when}${by} touches [${recs(s.recs, s.dels)}] (gap ${s.gap}${ids})`;
+    case 'stamp': return `stamp W${s.w}${when}${by}${s.late === true ? ' (its previous was read at readPrev)' : ''}${s.back ? ` (${s.back} below this process's next position)` : ''} touches [${recs(s.recs, s.dels)}] (gap ${s.gap}${ids})`;
+    case 'readPrev': return `readPrev W${s.w}: the writer reads where [${recs(s.recs, s.dels)}] stand, and writes later`;
     case 'stampMore': return `stampMore W${s.w}${by} touches [${recs(s.recs, s.dels)}] (a second block, gap ${s.gap}${ids})`;
     case 'commit': return s.part === undefined ? `commit W${s.w}` : `commit W${s.w}: its ${s.part} rows only`;
     case 'land': case 'release': case 'abort': return `${s.k} W${s.w}`;
@@ -315,7 +353,7 @@ const NOOP_HOOK = { add() {}, landed() {}, release() {} };
  * line per step with the model's state, when `trace` is asked for. `tail: true` adds the liveness tail (the checker's random sequences); a case
  * that states its own reads plays its steps alone.
  */
-export async function play(mods, sequence, { trace = false, only = null, tail: withTail = false } = {}) {
+export async function play(mods, sequence, { trace = false, only = null, tail: withTail = false, lateSays = LATE_WRITER_SAYS } = {}) {
   const { ledger, stream, keptMax } = mods;
   const space = `fuzz-${++spaces}`;
   const hooks = stream.stamped;
@@ -344,11 +382,17 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
   /** The writes opened before the ledger's hook, until they are released: closed at the end whatever the sequence did. */
   const preWrites = new Set();
 
-  /** The rows of `part` above `after`, in position order, at most `limit`. */
-  const inStore = (part, after, limit) => (part === 'tombstones'
+  /** The first `limit` rows, and every row at the position of the last: a page by position never leaves a row of one position to the next page (rows of two processes' clocks may share one). */
+  const cut = (rows, limit) => {
+    let n = Math.min(limit, rows.length);
+    while (n > 0 && n < rows.length && rows[n].pos === rows[n - 1].pos) n++;
+    return rows.slice(0, n);
+  };
+  /** The rows of `part` above `after`, in position order, at most `limit` (and the rows at the position of the last). */
+  const inStore = (part, after, limit) => cut((part === 'tombstones'
     ? tomb.map((row, rec) => (row !== null && row.pos > after ? { rec, pos: row.pos, at: row.at, tomb: true } : null))
     : store.map((row, rec) => (row !== null && RECORDS[rec].part === part && row.pos > after ? { rec, pos: row.pos, at: row.at } : null)))
-    .filter(r => r !== null).sort((a, b) => a.pos - b.pos).slice(0, limit);
+    .filter(r => r !== null).sort((a, b) => a.pos - b.pos || a.rec - b.rec), limit);
   /** Every position above `appliedPos` with a row in a part: what a barrier command reads. */
   const positionsAbove = () => [
     ...store.map((row, rec) => (row !== null && row.pos > S.appliedPos ? { part: RECORDS[rec].part, pos: row.pos } : null)),
@@ -368,15 +412,21 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
     const at = [store[rec]?.pos, tomb[rec]?.pos].filter(p => p !== undefined);
     return at.length === 0 ? null : Math.max(...at);
   };
-  const block = (w, recs, gap, noIds, dels) => {
-    const first = S.nextPos;
-    const previous = recs.map(previousOf);
+  /** What the writers of `readPrev` read, by write. */
+  const prevs = new Map();
+  const block = (w, recs, gap, noIds, dels, back = 0, late = null) => {
+    // A write of process 2 takes its position from its own clock: up to `back` below this process's next, above `appliedPos` (a clock never hands out below the cap).
+    // Wall time does not run backwards: a stamp is at or above the cap of a run that began, of an apply marked, and of a snapshot read (no row appears below what a follower or a rebuild covered).
+    const floor = Math.max(S.appliedPos + 1, run !== null ? run.cap : 0, snapshot !== null ? snapshot.cap : 0);
+    const first = w.foreign === true ? Math.max(floor, S.nextPos - back) : S.nextPos;
+    const previous = late === null ? recs.map(previousOf) : lateSays === 'nothing' ? undefined : (late.previous ?? recs.map(previousOf));
     const items = recs.map((rec, i) => ({ rec, pos: first + i, at: S.nextAt++, visible: false, del: dels.includes(rec) }));
-    S.nextPos += recs.length + gap;
+    S.nextPos = Math.max(S.nextPos, first + recs.length + gap);
     if (w.foreign !== true) own.last = S.nextPos - 1;
     w.blocks.push({ first, items });
     if (noIds === true) w.hook.add(first, items.length);
     else if (noIds === 'idless') w.hook.add(first, items.length, items.map(i => i.at), items.map(() => undefined));
+    else if (previous === undefined) w.hook.add(first, items.length, items.map(i => i.at), items.map(i => RECORDS[i.rec].id));
     else w.hook.add(first, items.length, items.map(i => i.at), items.map(i => RECORDS[i.rec].id), previous);
   };
   /** The part a touch's row stands in: its record's collection, or the tombstones for a delete. */
@@ -421,9 +471,9 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
       if (snap.acked.has(w.id) && missing.length > 0) {
         if (only !== null && only !== REASONS.missing) continue;
         out.failure ??= { reason: REASONS.missing, detail: `W${w.id} was acknowledged when the command started; the index misses ${name(missing)}. ${where}` };
-      } else if (!snap.acked.has(w.id) && w.foreign !== true && held.length > 0 && missing.length > 0) {
-        // A write of the other process is no write this ledger can judge in part, and the records path shows it in part as well while its collections
-        // commit one after the other: only an acknowledged one is owed whole (above).
+      } else if (!snap.acked.has(w.id) && !(w.foreign === true && w.perPart === true) && held.length > 0 && missing.length > 0) {
+        // A write of the other process committed one collection after the other is no write this ledger can judge in part, and the records path shows it in part
+        // as well while its collections commit: only an acknowledged one is owed whole (above). One it committed whole is judged as any other (fix 14).
         if (only !== null && only !== REASONS.part) continue;
         out.failure ??= { reason: REASONS.part, detail: `W${w.id} is held in the index for ${name(held)} and missing for ${name(missing)}. ${where}` };
       }
@@ -437,8 +487,8 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
    */
   const markBatch = (extra) => {
     for (const p of PARTS) if (!run.read.has(p)) run.read.set(p, inStore(p, run.after, sequence.batch));
-    const read = [...run.read.values()].flat().sort((a, b) => a.pos - b.pos).slice(0, sequence.batch);
-    const full = read.length === sequence.batch;
+    const read = cut([...run.read.values()].flat().sort((a, b) => a.pos - b.pos || a.rec - b.rec), sequence.batch);
+    const full = read.length >= sequence.batch;
     const lastPos = read.length > 0 ? read[read.length - 1].pos : run.after;
     const latest = new Map();
     for (const r of read) latest.set(r.rec, r);
@@ -544,6 +594,10 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
     const s = steps[i];
     try {
       switch (s.k) {
+        case 'readPrev': {
+          prevs.set(s.w, s.recs.map(previousOf));
+          break;
+        }
         case 'stamp': {
           if (writes.has(s.w) || s.recs.some(r => heldRecords().has(r))) break;
           // The clock's last position before the stamp (`position-clock.ts` `withPositionHeld`): the model's next position is one above it.
@@ -551,7 +605,7 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
           const hook = foreign ? NOOP_HOOK : s.pre === true ? await openUnhooked() : hooks.opened(space, own.last);
           const w = { id: s.w, hook, blocks: [], committed: false, landed: false, released: false, aborted: false, foreign };
           writes.set(s.w, w);
-          block(w, s.recs, s.gap, s.noIds ?? false, s.dels ?? []);
+          block(w, s.recs, s.gap, s.noIds ?? false, s.dels ?? [], s.back ?? 0, s.late === true ? { previous: prevs.get(s.w) } : null);
           break;
         }
         case 'stampMore': {
@@ -563,6 +617,7 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
         case 'commit': {
           const w = writes.get(s.w);
           if (w === undefined || w.dead || w.committed || w.aborted) break;
+          if (s.part !== undefined) w.perPart = true;
           commitRows(w, s.part);
           break;
         }
