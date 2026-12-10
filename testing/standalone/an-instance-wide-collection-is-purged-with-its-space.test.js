@@ -68,6 +68,10 @@ function instanceWideSpaceKeyed() {
  * third one by copying the shape.
  */
 const EXEMPT = {
+  ythril_commit_ticks:
+    'keyed by NOTHING: it holds one document, `{ _id: \'tick\', n }`, whose upsert the triple index\'s change stream delivers so an idle store '
+    + 'moves past a read time (Q-961 S15, `commit-stream.ts` `tick`). No row names a space and nothing reads it by space; its module names spaceId '
+    + 'only for the record collections it follows, which `dropSpaceData` takes by prefix.',
   audit_log:
     'the audit log is the record of what HAPPENED, including the deletion itself. Purging the entries of a '
     + 'deleted space would destroy the evidence that it ever existed -- the opposite of what this collection '

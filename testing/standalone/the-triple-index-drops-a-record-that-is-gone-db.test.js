@@ -21,7 +21,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openSparqlDoors, rdfMeta } from './_sparql-doors.mjs';
-import { buildIndexes } from './_triple-index-read.mjs';
+import { buildIndexes, followUntilReady } from './_triple-index-read.mjs';
 import { indexedStatements, quadRow, allQuadRows } from './_triple-index.mjs';
 
 const skip = await mongoSkipReason();
@@ -36,7 +36,14 @@ async function landed(collection, doc) {
   await stream.withLandingStamp(S, [stream.localRow(1)], async ([patch]) => {
     await col(collection).replaceOne({ _id: doc._id }, { ...doc, ...patch }, { upsert: true });
   }, 'test.landing');
+  await settled();
 }
+
+/**
+ * S15: the acknowledgement does not wait for the index; the follower applies each write from the change stream (`follow.ts`), so every read of the index
+ * here comes after it ran.
+ */
+const settled = () => followUntilReady(d, S);
 
 const file = (path) => ({ _id: path, spaceId: S, path, sizeBytes: 5, sha256: 'cd'.repeat(32), createdAt: STAMP, updatedAt: STAMP, tags: [], seq: 1 });
 
@@ -64,6 +71,7 @@ describe('the triple index drops a record that is gone', { skip }, () => {
     await tombs.removeWithTombstones(S, 'entities', [{ _id: 'r2', type: 'entity' }]);
     assert.equal(await col('entities').countDocuments({ _id: 'r2' }), 0, 'the row is gone');
     assert.equal(await col('tombstones').countDocuments({ _id: 'r2' }), 1, 'and its tombstone landed');
+    await settled();
 
     assert.equal(await indexedStatements(d, S, 'entity', 'r2'), null, 'the removed record keeps no record row');
     assert.equal((await quadRow(d, S, agentType))?.nK, 1, 'the shared agent statement is counted once now');
@@ -81,11 +89,13 @@ describe('the triple index drops a record that is gone', { skip }, () => {
     await stream.withLandingStamp(S, [stream.localRow(2)], async ([patch]) => {
       await col('files').updateOne({ _id: 'a/soft.txt' }, { $set: { deletedAt: new Date().toISOString(), pos: patch.pos, posAtSeq: patch.posAtSeq } });
     }, 'test.soft-delete');
+    await settled();
     assert.equal(await indexedStatements(d, S, 'file', 'a/soft.txt'), null, 'a soft-deleted file states nothing');
 
     await stream.withLandingStamp(S, [stream.localRow(2)], async ([patch]) => {
       await col('files').updateOne({ _id: 'a/marker.txt' }, marker.feedMarkerStages(S, patch.pos, new Date().toISOString()));
     }, 'test.feed-marker');
+    await settled();
     assert.equal((await col('files').findOne({ _id: 'a/marker.txt' }))?.feedMarker, true, 'the row is a feed marker now');
     assert.equal(await indexedStatements(d, S, 'file', 'a/marker.txt'), null, 'a feed marker states nothing');
     for (const q of await allQuadRows(d, S)) assert.equal(q.nF, 0, 'no statement is counted for a file that is gone');

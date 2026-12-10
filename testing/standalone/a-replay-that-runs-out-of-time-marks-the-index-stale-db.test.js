@@ -19,6 +19,7 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openStarSpace } from './_star-evaluator.mjs';
 import { followUntilReady, bendToLagging } from './_triple-index-read.mjs';
+import { elapse } from '../_shared/sleep.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'q961-s15fix-replay';
@@ -58,7 +59,7 @@ describe('a replay that runs out of time marks the index stale', { skip }, () =>
       const match = pipeline?.[0]?.$match;
       const named = (match?.$or?.[0] ?? match)?.['ns.coll']?.$in;
       if (named === undefined) return original.call(this, pipeline, options, ...rest);
-      return { tryNext: async () => { await new Promise(r => setTimeout(r, 20)); return null; }, resumeToken: { _data: '82' + '0'.repeat(16) }, bufferedCount: () => 0, close: async () => undefined };
+      return { tryNext: async () => { await elapse(20, 'simulated latency: the replay\'s stream shows nothing for a moment'); return null; }, resumeToken: { _data: '82' + '0'.repeat(16) }, bufferedCount: () => 0, close: async () => undefined };
     };
     try {
       await followTripleIndexNow(S);

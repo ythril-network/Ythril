@@ -25,7 +25,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openSparqlDoors, rdfMeta } from './_sparql-doors.mjs';
-import { buildIndexes } from './_triple-index-read.mjs';
+import { buildIndexes, followUntilReady } from './_triple-index-read.mjs';
 import { assertIndexedAsStored, indexedStatements, indexState } from './_triple-index.mjs';
 
 const skip = await mongoSkipReason();
@@ -45,6 +45,9 @@ async function landed(space, part, doc) {
   await stream.withLandingStamp(space, [stream.localRow(1)], async ([patch]) => {
     await col(space, part).replaceOne({ _id: doc._id }, { ...doc, ...patch }, { upsert: true });
   }, 'test.landing');
+  // S15: the acknowledgement does not wait for the index; the follower applies the write from the change stream (`follow.ts`), so a case that reads the
+  // index after a landing lets it run first.
+  await followUntilReady(d, space);
 }
 
 const followed = (space) => follow.followTripleIndex(space, () => clock.settledPositionCap(stream.recordPositions, space));

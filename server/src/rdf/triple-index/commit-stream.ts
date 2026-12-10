@@ -37,6 +37,7 @@
  */
 import { Timestamp, type ChangeStream, type ChangeStreamDocument, type MongoClient } from 'mongodb';
 import { getDb, getMongo, isCurrentClient, col, asFilter, asUpdate } from '../../db/mongo.js';
+import { inReadSession } from '../../db/bounded-transaction.js';
 import { parseSpaceCollection, spaceCollection, SPACE_COLLECTIONS } from '../../db/space-collection.js';
 import { timeOf, timestampOf } from './cluster-time.js';
 import { OPEN_WRITE_PREFIX, rdfOn } from './open-writes.js';
@@ -99,13 +100,12 @@ function spaceOfRecordCollection(collection: string | undefined): string | null 
 
 /** A cluster time read now: the `operationTime` of one read in an explicit session (at or after every write acknowledged before it). */
 export async function clusterTimeNow(): Promise<bigint> {
-  const session = getMongo().startSession();
-  try {
+  return inReadSession(async (session) => {
     await getDb().command({ ping: 1 }, { session });
     const at = session.operationTime;
     if (!(at instanceof Timestamp)) throw new Error('the store answered no operation time: the triple index follows a replica set\'s change stream');
     return timeOf(at);
-  } finally { await session.endSession(); }
+  });
 }
 
 const streamFailed = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });

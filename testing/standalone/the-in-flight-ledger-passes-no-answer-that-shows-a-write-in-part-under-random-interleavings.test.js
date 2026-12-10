@@ -36,6 +36,9 @@
  * The model gained what the review found it lacked: the build check of the apply (F2, F8), the apply in chunks (F8), the journal part of a run, the run that
  * finds no change (F1), the tick the stream certifies (F5) and the split write with its marker (F9), each with its negative control: the code of the round
  * before, which the checker must catch (`noBuildCheck`, `chunkReady`, `journalNow`, `emptyKeepsA`, `eventCertifies`, `noMarkers`).
+ *
+ * The 40 000-seed run of that round found `two` seed 25351: a run cut between its chunks by a lease handoff, and the next holder's apply, ending below the
+ * cut chunk's commit, marked the index `ready` over it. A chunk but the last now marks its run's end time (`readyAfterTs`); `chunkForgets` is the code before.
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -44,9 +47,14 @@ import { MIXES, STEPS, newWorld, play, sequenceOf } from './_ledger-model.mjs';
 /** How many sequences each mix plays: seeds 0 to SEEDS - 1 (a fixed list, so a run is the same everywhere). */
 const SEEDS = Number(process.env['FUZZ_SEEDS'] ?? 4000);
 /** The negative controls: each must be caught. */
-const CONTROLS = ['cutInside', 'formsNow', 'earlyReadTime', 'swapReady', 'earlyApply', 'noMarkers', 'noBuildCheck', 'chunkReady', 'journalNow', 'emptyKeepsA', 'eventCertifies'];
+const CONTROLS = ['cutInside', 'formsNow', 'earlyReadTime', 'swapReady', 'earlyApply', 'noMarkers', 'noBuildCheck', 'chunkReady', 'chunkForgets', 'journalNow', 'emptyKeepsA', 'eventCertifies'];
 /** The controls whose fault is a barrier that never passes again, not an answer in part: the checker catches them by a tail whose verdict is refused. */
 const CAUGHT_BY_THE_TAIL = new Set(['emptyKeepsA']);
+/**
+ * The sequences that found a control's fault on the code before its fix, beyond the default {@link SEEDS}: each is played with the seeds, so the control is
+ * caught in a default run too. `two` 25351: the 40 000-seed run of the S15 fix round (a run cut between its chunks, then an apply that ends below it).
+ */
+const FOUND_BY = { chunkForgets: [['two', 25351]] };
 /** Whether `w` shows control `control`'s fault. */
 const caughtIn = (control, w) => (CAUGHT_BY_THE_TAIL.has(control) ? !w.live : w.violations.length > 0);
 /**
@@ -134,6 +142,10 @@ describe('the change-stream follower passes no answer that shows a commit in par
           const w = play(sequenceOf(seed, mix), { [control]: true });
           if (caughtIn(control, w)) { caught++; first ??= `${mix} seed ${seed}`; }
         }
+      }
+      for (const [mix, seed] of FOUND_BY[control] ?? []) {
+        if (seed < SEEDS) continue;
+        if (caughtIn(control, play(sequenceOf(seed, mix), { [control]: true }))) { caught++; first ??= `${mix} seed ${seed} (found by)`; }
       }
       console.log(`# S15 checker: control ${control} caught in ${caught} of ${SEEDS * Object.keys(MIXES).length} sequences (first ${first})`);
       assert.ok(caught > 0, `the oracle caught ${control} in no sequence`);

@@ -55,7 +55,8 @@ import { Binary, Timestamp, type Document } from 'mongodb';
 import { DataFactory } from 'n3';
 import type * as N3 from 'n3';
 import type { SpaceMeta } from '@ythril-network/schema';
-import { col, asFilter, getMongo } from '../../db/mongo.js';
+import { col, asFilter } from '../../db/mongo.js';
+import { inReadSession } from '../../db/bounded-transaction.js';
 import { spaceCollection } from '../../db/space-collection.js';
 import { log, peerText } from '../../util/log.js';
 import { holdInBackground } from '../../util/background-work.js';
@@ -166,8 +167,7 @@ interface BarrierRead { state: TripleIndexState; journal: boolean; readAt: bigin
  * after it (S15, the module docblock): `null` when there is no state row.
  */
 async function barrierRead(spaceId: string, deadline: number): Promise<BarrierRead | null> {
-  const session = getMongo().startSession();
-  try {
+  return inReadSession(async (session) => {
     const rows = await col<Document>(spaceCollection(spaceId, 'rdfState')).aggregate([
       { $match: { _id: 'state' } },
       { $lookup: { from: spaceCollection(spaceId, 'rdfDirty'), pipeline: [{ $limit: 1 }, { $project: { _id: 1 } }], as: 'journal' } },
@@ -176,9 +176,7 @@ async function barrierRead(spaceId: string, deadline: number): Promise<BarrierRe
     if (row === undefined) return null;
     const at = session.operationTime;
     return { state: row as unknown as TripleIndexState, journal: (row['journal'] as unknown[] | undefined ?? []).length > 0, readAt: at instanceof Timestamp ? timeOf(at) : null };
-  } finally {
-    await session.endSession();
-  }
+  });
 }
 
 /**

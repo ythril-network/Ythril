@@ -43,6 +43,8 @@
  *  - `noBuildCheck`: an apply prepared under one build lands on the next (a swap came between its read and its commit) and marks it `ready` (F2, F8).
  *  - `chunkReady`: a chunk but the last leaves the index `ready` with `A` unmoved: a read that took its time before a commit finds the index holding the commit
  *    in part (F8).
+ *  - `chunkForgets`: a chunk but the last leaves no mark of its run's end time: the run is cut (a lease handoff) and the next holder, whose stream stands
+ *    behind, applies a range that ends below the chunk's commit and marks the index `ready` over it, held in part (the S15 fix round 2; `two` seed 25351).
  *  - `journalNow`: the journal part of a run writes the forms of the records its rows name, read now, and moves no `A` (unproven item 3).
  *  - `emptyKeepsA`: a run that replayed the store's history and found no change applies nothing, so `A` never moves past a feed that started after it and the
  *    barrier never passes again (F1; caught by the tail).
@@ -219,10 +221,18 @@ export const STEPS = {
     if (p === undefined || p.pending === null) return;
     const { A, S, buildId, chunks } = p.pending;
     const buildChanged = w.index.buildId !== buildId && !w.variant.noBuildCheck;
-    if (w.index.status === 'stale' || buildChanged || w.index.A < A || w.index.A >= S) { p.pending = null; return; }
     const last = p.pending.next === chunks.length - 1;
+    // A moving chunk lands on a `catching-up` index only at or after its `readyAfter` (`store.ts` `applyTripleIndexBatch`). In the model this also holds an
+    // apply prepared under the build before a swap (it ends below the swapped-in build's `readyAfter`, or else re-reads every key the fill could have read
+    // in part), so the build check and this guard overlap: `noBuildCheck`, the code before F2, which had neither, drops both, or its fault is never seen.
+    const belowMark = last && w.index.status === 'catching-up' && S < w.index.readyAfter && !w.variant.earlyApply && !w.variant.noBuildCheck;
+    if (w.index.status === 'stale' || buildChanged || belowMark || w.index.A < A || w.index.A >= S) { p.pending = null; return; }
     for (const [k, v] of chunks[p.pending.next]) { if (v === null) w.index.rows.delete(k); else w.index.rows.set(k, v); }
-    if (last) { w.index.A = S; w.index.status = 'ready'; } else if (!w.variant.chunkReady) w.index.status = 'catching-up';
+    if (last) { w.index.A = S; w.index.status = 'ready'; } else {
+      if (!w.variant.chunkReady) w.index.status = 'catching-up';
+      // A chunk but the last marks its run's end time: an apply of another process that ends below it would re-read no key of this chunk.
+      if (!w.variant.chunkForgets && S > w.index.readyAfter) w.index.readyAfter = S;
+    }
     raise(w);
     if (last) { p.feed.applied(SPACE, S); p.pending = null; } else p.pending.next++;
     append(w, { time: ++w.t, events: [] });
