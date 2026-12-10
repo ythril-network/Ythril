@@ -170,7 +170,9 @@ describe('the Labels toggle: every dot, most connected first (bundle-443)', () =
       width: W, height: H, hover: -1, picked: -1, matches: [], members: null, labelsAll: true,
     };
     let placed: PlacedLabel[] = [];
-    const { ms } = leastThreadCpuMs(() => { placed = chooseLabels(big); });
+    // the walk reads about a hundred entries and costs well under a millisecond: 20 passes a reading still read 0 on a clock that ticks in 10 ms
+    // (testing/thread-cpu-time.ts), so a reading times 500 (each tick then counts 0.02 ms)
+    const { ms } = leastThreadCpuMs(() => { placed = chooseLabels(big); }, undefined, undefined, 500);
     expect(placed, 'the cap, with no dot big enough for the 14 px rule').toHaveLength(45);
     const rank = new Int32Array(total);
     kinds.byDegree.forEach((record, k) => { rank[record] = k; });
