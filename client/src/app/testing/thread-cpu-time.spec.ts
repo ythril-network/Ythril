@@ -53,6 +53,26 @@ describe('leastThreadCpuMs, the least CPU time of several passes', () => {
     expect(ms).toBeLessThan(120);
   });
 
+  it('reads a pass of a few ms as a few ms, not 0 or a whole 10 ms tick, when each reading times 20 passes', () => {
+    // Thread CPU time ticks in 10 ms steps: one 3 ms pass reads 0 (or 10). The total of 20 passes divided by 20 reads about 3: above the tick's own error (1 ms), under 8.
+    const { ms } = leastThreadCpuMs(() => spin(3), 3, undefined, 20);
+    expect(ms).toBeGreaterThan(1);
+    expect(ms).toBeLessThan(8);
+  });
+
+  it('runs the setup before every pass of every reading and leaves its cost out of the time', () => {
+    let setups = 0, passes = 0;
+    const { result, ms } = leastThreadCpuMs((input: number) => { passes++; spin(3); return input; }, 2, () => { spin(5); return ++setups; }, 10);
+    expect(setups).toBe(20);
+    expect(passes).toBe(20);
+    expect(result, 'the last setup\'s value').toBe(20);
+    expect(ms, 'a setup of 5 ms before each 3 ms pass is not counted').toBeLessThan(7);
+  });
+
+  it('refuses a number of passes per reading that is not a whole number of at least one', () => {
+    for (const per of [0, -1, 2.5, NaN]) expect(() => leastThreadCpuMs(() => 0, 1, undefined, per)).toThrow(RangeError);
+  });
+
   it('refuses a count that is not a whole number of passes', () => {
     for (const runs of [0, -1, 1.5, NaN]) expect(() => leastThreadCpuMs(() => 0, runs)).toThrow(RangeError);
   });
