@@ -376,7 +376,7 @@ describe('Direction and Labels (C-F3, C-F4)', () => {
 
 describe('a cut cloud and Load all (C-F6, A-F2)', () => {
   const CUT = { records: { shown: 5, total: 12 }, edges: { shown: 4, total: 9 } };
-  const cutPage = (cut = CUT): Promise<Page> => kindsPage({ cut });
+  const cutPage = (cut: KindsAnswer['cut'] = CUT): Promise<Page> => kindsPage({ cut });
 
   it('says "Loaded 5 of 12 records" in a status region under the counts, with Load all beside it', async () => {
     const p = await cutPage();

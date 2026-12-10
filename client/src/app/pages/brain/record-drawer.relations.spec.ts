@@ -27,7 +27,7 @@ import { RecordDrawerComponent } from './record-drawer.component';
 import { ViewsStore } from '../../core/views.store';
 import { VIEW_LENS } from '../../testing/personal-views';
 import { aChrono, aMemory, anEdge, anEntity } from '../../testing/records';
-import type { Edge } from '../../core/api.types';
+import type { ChronoEntry, Edge, Fact } from '../../core/api.types';
 
 const EN: Record<string, string> = {
   'brain.drawer.relations.heading': 'Relations',
@@ -132,7 +132,9 @@ describe('the record drawer lists the relations of the open record (Q-949)', () 
 
   it.each([['fact', aMemory({ _id: 'same-id' })], ['chrono', aChrono({ _id: 'same-id' })]] as const)('a %s opened in the drawer reads its relations by its own kind at each end, so edges stored with that kind are listed (A1)', async (kind, record) => {
     const m = mount();
-    m.state.open(kind, record as never);
+    // open() is overloaded per kind (a kind and a record of another kind is a compile error), so the kind picks its overload
+    if (kind === 'fact') m.state.open('fact', record as Fact);
+    else m.state.open('chrono', record as ChronoEntry);
     await settle(m.fixture);
     const byFrom = filterReqs(m.ctl, 'edges', f => f['from'] === 'same-id');
     const byTo = filterReqs(m.ctl, 'edges', f => f['to'] === 'same-id');
