@@ -30,6 +30,7 @@ import { By } from '@angular/platform-browser';
 import { PULL_MEMBER_CAP } from '../../core/graph-cloud/neighbourhood';
 import { CLICK_SLOP_PX, NO_EDGE, NO_PICK, type Selection } from '../../core/graph-cloud/selection';
 import { declared, declaredText } from './declared-style.fixture';
+import { CloudPull } from './graph-cloud-pull';
 import { GraphRecordPanelComponent } from './graph-record-panel.component';
 import { GRAPH_CLOUD_STYLES } from './graph-cloud.styles';
 import {
@@ -802,13 +803,13 @@ describe('Pull forward on a hub (review of Q-1076)', () => {
 
   it('pulls a neighbourhood of as many records as the cap', async () => {
     const page = await pulledHub(PULL_MEMBER_CAP);
-    expect(priv<unknown>(page, 'pull')).not.toBeNull();
+    expect(priv<CloudPull>(page, 'pull').laidOut).toBe(true);
     expect(el(page).querySelector('.cloud-pull-capped')).toBeNull();
   });
 
   it('does not run the layout for one record more: it fades and flies, and the bar says so', async () => {
     const page = await pulledHub(PULL_MEMBER_CAP + 1);
-    expect(priv<unknown>(page, 'pull')).toBeNull();
+    expect(priv<CloudPull>(page, 'pull').laidOut).toBe(false);
     expect(el(page).querySelector('.cloud-pull-capped')?.textContent).toContain('graph.cloud.pullCapped');
     expect(dotAlpha(page).every((a) => a >= FADED - 1e-6), 'the pick is still drawn').toBe(true);
     expect(priv<{ flying: boolean }>(page, 'motion').flying, 'a flight is under way').toBe(true);
