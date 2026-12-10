@@ -757,8 +757,8 @@ Lines of other jobs follow the same shape; the ones whose wording is worth knowi
   builds it. The same failure in the background pass is said as `query indexes failed for space '<id>' (index <name> on
   <collection>)`, one line per index, with every other index still built. Which index is missing says what it costs:
   `_functionalGuard_1 on edges` is the lock that stops two writers working at the same moment from storing two edges
-  under a one-per-subject label (`_inverseFunctionalGuard_1` and `_symmetricGuard_1` lock a one-per-object and a symmetric
-  one; the rule still refuses a second edge written after the first, and this line is the only sign of it); `ttl_…` keeps the retention sweep from reading every record. `lexical_text`, the keyword half of
+  under a one-per-subject label (`_inverseFunctionalGuard_1`, `_symmetricGuard_1` and `_bothEndsGuard_1` lock a one-per-object, a
+  symmetric one and both ends of a symmetric one-per-subject one; the rule still refuses a second edge written after the first, and this line is the only sign of it); `ttl_…` keeps the retention sweep from reading every record. `lexical_text`, the keyword half of
   search, is never one of these lines: when it cannot be built the server says so once as a warning (`Space '<id>':
   index lexical_text on <collection> not built - hybrid search falls back to vector-only for it`), at set-up and in the
   background pass alike, and search falls back to meaning alone. At set-up, the `Space indexes` line is only for the

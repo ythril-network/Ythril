@@ -416,10 +416,13 @@ pet have one owner: a second `X owns Fluffy` (or a row stored under the inverse 
 racing into one object are decided as above, the loser refused (`ythril_inverse_functional_race_lost_total`). The
 merge, the dry run and arrivals report it as they report `functional`; an arrival is recorded, never refused.
 
-**A symmetric `functional` label holds one edge per end, by count.** `marriedTo` (symmetric, functional): after
-`Bob marriedTo Mia`, a write of `Ann marriedTo Bob` is refused at Bob. **The concurrent case is not closed:** two
-writers racing `Ann marriedTo Bob` and `Bob marriedTo Cid` each count Bob free and can both store an edge, because each
-write's guard names a different pair. The dry run (`validate-schema`) reports the result; delete one of the two.
+**A symmetric `functional` label holds one edge per end.** `marriedTo` (symmetric, functional): after
+`Bob marriedTo Mia`, a write of `Ann marriedTo Bob` is refused at Bob. Two writers racing `Ann marriedTo Bob` and
+`Bob marriedTo Cid` in a `strict` space, each finding Bob free, are decided as above: one is stored, the other refused
+`functional` (`ythril_functional_race_lost_total`); the two directions of one marriage converge and lose no race. This
+holds this instance's own writers: an edge that arrives from a sync peer, a merge or an import is stored and reported, as
+for every functional label. A label declared symmetric and functional while edges are already stored holds those edges
+by the count until each is written again; a label that stops being either one refuses nothing more at its other end.
 
 **A converge keeps the previous lexical text until its embedding job runs.** Rewriting an existing fact, entity, chrono entry or edge
 by its id (or its triplet) without `waitForEmbedding` stores the new content and queues a job, and the record keeps the
@@ -476,7 +479,7 @@ asks for it.** `POST /api/filter` merges a mandatory exclusion into whatever pro
 explicit `"embedding": 1` out of it, so the vector cannot be opted back in; every read of a record collection
 projects it out before the document leaves the database. If you have been hunting for a flag to switch it off,
 this is why you could not find one. **`deliveredBy` and an edge's write guards (`_functionalGuard`, `_symmetricGuard`,
-`_inverseFunctionalGuard`) are withheld the same way**: the first names the peer that delivered a record, the others are
+`_inverseFunctionalGuard`, `_bothEndsGuard`) are withheld the same way**: the first names the peer that delivered a record, the others are
 this instance's own locks on an edge's ends, so no read, webhook or live-view event carries either, and a `projection` that names one is not
 honoured. **A filter that names one is refused**: a predicate naming a withheld field as a field key, or as a
 `"$field"` path inside `$expr`, is a `400` naming it, and only `{"<field>": {"$exists": true}}` (or `false`) is
