@@ -61,6 +61,10 @@ export const SCENE_3D_STYLES = `
   .face { pointer-events: auto; cursor: pointer; }
   .card.sel .fc[data-face="front"] { border-color: var(--accent); border-width: 1.5px; }
   .card.end .fc[data-face="front"] { border-color: var(--graph-edge-hover); outline: 2px solid var(--graph-edge-hover); outline-offset: 1px; }
+  /* the search's hits (bundle-431, Q-1056): an outline on each, a thicker one on the current hit, so the mark is a shape and not only a colour */
+  .card.hit .fc[data-face="front"] { outline: 1px dashed var(--warning); outline-offset: 3px; }
+  .card.hit-current .fc[data-face="front"] { outline: 2px solid var(--warning); outline-offset: 3px; }
+  @media (forced-colors: active) { .card.hit .fc[data-face="front"], .card.hit-current .fc[data-face="front"] { outline-color: Highlight; } }
 
   /* A line is a flat ribbon in the world, turned to the viewer about its own axis, so a nearer box is drawn over it. The ribbon is the content
      box; the transparent padding around it is what the pointer hits. A routed line holds one such ribbon per piece. */
