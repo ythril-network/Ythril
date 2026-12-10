@@ -105,7 +105,7 @@ import { GraphRecordPanelComponent, panelRecordOf, type PanelRecord, type SavedR
 import { CLOUD_SHOWN, type CloudShown } from './graph-record-relations.component';
 import { GraphWholePanelComponent } from './graph-whole-panel.component';
 import { GraphCloudSrListComponent } from './graph-cloud-sr-list.component';
-import { GRAPH_CLOUD_MARKS, clearCloudMarks, markCloud } from './graph-cloud-marks';
+import { GRAPH_CLOUD_MARKS, clearCloudMarks, markCloud, markingFirstDraw } from './graph-cloud-marks';
 import { GRAPH_CLOUD_STYLES, GRAPH_PHONE_MAX_WIDTH } from './graph-cloud.styles';
 
 /** The answers that say the reader may not read the scope, or that it is gone: its stored layout goes. */
@@ -371,8 +371,6 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
   protected readonly pull = new CloudPull(this.motion);
   private hover = -1;
   private dirty = false;
-  /** Whether this load's first picture is marked for the browser bench (`GRAPH_CLOUD_MARKS`); a new load clears it. */
-  private pictureMarked = false;
   /** The pointer, wheel and keyboard on the canvas: the pointers held down and the pinch are its state, the acts are this tab's. */
   private readonly input = new CloudInput(this.inputHost());
   private pendingFocus: string | null = null;
@@ -474,9 +472,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
   }
 
   private async layOut(body: unknown, run: AbortController, loaded?: GraphCloud): Promise<void> {
-    // the bench reads this load's marks only: the last load's are cleared, and its first picture is not taken as this one's
+    // the bench reads this load's marks only: the last load's are cleared (its new renderer marks its own first picture)
     clearCloudMarks();
-    this.pictureMarked = false;
     let cloud: GraphCloud;
     try { cloud = loaded ?? parseGraphCloud(body); } catch (e) {
       this.layouts.end(run);
@@ -499,10 +496,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     const store = await this.layouts.store().catch(() => NO_LAYOUT_STORE);
     try {
       const laid = await layoutCloud(cloud, { store, run: this.runner, signal: run.signal, onPositions: (p) => { if (run === this.run) this.show(p, false); } });
-      if (run === this.run) {
-        this.show(laid.positions, true);
-        markCloud(GRAPH_CLOUD_MARKS.layoutSettled);
-      }
+      if (run === this.run) { this.show(laid.positions, true); markCloud(GRAPH_CLOUD_MARKS.layoutSettled); }
     } catch (e) {
       if (!run.signal.aborted && run === this.run) this.loadError.set(e instanceof Error ? e.message : String(e));
     } finally {
@@ -521,7 +515,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
       // without WebGL2 nothing is drawn, but the lists, the counts, search, the filters and the record panel work from the cloud (R32)
       if (this.noWebGl()) { if (final) this.applyFocus(); return; }
       try {
-        this.renderer = createCloudRenderer(this.canvas().nativeElement, cloud, positions, () => this.lostContext());
+        this.renderer = markingFirstDraw(createCloudRenderer(this.canvas().nativeElement, cloud, positions, () => this.lostContext()));
       } catch (e) {
         if (!(e instanceof WebGl2UnavailableError)) throw e;
         this.noWebGl.set(true);
@@ -810,10 +804,6 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     if (!this.dirty && !moved.camera && !moved.pull) return;
     this.dirty = false;
     r.draw(this.camera);
-    if (!this.pictureMarked) {
-      this.pictureMarked = true;
-      markCloud(GRAPH_CLOUD_MARKS.firstPicture);
-    }
     this.drawLabels(r);
   }
 
