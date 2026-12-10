@@ -18,9 +18,8 @@
  *  - `healed` — the holder is not under the subject its marker names. It was cleared (a compare-and-swap, so a holder that
  *    changed since the read is left alone), the heal is counted and said once through the housekeeping reporter, and the
  *    caller may retry at once: the retry is not charged to its attempts.
- *  - `held` — the holder IS under the subject. This write lost a race to a real edge; it is counted
- *    (`ythril_functional_race_lost_total`), and the caller re-plans against what now exists, which refuses it with the
- *    ordinary functional violation.
+ *  - `held` — the holder IS under the subject. This write lost a race to a real edge (counted in `ythril_functional_race_lost_total` when the
+ *    write is finally refused, below), and the caller re-plans against what now exists, which refuses it with the ordinary functional violation.
  *  - `none` — nobody holds the marker any more (a delete or a relabel in flight), the holder is the edge being written
  *    (an identical-triplet race, which converges), or the clear lost its swap. Nothing was healed and nothing was lost to a
  *    peer; the caller's own attempts decide.
@@ -35,15 +34,23 @@
  * ## A guard that holds several keys (Q-1067)
  *
  * The both-ends guard holds an array of keys, and the index refuses a second row sharing ANY one of them, so the holder is asked per KEY of the
- * write's value (`guardKeys`): each key may be held by a different row, a live rival or a phantom. A phantom is cleared through the one key it was
- * found by (the swap's filter matches the stored array by element, so the whole stale value goes).
+ * write's value (`guardKeys`): each key may be held by a different row, a live rival or a phantom. A phantom is cleared by the EXACT value read from
+ * its holder, never by the key it was found through: the swap's filter matches a stored array by element, so a holder restamped to a live array
+ * sharing that key between the read and the swap would lose its live guard.
  *
- * ## The lost race, counted once per refused write
+ * ## The lost race: judged at the heal, counted once, only when the write is finally refused
  *
- * A write refused on two guards at once (the functional guard and the both-ends guard of one subject) lost ONE race, so the count is taken in
- * {@link healStaleMarkers}, once per counter for the whole write, never once per guard. A holder that is the SAME relationship as the write
- * (it holds the write's own value of a guard that is a function of both ends: the two directions of one marriage) is no rival: the write
- * converges on the re-plan, and nothing is counted for it.
+ * ONE rule for every door (the create path, `planAndCommit`, and the relabel, `writeRelabel`):
+ *
+ *  - the heal JUDGES ({@link judgeStaleMarkers}): which counters a rival's win would be counted in, each once for the whole write, never once per
+ *    guard (a write refused on the functional and the both-ends guard together lost ONE race);
+ *  - the door COUNTS ({@link countLostRaces}) only when the write is finally refused: its re-plan or re-classify refuses it, or its attempts run
+ *    out; once per refused write, however many times it lost on the way. A write that lands is never counted, whatever the first verdict was (the
+ *    rival may be gone by the re-plan, or the rule may already have been broken by the edge before the write).
+ *
+ * A holder that is the SAME relationship as the write is no rival: the write converges on the re-plan, and nothing is judged lost to it. Two
+ * rows are one relationship only when a guard that is a function of both ends AND their kinds (`subjectFields`: the symmetric pair's) holds the
+ * write's own value; the both-ends guard does not decide it, for it keys no kind, and a rival that differs in an end kind is another relationship.
  *
  * The holder is read with an EXPLICIT projection that names the guards: the marker is withheld from every answer
  * (`NEVER_RETURNED_FIELDS`), so a read that wanted it has to say so, and this is one of the two readers that do.
@@ -94,7 +101,9 @@ export async function healStaleMarker(spaceId: string, field: GuardField, guard:
         .findOne(asFilter<EdgeDoc>({ [field]: key }), { projection: HOLDER_PROJECTION }) as GuardHolder | null;
       if (!holder || holder._id === ownId) continue;
       if (guardFieldNamesItsEdge(field, holder)) { rival ??= holder; continue; }
-      if (!(await clearStaleWriteGuard(spaceId, holder, field, key))) continue;
+      // By the EXACT value read (`holder[field]`), never the key it was found through: the swap's filter matches a stored array by element, so a
+      // holder restamped meanwhile to a live array sharing that key would be matched, and its live guard unset.
+      if (!(await clearStaleWriteGuard(spaceId, holder, field, holder[field]))) continue;
       reportSpaceFailure(STEP, spaceId,
         new Error('an edge held a write guard that does not name the edge it is on; the guard was cleared'),
         { unit: holder._id, when: 'at once' });
@@ -110,12 +119,13 @@ export async function healStaleMarker(spaceId: string, field: GuardField, guard:
 
 /**
  * Is `holder` the SAME relationship as the write carrying `guards`: does it hold the write's own value of a guard that is a function of both ends
- * (its row's `subjectFields` name `from` and `to`)? Then the write converges on its re-plan, and lost no race to it.
+ * AND their kinds (its row's `subjectFields` name `from`, `to`, `fromKind` and `toKind`)? Then the write converges on its re-plan, and lost no race
+ * to it. A guard that keys the ends without the kinds (the both-ends guard) cannot say it: two relationships that differ in a kind share it.
  */
 function sameRelationship(holder: GuardHolder, guards: EdgeGuards): boolean {
   return GUARD_FIELDS.some(f => {
     const subject = WRITE_GUARDS[f].subjectFields;
-    return subject.includes('from') && subject.includes('to') && guards[f] !== undefined && sameGuard(holder[f], guards[f]);
+    return (['from', 'to', 'fromKind', 'toKind'] as const).every(s => subject.includes(s)) && guards[f] !== undefined && sameGuard(holder[f], guards[f]);
   });
 }
 
@@ -124,9 +134,11 @@ function sameRelationship(holder: GuardHolder, guards: EdgeGuards): boolean {
  * guard the write holds is asked. `healed` when any was a phantom and was cleared (the write may be tried again at once), else `held` when any belongs
  * to a live rival (the write lost a race), else `none`.
  *
- * A `held` write is counted here, ONCE: each counter a lost guard's row names (`WRITE_GUARDS[field].raceLost`) at most once for the whole write,
- * and none for a rival that is the same relationship as the write. Counting per guard would charge one race twice to a write refused on the
- * functional and the both-ends guard together. Never throws: each guard's heal does not, and the count is a metric.
+ * Judges AND counts at once: for a caller that learns of no later verdict on the write (a probe of the heal's answer). The doors that do
+ * (`planAndCommit`, `writeRelabel`) judge with {@link judgeStaleMarkers} and count with {@link countLostRaces} when the write is finally refused.
+ * Each counter a lost guard's row names (`WRITE_GUARDS[field].raceLost`) is counted at most once for the whole write, and none for a rival that is
+ * the same relationship as the write: counting per guard would charge one race twice to a write refused on the functional and the both-ends guard
+ * together. Never throws: each guard's heal does not, and the count is a metric.
  */
 export async function healStaleMarkers(spaceId: string, guards: EdgeGuards, ownId?: string): Promise<GuardVerdict> {
   const judged = await judgeStaleMarkers(spaceId, guards, ownId);
@@ -138,9 +150,9 @@ export async function healStaleMarkers(spaceId: string, guards: EdgeGuards, ownI
 export interface StaleMarkersJudged { readonly verdict: GuardVerdict; readonly lost: readonly RaceCounter[] }
 
 /**
- * {@link healStaleMarkers} without the count: for the one writer that learns only AFTER the heal whether the write lost a race. A relabel whose
- * re-classify admits it beside a live rival lost no race (the edge broke the rule before the write, Q-1067 C1); one it refuses did, and that
- * writer counts `lost` through {@link countLostRaces} then. Never throws.
+ * {@link healStaleMarkers} without the count: for a door that learns only AFTER the heal whether the write lost a race (the rule in this module's
+ * docblock). A write the re-plan or re-classify admits lost none (a rival gone by then; an edge that broke the rule before the write, Q-1067 C1);
+ * one it refuses, or one whose attempts run out, did, and the door counts `lost` through {@link countLostRaces} then. Never throws.
  */
 export async function judgeStaleMarkers(spaceId: string, guards: EdgeGuards, ownId?: string): Promise<StaleMarkersJudged> {
   const answers: { field: GuardField; answer: GuardAnswer }[] = [];

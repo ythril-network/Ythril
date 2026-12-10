@@ -283,9 +283,9 @@ async function stageOutcomes(
  * healed since it was read, nothing matches and nothing is written. No seq: the guard is local to this instance, hashed and
  * replicated nowhere, so clearing it changes nothing a peer or a seq-paged reader could see.
  *
- * `guard` is ONE key, or the exact value stored. A guard whose value holds several keys (the both-ends guard's array, Q-1067) is matched by any
- * one of them, since the filter `{ [field]: key }` matches a stored array by element, and the `$unset` then takes the whole stale value; the
- * identity clause still pins the holder that was read. A value that holds no key (a hand edit, `guardKeys`) is matched by itself, exactly.
+ * `guard` is the EXACT value read from the holder (a string, or the both-ends guard's array, Q-1067), never one key of it: the filter
+ * `{ [field]: guard }` matches an equal array, but a lone key also matches any stored array holding it, so a holder restamped to another live
+ * array sharing that key would lose its live guard. A value that holds no key (a hand edit, `guardKeys`) is matched by itself, exactly.
  *
  * @returns whether THIS call cleared it.
  */
