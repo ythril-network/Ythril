@@ -10,7 +10,8 @@
  * - `ythril_sparql_star_fold_seconds{part}`: per swapped fold, `wall` from its start to its swap and `busy`, the main thread's time inside
  *   its slices (`snapshot.ts` `Slicer`). Wall minus busy is the time others ran between the slices.
  * - `ythril_sparql_star_loads_total{outcome}`: one per full load the star path started, `loaded` or `failed`.
- * - `ythril_sparql_star_fallbacks_total{reason}`: one per star-eligible query the existing engine answered, by why: `refused` (the router),
+ * - `ythril_sparql_star_fallbacks_total{reason}`: one per star-eligible query the existing engine answered, by why: `refused` (the router), `entails` (a pattern the
+ *   member's schema entails that the snapshot does not answer, `star/entailment.ts`),
  *   `none` (no snapshot), `behind` (another build, or the overlay closed), `ahead` (the counter past the overlay's head, its event not yet
  *   heard), `older` (the snapshot newer than the verdict), `index:<why>` (the index verdict's reason), `error` (the path failed).
  * - `ythril_rdf_index_catch_up_waits_total{outcome}`: one per catch-up wait in the index verdict, by what it led to: `index` or `records`.

@@ -60,7 +60,7 @@ export interface LoopBounds {
 export interface ColumnarJob {
   candidates: Bitmap;
   /** The patterns with a constant object: the predicate id (below 0: unknown) and the ids of the constant's stored forms. */
-  checks: ReadonlyArray<{ p: number; ids: readonly number[] }>;
+  checks: ReadonlyArray<{ p: number; ids: readonly number[]; once: boolean }>;
   /** The patterns that bind, by predicate id (below 0: unknown). */
   binds: readonly number[];
   /** Per answer column: {@link STAR_COLUMN}, a binding pattern's index into `binds`, or {@link UNBOUND_COLUMN}. */
@@ -103,9 +103,7 @@ export async function columnarRows(job: ColumnarJob): Promise<ColumnarRows> {
       if (c.p < 0) { copies = 0; break; }
       const objects = job.objects(sid, c.p);
       bounds.count(objects.length);
-      let n = 0;
-      for (const id of c.ids) if (has(objects, id)) n++;
-      copies *= n;
+      copies *= copiesOf(objects, c.ids, c.once);
     }
     let rows = copies;
     for (let k = 0; k < binds.length && rows > 0; k++) {
@@ -157,6 +155,18 @@ export const has = (sorted: Uint32Array, x: number): boolean => {
   let b = sorted.length;
   while (a < b) { const m = (a + b) >>> 1; if (sorted[m]! < x) a = m + 1; else b = m; }
   return a < sorted.length && sorted[a] === x;
+};
+
+/**
+ * How many rows a constant object gives a subject whose ascending `objects` it is tested against: once per stored form of the constant the
+ * subject holds (a plain string is stored with and without `xsd:string`). `once`: the constant is a type that entails (`plan.ts`
+ * `PlanPattern.matched`, `ids` the matched types), and a subject that holds several of them answers once, as the existing engine answers
+ * a statement it entails once per member and match. The one rule of the evaluator's four tests of a constant object, so none counts it its own way.
+ */
+export const copiesOf = (objects: Uint32Array, ids: readonly number[], once: boolean): number => {
+  let n = 0;
+  for (const id of ids) if (has(objects, id)) n++;
+  return once && n > 1 ? 1 : n;
 };
 
 const HASH_SEED = 0x811c9dc5;

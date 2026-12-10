@@ -82,6 +82,7 @@ import { starVerdict, type StoreJudgement } from './verdict-mirror.js';
 import { nominalBackoffMs } from '../../util/backoff.js';
 import { onTripleIndexApplied, type TripleIndexApplied } from '../triple-index/applied.js';
 import { StarOverlay } from './overlay.js';
+import { entailedPlan } from './entailment.js';
 import type { StarSnapshot, StarView } from './snapshot.js';
 import { foldDue, FoldAbandoned, FOLD_MIN_STATEMENTS } from './fold.js';
 import { countAheadWait, measureStarOverlays, starFallbacksTotal, starFoldsTotal, starLoadsTotal, type OverlaySize } from '../../metrics/star-metrics.js';
@@ -258,6 +259,11 @@ async function starReadiness(q: StarQuery, timedAs: boolean): Promise<StarReady 
   const decided = timed(timedAs, 'plan', () => starPlanOf(q.algebra, { members: q.members.length, constructView: q.constructView }));
   if ('refused' in decided) return { fallback: 'refused', reason: 'refused' };
   const member = q.members[0]!;
+  // Bundle-277: the existing engine reads the statements the member's schema entails. A pattern the snapshot answers that way is marked for it
+  // (a type's sub-types and equivalents, an OR of postings); a pattern it cannot (an inverse name, a symmetric label, an unbound type) is the
+  // existing engine's, which asks the same rule (`entailment.ts`). Before the verdict: it reads no store.
+  const plan = entailedPlan(decided.plan, member);
+  if (plan === null) return { fallback: 'refused', reason: 'entails' };
   const verdict = await timed(timedAs, 'verdict', () => starVerdict(member.space, member.meta, q.deadline, q.judged));
   // S13h1: every fallback from here on hands the engine this verdict, so the query reads it once.
   const handed = { verdict: { space: member.space, verdict } };
@@ -272,13 +278,13 @@ async function starReadiness(q: StarQuery, timedAs: boolean): Promise<StarReady 
     return snapshot === undefined ? { fallback: 'none', reason: 'none', ...handed } : { fallback: 'behind', reason: 'behind', ...handed };
   }
   // S13c: a snapshot whose load the writes landed under is one state only with its overlay, at its counter too.
-  if (snapshot.seq === verdict.writes && snapshot.from === snapshot.seq) return { plan: decided.plan, snapshot, member, stamp, overlay: false };
+  if (snapshot.seq === verdict.writes && snapshot.from === snapshot.seq) return { plan,snapshot, member, stamp, overlay: false };
   // S13b1: the snapshot patched by the applies after it, pinned at exactly the verdict's counter.
   listen();
   const overlay = overlayOf(member.space, snapshot);
   const now = Date.now();
   const view = overlay.viewAt(verdict.writes, now);
-  if (typeof view === 'object') return { plan: decided.plan, snapshot: view, member, stamp, overlay: true };
+  if (typeof view === 'object') return { plan,snapshot: view, member, stamp, overlay: true };
   // S13d: a snapshot newer than the verdict (a fold swapped in between the verdict and here, or a load the writes landed under): this read
   // falls back, and nothing is started: the snapshot is current.
   if (view === 'older') return { fallback: 'behind', reason: 'older', ...handed };
@@ -288,7 +294,7 @@ async function starReadiness(q: StarQuery, timedAs: boolean): Promise<StarReady 
   // the wait is followed (S13i fix): see `aheadView`.
   if (view === 'ahead' && overlay.aheadFor(now) <= STAR_OVERLAY_AHEAD_MS) {
     const reached = timedAs ? await timed(timedAs, 'ahead', () => aheadView(member.space, overlay, verdict.writes, verdict.buildId, q.deadline, q.signal)) : null;
-    if (reached !== null) return { plan: decided.plan, snapshot: reached, member, stamp, overlay: true };
+    if (reached !== null) return { plan,snapshot: reached, member, stamp, overlay: true };
     return { fallback: 'behind', reason: 'ahead', ...handed };
   }
   if (view === 'ahead') overlay.close('silent');
