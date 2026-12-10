@@ -20,7 +20,7 @@ import { parseGraphCloud, type GraphCloud } from './cloud';
 import { cloudVisibility, typeEntries, type CloudFilter } from './filters';
 import { LIT_EDGE_ALPHA, neighbourhood } from './neighbourhood';
 import { LINE_HIT_PX, pickAt, pickDot, pickLine, projectDots, PROJECTED } from './pick';
-import { BASE_DOT_ALPHA, baseEdgeAlpha, dotSize } from './renderer';
+import { baseEdgeAlpha, dotSize } from './renderer';
 import { searchMatches } from './search';
 import { applyView } from './apply-view';
 import { directedFanAnswer, syntheticAnswer100k, syntheticCloud100k } from './synthetic-cloud.fixture';
@@ -31,6 +31,10 @@ const SEARCH_MS = 30, FILTER_MS = 50, WALK_MS = 50, PICK_MS = 20;
 const EVERY_NAME = '-t';
 const HITS_FLOOR = 0.9, WALK_FLOOR = 0.2;
 const DEPTH = 3;
+/** Passes each reading times and divides: the thread clock ticks in 10 ms, so a pass of a few ms reads 0 alone (thread-cpu-time.ts). */
+const PASSES = 20;
+/** Passes a reading of work under a millisecond times: 20 of them still read 0 ms there. */
+const CHEAP_PASSES = 500;
 const W = 1280, H = 800;
 
 const busiest = (c: GraphCloud): number => c.degree.reduce((best, d, i, all) => (d > all[best] ? i : best), 0);
@@ -52,12 +56,14 @@ describe('budgets at 100k records (DEC-F48-2)', () => {
   });
 
   it('the first search on a freshly loaded cloud stays within 30 ms, with nearly every name matching', () => {
+    // each pass is on its own freshly parsed cloud (the first search has no warm-up), so a reading's passes parse 20 clouds: three readings, not five
+    const FIRST_READINGS = 3;
     let hits = 0;
     const answer = syntheticAnswer100k();
-    const { ms } = leastThreadCpuMs(({ fresh, dot }) => { hits = searchMatches(fresh, EVERY_NAME, dot).length; }, undefined, () => {
+    const { ms } = leastThreadCpuMs(({ fresh, dot }) => { hits = searchMatches(fresh, EVERY_NAME, dot).length; }, FIRST_READINGS, () => {
       const fresh = parseGraphCloud(answer);
       return { fresh, dot: cloudVisibility(fresh, NONE).dot };
-    });
+    }, PASSES);
     expect(hits, 'the search matched what it should').toBeGreaterThan(n * HITS_FLOOR);
     expect(ms, `first search ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(SEARCH_MS);
   });
@@ -65,7 +71,7 @@ describe('budgets at 100k records (DEC-F48-2)', () => {
   it('a search pass over 100k names stays within 30 ms, with nearly every name matching', () => {
     const dot = cloudVisibility(cloud, NONE).dot;
     let hits = searchMatches(cloud, EVERY_NAME, dot).length;
-    const { ms } = leastThreadCpuMs(() => { hits = searchMatches(cloud, EVERY_NAME, dot).length; });
+    const { ms } = leastThreadCpuMs(() => { hits = searchMatches(cloud, EVERY_NAME, dot).length; }, undefined, undefined, PASSES);
     expect(hits).toBeGreaterThan(n * HITS_FLOOR);
     expect(ms, `warm search ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(SEARCH_MS);
   });
@@ -78,7 +84,7 @@ describe('budgets at 100k records (DEC-F48-2)', () => {
       const view = applyView(cloud, filter, '', root, DEPTH);
       shown = view.visibility.shownRecords;
       picked = view.picked;
-    });
+    }, undefined, undefined, PASSES);
     expect(shown, 'the filter hid something').toBeLessThan(n);
     expect(shown, 'and left most of the cloud').toBeGreaterThan(0);
     expect(picked, 'the busiest record stays picked').toBe(root);
@@ -90,7 +96,7 @@ describe('budgets at 100k records (DEC-F48-2)', () => {
     const edge = cloudVisibility(cloud, { hiddenTypes: new Set(), hiddenLabels: new Set(resolves), hiddenKinds: new Set() }).edge;
     const root = busiest(cloud);
     let reached = 0;
-    const { ms } = leastThreadCpuMs(() => { reached = neighbourhood(cloud, root, DEPTH, edge).members.length; });
+    const { ms } = leastThreadCpuMs(() => { reached = neighbourhood(cloud, root, DEPTH, edge).members.length; }, undefined, undefined, PASSES);
     expect(reached, 'the walk crossed tiles').toBeGreaterThan(n * WALK_FLOOR);
     expect(ms, `depth-3 walk ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(WALK_MS);
   });
@@ -108,7 +114,7 @@ describe('budgets at 100k records (DEC-F48-2)', () => {
     const [x, y] = [aim[target * PROJECTED], aim[target * PROJECTED + 1]];
     let hit = -1;
     // the pick the renderer runs (`pickAt`, one pass, no array made), answering the dot the two-pass form answers
-    const { ms } = leastThreadCpuMs(() => { hit = pickAt(positions, sizes, alpha, cam, W, H, x, y); });
+    const { ms } = leastThreadCpuMs(() => { hit = pickAt(positions, sizes, alpha, cam, W, H, x, y); }, undefined, undefined, PASSES);
     expect(hit, 'a dot under the pointer was found').toBeGreaterThanOrEqual(0);
     expect(hit, 'the same dot as pickDot over projectDots').toBe(pickDot(aim, alpha, x, y));
     expect(ms, `pick ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(PICK_MS);
@@ -177,7 +183,7 @@ describe('budgets of the kinds, the line pick and the directed walk at 100k (bun
       const projected = projectDots(positions, sizes, cam, W, H, kept);
       hitDot = pickDot(projected, alpha, x, y);
       hitLine = pickLine(projected, kinds.src, kinds.dst, edgeAlpha, x, y);
-    }, undefined, () => new Float32Array(total * PROJECTED));
+    }, undefined, () => new Float32Array(total * PROJECTED), PASSES);
     // the floor: the line pick answered the line nearest the pointer (the one it was put on, or one as near), within its reach
     expect(hitLine, 'the line pick found a line at the pointer').toBeGreaterThanOrEqual(0);
     let nearest = Infinity;
@@ -222,7 +228,7 @@ describe('budgets of the kinds, the line pick and the directed walk at 100k (bun
     const expected = outReach(fan, root);
     expect(expected, 'the fan-out reaches most of the cloud, so the walk has work to do').toBeGreaterThan(FAN_RECORDS * FAN_FLOOR);
     let reached = 0;
-    const { ms } = leastThreadCpuMs(() => { reached = neighbourhood(fan, root, DEPTH, edge, 'out').members.length; });
+    const { ms } = leastThreadCpuMs(() => { reached = neighbourhood(fan, root, DEPTH, edge, 'out').members.length; }, undefined, undefined, PASSES);
     expect(reached, 'the records the plain out-walk reaches, no more').toBe(expected);
     expect(ms, `directed depth-3 walk ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(WALK_MS);
   });
@@ -235,7 +241,8 @@ describe('budgets of the kinds, the line pick and the directed walk at 100k (bun
     const expected = outReach(kinds, root);
     expect(expected).toBeGreaterThan(KINDS_OUT_FLOOR);
     let reached = 0;
-    const { ms } = leastThreadCpuMs(() => { reached = neighbourhood(kinds, root, DEPTH, edge, 'out').members.length; });
+    // the walk reaches 74 records and costs well under a millisecond: 20 passes still read 0, so a reading times 500 (each tick then counts 0.02 ms)
+    const { ms } = leastThreadCpuMs(() => { reached = neighbourhood(kinds, root, DEPTH, edge, 'out').members.length; }, undefined, undefined, CHEAP_PASSES);
     expect(reached).toBe(expected);
     expect(ms, `directed depth-3 walk over the kinds cloud ${ms.toFixed(1)} ms`).toBeLessThanOrEqual(WALK_MS);
   });
@@ -247,7 +254,9 @@ describe('budgets of the kinds, the line pick and the directed walk at 100k (bun
    * x-range reject; the floor is the line pick's answer being the nearest line within reach.
    */
   it('the miss path at the all=1 maxima, 1M records and 2M lines, stays within 150 ms', () => {
-    const ALL_RECORDS = 1_000_000, ALL_LINES = 2_000_000, ALL_MISS_MS = 150, ALL_RUNS = 5;
+    const ALL_RECORDS = 1_000_000, ALL_LINES = 2_000_000, ALL_MISS_MS = 150, ALL_RUNS = 3;
+    // a pass here is over 100 ms, so its tick error (10 ms) is small against the bound; four passes a reading keep the case inside the test timeout
+    const ALL_PASSES = 4;
     const next = rand(23);
     const positions = Float32Array.from({ length: ALL_RECORDS * 3 }, () => next() * 40_000);
     const sizes = new Float32Array(ALL_RECORDS).fill(dotSize(1));
@@ -278,7 +287,7 @@ describe('budgets of the kinds, the line pick and the directed walk at 100k (bun
       const projected = projectDots(positions, sizes, cam, W, H, kept);
       hitDot = pickDot(projected, alpha, x, y);
       hitLine = pickLine(projected, src, dst, edgeAlpha, x, y);
-    }, ALL_RUNS);
+    }, ALL_RUNS, undefined, ALL_PASSES);
     expect(hitLine, 'the line pick found a line at the pointer').toBeGreaterThanOrEqual(0);
     let nearest = Infinity;
     for (let e = 0; e < ALL_LINES; e++) {

@@ -49,20 +49,40 @@ const LEAST_OF_RUNS = 5;
  * the work costs is the least any pass of it took: contention only ever adds time, so the minimum of several passes is the work's own cost, and a bound
  * on it fails only when the work is slower. A bound is never raised for a busy host, and one retry is never the whole defence.
  *
- * @param pass the work to time; it runs `runs` times, so it must give the same answer each time and change nothing it reads.
- * @param runs how many passes to time, at least one.
+ * ## Passes per reading
+ *
+ * The clock ticks in 10 ms steps ({@link TICKS_PER_SECOND}), so one pass that costs a few ms reads 0 (or 10), and a bound of 8 to 50 ms holds the code to
+ * nothing: a pass up to a tick over its bound passes. A reading that times many passes and divides (`passesPerReading`) reads the mean cost to a fraction
+ * of a tick: the ticks the passes cross add up to their total, and the total over their number is the cost of one. The least is over the readings.
+ *
+ * @param pass the work to time; it runs `runs` x `passesPerReading` times, so it must give the same answer each time and change nothing it reads.
+ * @param runs how many readings to take, at least one.
  * @param prepare work done before each pass and left out of its time, whose value is the pass's input: a fresh parse, a buffer to fill, an
  * input a pass would otherwise spoil. Absent, the pass gets `undefined`.
+ * @param passesPerReading how many passes each reading times and divides, at least one; the default of one is a plain reading of a single pass. The
+ * time of each pass is read on its own, so the `prepare` before it is never in a reading.
  */
-export function leastThreadCpuMs<T, I = undefined>(pass: (input: I) => T, runs: number = LEAST_OF_RUNS, prepare?: () => I): { result: T; ms: number } {
+export function leastThreadCpuMs<T, I = undefined>(
+  pass: (input: I) => T,
+  runs: number = LEAST_OF_RUNS,
+  prepare?: () => I,
+  passesPerReading: number = 1,
+): { result: T; ms: number } {
   if (!Number.isInteger(runs) || runs < 1) throw new RangeError(`leastThreadCpuMs: runs must be a whole number of at least 1, got ${runs}`);
+  if (!Number.isInteger(passesPerReading) || passesPerReading < 1) {
+    throw new RangeError(`leastThreadCpuMs: passesPerReading must be a whole number of at least 1, got ${passesPerReading}`);
+  }
   let least = Infinity;
   let result!: T;
   for (let n = 0; n < runs; n++) {
-    const input = prepare ? prepare() : (undefined as I);
-    const t0 = threadCpuMs();
-    result = pass(input);
-    least = Math.min(least, threadCpuMs() - t0);
+    let spent = 0;
+    for (let k = 0; k < passesPerReading; k++) {
+      const input = prepare ? prepare() : (undefined as I);
+      const t0 = threadCpuMs();
+      result = pass(input);
+      spent += threadCpuMs() - t0;
+    }
+    least = Math.min(least, spent / passesPerReading);
   }
   return { result, ms: least };
 }
