@@ -33,7 +33,7 @@ import { SearchWait } from '../../core/search-wait';
 import { isFindKey, isSearchKey } from '../../core/text-field';
 import { ErrorStateComponent } from '../../shared/error-state.component';
 import { HelpToggleComponent } from '../../shared/help-toggle.component';
-import { VIEW_BAR, ViewBarSearchComponent } from '../../shared/view-bar';
+import { VIEW_BAR, ViewBarSearchComponent, type PillIcon } from '../../shared/view-bar';
 import { recordKindOf, recordKindOfBox, shownScene, switchColourOf, switchWordKey } from './data-model/categories';
 import { sceneModelOf, type SceneNode } from './data-model/er-scene-model';
 import { findInScene } from './data-model/scene-search';
@@ -68,7 +68,7 @@ const MIN_TAB_HEIGHT = 320;
           [count]="countText()" [note]="refusal() ? (refusal()! | transloco) : null"
           (valueChange)="searchWait.type($event)" (enter)="enterHit()" (step)="step({ type: 'step', by: $event })">
           <span vbSearchMode>
-            <app-view-bar-pill icon="regex" [label]="'brain.dataModel.search.regex' | transloco" [hint]="'brain.dataModel.search.regexHint' | transloco"
+            <app-view-bar-pill [icon]="regexGlyph" [label]="'brain.dataModel.search.regex' | transloco" [hint]="'brain.dataModel.search.regexHint' | transloco"
               [pressed]="state().mode === 'regex'" (press)="step({ type: 'mode', mode: state().mode === 'regex' ? 'text' : 'regex' })" />
           </span>
         </app-view-bar-search>
@@ -161,6 +161,11 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   protected readonly canFit = computed(() => { const s = this.shown(); return this.canReset() && !!s && cloudOf(s).length > 0; });
 
   protected readonly kinds = RECORD_KINDS;
+  /**
+   * The regex pill's glyph: drawn by the pill itself (`.*`), not a name of the icon registry, so it is typed as the pill's icon rather than
+   * spelled as an icon attribute the registry gate would look up.
+   */
+  protected readonly regexGlyph: PillIcon = 'regex';
   protected readonly switchWordKey = switchWordKey;
   protected readonly switchColourOf = switchColourOf;
   /** The query runs `SEARCH_WAIT_MS` after the last keystroke, as on the Graph tab (design 10.2). */
