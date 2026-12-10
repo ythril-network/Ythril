@@ -653,7 +653,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     this.fold.closeToButton();
   }
 
-  /** Reset view (r2): every type and label shown again through the filter's pipeline, then Whole cloud: the search and the pick cleared, the cloud framed. */
+  /** Reset view (r2): every kind, type and label shown again through the filter's pipeline, then Whole cloud: the search and the pick cleared, the cloud framed. */
   protected resetView(): void {
     this.searchWait.cancel();
     this.setFilter(NO_FILTER);
