@@ -8,8 +8,8 @@ Audience: someone changing their own copy of Ythril. The licence allows that; it
 
 | Tool | Version |
 |------|---------|
-| Node.js | 22+ |
-| npm | 10+ (ships with Node 22) |
+| Node.js | 24+ |
+| npm | 10+ (ships with Node 24) |
 | Docker | 24+ with Compose v2 |
 | Git | 2.40+ |
 
@@ -77,7 +77,7 @@ The Dockerfile is a three-stage build:
 
 1. **client-builder** — installs client deps, runs `ng build --configuration production`
 2. **builder** — installs server deps (incl. native bcrypt), compiles TypeScript
-3. **production** — `node:22-slim`, copies compiled server + client SPA + embedding model, runs as non-root `node` user on port 3200
+3. **production** — `node:24-slim`, copies compiled server + client SPA + embedding model, runs as non-root `node` user on port 3200
 
 ## Background work
 

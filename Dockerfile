@@ -1,6 +1,6 @@
 ﻿# syntax=docker/dockerfile:1
 # ── Stage 1: Build Angular SPA ───────────────────────────────────────────────
-FROM node:22-slim@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3 AS client-builder
+FROM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS client-builder
 
 WORKDIR /build
 
@@ -45,7 +45,7 @@ RUN npm run build:prod --workspace=client
 # Angular output: client/dist/browser/
 
 # ── Stage 2: Build server ────────────────────────────────────────────────────
-FROM node:22-slim@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3 AS builder
+FROM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS builder
 
 # Build tools required for bcrypt native C++ addon
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
@@ -91,7 +91,7 @@ RUN npm run build --workspace=server
 # same Node version and the same libc. The compiled `.node` binary is copied, not rebuilt — `docker-boot.test.js`
 # asserts bcrypt actually loads in the final image, because a broken native addon fails at REQUIRE time and
 # would otherwise show up as a login that 500s rather than as a build error.
-FROM node:22-slim@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3 AS prod-deps
+FROM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS prod-deps
 
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
 
@@ -214,7 +214,7 @@ RUN --mount=type=cache,target=/tmp/hf-model-cache \
     find /model-cache -exec touch -h -d '@1' {} +
 
 # ── Stage 2: Production ──────────────────────────────────────────────────────
-FROM node:22-slim@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3 AS production
+FROM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS production
 
 LABEL org.opencontainers.image.source="https://github.com/ythril-network/Ythril"
 LABEL org.opencontainers.image.description="Ythril — self-hosted brain & knowledge management platform"

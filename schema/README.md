@@ -35,7 +35,7 @@ npm pack -w @ythril-network/schema
 npm install ./ythril-network-schema-*.tgz
 ```
 
-ESM only, Node 22 or later: the CEL rule engine (`@bufbuild/cel`) is loaded with a top-level `await`.
+ESM only, Node 24 or later: the CEL rule engine (`@bufbuild/cel`) is loaded with a top-level `await`.
 
 An app that reads a space meta back from TypeScript (see [Read a space meta from TypeScript](#read-a-space-meta-from-typescript))
 also installs the compiler itself: `typescript` is an optional peer dependency (`>=5.4`), loaded only by the
