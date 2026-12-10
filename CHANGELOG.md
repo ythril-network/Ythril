@@ -259,6 +259,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Brain:** a tab whose page is already loaded (Graph, Files, Chrono, Data model, Query, Review, and the space settings' tabs) opens at once; it no longer shows a spinner for 200 ms first.
 - **Graph:** laying out a space's records in 3D takes about a quarter less time, with the same positions.
 - **Translations:** German says "Bezeichnung" (a space or token), "Label" (an edge), "Tags" and "Speicher", no longer "Etikett", "Schlagworte" or "Lagerung"; Polish says "tag" and "Pamięć", no longer "etykietka", "Składowanie" or "Magazyn", and its Refresh buttons say "Odśwież".
 - **About:** the Components card checks the contradiction judge (NLI) by asking its endpoint for its models, cached 10 s and bounded at 3 s, instead of showing a configured judge as unknown, and amber, for ever; a judge with a URL but no model now reads as not configured.
