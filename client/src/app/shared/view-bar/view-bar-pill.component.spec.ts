@@ -75,3 +75,36 @@ describe('the pill with a colour swatch (C-F8)', () => {
     expect(plain.button.querySelector('.vb-swatch'), 'no swatch when none is given').toBeNull();
   });
 });
+
+/**
+ * bundle-443 (drive 2's D1, "One row, icon tools"): the pill's icon form. The input `icon` ('reset' or 'fit') draws an inline svg, hidden from a
+ * screen reader, in place of the word; the label stays the button's accessible name (`aria-label`) and is said in its title, so the two words
+ * that cost the bar the most width cost none and an icon is still named.
+ */
+describe('the pill in its icon form (D1)', () => {
+  it('draws an svg hidden from assistive technology and no text, names the button by its label and says the label in its title', () => {
+    for (const icon of ['reset', 'fit']) {
+      TestBed.resetTestingModule();
+      const m = mount({ label: 'Reset view', hint: 'Show every type again', icon });
+      expect(m.button.querySelector('svg')?.getAttribute('aria-hidden'), `${icon}: the icon is not read out`).toBe('true');
+      expect(m.button.textContent?.trim(), `${icon}: no visible word`).toBe('');
+      expect(m.button.getAttribute('aria-label'), `${icon}: the label is the name`).toBe('Reset view');
+      expect(m.button.getAttribute('title'), `${icon}: the title says the label, then the purpose`).toBe('Reset view: Show every type again');
+      expect(m.button.hasAttribute('aria-pressed'), `${icon}: still a plain action`).toBe(false);
+      m.button.click();
+      expect(m.presses, `${icon}: a click presses it`).toHaveLength(1);
+    }
+  });
+
+  it('with no icon the pill keeps its word, no aria-label of its own and no svg, so no other pill changes', () => {
+    const m = mount({ label: 'Direction', pressed: false });
+    expect(m.button.querySelector('svg')).toBeNull();
+    expect(m.button.hasAttribute('aria-label')).toBe(false);
+    expect(m.button.textContent?.trim()).toBe('Direction');
+  });
+
+  it('with an icon and no hint the title is the label alone', () => {
+    const m = mount({ label: 'Zoom to fit', icon: 'fit' });
+    expect(m.button.getAttribute('title')).toBe('Zoom to fit');
+  });
+});

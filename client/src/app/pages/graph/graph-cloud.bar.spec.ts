@@ -1,0 +1,69 @@
+/**
+ * The Graph tab's bar is one row at a 996 px bar width (bundle-443, drive 2's finding D1; the owner's answer "One row, icon tools").
+ *
+ * Drive 2 measured the bar at two rows because the controls needed about 1150 px of a 996 px bar. The answer: the kind pills sit left of the
+ * search as in mockup r2, the search then the tools at the right; Reset view and Zoom to fit are icon buttons on both tabs (the shared pill's
+ * `icon` input), each named by its label, so the two words that cost the most width cost none.
+ *
+ * Each case is a clause of that answer. The measured one-row claim itself is a drive's (it needs a browser's layout); here the order, the
+ * icon form and the accessible names are pinned.
+ */
+import { describe, expect, it } from 'vitest';
+import { TestBed } from '@angular/core/testing';
+import { TranslocoService } from '@jsverse/transloco';
+import { el, mount, reducedMotion, settle, urlOf, type Page } from './graph-cloud.harness.fixture';
+import { kindsAnswer, type KindRow } from './graph-cloud-kinds.fixture';
+
+const ROWS: readonly KindRow[] = [
+  { id: 'hub', name: 'Hub', kind: 'entity', type: 'person', at: [0, 0, 0] },
+  { id: 'a', name: 'Alpha', kind: 'entity', type: 'thing', at: [300, 0, 0] },
+  { id: 'f1', name: 'Fact one', kind: 'fact', type: '', at: [0, 300, 0] },
+  { id: 'c1', name: 'Chrono one', kind: 'chrono', type: '', at: [-300, 0, 0] },
+];
+
+async function kindsPage(): Promise<Page> {
+  reducedMotion();
+  const built = kindsAnswer({ space: 'work', rows: ROWS, edges: [['hub', 'a', 'knows']], links: [] });
+  const page = mount('work', undefined, undefined, built.runner);
+  TestBed.inject(TranslocoService).setTranslation({}, 'en');
+  page.http.expectOne((r) => r.url === urlOf('work')).flush(built.body);
+  await settle();
+  page.frames.run(0);
+  page.fixture.detectChanges();
+  return page;
+}
+
+describe('the Graph tab\'s bar order and icon tools (D1)', () => {
+  it('draws the kind pills, then the search, then the tools, in the bar\'s document order', async () => {
+    const bar = el(await kindsPage()).querySelector('app-view-bar') as HTMLElement;
+    const kinds = bar.querySelector('app-graph-kind-pills');
+    const search = bar.querySelector('app-view-bar-search');
+    const tools = bar.querySelector('[vbTools]');
+    expect([kinds, search, tools].map((x) => x !== null), 'the kind pills, the search and the tools are all in the bar').toEqual([true, true, true]);
+    const before = (a: Node | null, b: Node | null): boolean => !!a && !!b && !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(before(kinds, search), 'the kind pills come before the search').toBe(true);
+    expect(before(search, tools), 'the search comes before the tools').toBe(true);
+    expect(tools?.contains(kinds), 'the kind pills are no longer among the tools').toBe(false);
+  });
+
+  it('draws Reset view and Zoom to fit as icon buttons named by their label, with an svg hidden from a screen reader and no text of their own', async () => {
+    const p = await kindsPage();
+    for (const [cls, label] of [['cloud-reset', 'viewBar.resetView'], ['cloud-fit', 'viewBar.zoomToFit']] as const) {
+      const button = el(p).querySelector(`app-view-bar-pill.${cls} button`) as HTMLButtonElement | null;
+      expect(button, `${cls} is drawn`).not.toBeNull();
+      expect(button?.getAttribute('aria-label'), `${cls}: its label is its accessible name`).toBe(label);
+      expect(button?.getAttribute('title') ?? '', `${cls}: its title says its label`).toContain(label);
+      expect(button?.querySelector('svg')?.getAttribute('aria-hidden'), `${cls}: the icon is hidden from a screen reader`).toBe('true');
+      expect(button?.textContent?.trim(), `${cls}: no visible word`).toBe('');
+    }
+  });
+
+  it('keeps the other pills as words', async () => {
+    const p = await kindsPage();
+    for (const cls of ['cloud-pull', 'cloud-direction', 'cloud-labels-all']) {
+      const button = el(p).querySelector(`app-view-bar-pill.${cls} button`) as HTMLButtonElement;
+      expect(button.querySelector('svg'), `${cls} has no icon`).toBeNull();
+      expect(button.textContent?.trim().length, `${cls} shows its word`).toBeGreaterThan(0);
+    }
+  });
+});
