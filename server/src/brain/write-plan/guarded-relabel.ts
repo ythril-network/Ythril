@@ -14,9 +14,10 @@
  * An `E11000` inside a held transaction carries no `keyPattern`, and the driver's text is not a contract, so which index refused
  * is never asked of the error. Any duplicate key on the write runs the same four steps, each cheaper than the next:
  *
- *  1. **heal** (`healStaleMarkers`) — a guard may be held by a phantom; clearing it makes the same write land, once;
+ *  1. **heal** (`judgeStaleMarkers`) — a guard may be held by a phantom; clearing it makes the same write land, once;
  *  2. **re-classify** — the ends are resolved again and the schema asked again: the stored winner is now counted, so a
- *     functional breach is refused as the ordinary `SchemaViolationError`, the same class and body as every other door;
+ *     functional breach is refused as the ordinary `SchemaViolationError`, the same class and body as every other door; only that refusal
+ *     counts the lost race (`countLostRaces`), since a write the re-classify admits lost none;
  *  3. **identity** — the identity the edge moves onto may be taken by another edge: `EdgeIdentityTaken`, which the doors map;
  *  4. **one more write**, and a duplicate key on THAT is `WriteConflict` (409): something is changing this subject faster than a
  *     write can be answered, which is what 409 says.
@@ -36,7 +37,7 @@ import type { LabelReadings } from '@ythril-network/schema/internal';
 import { EdgeIdentityTaken } from '../edge-rekey.js';
 import { isDuplicateKey } from '../../db/write-errors.js';
 import type { RefKind } from '../../config/types-knowledge.js';
-import { healStaleMarker, healStaleMarkers } from './heal-stale-marker.js';
+import { countLostRaces, healStaleMarker, judgeStaleMarkers } from './heal-stale-marker.js';
 import { GUARD_FIELDS } from '../guard-names-its-edge.js';
 import { guardsIn } from './plan-edge.js';
 import { spellingsOf } from './edge-declared-form.js';
@@ -108,7 +109,8 @@ export async function writeRelabel<T>(
   } catch (err) {
     if (!isDuplicateKey(err)) throw err;
   }
-  const verdict = Object.keys(guards).length > 0 ? await healStaleMarkers(spaceId, guards, target.id) : 'none';
+  const judged = Object.keys(guards).length > 0 ? await judgeStaleMarkers(spaceId, guards, target.id) : { verdict: 'none' as const, lost: [] };
+  const verdict = judged.verdict;
   if (verdict === 'healed') {
     try {
       return await write(guards);
@@ -116,7 +118,13 @@ export async function writeRelabel<T>(
       if (!isDuplicateKey(err)) throw err;
     }
   }
-  await reclassify();
+  // The race is counted only when the re-classify refuses the write: one it admits beside a live rival lost no race (C1).
+  try {
+    await reclassify();
+  } catch (err) {
+    countLostRaces(spaceId, judged.lost);
+    throw err;
+  }
   // The relationship under ANY spelling (`findSpelledEdge`): the winner of a race may hold it as its symmetric reverse or under the inverse name.
   const taken = await findSpelledEdge(spaceId, target.readings, target, target.id);
   if (taken) throw new EdgeIdentityTaken(taken._id, target.from, target.to, target.label);

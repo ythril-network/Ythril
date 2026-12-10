@@ -129,19 +129,37 @@ function sameRelationship(holder: GuardHolder, guards: EdgeGuards): boolean {
  * functional and the both-ends guard together. Never throws: each guard's heal does not, and the count is a metric.
  */
 export async function healStaleMarkers(spaceId: string, guards: EdgeGuards, ownId?: string): Promise<GuardVerdict> {
+  const judged = await judgeStaleMarkers(spaceId, guards, ownId);
+  countLostRaces(spaceId, judged.lost);
+  return judged.verdict;
+}
+
+/** What {@link judgeStaleMarkers} found: the verdict, and for `held` the counters a lost race of this write is counted in (each once). */
+export interface StaleMarkersJudged { readonly verdict: GuardVerdict; readonly lost: readonly RaceCounter[] }
+
+/**
+ * {@link healStaleMarkers} without the count: for the one writer that learns only AFTER the heal whether the write lost a race. A relabel whose
+ * re-classify admits it beside a live rival lost no race (the edge broke the rule before the write, Q-1067 C1); one it refuses did, and that
+ * writer counts `lost` through {@link countLostRaces} then. Never throws.
+ */
+export async function judgeStaleMarkers(spaceId: string, guards: EdgeGuards, ownId?: string): Promise<StaleMarkersJudged> {
   const answers: { field: GuardField; answer: GuardAnswer }[] = [];
   for (const field of GUARD_FIELDS) {
     const guard = guards[field];
     if (guard !== undefined) answers.push({ field, answer: await healStaleMarker(spaceId, field, guard, ownId) });
   }
-  if (answers.some(a => a.answer.verdict === 'healed')) return 'healed';
+  if (answers.some(a => a.answer.verdict === 'healed')) return { verdict: 'healed', lost: [] };
   const held = answers.filter(a => a.answer.verdict === 'held');
-  if (held.length === 0) return 'none';
+  if (held.length === 0) return { verdict: 'none', lost: [] };
   const counters = new Set<RaceCounter>();
   for (const { field, answer } of held) {
     const counted = WRITE_GUARDS[field].raceLost;
     if (counted !== undefined && answer.holder !== undefined && !sameRelationship(answer.holder, guards)) counters.add(counted);
   }
-  for (const counted of counters) RACE_LOST[counted].labels({ space: spaceId }).inc();
-  return 'held';
+  return { verdict: 'held', lost: [...counters] };
+}
+
+/** Count one lost race in each of `lost`'s counters for `spaceId` (the set {@link judgeStaleMarkers} answered, so each at most once per write). */
+export function countLostRaces(spaceId: string, lost: readonly RaceCounter[]): void {
+  for (const counted of lost) RACE_LOST[counted].labels({ space: spaceId }).inc();
 }

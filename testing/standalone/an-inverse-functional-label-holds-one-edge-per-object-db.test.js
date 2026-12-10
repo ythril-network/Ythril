@@ -502,8 +502,11 @@ describe('a symmetric functional label holds one edge per end under concurrent w
     await upsertEdge(STRICT, BOB, CID, 'marriedTo');
     // A peer's edge, stored unguarded: Bob already has two spouses, a breach this instance records and never refuses.
     await door.coll(STRICT, 'edges').insertOne(build.edge(STRICT, 'peer-breach', 3, { from: BOB, to: ANN, label: 'marriedTo' }));
+    const before = await functionalRacesLost();
     const r = await mcp('update_edge', { space: STRICT, id: 'peer-breach', toKind: 'fact' });
     assert.equal(r.isError, false, `a kind correction that adds no spouse was refused: ${r.text.slice(0, 300)}`);
+    // No writer raced it: the breach was there before the write, so the counter of races lost to a concurrent writer does not move.
+    assert.equal(await functionalRacesLost() - before, 0, 'a correction of an edge that already broke the rule was counted as a lost race');
     const row = await door.coll(STRICT, 'edges').findOne({ _id: 'peer-breach' });
     assert.deepEqual({ toKind: row?.toKind, functional: row?.[F_GUARD], both: row?.[BOTH], symmetric: row?.[S_GUARD] },
       { toKind: 'fact', functional: undefined, both: undefined, symmetric: symmetricPairKey({ from: BOB, to: ANN, label: 'marriedTo', toKind: 'fact' }) },

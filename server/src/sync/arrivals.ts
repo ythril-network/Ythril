@@ -378,7 +378,7 @@ function receiverStamps(doc: Doc, recordType: BrainEmbedRecordType, space: Reten
 
 /**
  * What the replace carries of a write-guard field (`Q-439`): the stored value, but only while the arriving document's fields the guard is a
- * function of (its row of `WRITE_GUARDS`: `(from, label)`, the pair with its kinds, `(to, label)`) are the stored ones. A peer's edit that moves
+ * function of (its row's `subjectFields` in `WRITE_GUARDS`) are the stored ones. A peer's edit that moves
  * the edge must not leave the old marker on it — a phantom holding the old slot for ever. Decided in the same write, on the stored row,
  * because a read before it could be stale. A document without those fields (every family but edges) has no guard to carry.
  */
