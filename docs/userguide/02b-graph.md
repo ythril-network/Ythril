@@ -69,7 +69,7 @@ written at the foot of the stage, and the edge panel and the cut notice say what
 shows none of it.
 
 **A space larger than the cloud reads at once.** The cloud reads up to its ceiling of records, entities first, then memories,
-chrono entries and files. A space that holds more says so under the counts, "Loaded 50,000 of 1,200,345 records", with
+chrono entries and files. A space that holds more says so under the counts, "Loaded 250,000 of 1,200,345 records", with
 **Load all**: it reads the whole space, which can take up to a minute; the button waits, disabled, until the answer comes,
 and a read that fails or takes longer than a minute and a half says so and keeps the cloud you have. Load all shows at most
 1,000,000 records; above that the notice says Load all cannot show more.
