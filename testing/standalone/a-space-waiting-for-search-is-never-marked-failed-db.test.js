@@ -31,6 +31,11 @@
  * Needs a MongoDB with mongot (atlas-local): `npm run test:up`, or a scratch one pointed at with
  * YTHRIL_TEST_MONGO_PORT / YTHRIL_TEST_MONGO_CREDS= — CI runs it against the test stack.
  *
+ * ## Its time alone
+ *
+ * Alone it takes 20 s (measured 2026-12-11), the slower of two runs on an idle machine against a database of its own
+ * (`in-docker.sh --own-db`). Its CI median of 67.6 s is the shared database stage's load, not this file's work.
+ *
  * Run: node --test testing/standalone/a-space-waiting-for-search-is-never-marked-failed-db.test.js
  * (requires a prior `npm run build` in server/)
  */

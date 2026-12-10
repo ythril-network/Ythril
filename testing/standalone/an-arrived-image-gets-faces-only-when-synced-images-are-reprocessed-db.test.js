@@ -38,6 +38,11 @@
  * On the base the arrival rows with the setting `false` fail on all three arrival doors (the analysis ran), and every row with the
  * setting `true` and every person's row is green: they hold what the fix must not break.
  *
+ * ## Its time alone
+ *
+ * Alone it takes 44 s (measured 2026-12-11), the slower of two runs on an idle machine against a database of its own
+ * (`in-docker.sh --own-db`). Its CI median of 64.2 s is the shared database stage's load, not this file's work.
+ *
  * Run: node --test testing/standalone/an-arrived-image-gets-faces-only-when-synced-images-are-reprocessed-db.test.js
  * (requires a prior `npm run build:server`)
  */
