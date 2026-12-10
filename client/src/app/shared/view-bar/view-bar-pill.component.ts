@@ -3,7 +3,7 @@ import { PhIconComponent } from '../ph-icon.component';
 import { VIEW_BAR_TOKENS } from './view-bar.styles';
 
 /** The icons a pill can draw in place of its word. */
-export type PillIcon = '' | 'reset' | 'fit';
+export type PillIcon = '' | 'reset' | 'fit' | 'regex';
 
 /**
  * A pill button of the shared view bar (bundle-441, design 4.3; r2's `#bar-btns .ctl`): Reset view, Zoom to fit, Pull forward.
@@ -31,9 +31,10 @@ export type PillIcon = '' | 'reset' | 'fit';
     .vb-swatch { flex: none; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; forced-color-adjust: none; }
     .vb-pill[aria-pressed='false'] .vb-swatch { opacity: 0.35; }
     .vb-pill.vb-icon { justify-content: center; width: 28px; padding: 0; }
+    .vb-glyph { font-family: var(--font-mono); font-size: 12px; font-weight: 600; }
   `],
   imports: [PhIconComponent],
-  template: `<button type="button" class="vb-pill" [class.vb-icon]="!!icon()" [attr.title]="title()" [attr.aria-label]="icon() ? label() : null" [attr.aria-pressed]="pressed()" (click)="press.emit()">@if (icon()) {<ph-icon [name]="icon()" [size]="14" />} @else {@if (swatch()) {<span class="vb-swatch" aria-hidden="true" [style.background-color]="swatch()"></span>}{{ label() }}}</button>`,
+  template: `<button type="button" class="vb-pill" [class.vb-icon]="!!icon()" [attr.title]="title()" [attr.aria-label]="icon() ? label() : null" [attr.aria-pressed]="pressed()" (click)="press.emit()">@if (icon() === 'regex') {<span class="vb-glyph" aria-hidden="true">.*</span>} @else if (icon()) {<ph-icon [name]="icon()" [size]="14" />} @else {@if (swatch()) {<span class="vb-swatch" aria-hidden="true" [style.background-color]="swatch()"></span>}{{ label() }}}</button>`,
 })
 export class ViewBarPillComponent {
   /** The text the pill shows, translated. */
@@ -44,7 +45,10 @@ export class ViewBarPillComponent {
   readonly pressed = input<boolean | null>(null);
   /** A CSS colour drawn as a mark before the label (a kind's colour); '' for none. */
   readonly swatch = input<string>('');
-  /** An icon drawn in place of the word ('reset' or 'fit'); '' for the word. The label stays the button's accessible name and its title. */
+  /**
+   * An icon drawn in place of the word ('reset' or 'fit' from the icon registry; 'regex' as the glyph `.*`, bundle-431 design 9.6); '' for the
+   * word. The label stays the button's accessible name and its title.
+   */
   readonly icon = input<PillIcon>('');
   readonly press = output<void>();
 
