@@ -464,12 +464,15 @@ describe('a symmetric functional label holds one edge per end under concurrent w
       build.edge(STRICT, 'c-shares-ann', 3, { from: DAN, to: ANN, label: 'marriedTo', [BOTH]: bothEnds(DAN, ANN) }),
       // Cid's key was held only by a row that was cleared: it is free.
       build.edge(STRICT, 'd-free', 3, { from: CID, to: EVE, label: 'marriedTo', [BOTH]: bothEnds(CID, EVE) }),
+      // Mia's key is free (the keys sort by end id, so it is the FIRST of the pair) and Eve's is held by d-free: the second key alone collides.
+      build.edge(STRICT, 'g-second-key-held', 3, { from: MIA, to: EVE, label: 'marriedTo', [BOTH]: bothEnds(MIA, EVE) }),
       build.edge(STRICT, 'e-phantom', 3, { from: DAN, to: EVE, label: 'marriedTo', [BOTH]: bothEnds(ANN, BOB) }),
       build.edge(STRICT, 'f-malformed', 3, { from: DAN, to: EVE, label: 'likes', [BOTH]: [keyAt(DAN), 7] }),
     ]);
     await ensureEdgeGuardIndex(STRICT);
     const held = (await edges.find({ [BOTH]: { $exists: true } }).sort({ _id: 1 }).toArray()).map(e => e._id);
-    assert.deepEqual(held, ['a-holder', 'd-free']);
+    assert.ok(keyAt(MIA) < keyAt(EVE),'the keys no longer sort by end id: g-second-key-held does not have a free first key');
+    assert.deepEqual(held, ['a-holder', 'd-free'], 'a row whose first key is free and whose second is held kept its guard: the build would fail on it');
     assert.ok((await edges.indexes()).some(i => Object.keys(i.key).join() === BOTH), 'the both-ends index was not built after the thinning');
   });
 
@@ -479,6 +482,16 @@ describe('a symmetric functional label holds one edge per end under concurrent w
     await door.coll(STRICT, 'edges').insertOne(build.edge(STRICT, 'moved-end', 3, { from: ANN, to: DAN, label: 'marriedTo', [BOTH]: bothEnds(ANN, EVE) }));
     const answer = (await mcp('schema_validate', { space: STRICT })).body;
     assert.deepEqual(answer.staleGuards ?? [], [{ _id: 'moved-end', label: 'marriedTo' }], `the dry run: ${JSON.stringify(answer).slice(0, 500)}`);
+  });
+
+  it('the dry run lists only a guard that holds a key, as the index does: an empty array and an array of a non-string are not phantoms (R4)', async () => {
+    await seed(STRICT);
+    await door.coll(STRICT, 'edges').insertMany([
+      build.edge(STRICT, 'empty-guard', 3, { from: ANN, to: DAN, label: 'marriedTo', [BOTH]: [] }),
+      build.edge(STRICT, 'number-guard', 3, { from: CID, to: EVE, label: 'marriedTo', [BOTH]: [7] }),
+    ]);
+    const answer = (await mcp('schema_validate', { space: STRICT })).body;
+    assert.deepEqual(answer.staleGuards ?? [], [], `a value no index holds and nothing clears was listed as a stale guard: ${JSON.stringify(answer.staleGuards)}`);
   });
 
   it('an arrival carries the both-ends guard while from, to and label are unchanged, and drops it when to moves', async () => {
@@ -512,5 +525,124 @@ describe('a symmetric functional label holds one edge per end under concurrent w
       { toKind: 'fact', functional: undefined, both: undefined, symmetric: symmetricPairKey({ from: BOB, to: ANN, label: 'marriedTo', toKind: 'fact' }) },
       'the corrected edge holds a guard its live rival holds, or lost its own pair guard');
     assert.deepEqual(await edgesIn(STRICT), ['Bob marriedTo Ann', 'Bob marriedTo Cid']);
+  });
+
+  /**
+   * Run `body` with the world moving between the heal's read of a guard's holder and what the heal does with it: after the FIRST edges `findOne`
+   * that `when(filter, row)` admits has answered, `between()` runs once. Proved reached, so a predicate that matches nothing is no green test.
+   */
+  async function movingAfterHolderRead(when, between, body) {
+    const proto = Object.getPrototypeOf(door.coll(STRICT, 'edges'));
+    const original = proto.findOne;
+    let reached = false;
+    proto.findOne = async function movedFindOne(filter, ...rest) {
+      const row = await original.call(this, filter, ...rest);
+      if (!reached && this.collectionName === `${STRICT}_edges` && when(filter ?? {}, row)) { reached = true; await between(); }
+      return row;
+    };
+    try { await body(); } finally { proto.findOne = original; }
+    assert.ok(reached, 'the holder read the world was to move after never happened: nothing here says anything');
+  }
+
+  it('a phantom is cleared by the value that was read: a restamp of the same edge to a live array sharing the key, between the read and the clear, keeps its guard (F1)', async () => {
+    await seed(STRICT);
+    const edges = door.coll(STRICT, 'edges');
+    // Stamped for Ann and Bob while `to` moved to Dan: it holds Ann's key (and Bob's) for a marriage Ann is not in.
+    await edges.insertOne(build.edge(STRICT, 'moved-end', 3, { from: ANN, to: DAN, label: 'marriedTo', [BOTH]: bothEnds(ANN, BOB) }));
+    let verdict;
+    await movingAfterHolderRead((f, row) => f[BOTH] === keyAt(ANN) && row !== null,
+      // The edge is restamped for what it now is (Ann and Dan): a live array that still holds Ann's key.
+      () => edges.updateOne({ _id: 'moved-end' }, { $set: { [BOTH]: bothEnds(ANN, DAN) } }),
+      async () => { verdict = await healStaleMarkers(STRICT, { [BOTH]: bothEnds(ANN, EVE) }, 'writer-ann-eve'); });
+    const row = await edges.findOne({ _id: 'moved-end' });
+    assert.deepEqual({ guard: row?.[BOTH], verdict }, { guard: bothEnds(ANN, DAN), verdict: 'none' },
+      'the clear matched the restamped array by the key it was found through and took a live guard off its edge');
+  });
+
+  it('a rival that differs in an end KIND is a lost race: the both-ends guard does not make two relationships one (R1)', async () => {
+    await seed(STRICT);
+    // Ann marriedTo Bob, Bob being a FACT here: another relationship than the entity Bob's, under the same ends' keys.
+    await door.coll(STRICT, 'edges').insertOne(build.edge(STRICT, 'kind-rival', 3, { from: ANN, to: BOB, label: 'marriedTo', toKind: 'fact',
+      [F_GUARD]: keyAt(ANN), [S_GUARD]: symmetricPairKey({ from: ANN, to: BOB, label: 'marriedTo', toKind: 'fact' }), [BOTH]: bothEnds(ANN, BOB) }));
+    const before = await functionalRacesLost();
+    const verdict = await healStaleMarkers(STRICT, { [F_GUARD]: keyAt(ANN), [S_GUARD]: symmetricPairKey({ from: ANN, to: BOB, label: 'marriedTo' }),
+      [BOTH]: bothEnds(ANN, BOB) }, 'writer-entity-bob');
+    assert.deepEqual({ verdict, counted: await functionalRacesLost() - before }, { verdict: 'held', counted: 1 },
+      'a write of Ann marriedTo (entity) Bob lost Ann\'s slot to Ann marriedTo (fact) Bob, and was taken for a converging writer of one marriage');
+  });
+
+  it('a relabel that loses a race to a writer that landed between its check and its write is refused functional, and the race is counted (F2)', async () => {
+    await seed(STRICT);
+    const { updateEdgeById } = await import('../../server/dist/brain/edges.js');
+    await door.coll(STRICT, 'edges').insertOne(build.edge(STRICT, 'peer-likes', 3, { from: ANN, to: BOB, label: 'likes' }));
+    const before = await functionalRacesLost();
+    const reads = parkReadsAfterAnswer(door.mongo);
+    let refusal = 'not settled';
+    try {
+      // The read of the edges at the functional subjects, which the relabel's check counts from: parked after it answered, so Bob is free.
+      const park = reads.arm(`${STRICT}_edges`, (f) => Array.isArray(f.$or) && JSON.stringify(f).includes('marriedTo'));
+      await holdWhileOtherRuns(park, {
+        first: () => updateEdgeById(STRICT, 'peer-likes', { label: 'marriedTo' }).then(() => { refusal = null; }, (e) => { refusal = e; }),
+        second: () => door.coll(STRICT, 'edges').insertOne(build.edge(STRICT, 'bob-cid', 3, { from: BOB, to: CID, label: 'marriedTo',
+          [F_GUARD]: keyAt(BOB), [S_GUARD]: symmetricPairKey({ from: BOB, to: CID, label: 'marriedTo' }), [BOTH]: bothEnds(BOB, CID) })),
+      });
+    } finally { reads.restore(); }
+    assert.deepEqual(shapeOf(rowsOf(refusal)), ['functional:functional'], `the relabel: ${refusal?.message ?? 'stored'}`);
+    assert.deepEqual(await edgesIn(STRICT), ['Ann likes Bob', 'Bob marriedTo Cid']);
+    assert.equal(await functionalRacesLost() - before, 1, 'a relabel the re-classify refused after it lost a race was not counted');
+  });
+
+  it('a kind correction that meets a phantom guard AND a live rival lands in one call, carrying the guards no rival holds (R2)', async () => {
+    await seed(STRICT);
+    await door.coll(STRICT, 'facts').insertOne(build.fact(STRICT, ANN, 3, { fact: 'a fact that shares the id of Ann', type: 'note' }));
+    await upsertEdge(STRICT, BOB, CID, 'marriedTo');
+    await door.coll(STRICT, 'edges').insertMany([
+      build.edge(STRICT, 'peer-breach', 3, { from: BOB, to: ANN, label: 'marriedTo' }),
+      // Holds the pair key the corrected edge will carry, and is not that pair: the heal clears it, and the write still meets Bob's live edge.
+      build.edge(STRICT, 'phantom-pair', 3, { from: DAN, to: EVE, label: 'marriedTo', [S_GUARD]: symmetricPairKey({ from: BOB, to: ANN, label: 'marriedTo', toKind: 'fact' }) }),
+    ]);
+    const before = await functionalRacesLost();
+    const r = await mcp('update_edge', { space: STRICT, id: 'peer-breach', toKind: 'fact' });
+    assert.equal(r.isError, false, `a kind correction that adds no spouse was answered 409 beside a phantom and a live rival: ${r.text.slice(0, 300)}`);
+    const row = await door.coll(STRICT, 'edges').findOne({ _id: 'peer-breach' });
+    const phantom = await door.coll(STRICT, 'edges').findOne({ _id: 'phantom-pair' });
+    assert.deepEqual({ functional: row?.[F_GUARD], both: row?.[BOTH], symmetric: row?.[S_GUARD], phantom: phantom?.[S_GUARD], counted: await functionalRacesLost() - before },
+      { functional: undefined, both: undefined, symmetric: symmetricPairKey({ from: BOB, to: ANN, label: 'marriedTo', toKind: 'fact' }), phantom: undefined, counted: 0 });
+  });
+
+  it('a write that loses twice is counted once (R3)', async () => {
+    const { edgeWant, planEdge } = planModule;
+    const input = { from: ANN, to: BOB, label: 'marriedTo' };
+    // Planned once, against a Bob that is free, and committed again as it is: every commit loses on Bob's key, until the attempts run out.
+    await seed(STRICT);
+    const before = await functionalRacesLost();
+    let plan;
+    const lost = await planAndCommit(STRICT, edgeWant(STRICT, input), async (view) => {
+      if (!plan) { plan = await planEdge(STRICT, input, view); await upsertEdge(STRICT, BOB, CID, 'marriedTo'); }
+      return plan;
+    }, 2);
+    assert.deepEqual({ ok: lost.outcome.ok, conflict: 'conflict' in lost.outcome, stored: await edgesIn(STRICT), counted: await functionalRacesLost() - before },
+      { ok: false, conflict: true, stored: ['Bob marriedTo Cid'], counted: 1 }, 'one refused write that lost twice was counted once per loss');
+  });
+
+  it('a write whose rival is gone before its re-plan, which lands, is not counted (R3)', async () => {
+    const { edgeWant, planEdge } = planModule;
+    const input = { from: ANN, to: BOB, label: 'marriedTo' };
+    // The rival is deleted right after the heal read it: the re-plan lands, and the write lost nothing in the end.
+    await seed(STRICT);
+    const before = await functionalRacesLost();
+    let plans = 0;
+    let landed;
+    await movingAfterHolderRead((f, row) => f[BOTH] !== undefined && row !== null,
+      () => door.coll(STRICT, 'edges').deleteOne({ from: BOB, to: CID, label: 'marriedTo' }),
+      async () => {
+        landed = await planAndCommit(STRICT, edgeWant(STRICT, input), async (view) => {
+          const out = await planEdge(STRICT, input, view);
+          if (++plans === 1) await upsertEdge(STRICT, BOB, CID, 'marriedTo');
+          return out;
+        }, 2);
+      });
+    assert.deepEqual({ ok: landed.outcome.ok, stored: await edgesIn(STRICT), counted: await functionalRacesLost() - before },
+      { ok: true, stored: ['Ann marriedTo Bob'], counted: 0 }, 'a write that landed was counted as a lost race');
   });
 });
