@@ -349,9 +349,8 @@ export async function updateEdgeById(
   // hands back the record as it was at WRITE time, so comparing its seq with the one read at the top of this
   // function is exactly the test for another writer landing in the window. Observation only — no write that
   // previously succeeded is now rejected.
-  // A relabel that stayed in place (a peer-authored edge): the guard follows the label in the same write — set for the new subject,
-  // or dropped when the label no longer carries one (`_functionalGuard` is `WRITE_GUARD_FIELDS`' field).
-  // The same for the symmetric pair's (`_symmetricGuard`): both guards are dropped, then each the new edge carries is set. A kind correction
+  // A relabel that stayed in place (a peer-authored edge): the guards follow the label in the same write — set for the new subject,
+  // or dropped when the label no longer carries one. Every guard of the table (`WRITE_GUARDS`) is dropped, then each the new edge carries is set. A kind correction
   // alone restamps (`restamp`): the pair key is a function of the kinds. Each attempt stamps the guards it is handed (`writeRelabel` may hand it
   // fewer: the ones no live rival holds, Q-1067 C1) and unsets every other guard in the same write.
   const guardOpsOf = (stamped: EdgeGuards): { set: Record<string, unknown>; unset: Record<string, ''> } => (restamp

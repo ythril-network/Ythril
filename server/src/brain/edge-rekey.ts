@@ -333,7 +333,7 @@ export async function rekeyEdges(
         // The write guard (`Q-439`), AFTER the drop `rekeyedRow` made: the OLD marker named the old `(from, label)` and is gone, and
         // a move onto a label that is functional in a strict space is stamped for its NEW one. Never through `alsoSet`, which the
         // drop would erase too. A merge passes no guard: it reports a functional breach and must never fail on the guard.
-        // `_functionalGuard` and `_symmetricGuard`, as `guardsIn` decided them; a key that is no write guard is a caller's bug, never stamped.
+        // The guards the row carries, as `guardsIn` decided them (each a row of the guard table); a key that is no write guard is a caller's bug, never stamped.
         if (guards !== undefined) {
           for (const field of Object.keys(guards)) if (!WRITE_GUARD_FIELDS.has(field)) throw new Error(`rekeyEdges: '${field}' is not a write guard field`);
           Object.assign(doc, guards);
