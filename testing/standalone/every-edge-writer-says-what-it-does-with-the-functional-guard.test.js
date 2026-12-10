@@ -6,7 +6,10 @@
  * `_functionalGuard` is a pure function of `(from, label, functional-strict at write)`. A write that changes `from` or
  * `label` — or replaces the whole document — and says nothing about the marker leaves a PHANTOM: a marker that no longer
  * names its edge, which holds the subject's unique slot for ever and refuses every legitimate write under it. The writer
- * that forgets is invisible from where the marker is stamped, so each writer states its handling here, in one of four words:
+ * that forgets is invisible from where the marker is stamped, so each writer states its handling here, in one of four words.
+ * The same holds for every other write guard of the class (`WRITE_GUARD_FIELDS`), each a function of its own row fields
+ * (`WRITE_GUARDS`): `_symmetricGuard` of the pair of ends, `_inverseFunctionalGuard` of `(to, label)` and `_bothEndsGuard` of
+ * `(from, to, label)` (Q-1067); a writer that names the class handles them all:
  *
  *  - `stamp` — it sets the marker for the (from, label) it writes (the planner's insert lives in the commit; a relabel
  *    restamps for its new label);

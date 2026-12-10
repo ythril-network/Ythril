@@ -247,7 +247,10 @@ the background index pass after start-up, as the keyset indexes do, because buil
 must not wait on that; until the pass reaches a space, a race there behaves as it did before. A space whose build fails
 is said in the log (`index _functionalGuard_1 on edges` under the `Space indexes` or `query indexes` step, see
 [Background jobs](11-setup-api.md#background-jobs-and-the-spaces-they-walk)) and works anyway, with the build tried
-again by the next index pass. Once it
+again by the next index pass. Every write guard added since has a unique index of its own, built and said the same way:
+`index _symmetricGuard_1 on edges`, `index _inverseFunctionalGuard_1 on edges` and `index _bothEndsGuard_1 on edges`, the
+last of which holds a label both symmetric and functional at both ends, so two concurrent writers at different ends of
+it cannot both store an edge. Once it
 exists, the second of two concurrent writers under a `functional` label in a `strict` space is refused like a sequential
 one. Four things an integrator can see:
 
@@ -543,7 +546,10 @@ for the spaces where it differs, and it serves it in sync pages (an older peer d
 index on it stays, and the older build neither reads nor drops it. An older build that relabels an edge copies the
 stored guard onto the new label, where it names a subject the edge is not under. Nothing is lost: the records are
 intact, and an upgrade done again finds the guards in place, clears a drifted one the first time a write meets it, and
-lists them under `staleGuards` in `validate-schema`.
+lists them under `staleGuards` in `validate-schema`. The same holds for each write guard a later release adds, carried
+into a build that does not know it: `_symmetricGuard`, `_inverseFunctionalGuard` and `_bothEndsGuard` (an array of both
+ends' keys on an edge under a label both symmetric and functional) are hashed, served and left with their indexes by
+such a build, as `_functionalGuard` is by 5.6.x.
 
 **Resolve or dismiss every metadata conflict before rolling back to a build that does not have them.** A metadata conflict (`kind: "metadata"` in `GET /api/conflicts`, kept when two instances held different metadata for one file at one version) is a record in the same `conflicts` collection as a file copy, and it names no copy of the file. An older build lists it as a conflict with no `conflictPath`, and any resolution it is asked for reads that missing path and fails (`keep-local` and `keep-incoming` alike), so the row stays until the build is upgraded again. Nothing is lost by that: the record is intact and the standing file row is whichever copy the tie chose. Resolving every one in Conflicts first (Keep mine writes the kept metadata back as an ordinary edit; Keep theirs closes it) leaves nothing for the older build to trip on.
 
