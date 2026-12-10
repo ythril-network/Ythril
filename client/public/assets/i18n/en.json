@@ -1458,7 +1458,7 @@
   "spaces.schema.refusal.label.sub-label-self": "{{name}} is this label itself: a label is no sub-label or equivalent of itself. Remove {{name}} from the list.",
   "spaces.schema.refusal.label.sub-label-missing": "{{name}} is not an edge label of this space, and a label hierarchy joins only declared labels. Add {{name}} as an edge label, or remove it here.",
   "spaces.schema.refusal.label.sub-label-cycle": "This label and {{name}} end up as sub-labels of each other. For two labels that mean the same, use “Is equivalent to” instead.",
-  "spaces.schema.refusal.label.functional-hierarchy": "This label or {{name}} allows at most one edge per record, so it can have no sub-label or equivalent, and be none. Untick the “at most one” check, or remove {{name}} here.",
+  "spaces.schema.refusal.label.functional-hierarchy": "This label or {{name}} allows at most one edge per record, so it can neither have a sub-label or equivalent nor be one. Untick the “at most one” check, or remove {{name}} here.",
   "spaces.schema.refusal.label.functional-hierarchy-partner": "{{name}} allows at most one edge per record, so it can have no equivalent. Untick the “at most one” check on {{name}}, or remove {{name}} here.",
   "spaces.schema.refusal.label.fixed-in-hierarchy": "This label or {{name}} is one the server fixes itself, so it can be no part of a label hierarchy. Remove {{name}} here.",
   "spaces.schema.refusal.label.equivalent-reads-differently": "This label and {{name}} mean the same, so they must read the same: give both the same reading from the other end and the same chain setting.",
