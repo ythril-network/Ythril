@@ -350,7 +350,7 @@ describe('BrainComponent (OnPush)', () => {
     const c = fixture.componentInstance;
     const el = fixture.nativeElement as HTMLElement;
     // The graph block is present when EITHER its deferred content or its @loading placeholder renders
-    // (the `minimum 200ms` @loading holds the placeholder in a unit run — either proves the block exists).
+    // (which of the two a unit run shows depends on how soon the deferred code arrives — either proves the block exists).
     const graphPresent = () => !!(el.querySelector('app-graph-view') || el.querySelector('[data-tab-defer="graph"]'));
 
     expect(graphPresent()).toBe(false);      // not on the landing (Overview) tab
