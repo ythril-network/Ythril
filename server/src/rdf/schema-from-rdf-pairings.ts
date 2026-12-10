@@ -17,7 +17,7 @@
  * One table decides: this reads `labelDeclarationIssues` and never copies a row of it. Only the labels of the file are judged (a stored schema in
  * `expand` and `update` is met afterwards, by `meetStored`).
  */
-import { labelDeclarationIssues } from '@ythril-network/schema/internal';
+import { labelDeclarationIssues, typeClosure } from '@ythril-network/schema/internal';
 import type { Ledger, Place } from './schema-from-rdf-store.js';
 
 /** What it reads of a built type: its kind, its name and its definition (the definition is settled in place). */
@@ -46,7 +46,16 @@ export function settleLabelPairings(built: readonly PairedType[], ledger: Ledger
     }
   }
   const byName = new Map(edges.map(t => [t.name, t]));
-  for (const issue of labelDeclarationIssues(Object.fromEntries(edges.map(t => [t.name, t.def])), reserved)) {
+  // A sub-label's endpoint that is a subtype of its parent's is within it (Q-778): the file's own types read as one closure (an import is RDF).
+  const byKind: Record<string, Record<string, unknown>> = {};
+  for (const t of built) (byKind[t.kind] ??= {})[t.name] = t.def;
+  let closure: ReturnType<typeof typeClosure> | undefined;
+  const entityAncestorsOf = (type: string): readonly string[] => (closure ??= typeClosure(byKind, true)).ancestorsOf('entity', type);
+  for (const issue of labelDeclarationIssues(Object.fromEntries(edges.map(t => [t.name, t.def])), reserved, entityAncestorsOf)) {
+    // Q-778 (A7): a hierarchy target the file does not build may be a label the space holds (the label reader judged it against both), so a
+    // missing target is the save door's to judge; and a functional label keeps its cardinality: its partner's hierarchy field goes (`placesToDrop`).
+    if (issue.reason === 'sub-label-missing') continue;
+    if (issue.reason === 'functional-hierarchy' && (issue.field === 'functional' || issue.field === 'inverseFunctional')) continue;
     const t = byName.get(issue.label);
     if (t === undefined || !Object.hasOwn(t.def, issue.field)) continue;
     delete t.def[issue.field];

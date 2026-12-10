@@ -49,6 +49,9 @@ import {
 } from './schema-from-rdf-store.js';
 
 export { SHACL_CONSTRAINTS, SCHEMA_RDF_MAX_QUADS };
+
+/** The label hierarchy fields an edge label is built with, each claimed per target as a type relation is (Q-778, `LABEL_HIERARCHY_TERMS`). */
+const LABEL_HIERARCHY_FIELDS = ['subLabelOf', 'equivalentLabel'] as const;
 export type { ConstraintRow, SchemaChange, SchemaMode, SchemaRefusal, SchemaSource, StoredTypeSchemas, TypeSchemasByKind, TakenEntry, NotTakenEntry };
 
 export interface SchemaFromRdfOptions {
@@ -177,7 +180,9 @@ function settle(ctx: ReadContext, draft: Draft, where: Place): Merged['fields'] 
       merged.fields.delete(field);
       continue;
     }
-    for (const c of claims) ctx.ledger.take(c.source, c.stmt, field, where, value);
+    // A label hierarchy target is claimed as `<field>.<label>` and taken as the field it builds (Q-778), so a pairing the table refuses retires it.
+    const taken = LABEL_HIERARCHY_FIELDS.find(f => field.startsWith(`${f}.`)) ?? field;
+    for (const c of claims) ctx.ledger.take(c.source, c.stmt, taken, where, value);
   }
   return merged.fields;
 }
@@ -222,8 +227,9 @@ function typeDef(fields: Merged['fields'], props: Record<string, unknown>): Reco
   if (valueOf(fields, 'transitive') === true) def['transitive'] = true;
   const inverse = valueOf(fields, 'inverseOf');
   if (inverse !== undefined) def['inverseOf'] = inverse;
-  // Q-770: one claim per target (`<field>.<type>`), gathered in code-unit order, the order the export writes them in.
-  for (const field of RDF_TYPE_RELATION_FIELDS) {
+  // Q-770: one claim per target (`<field>.<type>`), gathered in code-unit order, the order the export writes them in. Q-778: an edge label's
+  // hierarchy (`subLabelOf`, `equivalentLabel`) is claimed the same way.
+  for (const field of [...RDF_TYPE_RELATION_FIELDS, ...LABEL_HIERARCHY_FIELDS]) {
     const targets = [...fields.keys()].filter(f => f.startsWith(`${field}.`)).map(f => f.slice(field.length + 1)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     if (targets.length > 0) def[field] = targets;
   }

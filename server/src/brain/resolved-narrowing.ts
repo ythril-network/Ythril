@@ -38,6 +38,13 @@ export interface StoredAs {
 export type AnsweredEdge = EdgeDoc & { storedAs?: StoredAs };
 
 /**
+ * How a stored label answers, by the side of the read that reached it (the clause's side: the edge's end on the frontier): under that
+ * name, or `null` as stored. Keyed by side (Q-778, A3), because one stored label may be read on one side as itself (a sub-label of an asked
+ * label) and on the other as an asked inverse name: a row answers under the inverse name only when that name put it on the side it was read on.
+ */
+export type AnswerSides = Readonly<Partial<Record<'from' | 'to', string | null>>>;
+
+/**
  * A narrowing resolved against one space's label readings: the clauses of its read (one or two, at most one per side, the `from` side
  * first, which is the order the walk sorts its reads in: `edgeReadOrder`), the stored labels answered under an asked name (`answerAs`),
  * and a key two resolutions share exactly when they read and answer alike. Only `resolveNarrowing` (`frontier-query.ts`) makes one.
@@ -45,7 +52,7 @@ export type AnsweredEdge = EdgeDoc & { storedAs?: StoredAs };
 export interface ResolvedNarrowing {
   readonly spaceId: string;
   readonly clauses: readonly EdgeClause[];
-  readonly answerAs: ReadonlyMap<string, string>;
+  readonly answerAs: ReadonlyMap<string, AnswerSides>;
   readonly key: string;
 }
 
@@ -61,12 +68,30 @@ export function clauseOf(edge: EdgeDoc, frontier: ReadonlySet<string>, resolved:
 }
 
 /**
- * The edge as the walk answers it: under the asked name when that name reads the stored label backwards (`answerAs`), its ends and their
- * kinds swapped and `storedAs` naming the stored row; otherwise the stored edge itself. A copy, never the stored object changed.
+ * The name a stored label answers under, read through `frontier` (the side of the first clause the edge matches, as {@link clauseOf} reads
+ * it). Without a frontier only a label that answers alike on every side it is read on is answered; one that answers by side throws, so a
+ * reader that drops the frontier cannot answer a row under a name its side never asked.
  */
-export function answeredEdge<E extends EdgeDoc>(edge: E, resolved: ResolvedNarrowing): E & { storedAs?: StoredAs } {
-  const asked = resolved.answerAs.get(edge.label);
-  if (asked === undefined) return edge;
+function askedNameOf(edge: EdgeDoc, sides: AnswerSides, resolved: ResolvedNarrowing, frontier: ReadonlySet<string> | undefined): string | null {
+  if (frontier !== undefined) {
+    const side = resolved.clauses[clauseOf(edge, frontier, resolved)]?.side;
+    return side === undefined ? null : sides[side] ?? null;
+  }
+  const names = new Set(Object.values(sides));
+  if (names.size > 1) throw new Error(`answeredEdge: ${JSON.stringify(edge.label)} answers by the side it is read on; hand in the frontier`);
+  return [...names][0] ?? null;
+}
+
+/**
+ * The edge as the walk answers it: under the asked name when that name reads the stored label backwards on the side the edge was read
+ * through (`answerAs`), its ends and their kinds swapped and `storedAs` naming the stored row; otherwise the stored edge itself. A copy,
+ * never the stored object changed.
+ */
+export function answeredEdge<E extends EdgeDoc>(edge: E, resolved: ResolvedNarrowing, frontier?: ReadonlySet<string>): E & { storedAs?: StoredAs } {
+  const sides = resolved.answerAs.get(edge.label);
+  if (sides === undefined) return edge;
+  const asked = askedNameOf(edge, sides, resolved, frontier);
+  if (asked === null) return edge;
   const out: E & { storedAs?: StoredAs } = {
     ...edge, label: asked, from: edge.to, to: edge.from, storedAs: { label: edge.label, from: edge.from, to: edge.to },
   };

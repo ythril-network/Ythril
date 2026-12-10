@@ -61,6 +61,9 @@ export const NEW_TYPE_FIELDS: Readonly<Record<string, string>> = Object.freeze({
   subTypeOf: '7.0.0',
   equivalentTo: '7.0.0',
   disjointWith: '7.0.0',
+  // Q-778: an edge label's sub-labels and equivalent labels ship in the same release.
+  subLabelOf: '7.0.0',
+  equivalentLabel: '7.0.0',
 });
 
 /**

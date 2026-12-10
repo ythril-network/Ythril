@@ -139,7 +139,8 @@ async function answerEdges(asks: EdgeAsk[]): Promise<void> {
     const share = shares[i];
     if (share === null || share === undefined) return readAlone(a);
     // Owned first, answered after: an answered copy shares the stored row's nested values, so the row it copies must be this ask's own.
-    a.resolve(share.map(e => answeredEdge(own(e), resolved)));
+    const frontier = new Set(a.frontier);
+    a.resolve(share.map(e => answeredEdge(own(e), resolved, frontier)));
     return undefined;
   }));
 }
