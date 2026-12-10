@@ -86,9 +86,12 @@ function endIs(side: 'from' | 'to', id: string, kind: RecordKind): Record<string
   return { [side]: id, [`${side}Kind`]: kind === 'entity' ? { $nin: NOT_ENTITY } : kind };
 }
 
-/** One page of the relations of the record `recordId` of `kind` (an entity unless said) in one direction, starting at `skip`. */
+/**
+ * One page of the relations of the record `recordId` of `kind` in one direction, starting at `skip`. The kind is required, never defaulted: an
+ * edge end is a pair of id and kind, so a caller that forgot the record's kind would read an entity's relations for a fact (bundle-443, A1).
+ */
 export function relationsPage(
-  http: HttpClient, spaceId: string, recordId: string, direction: RelationDirection, skip = 0, kind: RecordKind = 'entity',
+  http: HttpClient, spaceId: string, recordId: string, direction: RelationDirection, skip: number, kind: RecordKind,
 ): Observable<RelationsPage> {
   return filterCall<{ results?: EdgeRow[]; total?: number }>(http, {
     space: spaceId,
@@ -124,15 +127,17 @@ export class RelationGroup {
   private readonly slot: LatestWins;
   private spaceId = '';
   private recordId = '';
+  private kind: RecordKind = 'entity';
 
   constructor(private readonly http: HttpClient, readonly direction: RelationDirection, destroyRef?: DestroyRef) {
     this.slot = new LatestWins(destroyRef);
   }
 
-  /** Read the first page of `recordId`'s relations, dropping whatever was shown or still being read. */
-  load(spaceId: string, recordId: string): void {
+  /** Read the first page of the relations of the record `recordId` of `kind`, dropping whatever was shown or still being read. */
+  load(spaceId: string, recordId: string, kind: RecordKind): void {
     this.spaceId = spaceId;
     this.recordId = recordId;
+    this.kind = kind;
     this.relations.set([]);
     this.total.set(null);
     this.failed.set(false);
@@ -162,7 +167,7 @@ export class RelationGroup {
   private read(skip: number): void {
     this.loading.set(true);
     this.moreFailed.set(false);
-    this.slot.run(relationsPage(this.http, this.spaceId, this.recordId, this.direction, skip), {
+    this.slot.run(relationsPage(this.http, this.spaceId, this.recordId, this.direction, skip, this.kind), {
       next: page => {
         // A relation written between two pages shifts the newest-first order, so a later page can repeat a row already listed: keep it once.
         this.relations.update(rows => {

@@ -26,7 +26,7 @@ import { RecordDrawerState } from './record-drawer-state.service';
 import { RecordDrawerComponent } from './record-drawer.component';
 import { ViewsStore } from '../../core/views.store';
 import { VIEW_LENS } from '../../testing/personal-views';
-import { anEdge, anEntity } from '../../testing/records';
+import { aChrono, aMemory, anEdge, anEntity } from '../../testing/records';
 import type { Edge } from '../../core/api.types';
 
 const EN: Record<string, string> = {
@@ -128,6 +128,23 @@ describe('the record drawer lists the relations of the open record (Q-949)', () 
     expect([...out!.querySelectorAll('.rel-row')].map(rowParts)).toEqual([['[works_at]', 'Acme Corp'], ['[member_of]', 'Project Atlas'], ['[knows]', 'Clara Jung']]);
     expect([...into!.querySelectorAll('.rel-row')].map(rowParts)).toEqual([['Clara Jung', '[knows]'], ['Dana Weiss', '[manages]']]);
     expect(m.host.querySelector('.rel-more'), 'a "more" button where everything is shown').toBeNull();
+  });
+
+  it.each([['fact', aMemory({ _id: 'same-id' })], ['chrono', aChrono({ _id: 'same-id' })]] as const)('a %s opened in the drawer reads its relations by its own kind at each end, so edges stored with that kind are listed (A1)', async (kind, record) => {
+    const m = mount();
+    m.state.open(kind, record as never);
+    await settle(m.fixture);
+    const byFrom = filterReqs(m.ctl, 'edges', f => f['from'] === 'same-id');
+    const byTo = filterReqs(m.ctl, 'edges', f => f['to'] === 'same-id');
+    expect(byFrom.length, 'one read of the relations starting at it').toBe(1);
+    expect(byTo.length, 'one read of the relations ending at it').toBe(1);
+    expect(byFrom[0]!.request.body.filter, 'out: the from end is of its kind').toEqual({ from: 'same-id', fromKind: kind });
+    expect(byTo[0]!.request.body.filter, 'in: the to end is of its kind, and a self relation is read once, under Starts here')
+      .toEqual({ to: 'same-id', toKind: kind, $nor: [{ from: 'same-id', fromKind: kind }] });
+    flush(byFrom[0]!, [anEdge({ _id: 'r1', from: 'same-id', to: 'acme', toName: 'Acme Corp', label: 'cites' })]);
+    flush(byTo[0]!, []);
+    await settle(m.fixture);
+    expect(text(section(m.host)?.querySelector('.rel-heading')), 'its relation is listed').toBe('Relations 1');
   });
 
   it('paged state: 10 of 33 shown with "Show 10 more" and "23 not shown"; the button asks the next 10 with skip and appends them', async () => {

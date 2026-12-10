@@ -47,7 +47,7 @@ describe('relationsPage', () => {
 
   it('asks the edges that START at the record by { from: id }, 10 at a time, and names each by its far end', async () => {
     const { http, ctl } = setUp();
-    const page = firstValueFrom(relationsPage(http, 'work', 'e1', 'out'));
+    const page = firstValueFrom(relationsPage(http, 'work', 'e1', 'out', 0, 'entity'));
     const req = onlyFilter(ctl);
     expect(req.request.body).toEqual({ space: 'work', collection: 'edges', filter: { from: 'e1', fromKind: { $nin: NOT_ENTITY } }, limit: 10 });
     answer(req, [anEdge({ _id: 'x1', from: 'e1', to: 'e2', toName: 'Acme Corp', label: 'works_at' }), anEdge({ _id: 'x2', from: 'e1', to: 'f9', label: 'cites', toKind: 'fact' } as never)], 2);
@@ -62,7 +62,7 @@ describe('relationsPage', () => {
 
   it('asks the edges that END at the record by { to: id }, and the far end is the edge\'s from', async () => {
     const { http, ctl } = setUp();
-    const page = firstValueFrom(relationsPage(http, '@lens', 'e1', 'in', 10));
+    const page = firstValueFrom(relationsPage(http, '@lens', 'e1', 'in', 10, 'entity'));
     const req = onlyFilter(ctl);
     expect(req.request.body).toEqual({ space: '@lens', collection: 'edges', filter: { to: 'e1', toKind: { $nin: NOT_ENTITY }, $nor: [{ from: 'e1', fromKind: { $nin: NOT_ENTITY } }] }, limit: 10, skip: 10 });
     answer(req, [anEdge({ _id: 'x7', from: 'c3', fromName: 'Clara Jung', fromKind: 'chrono', to: 'e1', label: 'knows' } as never)], 11);
@@ -99,7 +99,7 @@ describe('RelationGroup', () => {
   it('loads the first 10 with the total, and each "more" asks the next 10 with skip and appends them', () => {
     const { http, ctl } = setUp();
     const group = new RelationGroup(http, 'in');
-    group.load('work', 'acme');
+    group.load('work', 'acme', 'entity');
     let req = onlyFilter(ctl);
     expect(req.request.body.skip).toBeUndefined();
     answer(req, edgesInto('acme', 10), 33);
@@ -118,9 +118,9 @@ describe('RelationGroup', () => {
   it('opening another record drops the first record\'s answer, so its rows never show under the second', () => {
     const { http, ctl } = setUp();
     const group = new RelationGroup(http, 'out');
-    group.load('work', 'first');
+    group.load('work', 'first', 'entity');
     const stale = onlyFilter(ctl);
-    group.load('work', 'second');
+    group.load('work', 'second', 'entity');
     expect(stale.cancelled, 'the first record\'s read is still running').toBe(true);
     const fresh = onlyFilter(ctl);
     expect(fresh.request.body.filter).toEqual({ from: 'second', fromKind: { $nin: NOT_ENTITY } });
@@ -131,7 +131,7 @@ describe('RelationGroup', () => {
   it('a page that repeats a row already listed (an edge was written between the pages) adds it once, and the next page still moves on', () => {
     const { http, ctl } = setUp();
     const group = new RelationGroup(http, 'in');
-    group.load('work', 'acme');
+    group.load('work', 'acme', 'entity');
     answer(onlyFilter(ctl), edgesInto('acme', 10), 33);
     group.more();
     // A newer edge landed first, so the old row 10 (x9) comes back as row 11 of the second page.
@@ -147,7 +147,7 @@ describe('RelationGroup', () => {
   it('a page that is entirely rows already listed still moves the paging on, so "more" never asks the same page again', () => {
     const { http, ctl } = setUp();
     const group = new RelationGroup(http, 'in');
-    group.load('work', 'acme');
+    group.load('work', 'acme', 'entity');
     answer(onlyFilter(ctl), edgesInto('acme', 10), 25);
     group.more();
     answer(onlyFilter(ctl), edgesInto('acme', 10), 25);
@@ -158,7 +158,7 @@ describe('RelationGroup', () => {
   it('a failed "more" keeps the rows already read and says the next page failed, and "more" tries again', () => {
     const { http, ctl } = setUp();
     const group = new RelationGroup(http, 'in');
-    group.load('work', 'acme');
+    group.load('work', 'acme', 'entity');
     answer(onlyFilter(ctl), edgesInto('acme', 10), 33);
     group.more();
     onlyFilter(ctl).flush({ ok: false, error: 'busy' }, { status: 500, statusText: 'Server Error' });
@@ -175,7 +175,7 @@ describe('RelationGroup', () => {
     const { http, ctl } = setUp();
     const group = new RelationGroup(http, 'out');
     group.total.set(999999);
-    group.load('work', 'e1');
+    group.load('work', 'e1', 'entity');
     onlyFilter(ctl).flush({ ok: false, error: 'nope' }, { status: 403, statusText: 'Forbidden' });
     expect(group.failed()).toBe(true);
     expect(group.total()).toBeNull();

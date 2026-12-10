@@ -86,7 +86,8 @@ describe('the pill in its icon form (D1)', () => {
     for (const icon of ['reset', 'fit']) {
       TestBed.resetTestingModule();
       const m = mount({ label: 'Reset view', hint: 'Show every type again', icon });
-      expect(m.button.querySelector('svg')?.getAttribute('aria-hidden'), `${icon}: the icon is not read out`).toBe('true');
+      expect(m.button.querySelector('ph-icon .ph-icon-wrap')?.getAttribute('aria-hidden'), `${icon}: the icon is not read out`).toBe('true');
+      expect(m.button.querySelector('ph-icon svg path'), `${icon}: the registry draws it (a name it lacks is a blank)`).not.toBeNull();
       expect(m.button.textContent?.trim(), `${icon}: no visible word`).toBe('');
       expect(m.button.getAttribute('aria-label'), `${icon}: the label is the name`).toBe('Reset view');
       expect(m.button.getAttribute('title'), `${icon}: the title says the label, then the purpose`).toBe('Reset view: Show every type again');
