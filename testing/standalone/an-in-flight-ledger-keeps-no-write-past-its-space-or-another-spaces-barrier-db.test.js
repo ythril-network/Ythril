@@ -122,12 +122,12 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
    * tied with another, a nested floor, a follower that threw: `follow.ts` and `position-clock.ts`), so the cases that release writes no apply
    * reached use this one (review 9, F2).
    */
-  const writeOnce = (spaceId, id) => stream.withLandingStamp(spaceId, [stream.localRow(1, id)], async () => undefined, 'q961.s13h.fix3');
+  const writeOnce = (spaceId, id) => stream.withLandingStamp(spaceId, [stream.localRow(1, id, null)], async () => undefined, 'q961.s13h.fix3');
   /**
    * One write of `spaceId` whose follower applied its position and moved `appliedPos` past it before the write answered (S13h fix 8): the
    * ledger keeps it while a command may count it unacknowledged, and drops it once nothing is left to judge.
    */
-  const appliedWriteOnce = (spaceId, id) => stream.withLandingStamp(spaceId, [stream.localRow(1, id)], async (patches) => {
+  const appliedWriteOnce = (spaceId, id) => stream.withLandingStamp(spaceId, [stream.localRow(1, id, null)], async (patches) => {
     ledger.applyingPositions(spaceId, [{ pos: patches[0].pos, id, part: 'entities' }]).ended({ counter: 5, buildId: 'build-a' }, patches[0].pos);
   }, 'q961.s13h.fix3');
 
@@ -200,9 +200,9 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
     let third = 0;
     let started;
     const w3Started = new Promise((resolve) => { started = resolve; });
-    const w2 = stream.withLandingStamp('keeper', [stream.localRow(1, `${tag}-x`), stream.localRow(1, `${tag}-y`)], async (patches) => { first = patches[0].pos; }, 'q961.s13h6');
+    const w2 = stream.withLandingStamp('keeper', [stream.localRow(1, `${tag}-x`, null), stream.localRow(1, `${tag}-y`, null)], async (patches) => { first = patches[0].pos; }, 'q961.s13h6');
     await reached;
-    const w3 = stream.withLandingStamp('keeper', [stream.localRow(1, `${tag}-x3`)], async (patches) => { third = patches[0].pos; started(); await w3Hold.shut; }, 'q961.s13h6');
+    const w3 = stream.withLandingStamp('keeper', [stream.localRow(1, `${tag}-x3`, null)], async (patches) => { third = patches[0].pos; started(); await w3Hold.shut; }, 'q961.s13h6');
     try {
       await w3Started;
       apply(first);
@@ -277,11 +277,11 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
     // The follower of this space applies (it passed an earlier position): a write it has not reached yet is one to judge, not one of a space it never follows.
     await appliedWriteOnce('keeper', 'ten-primer');
     let first = 0;
-    await stream.withLandingStamp('keeper', [stream.localRow(1, 'ten-x')], async (patches) => { first = patches[0].pos; }, 'q961.s13h.fix8');
+    await stream.withLandingStamp('keeper', [stream.localRow(1, 'ten-x', null)], async (patches) => { first = patches[0].pos; }, 'q961.s13h.fix8');
     assert.equal(ledger.heldWrites('keeper'), 1, 'the write is acknowledged and no apply has put its row into the index: the ledger must keep it to judge the next answer');
     const held = gate();
     const stamped = gate();
-    const heldWrite = stream.withLandingStamp('keeper', [stream.localRow(1, 'ten-y')], async (patches) => { held.pos = patches[0].pos; stamped.open(); await held.shut; }, 'q961.s13h.fix8');
+    const heldWrite = stream.withLandingStamp('keeper', [stream.localRow(1, 'ten-y', null)], async (patches) => { held.pos = patches[0].pos; stamped.open(); await held.shut; }, 'q961.s13h.fix8');
     await stamped.shut;
     const { passed } = await ledger.judgedAbove('keeper', async () => null, () => ({
       ...OWN(5), positions: [{ part: 'entities', pos: held.pos }], rows: [{ part: 'entities', pos: held.pos, id: 'ten-y', at: 1 }],

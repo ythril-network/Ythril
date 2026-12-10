@@ -38,6 +38,10 @@
  *  - **(2o)** (fix 11, review 10 F2) a commit noted between a read's state and its verdict: the star path is not off for good, with and without a quiet read after.
  *  - **(2p)** (fix 11, startup) a write stamped before the ledger followed, open at a quiet read: the read starts no range; the control, settled before it, does.
  *  - **(2q)** (fix 11) deletes: a tombstone applied, a delete acknowledged and unapplied beside a write that wrote the record again.
+ *  - **(2r)** (fix 13, review 12 F1) the other process acknowledged a write of a record, no follower applied it, and a write of this process took the record: the
+ *    row of the write alone is not passed. A control: the same with the other's write applied first, which passes.
+ *  - **(2s)** (fix 13, review 12 F2) another process swapped in a build that lacks an acknowledged write this process applied, and this process's next write
+ *    took its record while a follower batch moved `appliedPos` past it: the row of the write alone is not passed.
  *  - **(3)** a fixed list of seeds, each a random sequence of 20 to 60 steps: no verdict "passed" while a write is in part. A failure prints
  *    the seed and the sequence shrunk by dropping steps while it still fails. `FUZZ_SEED=<n>` replays one seed with the model's state after
  *    each step.
@@ -49,6 +53,8 @@
  *  - **(4b)** per mix after its event (a restart, a lost commit), verdicts that passed, with and without a row above appliedPos, each with a floor.
  *  - **(4b, steady)** (fix 12) the `steady` mix: a restart sequence with a write left in flight after every step that follows the restart, so no read ever
  *    finds the space quiet; its verdicts with a row above appliedPos that pass have a floor of their own.
+ *  - **(4b, shares)** (fix 13, review 12 F3) every mix's floor is a share of its verdicts with a row above appliedPos that pass, set below what 40 000 seeds
+ *    measured (`FUZZ_MIX_SEEDS=40000`); the `swap` mix (another process swapped a build in) and the `foreign` mix (a second process that writes records) join them.
  *  - **(4c)** the tail of (3d) played in every sequence that has a follower.
  *
  * Run: node --test testing/standalone/the-in-flight-ledger-passes-no-answer-that-shows-a-write-in-part-under-random-interleavings.test.js
@@ -62,14 +68,15 @@ import { generate, play, shrink, describeStep, REASONS } from './_ledger-model.m
 const SEEDS = Number(process.env['FUZZ_SEEDS'] ?? 4000);
 /** The most failing seeds shrunk; the rest are counted. */
 const SHRUNK_MAX = 40;
+/** How many sequences (4b) plays per mix: the first `MIX_SEEDS` seeds, 40 000 by default (a few seconds: no hunt, no shrinking), the measurement the floors rest on. */
+const MIX_SEEDS = Number(process.env['FUZZ_MIX_SEEDS'] ?? 40_000);
 /**
- * The fewest verdicts with a row above appliedPos that pass after the event, per mix (4b), over the first 3 000 seeds. Measured: with the rules of fix 10
- * the restart mix passed 2 and the lost-commit mix 5 (a lost commit turned the range off for good); with fix 11 they pass 4 and 14. A floor between
- * the two fails on the older rules, and on a ledger that refuses every verdict with a row after the event (0).
- * `steady` (fix 12): on the rules of fix 11 the steady mix passed 1 of 149 verdicts with a row above appliedPos (a write is always in flight, so no read
- * finds the space quiet and the range of counters never starts).
+ * The least SHARE of the verdicts with a row above appliedPos that pass after the event, per mix (4b). Review 12 F3: the floors were counts (restart 3, loss 10,
+ * steady 4) set against 3 of 280, 14 and 7 of 63, one verdict from red, and a count says nothing when a mix is drawn more or less often. A share is
+ * measured over many seeds and set below what was measured with a margin, so a rule that turns the star path off after an event (0) fails it and a
+ * mix's ordinary spread does not. The measurements (40 000 seeds, the ledger of fix 13) and the margin of each floor are in the commit that set it.
  */
-const MIN_WITH_ROWS_PASSED = { restart: 3, loss: 10, steady: 4 };
+const MIN_SHARE_WITH_ROWS_PASSED = { restart: 0.025, loss: 0.033, steady: 0.08, swap: 0.004, foreign: 0.007 };
 
 describe('the in-flight ledger passes no answer that shows a write in part, under random interleavings', () => {
   const mods = {};
@@ -156,7 +163,8 @@ describe('the in-flight ledger passes no answer that shows a write in part, unde
     for (let w = 0; w < writes; w++) {
       const hook = mods.stream.stamped.opened(space, 4_999_999);
       const first = 5_000_000 + w * per;
-      hook.add(first, per, Array.from({ length: per }, (_, i) => w * per + i + 1), Array.from({ length: per }, (_, i) => `r${w}-${i}`));
+      // New records: no row stood before (`previous` null), as `version-stamp.ts` reads an insert.
+      hook.add(first, per, Array.from({ length: per }, (_, i) => w * per + i + 1), Array.from({ length: per }, (_, i) => `r${w}-${i}`), Array.from({ length: per }, () => null));
     }
     const read = { appliedPos: 4_999_999, writes: 10, buildId: 'build-a', by: 'process-before', positions: [], rows: [] };
     // One row above `appliedPos` so the verdict reaches the writes.
@@ -179,7 +187,7 @@ describe('the in-flight ledger passes no answer that shows a write in part, unde
     const writes = 2000;
     await mods.ledger.judgedAbove(space, async () => null, () => ({ appliedPos: 4_999_999, writes: 10, buildId: 'build-a', by: 'process-before', positions: [], rows: [] }));
     const rowOf = (w) => ({ part: 'entities', pos: 5_000_000 + w, id: `r${w}`, at: w + 1 });
-    for (let w = 0; w < writes; w++) mods.stream.stamped.opened(space, 4_999_999).add(5_000_000 + w, 1, [w + 1], [`r${w}`]);
+    for (let w = 0; w < writes; w++) mods.stream.stamped.opened(space, 4_999_999).add(5_000_000 + w, 1, [w + 1], [`r${w}`], [null]);
     const verdict = async (rows) => (await mods.ledger.judgedAbove(space, async () => null, () => ({
       appliedPos: 4_999_999, writes: 10, buildId: 'build-a', by: 'process-before', positions: rows.map(r => ({ part: r.part, pos: r.pos })), rows,
     }))).passed;
@@ -414,6 +422,52 @@ describe('the in-flight ledger passes no answer that shows a write in part, unde
     assert.equal(lacking.reads.at(-1).passed, false, 'the acknowledged delete of e0 is in no index: the row of the write that wrote e0 again must not pass alone');
   });
 
+  it('(2r) a write of this process takes a record the other process wrote and acknowledged, which no follower applied: the row of the write alone is not passed (S13h fix 13, review 12 F1)', async () => {
+    // Process 2 (the old process of a rolling restart) acknowledges W0 on e0 at a position above appliedPos; this process's ledger never heard of it. A quiet
+    // read has said the follower stands at everything this process's clock handed out. W1 of this process then takes e0: its row moves above W0's position,
+    // so the one row above appliedPos is W1's, and the index at W holds neither. W0 is acknowledged and may not be missing. W1 says where the row it took
+    // stood (`previous`), which is above what this ledger knows applied and a position of none of its writes.
+    const steps = [
+      { k: 'run', p: 1 }, { k: 'mark', p: 1 }, { k: 'end', how: 'commit' },
+      { k: 'bStart' }, { k: 'bEnd' },
+      { k: 'stamp', w: 1, recs: [0], gap: 0, p: 2 }, { k: 'commit', w: 1 }, { k: 'land', w: 1 }, { k: 'release', w: 1 },
+      { k: 'stamp', w: 2, recs: [0], gap: 0 }, { k: 'commit', w: 2 }, { k: 'land', w: 2 },
+      { k: 'bStart' }, { k: 'bEnd' },
+    ];
+    const played = await play(mods, { seed: 0, batch: 4, twoProc: true, steps });
+    assert.equal(played.failure, null, `${played.failure?.reason}: ${played.failure?.detail}`);
+    // The control: a write that takes a record whose row this process applied (or none) is no hazard, and the row passes.
+    const control = await play(mods, { seed: 0, batch: 4, twoProc: true, steps: [
+      ...steps.slice(0, 5),
+      { k: 'stamp', w: 1, recs: [3], gap: 0, p: 2 }, { k: 'commit', w: 1 }, { k: 'land', w: 1 }, { k: 'release', w: 1 },
+      { k: 'run', p: 1 }, { k: 'readPart', part: 'facts' }, { k: 'mark', p: 1 }, { k: 'end', how: 'commit' },
+      { k: 'stamp', w: 2, recs: [3], gap: 0 }, { k: 'commit', w: 2 }, { k: 'land', w: 2 },
+      { k: 'bStart' }, { k: 'bEnd' },
+    ] });
+    assert.equal(control.failure, null, `${control.failure?.reason}: ${control.failure?.detail}`);
+    assert.deepEqual(control.reads.at(-1), { rows: 1, passed: true }, 'W0 was applied by this process before W1 took the record: the row of W1 passes');
+  });
+
+  it('(2s) a write of this process takes a record whose acknowledged write a swap by another process left out of the index: the row of the write alone is not passed (S13h fix 13, review 12 F2)', async () => {
+    // e0 is Wa's (W1). Another process's rebuild reads the records before Wa (`snap`), Wa is acknowledged and applied by this process, the other process
+    // swaps its build in (it lacks Wa; `appliedPos` is where it started; this ledger is told nothing), and this process reads the new state. W2 then takes e0
+    // and W3 writes f0 between Wa's position and W2's; the follower (batches of one row) applies f0 and moves `appliedPos` past Wa's position, leaving
+    // W2's row of e0 above it. The ledger dropped Wa as settled when `appliedPos` passed it in the old index.
+    const steps = [
+      { k: 'snap' },
+      { k: 'stamp', w: 1, recs: [0], gap: 0 }, { k: 'commit', w: 1 }, { k: 'land', w: 1 },
+      { k: 'run' }, { k: 'readPart', part: 'entities' }, { k: 'mark' }, { k: 'end', how: 'commit' }, { k: 'release', w: 1 },
+      { k: 'swap' },
+      { k: 'bStart' }, { k: 'bEnd' },
+      { k: 'stamp', w: 3, recs: [2], gap: 0 }, { k: 'stamp', w: 2, recs: [0], gap: 0 },
+      { k: 'commit', w: 3 }, { k: 'commit', w: 2 }, { k: 'land', w: 3 }, { k: 'land', w: 2 }, { k: 'release', w: 3 },
+      { k: 'run' }, { k: 'readPart', part: 'facts' }, { k: 'mark' }, { k: 'end', how: 'commit' },
+      { k: 'bStart' }, { k: 'bEnd' },
+    ];
+    const played = await play(mods, { seed: 0, batch: 1, steps });
+    assert.equal(played.failure, null, `${played.failure?.reason}: ${played.failure?.detail}`);
+  });
+
   /**
    * Play every seed looking for one failure kind (`only`, a {@link REASONS} value); fail with the seed and the shrunk steps of each distinct
    * failure. `FUZZ_SEED=<n>` plays that seed alone, with the model's state after each step.
@@ -474,16 +528,21 @@ describe('the in-flight ledger passes no answer that shows a write in part, unde
     // are counted apart, and each mix that has a write after its event has a floor on them. A ledger that refuses every verdict with rows after the
     // event (a restart, a lost commit) fails it, and so does one that turned the star path off for good.
     const mix = () => ({ sequences: 0, barriers: 0, passed: 0, withRows: 0, withRowsPassed: 0 });
-    const mixes = { quiet: mix(), restart: mix(), steady: mix(), loss: mix() };
+    // `swap` (fix 13): the verdicts after another process swapped a build in; `foreign` (fix 13): every verdict of a sequence with a second process that writes
+    // records and no restart or lost commit (its verdicts have no event of their own: the other process writes throughout).
+    const mixes = { quiet: mix(), restart: mix(), steady: mix(), loss: mix(), swap: mix(), foreign: mix() };
     const plain = { withRows: 0, withRowsPassed: 0 };
-    for (let seed = 0; seed < 3000; seed++) {
+    for (let seed = 0; seed < MIX_SEEDS; seed++) {
       const sequence = generate(seed);
       if (sequence.mute === true) continue;
       const played = await play(mods, sequence);
-      if (sequence.restart !== true && sequence.loss !== true) { plain.withRows += played.withRows; plain.withRowsPassed += played.withRowsPassed; continue; }
-      const total = mixes[sequence.loss === true ? 'loss' : sequence.quiet === true ? 'quiet' : sequence.steady === true ? 'steady' : 'restart'];
+      const foreign = sequence.twoProc === true && sequence.restart !== true && sequence.loss !== true;
+      if (sequence.restart !== true && sequence.loss !== true && sequence.swap !== true && !foreign) { plain.withRows += played.withRows; plain.withRowsPassed += played.withRowsPassed; continue; }
+      const name = sequence.loss === true ? 'loss' : sequence.quiet === true ? 'quiet' : sequence.steady === true ? 'steady' : sequence.restart === true ? 'restart' : sequence.swap === true ? 'swap' : 'foreign';
+      const total = mixes[name];
       total.sequences++;
-      for (const [k, n] of Object.entries(sequence.loss === true ? played.afterLoss : played.afterRestart)) total[k] += n;
+      const counted = name === 'loss' ? played.afterLoss : name === 'swap' ? played.afterSwap : name === 'foreign' ? played : played.afterRestart;
+      for (const k of ['barriers', 'passed', 'withRows', 'withRowsPassed']) total[k] += counted[k];
     }
     const share = (n, d) => (d === 0 ? 0 : n / d);
     const pct = (n, d) => `${(100 * share(n, d)).toFixed(1)} %`;
@@ -494,13 +553,19 @@ describe('the in-flight ledger passes no answer that shows a write in part, unde
     console.log(`without an event: ${plain.withRows} verdicts had a row above appliedPos, ${plain.withRowsPassed} passed (${pct(plain.withRowsPassed, plain.withRows)})`);
     for (const [name, t] of Object.entries(mixes)) {
       assert.ok(t.sequences > 100, `the ${name} mix has ${t.sequences} sequences: it is not drawn`);
+      // The share of ALL verdicts after the event holds for the mixes of fix 10 to 12; the swap and the foreign mix (fix 13) are held by their floors on the verdicts
+      // with a row alone (below): another process that swaps the index or writes records turns the star path off by design until the follower passes what it left.
+      if (name === 'swap' || name === 'foreign') continue;
       assert.ok(share(t.passed, t.barriers) > 0.15, `${t.passed} of ${t.barriers} verdicts after the event passed in the ${name} mix: the ledger sends the reads after it to the records`);
     }
     // The quiet mix reads a space nobody writes to: after the follower caught up there is no row above appliedPos, and every such read passes.
     assert.ok(share(mixes.quiet.passed, mixes.quiet.barriers) > 0.5, 'a quiet space after a restart is answered from the index');
     // The mixes with a write after the event: some verdict with a row above appliedPos passed, which only a ledger that is on can do.
-    for (const name of ['restart', 'steady', 'loss']) {
-      assert.ok(mixes[name].withRowsPassed >= MIN_WITH_ROWS_PASSED[name], `${mixes[name].withRowsPassed} of ${mixes[name].withRows} verdicts with a row above appliedPos passed after the event in the ${name} mix (at least ${MIN_WITH_ROWS_PASSED[name]} must): the star path is off after it`);
+    // A share of the verdicts with a row (fix 13, review 12 F3), not a count: see MIN_SHARE_WITH_ROWS_PASSED.
+    for (const name of Object.keys(MIN_SHARE_WITH_ROWS_PASSED)) {
+      const t = mixes[name];
+      assert.ok(t.withRows >= 100, `the ${name} mix has ${t.withRows} verdicts with a row above appliedPos: too few to hold a share to`);
+      assert.ok(share(t.withRowsPassed, t.withRows) >= MIN_SHARE_WITH_ROWS_PASSED[name], `${t.withRowsPassed} of ${t.withRows} verdicts with a row above appliedPos passed after the event in the ${name} mix (${pct(t.withRowsPassed, t.withRows)}; at least ${(100 * MIN_SHARE_WITH_ROWS_PASSED[name]).toFixed(1)} % must): the star path is off after it`);
     }
   });
 

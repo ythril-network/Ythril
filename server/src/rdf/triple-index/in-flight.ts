@@ -81,6 +81,18 @@
  *    boot's services) alike. A write stamped while `appliedPos` was known to stand below it is blocked: no verdict passes until `appliedPos` passes
  *    that write ({@link SpaceLedger.blocked}), because it may have taken a record an unapplied old write changed. Under steady writes the follower
  *    passes `clockBefore` within one catch-up, so this guard is live where a quiet read is not.
+ *  - **What a write replaced is known by where its row stood** (S13h fix 13, review 12 F1; the checker's seeds 1311, 5835, 7683, 10847 and 20627 at 40 000):
+ *    `clockBefore` is this process's own clock, which knows no position another process stamped. In an overlap of two processes (a rolling restart) the old
+ *    process acknowledges W0 on a record, no follower applies it, and a write of this process takes the record: its row stands alone above `appliedPos`, the
+ *    index at W holds neither, and a verdict that passes the row lacks W0. Every row that names its record says where the row it replaced stood (`previous`,
+ *    read with the version: `util/version-stamp.ts`): a position above what this ledger knows applied (`top`, `reached`) that is no position of a write it
+ *    keeps, or one the writer did not say, blocks every verdict until `appliedPos` passes the write ({@link tookAnUnknownWrite}). A row that names no
+ *    record is never passed. Writers that do not say are blocked, never passed, so a writer that forgets costs speed and never an answer.
+ *  - **An index another process swapped in is seen by its build** (S13h fix 13, review 12 F2; seed 0 and 2 302 more at 40 000): `onTripleIndexReplaced` runs only
+ *    in the process that swaps, so `top`, the applied positions and the writes dropped as settled all described the old index, and a write of this process that
+ *    was settled there is missing from the new one while its record may be taken by a later write. A read or an own commit that names another build at a
+ *    higher counter (the counter carries on across a swap) forgets them as the process's own swap does ({@link seeBuild}); a lower counter is a command that
+ *    read the old build and says nothing.
  */
 import { onStamped, type StampedHook, type WriteInFlight } from '../../util/position-clock.js';
 import { INDEX_WRITER } from './writer-id.js';
@@ -154,6 +166,12 @@ interface SpaceLedger {
   bootHigh: number | null; reached: number;
   /** The ledger step of the last replaced index: a command that started before it says nothing of the new one. */
   replacedAt: number;
+  /**
+   * The build the last read or own commit this ledger saw belongs to, and the highest counter seen of it (S13h fix 13, review 12 F2); `null` before one, and
+   * after this process replaced the index itself. A state that names another build with a higher counter is an index another process swapped in
+   * ({@link seeBuild}).
+   */
+  build: { id: string; counter: number } | null;
 }
 
 /**
@@ -176,7 +194,7 @@ function ledgerOf(spaceId: string): SpaceLedger {
   let l = spaces.get(spaceId);
   if (l === undefined) {
     l = { writes: new Set(), applied: new Map(), atPos: new Map(), gone: new Map(), passed: [], byPos: new Map(), forgotten: 0, highest: 0, top: 0, blocked: 0, lossy: 0,
-      noted: null, notedBuild: null, foreignSeen: null, bootHigh: null, reached: 0, replacedAt: 0 };
+      noted: null, notedBuild: null, foreignSeen: null, bootHigh: null, reached: 0, replacedAt: 0, build: null };
     spaces.set(spaceId, l);
   }
   return l;
@@ -229,7 +247,9 @@ function noteForeign(l: SpaceLedger, by: string | undefined, counter: number, bu
  * without it the counter looks raised by a commit this ledger was never told of. Called where such a write commits.
  */
 export function countedByThisProcess(spaceId: string, committed: { counter: number; buildId: string }): void {
-  noteOwnCommit(ledgerOf(spaceId), committed);
+  const l = ledgerOf(spaceId);
+  seeBuild(l, committed.buildId, committed.counter);
+  noteOwnCommit(l, committed);
 }
 
 /** Enter `a` by its part and position, and by its position. */
@@ -328,6 +348,60 @@ function forgetUnsettled(l: SpaceLedger, w: Write): void {
   removeWrite(l, w);
 }
 
+/**
+ * Whether a write of `count` rows may have replaced the row of a write this ledger never heard of (S13h fix 13, review 12 F1: the old process of a rolling
+ * restart acknowledged W0 on a record, no follower applied it, and a write of this process took the record: its row stands alone above `appliedPos`, the
+ * index at W holds neither, and a verdict that passes the row alone lacks W0). Rows that name their record (`ids`) say where the row they replaced stood
+ * (`previous`): a position at or below what this ledger knows applied, or one of its own writes, or none (an insert), is no hazard. A position above
+ * both that is no position of a write the ledger keeps, or a row that does not say, may be: the verdicts stop until `appliedPos` passes the write. A row
+ * that names no record is never passed by a verdict (`passes`: it is tied to no write), so it needs no word here. The one place that decides it.
+ */
+function tookAnUnknownWrite(l: SpaceLedger, count: number, ids: ReadonlyArray<string | undefined> | undefined, previous: ReadonlyArray<number | null | undefined> | undefined): boolean {
+  if (ids === undefined) return false;
+  const known = Math.max(l.top, l.reached);
+  for (let i = 0; i < count; i++) {
+    if (ids[i] === undefined) continue;
+    const at = previous?.[i];
+    if (at === undefined) return true;
+    if (at !== null && at > known && !l.byPos.has(at)) return true;
+  }
+  return false;
+}
+
+/**
+ * Forget what the ledger holds of an index it saw: the follower's applies, the rows found missing, the counters (S13h fix 12; fix 13 shares it between the
+ * index this process replaced and one another process swapped in). The new index holds none of what was applied to the old one: everything stamped so far is
+ * what it never heard of, and the follower is not known to stand above it, so a write stamped from now on is blocked until `appliedPos` passes it.
+ */
+function forgetTheIndex(l: SpaceLedger): void {
+  l.applied.clear();
+  l.atPos.clear();
+  l.gone.clear();
+  l.passed.length = 0;
+  l.top = 0;
+  l.lossy = 0;
+  l.noted = null; l.notedBuild = null; l.foreignSeen = null;
+  l.bootHigh = Math.max(l.bootHigh ?? 0, l.highest); l.reached = 0; l.replacedAt = ++step;
+  for (const w of l.writes) w.settledAt = null;
+  l.forgotten = Math.max(l.forgotten, l.highest);
+}
+
+/**
+ * A read or an own commit says that the index is build `buildId` at `counter`. A build other than the last this ledger saw, at a higher counter (the counter
+ * carries on across a swap), is an index another process swapped in: `onTripleIndexReplaced` runs only in the process that swaps (review 12 F2), so the
+ * ledger's `top`, its applied positions and the writes it dropped as settled all belong to the old index, and a write of this process that was settled there
+ * may be missing from the new one. It forgets them as for its own swap. A lower counter is a command that read the old build before the swap: no news. The one
+ * place that decides it.
+ */
+function seeBuild(l: SpaceLedger, buildId: string, counter: number): void {
+  const seen = l.build;
+  if (seen === null) { l.build = { id: buildId, counter }; return; }
+  if (seen.id === buildId) { seen.counter = Math.max(seen.counter, counter); return; }
+  if (counter <= seen.counter) return;
+  forgetTheIndex(l);
+  l.build = { id: buildId, counter };
+}
+
 const HOOK: StampedHook = {
   opened(spaceId: string, clockBefore: number): WriteInFlight {
     const l = ledgerOf(spaceId);
@@ -336,12 +410,13 @@ const HOOK: StampedHook = {
     // The first write this ledger hears of fixes the end of what it never heard of (S13h fix 12): see the module docblock.
     l.bootHigh ??= clockBefore;
     return {
-      add(first, count, atSeq, ids) {
+      add(first, count, atSeq, ids, previous) {
         w.ranges.push([first, count, atSeq, ids]);
         l.highest = Math.max(l.highest, first + count - 1);
         // Stamped while the follower was not known to stand at or above everything this ledger never heard of: the write may have taken a record an
         // unapplied write of that part changed (the index would then lack the old version), so no verdict passes until `appliedPos` passes it.
         if (Math.max(l.top, l.reached) < l.bootHigh!) l.blocked = Math.max(l.blocked, first + count - 1);
+        else if (tookAnUnknownWrite(l, count, ids, previous)) l.blocked = Math.max(l.blocked, first + count - 1);
         for (let p = first; p < first + count; p++) { const at = l.byPos.get(p); if (at === undefined) l.byPos.set(p, [w]); else at.push(w); }
       },
       landed() { if (w.landed === null) w.landed = ++step; },
@@ -363,18 +438,9 @@ export function followInFlightWrites(): void {
 onTripleIndexReplaced((spaceId) => {
   const l = spaces.get(spaceId);
   if (l === undefined) return;
-  l.applied.clear();
-  l.atPos.clear();
-  l.gone.clear();
-  l.passed.length = 0;
-  l.top = 0;
-  l.lossy = 0;
-  l.noted = null; l.notedBuild = null; l.foreignSeen = null;
-  // The new index holds none of what the follower applied to the old one: everything stamped so far is what it never heard of, and the follower
-  // is not known to stand above it (S13h fix 12), so a write stamped from now on is blocked until `appliedPos` passes it.
-  l.bootHigh = Math.max(l.bootHigh ?? 0, l.highest); l.reached = 0; l.replacedAt = ++step;
-  for (const w of l.writes) w.settledAt = null;
-  l.forgotten = Math.max(l.forgotten, l.highest);
+  forgetTheIndex(l);
+  // The build of the new index is told by the next read or commit, which then starts the record (no swap of another process in it).
+  l.build = null;
 });
 
 /**
@@ -440,6 +506,8 @@ export function applyingPositions(spaceId: string, changes: ReadonlyArray<{ pos:
   }
   return {
     ended(committed, appliedPos) {
+      // A commit to another build than this ledger saw is an index another process swapped in: forgotten before this apply's entries are written (they belong to it).
+      if (committed !== null) seeBuild(l, committed.buildId, committed.counter);
       for (const { pos, part } of mine) {
         const a = l.applied.get(appliedKey(part, pos));
         if (a === undefined || a.running !== id) continue;
@@ -623,7 +691,8 @@ function writeMayPass(l: SpaceLedger, w: Write, since: number, read: Read): bool
  * last replaced index says nothing of the new one), and, when another process last wrote the state, that process's apply ({@link noteForeign}).
  */
 function observe(l: SpaceLedger, since: number, rows: RowsAbove): void {
-  if (since >= l.replacedAt) l.reached = Math.max(l.reached, rows.appliedPos);
+  // A command that started before the last replaced index says nothing of the new one; one that started after it names the build the state is now.
+  if (since >= l.replacedAt) { seeBuild(l, rows.buildId, rows.writes); l.reached = Math.max(l.reached, rows.appliedPos); }
   if (rows.by !== INDEX_WRITER) noteForeign(l, rows.by, rows.writes, rows.buildId);
 }
 

@@ -333,7 +333,9 @@ export async function pauseFollower(space, { fail = false } = {}) {
 export async function landHeld(d, space, docs, during = async () => undefined) {
   const stream = await import('../../server/dist/sync/record-position-stream.js');
   const [collection] = docs[0];
-  return stream.withLandingStamp(space, docs.map(([, doc]) => stream.localRow(1, doc._id)), async (patches) => {
+  // The docs are new records: no row stood before (`previous` null), as `version-stamp.ts` reads an insert (S13h fix 13: a row that names its record and says
+  // nothing of where the row it took stood is read as unknown, and blocks the in-flight ledger's verdicts).
+  return stream.withLandingStamp(space, docs.map(([, doc]) => stream.localRow(1, doc._id, null)), async (patches) => {
     await during('before');
     await d.col(d.spaceCollection(space, collection)).insertMany(docs.map(([, doc], i) => ({ ...doc, ...patches[i] })));
     await during('after');
@@ -470,7 +472,10 @@ export function rawCollection(d, name) {
  */
 export async function landHeldRows(d, space, rows, during = async () => undefined, { deletes = [] } = {}) {
   const stream = await import('../../server/dist/sync/record-position-stream.js');
-  return stream.withLandingStamp(space, rows.map(r => stream.localRow(1, r.id)), async (patches) => {
+  // Where the row each write replaces stands now (an insert: none), as the write path reads it with the version (`util/version-stamp.ts`, S13h fix 13).
+  const previous = await Promise.all(rows.map(async r => (r.doc !== undefined ? null
+    : ((await rawCollection(d, d.spaceCollection(space, r.collection)).findOne({ _id: r.id }, { projection: { pos: 1 } }))?.pos ?? null))));
+  return stream.withLandingStamp(space, rows.map((r, i) => stream.localRow(1, r.id, previous[i])), async (patches) => {
     await during('before');
     for (const [collection, id] of deletes) await rawCollection(d, d.spaceCollection(space, collection)).deleteOne({ _id: id });
     for (const [i, r] of rows.entries()) {

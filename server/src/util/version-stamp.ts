@@ -63,6 +63,12 @@ export interface VersionAllocation {
   readonly readSeq: number | null;
   /** Whether a stored row was there to read: a write that misses its compare-and-swap on a row that is gone is not retried. */
   readonly exists: boolean;
+  /**
+   * Where the record's latest row or tombstone stood when the stamp read it (S13h fix 13): its position, or `null` when none stood. Absent when the caller read
+   * a row that is gone by now (`known` without a stored row): not said. The writer hands it to its landing row (`localRow(v.version, v.id, v.previous)`), so the
+   * in-flight ledger can tell a write that replaced a write it never heard of (`rdf/triple-index/in-flight.ts`).
+   */
+  readonly previous?: number | null;
 }
 
 /** A row `versionsForRows` refused: its version would have been above `MAX_INGEST_SEQ`. */
@@ -90,30 +96,38 @@ async function heldTermsOf(spaceId: string, ids: readonly string[], opts: Versio
   const parts = opts.parts ?? BRAIN_COLLECTIONS;
   const session = opts.session ? { session: opts.session } : {};
   const [byPart, tombs, fileTombs] = await Promise.all([
-    Promise.all(parts.map(async part => [part, await readStoredById<{ seq?: number }>(spaceCollection(spaceId, part), ids, { seq: 1 }, session)] as const)),
+    Promise.all(parts.map(async part => [part, await readStoredById<{ seq?: number; pos?: number }>(spaceCollection(spaceId, part), ids, { seq: 1, pos: 1 }, session)] as const)),
     readPageTombstones(spaceId, ids, opts.session),
     // A file row's id is its path, and a deleted file's tombstone is held apart from the brain's: read when the ids may be file rows.
     parts.includes('files') ? highestFileTombstoneVersionAt(spaceId, ids) : Promise.resolve(new Map<string, number>()),
   ]);
   return ids.map((id) => {
     let stored: { part: BrainCollection; seq: number | null } | undefined;
+    // The highest position a row or a tombstone of the record stands at (S13h fix 13): where the record's latest state is, which a write that takes it replaces.
+    let standingAt: number | undefined;
     for (const [part, rows] of byPart) {
       const row = rows.get(id);
       if (!row) continue;
       const seq = typeof row.seq === 'number' ? row.seq : null;
       if (!stored || (seq ?? -1) > (stored.seq ?? -1)) stored = { part, seq };
+      if (typeof row.pos === 'number' && (standingAt === undefined || row.pos > standingAt)) standingAt = row.pos;
     }
     let heldTomb: number | undefined;
     for (const byId of tombs.values()) {
-      const t = byId.get(id)?.seq;
+      const held = byId.get(id);
+      const t = held?.seq;
       if (typeof t === 'number' && (heldTomb === undefined || t > heldTomb)) heldTomb = t;
+      if (typeof held?.pos === 'number' && (standingAt === undefined || held.pos > standingAt)) standingAt = held.pos;
     }
     // A file tombstone's version is a held TOMBSTONE term like the brain's: capped by `heldFloor`, and never a term of the counter.
     const fileTomb = fileTombs.get(id);
     if (fileTomb !== undefined && (heldTomb === undefined || fileTomb > heldTomb)) heldTomb = fileTomb;
     // What the caller already read counts as held, but is never the row's `readSeq`: that names what is STORED, for the write's filter.
     const known = opts.known?.get(id);
-    return { id, stored, heldTomb, known: typeof known === 'number' ? known : undefined };
+    const knownSeq = typeof known === 'number' ? known : undefined;
+    // `previous`: a position when one stands; `null` when nothing of the record stands (an insert); unknown when the caller read a row that is gone now.
+    const previous = standingAt !== undefined ? standingAt : stored === undefined && knownSeq !== undefined ? undefined : null;
+    return { id, stored, heldTomb, known: knownSeq, previous };
   });
 }
 
@@ -208,7 +222,7 @@ async function allocateBounded(
       countBrainWriteSeq(h.stored?.part ?? 'facts', 'ceiling');
       return { id: h.id, refused: true };
     }
-    return { id: h.id, version, readSeq: h.stored?.seq ?? null, exists: h.stored !== undefined };
+    return { id: h.id, version, readSeq: h.stored?.seq ?? null, exists: h.stored !== undefined, ...(h.previous === undefined ? {} : { previous: h.previous }) };
   });
 }
 

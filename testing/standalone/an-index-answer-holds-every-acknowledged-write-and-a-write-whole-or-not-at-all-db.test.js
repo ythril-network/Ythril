@@ -145,7 +145,7 @@ describe('the index barrier holds every acknowledged write in its answer and see
     const commits = await scriptCommits('lose-answer', 'hold');
     let write;
     try {
-      write = stream.withLandingStamp(S, docs.map(([, doc]) => stream.localRow(1, doc._id)), async (patches) => {
+      write = stream.withLandingStamp(S, docs.map(([, doc]) => stream.localRow(1, doc._id, null)), async (patches) => {
         const rows = docs.map(([, doc], i) => ({ ...doc, ...patches[i] }));
         await entities.insertMany(rows.slice(0, N / 2));
         await followTripleIndexNow(S).then(() => assert.fail('the first apply lost its commit answer'), () => undefined);
@@ -172,7 +172,7 @@ describe('the index barrier holds every acknowledged write in its answer and see
     const commits = await scriptCommits('lose-answer', 'hold');
     let write;
     try {
-      write = stream.withLandingStamp(S, docs.map(([, doc]) => stream.localRow(1, doc._id)), async (patches) => {
+      write = stream.withLandingStamp(S, docs.map(([, doc]) => stream.localRow(1, doc._id, null)), async (patches) => {
         await entities.insertMany(docs.map(([, doc], i) => ({ ...doc, ...patches[i] })));
         await followTripleIndexNow(S).then(() => assert.fail('the first apply lost its commit answer'), () => undefined);
       }, 'q961.s13h.fix');
@@ -477,7 +477,7 @@ describe('the index barrier holds every acknowledged write in its answer and see
     // A read of a state another process wrote, with the follower above everything stamped so far, then an apply of this process: a verdict passes only for
     // a state this process's applies account for (`in-flight.ts` `ownApplyAccountsFor`), and a write stamped below where the follower is not known to stand is blocked.
     await ledger.judgedAbove(S, async () => ({ appliedPos: Number.MAX_SAFE_INTEGER, writes: 0, buildId: 'b', by: 'process-before', positions: [], rows: [] }), r => r);
-    await stream.withLandingStamp(S, [stream.localRow(VERSION, 'ours')], async ([patch]) => {
+    await stream.withLandingStamp(S, [stream.localRow(VERSION, 'ours', null)], async ([patch]) => {
       ledger.applyingPositions(S, [{ pos: 1, id: 'filler', part: 'entities' }]).ended({ counter: 1, buildId: 'b' }, 0);
       const read = (id) => ({ appliedPos: 0, writes: 1, buildId: 'b', by: ledger.INDEX_WRITER, positions: [{ part: 'entities', pos: patch.pos }], rows: [{ part: 'entities', pos: patch.pos, id, at: VERSION }] });
       const own = await ledger.judgedAbove(S, async () => read('ours'), r => r);
@@ -494,7 +494,7 @@ describe('the index barrier holds every acknowledged write in its answer and see
     const VERSION = 5_151;
     // The index was read at counter 4 with the follower above everything stamped (so the refusal below is the missing part's, not an unknown state); the write's record is applied at its position at counter 5, by a caller that says no part (a caller the types refuse, from JavaScript).
     await ledger.judgedAbove(S, async () => ({ appliedPos: Number.MAX_SAFE_INTEGER, writes: 4, buildId: 'b', by: 'process-before', positions: [], rows: [] }), r => r);
-    await stream.withLandingStamp(S, [stream.localRow(VERSION, 'ours-15')], async ([patch]) => {
+    await stream.withLandingStamp(S, [stream.localRow(VERSION, 'ours-15', null)], async ([patch]) => {
       ledger.applyingPositions(S, [{ pos: patch.pos, id: 'ours-15' }]).ended({ counter: 5, buildId: 'b' }, 0);
       const read = async () => ({ appliedPos: 0, writes: 5, buildId: 'b', by: ledger.INDEX_WRITER, positions: [{ part: 'entities', pos: patch.pos }], rows: [{ part: 'entities', pos: patch.pos, id: 'ours-15', at: VERSION }] });
       const { passed } = await ledger.judgedAbove(S, read, r => r);
@@ -513,7 +513,7 @@ describe('the index barrier holds every acknowledged write in its answer and see
     const quiet = await ledger.judgedAbove(L, async () => ({ appliedPos: Number.MAX_SAFE_INTEGER, writes: 7, buildId: 'b', by: 'process-before', positions: [], rows: [] }), r => r);
     assert.equal(quiet.passed, true, 'nothing stands above appliedPos: the verdict has nothing to judge and the read is the index\'s');
     // A write of this process commits and is not acknowledged; the follower has not applied it. The index at 7 holds none of it, which the answer may lack.
-    await stream.withLandingStamp(L, [stream.localRow(VERSION, 'ours-16')], async ([patch]) => {
+    await stream.withLandingStamp(L, [stream.localRow(VERSION, 'ours-16', null)], async ([patch]) => {
       const row = { part: 'entities', pos: patch.pos, id: 'ours-16', at: VERSION };
       const read = { appliedPos: 0, writes: 7, buildId: 'b', by: 'process-before', positions: [{ part: 'entities', pos: patch.pos }], rows: [row] };
       const { passed } = await ledger.judgedAbove(L, async () => read, r => r);
