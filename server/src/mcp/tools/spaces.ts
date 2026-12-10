@@ -473,7 +473,7 @@ export const schema_updateTool: ToolHandler = {
           + 'fields are collection-scoped and the complete, current list is the `TypeSchema` block in '
           + '`docs/integration-guide/06a-schema-api.md` — `namingPattern` (entity), `propertySchemas`, '
           + '`retention` (`contentDays` chrono-only), `suppressEmbeddings`, `whenDuePasses` (chrono-only), '
-          + '`endpoints`/`functional`/`inverseFunctional`/`inverseOf`/`symmetric`/`transitive` (edge-only), and `rules` — the type\'s own rules, `{ <name>: { rule, message } }`, '
+          + '`endpoints`/`functional`/`inverseFunctional`/`inverseOf`/`symmetric`/`transitive`/`subLabelOf`/`equivalentLabel` (edge-only; the last two name other edge labels of the map, and a walk or SPARQL pattern of a label then also reads its sub-labels and equivalents), and `rules` — the type\'s own rules, `{ <name>: { rule, message } }`, '
           + 'which belong to the type: a type written without `rules` has none. A field sent on the wrong collection is '
           + 'REFUSED and the message names the one it belongs to.',
       },

@@ -29,7 +29,7 @@ import {
 import {
   draftOf, FIXED_LABEL_TEXT, isFixedLabelTerm, nameKey, readCarries, readTerm, refuseWith, type PropDraft, type ReadContext, type TypeDraft,
 } from './schema-from-rdf-drafts.js';
-import { TYPE_RELATION_TERMS } from './schema-owl-shacl.js';
+import { LABEL_HIERARCHY_TERMS, TYPE_RELATION_TERMS } from './schema-owl-shacl.js';
 
 /**
  * The most classes one `owl:AllDisjointClasses` node is read with: a node of more is named `too-large`, never read in part (Q-776, A8). It is one
@@ -428,6 +428,25 @@ function readRelation(ctx: ReadContext, draft: TypeDraft, stmt: Stmt, field: str
   }
 }
 
+/** Each label hierarchy field by the term the export writes it as (`LABEL_HIERARCHY_TERMS`, Q-778). */
+const LABEL_RELATION_BY_PREDICATE: ReadonlyMap<string, string> = new Map(Object.entries(LABEL_HIERARCHY_TERMS).map(([field, term]) => [term.value, field]));
+
+/**
+ * `rdfs:subPropertyOf` or `owl:equivalentProperty` of an edge label (Q-778, design h, A8): a target that is an edge label the file declares, or
+ * one the space already holds, under the space's own vocabulary (or the file's own address for a label it declares) is a target of the label's
+ * `field`, one claim per target (`<field>.<label>`). Any other target (no edge label of the file or the space, a datatype property, a foreign
+ * term) names no label a schema holds, so this reader names it itself.
+ */
+function readLabelRelation(ctx: ReadContext, draft: TypeDraft, stmt: Stmt, field: string): void {
+  const other = objectIri(stmt);
+  const read = other === null ? undefined : readTerm(ctx, other);
+  const fileLabel = labelDraftAt(ctx, other);
+  const derived = read?.how === 'derived' && read.kind === 'edge' && read.type !== null && read.prop === undefined ? read.type : undefined;
+  const target = fileLabel?.name ?? (derived !== undefined && (ctx.byName.has(nameKey('edge', derived)) || Object.hasOwn(ctx.storedEdges, derived)) ? derived : undefined);
+  if (target !== undefined) draft.claim(`${field}.${target}`, target, stmt, 'declared');
+  else ctx.ledger.name(stmt, 'no-field', 'a label hierarchy is read only between edge labels the file or the space declares: any other term names no label a schema holds');
+}
+
 /** The statements about a class or an edge label that read as claims: its comment, its one-only mark, its readings; the rest named. */
 function readTypeAxioms(ctx: ReadContext, draft: TypeDraft): void {
   const { ledger } = ctx;
@@ -445,6 +464,8 @@ function readTypeAxioms(ctx: ReadContext, draft: TypeDraft): void {
       else if (object === OWL('TransitiveProperty') && label) draft.claim('transitive', true, stmt, 'declared');
     } else if (predicate === OWL('inverseOf') && label) {
       readInverse(ctx, draft, stmt);
+    } else if (label && LABEL_RELATION_BY_PREDICATE.has(predicate)) {
+      readLabelRelation(ctx, draft, stmt, LABEL_RELATION_BY_PREDICATE.get(predicate)!);
     } else if (!label && RELATION_BY_PREDICATE.has(predicate)) {
       readRelation(ctx, draft, stmt, RELATION_BY_PREDICATE.get(predicate)!);
     } else if (predicate === RDFS('isDefinedBy')) {

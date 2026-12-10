@@ -157,7 +157,7 @@ export function answeredShare(rows: RankedEdge[], frontier: ReadonlySet<string>,
   rows.sort(edgeReadOrder(frontier, resolved));
   // No name is answered under another (no label declared, or none asked backwards): the rows are the stored ones, only their key dropped.
   if (resolved.answerAs.size === 0) return rows.map(withoutRecordId);
-  return rows.map(e => answeredEdge(withoutRecordId(e), resolved));
+  return rows.map(e => answeredEdge(withoutRecordId(e), resolved, frontier));
 }
 
 /** Drop the read-order key the edge read asked for, so no answer carries it. Mutates, and returns, `edge`. */

@@ -58,6 +58,8 @@ export const SCHEMA_DIFF_CLASSES: Readonly<Record<string, Readonly<Record<string
     inverseFunctional: 'structural',
     // Q-770: the type hierarchy changes what a type selects and what its records are held to.
     subTypeOf: 'structural', equivalentTo: 'structural', disjointWith: 'structural',
+    // Q-778: the label hierarchy changes what a walk or a SPARQL pattern of a label reads.
+    subLabelOf: 'structural', equivalentLabel: 'structural',
     // Q-1009: the type's earlier names. History, not shape: the rename it records is named in `renames`, and the type added and removed are structural.
     renamedFrom: 'wording',
   },

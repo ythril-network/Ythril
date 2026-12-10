@@ -135,6 +135,9 @@ export const SCHEMA_FIELD_EXPORT: Readonly<Record<SchemaFieldPath, Readonly<Reco
     inverseOf: { owl: ['owl:inverseOf'] },
     symmetric: { owl: ['owl:SymmetricProperty'] },
     transitive: { owl: ['owl:TransitiveProperty'] },
+    // Q-778: an edge label's place in the label hierarchy, to the property each target label key gives.
+    subLabelOf: { owl: ['rdfs:subPropertyOf'] },
+    equivalentLabel: { owl: ['owl:equivalentProperty'] },
     // Q-770: a record type's place in the hierarchy, to the class each target type key gives.
     subTypeOf: { owl: ['rdfs:subClassOf'] },
     equivalentTo: { owl: ['owl:equivalentClass'] },
@@ -196,6 +199,10 @@ const OWL = (local: string): IriTerm => stdIri('owl', local);
 /** The term each type relation of a record type is written as (Q-770), read back by the schema import (`schema-from-rdf-owl.ts`). */
 export const TYPE_RELATION_TERMS: Readonly<Record<'subTypeOf' | 'equivalentTo' | 'disjointWith', IriTerm>> = Object.freeze({
   subTypeOf: RDFS('subClassOf'), equivalentTo: OWL('equivalentClass'), disjointWith: OWL('disjointWith'),
+});
+/** The term each label hierarchy field of an edge label is written as (Q-778, design h), read back by the schema import (`schema-from-rdf-owl.ts`). */
+export const LABEL_HIERARCHY_TERMS: Readonly<Record<'subLabelOf' | 'equivalentLabel', IriTerm>> = Object.freeze({
+  subLabelOf: RDFS('subPropertyOf'), equivalentLabel: OWL('equivalentProperty'),
 });
 const SH = (local: string): IriTerm => stdIri('sh', local);
 const XSD = (local: string): IriTerm => stdIri('xsd', local);
@@ -579,7 +586,8 @@ interface TypeFacts { node: IriTerm; term: IriTerm; requiredEdgeProperties: IriT
  * What an edge label says of how it reads (Q-765), each in OWL's own term: one-only is `owl:FunctionalProperty`, `symmetric` is
  * `owl:SymmetricProperty`, `transitive` is `owl:TransitiveProperty`, and `inverseOf` is `owl:inverseOf` from the label's property to the
  * property the inverse name gives (the space's own address for an edge of that name; the name is no label of the space, a declaration that
- * names one is refused when the schema is saved, so it is a term of its own and is not declared here).
+ * names one is refused when the schema is saved, so it is a term of its own and is not declared here). Q-778: `subLabelOf` is
+ * `rdfs:subPropertyOf` and `equivalentLabel` `owl:equivalentProperty`, each to the property of the label it names.
  */
 function edgeReadings(out: Out, space: Space, def: Bag, term: IriTerm): void {
   if (own(def, 'functional') === true) out.add(term, RDF_TYPE, OWL('FunctionalProperty'));
@@ -589,6 +597,14 @@ function edgeReadings(out: Out, space: Space, def: Bag, term: IriTerm): void {
   if (own(def, 'transitive') === true) out.add(term, RDF_TYPE, OWL('TransitiveProperty'));
   const inverse = textOf(own(def, 'inverseOf'));
   if (inverse !== undefined) out.add(term, OWL('inverseOf'), space.term('edge', inverse));
+  // Q-778: the label hierarchy, to the property each named label key gives; read back by the schema import (`schema-from-rdf-owl.ts`).
+  for (const [field, predicate] of Object.entries(LABEL_HIERARCHY_TERMS)) {
+    const targets = own(def, field);
+    if (!Array.isArray(targets)) continue;
+    for (const target of [...new Set(targets.filter((t): t is string => typeof t === 'string'))].sort(byCodePoint)) {
+      out.add(term, predicate, space.term('edge', target));
+    }
+  }
 }
 
 /**

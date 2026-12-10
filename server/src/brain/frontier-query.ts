@@ -20,6 +20,9 @@
  * at most two clauses, one per side, ONCE per member space before a walk's hop loop, from the memoised label readings (no document read);
  * {@link frontierEdgeQuery} writes them as one predicate; {@link clauseOf} is that predicate in memory; {@link neighbourOf} is the one
  * neighbour rule (the end not on the frontier, whatever the direction); {@link answeredEdge} answers an edge under the asked name.
+ *
+ * A label hierarchy (`subLabelOf`, `equivalentLabel`, Q-778) widens each asked label to its reading (`LabelReadings.readingOf`) inside the
+ * same one list per side, so a walk of `relatedTo` follows `owns` edges and sends no extra find; an edge read so answers under its own label.
  */
 
 import type { LinkInclusion } from './link-frontier.js';
@@ -28,11 +31,11 @@ import { readMetaForWrite } from '../spaces/schema-stamp.js';
 import { labelReadingsFor } from '../spaces/schema-closure-memo.js';
 import type { EdgeDoc } from '../config/types.js';
 import type { RefKind } from '../config/types-knowledge.js';
-import { eitherSideEdgeQuery, type EdgeClause, type ResolvedNarrowing } from './resolved-narrowing.js';
+import { eitherSideEdgeQuery, type AnswerSides, type EdgeClause, type ResolvedNarrowing } from './resolved-narrowing.js';
 
 // The pure half lives in a leaf the edge readers import without reaching the schema (see `resolved-narrowing.ts`); named here too.
 export { answeredEdge, clauseOf } from './resolved-narrowing.js';
-export type { AnsweredEdge, EdgeClause, ResolvedNarrowing, StoredAs } from './resolved-narrowing.js';
+export type { AnsweredEdge, AnswerSides, EdgeClause, ResolvedNarrowing, StoredAs } from './resolved-narrowing.js';
 
 /**
  * How a traversal narrows: which edge labels it follows and which way.
@@ -100,10 +103,17 @@ function sameLabels(a: readonly string[] | null, b: readonly string[] | null): b
 /**
  * Resolve what a walk asked for against what `spaceId`'s schema declares, once per member space before the hop loop.
  *
- * For each asked label L on each walked side: L itself; a symmetric L on the other side too; an inverse name L as its stored label on the
- * other side; and a declared label L's inverse name on the other side (rows stored under that name before the declaration). With no labels
- * asked, every label on each walked side, and on a one-way walk the symmetric labels on the other. A space that declares nothing resolves to
+ * For each asked label L on each walked side, each member M of L's reading (`readingOf`: L, its equivalents and every sub-label of either,
+ * Q-778) on that side; for an inverse name L, each member of its stored label's reading on the other side. Then, per member: on the other
+ * side too when M, or a label above M within the asked reading, is symmetric (A2: a sub-label of a symmetric label is read from both ends);
+ * and M's own inverse name on the opposite side (rows stored under that name before the declaration). With no labels asked, every label on
+ * each walked side, and on a one-way walk the reading of each symmetric label on the other. A space that declares nothing resolves to
  * exactly the read it made before. The readings come from the per-schema-version memo: no document is read here.
+ *
+ * The cost rule (D-75): however many labels a hierarchy adds, each side stays ONE clause and one `label: {$in}`, a Set per side, so a walk
+ * sends the finds it sends with no declaration. A row answers under its own stored label, except under an asked inverse name on the side
+ * that name put it on, or under a member whose inverse name it is stored under (`answerAs`, keyed by side, A3); a stored label asked
+ * itself always answers as stored.
  */
 export function resolveNarrowing(spaceId: string, narrowing: TraverseNarrowing | undefined): ResolvedNarrowing {
   resolutions++;
@@ -111,37 +121,62 @@ export function resolveNarrowing(spaceId: string, narrowing: TraverseNarrowing |
   const direction = narrowing?.direction ?? 'both';
   const sides: Array<'from' | 'to'> = direction === 'outbound' ? ['from'] : direction === 'inbound' ? ['to'] : ['from', 'to'];
   const other = (s: 'from' | 'to'): 'from' | 'to' => (s === 'from' ? 'to' : 'from');
-  const bySide = new Map<'from' | 'to', string[] | null>();
+  const bySide = new Map<'from' | 'to', Set<string> | null>();
   const add = (side: 'from' | 'to', label: string | null): void => {
     const held = bySide.get(side);
     if (label === null) { bySide.set(side, null); return; }
     if (held === null) return;
-    if (held === undefined) bySide.set(side, [label]);
-    else if (!held.includes(label)) held.push(label);
+    if (held === undefined) bySide.set(side, new Set([label]));
+    else held.add(label);
   };
   const asked = [...new Set(narrowing?.edgeLabels ?? [])];
-  const answerAs = new Map<string, string>();
+  /** Stored label -> side -> the name it answers under there: set once, the first asked label that turns it wins. */
+  const turned = new Map<string, Map<'from' | 'to', string>>();
+  const turn = (side: 'from' | 'to', stored: string, as: string): void => {
+    if (asked.includes(stored)) return;
+    const held = turned.get(stored) ?? turned.set(stored, new Map()).get(stored)!;
+    if (!held.has(side)) held.set(side, as);
+  };
+  /** Each member of `reading` on `side`, from both ends when it is symmetric within the reading, its own inverse name turned. */
+  const readMembers = (side: 'from' | 'to', reading: readonly string[]): void => {
+    for (const m of reading) {
+      add(side, m);
+      if ([m, ...readings.superOf(m)].some(x => reading.includes(x) && readings.of(x)?.symmetric === true)) add(other(side), m);
+      const inverse = readings.of(m)?.flipped === false ? readings.inverseNameOf(m) : undefined;
+      if (inverse !== undefined) { add(other(side), inverse); turn(other(side), inverse, m); }
+    }
+  };
   if (asked.length === 0) {
     for (const s of sides) add(s, null);
-    if (sides.length === 1) for (const l of readings.symmetricLabels()) add(other(sides[0]!), l);
+    if (sides.length === 1) for (const l of readings.symmetricLabels()) for (const m of readings.readingOf(l)) add(other(sides[0]!), m);
   } else {
     for (const l of asked) {
       const reading = readings.of(l);
-      const inverse = reading && !reading.flipped ? readings.inverseNameOf(l) : undefined;
       for (const s of sides) {
-        add(s, l);
-        if (reading?.symmetric) add(other(s), l);
-        if (reading?.flipped) add(other(s), reading.stored);
-        if (inverse !== undefined) add(other(s), inverse);
+        if (reading?.flipped) {
+          // Rows stored under the inverse name itself answer as they are; the stored label's reading is read turned round.
+          add(s, l);
+          readMembers(other(s), readings.readingOf(reading.stored));
+          turn(other(s), reading.stored, l);
+        } else {
+          readMembers(s, readings.readingOf(l));
+        }
       }
-      // Answered under the asked name unless the stored name was asked too: then the edge answers as stored.
-      if (reading?.flipped && !asked.includes(reading.stored)) answerAs.set(reading.stored, l);
-      if (inverse !== undefined && !asked.includes(inverse)) answerAs.set(inverse, l);
     }
+  }
+  const answerAs = new Map<string, AnswerSides>();
+  for (const [stored, bySideName] of turned) {
+    const sidesOf: Partial<Record<'from' | 'to', string | null>> = {};
+    for (const s of ['from', 'to'] as const) {
+      const read = bySide.get(s);
+      if (bySideName.has(s)) sidesOf[s] = bySideName.get(s)!;
+      else if (read === null || read?.has(stored)) sidesOf[s] = null;
+    }
+    answerAs.set(stored, Object.freeze(sidesOf));
   }
   const clauses: EdgeClause[] = (['from', 'to'] as const)
     .filter(s => bySide.has(s))
-    .map(s => ({ side: s, labels: bySide.get(s) ?? null }));
+    .map(s => { const held = bySide.get(s); return { side: s, labels: held ? [...held] : null }; });
   const key = JSON.stringify([clauses, [...answerAs]]);
   const resolved: ResolvedNarrowing = Object.freeze({ spaceId, clauses: Object.freeze(clauses), answerAs, key });
   made.add(resolved);

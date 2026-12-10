@@ -107,8 +107,8 @@ export const sparql_queryTool: ToolHandler = {
   name: 'sparql_query',
   description: 'Ask a SPARQL 1.1 query (SELECT, ASK, CONSTRUCT, DESCRIBE) of the records of a space. Name a personal view '
     + 'as `space` to query several spaces at once: the default graph is the union of the member spaces you read, and each member is its own '
-    + 'named graph (`GRAPH ?g`). SPARQL reads an edge label by every spelling (its inverse name, and both ends of a symmetric label) and a type '
-    + 'with its sub-types. Same as GET/POST /api/brain/spaces/:spaceId/sparql.\n\n'
+    + 'named graph (`GRAPH ?g`). SPARQL reads an edge label by every spelling (its inverse name, and both ends of a symmetric label) with its sub-labels and '
+    + 'equivalent labels (a row under a sub-label also states each label above it), and a type with its sub-types. Same as GET/POST /api/brain/spaces/:spaceId/sparql.\n\n'
     + 'ANSWER: the first text block is the answer body, sent once: SPARQL results JSON for SELECT and ASK (`head`, and `results` or '
     + '`boolean`), the statements as N-Quads, one per line, for CONSTRUCT and DESCRIBE (`mediaType: application/n-quads`). The second block '
     + 'and `structuredContent` hold the summary alone: the form, the rows answered, the budget used (of the text returned), and `warnings` '
