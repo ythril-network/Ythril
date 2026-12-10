@@ -17,6 +17,8 @@
  * - The table's keys equal `WRITE_GUARD_FIELDS`, and `GUARD_FIELDS` is those keys: a guard added to one and not the other fails here.
  * - Each row answers what its guard is a function of: the inverse-functional guard is the key of `(to, label)`, and a row's own key names its
  *   edge while another relationship's does not. A value that is not a string names nothing, never a throw.
+ * - A guard's value is a string or, for the both-ends guard of a symmetric functional label (Q-1067), the sorted array of both ends' keys;
+ *   `guardKeys` and `sameGuard` say what a value holds and when two are one guard, for any value, so no consumer compares with `!==`.
  * - `EDGE_GUARD_INDEXES` indexes exactly the table's fields.
  * - No source outside the homes names a guard's constant (`FUNCTIONAL_GUARD`, ...) or quotes its field name in code. The homes are the
  *   classification, the table, and the planner's one stamping decision (`guardsIn`); `config/types.ts` declares the stored fields of
@@ -31,6 +33,8 @@
  * (fork-keep.ts, forks.ts, arrivals.ts, heal-stale-marker.ts, edge-guard-index.ts, functional-subject.ts, validate-stored-edges.ts) name the
  * guards one by one. Mutation after the change: re-add fork-keep's hand pair (`f === FUNCTIONAL_GUARD || f === SYMMETRIC_GUARD`) and the
  * hand-site case goes red naming fork-keep.ts.
+ *
+ * Expected red at 44cc45d21 (Q-1067, red run by the lead): the table has no both-ends row and exports no `guardKeys` or `sameGuard`.
  *
  * Run: node --test testing/standalone/every-write-guard-is-a-row-of-the-one-table.test.js   (after the schema and server builds)
  */
@@ -92,11 +96,58 @@ describe('the one table', () => {
     assert.equal(table.WRITE_GUARDS['_functionalGuard'].keyOf(row), functionalSubjectKey('Bob', 'owns'));
     for (const [field, guard] of Object.entries(table.WRITE_GUARDS)) {
       const own = guard.keyOf(row);
-      assert.equal(typeof own, 'string', `${field}: no key for a whole row`);
+      // A guard value is a string or an array of strings (Q-1067): `guardKeys` says which strings it holds, none for anything else.
+      assert.ok(table.guardKeys(own).length > 0, `${field}: no key for a whole row (${JSON.stringify(own)})`);
       assert.equal(table.guardFieldNamesItsEdge(field, { ...row, [field]: own }), true, `${field}: its own key does not name its edge`);
       assert.equal(table.guardFieldNamesItsEdge(field, { ...row, to: 'Rex', from: 'Mia', [field]: own }), false, `${field}: another relationship's key names it`);
       assert.equal(table.guardFieldNamesItsEdge(field, { label: 7, [field]: own }), false, `${field}: a row whose fields are not strings names something`);
     }
+  });
+
+  /*
+   * Q-1067: a label both symmetric and functional holds one edge per END, and two writers at different ends (`Ann marriedTo Bob`,
+   * `Bob marriedTo Cid`) meet only in a value that holds both ends' keys. `_bothEndsGuard` is that value: the sorted, de-duplicated pair
+   * `[functionalSubjectKey(from, label), functionalSubjectKey(to, label)]`, a pure function of `(from, to, label)`, an array the unique index
+   * refuses a second document sharing ANY element of.
+   */
+  it('the both-ends guard keys (from, to, label) as the sorted pair of the ends\' keys; a live array names its edge, a moved end\'s or a lone string does not', () => {
+    const both = table.WRITE_GUARDS?.['_bothEndsGuard'];
+    assert.ok(both, 'the table has no both-ends row: two writers at different ends of a symmetric functional label meet in no guard');
+    assert.deepEqual([...both.subjectFields].sort(), ['from', 'label', 'to']);
+    assert.equal(both.raceLost, 'functional', 'a race lost on the both-ends guard is the functional rule\'s race');
+    const ann = functionalSubjectKey('Ann', 'marriedTo');
+    const bob = functionalSubjectKey('Bob', 'marriedTo');
+    const cid = functionalSubjectKey('Cid', 'marriedTo');
+    const pair = [ann, bob].sort();
+    const marriage = { from: 'Ann', to: 'Bob', label: 'marriedTo' };
+    assert.deepEqual(both.keyOf(marriage), pair);
+    assert.deepEqual(both.keyOf({ from: 'Bob', to: 'Ann', label: 'marriedTo' }), pair, 'the two directions of one pair key differently');
+    assert.deepEqual(both.keyOf({ from: 'Ann', to: 'Ann', label: 'marriedTo' }), [ann], 'a self-loop keeps its one end\'s key twice');
+    assert.equal(both.keyOf({ from: 'Ann', to: 7, label: 'marriedTo' }), undefined, 'an end that is not a string has a key');
+    assert.equal(table.guardFieldNamesItsEdge('_bothEndsGuard', { ...marriage, _bothEndsGuard: pair }), true, 'a live array does not name its edge');
+    assert.equal(table.guardFieldNamesItsEdge('_bothEndsGuard', { ...marriage, to: 'Cid', _bothEndsGuard: pair }), false,
+      'an array stamped for Ann and Bob names the edge after its end moved to Cid: a phantom holding Bob\'s slot');
+    assert.equal(table.guardFieldNamesItsEdge('_bothEndsGuard', { ...marriage, _bothEndsGuard: [ann, cid].sort() }), false, 'another pair\'s array names it');
+    assert.equal(table.guardFieldNamesItsEdge('_bothEndsGuard', { ...marriage, _bothEndsGuard: ann }), false, 'a lone string names a both-ends edge');
+    assert.equal(table.guardFieldNamesItsEdge('_bothEndsGuard', { ...marriage, _bothEndsGuard: [...pair].reverse() }), false, 'an unsorted array names it');
+    assert.equal(table.guardFieldNamesItsEdge('_functionalGuard', { ...marriage, _functionalGuard: [ann] }), false, 'an array names a string guard\'s edge');
+  });
+
+  it('guardKeys and sameGuard are total: a string or an array of strings holds keys, anything else none, and two values are one guard only when equal in order', () => {
+    assert.equal(typeof table.guardKeys, 'function', 'guard-names-its-edge exports no guardKeys: each consumer would decide what a guard value holds');
+    assert.equal(typeof table.sameGuard, 'function', 'guard-names-its-edge exports no sameGuard: each consumer would compare a guard with !==');
+    assert.deepEqual(table.guardKeys('k1'), ['k1']);
+    assert.deepEqual(table.guardKeys(['k1', 'k2']), ['k1', 'k2']);
+    for (const malformed of [['k1', 7], [null], 7, null, undefined, { k: 'k1' }]) {
+      assert.deepEqual(table.guardKeys(malformed), [], `guardKeys(${JSON.stringify(malformed)}) holds keys: a hand-edited value would name an edge`);
+    }
+    assert.equal(table.sameGuard('k1', 'k1'), true);
+    assert.equal(table.sameGuard(['k1', 'k2'], ['k1', 'k2']), true, 'two equal arrays (two reads of one stored value) are not one guard');
+    assert.equal(table.sameGuard(['k1', 'k2'], ['k2', 'k1']), false);
+    assert.equal(table.sameGuard(['k1'], ['k1', 'k2']), false);
+    assert.equal(table.sameGuard('k1', ['k1']), false, 'a string and an array holding it are one guard');
+    assert.equal(table.sameGuard('k1', 'k2'), false);
+    assert.equal(table.sameGuard(undefined, undefined), false, 'two absent guards are one guard');
   });
 
   it('EDGE_GUARD_INDEXES indexes exactly the table\'s guards', () => {

@@ -56,6 +56,7 @@ import { join } from 'node:path';
 import { REPO_ROOT, trackedSources } from './_sources.mjs';
 import { localRuleSheets } from '../_shared/local-rule-sheets.mjs';
 import { loadDistModule, needModule } from './_load-dist-module.mjs';
+import { docParagraphs, namesField } from './_doc-paragraphs.mjs';
 
 // The three tracked docs below. A local rule sheet is checked when it enumerates the fields and never counted on to: the
 // owner's sheet moved its rules to the flow graph and names none of them now (Q-653), so it is neither a doc of the floor
@@ -67,8 +68,8 @@ const CLASS_FLOOR = 5;
 let loaded;
 before(async () => { loaded = await loadDistModule('../../server/dist/sync/local-only-fields.js', import.meta.url); });
 
-/** Whole-word, so `embedding` is not found inside `embeddingModel`. */
-const names = (text, field) => new RegExp(String.raw`(?<![\w$])${field.replace(/[$]/g, String.raw`\$`)}(?![\w$])`).test(text);
+/** Whole-word, so `embedding` is not found inside `embeddingModel` (`_doc-paragraphs.mjs`, shared with the write-guard paragraph lint). */
+const names = namesField;
 
 // The local rule sheet is read beside the listing, not through it: an ignored file is in no git listing (Q-632).
 const DOCS = [...trackedSources(['docs'], { ext: ['.md'], floor: 20, untracked: true }), ...localRuleSheets(REPO_ROOT)]
@@ -76,7 +77,7 @@ const DOCS = [...trackedSources(['docs'], { ext: ['.md'], floor: 20, untracked: 
 
 /** The docs with a paragraph naming two or more restored fields. */
 function enumeratingDocs(restored) {
-  return DOCS.filter(({ text }) => text.split(/\r?\n[ \t]*\r?\n/)
+  return DOCS.filter(({ text }) => docParagraphs(text)
     .some(p => [...restored].filter(f => names(p, f)).length >= 2));
 }
 

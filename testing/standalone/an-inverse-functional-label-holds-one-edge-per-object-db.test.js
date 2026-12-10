@@ -18,8 +18,14 @@
  *   built.
  *
  * And B-773-4 (a bundle-274 defect the probe found): a label both symmetric and functional holds one edge per END. After `Bob marriedTo Mia`,
- * `Ann marriedTo Bob` counted zero at Ann and was stored, leaving Bob two spouses; the count is now taken at both ends (count only: the
- * concurrent half needs one field holding both ends' keys, the race docs/integration-guide/04f-write-semantics.md names).
+ * `Ann marriedTo Bob` counted zero at Ann and was stored, leaving Bob two spouses; the count is now taken at both ends.
+ *
+ * And Q-1067, the concurrent half: two writers that both counted Bob free (`Ann marriedTo Bob`, `Bob marriedTo Cid`) meet in
+ * `_bothEndsGuard`, the sorted pair of both ends' functional keys, so one is stored and the other refused `functional`, the race counted once
+ * (and never against a writer of the same relationship). The guard is stamped by a relabel as by an insert, a phantom one is healed, the
+ * index build thins shared keys, the dry run lists a phantom, an arrival carries it only while `from`, `to` and `label` are the stored ones,
+ * and a kind correction of an edge that already broke the rule lands without the guards a live rival holds (C1), never a 409.
+ * Expected red at 44cc45d21 (red run by the lead): both racing writers are stored, and no edge carries `_bothEndsGuard`.
  *
  * Assertions are on identities (the stored edges, the codes each row carries), never on a count alone.
  *
@@ -51,12 +57,17 @@ const BOB = 'eeeeeeee-0000-4000-8000-00000000b0b0';
 const ANN = 'eeeeeeee-0000-4000-8000-00000000a222';
 const FLUFFY = 'eeeeeeee-0000-4000-8000-0000000f1f1f';
 const REX = 'eeeeeeee-0000-4000-8000-00000000e4e4';
+const CID = 'eeeeeeee-0000-4000-8000-00000000c1d0';
+const DAN = 'eeeeeeee-0000-4000-8000-00000000da40';
+const EVE = 'eeeeeeee-0000-4000-8000-00000000e4e5';
 
 const IF_GUARD = '_inverseFunctionalGuard';
 
 /** `owns`: one owner per pet (read backwards as `ownedBy`); `marriedTo`: symmetric and functional, one spouse per person. */
 const typeSchemas = () => ({
   entity: { Person: {}, Pet: {} },
+  // A fact type, so a fact can share a person's id and an edge's end kind can be corrected to it (Q-1067 C1).
+  fact: { note: {} },
   edge: {
     owns: { inverseOf: 'ownedBy', inverseFunctional: true, endpoints: { from: ['Person'], to: ['Pet'] } },
     marriedTo: { symmetric: true, functional: true },
@@ -64,7 +75,7 @@ const typeSchemas = () => ({
   },
 });
 
-let door, callTool, ADMIN, edgeIdFor, upsertEdge, functionalSubjectKey;
+let door, callTool, ADMIN, edgeIdFor, upsertEdge, functionalSubjectKey, planAndCommit, planModule, healStaleMarkers, symmetricPairKey;
 
 before(async () => {
   if (skip) return;
@@ -78,6 +89,10 @@ before(async () => {
   ({ edgeIdFor } = await import('../../server/dist/brain/edge-id.js'));
   ({ upsertEdge } = await import('../../server/dist/brain/edges.js'));
   ({ functionalSubjectKey } = await import('../../server/dist/brain/functional-subject.js'));
+  ({ planAndCommit } = await import('../../server/dist/brain/write-plan/plan-and-commit.js'));
+  planModule = await import('../../server/dist/brain/write-plan/plan-edge.js');
+  ({ healStaleMarkers } = await import('../../server/dist/brain/write-plan/heal-stale-marker.js'));
+  ({ symmetricPairKey } = await import('../../server/dist/brain/symmetric-pair.js'));
 });
 
 after(async () => { await door?.close(); });
@@ -91,13 +106,16 @@ async function seed(space) {
     build.entity(space, ANN, 3, { name: 'Ann', type: 'Person' }),
     build.entity(space, FLUFFY, 3, { name: 'Fluffy', type: 'Pet' }),
     build.entity(space, REX, 3, { name: 'Rex', type: 'Pet' }),
+    build.entity(space, CID, 3, { name: 'Cid', type: 'Person' }),
+    build.entity(space, DAN, 3, { name: 'Dan', type: 'Person' }),
+    build.entity(space, EVE, 3, { name: 'Eve', type: 'Person' }),
   ]);
 }
 
 /** Every edge stored, as `from label to`, sorted. */
 async function edgesIn(space) {
   const rows = await door.coll(space, 'edges').find({}, { projection: { from: 1, to: 1, label: 1 } }).toArray();
-  const name = { [MIA]: 'Mia', [BOB]: 'Bob', [ANN]: 'Ann', [FLUFFY]: 'Fluffy', [REX]: 'Rex' };
+  const name = { [MIA]: 'Mia', [BOB]: 'Bob', [ANN]: 'Ann', [FLUFFY]: 'Fluffy', [REX]: 'Rex', [CID]: 'Cid', [DAN]: 'Dan', [EVE]: 'Eve' };
   return rows.map(e => `${name[e.from] ?? e.from} ${e.label} ${name[e.to] ?? e.to}`).sort();
 }
 
@@ -307,5 +325,189 @@ describe('a symmetric functional label holds one edge per end (B-773-4)', { skip
     await upsertEdge(STRICT, BOB, MIA, 'marriedTo');
     await upsertEdge(STRICT, MIA, BOB, 'marriedTo');
     assert.deepEqual(await edgesIn(STRICT), ['Bob marriedTo Mia']);
+  });
+});
+
+/*
+ * Q-1067: the concurrent half of B-773-4. Two local writers that both counted Bob free, `Ann marriedTo Bob` and `Bob marriedTo Cid`, carry
+ * functional guards of different subjects (Ann, Bob) and symmetric guards of different pairs, so no unique index met them and both landed:
+ * Bob held two spouses. `_bothEndsGuard` is the sorted pair of both ends' functional keys, an array the guard index refuses a second edge
+ * sharing ANY element of; the two writers meet in Bob's key. Every race here is FORCED: each writer plans (counts) inside `planAndCommit`
+ * and is held after `planEdge` until the other has planned or written, never left to a `Promise.all`.
+ */
+const BOTH = '_bothEndsGuard';
+const F_GUARD = '_functionalGuard';
+const S_GUARD = '_symmetricGuard';
+const keyAt = (id) => functionalSubjectKey(id, 'marriedTo');
+const bothEnds = (a, b) => [...new Set([keyAt(a), keyAt(b)])].sort();
+
+/** `ythril_functional_race_lost_total` for the strict space: read before and after, never assumed zero. */
+async function functionalRacesLost() {
+  const { register } = await import('../../server/dist/metrics/registry.js');
+  return (await register.getSingleMetric('ythril_functional_race_lost_total')?.get())?.values.find(v => v.labels.space === STRICT)?.value ?? 0;
+}
+
+/**
+ * One create, planned against a fresh read inside `planAndCommit` and held after its FIRST plan until `release()`: `planned` resolves once it
+ * has counted, `done` settles with its outcome, or with the refusal a re-plan throws. A re-plan after a lost race is not held.
+ */
+function heldAfterPlan(input) {
+  const { edgeWant, planEdge } = planModule;
+  let release, counted;
+  const gate = new Promise(r => { release = r; });
+  const planned = new Promise(r => { counted = r; });
+  let plans = 0;
+  const done = planAndCommit(STRICT, edgeWant(STRICT, input), async (view) => {
+    const out = await planEdge(STRICT, input, view);
+    if (++plans === 1) { counted(); await gate; }
+    return out;
+  }, 2);
+  return { planned, release: () => release(), done };
+}
+
+/** What a held write came to: `stored`, or the refusal rows it was answered with. */
+async function outcomeOf(done) {
+  try {
+    const { outcome } = await done;
+    return outcome.ok ? 'stored' : `not stored: ${outcome.reason}`;
+  } catch (err) {
+    return shapeOf(rowsOf(err)).join() || `threw: ${err?.message}`;
+  }
+}
+
+describe('a symmetric functional label holds one edge per end under concurrent writers (Q-1067)', { skip }, () => {
+  it('two writers that both counted Bob free, Ann marriedTo Bob and Bob marriedTo Cid: exactly one is stored, the other refused functional, the race counted once', async () => {
+    await seed(STRICT);
+    const before = await functionalRacesLost();
+    const ann = heldAfterPlan({ from: ANN, to: BOB, label: 'marriedTo' });
+    const cid = heldAfterPlan({ from: BOB, to: CID, label: 'marriedTo' });
+    await Promise.all([ann.planned, cid.planned]);
+    ann.release();
+    cid.release();
+    const outcomes = { ann: await outcomeOf(ann.done), cid: await outcomeOf(cid.done) };
+    const stored = await edgesIn(STRICT);
+    const expected = outcomes.ann === 'stored'
+      ? { outcomes: { ann: 'stored', cid: 'functional:functional' }, stored: ['Ann marriedTo Bob'] }
+      : { outcomes: { ann: 'functional:functional', cid: 'stored' }, stored: ['Bob marriedTo Cid'] };
+    assert.deepEqual({ outcomes, stored }, expected, 'both writers counted Bob free: only the guard that holds both ends can refuse the second');
+    assert.equal(await functionalRacesLost() - before, 1, 'the lost race was not counted once');
+  });
+
+  it('a relabel onto marriedTo meets an insert that counted Bob free: the relabel stamps both ends, the insert is refused functional', async () => {
+    await seed(STRICT);
+    const { updateEdgeById } = await import('../../server/dist/brain/edges.js');
+    // A peer-authored edge (the fixture's author), relabelled in place: the relabel stamps through `guardsIn`.
+    await door.coll(STRICT, 'edges').insertOne(build.edge(STRICT, 'peer-likes', 3, { from: ANN, to: BOB, label: 'likes' }));
+    const cid = heldAfterPlan({ from: BOB, to: CID, label: 'marriedTo' });
+    await cid.planned;
+    await updateEdgeById(STRICT, 'peer-likes', { label: 'marriedTo' });
+    const relabelled = await door.coll(STRICT, 'edges').findOne({ _id: 'peer-likes' });
+    cid.release();
+    const insert = await outcomeOf(cid.done);
+    assert.deepEqual({ insert, stored: await edgesIn(STRICT), guard: relabelled?.[BOTH] },
+      { insert: 'functional:functional', stored: ['Ann marriedTo Bob'], guard: bothEnds(ANN, BOB) },
+      'an insert that counted Bob free before the relabel landed beside it: Bob holds two spouses');
+  });
+
+  it('the lost race is counted once per refused write, and never against the same relationship', async () => {
+    await seed(STRICT);
+    await upsertEdge(STRICT, BOB, CID, 'marriedTo');
+    const live = await door.coll(STRICT, 'edges').findOne({ from: BOB, label: 'marriedTo' });
+    assert.deepEqual(live?.[BOTH], bothEnds(BOB, CID), `the stored edge carries no ${BOTH} of both ends: ${JSON.stringify(live)}`);
+    let before = await functionalRacesLost();
+    // Ann marriedTo Bob: it meets the live edge only in Bob's key, on the both-ends guard.
+    assert.equal(await healStaleMarkers(STRICT, { [BOTH]: bothEnds(ANN, BOB) }, 'writer-ann'), 'held');
+    assert.equal(await functionalRacesLost() - before, 1, 'a write that lost Bob\'s key on the both-ends guard was not counted');
+    before = await functionalRacesLost();
+    // Bob marriedTo Ann: it loses on the functional guard AND the both-ends guard, and is one refused write.
+    assert.equal(await healStaleMarkers(STRICT, { [F_GUARD]: keyAt(BOB), [BOTH]: bothEnds(ANN, BOB) }, 'writer-bob'), 'held');
+    assert.equal(await functionalRacesLost() - before, 1, 'one refused write was counted once per guard it lost on');
+    before = await functionalRacesLost();
+    // Cid marriedTo Bob: the same relationship as the live edge, under another id; it converges, it lost no functional race.
+    assert.equal(await healStaleMarkers(STRICT, { [F_GUARD]: keyAt(CID), [S_GUARD]: symmetricPairKey({ from: CID, to: BOB, label: 'marriedTo' }),
+      [BOTH]: bothEnds(CID, BOB) }, 'writer-cid'), 'held');
+    assert.equal(await functionalRacesLost() - before, 0, 'a writer of the same relationship was counted as a lost functional race');
+    // End to end: the two directions of one marriage, both planned before either commits, are one edge and no lost race.
+    await seed(STRICT);
+    before = await functionalRacesLost();
+    const there = heldAfterPlan({ from: ANN, to: BOB, label: 'marriedTo' });
+    const back = heldAfterPlan({ from: BOB, to: ANN, label: 'marriedTo' });
+    await Promise.all([there.planned, back.planned]);
+    there.release();
+    back.release();
+    assert.deepEqual([await outcomeOf(there.done), await outcomeOf(back.done)], ['stored', 'stored']);
+    assert.equal((await edgesIn(STRICT)).length, 1, `one marriage is stored twice: ${JSON.stringify(await edgesIn(STRICT))}`);
+    assert.equal(await functionalRacesLost() - before, 0, 'the two directions of one marriage were counted as a lost functional race');
+  });
+
+  it('a phantom both-ends guard (an end moved under an older build) is cleared, and the write it refused lands', async () => {
+    await seed(STRICT);
+    // Stamped while the edge was Ann marriedTo Bob; its `to` moved to Dan without a restamp. It holds Bob's key for a marriage Bob is not in.
+    await door.coll(STRICT, 'edges').insertOne(build.edge(STRICT, 'moved-end', 3, { from: ANN, to: DAN, label: 'marriedTo', [BOTH]: bothEnds(ANN, BOB) }));
+    const err = await refusalOf(() => upsertEdge(STRICT, BOB, CID, 'marriedTo'));
+    assert.equal(err, null, `a phantom holding Bob's key refused a marriage Bob is free for: ${err?.message}`);
+    const holder = await door.coll(STRICT, 'edges').findOne({ _id: 'moved-end' });
+    const written = await door.coll(STRICT, 'edges').findOne({ from: BOB, label: 'marriedTo' });
+    assert.deepEqual({ phantom: holder?.[BOTH], written: written?.[BOTH] }, { phantom: undefined, written: bothEnds(BOB, CID) },
+      'the phantom was left on its holder, or the write that met it holds no both-ends guard');
+  });
+
+  it('a build over both-ends guards that share a key thins them: the first holder of each key keeps it, a phantom and a malformed value are cleared', async () => {
+    await seed(STRICT);
+    const { ensureEdgeGuardIndex } = await import('../../server/dist/spaces/edge-guard-index.js');
+    const edges = door.coll(STRICT, 'edges');
+    if ((await edges.indexes()).some(i => Object.keys(i.key).join() === BOTH)) await edges.dropIndex(`${BOTH}_1`);
+    await edges.insertMany([
+      build.edge(STRICT, 'a-holder', 3, { from: ANN, to: BOB, label: 'marriedTo', [BOTH]: bothEnds(ANN, BOB) }),
+      // Each names its own edge, and one of its keys is held already: Bob's, then Ann's.
+      build.edge(STRICT, 'b-shares-bob', 3, { from: BOB, to: CID, label: 'marriedTo', [BOTH]: bothEnds(BOB, CID) }),
+      build.edge(STRICT, 'c-shares-ann', 3, { from: DAN, to: ANN, label: 'marriedTo', [BOTH]: bothEnds(DAN, ANN) }),
+      // Cid's key was held only by a row that was cleared: it is free.
+      build.edge(STRICT, 'd-free', 3, { from: CID, to: EVE, label: 'marriedTo', [BOTH]: bothEnds(CID, EVE) }),
+      build.edge(STRICT, 'e-phantom', 3, { from: DAN, to: EVE, label: 'marriedTo', [BOTH]: bothEnds(ANN, BOB) }),
+      build.edge(STRICT, 'f-malformed', 3, { from: DAN, to: EVE, label: 'likes', [BOTH]: [keyAt(DAN), 7] }),
+    ]);
+    await ensureEdgeGuardIndex(STRICT);
+    const held = (await edges.find({ [BOTH]: { $exists: true } }).sort({ _id: 1 }).toArray()).map(e => e._id);
+    assert.deepEqual(held, ['a-holder', 'd-free']);
+    assert.ok((await edges.indexes()).some(i => Object.keys(i.key).join() === BOTH), 'the both-ends index was not built after the thinning');
+  });
+
+  it('the dry run lists a phantom both-ends array under staleGuards, and not a live one', async () => {
+    await seed(STRICT);
+    await upsertEdge(STRICT, BOB, CID, 'marriedTo');
+    await door.coll(STRICT, 'edges').insertOne(build.edge(STRICT, 'moved-end', 3, { from: ANN, to: DAN, label: 'marriedTo', [BOTH]: bothEnds(ANN, EVE) }));
+    const answer = (await mcp('schema_validate', { space: STRICT })).body;
+    assert.deepEqual(answer.staleGuards ?? [], [{ _id: 'moved-end', label: 'marriedTo' }], `the dry run: ${JSON.stringify(answer).slice(0, 500)}`);
+  });
+
+  it('an arrival carries the both-ends guard while from, to and label are unchanged, and drops it when to moves', async () => {
+    await seed(STRICT);
+    const id = edgeIdFor(ANN, BOB, 'marriedTo');
+    await door.coll(STRICT, 'edges').insertOne(build.edge(STRICT, id, 3, { from: ANN, to: BOB, label: 'marriedTo', [BOTH]: bothEnds(ANN, BOB) }));
+    const same = await door.push('/edges', build.edge(STRICT, id, 5, { from: ANN, to: BOB, label: 'marriedTo', description: 'edited by a peer' }), { spaceId: STRICT });
+    assert.ok(same.code < 300, JSON.stringify(same.body));
+    assert.deepEqual((await door.coll(STRICT, 'edges').findOne({ _id: id }))?.[BOTH], bothEnds(ANN, BOB), 'an arrival that left the ends and label alone dropped the guard');
+    const moved = await door.push('/edges', build.edge(STRICT, id, 6, { from: ANN, to: CID, label: 'marriedTo' }), { spaceId: STRICT });
+    assert.ok(moved.code < 300, JSON.stringify(moved.body));
+    const row = await door.coll(STRICT, 'edges').findOne({ _id: id });
+    assert.equal(row?.to, CID, 'the arrival did not land');
+    assert.ok(!(BOTH in row), `an arrival that moved to kept the guard of (Ann, Bob): a phantom holding Bob's slot (${JSON.stringify(row[BOTH])})`);
+  });
+
+  it('a kind correction of an edge that already broke the rule, beside a live guarded spouse, lands without the guards the rival holds (C1)', async () => {
+    await seed(STRICT);
+    // A fact that shares Ann's id: the correction moves the edge's `to` from the person to the fact.
+    await door.coll(STRICT, 'facts').insertOne(build.fact(STRICT, ANN, 3, { fact: 'a fact that shares the id of Ann', type: 'note' }));
+    await upsertEdge(STRICT, BOB, CID, 'marriedTo');
+    // A peer's edge, stored unguarded: Bob already has two spouses, a breach this instance records and never refuses.
+    await door.coll(STRICT, 'edges').insertOne(build.edge(STRICT, 'peer-breach', 3, { from: BOB, to: ANN, label: 'marriedTo' }));
+    const r = await mcp('update_edge', { space: STRICT, id: 'peer-breach', toKind: 'fact' });
+    assert.equal(r.isError, false, `a kind correction that adds no spouse was refused: ${r.text.slice(0, 300)}`);
+    const row = await door.coll(STRICT, 'edges').findOne({ _id: 'peer-breach' });
+    assert.deepEqual({ toKind: row?.toKind, functional: row?.[F_GUARD], both: row?.[BOTH], symmetric: row?.[S_GUARD] },
+      { toKind: 'fact', functional: undefined, both: undefined, symmetric: symmetricPairKey({ from: BOB, to: ANN, label: 'marriedTo', toKind: 'fact' }) },
+      'the corrected edge holds a guard its live rival holds, or lost its own pair guard');
+    assert.deepEqual(await edgesIn(STRICT), ['Bob marriedTo Ann', 'Bob marriedTo Cid']);
   });
 });

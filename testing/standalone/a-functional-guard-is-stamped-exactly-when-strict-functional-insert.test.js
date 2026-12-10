@@ -292,3 +292,87 @@ describe('the inverse-functional guard is stamped exactly when a strict space in
     assert.ok(!lo.carriedFields({ restore: true, suppressed: false }).has(IF_MARKER), 'a restore carries it');
   });
 });
+
+/*
+ * Q-1067: a label both symmetric AND functional holds one edge per end, and two writers at different ends (`Ann marriedTo Bob`,
+ * `Bob marriedTo Cid`) carry functional guards of different subjects and symmetric guards of different pairs, so no index met them and both
+ * landed. `_bothEndsGuard` is the sorted pair of both ends' functional keys, stamped by the functional guard's rule plus `symmetric`: strict,
+ * an insert, a label declaring both. A label that is only functional or only symmetric must NOT get it: it would refuse a write the rule
+ * allows (a person may be the object of many `reportsTo` edges, and a symmetric pair label allows many partners).
+ *
+ * Expected red at 44cc45d21 (red run by the lead): the strict symmetric functional insert carries no `_bothEndsGuard`.
+ */
+describe('the both-ends guard is stamped exactly when a strict space inserts under a label both symmetric and functional', () => {
+  const BOTH = '_bothEndsGuard';
+  const MARRIES = 'marries-one';
+  const TWIN = 'twin-of';
+  const BOSS = 'boss-of';
+  let functionalSubjectKey;
+  before(async () => { ({ functionalSubjectKey } = await import('../../server/dist/brain/functional-subject.js')); });
+
+  function declareBoth({ validationMode }) {
+    const space = getConfig().spaces.find(s => s.id === SPACE);
+    space.meta = { strictLinkage: false, ...(validationMode ? { validationMode } : {}),
+      typeSchemas: { entity: { person: {} }, edge: {
+        [MARRIES]: { symmetric: true, functional: true }, [TWIN]: { symmetric: true }, [BOSS]: { functional: true }, plain: {},
+      } } };
+  }
+
+  /** As `plannedIf`: both ends minted, so neither end's count needs a read. */
+  async function plannedBoth(label, { stored = false } = {}) {
+    const view = new ReadSet(SPACE, async () => []);
+    view.mint(TO);
+    view.mint(FROM);
+    view.noteWritten('entity', { _id: FROM, name: 'subject', type: 'person' }, false);
+    view.noteWritten('entity', { _id: TO, name: 'object', type: 'person' }, false);
+    if (stored) {
+      const { edgeIdFor } = await import('../../server/dist/brain/edge-id.js');
+      view.noteWritten('edge', {
+        _id: edgeIdFor(FROM, TO, label), spaceId: SPACE, from: FROM, to: TO, label, tags: [], seq: 5,
+        author: { instanceId: 'i-1', label: 'Test' }, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+      }, false);
+    }
+    return planEdge(SPACE, { from: FROM, to: TO, label }, view);
+  }
+
+  it('strict + symmetric and functional + insert: the document carries the sorted pair of both ends\' keys, beside the functional guard', async () => {
+    declareBoth({ validationMode: 'strict' });
+    const out = await plannedBoth(MARRIES);
+    assert.equal(out.plan.op, 'insert');
+    assert.deepEqual(out.plan.doc[BOTH], [functionalSubjectKey(FROM, MARRIES), functionalSubjectKey(TO, MARRIES)].sort(),
+      `the planned insert carries no ${BOTH} of both ends: two writers at different ends both pass the planner's count`);
+    assert.equal(out.plan.doc[MARKER], functionalSubjectKey(FROM, MARRIES), `the functional guard is no longer stamped beside ${BOTH}`);
+  });
+
+  it('every row of mode x symmetric x functional: only strict + both stamps it; a converge never does', async () => {
+    const rows = [];
+    for (const validationMode of ['strict', 'warn', 'off', undefined]) {
+      declareBoth({ validationMode });
+      for (const label of [MARRIES, TWIN, BOSS, 'plain']) {
+        const out = await plannedBoth(label);
+        rows.push(`${validationMode ?? 'none'} ${label}: ${out.plan.op} ${BOTH in (out.plan.doc ?? {}) ? 'stamped' : 'none'}`);
+      }
+    }
+    declareBoth({ validationMode: 'strict' });
+    const converge = await plannedBoth(MARRIES, { stored: true });
+    rows.push(`strict ${MARRIES} stored: ${converge.plan.op} ${writtenKeys(converge).includes(BOTH) ? 'stamped' : 'none'}`);
+    assert.deepEqual(rows, [
+      `strict ${MARRIES}: insert stamped`, `strict ${TWIN}: insert none`, `strict ${BOSS}: insert none`, 'strict plain: insert none',
+      `warn ${MARRIES}: insert none`, `warn ${TWIN}: insert none`, `warn ${BOSS}: insert none`, 'warn plain: insert none',
+      `off ${MARRIES}: insert none`, `off ${TWIN}: insert none`, `off ${BOSS}: insert none`, 'off plain: insert none',
+      `none ${MARRIES}: insert none`, `none ${TWIN}: insert none`, `none ${BOSS}: insert none`, 'none plain: insert none',
+      `strict ${MARRIES} stored: converge none`,
+    ]);
+  });
+
+  it('is a member of the one guard class: never exported or restored, unset by a relink and a relabel, dropped by a re-key, kept across a suppressed arrival', async () => {
+    const lo = await import('../../server/dist/sync/local-only-fields.js');
+    assert.ok(lo.WRITE_GUARD_FIELDS.has(BOTH), `${BOTH} is not a write guard`);
+    assert.ok(lo.LOCAL_ONLY_FIELDS.has(BOTH), `${BOTH} is not local-only: a push would send it to every peer`);
+    assert.ok(lo.NOT_CARRIED_BY_BACKUP.has(BOTH), 'an export or a restore would carry it');
+    assert.ok(BOTH in lo.UNSET_GUARD, 'a relink or a relabel would leave it');
+    assert.ok(!(BOTH in lo.rekeyedRow({ _id: 'a', [BOTH]: ['k1', 'k2'] }, { _id: 'b' })), 'a re-keyed row keeps it');
+    assert.ok(lo.carriedFields({ restore: false, suppressed: true }).has(BOTH), 'a suppressed arrival does not carry it');
+    assert.ok(!lo.carriedFields({ restore: true, suppressed: false }).has(BOTH), 'a restore carries it');
+  });
+});
