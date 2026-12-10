@@ -14,3 +14,16 @@ export const GRAPH_CLOUD_MARKS = {
   /** The final positions shown, once per load; written with no WebGL2 too, where nothing is drawn. */
   layoutSettled: 'graph-cloud:layout-settled',
 } as const;
+
+type CloudMark = (typeof GRAPH_CLOUD_MARKS)[keyof typeof GRAPH_CLOUD_MARKS];
+
+/** Write one mark. A browser without the User Timing API (jsdom, an old engine) is skipped: a mark is never worth a broken tab. */
+export function markCloud(name: CloudMark): void {
+  if (typeof performance?.mark === 'function') performance.mark(name);
+}
+
+/** Clear both marks as a load starts, so each load's marks are its own and none is read twice. */
+export function clearCloudMarks(): void {
+  if (typeof performance?.clearMarks !== 'function') return;
+  for (const name of Object.values(GRAPH_CLOUD_MARKS)) performance.clearMarks(name);
+}
